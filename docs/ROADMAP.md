@@ -61,7 +61,40 @@ More functions are added as later components need them. `docs/STATUS.md` keeps a
 list of implemented / partial / unsupported. No claim of POSIX or ISO C compliance without a
 test suite demonstrating it.
 
-Open follow-up from the Stage 1 review (PR #2), for Stage 2:
+Work items. `docs/STATUS.md` (*Next tasks*, *In progress*) and PR titles refer to them as
+`Stage 2 #N`; a number names one item and is never reused or renumbered.
+
+| # | Item | State |
+|---|---|---|
+| 1 | Startup (`_start`, argv/envp/auxv, `environ`), syscall error range, `pid_t`; libc tests on the host and as `/init` in QEMU | done (PR #3; the QEMU runner in PR #4, which was titled "Stage 2 #2" before this table existed) |
+| 2 | Memory functions and the allocator, including the allocator debug mode (criterion 5b) | in progress |
+| 3 | Strings and character classification | open |
+| 4 | Standard I/O and file-operation wrappers | open |
+| 5 | Process and environment, time interfaces, basic maths | open |
+| 6 | UBSan trap build of the libc test suite (criterion 5a) | open |
+| 7 | Kernel path that survives host upgrades (follow-up from the Stage 1 review, below) | open |
+
+Acceptance criteria:
+1. Every function and interface listed above is `implemented` in the STATUS.md per-function
+   table, each row naming its tests. Anything left `partial` or `unsupported` has a
+   DECISIONS.md entry saying why, and the stage is not complete until the owner accepts it.
+2. Every function has unit tests and an error-path test for each failure it can report
+   (each `errno` value it sets, invalid arguments, `ENOMEM` where it allocates). The tests pass
+   on the host (`make check`) and inside QEMU (`make run-tests`).
+3. `make analyze` (GCC `-fanalyzer` over every C source) has no open findings, or each one is
+   recorded in STATUS.md (TESTING.md quality gate).
+4. Every runtime and test binary passes the ELF audit, and `repro-check` shows two clean
+   builds are byte-identical.
+5. Memory safety (TESTING.md):
+   a. The libc test suite also builds with `-fsanitize=undefined -fsanitize-trap=all` (traps,
+      no sanitizer runtime), passes the ELF audit, and passes on the host and in QEMU.
+   b. The allocator has a debug mode with guard canaries around each block and poisoning of
+      freed memory. Tests show that a write past the end of a block, a double `free` and
+      a write to freed memory are each detected: the program aborts with a diagnostic
+      instead of continuing silently.
+6. Work item 7 is resolved and recorded in D-010.
+
+Open follow-up from the Stage 1 review (PR #2), Stage 2 #7:
 
 - **Kernel path survives upgrades:** the default `KERNEL`
   (`/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`) disappears when the host's `linux-zen`
