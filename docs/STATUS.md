@@ -79,6 +79,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
   actual boot, nothing more. `KERNEL=` overrides the path.
 - The initramfs is uncompressed and contains only `/init`; mounting `/proc`, `/sys`, `/dev`
   and `/run` is Stage 3 work.
+- Open follow-ups from the Stage 1 review (PR #2) are listed in `docs/ROADMAP.md` under
+  Stages 2 and 3: syscall error range, a kernel path that survives upgrades, `pid_t`, small
+  comment/Makefile fixes, and a `/dev/console` node in the initramfs.
 - `strace` and `cppcheck` are not installed. Both are optional; static analysis begins in
   Stage 2 with GCC `-fanalyzer`.
 - The ELF audit resolves relative linker-map input paths from the repository root, so builds
