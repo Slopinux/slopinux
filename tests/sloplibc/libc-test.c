@@ -199,7 +199,9 @@ int main(int argc, char **argv, char **envp)
         q = malloc(64);
         expect(p != NULL && q != NULL, "malloc two small blocks");
         if (p != NULL && q != NULL) {
+#ifndef SLOP_MALLOC_DEBUG
             expect(q == p + 96, "split leaves adjacent payloads");
+#endif
             expect(((unsigned long)q & 15UL) == 0, "split keeps 16-byte alignment");
             free(p);
             free(q);
@@ -329,7 +331,9 @@ int main(int argc, char **argv, char **envp)
         if (p != NULL)
             expect(realloc(p, 0) == NULL, "realloc(p, 0) returns NULL");
 
-        /* Two adjacent 4 KiB blocks, freed together, must satisfy a 6 KiB request. */
+        /* Two adjacent 4 KiB blocks, freed together, must satisfy a 6 KiB request.
+         * The debug allocator deliberately does not coalesce, so this is default-only. */
+#ifndef SLOP_MALLOC_DEBUG
         p = malloc(4096);
         q = malloc(4096);
         expect(p != NULL && q != NULL, "malloc two large blocks");
@@ -341,6 +345,7 @@ int main(int argc, char **argv, char **envp)
             if (r != NULL)
                 free(r);
         }
+#endif
 
         /* Run under a low RLIMIT_AS by the test script, so brk(2) really fails. */
         if (env_has(envp, "SLOP_TEST_MALLOC_LIMIT=1")) {

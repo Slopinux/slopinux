@@ -43,7 +43,7 @@ typedef struct block {
     size_t free;
 #ifdef SLOP_MALLOC_DEBUG
     size_t user_size;      /* aligned user bytes; 0 for a never-used free block */
-    size_t pad;
+    size_t requested;      /* exact requested bytes; canary starts here */
 #endif
 } block;
 
@@ -96,43 +96,53 @@ static block *block_from_user(void *ptr)
 }
 
 #ifdef SLOP_MALLOC_DEBUG
-static unsigned char *debug_user(block *b)
-{
-    return block_payload(b) + CANARY_SIZE;
-}
-
 static void debug_canary_init(block *b)
 {
     memset(block_payload(b), DEBUG_CANARY, CANARY_SIZE);
-    memset(block_payload(b) + CANARY_SIZE + b->user_size, DEBUG_CANARY,
-           CANARY_SIZE);
+    memset(block_payload(b) + CANARY_SIZE + b->requested, DEBUG_CANARY,
+           b->size - CANARY_SIZE - b->requested);
 }
 
 static void debug_canary_check(block *b)
 {
     const unsigned char *before = block_payload(b);
-    const unsigned char *after = block_payload(b) + CANARY_SIZE + b->user_size;
+    const unsigned char *after = block_payload(b) + CANARY_SIZE + b->requested;
+    size_t after_len = b->size - CANARY_SIZE - b->requested;
     size_t i;
 
     for (i = 0; i < CANARY_SIZE; i++) {
-        if (before[i] != DEBUG_CANARY || after[i] != DEBUG_CANARY)
+        if (before[i] != DEBUG_CANARY)
+            heap_fatal("guard canary overwritten");
+    }
+    for (i = 0; i < after_len; i++) {
+        if (after[i] != DEBUG_CANARY)
             heap_fatal("guard canary overwritten");
     }
 }
 
 static void debug_poison(block *b)
 {
-    memset(debug_user(b), DEBUG_POISON, b->user_size);
+    memset(block_payload(b), DEBUG_POISON, b->size);
 }
 
 static void debug_poison_check(block *b)
 {
-    const unsigned char *user = debug_user(b);
+    const unsigned char *payload = block_payload(b);
     size_t i;
 
-    for (i = 0; i < b->user_size; i++) {
-        if (user[i] != DEBUG_POISON)
+    for (i = 0; i < b->size; i++) {
+        if (payload[i] != DEBUG_POISON)
             heap_fatal("write to freed memory");
+    }
+}
+
+static void debug_check_free_blocks(void)
+{
+    block *b;
+
+    for (b = head; b != NULL; b = b->next) {
+        if (b->free && b->user_size != 0)
+            debug_poison_check(b);
     }
 }
 #endif
@@ -180,7 +190,7 @@ static void split_block(block *b, size_t need)
     rest->free = 1;
 #ifdef SLOP_MALLOC_DEBUG
     rest->user_size = 0;
-    rest->pad = 0;
+    rest->requested = 0;
 #endif
 
     b->size = need;
@@ -250,7 +260,7 @@ static block *extend_heap(size_t area)
     b->free = 1;
 #ifdef SLOP_MALLOC_DEBUG
     b->user_size = 0;
-    b->pad = 0;
+    b->requested = 0;
 #endif
 
     if (tail != NULL)
@@ -281,13 +291,15 @@ static void coalesce(void)
 }
 #endif
 
-static void *take_block(block *b, size_t user)
+static void *take_block(block *b, size_t requested, size_t user)
 {
 #ifdef SLOP_MALLOC_DEBUG
     b->user_size = user;
+    b->requested = requested;
     debug_canary_init(b);
     return block_payload(b) + CANARY_SIZE;
 #else
+    (void)requested;
     (void)user;
     return block_payload(b);
 #endif
@@ -306,17 +318,19 @@ void *malloc(size_t size)
         return NULL;
     }
 
+#ifdef SLOP_MALLOC_DEBUG
+    debug_check_free_blocks();
+#endif
+
     for (b = head; b != NULL; b = b->next) {
         if (b->free && b->size >= area) {
 #ifdef SLOP_MALLOC_DEBUG
-            if (b->user_size != 0) {
-                debug_canary_check(b);
+            if (b->user_size != 0)
                 debug_poison_check(b);
-            }
 #endif
             split_block(b, area);
             b->free = 0;
-            return take_block(b, user);
+            return take_block(b, size, user);
         }
     }
 
@@ -325,7 +339,7 @@ void *malloc(size_t size)
         return NULL;
     split_block(b, area);
     b->free = 0;
-    return take_block(b, user);
+    return take_block(b, size, user);
 }
 
 void free(void *ptr)
@@ -334,6 +348,10 @@ void free(void *ptr)
 
     if (ptr == NULL)
         return;
+
+#ifdef SLOP_MALLOC_DEBUG
+    debug_check_free_blocks();
+#endif
 
     b = block_from_user(ptr);
     if (b->magic != BLOCK_MAGIC) {
@@ -402,8 +420,11 @@ void *realloc(void *ptr, size_t size)
 #endif
     }
 #ifdef SLOP_MALLOC_DEBUG
+    debug_check_free_blocks();
+    if (b->free)
+        heap_fatal("realloc of freed memory");
     debug_canary_check(b);
-    old_user = b->user_size;
+    old_user = b->requested;
 #else
     old_user = b->size;
 #endif
@@ -412,6 +433,7 @@ void *realloc(void *ptr, size_t size)
         split_block(b, area);
 #ifdef SLOP_MALLOC_DEBUG
         b->user_size = user;
+        b->requested = size;
         debug_canary_init(b);
 #endif
         return ptr;
@@ -422,10 +444,8 @@ void *realloc(void *ptr, size_t size)
         next->size <= (size_t)-1 - BLOCK_HEADER - b->size &&
         b->size + BLOCK_HEADER + next->size >= area) {
 #ifdef SLOP_MALLOC_DEBUG
-        if (next->user_size != 0) {
-            debug_canary_check(next);
+        if (next->user_size != 0)
             debug_poison_check(next);
-        }
 #endif
         b->size += BLOCK_HEADER + next->size;
         b->next = next->next;
@@ -434,6 +454,7 @@ void *realloc(void *ptr, size_t size)
         split_block(b, area);
 #ifdef SLOP_MALLOC_DEBUG
         b->user_size = user;
+        b->requested = size;
         debug_canary_init(b);
 #endif
         return ptr;
@@ -442,7 +463,7 @@ void *realloc(void *ptr, size_t size)
     replacement = malloc(size);
     if (replacement == NULL)
         return NULL;
-    copy = old_user < user ? old_user : user;
+    copy = old_user < size ? old_user : size;
     memcpy(replacement, ptr, copy);
     free(ptr);
     return replacement;

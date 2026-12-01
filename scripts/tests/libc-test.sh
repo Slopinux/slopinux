@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stage 2 #1: run the sloplibc startup/syscall test on the host and check its result.
+# Stage 2 libc tests: run against the default and the debug allocator.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -12,6 +12,7 @@ case "$BUILD" in
 esac
 
 BIN=$BUILD/bin/libc-test
+BIN_DEBUG=$BUILD/bin/libc-test-debug
 TMP=$BUILD/test/libc
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
@@ -29,62 +30,71 @@ fail() {
     failures=$((failures + 1))
 }
 
-if [ ! -x "$BIN" ]; then
-    fail "$BIN is missing or not executable"
-else
-    # A controlled environment (exactly two entries) and several argument counts make
-    # the argc/envp/auxv positions unambiguous.
-    run_one() {
-        label=$1
-        shift
-        env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes "$BIN" "$@" \
-            >"$TMP/$label.out" 2>"$TMP/$label.err"
+run_one() {
+    label=$1
+    shift
+    env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes "$bin" "$@" \
+        >"$TMP/$tag-$label.out" 2>"$TMP/$tag-$label.err"
+    status=$?
+    echo "$tag $label: exit $status" >>"$log"
+
+    if [ "$status" -ne 0 ]; then
+        fail "$tag $label exited $status, expected 0"
+        sed 's/^/    /' "$TMP/$tag-$label.err" >>"$log"
+    fi
+    if ! grep -qx 'libc-test: PASS' "$TMP/$tag-$label.out"; then
+        fail "$tag $label stdout does not contain the PASS line"
+        sed 's/^/    /' "$TMP/$tag-$label.out" >>"$log"
+    fi
+    if [ -s "$TMP/$tag-$label.err" ]; then
+        fail "$tag $label wrote to stderr"
+        sed 's/^/    /' "$TMP/$tag-$label.err" >>"$log"
+    fi
+}
+
+run_limited() {
+    if (ulimit -v 32768) 2>/dev/null; then
+        (ulimit -v 32768
+         env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes SLOP_TEST_MALLOC_LIMIT=1 \
+             "$bin" slop-argv-sentinel) >"$TMP/$tag-limited.out" 2>"$TMP/$tag-limited.err"
         status=$?
-        echo "run $label: exit $status" >>"$log"
+        echo "$tag limited: exit $status" >>"$log"
 
         if [ "$status" -ne 0 ]; then
-            fail "$label exited $status, expected 0"
-            sed 's/^/    /' "$TMP/$label.err" >>"$log"
+            fail "$tag limited exited $status, expected 0"
+            sed 's/^/    /' "$TMP/$tag-limited.err" >>"$log"
         fi
-        if ! grep -qx 'libc-test: PASS' "$TMP/$label.out"; then
-            fail "$label stdout does not contain the PASS line"
-            sed 's/^/    /' "$TMP/$label.out" >>"$log"
+        if ! grep -qx 'libc-test: PASS' "$TMP/$tag-limited.out"; then
+            fail "$tag limited stdout does not contain the PASS line"
+            sed 's/^/    /' "$TMP/$tag-limited.out" >>"$log"
         fi
-        if [ -s "$TMP/$label.err" ]; then
-            fail "$label wrote to stderr"
-            sed 's/^/    /' "$TMP/$label.err" >>"$log"
+        if [ -s "$TMP/$tag-limited.err" ]; then
+            fail "$tag limited wrote to stderr"
+            sed 's/^/    /' "$TMP/$tag-limited.err" >>"$log"
         fi
-    }
+    else
+        echo "libc-test: SKIP: $tag limited-malloc (ulimit -v unavailable)" >&2
+        echo "SKIP: $tag limited-malloc (ulimit -v unavailable)" >>"$log"
+    fi
+}
+
+run_suite() {
+    bin=$1
+    tag=$2
+
+    if [ ! -x "$bin" ]; then
+        fail "$tag: $bin is missing or not executable"
+        return
+    fi
 
     run_one noargs
     run_one one-arg slop-argv-sentinel
     run_one three-args slop-argv-sentinel extra1 extra2
+    run_limited
+}
 
-    # Low address-space limit: malloc(64 MiB) must fail through brk(2) with ENOMEM.
-    if (ulimit -v 32768) 2>/dev/null; then
-        (ulimit -v 32768
-         env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes SLOP_TEST_MALLOC_LIMIT=1 \
-             "$BIN" slop-argv-sentinel) >"$TMP/limited.out" 2>"$TMP/limited.err"
-        status=$?
-        echo "run limited: exit $status" >>"$log"
-
-        if [ "$status" -ne 0 ]; then
-            fail "limited run exited $status, expected 0"
-            sed 's/^/    /' "$TMP/limited.err" >>"$log"
-        fi
-        if ! grep -qx 'libc-test: PASS' "$TMP/limited.out"; then
-            fail "limited run stdout does not contain the PASS line"
-            sed 's/^/    /' "$TMP/limited.out" >>"$log"
-        fi
-        if [ -s "$TMP/limited.err" ]; then
-            fail "limited run wrote to stderr"
-            sed 's/^/    /' "$TMP/limited.err" >>"$log"
-        fi
-    else
-        echo "libc-test: SKIP: limited-malloc (ulimit -v unavailable)" >&2
-        echo "SKIP: limited-malloc (ulimit -v unavailable)" >>"$log"
-    fi
-fi
+run_suite "$BIN" normal
+run_suite "$BIN_DEBUG" debug
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -93,10 +103,10 @@ else
 fi
 
 {
-    echo "test: sloplibc startup and syscall layer"
+    echo "test: sloplibc startup, syscalls, memory and heap (default and debug allocator)"
     echo "when: $stamp"
-    echo "binary: $BIN"
-    echo "checks: argc/argv count for 1, 2 and 4 arguments, envp/environ, auxv, pid_t, syscall error range, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk"
+    echo "binaries: $BIN, $BIN_DEBUG"
+    echo "checks: argc/argv counts 1/2/4, envp/environ, auxv, pid_t, syscall errors, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
@@ -105,5 +115,5 @@ if [ "$failures" -ne 0 ]; then
     echo "libc-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "libc-test: PASS (startup, environ, auxv, syscalls, memory and heap); report: $report"
+echo "libc-test: PASS (default and debug allocator); report: $report"
 exit 0

@@ -52,7 +52,7 @@ else
         fail "normal wrote to stderr"
     fi
 
-    for mode in overflow double uaf; do
+    for mode in overflow slack slack15 double uaf realloc-freed; do
         run_mode "$mode"
         if [ "$LAST_STATUS" -ne 134 ]; then
             fail "$mode exited $LAST_STATUS, expected 134"
@@ -73,7 +73,7 @@ fi
     echo "test: allocator debug mode"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: normal allocation passes; canary overwrite, double free and write-after-free abort with a diagnostic"
+    echo "checks: normal allocation passes; canary overwrite (including alignment slack), double free, write-after-free and realloc-after-free abort with a diagnostic"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
@@ -82,5 +82,5 @@ if [ "$failures" -ne 0 ]; then
     echo "malloc-debug: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "malloc-debug: PASS (canary, double-free and use-after-free detection); report: $report"
+echo "malloc-debug: PASS (canary, alignment slack, double-free, use-after-free and realloc-after-free detection); report: $report"
 exit 0

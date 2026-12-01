@@ -81,6 +81,22 @@ if [ -f sloplibc/src/stdlib.c ]; then
     fi
 fi
 
+# The libc test has debug-only layout guards.
+if [ -f tests/sloplibc/libc-test.c ]; then
+    log="$LOGS/analyze-libc-test-debug-$stamp.log"
+    obj="$OUT/libc-test-debug.o"
+    checked=$((checked + 1))
+    # shellcheck disable=SC2086
+    if $CC $CFLAGS -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -fanalyzer \
+            -c -o "$obj" tests/sloplibc/libc-test.c >"$log" 2>&1; then
+        echo "analyze: PASS tests/sloplibc/libc-test.c (debug mode)"
+    else
+        echo "analyze: FAIL tests/sloplibc/libc-test.c (debug mode) (log: $log)" >&2
+        sed 's/^/    /' "$log" >&2
+        failures=$((failures + 1))
+    fi
+fi
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else

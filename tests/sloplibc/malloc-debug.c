@@ -46,6 +46,35 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    if (streq(argv[1], "slack")) {
+        p = malloc(20);
+        if (p == NULL)
+            return 1;
+        p[20] = 0; /* alignment slack must be guarded */
+        free(p);
+        return 0;
+    }
+
+    if (streq(argv[1], "slack15")) {
+        p = malloc(17);
+        if (p == NULL)
+            return 1;
+        memset(p, 'x', 32); /* 15 bytes past the requested size */
+        free(p);
+        return 0;
+    }
+
+    if (streq(argv[1], "realloc-freed")) {
+        p = malloc(32);
+        if (p == NULL)
+            return 1;
+        free(p);
+        p = realloc(p, 32); /* must abort, not hand out the freed block */
+        if (p != NULL)
+            free(p);
+        return 0;
+    }
+
     if (streq(argv[1], "double")) {
         p = malloc(32);
         if (p == NULL)
