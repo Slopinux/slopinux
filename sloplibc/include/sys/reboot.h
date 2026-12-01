@@ -2,9 +2,9 @@
 #define SLOP_SYS_REBOOT_H
 
 /*
- * Slopinux reboot interface. The magic values are the ones the Linux kernel expects
- * for reboot(2) (Documentation/ABI/testing/sysfs-kernel-reboot* and the reboot(2)
- * man page); they are defined here instead of using kernel UAPI headers.
+ * Slopinux reboot interface. The magic values are the ones the Linux reboot(2)
+ * syscall expects; they are defined here instead of using kernel UAPI headers (D-006).
+ * Reference: reboot(2) and the kernel's SYSCALL_DEFINE4(reboot) implementation.
  */
 
 #define SLOP_REBOOT_MAGIC1 0xfee1deadU

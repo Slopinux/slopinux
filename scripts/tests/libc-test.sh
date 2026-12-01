@@ -1,0 +1,73 @@
+#!/bin/sh
+# Stage 2 #1: run the sloplibc startup/syscall test on the host and check its result.
+set -u
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+cd "$root" || exit 1
+
+BUILD=${BUILD:-build}
+case "$BUILD" in
+    /*) ;;
+    *) BUILD="$root/$BUILD" ;;
+esac
+
+BIN=$BUILD/bin/libc-test
+TMP=$BUILD/test/libc
+REPORTS=$BUILD/reports
+LOGS=$BUILD/logs
+stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
+report="$REPORTS/libc-$stamp.txt"
+log="$LOGS/libc-test-$stamp.log"
+failures=0
+
+mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
+: >"$log"
+
+fail() {
+    echo "libc-test: FAIL: $*" >&2
+    echo "FAIL: $*" >>"$log"
+    failures=$((failures + 1))
+}
+
+if [ ! -x "$BIN" ]; then
+    fail "$BIN is missing or not executable"
+else
+    SLOP_TEST_ENV=ok "$BIN" >"$TMP/stdout" 2>"$TMP/stderr"
+    status=$?
+    echo "run: exit $status" >>"$log"
+
+    if [ "$status" -ne 0 ]; then
+        fail "exit $status, expected 0"
+        sed 's/^/    /' "$TMP/stderr" >>"$log"
+    fi
+    if ! grep -qx 'libc-test: PASS' "$TMP/stdout"; then
+        fail "stdout does not contain the PASS line"
+        sed 's/^/    /' "$TMP/stdout" >>"$log"
+    fi
+    if [ -s "$TMP/stderr" ]; then
+        fail "test wrote to stderr"
+        sed 's/^/    /' "$TMP/stderr" >>"$log"
+    fi
+fi
+
+if [ "$failures" -eq 0 ]; then
+    result=PASS
+else
+    result=FAIL
+fi
+
+{
+    echo "test: sloplibc startup and syscall layer"
+    echo "when: $stamp"
+    echo "binary: $BIN"
+    echo "checks: argc/argv, envp/environ, auxv, pid_t, syscall error range, write EBADF"
+    echo "result: $result"
+    echo "log: $log"
+} >"$report"
+
+if [ "$failures" -ne 0 ]; then
+    echo "libc-test: FAIL ($failures problem(s)); report: $report" >&2
+    exit 1
+fi
+echo "libc-test: PASS (startup, environ, auxv and syscall errors); report: $report"
+exit 0

@@ -1,0 +1,115 @@
+/*
+ * Stage 2 startup and syscall-layer test (host-run, harmless).
+ *
+ * Checks argc/argv, envp/environ, the auxv handoff, pid_t and the syscall error
+ * range, plus real error paths for write(). Prints "libc-test: PASS" and exits 0
+ * when everything holds.
+ */
+
+#include <errno.h>
+#include <stddef.h>
+#include <unistd.h>
+
+#include "slop_syscall.h"
+#include "startup.h"
+
+#define AT_PAGESZ 6UL
+
+static int failures;
+
+static size_t slen(const char *s)
+{
+    size_t n = 0;
+
+    while (s[n] != '\0')
+        n++;
+    return n;
+}
+
+static int streq(const char *a, const char *b)
+{
+    size_t i = 0;
+
+    while (a[i] != '\0' && a[i] == b[i])
+        i++;
+    return a[i] == b[i];
+}
+
+static void fail(const char *what)
+{
+    static const char prefix[] = "libc-test: FAIL: ";
+    static const char newline[] = "\n";
+
+    failures++;
+    (void)!write(2, prefix, sizeof prefix - 1);
+    (void)!write(2, what, slen(what));
+    (void)!write(2, newline, sizeof newline - 1);
+}
+
+static void expect(int condition, const char *what)
+{
+    if (!condition)
+        fail(what);
+}
+
+static int env_has(char **env, const char *entry)
+{
+    for (; env != NULL && *env != NULL; env++) {
+        if (streq(*env, entry))
+            return 1;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv, char **envp)
+{
+    unsigned long *aux = slop_auxv;
+    unsigned long pagesz = 0;
+    int found_null = 0;
+    int i;
+
+    expect(argc >= 1, "argc is at least 1");
+    expect(argv != NULL && argv[0] != NULL && argv[0][0] != '\0',
+           "argv[0] is present");
+    expect(envp != NULL, "envp is present");
+    expect(environ == envp, "environ equals envp");
+    expect(env_has(envp, "SLOP_TEST_ENV=ok"),
+           "environment contains SLOP_TEST_ENV=ok");
+
+    expect(aux != NULL, "auxv pointer is set");
+    if (aux != NULL) {
+        for (i = 0; i < 512; i += 2) {
+            if (aux[i] == 0) {
+                found_null = 1;
+                break;
+            }
+            if (aux[i] == AT_PAGESZ)
+                pagesz = aux[i + 1];
+        }
+        expect(found_null, "auxv has an AT_NULL terminator");
+        expect(pagesz > 0, "auxv reports a page size");
+    }
+
+    expect(getpid() > 0, "getpid returns a positive pid_t");
+    expect(write(1, "", 0) == 0, "write of zero bytes returns 0");
+
+    errno = 0;
+    expect(write(-1, "x", 1) == -1, "write to a bad fd fails");
+    expect(errno == EBADF, "write to a bad fd sets EBADF");
+
+    expect(slop_syscall_failed(-1), "-1 is a syscall error");
+    expect(slop_syscall_failed(-4095), "-4095 is a syscall error");
+    expect(!slop_syscall_failed(-4096), "-4096 is not a syscall error");
+    expect(!slop_syscall_failed(-123456), "a large negative value is not an error");
+    expect(!slop_syscall_failed(0), "0 is not a syscall error");
+    expect(!slop_syscall_failed(42), "a positive value is not a syscall error");
+
+    expect(slop_syscall6(999999L, 0, 0, 0, 0, 0, 0) == -ENOSYS,
+           "an unknown syscall returns -ENOSYS");
+
+    if (failures != 0)
+        return 1;
+
+    (void)!write(1, "libc-test: PASS\n", 16);
+    return 0;
+}

@@ -5,4 +5,8 @@
  * the raw syscall layer returns the negated errno value instead. */
 extern int errno;
 
+/* Errno values used so far (more arrive with the functions that need them). */
+#define EBADF  9
+#define ENOSYS 38
+
 #endif
