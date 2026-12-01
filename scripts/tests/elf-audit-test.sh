@@ -5,9 +5,9 @@
 # contains whitespace, and reject:
 #   - an ordinary dynamically linked host binary,
 #   - a static host binary that pulls in CRT objects and libgcc,
-#   - a binary whose linker map is missing or contains no LOAD lines,
+#   - a binary whose linker map is missing, unreadable or contains no LOAD lines,
 #   - maps whose input paths contain dots, leading dots, repeated slashes, unknown
-#     suffixes or spaces, and an empty LOAD line,
+#     suffixes or spaces, and an empty or malformed LOAD line,
 #   - a static ET_EXEC carrying relocation sections,
 #   - a binary with a defined host-runtime symbol whose size readelf prints in hex.
 #
@@ -215,7 +215,30 @@ printf 'LOAD\n' >>"$TMP/load-empty.map"
 expect_audit load-empty 1 "$TMP/load-empty.map" "$GOOD"
 need_text load-empty "E_MAP_MALFORMED"
 
-# 14. A map without LOAD lines cannot be audited, even when section lines look valid.
+# 14. A malformed LOAD line is an error, not a silent skip.
+cp "$GOOD.map" "$TMP/malformed-load.map"
+printf 'LOAD/usr/lib/libc.a\n' >>"$TMP/malformed-load.map"
+expect_audit malformed-load 1 "$TMP/malformed-load.map" "$GOOD"
+need_text malformed-load "E_MAP_MALFORMED"
+
+# 15. A path the OS cannot resolve is a finding, not a traceback.
+cp "$GOOD.map" "$TMP/load-nul.map"
+printf 'LOAD /tmp/evil\000.o\n' >>"$TMP/load-nul.map"
+expect_audit load-nul 1 "$TMP/load-nul.map" "$GOOD"
+need_text load-nul "E_MAP_UNRESOLVABLE"
+
+# 16. An unreadable map is a clean finding, not a traceback.
+cp "$GOOD.map" "$TMP/unreadable.map"
+chmod 000 "$TMP/unreadable.map"
+if [ -r "$TMP/unreadable.map" ]; then
+    echo "elf-audit-test: SKIP: unreadable-map (still readable, running as root?)"
+else
+    expect_audit unreadable-map 1 "$TMP/unreadable.map" "$GOOD"
+    need_text unreadable-map "E_MAP_MISSING"
+fi
+chmod 644 "$TMP/unreadable.map" 2>/dev/null || true
+
+# 17. A map without LOAD lines cannot be audited, even when section lines look valid.
 if ! grep -v '^LOAD ' "$GOOD.map" >"$TMP/no-load.map"; then
     fail "could not strip LOAD lines from $GOOD.map"
 fi
@@ -223,7 +246,7 @@ printf ' .text 0x0 0x0 build/obj/toolchain-probe/start.o\n' >>"$TMP/no-load.map"
 expect_audit no-load 1 "$TMP/no-load.map" "$GOOD"
 need_text no-load "E_MAP_EMPTY"
 
-# 15. A defined host symbol whose size readelf prints in hex must not be skipped.
+# 18. A defined host symbol whose size readelf prints in hex must not be skipped.
 if $CC -Wl,-Map="$TMP/large-symbol.map" \
         -o "$TMP/large-symbol" tests/toolchain/audit/large-symbol.c \
         >"$LOGS/audit-case-large-symbol-build.log" 2>&1; then
@@ -235,7 +258,7 @@ else
     fail "could not build the large-symbol test binary; log $LOGS/audit-case-large-symbol-build.log"
 fi
 
-# 16. Relocation sections are rejected even in a static ET_EXEC.
+# 19. Relocation sections are rejected even in a static ET_EXEC.
 if $CC -static -no-pie -nostdlib -nostartfiles -nodefaultlibs -Wl,--emit-relocs \
         -Wl,-Map="$TMP/relocs.map" -o "$TMP/relocs" \
         build/obj/toolchain-probe/start.o build/obj/toolchain-probe/probe.o \

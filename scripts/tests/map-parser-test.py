@@ -159,6 +159,13 @@ except AUDIT.MapParseError:
 else:
     check("empty LOAD rejected", False, True)
 
+try:
+    AUDIT.read_map_inputs("LOAD/usr/lib/libc.a")
+except AUDIT.MapParseError:
+    check("malformed LOAD rejected", True, True)
+else:
+    check("malformed LOAD rejected", False, True)
+
 if failures:
     print(f"map-parser-test: FAIL ({failures} problem(s))", file=sys.stderr)
     sys.exit(1)

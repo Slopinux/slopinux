@@ -51,11 +51,13 @@ RELOCATION_PREFIXES = (".rel.", ".rela.", ".relr.")
 
 FOREIGN_STRINGS = (b"ld-linux", b"ld-musl", b"libc.so")
 
-# GNU ld prints one "LOAD <path>" line per input file, with the path running to the end
-# of the line. These lines are authoritative and unambiguous: unlike section or
-# archive-member lines, a path may contain spaces. A map without LOAD lines cannot be
-# audited and is rejected.
+# GNU ld prints one "LOAD <path>" line per input object or archive, with the path
+# running to the end of the line. These lines are authoritative and unambiguous: unlike
+# section or archive-member lines, a path may contain spaces. Linker scripts, response
+# files and version scripts never get a LOAD line; they are build-time inputs outside
+# this check (ARCHITECTURE.md §4.1). A map without LOAD lines cannot be audited.
 LOAD_LINE_RE = re.compile(r"^\s*LOAD(?:\s+(.*?))?\s*$")
+LOAD_LIKE_RE = re.compile(r"^\s*LOAD\b")
 MAX_FINDINGS_PER_CHECK = 10
 
 
@@ -114,19 +116,22 @@ def run_readelf(*args):
 
 
 def read_map_inputs(text):
-    """Return the input files listed on the LOAD lines of a GNU ld linker map.
+    """Return the input objects and archives listed on the LOAD lines of a map.
 
-    GNU ld emits one LOAD line per input file and the path runs to the end of the
-    line, so spaces and any file suffix survive. Section and archive-member lines are
-    not used: their whitespace-separated fields cannot represent paths containing
-    whitespace, and every real input already has a LOAD line. A LOAD line without a
-    path is an error, and a map without any LOAD line is rejected by check_map.
-    Duplicates are removed.
+    GNU ld emits one LOAD line per input object or archive and the path runs to the
+    end of the line, so spaces and any file suffix survive. Section and archive-member
+    lines are not used: their whitespace-separated fields cannot represent paths
+    containing whitespace, and every object/archive already has a LOAD line. Linker
+    scripts, response files and version scripts have no LOAD line; they are build-time
+    inputs outside this check. A malformed or empty LOAD line is an error, and a map
+    without any LOAD line is rejected by check_map. Duplicates are removed.
     """
     inputs = []
     for line in text.splitlines():
         match = LOAD_LINE_RE.match(line)
         if not match:
+            if LOAD_LIKE_RE.match(line):
+                raise MapParseError(f"malformed LOAD line: {line.strip()}")
             continue
         raw_path = match.group(1)
         if raw_path is None:
@@ -163,18 +168,21 @@ def check_map(ctx):
 
     findings = []
     for entry in inputs:
-        resolved = Path(entry) if entry.startswith("/") else REPO_ROOT / entry
+        target = Path(entry) if entry.startswith("/") else REPO_ROOT / entry
         try:
-            resolved.resolve().relative_to(BUILD_DIR)
+            resolved = target.resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            findings.append((
+                "E_MAP_UNRESOLVABLE",
+                f"cannot resolve {entry!r}: {exc}",
+            ))
+            continue
+        try:
+            resolved.relative_to(BUILD_DIR)
         except ValueError:
             findings.append((
                 "E_MAP_FOREIGN",
                 f"input outside build/: {entry}",
-            ))
-        except (OSError, RuntimeError) as exc:
-            findings.append((
-                "E_MAP_UNRESOLVABLE",
-                f"cannot resolve {entry}: {exc}",
             ))
     ctx["map_ok"] = not findings
     return findings

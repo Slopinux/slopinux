@@ -20,7 +20,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | Component | State | Implemented | Missing | Builds | Tests | Known problems | Next task |
 |---|---|---|---|---|---|---|---|
 | build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging | initramfs/QEMU/image targets (Stage 1+) | n/a | ok 2026-12-01 (`make check`; missing-tool paths exit 1) | no reproducibility test yet | Stage 1 targets |
-| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; `scripts/tests/elf-audit-test.sh` and `scripts/tests/map-parser-test.py` | no real component to audit yet | n/a | ok 2026-12-01 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing-map, dotted/double-slash, unrecognised-LOAD, no-LOAD, relocation and hex-size cases rejected) | relative map paths resolve from the repo root | audit every binary |
+| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; `scripts/tests/elf-audit-test.sh` and `scripts/tests/map-parser-test.py` | no real component to audit yet | n/a | ok 2026-12-01 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every binary |
 | sloplibc | PLANNED | — | everything | — | — | — | Stage 1 (`_start`, syscalls) |
 | slopinit | PLANNED | — | everything | — | — | — | Stage 3 |
 | slopbox | PLANNED | — | everything | — | — | — | Stage 4 |
@@ -56,6 +56,9 @@ missing)` / `unsupported`. Target list in `docs/ROADMAP.md` Stage 2.
   Stage 2 with GCC `-fanalyzer`.
 - The ELF audit resolves relative linker-map input paths from the repository root, so builds
   must run `make` from the repository root.
+- Linker scripts, response files and version scripts are not listed on linker-map `LOAD`
+  lines and are outside the audit's map check. No script is used today; any future linker
+  script must live in the repository (ARCHITECTURE.md §4.1).
 
 ## Next tasks (in priority order)
 
