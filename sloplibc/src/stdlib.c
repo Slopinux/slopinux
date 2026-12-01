@@ -18,6 +18,7 @@
 #define BLOCK_MAGIC     0x534c4f42UL /* "SLOB" */
 #define HEAP_CHUNK      (64UL * 1024UL)
 #define PAGE_SIZE       4096UL
+#define USER_ADDR_MAX   0x00007fffffffffffUL /* x86_64 user address space */
 
 typedef struct block {
     size_t magic;
@@ -25,6 +26,10 @@ typedef struct block {
     struct block *next;
     size_t free;
 } block;
+
+/* The payload starts right after the header and must stay 16-byte aligned. */
+_Static_assert(sizeof(block) == 32, "block header must be 32 bytes");
+_Static_assert(ALIGNMENT % _Alignof(block) == 0, "alignment must suit the header");
 
 static block *head;
 static block *tail;
@@ -46,6 +51,8 @@ static void split_block(block *b, size_t need)
 {
     block *rest;
 
+    if (need > (size_t)-1 - sizeof(block) - ALIGNMENT)
+        return;
     if (b->size < need + sizeof(block) + ALIGNMENT)
         return;
 
@@ -64,13 +71,21 @@ static void split_block(block *b, size_t need)
 static block *extend_heap(size_t need)
 {
     long current;
+    unsigned long current_u;
+    unsigned long chunk;
+    unsigned long wanted;
+    unsigned long got;
     long newbrk;
-    size_t chunk;
     block *b;
 
     current = sys_brk(NULL);
     if (slop_syscall_failed(current)) {
         errno = (int)-current;
+        return NULL;
+    }
+    current_u = (unsigned long)current;
+    if ((current_u & (ALIGNMENT - 1)) != 0) {
+        errno = ENOMEM;
         return NULL;
     }
     if (need > (size_t)-1 - sizeof(block)) {
@@ -87,15 +102,29 @@ static block *extend_heap(size_t need)
     }
     chunk = (chunk + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
 
-    newbrk = sys_brk((void *)(current + (long)chunk));
-    if (slop_syscall_failed(newbrk) || newbrk < current + (long)chunk) {
+    /* Use unsigned address arithmetic: (long)chunk can overflow for huge requests. */
+    if (current_u > USER_ADDR_MAX || chunk > USER_ADDR_MAX - current_u) {
         errno = ENOMEM;
         return NULL;
     }
+    wanted = current_u + chunk;
 
-    b = (block *)current;
+    newbrk = sys_brk((void *)wanted);
+    if (slop_syscall_failed(newbrk)) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    got = (unsigned long)newbrk;
+    if (got < current_u + sizeof(block) + need) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    if (got > wanted)
+        got = wanted;
+
+    b = (block *)current_u;
     b->magic = BLOCK_MAGIC;
-    b->size = (size_t)(newbrk - current) - sizeof(block);
+    b->size = got - current_u - sizeof(block);
     b->next = NULL;
     b->free = 1;
 
@@ -217,6 +246,7 @@ void *realloc(void *ptr, size_t size)
 
     next = b->next;
     if (next != NULL && next->free &&
+        next->size <= (size_t)-1 - sizeof(block) - b->size &&
         b->size + sizeof(block) + next->size >= need) {
         b->size += sizeof(block) + next->size;
         b->next = next->next;

@@ -21,7 +21,7 @@ void *memmove(void *dest, const void *src, size_t count)
     if (d == s || count == 0)
         return dest;
 
-    if (d < s) {
+    if ((unsigned long)d < (unsigned long)s) {
         for (i = 0; i < count; i++)
             d[i] = s[i];
     } else {

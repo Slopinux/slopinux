@@ -59,6 +59,31 @@ else
     run_one noargs
     run_one one-arg slop-argv-sentinel
     run_one three-args slop-argv-sentinel extra1 extra2
+
+    # Low address-space limit: malloc(64 MiB) must fail through brk(2) with ENOMEM.
+    if (ulimit -v 32768) 2>/dev/null; then
+        (ulimit -v 32768
+         env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes SLOP_TEST_MALLOC_LIMIT=1 \
+             "$BIN" slop-argv-sentinel) >"$TMP/limited.out" 2>"$TMP/limited.err"
+        status=$?
+        echo "run limited: exit $status" >>"$log"
+
+        if [ "$status" -ne 0 ]; then
+            fail "limited run exited $status, expected 0"
+            sed 's/^/    /' "$TMP/limited.err" >>"$log"
+        fi
+        if ! grep -qx 'libc-test: PASS' "$TMP/limited.out"; then
+            fail "limited run stdout does not contain the PASS line"
+            sed 's/^/    /' "$TMP/limited.out" >>"$log"
+        fi
+        if [ -s "$TMP/limited.err" ]; then
+            fail "limited run wrote to stderr"
+            sed 's/^/    /' "$TMP/limited.err" >>"$log"
+        fi
+    else
+        echo "libc-test: SKIP: limited-malloc (ulimit -v unavailable)" >&2
+        echo "SKIP: limited-malloc (ulimit -v unavailable)" >>"$log"
+    fi
 fi
 
 if [ "$failures" -eq 0 ]; then
@@ -71,7 +96,7 @@ fi
     echo "test: sloplibc startup and syscall layer"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: argc/argv count for 1, 2 and 4 arguments, envp/environ, auxv, pid_t, syscall error range, write EBADF, memory functions, malloc/calloc/realloc/free"
+    echo "checks: argc/argv count for 1, 2 and 4 arguments, envp/environ, auxv, pid_t, syscall error range, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

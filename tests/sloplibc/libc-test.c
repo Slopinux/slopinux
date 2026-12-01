@@ -95,7 +95,8 @@ int main(int argc, char **argv, char **envp)
                    "argv[1] is the sentinel argument");
         expect(envp != NULL, "envp is present");
         expect(environ == envp, "environ equals envp");
-        expect(env_count == 2, "environment has the two controlled entries");
+        expect(env_count == 2 || env_count == 3,
+               "environment has the two or three controlled entries");
         expect(env_has(envp, "SLOP_TEST_ENV=ok"),
                "environment contains SLOP_TEST_ENV=ok");
         expect(env_has(envp, "SLOP_SECOND=yes"),
@@ -152,6 +153,14 @@ int main(int argc, char **argv, char **envp)
         expect(memcmp("abc", "abd", 3) < 0, "memcmp orders a smaller byte first");
         expect(memcmp("abc", "abc", 3) == 0, "memcmp equal buffers");
         expect(memcmp("abd", "abc", 3) > 0, "memcmp orders a larger byte first");
+        expect(memcmp("abcX", "abcY", 3) == 0, "memcmp stops at count");
+        expect(memcmp("abcX", "abcY", 4) != 0, "memcmp compares the last byte");
+        {
+            const char ma[3] = {'a', '\0', 'b'};
+            const char mb[3] = {'a', '\0', 'c'};
+
+            expect(memcmp(ma, mb, 3) < 0, "memcmp handles embedded NUL bytes");
+        }
 
         expect(memmove(ov + 2, ov, 5) == ov + 2, "memmove returns dest");
         expect(memcmp(ov, "ababcde", 8) == 0, "memmove forwards overlap");
@@ -165,6 +174,16 @@ int main(int argc, char **argv, char **envp)
                 ok = 0;
         }
         expect(ok, "memset zeroed the whole buffer");
+
+        /* Zero-length calls must not touch the buffer. */
+        memcpy(dst, "abcdefg", 8);
+        expect(memcpy(dst, "ZZZ", 0) == dst && dst[0] == 'a',
+               "memcpy with count 0 changes nothing");
+        expect(memmove(dst, "ZZZ", 0) == dst && dst[0] == 'a',
+               "memmove with count 0 changes nothing");
+        expect(memset(dst, 'q', 0) == dst && dst[0] == 'a',
+               "memset with count 0 changes nothing");
+        expect(memcmp(dst, "ZZZ", 0) == 0, "memcmp with count 0 is equal");
     }
 
     /* Heap allocator. */
@@ -172,7 +191,79 @@ int main(int argc, char **argv, char **envp)
         unsigned char *p;
         unsigned char *q;
         unsigned char *r;
+        unsigned char *blocker;
         int ok;
+
+        /* Splitting a fresh chunk must leave the next payload 96 bytes further on. */
+        p = malloc(64);
+        q = malloc(64);
+        expect(p != NULL && q != NULL, "malloc two small blocks");
+        if (p != NULL && q != NULL) {
+            expect(q == p + 96, "split leaves adjacent payloads");
+            expect(((unsigned long)q & 15UL) == 0, "split keeps 16-byte alignment");
+            free(p);
+            free(q);
+        }
+
+        /* A blocker after the block forces realloc through malloc + copy + free. */
+        p = malloc(64);
+        blocker = malloc(64);
+        expect(p != NULL && blocker != NULL, "malloc for forced realloc move");
+        if (p != NULL && blocker != NULL) {
+            for (i = 0; i < 64; i++)
+                p[i] = (unsigned char)i;
+            q = realloc(p, 4096);
+            expect(q != NULL && q != p, "realloc moves when the neighbour is used");
+            if (q != NULL) {
+                ok = 1;
+                for (i = 0; i < 64; i++) {
+                    if (q[i] != (unsigned char)i)
+                        ok = 0;
+                }
+                expect(ok, "moving realloc preserves the old bytes");
+                free(q);
+            } else {
+                free(p);
+            }
+            free(blocker);
+        }
+
+        /* Odd sizes split at 16-byte boundaries. */
+        p = malloc(64);
+        q = malloc(17);
+        r = malloc(33);
+        blocker = malloc(49);
+        expect(p != NULL && q != NULL && r != NULL && blocker != NULL,
+               "malloc odd sizes");
+        if (p != NULL && q != NULL && r != NULL && blocker != NULL) {
+            expect(((unsigned long)p & 15UL) == 0, "odd sizes: first aligned");
+            expect(((unsigned long)q & 15UL) == 0, "odd sizes: second aligned");
+            expect(((unsigned long)r & 15UL) == 0, "odd sizes: third aligned");
+            expect(((unsigned long)blocker & 15UL) == 0, "odd sizes: fourth aligned");
+            free(p);
+            free(q);
+            free(r);
+            free(blocker);
+        }
+
+        /* Shrinking in place must keep the pointer and the first bytes. */
+        p = malloc(4096);
+        expect(p != NULL, "malloc for realloc shrink");
+        if (p != NULL) {
+            for (i = 0; i < 32; i++)
+                p[i] = (unsigned char)i;
+            q = realloc(p, 32);
+            expect(q == p, "realloc shrinks in place");
+            if (q != NULL) {
+                ok = 1;
+                for (i = 0; i < 32; i++) {
+                    if (q[i] != (unsigned char)i)
+                        ok = 0;
+                }
+                expect(ok, "shrinking realloc preserves the bytes");
+                free(q);
+            }
+        }
 
         p = malloc(64);
         expect(p != NULL, "malloc returns memory");
@@ -199,28 +290,24 @@ int main(int argc, char **argv, char **envp)
 
         errno = 0;
         p = malloc((size_t)-1);
-        expect(p == NULL, "an impossible malloc fails");
-        expect(errno == ENOMEM, "an impossible malloc sets ENOMEM");
+        expect(p == NULL, "a SIZE_MAX malloc fails");
+        expect(errno == ENOMEM, "a SIZE_MAX malloc sets ENOMEM");
 
-        p = malloc(32);
-        expect(p != NULL, "malloc for realloc");
-        if (p != NULL) {
-            for (i = 0; i < 32; i++)
-                p[i] = (unsigned char)i;
-            q = realloc(p, 128);
-            expect(q != NULL, "realloc grows the block");
-            if (q != NULL) {
-                ok = 1;
-                for (i = 0; i < 32; i++) {
-                    if (q[i] != (unsigned char)i)
-                        ok = 0;
-                }
-                expect(ok, "realloc preserves the old bytes");
-                free(q);
-            } else {
-                free(p);
-            }
-        }
+        errno = 0;
+        p = malloc((size_t)-1 / 2); /* PTRDIFF_MAX: must not crash */
+        expect(p == NULL, "a PTRDIFF_MAX malloc fails");
+        expect(errno == ENOMEM, "a PTRDIFF_MAX malloc sets ENOMEM");
+
+        errno = 0;
+        p = malloc((size_t)-1 - 4095);
+        expect(p == NULL, "a near-SIZE_MAX malloc fails");
+        expect(errno == ENOMEM, "a near-SIZE_MAX malloc sets ENOMEM");
+
+        errno = 0;
+        p = calloc((size_t)-1, 2);
+        expect(p == NULL, "calloc overflow fails");
+        expect(errno == ENOMEM, "calloc overflow sets ENOMEM");
+
         p = realloc(NULL, 16);
         expect(p != NULL, "realloc(NULL, n) allocates");
         if (p != NULL)
@@ -241,6 +328,16 @@ int main(int argc, char **argv, char **envp)
             expect(r == p, "free coalesces adjacent blocks");
             if (r != NULL)
                 free(r);
+        }
+
+        /* Run under a low RLIMIT_AS by the test script, so brk(2) really fails. */
+        if (env_has(envp, "SLOP_TEST_MALLOC_LIMIT=1")) {
+            errno = 0;
+            p = malloc(64UL * 1024UL * 1024UL);
+            expect(p == NULL, "malloc fails when brk is limited");
+            expect(errno == ENOMEM, "a limited malloc sets ENOMEM");
+            if (p != NULL)
+                free(p);
         }
     }
 
