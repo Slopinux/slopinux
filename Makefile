@@ -62,11 +62,13 @@ LIBC_TEST       := $(BIN)/libc-test
 LIBC_TEST_OBJ   := $(OBJ)/tests/sloplibc/libc-test.o
 LIBC_TEST_AUDIT := $(BUILD)/.audit-libc-test
 
-INITRAMFS       := $(BUILD)/slopinux-initramfs.cpio
+INITRAMFS            := $(BUILD)/slopinux-initramfs.cpio
+LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
+ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 
 .PHONY: all check check-env toolchain-check audit-slophello slophello-test \
-        libc-test-run analyze analyze-test initramfs initramfs-test repro-check \
-        run run-test clean
+        libc-test-run analyze analyze-test initramfs initramfs-test \
+        libc-test-initramfs repro-check run run-test run-test-libc run-tests clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT)
 
@@ -112,7 +114,7 @@ $(SLOPHELLO_AUDIT): $(SLOPHELLO)
 audit-slophello: $(SLOPHELLO_AUDIT)
 
 # ---------------------------------------------------------------------------
-# sloplibc startup/syscall test (host-run fixture)
+# sloplibc startup/syscall test (host and QEMU fixture)
 
 $(LIBC_TEST_OBJ): tests/sloplibc/libc-test.c
 	@mkdir -p $(dir $@)
@@ -163,15 +165,17 @@ toolchain-check: $(PROBE)
 
 initramfs: $(INITRAMFS)
 
-$(INITRAMFS): $(SLOPHELLO_AUDIT)
-	@mkdir -p $(LOGS)
-	@rm -rf $(ROOTFS)
-	@mkdir -p $(ROOTFS)
-	@cp $(SLOPHELLO) $(ROOTFS)/init
-	@find $(ROOTFS) -exec touch -d @$(SOURCE_DATE_EPOCH) {} +
-	@(cd $(ROOTFS) && find . -print0 | LC_ALL=C sort -z | \
-	    cpio --null -o --format=newc --owner=0:0 --reproducible --quiet) \
-	    > $@ 2>$(LOGS)/initramfs.log || { cat $(LOGS)/initramfs.log; exit 1; }
+$(INITRAMFS): $(SLOPHELLO_AUDIT) scripts/make-initramfs.sh
+	@$(BUILD_STEP) $(LOGS)/initramfs-slophello.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    scripts/make-initramfs.sh $(SLOPHELLO) $@ $(ROOTFS)
+
+libc-test-initramfs: $(LIBC_TEST_INITRAMFS)
+
+$(LIBC_TEST_INITRAMFS): $(LIBC_TEST_AUDIT) scripts/make-initramfs.sh
+	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    scripts/make-initramfs.sh $(LIBC_TEST) $@ $(ROOTFS_TEST)
 
 run: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" \
@@ -179,7 +183,17 @@ run: $(INITRAMFS)
 
 run-test: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slophello)" scripts/run-qemu.sh test
+
+run-test-libc: $(LIBC_TEST_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LIBC_TEST_INITRAMFS)" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
+
+# Every QEMU suite. Fails if any suite fails; new suites are added here.
+run-tests:
+	@$(MAKE) --no-print-directory run-test
+	@$(MAKE) --no-print-directory run-test-libc
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -187,7 +201,7 @@ run-test: $(INITRAMFS)
 slophello-test: $(SLOPHELLO)
 	@BUILD="$(BUILD)" scripts/tests/slophello-test.sh
 
-initramfs-test: $(INITRAMFS)
+initramfs-test: $(INITRAMFS) $(LIBC_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" scripts/tests/initramfs-test.sh
 
 repro-check:
@@ -201,7 +215,7 @@ analyze-test:
 	    scripts/tests/analyze-test.sh
 
 check: check-env all toolchain-check slophello-test libc-test-run analyze \
-       analyze-test initramfs-test repro-check
+       analyze-test libc-test-initramfs initramfs-test repro-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
 	@echo "check: PASS"
 
