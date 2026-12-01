@@ -179,6 +179,7 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make run-test` | Boot in QEMU and run system tests over serial | 1 |
 | `make image` | Bootable disk image | 9 |
 | `make iso` | Bootable ISO | 9 |
+| `make clean` | Remove `build/` | 0 |
 
 Implemented from Stage 1: `sloplibc/` is archived as `build/lib/libsloplibc.a` and linked
 with an original `_start`; `build/bin/slophello` is the first runtime binary; `make
@@ -187,7 +188,6 @@ file is `/init`; `scripts/run-qemu.sh` boots it and writes `build/reports/qemu-t
 `make check` runs the host suites (each writes a report), builds twice through
 `scripts/tests/repro-test.sh` with different `BUILD=` directories and compares slophello and
 the initramfs byte for byte.
-| `make clean` | Remove `build/` | 0 |
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
@@ -199,11 +199,13 @@ the initramfs byte for byte.
   make (including command arguments) and also verifies the static host C runtime files
   (`crt1.o`, `libgcc.a`, `libc.a`) that `make check` needs to build its known-bad audit
   fixture.
-- Stage 0 `make` builds the toolchain probe under `build/bin/`; Stage 1 replaces it with
-  slophello and the initramfs targets.
-- Reproducibility where reasonable: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
-  file lists, fixed mtimes and owners in cpio/images (`SOURCE_DATE_EPOCH`). Two clean builds
-  on the same host should give bit-identical binaries; a test checks this once Stage 1 is done.
+- Stage 0 `make` builds the toolchain probe under `build/bin/`; Stage 1 adds slophello, the
+  initramfs and the QEMU runners. `BUILD=` may point at `build/` or a subdirectory of it
+  (used by the reproducibility test); anything else is rejected.
+- Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted file
+  lists, initramfs mtimes set to `SOURCE_DATE_EPOCH` (0) before `cpio --reproducible`, and
+  owners fixed at 0. `make check` builds twice into different `BUILD=` directories and
+  requires slophello and the initramfs to be byte-identical.
 
 ## 9. Security model
 

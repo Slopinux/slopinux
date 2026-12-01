@@ -3,39 +3,64 @@
 #
 # Usage: run-qemu.sh run|test
 #   run   interactive serial console
-#   test  boot with a timeout, verify the banner and clean power-off, write a report
+#   test  boot with a timeout, verify the banner and a clean power-off, write a report
 #
-# KERNEL, INITRAMFS and TIMEOUT come from the Makefile.
+# BUILD, KERNEL, INITRAMFS and TIMEOUT come from the Makefile.
 set -u
 
 mode=${1:-test}
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root" || exit 1
 
+BUILD=${BUILD:-build}
+case "$BUILD" in
+    /*) ;;
+    *) BUILD="$root/$BUILD" ;;
+esac
+
 KERNEL=${KERNEL:-/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz}
-INITRAMFS=${INITRAMFS:-build/slopinux-initramfs.cpio}
+INITRAMFS=${INITRAMFS:-$BUILD/slopinux-initramfs.cpio}
 TIMEOUT=${TIMEOUT:-60}
 BANNER='Slopinux slophello: boot ok'
 
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
-log="build/logs/qemu-$mode-$stamp.log"
-report="build/reports/qemu-$mode-$stamp.txt"
-mkdir -p build/logs build/reports || exit 1
+stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
+log="$BUILD/logs/qemu-$mode-$stamp.log"
+report="$BUILD/reports/qemu-$mode-$stamp.txt"
+mkdir -p "$BUILD/logs" "$BUILD/reports" || exit 1
+
+is_uint() {
+    case "$1" in
+        ''|*[!0-9]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
 
 if [ "$mode" = run ]; then
     if [ ! -f "$KERNEL" ] || [ ! -f "$INITRAMFS" ]; then
         echo "run: missing kernel or initramfs (KERNEL=$KERNEL INITRAMFS=$INITRAMFS)" >&2
         exit 1
     fi
+    if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
+        echo "run: qemu-system-x86_64 not found" >&2
+        exit 127
+    fi
     echo "run: booting $KERNEL with $INITRAMFS (Ctrl-A X quits QEMU)"
-    qemu-system-x86_64 \
+    statusfile="$BUILD/logs/qemu-run-$stamp.status"
+    exec 3>"$statusfile"
+    { qemu-system-x86_64 \
         -kernel "$KERNEL" \
         -initrd "$INITRAMFS" \
         -nographic \
         -no-reboot \
         -m 256 \
-        -append "console=ttyS0 panic=1" 2>&1 | tee "$log"
-    exit 0
+        -append "console=ttyS0 panic=1" 2>&1; echo $? >&3; } | tee "$log"
+    exec 3>&-
+    status=$(cat "$statusfile" 2>/dev/null || echo 1)
+    rm -f "$statusfile"
+    if ! is_uint "$status"; then
+        status=1
+    fi
+    exit "$status"
 fi
 
 result=PASS
@@ -43,8 +68,13 @@ reason=""
 qemu_status="not run"
 banner_lines=0
 panic_lines=0
+powerdown_lines=0
+restart_lines=0
 
-if [ ! -f "$KERNEL" ]; then
+if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
+    result=FAIL
+    reason="qemu-system-x86_64 not found"
+elif [ ! -f "$KERNEL" ]; then
     result=FAIL
     reason="kernel not found: $KERNEL"
 elif [ ! -f "$INITRAMFS" ]; then
@@ -60,10 +90,17 @@ else
         -append "console=ttyS0 panic=1" >"$log" 2>&1
     qemu_status=$?
 
-    banner_lines=$(grep -cF "$BANNER" "$log" || true)
-    panic_lines=$(grep -cF "Kernel panic" "$log" || true)
+    banner_lines=$(grep -cF "$BANNER" "$log")
+    panic_lines=$(grep -cF "Kernel panic" "$log")
+    powerdown_lines=$(grep -cF "reboot: Power down" "$log")
+    restart_lines=$(grep -cF "reboot: Restarting system" "$log")
 
-    if [ "$qemu_status" -eq 124 ]; then
+    if ! is_uint "$qemu_status" || ! is_uint "$banner_lines" ||
+       ! is_uint "$panic_lines" || ! is_uint "$powerdown_lines" ||
+       ! is_uint "$restart_lines"; then
+        result=FAIL
+        reason="could not read the QEMU result or serial-log counts (missing grep?)"
+    elif [ "$qemu_status" -eq 124 ]; then
         result=FAIL
         reason="QEMU did not exit within ${TIMEOUT}s"
     elif [ "$qemu_status" -ne 0 ]; then
@@ -75,6 +112,12 @@ else
     elif [ "$panic_lines" -ne 0 ]; then
         result=FAIL
         reason="serial log contains a kernel panic"
+    elif [ "$powerdown_lines" -eq 0 ]; then
+        result=FAIL
+        reason="serial log does not show 'reboot: Power down'"
+    elif [ "$restart_lines" -ne 0 ]; then
+        result=FAIL
+        reason="serial log shows a reboot instead of a power-off"
     fi
 fi
 
@@ -87,6 +130,8 @@ fi
     echo "qemu exit: $qemu_status"
     echo "banner lines: $banner_lines"
     echo "kernel panic lines: $panic_lines"
+    echo "power-down lines: $powerdown_lines"
+    echo "restart lines: $restart_lines"
     echo "result: $result"
     [ -n "$reason" ] && echo "reason: $reason"
     echo "log: $log"

@@ -11,7 +11,14 @@ AR      ?= ar
 PYTHON  ?= python3
 BUILD_STEP := $(CURDIR)/scripts/build-step.sh
 
+# The build tree must stay inside the repository's build/ directory. This rejects an
+# empty BUILD (which would turn paths like $(BUILD)/bin into /bin) and anything outside.
 BUILD   ?= $(CURDIR)/build
+BUILD_ABS := $(abspath $(BUILD))
+ifeq ($(filter $(CURDIR)/build $(CURDIR)/build/%,$(BUILD_ABS)),)
+$(error BUILD must be $(CURDIR)/build or a subdirectory, got '$(BUILD)')
+endif
+BUILD   := $(BUILD_ABS)
 OBJ     := $(BUILD)/obj
 BIN     := $(BUILD)/bin
 LIBDIR  := $(BUILD)/lib
@@ -19,11 +26,17 @@ LOGS    := $(BUILD)/logs
 REPORTS := $(BUILD)/reports
 ROOTFS  := $(BUILD)/rootfs
 
+# Fixed timestamp for initramfs members (ARCHITECTURE.md §8).
+SOURCE_DATE_EPOCH ?= 0
+
+# Keep Python from writing __pycache__ into the source tree.
+export PYTHONDONTWRITEBYTECODE := 1
+
 # Production flags, ARCHITECTURE.md §4. Verified against this host in DECISIONS.md D-009.
 CFLAGS  := -std=c17 -O2 -ffreestanding -fno-builtin -nostdinc \
            -Isloplibc/include -Isloplibc/arch/x86_64 \
            -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables \
-           -U_FORTIFY_SOURCE -Wall -Wextra -Werror \
+           -U_FORTIFY_SOURCE -Wall -Wextra -Werror -MMD -MP \
            -ffile-prefix-map=$(CURDIR)=.
 LDFLAGS := -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 
@@ -40,26 +53,27 @@ SLOPLIBC_OBJS  := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                   $(OBJ)/sloplibc/src/unistd.o
 SLOPLIBC_LIB   := $(LIBDIR)/libsloplibc.a
 
-SLOPHELLO     := $(BIN)/slophello
-SLOPHELLO_OBJ := $(OBJ)/slophello/slophello.o
-INITRAMFS     := $(BUILD)/slopinux-initramfs.cpio
+SLOPHELLO       := $(BIN)/slophello
+SLOPHELLO_OBJ   := $(OBJ)/slophello/slophello.o
+SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
+INITRAMFS       := $(BUILD)/slopinux-initramfs.cpio
 
 .PHONY: all check check-env toolchain-check audit-slophello slophello-test \
         initramfs initramfs-test repro-check run run-test clean
 
-all: $(SLOPHELLO) audit-slophello
+all: $(SLOPHELLO) $(SLOPHELLO_AUDIT)
 
 # ---------------------------------------------------------------------------
 # sloplibc
 
 $(OBJ)/sloplibc/%.o: sloplibc/%.c
 	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-$(notdir $@).log \
+	@$(BUILD_STEP) $(LOGS)/compile-sloplibc-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -c -o $@ $<
 
 $(OBJ)/sloplibc/%.o: sloplibc/%.S
 	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-$(notdir $@).log \
+	@$(BUILD_STEP) $(LOGS)/compile-sloplibc-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -c -o $@ $<
 
 $(SLOPLIBC_LIB): $(SLOPLIBC_OBJS)
@@ -82,22 +96,25 @@ $(SLOPHELLO): $(SLOPHELLO_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
 	    $(SLOPHELLO_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 
-audit-slophello: $(SLOPHELLO)
+$(SLOPHELLO_AUDIT): $(SLOPHELLO)
 	@$(BUILD_STEP) $(LOGS)/audit-slophello.log \
 	    $(PYTHON) scripts/elf-audit.py --map $(SLOPHELLO).map $(SLOPHELLO)
-	@echo "slophello: built and audited"
+	@touch $@
+	@echo "slophello: audited"
+
+audit-slophello: $(SLOPHELLO_AUDIT)
 
 # ---------------------------------------------------------------------------
 # Stage 0 toolchain probe (kept as a regression check for the flags)
 
 $(OBJ)/toolchain-probe/%.o: tests/toolchain/%.c
 	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-$(notdir $@).log \
+	@$(BUILD_STEP) $(LOGS)/compile-probe-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -c -o $@ $<
 
 $(OBJ)/toolchain-probe/start.o: tests/toolchain/start.S
 	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-start.o.log \
+	@$(BUILD_STEP) $(LOGS)/compile-probe-start.o.log \
 	    $(CC) $(CFLAGS) -c -o $@ $<
 
 $(PROBE): $(PROBE_OBJS)
@@ -116,36 +133,38 @@ toolchain-check: $(PROBE)
 
 initramfs: $(INITRAMFS)
 
-$(INITRAMFS): $(SLOPHELLO)
+$(INITRAMFS): $(SLOPHELLO_AUDIT)
 	@mkdir -p $(LOGS)
 	@rm -rf $(ROOTFS)
 	@mkdir -p $(ROOTFS)
 	@cp $(SLOPHELLO) $(ROOTFS)/init
+	@find $(ROOTFS) -exec touch -d @$(SOURCE_DATE_EPOCH) {} +
 	@(cd $(ROOTFS) && find . -print0 | LC_ALL=C sort -z | \
 	    cpio --null -o --format=newc --owner=0:0 --reproducible --quiet) \
 	    > $@ 2>$(LOGS)/initramfs.log || { cat $(LOGS)/initramfs.log; exit 1; }
 
 run: $(INITRAMFS)
-	@KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" scripts/run-qemu.sh run
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" \
+	    scripts/run-qemu.sh run
 
 run-test: $(INITRAMFS)
-	@KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
 	    scripts/run-qemu.sh test
 
 # ---------------------------------------------------------------------------
 # Tests
 
 slophello-test: $(SLOPHELLO)
-	@scripts/tests/slophello-test.sh
+	@BUILD="$(BUILD)" scripts/tests/slophello-test.sh
 
 initramfs-test: $(INITRAMFS)
-	@scripts/tests/initramfs-test.sh
+	@BUILD="$(BUILD)" scripts/tests/initramfs-test.sh
 
 repro-check:
-	@scripts/tests/repro-test.sh
+	@BUILD="$(BUILD)" scripts/tests/repro-test.sh
 
 check: check-env all toolchain-check slophello-test initramfs-test repro-check
-	@CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
+	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
 	@echo "check: PASS"
 
 check-env:
@@ -153,3 +172,7 @@ check-env:
 
 clean:
 	rm -rf $(BUILD)
+	find scripts -type d -name __pycache__ -prune -exec rm -rf {} +
+
+# Header dependencies generated by -MMD.
+-include $(SLOPLIBC_OBJS:.o=.d) $(SLOPHELLO_OBJ:.o=.d) $(PROBE_OBJS:.o=.d)

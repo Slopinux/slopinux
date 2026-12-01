@@ -74,6 +74,24 @@ check_static_file() {
     return 1
 }
 
+check_group() {
+    # check_group <label> <utility>...
+    label=$1
+    shift
+    group_missing=""
+    for util in "$@"; do
+        command -v "$util" >/dev/null 2>&1 || group_missing="$group_missing $util"
+    done
+    if [ -z "$group_missing" ]; then
+        printf '  %-22s %s\n' "$label" "ok"
+        found=$((found + 1))
+        return 0
+    fi
+    printf '  %-22s MISSING:%s\n' "$label" "$group_missing" >&2
+    missing="$missing$group_missing"
+    return 1
+}
+
 echo "Slopinux build environment check (host: $(uname -srm))"
 echo
 echo "Required:"
@@ -88,6 +106,7 @@ report nm       yes "ELF audit"       || true
 report git      yes "version control" || true
 report qemu-system-x86_64 yes "Stage 1 boot tests" || true
 report cpio     yes "Stage 1 initramfs"            || true
+check_group "shell utilities" grep timeout find sort cmp sed tee date cp chmod head || true
 check_static_file crt1.o              || true
 check_static_file libgcc.a            || true
 check_static_file libc.a              || true

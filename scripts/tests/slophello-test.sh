@@ -5,11 +5,17 @@ set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 1
 
-BIN=build/bin/slophello
-TMP=build/test/slophello
-REPORTS=build/reports
-LOGS=build/logs
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
+BUILD=${BUILD:-build}
+case "$BUILD" in
+    /*) ;;
+    *) BUILD="$root/$BUILD" ;;
+esac
+
+BIN=$BUILD/bin/slophello
+TMP=$BUILD/test/slophello
+REPORTS=$BUILD/reports
+LOGS=$BUILD/logs
+stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/slophello-$stamp.txt"
 log="$LOGS/slophello-test-$stamp.log"
 banner='Slopinux slophello: boot ok'

@@ -5,12 +5,18 @@ set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 1
 
-ARCHIVE=build/slopinux-initramfs.cpio
-BIN=build/bin/slophello
-TMP=build/test/initramfs
-REPORTS=build/reports
-LOGS=build/logs
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
+BUILD=${BUILD:-build}
+case "$BUILD" in
+    /*) ;;
+    *) BUILD="$root/$BUILD" ;;
+esac
+
+ARCHIVE=$BUILD/slopinux-initramfs.cpio
+BIN=$BUILD/bin/slophello
+TMP=$BUILD/test/initramfs
+REPORTS=$BUILD/reports
+LOGS=$BUILD/logs
+stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/initramfs-$stamp.txt"
 log="$LOGS/initramfs-test-$stamp.log"
 failures=0
@@ -27,6 +33,10 @@ fail() {
 if [ ! -f "$ARCHIVE" ]; then
     fail "$ARCHIVE is missing; run make initramfs first"
 else
+    if [ "$(head -c 6 "$ARCHIVE")" != "070701" ]; then
+        fail "$ARCHIVE does not start with the newc magic 070701"
+    fi
+
     if cpio -it --quiet <"$ARCHIVE" >"$TMP/list" 2>>"$log"; then
         echo "contents:" >>"$log"
         sed 's/^/    /' "$TMP/list" >>"$log"
@@ -45,9 +55,11 @@ else
 
     rm -rf "$TMP/root"
     mkdir -p "$TMP/root"
-    if (cd "$TMP/root" && cpio -id --quiet <"$root/$ARCHIVE") 2>>"$log"; then
+    if (cd "$TMP/root" && cpio -id --quiet <"$ARCHIVE") 2>>"$log"; then
         if [ ! -f "$TMP/root/init" ]; then
             fail "extracted archive has no init file"
+        elif [ ! -x "$TMP/root/init" ]; then
+            fail "extracted /init is not executable"
         elif ! cmp -s "$TMP/root/init" "$BIN"; then
             fail "archive /init differs from $BIN"
         fi
@@ -66,7 +78,7 @@ fi
     echo "test: initramfs contents"
     echo "when: $stamp"
     echo "archive: $ARCHIVE"
-    echo "checks: only . and ./init, /init is byte-identical to $BIN"
+    echo "checks: newc format, only . and ./init, /init executable and byte-identical to $BIN"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

@@ -1,18 +1,25 @@
 #!/bin/sh
 # ARCHITECTURE.md §8: two clean builds on the same host must be bit-identical.
-# Builds twice into separate build directories and compares the binary and the
-# initramfs archive.
+# Builds twice into separate build directories and compares the runtime binary and
+# the initramfs archive.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 1
 
-TMP=build/test/repro
+BUILD=${BUILD:-build}
+case "$BUILD" in
+    /*) ;;
+    *) BUILD="$root/$BUILD" ;;
+esac
+
+TMP=$BUILD/test/repro
 B1=$TMP/b1
 B2=$TMP/b2
-REPORTS=build/reports
-LOGS=build/logs
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
+REPORTS=$BUILD/reports
+LOGS=$BUILD/logs
+NOTES=$TMP/failures
+stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/repro-$stamp.txt"
 log1="$LOGS/repro-b1-$stamp.log"
 log2="$LOGS/repro-b2-$stamp.log"
@@ -21,16 +28,18 @@ failures=0
 mkdir -p "$REPORTS" "$LOGS" || exit 1
 rm -rf "$TMP"
 mkdir -p "$TMP" || exit 1
+: >"$NOTES"
 
 fail() {
     echo "repro-test: FAIL: $*" >&2
+    echo "$*" >>"$NOTES"
     failures=$((failures + 1))
 }
 
-if ! make --no-print-directory BUILD="$root/$B1" all initramfs >"$log1" 2>&1; then
+if ! make --no-print-directory BUILD="$B1" all initramfs >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
-if ! make --no-print-directory BUILD="$root/$B2" all initramfs >"$log2" 2>&1; then
+if ! make --no-print-directory BUILD="$B2" all initramfs >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
@@ -62,6 +71,9 @@ fi
     echo "builds: $B1, $B2"
     echo "checks: slophello and initramfs are byte-identical"
     echo "result: $result"
+    if [ -s "$NOTES" ]; then
+        sed 's/^/failure: /' "$NOTES"
+    fi
     echo "logs: $log1, $log2"
 } >"$report"
 
