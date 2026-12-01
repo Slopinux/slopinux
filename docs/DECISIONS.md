@@ -184,4 +184,34 @@ one and mark the old one `Superseded by D-NNN`.
   namespace's init; the host is not at risk. Replace the fixture with a real test runner
   when one exists.
 
+## D-013 — Single-threaded first-fit heap on brk(2)
+
+- **Date:** 2026-12-01 · **Status:** accepted
+- **Problem:** Stage 2 needs `malloc`/`calloc`/`realloc`/`free`; the kernel offers `brk` and
+  `mmap`.
+- **Options:** a `brk`-based arena; per-allocation `mmap`; a size-class/thread-cache design.
+- **Choice:** one process-wide arena grown with `brk(2)` in 64 KiB chunks, a first-fit free
+  list with 32-byte headers, 16-byte payload alignment, splitting and neighbour coalescing
+  (the tests added with this decision cover split adjacency, odd-size alignment, forced
+  realloc moves and shrinks, zeroing, ENOMEM and coalescing). Memory is never returned to
+  the kernel. `malloc(0)` returns NULL; `free(NULL)` is a no-op; an invalid `free()` is a
+  silent no-op in the default build.
+- **Debug mode:** building `stdlib.c` with `-DSLOP_MALLOC_DEBUG=1` (targets
+  `malloc-debug`, `libc-test-debug`) uses 48-byte headers that also store the exact
+  requested size, so guard canaries cover the alignment slack as well as the bytes past the
+  request. Freed payloads are poisoned, coalescing is skipped so each freed block keeps its
+  poison, and calls scan free blocks for writes. A canary overwrite, a double free, a write
+  into freed memory, a `realloc` of a freed pointer or an invalid free aborts with a
+  diagnostic and status 134. `scripts/tests/malloc-debug-test.sh` proves every case, and the
+  full `libc-test` suite runs against both allocator builds.
+- **Why:** smallest auditable design that satisfies the Stage 2 API, needs one syscall and
+  no address-space layout work, and behaves the same in the host test and in QEMU; the
+  opt-in debug build keeps the default allocator small while making the failure modes
+  testable.
+- **Consequence:** neither mode is thread-safe and the heap never shrinks. The default
+  build has no canaries or poisoning (only the opt-in debug mode detects corruption); a
+  double free after the block has already been reused is still invisible, since a
+  quarantine is not implemented. A size-class/`mmap` allocator with always-on checks is
+  future work once threads or untrusted parsers need it.
+
 

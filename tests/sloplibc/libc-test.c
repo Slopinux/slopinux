@@ -1,14 +1,16 @@
 /*
- * Stage 2 startup and syscall-layer test.
+ * Stage 2 libc test.
  *
- * Runs on the host under a controlled environment and as PID 1 inside QEMU. In both
- * cases it checks argc/argv, environ, the auxv handoff, pid_t and the syscall error
- * range, plus real error paths for write(). As PID 1 it prints "libc-test: PASS" and
- * powers the VM off. Prints the PASS line and exits 0 on the host; harmless.
+ * Runs on the host under a controlled environment and as PID 1 inside QEMU. Checks
+ * startup (argc/argv, environ, auxv), pid_t, the syscall error range, write() error
+ * paths, the memory functions and the heap allocator. As PID 1 it prints
+ * "libc-test: PASS" and powers the VM off. Harmless on the host.
  */
 
 #include <errno.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/reboot.h>
 #include <unistd.h>
 
@@ -93,7 +95,8 @@ int main(int argc, char **argv, char **envp)
                    "argv[1] is the sentinel argument");
         expect(envp != NULL, "envp is present");
         expect(environ == envp, "environ equals envp");
-        expect(env_count == 2, "environment has the two controlled entries");
+        expect(env_count == 2 || env_count == 3,
+               "environment has the two or three controlled entries");
         expect(env_has(envp, "SLOP_TEST_ENV=ok"),
                "environment contains SLOP_TEST_ENV=ok");
         expect(env_has(envp, "SLOP_SECOND=yes"),
@@ -134,6 +137,226 @@ int main(int argc, char **argv, char **envp)
 
     expect(slop_syscall6(999999L, 0, 0, 0, 0, 0, 0) == -ENOSYS,
            "an unknown syscall returns -ENOSYS");
+
+    /* Memory functions. */
+    {
+        char src[8] = "abcdefg";
+        char dst[8];
+        char ov[8] = "abcdefg";
+        int ok;
+
+        expect(memcpy(dst, src, sizeof src) == dst, "memcpy returns dest");
+        expect(memcmp(dst, src, sizeof src) == 0, "memcpy copied every byte");
+        expect(memset(dst, 'z', 4) == dst, "memset returns dest");
+        expect(dst[0] == 'z' && dst[3] == 'z' && dst[4] == 'e',
+               "memset wrote exactly the requested range");
+        expect(memcmp("abc", "abd", 3) < 0, "memcmp orders a smaller byte first");
+        expect(memcmp("abc", "abc", 3) == 0, "memcmp equal buffers");
+        expect(memcmp("abd", "abc", 3) > 0, "memcmp orders a larger byte first");
+        expect(memcmp("abcX", "abcY", 3) == 0, "memcmp stops at count");
+        expect(memcmp("abcX", "abcY", 4) != 0, "memcmp compares the last byte");
+        {
+            const char ma[3] = {'a', '\0', 'b'};
+            const char mb[3] = {'a', '\0', 'c'};
+
+            expect(memcmp(ma, mb, 3) < 0, "memcmp handles embedded NUL bytes");
+        }
+
+        expect(memmove(ov + 2, ov, 5) == ov + 2, "memmove returns dest");
+        expect(memcmp(ov, "ababcde", 8) == 0, "memmove forwards overlap");
+        memmove(ov, ov + 2, 5);
+        expect(memcmp(ov, "abcdede", 8) == 0, "memmove backwards overlap");
+
+        ok = 1;
+        memset(dst, 0, sizeof dst);
+        for (i = 0; i < (int)sizeof dst; i++) {
+            if (dst[i] != 0)
+                ok = 0;
+        }
+        expect(ok, "memset zeroed the whole buffer");
+
+        /* Zero-length calls must not touch the buffer. */
+        memcpy(dst, "abcdefg", 8);
+        expect(memcpy(dst, "ZZZ", 0) == dst && dst[0] == 'a',
+               "memcpy with count 0 changes nothing");
+        expect(memmove(dst, "ZZZ", 0) == dst && dst[0] == 'a',
+               "memmove with count 0 changes nothing");
+        expect(memset(dst, 'q', 0) == dst && dst[0] == 'a',
+               "memset with count 0 changes nothing");
+        expect(memcmp(dst, "ZZZ", 0) == 0, "memcmp with count 0 is equal");
+    }
+
+    /* Heap allocator. */
+    {
+        unsigned char *p;
+        unsigned char *q;
+        unsigned char *r;
+        unsigned char *blocker;
+        int ok;
+
+        /* Splitting a fresh chunk must leave the next payload 96 bytes further on. */
+        p = malloc(64);
+        q = malloc(64);
+        expect(p != NULL && q != NULL, "malloc two small blocks");
+        if (p != NULL && q != NULL) {
+#ifndef SLOP_MALLOC_DEBUG
+            expect(q == p + 96, "split leaves adjacent payloads");
+#endif
+            expect(((unsigned long)q & 15UL) == 0, "split keeps 16-byte alignment");
+            free(p);
+            free(q);
+        }
+
+        /* A blocker after the block forces realloc through malloc + copy + free. */
+        p = malloc(64);
+        blocker = malloc(64);
+        expect(p != NULL && blocker != NULL, "malloc for forced realloc move");
+        if (p != NULL && blocker != NULL) {
+            for (i = 0; i < 64; i++)
+                p[i] = (unsigned char)i;
+            q = realloc(p, 4096);
+            expect(q != NULL && q != p, "realloc moves when the neighbour is used");
+            if (q != NULL) {
+                ok = 1;
+                for (i = 0; i < 64; i++) {
+                    if (q[i] != (unsigned char)i)
+                        ok = 0;
+                }
+                expect(ok, "moving realloc preserves the old bytes");
+                free(q);
+            } else {
+                free(p);
+            }
+            free(blocker);
+        }
+
+        /* Odd sizes split at 16-byte boundaries. */
+        p = malloc(64);
+        q = malloc(17);
+        r = malloc(33);
+        blocker = malloc(49);
+        expect(p != NULL && q != NULL && r != NULL && blocker != NULL,
+               "malloc odd sizes");
+        if (p != NULL && q != NULL && r != NULL && blocker != NULL) {
+            expect(((unsigned long)p & 15UL) == 0, "odd sizes: first aligned");
+            expect(((unsigned long)q & 15UL) == 0, "odd sizes: second aligned");
+            expect(((unsigned long)r & 15UL) == 0, "odd sizes: third aligned");
+            expect(((unsigned long)blocker & 15UL) == 0, "odd sizes: fourth aligned");
+            free(p);
+            free(q);
+            free(r);
+            free(blocker);
+        }
+
+        /* Shrinking in place must keep the pointer and the first bytes. */
+        p = malloc(4096);
+        expect(p != NULL, "malloc for realloc shrink");
+        if (p != NULL) {
+            for (i = 0; i < 32; i++)
+                p[i] = (unsigned char)i;
+            q = realloc(p, 32);
+            expect(q == p, "realloc shrinks in place");
+            if (q != NULL) {
+                ok = 1;
+                for (i = 0; i < 32; i++) {
+                    if (q[i] != (unsigned char)i)
+                        ok = 0;
+                }
+                expect(ok, "shrinking realloc preserves the bytes");
+                free(q);
+            }
+        }
+
+        p = malloc(64);
+        expect(p != NULL, "malloc returns memory");
+        if (p != NULL) {
+            expect(((unsigned long)p & 15UL) == 0, "malloc is 16-byte aligned");
+            for (i = 0; i < 64; i++)
+                p[i] = (unsigned char)i;
+            free(p);
+        }
+        free(NULL);
+        expect(malloc(0) == NULL, "malloc(0) returns NULL");
+
+        p = calloc(16, 8);
+        expect(p != NULL, "calloc returns memory");
+        if (p != NULL) {
+            ok = 1;
+            for (i = 0; i < 128; i++) {
+                if (p[i] != 0)
+                    ok = 0;
+            }
+            expect(ok, "calloc zeroes the allocation");
+            free(p);
+        }
+
+        errno = 0;
+        p = malloc((size_t)-1);
+        expect(p == NULL, "a SIZE_MAX malloc fails");
+        expect(errno == ENOMEM, "a SIZE_MAX malloc sets ENOMEM");
+
+        errno = 0;
+        p = malloc((size_t)-1 / 2); /* PTRDIFF_MAX: must not crash */
+        expect(p == NULL, "a PTRDIFF_MAX malloc fails");
+        expect(errno == ENOMEM, "a PTRDIFF_MAX malloc sets ENOMEM");
+
+        errno = 0;
+        p = malloc((size_t)-1 - 4095);
+        expect(p == NULL, "a near-SIZE_MAX malloc fails");
+        expect(errno == ENOMEM, "a near-SIZE_MAX malloc sets ENOMEM");
+
+        errno = 0;
+        p = malloc(0xFFFFFFFFFFFFEFE0UL); /* old signed-overflow crash */
+        expect(p == NULL, "a wrapping-size malloc fails");
+        expect(errno == ENOMEM, "a wrapping-size malloc sets ENOMEM");
+
+        errno = 0;
+        p = calloc((size_t)-1, 2);
+        expect(p == NULL, "calloc overflow fails");
+        expect(errno == ENOMEM, "calloc overflow sets ENOMEM");
+
+        /* 4 * ((SIZE_MAX / 4) + 1) wraps to zero; without the check malloc(0)
+         * would return NULL without setting ENOMEM. */
+        errno = 0;
+        p = calloc(4, (size_t)-1 / 4 + 1);
+        expect(p == NULL, "calloc wrapping product fails");
+        expect(errno == ENOMEM, "calloc wrapping product sets ENOMEM");
+
+        p = realloc(NULL, 16);
+        expect(p != NULL, "realloc(NULL, n) allocates");
+        if (p != NULL)
+            free(p);
+        p = malloc(16);
+        expect(p != NULL, "malloc for realloc(p, 0)");
+        if (p != NULL)
+            expect(realloc(p, 0) == NULL, "realloc(p, 0) returns NULL");
+
+        /* Two adjacent 4 KiB blocks, freed together, must satisfy a 6 KiB request.
+         * The debug allocator deliberately does not coalesce, so this is default-only. */
+#ifndef SLOP_MALLOC_DEBUG
+        p = malloc(4096);
+        q = malloc(4096);
+        expect(p != NULL && q != NULL, "malloc two large blocks");
+        if (p != NULL && q != NULL) {
+            free(p);
+            free(q);
+            r = malloc(6000);
+            expect(r == p, "free coalesces adjacent blocks");
+            if (r != NULL)
+                free(r);
+        }
+#endif
+
+        /* Run under a low RLIMIT_AS by the test script, so brk(2) really fails. */
+        if (env_has(envp, "SLOP_TEST_MALLOC_LIMIT=1")) {
+            errno = 0;
+            p = malloc(64UL * 1024UL * 1024UL);
+            expect(p == NULL, "malloc fails when brk is limited");
+            expect(errno == ENOMEM, "a limited malloc sets ENOMEM");
+            if (p != NULL)
+                free(p);
+        }
+    }
 
     if (failures != 0) {
         if (is_init)

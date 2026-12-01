@@ -7,6 +7,8 @@ extern int errno;
 
 /* Errno values used so far (more arrive with the functions that need them). */
 #define EBADF  9
+#define ENOMEM 12
+#define EINVAL 22
 #define ENOSYS 38
 
 #endif

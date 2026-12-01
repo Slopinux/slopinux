@@ -12,6 +12,7 @@
  */
 
 #define SLOP_SYS_write      1L
+#define SLOP_SYS_brk        12L
 #define SLOP_SYS_getpid     39L
 #define SLOP_SYS_reboot     169L
 #define SLOP_SYS_exit_group 231L

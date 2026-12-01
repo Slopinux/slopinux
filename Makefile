@@ -48,11 +48,17 @@ PROBE      := $(BIN)/toolchain-probe
 PROBE_OBJS := $(OBJ)/toolchain-probe/start.o $(OBJ)/toolchain-probe/probe.o
 
 SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
-SLOPLIBC_OBJS  := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
-                  $(OBJ)/sloplibc/src/errno.o \
-                  $(OBJ)/sloplibc/src/startup.o \
-                  $(OBJ)/sloplibc/src/unistd.o
-SLOPLIBC_LIB   := $(LIBDIR)/libsloplibc.a
+SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
+                        $(OBJ)/sloplibc/src/errno.o \
+                        $(OBJ)/sloplibc/src/startup.o \
+                        $(OBJ)/sloplibc/src/string.o \
+                        $(OBJ)/sloplibc/src/unistd.o
+SLOPLIBC_STDLIB       := $(OBJ)/sloplibc/src/stdlib.o
+SLOPLIBC_OBJS         := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_STDLIB)
+SLOPLIBC_DEBUG_STDLIB := $(OBJ)/sloplibc/src/stdlib-debug.o
+SLOPLIBC_DEBUG_OBJS   := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_DEBUG_STDLIB)
+SLOPLIBC_LIB          := $(LIBDIR)/libsloplibc.a
+SLOPLIBC_DEBUG_LIB    := $(LIBDIR)/libsloplibc-debug.a
 
 SLOPHELLO       := $(BIN)/slophello
 SLOPHELLO_OBJ   := $(OBJ)/slophello/slophello.o
@@ -62,13 +68,22 @@ LIBC_TEST       := $(BIN)/libc-test
 LIBC_TEST_OBJ   := $(OBJ)/tests/sloplibc/libc-test.o
 LIBC_TEST_AUDIT := $(BUILD)/.audit-libc-test
 
+LIBC_TEST_DEBUG       := $(BIN)/libc-test-debug
+LIBC_TEST_DEBUG_OBJ   := $(OBJ)/tests/sloplibc/libc-test-debug.o
+LIBC_TEST_DEBUG_AUDIT := $(BUILD)/.audit-libc-test-debug
+
+MALLOC_DEBUG       := $(BIN)/malloc-debug
+MALLOC_DEBUG_OBJ   := $(OBJ)/tests/sloplibc/malloc-debug.o
+MALLOC_DEBUG_AUDIT := $(BUILD)/.audit-malloc-debug
+
 INITRAMFS            := $(BUILD)/slopinux-initramfs.cpio
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 
 .PHONY: all check check-env toolchain-check audit-slophello slophello-test \
-        libc-test-run analyze analyze-test initramfs initramfs-test \
-        libc-test-initramfs repro-check run run-test run-test-libc run-tests clean
+        libc-test-run libc-test-debug malloc-debug malloc-debug-run analyze analyze-test \
+        initramfs initramfs-test libc-test-initramfs repro-check run run-test \
+        run-test-libc run-tests clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT)
 
@@ -90,6 +105,17 @@ $(SLOPLIBC_LIB): $(SLOPLIBC_OBJS)
 	@rm -f $@
 	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc.log \
 	    $(AR) rcs $@ $(SLOPLIBC_OBJS)
+
+$(SLOPLIBC_DEBUG_STDLIB): sloplibc/src/stdlib.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-stdlib-debug.o.log \
+	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -c -o $@ $<
+
+$(SLOPLIBC_DEBUG_LIB): $(SLOPLIBC_DEBUG_OBJS)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc-debug.log \
+	    $(AR) rcs $@ $(SLOPLIBC_DEBUG_OBJS)
 
 # ---------------------------------------------------------------------------
 # slophello
@@ -133,8 +159,52 @@ $(LIBC_TEST_AUDIT): $(LIBC_TEST)
 	@touch $@
 	@echo "libc-test: audited"
 
-libc-test-run: $(LIBC_TEST_AUDIT)
+libc-test-run: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/libc-test.sh
+
+$(LIBC_TEST_DEBUG_OBJ): tests/sloplibc/libc-test.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-libc-test-debug.o.log \
+	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -c -o $@ $<
+
+$(LIBC_TEST_DEBUG): $(LIBC_TEST_DEBUG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-libc-test-debug.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(LIBC_TEST_DEBUG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
+
+$(LIBC_TEST_DEBUG_AUDIT): $(LIBC_TEST_DEBUG)
+	@$(BUILD_STEP) $(LOGS)/audit-libc-test-debug.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(LIBC_TEST_DEBUG).map \
+	    $(LIBC_TEST_DEBUG)
+	@touch $@
+	@echo "libc-test-debug: audited"
+
+# Allocator debug mode (criterion 5b).
+
+$(MALLOC_DEBUG_OBJ): tests/sloplibc/malloc-debug.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-malloc-debug.o.log \
+	    $(CC) $(CFLAGS) -Isloplibc/src -c -o $@ $<
+
+$(MALLOC_DEBUG): $(MALLOC_DEBUG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-malloc-debug.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(MALLOC_DEBUG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
+
+$(MALLOC_DEBUG_AUDIT): $(MALLOC_DEBUG)
+	@$(BUILD_STEP) $(LOGS)/audit-malloc-debug.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(MALLOC_DEBUG).map $(MALLOC_DEBUG)
+	@touch $@
+	@echo "malloc-debug: audited"
+
+malloc-debug-run: $(MALLOC_DEBUG_AUDIT)
+	@BUILD="$(BUILD)" scripts/tests/malloc-debug-test.sh
+
+libc-test-debug: $(LIBC_TEST_DEBUG_AUDIT)
+
+malloc-debug: $(MALLOC_DEBUG_AUDIT)
 
 # ---------------------------------------------------------------------------
 # Stage 0 toolchain probe (kept as a regression check for the flags)
@@ -214,8 +284,8 @@ analyze-test:
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" \
 	    scripts/tests/analyze-test.sh
 
-check: check-env all toolchain-check slophello-test libc-test-run analyze \
-       analyze-test libc-test-initramfs initramfs-test repro-check
+check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
+       analyze analyze-test libc-test-initramfs initramfs-test repro-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
 	@echo "check: PASS"
 
@@ -227,5 +297,7 @@ clean:
 	find scripts -type d -name __pycache__ -prune -exec rm -rf {} +
 
 # Header dependencies generated by -MMD.
--include $(SLOPLIBC_OBJS:.o=.d) $(SLOPLIBC_START:.o=.d) \
-         $(SLOPHELLO_OBJ:.o=.d) $(LIBC_TEST_OBJ:.o=.d) $(PROBE_OBJS:.o=.d)
+-include $(SLOPLIBC_OBJS:.o=.d) $(SLOPLIBC_DEBUG_STDLIB:.o=.d) \
+         $(SLOPLIBC_START:.o=.d) $(SLOPHELLO_OBJ:.o=.d) \
+         $(LIBC_TEST_OBJ:.o=.d) $(LIBC_TEST_DEBUG_OBJ:.o=.d) \
+         $(MALLOC_DEBUG_OBJ:.o=.d) $(PROBE_OBJS:.o=.d)
