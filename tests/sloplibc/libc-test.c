@@ -1,14 +1,16 @@
 /*
- * Stage 2 startup and syscall-layer test.
+ * Stage 2 libc test.
  *
- * Runs on the host under a controlled environment and as PID 1 inside QEMU. In both
- * cases it checks argc/argv, environ, the auxv handoff, pid_t and the syscall error
- * range, plus real error paths for write(). As PID 1 it prints "libc-test: PASS" and
- * powers the VM off. Prints the PASS line and exits 0 on the host; harmless.
+ * Runs on the host under a controlled environment and as PID 1 inside QEMU. Checks
+ * startup (argc/argv, environ, auxv), pid_t, the syscall error range, write() error
+ * paths, the memory functions and the heap allocator. As PID 1 it prints
+ * "libc-test: PASS" and powers the VM off. Harmless on the host.
  */
 
 #include <errno.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/reboot.h>
 #include <unistd.h>
 
@@ -134,6 +136,113 @@ int main(int argc, char **argv, char **envp)
 
     expect(slop_syscall6(999999L, 0, 0, 0, 0, 0, 0) == -ENOSYS,
            "an unknown syscall returns -ENOSYS");
+
+    /* Memory functions. */
+    {
+        char src[8] = "abcdefg";
+        char dst[8];
+        char ov[8] = "abcdefg";
+        int ok;
+
+        expect(memcpy(dst, src, sizeof src) == dst, "memcpy returns dest");
+        expect(memcmp(dst, src, sizeof src) == 0, "memcpy copied every byte");
+        expect(memset(dst, 'z', 4) == dst, "memset returns dest");
+        expect(dst[0] == 'z' && dst[3] == 'z' && dst[4] == 'e',
+               "memset wrote exactly the requested range");
+        expect(memcmp("abc", "abd", 3) < 0, "memcmp orders a smaller byte first");
+        expect(memcmp("abc", "abc", 3) == 0, "memcmp equal buffers");
+        expect(memcmp("abd", "abc", 3) > 0, "memcmp orders a larger byte first");
+
+        expect(memmove(ov + 2, ov, 5) == ov + 2, "memmove returns dest");
+        expect(memcmp(ov, "ababcde", 8) == 0, "memmove forwards overlap");
+        memmove(ov, ov + 2, 5);
+        expect(memcmp(ov, "abcdede", 8) == 0, "memmove backwards overlap");
+
+        ok = 1;
+        memset(dst, 0, sizeof dst);
+        for (i = 0; i < (int)sizeof dst; i++) {
+            if (dst[i] != 0)
+                ok = 0;
+        }
+        expect(ok, "memset zeroed the whole buffer");
+    }
+
+    /* Heap allocator. */
+    {
+        unsigned char *p;
+        unsigned char *q;
+        unsigned char *r;
+        int ok;
+
+        p = malloc(64);
+        expect(p != NULL, "malloc returns memory");
+        if (p != NULL) {
+            expect(((unsigned long)p & 15UL) == 0, "malloc is 16-byte aligned");
+            for (i = 0; i < 64; i++)
+                p[i] = (unsigned char)i;
+            free(p);
+        }
+        free(NULL);
+        expect(malloc(0) == NULL, "malloc(0) returns NULL");
+
+        p = calloc(16, 8);
+        expect(p != NULL, "calloc returns memory");
+        if (p != NULL) {
+            ok = 1;
+            for (i = 0; i < 128; i++) {
+                if (p[i] != 0)
+                    ok = 0;
+            }
+            expect(ok, "calloc zeroes the allocation");
+            free(p);
+        }
+
+        errno = 0;
+        p = malloc((size_t)-1);
+        expect(p == NULL, "an impossible malloc fails");
+        expect(errno == ENOMEM, "an impossible malloc sets ENOMEM");
+
+        p = malloc(32);
+        expect(p != NULL, "malloc for realloc");
+        if (p != NULL) {
+            for (i = 0; i < 32; i++)
+                p[i] = (unsigned char)i;
+            q = realloc(p, 128);
+            expect(q != NULL, "realloc grows the block");
+            if (q != NULL) {
+                ok = 1;
+                for (i = 0; i < 32; i++) {
+                    if (q[i] != (unsigned char)i)
+                        ok = 0;
+                }
+                expect(ok, "realloc preserves the old bytes");
+                free(q);
+            } else {
+                free(p);
+            }
+        }
+        p = realloc(NULL, 16);
+        expect(p != NULL, "realloc(NULL, n) allocates");
+        if (p != NULL)
+            free(p);
+        p = malloc(16);
+        expect(p != NULL, "malloc for realloc(p, 0)");
+        if (p != NULL)
+            expect(realloc(p, 0) == NULL, "realloc(p, 0) returns NULL");
+
+        /* Two adjacent 4 KiB blocks, freed together, must satisfy a 6 KiB request. */
+        p = malloc(4096);
+        q = malloc(4096);
+        expect(p != NULL && q != NULL, "malloc two large blocks");
+        if (p != NULL && q != NULL) {
+            free(p);
+            free(q);
+            r = malloc(6000);
+            expect(r == p, "free coalesces adjacent blocks");
+            if (r != NULL)
+                free(r);
+        }
+    }
 
     if (failures != 0) {
         if (is_init)

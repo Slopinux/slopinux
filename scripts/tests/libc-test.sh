@@ -71,7 +71,7 @@ fi
     echo "test: sloplibc startup and syscall layer"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: argc/argv count for 1, 2 and 4 arguments, envp/environ, auxv, pid_t, syscall error range, write EBADF"
+    echo "checks: argc/argv count for 1, 2 and 4 arguments, envp/environ, auxv, pid_t, syscall error range, write EBADF, memory functions, malloc/calloc/realloc/free"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
@@ -80,5 +80,5 @@ if [ "$failures" -ne 0 ]; then
     echo "libc-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "libc-test: PASS (startup, environ, auxv and syscall errors); report: $report"
+echo "libc-test: PASS (startup, environ, auxv, syscalls, memory and heap); report: $report"
 exit 0

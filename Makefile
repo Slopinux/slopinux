@@ -51,6 +51,8 @@ SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
 SLOPLIBC_OBJS  := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                   $(OBJ)/sloplibc/src/errno.o \
                   $(OBJ)/sloplibc/src/startup.o \
+                  $(OBJ)/sloplibc/src/stdlib.o \
+                  $(OBJ)/sloplibc/src/string.o \
                   $(OBJ)/sloplibc/src/unistd.o
 SLOPLIBC_LIB   := $(LIBDIR)/libsloplibc.a
 
