@@ -29,6 +29,7 @@ mkdir -p "$REPORTS" "$LOGS" "$OUT" || exit 1
 # Discover every C source in the repository, excluding build output, VCS data and
 # fetched external sources. A new top-level component must never be skipped because
 # nobody edited a list here. ANALYZE_ROOTS overrides discovery for the self-test.
+search_desc=${ANALYZE_ROOTS:-the repository}
 if [ -n "${ANALYZE_ROOTS:-}" ]; then
     # shellcheck disable=SC2086
     sources=$(find $ANALYZE_ROOTS -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
@@ -39,12 +40,12 @@ else
 fi
 
 if [ -z "$sources" ]; then
-    echo "analyze: FAIL: no C sources found under: $ROOTS" >&2
+    echo "analyze: FAIL: no C sources found under: $search_desc" >&2
     {
         echo "test: GCC -fanalyzer static analysis"
         echo "when: $stamp"
         echo "result: FAIL"
-        echo "reason: no C sources found under: $ROOTS"
+        echo "reason: no C sources found under: $search_desc"
     } >"$report"
     exit 1
 fi

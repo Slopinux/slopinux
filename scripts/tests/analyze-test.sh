@@ -5,6 +5,8 @@
 #    and the log must name the file and the analyzer warning.
 # 2. A copy of the tracked tree with a new top-level component (slopfoo/bad.c) must
 #    also be discovered by the default whole-repository search and rejected.
+# 3. A root with no C sources must fail cleanly: a named reason, a written report and
+#    no shell error.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -81,6 +83,27 @@ else
     fi
 fi
 
+# 3. No sources: a clean failure with a reason and a report, not a shell error.
+EMPTY=$BUILD/test/analyze-empty
+empty_log="$LOGS/analyze-test-empty-$stamp.log"
+rm -rf "$EMPTY"
+mkdir -p "$EMPTY/src" || exit 1
+if ANALYZE_ROOTS="$EMPTY/src" BUILD="$EMPTY/build" CC="$CC" CFLAGS="$CFLAGS" \
+        scripts/analyze.sh >"$empty_log" 2>&1; then
+    fail "analyze accepted a root with no C sources"
+else
+    if ! grep -q 'analyze: FAIL: no C sources found under: ' "$empty_log"; then
+        fail "empty-root failure does not give the no-sources reason"
+    fi
+    if grep -q 'unbound variable\|parameter not set' "$empty_log"; then
+        fail "empty-root failure is a shell error"
+    fi
+    empty_report=$(grep -l 'reason: no C sources found' "$EMPTY"/build/reports/analyze-*.txt 2>/dev/null)
+    if [ -z "$empty_report" ]; then
+        fail "empty-root failure wrote no report"
+    fi
+fi
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -92,14 +115,14 @@ fi
     echo "when: $stamp"
     echo "scratch root: $TMP"
     echo "copied tree: $TREE (with slopfoo/bad.c)"
-    echo "checks: known bad sources are discovered and rejected by both roots"
+    echo "checks: known bad sources are discovered and rejected by both roots; an empty root fails cleanly"
     echo "result: $result"
-    echo "logs: $log, $tree_log"
+    echo "logs: $log, $tree_log, $empty_log"
 } >"$report"
 
 if [ "$failures" -ne 0 ]; then
     echo "analyze-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "analyze-test: PASS (scratch and whole-tree discovery); report: $report"
+echo "analyze-test: PASS (scratch, whole-tree and empty-root cases); report: $report"
 exit 0
