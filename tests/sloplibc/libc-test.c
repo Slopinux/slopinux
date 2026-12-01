@@ -1,9 +1,10 @@
 /*
- * Stage 2 startup and syscall-layer test (host-run, harmless).
+ * Stage 2 startup and syscall-layer test.
  *
- * Checks argc/argv, envp/environ, the auxv handoff, pid_t and the syscall error
- * range, plus real error paths for write(). Prints "libc-test: PASS" and exits 0
- * when everything holds.
+ * Runs on the host under a controlled environment and as PID 1 inside QEMU. In both
+ * cases it checks argc/argv, environ, the auxv handoff, pid_t and the syscall error
+ * range, plus real error paths for write(). As PID 1 it prints "libc-test: PASS" and
+ * powers the VM off. Prints the PASS line and exits 0 on the host; harmless.
  */
 
 #include <errno.h>

@@ -193,8 +193,8 @@ with an original `_start`; `build/bin/slophello` is the first runtime binary; `m
 initramfs` writes an uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only
 file is `/init`; `scripts/run-qemu.sh` boots it and writes `build/reports/qemu-test-*.txt`.
 `make check` runs the host suites (each writes a report), builds twice through
-`scripts/tests/repro-test.sh` with different `BUILD=` directories and compares slophello and
-the initramfs byte for byte.
+`scripts/tests/repro-test.sh` with different `BUILD=` directories and compares both
+runtime binaries (slophello, libc-test) and both initramfs archives byte for byte.
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.

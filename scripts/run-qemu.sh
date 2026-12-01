@@ -91,10 +91,10 @@ else
         -append "console=ttyS0 panic=1" >"$log" 2>&1
     qemu_status=$?
 
-    banner_lines=$(grep -cF "$BANNER" "$log")
-    panic_lines=$(grep -cF "Kernel panic" "$log")
-    powerdown_lines=$(grep -cF "reboot: Power down" "$log")
-    restart_lines=$(grep -cF "reboot: Restarting system" "$log")
+    banner_lines=$(grep -cF -- "$BANNER" "$log")
+    panic_lines=$(grep -cF -- "Kernel panic" "$log")
+    powerdown_lines=$(grep -cF -- "reboot: Power down" "$log")
+    restart_lines=$(grep -cF -- "reboot: Restarting system" "$log")
 
     if ! is_uint "$qemu_status" || ! is_uint "$banner_lines" ||
        ! is_uint "$panic_lines" || ! is_uint "$powerdown_lines" ||

@@ -149,17 +149,37 @@ one and mark the old one `Superseded by D-NNN`.
 - **Choice:** uncompressed newc cpio assembled with
   `touch -d @0` on every rootfs entry (mtimes), then
   `find . -print0 | LC_ALL=C sort -z | cpio --null -o --format=newc --owner=0:0
-  --reproducible`, containing only `/init` (slophello) for now. `SOURCE_DATE_EPOCH`
-  defaults to 0. `cpio` is a build-time dependency listed in DEPENDENCIES.md.
+  --reproducible`, one file per archive (`/init`): slophello for the boot image and
+  libc-test for the QEMU libc suite. Rootfs modes are fixed at 0755 so the caller's
+  umask cannot change the archive. `SOURCE_DATE_EPOCH` defaults to 0. `cpio` is a
+  build-time dependency listed in DEPENDENCIES.md.
 - **Why:** newc support is built into the kernel whenever `CONFIG_BLK_DEV_INITRD` is set
   (proven by the Stage 1 boot); `--reproducible` normalizes device numbers, inode numbers
   and link counts, and the explicit `touch` fixes mtimes, which cpio does **not** normalize;
   GNU cpio avoids maintaining a writer before the format needs more.
-- **Evidence:** `scripts/tests/initramfs-test.sh` lists the archive and compares `/init`
-  with the built binary; `scripts/tests/repro-test.sh` builds twice into different `BUILD=`
-  directories and compares both slophello and the archive byte for byte.
+- **Evidence:** `scripts/tests/initramfs-test.sh` lists both archives, checks the newc
+  magic, the executable mode and compares each `/init` with its built binary;
+  `scripts/tests/repro-test.sh` builds twice into different `BUILD=` directories and
+  compares both binaries and both archives byte for byte.
 - **Consequence:** compression and ownership/path policy beyond `SOURCE_DATE_EPOCH` and
   `--reproducible` are deferred until an image needs them; switching to a Slopinux writer
   later replaces the tool, not the archive format.
+
+## D-012 — libc-test doubles as the PID 1 QEMU fixture
+
+- **Date:** 2026-12-01 · **Status:** accepted
+- **Problem:** Stage 2 needs libc unit/error tests inside QEMU, but the image runs a single
+  `/init` and there is no shell, test runner or exec wrapper yet.
+- **Options:** a separate test init that runs the suite (needs exec or a link at build time);
+  embedding a runner in the image; or letting the test binary detect PID 1.
+- **Choice:** `libc-test` checks `getpid() == 1`; as PID 1 it skips the host-only sentinel
+  and exact-environment assertions, keeps the argv/environ/auxv/syscall checks, prints
+  `libc-test: PASS` and powers the VM off through `reboot(2)`. Failures also power off, so
+  the QEMU runner fails on the missing PASS banner instead of a kernel panic.
+- **Why:** smallest design that gives real in-VM coverage without a new component; the same
+  binary stays harmless and audited on the host.
+- **Consequence:** the heuristic would misfire if the binary were PID 1 inside a host PID
+  namespace (it would attempt `reboot(2)`); only the test harness runs it that way. Replace
+  it with a real test runner when one exists.
 
 

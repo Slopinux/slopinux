@@ -28,6 +28,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make check` — audit + unit + error-path tests that are safe on the host. It also runs
   GCC `-fanalyzer` over every C source (`scripts/analyze.sh`).
 - `make run-test` — boots the image in QEMU and runs the system tests over serial.
+- `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
+  inside QEMU.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Stage 1 #3: the initramfs contains exactly /. and /init, and /init is slophello.
+# Stage 1 #3 / Stage 2 #2: initramfs archives contain exactly /init, which must be
+# byte-identical to the expected binary. Checks every archive the build produces.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -11,8 +12,6 @@ case "$BUILD" in
     *) BUILD="$root/$BUILD" ;;
 esac
 
-ARCHIVE=$BUILD/slopinux-initramfs.cpio
-BIN=$BUILD/bin/slophello
 TMP=$BUILD/test/initramfs
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
@@ -20,6 +19,7 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/initramfs-$stamp.txt"
 log="$LOGS/initramfs-test-$stamp.log"
 failures=0
+cases=0
 
 mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
 : >"$log"
@@ -30,43 +30,54 @@ fail() {
     failures=$((failures + 1))
 }
 
-if [ ! -f "$ARCHIVE" ]; then
-    fail "$ARCHIVE is missing; run make initramfs first"
-else
-    if [ "$(head -c 6 "$ARCHIVE")" != "070701" ]; then
-        fail "$ARCHIVE does not start with the newc magic 070701"
+# check_archive <name> <archive> <binary>
+check_archive() {
+    name=$1
+    archive=$2
+    binary=$3
+    work=$TMP/$name
+    list=$work.list
+    extract=$work.root
+    cases=$((cases + 1))
+
+    if [ ! -f "$archive" ]; then
+        fail "$name: $archive is missing; run make initramfs/libc-test-initramfs first"
+        return
+    fi
+    if [ "$(head -c 6 "$archive")" != "070701" ]; then
+        fail "$name: $archive does not start with the newc magic 070701"
+    fi
+    if ! cpio -it --quiet <"$archive" >"$list" 2>>"$log"; then
+        fail "$name: cannot list $archive"
+        return
     fi
 
-    if cpio -it --quiet <"$ARCHIVE" >"$TMP/list" 2>>"$log"; then
-        echo "contents:" >>"$log"
-        sed 's/^/    /' "$TMP/list" >>"$log"
-    else
-        fail "cannot list $ARCHIVE"
+    if ! grep -qx '\./init' "$list" && ! grep -qx 'init' "$list"; then
+        fail "$name: archive has no /init"
     fi
 
-    if ! grep -qx '\./init' "$TMP/list" && ! grep -qx 'init' "$TMP/list"; then
-        fail "archive has no /init"
-    fi
-
-    unexpected=$(grep -vE '^(\.|\./init|init)$' "$TMP/list")
+    unexpected=$(grep -vE '^(\.|\./init|init)$' "$list")
     if [ -n "$unexpected" ]; then
-        fail "unexpected archive members: $(echo "$unexpected" | tr '\n' ' ')"
+        fail "$name: unexpected archive members: $(echo "$unexpected" | tr '\n' ' ')"
     fi
 
-    rm -rf "$TMP/root"
-    mkdir -p "$TMP/root"
-    if (cd "$TMP/root" && cpio -id --quiet <"$ARCHIVE") 2>>"$log"; then
-        if [ ! -f "$TMP/root/init" ]; then
-            fail "extracted archive has no init file"
-        elif [ ! -x "$TMP/root/init" ]; then
-            fail "extracted /init is not executable"
-        elif ! cmp -s "$TMP/root/init" "$BIN"; then
-            fail "archive /init differs from $BIN"
+    rm -rf "$extract"
+    mkdir -p "$extract"
+    if (cd "$extract" && cpio -id --quiet <"$archive") 2>>"$log"; then
+        if [ ! -f "$extract/init" ]; then
+            fail "$name: extracted archive has no init file"
+        elif [ ! -x "$extract/init" ]; then
+            fail "$name: extracted /init is not executable"
+        elif ! cmp -s "$extract/init" "$binary"; then
+            fail "$name: archive /init differs from $binary"
         fi
     else
-        fail "cannot extract $ARCHIVE"
+        fail "$name: cannot extract $archive"
     fi
-fi
+}
+
+check_archive slophello "$BUILD/slopinux-initramfs.cpio" "$BUILD/bin/slophello"
+check_archive libc-test "$BUILD/sloplibc-test-initramfs.cpio" "$BUILD/bin/libc-test"
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -77,15 +88,15 @@ fi
 {
     echo "test: initramfs contents"
     echo "when: $stamp"
-    echo "archive: $ARCHIVE"
-    echo "checks: newc format, only . and ./init, /init executable and byte-identical to $BIN"
+    echo "archives: slophello, libc-test"
+    echo "checks: newc format, only . and ./init, /init executable and byte-identical"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
 
 if [ "$failures" -ne 0 ]; then
-    echo "initramfs-test: FAIL ($failures problem(s)); report: $report" >&2
+    echo "initramfs-test: FAIL ($failures problem(s) in $cases archive(s)); report: $report" >&2
     exit 1
 fi
-echo "initramfs-test: PASS (/init is slophello, no extra files); report: $report"
+echo "initramfs-test: PASS ($cases archives: /init is the expected binary); report: $report"
 exit 0

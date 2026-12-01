@@ -14,14 +14,40 @@ binary=$1
 archive=$2
 rootfs=$3
 
+case "$rootfs" in
+    ""|"/"|"."|"..")
+        echo "make-initramfs: refusing unsafe rootfs path: '$rootfs'" >&2
+        exit 2
+        ;;
+esac
+case "/$rootfs/" in
+    */build/*) ;;
+    *)
+        echo "make-initramfs: rootfs must be under a build/ directory: '$rootfs'" >&2
+        exit 2
+        ;;
+esac
+if [ ! -f "$binary" ]; then
+    echo "make-initramfs: binary not found: $binary" >&2
+    exit 2
+fi
+
+work="$archive.tmp.$$"
+list="$work.list"
+sorted="$work.sorted"
+trap 'rm -rf "$work" "$list" "$sorted"' 0
+
 rm -rf "$rootfs"
 mkdir -p "$rootfs"
 cp "$binary" "$rootfs/init"
+chmod 0755 "$rootfs" "$rootfs/init"
 find "$rootfs" -exec touch -d "@${SOURCE_DATE_EPOCH:-0}" {} +
 
-tmp="$archive.tmp"
-trap 'rm -f "$tmp"' EXIT
-(cd "$rootfs" && find . -print0 | LC_ALL=C sort -z | \
-    cpio --null -o --format=newc --owner=0:0 --reproducible --quiet) >"$tmp"
-mv "$tmp" "$archive"
-trap - EXIT
+# Check every stage: a failing find or sort must not leave a valid-looking archive.
+(cd "$rootfs" && find . -print0) >"$list"
+LC_ALL=C sort -z "$list" >"$sorted"
+(cd "$rootfs" && cpio --null -o --format=newc --owner=0:0 --reproducible --quiet) \
+    <"$sorted" >"$work"
+mv "$work" "$archive"
+trap - 0
+rm -f "$list" "$sorted"

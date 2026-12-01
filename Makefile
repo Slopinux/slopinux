@@ -114,7 +114,7 @@ $(SLOPHELLO_AUDIT): $(SLOPHELLO)
 audit-slophello: $(SLOPHELLO_AUDIT)
 
 # ---------------------------------------------------------------------------
-# sloplibc startup/syscall test (host-run fixture)
+# sloplibc startup/syscall test (host and QEMU fixture)
 
 $(LIBC_TEST_OBJ): tests/sloplibc/libc-test.c
 	@mkdir -p $(dir $@)
@@ -165,14 +165,14 @@ toolchain-check: $(PROBE)
 
 initramfs: $(INITRAMFS)
 
-$(INITRAMFS): $(SLOPHELLO_AUDIT)
+$(INITRAMFS): $(SLOPHELLO_AUDIT) scripts/make-initramfs.sh
 	@$(BUILD_STEP) $(LOGS)/initramfs-slophello.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
 	    scripts/make-initramfs.sh $(SLOPHELLO) $@ $(ROOTFS)
 
 libc-test-initramfs: $(LIBC_TEST_INITRAMFS)
 
-$(LIBC_TEST_INITRAMFS): $(LIBC_TEST_AUDIT)
+$(LIBC_TEST_INITRAMFS): $(LIBC_TEST_AUDIT) scripts/make-initramfs.sh
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
 	    scripts/make-initramfs.sh $(LIBC_TEST) $@ $(ROOTFS_TEST)
@@ -196,7 +196,7 @@ run-test-libc: $(LIBC_TEST_INITRAMFS)
 slophello-test: $(SLOPHELLO)
 	@BUILD="$(BUILD)" scripts/tests/slophello-test.sh
 
-initramfs-test: $(INITRAMFS)
+initramfs-test: $(INITRAMFS) $(LIBC_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" scripts/tests/initramfs-test.sh
 
 repro-check:
@@ -210,7 +210,7 @@ analyze-test:
 	    scripts/tests/analyze-test.sh
 
 check: check-env all toolchain-check slophello-test libc-test-run analyze \
-       analyze-test initramfs-test repro-check
+       analyze-test libc-test-initramfs initramfs-test repro-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
 	@echo "check: PASS"
 

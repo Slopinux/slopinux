@@ -36,28 +36,34 @@ fail() {
     failures=$((failures + 1))
 }
 
-if ! make --no-print-directory BUILD="$B1" all initramfs >"$log1" 2>&1; then
+if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
+        >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
-if ! make --no-print-directory BUILD="$B2" all initramfs >"$log2" 2>&1; then
+if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
+        >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
-if [ -f "$B1/bin/slophello" ] && [ -f "$B2/bin/slophello" ]; then
-    if ! cmp -s "$B1/bin/slophello" "$B2/bin/slophello"; then
-        fail "two clean builds produced different slophello binaries"
+compare_pair() {
+    name=$1
+    first=$2
+    second=$3
+    if [ -f "$first" ] && [ -f "$second" ]; then
+        if ! cmp -s "$first" "$second"; then
+            fail "two clean builds produced different $name"
+        fi
+    else
+        fail "a clean build did not produce $name"
     fi
-else
-    fail "a clean build did not produce slophello"
-fi
+}
 
-if [ -f "$B1/slopinux-initramfs.cpio" ] && [ -f "$B2/slopinux-initramfs.cpio" ]; then
-    if ! cmp -s "$B1/slopinux-initramfs.cpio" "$B2/slopinux-initramfs.cpio"; then
-        fail "two clean builds produced different initramfs archives"
-    fi
-else
-    fail "a clean build did not produce the initramfs"
-fi
+compare_pair "slophello" "$B1/bin/slophello" "$B2/bin/slophello"
+compare_pair "libc-test" "$B1/bin/libc-test" "$B2/bin/libc-test"
+compare_pair "slophello initramfs" \
+    "$B1/slopinux-initramfs.cpio" "$B2/slopinux-initramfs.cpio"
+compare_pair "libc-test initramfs" \
+    "$B1/sloplibc-test-initramfs.cpio" "$B2/sloplibc-test-initramfs.cpio"
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -69,7 +75,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello and initramfs are byte-identical"
+    echo "checks: slophello, libc-test and both initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"
