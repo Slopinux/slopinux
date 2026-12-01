@@ -62,11 +62,13 @@ LIBC_TEST       := $(BIN)/libc-test
 LIBC_TEST_OBJ   := $(OBJ)/tests/sloplibc/libc-test.o
 LIBC_TEST_AUDIT := $(BUILD)/.audit-libc-test
 
-INITRAMFS       := $(BUILD)/slopinux-initramfs.cpio
+INITRAMFS            := $(BUILD)/slopinux-initramfs.cpio
+LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
+ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 
 .PHONY: all check check-env toolchain-check audit-slophello slophello-test \
-        libc-test-run analyze analyze-test initramfs initramfs-test repro-check \
-        run run-test clean
+        libc-test-run analyze analyze-test initramfs initramfs-test \
+        libc-test-initramfs repro-check run run-test run-test-libc clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT)
 
@@ -164,14 +166,16 @@ toolchain-check: $(PROBE)
 initramfs: $(INITRAMFS)
 
 $(INITRAMFS): $(SLOPHELLO_AUDIT)
-	@mkdir -p $(LOGS)
-	@rm -rf $(ROOTFS)
-	@mkdir -p $(ROOTFS)
-	@cp $(SLOPHELLO) $(ROOTFS)/init
-	@find $(ROOTFS) -exec touch -d @$(SOURCE_DATE_EPOCH) {} +
-	@(cd $(ROOTFS) && find . -print0 | LC_ALL=C sort -z | \
-	    cpio --null -o --format=newc --owner=0:0 --reproducible --quiet) \
-	    > $@ 2>$(LOGS)/initramfs.log || { cat $(LOGS)/initramfs.log; exit 1; }
+	@$(BUILD_STEP) $(LOGS)/initramfs-slophello.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    scripts/make-initramfs.sh $(SLOPHELLO) $@ $(ROOTFS)
+
+libc-test-initramfs: $(LIBC_TEST_INITRAMFS)
+
+$(LIBC_TEST_INITRAMFS): $(LIBC_TEST_AUDIT)
+	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    scripts/make-initramfs.sh $(LIBC_TEST) $@ $(ROOTFS_TEST)
 
 run: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" \
@@ -179,6 +183,11 @@ run: $(INITRAMFS)
 
 run-test: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slophello)" scripts/run-qemu.sh test
+
+run-test-libc: $(LIBC_TEST_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LIBC_TEST_INITRAMFS)" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
 # ---------------------------------------------------------------------------

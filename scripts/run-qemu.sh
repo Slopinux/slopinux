@@ -21,7 +21,8 @@ esac
 KERNEL=${KERNEL:-/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz}
 INITRAMFS=${INITRAMFS:-$BUILD/slopinux-initramfs.cpio}
 TIMEOUT=${TIMEOUT:-60}
-BANNER='Slopinux slophello: boot ok'
+LABEL=${LABEL:-QEMU boot}
+BANNER=${BANNER:-'Slopinux slophello: boot ok'}
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 log="$BUILD/logs/qemu-$mode-$stamp.log"
@@ -122,10 +123,11 @@ else
 fi
 
 {
-    echo "test: QEMU boot (run-test)"
+    echo "test: $LABEL"
     echo "when: $stamp"
     echo "kernel: $KERNEL"
     echo "initramfs: $INITRAMFS"
+    echo "expected banner: $BANNER"
     echo "timeout: ${TIMEOUT}s"
     echo "qemu exit: $qemu_status"
     echo "banner lines: $banner_lines"
@@ -138,8 +140,8 @@ fi
 } >"$report"
 
 if [ "$result" = PASS ]; then
-    echo "run-test: PASS (banner printed, VM powered off, no panic); log: $log"
+    echo "$LABEL: PASS (banner printed, VM powered off, no panic); log: $log"
     exit 0
 fi
-echo "run-test: FAIL: $reason; report: $report" >&2
+echo "$LABEL: FAIL: $reason; report: $report" >&2
 exit 1
