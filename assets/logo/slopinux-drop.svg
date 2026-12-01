@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Slopinux</title>
+  <defs>
+    <path id="drop" d="M316 429.3 L498.3 219.8 Q512 204 525.7 219.8 L708 429.3 A260 260 0 1 1 316 429.3 Z"/>
+  </defs>
+  <rect width="1024" height="1024" fill="#12121c"/>
+    <use xlink:href="#drop" fill="#1f9d48"/>
+    <use xlink:href="#drop" fill="#4ee06a" transform="translate(498 586) scale(0.9077) translate(-512 -600)"/>
+    <path d="M352 560 C350 505 372 458 402 420" fill="none" stroke="#c9ffd2" stroke-width="40" stroke-linecap="round"/>
+    <g fill="none" stroke="#12121c" stroke-width="56" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M420 540 L500 600 L420 660"/>
+      <path d="M540 672 L636 672"/>
+    </g>
+</svg>

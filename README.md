@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo/slopinux-drop-wordmark-blink.svg" alt="Slopinux logo: a green slime drop with a terminal prompt, above the text AI/Linux" width="256">
+</p>
+
 # Slopinux
 
 An experimental Linux distribution whose entire userspace is written from scratch by AI.

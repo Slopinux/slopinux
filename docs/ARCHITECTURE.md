@@ -197,5 +197,6 @@ slopinit/  slopshell/  slopbox/  sloppkg/  slopcrypto/  slopnet/  sloplog/
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc
+assets/      project artwork (logo SVGs and the avatar PNG); never part of an image
 build/       all build output (ignored)
 ```
