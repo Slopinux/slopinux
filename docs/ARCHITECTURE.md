@@ -74,10 +74,10 @@ The build fails unless every runtime binary passes all of these checks:
    host file (`crt*.o`, `libgcc*.a`, `libc*`, `libclang_rt*`, …) → reject.
 2. **Program headers:** no `PT_INTERP`, no `PT_DYNAMIC`; `e_machine` is x86_64; `e_type`
    is `ET_EXEC` (or `ET_DYN` only once static-PIE is an accepted decision).
-3. **Dynamic sections:** none present — no `.interp`, `.dynamic`, `.dynsym`, `.dynstr`,
-   `.gnu.hash`/`.hash`, `.rela.dyn`/`.rela.plt`; therefore no `DT_NEEDED`, `DT_RPATH`,
-   `DT_RUNPATH`. A `.rela.*` section in a static `ET_EXEC` would need self-relocation that
-   Slopinux does not implement.
+3. **Dynamic and relocation sections:** none present — no `.interp`, `.dynamic`, `.dynsym`,
+   `.dynstr`, `.gnu.hash`/`.hash`, and no relocation section (any `.rel.*`, `.rela.*`,
+   `.relr.*`); therefore no `DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`. A relocation section in a
+   static `ET_EXEC` would need self-relocation that Slopinux does not implement.
 4. **Symbols:** no undefined symbols, including weak undefined ones
    (e.g. `__gmon_start__`, `_ITM_*`, `__cxa_finalize`).
 5. **Known foreign-runtime symbols and sections:** undefined names such as `__libc_*`,
@@ -168,7 +168,9 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
   output in `build/logs/` and, on failure, prints the command, the log path and the log
   before stopping the build (`V=1` shows logs of successful steps).
 - `make check-env` is `scripts/check-env.sh`: it names every missing required tool and exits
-  non-zero; optional tools are reported without failing.
+  non-zero; optional tools are reported without failing. It honours `CC` and `PYTHON` from
+  make and also verifies the static host `libc.a` that `make check` needs to build its
+  known-bad audit fixture.
 - Stage 0 `make` builds the toolchain probe under `build/bin/`; Stage 1 replaces it with
   slophello and the initramfs targets.
 - Reproducibility where reasonable: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
