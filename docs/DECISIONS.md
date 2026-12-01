@@ -141,3 +141,24 @@ one and mark the old one `Superseded by D-NNN`.
   A missing image fails `make check-env`/boot tests with a clear message once Stage 1 wires
   the runner.
 
+## D-011 — Initramfs is an uncompressed newc cpio built by GNU cpio
+
+- **Date:** 2026-12-01 · **Status:** accepted
+- **Problem:** Stage 1 needs an initramfs the kernel unpacks to `/init`, and ARCHITECTURE §8
+  requires reproducible images.
+- **Options:** GNU cpio; an original Python writer; a compressed (gzip) archive.
+- **Choice:** uncompressed newc cpio assembled with
+  `find . -print0 | LC_ALL=C sort -z | cpio --null -o --format=newc --owner=0:0
+  --reproducible`, containing only `/init` (slophello) for now. `cpio` is a build-time
+  dependency listed in DEPENDENCIES.md.
+- **Why:** newc support is built into the kernel whenever `CONFIG_BLK_DEV_INITRD` is set
+  (proven by the Stage 1 boot); `--reproducible` removes mtimes and device numbers; GNU cpio
+  is already available and avoids maintaining a writer before the format needs more.
+- **Evidence:** `scripts/tests/initramfs-test.sh` lists the archive and compares `/init`
+  with the built binary; `scripts/tests/repro-test.sh` builds twice into different `BUILD=`
+  directories and compares both slophello and the archive byte for byte.
+- **Consequence:** compression and ownership/path policy beyond `--reproducible` are
+  deferred until an image needs them; switching to a Slopinux writer later replaces the
+  tool, not the archive format.
+
+

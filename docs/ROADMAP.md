@@ -25,7 +25,7 @@ Acceptance criteria:
    host CRT or libgcc.
 6. A kernel image to boot with in QEMU is chosen and recorded (path, version, how obtained).
 
-## Stage 1 — First boot  *(current)*
+## Stage 1 — First boot  *(complete 2026-12-01, evidence in STATUS.md)*
 
 Objectives: minimal syscall wrappers, a freestanding program, a minimal initramfs, a real
 kernel boot in QEMU.
@@ -43,7 +43,7 @@ Acceptance criteria:
    log contains no `Kernel panic`.
 5. Each test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
-## Stage 2 — sloplibc foundation
+## Stage 2 — sloplibc foundation  *(current)*
 
 Original startup code (`_start`, argv/envp/auxv parsing), syscall layer, and these
 functions, each with unit and error-path tests run on the host and inside QEMU:
