@@ -88,8 +88,8 @@ Target list in `docs/ROADMAP.md` Stage 2.
 - Open follow-ups from the Stage 1 review (PR #2) are listed in `docs/ROADMAP.md`: a kernel
   path that survives upgrades (Stage 2) and a `/dev/console` node in the initramfs
   (Stage 3).
-- `strace` and `cppcheck` are not installed. Both are optional; static analysis begins in
-  Stage 2 with GCC `-fanalyzer`.
+- `strace` and `cppcheck` are not installed. Both are optional; static analysis uses GCC
+  `-fanalyzer` (`make analyze`, part of `make check`).
 - The ELF audit resolves relative linker-map input paths from the repository root, so builds
   must run `make` from the repository root.
 - Linker scripts, response files, version scripts and linker plugins are not listed on
@@ -107,5 +107,5 @@ Target list in `docs/ROADMAP.md` Stage 2.
 4. Stage 2 #6: UBSan trap build of the libc test suite (`-fsanitize=undefined
    -fsanitize-trap=all`, no sanitizer runtime), audited, passing on the host and in QEMU
    (ROADMAP criterion 5a).
-5. Choose a kernel path that survives host upgrades (ROADMAP Stage 2 follow-up, D-010).
+5. Stage 2 #7: choose a kernel path that survives host upgrades (ROADMAP Stage 2 follow-up, D-010).
 6. Record a kernel config once a project-built kernel is approved (D-010).
