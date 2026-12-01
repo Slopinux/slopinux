@@ -210,7 +210,8 @@ one and mark the old one `Superseded by D-NNN`.
   testable.
 - **Consequence:** neither mode is thread-safe and the heap never shrinks. The default
   build has no canaries or poisoning (only the opt-in debug mode detects corruption); a
-  size-class/`mmap` allocator with always-on checks is future work once threads or
-  untrusted parsers need it.
+  double free after the block has already been reused is still invisible, since a
+  quarantine is not implemented. A size-class/`mmap` allocator with always-on checks is
+  future work once threads or untrusted parsers need it.
 
 
