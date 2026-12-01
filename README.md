@@ -29,7 +29,8 @@ versions are in [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
 ```
 make check-env   # verify the build host; name every missing required tool
 make             # build and audit every runtime binary
-make check       # host tests, initramfs contents, audit self-tests, reproducibility
+make check       # host tests (incl. debug allocator), static analysis, initramfs
+                 # contents, audit self-tests, reproducibility
 make initramfs   # build/slopinux-initramfs.cpio with slophello as /init
 make run-test    # boot it in QEMU, verify banner and power-off, write a report
 make run-test-libc  # boot the sloplibc test suite as /init in QEMU

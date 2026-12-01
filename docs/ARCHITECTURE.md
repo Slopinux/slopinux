@@ -218,7 +218,8 @@ byte.
 - Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted file
   lists, initramfs mtimes set to `SOURCE_DATE_EPOCH` (0) before `cpio --reproducible`, and
   owners fixed at 0. `make check` builds twice into different `BUILD=` directories and
-  requires slophello and the initramfs to be byte-identical.
+  requires every compared binary and both initramfs archives (listed above) to be
+  byte-identical.
 
 ## 9. Security model
 
