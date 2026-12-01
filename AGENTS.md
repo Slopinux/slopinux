@@ -1,0 +1,178 @@
+# AGENTS.md — rules for every AI agent working on Slopinux
+
+Slopinux is a Linux distribution whose entire userspace is written from scratch by AI.
+The Linux kernel is the only pre-existing component allowed in the running system.
+No glibc, no musl, no BusyBox, no GNU coreutils, no existing shell, init or package manager.
+
+This file is the single source of agent rules for all tools (Claude, Codex, Gemini, Cursor, …).
+Do not create tool-specific rule files with their own content; `CLAUDE.md` only imports this file.
+
+The human is the project owner, not a programmer: they set goals, approve major decisions
+and report problems. **The human writes no code. Agents write everything** — code, build
+scripts, tests, docs. Never ask the human to edit a file or implement something.
+
+## 1. Start of every session
+
+1. Read this file, then `docs/STATUS.md`.
+2. Run `git status` and `git log --oneline -20` to see what other agents did since.
+3. Check that what STATUS.md claims matches the actual tree. If not, fix STATUS.md first.
+4. Read the docs relevant to your task (`docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, …).
+5. Claim a task in the *In progress* table of `docs/STATUS.md` (agent/model, date, task).
+   Pick the highest-priority unclaimed task from *Next tasks* unless the owner said otherwise.
+
+Never rely on memory of earlier sessions or other agents. The repository is the truth.
+
+## 2. End of every session (or every finished task)
+
+1. Build and run the tests touched by your change (`make check` once it exists).
+2. Update `docs/STATUS.md`: component states, what changed, known issues, next tasks.
+   Remove your claim from *In progress*.
+3. Record any non-trivial technical decision in `docs/DECISIONS.md`.
+4. Update `docs/DEPENDENCIES.md` if any tool or dependency was added or removed.
+5. Commit (see §6). Leave the tree buildable. Another agent with no context must be able
+   to continue from the docs alone.
+
+## 3. The dependency rule (non-negotiable)
+
+**Runtime** (anything that ends up in a Slopinux image):
+
+- Only the Linux kernel is pre-existing. Everything else is original Slopinux code.
+- Forbidden: glibc, musl, newlib, dietlibc, bionic, BusyBox, toybox, coreutils, bash or any
+  existing shell, systemd/OpenRC/runit, readline, OpenSSL/any existing crypto library,
+  existing package managers, any third-party runtime library or framework.
+- C: compile freestanding and link with `-nostdlib`. **libgcc / compiler-rt are not linked**;
+  helpers the compiler needs (`memcpy`, `memset`, `memmove`, `memcmp`, …) are provided by Slopinux.
+- Rust: `#![no_std]`, `panic = "abort"`. Only the toolchain's `core` (and `alloc`, once
+  Slopinux provides an allocator) may be used. **No crates.io dependencies in runtime code.**
+- **Compiler flags prove nothing on their own.** `-ffreestanding`/`-nostdlib` do not
+  guarantee independence: compilers silently add CRT objects (`crt1.o`, `crti.o`,
+  `crtbegin.o`), libgcc/compiler-rt helpers, stack-protector and PIE defaults, and calls to
+  `memcpy` & co. Startup code (`_start`) is original Slopinux code; link with
+  `-nostdlib -nostartfiles -nodefaultlibs` spelled out explicitly.
+- Every runtime binary is a static x86_64 ELF with no `PT_INTERP` and no `DT_NEEDED`, and
+  **must pass the automated ELF audit** (`scripts/`, built in Stage 0) or the build fails.
+  The audit rejects any unapproved external dependency (see `docs/ARCHITECTURE.md` §4.1).
+  Never silence, skip or allowlist an audit finding to get a build through; if the compiler
+  needs a helper, implement it in Slopinux and record it in DECISIONS.md.
+- Kernel UAPI headers are not included; Slopinux defines its own syscall numbers and structs
+  (see `docs/DECISIONS.md`).
+
+**Build time:** existing tools are fine (compilers, linkers, make, Python, QEMU, readelf, …).
+Every one used must be listed in `docs/DEPENDENCIES.md`. A bootloader is permitted for
+bootable images because it is outside the userspace boundary.
+
+**Originality:** do not paste, port or transliterate source from other projects (musl,
+BusyBox, xv6, Linux userspace tools, …). Implement from specifications: POSIX, man pages,
+RFCs, the ELF and x86_64 SysV ABI documents, kernel documentation. Never vendor external
+source into the repository (the kernel source, if ever fetched, stays outside the tree or in
+an ignored directory).
+
+## 4. Language choice
+
+- **C is the default** (C17, freestanding).
+- **Rust where it clearly makes more sense**: mainly code that parses untrusted or complex
+  input (package archives, network protocols, crypto, config formats) or has intricate
+  ownership/state. Choosing Rust for a component requires an entry in `docs/DECISIONS.md`
+  saying why.
+- How Rust and C code interoperate (shared sloplibc via FFI vs. separate syscall layer) is
+  decided when the first Rust component is started, and recorded in DECISIONS.md.
+
+## 5. Honesty and quality
+
+- **No fake implementations.** No stubs that return success, no "TODO" inside a feature
+  reported as done. Unfinished work is labelled unfinished in code and in STATUS.md.
+- **No fake results.** Never claim something compiles, boots, passes or is dependency-free
+  unless you ran it in this session and saw it. Paste or summarise the real output.
+- Never delete or weaken a failing test to make the build pass. Record the failure instead.
+- Component states, in order: `PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED →
+  INTEGRATION-TESTED → SYSTEM-TESTED → STABLE`. Only move a state forward with evidence.
+- Debugging: read the actual error, find the root cause, fix, rebuild, rerun the failing
+  test, rerun the regression tests. No random changes until something passes.
+- Small increments: compile and test after each meaningful change. Do not pile up untested code.
+- **Never assume AI-generated code is correct** — including your own and other agents'.
+  It is correct when a test shows it, not before.
+- Every fixed bug gets a regression test that failed before the fix and passes after it.
+- Test categories and quality gates are defined in `docs/TESTING.md`; follow them.
+
+## 5a. Bias to action
+
+- **Build, don't describe.** Never stop at planning when implementation is possible.
+  Create real files in the repository; do not just print code in the conversation.
+- Do not wait for the owner to specify each step. When a task or milestone is done, update
+  the docs, pick the next task from `docs/STATUS.md` and continue — within the limits of §7.
+- Ask the owner only for decisions that are genuinely theirs (direction, scope, anything in §7).
+
+## 6. Working alongside other agents
+
+- One task per claim, one logical change per commit. Commit message prefix is the component:
+  `sloplibc: add strtok`, `build: add ELF audit`, `docs: …`.
+- Add a trailer naming the agent/model, e.g. `Co-Authored-By: <model name> <noreply@…>`.
+- Do not work on a component another agent has claimed in STATUS.md. A claim with no related
+  commits for 7 days may be taken over; note that in STATUS.md.
+- Never rewrite shared history: no force-push, no rebasing or amending commits already pushed.
+- If you disagree with an earlier decision, add a new DECISIONS.md entry that supersedes it
+  and explain why. Do not silently undo another agent's work.
+
+## 7. Host safety
+
+- Work only inside the repository. Build output goes to `build/` (git-ignored).
+  Never overwrite or delete files you did not create unless the task requires it, and never
+  touch unrelated user files inside or outside the repository.
+- Never run destructive or irreversible commands outside the repository; ask first.
+- **Never run Slopinux system components on the host**: init, mount/umount, reboot,
+  anything that kills foreign processes, changes network config or writes outside `build/`.
+  Those run only inside QEMU. A harmless test binary (prints and exits) may run on the host.
+- Never use `sudo`, install packages, change host configuration or download large artifacts
+  (e.g. kernel source) without the owner's approval. If a tool is missing, document it in
+  DEPENDENCIES.md and tell the owner what is needed.
+- Never send project data or secrets to external services without approval.
+
+## 8. Code conventions
+
+- One component per top-level directory (`sloplibc/`, `slopbox/`, `slopinit/`, …).
+  Small, focused source files; never one giant file.
+- C: `-std=c17 -Wall -Wextra -Werror`, no implicit declarations, no VLAs.
+  Check every syscall result. Validate all external input (argv, files, network, env).
+- Errors from the syscall layer are returned as negative errno values; components follow
+  the conventions in the SSI section of `docs/ARCHITECTURE.md`.
+- Every component has tests under `tests/` or its own `tests/` subdirectory, run by `make check`.
+- **Keep it simple.** Prefer the smallest design that meets the requirement; no speculative
+  abstraction layers, plugin systems or configurability nobody asked for.
+- Builds must be reproducible where reasonably possible: no timestamps, absolute host paths
+  or random values baked into outputs (`-ffile-prefix-map`, fixed cpio mtimes, sorted inputs).
+
+## 8a. Security
+
+Full model in `docs/ARCHITECTURE.md` §9. The rules every agent applies:
+
+- Safe memory handling: bounds-check every buffer, check every allocation and size
+  calculation for overflow, never trust lengths from input.
+- Validate all external input; treat files, network data, packages and environment as hostile.
+- Least privilege: drop privileges as soon as they are no longer needed; never make a tool
+  setuid or run it as root without a recorded decision.
+- Create files with explicit, minimal permissions; check ownership/permissions before trusting
+  a config or state file.
+- No network-listening service without a recorded security review (threats, privileges, input
+  handling) in DECISIONS.md.
+- Crypto: established standards only, tested against official test vectors. Never describe
+  Slopinux crypto as secure or production-ready — it has had no independent review.
+
+## 9. Documentation map
+
+Keep the doc set small. Update the right file instead of creating new ones; add a new doc
+only when a topic outgrows its section, and link it from here.
+
+| File | Contents |
+|---|---|
+| `README.md` | What Slopinux is, how to build/run, current state in one paragraph |
+| `AGENTS.md` | These rules |
+| `docs/VISION.md` | Goals, non-goals, the intended finished system, component overview |
+| `docs/ROADMAP.md` | Stages with objectives and acceptance criteria |
+| `docs/ARCHITECTURE.md` | Boot flow, toolchain, ELF audit, syscall layer, SSI conventions, filesystem layout, build system, security model |
+| `docs/TESTING.md` | Test categories, how tests are run, quality gates |
+| `docs/STATUS.md` | Real state of every component, claims, known issues, next tasks |
+| `docs/DECISIONS.md` | Numbered decision records (date, problem, options, choice, why) |
+| `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
+
+These files were derived from an original project brief that is no longer kept in the
+repository; everything still relevant from it is captured here and in `docs/`.

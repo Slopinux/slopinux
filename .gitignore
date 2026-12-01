@@ -1,0 +1,9 @@
+# Build output
+/build/
+/images/
+
+# Rust
+target/
+
+# Externally fetched sources (never committed, see AGENTS.md §3)
+/external/

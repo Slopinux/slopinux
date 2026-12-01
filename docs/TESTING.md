@@ -1,0 +1,45 @@
+# Testing
+
+Principle: nothing is assumed to work. A component state (AGENTS.md §5) only moves forward
+when the tests for that state have actually been run and passed, and the result is recorded
+in `docs/STATUS.md`. Test results are never invented, edited or summarised more favourably
+than the real output.
+
+## Test categories
+
+| Category | What | Where it runs | Required from |
+|---|---|---|---|
+| **ELF / dependency audit** | Every runtime binary checked per ARCHITECTURE.md §4.1 | Host, part of `make` | Stage 0 |
+| **Unit** | Single functions / modules (e.g. each sloplibc function, the shell parser) | Host (if harmless, AGENTS.md §7) and QEMU | Stage 1 |
+| **Error-path** | Every failure branch reachable from input: bad args, missing files, `ENOMEM`, `EINTR`, short reads/writes, syscall failures | Host and QEMU | Stage 2 |
+| **Integration** | Components together (slopshell running slopbox, slopinit starting services, sloppkg + slopcrypto) | QEMU | Stage 3 |
+| **System / boot** | Full image boots in QEMU, scripted session over serial console, checks output and exit status | QEMU | Stage 1 |
+| **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
+| **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
+| **Memory safety** | Bounds/overflow tests; UBSan/ASan-style builds where possible without host runtimes (e.g. `-fsanitize=undefined -fsanitize-trap`), sloplibc malloc debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
+| **Fuzz** | Parsers of external input: printf formats, shell parser, config parser, `.slpkg` archives, network replies | Host, as build-time harness | Stage 5 (shell), Stage 7 (packages) |
+| **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 7 |
+
+Fuzzing and sanitizer harnesses are build-time tools and may use existing software; they must
+never end up in a runtime image, and the ELF audit enforces that.
+
+## Running tests
+
+- `make check` — audit + unit + error-path tests that are safe on the host.
+- `make run-test` — boots the image in QEMU and runs the system tests over serial.
+- Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
+- Tests that are slow or need QEMU are marked so they can be selected separately; they are not
+  skipped silently. A skipped test is reported as SKIPPED with the reason.
+
+## Quality gates
+
+| To reach state | Required evidence |
+|---|---|
+| COMPILED | Builds with `-Werror` and passes the ELF audit |
+| UNIT-TESTED | Unit + error-path tests pass; static analysis has no open findings (or each is recorded in STATUS.md) |
+| INTEGRATION-TESTED | Integration tests with its real neighbours pass in QEMU |
+| SYSTEM-TESTED | Exercised in a booted image by the system test suite |
+| STABLE | SYSTEM-TESTED, fuzzed if it parses external input, no open known issues, unchanged through at least one later stage |
+
+A failing test is never deleted or weakened to pass a gate. If a test is wrong, fix it in its
+own commit explaining why.

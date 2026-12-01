@@ -1,0 +1,201 @@
+# Architecture
+
+Status of this document: **draft**. Sections marked *proposed* have not been verified yet;
+verify them in the stage noted and then remove the marker.
+
+## 1. Boundaries
+
+```
+ ┌──────────────────────────────────────────────┐
+ │ Slopinux userspace (all original code)        │
+ │  slopinit · slopshell · slopbox · sloppkg ·   │
+ │  slopnet · slopcrypto · …                     │
+ │  └── sloplibc (C)  /  Rust no_std components  │
+ ├──────────────────── syscall ABI ──────────────┤
+ │ Linux kernel (stock, only pre-existing part)  │
+ ├───────────────────────────────────────────────┤
+ │ Bootloader (existing, allowed) / QEMU -kernel │
+ └───────────────────────────────────────────────┘
+```
+
+The only interface between Slopinux and the kernel is the x86_64 Linux syscall ABI plus the
+initial process state the kernel sets up (stack with argc, argv, envp, auxv).
+
+## 2. Boot flow
+
+- **Stages 1–8 (development):** QEMU loads the kernel directly (`-kernel`, `-initrd`),
+  kernel unpacks the initramfs, runs `/init` (slopinit). Serial console on `ttyS0`.
+- **Stage 9:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —
+  to be decided), root filesystem on disk, initramfs optional.
+
+Sequence: firmware → bootloader → kernel → `/init` (PID 1) → mount `/proc` `/sys` `/dev`
+`/run` → environment → services → slopshell or login.
+
+## 3. Kernel
+
+*Proposed (decide in Stage 0, criterion 6):* start with an existing kernel image available on
+the build host, as long as it boots to an initramfs `/init` with a serial console and needs no
+modules for that. Later, build our own kernel from upstream source with a small config stored
+in `kernel/` (the source itself is never committed; fetching it needs owner approval).
+
+## 4. Toolchain
+
+*Proposed (verify in Stage 0, criterion 4):*
+
+C, compiled with GCC or Clang, whichever is available and verified:
+
+```
+-std=c17 -ffreestanding -fno-builtin -nostdlib -nostdinc -static
+-fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables -U_FORTIFY_SOURCE
+-Wall -Wextra -Werror
+link: -static -no-pie -nostdlib -nostartfiles -nodefaultlibs -Wl,-Map=<bin>.map
+      (no libgcc; own linker script only if required)
+```
+
+- `-nostdinc` keeps host headers out; sloplibc provides its own headers, including the
+  freestanding ones (`stddef.h`, `stdint.h`, `stdarg.h` — `stdarg` via compiler builtins).
+- Stack protector off at first; may be enabled later once sloplibc provides
+  `__stack_chk_guard`/`__stack_chk_fail` (from `AT_RANDOM`).
+- Static non-PIE first; static-PIE can be considered later (needs self-relocation in `_start`).
+
+Distribution compilers often enable defaults that pull in runtime code silently
+(e.g. default PIE, default `-fstack-protector-strong`, `_FORTIFY_SOURCE`, CET
+`-fcf-protection`). Stage 0 must print the effective defaults (`gcc -v`, `-Q --help=common`,
+`-dM -E`) and override each one that adds a dependency.
+
+### 4.1 ELF audit (required for every runtime binary)
+
+The build fails unless every runtime binary passes all of these checks. *Proposed;
+implemented and tested in Stage 0, criterion 5.*
+
+1. **Linker map allowlist (primary check):** every binary is linked with `-Wl,-Map=…`.
+   Every input object/archive listed in the map must come from the Slopinux `build/`
+   directory. Any host file (`crt*.o`, `libgcc*.a`, `libc*`, `libclang_rt*`, …) → reject.
+2. **Program headers:** no `PT_INTERP`, no `PT_DYNAMIC`; `e_machine` is x86_64; `e_type`
+   is `ET_EXEC` (or `ET_DYN` only once static-PIE is an accepted decision).
+3. **Dynamic section:** none present; therefore no `DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`.
+4. **Symbols:** no undefined symbols, including weak undefined ones
+   (e.g. `__gmon_start__`, `_ITM_*`, `__cxa_finalize`).
+5. **Known foreign-runtime symbols and sections:** reject names such as `__libc_*`,
+   `__glibc_*`, `__libc_csu_*`, `_init`/`_fini` from CRT, `__stack_chk_fail` or
+   `__udivti3`-style helpers *unless* the map shows they come from Slopinux code;
+   reject version-needed sections (`.gnu.version_r`) and `.interp`.
+6. **Strings sanity:** no embedded paths to host libraries or loaders
+   (`ld-linux`, `libc.so`, `ld-musl`).
+
+The audit itself is tested: it must pass a known-good binary and fail known-bad ones
+(a normal host dynamic binary and a static binary linked against host CRT/libgcc).
+
+Rust: `#![no_std]`, `#![no_main]`, `panic = "abort"`, target `x86_64-unknown-none` or
+`x86_64-unknown-linux-none`-style custom target — decided with the first Rust component.
+
+## 5. Syscall layer
+
+- Lives in `sloplibc/` (C), `arch/x86_64/` subdirectory for the arch-specific parts.
+- Raw `syscall` instruction wrappers `syscall0`…`syscall6`; arguments in
+  `rdi rsi rdx r10 r8 r9`, number in `rax`, `rcx` and `r11` clobbered.
+- Return values in `-4095..-1` are errors. The raw layer returns them as negative errno;
+  the libc-level functions set `errno` and return `-1` per the usual C conventions.
+- Syscall numbers and kernel structures are defined by Slopinux itself (no UAPI headers),
+  in one table per architecture, each with a reference to the kernel documentation.
+
+## 6. Slopinux System Interface (SSI) — draft conventions
+
+Common conventions every component follows. Expanded as components appear.
+
+- **Exit codes:** 0 success, 1 general failure, 2 usage error, 126 cannot execute,
+  127 not found, 128+N killed by signal N.
+- **Diagnostics:** to stderr as `program: message`, or `program: path: message` for file
+  errors. Usage errors print a short usage line.
+- **Options:** short options `-x`; `--` ends options; `--help` prints usage and exits 0.
+- **Environment:** `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, `PWD` set by slopinit/login.
+- **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
+  `#` comments. One documented parser in sloplibc used by every component.
+- **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.
+- **Logging:** until sloplog exists, components write to stderr; slopinit forwards service
+  output to the console.
+- **Process conventions:** programs never assume fds 0–2 are open (slopinit guarantees them
+  for its children; others check). Children inherit only intended fds (`O_CLOEXEC` by
+  default). `SIGTERM` means clean shutdown; `SIGHUP` means reload config for daemons.
+  Daemons do not double-fork — slopinit supervises them in the foreground.
+- **Component communication:** prefer plain mechanisms: exit codes, pipes, files in
+  `/run/slop/`, and later Unix-domain sockets with a documented line-based text protocol.
+  No custom binary IPC without a DECISIONS.md entry. *To be specified in Stage 6.*
+- **Services and packages:** defined in Stages 6 and 7.
+
+## 7. Filesystem layout (target)
+
+```
+/bin            all Slopinux executables (no /usr split)
+/sbin -> bin
+/lib            reserved (static binaries; nothing required here)
+/etc/slop/      configuration
+/dev            devtmpfs
+/proc /sys      kernel filesystems
+/run            tmpfs, runtime state
+/tmp            tmpfs
+/var/lib/slop/  persistent state (package database, …)
+/var/log        logs
+/home  /root    user homes
+```
+
+## 8. Build system
+
+GNU make drives the build; Python 3 may be used for helper scripts (audit, initramfs,
+QEMU runner, reports). Targets, created as the stages need them:
+
+| Target | Does | Stage |
+|---|---|---|
+| `make check-env` | Verify required tools, name missing ones | 0 |
+| `make` / `make all` | Build all components in dependency order (sloplibc first), audit every binary | 0–1 |
+| `make check` | Host-safe tests (TESTING.md) | 0–1 |
+| `make initramfs` | Assemble root filesystem into a cpio archive | 1 |
+| `make run` | Boot the image in QEMU interactively | 1 |
+| `make run-test` | Boot in QEMU and run system tests over serial | 1 |
+| `make image` | Bootable disk image | 9 |
+| `make iso` | Bootable ISO | 9 |
+| `make clean` | Remove `build/` | 0 |
+
+- All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
+  `build/logs`). Nothing is written elsewhere.
+- Every build step logs to `build/logs/`; a failing step stops the build and names its log.
+- Reproducibility where reasonable: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
+  file lists, fixed mtimes and owners in cpio/images (`SOURCE_DATE_EPOCH`). Two clean builds
+  on the same host should give bit-identical binaries; a test checks this once Stage 1 is done.
+
+## 9. Security model
+
+*Draft — refined as components appear.*
+
+- **Threats considered:** malformed or hostile input to any tool (files, archives, network,
+  environment, argv); tampered packages and repositories; local unprivileged users trying to
+  gain root; bugs in AI-written code (treated as likely, not hypothetical).
+- **Out of scope for now:** physical attacks, kernel vulnerabilities, side channels,
+  a malicious build host.
+- **Privilege boundaries:** the kernel enforces them; Slopinux must not weaken them.
+  PID 1 runs as root and stays minimal. Services run as dedicated users once users exist
+  (Stage 6). No setuid binaries except a login/privilege tool with its own decision record.
+- **Packages:** sloppkg refuses unsigned or badly signed packages by default; signature is
+  checked before any file is extracted; paths in archives are validated (no `..`, absolute
+  paths or symlink escapes).
+- **Network:** no listening services by default. Any listener needs a security review entry
+  in DECISIONS.md.
+- **Crypto:** standard algorithms only, verified against official test vectors, randomness
+  from the kernel (`getrandom`). Not independently reviewed — documented as such.
+- **Testing:** all development and system testing happens inside QEMU, isolated from the host.
+
+## 10. Repository layout
+
+Directories are created when first needed (git does not keep empty directories).
+
+```
+AGENTS.md  README.md  LICENSE  Makefile
+docs/        project documentation
+scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
+sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
+slopinit/  slopshell/  slopbox/  sloppkg/  slopcrypto/  slopnet/  sloplog/
+tests/       cross-component and system (QEMU) tests
+kernel/      kernel config and notes (no kernel source)
+config/      files installed into the image's /etc
+build/       all build output (ignored)
+```

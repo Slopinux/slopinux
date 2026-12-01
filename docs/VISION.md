@@ -1,0 +1,78 @@
+# Slopinux — goals and vision
+
+## What we are building
+
+A complete, bootable x86_64 Linux system where the kernel is stock Linux and every userspace
+program and library is original, AI-written Slopinux code. It should be small, understandable
+and honest about what works.
+
+## Goals
+
+**Primary**
+- Boot a Linux kernel into Slopinux's own PID 1 in QEMU.
+- An original C library (sloplibc) sufficient for all Slopinux C components.
+- A usable interactive command-line environment: slopinit, slopshell, slopbox.
+- A build system that produces auditable static binaries and a bootable image from one command.
+
+**Secondary**
+- Users, groups, permissions, logging, configuration and service management.
+- A package manager (sloppkg) with signed, verified `.slpkg` packages.
+- Networking: interface and address configuration, routes, DNS, diagnostics.
+
+**Long-term**
+- Bootable ISO and an installer; running on real x86_64 hardware.
+- Self-hosting is *not* a goal for now (the compiler is a build-time tool).
+
+## Non-negotiable requirements
+
+- Kernel is the only pre-existing runtime component (see AGENTS.md §3).
+- All code is AI-written, implemented from specifications, not ported from other projects.
+- Every claim about the system is backed by a test that was actually run.
+
+## Forbidden approaches
+
+- Basing on or assembling from an existing distribution (Debian, Arch, Alpine, …).
+- Using or bundling any existing libc, BusyBox/toybox, GNU userland, existing shell, init,
+  package manager, crypto library or other third-party runtime library.
+- Copying or transliterating source from other projects.
+- Inventing cryptographic algorithms. Slopinux implements established standards only.
+
+## The finished system
+
+- **Boot:** firmware → bootloader (existing, outside userspace) → Linux → slopinit as PID 1 →
+  early setup (`/proc`, `/sys`, `/dev`, `/run`) → services → login or slopshell.
+- **Command line:** slopshell with pipes, redirection, job control, history, and scripts;
+  slopbox providing the familiar core commands, each as a standalone binary or via a
+  multi-call `slopbox` binary.
+- **System management:** slopinit supervises services described in plain config files;
+  sloplog collects logs; users and groups are managed by Slopinux tools.
+- **Packages:** sloppkg installs, removes and upgrades `.slpkg` packages with dependency
+  resolution, file ownership tracking and signature verification via slopcrypto.
+- **Networking:** slopnet configures interfaces, addresses and routes through kernel
+  netlink, resolves DNS, and offers basic diagnostics.
+
+## Components
+
+| Component | Purpose | Notes |
+|---|---|---|
+| sloplibc | Syscall layer, memory, strings, stdio, malloc, env, errno, time, ctype, basic math | Clearly marks implemented / partial / unsupported functions. No claim of POSIX/ISO C compliance without tests. |
+| slopinit | PID 1 | Mounts, env, services, supervision, orphan reaping, signals, shutdown/reboot |
+| slopbox | Core utilities | Initial set: ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat find grep head tail wc sort uname date env id whoami ps kill df mount umount dmesg |
+| slopshell | Shell | Parsing, env vars, pipes, `<` `>` `>>`, background jobs, exit codes, builtins, `cd`, history, signals, scripts |
+| sloppkg | Package manager | `.slpkg` format, metadata, versions, dependencies, manifests, repositories, building |
+| slopcrypto | Crypto | Hashes (e.g. SHA-256), signatures (e.g. Ed25519), kernel randomness (`getrandom`) |
+| slopnet | Networking tools | Uses kernel interfaces (netlink, sockets) |
+| Later | sloplog, slopservice, slopuser, slopconf, slopinstaller, slopupdate, sloptest | Only after the core is working |
+
+Network package downloads over TLS would need an original TLS implementation; this is a
+far-future item, not part of the secondary goals. Repositories initially work over local or
+plain transports with signature verification.
+
+## Measurable success criteria
+
+1. `make run` boots to a slopshell prompt in QEMU, with every binary in the image passing
+   the ELF audit (static, no interpreter, no dynamic dependencies).
+2. All slopbox commands listed above pass their test suites inside the booted system.
+3. sloppkg installs and removes a signed package inside the booted system, and refuses a
+   tampered one.
+4. The system reaches a working network configuration in QEMU using only slopnet.
