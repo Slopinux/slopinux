@@ -56,9 +56,9 @@ missing)` / `unsupported`. Target list in `docs/ROADMAP.md` Stage 2.
   Stage 2 with GCC `-fanalyzer`.
 - The ELF audit resolves relative linker-map input paths from the repository root, so builds
   must run `make` from the repository root.
-- Linker scripts, response files and version scripts are not listed on linker-map `LOAD`
-  lines and are outside the audit's map check. No script is used today; any future linker
-  script must live in the repository (ARCHITECTURE.md §4.1).
+- Linker scripts, response files, version scripts and linker plugins are not listed on
+  linker-map `LOAD` lines and are outside the audit's map check. None is used today; any
+  future linker script must live in the repository (ARCHITECTURE.md §4.1).
 
 ## Next tasks (in priority order)
 

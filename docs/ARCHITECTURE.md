@@ -74,13 +74,15 @@ The build fails unless every runtime binary passes all of these checks:
    `build/` directory (relative paths are resolved from the repository root, where `make`
    runs). Any host file (`crt*.o`, `libgcc*.a`, `libc*`, `libclang_rt*`, …) → reject. A
    map with no `LOAD` lines, an empty `LOAD` line or a malformed `LOAD` line is an error;
-   an unreadable map or an unresolvable input is a finding.
+   an unreadable map or a path that cannot be resolved (for example one containing NUL)
+   is a finding.
    Section and archive-member lines are not used for the allowlist: their
    whitespace-separated fields cannot represent paths containing spaces, and every input
-   object/archive already has a `LOAD` line. Linker scripts, response files and version
-   scripts never get a `LOAD` line; they are build-time inputs outside this check.
-   Slopinux uses no linker script today; any it adds must live in the repository and is
-   reviewed as source, because a script can inject bytes with `BYTE`/`FILL`.
+   object/archive already has a `LOAD` line. Linker scripts, response files, version
+   scripts and linker plugins never get a `LOAD` line; they are build-time inputs outside
+   this check. Slopinux uses none of them today; any future linker script must live in the
+   repository and is reviewed as source, because a script can inject bytes with
+   `BYTE`/`FILL`.
 2. **Program headers:** no `PT_INTERP`, no `PT_DYNAMIC`; `e_machine` is x86_64; `e_type`
    is `ET_EXEC` (or `ET_DYN` only once static-PIE is an accepted decision).
 3. **Dynamic and relocation sections:** none present — no `.interp`, `.dynamic`, `.dynsym`,
@@ -104,9 +106,9 @@ Stage 0 probe while rejecting (a) a normal dynamically linked host binary, (b) a
 binary that pulls in CRT objects, libc.a and libgcc, (c) a binary whose map is missing,
 unreadable or has no `LOAD` lines, (d) a static `ET_EXEC` carrying relocation sections,
 (e) maps whose foreign inputs use dotted, repeated-slash, unknown-suffix or
-space-containing paths, or contain an empty or malformed `LOAD` line, and (f) a defined
-host-runtime symbol whose size readelf prints in hex. It must also accept a legitimate
-input path containing a space.
+space-containing paths, contain an empty or malformed `LOAD` line or an unresolvable path,
+and (f) a defined host-runtime symbol whose size readelf prints in hex. It must also
+accept a legitimate input path containing a space.
 
 Rust: `#![no_std]`, `#![no_main]`, `panic = "abort"`, target `x86_64-unknown-none` or
 `x86_64-unknown-linux-none`-style custom target — decided with the first Rust component.
