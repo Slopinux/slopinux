@@ -22,7 +22,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 |---|---|---|---|---|---|---|---|
 | build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `analyze`, `analyze-test`, `initramfs`, `libc-test-initramfs`, `run`, `run-test`, `run-test-libc`, `run-tests`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 9) | n/a | ok 2026-12-01 (`make check`; both initramfs archives compared and reproduced; missing-tool paths exit 1) | kernel path is host-specific | keep audit coverage |
 | ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; audits slophello, libc-test and the probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-01 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
-| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; `memcpy`/`memmove`/`memset`/`memcmp`; `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing); `errno` with `EBADF`/`ENOMEM`/`EINVAL`/`ENOSYS`; `stddef`/`errno`/`stdlib`/`string`/`unistd`/`sys/reboot` headers | strings, stdio, environment and file wrappers | ok 2026-12-01 | `libc-test` checks startup/envp/auxv, syscalls, memory functions and the heap (alignment, calloc zeroing, realloc preservation, ENOMEM, coalescing) on the host and as `/init` in QEMU; `make analyze` covers every C source | no thread safety; heap metadata is not canaried; strings/stdio still missing | Stage 2 #3 (strings) |
+| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; `memcpy`/`memmove`/`memset`/`memcmp`; `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing); `errno` with `EBADF`/`ENOMEM`/`EINVAL`/`ENOSYS`; `stddef`/`errno`/`stdlib`/`string`/`unistd`/`sys/reboot` headers | strings, stdio, environment and file wrappers | ok 2026-12-01 | `libc-test` checks startup/envp/auxv, syscalls, memory functions and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and as `/init` in QEMU; `make analyze` covers every C source | no thread safety; heap metadata is not canaried; strings/stdio still missing | Stage 2 #3 (strings) |
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-01 | host exact-output/exit test ok; `make run-test` PASS 2026-12-01 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
 | slopinit | PLANNED | — | everything | — | — | — | Stage 3 |
 | slopbox | PLANNED | — | everything | — | — | — | Stage 4 |
@@ -49,10 +49,10 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | `_exit` | implemented | host exit-code tests |
 | `slop_reboot` | implemented | `make run-test`, `make run-test-libc` power-off |
 | `environ` / auxv handoff | implemented | `libc-test` (controlled env on the host, kernel env as PID 1, AT_NULL/AT_PAGESZ) |
-| `memcpy` `memmove` `memset` `memcmp` | implemented | `libc-test` (including overlapping memmove and zero-length/range cases), host and QEMU |
-| `malloc` `calloc` `realloc` `free` | implemented | `libc-test` (alignment, zeroing, preservation, ENOMEM, coalescing), host and QEMU |
-| `brk` syscall wrapper | implemented | allocator tests on the host and in QEMU |
-| `errno` (storage, `EBADF`, `ENOSYS`) | partial (only the constants used so far) | `libc-test` |
+| `memcpy` `memmove` `memset` `memcmp` | implemented | `libc-test` (overlap both ways, zero count, memcmp count limit and embedded NUL), host and QEMU |
+| `malloc` `calloc` `realloc` `free` | implemented | `libc-test` (split adjacency, odd-size alignment, forced move, shrink, zeroing, realloc preservation, coalescing, calloc overflow, near-SIZE_MAX/PTRDIFF_MAX ENOMEM, limited-brk ENOMEM), host and QEMU |
+| `brk(2)` syscall use in the allocator | implemented | heap tests on the host and in QEMU |
+| `errno` (storage, `EBADF`, `ENOMEM`, `EINVAL`, `ENOSYS`) | partial (only the constants used so far) | `libc-test` |
 | everything else in Stage 2 | not implemented | — |
 
 ## Stage 0 checklist (criteria in docs/ROADMAP.md)
@@ -77,8 +77,8 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Known issues
 
-- sloplibc has the startup/syscall foundation only; allocator, strings, stdio, environment
-  and file wrappers arrive in the rest of Stage 2.
+- sloplibc has the startup/syscall, memory and heap foundation; strings, stdio,
+  environment and file wrappers remain in Stage 2.
 - The kernel is the host's `linux-zen` image, a host-specific path (D-010). Its embedded
   config could not be extracted, so serial-console and initramfs support are proven by an
   actual boot, nothing more. `KERNEL=` overrides the path.

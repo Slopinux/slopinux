@@ -192,8 +192,9 @@ one and mark the old one `Superseded by D-NNN`.
 - **Options:** a `brk`-based arena; per-allocation `mmap`; a size-class/thread-cache design.
 - **Choice:** one process-wide arena grown with `brk(2)` in 64 KiB chunks, a first-fit free
   list with 32-byte headers, 16-byte payload alignment, splitting and neighbour coalescing
-  (D-013 tests cover alignment, zeroing, preservation, ENOMEM and coalescing). Memory is
-  never returned to the kernel. `malloc(0)` returns NULL; `free(NULL)` is a no-op.
+  (the tests added with this decision cover split adjacency, odd-size alignment, forced
+  realloc moves and shrinks, zeroing, ENOMEM and coalescing). Memory is never returned to
+  the kernel. `malloc(0)` returns NULL; `free(NULL)` is a no-op.
 - **Why:** smallest auditable design that satisfies the Stage 2 API, needs one syscall and
   no address-space layout work, and behaves the same in the host test and in QEMU.
 - **Consequence:** not thread-safe, cannot shrink the heap, and metadata sits next to the
