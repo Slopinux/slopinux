@@ -15,25 +15,29 @@ and documentation.
 
 ## Status
 
-**Stage 0 complete; Stage 1 — first boot — in progress.** The build system, build-host
-check, toolchain flags and the mandatory ELF audit exist and pass (`make check`). The only
-binary so far is a toolchain probe; the chosen kernel has been booted in QEMU with a probe
-initramfs. No Slopinux userspace exists yet. See [`docs/STATUS.md`](docs/STATUS.md) for the
-real, per-component state.
+**Stage 1 complete; Stage 2 — sloplibc foundation — in progress.** `make` builds slophello
+on original Slopinux startup code and syscall wrappers; `make initramfs` packs it as
+`/init`, and `make run-test` boots it in QEMU, checks the serial banner and a clean
+power-off. There is no init, shell or coreutils yet. See [`docs/STATUS.md`](docs/STATUS.md)
+for the real, per-component state.
 
 ## Building and running
 
-Requires an x86_64 Linux host with GCC, GNU binutils, make and Python 3; exact versions are
-in [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md). QEMU and cpio are needed from Stage 1.
+Requires an x86_64 Linux host with GCC, GNU binutils, make, Python 3, cpio and QEMU; exact
+versions are in [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
 
 ```
 make check-env   # verify the build host; name every missing required tool
 make             # build and audit every runtime binary
-make check       # environment check + build + ELF audit self-tests
+make check       # host tests, initramfs contents, audit self-tests, reproducibility
+make initramfs   # build/slopinux-initramfs.cpio with slophello as /init
+make run-test    # boot it in QEMU, verify banner and power-off, write a report
+make run         # interactive QEMU serial console
 make clean
 ```
 
-QEMU targets (`make initramfs`, `make run-test`) arrive with Stage 1.
+The kernel image defaults to the build host's `linux-zen` image (D-010); override it with
+`make run-test KERNEL=/path/to/vmlinuz`.
 
 ## Components (planned)
 

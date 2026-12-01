@@ -124,8 +124,7 @@ one and mark the old one `Superseded by D-NNN`.
   owner approval and network); build our own kernel now (needs source and approval).
 - **Choice:** `/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`, version `7.3.6-zen1-2-zen`, from
   the Arch package `linux-zen 7.3.6.zen1-2`, already present on the build host. No download.
-  From Stage 1 the boot scripts will take the path from a `KERNEL` variable whose default is
-  this file.
+  The Makefile takes the path from a `KERNEL` variable whose default is this file.
 - **Why:** available now, no owner approval, boots to an initramfs with a serial console and
   needs no modules for that.
 - **Evidence (2026-12-01):** QEMU 11.1.3 with `-kernel`, `-nographic`, `-append "console=ttyS0
@@ -138,6 +137,29 @@ one and mark the old one `Superseded by D-NNN`.
   beyond the boot evidence is claimed.
 - **Consequence:** the path is host-specific and not reproducible on another machine; a
   project-built kernel with a recorded config replaces it later (needs owner approval, §7).
-  A missing image fails `make check-env`/boot tests with a clear message once Stage 1 wires
-  the runner.
+  `make run-test` fails with a clear message when the image is missing; `check-env` cannot
+  check `KERNEL` because the path is a make variable (default recorded above).
+
+## D-011 — Initramfs is an uncompressed newc cpio built by GNU cpio
+
+- **Date:** 2026-12-01 · **Status:** accepted
+- **Problem:** Stage 1 needs an initramfs the kernel unpacks to `/init`, and ARCHITECTURE §8
+  requires reproducible images.
+- **Options:** GNU cpio; an original Python writer; a compressed (gzip) archive.
+- **Choice:** uncompressed newc cpio assembled with
+  `touch -d @0` on every rootfs entry (mtimes), then
+  `find . -print0 | LC_ALL=C sort -z | cpio --null -o --format=newc --owner=0:0
+  --reproducible`, containing only `/init` (slophello) for now. `SOURCE_DATE_EPOCH`
+  defaults to 0. `cpio` is a build-time dependency listed in DEPENDENCIES.md.
+- **Why:** newc support is built into the kernel whenever `CONFIG_BLK_DEV_INITRD` is set
+  (proven by the Stage 1 boot); `--reproducible` normalizes device numbers, inode numbers
+  and link counts, and the explicit `touch` fixes mtimes, which cpio does **not** normalize;
+  GNU cpio avoids maintaining a writer before the format needs more.
+- **Evidence:** `scripts/tests/initramfs-test.sh` lists the archive and compares `/init`
+  with the built binary; `scripts/tests/repro-test.sh` builds twice into different `BUILD=`
+  directories and compares both slophello and the archive byte for byte.
+- **Consequence:** compression and ownership/path policy beyond `SOURCE_DATE_EPOCH` and
+  `--reproducible` are deferred until an image needs them; switching to a Slopinux writer
+  later replaces the tool, not the archive format.
+
 

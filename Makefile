@@ -1,48 +1,120 @@
 # Slopinux build system. See docs/ARCHITECTURE.md §8.
 #
-# Stage 0 has no runtime components yet: `make` builds and audits the toolchain probe,
-# which proves the flags produce a self-contained static ELF. Stage 1 replaces this with
-# slophello.
+# Stage 1 builds sloplibc, slophello, the initramfs and the QEMU runners.
 
 CURDIR := $(abspath .)
 
 ifeq ($(origin CC),default)
 CC := gcc
 endif
+AR      ?= ar
 PYTHON  ?= python3
 BUILD_STEP := $(CURDIR)/scripts/build-step.sh
 
-BUILD   := $(CURDIR)/build
+# The build tree must stay inside the repository's build/ directory. This rejects an
+# empty BUILD (which would turn paths like $(BUILD)/bin into /bin) and anything outside.
+BUILD   ?= $(CURDIR)/build
+BUILD_ABS := $(abspath $(BUILD))
+ifeq ($(filter $(CURDIR)/build $(CURDIR)/build/%,$(BUILD_ABS)),)
+$(error BUILD must be $(CURDIR)/build or a subdirectory, got '$(BUILD)')
+endif
+BUILD   := $(BUILD_ABS)
 OBJ     := $(BUILD)/obj
 BIN     := $(BUILD)/bin
+LIBDIR  := $(BUILD)/lib
 LOGS    := $(BUILD)/logs
 REPORTS := $(BUILD)/reports
+ROOTFS  := $(BUILD)/rootfs
+
+# Fixed timestamp for initramfs members (ARCHITECTURE.md §8).
+SOURCE_DATE_EPOCH ?= 0
+
+# Keep Python from writing __pycache__ into the source tree.
+export PYTHONDONTWRITEBYTECODE := 1
 
 # Production flags, ARCHITECTURE.md §4. Verified against this host in DECISIONS.md D-009.
 CFLAGS  := -std=c17 -O2 -ffreestanding -fno-builtin -nostdinc \
+           -Isloplibc/include -Isloplibc/arch/x86_64 \
            -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables \
-           -U_FORTIFY_SOURCE -Wall -Wextra -Werror \
+           -U_FORTIFY_SOURCE -Wall -Wextra -Werror -MMD -MP \
            -ffile-prefix-map=$(CURDIR)=.
 LDFLAGS := -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
+
+# D-010: the build host's kernel image, overridable with KERNEL=...
+KERNEL  ?= /usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz
+TIMEOUT ?= 60
 
 PROBE      := $(BIN)/toolchain-probe
 PROBE_OBJS := $(OBJ)/toolchain-probe/start.o $(OBJ)/toolchain-probe/probe.o
 
-.PHONY: all check check-env toolchain-check clean
+SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
+SLOPLIBC_OBJS  := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
+                  $(OBJ)/sloplibc/src/errno.o \
+                  $(OBJ)/sloplibc/src/unistd.o
+SLOPLIBC_LIB   := $(LIBDIR)/libsloplibc.a
 
-all: toolchain-check
+SLOPHELLO       := $(BIN)/slophello
+SLOPHELLO_OBJ   := $(OBJ)/slophello/slophello.o
+SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
+INITRAMFS       := $(BUILD)/slopinux-initramfs.cpio
+
+.PHONY: all check check-env toolchain-check audit-slophello slophello-test \
+        initramfs initramfs-test repro-check run run-test clean
+
+all: $(SLOPHELLO) $(SLOPHELLO_AUDIT)
 
 # ---------------------------------------------------------------------------
-# Stage 0: toolchain probe
+# sloplibc
+
+$(OBJ)/sloplibc/%.o: sloplibc/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-sloplibc-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -c -o $@ $<
+
+$(OBJ)/sloplibc/%.o: sloplibc/%.S
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-sloplibc-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -c -o $@ $<
+
+$(SLOPLIBC_LIB): $(SLOPLIBC_OBJS)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc.log \
+	    $(AR) rcs $@ $(SLOPLIBC_OBJS)
+
+# ---------------------------------------------------------------------------
+# slophello
+
+$(SLOPHELLO_OBJ): slophello/slophello.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slophello.o.log \
+	    $(CC) $(CFLAGS) -c -o $@ $<
+
+$(SLOPHELLO): $(SLOPHELLO_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slophello.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPHELLO_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(SLOPHELLO_AUDIT): $(SLOPHELLO)
+	@$(BUILD_STEP) $(LOGS)/audit-slophello.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPHELLO).map $(SLOPHELLO)
+	@touch $@
+	@echo "slophello: audited"
+
+audit-slophello: $(SLOPHELLO_AUDIT)
+
+# ---------------------------------------------------------------------------
+# Stage 0 toolchain probe (kept as a regression check for the flags)
 
 $(OBJ)/toolchain-probe/%.o: tests/toolchain/%.c
 	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-$(notdir $@).log \
+	@$(BUILD_STEP) $(LOGS)/compile-probe-$(notdir $@).log \
 	    $(CC) $(CFLAGS) -c -o $@ $<
 
 $(OBJ)/toolchain-probe/start.o: tests/toolchain/start.S
 	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-start.o.log \
+	@$(BUILD_STEP) $(LOGS)/compile-probe-start.o.log \
 	    $(CC) $(CFLAGS) -c -o $@ $<
 
 $(PROBE): $(PROBE_OBJS)
@@ -57,13 +129,50 @@ toolchain-check: $(PROBE)
 	@echo "toolchain-check: PASS (clean, audited, runs on host)"
 
 # ---------------------------------------------------------------------------
-# Host-independent checks
+# initramfs and QEMU
 
-check: check-env toolchain-check
-	@CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
+initramfs: $(INITRAMFS)
+
+$(INITRAMFS): $(SLOPHELLO_AUDIT)
+	@mkdir -p $(LOGS)
+	@rm -rf $(ROOTFS)
+	@mkdir -p $(ROOTFS)
+	@cp $(SLOPHELLO) $(ROOTFS)/init
+	@find $(ROOTFS) -exec touch -d @$(SOURCE_DATE_EPOCH) {} +
+	@(cd $(ROOTFS) && find . -print0 | LC_ALL=C sort -z | \
+	    cpio --null -o --format=newc --owner=0:0 --reproducible --quiet) \
+	    > $@ 2>$(LOGS)/initramfs.log || { cat $(LOGS)/initramfs.log; exit 1; }
+
+run: $(INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" \
+	    scripts/run-qemu.sh run
+
+run-test: $(INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    scripts/run-qemu.sh test
+
+# ---------------------------------------------------------------------------
+# Tests
+
+slophello-test: $(SLOPHELLO)
+	@BUILD="$(BUILD)" scripts/tests/slophello-test.sh
+
+initramfs-test: $(INITRAMFS)
+	@BUILD="$(BUILD)" scripts/tests/initramfs-test.sh
+
+repro-check:
+	@BUILD="$(BUILD)" scripts/tests/repro-test.sh
+
+check: check-env all toolchain-check slophello-test initramfs-test repro-check
+	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
+	@echo "check: PASS"
 
 check-env:
 	@CC="$(CC)" PYTHON="$(PYTHON)" scripts/check-env.sh
 
 clean:
 	rm -rf $(BUILD)
+	find scripts -type d -name __pycache__ -prune -exec rm -rf {} +
+
+# Header dependencies generated by -MMD.
+-include $(SLOPLIBC_OBJS:.o=.d) $(SLOPHELLO_OBJ:.o=.d) $(PROBE_OBJS:.o=.d)

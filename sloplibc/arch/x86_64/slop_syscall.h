@@ -1,0 +1,47 @@
+#ifndef SLOP_ARCH_X86_64_SYSCALL_H
+#define SLOP_ARCH_X86_64_SYSCALL_H
+
+/*
+ * x86_64 Linux syscall numbers used by Slopinux. Defined here instead of including
+ * kernel UAPI headers (D-006). Reference: the Linux x86_64 syscall table
+ * (Documentation/arch/x86/x86_64 entry documentation and arch/x86/entry/syscalls).
+ *
+ * Raw convention: the value in %rax is the syscall number, arguments go in
+ * %rdi %rsi %rdx %r10 %r8 %r9, %rcx and %r11 are clobbered, and the result is
+ * a non-negative value or a negative errno in -4095..-1.
+ */
+
+#define SLOP_SYS_write      1L
+#define SLOP_SYS_getpid     39L
+#define SLOP_SYS_reboot     169L
+#define SLOP_SYS_exit_group 231L
+
+/* System-call entry point implemented in arch/x86_64/syscall.S. */
+long slop_syscall6(long number, long a1, long a2, long a3, long a4, long a5, long a6);
+
+static inline long slop_syscall0(long number)
+{
+    return slop_syscall6(number, 0, 0, 0, 0, 0, 0);
+}
+
+static inline long slop_syscall1(long number, long a1)
+{
+    return slop_syscall6(number, a1, 0, 0, 0, 0, 0);
+}
+
+static inline long slop_syscall2(long number, long a1, long a2)
+{
+    return slop_syscall6(number, a1, a2, 0, 0, 0, 0);
+}
+
+static inline long slop_syscall3(long number, long a1, long a2, long a3)
+{
+    return slop_syscall6(number, a1, a2, a3, 0, 0, 0);
+}
+
+static inline long slop_syscall4(long number, long a1, long a2, long a3, long a4)
+{
+    return slop_syscall6(number, a1, a2, a3, a4, 0, 0);
+}
+
+#endif

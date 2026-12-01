@@ -31,10 +31,15 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GNU ld | 2.47 (binutils) | Linker | yes | yes 2026-12-01 |
 | GNU make | 4.4.1 | Build orchestration | yes | yes 2026-12-01 |
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
-| binutils (`readelf`, `objdump`, `nm`) | 2.47 | ELF audit | yes | yes 2026-12-01 |
+| binutils (`ar`, `readelf`, `objdump`, `nm`) | 2.47 | Static archives and ELF audit | yes | yes 2026-12-01 |
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
-| `cpio` | 2.15 | initramfs creation (Stage 1) | from Stage 1 | yes 2026-12-01 |
-| qemu-system-x86_64 | 11.1.3 | Kernel/initramfs boot tests (Stage 1) | from Stage 1 | yes 2026-12-01 |
+| GNU coreutils (`timeout`, `sort`, `cp`, `date`, …) | 9.12 | Test runner and initramfs assembly | yes | yes 2026-12-01 |
+| GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
+| GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
+| GNU grep | 3.12 | Test assertions | yes | yes 2026-12-01 |
+| GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
+| `cpio` | 2.15 | initramfs creation | yes, from Stage 1 | yes 2026-12-01 |
+| qemu-system-x86_64 | 11.1.3 | Kernel/initramfs boot tests | yes, from Stage 1 | yes 2026-12-01 |
 | rustc / cargo | 1.100.1 | Rust components | only once a Rust component exists | yes 2026-12-01 |
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
@@ -43,8 +48,8 @@ Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-0
 
 | Name | Version | Purpose | Required | Verified |
 |---|---|---|---|---|
-| qemu-system-x86_64 | 11.1.3 | Boot tests from Stage 1 | from Stage 1 | yes 2026-12-01 |
-| `cpio` | 2.15 | Building test initramfs images | from Stage 1 | yes 2026-12-01 |
+| qemu-system-x86_64 | 11.1.3 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
+| `cpio` | 2.15 | Building and inspecting test initramfs images | yes, from Stage 1 | yes 2026-12-01 |
 | static host C runtime | `crt1.o`, `libgcc.a`, `libc.a` via `$(CC) -static -print-file-name=…` | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
 
 ## Optional development utilities

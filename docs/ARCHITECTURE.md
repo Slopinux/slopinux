@@ -36,10 +36,11 @@ Sequence: firmware → bootloader → kernel → `/init` (PID 1) → mount `/pro
 *Decided in Stage 0 (D-010):* development boots use the build host's installed kernel,
 `/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` (Arch `linux-zen` 7.3.6.zen1-2), loaded by QEMU
 with `-kernel -initrd`. It was verified to boot a cpio initramfs to `/init` with a serial
-console and without modules. The path is host-specific; from Stage 1 the boot scripts will
-take it from a `KERNEL` variable. Later, Slopinux builds its own kernel from upstream source
-with a small config stored in `kernel/` (the source itself is never committed; fetching it
-needs owner approval).
+console and without modules. Verified again in Stage 1: `make run-test` boots slophello as
+`/init` and the VM powers off. The path is host-specific; the Makefile takes it from
+`KERNEL` (default: the file above). Later, Slopinux builds its own kernel from upstream
+source with a small config stored in `kernel/` (the source itself is never committed;
+fetching it needs owner approval).
 
 ## 4. Toolchain
 
@@ -180,6 +181,14 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make iso` | Bootable ISO | 9 |
 | `make clean` | Remove `build/` | 0 |
 
+Implemented from Stage 1: `sloplibc/` is archived as `build/lib/libsloplibc.a` and linked
+with an original `_start`; `build/bin/slophello` is the first runtime binary; `make
+initramfs` writes an uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only
+file is `/init`; `scripts/run-qemu.sh` boots it and writes `build/reports/qemu-test-*.txt`.
+`make check` runs the host suites (each writes a report), builds twice through
+`scripts/tests/repro-test.sh` with different `BUILD=` directories and compares slophello and
+the initramfs byte for byte.
+
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
 - Every compile/link step goes through `scripts/build-step.sh`, which captures the step's
@@ -190,11 +199,13 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
   make (including command arguments) and also verifies the static host C runtime files
   (`crt1.o`, `libgcc.a`, `libc.a`) that `make check` needs to build its known-bad audit
   fixture.
-- Stage 0 `make` builds the toolchain probe under `build/bin/`; Stage 1 replaces it with
-  slophello and the initramfs targets.
-- Reproducibility where reasonable: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
-  file lists, fixed mtimes and owners in cpio/images (`SOURCE_DATE_EPOCH`). Two clean builds
-  on the same host should give bit-identical binaries; a test checks this once Stage 1 is done.
+- Stage 0 `make` builds the toolchain probe under `build/bin/`; Stage 1 adds slophello, the
+  initramfs and the QEMU runners. `BUILD=` may point at `build/` or a subdirectory of it
+  (used by the reproducibility test); anything else is rejected.
+- Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted file
+  lists, initramfs mtimes set to `SOURCE_DATE_EPOCH` (0) before `cpio --reproducible`, and
+  owners fixed at 0. `make check` builds twice into different `BUILD=` directories and
+  requires slophello and the initramfs to be byte-identical.
 
 ## 9. Security model
 

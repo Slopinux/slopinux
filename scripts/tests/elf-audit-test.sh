@@ -17,15 +17,24 @@ set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 1
 
+BUILD=${BUILD:-build}
+case "$BUILD" in
+    /*) ;;
+    *) BUILD="$root/$BUILD" ;;
+esac
+
 CC=${CC-gcc}
 PYTHON=${PYTHON-python3}
-TMP=build/test/audit
-LOGS=build/logs
-GOOD=build/bin/toolchain-probe
+TMP=$BUILD/test/audit
+LOGS=$BUILD/logs
+REPORTS=$BUILD/reports
+GOOD=$BUILD/bin/toolchain-probe
+stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
+report="$REPORTS/elf-audit-$stamp.txt"
 failures=0
 cases=0
 
-mkdir -p "$TMP" "$LOGS" || exit 1
+mkdir -p "$TMP" "$LOGS" "$REPORTS" || exit 1
 
 run_audit() {
     # PYTHON may contain arguments; split it on purpose (shellcheck SC2086).
@@ -136,11 +145,11 @@ need_text dotted-file "/usr/lib/foo.bar.o"
 # 7. Inputs inside build/ whose path contains dotted components and repeated slashes
 #    must pass. (A repo cloned under a dotted directory must not break the allowlist.)
 mkdir -p "$TMP/v1.0/obj" || fail "could not create $TMP/v1.0/obj"
-if cp build/obj/toolchain-probe/start.o "$TMP/v1.0/obj/start.v1.o" &&
-   cp build/obj/toolchain-probe/probe.o "$TMP/v1.0/obj/probe.v2.o"; then
+if cp "$BUILD/obj/toolchain-probe/start.o" "$TMP/v1.0/obj/start.v1.o" &&
+   cp "$BUILD/obj/toolchain-probe/probe.o" "$TMP/v1.0/obj/probe.v2.o"; then
     cat >"$TMP/dotted-good.map" <<EOF
-LOAD $root//$TMP/v1.0/obj/start.v1.o
-LOAD $root/$TMP/v1.0/obj/probe.v2.o
+LOAD $TMP//v1.0/obj/start.v1.o
+LOAD $TMP/v1.0/obj/probe.v2.o
 EOF
     expect_audit dotted-good 0 "$TMP/dotted-good.map" "$GOOD"
     need_text dotted-good "RESULT: PASS"
@@ -152,8 +161,8 @@ fi
 # 8. A legitimate input path containing a space must pass: the LOAD lines are
 #    authoritative and section lines are not tokenised.
 mkdir -p "$TMP/my dir/obj" || fail "could not create $TMP/my dir/obj"
-if cp build/obj/toolchain-probe/start.o "$TMP/my dir/obj/start o.o" &&
-   cp build/obj/toolchain-probe/probe.o "$TMP/my dir/obj/probe o.o"; then
+if cp "$BUILD/obj/toolchain-probe/start.o" "$TMP/my dir/obj/start o.o" &&
+   cp "$BUILD/obj/toolchain-probe/probe.o" "$TMP/my dir/obj/probe o.o"; then
     if $CC -static -no-pie -nostdlib -nostartfiles -nodefaultlibs \
             -Wl,-Map="$TMP/space.map" -o "$TMP/space" \
             "$TMP/my dir/obj/start o.o" "$TMP/my dir/obj/probe o.o" \
@@ -261,7 +270,7 @@ fi
 # 19. Relocation sections are rejected even in a static ET_EXEC.
 if $CC -static -no-pie -nostdlib -nostartfiles -nodefaultlibs -Wl,--emit-relocs \
         -Wl,-Map="$TMP/relocs.map" -o "$TMP/relocs" \
-        build/obj/toolchain-probe/start.o build/obj/toolchain-probe/probe.o \
+        "$BUILD/obj/toolchain-probe/start.o" "$BUILD/obj/toolchain-probe/probe.o" \
         >"$LOGS/audit-case-relocs-build.log" 2>&1; then
     expect_audit relocs 1 "$TMP/relocs.map" "$TMP/relocs"
     need_text relocs "RESULT: FAIL"
@@ -273,8 +282,22 @@ fi
 
 echo
 if [ "$failures" -ne 0 ]; then
-    echo "elf-audit-test: FAIL ($failures problem(s) in $cases audit run(s))" >&2
+    result=FAIL
+else
+    result=PASS
+fi
+
+{
+    echo "test: ELF audit self-tests"
+    echo "when: $stamp"
+    echo "audit cases: $cases"
+    echo "result: $result"
+    echo "logs and maps: $TMP"
+} >"$report"
+
+if [ "$failures" -ne 0 ]; then
+    echo "elf-audit-test: FAIL ($failures problem(s) in $cases audit run(s)); report: $report" >&2
     exit 1
 fi
-echo "elf-audit-test: PASS ($cases audit runs plus parser unit tests)"
+echo "elf-audit-test: PASS ($cases audit runs plus parser unit tests); report: $report"
 exit 0
