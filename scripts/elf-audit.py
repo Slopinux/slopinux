@@ -46,26 +46,22 @@ DYNAMIC_SECTIONS = {
     ".dynstr",
     ".hash",
     ".gnu.hash",
-    ".rela.dyn",
-    ".rela.plt",
 }
+RELOCATION_PREFIXES = (".rel.", ".rela.", ".relr.")
 
 FOREIGN_STRINGS = (b"ld-linux", b"ld-musl", b"libc.so")
 
-# A linker map lists inputs as "LOAD /path/file.o", as section lines ending in the
-# object path, and as archive members "/path/libfoo.a(member.o)". Linker script
-# patterns such as "*crtbegin.o(.ctors)" and section names such as ".text.a" are not
-# inputs, so a token must be a plain path (no glob characters, no leading dot) and
-# must end where the token ends.
-MAP_INPUT_RE = re.compile(
-    r"(?<![\w.*?])"
-    r"((?:/|\.\.?/)?(?:[\w+-]+/)*[\w+-]+\.(?:o|a|so(?:\.\d+)*))"
-    r"(?:\(([\w+-]+\.o)\))?"
-    r"(?=[\s,]|$)"
+# A linker map lists inputs as "LOAD <path>", as section lines ending in "<path>", and
+# as archive members "<archive>(<member.o>)". Linkers do not quote paths, so an input
+# is exactly one whitespace-delimited token; paths may contain dots, hyphens and plus
+# signs. Linker script patterns ("*crtbegin.o(.ctors)") and section names (".text.a")
+# are not inputs.
+INPUT_TOKEN_RE = re.compile(
+    r"(?:/|\.{1,2}/)?"
+    r"(?:[^/()*\s?]+/)*[^/()*\s?]+\.(?:o|a|so(?:\.\d+)*)"
+    r"(?:\([^()*\s?]+\.o\))?"
 )
 MAX_FINDINGS_PER_CHECK = 10
-ELF_MACHINE_X86_64 = 62
-ELF_TYPE_EXEC = 2
 
 
 class Findings:
@@ -118,6 +114,25 @@ def run_readelf(*args):
     return proc.stdout.decode("utf-8", "replace")
 
 
+def read_map_inputs(text):
+    """Return the input paths and archives listed in a GNU ld linker map.
+
+    Paths are taken whole from their whitespace-delimited tokens, so dots and other
+    punctuation in file and directory names survive. Order is preserved and duplicates
+    are removed.
+    """
+    inputs = []
+    for line in text.splitlines():
+        for token in line.split():
+            if token.startswith(".") and not token.startswith(("./", "../")):
+                continue  # section name, not a file
+            if not INPUT_TOKEN_RE.fullmatch(token):
+                continue
+            if token not in inputs:
+                inputs.append(token)
+    return inputs
+
+
 def check_map(ctx):
     """Check 1: every linker input comes from build/."""
     map_path = ctx["map_path"]
@@ -125,14 +140,7 @@ def check_map(ctx):
         return [("E_MAP_MISSING", f"linker map not found: {map_path}")]
 
     text = map_path.read_text(encoding="utf-8", errors="replace")
-    inputs = []
-    for line in text.splitlines():
-        for match in MAP_INPUT_RE.finditer(line):
-            path = match.group(1)
-            member = match.group(2)
-            entry = f"{path}({member})" if member else path
-            if entry not in inputs:
-                inputs.append(entry)
+    inputs = read_map_inputs(text)
 
     ctx["map_inputs"] = inputs
     ctx["map_ok"] = False
@@ -209,7 +217,7 @@ def read_sections(ctx):
 
 
 def check_dynamic(ctx):
-    """Check 3: no dynamic-linking sections."""
+    """Check 3: no dynamic-linking or relocation sections."""
     try:
         sections = read_sections(ctx)
     except RuntimeError as exc:
@@ -217,8 +225,35 @@ def check_dynamic(ctx):
     return [
         ("E_DYNAMIC_SECTION", f"dynamic-linking section {name} is present")
         for name in sections
-        if name in DYNAMIC_SECTIONS
+        if name in DYNAMIC_SECTIONS or name.startswith(RELOCATION_PREFIXES)
     ]
+
+
+SYMBOL_LINE_RE = re.compile(
+    r"^\s*\d+:\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*?))?\s*$"
+)
+SYMBOL_LIKE_RE = re.compile(r"^\s*\d+:\s")
+
+
+def parse_symbol_line(line):
+    """Parse one `readelf -sW` symbol line into (name, ndx, defined).
+
+    Raises RuntimeError when a symbol-like line does not parse, so the audit fails
+    closed instead of silently skipping a symbol. readelf prints sizes of 100000 bytes
+    and more in hex, so both decimal and 0x forms are accepted.
+    """
+    match = SYMBOL_LINE_RE.match(line)
+    if not match:
+        raise RuntimeError(f"cannot parse readelf symbol line: {line.strip()}")
+    try:
+        int(match.group(2), 0)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"cannot parse symbol size in readelf line: {line.strip()}"
+        ) from exc
+    ndx = match.group(6)
+    name = (match.group(7) or "").strip().split("@", 1)[0]
+    return name, ndx, ndx != "UND"
 
 
 def read_symbols(ctx):
@@ -229,19 +264,16 @@ def read_symbols(ctx):
     symbols = []
     seen = set()
     for line in text.splitlines():
-        match = re.match(r"^\s*\d+:\s+(\S+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*(.*)$", line)
-        if not match:
+        if not SYMBOL_LIKE_RE.match(line):
             continue
-        ndx = match.group(6)
-        name = match.group(7).strip()
+        name, ndx, defined = parse_symbol_line(line)
         if not name:
             continue
-        name = name.split("@", 1)[0]
         key = (name, ndx)
         if key in seen:
             continue
         seen.add(key)
-        symbols.append((name, ndx, ndx != "UND"))
+        symbols.append((name, ndx, defined))
     ctx["symbols"] = symbols
     return symbols
 

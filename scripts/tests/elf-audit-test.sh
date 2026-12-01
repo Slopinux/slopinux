@@ -4,7 +4,9 @@
 # The audit must accept the clean toolchain probe and reject:
 #   - an ordinary dynamically linked host binary,
 #   - a static host binary that pulls in CRT objects and libgcc,
-#   - a binary whose linker map is missing.
+#   - a binary whose linker map is missing,
+#   - maps whose input paths contain dots (dotted directories and file names),
+#   - a binary with a defined host-runtime symbol whose size readelf prints in hex.
 #
 # All artifacts go under build/test/audit/. Failures print the audit log.
 set -u
@@ -13,14 +15,18 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 1
 
 CC=${CC:-gcc}
+PYTHON=${PYTHON:-python3}
 TMP=build/test/audit
 LOGS=build/logs
-AUDIT="python3 scripts/elf-audit.py"
 GOOD=build/bin/toolchain-probe
 failures=0
 cases=0
 
 mkdir -p "$TMP" "$LOGS" || exit 1
+
+run_audit() {
+    "$PYTHON" scripts/elf-audit.py "$@"
+}
 
 fail() {
     echo "elf-audit-test: FAIL: $*" >&2
@@ -37,8 +43,7 @@ expect_audit() {
     log="$TMP/$name.log"
     cases=$((cases + 1))
 
-    # shellcheck disable=SC2086
-    $AUDIT --map "$map" "$binary" >"$log" 2>&1
+    run_audit --map "$map" "$binary" >"$log" 2>&1
     status=$?
 
     if [ "$status" -eq "$expected" ]; then
@@ -56,6 +61,13 @@ need_text() {
         fail "$name: audit output does not mention '$text'; log $TMP/$name.log"
     fi
 }
+
+# 0. Parser unit tests (dotted paths, hex symbol sizes, fail-closed parsing).
+if "$PYTHON" scripts/tests/map-parser-test.py; then
+    echo "elf-audit-test: PASS: map/symbol parser unit tests"
+else
+    fail "map-parser-test.py reported problems"
+fi
 
 if [ ! -x "$GOOD" ] || [ ! -f "$GOOD.map" ]; then
     echo "elf-audit-test: $GOOD missing; run 'make' first" >&2
@@ -101,10 +113,48 @@ fi
 expect_audit missing-map 1 "$TMP/does-not-exist.map" "$GOOD"
 need_text missing-map "E_MAP_MISSING"
 
+# 5. A host library in a dotted directory must not be mistaken for build/input.
+cp "$GOOD.map" "$TMP/dotted-foreign.map"
+printf 'LOAD /opt/cross-1.2/build/libgcc.a\n' >>"$TMP/dotted-foreign.map"
+expect_audit dotted-foreign 1 "$TMP/dotted-foreign.map" "$GOOD"
+need_text dotted-foreign "E_MAP_FOREIGN"
+need_text dotted-foreign "/opt/cross-1.2/build/libgcc.a"
+
+# 6. A host object with a dotted file name must be checked, not skipped.
+cp "$GOOD.map" "$TMP/dotted-file.map"
+printf 'LOAD /usr/lib/foo.bar.o\n' >>"$TMP/dotted-file.map"
+expect_audit dotted-file 1 "$TMP/dotted-file.map" "$GOOD"
+need_text dotted-file "E_MAP_FOREIGN"
+need_text dotted-file "/usr/lib/foo.bar.o"
+
+# 7. Inputs inside build/ whose path contains dotted components must pass.
+#    (A repo cloned under a dotted directory must not break the allowlist.)
+mkdir -p "$TMP/v1.0/obj"
+cp build/obj/toolchain-probe/start.o "$TMP/v1.0/obj/start.v1.o"
+cp build/obj/toolchain-probe/probe.o "$TMP/v1.0/obj/probe.v2.o"
+cat >"$TMP/dotted-good.map" <<EOF
+LOAD $root/$TMP/v1.0/obj/start.v1.o
+LOAD $root/$TMP/v1.0/obj/probe.v2.o
+EOF
+expect_audit dotted-good 0 "$TMP/dotted-good.map" "$GOOD"
+need_text dotted-good "RESULT: PASS"
+
+# 8. A defined host symbol whose size readelf prints in hex must not be skipped.
+if "$CC" -Wl,-Map="$TMP/large-symbol.map" \
+        -o "$TMP/large-symbol" tests/toolchain/audit/large-symbol.c \
+        >"$LOGS/audit-case-large-symbol-build.log" 2>&1; then
+    expect_audit large-symbol 1 "$TMP/large-symbol.map" "$TMP/large-symbol"
+    need_text large-symbol "RESULT: FAIL"
+    need_text large-symbol "E_FOREIGN_SYMBOL"
+    need_text large-symbol "__libc_huge"
+else
+    fail "could not build the large-symbol test binary; log $LOGS/audit-case-large-symbol-build.log"
+fi
+
 echo
 if [ "$failures" -ne 0 ]; then
     echo "elf-audit-test: FAIL ($failures problem(s) in $cases audit run(s))" >&2
     exit 1
 fi
-echo "elf-audit-test: PASS ($cases audit runs)"
+echo "elf-audit-test: PASS ($cases audit runs plus parser unit tests)"
 exit 0
