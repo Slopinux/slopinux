@@ -68,7 +68,7 @@ ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 
 .PHONY: all check check-env toolchain-check audit-slophello slophello-test \
         libc-test-run analyze analyze-test initramfs initramfs-test \
-        libc-test-initramfs repro-check run run-test run-test-libc clean
+        libc-test-initramfs repro-check run run-test run-test-libc run-tests clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT)
 
@@ -189,6 +189,11 @@ run-test-libc: $(LIBC_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LIBC_TEST_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
+
+# Every QEMU suite. Fails if any suite fails; new suites are added here.
+run-tests:
+	@$(MAKE) --no-print-directory run-test
+	@$(MAKE) --no-print-directory run-test-libc
 
 # ---------------------------------------------------------------------------
 # Tests

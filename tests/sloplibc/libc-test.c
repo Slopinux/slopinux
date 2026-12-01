@@ -68,7 +68,10 @@ int main(int argc, char **argv, char **envp)
     unsigned long *aux = slop_auxv;
     unsigned long pagesz = 0;
     pid_t pid = getpid();
-    int is_init = (pid == 1);
+    /* PID 1 alone is not enough: the kernel runs the initramfs /init with argv[0]
+     * exactly "/init". Requiring both keeps the power-off path deliberate. */
+    int is_init = (pid == 1) && argv != NULL && argv[0] != NULL &&
+                  streq(argv[0], "/init");
     int found_null = 0;
     int arg_count = 0;
     int env_count = 0;

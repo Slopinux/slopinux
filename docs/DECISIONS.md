@@ -178,8 +178,10 @@ one and mark the old one `Superseded by D-NNN`.
   the QEMU runner fails on the missing PASS banner instead of a kernel panic.
 - **Why:** smallest design that gives real in-VM coverage without a new component; the same
   binary stays harmless and audited on the host.
-- **Consequence:** the heuristic would misfire if the binary were PID 1 inside a host PID
-  namespace (it would attempt `reboot(2)`); only the test harness runs it that way. Replace
-  it with a real test runner when one exists.
+- **Consequence:** the heuristic requires both PID 1 and `argv[0] == "/init"`, so a test
+  binary that merely happens to be PID 1 does not enter it. If it did in a non-initial PID
+  namespace, `reboot(2)` would require `CAP_SYS_BOOT` in that namespace and at most end that
+  namespace's init; the host is not at risk. Replace the fixture with a real test runner
+  when one exists.
 
 

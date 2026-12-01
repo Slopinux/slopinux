@@ -79,6 +79,21 @@ check_archive() {
 check_archive slophello "$BUILD/slopinux-initramfs.cpio" "$BUILD/bin/slophello"
 check_archive libc-test "$BUILD/sloplibc-test-initramfs.cpio" "$BUILD/bin/libc-test"
 
+# Unsafe rootfs paths must be refused before anything is removed or written.
+unsafe_archive="$TMP/unsafe.cpio"
+rm -f "$unsafe_archive"
+if scripts/make-initramfs.sh "$BUILD/bin/slophello" "$unsafe_archive" \
+        /tmp/build/slopinux-unsafe >"$TMP/unsafe1.log" 2>&1; then
+    fail "make-initramfs accepted an absolute rootfs outside the repository"
+fi
+if scripts/make-initramfs.sh "$BUILD/bin/slophello" "$unsafe_archive" \
+        ../build/slopinux-unsafe >"$TMP/unsafe2.log" 2>&1; then
+    fail "make-initramfs accepted a relative rootfs escaping the repository"
+fi
+if [ -e "$unsafe_archive" ]; then
+    fail "make-initramfs wrote an archive for an unsafe rootfs"
+fi
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -89,7 +104,7 @@ fi
     echo "test: initramfs contents"
     echo "when: $stamp"
     echo "archives: slophello, libc-test"
-    echo "checks: newc format, only . and ./init, /init executable and byte-identical"
+    echo "checks: newc format, only . and ./init, /init executable and byte-identical; unsafe rootfs paths refused"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

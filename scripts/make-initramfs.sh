@@ -5,6 +5,9 @@
 # SOURCE_DATE_EPOCH (default 0) fixes every mtime before packing.
 set -eu
 
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root" || exit 1
+
 if [ $# -ne 3 ]; then
     echo "usage: $0 BINARY ARCHIVE ROOTFS" >&2
     exit 2
@@ -20,13 +23,19 @@ case "$rootfs" in
         exit 2
         ;;
 esac
-case "/$rootfs/" in
-    */build/*) ;;
+
+# The rootfs is removed recursively; require it under this repository's build/ directory.
+build_dir=$(realpath -m "$root/build")
+rootfs_abs=$(realpath -m "$rootfs")
+case "$rootfs_abs/" in
+    "$build_dir"/*) ;;
     *)
-        echo "make-initramfs: rootfs must be under a build/ directory: '$rootfs'" >&2
+        echo "make-initramfs: rootfs must be under $build_dir: '$rootfs'" >&2
         exit 2
         ;;
 esac
+rootfs=$rootfs_abs
+
 if [ ! -f "$binary" ]; then
     echo "make-initramfs: binary not found: $binary" >&2
     exit 2

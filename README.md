@@ -33,6 +33,7 @@ make check       # host tests, initramfs contents, audit self-tests, reproducibi
 make initramfs   # build/slopinux-initramfs.cpio with slophello as /init
 make run-test    # boot it in QEMU, verify banner and power-off, write a report
 make run-test-libc  # boot the sloplibc test suite as /init in QEMU
+make run-tests   # every QEMU suite
 make run         # interactive QEMU serial console
 make clean
 ```

@@ -24,7 +24,8 @@ Never rely on memory of earlier sessions or other agents. The repository is the 
 
 ## 2. End of every session (or every finished task)
 
-1. Build and run the tests touched by your change (`make check` once it exists).
+1. Build and run the tests touched by your change (`make check`, and `make run-tests`
+   for anything that affects the image or the QEMU path).
 2. Update `docs/STATUS.md`: component states, what changed, known issues, next tasks.
    Remove your claim from *In progress*.
 3. Record any non-trivial technical decision in `docs/DECISIONS.md`.
