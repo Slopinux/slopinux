@@ -179,6 +179,7 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make check-env` | Verify required tools, name missing ones | 0 |
 | `make` / `make all` | Build all components in dependency order (sloplibc first), audit every binary | 0–1 |
 | `make check` | Host-safe tests (TESTING.md) | 0–1 |
+| `make analyze` | GCC `-fanalyzer` over the C sources (part of `make check`) | 2 |
 | `make initramfs` | Assemble root filesystem into a cpio archive | 1 |
 | `make run` | Boot the image in QEMU interactively | 1 |
 | `make run-test` | Boot in QEMU and run system tests over serial | 1 |

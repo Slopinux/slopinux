@@ -66,17 +66,30 @@ int main(int argc, char **argv, char **envp)
     unsigned long *aux = slop_auxv;
     unsigned long pagesz = 0;
     int found_null = 0;
+    int arg_count = 0;
+    int env_count = 0;
     int i;
 
-    expect(argc >= 1, "argc is at least 1");
-    expect(argv != NULL && argv[0] != NULL && argv[0][0] != '\0',
-           "argv[0] is present");
+    while (argv != NULL && argv[arg_count] != NULL)
+        arg_count++;
+    while (envp != NULL && envp[env_count] != NULL)
+        env_count++;
+
+    expect(argc >= 1, "argc is positive");
+    expect(arg_count == argc, "argc matches the argv count");
+    expect(argv[argc] == NULL, "argv is NULL-terminated at argc");
+    expect(argc == 2 && streq(argv[1], "slop-argv-sentinel"),
+           "argv[1] is the sentinel argument");
     expect(envp != NULL, "envp is present");
     expect(environ == envp, "environ equals envp");
+    expect(env_count == 2, "environment has the two controlled entries");
     expect(env_has(envp, "SLOP_TEST_ENV=ok"),
            "environment contains SLOP_TEST_ENV=ok");
+    expect(env_has(envp, "SLOP_SECOND=yes"),
+           "environment contains SLOP_SECOND=yes");
 
-    expect(aux != NULL, "auxv pointer is set");
+    expect(aux == (unsigned long *)(envp + env_count + 1),
+           "auxv starts right after the envp terminator");
     if (aux != NULL) {
         for (i = 0; i < 512; i += 2) {
             if (aux[i] == 0) {

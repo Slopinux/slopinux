@@ -106,7 +106,7 @@ report nm       yes "ELF audit"       || true
 report git      yes "version control" || true
 report qemu-system-x86_64 yes "Stage 1 boot tests" || true
 report cpio     yes "Stage 1 initramfs"            || true
-check_group "shell utilities" grep timeout find sort cmp sed tee date cp chmod head || true
+check_group "shell utilities" env grep timeout find sort cmp sed tee date cp chmod head || true
 check_static_file crt1.o              || true
 check_static_file libgcc.a            || true
 check_static_file libc.a              || true

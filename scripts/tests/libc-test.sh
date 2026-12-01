@@ -32,7 +32,10 @@ fail() {
 if [ ! -x "$BIN" ]; then
     fail "$BIN is missing or not executable"
 else
-    SLOP_TEST_ENV=ok "$BIN" >"$TMP/stdout" 2>"$TMP/stderr"
+    # A controlled environment (exactly two entries) and one sentinel argument make
+    # argc/envp/auxv positions unambiguous.
+    env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes "$BIN" slop-argv-sentinel \
+        >"$TMP/stdout" 2>"$TMP/stderr"
     status=$?
     echo "run: exit $status" >>"$log"
 

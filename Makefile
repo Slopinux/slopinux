@@ -65,7 +65,7 @@ LIBC_TEST_AUDIT := $(BUILD)/.audit-libc-test
 INITRAMFS       := $(BUILD)/slopinux-initramfs.cpio
 
 .PHONY: all check check-env toolchain-check audit-slophello slophello-test \
-        libc-test-run initramfs initramfs-test repro-check run run-test clean
+        libc-test-run analyze initramfs initramfs-test repro-check run run-test clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT)
 
@@ -192,7 +192,10 @@ initramfs-test: $(INITRAMFS)
 repro-check:
 	@BUILD="$(BUILD)" scripts/tests/repro-test.sh
 
-check: check-env all toolchain-check slophello-test libc-test-run \
+analyze:
+	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" scripts/analyze.sh
+
+check: check-env all toolchain-check slophello-test libc-test-run analyze \
        initramfs-test repro-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
 	@echo "check: PASS"
