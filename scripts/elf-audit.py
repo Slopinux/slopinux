@@ -51,19 +51,11 @@ RELOCATION_PREFIXES = (".rel.", ".rela.", ".relr.")
 
 FOREIGN_STRINGS = (b"ld-linux", b"ld-musl", b"libc.so")
 
-# A linker map lists inputs in two forms:
-#   LOAD <path>          one line per input file; the path runs to the end of the line,
-#                        so spaces are part of it and no suffix is assumed;
-#   <section line>       ends in a path token or an archive member "<archive>(<member>)".
-# Linker script patterns ("*crtbegin.o(.ctors)") are not inputs.
+# GNU ld prints one "LOAD <path>" line per input file, with the path running to the end
+# of the line. These lines are authoritative and unambiguous: unlike section or
+# archive-member lines, a path may contain spaces. A map without LOAD lines cannot be
+# audited and is rejected.
 LOAD_LINE_RE = re.compile(r"^\s*LOAD(?:\s+(.*?))?\s*$")
-INPUT_TOKEN_RE = re.compile(
-    r"(?:"
-    r"(?:/|\.{1,2}/)?(?:[^/()*\s?]+/)*[^/()*\s?]+\.(?:o|a|so(?:\.\d+)*)"
-    r"|"
-    r"(?:/|\.{1,2}/)?(?:[^/()*\s?]+/)*[^/()*\s?]+\.a\([^()*\s?]+\)"
-    r")"
-)
 MAX_FINDINGS_PER_CHECK = 10
 
 
@@ -122,38 +114,28 @@ def run_readelf(*args):
 
 
 def read_map_inputs(text):
-    """Return the input files listed in a GNU ld linker map.
+    """Return the input files listed on the LOAD lines of a GNU ld linker map.
 
-    `LOAD` lines are authoritative: the whole remainder of the line is the path, so
-    spaces and any file suffix survive, and an empty path is an error instead of a
-    silent skip. Section and archive-member lines are parsed as whitespace-delimited
-    tokens; an archive member is reduced to its archive, which is the actual input.
-    Dot-prefixed tokens without a slash are ELF section names, not paths. Duplicates
-    are removed.
+    GNU ld emits one LOAD line per input file and the path runs to the end of the
+    line, so spaces and any file suffix survive. Section and archive-member lines are
+    not used: their whitespace-separated fields cannot represent paths containing
+    whitespace, and every real input already has a LOAD line. A LOAD line without a
+    path is an error, and a map without any LOAD line is rejected by check_map.
+    Duplicates are removed.
     """
     inputs = []
     for line in text.splitlines():
-        load = LOAD_LINE_RE.match(line)
-        if load:
-            raw_path = load.group(1)
-            if raw_path is None:
-                raise MapParseError("LOAD line without an input path")
-            path = re.sub(r"/{2,}", "/", raw_path)
-            if not path:
-                raise MapParseError("LOAD line without an input path")
-            if path not in inputs:
-                inputs.append(path)
+        match = LOAD_LINE_RE.match(line)
+        if not match:
             continue
-        for raw in line.split():
-            token = re.sub(r"/{2,}", "/", raw)
-            if token.startswith(".") and "/" not in token:
-                continue  # section name; a path always contains a slash
-            if not INPUT_TOKEN_RE.fullmatch(token):
-                continue
-            if token.endswith(")") and "(" in token:
-                token = token.split("(", 1)[0]  # archive member -> archive file
-            if token not in inputs:
-                inputs.append(token)
+        raw_path = match.group(1)
+        if raw_path is None:
+            raise MapParseError("LOAD line without an input path")
+        path = re.sub(r"/{2,}", "/", raw_path)
+        if not path:
+            raise MapParseError("LOAD line without an input path")
+        if path not in inputs:
+            inputs.append(path)
     return inputs
 
 
@@ -163,7 +145,11 @@ def check_map(ctx):
     if not map_path.is_file():
         return [("E_MAP_MISSING", f"linker map not found: {map_path}")]
 
-    text = map_path.read_text(encoding="utf-8", errors="replace")
+    try:
+        text = map_path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return [("E_MAP_MISSING", f"cannot read linker map {map_path}: {exc}")]
+
     try:
         inputs = read_map_inputs(text)
     except MapParseError as exc:
@@ -173,7 +159,7 @@ def check_map(ctx):
     ctx["map_ok"] = False
 
     if not inputs:
-        return [("E_MAP_EMPTY", "linker map lists no input files")]
+        return [("E_MAP_EMPTY", "linker map lists no LOAD lines")]
 
     findings = []
     for entry in inputs:
@@ -184,6 +170,11 @@ def check_map(ctx):
             findings.append((
                 "E_MAP_FOREIGN",
                 f"input outside build/: {entry}",
+            ))
+        except (OSError, RuntimeError) as exc:
+            findings.append((
+                "E_MAP_UNRESOLVABLE",
+                f"cannot resolve {entry}: {exc}",
             ))
     ctx["map_ok"] = not findings
     return findings

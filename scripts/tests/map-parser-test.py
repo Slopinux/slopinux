@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Unit tests for the linker-map and symbol parsers in scripts/elf-audit.py.
 
-Regression tests for review findings on PR #1: dotted paths were truncated by the old
-regex, and symbols with sizes of 100000 bytes or more (printed as hex by readelf) were
-silently skipped.
+Regression tests for review findings on PR #1: input paths were truncated or skipped
+when they contained dots, leading dots, repeated slashes or whitespace, and symbols with
+sizes of 100000 bytes or more (printed as hex by readelf) were silently skipped.
 """
 
 import importlib.util
@@ -48,12 +48,24 @@ MAP_CASES = [
     ("dotted libgcc path",
      "LOAD /usr/lib/gcc/x86_64-pc-linux-gnu/16.2.1/libgcc.a",
      ["/usr/lib/gcc/x86_64-pc-linux-gnu/16.2.1/libgcc.a"]),
-    ("archive member",
+    ("LOAD with a space in the path",
+     "LOAD /opt/my build/libgcc.a",
+     ["/opt/my build/libgcc.a"]),
+    ("LOAD with a tab in the path",
+     "LOAD /opt/my\tbuild/libgcc.a",
+     ["/opt/my\tbuild/libgcc.a"]),
+    ("LOAD with trailing spaces",
+     "LOAD /usr/lib/libgcc   ",
+     ["/usr/lib/libgcc"]),
+    ("archive member line is ignored",
      "/usr/lib/libc.a(libc-start.o)",
-     ["/usr/lib/libc.a"]),
-    ("section line",
+     []),
+    ("section line is ignored",
      " .text 0x401000 0x1f build/obj/start.o",
-     ["build/obj/start.o"]),
+     []),
+    ("section line with a space is ignored",
+     " .text 0x0 0x0 /opt/my build/libgcc.a",
+     []),
     ("linker script pattern",
      "*crtbegin.o(.ctors)",
      []),
@@ -72,9 +84,9 @@ MAP_CASES = [
     ("dot-relative with repeated slashes",
      "LOAD .//sub.dir//probe.o",
      ["./sub.dir/probe.o"]),
-    ("archive member with .oS suffix",
+    ("archive member with .oS suffix is ignored",
      "/usr/lib/libc_nonshared.a(elf-init.oS)",
-     ["/usr/lib/libc_nonshared.a"]),
+     []),
     ("object section pattern",
      "foo.o(.ctors)",
      []),
@@ -87,9 +99,6 @@ MAP_CASES = [
     ("LOAD with uppercase suffix",
      "LOAD /usr/lib/crt1.O",
      ["/usr/lib/crt1.O"]),
-    ("LOAD with a space in the path",
-     "LOAD /opt/my build/libgcc.a",
-     ["/opt/my build/libgcc.a"]),
     ("symbol assignment",
      "0x0000000000000000 PROVIDE (__executable_start = 0x400000)",
      []),

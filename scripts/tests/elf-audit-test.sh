@@ -1,11 +1,14 @@
 #!/bin/sh
 # Tests for scripts/elf-audit.py (ROADMAP Stage 0 #5).
 #
-# The audit must accept the clean toolchain probe and reject:
+# The audit must accept the clean toolchain probe and a legitimate input path that
+# contains whitespace, and reject:
 #   - an ordinary dynamically linked host binary,
 #   - a static host binary that pulls in CRT objects and libgcc,
-#   - a binary whose linker map is missing,
-#   - maps whose input paths contain dots (dotted directories and file names),
+#   - a binary whose linker map is missing or contains no LOAD lines,
+#   - maps whose input paths contain dots, leading dots, repeated slashes, unknown
+#     suffixes or spaces, and an empty LOAD line,
+#   - a static ET_EXEC carrying relocation sections,
 #   - a binary with a defined host-runtime symbol whose size readelf prints in hex.
 #
 # All artifacts go under build/test/audit/. Failures print the audit log.
@@ -146,21 +149,40 @@ else
     fail "could not prepare the dotted build input copies"
 fi
 
-# 8. A dot-prefixed relative path is a path, not a section name.
+# 8. A legitimate input path containing a space must pass: the LOAD lines are
+#    authoritative and section lines are not tokenised.
+mkdir -p "$TMP/my dir/obj" || fail "could not create $TMP/my dir/obj"
+if cp build/obj/toolchain-probe/start.o "$TMP/my dir/obj/start o.o" &&
+   cp build/obj/toolchain-probe/probe.o "$TMP/my dir/obj/probe o.o"; then
+    if $CC -static -no-pie -nostdlib -nostartfiles -nodefaultlibs \
+            -Wl,-Map="$TMP/space.map" -o "$TMP/space" \
+            "$TMP/my dir/obj/start o.o" "$TMP/my dir/obj/probe o.o" \
+            >"$LOGS/audit-case-space-build.log" 2>&1; then
+        expect_audit space-path 0 "$TMP/space.map" "$TMP/space"
+        need_text space-path "RESULT: PASS"
+        need_text space-path "inputs: 2 linker input(s)"
+    else
+        fail "could not link the space-path test binary; log $LOGS/audit-case-space-build.log"
+    fi
+else
+    fail "could not prepare the space-path object copies"
+fi
+
+# 9. A dot-prefixed relative path is a path, not a section name.
 cp "$GOOD.map" "$TMP/dot-relative.map"
 printf 'LOAD .libs/libfoo.a\n' >>"$TMP/dot-relative.map"
 expect_audit dot-relative 1 "$TMP/dot-relative.map" "$GOOD"
 need_text dot-relative "E_MAP_FOREIGN"
 need_text dot-relative ".libs/libfoo.a"
 
-# 9. Repeated slashes in a path must not hide an input.
+# 10. Repeated slashes in a path must not hide an input.
 cp "$GOOD.map" "$TMP/double-slash.map"
 printf 'LOAD /opt//cross/libgcc.a\n' >>"$TMP/double-slash.map"
 expect_audit double-slash 1 "$TMP/double-slash.map" "$GOOD"
 need_text double-slash "E_MAP_FOREIGN"
 need_text double-slash "/opt/cross/libgcc.a"
 
-# 10. LOAD lines whose suffix the old parser did not know must be checked, and their
+# 11. LOAD lines whose suffix the old parser did not know must be checked, and their
 #     path is taken whole, including spaces.
 cp "$GOOD.map" "$TMP/unrecognised-load.map"
 cat >>"$TMP/unrecognised-load.map" <<'EOF'
@@ -176,7 +198,7 @@ need_text unrecognised-load "/usr/lib/libgcc"
 need_text unrecognised-load "/usr/lib/crt1.O"
 need_text unrecognised-load "/opt/my build/libgcc.a"
 
-# 11. Relative LOAD paths that escape build/ are rejected.
+# 12. Relative LOAD paths that escape build/ are rejected.
 cp "$GOOD.map" "$TMP/load-traversal.map"
 cat >>"$TMP/load-traversal.map" <<'EOF'
 LOAD build/../../outside/x.o
@@ -187,13 +209,21 @@ need_text load-traversal "E_MAP_FOREIGN"
 need_text load-traversal "build/../../outside/x.o"
 need_text load-traversal "../other/libc.a"
 
-# 12. A LOAD line without a path is an error, not a silent skip.
+# 13. A LOAD line without a path is an error, not a silent skip.
 cp "$GOOD.map" "$TMP/load-empty.map"
 printf 'LOAD\n' >>"$TMP/load-empty.map"
 expect_audit load-empty 1 "$TMP/load-empty.map" "$GOOD"
 need_text load-empty "E_MAP_MALFORMED"
 
-# 13. A defined host symbol whose size readelf prints in hex must not be skipped.
+# 14. A map without LOAD lines cannot be audited, even when section lines look valid.
+if ! grep -v '^LOAD ' "$GOOD.map" >"$TMP/no-load.map"; then
+    fail "could not strip LOAD lines from $GOOD.map"
+fi
+printf ' .text 0x0 0x0 build/obj/toolchain-probe/start.o\n' >>"$TMP/no-load.map"
+expect_audit no-load 1 "$TMP/no-load.map" "$GOOD"
+need_text no-load "E_MAP_EMPTY"
+
+# 15. A defined host symbol whose size readelf prints in hex must not be skipped.
 if $CC -Wl,-Map="$TMP/large-symbol.map" \
         -o "$TMP/large-symbol" tests/toolchain/audit/large-symbol.c \
         >"$LOGS/audit-case-large-symbol-build.log" 2>&1; then
@@ -205,7 +235,7 @@ else
     fail "could not build the large-symbol test binary; log $LOGS/audit-case-large-symbol-build.log"
 fi
 
-# 14. Relocation sections are rejected even in a static ET_EXEC.
+# 16. Relocation sections are rejected even in a static ET_EXEC.
 if $CC -static -no-pie -nostdlib -nostartfiles -nodefaultlibs -Wl,--emit-relocs \
         -Wl,-Map="$TMP/relocs.map" -o "$TMP/relocs" \
         build/obj/toolchain-probe/start.o build/obj/toolchain-probe/probe.o \
