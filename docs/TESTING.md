@@ -26,7 +26,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 ## Running tests
 
 - `make check` — audit + unit + error-path tests that are safe on the host. It also runs
-  GCC `-fanalyzer` over every C source (`scripts/analyze.sh`).
+  GCC `-fanalyzer` over every C source (`scripts/analyze.sh`), runs the libc test suite a
+  second time against the debug allocator (`libc-test-debug`), and runs the allocator
+  debug-mode probes (`malloc-debug-run`: canary overwrite including alignment slack, double
+  free, write after free, realloc after free).
 - `make run-test` — boots the image in QEMU and runs the system tests over serial.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
   inside QEMU.

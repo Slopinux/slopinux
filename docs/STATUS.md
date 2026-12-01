@@ -21,7 +21,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | Component | State | Implemented | Missing | Builds | Tests | Known problems | Next task |
 |---|---|---|---|---|---|---|---|
 | build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `libc-test-debug`, `malloc-debug`, `malloc-debug-run`, `analyze`, `analyze-test`, `initramfs`, `libc-test-initramfs`, `run`, `run-test`, `run-test-libc`, `run-tests`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 9) | n/a | ok 2026-12-02 (`make check`; both initramfs archives, libc-test/libc-test-debug/malloc-debug compared and reproduced; missing-tool paths exit 1) | kernel path is host-specific | keep audit coverage |
-| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; audits slophello, libc-test and the probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-02 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
+| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; audits slophello, libc-test, libc-test-debug, malloc-debug and the probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-02 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
 | sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; `memcpy`/`memmove`/`memset`/`memcmp`; `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing) with an opt-in debug mode (canaries from the requested size, poison, double-free/realloc-freed detection); `errno` with `EBADF`/`ENOMEM`/`EINVAL`/`ENOSYS`; `stddef`/`errno`/`stdlib`/`string`/`unistd`/`sys/reboot` headers | strings, stdio, environment and file wrappers | ok 2026-12-02 | `libc-test` checks startup/envp/auxv, syscalls, memory functions and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and in QEMU; `libc-test-debug` runs the same suite against the debug allocator; `malloc-debug` proves canary overflow (including alignment slack), double free, write-after-free and realloc-after-free detection; the low-RLIMIT_AS brk case is host-only; `make analyze` covers all C sources and both allocator builds | default build has no canaries (debug mode is opt-in); no thread safety; strings/stdio still missing | Stage 2 #3 (strings) |
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-02 | host exact-output/exit test ok; `make run-test` PASS 2026-12-02 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
 | slopinit | PLANNED | — | everything | — | — | — | Stage 3 |
@@ -88,10 +88,6 @@ Target list in `docs/ROADMAP.md` Stage 2.
 - Open follow-ups from the Stage 1 review (PR #2) are listed in `docs/ROADMAP.md`: a kernel
   path that survives upgrades (Stage 2) and a `/dev/console` node in the initramfs
   (Stage 3).
-- ROADMAP Stage 2 now has numbered work items and acceptance criteria. Two items are not
-  in *Next tasks* yet: Stage 2 #6 (UBSan trap build of the libc tests) and the allocator
-  debug mode that is part of Stage 2 #2 (canaries, poisoning; criterion 5b). Add them when
-  *Next tasks* is next updated.
 - `strace` and `cppcheck` are not installed. Both are optional; static analysis begins in
   Stage 2 with GCC `-fanalyzer`.
 - The ELF audit resolves relative linker-map input paths from the repository root, so builds
@@ -108,5 +104,8 @@ Target list in `docs/ROADMAP.md` Stage 2.
    operation wrappers, with tests.
 3. Stage 2 #5: process/environment (`getenv` `setenv` `unsetenv` `exit` `abort`), time
    interfaces and basic maths.
-4. Choose a kernel path that survives host upgrades (ROADMAP Stage 2 follow-up, D-010).
-5. Record a kernel config once a project-built kernel is approved (D-010).
+4. Stage 2 #6: UBSan trap build of the libc test suite (`-fsanitize=undefined
+   -fsanitize-trap=all`, no sanitizer runtime), audited, passing on the host and in QEMU
+   (ROADMAP criterion 5a).
+5. Choose a kernel path that survives host upgrades (ROADMAP Stage 2 follow-up, D-010).
+6. Record a kernel config once a project-built kernel is approved (D-010).

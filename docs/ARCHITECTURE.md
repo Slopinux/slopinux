@@ -180,6 +180,8 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make` / `make all` | Build all components in dependency order (sloplibc first), audit every binary | 0–1 |
 | `make check` | Host-safe tests (TESTING.md) | 0–1 |
 | `make analyze` | GCC `-fanalyzer` over the C sources (part of `make check`) | 2 |
+| `make libc-test-debug` | Build and audit the libc test suite against the debug allocator (run by `make check`) | 2 |
+| `make malloc-debug` / `make malloc-debug-run` | Build and audit / run the allocator debug-mode probes (run by `make check`) | 2 |
 | `make initramfs` | Assemble root filesystem into a cpio archive | 1 |
 | `make run` | Boot the image in QEMU interactively | 1 |
 | `make run-test` | Boot in QEMU and run system tests over serial | 1 |
@@ -190,12 +192,15 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make clean` | Remove `build/` | 0 |
 
 Implemented from Stage 1: `sloplibc/` is archived as `build/lib/libsloplibc.a` and linked
-with an original `_start`; `build/bin/slophello` is the first runtime binary; `make
-initramfs` writes an uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only
-file is `/init`; `scripts/run-qemu.sh` boots it and writes `build/reports/qemu-test-*.txt`.
-`make check` runs the host suites (each writes a report), builds twice through
-`scripts/tests/repro-test.sh` with different `BUILD=` directories and compares both
-runtime binaries (slophello, libc-test) and both initramfs archives byte for byte.
+with an original `_start`; `build/lib/libsloplibc-debug.a` is the same library with the
+allocator built in debug mode (`-DSLOP_MALLOC_DEBUG=1`, D-013), used only by test
+binaries; `build/bin/slophello` is the first runtime binary; `make initramfs` writes an
+uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/init`;
+`scripts/run-qemu.sh` boots it and writes `build/reports/qemu-test-*.txt`. `make check`
+runs the host suites (each writes a report), builds twice through
+`scripts/tests/repro-test.sh` with different `BUILD=` directories and compares the binaries
+(slophello, libc-test, libc-test-debug, malloc-debug) and both initramfs archives byte for
+byte.
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
