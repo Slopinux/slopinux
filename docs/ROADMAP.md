@@ -61,22 +61,13 @@ More functions are added as later components need them. `docs/STATUS.md` keeps a
 list of implemented / partial / unsupported. No claim of POSIX or ISO C compliance without a
 test suite demonstrating it.
 
-Follow-ups from the Stage 1 review (PR #2), done in Stage 2:
+Open follow-up from the Stage 1 review (PR #2), for Stage 2:
 
-- **Syscall error range:** the wrappers treat any negative return as an error, but
-  ARCHITECTURE.md §5 says only `-4095..-1` are errors, and some raw syscalls return other
-  negative values (e.g. `fcntl(F_GETOWN)`). Add one shared check in the syscall layer and
-  use it in every wrapper, with a test.
 - **Kernel path survives upgrades:** the default `KERNEL`
   (`/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`) disappears when the host's `linux-zen`
   package is upgraded. Choose a stable default (e.g. `/boot/vmlinuz-linux-zen`) or keep the
   pinned one, record the choice in D-010, and make the "kernel not found" message name
   `KERNEL=`.
-- **Types:** add `pid_t` (and the other POSIX types as functions need them); `getpid`
-  returns `pid_t`.
-- **Small fixes:** the `sys/reboot.h` comment should cite reboot(2) for the magic values,
-  not `Documentation/ABI/testing/sysfs-kernel-reboot*`; include `start.d` in the Makefile's
-  `-include` list.
 
 ## Stage 3 — slopinit
 

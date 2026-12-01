@@ -117,10 +117,15 @@ Rust: `#![no_std]`, `#![no_main]`, `panic = "abort"`, target `x86_64-unknown-non
 ## 5. Syscall layer
 
 - Lives in `sloplibc/` (C), `arch/x86_64/` subdirectory for the arch-specific parts.
-- Raw `syscall` instruction wrappers `syscall0`…`syscall6`; arguments in
-  `rdi rsi rdx r10 r8 r9`, number in `rax`, `rcx` and `r11` clobbered.
-- Return values in `-4095..-1` are errors. The raw layer returns them as negative errno;
-  the libc-level functions set `errno` and return `-1` per the usual C conventions.
+- Raw entry `slop_syscall6(number, a1…a6)` in `arch/x86_64/syscall.S`, with inline
+  `slop_syscall0`…`slop_syscall4` wrappers; arguments in `rdi rsi rdx r10 r8 r9`, number
+  in `rax`, `rcx` and `r11` clobbered.
+- Return values in `-4095..-1` are errors, checked with `slop_syscall_failed()`. The raw
+  layer returns them as negative errno; the libc-level functions set `errno` and return
+  `-1` per the usual C conventions.
+- `_start` captures `argc`, `argv` and `envp` from the initial stack and calls
+  `slop_start_main` (C), which sets `environ`, points the internal `slop_auxv` at the auxv
+  array and calls `main(argc, argv, envp)`.
 - Syscall numbers and kernel structures are defined by Slopinux itself (no UAPI headers),
   in one table per architecture, each with a reference to the kernel documentation.
 
@@ -174,6 +179,7 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make check-env` | Verify required tools, name missing ones | 0 |
 | `make` / `make all` | Build all components in dependency order (sloplibc first), audit every binary | 0–1 |
 | `make check` | Host-safe tests (TESTING.md) | 0–1 |
+| `make analyze` | GCC `-fanalyzer` over the C sources (part of `make check`) | 2 |
 | `make initramfs` | Assemble root filesystem into a cpio archive | 1 |
 | `make run` | Boot the image in QEMU interactively | 1 |
 | `make run-test` | Boot in QEMU and run system tests over serial | 1 |

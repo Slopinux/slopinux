@@ -9,22 +9,22 @@ ssize_t write(int fd, const void *buf, size_t count)
 {
     long ret = slop_syscall3(SLOP_SYS_write, (long)fd, (long)buf, (long)count);
 
-    if (ret < 0) {
+    if (slop_syscall_failed(ret)) {
         errno = (int)-ret;
         return -1;
     }
     return (ssize_t)ret;
 }
 
-int getpid(void)
+pid_t getpid(void)
 {
     long ret = slop_syscall0(SLOP_SYS_getpid);
 
-    if (ret < 0) {
+    if (slop_syscall_failed(ret)) {
         errno = (int)-ret;
         return -1;
     }
-    return (int)ret;
+    return (pid_t)ret;
 }
 
 void _exit(int status)
@@ -41,7 +41,7 @@ int slop_reboot(unsigned int cmd)
                              (long)cmd,
                              0);
 
-    if (ret < 0) {
+    if (slop_syscall_failed(ret)) {
         errno = (int)-ret;
         return -1;
     }

@@ -16,6 +16,14 @@
 #define SLOP_SYS_reboot     169L
 #define SLOP_SYS_exit_group 231L
 
+/* The kernel returns results in -4095..-1 on error (ARCHITECTURE.md §5). */
+#define SLOP_SYSCALL_ERR_MAX 4095L
+
+static inline int slop_syscall_failed(long result)
+{
+    return result < 0 && result >= -SLOP_SYSCALL_ERR_MAX;
+}
+
 /* System-call entry point implemented in arch/x86_64/syscall.S. */
 long slop_syscall6(long number, long a1, long a2, long a3, long a4, long a5, long a6);
 
