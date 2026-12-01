@@ -51,10 +51,12 @@ RELOCATION_PREFIXES = (".rel.", ".rela.", ".relr.")
 
 FOREIGN_STRINGS = (b"ld-linux", b"ld-musl", b"libc.so")
 
-# A linker map lists inputs as "LOAD <path>", as section lines ending in "<path>", and
-# as archive members "<archive>(<member>)". Linkers do not quote paths, so an input is
-# exactly one whitespace-delimited token; paths may contain dots, hyphens and plus signs.
+# A linker map lists inputs in two forms:
+#   LOAD <path>          one line per input file; the path runs to the end of the line,
+#                        so spaces are part of it and no suffix is assumed;
+#   <section line>       ends in a path token or an archive member "<archive>(<member>)".
 # Linker script patterns ("*crtbegin.o(.ctors)") are not inputs.
+LOAD_LINE_RE = re.compile(r"^\s*LOAD(?:\s+(.*?))?\s*$")
 INPUT_TOKEN_RE = re.compile(
     r"(?:"
     r"(?:/|\.{1,2}/)?(?:[^/()*\s?]+/)*[^/()*\s?]+\.(?:o|a|so(?:\.\d+)*)"
@@ -63,6 +65,10 @@ INPUT_TOKEN_RE = re.compile(
     r")"
 )
 MAX_FINDINGS_PER_CHECK = 10
+
+
+class MapParseError(ValueError):
+    """The linker map contains a line the audit cannot account for."""
 
 
 class Findings:
@@ -116,21 +122,36 @@ def run_readelf(*args):
 
 
 def read_map_inputs(text):
-    """Return the input paths and archives listed in a GNU ld linker map.
+    """Return the input files listed in a GNU ld linker map.
 
-    Paths are taken whole from their whitespace-delimited tokens, so dots and other
-    punctuation in file and directory names survive. Repeated slashes are collapsed and
-    dot-prefixed tokens without a slash are treated as ELF section names, not inputs.
-    Order is preserved and duplicates are removed.
+    `LOAD` lines are authoritative: the whole remainder of the line is the path, so
+    spaces and any file suffix survive, and an empty path is an error instead of a
+    silent skip. Section and archive-member lines are parsed as whitespace-delimited
+    tokens; an archive member is reduced to its archive, which is the actual input.
+    Dot-prefixed tokens without a slash are ELF section names, not paths. Duplicates
+    are removed.
     """
     inputs = []
     for line in text.splitlines():
+        load = LOAD_LINE_RE.match(line)
+        if load:
+            raw_path = load.group(1)
+            if raw_path is None:
+                raise MapParseError("LOAD line without an input path")
+            path = re.sub(r"/{2,}", "/", raw_path)
+            if not path:
+                raise MapParseError("LOAD line without an input path")
+            if path not in inputs:
+                inputs.append(path)
+            continue
         for raw in line.split():
             token = re.sub(r"/{2,}", "/", raw)
             if token.startswith(".") and "/" not in token:
                 continue  # section name; a path always contains a slash
             if not INPUT_TOKEN_RE.fullmatch(token):
                 continue
+            if token.endswith(")") and "(" in token:
+                token = token.split("(", 1)[0]  # archive member -> archive file
             if token not in inputs:
                 inputs.append(token)
     return inputs
@@ -143,7 +164,10 @@ def check_map(ctx):
         return [("E_MAP_MISSING", f"linker map not found: {map_path}")]
 
     text = map_path.read_text(encoding="utf-8", errors="replace")
-    inputs = read_map_inputs(text)
+    try:
+        inputs = read_map_inputs(text)
+    except MapParseError as exc:
+        return [("E_MAP_MALFORMED", str(exc))]
 
     ctx["map_inputs"] = inputs
     ctx["map_ok"] = False
@@ -153,8 +177,7 @@ def check_map(ctx):
 
     findings = []
     for entry in inputs:
-        path = entry.split("(", 1)[0]
-        resolved = Path(path) if path.startswith("/") else REPO_ROOT / path
+        resolved = Path(entry) if entry.startswith("/") else REPO_ROOT / entry
         try:
             resolved.resolve().relative_to(BUILD_DIR)
         except ValueError:

@@ -50,7 +50,7 @@ MAP_CASES = [
      ["/usr/lib/gcc/x86_64-pc-linux-gnu/16.2.1/libgcc.a"]),
     ("archive member",
      "/usr/lib/libc.a(libc-start.o)",
-     ["/usr/lib/libc.a(libc-start.o)"]),
+     ["/usr/lib/libc.a"]),
     ("section line",
      " .text 0x401000 0x1f build/obj/start.o",
      ["build/obj/start.o"]),
@@ -74,10 +74,22 @@ MAP_CASES = [
      ["./sub.dir/probe.o"]),
     ("archive member with .oS suffix",
      "/usr/lib/libc_nonshared.a(elf-init.oS)",
-     ["/usr/lib/libc_nonshared.a(elf-init.oS)"]),
+     ["/usr/lib/libc_nonshared.a"]),
     ("object section pattern",
      "foo.o(.ctors)",
      []),
+    ("LOAD with unknown suffix",
+     "LOAD /usr/lib/libweird.lib",
+     ["/usr/lib/libweird.lib"]),
+    ("LOAD without suffix",
+     "LOAD /usr/lib/libgcc",
+     ["/usr/lib/libgcc"]),
+    ("LOAD with uppercase suffix",
+     "LOAD /usr/lib/crt1.O",
+     ["/usr/lib/crt1.O"]),
+    ("LOAD with a space in the path",
+     "LOAD /opt/my build/libgcc.a",
+     ["/opt/my build/libgcc.a"]),
     ("symbol assignment",
      "0x0000000000000000 PROVIDE (__executable_start = 0x400000)",
      []),
@@ -130,6 +142,13 @@ except RuntimeError:
     check("malformed symbol line rejected", True, True)
 else:
     check("malformed symbol line rejected", False, True)
+
+try:
+    AUDIT.read_map_inputs("LOAD")
+except AUDIT.MapParseError:
+    check("empty LOAD rejected", True, True)
+else:
+    check("empty LOAD rejected", False, True)
 
 if failures:
     print(f"map-parser-test: FAIL ({failures} problem(s))", file=sys.stderr)

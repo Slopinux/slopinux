@@ -160,7 +160,40 @@ expect_audit double-slash 1 "$TMP/double-slash.map" "$GOOD"
 need_text double-slash "E_MAP_FOREIGN"
 need_text double-slash "/opt/cross/libgcc.a"
 
-# 10. A defined host symbol whose size readelf prints in hex must not be skipped.
+# 10. LOAD lines whose suffix the old parser did not know must be checked, and their
+#     path is taken whole, including spaces.
+cp "$GOOD.map" "$TMP/unrecognised-load.map"
+cat >>"$TMP/unrecognised-load.map" <<'EOF'
+LOAD /usr/lib/libweird.lib
+LOAD /usr/lib/libgcc
+LOAD /usr/lib/crt1.O
+LOAD /opt/my build/libgcc.a
+EOF
+expect_audit unrecognised-load 1 "$TMP/unrecognised-load.map" "$GOOD"
+need_text unrecognised-load "E_MAP_FOREIGN"
+need_text unrecognised-load "/usr/lib/libweird.lib"
+need_text unrecognised-load "/usr/lib/libgcc"
+need_text unrecognised-load "/usr/lib/crt1.O"
+need_text unrecognised-load "/opt/my build/libgcc.a"
+
+# 11. Relative LOAD paths that escape build/ are rejected.
+cp "$GOOD.map" "$TMP/load-traversal.map"
+cat >>"$TMP/load-traversal.map" <<'EOF'
+LOAD build/../../outside/x.o
+LOAD ../other/libc.a
+EOF
+expect_audit load-traversal 1 "$TMP/load-traversal.map" "$GOOD"
+need_text load-traversal "E_MAP_FOREIGN"
+need_text load-traversal "build/../../outside/x.o"
+need_text load-traversal "../other/libc.a"
+
+# 12. A LOAD line without a path is an error, not a silent skip.
+cp "$GOOD.map" "$TMP/load-empty.map"
+printf 'LOAD\n' >>"$TMP/load-empty.map"
+expect_audit load-empty 1 "$TMP/load-empty.map" "$GOOD"
+need_text load-empty "E_MAP_MALFORMED"
+
+# 13. A defined host symbol whose size readelf prints in hex must not be skipped.
 if $CC -Wl,-Map="$TMP/large-symbol.map" \
         -o "$TMP/large-symbol" tests/toolchain/audit/large-symbol.c \
         >"$LOGS/audit-case-large-symbol-build.log" 2>&1; then
@@ -172,7 +205,7 @@ else
     fail "could not build the large-symbol test binary; log $LOGS/audit-case-large-symbol-build.log"
 fi
 
-# 11. Relocation sections are rejected even in a static ET_EXEC.
+# 14. Relocation sections are rejected even in a static ET_EXEC.
 if $CC -static -no-pie -nostdlib -nostartfiles -nodefaultlibs -Wl,--emit-relocs \
         -Wl,-Map="$TMP/relocs.map" -o "$TMP/relocs" \
         build/obj/toolchain-probe/start.o build/obj/toolchain-probe/probe.o \

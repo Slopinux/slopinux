@@ -69,9 +69,12 @@ link:    -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 The build fails unless every runtime binary passes all of these checks:
 
 1. **Linker map allowlist (primary check):** every binary is linked with `-Wl,-Map=…`.
-   Every input object/archive listed in the map must resolve inside the Slopinux `build/`
-   directory (relative paths are resolved from the repository root, where `make` runs). Any
-   host file (`crt*.o`, `libgcc*.a`, `libc*`, `libclang_rt*`, …) → reject.
+   Every `LOAD` line is taken whole — the rest of the line is the path, spaces and any
+   suffix included — and every input object/archive listed in the map must resolve inside
+   the Slopinux `build/` directory (relative paths are resolved from the repository root,
+   where `make` runs). Any host file (`crt*.o`, `libgcc*.a`, `libc*`, `libclang_rt*`, …) →
+   reject; a `LOAD` line without a path is an error. Section and archive-member lines are
+   checked too. No input is skipped because its name is unrecognised.
 2. **Program headers:** no `PT_INTERP`, no `PT_DYNAMIC`; `e_machine` is x86_64; `e_type`
    is `ET_EXEC` (or `ET_DYN` only once static-PIE is an accepted decision).
 3. **Dynamic and relocation sections:** none present — no `.interp`, `.dynamic`, `.dynsym`,
@@ -94,8 +97,8 @@ patterns, hex sizes, malformed lines), and `scripts/tests/elf-audit-test.sh` mus
 Stage 0 probe while rejecting (a) a normal dynamically linked host binary, (b) a static host
 binary that pulls in CRT objects, libc.a and libgcc, (c) a binary whose map is missing,
 (d) a static `ET_EXEC` carrying relocation sections, (e) maps whose foreign inputs use
-dotted or repeated-slash paths, and (f) a defined host-runtime symbol whose size readelf
-prints in hex.
+dotted, repeated-slash, unknown-suffix or space-containing paths or an empty `LOAD` line,
+and (f) a defined host-runtime symbol whose size readelf prints in hex.
 
 Rust: `#![no_std]`, `#![no_main]`, `panic = "abort"`, target `x86_64-unknown-none` or
 `x86_64-unknown-linux-none`-style custom target — decided with the first Rust component.
