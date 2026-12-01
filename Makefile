@@ -1,7 +1,8 @@
 # Slopinux build system. See docs/ARCHITECTURE.md §8.
 #
-# Stage 0 has no runtime components yet: `make` builds the toolchain probe, which proves
-# the flags produce a self-contained static ELF. Stage 1 replaces this with slophello.
+# Stage 0 has no runtime components yet: `make` builds and audits the toolchain probe,
+# which proves the flags produce a self-contained static ELF. Stage 1 replaces this with
+# slophello.
 
 CURDIR := $(abspath .)
 
@@ -48,13 +49,16 @@ $(PROBE): $(PROBE_OBJS)
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $(PROBE_OBJS)
 
 toolchain-check: $(PROBE)
+	@$(BUILD_STEP) $(LOGS)/audit-$(notdir $(PROBE)).log \
+	    $(PYTHON) scripts/elf-audit.py --map $(PROBE).map $(PROBE)
 	@$(BUILD_STEP) $(LOGS)/run-$(notdir $(PROBE)).log $(PROBE)
-	@echo "toolchain-check: PASS (clean, runs on host)"
+	@echo "toolchain-check: PASS (clean, audited, runs on host)"
 
 # ---------------------------------------------------------------------------
 # Host-independent checks
 
 check: check-env toolchain-check
+	@scripts/tests/elf-audit-test.sh
 
 check-env:
 	@scripts/check-env.sh
