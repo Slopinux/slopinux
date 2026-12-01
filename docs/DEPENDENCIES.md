@@ -3,39 +3,57 @@
 Every tool or component Slopinux uses, at build, test or run time.
 "Verified" means its presence and version were checked on the build host and recorded here.
 
+## Build host (inspected 2026-12-01)
+
+| Item | Value |
+|---|---|
+| OS | Arch Linux (rolling) |
+| Kernel | 7.3.5-zen1-1-zen |
+| Architecture | x86_64 |
+| CPU threads | 12 |
+| RAM | 15 GiB |
+| Free disk (repo filesystem) | 342 GiB |
+
 ## Runtime (inside a Slopinux image)
 
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
-| Linux kernel | TBD (Stage 0 #6) | The kernel | yes — the only pre-existing runtime component | no |
+| Linux kernel | 7.3.6-zen1-2-zen (Arch `linux-zen` 7.3.6.zen1-2) | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-01 (D-010) |
 | Rust `core` / `compiler_builtins` | toolchain's | Language runtime for Rust components only (D-003) | yes, Rust components only | no |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
-## Build time (expected — not yet verified)
+## Build time
 
-| Name | Purpose | Required | Verified |
-|---|---|---|---|
-| GCC or Clang | C compiler | yes | no |
-| GNU ld or LLD | Linker | yes | no |
-| GNU make | Build orchestration | yes | no |
-| Python 3 | Build/test scripts | yes | no |
-| binutils (`readelf`, `objdump`, `nm`) | ELF audit | yes | no |
-| `cpio` (or own Python writer) | initramfs creation | Stage 1 | no |
-| git | Version control | yes | no |
-| rustc / cargo | Rust components | only once a Rust component exists | no |
+| Name | Version | Purpose | Required | Verified |
+|---|---|---|---|---|
+| GCC | 16.2.1 20260810 | C compiler | yes | yes 2026-12-01 |
+| GNU ld | 2.47 (binutils) | Linker | yes | yes 2026-12-01 |
+| GNU make | 4.4.1 | Build orchestration | yes | yes 2026-12-01 |
+| Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
+| binutils (`readelf`, `objdump`, `nm`) | 2.47 | ELF audit | yes | yes 2026-12-01 |
+| git | 2.56.1 | Version control | yes | yes 2026-12-01 |
+| `cpio` | 2.15 | initramfs creation (Stage 1) | from Stage 1 | yes 2026-12-01 |
+| qemu-system-x86_64 | 11.1.3 | Kernel/initramfs boot tests (Stage 1) | from Stage 1 | yes 2026-12-01 |
+| rustc / cargo | 1.100.1 | Rust components | only once a Rust component exists | yes 2026-12-01 |
+
+Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
 
 ## Test time
 
-| Name | Purpose | Required | Verified |
-|---|---|---|---|
-| qemu-system-x86_64 | Boot tests | Stage 1 | no |
+| Name | Version | Purpose | Required | Verified |
+|---|---|---|---|---|
+| qemu-system-x86_64 | 11.1.3 | Boot tests from Stage 1 | from Stage 1 | yes 2026-12-01 |
+| `cpio` | 2.15 | Building test initramfs images | from Stage 1 | yes 2026-12-01 |
+| static host C runtime | `crt1.o`, `libgcc.a`, `libc.a` via `$(CC) -static -print-file-name=…` | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
 
 ## Optional development utilities
 
-| Name | Purpose | Verified |
-|---|---|---|
-| gdb | Debugging, including QEMU `-s` | no |
-| strace | Syscall tracing of host-run test binaries | no |
-| cppcheck / clang static analyzer / GCC `-fanalyzer` | Static analysis (TESTING.md) | no |
-| A fuzzing engine (e.g. AFL++ or libFuzzer) | Fuzz harnesses, build-time only (TESTING.md) | no |
+| Name | Version | Purpose | Verified |
+|---|---|---|---|
+| gdb | 18.1 | Debugging, including QEMU `-s` | yes 2026-12-01 |
+| GCC `-fanalyzer` | 16.2.1 | Static analysis from Stage 2 | yes (part of GCC) |
+| strace | — | Syscall tracing of host-run test binaries | **not installed** |
+| cppcheck | — | Static analysis from Stage 2 | **not installed** |
+
+Missing optional tools do not block the build; `make check-env` reports them.

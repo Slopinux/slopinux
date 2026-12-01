@@ -83,3 +83,61 @@ one and mark the old one `Superseded by D-NNN`.
 - **Problem:** "do not copy other projects" is fuzzy for models trained on musl, BusyBox, etc.
 - **Choice:** no pasting, porting or line-by-line transliteration of external source; work
   from POSIX, man pages, RFCs, ABI and kernel documentation. No external source in the tree.
+
+## D-009 — Toolchain flags verified on the build host
+
+- **Date:** 2026-12-01 · **Status:** accepted (verified experimentally)
+- **Problem:** distribution compilers and linkers enable defaults that silently add runtime
+  dependencies, and `-ffreestanding -nostdlib` alone proves nothing (D-008).
+- **Host defaults observed** (GCC 16.2.1 20260810, Arch Linux, `gcc -v`,
+  `gcc -Q --help=common`, `gcc -dM -E`): `--enable-default-pie` (`-fPIE` on),
+  `--enable-default-ssp` (`-fstack-protector-strong` on), `-fcf-protection=full`,
+  `-fasynchronous-unwind-tables` and `-funwind-tables` on, `-fident` on;
+  `_FORTIFY_SOURCE` is not predefined by the compiler.
+- **Choice:** compile with
+  `-std=c17 -O2 -ffreestanding -fno-builtin -nostdinc -fno-stack-protector -fno-pie
+  -fno-asynchronous-unwind-tables -U_FORTIFY_SOURCE -Wall -Wextra -Werror
+  -ffile-prefix-map=<repo>=.`
+  and link with `-static -no-pie -nostdlib -nostartfiles -nodefaultlibs` plus
+  `-Wl,-Map=<binary>.map`. `-O2` is the fixed optimization level so that every component
+  and every reproducibility run uses the same codegen.
+- **Notes:** `-fno-pie` cancels the default PIE; `-fno-stack-protector` cancels the default
+  SSP; `-fno-asynchronous-unwind-tables` also disables `-funwind-tables` on this compiler
+  (verified: a recursive function compiles with no `.eh_frame`); `-U_FORTIFY_SOURCE` guards
+  against environments that define it. CET codegen from `-fcf-protection=full` is kept: it
+  only adds `ENDBR64` instructions and a `GNU_PROPERTY` note, no runtime dependency, and the
+  audit accepts it. `-fident` still embeds the compiler version string in `.comment`; that
+  is not a dependency and two builds with the same toolchain stay identical.
+- **Evidence:** `tests/toolchain/probe.c` + `tests/toolchain/start.S` (original `_start`,
+  raw `write`/`exit` syscalls) built with these flags is `ELF64` `ET_EXEC` x86_64, has no
+  `PT_INTERP`, no `PT_DYNAMIC`, two linker inputs, both under `build/`, no undefined
+  symbols, and passes all six audit checks; `make check` reproduces this.
+- **Consequence:** a toolchain update that changes defaults is caught by `make check`; the
+  flags are never assumed, every binary is still audited (D-008).
+
+## D-010 — Kernel image for QEMU boots
+
+- **Date:** 2026-12-01 · **Status:** accepted
+- **Problem:** Stages 1–8 boot in QEMU and need a kernel image; ARCHITECTURE.md §3 proposed
+  starting with an image already on the build host.
+- **Options:** use the host's installed kernel image; download an upstream image (needs
+  owner approval and network); build our own kernel now (needs source and approval).
+- **Choice:** `/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`, version `7.3.6-zen1-2-zen`, from
+  the Arch package `linux-zen 7.3.6.zen1-2`, already present on the build host. No download.
+  From Stage 1 the boot scripts will take the path from a `KERNEL` variable whose default is
+  this file.
+- **Why:** available now, no owner approval, boots to an initramfs with a serial console and
+  needs no modules for that.
+- **Evidence (2026-12-01):** QEMU 11.1.3 with `-kernel`, `-nographic`, `-append "console=ttyS0
+  panic=1"` printed the kernel log on serial; without an initramfs it panicked at
+  `VFS: Unable to mount root fs`, as expected. With a test initramfs (newc cpio, a
+  freestanding audited binary as `/init`) the kernel ran `/init` from the initramfs, the
+  message appeared on serial, `/init` powered the VM off via `reboot(2)`, QEMU exited 0 and
+  no modules were loaded. devtmpfs and `/proc` are exercised when slopinit mounts them
+  (Stage 3); the image's embedded config could not be extracted with host tools, so nothing
+  beyond the boot evidence is claimed.
+- **Consequence:** the path is host-specific and not reproducible on another machine; a
+  project-built kernel with a recorded config replaces it later (needs owner approval, §7).
+  A missing image fails `make check-env`/boot tests with a clear message once Stage 1 wires
+  the runner.
+

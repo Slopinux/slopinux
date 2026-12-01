@@ -33,58 +33,82 @@ Sequence: firmware → bootloader → kernel → `/init` (PID 1) → mount `/pro
 
 ## 3. Kernel
 
-*Proposed (decide in Stage 0, criterion 6):* start with an existing kernel image available on
-the build host, as long as it boots to an initramfs `/init` with a serial console and needs no
-modules for that. Later, build our own kernel from upstream source with a small config stored
-in `kernel/` (the source itself is never committed; fetching it needs owner approval).
+*Decided in Stage 0 (D-010):* development boots use the build host's installed kernel,
+`/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` (Arch `linux-zen` 7.3.6.zen1-2), loaded by QEMU
+with `-kernel -initrd`. It was verified to boot a cpio initramfs to `/init` with a serial
+console and without modules. The path is host-specific; from Stage 1 the boot scripts will
+take it from a `KERNEL` variable. Later, Slopinux builds its own kernel from upstream source
+with a small config stored in `kernel/` (the source itself is never committed; fetching it
+needs owner approval).
 
 ## 4. Toolchain
 
-*Proposed (verify in Stage 0, criterion 4):*
-
-C, compiled with GCC or Clang, whichever is available and verified:
+*Verified in Stage 0 (D-009).* C with GCC, the only compiler the build uses:
 
 ```
--std=c17 -ffreestanding -fno-builtin -nostdlib -nostdinc -static
--fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables -U_FORTIFY_SOURCE
--Wall -Wextra -Werror
-link: -static -no-pie -nostdlib -nostartfiles -nodefaultlibs -Wl,-Map=<bin>.map
-      (no libgcc; own linker script only if required)
+compile: -std=c17 -O2 -ffreestanding -fno-builtin -nostdinc
+         -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables
+         -U_FORTIFY_SOURCE -Wall -Wextra -Werror -ffile-prefix-map=<repo>=.
+link:    -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
+         -Wl,-Map=<binary>.map            (no libgcc)
 ```
 
 - `-nostdinc` keeps host headers out; sloplibc provides its own headers, including the
   freestanding ones (`stddef.h`, `stdint.h`, `stdarg.h` — `stdarg` via compiler builtins).
-- Stack protector off at first; may be enabled later once sloplibc provides
+- The build host's GCC defaults (PIE, stack protector, CET, unwind tables) and how each is
+  overridden or accepted are recorded in D-009.
+- Stack protector is off at first; it may be enabled later once sloplibc provides
   `__stack_chk_guard`/`__stack_chk_fail` (from `AT_RANDOM`).
 - Static non-PIE first; static-PIE can be considered later (needs self-relocation in `_start`).
-
-Distribution compilers often enable defaults that pull in runtime code silently
-(e.g. default PIE, default `-fstack-protector-strong`, `_FORTIFY_SOURCE`, CET
-`-fcf-protection`). Stage 0 must print the effective defaults (`gcc -v`, `-Q --help=common`,
-`-dM -E`) and override each one that adds a dependency.
+- Stage 0 builds a probe (`tests/toolchain/`) with these exact flags; `make check` proves
+  they still produce an audited, dependency-free binary on the current host.
 
 ### 4.1 ELF audit (required for every runtime binary)
 
-The build fails unless every runtime binary passes all of these checks. *Proposed;
-implemented and tested in Stage 0, criterion 5.*
+*Implemented in Stage 0 (`scripts/elf-audit.py`, D-008); every finding fails the build.*
+The build fails unless every runtime binary passes all of these checks:
 
 1. **Linker map allowlist (primary check):** every binary is linked with `-Wl,-Map=…`.
-   Every input object/archive listed in the map must come from the Slopinux `build/`
-   directory. Any host file (`crt*.o`, `libgcc*.a`, `libc*`, `libclang_rt*`, …) → reject.
+   GNU ld prints one `LOAD <path>` line per input object or archive; the rest of the line
+   is the path (spaces and any suffix included) and it must resolve inside the Slopinux
+   `build/` directory (relative paths are resolved from the repository root, where `make`
+   runs). Any host file (`crt*.o`, `libgcc*.a`, `libc*`, `libclang_rt*`, …) → reject. A
+   map with no `LOAD` lines, an empty `LOAD` line or a malformed `LOAD` line is an error;
+   an unreadable map or a path that cannot be resolved (for example one containing NUL)
+   is a finding.
+   Section and archive-member lines are not used for the allowlist: their
+   whitespace-separated fields cannot represent paths containing spaces, and every input
+   object/archive already has a `LOAD` line. Linker scripts, response files, version
+   scripts and linker plugins never get a `LOAD` line; they are build-time inputs outside
+   this check. Slopinux uses none of them today; any future linker script must live in the
+   repository and is reviewed as source, because a script can inject bytes with
+   `BYTE`/`FILL`.
 2. **Program headers:** no `PT_INTERP`, no `PT_DYNAMIC`; `e_machine` is x86_64; `e_type`
    is `ET_EXEC` (or `ET_DYN` only once static-PIE is an accepted decision).
-3. **Dynamic section:** none present; therefore no `DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`.
+3. **Dynamic and relocation sections:** none present — no `.interp`, `.dynamic`, `.dynsym`,
+   `.dynstr`, `.gnu.hash`/`.hash`, and no relocation section (any `.rel.*`, `.rela.*`,
+   `.relr.*`); therefore no `DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`. A relocation section in a
+   static `ET_EXEC` would need self-relocation that Slopinux does not implement.
 4. **Symbols:** no undefined symbols, including weak undefined ones
    (e.g. `__gmon_start__`, `_ITM_*`, `__cxa_finalize`).
-5. **Known foreign-runtime symbols and sections:** reject names such as `__libc_*`,
-   `__glibc_*`, `__libc_csu_*`, `_init`/`_fini` from CRT, `__stack_chk_fail` or
-   `__udivti3`-style helpers *unless* the map shows they come from Slopinux code;
-   reject version-needed sections (`.gnu.version_r`) and `.interp`.
+5. **Known foreign-runtime symbols and sections:** undefined names such as `__libc_*`,
+   `__glibc_*`, `__libc_csu_*`, `__stack_chk_fail`, `__udivti3`-style helpers are reported
+   by name; a *defined* foreign-named symbol is accepted only when check 1 proves every
+   input came from Slopinux code. Version-needed sections (`.gnu.version_r`) and `.interp`
+   are rejected.
 6. **Strings sanity:** no embedded paths to host libraries or loaders
    (`ld-linux`, `libc.so`, `ld-musl`).
 
-The audit itself is tested: it must pass a known-good binary and fail known-bad ones
-(a normal host dynamic binary and a static binary linked against host CRT/libgcc).
+The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
+the map and symbol parsers (dotted paths, repeated slashes, archive members, linker script
+patterns, hex sizes, malformed lines), and `scripts/tests/elf-audit-test.sh` must accept the
+Stage 0 probe while rejecting (a) a normal dynamically linked host binary, (b) a static host
+binary that pulls in CRT objects, libc.a and libgcc, (c) a binary whose map is missing,
+unreadable or has no `LOAD` lines, (d) a static `ET_EXEC` carrying relocation sections,
+(e) maps whose foreign inputs use dotted, repeated-slash, unknown-suffix or
+space-containing paths, contain an empty or malformed `LOAD` line or an unresolvable path,
+and (f) a defined host-runtime symbol whose size readelf prints in hex. It must also
+accept a legitimate input path containing a space.
 
 Rust: `#![no_std]`, `#![no_main]`, `panic = "abort"`, target `x86_64-unknown-none` or
 `x86_64-unknown-linux-none`-style custom target — decided with the first Rust component.
@@ -141,8 +165,8 @@ Common conventions every component follows. Expanded as components appear.
 
 ## 8. Build system
 
-GNU make drives the build; Python 3 may be used for helper scripts (audit, initramfs,
-QEMU runner, reports). Targets, created as the stages need them:
+GNU make drives the build; Python 3 is used for helper scripts (audit, initramfs,
+QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages need them:
 
 | Target | Does | Stage |
 |---|---|---|
@@ -158,7 +182,16 @@ QEMU runner, reports). Targets, created as the stages need them:
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
-- Every build step logs to `build/logs/`; a failing step stops the build and names its log.
+- Every compile/link step goes through `scripts/build-step.sh`, which captures the step's
+  output in `build/logs/` and, on failure, prints the command, the log path and the log
+  before stopping the build (`V=1` shows logs of successful steps).
+- `make check-env` is `scripts/check-env.sh`: it names every missing required tool and exits
+  non-zero; optional tools are reported without failing. It honours `CC` and `PYTHON` from
+  make (including command arguments) and also verifies the static host C runtime files
+  (`crt1.o`, `libgcc.a`, `libc.a`) that `make check` needs to build its known-bad audit
+  fixture.
+- Stage 0 `make` builds the toolchain probe under `build/bin/`; Stage 1 replaces it with
+  slophello and the initramfs targets.
 - Reproducibility where reasonable: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
   file lists, fixed mtimes and owners in cpio/images (`SOURCE_DATE_EPOCH`). Two clean builds
   on the same host should give bit-identical binaries; a test checks this once Stage 1 is done.

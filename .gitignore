@@ -7,3 +7,6 @@ target/
 
 # Externally fetched sources (never committed, see AGENTS.md §3)
 /external/
+
+# Python bytecode
+__pycache__/
