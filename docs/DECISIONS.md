@@ -196,11 +196,14 @@ one and mark the old one `Superseded by D-NNN`.
   realloc moves and shrinks, zeroing, ENOMEM and coalescing). Memory is never returned to
   the kernel. `malloc(0)` returns NULL; `free(NULL)` is a no-op; an invalid `free()` is a
   silent no-op in the default build.
-- **Debug mode:** building `stdlib.c` with `-DSLOP_MALLOC_DEBUG=1` (target
-  `malloc-debug`) uses 48-byte headers with 16-byte guard canaries before and after every
-  payload, poisons freed payloads, skips coalescing so each freed block keeps its poison,
-  and aborts with a diagnostic and status 134 on a canary overwrite, a double free or a
-  write into freed memory. `scripts/tests/malloc-debug-test.sh` proves all three.
+- **Debug mode:** building `stdlib.c` with `-DSLOP_MALLOC_DEBUG=1` (targets
+  `malloc-debug`, `libc-test-debug`) uses 48-byte headers that also store the exact
+  requested size, so guard canaries cover the alignment slack as well as the bytes past the
+  request. Freed payloads are poisoned, coalescing is skipped so each freed block keeps its
+  poison, and calls scan free blocks for writes. A canary overwrite, a double free, a write
+  into freed memory, a `realloc` of a freed pointer or an invalid free aborts with a
+  diagnostic and status 134. `scripts/tests/malloc-debug-test.sh` proves every case, and the
+  full `libc-test` suite runs against both allocator builds.
 - **Why:** smallest auditable design that satisfies the Stage 2 API, needs one syscall and
   no address-space layout work, and behaves the same in the host test and in QEMU; the
   opt-in debug build keeps the default allocator small while making the failure modes
