@@ -6,7 +6,9 @@
 
 CURDIR := $(abspath .)
 
-CC      ?= gcc
+ifeq ($(origin CC),default)
+CC := gcc
+endif
 PYTHON  ?= python3
 BUILD_STEP := $(CURDIR)/scripts/build-step.sh
 
@@ -58,10 +60,10 @@ toolchain-check: $(PROBE)
 # Host-independent checks
 
 check: check-env toolchain-check
-	@scripts/tests/elf-audit-test.sh
+	@CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
 
 check-env:
-	@scripts/check-env.sh
+	@CC="$(CC)" PYTHON="$(PYTHON)" scripts/check-env.sh
 
 clean:
 	rm -rf $(BUILD)

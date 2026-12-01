@@ -2,7 +2,7 @@
  *
  * Built with the production flags and a bare `syscall`; it exercises the compiler and
  * linker without any host header, CRT, libc or libgcc. `make toolchain-check` builds it,
- * runs the ELF audit on it and compares two runs byte for byte.
+ * runs the ELF audit on it and runs it on the host.
  *
  * This is a build-time test fixture, not a Slopinux runtime component.
  */

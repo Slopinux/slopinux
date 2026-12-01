@@ -7,9 +7,14 @@
 # docs/DEPENDENCIES.md can record real values (Stage 0 #2).
 #
 # Usage: scripts/check-env.sh [--no-optional]
+#
+# CC and PYTHON are honored so that `make check CC=… PYTHON=…` checks the same tools
+# the build and tests will use.
 
 set -u
 
+CC=${CC:-gcc}
+PYTHON=${PYTHON:-python3}
 show_optional=1
 for arg in "$@"; do
     case "$arg" in
@@ -54,17 +59,31 @@ report() {
     return 1
 }
 
+check_static_libc() {
+    # The audit self-test builds a known-bad static host binary, which needs libc.a.
+    libc_a=$("$CC" -static -print-file-name=libc.a 2>/dev/null)
+    if [ -n "$libc_a" ] && [ "$libc_a" != "libc.a" ] && [ -f "$libc_a" ]; then
+        printf '  %-22s %s\n' "static libc.a" "$libc_a"
+        found=$((found + 1))
+        return 0
+    fi
+    printf '  %-22s MISSING (needed by the audit self-test)\n' "static libc.a" >&2
+    missing="$missing static-libc.a"
+    return 1
+}
+
 echo "Slopinux build environment check (host: $(uname -srm))"
 echo
 echo "Required:"
-report gcc     yes "C compiler"      || true
-report ld      yes "linker"          || true
-report make    yes "build driver"    || true
-report python3 yes "build scripts"   || true
-report readelf yes "ELF audit"       || true
-report objdump yes "ELF audit"       || true
-report nm      yes "ELF audit"       || true
-report git     yes "version control" || true
+report "$CC"    yes "C compiler"      || true
+report ld       yes "linker"          || true
+report make     yes "build driver"    || true
+report "$PYTHON" yes "build scripts"  || true
+report readelf  yes "ELF audit"       || true
+report objdump  yes "ELF audit"       || true
+report nm       yes "ELF audit"       || true
+report git      yes "version control" || true
+check_static_libc                     || true
 
 if [ "$show_optional" = 1 ]; then
     echo
