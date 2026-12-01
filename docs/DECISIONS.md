@@ -194,11 +194,20 @@ one and mark the old one `Superseded by D-NNN`.
   list with 32-byte headers, 16-byte payload alignment, splitting and neighbour coalescing
   (the tests added with this decision cover split adjacency, odd-size alignment, forced
   realloc moves and shrinks, zeroing, ENOMEM and coalescing). Memory is never returned to
-  the kernel. `malloc(0)` returns NULL; `free(NULL)` is a no-op.
+  the kernel. `malloc(0)` returns NULL; `free(NULL)` is a no-op; an invalid `free()` is a
+  silent no-op in the default build.
+- **Debug mode:** building `stdlib.c` with `-DSLOP_MALLOC_DEBUG=1` (target
+  `malloc-debug`) uses 48-byte headers with 16-byte guard canaries before and after every
+  payload, poisons freed payloads, skips coalescing so each freed block keeps its poison,
+  and aborts with a diagnostic and status 134 on a canary overwrite, a double free or a
+  write into freed memory. `scripts/tests/malloc-debug-test.sh` proves all three.
 - **Why:** smallest auditable design that satisfies the Stage 2 API, needs one syscall and
-  no address-space layout work, and behaves the same in the host test and in QEMU.
-- **Consequence:** not thread-safe, cannot shrink the heap, and metadata sits next to the
-  payload, so overflows are not detected. A size-class/`mmap` allocator and canaries are
-  future work once threads or untrusted parsers need them.
+  no address-space layout work, and behaves the same in the host test and in QEMU; the
+  opt-in debug build keeps the default allocator small while making the failure modes
+  testable.
+- **Consequence:** neither mode is thread-safe and the heap never shrinks. The default
+  build has no canaries or poisoning (only the opt-in debug mode detects corruption); a
+  size-class/`mmap` allocator with always-on checks is future work once threads or
+  untrusted parsers need it.
 
 
