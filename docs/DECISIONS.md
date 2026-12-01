@@ -184,4 +184,20 @@ one and mark the old one `Superseded by D-NNN`.
   namespace's init; the host is not at risk. Replace the fixture with a real test runner
   when one exists.
 
+## D-013 — Single-threaded first-fit heap on brk(2)
+
+- **Date:** 2026-12-01 · **Status:** accepted
+- **Problem:** Stage 2 needs `malloc`/`calloc`/`realloc`/`free`; the kernel offers `brk` and
+  `mmap`.
+- **Options:** a `brk`-based arena; per-allocation `mmap`; a size-class/thread-cache design.
+- **Choice:** one process-wide arena grown with `brk(2)` in 64 KiB chunks, a first-fit free
+  list with 32-byte headers, 16-byte payload alignment, splitting and neighbour coalescing
+  (D-013 tests cover alignment, zeroing, preservation, ENOMEM and coalescing). Memory is
+  never returned to the kernel. `malloc(0)` returns NULL; `free(NULL)` is a no-op.
+- **Why:** smallest auditable design that satisfies the Stage 2 API, needs one syscall and
+  no address-space layout work, and behaves the same in the host test and in QEMU.
+- **Consequence:** not thread-safe, cannot shrink the heap, and metadata sits next to the
+  payload, so overflows are not detected. A size-class/`mmap` allocator and canaries are
+  future work once threads or untrusted parsers need them.
+
 

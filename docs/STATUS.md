@@ -12,7 +12,7 @@ print on `ttyS0`, power the VM off via `reboot(2)`, with no kernel panic.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| DeepSeek V4.1 Flash | 2026-12-01 | Stage 2 #2: memory functions and malloc/calloc/realloc/free |
 
 ## Components
 
@@ -22,7 +22,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 |---|---|---|---|---|---|---|---|
 | build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `analyze`, `analyze-test`, `initramfs`, `libc-test-initramfs`, `run`, `run-test`, `run-test-libc`, `run-tests`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 9) | n/a | ok 2026-12-01 (`make check`; both initramfs archives compared and reproduced; missing-tool paths exit 1) | kernel path is host-specific | keep audit coverage |
 | ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; audits slophello, libc-test and the probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-01 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
-| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `errno` with `EBADF`/`ENOSYS`, `stddef`/`errno`/`unistd`/`sys/reboot` headers | everything else in ROADMAP Stage 2 | ok 2026-12-01 | `libc-test` checks the argc/argv count for 1, 2 and 4 arguments, controlled envp/environ, exact auxv placement and contents, pid_t, the -4095..-1 range and write's EBADF path; `make analyze` discovers every C source in the repository (9 today, including future top-level components) and `analyze-test` proves a new bad source is caught; `make run-test-libc` runs it as `/init` in QEMU (PASS 2026-12-01), entering init mode only with PID 1 plus `argv[0] == "/init"` | many functions missing (allocator, strings, stdio, env, files) | Stage 2 #2 (memory/allocator) |
+| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; `memcpy`/`memmove`/`memset`/`memcmp`; `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing); `errno` with `EBADF`/`ENOMEM`/`EINVAL`/`ENOSYS`; `stddef`/`errno`/`stdlib`/`string`/`unistd`/`sys/reboot` headers | strings, stdio, environment and file wrappers | ok 2026-12-01 | `libc-test` checks startup/envp/auxv, syscalls, memory functions and the heap (alignment, calloc zeroing, realloc preservation, ENOMEM, coalescing) on the host and as `/init` in QEMU; `make analyze` covers every C source | no thread safety; heap metadata is not canaried; strings/stdio still missing | Stage 2 #3 (strings) |
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-01 | host exact-output/exit test ok; `make run-test` PASS 2026-12-01 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
 | slopinit | PLANNED | — | everything | — | — | — | Stage 3 |
 | slopbox | PLANNED | — | everything | — | — | — | Stage 4 |
@@ -49,6 +49,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | `_exit` | implemented | host exit-code tests |
 | `slop_reboot` | implemented | `make run-test`, `make run-test-libc` power-off |
 | `environ` / auxv handoff | implemented | `libc-test` (controlled env on the host, kernel env as PID 1, AT_NULL/AT_PAGESZ) |
+| `memcpy` `memmove` `memset` `memcmp` | implemented | `libc-test` (including overlapping memmove and zero-length/range cases), host and QEMU |
+| `malloc` `calloc` `realloc` `free` | implemented | `libc-test` (alignment, zeroing, preservation, ENOMEM, coalescing), host and QEMU |
+| `brk` syscall wrapper | implemented | allocator tests on the host and in QEMU |
 | `errno` (storage, `EBADF`, `ENOSYS`) | partial (only the constants used so far) | `libc-test` |
 | everything else in Stage 2 | not implemented | — |
 
@@ -94,14 +97,11 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Stage 2 #2: memory functions (`memcpy` `memmove` `memset` `memcmp`) and the allocator
-   (`malloc` `calloc` `realloc` `free`) on `brk`/`mmap`, with unit and error-path tests on
-   the host and in QEMU (`make run-test-libc`).
-2. Stage 2 #3: strings (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr`
-   `strstr` `strtok`) and character classification, with tests.
-3. Stage 2 #4: stdio (`printf` family, `puts`/`putchar`/`getchar`, `fopen` family) and file
+1. Stage 2 #3: strings (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr`
+   `strstr` `strtok`) and character classification, with host and QEMU tests.
+2. Stage 2 #4: stdio (`printf` family, `puts`/`putchar`/`getchar`, `fopen` family) and file
    operation wrappers, with tests.
-4. Stage 2 #5: process/environment (`getenv` `setenv` `unsetenv` `exit` `abort`), time
+3. Stage 2 #5: process/environment (`getenv` `setenv` `unsetenv` `exit` `abort`), time
    interfaces and basic maths.
-5. Choose a kernel path that survives host upgrades (ROADMAP Stage 2 follow-up, D-010).
-6. Record a kernel config once a project-built kernel is approved (D-010).
+4. Choose a kernel path that survives host upgrades (ROADMAP Stage 2 follow-up, D-010).
+5. Record a kernel config once a project-built kernel is approved (D-010).
