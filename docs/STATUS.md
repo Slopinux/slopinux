@@ -1,18 +1,18 @@
 # Status
 
-Last updated: 2026-12-01. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-02. Only verified facts go here (see AGENTS.md §5).
 
 **Current stage:** 2 — sloplibc foundation (Stage 1 complete 2026-12-01).
-**Builds:** `make check` ok 2026-12-01 (environment, slophello, libc startup test,
+**Builds:** `make check` ok 2026-12-02 (environment, slophello, libc startup test,
 initramfs, reproducibility, ELF audit and its self-tests). **Boots:** `make run-test` and
-`make run-test-libc` PASS 2026-12-01 — slophello and the libc test suite run as `/init`,
+`make run-test-libc` PASS 2026-12-02 — slophello and the libc test suite run as `/init`,
 print on `ttyS0`, power the VM off via `reboot(2)`, with no kernel panic.
 
 ## In progress
 
 | Agent / model | Since | Task |
 |---|---|---|
-| DeepSeek V4.1 Flash | 2026-12-01 | Stage 2 #2: memory functions and malloc/calloc/realloc/free |
+| — | — | — |
 
 ## Components
 
@@ -20,10 +20,10 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 
 | Component | State | Implemented | Missing | Builds | Tests | Known problems | Next task |
 |---|---|---|---|---|---|---|---|
-| build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `analyze`, `analyze-test`, `initramfs`, `libc-test-initramfs`, `run`, `run-test`, `run-test-libc`, `run-tests`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 9) | n/a | ok 2026-12-01 (`make check`; both initramfs archives compared and reproduced; missing-tool paths exit 1) | kernel path is host-specific | keep audit coverage |
-| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; audits slophello, libc-test and the probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-01 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
-| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; `memcpy`/`memmove`/`memset`/`memcmp`; `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing); `errno` with `EBADF`/`ENOMEM`/`EINVAL`/`ENOSYS`; `stddef`/`errno`/`stdlib`/`string`/`unistd`/`sys/reboot` headers | strings, stdio, environment and file wrappers | ok 2026-12-01 | `libc-test` checks startup/envp/auxv, syscalls, memory functions and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and as `/init` in QEMU; `make analyze` covers every C source | no thread safety; heap metadata is not canaried; strings/stdio still missing | Stage 2 #3 (strings) |
-| slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-01 | host exact-output/exit test ok; `make run-test` PASS 2026-12-01 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
+| build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `analyze`, `analyze-test`, `initramfs`, `libc-test-initramfs`, `run`, `run-test`, `run-test-libc`, `run-tests`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 9) | n/a | ok 2026-12-02 (`make check`; both initramfs archives compared and reproduced; missing-tool paths exit 1) | kernel path is host-specific | keep audit coverage |
+| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; audits slophello, libc-test and the probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-02 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
+| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; `memcpy`/`memmove`/`memset`/`memcmp`; `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing); `errno` with `EBADF`/`ENOMEM`/`EINVAL`/`ENOSYS`; `stddef`/`errno`/`stdlib`/`string`/`unistd`/`sys/reboot` headers | strings, stdio, environment and file wrappers | ok 2026-12-02 | `libc-test` checks startup/envp/auxv, syscalls, memory functions and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and in QEMU (the low-RLIMIT_AS brk case is host-only); `make analyze` covers every C source | no thread safety; heap metadata is not canaried; strings/stdio still missing | Stage 2 #3 (strings) |
+| slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-02 | host exact-output/exit test ok; `make run-test` PASS 2026-12-02 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
 | slopinit | PLANNED | — | everything | — | — | — | Stage 3 |
 | slopbox | PLANNED | — | everything | — | — | — | Stage 4 |
 | slopshell | PLANNED | — | everything | — | — | — | Stage 5 |
@@ -50,7 +50,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | `slop_reboot` | implemented | `make run-test`, `make run-test-libc` power-off |
 | `environ` / auxv handoff | implemented | `libc-test` (controlled env on the host, kernel env as PID 1, AT_NULL/AT_PAGESZ) |
 | `memcpy` `memmove` `memset` `memcmp` | implemented | `libc-test` (overlap both ways, zero count, memcmp count limit and embedded NUL), host and QEMU |
-| `malloc` `calloc` `realloc` `free` | implemented | `libc-test` (split adjacency, odd-size alignment, forced move, shrink, zeroing, realloc preservation, coalescing, calloc overflow, near-SIZE_MAX/PTRDIFF_MAX ENOMEM, limited-brk ENOMEM), host and QEMU |
+| `malloc` `calloc` `realloc` `free` | implemented | `libc-test` (split adjacency, odd-size alignment, forced move, shrink, zeroing, realloc preservation, coalescing, calloc overflow including a wrapping product, near-SIZE_MAX/PTRDIFF_MAX ENOMEM, limited-brk ENOMEM), host and QEMU; the low-RLIMIT_AS case is host-only |
 | `brk(2)` syscall use in the allocator | implemented | heap tests on the host and in QEMU |
 | `errno` (storage, `EBADF`, `ENOMEM`, `EINVAL`, `ENOSYS`) | partial (only the constants used so far) | `libc-test` |
 | everything else in Stage 2 | not implemented | — |

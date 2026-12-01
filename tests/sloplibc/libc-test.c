@@ -304,9 +304,21 @@ int main(int argc, char **argv, char **envp)
         expect(errno == ENOMEM, "a near-SIZE_MAX malloc sets ENOMEM");
 
         errno = 0;
+        p = malloc(0xFFFFFFFFFFFFEFE0UL); /* old signed-overflow crash */
+        expect(p == NULL, "a wrapping-size malloc fails");
+        expect(errno == ENOMEM, "a wrapping-size malloc sets ENOMEM");
+
+        errno = 0;
         p = calloc((size_t)-1, 2);
         expect(p == NULL, "calloc overflow fails");
         expect(errno == ENOMEM, "calloc overflow sets ENOMEM");
+
+        /* 4 * ((SIZE_MAX / 4) + 1) wraps to zero; without the check malloc(0)
+         * would return NULL without setting ENOMEM. */
+        errno = 0;
+        p = calloc(4, (size_t)-1 / 4 + 1);
+        expect(p == NULL, "calloc wrapping product fails");
+        expect(errno == ENOMEM, "calloc wrapping product sets ENOMEM");
 
         p = realloc(NULL, 16);
         expect(p != NULL, "realloc(NULL, n) allocates");
