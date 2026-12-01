@@ -94,6 +94,31 @@ if [ -e "$unsafe_archive" ]; then
     fail "make-initramfs wrote an archive for an unsafe rootfs"
 fi
 
+# build/ itself must be refused too: removing it would wipe every build output. The
+# script resolves paths from its own location, so run a copy in a scratch tree; a
+# regression then wipes only the scratch tree's build/, never the real one.
+guard_tree=$TMP/guard-tree
+rm -rf "$guard_tree"
+mkdir -p "$guard_tree/scripts" "$guard_tree/build/sub" || exit 1
+cp scripts/make-initramfs.sh "$guard_tree/scripts/" || exit 1
+for unsafe in build build/ build/. build/sub/.. "$guard_tree/build"; do
+    : >"$guard_tree/build/marker"
+    rm -f "$unsafe_archive"
+    if "$guard_tree/scripts/make-initramfs.sh" "$BUILD/bin/slophello" "$unsafe_archive" \
+            "$unsafe" >"$TMP/unsafe-build.log" 2>&1; then
+        fail "make-initramfs accepted the build directory itself as rootfs: '$unsafe'"
+    elif ! grep -q 'rootfs must be under' "$TMP/unsafe-build.log"; then
+        fail "make-initramfs refused '$unsafe' for the wrong reason: $(head -n 1 "$TMP/unsafe-build.log")"
+    fi
+    if [ ! -e "$guard_tree/build/marker" ]; then
+        fail "make-initramfs removed the build directory for rootfs '$unsafe'"
+    fi
+    if [ -e "$unsafe_archive" ]; then
+        fail "make-initramfs wrote an archive for rootfs '$unsafe'"
+    fi
+done
+rm -rf "$guard_tree"
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -104,7 +129,7 @@ fi
     echo "test: initramfs contents"
     echo "when: $stamp"
     echo "archives: slophello, libc-test"
-    echo "checks: newc format, only . and ./init, /init executable and byte-identical; unsafe rootfs paths refused"
+    echo "checks: newc format, only . and ./init, /init executable and byte-identical; unsafe rootfs paths (outside build/ or build/ itself) refused"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

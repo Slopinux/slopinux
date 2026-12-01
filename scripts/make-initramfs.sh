@@ -24,11 +24,13 @@ case "$rootfs" in
         ;;
 esac
 
-# The rootfs is removed recursively; require it under this repository's build/ directory.
+# The rootfs is removed recursively; require it strictly below this repository's build/
+# directory. build/ itself (also spelled build/., build/x/.. and so on) is refused:
+# removing it would wipe every build output.
 build_dir=$(realpath -m "$root/build")
 rootfs_abs=$(realpath -m "$rootfs")
-case "$rootfs_abs/" in
-    "$build_dir"/*) ;;
+case "$rootfs_abs" in
+    "$build_dir"/?*) ;;
     *)
         echo "make-initramfs: rootfs must be under $build_dir: '$rootfs'" >&2
         exit 2
