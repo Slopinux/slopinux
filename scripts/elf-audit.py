@@ -52,14 +52,15 @@ RELOCATION_PREFIXES = (".rel.", ".rela.", ".relr.")
 FOREIGN_STRINGS = (b"ld-linux", b"ld-musl", b"libc.so")
 
 # A linker map lists inputs as "LOAD <path>", as section lines ending in "<path>", and
-# as archive members "<archive>(<member.o>)". Linkers do not quote paths, so an input
-# is exactly one whitespace-delimited token; paths may contain dots, hyphens and plus
-# signs. Linker script patterns ("*crtbegin.o(.ctors)") and section names (".text.a")
-# are not inputs.
+# as archive members "<archive>(<member>)". Linkers do not quote paths, so an input is
+# exactly one whitespace-delimited token; paths may contain dots, hyphens and plus signs.
+# Linker script patterns ("*crtbegin.o(.ctors)") are not inputs.
 INPUT_TOKEN_RE = re.compile(
-    r"(?:/|\.{1,2}/)?"
-    r"(?:[^/()*\s?]+/)*[^/()*\s?]+\.(?:o|a|so(?:\.\d+)*)"
-    r"(?:\([^()*\s?]+\.o\))?"
+    r"(?:"
+    r"(?:/|\.{1,2}/)?(?:[^/()*\s?]+/)*[^/()*\s?]+\.(?:o|a|so(?:\.\d+)*)"
+    r"|"
+    r"(?:/|\.{1,2}/)?(?:[^/()*\s?]+/)*[^/()*\s?]+\.a\([^()*\s?]+\)"
+    r")"
 )
 MAX_FINDINGS_PER_CHECK = 10
 
@@ -118,14 +119,16 @@ def read_map_inputs(text):
     """Return the input paths and archives listed in a GNU ld linker map.
 
     Paths are taken whole from their whitespace-delimited tokens, so dots and other
-    punctuation in file and directory names survive. Order is preserved and duplicates
-    are removed.
+    punctuation in file and directory names survive. Repeated slashes are collapsed and
+    dot-prefixed tokens without a slash are treated as ELF section names, not inputs.
+    Order is preserved and duplicates are removed.
     """
     inputs = []
     for line in text.splitlines():
-        for token in line.split():
-            if token.startswith(".") and not token.startswith(("./", "../")):
-                continue  # section name, not a file
+        for raw in line.split():
+            token = re.sub(r"/{2,}", "/", raw)
+            if token.startswith(".") and "/" not in token:
+                continue  # section name; a path always contains a slash
             if not INPUT_TOKEN_RE.fullmatch(token):
                 continue
             if token not in inputs:

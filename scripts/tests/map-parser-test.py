@@ -60,6 +60,24 @@ MAP_CASES = [
     ("section name",
      " .text.a",
      []),
+    ("dot-prefixed relative path",
+     "LOAD .libs/libfoo.a",
+     [".libs/libfoo.a"]),
+    ("hidden relative directory",
+     "LOAD .hidden/libc.a",
+     [".hidden/libc.a"]),
+    ("repeated slashes",
+     "LOAD /usr//lib/libc.a",
+     ["/usr/lib/libc.a"]),
+    ("dot-relative with repeated slashes",
+     "LOAD .//sub.dir//probe.o",
+     ["./sub.dir/probe.o"]),
+    ("archive member with .oS suffix",
+     "/usr/lib/libc_nonshared.a(elf-init.oS)",
+     ["/usr/lib/libc_nonshared.a(elf-init.oS)"]),
+    ("object section pattern",
+     "foo.o(.ctors)",
+     []),
     ("symbol assignment",
      "0x0000000000000000 PROVIDE (__executable_start = 0x400000)",
      []),
@@ -81,6 +99,27 @@ check(
         "     1: 0000000000000000     0 NOTYPE  GLOBAL DEFAULT  UND foo@GLIBC_2.2.5 (2)"
     ),
     ("foo", "UND", False),
+)
+check(
+    "absolute symbol",
+    AUDIT.parse_symbol_line(
+        "     5: 0000000000000000     0 FILE    LOCAL  DEFAULT  ABS foo.c"
+    ),
+    ("foo.c", "ABS", True),
+)
+check(
+    "common symbol",
+    AUDIT.parse_symbol_line(
+        "     6: 0000000000000008     4 OBJECT  GLOBAL DEFAULT  COM common_sym"
+    ),
+    ("common_sym", "COM", True),
+)
+check(
+    "weak undefined symbol with empty name",
+    AUDIT.parse_symbol_line(
+        "     7: 0000000000000000     0 NOTYPE  WEAK   DEFAULT  UND "
+    ),
+    ("", "UND", False),
 )
 
 try:

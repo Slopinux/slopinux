@@ -45,7 +45,7 @@ Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-0
 |---|---|---|---|---|
 | qemu-system-x86_64 | 11.1.3 | Boot tests from Stage 1 | from Stage 1 | yes 2026-12-01 |
 | `cpio` | 2.15 | Building test initramfs images | from Stage 1 | yes 2026-12-01 |
-| static host `libc.a` | from GCC (`$(CC) -print-file-name=libc.a`) | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
+| static host C runtime | `crt1.o`, `libgcc.a`, `libc.a` via `$(CC) -static -print-file-name=…` | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
 
 ## Optional development utilities
 

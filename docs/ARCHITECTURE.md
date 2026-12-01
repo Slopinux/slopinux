@@ -88,9 +88,14 @@ The build fails unless every runtime binary passes all of these checks:
 6. **Strings sanity:** no embedded paths to host libraries or loaders
    (`ld-linux`, `libc.so`, `ld-musl`).
 
-The audit is itself tested by `make check` (`scripts/tests/elf-audit-test.sh`): it must pass
-the Stage 0 probe and fail (a) a normal dynamically linked host binary, (b) a static host
-binary that pulls in CRT objects, libc.a and libgcc, and (c) a binary whose map is missing.
+The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
+the map and symbol parsers (dotted paths, repeated slashes, archive members, linker script
+patterns, hex sizes, malformed lines), and `scripts/tests/elf-audit-test.sh` must accept the
+Stage 0 probe while rejecting (a) a normal dynamically linked host binary, (b) a static host
+binary that pulls in CRT objects, libc.a and libgcc, (c) a binary whose map is missing,
+(d) a static `ET_EXEC` carrying relocation sections, (e) maps whose foreign inputs use
+dotted or repeated-slash paths, and (f) a defined host-runtime symbol whose size readelf
+prints in hex.
 
 Rust: `#![no_std]`, `#![no_main]`, `panic = "abort"`, target `x86_64-unknown-none` or
 `x86_64-unknown-linux-none`-style custom target — decided with the first Rust component.
@@ -169,8 +174,9 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
   before stopping the build (`V=1` shows logs of successful steps).
 - `make check-env` is `scripts/check-env.sh`: it names every missing required tool and exits
   non-zero; optional tools are reported without failing. It honours `CC` and `PYTHON` from
-  make and also verifies the static host `libc.a` that `make check` needs to build its
-  known-bad audit fixture.
+  make (including command arguments) and also verifies the static host C runtime files
+  (`crt1.o`, `libgcc.a`, `libc.a`) that `make check` needs to build its known-bad audit
+  fixture.
 - Stage 0 `make` builds the toolchain probe under `build/bin/`; Stage 1 replaces it with
   slophello and the initramfs targets.
 - Reproducibility where reasonable: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted

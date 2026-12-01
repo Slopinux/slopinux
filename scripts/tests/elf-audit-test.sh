@@ -14,8 +14,8 @@ set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 1
 
-CC=${CC:-gcc}
-PYTHON=${PYTHON:-python3}
+CC=${CC-gcc}
+PYTHON=${PYTHON-python3}
 TMP=build/test/audit
 LOGS=build/logs
 GOOD=build/bin/toolchain-probe
@@ -25,7 +25,9 @@ cases=0
 mkdir -p "$TMP" "$LOGS" || exit 1
 
 run_audit() {
-    "$PYTHON" scripts/elf-audit.py "$@"
+    # PYTHON may contain arguments; split it on purpose (shellcheck SC2086).
+    # shellcheck disable=SC2086
+    $PYTHON scripts/elf-audit.py "$@"
 }
 
 fail() {
@@ -62,8 +64,9 @@ need_text() {
     fi
 }
 
-# 0. Parser unit tests (dotted paths, hex symbol sizes, fail-closed parsing).
-if "$PYTHON" scripts/tests/map-parser-test.py; then
+# 0. Parser unit tests (dotted paths, repeated slashes, hex symbol sizes, fail-closed).
+# shellcheck disable=SC2086
+if $PYTHON scripts/tests/map-parser-test.py; then
     echo "elf-audit-test: PASS: map/symbol parser unit tests"
 else
     fail "map-parser-test.py reported problems"
@@ -81,7 +84,7 @@ need_text good "checks: 6/6 passed"
 need_text good "inputs: 2 linker input(s)"
 
 # 2. A normal dynamically linked host binary must fail.
-if "$CC" -Wl,-Map="$TMP/host-dynamic.map" \
+if $CC -Wl,-Map="$TMP/host-dynamic.map" \
         -o "$TMP/host-dynamic" tests/toolchain/audit/dynamic.c \
         >"$LOGS/audit-case-dynamic-build.log" 2>&1; then
     expect_audit host-dynamic 1 "$TMP/host-dynamic.map" "$TMP/host-dynamic"
@@ -95,7 +98,7 @@ else
 fi
 
 # 3. A static host binary with CRT objects, libc.a and libgcc must fail.
-if "$CC" -static -Wl,-Map="$TMP/host-static.map" \
+if $CC -static -Wl,-Map="$TMP/host-static.map" \
         -o "$TMP/host-static" tests/toolchain/audit/static-libgcc.c \
         >"$LOGS/audit-case-static-build.log" 2>&1; then
     expect_audit host-static 1 "$TMP/host-static.map" "$TMP/host-static"
@@ -127,20 +130,38 @@ expect_audit dotted-file 1 "$TMP/dotted-file.map" "$GOOD"
 need_text dotted-file "E_MAP_FOREIGN"
 need_text dotted-file "/usr/lib/foo.bar.o"
 
-# 7. Inputs inside build/ whose path contains dotted components must pass.
-#    (A repo cloned under a dotted directory must not break the allowlist.)
-mkdir -p "$TMP/v1.0/obj"
-cp build/obj/toolchain-probe/start.o "$TMP/v1.0/obj/start.v1.o"
-cp build/obj/toolchain-probe/probe.o "$TMP/v1.0/obj/probe.v2.o"
-cat >"$TMP/dotted-good.map" <<EOF
-LOAD $root/$TMP/v1.0/obj/start.v1.o
+# 7. Inputs inside build/ whose path contains dotted components and repeated slashes
+#    must pass. (A repo cloned under a dotted directory must not break the allowlist.)
+mkdir -p "$TMP/v1.0/obj" || fail "could not create $TMP/v1.0/obj"
+if cp build/obj/toolchain-probe/start.o "$TMP/v1.0/obj/start.v1.o" &&
+   cp build/obj/toolchain-probe/probe.o "$TMP/v1.0/obj/probe.v2.o"; then
+    cat >"$TMP/dotted-good.map" <<EOF
+LOAD $root//$TMP/v1.0/obj/start.v1.o
 LOAD $root/$TMP/v1.0/obj/probe.v2.o
 EOF
-expect_audit dotted-good 0 "$TMP/dotted-good.map" "$GOOD"
-need_text dotted-good "RESULT: PASS"
+    expect_audit dotted-good 0 "$TMP/dotted-good.map" "$GOOD"
+    need_text dotted-good "RESULT: PASS"
+    need_text dotted-good "inputs: 2 linker input(s)"
+else
+    fail "could not prepare the dotted build input copies"
+fi
 
-# 8. A defined host symbol whose size readelf prints in hex must not be skipped.
-if "$CC" -Wl,-Map="$TMP/large-symbol.map" \
+# 8. A dot-prefixed relative path is a path, not a section name.
+cp "$GOOD.map" "$TMP/dot-relative.map"
+printf 'LOAD .libs/libfoo.a\n' >>"$TMP/dot-relative.map"
+expect_audit dot-relative 1 "$TMP/dot-relative.map" "$GOOD"
+need_text dot-relative "E_MAP_FOREIGN"
+need_text dot-relative ".libs/libfoo.a"
+
+# 9. Repeated slashes in a path must not hide an input.
+cp "$GOOD.map" "$TMP/double-slash.map"
+printf 'LOAD /opt//cross/libgcc.a\n' >>"$TMP/double-slash.map"
+expect_audit double-slash 1 "$TMP/double-slash.map" "$GOOD"
+need_text double-slash "E_MAP_FOREIGN"
+need_text double-slash "/opt/cross/libgcc.a"
+
+# 10. A defined host symbol whose size readelf prints in hex must not be skipped.
+if $CC -Wl,-Map="$TMP/large-symbol.map" \
         -o "$TMP/large-symbol" tests/toolchain/audit/large-symbol.c \
         >"$LOGS/audit-case-large-symbol-build.log" 2>&1; then
     expect_audit large-symbol 1 "$TMP/large-symbol.map" "$TMP/large-symbol"
@@ -149,6 +170,19 @@ if "$CC" -Wl,-Map="$TMP/large-symbol.map" \
     need_text large-symbol "__libc_huge"
 else
     fail "could not build the large-symbol test binary; log $LOGS/audit-case-large-symbol-build.log"
+fi
+
+# 11. Relocation sections are rejected even in a static ET_EXEC.
+if $CC -static -no-pie -nostdlib -nostartfiles -nodefaultlibs -Wl,--emit-relocs \
+        -Wl,-Map="$TMP/relocs.map" -o "$TMP/relocs" \
+        build/obj/toolchain-probe/start.o build/obj/toolchain-probe/probe.o \
+        >"$LOGS/audit-case-relocs-build.log" 2>&1; then
+    expect_audit relocs 1 "$TMP/relocs.map" "$TMP/relocs"
+    need_text relocs "RESULT: FAIL"
+    need_text relocs "E_DYNAMIC_SECTION"
+    need_text relocs ".rela.text"
+else
+    fail "could not build the relocation test binary; log $LOGS/audit-case-relocs-build.log"
 fi
 
 echo

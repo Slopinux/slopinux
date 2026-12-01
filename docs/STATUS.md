@@ -20,7 +20,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | Component | State | Implemented | Missing | Builds | Tests | Known problems | Next task |
 |---|---|---|---|---|---|---|---|
 | build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging | initramfs/QEMU/image targets (Stage 1+) | n/a | ok 2026-12-01 (`make check`; missing-tool paths exit 1) | no reproducibility test yet | Stage 1 targets |
-| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; `scripts/tests/elf-audit-test.sh` and `scripts/tests/map-parser-test.py` | no real component to audit yet | n/a | ok 2026-12-01 (probe accepted; dynamic, static-CRT/libgcc, missing-map, dotted-path and hex-size cases rejected) | relative map paths resolve from the repo root | audit every binary |
+| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; `scripts/tests/elf-audit-test.sh` and `scripts/tests/map-parser-test.py` | no real component to audit yet | n/a | ok 2026-12-01 (probe accepted; dynamic, static-CRT/libgcc, missing-map, dotted/double-slash, relocation and hex-size cases rejected) | relative map paths resolve from the repo root | audit every binary |
 | sloplibc | PLANNED | — | everything | — | — | — | Stage 1 (`_start`, syscalls) |
 | slopinit | PLANNED | — | everything | — | — | — | Stage 3 |
 | slopbox | PLANNED | — | everything | — | — | — | Stage 4 |
