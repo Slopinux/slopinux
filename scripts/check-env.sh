@@ -79,12 +79,15 @@ echo
 echo "Required:"
 report "$CC"    yes "C compiler"      || true
 report ld       yes "linker"          || true
+report ar       yes "static archives" || true
 report make     yes "build driver"    || true
 report "$PYTHON" yes "build scripts"  || true
 report readelf  yes "ELF audit"       || true
 report objdump  yes "ELF audit"       || true
 report nm       yes "ELF audit"       || true
 report git      yes "version control" || true
+report qemu-system-x86_64 yes "Stage 1 boot tests" || true
+report cpio     yes "Stage 1 initramfs"            || true
 check_static_file crt1.o              || true
 check_static_file libgcc.a            || true
 check_static_file libc.a              || true
@@ -92,8 +95,6 @@ check_static_file libc.a              || true
 if [ "$show_optional" = 1 ]; then
     echo
     echo "Optional (needed from a later stage or for debugging):"
-    report qemu-system-x86_64 no "Stage 1 boot tests"   || true
-    report cpio    no "Stage 1 initramfs"               || true
     report rustc   no "first Rust component"            || true
     report cargo   no "first Rust component"            || true
     report gdb     no "debugging"                       || true

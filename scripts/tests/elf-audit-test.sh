@@ -21,11 +21,14 @@ CC=${CC-gcc}
 PYTHON=${PYTHON-python3}
 TMP=build/test/audit
 LOGS=build/logs
+REPORTS=build/reports
 GOOD=build/bin/toolchain-probe
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+report="$REPORTS/elf-audit-$stamp.txt"
 failures=0
 cases=0
 
-mkdir -p "$TMP" "$LOGS" || exit 1
+mkdir -p "$TMP" "$LOGS" "$REPORTS" || exit 1
 
 run_audit() {
     # PYTHON may contain arguments; split it on purpose (shellcheck SC2086).
@@ -273,8 +276,22 @@ fi
 
 echo
 if [ "$failures" -ne 0 ]; then
-    echo "elf-audit-test: FAIL ($failures problem(s) in $cases audit run(s))" >&2
+    result=FAIL
+else
+    result=PASS
+fi
+
+{
+    echo "test: ELF audit self-tests"
+    echo "when: $stamp"
+    echo "audit cases: $cases"
+    echo "result: $result"
+    echo "logs and maps: $TMP"
+} >"$report"
+
+if [ "$failures" -ne 0 ]; then
+    echo "elf-audit-test: FAIL ($failures problem(s) in $cases audit run(s)); report: $report" >&2
     exit 1
 fi
-echo "elf-audit-test: PASS ($cases audit runs plus parser unit tests)"
+echo "elf-audit-test: PASS ($cases audit runs plus parser unit tests); report: $report"
 exit 0
