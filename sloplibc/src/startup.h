@@ -1,6 +1,10 @@
 #ifndef SLOP_STARTUP_H
 #define SLOP_STARTUP_H
 
+/* Called from _start with the initial-stack pointers; never returns. */
+void slop_start_main(long argc, char **argv, char **envp)
+    __attribute__((noreturn));
+
 /* Internal startup state; not part of the public headers yet. */
 extern unsigned long *slop_auxv;
 

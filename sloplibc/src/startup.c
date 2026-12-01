@@ -9,7 +9,9 @@ char **environ = NULL;
 /* First auxv entry (after the NULL that terminates envp). */
 unsigned long *slop_auxv = NULL;
 
-/* Provided by the program; the third argument is ignored by two-argument mains. */
+/* Provided by the program. A two-argument main is ABI-compatible: the third argument
+ * is simply ignored on x86_64 SysV. The mismatch is deliberate, as in other libcs; it
+ * would need attention if LTO type checking is ever enabled. */
 extern int main(int argc, char **argv, char **envp);
 
 void slop_start_main(long argc, char **argv, char **envp)

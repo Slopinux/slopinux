@@ -20,9 +20,9 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 
 | Component | State | Implemented | Missing | Builds | Tests | Known problems | Next task |
 |---|---|---|---|---|---|---|---|
-| build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `analyze`, `initramfs`, `run`, `run-test`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 9) | n/a | ok 2026-12-01 (`make check`; missing-tool paths exit 1) | kernel path is host-specific | keep audit coverage |
+| build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `analyze`, `analyze-test`, `initramfs`, `run`, `run-test`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 9) | n/a | ok 2026-12-01 (`make check`; missing-tool paths exit 1) | kernel path is host-specific | keep audit coverage |
 | ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; audits slophello, libc-test and the probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-01 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
-| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `errno` with `EBADF`/`ENOSYS`, `stddef`/`errno`/`unistd`/`sys/reboot` headers | everything else in ROADMAP Stage 2 | ok 2026-12-01 | `libc-test` checks the argc/argv count, controlled envp/environ, auxv placement and contents, pid_t, the -4095..-1 range and write's EBADF path; `make analyze` (-fanalyzer) clean; boot via slophello | many functions missing (allocator, strings, stdio, env, files); libc tests are host-only so far | Stage 2 #2 (memory/allocator) |
+| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `errno` with `EBADF`/`ENOSYS`, `stddef`/`errno`/`unistd`/`sys/reboot` headers | everything else in ROADMAP Stage 2 | ok 2026-12-01 | `libc-test` checks the argc/argv count for 1, 2 and 4 arguments, controlled envp/environ, exact auxv placement and contents, pid_t, the -4095..-1 range and write's EBADF path; `make analyze` discovers and checks all 9 C sources cleanly, and `analyze-test` proves a new bad source is caught; boot via slophello | many functions missing (allocator, strings, stdio, env, files); libc tests are host-only so far | QEMU-side libc test runner (next task) |
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-01 | host exact-output/exit test ok; `make run-test` PASS 2026-12-01 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
 | slopinit | PLANNED | — | everything | — | — | — | Stage 3 |
 | slopbox | PLANNED | — | everything | — | — | — | Stage 4 |
@@ -94,15 +94,15 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Stage 2 #2: memory functions (`memcpy` `memmove` `memset` `memcmp`) and the allocator
+1. Stage 2 #2: run the libc test suite inside QEMU, so every later function lands with
+   host and QEMU coverage from the start (ROADMAP Stage 2; currently host-only).
+2. Stage 2 #3: memory functions (`memcpy` `memmove` `memset` `memcmp`) and the allocator
    (`malloc` `calloc` `realloc` `free`) on `brk`/`mmap`, with unit and error-path tests.
-2. Stage 2 #3: strings (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr`
+3. Stage 2 #4: strings (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr`
    `strstr` `strtok`) and character classification, with tests.
-3. Stage 2 #4: stdio (`printf` family, `puts`/`putchar`/`getchar`, `fopen` family) and file
+4. Stage 2 #5: stdio (`printf` family, `puts`/`putchar`/`getchar`, `fopen` family) and file
    operation wrappers, with tests.
-4. Stage 2 #5: process/environment (`getenv` `setenv` `unsetenv` `exit` `abort`), time
+5. Stage 2 #6: process/environment (`getenv` `setenv` `unsetenv` `exit` `abort`), time
    interfaces and basic maths.
-5. Stage 2 #6: run the libc test suites inside QEMU, not only on the host (ROADMAP Stage 2
-   requires host and QEMU coverage).
 6. Choose a kernel path that survives host upgrades (ROADMAP Stage 2 follow-up, D-010).
 7. Record a kernel config once a project-built kernel is approved (D-010).

@@ -76,10 +76,13 @@ int main(int argc, char **argv, char **envp)
         env_count++;
 
     expect(argc >= 1, "argc is positive");
+    expect(argv != NULL && argv[0] != NULL && argv[0][0] != '\0',
+           "argv[0] is present");
     expect(arg_count == argc, "argc matches the argv count");
     expect(argv[argc] == NULL, "argv is NULL-terminated at argc");
-    expect(argc == 2 && streq(argv[1], "slop-argv-sentinel"),
-           "argv[1] is the sentinel argument");
+    if (argc >= 2)
+        expect(streq(argv[1], "slop-argv-sentinel"),
+               "argv[1] is the sentinel argument");
     expect(envp != NULL, "envp is present");
     expect(environ == envp, "environ equals envp");
     expect(env_count == 2, "environment has the two controlled entries");

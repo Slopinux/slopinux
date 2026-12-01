@@ -16,6 +16,7 @@ esac
 
 CC=${CC:-gcc}
 CFLAGS=${CFLAGS:-}
+ROOTS=${ANALYZE_ROOTS:-"sloplibc slophello tests"}
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 OUT=$BUILD/test/analyze
@@ -26,8 +27,20 @@ checked=0
 
 mkdir -p "$REPORTS" "$LOGS" "$OUT" || exit 1
 
-sources="sloplibc/src/errno.c sloplibc/src/startup.c sloplibc/src/unistd.c
-slophello/slophello.c tests/sloplibc/libc-test.c"
+# Discover every C source instead of keeping a hand-maintained list: a new file
+# must never be skipped just because nobody edited this script.
+# shellcheck disable=SC2086
+sources=$(find $ROOTS -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
+if [ -z "$sources" ]; then
+    echo "analyze: FAIL: no C sources found under: $ROOTS" >&2
+    {
+        echo "test: GCC -fanalyzer static analysis"
+        echo "when: $stamp"
+        echo "result: FAIL"
+        echo "reason: no C sources found under: $ROOTS"
+    } >"$report"
+    exit 1
+fi
 
 for src in $sources; do
     log="$LOGS/analyze-$(echo "$src" | tr '/' '_')-$stamp.log"

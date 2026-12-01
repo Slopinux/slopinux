@@ -32,25 +32,33 @@ fail() {
 if [ ! -x "$BIN" ]; then
     fail "$BIN is missing or not executable"
 else
-    # A controlled environment (exactly two entries) and one sentinel argument make
-    # argc/envp/auxv positions unambiguous.
-    env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes "$BIN" slop-argv-sentinel \
-        >"$TMP/stdout" 2>"$TMP/stderr"
-    status=$?
-    echo "run: exit $status" >>"$log"
+    # A controlled environment (exactly two entries) and several argument counts make
+    # the argc/envp/auxv positions unambiguous.
+    run_one() {
+        label=$1
+        shift
+        env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes "$BIN" "$@" \
+            >"$TMP/$label.out" 2>"$TMP/$label.err"
+        status=$?
+        echo "run $label: exit $status" >>"$log"
 
-    if [ "$status" -ne 0 ]; then
-        fail "exit $status, expected 0"
-        sed 's/^/    /' "$TMP/stderr" >>"$log"
-    fi
-    if ! grep -qx 'libc-test: PASS' "$TMP/stdout"; then
-        fail "stdout does not contain the PASS line"
-        sed 's/^/    /' "$TMP/stdout" >>"$log"
-    fi
-    if [ -s "$TMP/stderr" ]; then
-        fail "test wrote to stderr"
-        sed 's/^/    /' "$TMP/stderr" >>"$log"
-    fi
+        if [ "$status" -ne 0 ]; then
+            fail "$label exited $status, expected 0"
+            sed 's/^/    /' "$TMP/$label.err" >>"$log"
+        fi
+        if ! grep -qx 'libc-test: PASS' "$TMP/$label.out"; then
+            fail "$label stdout does not contain the PASS line"
+            sed 's/^/    /' "$TMP/$label.out" >>"$log"
+        fi
+        if [ -s "$TMP/$label.err" ]; then
+            fail "$label wrote to stderr"
+            sed 's/^/    /' "$TMP/$label.err" >>"$log"
+        fi
+    }
+
+    run_one noargs
+    run_one one-arg slop-argv-sentinel
+    run_one three-args slop-argv-sentinel extra1 extra2
 fi
 
 if [ "$failures" -eq 0 ]; then
@@ -63,7 +71,7 @@ fi
     echo "test: sloplibc startup and syscall layer"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: argc/argv, envp/environ, auxv, pid_t, syscall error range, write EBADF"
+    echo "checks: argc/argv count for 1, 2 and 4 arguments, envp/environ, auxv, pid_t, syscall error range, write EBADF"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
