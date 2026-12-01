@@ -65,6 +65,22 @@ for src in $sources; do
     fi
 done
 
+# The debug allocator branches are compiled out of the default build.
+if [ -f sloplibc/src/stdlib.c ]; then
+    log="$LOGS/analyze-stdlib-debug-$stamp.log"
+    obj="$OUT/stdlib-debug.o"
+    checked=$((checked + 1))
+    # shellcheck disable=SC2086
+    if $CC $CFLAGS -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -fanalyzer \
+            -c -o "$obj" sloplibc/src/stdlib.c >"$log" 2>&1; then
+        echo "analyze: PASS sloplibc/src/stdlib.c (debug mode)"
+    else
+        echo "analyze: FAIL sloplibc/src/stdlib.c (debug mode) (log: $log)" >&2
+        sed 's/^/    /' "$log" >&2
+        failures=$((failures + 1))
+    fi
+fi
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
