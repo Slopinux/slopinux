@@ -183,6 +183,7 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make initramfs` | Assemble root filesystem into a cpio archive | 1 |
 | `make run` | Boot the image in QEMU interactively | 1 |
 | `make run-test` | Boot in QEMU and run system tests over serial | 1 |
+| `make run-test-libc` | Boot the sloplibc test suite as `/init` in QEMU | 2 |
 | `make image` | Bootable disk image | 9 |
 | `make iso` | Bootable ISO | 9 |
 | `make clean` | Remove `build/` | 0 |
