@@ -4,7 +4,7 @@ Rule: before a stage starts, its acceptance criteria must be written here in mea
 A stage is complete only when every criterion has been checked by an actual test run, with
 the result recorded in `docs/STATUS.md`.
 
-## Stage 0 — Project foundation  *(current)*
+## Stage 0 — Project foundation  *(complete 2026-12-01, evidence in STATUS.md)*
 
 Objectives: inspect the build host, set up the repository and docs, choose and verify the
 toolchain, create the build skeleton and the ELF audit.
@@ -25,7 +25,7 @@ Acceptance criteria:
    host CRT or libgcc.
 6. A kernel image to boot with in QEMU is chosen and recorded (path, version, how obtained).
 
-## Stage 1 — First boot
+## Stage 1 — First boot  *(current)*
 
 Objectives: minimal syscall wrappers, a freestanding program, a minimal initramfs, a real
 kernel boot in QEMU.

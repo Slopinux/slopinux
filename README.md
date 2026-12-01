@@ -11,14 +11,25 @@ and documentation.
 
 ## Status
 
-**Stage 0 — project foundation.** Documentation and rules exist; no code yet.
-Nothing has been built or booted. See [`docs/STATUS.md`](docs/STATUS.md) for the real,
-per-component state.
+**Stage 0 complete; Stage 1 — first boot — in progress.** The build system, build-host
+check, toolchain flags and the mandatory ELF audit exist and pass (`make check`). The only
+binary so far is a toolchain probe; the chosen kernel has been booted in QEMU with a probe
+initramfs. No Slopinux userspace exists yet. See [`docs/STATUS.md`](docs/STATUS.md) for the
+real, per-component state.
 
 ## Building and running
 
-Not available yet. Stage 0 creates the build system (`make`, `make check`, `make run`);
-Stage 1 produces the first bootable initramfs, tested in QEMU.
+Requires an x86_64 Linux host with GCC, GNU binutils, make and Python 3; exact versions are
+in [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md). QEMU and cpio are needed from Stage 1.
+
+```
+make check-env   # verify the build host; name every missing required tool
+make             # build and audit every runtime binary
+make check       # environment check + build + ELF audit self-tests
+make clean
+```
+
+QEMU targets (`make initramfs`, `make run-test`) arrive with Stage 1.
 
 ## Components (planned)
 
