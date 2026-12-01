@@ -84,6 +84,10 @@ Target list in `docs/ROADMAP.md` Stage 2.
 - Open follow-ups from the Stage 1 review (PR #2) are listed in `docs/ROADMAP.md`: a kernel
   path that survives upgrades (Stage 2) and a `/dev/console` node in the initramfs
   (Stage 3).
+- ROADMAP Stage 2 now has numbered work items and acceptance criteria. Two items are not
+  in *Next tasks* yet: Stage 2 #6 (UBSan trap build of the libc tests) and the allocator
+  debug mode that is part of Stage 2 #2 (canaries, poisoning; criterion 5b). Add them when
+  *Next tasks* is next updated.
 - `strace` and `cppcheck` are not installed. Both are optional; static analysis begins in
   Stage 2 with GCC `-fanalyzer`.
 - The ELF audit resolves relative linker-map input paths from the repository root, so builds
