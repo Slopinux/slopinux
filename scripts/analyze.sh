@@ -16,7 +16,6 @@ esac
 
 CC=${CC:-gcc}
 CFLAGS=${CFLAGS:-}
-ROOTS=${ANALYZE_ROOTS:-"sloplibc slophello tests"}
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 OUT=$BUILD/test/analyze
@@ -27,10 +26,18 @@ checked=0
 
 mkdir -p "$REPORTS" "$LOGS" "$OUT" || exit 1
 
-# Discover every C source instead of keeping a hand-maintained list: a new file
-# must never be skipped just because nobody edited this script.
-# shellcheck disable=SC2086
-sources=$(find $ROOTS -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
+# Discover every C source in the repository, excluding build output, VCS data and
+# fetched external sources. A new top-level component must never be skipped because
+# nobody edited a list here. ANALYZE_ROOTS overrides discovery for the self-test.
+if [ -n "${ANALYZE_ROOTS:-}" ]; then
+    # shellcheck disable=SC2086
+    sources=$(find $ANALYZE_ROOTS -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
+else
+    sources=$(find . \
+        \( -path ./.git -o -path ./build -o -path ./external -o -path ./images \) -prune -o \
+        -type f -name '*.c' -print 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort)
+fi
+
 if [ -z "$sources" ]; then
     echo "analyze: FAIL: no C sources found under: $ROOTS" >&2
     {
