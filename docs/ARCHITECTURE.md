@@ -125,8 +125,8 @@ Rust: `#![no_std]`, `#![no_main]`, `panic = "abort"`, target `x86_64-unknown-non
   `-1` per the usual C conventions.
 - `_start` captures `argc`, `argv` and `envp` from the initial stack and calls
   `slop_start_main` (C), which sets `environ`, points the internal `slop_auxv` at the auxv
-  array and calls `main(argc, argv, envp)`. When `main` returns, it calls the
-  `slop_exit_flush` hook if stdio has set it (D-015), then `_exit` with main's result.
+  array and calls `exit(main(argc, argv, envp))`: `exit` runs the `atexit` handlers, then
+  the `slop_exit_flush` hook if stdio has set it (D-015, D-016), then `_exit`.
 - Syscall numbers and kernel structures are defined by Slopinux itself (no UAPI headers),
   in one table per architecture, each with a reference to the kernel documentation.
 
@@ -161,6 +161,8 @@ Common conventions every component follows. Expanded as components appear.
 /sbin -> bin
 /lib            reserved (static binaries; nothing required here)
 /etc/slop/      configuration
+/etc/localtime  the system time zone (TZif), used when TZ is unset (D-016)
+/usr/share/zoneinfo  TZif zone files, the default TZDIR (D-016)
 /dev            devtmpfs
 /proc /sys      kernel filesystems
 /run            tmpfs, runtime state

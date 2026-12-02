@@ -24,6 +24,33 @@
 #define AT_PAGESZ 6UL
 
 static int failures;
+
+/* Host modes for exit/atexit (scripts/tests/libc-test.sh checks stdout and status). */
+static void at_first(void)
+{
+    (void)printf("[first]");
+}
+
+static void at_second(void)
+{
+    (void)printf("[second]");
+}
+
+static void at_late(void)
+{
+    (void)printf("[late]");
+}
+
+/* Registered during exit: must still run, after the handler that registered it. */
+static void at_registers(void)
+{
+    (void)printf("[registers]");
+    (void)atexit(at_late);
+}
+
+static void at_noop(void)
+{
+}
 int libc_test_is_init;
 int libc_test_malloc_limited;
 
@@ -92,6 +119,44 @@ int main(int argc, char **argv, char **envp)
             return 1;
         return write(2, "order\n", 6) == 6 ? 0 : 1;
     }
+    /* Separate host modes for process termination (D-016). */
+    if (!is_init && argc == 2 && streq(argv[1], "slop-exit")) {
+        int n;
+
+        /* Handlers run in reverse order, then stdio is flushed: "[buffered]" was
+         * printed first but only reaches the file at exit, after the handlers' text
+         * in the same buffer. 32 registrations fit, the 33rd fails. */
+        (void)printf("[buffered]");
+        if (atexit(at_first) != 0 || atexit(at_second) != 0 || atexit(at_registers) != 0)
+            return 1;
+        for (n = 3; n < 32; n++) {
+            if (atexit(at_noop) != 0)
+                return 1;
+        }
+        if (atexit(at_noop) == 0)
+            return 1;
+        exit(3);
+    }
+    if (!is_init && argc == 2 && streq(argv[1], "slop-exit-return")) {
+        if (atexit(at_first) != 0)
+            return 1;
+        (void)printf("[returned]");
+        return 5;
+    }
+    if (!is_init && argc == 2 && (streq(argv[1], "slop-abort") ||
+                                  streq(argv[1], "slop-abort-blocked"))) {
+        if (streq(argv[1], "slop-abort-blocked")) {
+            unsigned long set = 1UL << (6 - 1); /* SIGABRT */
+
+            /* rt_sigprocmask(SIG_BLOCK = 0, &set, NULL, 8) */
+            if (slop_syscall6(14, 0, (long)&set, 0, 8, 0, 0) != 0)
+                return 1;
+        }
+        /* Must not appear: abort does not flush stdio. */
+        (void)printf("[unflushed]");
+        abort();
+    }
+
     /* Separate host mode: a large fread from stdin (direct read, bypassing the
      * buffer) must also flush the pending prompt first. */
     if (!is_init && argc == 2 && streq(argv[1], "slop-stdin-fread")) {
@@ -390,8 +455,14 @@ int main(int argc, char **argv, char **envp)
     test_strings();
     test_ctype();
     test_files();
+    test_math();
+    test_time();
     test_printf();
     test_float();
+    /* Last: in the limited run these exhaust the heap. Afterwards the debug allocator
+     * re-checks the poison of every freed byte on each call, which would make the
+     * allocation-heavy tests above take minutes. */
+    test_env();
     test_stdio();
     if (!is_init)
         test_std_streams();

@@ -70,7 +70,7 @@ Work items. `docs/STATUS.md` (*Next tasks*, *In progress*) and PR titles refer t
 | 2 | Memory functions and the allocator, including the allocator debug mode (criterion 5b) | done (PR #6) |
 | 3 | Strings and character classification | done (PR #8) |
 | 4 | Standard I/O and file-operation wrappers | done (PR #9), including exact floating-point printf (owner decision, D-015) |
-| 5 | Process and environment, time interfaces, basic maths | open |
+| 5 | Process and environment, time interfaces, basic maths | done (PR #10); scope set by the owner: exact maths basics, time with time zones (D-016) |
 | 6 | UBSan trap build of the libc test suite (criterion 5a) | open |
 | 7 | Kernel path that survives host upgrades (follow-up from the Stage 1 review, below) | open |
 

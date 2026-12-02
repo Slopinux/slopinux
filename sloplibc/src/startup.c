@@ -1,4 +1,5 @@
 #include <stddef.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 #include "startup.h"
@@ -27,11 +28,7 @@ void slop_start_main(long argc, char **argv, char **envp)
         slop_auxv = (unsigned long *)(env + 1);
     }
 
-    {
-        int status = main((int)argc, argv, envp);
-
-        if (slop_exit_flush != NULL)
-            slop_exit_flush();
-        _exit(status);
-    }
+    /* Returning from main is equivalent to calling exit with its value (C17
+     * 5.1.2.2.3): atexit handlers run and stdio is flushed. */
+    exit(main((int)argc, argv, envp));
 }
