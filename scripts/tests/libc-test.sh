@@ -103,10 +103,10 @@ else
 fi
 
 {
-    echo "test: sloplibc startup, syscalls, memory and heap (default and debug allocator)"
+    echo "test: sloplibc startup, syscalls, memory, heap, strings and ctype (default and debug allocator)"
     echo "when: $stamp"
     echo "binaries: $BIN, $BIN_DEBUG"
-    echo "checks: argc/argv counts 1/2/4, envp/environ, auxv, pid_t, syscall errors, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk"
+    echo "checks: argc/argv counts 1/2/4, envp/environ, auxv, pid_t, syscall errors, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk, string functions, ctype (EOF and 0..255 against a reference, out-of-range values)"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

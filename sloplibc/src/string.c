@@ -54,3 +54,146 @@ int memcmp(const void *left, const void *right, size_t count)
     }
     return 0;
 }
+
+/*
+ * String functions (C17 7.24, POSIX). Bytes are compared as unsigned char. None of
+ * these can fail, so none sets errno; passing NULL or an unterminated array is
+ * undefined behaviour, as in the standard.
+ */
+
+size_t strlen(const char *s)
+{
+    size_t n = 0;
+
+    while (s[n] != '\0')
+        n++;
+    return n;
+}
+
+char *strcpy(char *dest, const char *src)
+{
+    size_t i = 0;
+
+    while ((dest[i] = src[i]) != '\0')
+        i++;
+    return dest;
+}
+
+/* Copies at most count bytes; pads with NUL up to count, and does not terminate
+ * dest when src has count or more bytes before its NUL. */
+char *strncpy(char *dest, const char *src, size_t count)
+{
+    size_t i = 0;
+
+    for (; i < count && src[i] != '\0'; i++)
+        dest[i] = src[i];
+    for (; i < count; i++)
+        dest[i] = '\0';
+    return dest;
+}
+
+int strcmp(const char *left, const char *right)
+{
+    const unsigned char *a = (const unsigned char *)left;
+    const unsigned char *b = (const unsigned char *)right;
+    size_t i = 0;
+
+    while (a[i] != '\0' && a[i] == b[i])
+        i++;
+    return (int)a[i] - (int)b[i];
+}
+
+int strncmp(const char *left, const char *right, size_t count)
+{
+    const unsigned char *a = (const unsigned char *)left;
+    const unsigned char *b = (const unsigned char *)right;
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        if (a[i] != b[i])
+            return (int)a[i] - (int)b[i];
+        if (a[i] == '\0')
+            return 0;
+    }
+    return 0;
+}
+
+char *strcat(char *dest, const char *src)
+{
+    strcpy(dest + strlen(dest), src);
+    return dest;
+}
+
+/* The terminating NUL is part of the string: strchr(s, '\0') finds it. */
+char *strchr(const char *s, int c)
+{
+    char ch = (char)c;
+
+    for (;; s++) {
+        if (*s == ch)
+            return (char *)s;
+        if (*s == '\0')
+            return NULL;
+    }
+}
+
+/* Naive O(n*m) search; an empty needle matches at the start of haystack. */
+char *strstr(const char *haystack, const char *needle)
+{
+    size_t i;
+
+    if (needle[0] == '\0')
+        return (char *)haystack;
+    for (; *haystack != '\0'; haystack++) {
+        for (i = 0; needle[i] != '\0' && haystack[i] == needle[i]; i++)
+            ;
+        if (needle[i] == '\0')
+            return (char *)haystack;
+    }
+    return NULL;
+}
+
+/* Is c one of the bytes of set (excluding its NUL)? */
+static int in_set(char c, const char *set)
+{
+    for (; *set != '\0'; set++) {
+        if (*set == c)
+            return 1;
+    }
+    return 0;
+}
+
+/*
+ * Splits str into tokens separated by bytes from delim, writing a NUL over the byte
+ * that ends each token. The position is kept in one static pointer, so strtok is
+ * neither thread-safe nor reentrant: a caller tokenising two strings at once must
+ * finish one first.
+ */
+char *strtok(char *str, const char *delim)
+{
+    static char *next;
+    char *token;
+
+    if (str == NULL)
+        str = next;
+    if (str == NULL)
+        return NULL;
+
+    while (*str != '\0' && in_set(*str, delim))
+        str++;
+    if (*str == '\0') {
+        next = NULL;
+        return NULL;
+    }
+
+    token = str;
+    while (*str != '\0' && !in_set(*str, delim))
+        str++;
+    if (*str == '\0') {
+        next = NULL;
+    } else {
+        *str = '\0';
+        next = str + 1;
+    }
+    return token;
+}
