@@ -76,7 +76,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | `isnan` `isinf` `isfinite` `isnormal` `signbit` `fpclassify`, `NAN` `INFINITY` `HUGE_VAL` | implemented (compiler builtins, inline) | `libc-test-math.c` |
 | `time` `clock` `clock_gettime` `nanosleep` `sleep` `difftime` | implemented (`sleep`'s EINTR path untested) | `libc-test-time.c`: realtime after 2020, monotonic advance across a 20 ms sleep, CPU clock advance, EINVAL and EFAULT cases, difftime beyond LONG_MAX |
 | `gmtime` `gmtime_r` `timegm` | implemented | `libc-test-time.c`: 324 generated cases including both tm_year limits (EOVERFLOW beyond), timegm round trips |
-| `localtime` `localtime_r` `tzset` `tzname` `timezone` `daylight` | implemented (D-016) | `libc-test-time.c`: 24 zones (POSIX strings, TZif v1–v3 files), 1,168 generated cases, RFC 8536 cases, invalid TZ, TZ changes, `/etc/localtime` (host), `..` refusal, 19 corrupted files, limit files, 4,200 fuzzed files |
+| `localtime` `localtime_r` `tzset` `tzname` `timezone` `daylight` | implemented (D-016) | `libc-test-time.c`: 24 zones (POSIX strings, TZif v1–v3 files), 1,168 generated cases, RFC 8536 cases, rule periods (overlapping ends, southern and cross-year periods, order-swapping rules), invalid TZ, TZ changes, `/etc/localtime` (host), `..` refusal, 19 corrupted files, limit files, 4,200 fuzzed files |
 | `mktime` | implemented (D-016) | `libc-test-time.c`: 1,456 generated cases (every tm_isdst hint, around transitions, normalisation) and hand-tested repeated/skipped hours |
 | `strftime` | implemented (C locale) | `libc-test-time.c`: 261 generated cases over all conversions and modifiers, ISO weeks around new year, short buffers, out-of-range fields |
 
@@ -107,8 +107,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
   exclusions: printf `%n`, wide characters and `L` (D-015); transcendental maths and
   float/long double variants (D-016).
 - Time zones and `strftime` follow RFC 8536 and C17 where glibc differs (all-year DST,
-  footers without transitions, type 0 first, POSIX rules before 1970, `%C` below year
-  1000, `mktime` on repeated/skipped hours without a hint); see D-016.
+  footers without transitions, type 0 first, POSIX rules before 1970, rule periods
+  across 1 January and order-swapping rules, `%C` below year 1000, `mktime` on
+  repeated/skipped hours without a hint); see D-016.
 - printf follows C17, not glibc, for `%#g` after a rounding carry (`1.00000e+06`, where
   glibc prints `1.e+06`); see D-015.
 - The kernel is the host's `linux-zen` image, a host-specific path (D-010). Its embedded

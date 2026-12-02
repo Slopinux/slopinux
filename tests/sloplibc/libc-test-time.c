@@ -355,6 +355,49 @@ static void test_rfc8536(void)
            "type-0 DST zone: globals (daylight: DST was used)");
 }
 
+/*
+ * POSIX rules as DST periods (D-016, PR #10 review). Expected values are glibc's,
+ * except where noted.
+ */
+static void test_rule_periods(void)
+{
+    /* A period whose end (Dec 31 + 26 h, + 48 h, day 365 + 25 h) runs past the next
+     * year's start must not cut that year's period short: before the fix these were
+     * reported as standard time for most of the year. */
+    use_posix("EST5EDT,0/0,J365/26");
+    expect(zone_is(1720000000L, -14400, 1, "EDT"), "J365/26: July is EDT");
+    use_posix("EST5EDT,0/0,J365/48");
+    expect(zone_is(1736000000L, -14400, 1, "EDT"), "J365/48: January is EDT");
+    use_posix("AAA-14:45BBB,0/0,365/25");
+    expect(zone_is(1720000000L, 56700, 1, "BBB"), "365/25 with a +14:45 zone: July is BBB");
+
+    /* Across the new year the periods overlap, so DST continues. glibc evaluates each
+     * UTC year on its own and reports a few hours of EST here. */
+    use_posix("EST5EDT,0/0,J365/26");
+    expect(zone_is(1735696800L, -14400, 1, "EDT"), "J365/26: DST continues over 1 January");
+
+    /* A southern period crossing the new year (Dec 31 23:00 to Jan 1 + 50 h). */
+    use_posix("AAA-10BBB,J365/23,J1/50");
+    expect(zone_is(1704024000L, 36000, 0, "AAA") && zone_is(1704027600L, 39600, 1, "BBB") &&
+           zone_is(1704204000L, 39600, 1, "BBB") && zone_is(1704207600L, 36000, 0, "AAA"),
+           "southern period over the new year: both edges");
+
+    /* Periods reach into neighbouring years: one starting 48 hours before 1 January
+     * already covers 31 December (glibc only consults that year's own rule and says
+     * standard time), and a period from 6 January to 4 January of the next year
+     * covers 2 January two calendar years after the year it began in. */
+    use_posix("AAA-10BBB,J1/-48,J100");
+    expect(zone_is(1735596000L, 39600, 1, "BBB"), "a period starting before 1 January");
+    use_posix("AAA-10BBB,J365/150,J365/100");
+    expect(zone_is(1735743600L, 39600, 1, "BBB"), "a period that began two years earlier");
+
+    /* A rule whose start and end swap order between years: in 2016 the end (Aug 22
+     * 02:00) precedes the start (Aug 22 23:00), so DST runs until the end in August
+     * 2017. glibc judges 2017 on its own and says standard time. */
+    use_posix("AAA1:45BBB,235/-1,M8.4.1");
+    expect(zone_is(1497688915L, -2700, 1, "BBB"), "order-swapping rule: DST until the next end");
+}
+
 static time_t mk(int y, int mon, int d, int h, int mi, int isdst, struct tm *out)
 {
     memset(out, 0, sizeof *out);
@@ -693,6 +736,7 @@ void test_time(void)
     test_strftime();
     test_zones();
     test_rfc8536();
+    test_rule_periods();
     test_mktime_unclear();
     test_tz_selection();
     test_hostile_files();

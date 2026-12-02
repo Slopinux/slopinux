@@ -288,16 +288,36 @@ struct zone_info {
     const char *abbr;
 };
 
-/* The rule's state at t (UTC): the latest transition at or before t among those of
- * the neighbouring years decides. An end and a start at the same instant count as
- * end-then-start, so "DST all year" (RFC 8536 3.3.1) stays in DST. */
+/*
+ * The rule's state at t (UTC). Each year k has one DST period: [start_k, end_k) when
+ * the end falls after the start, or [start_k, end_k+1) when it falls before (a
+ * southern-hemisphere rule, where DST spans the new year). t is in DST if it lies in
+ * any period that can reach it. Periods that overlap or touch simply merge, so an end
+ * that runs past the next year's start (rule times go up to 167 hours) cannot cut a
+ * later period short, and RFC 8536's "DST all year" (an end exactly at the next start)
+ * stays in DST. A period whose end equals its start is empty.
+ */
+static int rule_in_dst(const struct posix_tz *r, long t, long y)
+{
+    long k;
+
+    /* Rule times reach at most a week into a neighbouring year, so periods that
+     * start in years y-2..y+1 are the only ones that can contain t. */
+    for (k = y - 2; k <= y + 1; k++) {
+        /* The start is in standard time, the end in daylight time. */
+        long start = rule_local(k, &r->start) - r->std_off;
+        long end = rule_local(k, &r->end) - r->dst_off;
+
+        if (end < start)
+            end = rule_local(k + 1, &r->end) - r->dst_off;
+        if (end > start && start <= t && t < end)
+            return 1;
+    }
+    return 0;
+}
+
 static void rule_info(const struct posix_tz *r, long t, struct zone_info *zi)
 {
-    long y;
-    long best = 0;
-    int have = 0;
-    int dst = 0;
-    long k;
     struct tm tmp;
 
     zi->off = r->std_off;
@@ -307,24 +327,7 @@ static void rule_info(const struct posix_tz *r, long t, struct zone_info *zi)
         return;
     if (slop_fill_tm(t, r->std_off, &tmp) != 0)
         return;
-    y = (long)tmp.tm_year + 1900;
-    for (k = y - 1; k <= y + 1; k++) {
-        /* The start is in standard time, the end in daylight time. */
-        long start = rule_local(k, &r->start) - r->std_off;
-        long end = rule_local(k, &r->end) - r->dst_off;
-
-        if (end <= t && (!have || end > best)) {
-            best = end;
-            dst = 0;
-            have = 1;
-        }
-        if (start <= t && (!have || start >= best)) {
-            best = start; /* on a tie the start wins: end, then start */
-            dst = 1;
-            have = 1;
-        }
-    }
-    if (have && dst) {
+    if (rule_in_dst(r, t, (long)tmp.tm_year + 1900)) {
         zi->off = r->dst_off;
         zi->isdst = 1;
         zi->abbr = r->dst;

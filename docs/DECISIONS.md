@@ -393,6 +393,16 @@ one and mark the old one `Superseded by D-NNN`.
     fixed-layout, and fuzz and limit tests cover it.
   - **POSIX TZ strings** allow quoted `<...>` names and RFC 8536's −167..167-hour
     rule times. A DST name without a rule uses `M3.2.0,M11.1.0`.
+  - **Rules are evaluated as DST periods** (corrected after the PR #10 review). Each
+    year k has one period:
+    - [start_k, end_k) when the end comes after the start;
+    - [start_k, end_k+1) when it comes before (southern hemisphere).
+
+    t is in DST if any period covering years k−2..k+1 contains it. Overlapping or
+    touching periods merge, so an end that runs past the next year's start cannot cut
+    that year short, and RFC 8536's all-year DST stays DST. The first version took
+    the latest start-or-end instant instead. With rules like `EST5EDT,0/0,J365/26`,
+    that reported standard time for most of the year.
   - **`mktime`** collects every offset in effect within two days of the wall-clock
     time and keeps those that map back to it:
     - A `tm_isdst` hint picks among them. If none has that flag, the hint is presumed
@@ -411,6 +421,10 @@ one and mark the old one `Superseded by D-NNN`.
   - a footer with no transitions (the footer applies, §3.2);
   - time type 0 before the first transition (§3.2);
   - POSIX rules in years before 1970 (glibc does not apply them);
+  - rule periods that cross 1 January, and rules whose start and end swap order
+    between years: glibc evaluates each UTC calendar year on its own, so it reports
+    standard time where a period that began earlier (or starts before 1 January)
+    is still running;
   - `%C` for years below 1000 (two digits, C17 7.27.3.5);
   - `daylight` for a zone whose only DST type precedes its transitions;
   - `mktime` without a hint on repeated or skipped times. glibc's answer there
@@ -427,13 +441,19 @@ one and mark the old one `Superseded by D-NNN`.
   - **Scratch differential run:** 3 million random maths cases against glibc. The
     first pass found 22 `fmin`/`fmax` signaling-NaN mismatches, which were fixed;
     afterwards there were 0.
+  - **Random POSIX rules** (scratch, after the PR #10 fix): 10,000 rules (M/J/n dates,
+    rule times up to ±167 h) over 400,000 instants from 1971 to 2100 against glibc.
+    822 differ, and every one is classified: 810 come from rules whose start and end
+    swap order between years, and 12 lie within hours of 1 January. For the review's
+    three rules, 8 of 15,000 instants differ, all at 1 January.
   - **Hostile input:** 19 targeted TZif corruptions, well-formed files one step past
     each table limit (and one inside), and a 4,200-file fuzz loop.
   - **Mutation checks:**
     - environment and termination: 12 bugs, 10 caught; the 2 survivors are leaks no
       test sees;
     - maths: 11 bugs, 9 caught; 2 equivalent;
-    - time: 28 bugs, all caught.
+    - time: 28 bugs, all caught; 7 more on the rule-period fix, all caught after two
+      year-range tests were added.
 - **Consequences:**
   - `EINTR` paths (`sleep`'s remaining time) are untested until signals exist.
   - Leap-second zones fall back to UTC.
