@@ -103,6 +103,42 @@ run_stdin_fread() {
     fi
 }
 
+# Process termination (D-016): exit runs atexit handlers in reverse, then flushes;
+# returning from main does the same; abort ends the process with SIGABRT (status 134)
+# without flushing, even if SIGABRT is ignored or blocked (its fallback exit, used only
+# when the signal cannot kill, is 127). Core dumps are disabled for these runs.
+check_mode() {
+    mode=$1
+    want_status=$2
+    want_out=$3
+    shift 3
+    # The outer subshell exits normally with the inner status, so the calling shell
+    # prints no "Aborted" notice; any notice it prints itself goes to the log.
+    ( (ulimit -c 0; timeout "$RUN_TIMEOUT" "$@" "$bin" "$mode") </dev/null \
+        >"$TMP/$tag-$mode.out" 2>"$TMP/$tag-$mode.err"
+      inner=$?
+      exit "$inner" ) 2>>"$log"
+    status=$?
+    echo "$tag $mode: exit $status" >>"$log"
+    if [ "$status" -ne "$want_status" ]; then
+        fail "$tag $mode exited $status, expected $want_status"
+    fi
+    if [ "$(cat "$TMP/$tag-$mode.out")" != "$want_out" ]; then
+        fail "$tag $mode: stdout is '$(cat "$TMP/$tag-$mode.out")', expected '$want_out'"
+    fi
+}
+
+run_termination() {
+    # C17 7.22.4.4: reverse order of registration, so [late], registered while
+    # [registers] runs, is the newest and runs right after it.
+    check_mode slop-exit 3 '[buffered][registers][late][second][first]'
+    check_mode slop-exit-return 5 '[returned][first]'
+    check_mode slop-abort 134 ''
+    check_mode slop-abort-blocked 134 ''
+    # An inherited SIG_IGN for SIGABRT must not stop abort.
+    check_mode slop-abort 134 '' sh -c 'trap "" ABRT; exec "$@"' sh
+}
+
 # stderr is unbuffered: formatted text reaches fd 2 before a later raw write.
 run_stderr_order() {
     timeout "$RUN_TIMEOUT" "$bin" slop-stderr-order </dev/null >"$TMP/$tag-stderr.out" 2>"$TMP/$tag-stderr.err"
@@ -164,6 +200,7 @@ run_suite() {
     run_limited
     run_stderr_order
     run_stdin_fread
+    run_termination
 }
 
 run_suite "$BIN" normal
