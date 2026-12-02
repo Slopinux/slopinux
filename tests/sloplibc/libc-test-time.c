@@ -494,7 +494,7 @@ static void layout(const unsigned char *d, struct tzif_layout *l)
     l->footer = l->chars + l->charcnt + 2 * l->typecnt;
 }
 
-static unsigned char image[4096];
+static unsigned char image[8192];
 
 /* Writes the corrupted image and checks that the zone falls back to UTC. */
 static void expect_rejected(unsigned long len, const char *what)
@@ -622,6 +622,9 @@ static void test_limits(void)
     expect(zone_is(1700000000L, 3600, 0, "AAA"), "512 abbreviation bytes load");
 }
 
+/* Every table file fits the image buffer: 14 files, 300 mutations each. */
+#define FUZZ_FILES 14UL
+
 /* Random corruption must never crash, hang or produce out-of-range fields. */
 static void test_fuzz(void)
 {
@@ -629,6 +632,7 @@ static void test_fuzz(void)
     size_t file;
     int iter;
     int ok = 1;
+    unsigned long runs = 0;
 
     for (file = 0; file < sizeof tz_files / sizeof tz_files[0]; file++) {
         const struct tz_file *f = &tz_files[file];
@@ -657,6 +661,7 @@ static void test_fuzz(void)
                 ok = 0;
                 continue;
             }
+            runs++;
             use_file("slop-tz-fuzz");
             {
                 static const time_t probes[] = {-2000000000L, 0, 1700000000L, 4000000000L};
@@ -677,7 +682,8 @@ static void test_fuzz(void)
             }
         }
     }
-    expect(ok, "2700 corrupted TZif files: no crash, sane fields");
+    expect(ok, "corrupted TZif files: no crash, sane fields");
+    expect(runs == 300 * FUZZ_FILES, "every fuzz iteration ran");
 }
 
 void test_time(void)
