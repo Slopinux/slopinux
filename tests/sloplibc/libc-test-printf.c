@@ -227,7 +227,7 @@ static void expect_invalid(const char *fmt, int err, const char *what)
 static void test_errors(void)
 {
     static const char *const unsupported[] = {
-        "%f", "%F", "%e", "%E", "%g", "%G", "%a", "%A", "%n", "%Lf", "%lc", "%ls",
+        "%n", "%Lf", "%Le", "%hf", "%hhg", "%llf", "%ja", "%zf", "%tE", "%lc", "%ls",
         "%hp", "%hs", "%q", "%", "abc%", "%5%", "%-%", "%llld", "%hhhd", "%ll",
     };
     size_t i;
@@ -237,11 +237,11 @@ static void test_errors(void)
                        "an unsupported or malformed format fails with EINVAL, writes nothing");
 
     {
-        const char *fmt = "ok %d then %f";
+        const char *fmt = "ok %d then %n";
 
         memset(buf, 'z', 8);
         errno = 0;
-        expect(snprintf(buf, sizeof buf, fmt, 1, 2.0) == -1 && errno == EINVAL &&
+        expect(snprintf(buf, sizeof buf, fmt, 1, (int *)NULL) == -1 && errno == EINVAL &&
                buf[0] == '\0', "a bad conversion after a good one still writes nothing");
     }
 

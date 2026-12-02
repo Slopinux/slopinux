@@ -391,6 +391,7 @@ int main(int argc, char **argv, char **envp)
     test_ctype();
     test_files();
     test_printf();
+    test_float();
     test_stdio();
     if (!is_init)
         test_std_streams();

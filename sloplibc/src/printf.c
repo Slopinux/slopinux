@@ -1,10 +1,12 @@
 /*
  * printf family (C17 7.21.6, POSIX fprintf(3p)). Supported subset and limits in
- * <stdio.h> and D-015.
+ * <stdio.h> and D-015; floating point is in printf-float.c.
  *
  * Each call validates the whole format first, so an unsupported or malformed
  * conversion fails with EINVAL before any byte is produced. The second pass formats
  * into a sink: a stream, a bounded buffer (snprintf) or an unbounded one (sprintf).
+ * Every conversion is laid out as segments whose total length is known before any of
+ * it is written, so a result that would pass INT_MAX fails with EOVERFLOW first.
  */
 
 #include <errno.h>
@@ -13,33 +15,17 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "printf-impl.h"
 #include "stdio-impl.h"
 
 #define INT_MAX_VALUE 2147483647
-
-/* Flags. */
-#define FL_MINUS 0x01u
-#define FL_PLUS  0x02u
-#define FL_SPACE 0x04u
-#define FL_HASH  0x08u
-#define FL_ZERO  0x10u
-
-enum length { LEN_NONE, LEN_HH, LEN_H, LEN_L, LEN_LL, LEN_J, LEN_Z, LEN_T };
-
-struct spec {
-    unsigned int flags;
-    int width;      /* from digits; -1 when '*' */
-    int precision;  /* -1 when absent; -2 when '*' */
-    enum length length;
-    char conv;
-};
 
 struct sink {
     FILE *stream;   /* when non-NULL, output goes here */
     char *buf;      /* otherwise here */
     size_t cap;     /* bytes available in buf, including the final NUL */
     int bounded;    /* 0 for sprintf: buf is assumed large enough */
-    size_t total;   /* bytes produced so far, written or not */
+    size_t total;   /* bytes produced so far, written or not; never above INT_MAX */
     int failed;     /* the stream reported an error */
 };
 
@@ -52,13 +38,11 @@ static void emit(struct sink *s, const char *p, size_t n)
             s->failed = 1;
     } else if (!s->bounded) {
         memcpy(s->buf + s->total, p, n);
-    } else if (s->total < s->cap) {
+    } else if (s->total + 1 < s->cap) {
         size_t room = s->cap - 1 - s->total; /* keep one byte for the NUL */
 
         memcpy(s->buf + s->total, p, n < room ? n : room);
     }
-    /* total only grows by at most INT_MAX per conversion (validated widths and
-     * precisions), and the caller stops once it passes INT_MAX: no wrap. */
     s->total += n;
 }
 
@@ -86,8 +70,53 @@ static void emit_repeat(struct sink *s, char c, size_t n)
         emit(s, chunk, step);
         n -= step;
     }
-    if (n > 0)
-        s->total += n;
+    s->total += n; /* left over only after a failed write */
+}
+
+/* Fails with EOVERFLOW if n more bytes would take the result past INT_MAX. */
+static int reserve(struct sink *s, size_t n)
+{
+    if (n > (size_t)INT_MAX_VALUE - s->total) {
+        errno = EOVERFLOW;
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ * Writes one field: the segments, padded to the width. With zero_ok the padding is
+ * zeros inserted before segment zero_at (after a sign or 0x prefix); otherwise spaces,
+ * before the field or after it with '-'.
+ */
+static int emit_field(struct sink *s, const struct spec *sp, const struct seg *seg,
+                      int nseg, int zero_ok, int zero_at)
+{
+    size_t body = 0;
+    size_t pad;
+    int i;
+
+    /* Each segment is at most INT_MAX bytes and there are at most six. */
+    for (i = 0; i < nseg; i++)
+        body += seg[i].n;
+    pad = (size_t)sp->width > body ? (size_t)sp->width - body : 0;
+    if (reserve(s, body) != 0 || reserve(s, body + pad) != 0)
+        return -1;
+
+    if (!zero_ok && !(sp->flags & FL_MINUS))
+        emit_repeat(s, ' ', pad);
+    for (i = 0; i < nseg; i++) {
+        if (zero_ok && i == zero_at)
+            emit_repeat(s, '0', pad);
+        if (seg[i].fill != 0)
+            emit_repeat(s, seg[i].fill, seg[i].n);
+        else
+            emit(s, seg[i].p, seg[i].n);
+    }
+    if (zero_ok && zero_at >= nseg)
+        emit_repeat(s, '0', pad);
+    if (!zero_ok && (sp->flags & FL_MINUS))
+        emit_repeat(s, ' ', pad);
+    return 0;
 }
 
 /* Reads a decimal number at *pp; -1 if it exceeds INT_MAX. */
@@ -194,6 +223,11 @@ static int parse_spec(const char **pp, struct spec *sp)
     switch (*p) {
     case 'd': case 'i': case 'u': case 'o': case 'x': case 'X':
         break;
+    case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
+        /* 'l' has no effect on these (C17 7.21.6.1p7); others, and L, are rejected. */
+        if (sp->length != LEN_NONE && sp->length != LEN_L)
+            return EINVAL;
+        break;
     case 'c': case 's': case 'p':
         if (sp->length != LEN_NONE)
             return EINVAL; /* wide characters and %hp are not supported */
@@ -204,7 +238,7 @@ static int parse_spec(const char **pp, struct spec *sp)
             return EINVAL;
         break;
     default:
-        return EINVAL; /* floating point, %n, %L..., unknown or end of string */
+        return EINVAL; /* %n, %L..., unknown or end of string */
     }
     *pp = p + 1;
     return 0;
@@ -228,19 +262,8 @@ static int validate(const char *format)
     return 0;
 }
 
-static void emit_padded(struct sink *s, const struct spec *sp, const char *p, size_t n)
-{
-    size_t pad = (size_t)sp->width > n ? (size_t)sp->width - n : 0;
-
-    if (!(sp->flags & FL_MINUS))
-        emit_repeat(s, ' ', pad);
-    emit(s, p, n);
-    if (sp->flags & FL_MINUS)
-        emit_repeat(s, ' ', pad);
-}
-
-static void emit_integer(struct sink *s, const struct spec *sp, unsigned long long mag,
-                         int negative)
+static int emit_integer(struct sink *s, const struct spec *sp, unsigned long long mag,
+                        int negative)
 {
     static const char lower[] = "0123456789abcdef";
     static const char upper[] = "0123456789ABCDEF";
@@ -251,9 +274,8 @@ static void emit_integer(struct sink *s, const struct spec *sp, unsigned long lo
     char prefix[2];
     size_t nprefix = 0;
     size_t zeros = 0;
-    size_t body;
-    size_t width = (size_t)sp->width;
     int precision = sp->precision;
+    struct seg seg[3];
 
     if (sp->conv == 'o')
         base = 8;
@@ -293,21 +315,38 @@ static void emit_integer(struct sink *s, const struct spec *sp, unsigned long lo
         prefix[nprefix++] = sp->conv == 'X' ? 'X' : 'x';
     }
 
-    body = nprefix + zeros + ndigits;
-    /* '0' pads with zeros after the sign/prefix, unless '-' or a precision is given. */
-    if ((sp->flags & FL_ZERO) && !(sp->flags & FL_MINUS) && sp->precision < 0 &&
-        width > body) {
-        zeros += width - body;
-        body = width;
-    }
+    seg[0].p = prefix;
+    seg[0].n = nprefix;
+    seg[0].fill = 0;
+    seg[1].p = NULL;
+    seg[1].n = zeros;
+    seg[1].fill = '0';
+    seg[2].p = digits + sizeof digits - ndigits;
+    seg[2].n = ndigits;
+    seg[2].fill = 0;
+    /* '0' pads after the sign/prefix, unless '-' or a precision is given. */
+    return emit_field(s, sp, seg, 3,
+                      (sp->flags & FL_ZERO) && !(sp->flags & FL_MINUS) &&
+                          sp->precision < 0,
+                      1);
+}
 
-    if (!(sp->flags & FL_MINUS) && width > body)
-        emit_repeat(s, ' ', width - body);
-    emit(s, prefix, nprefix);
-    emit_repeat(s, '0', zeros);
-    emit(s, digits + sizeof digits - ndigits, ndigits);
-    if ((sp->flags & FL_MINUS) && width > body)
-        emit_repeat(s, ' ', width - body);
+static int emit_text(struct sink *s, const struct spec *sp, const char *p, size_t n)
+{
+    struct seg seg;
+
+    seg.p = p;
+    seg.n = n;
+    seg.fill = 0;
+    return emit_field(s, sp, &seg, 1, 0, 0);
+}
+
+static int emit_double(struct sink *s, const struct spec *sp, double value)
+{
+    struct float_out out;
+
+    slop_format_double(sp, value, &out);
+    return emit_field(s, sp, out.seg, out.nseg, out.zero_ok, 1);
 }
 
 static int format(struct sink *s, const char *fmt, va_list ap)
@@ -323,9 +362,12 @@ static int format(struct sink *s, const char *fmt, va_list ap)
     while (*p != '\0') {
         const char *start = p;
         struct spec sp;
+        int ret = 0;
 
         while (*p != '\0' && *p != '%')
             p++;
+        if (reserve(s, (size_t)(p - start)) != 0)
+            return -1;
         emit(s, start, (size_t)(p - start));
         if (*p == '\0')
             break;
@@ -353,12 +395,14 @@ static int format(struct sink *s, const char *fmt, va_list ap)
 
         switch (sp.conv) {
         case '%':
+            if (reserve(s, 1) != 0)
+                return -1;
             emit(s, "%", 1);
             break;
         case 'c': {
             char c = (char)va_arg(ap, int);
 
-            emit_padded(s, &sp, &c, 1);
+            ret = emit_text(s, &sp, &c, 1);
             break;
         }
         case 's': {
@@ -370,11 +414,15 @@ static int format(struct sink *s, const char *fmt, va_list ap)
             /* With a precision the array need not be terminated: never read past it. */
             while ((sp.precision < 0 || n < (size_t)sp.precision) && str[n] != '\0')
                 n++;
-            emit_padded(s, &sp, str, n);
+            ret = emit_text(s, &sp, str, n);
             break;
         }
         case 'p':
-            emit_integer(s, &sp, (unsigned long long)(unsigned long)va_arg(ap, void *), 0);
+            ret = emit_integer(s, &sp,
+                               (unsigned long long)(unsigned long)va_arg(ap, void *), 0);
+            break;
+        case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
+            ret = emit_double(s, &sp, va_arg(ap, double));
             break;
         case 'd':
         case 'i': {
@@ -398,8 +446,8 @@ static int format(struct sink *s, const char *fmt, va_list ap)
                 break;
             }
             /* Negate in unsigned arithmetic so LLONG_MIN does not overflow. */
-            emit_integer(s, &sp, v < 0 ? 0ULL - (unsigned long long)v
-                                       : (unsigned long long)v, v < 0);
+            ret = emit_integer(s, &sp, v < 0 ? 0ULL - (unsigned long long)v
+                                             : (unsigned long long)v, v < 0);
             break;
         }
         default: { /* u o x X */
@@ -422,23 +470,16 @@ static int format(struct sink *s, const char *fmt, va_list ap)
                 v = va_arg(ap, unsigned long);
                 break;
             }
-            emit_integer(s, &sp, v, 0);
+            ret = emit_integer(s, &sp, v, 0);
             break;
         }
         }
-
-        if (s->total > (size_t)INT_MAX_VALUE) {
-            errno = EOVERFLOW;
-            return -1;
-        }
+        if (ret != 0)
+            return -1; /* errno set by reserve */
     }
 
     if (s->failed)
         return -1; /* errno set by the failed write */
-    if (s->total > (size_t)INT_MAX_VALUE) {
-        errno = EOVERFLOW;
-        return -1;
-    }
     return (int)s->total;
 }
 

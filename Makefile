@@ -53,6 +53,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/errno.o \
                         $(OBJ)/sloplibc/src/fcntl.o \
                         $(OBJ)/sloplibc/src/printf.o \
+                        $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/startup.o \
                         $(OBJ)/sloplibc/src/stat.o \
                         $(OBJ)/sloplibc/src/stdio.o \
@@ -71,7 +72,8 @@ SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
 
 # libc-test is one binary built from several test sources (tests/sloplibc/libc-test*.c).
 LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
-                   tests/sloplibc/libc-test-file.c tests/sloplibc/libc-test-printf.c \
+                   tests/sloplibc/libc-test-file.c tests/sloplibc/libc-test-float.c \
+                   tests/sloplibc/libc-test-printf.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c
 LIBC_TEST       := $(BIN)/libc-test
 LIBC_TEST_OBJS  := $(patsubst tests/%.c,$(OBJ)/tests/%.o,$(LIBC_TEST_SRCS))
