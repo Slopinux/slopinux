@@ -11,6 +11,7 @@
 
 #include <errno.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/reboot.h>
@@ -24,6 +25,7 @@
 
 static int failures;
 int libc_test_is_init;
+int libc_test_malloc_limited;
 
 static size_t slen(const char *s)
 {
@@ -82,6 +84,14 @@ int main(int argc, char **argv, char **envp)
     int arg_count = 0;
     int env_count = 0;
     int i;
+
+    /* Separate host mode for the script: stderr must be unbuffered, so the formatted
+     * text reaches fd 2 before the raw write that follows it. */
+    if (!is_init && argc == 2 && streq(argv[1], "slop-stderr-order")) {
+        if (fprintf(stderr, "libc-test: stderr ") != 18)
+            return 1;
+        return write(2, "order\n", 6) == 6 ? 0 : 1;
+    }
 
     while (argv != NULL && argv[arg_count] != NULL)
         arg_count++;
@@ -363,20 +373,32 @@ int main(int argc, char **argv, char **envp)
     }
 
     libc_test_is_init = is_init;
+    libc_test_malloc_limited = !is_init && env_has(envp, "SLOP_TEST_MALLOC_LIMIT=1");
     test_strings();
     test_ctype();
     test_files();
+    test_printf();
+    test_stdio();
+    if (!is_init)
+        test_std_streams();
 
     if (failures != 0) {
-        if (is_init)
+        if (is_init) {
+            (void)fflush(NULL);
             (void)slop_reboot(SLOP_REBOOT_POWER_OFF);
+        }
         return 1;
     }
 
     (void)!write(1, "libc-test: PASS\n", 16);
     if (is_init) {
+        (void)fflush(NULL);
         if (slop_reboot(SLOP_REBOOT_POWER_OFF) != 0)
             return 1;
+        return 0;
     }
+    /* Left in the buffer on purpose: the startup code must flush it after main
+     * returns, and the script checks that stdout ends with it. */
+    (void)printf("libc-test: exit-flush");
     return 0;
 }
