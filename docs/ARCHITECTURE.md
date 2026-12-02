@@ -125,7 +125,8 @@ Rust: `#![no_std]`, `#![no_main]`, `panic = "abort"`, target `x86_64-unknown-non
   `-1` per the usual C conventions.
 - `_start` captures `argc`, `argv` and `envp` from the initial stack and calls
   `slop_start_main` (C), which sets `environ`, points the internal `slop_auxv` at the auxv
-  array and calls `main(argc, argv, envp)`.
+  array and calls `main(argc, argv, envp)`. When `main` returns, it calls the
+  `slop_exit_flush` hook if stdio has set it (D-015), then `_exit` with main's result.
 - Syscall numbers and kernel structures are defined by Slopinux itself (no UAPI headers),
   in one table per architecture, each with a reference to the kernel documentation.
 

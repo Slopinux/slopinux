@@ -24,16 +24,33 @@ failures=0
 mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
 : >"$log"
 
+# Fixed stdin for every run; test_std_streams() expects exactly these bytes.
+STDIN_FILE=$TMP/stdin.txt
+
+# A hung test (for example a stream list turned into a cycle) must fail, not stall
+# make check. One run takes well under a second.
+RUN_TIMEOUT=60
+printf 'slop-stdin\nline 2\n' >"$STDIN_FILE" || exit 1
+
 fail() {
     echo "libc-test: FAIL: $*" >&2
     echo "FAIL: $*" >>"$log"
     failures=$((failures + 1))
 }
 
+# Each run gets a fresh, empty working directory under build/: the file tests create
+# and remove files relative to it, so nothing is written outside build/.
+fresh_dir() {
+    rm -rf "$TMP/$tag-$label.d" && mkdir -p "$TMP/$tag-$label.d" || exit 1
+}
+
 run_one() {
     label=$1
     shift
-    env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes "$bin" "$@" \
+    fresh_dir
+    (cd "$TMP/$tag-$label.d" &&
+     timeout "$RUN_TIMEOUT" env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes "$bin" "$@") \
+        <"$STDIN_FILE" \
         >"$TMP/$tag-$label.out" 2>"$TMP/$tag-$label.err"
     status=$?
     echo "$tag $label: exit $status" >>"$log"
@@ -50,13 +67,66 @@ run_one() {
         fail "$tag $label wrote to stderr"
         sed 's/^/    /' "$TMP/$tag-$label.err" >>"$log"
     fi
+    check_stdout "$TMP/$tag-$label.out"
+}
+
+# Stream behaviour visible only from outside, so stdout is compared byte for byte
+# (order included): line-buffered printf/putchar/puts before a raw write, a pending
+# prompt flushed by reading stdin, and the flush after main returns (no final newline).
+printf '%s\n' 'libc-test: stdout 42 ok puts' 'libc-test: line-buffered' \
+    'libc-test: prompt-order AB' 'libc-test: PASS' >"$TMP/stdout.expected" || exit 1
+printf '%s' 'libc-test: exit-flush' >>"$TMP/stdout.expected" || exit 1
+
+check_stdout() {
+    if ! cmp -s "$TMP/stdout.expected" "$1"; then
+        fail "$tag $label: stdout differs from the expected stream output"
+        echo "    expected:" >>"$log"
+        sed 's/^/        /' "$TMP/stdout.expected" >>"$log"
+        echo "    got:" >>"$log"
+        sed 's/^/        /' "$1" >>"$log"
+    fi
+}
+
+# A large fread from stdin reads directly into the caller's buffer; it must still flush
+# the pending prompt first.
+run_stdin_fread() {
+    timeout "$RUN_TIMEOUT" "$bin" slop-stdin-fread <"$STDIN_FILE" \
+        >"$TMP/$tag-fread.out" 2>"$TMP/$tag-fread.err"
+    status=$?
+    echo "$tag stdin-fread: exit $status" >>"$log"
+    if [ "$status" -ne 0 ]; then
+        fail "$tag stdin-fread exited $status, expected 0"
+    fi
+    if [ "$(cat "$TMP/$tag-fread.out")" != 'libc-test: fread-prompt AB' ]; then
+        fail "$tag stdin-fread: a direct stdin read did not flush the prompt first"
+        sed 's/^/    /' "$TMP/$tag-fread.out" >>"$log"
+    fi
+}
+
+# stderr is unbuffered: formatted text reaches fd 2 before a later raw write.
+run_stderr_order() {
+    timeout "$RUN_TIMEOUT" "$bin" slop-stderr-order </dev/null >"$TMP/$tag-stderr.out" 2>"$TMP/$tag-stderr.err"
+    status=$?
+    echo "$tag stderr-order: exit $status" >>"$log"
+    if [ "$status" -ne 0 ]; then
+        fail "$tag stderr-order exited $status, expected 0"
+    fi
+    if [ "$(cat "$TMP/$tag-stderr.err")" != 'libc-test: stderr order' ]; then
+        fail "$tag stderr-order: stderr is buffered or wrong"
+        sed 's/^/    /' "$TMP/$tag-stderr.err" >>"$log"
+    fi
 }
 
 run_limited() {
     if (ulimit -v 32768) 2>/dev/null; then
+        label=limited
+        fresh_dir
         (ulimit -v 32768
-         env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes SLOP_TEST_MALLOC_LIMIT=1 \
-             "$bin" slop-argv-sentinel) >"$TMP/$tag-limited.out" 2>"$TMP/$tag-limited.err"
+         cd "$TMP/$tag-limited.d" || exit 1
+         timeout "$RUN_TIMEOUT" env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes \
+             SLOP_TEST_MALLOC_LIMIT=1 \
+             "$bin" slop-argv-sentinel) <"$STDIN_FILE" \
+            >"$TMP/$tag-limited.out" 2>"$TMP/$tag-limited.err"
         status=$?
         echo "$tag limited: exit $status" >>"$log"
 
@@ -72,6 +142,7 @@ run_limited() {
             fail "$tag limited wrote to stderr"
             sed 's/^/    /' "$TMP/$tag-limited.err" >>"$log"
         fi
+        check_stdout "$TMP/$tag-limited.out"
     else
         echo "libc-test: SKIP: $tag limited-malloc (ulimit -v unavailable)" >&2
         echo "SKIP: $tag limited-malloc (ulimit -v unavailable)" >>"$log"
@@ -91,6 +162,8 @@ run_suite() {
     run_one one-arg slop-argv-sentinel
     run_one three-args slop-argv-sentinel extra1 extra2
     run_limited
+    run_stderr_order
+    run_stdin_fread
 }
 
 run_suite "$BIN" normal
@@ -103,10 +176,10 @@ else
 fi
 
 {
-    echo "test: sloplibc startup, syscalls, memory, heap, strings and ctype (default and debug allocator)"
+    echo "test: sloplibc startup, syscalls, memory, heap, strings, ctype, files and stdio (default and debug allocator)"
     echo "when: $stamp"
     echo "binaries: $BIN, $BIN_DEBUG"
-    echo "checks: argc/argv counts 1/2/4, envp/environ, auxv, pid_t, syscall errors, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk, string functions, ctype (EOF and 0..255 against a reference, out-of-range values)"
+    echo "checks: argc/argv counts 1/2/4, envp/environ, auxv, pid_t, syscall errors, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk, string functions, ctype (EOF and 0..255 against a reference, out-of-range values), file wrappers, printf formatting, stdio streams, stdin/stdout/stderr buffering, flush at exit, fopen ENOMEM (limited run)"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

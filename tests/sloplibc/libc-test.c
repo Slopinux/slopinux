@@ -3,13 +3,15 @@
  *
  * Runs on the host under a controlled environment and as PID 1 inside QEMU. Checks
  * startup (argc/argv, environ, auxv), pid_t, the syscall error range, write() error
- * paths, the memory functions and the heap allocator; the string and ctype tests live
- * in libc-test-string.c and libc-test-ctype.c and are linked into the same binary. As
- * PID 1 it prints "libc-test: PASS" and powers the VM off. Harmless on the host.
+ * paths, the memory functions and the heap allocator; the string, ctype and file tests
+ * live in libc-test-*.c and are linked into the same binary. File tests create files in
+ * the current directory, which the host script points at build/. As PID 1 it prints
+ * "libc-test: PASS" and powers the VM off. Harmless on the host.
  */
 
 #include <errno.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/reboot.h>
@@ -22,6 +24,8 @@
 #define AT_PAGESZ 6UL
 
 static int failures;
+int libc_test_is_init;
+int libc_test_malloc_limited;
 
 static size_t slen(const char *s)
 {
@@ -80,6 +84,27 @@ int main(int argc, char **argv, char **envp)
     int arg_count = 0;
     int env_count = 0;
     int i;
+
+    /* Separate host mode for the script: stderr must be unbuffered, so the formatted
+     * text reaches fd 2 before the raw write that follows it. */
+    if (!is_init && argc == 2 && streq(argv[1], "slop-stderr-order")) {
+        if (fprintf(stderr, "libc-test: stderr ") != 18)
+            return 1;
+        return write(2, "order\n", 6) == 6 ? 0 : 1;
+    }
+    /* Separate host mode: a large fread from stdin (direct read, bypassing the
+     * buffer) must also flush the pending prompt first. */
+    if (!is_init && argc == 2 && streq(argv[1], "slop-stdin-fread")) {
+        static char big[2 * BUFSIZ];
+        size_t got;
+
+        if (printf("libc-test: fread-prompt A") != 25)
+            return 1;
+        got = fread(big, 1, sizeof big, stdin);
+        if (write(1, "B\n", 2) != 2)
+            return 1;
+        return got == 18 && feof(stdin) ? 0 : 1;
+    }
 
     while (argv != NULL && argv[arg_count] != NULL)
         arg_count++;
@@ -360,19 +385,34 @@ int main(int argc, char **argv, char **envp)
         }
     }
 
+    libc_test_is_init = is_init;
+    libc_test_malloc_limited = !is_init && env_has(envp, "SLOP_TEST_MALLOC_LIMIT=1");
     test_strings();
     test_ctype();
+    test_files();
+    test_printf();
+    test_float();
+    test_stdio();
+    if (!is_init)
+        test_std_streams();
 
     if (failures != 0) {
-        if (is_init)
+        if (is_init) {
+            (void)fflush(NULL);
             (void)slop_reboot(SLOP_REBOOT_POWER_OFF);
+        }
         return 1;
     }
 
     (void)!write(1, "libc-test: PASS\n", 16);
     if (is_init) {
+        (void)fflush(NULL);
         if (slop_reboot(SLOP_REBOOT_POWER_OFF) != 0)
             return 1;
+        return 0;
     }
+    /* Left in the buffer on purpose: the startup code must flush it after main
+     * returns, and the script checks that stdout ends with it. */
+    (void)printf("libc-test: exit-flush");
     return 0;
 }

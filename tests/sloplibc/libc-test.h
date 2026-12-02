@@ -4,8 +4,19 @@
 /* Shared by the libc-test translation units; implemented in libc-test.c. */
 void expect(int condition, const char *what);
 
+/* Non-zero when running as /init in QEMU (D-012): host-only checks are skipped. */
+extern int libc_test_is_init;
+
+/* Non-zero in the host run under a low RLIMIT_AS (SLOP_TEST_MALLOC_LIMIT=1). */
+extern int libc_test_malloc_limited;
+
 /* One entry point per test file, called from main(). */
 void test_strings(void);
 void test_ctype(void);
+void test_files(void);
+void test_printf(void);
+void test_float(void);
+void test_stdio(void);
+void test_std_streams(void);
 
 #endif

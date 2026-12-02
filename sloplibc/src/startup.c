@@ -9,6 +9,8 @@ char **environ = NULL;
 /* First auxv entry (after the NULL that terminates envp). */
 unsigned long *slop_auxv = NULL;
 
+void (*slop_exit_flush)(void) = NULL;
+
 /* Provided by the program. A two-argument main is ABI-compatible: the third argument
  * is simply ignored on x86_64 SysV. The mismatch is deliberate, as in other libcs; it
  * would need attention if LTO type checking is ever enabled. */
@@ -25,5 +27,11 @@ void slop_start_main(long argc, char **argv, char **envp)
         slop_auxv = (unsigned long *)(env + 1);
     }
 
-    _exit(main((int)argc, argv, envp));
+    {
+        int status = main((int)argc, argv, envp);
+
+        if (slop_exit_flush != NULL)
+            slop_exit_flush();
+        _exit(status);
+    }
 }

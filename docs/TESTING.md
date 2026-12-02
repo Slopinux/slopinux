@@ -29,7 +29,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   GCC `-fanalyzer` over every C source (`scripts/analyze.sh`), runs the libc test suite a
   second time against the debug allocator (`libc-test-debug`), and runs the allocator
   debug-mode probes (`malloc-debug-run`: canary overwrite including alignment slack, double
-  free, write after free, realloc after free).
+  free, write after free, realloc after free). `scripts/tests/libc-test.sh` runs each case
+  in a fresh directory under `build/` (the file and stdio tests create files there),
+  feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
+  kills any run that exceeds 60 s.
 - `make run-test` — boots the image in QEMU and runs the system tests over serial.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
   inside QEMU.
