@@ -248,3 +248,57 @@ one and mark the old one `Superseded by D-NNN`.
   changes. Both run in `libc-test` on the host (both allocators) and as `/init` in QEMU.
 - **Consequence:** byte-oriented ASCII only; UTF-8 text is handled as opaque bytes. Any
   future locale or wide-character support needs its own decision.
+
+## D-015 — stdio: buffering rules, integer-only printf, close-on-exec streams
+
+- **Date:** 2026-12-02 · **Status:** accepted for the implementation; the `partial` printf
+  (no floating point) needs the owner's acceptance before Stage 2 can close (ROADMAP
+  Stage 2 criterion 1)
+- **Problem:** Stage 2 #4 needs `<stdio.h>` on top of the new file wrappers. C and POSIX
+  leave the buffering of the standard streams, the flush at exit, `%p`/`%s(NULL)` output
+  and the inheritance of descriptors to the implementation, and full printf includes
+  floating-point conversion, which is large and hard to get exactly right.
+- **Choices:**
+  - **Streams.** One `malloc` holds a stream and its `BUFSIZ` (4096) buffer; `fopen`
+    allocates before opening, so a failed allocation leaves nothing to undo. `stdin` and
+    `stdout` have static buffers; `stdout` is line buffered whether or not it is a
+    terminal (no `isatty` yet), `stderr` is unbuffered, files are fully buffered.
+    Refilling `stdin` first flushes pending `stdout`, so prompts appear. The EOF
+    indicator is sticky until `clearerr` (C17 7.21.7.1). Switching an update stream
+    from reading to writing seeks back over the read-ahead (unseekable streams drop it);
+    writing to reading flushes. Pending output is dropped on a write error, with the
+    error indicator set. Writes are retried on `EINTR` and short counts; a write that
+    returns 0 is reported as `EIO` instead of looping.
+  - **Exit flush.** After `main` returns, the startup code calls `slop_exit_flush`, a
+    function pointer stdio sets the first time it buffers output or opens a stream.
+    Binaries without stdio therefore do not link it (`slophello` stayed at 994 bytes
+    of text). `_exit` never flushes. `exit()` (Stage 2 #5) must call the same hook.
+  - **Close-on-exec.** Every `fopen` sets `O_CLOEXEC` (ARCHITECTURE.md §6: children
+    inherit only intended fds). No `e` mode letter is needed. New files get
+    `0666 & ~umask`, as C and POSIX require of `fopen`. Callers that need tighter
+    permissions use `open` with an explicit mode.
+  - **Modes.** `r`/`w`/`a`, then `+`, `b` (ignored) and `x` (with `w` only), each at
+    most once and in any order; anything else fails with `EINVAL`.
+  - **printf.** Supported: flags `-+ #0`, width and precision (digits or `*`),
+    lengths `hh h l ll j z t`, conversions `d i u o x X c s p %`. Each call
+    validates the whole format first, so an unsupported or malformed conversion fails
+    with `EINVAL` before any byte is written. Unsupported: floating point (`f F e E g G a
+    A`, `L`), `%n` (deliberately: it writes through a pointer and is a classic
+    format-string attack vector), wide characters (`%lc`, `%ls`) and flags on `%%`.
+    A width, precision or result above `INT_MAX` fails with `EOVERFLOW`. `%s` of NULL
+    prints `(null)`, and `%p` prints `0x` plus lowercase hex (`0x0` for NULL). The
+    declarations carry GCC's `format` attribute, so callers get compile-time checks.
+- **Why:** this is the smallest set that covers what Stages 3–6 print (integers, strings,
+  pointers). Correctly rounded float formatting is a separate project and can come
+  later, when a component needs it. Validating first means a format nobody supports can
+  never produce half a line.
+- **Evidence:** `tests/sloplibc/libc-test-printf.c` and `libc-test-stdio.c` run on the
+  host (both allocators, plus the limited-memory run for `fopen` `ENOMEM`) and as `/init`
+  in QEMU. `scripts/tests/libc-test.sh` feeds a fixed stdin, compares stdout byte for
+  byte (line buffering, prompt flush, flush after `main`) and checks that stderr is
+  unbuffered. `/dev/full` (`ENOSPC`) and `/proc/self/fdinfo` (`O_CLOEXEC`) are checked
+  on the host only. Of 30 injected bugs, 27 were caught; the survivors are listed in the
+  commit that added stdio.
+- **Consequences:** not thread-safe. `getchar` on a terminal sees whole lines (kernel
+  canonical mode), as everywhere. No `fseek`/`ftell`, `setvbuf`, `fgets`, `ungetc`, `fileno`
+  or `perror` yet: each arrives with the first component that needs it.
