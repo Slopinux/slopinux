@@ -50,6 +50,7 @@ PROBE_OBJS := $(OBJ)/toolchain-probe/start.o $(OBJ)/toolchain-probe/probe.o
 SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
 SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/abort.o \
+                        $(OBJ)/sloplibc/src/calendar.o \
                         $(OBJ)/sloplibc/src/ctype.o \
                         $(OBJ)/sloplibc/src/env.o \
                         $(OBJ)/sloplibc/src/errno.o \
@@ -62,7 +63,10 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/startup.o \
                         $(OBJ)/sloplibc/src/stat.o \
                         $(OBJ)/sloplibc/src/stdio.o \
+                        $(OBJ)/sloplibc/src/strftime.o \
                         $(OBJ)/sloplibc/src/string.o \
+                        $(OBJ)/sloplibc/src/time.o \
+                        $(OBJ)/sloplibc/src/tz.o \
                         $(OBJ)/sloplibc/src/unistd.o
 SLOPLIBC_STDLIB       := $(OBJ)/sloplibc/src/stdlib.o
 SLOPLIBC_OBJS         := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_STDLIB)
@@ -79,7 +83,7 @@ SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
 LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
                    tests/sloplibc/libc-test-env.c tests/sloplibc/libc-test-file.c \
                    tests/sloplibc/libc-test-float.c tests/sloplibc/libc-test-math.c \
-                   tests/sloplibc/libc-test-printf.c \
+                   tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-time.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c
 LIBC_TEST       := $(BIN)/libc-test
 LIBC_TEST_OBJS  := $(patsubst tests/%.c,$(OBJ)/tests/%.o,$(LIBC_TEST_SRCS))

@@ -23,6 +23,9 @@ int close(int fd);
 off_t lseek(int fd, off_t offset, int whence);
 int unlink(const char *path);
 
+/* Sleep for the given seconds; returns the seconds left if a signal interrupted it. */
+unsigned int sleep(unsigned int seconds);
+
 /* Return the calling process ID, or -1 with errno set. */
 pid_t getpid(void);
 

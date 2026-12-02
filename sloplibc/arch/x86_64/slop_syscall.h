@@ -22,11 +22,13 @@
 #define SLOP_SYS_brk        12L
 #define SLOP_SYS_rt_sigaction   13L
 #define SLOP_SYS_rt_sigprocmask 14L
+#define SLOP_SYS_nanosleep  35L
 #define SLOP_SYS_getpid     39L
 #define SLOP_SYS_unlink     87L
 #define SLOP_SYS_reboot     169L
 #define SLOP_SYS_gettid     186L
 #define SLOP_SYS_exit_group 231L
+#define SLOP_SYS_clock_gettime 228L
 #define SLOP_SYS_tgkill     234L
 
 /* The kernel returns results in -4095..-1 on error (ARCHITECTURE.md §5). */
