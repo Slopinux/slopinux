@@ -13,7 +13,7 @@ run as `/init`, print on `ttyS0`, power the VM off via `reboot(2)`, with no kern
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| Claude Opus 5.5 | 2026-12-02 | Stage 2 #4: stdio and file-operation wrappers |
 
 ## Components
 
