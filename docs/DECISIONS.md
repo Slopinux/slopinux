@@ -334,3 +334,108 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** not thread-safe. `getchar` on a terminal sees whole lines (kernel
   canonical mode), as everywhere. No `fseek`/`ftell`, `setvbuf`, `fgets`, `ungetc`, `fileno`
   or `perror` yet: each arrives with the first component that needs it.
+
+## D-016 — Environment, termination, exact maths and time with time zones
+
+- **Date:** 2026-12-02 · **Status:** accepted. The owner set the scope of Stage 2 #5
+  on 2026-12-02: "basic maths" means the functions with one exact result, and "time
+  interfaces" means the full set, with time zones.
+- **Environment.**
+  - `getenv` matches whole names only.
+  - The first `setenv` copies `environ`'s pointer array to the heap and records which
+    strings it allocated; only those are ever freed.
+  - If the program assigns `environ`, the next `setenv` copies the new array and
+    keeps the old managed one, because the program may restore it. Freeing it made
+    the debug-allocator run crash.
+  - `unsetenv` removes every duplicate in place and never allocates.
+  - An empty, NULL or `=`-containing name, or a NULL value, fails with `EINVAL`.
+- **Termination.**
+  - `exit` runs up to 32 `atexit` handlers (C17's minimum) in reverse order of
+    registration, then the stdio flush hook (D-015), then `_exit`. A handler
+    registered during `exit` is the newest, so it runs next (C17 7.22.4.4).
+  - Returning from `main` goes through `exit` (C17 5.1.2.2.3).
+  - `abort` unblocks SIGABRT and raises it with `tgkill`. If the process survives,
+    it resets SIGABRT to `SIG_DFL` and raises it again. If the signal still cannot
+    kill it (PID 1), it falls back to `_exit(127)`, which a parent can tell apart
+    from a SIGABRT death (134).
+  - `abort` does not flush stdio. It lives in its own object, so programs that never
+    abort do not link it.
+- **Maths (exact basics).**
+  - `fabs copysign floor ceil trunc round fmod sqrt fmin fmax`, `abs labs llabs div
+    ldiv lldiv`, and the classification macros and constants.
+  - The functions work on the IEEE 754 bit pattern: `fmod` is exact integer long
+    division of the mantissas, and `sqrt` is SSE2 `sqrtsd` (correctly rounded by
+    IEEE 754).
+  - `fmin`/`fmax` ignore a quiet NaN, return a quiet NaN for a signaling one (IEEE
+    754-2008 minNum/maxNum), and order −0 below +0 (C17 F.10.9.2's ideal).
+  - `math_errhandling` is 0: errno is never set; a domain error returns NaN.
+  - Not provided: transcendental functions and `float`/`long double` variants. They
+    come when a component needs them.
+- **Time.**
+  - **Functions:** `time clock clock_gettime nanosleep sleep difftime gmtime(_r)
+    timegm localtime(_r) mktime strftime tzset` and `tzname`/`timezone`/`daylight`.
+    `struct tm` has the POSIX.1-2024 `tm_gmtoff` and `tm_zone`. All state is static:
+    single-threaded.
+  - **Zone selection:** `TZ` unset reads `/etc/localtime`; `""` is UTC; `:name` is a
+    file only; anything else is a file if one loads, else a POSIX TZ string.
+    Anything that fails gives UTC, with `tzname` "UTC".
+  - **Zone files:** absolute, or relative to `TZDIR` (default `/usr/share/zoneinfo`,
+    the location tzdata tools expect, ARCHITECTURE.md §7). A relative name with a
+    `..` component is refused.
+  - **TZif files** (RFC 8536, versions 1–4) are hostile input:
+    - every count, index, offset (within ±26 h), isdst/isstd/isut value,
+      abbreviation and footer is validated;
+    - leap-second ("right/") files are refused;
+    - fixed tables are enforced: 256 types, 2,000 transitions, 512 abbreviation
+      bytes, 64 KiB per file.
+
+    They are parsed in C rather than Rust (AGENTS.md §4): the format is small and
+    fixed-layout, and fuzz and limit tests cover it.
+  - **POSIX TZ strings** allow quoted `<...>` names and RFC 8536's −167..167-hour
+    rule times. A DST name without a rule uses `M3.2.0,M11.1.0`.
+  - **`mktime`** collects every offset in effect within two days of the wall-clock
+    time and keeps those that map back to it:
+    - A `tm_isdst` hint picks among them. If none has that flag, the hint is presumed
+      true: the nearest offset with that flag within 536 days, else an hour ahead
+      (DST) or behind (standard).
+    - Without a hint, a repeated time gives the earliest instant, and a skipped time
+      uses the offset from before the gap.
+  - **Caching:** an explicit `tzset()` always re-reads the zone. The implicit calls in
+    `localtime`/`mktime` re-read only when `TZ` changes.
+  - **`strftime`:** the C17 conversions plus POSIX `%s`, and E/O modifiers. Unknown
+    conversions are copied literally. Out-of-range `tm_wday`/`tm_mon` print `?`.
+    `gmtime` names its zone "UTC".
+- **Where Slopinux follows the standards and glibc does not.** Each case is
+  hand-tested:
+  - all-year DST (RFC 8536 §3.3.1);
+  - a footer with no transitions (the footer applies, §3.2);
+  - time type 0 before the first transition (§3.2);
+  - POSIX rules in years before 1970 (glibc does not apply them);
+  - `%C` for years below 1000 (two digits, C17 7.27.3.5);
+  - `daylight` for a zone whose only DST type precedes its transitions;
+  - `mktime` without a hint on repeated or skipped times. glibc's answer there
+    depends on earlier calls; ours is deterministic.
+- **Evidence:** `libc-test-env.c`, `libc-test-math.c` and `libc-test-time.c` run on the
+  host against both allocators and in QEMU.
+  - **Generated tables (data only):**
+    - `math-cases.h`: 5,282 cases from glibc's libm;
+    - `time-cases.h`: 24 zones with 1,168 `localtime`, 1,456 `mktime`, 324 `gmtime`
+      and 261 `strftime` cases from glibc. Its TZif files were built from invented
+      zone data, so no tzdata is copied.
+  - **Script-checked host modes:** `exit`/`atexit`/return-from-main, and `abort` with
+    SIGABRT normal, blocked and inherited-ignored.
+  - **Scratch differential run:** 3 million random maths cases against glibc. The
+    first pass found 22 `fmin`/`fmax` signaling-NaN mismatches, which were fixed;
+    afterwards there were 0.
+  - **Hostile input:** 19 targeted TZif corruptions, well-formed files one step past
+    each table limit (and one inside), and a 4,200-file fuzz loop.
+  - **Mutation checks:**
+    - environment and termination: 12 bugs, 10 caught; the 2 survivors are leaks no
+      test sees;
+    - maths: 11 bugs, 9 caught; 2 equivalent;
+    - time: 28 bugs, all caught.
+- **Consequences:**
+  - `EINTR` paths (`sleep`'s remaining time) are untested until signals exist.
+  - Leap-second zones fall back to UTC.
+  - The heap-exhausting tests must run last in `libc-test`: after them, the debug
+    allocator re-checks every freed byte on each call.

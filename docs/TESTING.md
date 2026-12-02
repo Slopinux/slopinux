@@ -17,7 +17,7 @@ than the real output.
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
 | **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
 | **Memory safety** | Bounds/overflow tests; UBSan/ASan-style builds where possible without host runtimes (e.g. `-fsanitize=undefined -fsanitize-trap`), sloplibc malloc debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
-| **Fuzz** | Parsers of external input: printf formats, shell parser, config parser, `.slpkg` archives, network replies | Host, as build-time harness | Stage 5 (shell), Stage 7 (packages) |
+| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), shell parser, config parser, `.slpkg` archives, network replies | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 7 (packages) |
 | **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 7 |
 
 Fuzzing and sanitizer harnesses are build-time tools and may use existing software; they must
@@ -32,7 +32,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   free, write after free, realloc after free). `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
-  kills any run that exceeds 60 s.
+  kills any run that exceeds 60 s. It also runs host-only modes for `exit`/`atexit` and
+  `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
+  `libc-test`, the tests that exhaust the heap run last (D-016).
+- Generated expected-value tables (`tests/sloplibc/*-cases.h`) hold data produced once
+  from the host's glibc and cross-checked where a second oracle exists. Only the data is
+  committed; each file's header says how it was made.
 - `make run-test` — boots the image in QEMU and runs the system tests over serial.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
   inside QEMU.
