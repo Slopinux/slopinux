@@ -456,6 +456,7 @@ int main(int argc, char **argv, char **envp)
     test_ctype();
     test_files();
     test_env();
+    test_math();
     test_printf();
     test_float();
     test_stdio();

@@ -15,6 +15,7 @@ void test_strings(void);
 void test_ctype(void);
 void test_files(void);
 void test_env(void);
+void test_math(void);
 void test_printf(void);
 void test_float(void);
 void test_stdio(void);
