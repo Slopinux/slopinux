@@ -249,15 +249,14 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequence:** byte-oriented ASCII only; UTF-8 text is handled as opaque bytes. Any
   future locale or wide-character support needs its own decision.
 
-## D-015 — stdio: buffering rules, integer-only printf, close-on-exec streams
+## D-015 — stdio: buffering rules, exact printf, close-on-exec streams
 
-- **Date:** 2026-12-02 · **Status:** accepted for the implementation; the `partial` printf
-  (no floating point) needs the owner's acceptance before Stage 2 can close (ROADMAP
-  Stage 2 criterion 1)
+- **Date:** 2026-12-02 · **Status:** accepted. A first version left floating point out;
+  the owner decided on PR #9 that printf must have it, exactly rounded, in the same PR.
 - **Problem:** Stage 2 #4 needs `<stdio.h>` on top of the new file wrappers. C and POSIX
   leave the buffering of the standard streams, the flush at exit, `%p`/`%s(NULL)` output
-  and the inheritance of descriptors to the implementation, and full printf includes
-  floating-point conversion, which is large and hard to get exactly right.
+  and the inheritance of descriptors to the implementation. Floating-point conversion
+  must be exact, which a naive multiply-by-10 loop in `double` cannot achieve.
 - **Choices:**
   - **Streams.** One `malloc` holds a stream and its `BUFSIZ` (4096) buffer; `fopen`
     allocates before opening, so a failed allocation leaves nothing to undo. `stdin` and
@@ -280,25 +279,58 @@ one and mark the old one `Superseded by D-NNN`.
   - **Modes.** `r`/`w`/`a`, then `+`, `b` (ignored) and `x` (with `w` only), each at
     most once and in any order; anything else fails with `EINVAL`.
   - **printf.** Supported: flags `-+ #0`, width and precision (digits or `*`),
-    lengths `hh h l ll j z t`, conversions `d i u o x X c s p %`. Each call
+    lengths `hh h l ll j z t`, conversions `d i u o x X c s p %` and, for `double`,
+    `f F e E g G a A` (with `l` accepted and ignored, C17 7.21.6.1p7). Each call
     validates the whole format first, so an unsupported or malformed conversion fails
-    with `EINVAL` before any byte is written. Unsupported: floating point (`f F e E g G a
-    A`, `L`), `%n` (deliberately: it writes through a pointer and is a classic
-    format-string attack vector), wide characters (`%lc`, `%ls`) and flags on `%%`.
-    A width, precision or result above `INT_MAX` fails with `EOVERFLOW`. `%s` of NULL
+    with `EINVAL` before any byte is written. Each conversion's full length is known
+    before it is written, so a width, precision or result above `INT_MAX` fails with
+    `EOVERFLOW` before output (a stream never gets 2 GiB of padding first). `%s` of NULL
     prints `(null)`, and `%p` prints `0x` plus lowercase hex (`0x0` for NULL). The
     declarations carry GCC's `format` attribute, so callers get compile-time checks.
-- **Why:** this is the smallest set that covers what Stages 3–6 print (integers, strings,
-  pointers). Correctly rounded float formatting is a separate project and can come
-  later, when a component needs it. Validating first means a format nobody supports can
-  never produce half a line.
+  - **Not supported, deliberately:**
+    - `%n`: it writes through a pointer and is a classic format-string attack vector.
+    - Wide characters (`%lc`, `%ls`): sloplibc has no wide-character support.
+    - Flags on `%%`.
+    - `L` (`long double`): the x87 80-bit format would need its own extraction and a
+      big integer about sixteen times larger, and no component uses it. `L`, and any
+      length other than `l` on a float conversion, fails with `EINVAL`.
+  - **Floating point is exact.** A finite double is m x 2^e. Its decimal expansion is
+    computed exactly: an integer part m x 2^e, and a fraction frac x 5^k / 10^k, which
+    has exactly k digits. This uses a base-10^9 big integer of up to 90 limbs, built on
+    64-bit arithmetic only (no `__int128`, so no libgcc helpers). The digit string is
+    rounded once at the requested position, half to even on exact ties, the
+    round-to-nearest rule glibc also follows. `%g` rounds to P significant digits
+    once, and that result serves both its styles. `%a` rounds dropped mantissa bits
+    half to even, prints the shortest exact form by default and prints subnormals as
+    `0x0.xxxp-1022`. Infinity and NaN print `inf`/`nan` (upper case for `F E G A`),
+    keep their sign and are never zero padded. No floating-point arithmetic is used
+    anywhere.
+  - **Deviation from glibc, following C17:** glibc's `%#g` drops the trailing zeros
+    that `#` requires when rounding carries into a new digit. For example, 999999.5
+    prints as `1.e+06` instead of `1.00000e+06`. Slopinux prints what C17 7.21.6.1
+    specifies, which CPython also prints.
+- **Why:** integers, strings and pointers cover what Stages 3–6 print; floating point is
+  there because the owner requires a complete printf, and it is exact because anything
+  else gives different output from every other C library for some inputs. Validating
+  first means a format nobody supports can never produce half a line.
 - **Evidence:** `tests/sloplibc/libc-test-printf.c` and `libc-test-stdio.c` run on the
   host (both allocators, plus the limited-memory run for `fopen` `ENOMEM`) and as `/init`
   in QEMU. `scripts/tests/libc-test.sh` feeds a fixed stdin, compares stdout byte for
   byte (line buffering, prompt flush, flush after `main`) and checks that stderr is
   unbuffered. `/dev/full` (`ENOSPC`) and `/proc/self/fdinfo` (`O_CLOEXEC`) are checked
-  on the host only. Of 30 injected bugs, 27 were caught; the survivors are listed in the
-  commit that added stdio.
+  on the host only. `tests/sloplibc/libc-test-float.c` checks 10,561 generated cases
+  (`printf-float-cases.h`, data only):
+  - edge values against 77 formats;
+  - precisions up to 1100;
+  - every flag set, width and precision for each float conversion.
+
+  The expected strings come from glibc, cross-checked against CPython for f/e/g; the
+  4 marked cases are the `%#g` deviation above. A scratch differential run compared
+  4.2 million random cases with glibc. Every mismatch was that `%#g` class, and CPython
+  agreed with Slopinux on each. Mutation checks: of 30 injected bugs in streams and
+  integer printf, 27 were caught (two equivalent survivors); a `%.Ns` over-read, the
+  third survivor, is now caught by a guard page. All 17 genuine bugs injected into the
+  float path were caught.
 - **Consequences:** not thread-safe. `getchar` on a terminal sees whole lines (kernel
   canonical mode), as everywhere. No `fseek`/`ftell`, `setvbuf`, `fgets`, `ungetc`, `fileno`
   or `perror` yet: each arrives with the first component that needs it.

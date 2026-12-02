@@ -46,11 +46,12 @@ int ferror(FILE *stream);
 void clearerr(FILE *stream);
 
 /*
- * Formatted output. Supported: flags "-+ #0", width and precision (digits or '*'),
- * lengths hh h l ll j z t, conversions d i u o x X c s p %. Floating point (f F e E g
- * G a A, L) and %n are not supported: such a format fails with EINVAL before anything
- * is written. A result longer than INT_MAX fails with EOVERFLOW. %s of NULL prints
- * "(null)"; %p prints "0x" and lowercase hex ("0x0" for NULL).
+ * Formatted output (D-015). Supported: flags "-+ #0", width and precision (digits or
+ * '*'), lengths hh h l ll j z t, conversions d i u o x X c s p %, and f F e E g G a A
+ * for double (exact, rounded half to even). %n, wide characters (%lc %ls) and L fail
+ * with EINVAL before anything is written. A result longer than INT_MAX fails with
+ * EOVERFLOW, also before the conversion that would pass it is written. %s of NULL
+ * prints "(null)"; %p prints "0x" and lowercase hex ("0x0" for NULL).
  */
 int printf(const char *format, ...) __attribute__((format(printf, 1, 2)));
 int fprintf(FILE *stream, const char *format, ...) __attribute__((format(printf, 2, 3)));
