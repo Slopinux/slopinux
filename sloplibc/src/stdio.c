@@ -171,15 +171,20 @@ size_t slop_stdio_write(FILE *f, const void *data, size_t n)
     return n;
 }
 
+/* Interactive convention: show a pending prompt before waiting for stdin. Called
+ * before every read(2) on stdin, buffered or direct. */
+static void flush_prompt(FILE *f)
+{
+    if (f == stdin && std_out.state == SLOP_WRITING && std_out.pos != 0)
+        (void)flush_output(&std_out);
+}
+
 /* Reads once into the buffer. Returns the byte count, 0 at end of file, -1 on error. */
 static long refill(FILE *f)
 {
     ssize_t r;
 
-    /* Interactive convention: show a pending prompt before waiting for input. */
-    if (f == stdin && std_out.state == SLOP_WRITING && std_out.pos != 0)
-        (void)flush_output(&std_out);
-
+    flush_prompt(f);
     do {
         r = read(f->fd, f->buf, f->cap);
     } while (r < 0 && errno == EINTR);
@@ -223,7 +228,10 @@ static size_t read_bytes(FILE *f, unsigned char *p, size_t n)
         if (n - done >= f->cap) {
             /* Large request with an empty buffer: read straight into the caller's
              * memory. */
-            ssize_t r = read(f->fd, p + done, n - done);
+            ssize_t r;
+
+            flush_prompt(f);
+            r = read(f->fd, p + done, n - done);
 
             if (r < 0) {
                 if (errno == EINTR)

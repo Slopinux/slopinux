@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "libc-test.h"
+#include "slop_syscall.h"
 
 static char buf[256];
 
@@ -147,6 +148,36 @@ static void test_chars_strings_pointers(void)
            "snprintf %c of 0 writes an embedded NUL");
 }
 
+/*
+ * "%.Ns" must not read past N bytes. The two bytes are placed at the very end of a
+ * mapping whose next page is PROT_NONE, so any over-read faults and the test crashes.
+ * Raw syscalls: sloplibc has no mmap wrapper yet (x86_64 numbers, mmap(2), mprotect(2)).
+ */
+#define TEST_SYS_mmap 9L
+#define TEST_SYS_mprotect 10L
+#define TEST_SYS_munmap 11L
+#define TEST_PAGE 4096L /* x86_64 base page; mprotect fails loudly if it differs */
+
+static void test_precision_guard_page(void)
+{
+    long addr = slop_syscall6(TEST_SYS_mmap, 0, 2 * TEST_PAGE, 3 /* PROT_READ|WRITE */,
+                              0x22 /* MAP_PRIVATE|MAP_ANONYMOUS */, -1, 0);
+    char *end;
+
+    expect(!slop_syscall_failed(addr), "mmap two pages for the guard-page test");
+    if (slop_syscall_failed(addr))
+        return;
+    expect(slop_syscall3(TEST_SYS_mprotect, addr + TEST_PAGE, TEST_PAGE, 0) == 0,
+           "mprotect the guard page");
+    end = (char *)addr + TEST_PAGE;
+    end[-2] = 'x';
+    end[-1] = 'y';
+    CHECK("xy", "%.2s", end - 2);
+    CHECK("y", "%.1s", end - 1);
+    CHECK("  xy", "%4.2s", end - 2);
+    expect(slop_syscall2(TEST_SYS_munmap, addr, 2 * TEST_PAGE) == 0, "munmap the pages");
+}
+
 static void test_truncation(void)
 {
     char small[4];
@@ -240,6 +271,7 @@ void test_printf(void)
     test_flags_width_precision();
     test_chars_strings_pointers();
     test_truncation();
+    test_precision_guard_page();
     test_sprintf_vsnprintf();
 
     expect(call_vsnprintf(buf, sizeof buf, "%s:%d:%x", "v", -3, 26u) == 7 &&

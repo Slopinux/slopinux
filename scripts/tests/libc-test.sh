@@ -87,6 +87,22 @@ check_stdout() {
     fi
 }
 
+# A large fread from stdin reads directly into the caller's buffer; it must still flush
+# the pending prompt first.
+run_stdin_fread() {
+    timeout "$RUN_TIMEOUT" "$bin" slop-stdin-fread <"$STDIN_FILE" \
+        >"$TMP/$tag-fread.out" 2>"$TMP/$tag-fread.err"
+    status=$?
+    echo "$tag stdin-fread: exit $status" >>"$log"
+    if [ "$status" -ne 0 ]; then
+        fail "$tag stdin-fread exited $status, expected 0"
+    fi
+    if [ "$(cat "$TMP/$tag-fread.out")" != 'libc-test: fread-prompt AB' ]; then
+        fail "$tag stdin-fread: a direct stdin read did not flush the prompt first"
+        sed 's/^/    /' "$TMP/$tag-fread.out" >>"$log"
+    fi
+}
+
 # stderr is unbuffered: formatted text reaches fd 2 before a later raw write.
 run_stderr_order() {
     timeout "$RUN_TIMEOUT" "$bin" slop-stderr-order </dev/null >"$TMP/$tag-stderr.out" 2>"$TMP/$tag-stderr.err"
@@ -147,6 +163,7 @@ run_suite() {
     run_one three-args slop-argv-sentinel extra1 extra2
     run_limited
     run_stderr_order
+    run_stdin_fread
 }
 
 run_suite "$BIN" normal

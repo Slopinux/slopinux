@@ -92,6 +92,19 @@ int main(int argc, char **argv, char **envp)
             return 1;
         return write(2, "order\n", 6) == 6 ? 0 : 1;
     }
+    /* Separate host mode: a large fread from stdin (direct read, bypassing the
+     * buffer) must also flush the pending prompt first. */
+    if (!is_init && argc == 2 && streq(argv[1], "slop-stdin-fread")) {
+        static char big[2 * BUFSIZ];
+        size_t got;
+
+        if (printf("libc-test: fread-prompt A") != 25)
+            return 1;
+        got = fread(big, 1, sizeof big, stdin);
+        if (write(1, "B\n", 2) != 2)
+            return 1;
+        return got == 18 && feof(stdin) ? 0 : 1;
+    }
 
     while (argv != NULL && argv[arg_count] != NULL)
         arg_count++;
