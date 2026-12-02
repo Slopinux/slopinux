@@ -3,8 +3,9 @@
  *
  * Runs on the host under a controlled environment and as PID 1 inside QEMU. Checks
  * startup (argc/argv, environ, auxv), pid_t, the syscall error range, write() error
- * paths, the memory functions and the heap allocator. As PID 1 it prints
- * "libc-test: PASS" and powers the VM off. Harmless on the host.
+ * paths, the memory functions and the heap allocator; the string and ctype tests live
+ * in libc-test-string.c and libc-test-ctype.c and are linked into the same binary. As
+ * PID 1 it prints "libc-test: PASS" and powers the VM off. Harmless on the host.
  */
 
 #include <errno.h>
@@ -14,6 +15,7 @@
 #include <sys/reboot.h>
 #include <unistd.h>
 
+#include "libc-test.h"
 #include "slop_syscall.h"
 #include "startup.h"
 
@@ -50,7 +52,7 @@ static void fail(const char *what)
     (void)!write(2, newline, sizeof newline - 1);
 }
 
-static void expect(int condition, const char *what)
+void expect(int condition, const char *what)
 {
     if (!condition)
         fail(what);
@@ -357,6 +359,9 @@ int main(int argc, char **argv, char **envp)
                 free(p);
         }
     }
+
+    test_strings();
+    test_ctype();
 
     if (failures != 0) {
         if (is_init)

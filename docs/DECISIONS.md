@@ -215,3 +215,36 @@ one and mark the old one `Superseded by D-NNN`.
   future work once threads or untrusted parsers need it.
 
 
+
+## D-014 — Strings and ctype: "C" locale only, defined out-of-range behaviour
+
+- **Date:** 2026-12-02 · **Status:** accepted
+- **Problem:** Stage 2 #3 needs `<string.h>` string functions and `<ctype.h>`. The
+  standard leaves several things to the implementation: locales, what the `is*` functions
+  do with an argument that is neither `EOF` nor an `unsigned char` value (undefined
+  behaviour in C17 7.4p1), and how `strtok` keeps its position.
+- **Options (ctype):** a 257-entry lookup table indexed by `c + 1` (out-of-range values
+  read outside the table unless checked); plain range comparisons; locale support.
+- **Choice:**
+  - Only the "C"/POSIX locale exists. Classification is ASCII; bytes 128–255 belong to no
+    class. No `setlocale`, no `_l` variants.
+  - The `is*` functions are range comparisons, return 1 for true and 0 for false, and
+    return 0 for every argument outside `EOF` and 0..255; `tolower`/`toupper` return such
+    an argument unchanged. Functions only, no macros.
+  - String functions compare bytes as `unsigned char` (C17 7.24.4p1). `strstr` is the
+    plain O(n·m) search. None of them can fail, so none sets `errno`; NULL arguments stay
+    undefined behaviour, as in the standard, and are not checked.
+  - `strtok` keeps its position in one static pointer: not thread-safe, not reentrant
+    (two strings cannot be tokenised in interleaved calls). `strtok_r` is added when a
+    component needs it.
+- **Why:** range tests cannot index out of bounds, so the undefined case becomes a
+  harmless defined one at no cost; no component needs a locale; the simplest search is
+  enough until a component shows a hot path.
+- **Evidence:** `tests/sloplibc/libc-test-ctype.c` checks all fourteen functions for every
+  value from `EOF` to 255 against reference character lists taken from the standard (not
+  code ranges) and checks seven out-of-range values; `tests/sloplibc/libc-test-string.c`
+  covers each string function including guard bytes, unsigned comparison, the NUL in
+  `strchr`, partial matches in `strstr`, and `strtok` state across calls and delimiter
+  changes. Both run in `libc-test` on the host (both allocators) and as `/init` in QEMU.
+- **Consequence:** byte-oriented ASCII only; UTF-8 text is handled as opaque bytes. Any
+  future locale or wide-character support needs its own decision.
