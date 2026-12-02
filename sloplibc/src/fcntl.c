@@ -1,0 +1,28 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <sys/types.h>
+
+#include "slop_syscall.h"
+
+int open(const char *path, int flags, ...)
+{
+    mode_t mode = 0;
+    long ret;
+
+    /* The mode argument exists only when the call can create a file. */
+    if (flags & O_CREAT) {
+        va_list ap;
+
+        va_start(ap, flags);
+        mode = va_arg(ap, mode_t);
+        va_end(ap);
+    }
+
+    ret = slop_syscall3(SLOP_SYS_open, (long)path, (long)flags, (long)mode);
+    if (slop_syscall_failed(ret)) {
+        errno = (int)-ret;
+        return -1;
+    }
+    return (int)ret;
+}

@@ -30,10 +30,18 @@ fail() {
     failures=$((failures + 1))
 }
 
+# Each run gets a fresh, empty working directory under build/: the file tests create
+# and remove files relative to it, so nothing is written outside build/.
+fresh_dir() {
+    rm -rf "$TMP/$tag-$label.d" && mkdir -p "$TMP/$tag-$label.d" || exit 1
+}
+
 run_one() {
     label=$1
     shift
-    env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes "$bin" "$@" \
+    fresh_dir
+    (cd "$TMP/$tag-$label.d" &&
+     env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes "$bin" "$@") \
         >"$TMP/$tag-$label.out" 2>"$TMP/$tag-$label.err"
     status=$?
     echo "$tag $label: exit $status" >>"$log"
@@ -54,7 +62,10 @@ run_one() {
 
 run_limited() {
     if (ulimit -v 32768) 2>/dev/null; then
+        label=limited
+        fresh_dir
         (ulimit -v 32768
+         cd "$TMP/$tag-limited.d" || exit 1
          env -i SLOP_TEST_ENV=ok SLOP_SECOND=yes SLOP_TEST_MALLOC_LIMIT=1 \
              "$bin" slop-argv-sentinel) >"$TMP/$tag-limited.out" 2>"$TMP/$tag-limited.err"
         status=$?

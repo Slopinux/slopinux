@@ -3,9 +3,10 @@
  *
  * Runs on the host under a controlled environment and as PID 1 inside QEMU. Checks
  * startup (argc/argv, environ, auxv), pid_t, the syscall error range, write() error
- * paths, the memory functions and the heap allocator; the string and ctype tests live
- * in libc-test-string.c and libc-test-ctype.c and are linked into the same binary. As
- * PID 1 it prints "libc-test: PASS" and powers the VM off. Harmless on the host.
+ * paths, the memory functions and the heap allocator; the string, ctype and file tests
+ * live in libc-test-*.c and are linked into the same binary. File tests create files in
+ * the current directory, which the host script points at build/. As PID 1 it prints
+ * "libc-test: PASS" and powers the VM off. Harmless on the host.
  */
 
 #include <errno.h>
@@ -22,6 +23,7 @@
 #define AT_PAGESZ 6UL
 
 static int failures;
+int libc_test_is_init;
 
 static size_t slen(const char *s)
 {
@@ -360,8 +362,10 @@ int main(int argc, char **argv, char **envp)
         }
     }
 
+    libc_test_is_init = is_init;
     test_strings();
     test_ctype();
+    test_files();
 
     if (failures != 0) {
         if (is_init)

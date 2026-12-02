@@ -11,9 +11,17 @@
  * a non-negative value or a negative errno in -4095..-1.
  */
 
+#define SLOP_SYS_read       0L
 #define SLOP_SYS_write      1L
+#define SLOP_SYS_open       2L
+#define SLOP_SYS_close      3L
+#define SLOP_SYS_stat       4L
+#define SLOP_SYS_fstat      5L
+#define SLOP_SYS_lstat      6L
+#define SLOP_SYS_lseek      8L
 #define SLOP_SYS_brk        12L
 #define SLOP_SYS_getpid     39L
+#define SLOP_SYS_unlink     87L
 #define SLOP_SYS_reboot     169L
 #define SLOP_SYS_exit_group 231L
 

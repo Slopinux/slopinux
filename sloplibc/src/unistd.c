@@ -5,6 +5,38 @@
 
 #include "slop_syscall.h"
 
+/* Converts a raw syscall result to the C convention: value, or -1 with errno set. */
+static long result(long ret)
+{
+    if (slop_syscall_failed(ret)) {
+        errno = (int)-ret;
+        return -1;
+    }
+    return ret;
+}
+
+ssize_t read(int fd, void *buf, size_t count)
+{
+    return (ssize_t)result(slop_syscall3(SLOP_SYS_read, (long)fd, (long)buf, (long)count));
+}
+
+int close(int fd)
+{
+    /* Linux releases the descriptor even when close reports EINTR, so it is never
+     * retried (close(2)). */
+    return (int)result(slop_syscall1(SLOP_SYS_close, (long)fd));
+}
+
+off_t lseek(int fd, off_t offset, int whence)
+{
+    return (off_t)result(slop_syscall3(SLOP_SYS_lseek, (long)fd, (long)offset, (long)whence));
+}
+
+int unlink(const char *path)
+{
+    return (int)result(slop_syscall1(SLOP_SYS_unlink, (long)path));
+}
+
 ssize_t write(int fd, const void *buf, size_t count)
 {
     long ret = slop_syscall3(SLOP_SYS_write, (long)fd, (long)buf, (long)count);
