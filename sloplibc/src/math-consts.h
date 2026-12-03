@@ -16,6 +16,7 @@
 #define SLOP_INV_ODD_MAX 15
 #define SLOP_TRIG_J_MAX 50
 #define SLOP_TWO_OVER_PI_WORDS 272
+#define SLOP_ATAN_J_MAX 64
 
 extern const xpair slop_ln2;
 extern const long double slop_ln2_n_c1;
@@ -33,5 +34,7 @@ extern const xpair slop_pi_2;
 extern const unsigned long slop_two_over_pi[SLOP_TWO_OVER_PI_WORDS];
 extern const xpair slop_sin_tab[SLOP_TRIG_J_MAX + 1];
 extern const xpair slop_cos_tab[SLOP_TRIG_J_MAX + 1];
+extern const xpair slop_pi;
+extern const xpair slop_atan_tab[SLOP_ATAN_J_MAX + 1];
 
 #endif

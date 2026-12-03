@@ -71,9 +71,10 @@ def specials(f: Fmt):
 
 HELPER_OPS = ["FREXP", "LDEXP", "SCALBN", "MODF"]
 # Unary functions: C name of the double version; the others add f and l.
-UNARY = ["exp", "exp2", "expm1", "log", "log2", "log10", "log1p", "sin", "cos", "tan"]
+UNARY = ["exp", "exp2", "expm1", "log", "log2", "log10", "log1p", "sin", "cos", "tan",
+         "asin", "acos", "atan"]
 # Binary functions (two floating arguments).
-BINARY = ["pow"]
+BINARY = ["pow", "atan2"]
 OPS = HELPER_OPS + [u.upper() for u in UNARY] + [b.upper() for b in BINARY]
 OP = {name: i for i, name in enumerate(OPS)}
 
@@ -247,6 +248,36 @@ def _sin_cos_taylor(r: decimal.Decimal, prec: int):
             return s, co
 
 
+PI_FRAC = Fraction(PI_DEC)
+PI_ERR = Fraction(1, 10 ** (PI_DIGITS - 10))
+
+
+def atan_oracle(t: Fraction):
+    """(value, err) of atan(t) for t >= 0, by Newton's method on tan(theta) = t with the
+    decimal sin/cos above (independent of the runtime's angle-halving series)."""
+    if t == 0:
+        return Fraction(0), Fraction(0)
+    if t > 1:
+        v, e = atan_oracle(1 / t)
+        return PI_FRAC / 2 - v, e + PI_ERR
+    if t < Fraction(2) ** -40:
+        return t - t ** 3 / 3 + t ** 5 / 5, t ** 7
+    import math as _m
+    c = ctx(PREC + 30)
+    td = c.divide(decimal.Decimal(t.numerator), decimal.Decimal(t.denominator))
+    theta = decimal.Decimal(repr(_m.atan(float(t))))
+    for _ in range(7):    # quadratic convergence from 1e-16
+        sn, cs = _sin_cos_taylor(theta, PREC + 30)
+        theta = c.subtract(theta, c.multiply(cs, c.subtract(sn, c.multiply(td, cs))))
+    v = Fraction(theta)
+    return v, abs(v) * Fraction(1, 10 ** (PREC + 15)) + Fraction(1, 10 ** (PREC + 20))
+
+
+def sqrt_frac(x: Fraction) -> Fraction:
+    """sqrt of an exact binary fraction x >= 0, to about PREC + 30 digits."""
+    return Fraction(ctx(PREC + 40).sqrt(dec_exact(x)))
+
+
 def trig_oracle(name: str, x: Fraction):
     """(value, err) of sin, cos or tan for finite x != 0 (|x| >= 2^-40)."""
     digits = len(str(abs(x.numerator) // x.denominator)) + PREC + 40
@@ -333,6 +364,28 @@ def oracle(name: str, x: Fraction):
             c2 = ctx(PREC + 10)
             v = Fraction(c2.divide(c2.ln(d), c2.ln(decimal.Decimal(2))))
         return v, abs(v) * rel, False
+    if name == "atan":
+        v, e = atan_oracle(abs(x))
+        return (-v if x < 0 else v), e, False
+    if name == "asin":
+        if abs(x) < Fraction(2) ** -40:
+            return x + x ** 3 / 6 + 3 * x ** 5 / 40, abs(x) ** 7, False
+        if abs(x) == 1:
+            return x * PI_FRAC / 2, PI_ERR, False
+        rt = sqrt_frac(1 - x * x)
+        v, e = atan_oracle(abs(x) / rt)
+        return (-v if x < 0 else v), e + abs(v) * Fraction(1, 10 ** (PREC + 20)), False
+    if name == "acos":
+        if x == 1:
+            return Fraction(0), Fraction(0), True
+        if x == -1:
+            return PI_FRAC, PI_ERR, False
+        if x == 0:
+            return PI_FRAC / 2, PI_ERR, False
+        rt = sqrt_frac(1 - x * x)
+        v, e = atan_oracle(rt / abs(x))
+        e += abs(v) * Fraction(1, 10 ** (PREC + 20))
+        return (PI_FRAC - v if x < 0 else v), e + PI_ERR, False
     if name in ("sin", "cos", "tan"):
         if abs(x) < Fraction(2) ** -40:   # exact polynomials, generous remainders
             if name == "sin":
@@ -384,6 +437,16 @@ def special_result(name: str, a):
             return NAN
         if a[2] == 0:
             return fin(0, 1) if name == "cos" else a   # sin/tan keep the zero's sign
+    if name == "atan":
+        if a[0] == "inf":
+            return ("pim", 2, a[1])                     # +-pi/2
+        if a[2] == 0:
+            return a
+    if name in ("asin", "acos"):
+        if a[0] == "inf" or a[2] > 1:
+            return NAN
+        if a[2] == 0 and name == "asin":
+            return a
     if name == "log1p":
         if a[0] == "inf":
             return NAN if a[1] else POS_INF
@@ -468,9 +531,18 @@ def cross_check(name, f, a, lo, hi, b=None):
                          f"glibc {gv}")
 
 
+def pi_multiple(sr, f):
+    """Neighbours of sign * k * pi/4 (a special result that is not representable)."""
+    _, k, sign = sr
+    v = PI_FRAC * k / 4
+    return fp.neighbours(-v if sign else v, PI_ERR * k, f)
+
+
 def unary_case(name, f, a):
     sr = special_result(name, a)
-    if sr is not None:
+    if sr is not None and sr[0] == "pim":
+        lo, hi = pi_multiple(sr, f)
+    elif sr is not None:
         r = round_nearest(sr, f) if sr[0] == "fin" else sr
         lo = hi = r
     else:
@@ -659,10 +731,43 @@ def pow_oracle(x: Fraction, y: Fraction):
     return v, v * Fraction(1, 10 ** (PREC - 5)), False
 
 
+def atan2_special(y, x):
+    """Annex F F.10.1.4 result for atan2(y, x), or None to compute."""
+    if y[0] == "nan" or x[0] == "nan":
+        return NAN
+    sy = y[1]
+    if y[0] == "fin" and y[2] == 0:
+        return ("pim", 4, sy) if x[1] else fin(sy, 0)      # +-pi for x < 0 or -0
+    if x[0] == "fin" and x[2] == 0:
+        return ("pim", 2, sy)
+    if y[0] == "inf":
+        if x[0] == "inf":
+            return ("pim", 3 if x[1] else 1, sy)
+        return ("pim", 2, sy)
+    if x[0] == "inf":
+        return ("pim", 4, sy) if x[1] else fin(sy, 0)
+    return None
+
+
+def atan2_oracle(y: Fraction, x: Fraction):
+    v, e = atan_oracle(abs(y) / abs(x))
+    if x < 0:
+        v, e = PI_FRAC - v, e + PI_ERR
+    return (-v if y < 0 else v), e
+
+
 def binary_case(name, f, a, b):
-    sr = pow_special(a, b)
-    if sr is not None:
+    sr = pow_special(a, b) if name == "pow" else atan2_special(a, b)
+    if sr is not None and sr[0] == "pim":
+        lo, hi = pi_multiple(sr, f)
+    elif sr is not None:
         lo = hi = round_nearest(sr, f) if sr[0] == "fin" else sr
+    elif name == "atan2":
+        v, err = atan2_oracle(fp.value_of(a), fp.value_of(b))
+        try:
+            lo, hi = fp.neighbours(v, err, f)
+        except ValueError as e:
+            raise SystemExit(f"atan2 {f.name} y={fp.value_of(a)} x={fp.value_of(b)}: {e}")
     else:
         x, y = fp.value_of(a), fp.value_of(b)
         neg = x < 0 and int_kind(y) == "odd"
@@ -793,6 +898,54 @@ def trig_args(name, f, rng):
     return args
 
 
+def atrig_args(name, f, rng):
+    one = Fraction(1)
+    args = specials(f)
+    if name == "atan":
+        args += [random_in(f, rng) for _ in range(60)]
+        args += [round_to(Fraction(rng.uniform(-4, 4)), f) for _ in range(40)]
+        for j in range(0, 65, 4):
+            args.append(round_to(Fraction(j, 64) + Fraction(1, 128), f))
+            args.append(round_to(-Fraction(j, 64), f))
+        # Two random points in every interval of the atan table, as for log: errors in
+        # the table's low parts are largest relative to the result here.
+        for j in range(1, 65):
+            for _ in range(2):
+                args.append(round_to((j + Fraction(rng.random()) - Fraction(1, 2)) / 64, f))
+    else:
+        args += [round_to(Fraction(rng.uniform(-1, 1)), f) for _ in range(60)]
+        for k in range(1, 12):           # near +-1
+            args.append(fin(rng.randrange(2), one - k * f.ulp_at(one) / 2))
+        for _ in range(15):
+            args.append(round_to(one - Fraction(2) ** -rng.randint(1, f.prec), f))
+        args += [fin(0, one + f.ulp_at(one)), fin(1, Fraction(2)),
+                 round_to(Fraction(7071067811865476, 10 ** 16), f)]   # near sqrt(1/2)
+    for _ in range(25):                 # tiny
+        e = rng.randint(-f.prec - 20, -31)
+        args.append(fin(rng.randrange(2), Fraction(rng.randrange(2 ** (f.prec - 1), 2 ** f.prec))
+                        * Fraction(2) ** (e - f.prec + 1)))
+    return args
+
+
+def atan2_args(f, rng):
+    one = Fraction(1)
+    vals = [fin(0, 0), fin(1, 0), POS_INF, NEG_INF, NAN, fin(0, one), fin(1, one),
+            fin(0, f.min_sub), fin(1, f.max_finite)]
+    pairs = [(y, x) for y in vals for x in vals]
+    for _ in range(120):
+        y = random_in(f, rng)
+        x = random_in(f, rng) if rng.random() < 0.5 else \
+            fin(rng.randrange(2), round_to(y[2] * Fraction(rng.uniform(0.01, 100)), f)[2])
+        pairs.append((y, x))
+    for _ in range(20):                 # subnormal operands
+        pairs.append((random_in(f, rng, sub=True), random_in(f, rng, emax=f.emin + 100)))
+        pairs.append((random_in(f, rng, emax=f.emin + 100), random_in(f, rng, sub=True)))
+    for _ in range(10):                 # equal magnitudes: +-pi/4, +-3pi/4
+        v = random_in(f, rng)
+        pairs.append((v, fin(rng.randrange(2), v[2])))
+    return pairs
+
+
 def function_cases():
     cases = []
     for name in UNARY:
@@ -802,6 +955,8 @@ def function_cases():
                 args = exp_family_args(name, f, rng)
             elif name.startswith("log"):
                 args = log_family_args(name, f, rng)
+            elif name in ("asin", "acos", "atan"):
+                args = atrig_args(name, f, rng)
             else:
                 args = trig_args(name, f, rng)
             for a in args:
@@ -810,6 +965,10 @@ def function_cases():
         rng = random.Random(f"20261203-pow-{f.name}")
         for a, b in pow_args(f, rng):
             cases.append(binary_case("pow", f, a, b))
+    for f in FORMATS:
+        rng = random.Random(f"20261203-atan2-{f.name}")
+        for a, b in atan2_args(f, rng):
+            cases.append(binary_case("atan2", f, a, b))
     return cases
 
 # ---------------------------------------------------------------------------

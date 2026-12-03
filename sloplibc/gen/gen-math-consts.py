@@ -32,6 +32,7 @@ INV_FACT_MAX = 20   # 1/n! for n = 0 .. INV_FACT_MAX
 LOG_J_MIN, LOG_J_MAX = 45, 91   # log(j/64) table: j/64 covers [sqrt(1/2), sqrt(2)]
 INV_ODD_MAX = 15    # 1/(2n+1) for n = 0 .. INV_ODD_MAX
 TRIG_J_MAX = 50     # sin/cos(j/64) for j = 0 .. 50 (50/64 > pi/4 - 1/128)
+ATAN_J_MAX = 64     # atan(j/64) for j = 0 .. 64
 TWO_OVER_PI_WORDS = 272  # 64-bit words of 2/pi: bits for exponents up to 16383 + 400
 
 # Machin's formula, pi = 16 atan(1/5) - 4 atan(1/239), in exact integer arithmetic.
@@ -233,6 +234,35 @@ def main() -> int:
     for v in coss:
         out.append(f"    {pair_init(v)},")
     out.append("};")
+    out.append("")
+
+    def atan_frac(t: Fraction) -> Fraction:
+        """atan(t), 0 <= t <= 1: halve the angle with atan x = 2 atan(x/(1+sqrt(1+x^2)))
+        until x < 2^-20, then the alternating series."""
+        c = decimal.Context(prec=DIGITS + 30)
+        x = c.divide(decimal.Decimal(t.numerator), decimal.Decimal(t.denominator))
+        doublings = 0
+        while x > decimal.Decimal(2) ** -20:
+            x = c.divide(x, c.add(1, c.sqrt(c.add(1, c.multiply(x, x)))))
+            doublings += 1
+        x2 = c.multiply(x, x)
+        total, term, n = decimal.Decimal(0), x, 0
+        eps = decimal.Decimal(10) ** -(DIGITS + 20)
+        while abs(term) > eps:
+            total = c.add(total, c.divide(term, 2 * n + 1))
+            term = c.minus(c.multiply(term, x2))
+            n += 1
+        return Fraction(total) * 2 ** doublings
+
+    out.append("/* pi */")
+    out.append(f"const xpair slop_pi = {pair_init(2 * pi_half)};")
+    out.append(f"/* atan(j/64) for j = 0 .. {ATAN_J_MAX}. */")
+    out.append(f"const xpair slop_atan_tab[{ATAN_J_MAX + 1}] = {{")
+    for j in range(ATAN_J_MAX + 1):
+        out.append(f"    {pair_init(atan_frac(Fraction(j, 64)) if j else Fraction(0))},")
+    out.append("};")
+    # atan(1) = pi/4 is a consistency check between the two computations.
+    assert abs(atan_frac(Fraction(1)) - pi_half / 2) < Fraction(1, 10 ** (DIGITS - 10))
     out.append("")
 
     out.append(f"/* 1/(2n+1) for n = 0 .. {INV_ODD_MAX}. */")

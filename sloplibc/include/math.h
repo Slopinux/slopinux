@@ -103,4 +103,18 @@ double tan(double x);
 float tanf(float x);
 long double tanl(long double x);
 
+/* Inverse trigonometric functions, error below 1 ulp (D-018). */
+double asin(double x);
+float asinf(float x);
+long double asinl(long double x);
+double acos(double x);
+float acosf(float x);
+long double acosl(long double x);
+double atan(double x);
+float atanf(float x);
+long double atanl(long double x);
+double atan2(double y, double x);
+float atan2f(float y, float x);
+long double atan2l(long double y, long double x);
+
 #endif
