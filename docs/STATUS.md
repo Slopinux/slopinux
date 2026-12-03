@@ -2,8 +2,8 @@
 
 Last updated: 2026-12-03. Only verified facts go here (see AGENTS.md §5).
 
-**Current stage:** 3 — slopinit (started 2026-12-03 by owner decision D-019; Stage 2 is
-complete, including #8, D-018; Stage 1 complete 2026-12-01).
+**Current stage:** 4 — slopbox (started 2026-12-03 by owner decision; Stage 3 follow-ups
+remain open; Stage 2 complete including #8, D-018; Stage 1 complete 2026-12-01).
 **Builds:** `make check` ok 2026-12-03 (environment, slophello, libc test suite with the
 default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes, maths constants regenerated and compared,
@@ -20,7 +20,7 @@ stop timeout, `slopctl`, enable/disable, the journal, orphan reaping and shutdow
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| DeepSeek V4.1 Flash 1017 | 2026-12-03 | Stage 4 #1–#4: slopbox dispatcher, first commands and tests |
 
 ## Components
 
