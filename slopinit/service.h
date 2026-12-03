@@ -35,6 +35,15 @@ enum service_state {
     SERVICE_RESTARTING
 };
 
+/*
+ * console = no: output goes to the journal only; yes: also echoed to the console;
+ * interactive: stdin, stdout and stderr are /dev/console itself, which becomes the
+ * service's controlling terminal (simple units only; output is not journaled).
+ */
+#define SERVICE_CONSOLE_NO          0
+#define SERVICE_CONSOLE_YES         1
+#define SERVICE_CONSOLE_INTERACTIVE 2
+
 struct service {
     char name[SLOP_NAME_MAX];
     char description[SLOP_DESC_MAX];
@@ -55,7 +64,7 @@ struct service {
     int enabled;
     int config_error;
     int cycle;
-    int console;
+    int console;            /* SERVICE_CONSOLE_NO, _YES or _INTERACTIVE */
     enum service_state state;
     pid_t pid;
     int exit_status;

@@ -139,6 +139,52 @@ static int make_pipe(int fds[2])
     return 0;
 }
 
+/*
+ * Child side: open the tty behind the console. Linux never makes /dev/console itself
+ * a controlling terminal (it is opened as if O_NOCTTY), so open the active console
+ * device named in /sys/class/tty/console/active (the last entry is the primary one,
+ * e.g. "ttyS0"). Falls back to /dev/console, which works without job-control signals.
+ */
+static int open_console_tty(void)
+{
+    char active[128];
+    char path[160];
+    int fd = open("/sys/class/tty/console/active", O_RDONLY | O_CLOEXEC);
+
+    if (fd >= 0) {
+        ssize_t n = read(fd, active, sizeof active - 1);
+        int closed = close(fd);
+
+        if (n > 0 && closed == 0) {
+            size_t end = (size_t)n;
+            size_t start;
+            int valid = 1;
+
+            while (end > 0 && (active[end - 1] == '\n' || active[end - 1] == ' '))
+                end--;
+            start = end;
+            while (start > 0 && active[start - 1] != ' ')
+                start--;
+            for (size_t i = start; i < end; i++) {
+                char c = active[i];
+
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9')))
+                    valid = 0;
+            }
+            active[end] = '\0';
+            if (valid && end > start &&
+                snprintf(path, sizeof path, "/dev/%s", active + start) > 0) {
+                int tty = open(path, O_RDWR);
+
+                if (tty >= 0)
+                    return tty;
+            }
+        }
+    }
+    return open("/dev/console", O_RDWR);
+}
+
 static void child_fail(struct service *svc, const char *what, int error)
 {
     char message[512];
@@ -154,6 +200,39 @@ static void child_fail(struct service *svc, const char *what, int error)
 /* -fanalyzer does not model dup2 replacing the standard descriptors. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
+/*
+ * Child side of a console = interactive unit: fds 0-2 are the console's tty. The child
+ * becomes a new session leader, and PID 1 opened the console with O_NOCTTY, so opening
+ * the tty here without O_NOCTTY makes it this session's controlling terminal: Ctrl-C
+ * reaches the service, never PID 1.
+ */
+static void child_exec_interactive(struct service *svc)
+{
+    sigset_t empty;
+    int console;
+
+    if (setsid() < 0)
+        child_fail(svc, "setsid", errno);
+    if (sigemptyset(&empty) != 0 ||
+        sigprocmask(SIG_SETMASK, &empty, NULL) != 0)
+        child_fail(svc, "sigprocmask", errno);
+    console = open_console_tty();
+    if (console < 0)
+        child_fail(svc, "open the console", errno);
+    if (dup2(console, 0) != 0)
+        child_fail(svc, "dup2 console stdin", errno);
+    if (dup2(console, 1) != 1)
+        child_fail(svc, "dup2 console stdout", errno);
+    if (dup2(console, 2) != 2)
+        child_fail(svc, "dup2 console stderr", errno);
+    if (console > 2 && close(console) != 0)
+        child_fail(svc, "close console", errno);
+    if (strcmp(svc->workdir, "/") != 0 && chdir(svc->workdir) != 0)
+        child_fail(svc, "chdir", errno);
+    execve(svc->exec, svc->argv, environ);
+    child_fail(svc, "exec", errno);
+}
+
 static void child_exec(struct service *svc, int in_fd, int out_fd, int err_fd)
 {
     int null_fd;
@@ -363,38 +442,49 @@ int supervise_start(struct service_table *table, struct service *svc,
     int out[2];
     int err[2];
     pid_t pid;
+    /* An interactive unit talks to the console directly: no pipes, nothing to forward. */
+    const int interactive = svc->console == SERVICE_CONSOLE_INTERACTIVE;
 
     if (svc->config_error || svc->cycle)
         return -1;
     if (svc->pid > 0)
         return 0;
     out[0] = out[1] = err[0] = err[1] = -1;
-    if (make_pipe(out) != 0) {
-        svc->state = SERVICE_FAILED;
-        slop_log("slopinit: %s: cannot create stdout pipe (errno %d)\n",
-                 svc->name, errno);
-        return -1;
-    }
-    if (make_pipe(err) != 0) {
-        (void)close(out[0]);
-        (void)close(out[1]);
-        out[0] = out[1] = -1;
-        svc->state = SERVICE_FAILED;
-        slop_log("slopinit: %s: cannot create stderr pipe (errno %d)\n",
-                 svc->name, errno);
-        return -1;
+    if (!interactive) {
+        if (make_pipe(out) != 0) {
+            svc->state = SERVICE_FAILED;
+            slop_log("slopinit: %s: cannot create stdout pipe (errno %d)\n",
+                     svc->name, errno);
+            return -1;
+        }
+        if (make_pipe(err) != 0) {
+            (void)close(out[0]);
+            (void)close(out[1]);
+            out[0] = out[1] = -1;
+            svc->state = SERVICE_FAILED;
+            slop_log("slopinit: %s: cannot create stderr pipe (errno %d)\n",
+                     svc->name, errno);
+            return -1;
+        }
     }
 
     pid = fork();
     if (pid == 0) {
-        child_exec(svc, out[0], out[1], err[1]);
+        if (interactive)
+            child_exec_interactive(svc);
+        else
+            child_exec(svc, out[0], out[1], err[1]);
         _exit(127);
     }
-    (void)close(out[1]);
-    (void)close(err[1]);
+    if (out[1] >= 0)
+        (void)close(out[1]);
+    if (err[1] >= 0)
+        (void)close(err[1]);
     if (pid < 0) {
-        (void)close(out[0]);
-        (void)close(err[0]);
+        if (out[0] >= 0)
+            (void)close(out[0]);
+        if (err[0] >= 0)
+            (void)close(err[0]);
         svc->state = SERVICE_FAILED;
         slop_log("slopinit: %s: fork failed (errno %d)\n", svc->name, errno);
         return -1;

@@ -249,8 +249,14 @@ static int parse_unit(struct service *svc, const char *path,
             }
             (void)snprintf(svc->workdir, sizeof svc->workdir, "%s", value);
         } else if (strcmp(key, "console") == 0) {
-            if (saw_console++ || parse_bool(value, &svc->console) != 0) {
-                set_error(table, "%s:%d: console must be yes or no",
+            if (saw_console++) {
+                set_error(table, "%s:%d: duplicate console", path, line_number);
+                return -1;
+            }
+            if (strcmp(value, "interactive") == 0) {
+                svc->console = SERVICE_CONSOLE_INTERACTIVE;
+            } else if (parse_bool(value, &svc->console) != 0) {
+                set_error(table, "%s:%d: console must be yes, no or interactive",
                           path, line_number);
                 return -1;
             }
@@ -276,6 +282,12 @@ static int parse_unit(struct service *svc, const char *path,
 
     if (!saw_exec) {
         set_error(table, "%s: exec is required", path);
+        return -1;
+    }
+    if (svc->type == SERVICE_ONESHOT && svc->console == SERVICE_CONSOLE_INTERACTIVE) {
+        /* Boot waits for a oneshot; an interactive one would hold PID 1 there. */
+        set_error(table, "%s: console = interactive is only valid for simple services",
+                  path);
         return -1;
     }
     if (svc->type == SERVICE_ONESHOT) {

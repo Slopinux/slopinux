@@ -30,8 +30,10 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
 
 Sequence: firmware → bootloader → kernel → `/init` (PID 1, slopinit) → mount `/proc` `/sys`
 `/dev` `/run` `/tmp` → open `/dev/console` and set the environment → start enabled units in
-`after`/`requires` order → sloplogd receives service output → Slopsh or login
-(after the Phase 1 self-test image).
+`after`/`requires` order → sloplogd receives service output → Slopsh or login. Today
+`make run` boots the self-test image, and `make run-slopsh` boots an image whose `shell`
+unit (`console = interactive`, D-025) gives a Slopsh prompt on the console; login comes
+in Stage 6.
 `slopctl` controls services and shutdown at runtime; `sloplog` queries the volatile
 journal.
 
@@ -147,14 +149,16 @@ Common conventions every component follows. Expanded as components appear.
 - **Options:** short options `-x`; `--` ends options; `--help` prints usage and exits 0.
 - **Environment:** `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, `PWD` set by slopinit/login.
 - **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
-  `#` comments. One documented parser in sloplibc used by every component.
+  `#` comments. Target: one documented parser in sloplibc used by every component. Not
+  built yet; today slopinit parses its own unit files (`slopinit/service.c`).
 - **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
   timestamp, pid, service name and stream. `sloplog` queries `/run/slop/logq.sock` and
   supports service filtering, the last N records and follow mode. `sloplogd` is an
-  ordinary service; if it is absent or dies, PID 1 keeps a bounded buffer, writes to the
-  console and never blocks. The journal is volatile until a disk image exists (D-019).
+  ordinary service; if it is absent or dies, PID 1 never blocks: it queues up to 64 KiB
+  of records, drops and counts the rest, and still echoes the output of `console = yes`
+  units to the console. The journal is volatile until a disk image exists (D-019).
 - **Process conventions:** programs never assume fds 0–2 are open (slopinit guarantees them
   for its children; others check). Children inherit only intended fds (`O_CLOEXEC` by
   default). `SIGTERM` means clean shutdown; `SIGHUP` means reload config for daemons.
@@ -169,7 +173,10 @@ Common conventions every component follows. Expanded as components appear.
   link through PID 1, which validates the target. Keys: `description`, `exec`, repeated
   `arg`, `type = simple|oneshot`, `restart = no|on-failure|always` (`oneshot` accepts
   only `no`), `restart_delay` (seconds), `stop_timeout` (seconds), `start_timeout`
-  (seconds; oneshot default 30, `0` disables), `working_dir`, `console = yes|no`,
+  (seconds; oneshot only, default 30, `0` disables), `workdir` (absolute path),
+  `console = yes|no|interactive` (`interactive`: the console's tty is the service's
+  stdin/stdout/stderr and controlling terminal, output is not journaled; simple units
+  only, D-025),
   `after` and `requires` (space-separated names). `after` orders startup; `requires`
   also gates it.
   PID 1 starts enabled units in topological order, treats a `oneshot` as started when it
@@ -208,8 +215,9 @@ Common conventions every component follows. Expanded as components appear.
 
 ## 8. Build system
 
-GNU make drives the build; Python 3 is used for helper scripts (audit, initramfs,
-QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages need them:
+GNU make drives the build; Python 3 is used for helper scripts (ELF audit, newc writer,
+kernel-version reader, several test drivers) and POSIX sh for wrappers and the QEMU
+runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 
 | Target | Does | Stage |
 |---|---|---|
@@ -229,12 +237,17 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
 | `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal | 3 |
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
-| `make run` | Boot the Stage 3 image in QEMU interactively | 3 |
+| `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
+| `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` | Host tests for the journal forwarder, the newc writer and the QEMU runner (part of `make check`) | 3 |
+| `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
+| `make run` | Boot the Stage 3 self-test image in QEMU interactively | 3 |
+| `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
 | `make run-slophello` | Boot the Stage 1 image interactively | 1 |
 | `make run-test` | Boot the slophello image and check the serial result | 1 |
 | `make run-test-libc` | Boot the sloplibc test suite as `/init` in QEMU | 2 |
 | `make run-test-libc-ubsan` | Boot the UBSan trap build of the test suite as `/init` in QEMU | 2 |
-| `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` | Boot slopinit and check service, journal, poweroff/reboot and signal paths | 3 |
+| `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` / `-nolog` | Boot slopinit and check service, journal, poweroff/reboot, signal and no-journal paths | 3 |
+| `make run-test-slopsh` | Drive the `run-slopsh` image over the serial console: prompt, command, Ctrl-C and restart, `slopctl poweroff` | 5 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
 | `make image` | Bootable disk image | 9 |
 | `make iso` | Bootable ISO | 9 |
@@ -249,12 +262,13 @@ binaries; `build/bin/slophello` is the first runtime binary; `make initramfs` wr
 uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/init`.
 Stage 3 adds `slopinit`, `slopctl`, `sloplogd` and `sloplog`; Stage 4 adds the
 multi-call `slopbox` (filesystem, text, system, process, disk and kernel-log commands)
-and command symlinks in `/bin`. `scripts/make-slopinit-initramfs.sh`
+and command symlinks in `/bin`; Stage 5 adds `slopsh` and the interactive
+`slopsh-initramfs.cpio` image. `scripts/make-slopinit-initramfs.sh`
 assembles the test root filesystem; the device node `/dev/console` is written directly by
 `scripts/mkcpio.py`, so the build does not need root. `scripts/run-qemu.sh` boots an archive and writes
 `build/reports/qemu-test-*.txt`. `make check` runs the host suites (each writes a report),
 builds twice through `scripts/tests/repro-test.sh` with different `BUILD=` directories and
-compares every runtime/test binary and all eight initramfs archives byte for byte.
+compares every runtime/test binary and all nine initramfs archives byte for byte.
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
@@ -272,7 +286,7 @@ compares every runtime/test binary and all eight initramfs archives byte for byt
 - Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
   inputs, and `scripts/mkcpio.py` writing sorted newc entries with fixed inode order,
   mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0. `make check` builds twice into
-  different `BUILD=` directories and requires every compared binary and all eight
+  different `BUILD=` directories and requires every compared binary and all nine
   initramfs archives to be byte-identical.
 
 ## 9. Security model
@@ -314,7 +328,9 @@ sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  sloppkg/  slopcrypto/  slopnet/  sloplog/
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
-config/      files installed into the image's /etc (Stage 3 test units under config/slop/services/)
+config/      files installed into the image's /etc: unit sets under config/slop/ (services/
+             for the self-test images, services-nolog/ without sloplogd,
+             services-shell/ for make run-slopsh)
 assets/      project artwork (logo SVGs and the avatar PNG); never part of an image
 build/       all build output (ignored)
 ```

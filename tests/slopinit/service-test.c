@@ -50,7 +50,8 @@ static void clear_tree(void)
         AVAILABLE "/alpha.conf", AVAILABLE "/beta.conf", AVAILABLE "/gamma.conf",
         AVAILABLE "/bad.conf", AVAILABLE "/cycle-a.conf", AVAILABLE "/cycle-b.conf",
         AVAILABLE "/missing.conf", AVAILABLE "/oneshot-restart.conf",
-        AVAILABLE "/simple-timeout.conf", ENABLED "/alpha.conf", ENABLED "/beta.conf", ENABLED "/gamma.conf"
+        AVAILABLE "/simple-timeout.conf", AVAILABLE "/oneshot-console.conf",
+        AVAILABLE "/bad-console.conf", ENABLED "/alpha.conf", ENABLED "/beta.conf", ENABLED "/gamma.conf"
     };
     size_t i;
 
@@ -183,16 +184,23 @@ static void test_disabled_and_invalid(void)
                "exec = /bin/simple\n"
                "type = simple\n"
                "start_timeout = 1\n");
+    write_text(AVAILABLE "/oneshot-console.conf",
+               "exec = /bin/oneshot\n"
+               "type = oneshot\n"
+               "console = interactive\n");
+    write_text(AVAILABLE "/bad-console.conf",
+               "exec = /bin/simple\n"
+               "console = maybe\n");
     link_unit("alpha");
 
     count = service_load(&table, AVAILABLE, ENABLED);
-    check(count == 6, "all available units load, even invalid ones");
+    check(count == 8, "all available units load, even invalid ones");
     {
         int order[SLOP_MAX_SERVICES];
 
         (void)service_order(&table, order, SLOP_MAX_SERVICES);
     }
-    check(table.errors >= 4, "invalid units are reported");
+    check(table.errors >= 6, "invalid units are reported");
     index = service_find(&table, "alpha");
     check(index >= 0 && table.services[index].enabled == 1, "alpha enabled");
     index = service_find(&table, "gamma");
@@ -209,6 +217,12 @@ static void test_disabled_and_invalid(void)
     index = service_find(&table, "simple-timeout");
     check(index >= 0 && table.services[index].config_error == 1,
           "start_timeout on a simple unit is invalid");
+    index = service_find(&table, "oneshot-console");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "console=interactive on a oneshot is invalid");
+    index = service_find(&table, "bad-console");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "an unknown console value is invalid");
 
     /* A broken enabled link must not enable the unit. */
     clear_tree();
@@ -245,6 +259,24 @@ static void test_disabled_and_invalid(void)
     }
 }
 
+static void test_interactive_console(void)
+{
+    struct service_table table;
+    int index;
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/gamma.conf",
+               "exec = /bin/slopsh\n"
+               "restart = always\n"
+               "console = interactive\n");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    index = service_find(&table, "gamma");
+    check(index >= 0 && table.services[index].console == SERVICE_CONSOLE_INTERACTIVE &&
+              table.services[index].config_error == 0 && table.errors == 0,
+          "console=interactive is parsed for a simple unit");
+}
+
 static void test_missing_directories(void)
 {
     struct service_table table;
@@ -269,6 +301,7 @@ int main(void)
 {
     test_valid_units();
     test_disabled_and_invalid();
+    test_interactive_console();
     test_missing_directories();
     test_state_names();
     clear_tree();

@@ -49,7 +49,7 @@ Original startup code (`_start`, argv/envp/auxv parsing), syscall layer, and the
 functions, each with unit and error-path tests run on the host and inside QEMU:
 
 - **Memory:** `memcpy` `memmove` `memset` `memcmp` `malloc` `calloc` `realloc` `free`
-  (allocator on `mmap`/`brk`)
+  (allocator on `brk`, D-013)
 - **Strings:** `strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr` `strstr` `strtok`
 - **Standard I/O:** `printf` `fprintf` `snprintf` `sprintf` `puts` `putchar` `getchar`
   `fopen` `fclose` `fread` `fwrite`
@@ -104,7 +104,8 @@ Follow-up from the Stage 1 review (PR #2), Stage 2 #7 (resolved 2026-12-03: defa
   pinned one, record the choice in D-010, and make the "kernel not found" message name
   `KERNEL=`.
 
-## Stage 3 — slopinit  *(current from 2026-12-03)*
+## Stage 3 — slopinit  *(all criteria met 2026-12-03, evidence in STATUS.md; later
+follow-ups are in STATUS.md Next tasks)*
 
 PID 1: mount `/proc`, `/sys`, `/dev` (devtmpfs), `/run`; environment; supervise services
 described by plain configuration files; reap orphans; handle signals; clean shutdown and
@@ -112,9 +113,10 @@ reboot. A separate journal daemon collects service output; a small client manage
 The architecture and the owner's scope decisions are recorded in D-019.
 
 Before slopinit, from the Stage 1 review (PR #2): the initramfs must provide its own
-`/dev/console` (character device 5:1). Today it holds only `/init`; the console most likely
-comes from the kernel's built-in initramfs, which a project-built kernel may not have, and
-without it PID 1 starts with no fds 0–2. GNU cpio cannot archive a device node without
+`/dev/console` (character device 5:1). At the time it held only `/init`; the console most
+likely came from the kernel's built-in initramfs, which a project-built kernel may not
+have, and without it PID 1 starts with no fds 0–2. Resolved 2026-12-03 (Stage 3 #2,
+D-020). GNU cpio cannot archive a device node without
 creating it on disk (needs root), so this needs an original newc writer (D-011 lists that
 option). `initramfs-test` checks the node, and slopinit guarantees fds 0–2 to its children
 (ARCHITECTURE.md §6).
@@ -133,7 +135,7 @@ item and is never reused or renumbered.
 | 7 | Oneshot start timeout: a oneshot that never exits blocks PID 1 (no signals, no `slopctl`) until it ends; add a per-unit timeout after which it is killed and marked failed | done 2026-12-03: `start_timeout` (default 30 s, 0 disables), QEMU hang test |
 | 8 | Keep draining other services' stdout/stderr while PID 1 waits for a oneshot, so a busy service does not stall on a full pipe | done 2026-12-03: `drain_all_outputs`, QEMU chatter test |
 | 9 | Count the remainder of a half-sent journal record, dropped when the `sloplogd` connection dies, in the "records lost" note | done 2026-12-03: `logfwd_drop` on partial reconnect |
-| 10 | `sloplog-test` fails when the build path makes its Unix socket path longer than 108 bytes; use a short socket path independent of the checkout location | done 2026-12-03: `/tmp` temp directory |
+| 10 | `sloplog-test` fails when the build path makes its Unix socket path longer than 108 bytes; use a short socket path independent of the checkout location | done 2026-12-03: short relative path `build/s` under the checkout (a `/tmp` directory was tried first and replaced after review) |
 
 Acceptance criteria:
 
@@ -158,7 +160,7 @@ Acceptance criteria:
    Every runtime and test binary passes the ELF audit; `make check` and `make run-tests`
    pass and report evidence in STATUS.md.
 
-## Stage 4 — slopbox  *(current from 2026-12-03; Stage 3 follow-ups remain open)*
+## Stage 4 — slopbox  *(all criteria met 2026-12-03, evidence in STATUS.md)*
 
 A multi-call binary providing the filesystem, text and system-information commands from
 docs/VISION.md. Commands are ordinary Slopinux programs: no shell, no third-party code,
@@ -194,12 +196,18 @@ Acceptance criteria for this stage:
 The native shell grows in reviewable phases; each phase includes tests and an
 implementation report before the next phase. See [the language and phase report](SLOPSH.md).
 
+*Measurable acceptance criteria for Stage 5 have not been written yet. The rule at the
+top of this file requires them before the stage can be called complete; they are to be
+agreed with the owner.*
+
 1. **Minimal shell:** audited executable, prompt, lexer and command-list parser,
    argument quoting and expansion, environment, streams, status and shebangs.
 2. **Unix shell:** text pipes, ordered redirections, globbing, command
    substitution, functions, conditions, loops, here-documents, subshells,
    signals and job control. Add a scripted QEMU terminal session before
-   changing the default boot target to a Slopsh prompt.
+   changing the default boot target to a Slopsh prompt. (The scripted session
+   exists since 2026-12-03: `make run-test-slopsh` drives `make run-slopsh`'s
+   image, D-025. `make run` still boots the self-test image.)
 3. **Modern scripting:** local typed values, arrays and maps, functions and
    control flow, structured errors, argv-based process API and the small native
    filesystem, process, system and JSON library.

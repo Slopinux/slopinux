@@ -1,8 +1,12 @@
 # Slopsh language version 1
 
 Slopsh is the native shell for Slopinux. `make slopsh` builds and audits
-`build/bin/slopsh`. The slopinit test image installs it as `/bin/slopsh` and sets
-`SHELL` to that path. The default boot still runs the system self-tests.
+`build/bin/slopsh`. The slopinit images install it as `/bin/slopsh` and set
+`SHELL` to that path. `make run` still runs the system self-tests; `make run-slopsh`
+boots an image whose `shell` unit puts a Slopsh prompt on the console (D-025). There,
+Ctrl-C ends the shell together with the running command (Slopsh has no signal
+handling yet) and slopinit starts a fresh prompt a second later; `slopctl poweroff`
+ends the VM.
 
 ```sh
 build/bin/slopsh -c 'name="Slopinux"; /bin/printf "Hello, %s\n" "$name"'
