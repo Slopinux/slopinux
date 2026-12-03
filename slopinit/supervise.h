@@ -1,0 +1,44 @@
+#ifndef SLOPINIT_SUPERVISE_H
+#define SLOPINIT_SUPERVISE_H
+
+#include "service.h"
+
+/* Start a unit. With wait_oneshot, a oneshot is waited for before returning. */
+int supervise_start(struct service_table *table, struct service *svc,
+                    int wait_oneshot);
+
+/* Start a unit by index, first starting its required units recursively. */
+int supervise_start_unit(struct service_table *table, int index,
+                         int with_requires);
+
+/* Start every enabled unit in the supplied topological order. Returns the number of
+ * units that could not start. */
+int supervise_start_enabled(struct service_table *table, const int *order,
+                            int count);
+
+/* Request SIGTERM, wait up to stop_timeout, then SIGKILL. Returns 0 when the process
+ * is gone. The caller is responsible for dependent units. */
+int supervise_stop(struct service_table *table, struct service *svc);
+
+/* Stop a unit and every unit that requires it, in reverse dependency order. */
+int supervise_stop_unit(struct service_table *table, int index);
+
+/* Stop all units in reverse topological order for shutdown. */
+void supervise_stop_all(struct service_table *table, const int *order, int count);
+
+/* Reap every child and update known units; unknown children are logged as orphans. */
+void supervise_reap(struct service_table *table, int shutting_down);
+
+/* Drain both output pipes of a unit. */
+void supervise_read(struct service *svc);
+
+/* Emit buffered partial lines and close the pipes after the child exits. */
+void supervise_close_output(struct service *svc);
+
+/* Start units whose restart timer expired. */
+void supervise_timers(struct service_table *table, int shutting_down);
+
+/* True when the unit completed successfully or is running (for requires). */
+int supervise_satisfies(const struct service *svc);
+
+#endif

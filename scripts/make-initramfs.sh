@@ -16,6 +16,7 @@ fi
 binary=$1
 archive=$2
 rootfs=$3
+python=${PYTHON:-python3}
 
 case "$rootfs" in
     ""|"/"|"."|"..")
@@ -44,21 +45,16 @@ if [ ! -f "$binary" ]; then
 fi
 
 work="$archive.tmp.$$"
-list="$work.list"
-sorted="$work.sorted"
-trap 'rm -rf "$work" "$list" "$sorted"' 0
+trap 'rm -f "$work"' 0
 
 rm -rf "$rootfs"
 mkdir -p "$rootfs"
 cp "$binary" "$rootfs/init"
 chmod 0755 "$rootfs" "$rootfs/init"
+# mtimes are written by mkcpio from SOURCE_DATE_EPOCH; touch keeps the staging tree
+# reproducible for humans and for the writer's own tests.
 find "$rootfs" -exec touch -d "@${SOURCE_DATE_EPOCH:-0}" {} +
 
-# Check every stage: a failing find or sort must not leave a valid-looking archive.
-(cd "$rootfs" && find . -print0) >"$list"
-LC_ALL=C sort -z "$list" >"$sorted"
-(cd "$rootfs" && cpio --null -o --format=newc --owner=0:0 --reproducible --quiet) \
-    <"$sorted" >"$work"
+$python "$root/scripts/mkcpio.py" "$rootfs" "$work"
 mv "$work" "$archive"
 trap - 0
-rm -f "$list" "$sorted"

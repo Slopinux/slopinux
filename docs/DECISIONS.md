@@ -192,7 +192,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-011 — Initramfs is an uncompressed newc cpio built by GNU cpio
 
-- **Date:** 2026-12-01 · **Status:** accepted
+- **Date:** 2026-12-01 · **Status:** accepted; writer superseded by D-020 (format unchanged)
 - **Problem:** Stage 1 needs an initramfs the kernel unpacks to `/init`, and ARCHITECTURE §8
   requires reproducible images.
 - **Options:** GNU cpio; an original Python writer; a compressed (gzip) archive.
@@ -641,3 +641,81 @@ one and mark the old one `Superseded by D-NNN`.
   - **Limits:** a within-1-ulp table cannot see internal errors below about half an ulp
     (the pairs' low parts of some constants are not needed for faithful results). Speed
     was not a goal: 0.6-1.4 µs per call (STATUS.md).
+
+## D-019 — slopinit architecture and Stage 3 scope
+
+- **Date:** 2026-12-03 · **Status:** accepted (owner)
+- **Problem:** Stage 2 is complete (#8, transcendental maths, D-018); Stage 3 starts
+  now. Slopinit must be light and fast like runit but offer convenient
+  service management and a journal like systemd, without systemd's monolithic scope or
+  compatibility with any existing init system.
+- **Choices:**
+  - **Ordering:** Stage 3 starts after Stage 2 #8 completed.
+  - **PID 1 does only PID-1 work and supervision:** mounts, console, environment, orphan
+    reaping, `SIGCHLD`/`SIGTERM`/`SIGINT` through `signalfd` plus `poll` (no async signal
+    handlers), service supervision, the control socket, bounded log forwarding and
+    shutdown. It does not store the journal, manage devices, cgroups, D-Bus, targets,
+    socket activation or networking.
+  - **Separate tools:** `slopctl` is the control client. `sloplogd` is a separate journal
+    daemon started and supervised as an ordinary service; `sloplog` queries it. If
+    `sloplogd` is absent or dies, PID 1 keeps console logging and a bounded buffer, and
+    never blocks.
+  - **Units:** one `key = value` file per service. Definitions live in
+    `/etc/slop/services/available/<name>.conf`; an enabled service has a symlink in
+    `/etc/slop/services/enabled/<name>.conf` pointing at `../available/<name>.conf`.
+    `slopctl enable/disable` creates or removes that symlink through PID 1, which validates
+    the target. The format follows the SSI configuration convention.
+  - **First-version scope:** `simple` and `oneshot` service types, `restart =
+    no|on-failure|always` (`oneshot` accepts only `no`), `restart_delay`,
+    `stop_timeout`, `after` and `requires`.
+    `slopctl` offers `list`, `status`, `start`, `stop`, `restart`, `enable`, `disable`,
+    `poweroff` and `reboot`. Readiness notification (`READY=1`), socket activation,
+    targets and `enable --now` are deferred.
+  - **Journal:** a bounded in-memory ring (default 1 MiB) with service, stream, pid and
+    timestamp. `sloplog` supports service filtering, the last N records and follow mode.
+    On-disk persistence waits for a writable disk image (Stage 9). The wire protocol is
+    line-oriented headers plus a raw payload; no binary structures are exposed to other
+    components.
+  - **Security:** control and journal sockets live under `/run/slop/`, mode 0600, owned
+    by root. Services run as root until Stage 6 introduces users. No listener on the
+    network.
+- **Why:** supervision belongs in PID 1 because it already owns child reaping and
+  shutdown; putting it in a second manager would add IPC and a failure mode without
+  reducing PID 1's responsibilities. Moving the journal out keeps PID 1 small and makes
+  the log store restartable and independently testable. Plain text units and protocols
+  are easy to audit and fit the project's SSI conventions. `signalfd` avoids hand-written
+  signal-return assembly and the usual handler races.
+- **Consequences:** there is no systemd compatibility, no cgroups, no per-service
+  supervisor processes and no persistent journal yet. A crashing `sloplogd` loses the
+  current ring; only the bounded in-PID-1 buffer can be replayed after it returns.
+  A service tree is stopped through its process group (`SIGTERM`, then `SIGKILL` after
+  `stop_timeout`), not a cgroup.
+
+## D-020 — Original newc writer replaces GNU cpio for initramfs images
+
+- **Date:** 2026-12-03 · **Status:** accepted.
+- **Problem:** Stage 3 needs an initramfs with directories, regular files, symlinks and a
+  real `/dev/console` device node. Creating a device node on the build host needs root;
+  GNU cpio cannot archive one that does not exist on disk. The Stage 1 review already
+  required `/dev/console` in the initramfs (D-011).
+- **Options:** keep GNU cpio and create device nodes on disk with root; generate a
+  temporary archive with cpio and inject a device header; write an original newc writer.
+- **Choice:** `scripts/mkcpio.py`, a build-time Python writer for the newc format. It
+  walks the staging tree in bytewise sorted order, assigns inode numbers in that order,
+  writes uid/gid 0 and mtimes from `SOURCE_DATE_EPOCH` (default 0), stores symlinks as
+  links, and accepts `--device PATH:MODE:MAJOR:MINOR` for device nodes that never exist
+  on the host. `--list` and `--extract` are used by the tests and skip device creation.
+  `scripts/make-initramfs.sh` (single-binary test images) and
+  `scripts/make-slopinit-initramfs.sh` (Stage 3 image) both use it.
+- **Why:** the writer is small, reproducible, needs no privileges and supports exactly the
+  newc features the kernel's initramfs reader accepts. It also removes the dependency on
+  GNU cpio's archive quirks from the image path. `cpio` is still used by
+  `scripts/tests/analyze-test.sh` to copy the tree into a scratch directory, so it stays a
+  build-time dependency.
+- **Evidence:** `scripts/tests/mkcpio-test.py` covers entries, modes, uid/gid, mtimes,
+  symlink targets, virtual device nodes, extraction, bad/duplicate/unsafe device paths,
+  truncated and bad-magic archives, determinism and reproducibility.
+  `scripts/tests/slopinit-initramfs-test.py` checks the real Stage 3 archive (including
+  `/dev/console` 5:1) and `scripts/tests/repro-test.sh` compares all seven archives.
+- **Consequences:** `mkcpio.py` is now part of the build and must be changed with the newc
+  format tests. Compression and ownership policy beyond uid/gid 0 remain deferred.

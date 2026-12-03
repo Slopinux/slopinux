@@ -26,3 +26,32 @@ int open(const char *path, int flags, ...)
     }
     return (int)ret;
 }
+
+int fcntl(int fd, int cmd, ...)
+{
+    va_list ap;
+    int arg = 0;
+    long ret;
+
+    switch (cmd) {
+    case F_GETFD:
+    case F_GETFL:
+        break;
+    case F_SETFD:
+    case F_SETFL:
+    case F_DUPFD:
+        va_start(ap, cmd);
+        arg = va_arg(ap, int);
+        va_end(ap);
+        break;
+    default:
+        errno = EINVAL;
+        return -1;
+    }
+    ret = slop_syscall3(SLOP_SYS_fcntl, (long)fd, (long)cmd, (long)arg);
+    if (slop_syscall_failed(ret)) {
+        errno = (int)-ret;
+        return -1;
+    }
+    return (int)ret;
+}

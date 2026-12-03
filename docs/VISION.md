@@ -56,13 +56,14 @@ and honest about what works.
 | Component | Purpose | Notes |
 |---|---|---|
 | sloplibc | Syscall layer, memory, strings, stdio, malloc, env, errno, time, ctype, maths (exact basics; transcendental functions in three types, D-018) | Clearly marks implemented / partial / unsupported functions. No claim of POSIX/ISO C compliance without tests. |
-| slopinit | PID 1 | Mounts, env, services, supervision, orphan reaping, signals, shutdown/reboot |
+| slopinit | PID 1 | Mounts, env, service supervision, control socket, orphan reaping, signals, shutdown/reboot |
+| sloplog | Journal | `sloplogd` volatile in-memory ring and `sloplog` query client; persistence later |
 | slopbox | Core utilities | Initial set: ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat find grep head tail wc sort uname date env id whoami ps kill df mount umount dmesg |
 | slopshell | Shell | Parsing, env vars, pipes, `<` `>` `>>`, background jobs, exit codes, builtins, `cd`, history, signals, scripts |
 | sloppkg | Package manager | `.slpkg` format, metadata, versions, dependencies, manifests, repositories, building |
 | slopcrypto | Crypto | Hashes (e.g. SHA-256), signatures (e.g. Ed25519), kernel randomness (`getrandom`) |
 | slopnet | Networking tools | Uses kernel interfaces (netlink, sockets) |
-| Later | sloplog, slopservice, slopuser, slopconf, slopinstaller, slopupdate, sloptest | Only after the core is working |
+| Later | slopservice, slopuser, slopconf, slopinstaller, slopupdate, sloptest | Only after the core is working |
 
 Network package downloads over TLS would need an original TLS implementation; this is a
 far-future item, not part of the secondary goals. Repositories initially work over local or

@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Inspect the Stage 3 initramfs (Stage 3 #2/#6): entries, modes, device, symlinks."""
+
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+MKCPIO = ROOT / "scripts" / "mkcpio.py"
+BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
+WORK = BUILD / "test" / "slopinit-initramfs"
+failures = 0
+checks = 0
+
+
+def check(name, condition, detail=""):
+    global failures, checks
+    checks += 1
+    if condition:
+        print(f"slopinit-initramfs-test: PASS: {name}")
+    else:
+        failures += 1
+        print(f"slopinit-initramfs-test: FAIL: {name}{': ' + detail if detail else ''}",
+              file=sys.stderr)
+
+
+def list_archive(archive):
+    result = subprocess.run([sys.executable, str(MKCPIO), "--list", str(archive)],
+                            capture_output=True, cwd=ROOT)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.decode(errors="replace"))
+    entries = {}
+    for line in result.stdout.decode().splitlines():
+        fields = line.split("\t")
+        if len(fields) != 9:
+            raise RuntimeError(f"bad list line: {line!r}")
+        entries[fields[0]] = {
+            "mode": fields[1],
+            "uid": fields[2],
+            "gid": fields[3],
+            "mtime": fields[4],
+            "size": fields[5],
+            "rdev_major": fields[6],
+            "rdev_minor": fields[7],
+            "target": fields[8],
+        }
+    return entries
+
+
+def main():
+    if len(sys.argv) != 4:
+        print("usage: slopinit-initramfs-test.py ARCHIVE INIT_BINARY CONFIG_DIR",
+              file=sys.stderr)
+        return 2
+    archive = Path(sys.argv[1])
+    init_binary = Path(sys.argv[2])
+    config = Path(sys.argv[3])
+    if not archive.is_file():
+        print(f"slopinit-initramfs-test: FAIL: missing {archive}", file=sys.stderr)
+        return 1
+    entries = list_archive(archive)
+
+    expected = {
+        ".", "init", "bin", "dev", "etc", "proc", "run", "sys", "tmp",
+        "bin/slopctl", "bin/sloplogd", "bin/sloplog",
+        "bin/slopinit-selftest", "bin/slopinit-test-service",
+        "etc/slop", "etc/slop/services",
+        "etc/slop/services/available", "etc/slop/services/enabled",
+        "dev/console",
+    }
+    for path in (config / "available").glob("*.conf"):
+        expected.add(f"etc/slop/services/available/{path.name}")
+    for path in (config / "enabled").iterdir():
+        if path.name.endswith(".conf"):
+            expected.add(f"etc/slop/services/enabled/{path.name}")
+
+    check("archive has no unexpected entries", set(entries) <= expected,
+          str(sorted(set(entries) - expected)))
+    check("archive has every expected entry", expected <= set(entries),
+          str(sorted(expected - set(entries))))
+
+    check("root directory entry", entries.get(".", {}).get("mode") == "40755")
+    check("init is executable", entries.get("init", {}).get("mode") == "100755")
+    check("tmp is world-writable", entries.get("tmp", {}).get("mode") == "41777")
+    for name in ("bin/slopctl", "bin/sloplogd", "bin/sloplog",
+                 "bin/slopinit-selftest", "bin/slopinit-test-service"):
+        check(f"{name} is executable", entries.get(name, {}).get("mode") == "100755")
+    check("all entries have uid/gid 0",
+          all(e["uid"] == "0" and e["gid"] == "0" for e in entries.values()))
+    check("all entries have a fixed mtime",
+          all(e["mtime"] == "0" for e in entries.values()))
+
+    console = entries.get("dev/console", {})
+    check("dev/console is a 5:1 character device",
+          console.get("mode") == "20600" and console.get("rdev_major") == "5" and
+          console.get("rdev_minor") == "1", str(console))
+
+    for path in (config / "enabled").iterdir():
+        if not path.name.endswith(".conf"):
+            continue
+        name = f"etc/slop/services/enabled/{path.name}"
+        check(f"{name} is a symlink", entries.get(name, {}).get("mode") == "120777")
+        check(f"{name} target", entries.get(name, {}).get("target") ==
+              f"../available/{path.name}", str(entries.get(name)))
+
+    shutil.rmtree(WORK, ignore_errors=True)
+    WORK.mkdir(parents=True)
+    result = subprocess.run([sys.executable, str(MKCPIO), "--extract", str(archive),
+                             str(WORK)], capture_output=True, cwd=ROOT)
+    check("archive extracts", result.returncode == 0,
+          result.stderr.decode(errors="replace"))
+    if result.returncode == 0:
+        check("extracted /init matches slopinit",
+              (WORK / "init").read_bytes() == init_binary.read_bytes())
+        check("extracted /bin/slopctl exists", (WORK / "bin/slopctl").is_file())
+        check("device node is not created on the host",
+              not os.path.lexists(WORK / "dev/console"))
+
+    reports = BUILD / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    report = reports / f"slopinit-initramfs-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{os.getpid()}.txt"
+    report.write_text(
+        "test: slopinit initramfs contents\n"
+        f"when: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n"
+        f"checks: {checks}\n"
+        f"result: {'FAIL' if failures else 'PASS'}\n"
+    )
+    if failures:
+        print(f"slopinit-initramfs-test: FAIL ({failures} of {checks} checks); "
+              f"report: {report}", file=sys.stderr)
+        return 1
+    print(f"slopinit-initramfs-test: PASS ({checks} checks); report: {report}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"slopinit-initramfs-test: FAIL: {exc}", file=sys.stderr)
+        sys.exit(1)

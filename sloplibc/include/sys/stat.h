@@ -79,4 +79,19 @@ int stat(const char *path, struct stat *buf);
 int fstat(int fd, struct stat *buf);
 int lstat(const char *path, struct stat *buf);
 
+int mkdir(const char *path, mode_t mode);
+int mknod(const char *path, mode_t mode, dev_t dev);
+int chmod(const char *path, mode_t mode);
+
+/* Linux dev_t encoding (major(7), makedev(3)). */
+#define SLOP_DEV_MAJOR(dev) \
+    ((unsigned int)(((dev) >> 8) & 0xfffU) | (unsigned int)(((dev) >> 32) & ~0xfffU))
+#define SLOP_DEV_MINOR(dev) \
+    ((unsigned int)((dev) & 0xffU) | (unsigned int)(((dev) >> 12) & ~0xffU))
+#define makedev(major, minor) \
+    ((dev_t)((((unsigned long)(major) & 0xfffUL) << 8) | \
+             ((unsigned long)(minor) & 0xffUL) | \
+             (((unsigned long)(major) & ~0xfffUL) << 32) | \
+             (((unsigned long)(minor) & ~0xffUL) << 12)))
+
 #endif

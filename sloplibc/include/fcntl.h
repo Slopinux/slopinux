@@ -21,10 +21,21 @@
 #define O_NOFOLLOW  0400000
 #define O_CLOEXEC   02000000
 
+/* fcntl(2) commands used by the build. */
+#define F_DUPFD 0
+#define F_GETFD 1
+#define F_SETFD 2
+#define F_GETFL 3
+#define F_SETFL 4
+#define FD_CLOEXEC 1
+
 /*
  * Open `path`. A third argument (mode_t) is read only when `flags` contains O_CREAT.
  * Returns a file descriptor, or -1 with errno set.
  */
 int open(const char *path, int flags, ...);
+
+/* fcntl(2); the third argument is an int for every command Slopinux uses. */
+int fcntl(int fd, int cmd, ...);
 
 #endif

@@ -104,18 +104,58 @@ Follow-up from the Stage 1 review (PR #2), Stage 2 #7 (resolved 2026-12-03: defa
   pinned one, record the choice in D-010, and make the "kernel not found" message name
   `KERNEL=`.
 
-## Stage 3 — slopinit
+## Stage 3 — slopinit  *(current from 2026-12-03)*
 
-PID 1: mount `/proc`, `/sys`, `/dev` (devtmpfs), `/run`; environment; start a configured
-program; reap orphans; handle signals; clean shutdown and reboot.
+PID 1: mount `/proc`, `/sys`, `/dev` (devtmpfs), `/run`; environment; supervise services
+described by plain configuration files; reap orphans; handle signals; clean shutdown and
+reboot. A separate journal daemon collects service output; a small client manages services.
+The architecture and the owner's scope decisions are recorded in D-019.
 
 Before slopinit, from the Stage 1 review (PR #2): the initramfs must provide its own
 `/dev/console` (character device 5:1). Today it holds only `/init`; the console most likely
 comes from the kernel's built-in initramfs, which a project-built kernel may not have, and
 without it PID 1 starts with no fds 0–2. GNU cpio cannot archive a device node without
-creating it on disk (needs root), so this probably needs an original newc writer (D-011
-lists that option). `initramfs-test` checks the node, and slopinit guarantees fds 0–2 to
-its children (ARCHITECTURE.md §6).
+creating it on disk (needs root), so this needs an original newc writer (D-011 lists that
+option). `initramfs-test` checks the node, and slopinit guarantees fds 0–2 to its children
+(ARCHITECTURE.md §6).
+
+Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 3 #N`; a number names one
+item and is never reused or renumbered.
+
+| # | Item | State |
+|---|---|---|
+| 1 | sloplibc process, signal, filesystem, socket and poll APIs, with tests | done 2026-12-03 |
+| 2 | Original newc writer with directories, symlinks and device nodes; `/dev/console` | done 2026-12-03 (D-020) |
+| 3 | `slopinit` PID 1: mounts, console, environment, orphan reaping, signals, shutdown/poweroff/reboot | done 2026-12-03 |
+| 4 | Service manager and `slopctl`: `key = value` units, `available/` + `enabled/`, `after`/`requires`, restart policy, start/stop/status | done 2026-12-03 |
+| 5 | Journal: `sloplogd` (in-memory ring) and `sloplog` (filter, last N, follow), fed by slopinit | done 2026-12-03; QEMU fallback/follow follow-ups |
+| 6 | Integration/system tests in QEMU, fault injection, ELF audit, reproducibility, docs | done 2026-12-03 |
+| 7 | Oneshot start timeout: a oneshot that never exits blocks PID 1 (no signals, no `slopctl`) until it ends; add a per-unit timeout after which it is killed and marked failed | open (PR #14 review) |
+| 8 | Keep draining other services' stdout/stderr while PID 1 waits for a oneshot, so a busy service does not stall on a full pipe | open (PR #14 review) |
+| 9 | Count the remainder of a half-sent journal record, dropped when the `sloplogd` connection dies, in the "records lost" note | open (PR #14 review) |
+| 10 | `sloplog-test` fails when the build path makes its Unix socket path longer than 108 bytes; use a short socket path independent of the checkout location | open (PR #14 review) |
+
+Acceptance criteria:
+
+1. `slopinit` runs as `/init` in QEMU, mounts `/proc`, `/sys`, `/dev` and `/run`, opens
+   `/dev/console` for fds 0–2, and sets the documented environment. The test observes each
+   mount and the environment from inside the booted system.
+2. Enabled services start in `after`/`requires` order. `oneshot` services are waited for;
+   `simple` services are supervised. A service that exits is restarted according to its
+   policy; a service that ignores `SIGTERM` is killed after `stop_timeout`.
+3. `slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot` works against the
+   running PID 1. `enable`/`disable` create or remove the symlink under
+   `/etc/slop/services/enabled/`; the target is validated.
+4. `sloplogd` records service stdout/stderr with service, stream, pid and timestamp.
+   `sloplog -u NAME`, `sloplog -n N` and `sloplog -f` work. The ring is bounded; when
+   `sloplogd` is not running, PID 1 neither blocks nor loses console output.
+5. Broken units, a dependency cycle, a missing executable and a service that ignores
+   `SIGTERM` are reported without ending PID 1. Orphans are reaped (no zombies).
+6. `slopctl poweroff` and `slopctl reboot` shut services down in reverse order and end the
+   QEMU run cleanly; `SIGTERM`/`SIGINT` do the same.
+7. The initramfs contains `/dev/console` (5:1), all binaries and units; it is reproducible.
+   Every runtime and test binary passes the ELF audit; `make check` and `make run-tests`
+   pass and report evidence in STATUS.md.
 
 ## Stage 4 — slopbox
 

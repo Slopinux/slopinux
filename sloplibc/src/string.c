@@ -1,4 +1,5 @@
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 void *memcpy(void *dest, const void *src, size_t count)
@@ -53,6 +54,19 @@ int memcmp(const void *left, const void *right, size_t count)
             return (int)a[i] - (int)b[i];
     }
     return 0;
+}
+
+void *memchr(const void *s, int c, size_t count)
+{
+    const unsigned char *p = s;
+    unsigned char byte = (unsigned char)c;
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        if (p[i] == byte)
+            return (void *)(p + i);
+    }
+    return NULL;
 }
 
 /*
@@ -196,4 +210,55 @@ char *strtok(char *str, const char *delim)
         next = str + 1;
     }
     return token;
+}
+
+/*
+ * Reentrant strtok. `saveptr` keeps the position between calls; it must point at a
+ * char * that the caller owns and that is not changed while the token stream is in use.
+ */
+char *strtok_r(char *str, const char *delim, char **saveptr)
+{
+    char *token;
+
+    if (saveptr == NULL)
+        return NULL;
+    if (str == NULL)
+        str = *saveptr;
+    if (str == NULL) {
+        *saveptr = NULL;
+        return NULL;
+    }
+
+    while (*str != '\0' && in_set(*str, delim))
+        str++;
+    if (*str == '\0') {
+        *saveptr = NULL;
+        return NULL;
+    }
+
+    token = str;
+    while (*str != '\0' && !in_set(*str, delim))
+        str++;
+    if (*str == '\0') {
+        *saveptr = NULL;
+    } else {
+        *str = '\0';
+        *saveptr = str + 1;
+    }
+    return token;
+}
+
+char *strdup(const char *s)
+{
+    size_t len;
+    char *copy;
+
+    if (s == NULL)
+        return NULL;
+    len = strlen(s) + 1;
+    copy = malloc(len);
+    if (copy == NULL)
+        return NULL;
+    memcpy(copy, s, len);
+    return copy;
 }

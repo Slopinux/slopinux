@@ -12,6 +12,7 @@ typedef long time_t;
 typedef long blksize_t;
 typedef long blkcnt_t;
 typedef int pid_t;
+typedef unsigned int socklen_t;
 typedef unsigned int mode_t;
 typedef unsigned int uid_t;
 typedef unsigned int gid_t;

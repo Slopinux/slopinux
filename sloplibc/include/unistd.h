@@ -22,6 +22,21 @@ ssize_t write(int fd, const void *buf, size_t count);
 int close(int fd);
 off_t lseek(int fd, off_t offset, int whence);
 int unlink(const char *path);
+int chdir(const char *path);
+int rmdir(const char *path);
+int symlink(const char *target, const char *linkpath);
+ssize_t readlink(const char *path, char *buf, size_t bufsiz);
+mode_t umask(mode_t mask);
+void sync(void);
+
+/* Process control (D-019). execve does not search PATH; use an absolute path. */
+pid_t fork(void);
+int execve(const char *path, char *const argv[], char *const envp[]);
+int dup2(int oldfd, int newfd);
+int pipe(int pipefd[2]);
+int pipe2(int pipefd[2], int flags);
+pid_t setsid(void);
+int setpgid(pid_t pid, pid_t pgid);
 
 /* Sleep for the given seconds; returns the seconds left if a signal interrupted it. */
 unsigned int sleep(unsigned int seconds);

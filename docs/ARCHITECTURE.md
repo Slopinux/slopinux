@@ -8,8 +8,8 @@ verify them in the stage noted and then remove the marker.
 ```
  ┌──────────────────────────────────────────────┐
  │ Slopinux userspace (all original code)        │
- │  slopinit · slopshell · slopbox · sloppkg ·   │
- │  slopnet · slopcrypto · …                     │
+ │  slopinit · sloplog · slopshell · slopbox ·   │
+ │  sloppkg · slopnet · slopcrypto · …            │
  │  └── sloplibc (C)  /  Rust no_std components  │
  ├──────────────────── syscall ABI ──────────────┤
  │ Linux kernel (stock, only pre-existing part)  │
@@ -28,8 +28,11 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
 - **Stage 9:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —
   to be decided), root filesystem on disk, initramfs optional.
 
-Sequence: firmware → bootloader → kernel → `/init` (PID 1) → mount `/proc` `/sys` `/dev`
-`/run` → environment → services → slopshell or login.
+Sequence: firmware → bootloader → kernel → `/init` (PID 1, slopinit) → mount `/proc` `/sys`
+`/dev` `/run` `/tmp` → open `/dev/console` and set the environment → start enabled units in
+`after`/`requires` order → sloplogd receives service output → slopshell or login (Stage 5).
+`slopctl` controls services and shutdown at runtime; `sloplog` queries the volatile
+journal.
 
 ## 3. Kernel
 
@@ -145,8 +148,12 @@ Common conventions every component follows. Expanded as components appear.
 - **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
   `#` comments. One documented parser in sloplibc used by every component.
 - **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.
-- **Logging:** until sloplog exists, components write to stderr; slopinit forwards service
-  output to the console.
+- **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
+  and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
+  timestamp, pid, service name and stream. `sloplog` queries `/run/slop/logq.sock` and
+  supports service filtering, the last N records and follow mode. `sloplogd` is an
+  ordinary service; if it is absent or dies, PID 1 keeps a bounded buffer, writes to the
+  console and never blocks. The journal is volatile until a disk image exists (D-019).
 - **Process conventions:** programs never assume fds 0–2 are open (slopinit guarantees them
   for its children; others check). Children inherit only intended fds (`O_CLOEXEC` by
   default). `SIGTERM` means clean shutdown; `SIGHUP` means reload config for daemons.
@@ -154,7 +161,23 @@ Common conventions every component follows. Expanded as components appear.
 - **Component communication:** prefer plain mechanisms: exit codes, pipes, files in
   `/run/slop/`, and later Unix-domain sockets with a documented line-based text protocol.
   No custom binary IPC without a DECISIONS.md entry. *To be specified in Stage 6.*
-- **Services and packages:** defined in Stages 6 and 7.
+- **Services (Stage 3):** one unit per file, `key = value`, under
+  `/etc/slop/services/available/<name>.conf`. Every available unit is a definition; a
+  symlink in `/etc/slop/services/enabled/<name>.conf` pointing at
+  `../available/<name>.conf` selects it for boot. `slopctl enable`/`disable` manage that
+  link through PID 1, which validates the target. Keys: `description`, `exec`, repeated
+  `arg`, `type = simple|oneshot`, `restart = no|on-failure|always`, `restart_delay`
+  (seconds), `stop_timeout` (seconds), `working_dir`, `console = yes|no`, `after` and
+  `requires` (space-separated names). `after` orders startup; `requires` also gates it.
+  PID 1 starts enabled units in topological order, treats a `oneshot` as started when it
+  exits 0, restarts according to policy with exponential backoff, and stops a service's
+  process group with SIGTERM then SIGKILL after `stop_timeout`. Readiness notification,
+  socket activation, targets and per-service users are not implemented yet (D-019).
+- **Control protocol:** `/run/slop/control.sock`, Unix stream, mode 0600. One line per
+  request (`LIST`, `STATUS NAME`, `START NAME`, `STOP NAME`, `RESTART NAME`,
+  `ENABLE NAME`, `DISABLE NAME`, `POWEROFF`, `REBOOT`); the response is `OK` plus a body
+  ending in `END`, or `ERR message`. `slopctl` is the client.
+- **Packages:** defined in Stage 7.
 
 ## 7. Filesystem layout (target)
 
@@ -163,11 +186,16 @@ Common conventions every component follows. Expanded as components appear.
 /sbin -> bin
 /lib            reserved (static binaries; nothing required here)
 /etc/slop/      configuration
+/etc/slop/services/available/  unit definitions
+/etc/slop/services/enabled/    boot set (symlinks into available/)
 /etc/localtime  the system time zone (TZif), used when TZ is unset (D-016)
 /usr/share/zoneinfo  TZif zone files, the default TZDIR (D-016)
 /dev            devtmpfs
 /proc /sys      kernel filesystems
 /run            tmpfs, runtime state
+/run/slop/control.sock  slopinit control socket (0600)
+/run/slop/log.sock      sloplogd ingest socket (0600)
+/run/slop/logq.sock     sloplogd query socket (0600)
 /tmp            tmpfs
 /var/lib/slop/  persistent state (package database, …)
 /var/log        logs
@@ -190,11 +218,17 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make libc-test-ubsan` / `make libc-test-ubsan-debug` / `make malloc-debug-ubsan` | Build and audit the libc test suite (default or debug allocator) and the allocator probes with sloplibc built with UBSan traps, D-017 (run by `make check`) | 2 |
 | `make ubsan-trap` / `make ubsan-trap-run` | Build and audit / run the UBSan trap probes (run by `make check`) | 2 |
 | `make math-consts-check` | Regenerate the maths constant tables and compare with the committed file, D-018 (run by `make check`) | 2 |
-| `make initramfs` | Assemble root filesystem into a cpio archive | 1 |
-| `make run` | Boot the image in QEMU interactively | 1 |
-| `make run-test` | Boot in QEMU and run system tests over serial | 1 |
+| `make initramfs` | Assemble the slophello `/init` test image | 1 |
+| `make slopinit-initramfs` | Assemble the Stage 3 image (slopinit, tools, units, `/dev/console`) | 3 |
+| `make slopinit-initramfs-test` | Inspect the Stage 3 archive: entries, modes, device, symlinks | 3 |
+| `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
+| `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal | 3 |
+| `make run` | Boot the Stage 3 image in QEMU interactively | 3 |
+| `make run-slophello` | Boot the Stage 1 image interactively | 1 |
+| `make run-test` | Boot the slophello image and check the serial result | 1 |
 | `make run-test-libc` | Boot the sloplibc test suite as `/init` in QEMU | 2 |
 | `make run-test-libc-ubsan` | Boot the UBSan trap build of the test suite as `/init` in QEMU | 2 |
+| `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` | Boot slopinit and check service, journal, poweroff/reboot and signal paths | 3 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
 | `make image` | Bootable disk image | 9 |
 | `make iso` | Bootable ISO | 9 |
@@ -206,13 +240,14 @@ allocator built in debug mode (`-DSLOP_MALLOC_DEBUG=1`, D-013), used only by tes
 binaries; `build/lib/libsloplibc-ubsan.a` and `build/lib/libsloplibc-ubsan-debug.a` are
 the two allocator variants built with UBSan traps (D-017), also used only by test
 binaries; `build/bin/slophello` is the first runtime binary; `make initramfs` writes an
-uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/init`;
-`scripts/run-qemu.sh` boots it and writes `build/reports/qemu-test-*.txt`. `make check`
-runs the host suites (each writes a report), builds twice through
-`scripts/tests/repro-test.sh` with different `BUILD=` directories and compares the binaries
-(slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug,
-malloc-debug, malloc-debug-ubsan, ubsan-trap) and all
-three initramfs archives byte for byte.
+uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/init`.
+Stage 3 adds `slopinit`, `slopctl`, `sloplogd` and `sloplog`, and
+`scripts/make-slopinit-initramfs.sh` assembles the Stage 3 root filesystem; the device
+node `/dev/console` is written directly by `scripts/mkcpio.py`, so the build does not need
+root. `scripts/run-qemu.sh` boots an archive and writes
+`build/reports/qemu-test-*.txt`. `make check` runs the host suites (each writes a report),
+builds twice through `scripts/tests/repro-test.sh` with different `BUILD=` directories and
+compares every runtime/test binary and all seven initramfs archives byte for byte.
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
@@ -227,11 +262,11 @@ three initramfs archives byte for byte.
 - Stage 0 `make` builds the toolchain probe under `build/bin/`; Stage 1 adds slophello, the
   initramfs and the QEMU runners. `BUILD=` may point at `build/` or a subdirectory of it
   (used by the reproducibility test); anything else is rejected.
-- Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted file
-  lists, initramfs mtimes set to `SOURCE_DATE_EPOCH` (0) before `cpio --reproducible`, and
-  owners fixed at 0. `make check` builds twice into different `BUILD=` directories and
-  requires every compared binary and both initramfs archives (listed above) to be
-  byte-identical.
+- Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
+  inputs, and `scripts/mkcpio.py` writing sorted newc entries with fixed inode order,
+  mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0. `make check` builds twice into
+  different `BUILD=` directories and requires every compared binary and all seven
+  initramfs archives to be byte-identical.
 
 ## 9. Security model
 
@@ -243,8 +278,14 @@ three initramfs archives byte for byte.
 - **Out of scope for now:** physical attacks, kernel vulnerabilities, side channels,
   a malicious build host.
 - **Privilege boundaries:** the kernel enforces them; Slopinux must not weaken them.
-  PID 1 runs as root and stays minimal. Services run as dedicated users once users exist
-  (Stage 6). No setuid binaries except a login/privilege tool with its own decision record.
+  PID 1 runs as root and stays minimal. Services run as root in Stage 3; they move to
+  dedicated users once users exist (Stage 6). No setuid binaries except a login/privilege
+  tool with its own decision record.
+- **Init sockets:** `/run/slop/control.sock`, `/run/slop/log.sock` and
+  `/run/slop/logq.sock` are created mode 0600 under `/run/slop` (0755). The enabled-unit
+  symlink is validated to point at `../available/<name>.conf`; a wrong target is reported
+  and does not enable the unit. Unit files are trusted root-owned input for now; the
+  package manager will own them in Stage 7.
 - **Packages:** sloppkg refuses unsigned or badly signed packages by default; signature is
   checked before any file is extracted; paths in archives are validated (no `..`, absolute
   paths or symlink escapes).
@@ -266,7 +307,7 @@ sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopshell/  slopbox/  sloppkg/  slopcrypto/  slopnet/  sloplog/
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
-config/      files installed into the image's /etc
+config/      files installed into the image's /etc (Stage 3 test units under config/slop/services/)
 assets/      project artwork (logo SVGs and the avatar PNG); never part of an image
 build/       all build output (ignored)
 ```
