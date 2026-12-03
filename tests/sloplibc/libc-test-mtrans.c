@@ -56,6 +56,16 @@ static long double run(const struct mt_case *c, int *n2, long double *out2)
 
     *n2 = 0;
     *out2 = 0.0L;
+    if (c->op >= MT_FIRST_BINARY) {
+        const struct mt_binary_fn *fn = &mt_binary[c->op - MT_FIRST_BINARY];
+        long double b = val(c->b);
+
+        switch (c->type) {
+        case MT_FLOAT: return fn->f((float)a, (float)b);
+        case MT_DOUBLE: return fn->d((double)a, (double)b);
+        default: return fn->l(a, b);
+        }
+    }
     if (c->op >= MT_FIRST_UNARY) {
         const struct mt_unary_fn *fn = &mt_unary[c->op - MT_FIRST_UNARY];
 
@@ -112,10 +122,10 @@ static void report_bad(const struct mt_case *c, long double got, const char *why
     struct slop_ld_parts g = ld_parts(got);
 
     (void)snprintf(what, sizeof what,
-                   "%s %s(%016lx:%04x, n=%d): %s; got %016lx:%04x, want %016lx:%04x "
-                   "or %016lx:%04x", type_names[c->type], mt_op_names[c->op], c->a.m,
-                   c->a.se, c->n, why, g.mant, g.se, c->lo.m, c->lo.se, c->hi.m,
-                   c->hi.se);
+                   "%s %s(%016lx:%04x, %016lx:%04x, n=%d): %s; got %016lx:%04x, want "
+                   "%016lx:%04x or %016lx:%04x", type_names[c->type], mt_op_names[c->op],
+                   c->a.m, c->a.se, c->b.m, c->b.se, c->n, why, g.mant, g.se, c->lo.m,
+                   c->lo.se, c->hi.m, c->hi.se);
     expect(0, what);
 }
 

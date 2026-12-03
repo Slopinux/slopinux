@@ -180,16 +180,20 @@ def value_of(v) -> Fraction:
 def neighbours(x: Fraction, err: Fraction, f: Fmt, exact: bool = False):
     """The two representable neighbours (lo, hi) of a real value known as x +- err.
 
-    For an exact value (exact=True) both are the correctly rounded value. Otherwise
-    the interval [x - err, x + err] must not contain a representable number, so that
-    the neighbours are determined; ValueError if it does (the caller then needs more
-    precision or must treat the case as exact). Overflow follows round-to-nearest:
+    For an exact value (exact=True, err ignored) that is representable, both are that
+    value; an exact value that is not representable (x^2 needing 128 bits, 2^-20000)
+    gets its two neighbours like any other. Otherwise the interval [x - err, x + err]
+    must not contain a representable number, so that the neighbours are determined;
+    ValueError if it does (the caller then needs more precision or must treat the case
+    as exact). Overflow follows round-to-nearest:
     beyond max + ulp/2 the only answer is infinity; between max and that threshold
     both max and infinity are accepted.
     """
     if exact:
-        r = round_nearest(from_frac(x), f)
-        return r, r
+        if is_representable(abs(x), f):
+            r = fin(1 if x < 0 else 0, abs(x))
+            return r, r
+        err = Fraction(0)
     sign = 1 if x < 0 else 0
     lo_m, hi_m = abs(x) - err, abs(x) + err
     if lo_m <= 0:

@@ -72,7 +72,9 @@ def specials(f: Fmt):
 HELPER_OPS = ["FREXP", "LDEXP", "SCALBN", "MODF"]
 # Unary functions: C name of the double version; the others add f and l.
 UNARY = ["exp", "exp2", "expm1", "log", "log2", "log10", "log1p"]
-OPS = HELPER_OPS + [u.upper() for u in UNARY]
+# Binary functions (two floating arguments).
+BINARY = ["pow"]
+OPS = HELPER_OPS + [u.upper() for u in UNARY] + [b.upper() for b in BINARY]
 OP = {name: i for i, name in enumerate(OPS)}
 
 ZERO = fin(0, 0)
@@ -80,6 +82,11 @@ ZERO = fin(0, 0)
 
 class Case:
     def __init__(self, op, f, a, lo, hi, n=0, b=ZERO, out2=ZERO):
+        # Inputs must be values of the case's type, or the C side (and glibc) would see
+        # a rounded argument.
+        for v in (a, b):
+            if v[0] == "fin" and not fp.is_representable(v[2], f):
+                raise SystemExit(f"{op} {f.name}: argument {v} is not a {f.name}")
         self.op, self.f, self.a, self.lo, self.hi = op, f, a, lo, hi
         self.n, self.b, self.out2 = n, b, out2
 
@@ -346,25 +353,32 @@ def _float_value(x: float):
     return fin(1 if str(x).startswith("-") else 0, abs(Fraction(x)))
 
 
-def glibc_eval(name: str, f: Fmt, a):
+def _py_float(a) -> float:
+    if a[0] == "nan":
+        return float("nan")
+    if a[0] == "inf":
+        return float("-inf") if a[1] else float("inf")
+    v = float(fp.value_of(a))
+    return -0.0 if (a[1] and v == 0) else v
+
+
+def glibc_eval(name: str, f: Fmt, *args):
     if f is LDOUBLE:
         fn = getattr(_libm, name + "l")
-        fn.argtypes, fn.restype = [_LD], _LD
-        return _tagged_from_ld(fn(_ld_from_tagged(a)))
+        fn.argtypes, fn.restype = [_LD] * len(args), _LD
+        return _tagged_from_ld(fn(*[_ld_from_tagged(a) for a in args]))
     ctype = ctypes.c_float if f is FLOAT else ctypes.c_double
     fn = getattr(_libm, name + ("f" if f is FLOAT else ""))
-    fn.argtypes, fn.restype = [ctype], ctype
-    x = fp.value_of(a) if a[0] == "fin" else (float("nan") if a[0] == "nan" else
-                                             (float("-inf") if a[1] else float("inf")))
-    return _float_value(fn(float(x)))
+    fn.argtypes, fn.restype = [ctype] * len(args), ctype
+    return _float_value(fn(*[_py_float(a) for a in args]))
 
 
-def cross_check(name, f, a, lo, hi):
-    g = glibc_eval(name, f, a)
+def cross_check(name, f, a, lo, hi, b=None):
+    g = glibc_eval(name, f, a) if b is None else glibc_eval(name, f, a, b)
     if lo[0] != "fin" or g[0] != "fin":
         if not (g[0] == lo[0] or g[0] == hi[0] or (lo[0] == "fin" and g[0] == "inf"
                                                   and hi[0] == "inf")):
-            raise SystemExit(f"oracle/glibc disagree: {name} {f.name} {a}: "
+            raise SystemExit(f"oracle/glibc disagree: {name} {f.name} {a} {b}: "
                              f"oracle {lo} {hi}, glibc {g}")
         return
     gv, lv = fp.value_of(g), fp.value_of(lo)
@@ -372,7 +386,8 @@ def cross_check(name, f, a, lo, hi):
     ulp = f.ulp_at(max(abs(lv), abs(hv)) or f.min_sub)
     if not (min(lv, hv) - CROSS_ULPS * ulp <= gv <= max(lv, hv) + CROSS_ULPS * ulp):
         raise SystemExit(f"oracle/glibc disagree by more than {CROSS_ULPS} ulp: {name} "
-                         f"{f.name} x={fp.value_of(a)}: oracle {lv}..{hv}, glibc {gv}")
+                         f"{f.name} x={fp.value_of(a)} b={b}: oracle {lv}..{hv}, "
+                         f"glibc {gv}")
 
 
 def unary_case(name, f, a):
@@ -473,6 +488,155 @@ def log_family_args(name, f, rng):
     return args
 
 
+# ---------------------------------------------------------------------------
+# pow (C17 Annex F F.10.4.4)
+
+def int_kind(y: Fraction) -> str:
+    if y.denominator != 1:
+        return "no"
+    return "odd" if y.numerator % 2 else "even"
+
+
+def iroot(n: int, k: int):
+    """Exact integer k-th root of n >= 0, or None."""
+    if n < 2:
+        return n
+    r = round(n ** (1.0 / k)) if n.bit_length() < 1000 else None
+    if r is None:
+        lo, hi = 0, 1 << (n.bit_length() // k + 2)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if mid ** k < n:
+                lo = mid + 1
+            else:
+                hi = mid
+        r = lo
+    for c in (r - 1, r, r + 1):
+        if c >= 0 and c ** k == n:
+            return c
+    return None
+
+
+def pow_special(a, b):
+    """Annex F result for pow(a, b) when it is fixed without computing, else None."""
+    if b[0] == "fin" and b[2] == 0:
+        return fin(0, 1)
+    if a[0] == "fin" and a[1] == 0 and a[2] == 1:
+        return fin(0, 1)
+    if a[0] == "nan" or b[0] == "nan":
+        return NAN
+    if b[0] == "inf":
+        ax = None if a[0] == "inf" else a[2]
+        if ax == 1:
+            return fin(0, 1)                       # pow(-1, +-inf)
+        small = ax is not None and ax < 1
+        return POS_INF if small == (b[1] == 1) else fin(0, 0)
+    y = fp.value_of(b)
+    kind = int_kind(y)
+    if a[0] == "fin" and a[2] == 0:
+        if y < 0:
+            return ("inf", a[1]) if kind == "odd" else POS_INF
+        return a if kind == "odd" else fin(0, 0)
+    if a[0] == "inf":
+        if a[1] == 0:
+            return fin(0, 0) if y < 0 else POS_INF
+        if y < 0:
+            return fin(1, 0) if kind == "odd" else fin(0, 0)
+        return NEG_INF if kind == "odd" else POS_INF
+    if a[1] == 1 and kind == "no":
+        return NAN
+    return None
+
+
+def pow_oracle(x: Fraction, y: Fraction):
+    """(value, err, exact) of x^y for finite x > 0, finite y != 0."""
+    p, q = x.numerator, x.denominator             # x = p / 2^k
+    k = q.bit_length() - 1
+    if y.denominator == 1:
+        n = y.numerator
+        if p == 1 and q == 1:
+            return Fraction(1), Fraction(0), True
+        if p & (p - 1) == 0:                       # x is a power of two: 2^(e n)
+            e = exponent_of(x) * n
+            if e > 20000:
+                return Fraction(2) ** 20000, Fraction(0), True
+            if e < -20000:
+                return Fraction(2) ** -20000, Fraction(0), True
+            return Fraction(2) ** e, Fraction(0), True
+        if abs(n) <= 64:
+            return x ** n, Fraction(0), True
+    j = y.denominator.bit_length() - 1             # y = n / 2^j
+    if 1 <= j <= 4 and abs(y.numerator) <= 64 and k % (1 << j) == 0:
+        r = iroot(p, 1 << j)
+        if r is not None:
+            root = Fraction(r, 1 << (k >> j))
+            return root ** y.numerator, Fraction(0), True
+    c = ctx(PREC + 30)
+    t = c.multiply(dec_exact(y), c.ln(dec_exact(x)))
+    if t > 12000:
+        return Fraction(2) ** 20000, Fraction(0), False
+    if t < -12000:
+        return Fraction(2) ** -20000, Fraction(0), False
+    v = Fraction(ctx(PREC).exp(t))
+    return v, v * Fraction(1, 10 ** (PREC - 5)), False
+
+
+def binary_case(name, f, a, b):
+    sr = pow_special(a, b)
+    if sr is not None:
+        lo = hi = round_nearest(sr, f) if sr[0] == "fin" else sr
+    else:
+        x, y = fp.value_of(a), fp.value_of(b)
+        neg = x < 0 and int_kind(y) == "odd"
+        v, err, exact = pow_oracle(abs(x), y)
+        try:
+            lo, hi = fp.neighbours(-v if neg else v, err, f, exact)
+        except ValueError as e:
+            raise SystemExit(f"pow {f.name} x={x} y={y}: {e}")
+    cross_check(name, f, a, lo, hi, b)
+    return Case(name.upper(), f, a, lo, hi, b=b)
+
+
+def pow_args(f, rng):
+    one = Fraction(1)
+    xs = [fin(0, 0), fin(1, 0), POS_INF, NEG_INF, NAN, fin(0, one), fin(1, one),
+          fin(0, one / 2), fin(1, one / 2), fin(0, Fraction(2)), fin(1, Fraction(2)),
+          fin(1, Fraction(3)), fin(0, f.max_finite), fin(0, f.min_sub)]
+    big_even = Fraction(2) ** (f.prec + 1)
+    big_odd = Fraction(2) ** (f.prec - 1) + 1
+    ys = [fin(0, 0), fin(1, 0), POS_INF, NEG_INF, NAN, fin(0, one), fin(1, one),
+          fin(0, Fraction(2)), fin(1, Fraction(2)), fin(0, Fraction(3)), fin(1, Fraction(3)),
+          fin(0, one / 2), fin(1, one / 2), fin(0, Fraction(3, 2)), fin(0, big_even),
+          fin(0, big_odd), fin(1, big_odd)]
+    pairs = [(x, y) for x in xs for y in ys]
+    lo_t, hi_t = f.emin - f.prec - 2, f.emax + 2
+    for _ in range(120):          # random x > 0, y aimed at a result across the range
+        x = fin(0, random_in(f, rng)[2])
+        lx = float(exponent_of(x[2])) + float(x[2] / Fraction(2) ** exponent_of(x[2])) - 1
+        if abs(lx) < 1e-3:
+            continue
+        t = rng.uniform(lo_t, hi_t)
+        pairs.append((x, round_to(Fraction(t / lx), f)))
+    for _ in range(30):           # x near 1, huge y
+        k = rng.randint(1, 1000)
+        x = round_to(one + rng.choice([1, -1]) * k * f.ulp_at(one) / 2, f)
+        y = round_to(Fraction(rng.uniform(-1, 1)) * Fraction(2) ** (f.prec + rng.randint(0, 12)), f)
+        pairs.append((x, y))
+    for _ in range(40):           # integer y: exact results when representable
+        x = round_to(Fraction(rng.uniform(0.5, 4.0)) * rng.choice([1, -1]), f)
+        pairs.append((x, round_to(Fraction(rng.randint(-40, 40) or 1), f)))
+    for _ in range(20):           # perfect squares and fourth powers with n/2, n/4
+        r = rng.randint(2, 2 ** min(20, f.prec // 2 - 1))
+        pairs.append((fin(0, Fraction(r * r)), round_to(Fraction(rng.choice([1, -1, 3, -3]), 2), f)))
+        pairs.append((fin(0, Fraction(r ** 4)) if r ** 4 < 2 ** f.prec else fin(0, Fraction(r * r)),
+                      round_to(Fraction(1, 4), f)))
+    for n in (f.emax, f.emax + 1, f.emin, f.emin - 1, f.emin - f.prec + 1, f.emin - f.prec,
+              f.emin - f.prec - 1):  # exact powers of two at the range edges
+        pairs.append((fin(0, Fraction(2)), round_to(Fraction(n), f)))
+    pairs.append((fin(1, Fraction(8)), round_to(Fraction(1, 3), f)))   # NaN: -8^(1/3)
+    return pairs
+
+
 def function_cases():
     cases = []
     for name in UNARY:
@@ -482,6 +646,10 @@ def function_cases():
                 log_family_args(name, f, rng)
             for a in args:
                 cases.append(unary_case(name, f, a))
+    for f in FORMATS:
+        rng = random.Random(f"20261203-pow-{f.name}")
+        for a, b in pow_args(f, rng):
+            cases.append(binary_case("pow", f, a, b))
     return cases
 
 # ---------------------------------------------------------------------------
@@ -531,6 +699,18 @@ def emit(cases):
     out.append("static const struct mt_unary_fn mt_unary[] = {")
     for u in UNARY:
         out.append(f"    {{{u}f, {u}, {u}l}},")
+    out.append("};")
+    out.append("")
+    out.append(f"#define MT_FIRST_BINARY MT_{BINARY[0].upper()}")
+    out.append("struct mt_binary_fn {")
+    out.append("    float (*f)(float, float);")
+    out.append("    double (*d)(double, double);")
+    out.append("    long double (*l)(long double, long double);")
+    out.append("};")
+    out.append("")
+    out.append("static const struct mt_binary_fn mt_binary[] = {")
+    for b in BINARY:
+        out.append(f"    {{{b}f, {b}, {b}l}},")
     out.append("};")
     out.append("")
     out.append("static const struct mt_case mt_cases[] = {")

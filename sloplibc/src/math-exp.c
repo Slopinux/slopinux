@@ -43,18 +43,23 @@ static xpair scale_by_table(int j, xpair r)
     return xp_add(t, xp_mul(t, slop_expm1_series(r)));
 }
 
-xpair slop_exp_reduced(long double x, int *m)
+xpair slop_exp_reduced_pair(xpair z, int *m)
 {
-    long k = slop_ld_nearest(x * slop_n_ln2);
+    long k = slop_ld_nearest(z.hi * slop_n_ln2);
     long double kf = (long double)k;
     int j = (int)(k & (SLOP_EXP_N - 1));
     xpair r;
 
     *m = (int)((k - j) / SLOP_EXP_N);
-    r = xp_from(x - kf * slop_ln2_n_c1);          /* exact */
+    r = xp_two_sum(z.hi - kf * slop_ln2_n_c1, z.lo); /* the difference is exact */
     r = xp_sub(r, xp_two_prod(kf, slop_ln2_n_c2));
     r = xp_sub(r, xp_from(kf * slop_ln2_n_c3));
     return scale_by_table(j, r);
+}
+
+xpair slop_exp_reduced(long double x, int *m)
+{
+    return slop_exp_reduced_pair(xp_from(x), m);
 }
 
 long double slop_ld_scale_round(xpair v, int m)

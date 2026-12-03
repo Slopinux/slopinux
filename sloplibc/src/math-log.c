@@ -96,16 +96,21 @@ static xpair log_of(long double x, int *e)
     return l;
 }
 
+xpair slop_log_pair(long double x)
+{
+    int e;
+    xpair l = log_of(x, &e);
+
+    return xp_add(xp_mul_ld(slop_ln2, (long double)e), l);
+}
+
 long double logl(long double x)
 {
     long double r;
-    int e;
-    xpair l;
 
     if (log_special(x, &r))
         return r;
-    l = log_of(x, &e);
-    return xp_add(xp_mul_ld(slop_ln2, (long double)e), l).hi;
+    return slop_log_pair(x).hi;
 }
 
 long double log2l(long double x)

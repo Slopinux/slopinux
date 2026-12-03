@@ -87,4 +87,9 @@ double log1p(double x);
 float log1pf(float x);
 long double log1pl(long double x);
 
+/* Power, error below 1 ulp (D-018). */
+double pow(double x, double y);
+float powf(float x, float y);
+long double powl(long double x, long double y);
+
 #endif
