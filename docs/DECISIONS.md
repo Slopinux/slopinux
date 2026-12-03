@@ -717,7 +717,7 @@ one and mark the old one `Superseded by D-NNN`.
   symlink targets, virtual device nodes, extraction, bad/duplicate/unsafe device paths,
   truncated and bad-magic archives, determinism and reproducibility.
   `scripts/tests/slopinit-initramfs-test.py` checks the real Stage 3 archive (including
-  `/dev/console` 5:1) and `scripts/tests/repro-test.sh` compares all seven archives.
+  `/dev/console` 5:1) and `scripts/tests/repro-test.sh` compares all eight archives.
 - **Consequences:** `mkcpio.py` is now part of the build and must be changed with the newc
   format tests. Compression and ownership policy beyond uid/gid 0 remain deferred.
 

@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -113,6 +114,82 @@ static int run_capture(const char *program, char *const argv[], char *output,
     if (WIFSIGNALED(status))
         return 128 + WTERMSIG(status);
     return -1;
+}
+
+static int start_capture(const char *program, char *const argv[], int *read_fd,
+                         pid_t *child)
+{
+    int fds[2];
+    pid_t pid;
+
+    if (pipe2(fds, O_CLOEXEC) != 0)
+        return -1;
+    pid = fork();
+    if (pid == 0) {
+        (void)dup2(fds[1], 1);
+        (void)dup2(fds[1], 2);
+        (void)close(fds[0]);
+        if (fds[1] > 2)
+            (void)close(fds[1]);
+        execve(program, argv, environ);
+        _exit(127);
+    }
+    (void)close(fds[1]);
+    if (pid < 0) {
+        (void)close(fds[0]);
+        return -1;
+    }
+    *read_fd = fds[0];
+    *child = pid;
+    return 0;
+}
+
+static int read_until(int fd, char *output, size_t cap, const char *needle,
+                      unsigned int attempts)
+{
+    size_t used = 0;
+
+    output[0] = '\0';
+    while (attempts > 0) {
+        struct pollfd descriptor;
+        int ready;
+        ssize_t n;
+
+        descriptor.fd = fd;
+        descriptor.events = POLLIN | POLLHUP;
+        descriptor.revents = 0;
+        ready = poll(&descriptor, 1, 250);
+        if (ready < 0) {
+            if (errno == EINTR)
+                continue;
+            return 0;
+        }
+        if (ready == 0) {
+            attempts--;
+            continue;
+        }
+        if (used + 1 < cap) {
+            n = read(fd, output + used, cap - used - 1);
+            if (n > 0) {
+                used += (size_t)n;
+                output[used] = '\0';
+                if (contains(output, needle))
+                    return 1;
+            } else if (n == 0) {
+                return contains(output, needle);
+            } else if (errno != EINTR) {
+                return 0;
+            }
+        } else {
+            char discard[256];
+
+            n = read(fd, discard, sizeof discard);
+            if (n <= 0)
+                return 0;
+        }
+        attempts--;
+    }
+    return 0;
 }
 
 static int run(const char *program, const char *arg1, const char *arg2,
@@ -312,6 +389,34 @@ static void test_slopbox_tools(void)
           "slopbox dmesg reads and strips kernel priorities");
 }
 
+static void test_nolog(void)
+{
+    char output[4096];
+    struct stat st;
+
+    check(stat("/proc/self/stat", &st) == 0 && S_ISREG(st.st_mode),
+          "without sloplogd: /proc is mounted");
+    check(stat("/run/slop/control.sock", &st) == 0 && S_ISSOCK(st.st_mode),
+          "without sloplogd: the control socket exists");
+    errno = 0;
+    check(stat("/run/slop/log.sock", &st) != 0 && errno == ENOENT,
+          "without sloplogd: no journal socket exists");
+    errno = 0;
+    check(stat("/bin/sloplogd", &st) != 0 && errno == ENOENT,
+          "without sloplogd: the daemon binary is absent");
+    check(run("/bin/slopctl", "status", "selftest", output, sizeof output) == 0 &&
+              contains(output, "state=running"),
+          "without sloplogd: PID 1 supervises selftest");
+    check(run("/bin/slopctl", "list", NULL, output, sizeof output) == 0 &&
+              contains(output, "selftest"),
+          "without sloplogd: PID 1 serves the control socket");
+    check(run("/bin/sloplog", "-u", "selftest", output, sizeof output) != 0,
+          "without sloplogd: sloplog fails cleanly");
+    check(run("/bin/slopbox", "echo", "fallback", output, sizeof output) == 0 &&
+              contains(output, "fallback\n"),
+          "without sloplogd: slopbox still runs");
+}
+
 static void test_service_lifecycle(void)
 {
     char output[2048];
@@ -381,6 +486,7 @@ static void test_journal(void)
         check(run_capture(argv[0], argv, output, sizeof output) == 0 &&
                   contains(output, "flood:"),
               "the large oneshot output was drained");
+    }
     {
         char *argv[6];
 
@@ -393,7 +499,6 @@ static void test_journal(void)
         check(run_capture(argv[0], argv, output, sizeof output) == 0 &&
                   contains(output, "chatter: done"),
               "a busy service kept draining during the oneshot wait");
-    }
     }
     check(run("/bin/sloplog", "-u", "slopinit", output, sizeof output) == 0 &&
               contains(output, "reaped orphan"),
@@ -420,6 +525,33 @@ static void test_journal(void)
     }
     attempts = count_occurrences(output, "flaky: attempt");
     check(attempts >= 2, "the flaky service was restarted by PID 1");
+    {
+        char *follow_argv[] = { (char *)"/bin/sloplog", (char *)"-f",
+                                (char *)"-u", (char *)"follow", NULL };
+        char follow_output[4096];
+        int follow_fd = -1;
+        pid_t follow_pid = -1;
+
+        if (start_capture(follow_argv[0], follow_argv, &follow_fd,
+                          &follow_pid) == 0) {
+            sleep_ms(500);
+            check(run("/bin/slopctl", "start", "follow", output,
+                      sizeof output) == 0,
+                  "slopctl starts the follow test service");
+            check(read_until(follow_fd, follow_output, sizeof follow_output,
+                             "follow: ready", 20),
+                  "sloplog -f follows a new service record");
+            (void)kill(follow_pid, SIGTERM);
+            while (waitpid(follow_pid, NULL, 0) < 0 && errno == EINTR)
+                ;
+            (void)close(follow_fd);
+            check(run("/bin/slopctl", "stop", "follow", output,
+                      sizeof output) == 0,
+                  "slopctl stops the follow test service");
+        } else {
+            check(0, "sloplog -f starts");
+        }
+    }
 }
 
 static void read_mode(char *mode, size_t cap)
@@ -448,17 +580,21 @@ int main(void)
     char mode[32];
 
     (void)printf("slopinit-selftest: start\n");
-    test_mounts_and_environment();
-    test_slopbox();
-    test_slopbox_tools();
-    test_service_lifecycle();
-    test_journal();
+    read_mode(mode, sizeof mode);
+    if (strcmp(mode, "nolog") == 0) {
+        test_nolog();
+    } else {
+        test_mounts_and_environment();
+        test_slopbox();
+        test_slopbox_tools();
+        test_service_lifecycle();
+        test_journal();
+    }
     if (failures != 0) {
         (void)printf("slopinit-selftest: FAIL (%d checks)\n", failures);
     } else {
         (void)printf("slopinit-selftest: PASS\n");
     }
-    read_mode(mode, sizeof mode);
     if (strcmp(mode, "reboot") == 0) {
         (void)printf("slopinit-selftest: shutting down with slopctl reboot\n");
         (void)run("/bin/slopctl", "reboot", NULL, output, sizeof output);

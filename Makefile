@@ -196,7 +196,10 @@ SLOPINIT_SIGTERM_INITRAMFS := $(BUILD)/slopinit-sigterm-initramfs.cpio
 ROOTFS_SLOPINIT_SIGTERM    := $(BUILD)/rootfs-slopinit-sigterm
 SLOPINIT_SIGINT_INITRAMFS := $(BUILD)/slopinit-sigint-initramfs.cpio
 ROOTFS_SLOPINIT_SIGINT    := $(BUILD)/rootfs-slopinit-sigint
+SLOPINIT_NOLOG_INITRAMFS := $(BUILD)/slopinit-nolog-initramfs.cpio
+ROOTFS_SLOPINIT_NOLOG    := $(BUILD)/rootfs-slopinit-nolog
 SLOPINIT_CONFIG      := config/slop/services
+SLOPINIT_NOLOG_CONFIG := config/slop/services-nolog
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
@@ -211,11 +214,13 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
+        slopinit-nolog-initramfs \
         slopinit-test-run sloplog-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
         repro-check run run-slophello run-test run-test-libc run-test-libc-ubsan \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
-        run-test-slopinit-sigint run-tests run-qemu-test math-consts-check clean
+        run-test-slopinit-sigint run-test-slopinit-nolog run-tests run-qemu-test \
+        math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT)
@@ -707,6 +712,18 @@ $(SLOPINIT_SIGINT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDI
 	    SLOPINIT_SELFTEST_MODE=sigint \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPINIT_CONFIG) $@ $(ROOTFS_SLOPINIT_SIGINT)
 
+slopinit-nolog-initramfs: $(SLOPINIT_NOLOG_INITRAMFS)
+
+$(SLOPINIT_NOLOG_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                       $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
+                       $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                       scripts/mkcpio.py $(wildcard $(SLOPINIT_NOLOG_CONFIG)/available/*.conf) \
+                       $(wildcard $(SLOPINIT_NOLOG_CONFIG)/enabled/*.conf)
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit-nolog.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_SELFTEST_MODE=nolog SLOPINIT_NO_SLOPLOGD=1 \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPINIT_NOLOG_CONFIG) $@ $(ROOTFS_SLOPINIT_NOLOG)
+
 $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test-ubsan.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
@@ -757,6 +774,13 @@ run-test-slopinit-sigint: $(SLOPINIT_SIGINT_INITRAMFS)
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
+run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_NOLOG_INITRAMFS)" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit without sloplogd)" \
+	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
+	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    EXPECT=poweroff scripts/run-qemu.sh test
+
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_UBSAN_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
@@ -771,6 +795,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-reboot
 	@$(MAKE) --no-print-directory run-test-slopinit-sigterm
 	@$(MAKE) --no-print-directory run-test-slopinit-sigint
+	@$(MAKE) --no-print-directory run-test-slopinit-nolog
 
 # ---------------------------------------------------------------------------
 # Tests

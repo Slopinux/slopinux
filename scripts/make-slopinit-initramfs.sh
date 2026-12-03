@@ -56,7 +56,11 @@ rm -rf "$rootfs"
 mkdir -p "$rootfs/bin" "$rootfs/etc/slop/services" "$rootfs/proc" \
     "$rootfs/sys" "$rootfs/dev" "$rootfs/run" "$rootfs/tmp"
 cp "$bin/slopinit" "$rootfs/init"
+# SLOPINIT_NO_SLOPLOGD=1 builds the fallback-test image without the daemon binary.
 for file in slopctl sloplogd sloplog slopbox slopinit-selftest slopinit-test-service; do
+    if [ "${SLOPINIT_NO_SLOPLOGD:-0}" = 1 ] && [ "$file" = sloplogd ]; then
+        continue
+    fi
     cp "$bin/$file" "$rootfs/bin/$file"
 done
 for command in cat chmod chown cp date df dmesg echo env find grep head id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch umount uname wc whoami; do

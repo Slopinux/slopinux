@@ -43,8 +43,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root) and
   the QEMU slopbox checks inside `run-test-slopinit`, including a real tmpfs
-  `mount`/`umount` pair and `dmesg`. `libc-test-fs` covers the `statfs`/`fstatfs`/
-  `klogctl` wrappers.
+  `mount`/`umount` pair and `dmesg`. `run-test-slopinit` also checks that `sloplog -f`
+  follows a new service record. `run-test-slopinit-nolog` boots an image without the
+  `sloplogd` binary and checks PID 1's control socket, supervision and clean `sloplog`
+  failure. `libc-test-fs` covers the `statfs`/`fstatfs`/`klogctl` wrappers.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
