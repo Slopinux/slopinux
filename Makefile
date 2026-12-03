@@ -65,6 +65,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/fcntl.o \
                         $(OBJ)/sloplibc/src/fs.o \
                         $(OBJ)/sloplibc/src/intmath.o \
+                        $(OBJ)/sloplibc/src/klog.o \
                         $(OBJ)/sloplibc/src/math.o \
                         $(OBJ)/sloplibc/src/math-atrig.o \
                         $(OBJ)/sloplibc/src/math-consts.o \
@@ -82,6 +83,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/socket.o \
                         $(OBJ)/sloplibc/src/startup.o \
                         $(OBJ)/sloplibc/src/stat.o \
+                        $(OBJ)/sloplibc/src/statfs.o \
                         $(OBJ)/sloplibc/src/stdio.o \
                         $(OBJ)/sloplibc/src/strftime.o \
                         $(OBJ)/sloplibc/src/sysinfo.o \
@@ -126,7 +128,9 @@ LOGFWD_TEST_AUDIT := $(BUILD)/.audit-logfwd-test
 
 # Stage 4: slopbox multi-call utility.
 SLOPBOX_OBJS := $(OBJ)/slopbox/main.o $(OBJ)/slopbox/common.o \
-                $(OBJ)/slopbox/fs.o $(OBJ)/slopbox/text.o $(OBJ)/slopbox/system.o
+                $(OBJ)/slopbox/fs.o $(OBJ)/slopbox/text.o $(OBJ)/slopbox/system.o \
+                $(OBJ)/slopbox/find.o $(OBJ)/slopbox/grep.o $(OBJ)/slopbox/sort.o \
+                $(OBJ)/slopbox/proc.o $(OBJ)/slopbox/disk.o $(OBJ)/slopbox/dmesg.o
 SLOPBOX       := $(BIN)/slopbox
 SLOPBOX_AUDIT := $(BUILD)/.audit-slopbox
 SLOPBOX_GUARD_TEST := $(BIN)/slopbox-guard-test

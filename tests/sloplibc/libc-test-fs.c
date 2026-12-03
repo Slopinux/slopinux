@@ -8,7 +8,9 @@
 #include <fcntl.h>
 #include <stddef.h>
 #include <string.h>
+#include <sys/klog.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -67,6 +69,50 @@ static void test_mkdir_chdir(void)
     errno = 0;
     expect(rmdir(FS_MISSING) == -1, "rmdir of a missing directory fails");
     expect(errno == ENOENT, "rmdir of a missing directory sets ENOENT");
+}
+
+static void test_statfs(void)
+{
+    struct statfs root;
+    struct statfs file;
+    int fd;
+
+    expect(statfs(".", &root) == 0, "statfs succeeds on the current directory");
+    expect(root.f_bsize > 0, "statfs reports a positive block size");
+    expect(root.f_blocks > 0, "statfs reports a non-zero block count");
+    expect(root.f_namelen > 0, "statfs reports a positive name limit");
+
+    (void)unlink(FS_FILE);
+    fd = open(FS_FILE, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    expect(fd >= 0, "statfs: create a file");
+    if (fd >= 0) {
+        expect(fstatfs(fd, &file) == 0, "fstatfs succeeds on an open file");
+        expect(file.f_bsize == root.f_bsize,
+               "fstatfs reports the same block size as statfs");
+        expect(close(fd) == 0, "statfs: close the file");
+        errno = 0;
+        expect(fstatfs(fd, &file) == -1, "fstatfs of a closed fd fails");
+        expect(errno == EBADF, "fstatfs of a closed fd sets EBADF");
+    }
+    errno = 0;
+    expect(statfs(FS_MISSING, &file) == -1, "statfs of a missing path fails");
+    expect(errno == ENOENT, "statfs of a missing path sets ENOENT");
+    expect(unlink(FS_FILE) == 0, "statfs: remove the file");
+}
+
+static void test_klog(void)
+{
+    int size;
+
+    errno = 0;
+    expect(klogctl(99, NULL, 0) == -1, "klogctl rejects an invalid action");
+    expect(errno == EINVAL || errno == EPERM,
+           "klogctl invalid action sets EINVAL or EPERM");
+
+    errno = 0;
+    size = klogctl(KLOG_ACTION_SIZE_BUFFER, NULL, 0);
+    expect(size >= 0 || errno == EPERM,
+           "klogctl size query succeeds or needs CAP_SYSLOG");
 }
 
 static void test_umask(void)
@@ -323,6 +369,8 @@ void test_filesystem(void)
     test_rename_link();
     test_uname_and_ids();
     test_utimensat();
+    test_statfs();
+    test_klog();
     test_umask();
     test_symlinks();
     test_mknod();

@@ -54,10 +54,13 @@
 #define SLOP_SYS_umask      95L
 #define SLOP_SYS_chown      92L
 #define SLOP_SYS_getuid     102L
+#define SLOP_SYS_syslog     103L
 #define SLOP_SYS_getgid     104L
 #define SLOP_SYS_setpgid    109L
 #define SLOP_SYS_setsid     112L
 #define SLOP_SYS_mknod      133L
+#define SLOP_SYS_statfs     137L
+#define SLOP_SYS_fstatfs    138L
 #define SLOP_SYS_sync       162L
 #define SLOP_SYS_mount      165L
 #define SLOP_SYS_umount2    166L

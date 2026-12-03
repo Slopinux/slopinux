@@ -80,9 +80,17 @@ static int run_capture(const char *program, char *const argv[], char *output,
         (void)close(fds[0]);
         return -1;
     }
-    while (used + 1 < cap) {
-        ssize_t n = read(fds[0], output + used, cap - used - 1);
+    for (;;) {
+        size_t room = cap - 1 - used;
+        ssize_t n;
 
+        if (room != 0) {
+            n = read(fds[0], output + used, room);
+        } else {
+            char discard[4096];
+
+            n = read(fds[0], discard, sizeof discard);
+        }
         if (n < 0) {
             if (errno == EINTR)
                 continue;
@@ -90,7 +98,8 @@ static int run_capture(const char *program, char *const argv[], char *output,
         }
         if (n == 0)
             break;
-        used += (size_t)n;
+        if (room != 0)
+            used += (size_t)n;
     }
     output[used] = '\0';
     (void)close(fds[0]);
@@ -196,6 +205,93 @@ static void test_slopbox(void)
           "slopbox uname runs");
     check(run("/bin/slopbox", "printf", "x=%d", output,
               sizeof output) == 0, "slopbox printf runs");
+}
+
+static void test_slopbox_tools(void)
+{
+    char output[8192];
+    char pid[32];
+    char *find_args[] = { (char *)"/bin/slopbox", (char *)"find",
+                          (char *)"/etc/slop/services/available",
+                          (char *)"-name", (char *)"*.conf", NULL };
+    char *grep_args[] = { (char *)"/bin/slopbox", (char *)"grep",
+                          (char *)"exec",
+                          (char *)"/etc/slop/services/available/hello.conf",
+                          NULL };
+    char *sort_args[] = { (char *)"/bin/slopbox", (char *)"sort", (char *)"-n",
+                          (char *)"/tmp/slopbox-sort", NULL };
+    char *ps_args[] = { (char *)"/bin/slopbox", (char *)"ps", NULL };
+    char *kill_args[] = { (char *)"/bin/slopbox", (char *)"kill", (char *)"-0",
+                          pid, NULL };
+    char *kill_bad_args[] = { (char *)"/bin/slopbox", (char *)"kill",
+                              (char *)"-BOGUS", pid, NULL };
+    char *df_args[] = { (char *)"/bin/slopbox", (char *)"df", (char *)"/", NULL };
+    char *df_mount_args[] = { (char *)"/bin/slopbox", (char *)"df",
+                              (char *)"/tmp/slopbox-mnt", NULL };
+    char *mount_args[] = { (char *)"/bin/slopbox", (char *)"mount",
+                           (char *)"-t", (char *)"tmpfs", (char *)"tmpfs",
+                           (char *)"/tmp/slopbox-mnt", NULL };
+    char *umount_args[] = { (char *)"/bin/slopbox", (char *)"umount",
+                            (char *)"/tmp/slopbox-mnt", NULL };
+    char *dmesg_args[] = { (char *)"/bin/slopbox", (char *)"dmesg", NULL };
+    int fd;
+    int mounted;
+
+    check(run_capture(find_args[0], find_args, output, sizeof output) == 0 &&
+              contains(output, "hello.conf"),
+          "slopbox find finds a unit file");
+    check(run_capture(grep_args[0], grep_args, output, sizeof output) == 0 &&
+              contains(output, "exec = /bin/slopinit-test-service"),
+          "slopbox grep finds the unit exec line");
+
+    fd = open("/tmp/slopbox-sort", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+              0600);
+    check(fd >= 0, "slopbox sort creates its input");
+    if (fd >= 0) {
+        check(write(fd, "10\n2\n1\n", 7) == 7, "slopbox sort writes its input");
+        check(close(fd) == 0, "slopbox sort closes its input");
+        check(run_capture(sort_args[0], sort_args, output, sizeof output) == 0 &&
+                  strcmp(output, "1\n2\n10\n") == 0,
+              "slopbox sort -n sorts numerically");
+        check(unlink("/tmp/slopbox-sort") == 0, "slopbox sort removes its input");
+    }
+
+    check(run_capture(ps_args[0], ps_args, output, sizeof output) == 0 &&
+              contains(output, "PID") && contains(output, "PPID"),
+          "slopbox ps lists processes");
+    (void)snprintf(pid, sizeof pid, "%d", (int)getpid());
+    check(run_capture(kill_args[0], kill_args, output, sizeof output) == 0,
+          "slopbox kill -0 checks its own process");
+    check(run_capture(kill_bad_args[0], kill_bad_args, output,
+                      sizeof output) == 2,
+          "slopbox kill rejects an unknown signal");
+
+    check(run_capture(df_args[0], df_args, output, sizeof output) == 0 &&
+              contains(output, "Filesystem") && contains(output, "Use%"),
+          "slopbox df reports the root filesystem");
+
+    (void)rmdir("/tmp/slopbox-mnt");
+    check(mkdir("/tmp/slopbox-mnt", 0700) == 0,
+          "slopbox mount creates its mount point");
+    mounted = run_capture(mount_args[0], mount_args, output,
+                          sizeof output) == 0;
+    check(mounted, "slopbox mount mounts tmpfs");
+    if (mounted) {
+        check(run_capture(df_mount_args[0], df_mount_args, output,
+                          sizeof output) == 0 &&
+                  contains(output, "/tmp/slopbox-mnt"),
+              "slopbox df reports the tmpfs mount");
+        check(run_capture(umount_args[0], umount_args, output,
+                          sizeof output) == 0,
+              "slopbox umount unmounts tmpfs");
+    }
+    check(rmdir("/tmp/slopbox-mnt") == 0,
+          "slopbox umount leaves an empty mount point");
+
+    check(run_capture(dmesg_args[0], dmesg_args, output, sizeof output) == 0 &&
+              (contains(output, "Linux version") ||
+               contains(output, "Booting Linux")),
+          "slopbox dmesg reads the kernel log");
 }
 
 static void test_service_lifecycle(void)
@@ -336,6 +432,7 @@ int main(void)
     (void)printf("slopinit-selftest: start\n");
     test_mounts_and_environment();
     test_slopbox();
+    test_slopbox_tools();
     test_service_lifecycle();
     test_journal();
     if (failures != 0) {

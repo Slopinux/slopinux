@@ -10,27 +10,36 @@
 
 int cmd_cat(int argc, char **argv);
 int cmd_cp(int argc, char **argv);
+int cmd_df(int argc, char **argv);
+int cmd_dmesg(int argc, char **argv);
 int cmd_echo(int argc, char **argv);
 int cmd_head(int argc, char **argv);
 int cmd_ln(int argc, char **argv);
 int cmd_ls(int argc, char **argv);
 int cmd_mkdir(int argc, char **argv);
+int cmd_mount(int argc, char **argv);
 int cmd_mv(int argc, char **argv);
 int cmd_pwd(int argc, char **argv);
 int cmd_printf(int argc, char **argv);
+int cmd_ps(int argc, char **argv);
 int cmd_readlink(int argc, char **argv);
 int cmd_rm(int argc, char **argv);
 int cmd_rmdir(int argc, char **argv);
+int cmd_sort(int argc, char **argv);
 int cmd_stat(int argc, char **argv);
 int cmd_tail(int argc, char **argv);
 int cmd_touch(int argc, char **argv);
+int cmd_umount(int argc, char **argv);
 int cmd_wc(int argc, char **argv);
 int cmd_chmod(int argc, char **argv);
 int cmd_chown(int argc, char **argv);
 int cmd_uname(int argc, char **argv);
 int cmd_env(int argc, char **argv);
+int cmd_find(int argc, char **argv);
+int cmd_grep(int argc, char **argv);
 int cmd_date(int argc, char **argv);
 int cmd_id(int argc, char **argv);
+int cmd_kill(int argc, char **argv);
 int cmd_whoami(int argc, char **argv);
 
 struct command {
@@ -45,22 +54,31 @@ static const struct command commands[] = {
     { "chown",    cmd_chown,    "OWNER[:GROUP] FILE..." },
     { "cp",       cmd_cp,       "[-p] SOURCE DEST" },
     { "date",     cmd_date,     "[-u] [+FORMAT]" },
+    { "df",       cmd_df,       "[-h] [PATH...]" },
+    { "dmesg",    cmd_dmesg,    "[-c]" },
     { "echo",     cmd_echo,     "[-n] [-e] [STRING...]" },
     { "env",      cmd_env,      "" },
+    { "find",     cmd_find,     "[PATH...] [-name PATTERN] [-type f|d|l]" },
+    { "grep",     cmd_grep,     "[-c] [-i] [-l] [-n] [-q] [-v] PATTERN [FILE...]" },
     { "head",     cmd_head,     "[-n COUNT] [FILE...]" },
     { "id",       cmd_id,       "" },
+    { "kill",     cmd_kill,     "[-SIGNAL] PID..." },
     { "ln",       cmd_ln,       "[-s] [-f] TARGET LINK" },
     { "ls",       cmd_ls,       "[-a] [-1] [-d] [-l] [PATH...]" },
     { "mkdir",    cmd_mkdir,    "[-p] [-m MODE] DIR..." },
+    { "mount",    cmd_mount,    "[-r] [-t TYPE] [-o OPTIONS] SOURCE TARGET" },
     { "mv",       cmd_mv,       "SOURCE DEST" },
     { "printf",   cmd_printf,   "FORMAT [ARG...]" },
+    { "ps",       cmd_ps,       "[-e]" },
     { "pwd",      cmd_pwd,      "" },
     { "readlink", cmd_readlink, "PATH" },
     { "rm",       cmd_rm,       "[-f] [-r] PATH..." },
     { "rmdir",    cmd_rmdir,    "DIR..." },
+    { "sort",     cmd_sort,     "[-n] [-r] [-u] [FILE...]" },
     { "stat",     cmd_stat,     "PATH..." },
     { "tail",     cmd_tail,     "[-n COUNT] [FILE...]" },
     { "touch",    cmd_touch,    "[-a] [-c] [-m] FILE..." },
+    { "umount",   cmd_umount,   "[-f] [-l] TARGET..." },
     { "uname",    cmd_uname,    "[-a] [-s] [-n] [-r] [-v] [-m]" },
     { "wc",       cmd_wc,       "[-c] [-l] [-w] [FILE...]" },
     { "whoami",   cmd_whoami,   "" },

@@ -80,6 +80,22 @@ check_contains() {
     fi
 }
 
+check_not_contains() {
+    name=$1
+    needle=$2
+    shift 2
+    actual=$("$@" 2>>"$log")
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        fail "$name: status $status"
+    else
+        case "$actual" in
+            *"$needle"*) fail "$name: output contains '$needle'" ;;
+            *) pass ;;
+        esac
+    fi
+}
+
 check_exists() {
     name=$1
     path=$2
@@ -349,6 +365,120 @@ else
 fi
 check_output "printf LLONG_MAX" "9223372036854775807" "$BOX" printf '%d' 9223372036854775807
 check_output "printf LLONG_MIN" "-9223372036854775808" "$BOX" printf '%d' -9223372036854775808
+
+# find.
+mkdir -p find-tree/sub
+printf 'x\n' >find-tree/a.txt
+printf 'y\n' >find-tree/sub/b.txt
+ln -s a.txt find-tree/link
+check_contains "find lists the root" "find-tree" "$BOX" find find-tree
+check_contains "find -name matches a file" "find-tree/a.txt" "$BOX" find find-tree -name '*.txt'
+check_contains "find -name matches a nested file" "find-tree/sub/b.txt" "$BOX" find find-tree -name '*.txt'
+check_contains "find -name ? matches" "find-tree/a.txt" "$BOX" find find-tree -name '?.txt'
+check_contains "find -type f" "find-tree/a.txt" "$BOX" find find-tree -type f
+check_not_contains "find -type f skips directories" "find-tree/sub\n" "$BOX" find find-tree -type f
+check_contains "find -type d" "find-tree/sub" "$BOX" find find-tree -type d
+check_not_contains "find -type d skips files" "find-tree/a.txt" "$BOX" find find-tree -type d
+check_contains "find -type l" "find-tree/link" "$BOX" find find-tree -type l
+check_status "find missing path" 1 "$BOX" find no-such-tree
+check_status "find unknown option" 2 "$BOX" find find-tree -bogus
+check_status "find -name missing argument" 2 "$BOX" find find-tree -name
+
+# grep.
+printf 'Alpha\nbeta\ngamma Alpha\n' >grep-input
+printf 'Alpha\n' >grep-other
+check_output "grep matches lines" "Alpha
+gamma Alpha" "$BOX" grep Alpha grep-input
+check_output "grep -i" "Alpha
+gamma Alpha" "$BOX" grep -i alpha grep-input
+check_output "grep -n" "1:Alpha
+3:gamma Alpha" "$BOX" grep -n Alpha grep-input
+check_output "grep -v" "Alpha
+gamma Alpha" "$BOX" grep -v beta grep-input
+check_output "grep -c" "2" "$BOX" grep -c Alpha grep-input
+check_output "grep -l" "grep-input" "$BOX" grep -l Alpha grep-input
+check_status "grep -q match" 0 "$BOX" grep -q Alpha grep-input
+check_status "grep -q no match" 1 "$BOX" grep -q zzz grep-input
+check_output "grep stdin" "y" sh -c "printf 'x\ny\n' | '$BOX' grep y"
+check_output "grep multiple files" "grep-input:Alpha
+grep-input:gamma Alpha
+grep-other:Alpha" "$BOX" grep Alpha grep-input grep-other
+check_status "grep no match" 1 "$BOX" grep zzz grep-input
+check_status "grep missing file" 2 "$BOX" grep Alpha no-such-file
+check_status "grep missing pattern" 2 "$BOX" grep
+check_output "grep empty pattern" "Alpha
+beta
+gamma Alpha" "$BOX" grep '' grep-input
+printf '%s\n' '-x' >grep-dash
+check_output "grep -- pattern" "-x" "$BOX" grep -- -x grep-dash
+check_output "grep -F" "Alpha
+gamma Alpha" "$BOX" grep -F Alpha grep-input
+
+# sort.
+printf 'b\na\nc\n' >sort-input
+printf '10\n2\n-1\n1.5\n' >sort-numbers
+printf 'b\n' >sort-a
+printf 'a\n' >sort-b
+check_output "sort" "a
+b
+c" "$BOX" sort sort-input
+check_output "sort stdin" "a
+b" sh -c "printf 'b\na\n' | '$BOX' sort"
+check_output "sort -r" "c
+b
+a" "$BOX" sort -r sort-input
+check_output "sort -n" "-1
+1.5
+2
+10" "$BOX" sort -n sort-numbers
+check_output "sort -u" "a
+b" sh -c "printf 'a\na\nb\n' | '$BOX' sort -u"
+check_output "sort multiple files" "a
+b" "$BOX" sort sort-a sort-b
+check_output "sort unterminated" "a
+b" sh -c "printf 'b\na' | '$BOX' sort"
+check_status "sort missing file" 1 "$BOX" sort no-such-file
+check_status "sort unknown option" 2 "$BOX" sort -x
+
+# ps and kill.
+ps_output=$("$BOX" ps 2>>"$log")
+ps_status=$?
+ps_lines=$(printf '%s\n' "$ps_output" | wc -l)
+if [ "$ps_status" -eq 0 ] && [ "$ps_lines" -gt 1 ]; then
+    pass
+else
+    fail "ps lists processes"
+fi
+check_status "ps -e" 0 "$BOX" ps -e
+check_status "ps unknown option" 2 "$BOX" ps -x
+check_status "kill -0 own shell" 0 "$BOX" kill -0 $$
+check_status "kill -s 0 own shell" 0 "$BOX" kill -s 0 $$
+check_contains "kill -l" "KILL" "$BOX" kill -l
+check_status "kill invalid signal" 2 "$BOX" kill -BOGUS $$
+check_status "kill missing pid" 2 "$BOX" kill
+check_status "kill invalid pid" 2 "$BOX" kill -0 not-a-pid
+check_status "kill nonexistent pid" 1 "$BOX" kill -0 2147483647
+check_status "kill -s missing signal" 2 "$BOX" kill -s
+
+# df.
+check_contains "df header" "Filesystem" "$BOX" df
+check_contains "df root" "/" "$BOX" df /
+check_contains "df use percent" "Use%" "$BOX" df /
+check_contains "df -h header" "Size" "$BOX" df -h /
+check_status "df missing path" 1 "$BOX" df no-such-path
+check_status "df unknown option" 2 "$BOX" df -x
+
+# mount/umount usage only: the host must not be mounted.
+check_status "mount usage" 2 "$BOX" mount
+check_status "mount missing target" 2 "$BOX" mount -t tmpfs tmpfs
+check_status "mount unknown option" 2 "$BOX" mount -x a b
+check_status "mount missing -t argument" 2 "$BOX" mount -t
+check_status "umount usage" 2 "$BOX" umount
+check_status "umount unknown option" 2 "$BOX" umount -x /
+
+# dmesg usage only: reading the host kernel log needs CAP_SYSLOG.
+check_status "dmesg extra argument" 2 "$BOX" dmesg extra
+check_status "dmesg unknown option" 2 "$BOX" dmesg -x
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
