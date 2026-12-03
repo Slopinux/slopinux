@@ -72,7 +72,7 @@ Work items. `docs/STATUS.md` (*Next tasks*, *In progress*) and PR titles refer t
 | 4 | Standard I/O and file-operation wrappers | done (PR #9), including exact floating-point printf (owner decision, D-015) |
 | 5 | Process and environment, time interfaces, basic maths | done (PR #10); scope set by the owner: exact maths basics, time with time zones (D-016) |
 | 6 | UBSan trap build of the libc test suite (criterion 5a) | done (D-017) |
-| 7 | Kernel path that survives host upgrades (follow-up from the Stage 1 review, below) | open |
+| 7 | Kernel path that survives host upgrades (follow-up from the Stage 1 review, below) | done (D-010 update 2026-12-03) |
 
 Acceptance criteria:
 1. Every function and interface listed above is `implemented` in the STATUS.md per-function
@@ -94,7 +94,8 @@ Acceptance criteria:
       instead of continuing silently.
 6. Work item 7 is resolved and recorded in D-010.
 
-Open follow-up from the Stage 1 review (PR #2), Stage 2 #7:
+Follow-up from the Stage 1 review (PR #2), Stage 2 #7 (resolved 2026-12-03: default
+`/boot/vmlinuz-linux-zen`, see D-010):
 
 - **Kernel path survives upgrades:** the default `KERNEL`
   (`/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`) disappears when the host's `linux-zen`

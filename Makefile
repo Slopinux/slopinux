@@ -44,8 +44,10 @@ LDFLAGS := -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 # (Stage 2 criterion 5a, D-017). Used only for test binaries, never for runtime images.
 UBSAN_FLAGS := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
 
-# D-010: the build host's kernel image, overridable with KERNEL=...
-KERNEL  ?= /usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz
+# D-010: the build host's kernel image, overridable with KERNEL=... The default is the
+# stable name Arch's mkinitcpio keeps current across linux-zen upgrades; every QEMU
+# report records the version that actually booted.
+KERNEL  ?= /boot/vmlinuz-linux-zen
 TIMEOUT ?= 60
 
 PROBE      := $(BIN)/toolchain-probe
@@ -135,7 +137,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
-        repro-check run run-test run-test-libc run-test-libc-ubsan run-tests clean
+        repro-check run run-test run-test-libc run-test-libc-ubsan run-tests \
+        run-qemu-test clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT)
 
@@ -412,20 +415,20 @@ $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh
 	    scripts/make-initramfs.sh $(LIBC_TEST_UBSAN) $@ $(ROOTFS_TEST_UBSAN)
 
 run: $(INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" \
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" \
 	    scripts/run-qemu.sh run
 
 run-test: $(INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
 	    LABEL="QEMU boot (slophello)" scripts/run-qemu.sh test
 
 run-test-libc: $(LIBC_TEST_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LIBC_TEST_INITRAMFS)" \
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LIBC_TEST_UBSAN_INITRAMFS)" \
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_UBSAN_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
@@ -444,6 +447,10 @@ slophello-test: $(SLOPHELLO)
 initramfs-test: $(INITRAMFS) $(LIBC_TEST_INITRAMFS) $(LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" scripts/tests/initramfs-test.sh
 
+run-qemu-test:
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" KERNEL_DEFAULT="$(KERNEL)" \
+	    scripts/tests/run-qemu-test.sh
+
 repro-check:
 	@BUILD="$(BUILD)" scripts/tests/repro-test.sh
 
@@ -456,7 +463,7 @@ analyze-test:
 
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run analyze analyze-test libc-test-initramfs libc-test-ubsan-initramfs \
-       initramfs-test repro-check
+       initramfs-test run-qemu-test repro-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
 	@echo "check: PASS"
 
