@@ -424,6 +424,11 @@ static void test_slopsh(void)
               " printf 'three\\n' >>/tmp/slopsh-pipe; cat </tmp/slopsh-pipe",
               output, sizeof output) == 0 && strcmp(output, "two\nthree\n") == 0,
           "Slopsh pipes Slopbox commands and redirects input, output and append");
+    check(run("/bin/slopsh", "-c",
+              "x=$(printf '%s' /bin/sl*box) &&\n"
+              "  printf '%s|' \"$x\" /dev/con*le || printf failed",
+              output, sizeof output) == 0 && strcmp(output, "/bin/slopbox|/dev/console|") == 0,
+          "Slopsh globs, command substitution, && and || across lines");
 }
 
 static void test_nolog(void)

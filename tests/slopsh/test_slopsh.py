@@ -19,6 +19,7 @@ BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 SHELL = BUILD / "bin" / "slopsh"
 BOX = BUILD / "bin" / "slopbox"
 FAULT_SHELL = BUILD / "bin" / "slopsh-fault-test"
+SH_ARGUMENT_BYTES = 131072
 
 
 class SlopshTests(unittest.TestCase):
@@ -159,8 +160,9 @@ printf '<%s>' "${alias}" """)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_syntax_error_prevents_execution_of_that_line(self):
-        for suffix in ("'unclosed", '"unclosed', "escape\\", "|", "|> cat", "&& :",
-                       "> result |", "$(printf x)", "`printf x`", "${bad:-test}",
+        for suffix in ("'unclosed", '"unclosed', "escape\\", "|", "|> cat", "& :",
+                       "> result |", "$((1 + 1))", "`printf x`", "${bad:-test}",
+                       "&&", "||", "$(printf x", "$(printf ')'", ") :", "x &",
                        "ok; if", "ok; A=x printf y", "ok;; :", "ok >",
                        "9>result <<HERE", "10>result"):
             with self.subTest(suffix=suffix):
@@ -357,8 +359,8 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
                         return output
 
                     self.assertEqual(read_prompt(), b"slopsh$ ")
-                    os.write(master, b"printf 'unclosed\n")
-                    self.assertIn(b"unclosed quote", read_prompt())
+                    os.write(master, b"printf ) x\n")
+                    self.assertIn(b"unexpected ')'", read_prompt())
                     os.write(master, b"exit bad\n")
                     self.assertIn(b"usage: exit", read_prompt())
                     os.write(master, b"exit 3 2>missing/log\n")
@@ -366,6 +368,206 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
                     os.write(master, b"printf '%s' recovered; exit 23\n")
                     self.assertEqual(child.communicate(timeout=5)[0], b"recovered")
                     self.assertEqual(child.returncode, 23)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    # Stage 5 #4: globbing, command substitution, && and ||, multiline input.
+
+    def make_files(self, directory, *names):
+        root = self.work / directory
+        for name in names:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if name.endswith("/"):
+                path.mkdir(exist_ok=True)
+            else:
+                path.touch()
+        return root
+
+    def test_glob_wildcards_brackets_and_order(self):
+        self.make_files("g", "a.c", "b.c", "B.c", "_.c", "ab.c", "x y.c", "!.c", "[a",
+                        ".hidden.c", "d/e/f.c", "d/g.c", "d/h/")
+        self.command("printf '<%s>' g/*.c", output=b"<g/!.c><g/B.c><g/_.c><g/a.c><g/ab.c><g/b.c><g/x y.c>")
+        self.command("printf '<%s>' g/?.c", output=b"<g/!.c><g/B.c><g/_.c><g/a.c><g/b.c>")
+        self.command("printf '<%s>' g/[ab].c g/[!ab].c g/[a-c].c",
+                     output=b"<g/a.c><g/b.c><g/!.c><g/B.c><g/_.c><g/a.c><g/b.c>")
+        self.command("printf '<%s>' g/[[:upper:]_].c g/[[:alpha:]][[:lower:]].c",
+                     output=b"<g/B.c><g/_.c><g/ab.c>")
+        self.command("""printf '<%s>' g/["!"a].c g/[a""", output=b"<g/!.c><g/a.c><g/[a>")
+        self.command("printf '<%s>' g/*/*.c g/d/* g/*/", output=b"<g/d/g.c><g/d/e><g/d/g.c><g/d/h><g/d/>")
+        self.command(f"printf '<%s>' {self.work}/g/a*.c",
+                     output=f"<{self.work}/g/a.c><{self.work}/g/ab.c>".encode())
+
+    def test_glob_hidden_names_and_dot_entries(self):
+        self.make_files("g", "visible", ".hidden")
+        self.command("printf '<%s>' g/* g/.* g/?hidden",
+                     output=b"<g/visible><g/.hidden><g/?hidden>")
+
+    def test_glob_only_unquoted_script_characters_are_patterns(self):
+        self.make_files("g", "a.c", "b.c")
+        self.command(r"""p='g/*.c'; printf '<%s>' "g/*.c" 'g/*.c' g/\*.c $p "$p" "$(printf 'g/*.c')" """,
+                     output=b"<g/*.c><g/*.c><g/*.c><g/*.c><g/*.c><g/*.c>")
+        self.command("x=g/*.c; printf '<%s>' \"$x\"; : >g/*.out; printf '<%s>' g/*.out",
+                     output=b"<g/*.c><g/*.out>")
+        self.assertTrue((self.work / "g" / "*.out").exists())
+
+    def test_glob_without_a_match_keeps_the_word(self):
+        self.make_files("g", "a.c")
+        self.command("printf '<%s>' g/*.h g/missing/*.c g/[z] '' g/a.c/*",
+                     output=b"<g/*.h><g/missing/*.c><g/[z]><><g/a.c/*>")
+
+    def test_glob_deep_pattern_with_a_small_stack(self):
+        # Regression (PR #24 review): one recursive call per path component
+        # overflowed a 1 MiB stack for a ~2,000-component pattern.
+        self.make_files("g", "d/")
+
+        def small_stack():
+            resource.setrlimit(resource.RLIMIT_STACK, (1 << 20, 1 << 20))
+
+        pattern = "*/" + "a/" * 2040 + "*"
+        result = subprocess.run([SHELL, "-c", f"printf '%s' {pattern}"], cwd=self.work,
+                                env=self.env, capture_output=True, preexec_fn=small_stack,
+                                timeout=5)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, pattern.encode(), b""))
+
+    def test_glob_errors(self):
+        root = self.make_files("many", *(f"{i:05}" for i in range(4097)))
+        self.command("printf unexpected many/*; printf '%s' \"$?\"", output=b"1",
+                     diagnostic=b"too many arguments")
+        # 4,096 argv entries in all: the command name and 4,095 matches.
+        (root / "04096").unlink()
+        (root / "04095").unlink()
+        self.command(": many/*; printf '%s' \"$?\"", output=b"0")
+        if os.geteuid() != 0:
+            locked = self.make_files("g", "locked/x.c") / "locked"
+            locked.chmod(0)
+            self.addCleanup(locked.chmod, 0o700)
+            self.command("printf '<%s>' g/locked/*.c", output=b"<g/locked/*.c>")
+
+    def test_command_substitution(self):
+        self.command("""printf '<%s>' "$(printf 'a\\n\\nb\\n\\n')" $(printf one) x$(printf '%s' 'y z')""",
+                     output=b"<a\n\nb><one><xy z>")
+        self.command("""printf '<%s>' "$(printf '%s' "$(printf ')')")" "$(
+    printf first; printf ' '
+    printf second # comment )
+)" "$()" """, output=b"<)><first second><>")
+        self.command("""printf '<%s>' "$(x=inner; printf '%s' "$x")" "$x" "$(cat)" """,
+                     data=b"from stdin\n", output=b"<inner><><from stdin>")
+        self.command("""printf %s "$(printf out; printf err >&2)" >"$(printf target)" """,
+                     output=b"", diagnostic=b"err")
+        self.assertEqual((self.work / "target").read_bytes(), b"out")
+
+    def test_command_substitution_statuses(self):
+        self.command("x=$(exit 3); printf '%s ' \"$?\"; x=$(exit 4) y=$(:); printf '%s ' \"$?\"; "
+                     "printf '%s' \"$(exit 5)\"; printf '%s ' \"$?\"; >/dev/null x=$(exit 6); printf %s \"$?\"",
+                     output=b"3 0 0 6")
+        # One lexical word is one argument, so an empty `$(...)` is an empty command name.
+        self.command("$(exit 6)", status=127, diagnostic=b"empty command name")
+        self.command("printf '<%s>' \"$(unknown-command)\"", output=b"<>",
+                     diagnostic=b"unknown-command:")
+        self.command("printf '<%s>' \"$(exit 2; printf not-reached)\"", output=b"<>")
+        # Regression (PR #24 review): an empty body kept the previous status.
+        self.command("cat missing; x=$(); printf %s \"$?\"", output=b"0", diagnostic=b"missing")
+        self.command("cat missing; x=$(  # only a comment\n); printf %s \"$?\"", output=b"0",
+                     diagnostic=b"missing")
+        self.command("cat missing; printf %s \"$(printf '%s' \"$?\")\"", output=b"1",
+                     diagnostic=b"missing")
+
+    def test_command_substitution_errors(self):
+        (self.work / "nul").write_bytes(b"a\0b")
+        self.command('printf unexpected "$(cat nul)"; printf "%s" "$?"', output=b"1",
+                     diagnostic=b"command substitution: output contains a NUL byte")
+        (self.work / "big").write_bytes(b"x" * (SH_ARGUMENT_BYTES + 1))
+        self.command('printf unexpected "$(cat big)"; printf "%s" "$?"', output=b"1",
+                     diagnostic=b"command substitution: Argument list too long")
+        nested = "printf deep"
+        for depth in range(1, 18):
+            nested = f"printf '%s' \"$({nested})\""
+            if depth == 16:
+                self.command(nested, output=b"deep")
+        self.command(nested, status=2,
+                     output=b"", diagnostic=b"nested too deeply")
+        for text in ("printf unexpected; $(printf x |)", "printf unexpected; $(if)",
+                     "printf unexpected; $((1))", "printf unexpected; `printf x`",
+                     "printf unexpected; $(printf x"):
+            with self.subTest(text=text):
+                self.command(text, status=2, output=b"", diagnostic=b"slopsh: -c:1:")
+
+    def test_and_or_lists(self):
+        self.command("cat missing && printf no || printf yes; : && printf a && printf b; : || printf no",
+                     output=b"yesab", diagnostic=b"missing")
+        # Equal precedence, left to right: `: || x && y` runs y.
+        self.command(": || printf x && printf y; cat missing || cat missing || printf z",
+                     output=b"yz", diagnostic=b"missing")
+        self.command("printf ab | wc && printf ok", output=b"0 1 2\nok")
+        self.command("cat missing &&\n\n  printf no ||  # comment\n  printf '%s' \"$?\"",
+                     output=b"1", diagnostic=b"missing")
+        self.command(": && exit 7 || printf no; printf no", status=7, output=b"")
+        self.command("cat missing && printf no; printf '%s' \"$?\"", output=b"1",
+                     diagnostic=b"missing")
+        for text in ("&& printf x", "printf a && && printf b", "printf a || ; printf b",
+                     "printf a &", "printf a & printf b", "printf a &&", "printf a ||\n"):
+            with self.subTest(text=text):
+                self.command(text, status=2, output=b"", diagnostic=b"slopsh: -c:")
+
+    def test_multiline_input(self):
+        self.command("printf '<%s>' 'one\ntwo' \"three\nfour\" fi\\\nve \\\n six '\\\n'",
+                     output=b"<one\ntwo><three\nfour><five><six><\\\n>")
+        self.command('printf "<%s>" "a\\\nb"', output=b"<ab>")
+        self.command("printf '%s' piped |\n  # comment\n\n  cat", output=b"piped")
+        script = self.work / "multi.sl"
+        script.write_text("printf first\nprintf '%s' 'second\n\nline'\nprintf a |\n  cat )\nprintf unreached\n")
+        result = self.run_shell(script.name)
+        self.assertEqual((result.returncode, result.stdout), (2, b"firstsecond\n\nline"))
+        self.assertEqual(result.stderr, b"slopsh: multi.sl:6:7: unexpected ')'\n")
+        script.write_text("printf first\nprintf 'never closed\n:\n")
+        result = self.run_shell(script.name)
+        self.assertEqual((result.returncode, result.stdout), (2, b"first"))
+        self.assertEqual(result.stderr, b"slopsh: multi.sl:2:8: unclosed quote\n")
+        script.write_text("printf first\nprintf '<%s>' x$(\n printf a\n")
+        result = self.run_shell(script.name)
+        self.assertEqual((result.returncode, result.stdout), (2, b"first"))
+        self.assertEqual(result.stderr,
+                         b"slopsh: multi.sl:2:16: unclosed command substitution\n")
+
+    def test_multiline_command_limit(self):
+        line = "x" * 16000
+        self.command("printf unexpected '" + "\n".join([line] * 5) + "'", status=2,
+                     output=b"", diagnostic=b"-c:5:1: command too long")
+        self.command("printf '%s' '" + "\n".join([line] * 4) + "' | wc",
+                     output=b"3 4 64003\n")
+
+    def test_continuation_prompt_on_a_pty(self):
+        master, slave = os.openpty()
+        try:
+            with subprocess.Popen([SHELL], stdin=slave, stderr=slave, stdout=subprocess.PIPE,
+                                  env=self.env, cwd=self.work) as child:
+                try:
+                    def read_until(marker):
+                        output = b""
+                        deadline = time.monotonic() + 5
+                        while not output.endswith(marker):
+                            remaining = max(0, deadline - time.monotonic())
+                            self.assertTrue(select.select([master], [], [], remaining)[0],
+                                            output)
+                            output += os.read(master, 4096)
+                        return output
+
+                    read_until(b"slopsh$ ")
+                    os.write(master, b"printf '%s' 'a\n")
+                    read_until(b"> ")
+                    os.write(master, b"b' &&\n")
+                    read_until(b"> ")
+                    os.write(master, b"printf ' done'\n")
+                    read_until(b"slopsh$ ")
+                    os.write(master, b"exit\n")
+                    self.assertEqual(child.communicate(timeout=5)[0], b"a\nb done")
+                    self.assertEqual(child.returncode, 0)
                 finally:
                     if child.poll() is None:
                         child.kill()
