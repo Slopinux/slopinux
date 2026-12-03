@@ -8,7 +8,7 @@ verify them in the stage noted and then remove the marker.
 ```
  ┌──────────────────────────────────────────────┐
  │ Slopinux userspace (all original code)        │
- │  slopinit · sloplog · slopshell · slopbox ·   │
+ │  slopinit · sloplog · slopsh · slopbox ·      │
  │  sloppkg · slopnet · slopcrypto · …            │
  │  └── sloplibc (C)  /  Rust no_std components  │
  ├──────────────────── syscall ABI ──────────────┤
@@ -30,7 +30,8 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
 
 Sequence: firmware → bootloader → kernel → `/init` (PID 1, slopinit) → mount `/proc` `/sys`
 `/dev` `/run` `/tmp` → open `/dev/console` and set the environment → start enabled units in
-`after`/`requires` order → sloplogd receives service output → slopshell or login (Stage 5).
+`after`/`requires` order → sloplogd receives service output → Slopsh or login
+(after the Phase 1 self-test image).
 `slopctl` controls services and shutdown at runtime; `sloplog` queries the volatile
 journal.
 
@@ -310,7 +311,7 @@ AGENTS.md  README.md  LICENSE  Makefile
 docs/        project documentation
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
-slopinit/  slopshell/  slopbox/  sloppkg/  slopcrypto/  slopnet/  sloplog/
+slopinit/  slopsh/  slopbox/  sloppkg/  slopcrypto/  slopnet/  sloplog/
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc (Stage 3 test units under config/slop/services/)

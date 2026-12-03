@@ -2,22 +2,21 @@
 
 Last updated: 2026-12-03. Only verified facts go here (see AGENTS.md §5).
 
-**Current stage:** 4 — slopbox (all work items implemented and tested 2026-12-03;
-PR open for review; Stage 3 follow-ups remain open; Stage 2 complete including #8,
-D-018; Stage 1 complete 2026-12-01).
+**Current stage:** 5 — Slopsh Phase 1, implemented and tested on the Slopsh development
+branch. Stage 4 merged as PR #17. Stage 3 follow-ups remain open.
 **Builds:** `make check` ok 2026-12-03 (environment, slophello, libc test suite with the
 default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes, maths constants regenerated and compared,
 initramfs and its newc/symlink/device checks, reproducibility, allocator debug mode,
 `-fanalyzer`, ELF audit and its self-tests, the slopinit unit parser, sloplogd/sloplog
-host tests, the logfwd partial-record test, the slopbox host suite). **Boots:**
+host tests, the logfwd partial-record test, the Slopbox and Slopsh host suites). **Boots:**
 `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`
-PASS 2026-12-03 — slophello, the libc test suite, its UBSan trap build and four slopinit
-images (normal poweroff, `slopctl reboot`, SIGTERM poweroff, SIGINT reboot) each run as
+PASS 2026-12-03 — slophello, the libc test suite, its UBSan trap build and five slopinit
+images (normal poweroff, `slopctl reboot`, SIGTERM poweroff, SIGINT reboot, no journal daemon) each run as
 `/init`, print on `ttyS0`, end the VM through `reboot(2)`, with no kernel panic. The
 slopinit suite exercises mounts, console, environment, service ordering, restart,
-stop timeout, `slopctl`, enable/disable, the journal, orphan reaping, slopbox smoke and
-shutdown.
+stop timeout, `slopctl`, enable/disable, the journal, orphan reaping, Slopbox smoke,
+Slopsh `-c` and kernel shebang execution (also in the `nolog` image), and shutdown.
 
 ## In progress
 
@@ -38,7 +37,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | slopinit | SYSTEM-TESTED | PID 1 mounts `/proc` `/sys` `/dev` `/run` `/tmp`, opens `/dev/console` for fds 0–2, sets `PATH`/`HOME`/`USER`/`SHELL`/`TERM`/`PWD`, blocks signals and reads them through `signalfd`, reaps children and orphans, loads `key = value` units from available/ and enabled/ symlinks, orders `after`/`requires`, starts `simple`/`oneshot` units, restarts per policy with backoff, enforces `start_timeout` (oneshot default 30 s, 0 disables), drains every service while waiting for a oneshot, stops process groups with SIGTERM then SIGKILL after `stop_timeout`, forwards stdout/stderr to sloplogd through a bounded non-blocking buffer, serves `/run/slop/control.sock` (`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot`), and powers off/reboots on command or SIGTERM/SIGINT | readiness notification (`READY=1`), socket activation, targets, reload, per-service users, persistent logs; runtime failure of a required unit does not stop dependents | ok 2026-12-03 (ELF audit) | `slopinit-test` 44 host checks; `logfwd-test` 4 checks for the partial-record drop count; QEMU `run-test-slopinit` (poweroff), `-reboot`, `-sigterm`, `-sigint` and `-nolog` all PASS 2026-12-03, including a oneshot over the start timeout, a busy service drained during the wait, root mode, restart cancellation, slopbox smoke, a `sloplog -f` live-follow check and a boot without `sloplogd` (missing-binary restart loop, queue overflow); report in `build/reports/` | root-only control/journal sockets; no cgroups; journal volatile | Stage 3 follow-ups: readiness, reload, post-start required-unit failure |
 | sloplog | SYSTEM-TESTED | `sloplogd`: in-memory 512-entry ring, ingest/query Unix sockets mode 0600, service/stream/pid/timestamp records, filters by service, last N, sequence cursor and drop counter; `sloplog`: `-u`, `-n`, `-f` polling snapshots | persistent journal, `/dev/log`, kernel log capture, rate limiting, structured priorities | ok 2026-12-03 (ELF audit) | host `sloplog-test` 16 checks (filters, tail, follow, malformed record, ring eviction, no daemon); QEMU journal checks in `run-test-slopinit` | volatile ring; one ingest connection; query responses block the daemon while being written | Stage 6: persistence and `/dev/log` |
 | slopbox | INTEGRATION-TESTED | multi-call `slopbox` dispatcher; `ls mkdir rmdir rm cp mv ln readlink stat touch chmod chown echo cat head tail wc printf uname env date id whoami find grep sort ps kill df mount umount dmesg`; command symlinks in the image; libc `getcwd`/`rename`/`link`/`chown`/`getuid`/`getgid`/`uname`/`utimensat`/`strrchr`/`strerror`/`statfs`/`fstatfs`/`klogctl` | recursive `cp`, symbolic `chmod`, passwd-backed `id`/`whoami`, regex `grep`, `kill` process groups, `mount` fstab/listing, richer `ps` options | ok 2026-12-03 (ELF audit) | host `slopbox-test` 202 checks plus `slopbox-guard-test` (18 path cases) plus `slopbox-ps-race-test` (deterministic ps exit race, 7 checks), including the PR #16 regressions and success/error paths for every new command; QEMU slopinit selftest runs `find`, `grep`, `sort -n`, `ps`, `kill -0`, `df`, a real tmpfs `mount`/`umount` pair and `dmesg`, plus the earlier command smoke checks | `grep` is fixed-string; a pattern with BRE metacharacters needs `-F`; `sort -n` compares a decimal numeric prefix (no exponent); `ps` prints the kernel `comm`; `df` uses the path as the filesystem name; `dmesg` needs CAP_SYSLOG; `mount`/`umount` host tests cover usage only (QEMU mounts tmpfs) | Stage 4 #5 done; Stage 5 |
-| slopshell | PLANNED | — | everything | — | — | — | Stage 5 |
+| Slopsh Phase 1 | SYSTEM-TESTED | `/bin/slopsh`, shared script/prompt parser, quoting and parameters, local/exported variables, command lists, PATH lookup, foreground execution, kernel shebang, language version marker | Phases 2–6; see [SLOPSH.md](SLOPSH.md) and [ROADMAP.md](ROADMAP.md#stage-5--slopsh) | ok 2026-12-03 (ELF audit, reproducibility) | 20 host tests, including PTY recovery, script descriptor inheritance and 120 generated lexer inputs; all five slopinit QEMU suites run Slopsh and Slopbox together | physical-line syntax; Ctrl+C can terminate the interactive shell with the foreground command; no field splitting, globbing, redirections, pipelines or job control yet | Phase 2: text pipes and redirections |
 | sloppkg | PLANNED | — | everything | — | — | — | Stage 7 |
 | slopcrypto | PLANNED | — | everything | — | — | — | Stage 7 |
 | slopnet | PLANNED | — | everything | — | — | — | Stage 8 |
@@ -243,7 +242,8 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Stage 3 follow-ups: readiness notification (`READY=1`), `slopctl reload`, and a
+1. Slopsh Phase 2: text pipelines with concurrent stages, ordered redirections,
+   and Unix script and terminal tests.
+2. Stage 3 follow-ups: readiness notification (`READY=1`), `slopctl reload`, and a
    post-start required-unit failure policy.
-2. Record a kernel config once a project-built kernel is approved (D-010).
-3. Stage 5: slopshell (parser, pipes, redirection, environment, builtins, scripts).
+3. Record a kernel config once a project-built kernel is approved (D-010).

@@ -15,7 +15,7 @@ and documentation.
 
 ## Status
 
-**Stages 1–4 are implemented and tested; Stage 4 — slopbox — is awaiting PR review.** sloplibc has startup code, syscall
+**Stages 1–4 are implemented and tested; Stage 5 starts with Slopsh Phase 1.** sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopinit, `slopctl` and the journal
@@ -25,7 +25,8 @@ the exact maths basics and transcendental maths below 1 ulp in `float`, `double`
 `sloplog [-u NAME] [-n N] [-f]`. `slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
 uname date env id whoami find grep sort ps kill df mount umount dmesg`) in one audited
-multi-call binary. There is no shell yet. See
+multi-call binary. [Slopsh](docs/SLOPSH.md) runs foreground commands, simple scripts
+and an interactive prompt. See
 [`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
 
 ## Building and running
@@ -43,7 +44,9 @@ make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
 make run         # boot the Stage 3 image in QEMU (serial console)
 make slopbox-test        # host tests for the slopbox commands
 make slopbox-guard-test  # unit test for the rm path guard
-make run-test-slopinit   # boot slopinit, run service/journal/slopbox/shutdown checks
+make slopsh-test         # shell syntax, Slopbox integration, and PTY tests
+make slopsh-bench        # shell startup, script and RSS measurements
+make run-test-slopinit   # boot slopinit, test services, journal, utilities and shell
 make run-tests   # every QEMU suite (slophello, libc, slopinit poweroff/reboot/signals)
 make run-test    # Stage 1 slophello regression boot
 make run-slophello       # interactive Stage 1 image
@@ -62,7 +65,7 @@ version that booted.
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |
-| slopshell | Interactive shell with pipes, redirection, job control, scripting |
+| slopsh | Native shell: Phase 1 prompt, simple scripts, variables and foreground execution |
 | sloppkg | Package manager for `.slpkg` packages |
 | slopcrypto | Hashing, signatures, randomness for package verification |
 | slopnet | Interface, address, route and DNS tools |

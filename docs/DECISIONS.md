@@ -740,7 +740,7 @@ one and mark the old one `Superseded by D-NNN`.
   files only; `rm -r` implements recursion; `chown` accepts numeric IDs; `id`/`whoami`
   do not read a user database until Stage 6.
 - **Why:** a multi-call binary keeps the image small, gives every command identical
-  diagnostics and exit-code handling, and is what slopshell can invoke later. The
+  diagnostics and exit-code handling, and is what Slopsh invokes. The
   command split lets each command be tested and reviewed independently.
 - **Consequences:** symlinks are part of the image contract and must be reproducible;
   dispatch by `argv[0]` has no PATH search. Unsupported options fail with status 2
@@ -778,7 +778,7 @@ one and mark the old one `Superseded by D-NNN`.
 - **sloplibc additions:** `statfs`, `fstatfs`, `klogctl` and the `sys/statfs.h` /
   `sys/klog.h` headers, with the x86_64 layouts checked by static assertions.
 - **Why:** these are the smallest useful implementations for the booted system and
-  slopshell's first scripts; the omitted features need components that arrive later
+  Slopsh's first scripts; the omitted features need components that arrive later
   (a regex engine, users, fstab/disk management).
 - **Evidence:** `make check` (191 `slopbox-test` checks plus the guard unit test,
   `libc-test` host and UBSan runs), `make analyze` (86 sources) and the QEMU
@@ -788,3 +788,31 @@ one and mark the old one `Superseded by D-NNN`.
   `ps` shows only the short command name; `kill` cannot signal a process group by a
   negative id; `df` does not resolve mount sources; `mount`/`umount` are privileged
   commands with host tests limited to usage errors.
+
+## D-023 — Slopsh Phase 1 uses freestanding C and the Unix process interface
+
+- **Date:** 2026-12-03 · **Status:** implemented on the Slopsh development branch.
+- **Problem:** Ship the first shell without adding a runtime dependency or
+  locking later extensions into a second parser.
+- **Options:** `no_std` Rust offers stronger memory ownership for spans and
+  structured values, but here it needs a Rust target, panic and allocation
+  strategy, libc FFI or a second syscall layer, and ELF audit integration.
+  Freestanding C17 already uses Slopinux's startup, allocator, path and process
+  APIs with static linkage, strict compiler diagnostics and no new build tools.
+  Both options could use the same Linux terminal and process interfaces.
+- **Choice:** C17 for the bounded Phase 1 shell. Parse each input line into a
+  simple command-list AST before evaluation. Keep word validation and expansion
+  on one quote scanner, and pass argv directly to a separate process layer.
+  Isolate terminal detection from language evaluation. Use ordinary argv,
+  environment, streams and statuses for Slopbox interoperability.
+- **Why:** Reuse the audited native toolchain and keep startup and process
+  integration small. The syntax and execution layers can evolve independently
+  as the language gains compound statements and structured values.
+- **Consequences:** C requires explicit bounds and error checks. Phase 1 caps
+  source lines, word count and expanded arguments; tests cover limits,
+  representative scripts, malformed input, a PTY and real Slopbox dispatch in a
+  booted image. `# slopsh-version: 1` is an optional language marker, matched
+  case-insensitively with optional blanks and colon to avoid running a versioned
+  script under unintended semantics. Invalid `exit` operands stop a non-interactive
+  script and leave an interactive session running. Structured
+  pipeline conversion and any Slopbox JSON schema are later phase work.
