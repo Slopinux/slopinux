@@ -40,7 +40,7 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
 | qemu-system-x86_64 | 11.1.3 | Kernel/initramfs boot tests | yes, from Stage 1 | yes 2026-12-01 |
-| rustc / cargo | 1.100.1 | Rust components | only once a Rust component exists | yes 2026-12-01 |
+| rustc / cargo | 1.100.1 (`/usr/bin`); a rustup toolchain 1.96.0 in `~/.cargo/bin` comes first in `PATH` (checked 2026-12-03) | Rust components | only once a Rust component exists; pin the toolchain then | yes 2026-12-01 |
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
 
@@ -61,7 +61,7 @@ Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-0
 | gdb | 18.1 | Debugging, including QEMU `-s` | yes 2026-12-01 |
 | host glibc `libm.so.6` (through Python `ctypes`) | glibc 2.44 | Independent cross-check when regenerating the maths tables by hand (D-015, D-016, D-018); never linked into Slopinux, not used by `make` | yes 2026-12-03 |
 | GCC `-fanalyzer` | 16.2.1 | Static analysis from Stage 2 | yes (part of GCC) |
-| strace | — | Syscall tracing of host-run test binaries | **not installed** |
+| strace | 7.3 | Syscall tracing of host-run test binaries | yes 2026-12-03 |
 | cppcheck | — | Static analysis from Stage 2 | **not installed** |
 
 Missing optional tools do not block the build; `make check-env` reports them.

@@ -36,7 +36,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   proves the traps work: eight kinds of undefined behaviour, plus one overflow inside
   sloplibc's `abs`, must each end with SIGILL. It also requires traps in both UBSan
   libraries, a UBSan library in every UBSan binary's linker map, and no sanitizer runtime
-  symbol. Stage 3 adds `slopinit-test-run` (unit parser/dependency order),
+  symbol. Stage 3 adds `slopinit-test-run` (unit parser including `console = interactive`,
+dependency order),
   `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
   record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
   `/dev/console`) and `mkcpio-test` (the newc writer). Stage 4 adds `slopbox-test`
@@ -92,8 +93,15 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
   `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending; `scripts/run-qemu.sh`
   accepts `EXPECT=poweroff|reboot` and records it in the report.
+- `make run-test-slopinit-nolog` — the slopinit boot without the `sloplogd` binary
+  (see above).
+- `make run-test-slopsh` — boots the `make run-slopsh` image and types into its serial
+  console (`scripts/tests/slopsh-console-test.py`): the prompt appears, a typed command
+  runs (its output differs from the echoed input), Ctrl-C during `cat` ends the shell
+  through its controlling terminal and slopinit starts a fresh one, `slopctl status`
+  still answers, and `slopctl poweroff` ends the VM cleanly (D-025).
 - `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
-  `run-test-libc-ubsan`, the four slopinit suites, and future ones);
+  `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, and future ones);
   it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
