@@ -791,7 +791,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-023 — Slopsh Phase 1 uses freestanding C and the Unix process interface
 
-- **Date:** 2026-12-03 · **Status:** implemented on the Slopsh development branch.
+- **Date:** 2026-12-03 · **Status:** implemented; merged to `main` in PR #19 (2026-12-03).
 - **Problem:** Ship the first shell without adding a runtime dependency or
   locking later extensions into a second parser.
 - **Options:** `no_std` Rust offers stronger memory ownership for spans and
@@ -819,7 +819,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-024 — Text pipelines start concurrently with ordered redirections
 
-- **Date:** 2026-12-03 · **Status:** implemented on the Slopsh development branch.
+- **Date:** 2026-12-03 · **Status:** implemented; merged to `main` in PR #20 (2026-12-03).
 - **Problem:** Text pipelines need to stream without deadlock, preserve Unix
   descriptor ordering, and clean up even if a pipe or fork fails during setup.
 - **Choice:** Keep a rolling pair of `O_CLOEXEC` data pipes and launch all
@@ -845,3 +845,29 @@ one and mark the old one `Superseded by D-NNN`.
   A setup failure produces status 1; redirection failure during a running
   pipeline affects that stage. Process groups, terminal handoff and `pipefail`
   are out of scope for this increment.
+
+## D-025 — `console = interactive` units and the `make run-slopsh` image
+
+- **Date:** 2026-12-03 · **Status:** implemented.
+- **Problem:** The owner asked for `make run-slopsh`: boot Slopinux into an
+  interactive Slopsh. slopinit gave every service `/dev/null` as stdin and journal
+  pipes as stdout/stderr, so no service could talk to a person on the console.
+- **Options:** (a) Slopsh as `/init`: no mounts, no reaping, and exiting the shell
+  panics the kernel. (b) A getty/login program: Stage 6 work, not needed to get a
+  prompt. (c) A slopinit unit setting that hands a service the console.
+- **Choice:** (c). `console` accepts `interactive` besides `yes`/`no`, for `simple`
+  units only (boot waits for a oneshot, so an interactive oneshot would hold PID 1).
+  The child, already a new session leader, opens the tty behind the console
+  (`/sys/class/tty/console/active`, falling back to `/dev/console`) without
+  `O_NOCTTY` and uses it for fds 0–2; Linux never makes `/dev/console` itself a
+  controlling terminal. PID 1 keeps opening the console with `O_NOCTTY`, so
+  terminal signals reach only the service's session. Output is not journaled.
+  `config/slop/services-shell` enables `logger` and a `shell` unit
+  (`/bin/slopsh`, `restart = always`, `restart_delay = 1`); `make run-slopsh` boots
+  it interactively, and `run-test-slopsh` drives the same image through the serial
+  console from `scripts/tests/slopsh-console-test.py`.
+- **Consequences:** Ctrl-C at the prompt ends the shell along with the foreground
+  command (Phase 1 Slopsh has no signal handling, see SLOPSH.md); slopinit starts a
+  fresh shell after one second, so the session recovers. `exit` and Ctrl-D also
+  give a fresh prompt; `slopctl poweroff` (or QEMU's Ctrl-A X) ends the VM. The
+  shell runs as root, like every unit (per-service users are later work).

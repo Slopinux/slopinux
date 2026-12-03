@@ -215,6 +215,9 @@ SLOPINIT_NOLOG_INITRAMFS := $(BUILD)/slopinit-nolog-initramfs.cpio
 ROOTFS_SLOPINIT_NOLOG    := $(BUILD)/rootfs-slopinit-nolog
 SLOPINIT_CONFIG      := config/slop/services
 SLOPINIT_NOLOG_CONFIG := config/slop/services-nolog
+SLOPSH_INITRAMFS     := $(BUILD)/slopsh-initramfs.cpio
+ROOTFS_SLOPSH        := $(BUILD)/rootfs-slopsh
+SLOPSH_CONFIG        := config/slop/services-shell
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
@@ -230,12 +233,13 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
-        slopinit-nolog-initramfs \
+        slopinit-nolog-initramfs slopsh-initramfs \
         slopinit-test-run sloplog-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
-        repro-check run run-slophello run-test run-test-libc run-test-libc-ubsan \
+        repro-check run run-slophello run-slopsh run-test run-test-libc run-test-libc-ubsan \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
-        run-test-slopinit-sigint run-test-slopinit-nolog run-tests run-qemu-test \
+        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-tests \
+        run-qemu-test \
         math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
@@ -795,6 +799,19 @@ $(SLOPINIT_NOLOG_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT
 	    SLOPINIT_SELFTEST_MODE=nolog SLOPINIT_NO_SLOPLOGD=1 \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPINIT_NOLOG_CONFIG) $@ $(ROOTFS_SLOPINIT_NOLOG)
 
+# slopinit with the journal and an interactive Slopsh on the console (make run-slopsh).
+slopsh-initramfs: $(SLOPSH_INITRAMFS)
+
+$(SLOPSH_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                     $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
+                     $(SLOPINIT_SELFTEST_AUDIT) \
+                     $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                     scripts/mkcpio.py $(wildcard $(SLOPSH_CONFIG)/available/*.conf) \
+                     $(wildcard $(SLOPSH_CONFIG)/enabled/*.conf)
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopsh.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPSH_CONFIG) $@ $(ROOTFS_SLOPSH)
+
 $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test-ubsan.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
@@ -802,6 +819,12 @@ $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh
 
 run: $(SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_INITRAMFS)" \
+	    scripts/run-qemu.sh run
+
+# Boot slopinit with an interactive Slopsh on the console. Quit with `slopctl poweroff`
+# (or Ctrl-A X); a shell that exits is restarted by slopinit.
+run-slopsh: $(SLOPSH_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPSH_INITRAMFS)" \
 	    scripts/run-qemu.sh run
 
 run-slophello: $(INITRAMFS)
@@ -852,6 +875,15 @@ run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
+# Types into the run-slopsh image's console: prompt, command, Ctrl-C, poweroff.
+run-test-slopsh: $(SLOPSH_INITRAMFS)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-slopsh: KERNEL is not set (make run-test-slopsh KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPSH_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    $(PYTHON) scripts/tests/slopsh-console-test.py
+
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_UBSAN_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
@@ -867,6 +899,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-sigterm
 	@$(MAKE) --no-print-directory run-test-slopinit-sigint
 	@$(MAKE) --no-print-directory run-test-slopinit-nolog
+	@$(MAKE) --no-print-directory run-test-slopsh
 
 # ---------------------------------------------------------------------------
 # Tests
