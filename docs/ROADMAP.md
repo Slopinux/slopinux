@@ -104,8 +104,9 @@ Follow-up from the Stage 1 review (PR #2), Stage 2 #7 (resolved 2026-12-03: defa
   pinned one, record the choice in D-010, and make the "kernel not found" message name
   `KERNEL=`.
 
-## Stage 3 — slopinit  *(all criteria met 2026-12-03, evidence in STATUS.md; later
-follow-ups are in STATUS.md Next tasks)*
+## Stage 3 — slopinit  *(all criteria met 2026-12-03, evidence in STATUS.md)*
+
+Later follow-ups are listed in STATUS.md under Next tasks.
 
 PID 1: mount `/proc`, `/sys`, `/dev` (devtmpfs), `/run`; environment; supervise services
 described by plain configuration files; reap orphans; handle signals; clean shutdown and
