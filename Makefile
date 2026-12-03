@@ -474,4 +474,5 @@ clean:
          $(MALLOC_DEBUG_OBJ:.o=.d) $(PROBE_OBJS:.o=.d) \
          $(SLOPLIBC_UBSAN_OBJS:.o=.d) $(SLOPLIBC_UBSAN_START:.o=.d) \
          $(LIBC_TEST_UBSAN_OBJS:.o=.d) $(UBSAN_TRAP_OBJ:.o=.d) \
-         $(SLOPLIBC_UBSAN_DEBUG_STDLIB:.o=.d) $(LIBC_TEST_UBSAN_DEBUG_OBJS:.o=.d)
+         $(SLOPLIBC_UBSAN_DEBUG_STDLIB:.o=.d) $(LIBC_TEST_UBSAN_DEBUG_OBJS:.o=.d) \
+         $(MALLOC_DEBUG_UBSAN_OBJ:.o=.d)
