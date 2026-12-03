@@ -6,8 +6,11 @@
  * here has one exact result and returns it (correctly rounded, which for these
  * functions means exact, except sqrt, which the hardware rounds correctly). Errors are
  * reported through the return value only (NaN for a domain error); errno is never
- * set, as math_errhandling allows. Transcendental functions (exp, log, pow, sin, ...)
- * and float/long double variants are not provided yet.
+ * set, as math_errhandling allows.
+ *
+ * Stage 2 #8 (D-018) adds the exact helpers below and, in progress, the transcendental
+ * functions in double, float and long double with errors below 1 ulp. Only the
+ * functions declared here exist; the D-016 basics have no float/long double variants.
  */
 
 #define MATH_ERRNO 1
@@ -44,5 +47,19 @@ double fmod(double x, double y);
 double sqrt(double x);
 double fmin(double x, double y);
 double fmax(double x, double y);
+
+/* Exact helpers in all three types (D-018). FLT_RADIX is 2, so ldexp == scalbn. */
+double frexp(double x, int *exp);
+float frexpf(float x, int *exp);
+long double frexpl(long double x, int *exp);
+double ldexp(double x, int n);
+float ldexpf(float x, int n);
+long double ldexpl(long double x, int n);
+double scalbn(double x, int n);
+float scalbnf(float x, int n);
+long double scalbnl(long double x, int n);
+double modf(double x, double *iptr);
+float modff(float x, float *iptr);
+long double modfl(long double x, long double *iptr);
 
 #endif
