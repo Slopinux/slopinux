@@ -41,14 +41,20 @@
 #define SLOP_SYS_kill       62L
 #define SLOP_SYS_uname      63L
 #define SLOP_SYS_fcntl      72L
+#define SLOP_SYS_getcwd     79L
 #define SLOP_SYS_chdir      80L
+#define SLOP_SYS_rename     82L
 #define SLOP_SYS_mkdir      83L
 #define SLOP_SYS_rmdir      84L
+#define SLOP_SYS_link       86L
 #define SLOP_SYS_unlink     87L
 #define SLOP_SYS_symlink    88L
 #define SLOP_SYS_readlink   89L
 #define SLOP_SYS_chmod      90L
 #define SLOP_SYS_umask      95L
+#define SLOP_SYS_chown      92L
+#define SLOP_SYS_getuid     102L
+#define SLOP_SYS_getgid     104L
 #define SLOP_SYS_setpgid    109L
 #define SLOP_SYS_setsid     112L
 #define SLOP_SYS_mknod      133L
@@ -63,6 +69,7 @@
 #define SLOP_SYS_tgkill     234L
 #define SLOP_SYS_accept4    288L
 #define SLOP_SYS_signalfd4  289L
+#define SLOP_SYS_utimensat  280L
 #define SLOP_SYS_pipe2      293L
 
 /* The kernel returns results in -4095..-1 on error (ARCHITECTURE.md §5). */

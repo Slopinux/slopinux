@@ -80,3 +80,39 @@ int umount2(const char *target, int flags)
 {
     return (int)result(slop_syscall2(SLOP_SYS_umount2, (long)target, (long)flags));
 }
+
+char *getcwd(char *buf, size_t size)
+{
+    long ret = slop_syscall2(SLOP_SYS_getcwd, (long)buf, (long)size);
+
+    if (slop_syscall_failed(ret)) {
+        errno = (int)-ret;
+        return NULL;
+    }
+    return buf;
+}
+
+int rename(const char *oldpath, const char *newpath)
+{
+    return (int)result(slop_syscall2(SLOP_SYS_rename, (long)oldpath,
+                                     (long)newpath));
+}
+
+int link(const char *oldpath, const char *newpath)
+{
+    return (int)result(slop_syscall2(SLOP_SYS_link, (long)oldpath,
+                                     (long)newpath));
+}
+
+int chown(const char *path, uid_t owner, gid_t group)
+{
+    return (int)result(slop_syscall3(SLOP_SYS_chown, (long)path, (long)owner,
+                                     (long)group));
+}
+
+int utimensat(int dirfd, const char *path, const struct timespec times[2],
+              int flags)
+{
+    return (int)result(slop_syscall4(SLOP_SYS_utimensat, (long)dirfd,
+                                     (long)path, (long)times, (long)flags));
+}

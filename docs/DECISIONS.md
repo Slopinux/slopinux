@@ -720,3 +720,28 @@ one and mark the old one `Superseded by D-NNN`.
   `/dev/console` 5:1) and `scripts/tests/repro-test.sh` compares all seven archives.
 - **Consequences:** `mkcpio.py` is now part of the build and must be changed with the newc
   format tests. Compression and ownership policy beyond uid/gid 0 remain deferred.
+
+## D-021 — slopbox is a multi-call binary with a narrow first command set
+
+- **Date:** 2026-12-03 · **Status:** accepted (owner started Stage 4 while Stage 3
+  follow-ups remain open).
+- **Problem:** Stage 4 needs the utility set from docs/VISION.md, but one binary per
+  command would duplicate argument parsing, error formatting and dispatch, and the
+  project has no shell yet.
+- **Choice:** one `slopbox` binary. `slopbox CMD ARGS...` dispatches; a symlink named
+  `CMD` pointing at `slopbox` invokes the same command. Each command is a separate
+  source file returning an SSI exit code; shared helpers live in `slopbox/common.c`.
+  The first increment implements:
+  - filesystem: `ls mkdir rmdir rm cp mv ln readlink stat touch chmod chown`
+  - text: `echo cat head tail wc printf`
+  - system information: `uname env date id whoami`
+  The remaining VISION commands (`find grep sort ps kill df mount umount dmesg`) are
+  Stage 4 #5. `cp` copies regular files only; `rm -r` implements recursion; `chown`
+  accepts numeric IDs; `id`/`whoami` do not read a user database until Stage 6.
+- **Why:** a multi-call binary keeps the image small, gives every command identical
+  diagnostics and exit-code handling, and is what slopshell can invoke later. The
+  command split lets each command be tested and reviewed independently.
+- **Consequences:** symlinks are part of the image contract and must be reproducible;
+  dispatch by `argv[0]` has no PATH search. Unsupported options fail with status 2
+  rather than being silently ignored. Numeric `chown` and `id` are deliberately
+  narrower than POSIX until users exist.

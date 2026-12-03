@@ -18,9 +18,13 @@ int strcmp(const char *left, const char *right);
 int strncmp(const char *left, const char *right, size_t count);
 char *strcat(char *dest, const char *src);
 char *strchr(const char *s, int c);
+char *strrchr(const char *s, int c);
 char *strstr(const char *haystack, const char *needle);
 char *strtok(char *str, const char *delim);
 char *strtok_r(char *str, const char *delim, char **saveptr);
 char *strdup(const char *s);
+
+/* errno description; the returned string is static. */
+char *strerror(int error);
 
 #endif

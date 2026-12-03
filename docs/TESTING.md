@@ -39,7 +39,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   symbol. Stage 3 adds `slopinit-test-run` (unit parser/dependency order),
   `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
   record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
-  `/dev/console`) and `mkcpio-test` (the newc writer).
+  `/dev/console`) and `mkcpio-test` (the newc writer). Stage 4 adds `slopbox-test`
+  (host command checks), `slopbox-guard-test` (rm path guard, kept as a unit
+  test so a regression cannot delete the host root) and the QEMU slopbox smoke
+  checks inside `run-test-slopinit`.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and

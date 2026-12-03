@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include "libc-test.h"
@@ -207,9 +208,121 @@ static void test_directory_listing(void)
     expect(rmdir(FS_DIR) == 0, "opendir: remove the directory");
 }
 
+static void test_getcwd(void)
+{
+    char buf[256];
+    char small[2];
+
+    (void)rmdir(FS_DIR);
+    expect(mkdir(FS_DIR, 0700) == 0, "getcwd: create the directory");
+    expect(chdir(FS_DIR) == 0, "getcwd: enter the directory");
+    expect(getcwd(buf, sizeof buf) == buf, "getcwd returns the buffer");
+    expect(strstr(buf, FS_DIR) != NULL, "getcwd contains the directory name");
+    errno = 0;
+    expect(getcwd(small, sizeof small) == NULL, "getcwd with a short buffer fails");
+    expect(errno == ERANGE, "getcwd with a short buffer sets ERANGE");
+    expect(chdir("..") == 0, "getcwd: return to the parent");
+    expect(rmdir(FS_DIR) == 0, "getcwd: remove the directory");
+}
+
+static void test_rename_link(void)
+{
+    struct stat st;
+    int fd;
+
+    (void)unlink(FS_FILE);
+    (void)unlink(FS_DIR "/renamed");
+    (void)unlink(FS_DIR "/hard");
+    expect(mkdir(FS_DIR, 0755) == 0 || errno == EEXIST, "rename: make the directory");
+    fd = open(FS_FILE, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    expect(fd >= 0, "rename: create the source file");
+    if (fd >= 0) {
+        expect(write(fd, "x", 1) == 1, "rename: write the source file");
+        expect(close(fd) == 0, "rename: close the source file");
+    }
+    expect(rename(FS_FILE, FS_DIR "/renamed") == 0, "rename moves a file");
+    errno = 0;
+    expect(stat(FS_FILE, &st) == -1, "the old name is gone after rename");
+    expect(errno == ENOENT, "the old name after rename sets ENOENT");
+    expect(stat(FS_DIR "/renamed", &st) == 0, "the new name exists after rename");
+
+    expect(link(FS_DIR "/renamed", FS_DIR "/hard") == 0, "link creates a hard link");
+    expect(stat(FS_DIR "/hard", &st) == 0 && st.st_nlink == 2,
+           "the hard link raises the link count");
+    errno = 0;
+    expect(link(FS_MISSING, FS_DIR "/badlink") == -1, "link of a missing file fails");
+    expect(errno == ENOENT, "link of a missing file sets ENOENT");
+    expect(unlink(FS_DIR "/hard") == 0, "unlink removes the hard link");
+    expect(unlink(FS_DIR "/renamed") == 0, "unlink removes the renamed file");
+    expect(rmdir(FS_DIR) == 0, "rename: remove the directory");
+}
+
+static void test_uname_and_ids(void)
+{
+    struct utsname u;
+    uid_t uid = getuid();
+    gid_t gid = getgid();
+    struct stat st;
+    int fd;
+
+    expect(uid != (uid_t)-1, "getuid returns an id");
+    expect(gid != (gid_t)-1, "getgid returns an id");
+    expect(uname(&u) == 0, "uname succeeds");
+    expect(strcmp(u.sysname, "Linux") == 0, "uname reports Linux");
+    expect(u.machine[0] != '\0', "uname reports a machine");
+    expect(memchr(u.sysname, '\0', sizeof u.sysname) != NULL,
+           "uname fields are terminated");
+
+    (void)unlink(FS_FILE);
+    fd = open(FS_FILE, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    expect(fd >= 0, "chown: create a file");
+    if (fd >= 0)
+        expect(close(fd) == 0, "chown: close the file");
+    expect(chown(FS_FILE, uid, gid) == 0, "chown accepts the current ids");
+    expect(stat(FS_FILE, &st) == 0 && st.st_uid == uid && st.st_gid == gid,
+           "chown keeps the current owner");
+    errno = 0;
+    expect(chown(FS_MISSING, uid, gid) == -1, "chown of a missing file fails");
+    expect(errno == ENOENT, "chown of a missing file sets ENOENT");
+    expect(unlink(FS_FILE) == 0, "chown: remove the file");
+}
+
+static void test_utimensat(void)
+{
+    struct stat st;
+    struct timespec times[2];
+    int fd;
+
+    (void)unlink(FS_FILE);
+    fd = open(FS_FILE, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    expect(fd >= 0, "utimensat: create a file");
+    if (fd >= 0)
+        expect(close(fd) == 0, "utimensat: close the file");
+    times[0].tv_sec = 1000;
+    times[0].tv_nsec = 0;
+    times[1].tv_sec = 2000;
+    times[1].tv_nsec = 0;
+    expect(utimensat(AT_FDCWD, FS_FILE, times, 0) == 0,
+           "utimensat sets explicit times");
+    expect(stat(FS_FILE, &st) == 0, "utimensat: stat the file");
+    expect(st.st_atim.tv_sec == 1000 && st.st_mtim.tv_sec == 2000,
+           "utimensat stored the requested times");
+    expect(utimensat(AT_FDCWD, FS_FILE, NULL, 0) == 0,
+           "utimensat NULL updates to now");
+    errno = 0;
+    expect(utimensat(AT_FDCWD, FS_MISSING, NULL, 0) == -1,
+           "utimensat of a missing file fails");
+    expect(errno == ENOENT, "utimensat of a missing file sets ENOENT");
+    expect(unlink(FS_FILE) == 0, "utimensat: remove the file");
+}
+
 void test_filesystem(void)
 {
     test_mkdir_chdir();
+    test_getcwd();
+    test_rename_link();
+    test_uname_and_ids();
+    test_utimensat();
     test_umask();
     test_symlinks();
     test_mknod();

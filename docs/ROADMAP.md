@@ -158,9 +158,36 @@ Acceptance criteria:
    Every runtime and test binary passes the ELF audit; `make check` and `make run-tests`
    pass and report evidence in STATUS.md.
 
-## Stage 4 — slopbox
+## Stage 4 — slopbox  *(current from 2026-12-03; Stage 3 follow-ups remain open)*
 
-Filesystem, text, process and system-information commands from docs/VISION.md, each with tests.
+A multi-call binary providing the filesystem, text and system-information commands from
+docs/VISION.md. Commands are ordinary Slopinux programs: no shell, no third-party code,
+and every command has a success and an error-path test.
+
+Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 4 #N`.
+
+| # | Item | State |
+|---|---|---|
+| 1 | `slopbox` dispatcher (`slopbox CMD`, symlink name) and the libc calls it needs: `getcwd`, `rename`, `link`, `chown`, `getuid`, `getgid`, `uname`, `utimensat` | done 2026-12-03 |
+| 2 | Filesystem commands: `ls`, `mkdir`, `rmdir`, `rm`, `cp`, `mv`, `ln`, `readlink`, `stat`, `touch`, `chmod`, `chown` | done 2026-12-03; `cp` regular files only |
+| 3 | Text commands: `echo`, `cat`, `head`, `tail`, `wc`, `printf` | done 2026-12-03 |
+| 4 | System information: `uname`, `env`, `date`, `id`, `whoami` | done 2026-12-03; `id`/`whoami` are numeric/root-only until Stage 6 |
+| 5 | Remaining commands: `find`, `grep`, `sort`, `ps`, `kill`, `df`, `mount`, `umount`, `dmesg` | open |
+| 6 | Host suite (`slopbox-test`), QEMU smoke test, ELF audit, reproducibility and docs | done 2026-12-03 |
+
+Acceptance criteria for this stage:
+
+1. `make` builds `build/bin/slopbox`, a static audited binary. `slopbox CMD ARGS...`
+   dispatches, and a symlink named after a command invokes the same implementation.
+2. Every command in items 2–4 is implemented and has success, usage-error and
+   representative I/O-error tests; exit codes follow SSI (0 success, 1 failure,
+   2 usage). Filesystem tests run in a fresh directory under `build/`.
+3. `cat`, `head`, `tail`, `wc` and `printf` handle binary data and stdin/stdout without a
+   shell. Outputs are compared byte for byte.
+4. `make check` runs `slopbox-test`, writes a report and fails on any mismatch.
+5. A QEMU smoke test runs a representative subset inside the booted system without
+   regressing the existing slopinit suites.
+6. The binary passes the ELF audit; two clean builds are byte-identical.
 
 ## Stage 5 — slopshell
 

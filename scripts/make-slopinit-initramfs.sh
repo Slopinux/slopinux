@@ -38,7 +38,7 @@ case "$rootfs_abs" in
 esac
 rootfs=$rootfs_abs
 
-for file in slopinit slopctl sloplogd sloplog slopinit-selftest slopinit-test-service; do
+for file in slopinit slopctl sloplogd sloplog slopbox slopinit-selftest slopinit-test-service; do
     if [ ! -f "$bin/$file" ]; then
         echo "make-slopinit-initramfs: missing binary: $bin/$file" >&2
         exit 2
@@ -56,8 +56,11 @@ rm -rf "$rootfs"
 mkdir -p "$rootfs/bin" "$rootfs/etc/slop/services" "$rootfs/proc" \
     "$rootfs/sys" "$rootfs/dev" "$rootfs/run" "$rootfs/tmp"
 cp "$bin/slopinit" "$rootfs/init"
-for file in slopctl sloplogd sloplog slopinit-selftest slopinit-test-service; do
+for file in slopctl sloplogd sloplog slopbox slopinit-selftest slopinit-test-service; do
     cp "$bin/$file" "$rootfs/bin/$file"
+done
+for command in cat chmod chown cp date echo env head id ln ls mkdir mv printf pwd readlink rm rmdir stat tail touch uname wc whoami; do
+    ln -s slopbox "$rootfs/bin/$command"
 done
 cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"
 
