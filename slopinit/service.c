@@ -132,6 +132,7 @@ static int parse_unit(struct service *svc, const char *path,
     int saw_restart = 0;
     int saw_delay = 0;
     int saw_stop = 0;
+    int saw_start_timeout = 0;
     int saw_workdir = 0;
     int saw_console = 0;
     long length;
@@ -233,6 +234,12 @@ static int parse_unit(struct service *svc, const char *path,
                 set_error(table, "%s:%d: invalid stop_timeout", path, line_number);
                 return -1;
             }
+        } else if (strcmp(key, "start_timeout") == 0) {
+            if (saw_start_timeout++ ||
+                parse_seconds(value, &svc->start_timeout_ms) != 0) {
+                set_error(table, "%s:%d: invalid start_timeout", path, line_number);
+                return -1;
+            }
         } else if (strcmp(key, "workdir") == 0) {
             if (saw_workdir++ || value[0] != '/' ||
                 strlen(value) >= sizeof svc->workdir) {
@@ -278,6 +285,12 @@ static int parse_unit(struct service *svc, const char *path,
             return -1;
         }
         svc->restart = RESTART_NO;
+        if (!saw_start_timeout)
+            svc->start_timeout_ms = 30000;
+    } else if (saw_start_timeout) {
+        set_error(table, "%s: start_timeout is only valid for oneshot services",
+                  path);
+        return -1;
     }
 
     return 0;

@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
-WORK = BUILD / "test" / "sloplog"
+WORK = None
 LOGD = BUILD / "bin" / "sloplogd"
 LOG = BUILD / "bin" / "sloplog"
 failures = 0
@@ -65,6 +65,16 @@ def query(*args):
 
 
 def main():
+    global WORK
+    # Unix socket paths are limited to 108 bytes. Keep the fixture under build/
+    # and pass a short relative path to the daemon/client (Stage 3 #10).
+    os.chdir(ROOT)
+    build_rel = os.path.relpath(BUILD, ROOT)
+    WORK = Path(build_rel) / "s"
+    if len(str(WORK / "log.sock")) >= 108:
+        print(f"sloplog-test: FAIL: socket path too long: {WORK}", file=sys.stderr)
+        shutil.rmtree(WORK, ignore_errors=True)
+        return 1
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
     logd = start_logd()
@@ -125,13 +135,13 @@ def main():
         except subprocess.TimeoutExpired:
             follower.kill()
 
-        # Ring eviction: 300 records into a 256-entry ring.
-        for i in range(300):
+        # Ring eviction: 600 records into a 512-entry ring.
+        for i in range(600):
             ingest(ingest_sock, "ring", f"msg-{i}\n")
         time.sleep(0.1)
         result = query("-u", "ring", "-n", "5")
         check("ring tail succeeds", result.returncode == 0, result.stderr.decode())
-        for i in range(295, 300):
+        for i in range(595, 600):
             check(f"ring keeps msg-{i}", f"msg-{i}".encode() in result.stdout)
         check("ring evicted old records", b"msg-0\n" not in result.stdout)
 

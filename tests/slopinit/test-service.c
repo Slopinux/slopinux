@@ -36,6 +36,20 @@ int main(int argc, char **argv)
         say("oneshot: done\n");
         return 0;
     }
+    if (strcmp(mode, "chatter") == 0) {
+        char line[1024];
+        int i;
+
+        memset(line, 'C', sizeof line - 1);
+        line[sizeof line - 2] = '\n';
+        line[sizeof line - 1] = '\0';
+        memcpy(line, "chatter: ", 9);
+        for (i = 0; i < 80; i++)
+            (void)write(1, line, sizeof line - 1);
+        say("chatter: done\n");
+        for (;;)
+            sleep_seconds(3600);
+    }
     if (strcmp(mode, "flood") == 0) {
         char line[1024];
         int i;
@@ -44,13 +58,18 @@ int main(int argc, char **argv)
         line[sizeof line - 2] = '\n';
         line[sizeof line - 1] = '\0';
         memcpy(line, "flood: ", 7);
-        for (i = 0; i < 200; i++)
+        for (i = 0; i < 80; i++)
             (void)write(1, line, sizeof line - 1);
         return 0;
     }
     if (strcmp(mode, "flaky") == 0) {
         say("flaky: attempt\n");
         _exit(1);
+    }
+    if (strcmp(mode, "hang") == 0) {
+        say("hang: started\n");
+        for (;;)
+            sleep_seconds(3600);
     }
     if (strcmp(mode, "sleeper") == 0) {
         say("sleeper: up\n");

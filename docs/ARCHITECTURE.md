@@ -166,9 +166,11 @@ Common conventions every component follows. Expanded as components appear.
   symlink in `/etc/slop/services/enabled/<name>.conf` pointing at
   `../available/<name>.conf` selects it for boot. `slopctl enable`/`disable` manage that
   link through PID 1, which validates the target. Keys: `description`, `exec`, repeated
-  `arg`, `type = simple|oneshot`, `restart = no|on-failure|always`, `restart_delay`
-  (seconds), `stop_timeout` (seconds), `working_dir`, `console = yes|no`, `after` and
-  `requires` (space-separated names). `after` orders startup; `requires` also gates it.
+  `arg`, `type = simple|oneshot`, `restart = no|on-failure|always` (`oneshot` accepts
+  only `no`), `restart_delay` (seconds), `stop_timeout` (seconds), `start_timeout`
+  (seconds; oneshot default 30, `0` disables), `working_dir`, `console = yes|no`,
+  `after` and `requires` (space-separated names). `after` orders startup; `requires`
+  also gates it.
   PID 1 starts enabled units in topological order, treats a `oneshot` as started when it
   exits 0, restarts according to policy with exponential backoff, and stops a service's
   process group with SIGTERM then SIGKILL after `stop_timeout`. Readiness notification,

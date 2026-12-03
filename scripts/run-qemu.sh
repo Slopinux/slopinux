@@ -26,6 +26,9 @@ INITRAMFS=${INITRAMFS:-$BUILD/slopinux-initramfs.cpio}
 TIMEOUT=${TIMEOUT:-60}
 LABEL=${LABEL:-QEMU boot}
 BANNER=${BANNER:-'Slopinux slophello: boot ok'}
+BANNER_PREFIX=${BANNER_PREFIX:-}
+BANNER_WHOLE=${BANNER_WHOLE:-0}
+FAIL_PATTERN=${FAIL_PATTERN:-}
 EXPECT=${EXPECT:-poweroff}
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -93,6 +96,7 @@ if [ -n "$KERNEL" ] && [ -f "$KERNEL" ]; then
     fi
 fi
 banner_lines=0
+fail_lines=0
 panic_lines=0
 powerdown_lines=0
 restart_lines=0
@@ -120,14 +124,23 @@ else
         -append "console=ttyS0 panic=1" >"$log" 2>&1
     qemu_status=$?
 
-    banner_lines=$(grep -cF -- "$BANNER" "$log")
+    if [ "$BANNER_WHOLE" = 1 ]; then
+        banner_lines=$(awk -v want="${BANNER_PREFIX}${BANNER}" '
+            { line = $0; sub(/\r$/, "", line); if (line == want) count++ }
+            END { print count + 0 }' "$log")
+    else
+        banner_lines=$(grep -cF -- "$BANNER" "$log")
+    fi
+    if [ -n "$FAIL_PATTERN" ]; then
+        fail_lines=$(grep -cF -- "$FAIL_PATTERN" "$log")
+    fi
     panic_lines=$(grep -cF -- "Kernel panic" "$log")
     powerdown_lines=$(grep -cF -- "reboot: Power down" "$log")
     restart_lines=$(grep -cF -- "reboot: Restarting system" "$log")
 
     if ! is_uint "$qemu_status" || ! is_uint "$banner_lines" ||
-       ! is_uint "$panic_lines" || ! is_uint "$powerdown_lines" ||
-       ! is_uint "$restart_lines"; then
+       ! is_uint "$fail_lines" || ! is_uint "$panic_lines" ||
+       ! is_uint "$powerdown_lines" || ! is_uint "$restart_lines"; then
         result=FAIL
         reason="could not read the QEMU result or serial-log counts (missing grep?)"
     elif [ "$qemu_status" -eq 124 ]; then
@@ -138,7 +151,10 @@ else
         reason="QEMU exited with status $qemu_status"
     elif [ "$banner_lines" -eq 0 ]; then
         result=FAIL
-        reason="serial log does not contain the banner"
+        reason="serial log does not contain the exact banner line"
+    elif [ "$fail_lines" -ne 0 ]; then
+        result=FAIL
+        reason="serial log contains a failure line"
     elif [ "$panic_lines" -ne 0 ]; then
         result=FAIL
         reason="serial log contains a kernel panic"
@@ -166,11 +182,13 @@ fi
     echo "kernel: $KERNEL"
     echo "kernel version: $kernel_version"
     echo "initramfs: $INITRAMFS"
-    echo "expected banner: $BANNER"
+    echo "expected banner: ${BANNER_PREFIX}${BANNER}"
+    echo "banner whole line: $BANNER_WHOLE"
     echo "expected outcome: $EXPECT"
     echo "timeout: ${TIMEOUT}s"
     echo "qemu exit: $qemu_status"
     echo "banner lines: $banner_lines"
+    echo "failure lines: $fail_lines"
     echo "kernel panic lines: $panic_lines"
     echo "power-down lines: $powerdown_lines"
     echo "restart lines: $restart_lines"

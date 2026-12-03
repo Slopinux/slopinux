@@ -34,6 +34,32 @@ static struct log_record *tail;
 static size_t queued_bytes;
 static unsigned long dropped_bytes;
 
+#ifdef SLOPLOG_TEST
+static size_t test_send_limit;
+static int test_single_send;
+static int test_fail_next_send;
+
+void logfwd_test_set_send_limit(size_t limit)
+{
+    test_send_limit = limit;
+}
+
+void logfwd_test_set_single_send(int enabled)
+{
+    test_single_send = enabled;
+}
+
+void logfwd_test_fail_next_send(void)
+{
+    test_fail_next_send = 1;
+}
+
+size_t logfwd_test_dropped(void)
+{
+    return dropped_bytes;
+}
+#endif
+
 void logfwd_init(void)
 {
     while (head != NULL) {
@@ -142,29 +168,58 @@ static void pop_record(void)
     free(record);
 }
 
+static void drop_partial_head(void)
+{
+    if (head != NULL && head->sent != 0) {
+        logfwd_drop(head->len - head->sent);
+        pop_record();
+    }
+}
+
+static void connection_lost(void)
+{
+    drop_partial_head();
+    if (log_fd >= 0)
+        (void)close(log_fd);
+    log_fd = -1;
+}
+
 void logfwd_flush(void)
 {
     logfwd_connect();
     while (log_fd >= 0 && head != NULL) {
-        ssize_t n = send(log_fd, head->data + head->sent,
-                         head->len - head->sent, MSG_NOSIGNAL);
+        size_t chunk = head->len - head->sent;
+        ssize_t n;
+#ifdef SLOPLOG_TEST
+        if (test_fail_next_send) {
+            test_fail_next_send = 0;
+            connection_lost();
+            return;
+        }
+#endif
+#ifdef SLOPLOG_TEST
+        if (test_send_limit != 0 && chunk > test_send_limit)
+            chunk = test_send_limit;
+#endif
+        n = send(log_fd, head->data + head->sent, chunk, MSG_NOSIGNAL);
 
         if (n > 0) {
             head->sent += (size_t)n;
             queued_bytes -= (size_t)n;
             if (head->sent == head->len)
                 pop_record();
+#ifdef SLOPLOG_TEST
+            if (test_single_send)
+                return;
+#endif
             continue;
         }
         if (n < 0 && errno == EINTR)
             continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
             return;
-        /* A new connection must start at a record boundary. */
-        if (head->sent != 0)
-            pop_record();
-        (void)close(log_fd);
-        log_fd = -1;
+        /* A new connection must start at a record boundary. The unsent tail is lost. */
+        connection_lost();
         return;
     }
     if (head == NULL && dropped_bytes != 0) {

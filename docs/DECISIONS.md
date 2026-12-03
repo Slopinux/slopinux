@@ -667,11 +667,12 @@ one and mark the old one `Superseded by D-NNN`.
     the target. The format follows the SSI configuration convention.
   - **First-version scope:** `simple` and `oneshot` service types, `restart =
     no|on-failure|always` (`oneshot` accepts only `no`), `restart_delay`,
-    `stop_timeout`, `after` and `requires`.
+    `stop_timeout`, `start_timeout` (oneshot default 30 s, 0 disables), `after` and
+    `requires`.
     `slopctl` offers `list`, `status`, `start`, `stop`, `restart`, `enable`, `disable`,
     `poweroff` and `reboot`. Readiness notification (`READY=1`), socket activation,
     targets and `enable --now` are deferred.
-  - **Journal:** a bounded in-memory ring (default 1 MiB) with service, stream, pid and
+  - **Journal:** a bounded in-memory ring (512 records, about 2 MiB) with service, stream, pid and
     timestamp. `sloplog` supports service filtering, the last N records and follow mode.
     On-disk persistence waits for a writable disk image (Stage 9). The wire protocol is
     line-oriented headers plus a raw payload; no binary structures are exposed to other
