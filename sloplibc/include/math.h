@@ -92,4 +92,15 @@ double pow(double x, double y);
 float powf(float x, float y);
 long double powl(long double x, long double y);
 
+/* Trigonometric functions, error below 1 ulp for every argument (D-018). */
+double sin(double x);
+float sinf(float x);
+long double sinl(long double x);
+double cos(double x);
+float cosf(float x);
+long double cosl(long double x);
+double tan(double x);
+float tanf(float x);
+long double tanl(long double x);
+
 #endif

@@ -71,7 +71,7 @@ def specials(f: Fmt):
 
 HELPER_OPS = ["FREXP", "LDEXP", "SCALBN", "MODF"]
 # Unary functions: C name of the double version; the others add f and l.
-UNARY = ["exp", "exp2", "expm1", "log", "log2", "log10", "log1p"]
+UNARY = ["exp", "exp2", "expm1", "log", "log2", "log10", "log1p", "sin", "cos", "tan"]
 # Binary functions (two floating arguments).
 BINARY = ["pow"]
 OPS = HELPER_OPS + [u.upper() for u in UNARY] + [b.upper() for b in BINARY]
@@ -205,6 +205,70 @@ def digits_below_one(x: Fraction) -> int:
 
 LN2 = Fraction(ctx(PREC + 40).ln(decimal.Decimal(2)))
 
+# pi by Gauss-Legendre in decimal (independent of the Machin integer computation that
+# produces the runtime constants), with enough digits to reduce any long double.
+PI_DIGITS = 5300
+
+
+def _gauss_legendre_pi(digits: int) -> decimal.Decimal:
+    c = ctx(digits + 20)
+    a, b = decimal.Decimal(1), c.divide(1, c.sqrt(decimal.Decimal(2)))
+    t, p = c.divide(1, 4), decimal.Decimal(1)
+    for _ in range(digits.bit_length() + 4):
+        an = c.divide(c.add(a, b), 2)
+        b = c.sqrt(c.multiply(a, b))
+        t = c.subtract(t, c.multiply(p, c.multiply(c.subtract(a, an), c.subtract(a, an))))
+        a, p = an, c.multiply(p, 2)
+    return c.divide(c.multiply(c.add(a, b), c.add(a, b)), c.multiply(4, t))
+
+
+PI_DEC = _gauss_legendre_pi(PI_DIGITS)
+assert str(PI_DEC).startswith("3.14159265358979323846264338327950288419716939937510")
+
+
+def _sin_cos_taylor(r: decimal.Decimal, prec: int):
+    """sin r and cos r for |r| <= 1 by Taylor series at prec digits."""
+    c = ctx(prec + 10)
+    s = co = decimal.Decimal(0)
+    term, n = decimal.Decimal(1), 0
+    eps = decimal.Decimal(10) ** -(prec + 8)
+    while True:
+        if n % 4 == 0:
+            co = c.add(co, term)
+        elif n % 4 == 1:
+            s = c.add(s, term)
+        elif n % 4 == 2:
+            co = c.subtract(co, term)
+        else:
+            s = c.subtract(s, term)
+        n += 1
+        term = c.divide(c.multiply(term, r), n)
+        if abs(term) < eps and n > 2:
+            return s, co
+
+
+def trig_oracle(name: str, x: Fraction):
+    """(value, err) of sin, cos or tan for finite x != 0 (|x| >= 2^-40)."""
+    digits = len(str(abs(x.numerator) // x.denominator)) + PREC + 40
+    c = ctx(digits)
+    pi2 = c.divide(PI_DEC, 2)
+    xd = dec_exact(x)
+    k = c.divide(xd, pi2).to_integral_value(rounding=decimal.ROUND_HALF_EVEN)
+    r = c.subtract(xd, c.multiply(k, pi2))           # |r| <= pi/4, error ~ 10^-(PREC+30)
+    s, co = _sin_cos_taylor(r, PREC + 20)
+    # Convert before negating: unary minus on a Decimal rounds to the default context's
+    # 28 digits (-(1 - 2.4e-30) would become -1).
+    s, co = Fraction(s), Fraction(co)
+    q = int(k) % 4
+    sv, cv = [(s, co), (co, -s), (-s, -co), (-co, s)][q]
+    e = Fraction(1, 10 ** (PREC + 10))               # absolute error of sv and cv
+    if name == "sin":
+        return sv, e
+    if name == "cos":
+        return cv, e
+    v = sv / cv
+    return v, abs(v) * 4 * e * (1 / abs(sv) + 1 / abs(cv))
+
 
 def oracle(name: str, x: Fraction):
     """(value, err, exact) for a finite argument: |true - value| <= err."""
@@ -269,6 +333,15 @@ def oracle(name: str, x: Fraction):
             c2 = ctx(PREC + 10)
             v = Fraction(c2.divide(c2.ln(d), c2.ln(decimal.Decimal(2))))
         return v, abs(v) * rel, False
+    if name in ("sin", "cos", "tan"):
+        if abs(x) < Fraction(2) ** -40:   # exact polynomials, generous remainders
+            if name == "sin":
+                return x - x ** 3 / 6 + x ** 5 / 120, abs(x) ** 7, False
+            if name == "cos":
+                return 1 - x * x / 2 + x ** 4 / 24, x ** 6, False
+            return x + x ** 3 / 3 + 2 * x ** 5 / 15, abs(x) ** 7, False
+        v, err = trig_oracle(name, x)
+        return v, err, False
     if name == "log1p":
         if x == 0:
             return Fraction(0), Fraction(0), True
@@ -306,6 +379,11 @@ def special_result(name: str, a):
             return NEG_INF            # log(+-0) = -inf
         if a[1]:
             return NAN                # log(x < 0)
+    if name in ("sin", "cos", "tan"):
+        if a[0] == "inf":
+            return NAN
+        if a[2] == 0:
+            return fin(0, 1) if name == "cos" else a   # sin/tan keep the zero's sign
     if name == "log1p":
         if a[0] == "inf":
             return NAN if a[1] else POS_INF
@@ -637,13 +715,95 @@ def pow_args(f, rng):
     return pairs
 
 
+def pi_half_convergents(limit: int):
+    """Numerators p of continued-fraction convergents p/q of pi/2 with p < limit:
+    integers very close to multiples of pi/2 (the hardest reductions)."""
+    x = Fraction(PI_DEC) / 2
+    h0, h1 = 0, 1
+    k0, k1 = 1, 0
+    out = []
+    for _ in range(80):
+        a = x.numerator // x.denominator
+        h0, h1 = h1, a * h1 + h0
+        k0, k1 = k1, a * k1 + k0
+        if h1 >= limit:
+            break
+        out.append(h1)
+        frac = x - a
+        if frac == 0:
+            break
+        x = 1 / frac
+    return out
+
+
+def hard_reduction_args(f: Fmt, rng: random.Random, count: int):
+    """x = M * 2^E with M a full-width significand that makes x * 2/pi nearly an
+    integer: the best such M per exponent comes from the continued fraction of
+    frac(2^E * 2/pi). These are the inputs whose reduction cancels the most bits."""
+    two_over_pi = 2 / Fraction(PI_DEC)          # good to about 17,600 bits
+    out = []
+    for _ in range(count):
+        e = rng.randint(1, f.emax - f.prec)
+        alpha = (two_over_pi * Fraction(2) ** e) % 1
+        x = alpha
+        h0, h1, k0, k1 = 0, 1, 1, 0
+        best = None
+        for _ in range(200):
+            a = x.numerator // x.denominator
+            h0, h1 = h1, a * h1 + h0
+            k0, k1 = k1, a * k1 + k0
+            if k1 >= 2 ** f.prec:
+                break
+            if k1 >= 2 ** (f.prec - 1):
+                best = k1
+            frac = x - a
+            if frac == 0:
+                break
+            x = 1 / frac
+        if best is not None:
+            out.append(fin(rng.randrange(2), Fraction(best) * Fraction(2) ** (e - 0)))
+    return out
+
+
+def trig_args(name, f, rng):
+    args = specials(f)
+    for _ in range(80):          # all magnitudes, both signs
+        args.append(random_in(f, rng, emin=-30))
+    args += [round_to(Fraction(rng.uniform(-10, 10)), f) for _ in range(40)]
+    for _ in range(25):          # tiny
+        e = rng.randint(-f.prec - 20, -31)
+        args.append(fin(rng.randrange(2), Fraction(rng.randrange(2 ** (f.prec - 1), 2 ** f.prec))
+                        * Fraction(2) ** (e - f.prec + 1)))
+    pi2 = Fraction(PI_DEC) / 2
+    for _ in range(25):          # near multiples of pi/2, small and huge k
+        k = rng.choice([rng.randint(1, 100), rng.randint(1, 2 ** 40),
+                        rng.randint(1, 2 ** (f.emax - 8))])
+        base = round_to(k * pi2, f)
+        if base[0] != "fin":
+            continue
+        v = fp.value_of(base)
+        for d in (-1, 0, 1):
+            args.append(round_to(v + d * f.ulp_at(abs(v)), f))
+    args += hard_reduction_args(f, rng, 12)
+    for p in pi_half_convergents(2 ** f.prec):
+        args.append(fin(0, Fraction(p)))
+        args.append(fin(1, Fraction(p)))
+    for t in (Fraction(1, 128), Fraction(49, 64) + Fraction(1, 128), pi2 / 2):
+        args.append(round_to(t, f))   # table edges and pi/4
+    return args
+
+
 def function_cases():
     cases = []
     for name in UNARY:
         for f in FORMATS:
             rng = random.Random(f"20261203-{name}-{f.name}")
-            args = exp_family_args(name, f, rng) if name.startswith("exp") else \
-                log_family_args(name, f, rng)
+            if name.startswith("exp"):
+                args = exp_family_args(name, f, rng)
+            elif name.startswith("log"):
+                args = log_family_args(name, f, rng)
+            else:
+                args = trig_args(name, f, rng)
             for a in args:
                 cases.append(unary_case(name, f, a))
     for f in FORMATS:

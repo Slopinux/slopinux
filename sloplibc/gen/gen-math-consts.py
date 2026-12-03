@@ -31,6 +31,37 @@ EXP_N = 64          # table size for exp: 2^(j/64)
 INV_FACT_MAX = 20   # 1/n! for n = 0 .. INV_FACT_MAX
 LOG_J_MIN, LOG_J_MAX = 45, 91   # log(j/64) table: j/64 covers [sqrt(1/2), sqrt(2)]
 INV_ODD_MAX = 15    # 1/(2n+1) for n = 0 .. INV_ODD_MAX
+TRIG_J_MAX = 50     # sin/cos(j/64) for j = 0 .. 50 (50/64 > pi/4 - 1/128)
+TWO_OVER_PI_WORDS = 272  # 64-bit words of 2/pi: bits for exponents up to 16383 + 400
+
+# Machin's formula, pi = 16 atan(1/5) - 4 atan(1/239), in exact integer arithmetic.
+# Used for the runtime constants; the test oracle computes pi independently
+# (Gauss-Legendre in decimal) so that the two cannot share a mistake.
+PI_HEX_PREFIX = "3243f6a8885a308d313198a2e0370734"  # well-known; checked below
+
+
+def atan_inv_scaled(m: int, bits: int) -> int:
+    """floor(atan(1/m) * 2^bits) to within a few units (bits includes guard bits)."""
+    total = 0
+    term = (1 << bits) // m          # 2^bits / m^(2k+1)
+    m2 = m * m
+    k = 0
+    while term:
+        t = term // (2 * k + 1)
+        total += -t if k % 2 else t
+        term //= m2
+        k += 1
+    return total
+
+
+def pi_scaled(bits: int) -> int:
+    """floor(pi * 2^bits), exact: computed with 64 guard bits and checked."""
+    g = bits + 64
+    p = 16 * atan_inv_scaled(5, g) - 4 * atan_inv_scaled(239, g)
+    r = p >> 64
+    hex_digits = format(r, "x")
+    assert hex_digits.startswith(PI_HEX_PREFIX), "pi mismatch"
+    return r
 
 
 def ctx():
@@ -137,6 +168,69 @@ def main() -> int:
     out.append(f"const xpair slop_log_tab[{LOG_J_MAX - LOG_J_MIN + 1}] = {{")
     for j in range(LOG_J_MIN, LOG_J_MAX + 1):
         v = ln_frac(Fraction(j, 64)) if j != 64 else Fraction(0)
+        out.append(f"    {pair_init(v)},")
+    out.append("};")
+    out.append("")
+
+    # Trigonometric constants.
+    pi_bits = 2 * TWO_OVER_PI_WORDS * 64 + 256
+    pi_s = pi_scaled(pi_bits)                       # floor(pi * 2^pi_bits)
+    pi_half = Fraction(pi_s, 1 << (pi_bits + 1))    # pi/2 to pi_bits bits
+    out.append("/* pi/2 */")
+    out.append(f"const xpair slop_pi_2 = {pair_init(pi_half)};")
+    out.append("")
+    nbits = TWO_OVER_PI_WORDS * 64
+    # floor(2/pi * 2^nbits) = floor(2^(nbits + 1 + pi_bits) / (pi * 2^pi_bits)); pi_s is
+    # pi * 2^pi_bits rounded down by less than 1, which cannot change the floor at this
+    # many guard bits unless the quotient is within 2^-(pi_bits - nbits - 2) of an
+    # integer; the assertion checks with the rounded-up pi that it is not.
+    num = 1 << (nbits + 1 + pi_bits)
+    q_lo, q_hi = num // (pi_s + 1), num // pi_s
+    assert q_lo == q_hi, "2/pi bits not determined"
+    words = [(q_lo >> (64 * (TWO_OVER_PI_WORDS - 1 - i))) & ((1 << 64) - 1)
+             for i in range(TWO_OVER_PI_WORDS)]
+    out.append(f"/* The binary digits of 2/pi: bit 1 after the binary point is the most")
+    out.append(f" * significant bit of word 0 ({nbits} bits; 2/pi = 0.a2f9836e...). */")
+    out.append(f"const unsigned long slop_two_over_pi[{TWO_OVER_PI_WORDS}] = {{")
+    for i in range(0, TWO_OVER_PI_WORDS, 3):
+        out.append("    " + " ".join(f"0x{w:016x}UL," for w in words[i:i + 3]))
+    out.append("};")
+    out.append("")
+
+    def sin_cos_frac(t: Fraction):
+        c = decimal.Context(prec=DIGITS + 20)
+        x = c.divide(decimal.Decimal(t.numerator), decimal.Decimal(t.denominator))
+        s, co = decimal.Decimal(0), decimal.Decimal(0)
+        term = decimal.Decimal(1)
+        n = 0
+        eps = decimal.Decimal(10) ** -(DIGITS + 10)
+        while True:              # term = x^n / n!
+            if n % 4 == 0:
+                co = c.add(co, term)
+            elif n % 4 == 1:
+                s = c.add(s, term)
+            elif n % 4 == 2:
+                co = c.subtract(co, term)
+            else:
+                s = c.subtract(s, term)
+            n += 1
+            term = c.divide(c.multiply(term, x), n)
+            if abs(term) < eps:
+                break
+        return Fraction(s), Fraction(co)
+
+    out.append(f"/* sin(j/64) and cos(j/64) for j = 0 .. {TRIG_J_MAX}. */")
+    sins, coss = [], []
+    for j in range(TRIG_J_MAX + 1):
+        sv, cv = sin_cos_frac(Fraction(j, 64))
+        sins.append(sv)
+        coss.append(cv)
+    out.append(f"const xpair slop_sin_tab[{TRIG_J_MAX + 1}] = {{")
+    for v in sins:
+        out.append(f"    {pair_init(v)},")
+    out.append("};")
+    out.append(f"const xpair slop_cos_tab[{TRIG_J_MAX + 1}] = {{")
+    for v in coss:
         out.append(f"    {pair_init(v)},")
     out.append("};")
     out.append("")
