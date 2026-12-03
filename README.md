@@ -15,14 +15,16 @@ and documentation.
 
 ## Status
 
-**Stages 1–3 are implemented and system-tested.** sloplibc has startup code, syscall
+**Stages 1–3 are implemented and system-tested; Stage 4 — slopbox — is in progress.** sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopinit, `slopctl` and the journal
 (`sloplogd`, `sloplog`). `make run` boots slopinit as PID 1 in QEMU: it mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
 `slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot` and
-`sloplog [-u NAME] [-n N] [-f]`. There is no shell or coreutils yet. See
+`sloplog [-u NAME] [-n N] [-f]`. `slopbox` provides the first core utilities
+(`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
+uname date env id whoami`) in one audited multi-call binary. There is no shell yet. See
 [`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
 
 ## Building and running
@@ -38,7 +40,8 @@ make check       # host tests (incl. debug allocator, UBSan traps, slopinit unit
                  # sloplogd), static analysis, initramfs contents, audit, reproducibility
 make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
 make run         # boot the Stage 3 image in QEMU (serial console)
-make run-test-slopinit   # boot slopinit, run all service/journal/shutdown checks
+make slopbox-test        # host tests for the slopbox commands
+make run-test-slopinit   # boot slopinit, run service/journal/slopbox/shutdown checks
 make run-tests   # every QEMU suite (slophello, libc, slopinit poweroff/reboot/signals)
 make run-test    # Stage 1 slophello regression boot
 make run-slophello       # interactive Stage 1 image
@@ -56,7 +59,7 @@ version that booted.
 | sloplibc | Original C library and syscall layer |
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
-| slopbox | Core utilities (`ls`, `cat`, `cp`, `grep`, `ps`, `mount`, …) |
+| slopbox | Multi-call core utilities (initial filesystem/text/system set) |
 | slopshell | Interactive shell with pipes, redirection, job control, scripting |
 | sloppkg | Package manager for `.slpkg` packages |
 | slopcrypto | Hashing, signatures, randomness for package verification |

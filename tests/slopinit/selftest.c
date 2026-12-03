@@ -170,6 +170,34 @@ static void test_mounts_and_environment(void)
           "sleeper is running");
 }
 
+static void test_slopbox(void)
+{
+    char output[4096];
+
+    check(run("/bin/slopbox", "echo", "hello", output, sizeof output) == 0 &&
+              contains(output, "hello\n"),
+          "slopbox echo runs");
+    check(run("/bin/echo", "from-symlink", NULL, output, sizeof output) == 0 &&
+              contains(output, "from-symlink\n"),
+          "slopbox dispatches through a command symlink");
+    check(run("/bin/slopbox", "pwd", NULL, output, sizeof output) == 0 &&
+              contains(output, "/\n"),
+          "slopbox pwd runs");
+    check(run("/bin/slopbox", "ls", "/", output, sizeof output) == 0 &&
+              contains(output, "bin") && contains(output, "etc"),
+          "slopbox ls runs");
+    check(run("/bin/slopbox", "cat",
+              "/etc/slop/services/available/hello.conf", output,
+              sizeof output) == 0 &&
+              contains(output, "exec = /bin/slopinit-test-service"),
+          "slopbox cat reads a unit");
+    check(run("/bin/slopbox", "uname", "-s", output, sizeof output) == 0 &&
+              contains(output, "Linux"),
+          "slopbox uname runs");
+    check(run("/bin/slopbox", "printf", "x=%d", output,
+              sizeof output) == 0, "slopbox printf runs");
+}
+
 static void test_service_lifecycle(void)
 {
     char output[2048];
@@ -286,6 +314,7 @@ int main(void)
 
     (void)printf("slopinit-selftest: start\n");
     test_mounts_and_environment();
+    test_slopbox();
     test_service_lifecycle();
     test_journal();
     if (failures != 0) {

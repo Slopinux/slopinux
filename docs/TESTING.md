@@ -36,7 +36,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   proves the traps work: eight kinds of undefined behaviour, plus one overflow inside
   sloplibc's `abs`, must each end with SIGILL. It also requires traps in both UBSan
   libraries, a UBSan library in every UBSan binary's linker map, and no sanitizer runtime
-  symbol. Stage 3 adds `slopinit-test-run` (unit parser/dependency order),
+  symbol. Stage 4 adds `slopbox-test` (81 host command checks) and the QEMU
+  slopbox smoke checks inside `run-test-slopinit`. Stage 3 adds
+  `slopinit-test-run` (unit parser/dependency order),
   `sloplog-test` (journal daemon/client on the host), `slopinit-initramfs-test` (entries,
   modes, symlinks, `/dev/console`) and `mkcpio-test` (the newc writer).
   `scripts/tests/libc-test.sh` runs each case

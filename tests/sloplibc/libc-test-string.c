@@ -170,6 +170,29 @@ static void test_strchr(void)
     expect(strchr(hi, 0xe9) == hi + 1, "strchr finds a high-bit byte");
 }
 
+static void test_strrchr(void)
+{
+    const char s[] = "a/b/c";
+
+    expect(strrchr(s, '/') == s + 3, "strrchr finds the last separator");
+    expect(strrchr(s, 'a') == s, "strrchr finds a single byte");
+    expect(strrchr(s, 'z') == NULL, "strrchr returns NULL when absent");
+    expect(strrchr(s, '\0') == s + 5, "strrchr finds the terminating NUL");
+    expect(strrchr("", '\0') != NULL, "strrchr finds the NUL of an empty string");
+}
+
+static void test_strerror(void)
+{
+    const char *text = strerror(ENOENT);
+
+    expect(text != NULL && strcmp(text, "No such file or directory") == 0,
+           "strerror describes ENOENT");
+    text = strerror(999999);
+    expect(text != NULL && text[0] != '\0', "strerror describes an unknown error");
+    text = strerror(0);
+    expect(text != NULL && strcmp(text, "Success") == 0, "strerror describes success");
+}
+
 static void test_strstr(void)
 {
     const char h[] = "hello world";
@@ -323,6 +346,8 @@ void test_strings(void)
     test_strncmp();
     test_strcat();
     test_strchr();
+    test_strrchr();
     test_strstr();
+    test_strerror();
     expect(errno == ERRNO_SENTINEL, "string functions leave errno unchanged");
 }

@@ -1,0 +1,149 @@
+/*
+ * System-information commands for slopbox (Stage 4, D-021).
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/utsname.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "common.h"
+
+extern char **environ;
+
+int cmd_uname(int argc, char **argv)
+{
+    struct utsname u;
+    int all = 0;
+    int show_s = 0, show_n = 0, show_r = 0, show_v = 0, show_m = 0;
+    int printed = 0;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-a") == 0)
+            all = 1;
+        else if (strcmp(argv[i], "-s") == 0)
+            show_s = 1;
+        else if (strcmp(argv[i], "-n") == 0)
+            show_n = 1;
+        else if (strcmp(argv[i], "-r") == 0)
+            show_r = 1;
+        else if (strcmp(argv[i], "-v") == 0)
+            show_v = 1;
+        else if (strcmp(argv[i], "-m") == 0)
+            show_m = 1;
+        else
+            return box_usage("[-a] [-s] [-n] [-r] [-v] [-m]");
+    }
+    if (uname(&u) != 0) {
+        box_perror("uname");
+        return 1;
+    }
+    if (all) {
+        show_s = show_n = show_r = show_v = show_m = 1;
+    } else if (!show_s && !show_n && !show_r && !show_v && !show_m) {
+        show_s = 1;
+    }
+#define PRINT_FIELD(flag, field)                                      \
+    do {                                                              \
+        if (flag) {                                                   \
+            if (printed)                                              \
+                (void)fputc(' ', stdout);                             \
+            (void)fputs(field, stdout);                               \
+            printed = 1;                                              \
+        }                                                             \
+    } while (0)
+    PRINT_FIELD(show_s, u.sysname);
+    PRINT_FIELD(show_n, u.nodename);
+    PRINT_FIELD(show_r, u.release);
+    PRINT_FIELD(show_v, u.version);
+    PRINT_FIELD(show_m, u.machine);
+#undef PRINT_FIELD
+    (void)fputc('\n', stdout);
+    return 0;
+}
+
+int cmd_env(int argc, char **argv)
+{
+    (void)argv;
+    if (argc != 1)
+        return box_usage("");
+    for (char **entry = environ; entry != NULL && *entry != NULL; entry++)
+        (void)puts(*entry);
+    return 0;
+}
+
+int cmd_date(int argc, char **argv)
+{
+    int utc = 0;
+    const char *format = "%Y-%m-%d %H:%M:%S %Z";
+    time_t now;
+    struct tm tm;
+    char buffer[512];
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-u") == 0) {
+            utc = 1;
+        } else if (argv[i][0] == '+') {
+            format = argv[i] + 1;
+        } else {
+            return box_usage("[-u] [+FORMAT]");
+        }
+    }
+    now = time(NULL);
+    if (now == (time_t)-1) {
+        box_perror("time");
+        return 1;
+    }
+    if (utc ? gmtime_r(&now, &tm) == NULL : localtime_r(&now, &tm) == NULL) {
+        box_error("cannot convert the current time");
+        return 1;
+    }
+    if (strftime(buffer, sizeof buffer, format, &tm) == 0)
+        return 1;
+    (void)puts(buffer);
+    return 0;
+}
+
+int cmd_id(int argc, char **argv)
+{
+    int only_uid = 0;
+    int only_gid = 0;
+    uid_t uid = getuid();
+    gid_t gid = getgid();
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-u") == 0)
+            only_uid = 1;
+        else if (strcmp(argv[i], "-g") == 0)
+            only_gid = 1;
+        else
+            return box_usage("[-u] [-g]");
+    }
+    if (only_uid && only_gid)
+        return box_usage("[-u] [-g]");
+    if (only_uid)
+        (void)printf("%u\n", (unsigned int)uid);
+    else if (only_gid)
+        (void)printf("%u\n", (unsigned int)gid);
+    else
+        (void)printf("uid=%u gid=%u\n", (unsigned int)uid, (unsigned int)gid);
+    return 0;
+}
+
+int cmd_whoami(int argc, char **argv)
+{
+    uid_t uid;
+
+    (void)argv;
+
+    if (argc != 1)
+        return box_usage("");
+    uid = getuid();
+    if (uid == 0)
+        (void)puts("root");
+    else
+        (void)printf("%u\n", (unsigned int)uid);
+    return 0;
+}

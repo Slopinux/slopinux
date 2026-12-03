@@ -151,6 +151,20 @@ char *strchr(const char *s, int c)
     }
 }
 
+/* The last occurrence, including the terminating NUL for c == '\0'. */
+char *strrchr(const char *s, int c)
+{
+    char ch = (char)c;
+    const char *last = NULL;
+
+    for (;; s++) {
+        if (*s == ch)
+            last = s;
+        if (*s == '\0')
+            return (char *)last;
+    }
+}
+
 /* Naive O(n*m) search; an empty needle matches at the start of haystack. */
 char *strstr(const char *haystack, const char *needle)
 {

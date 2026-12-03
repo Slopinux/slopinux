@@ -84,6 +84,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/stat.o \
                         $(OBJ)/sloplibc/src/stdio.o \
                         $(OBJ)/sloplibc/src/strftime.o \
+                        $(OBJ)/sloplibc/src/sysinfo.o \
                         $(OBJ)/sloplibc/src/string.o \
                         $(OBJ)/sloplibc/src/time.o \
                         $(OBJ)/sloplibc/src/tz.o \
@@ -118,6 +119,12 @@ SLOPINIT_TEST  := $(BIN)/slopinit-test
 SLOPINIT_TEST_OBJS := $(OBJ)/tests/slopinit/service-test.o \
                       $(OBJ)/slopinit/service.o $(OBJ)/slopinit/util.o
 SLOPINIT_TEST_AUDIT := $(BUILD)/.audit-slopinit-test
+
+# Stage 4: slopbox multi-call utility.
+SLOPBOX_OBJS := $(OBJ)/slopbox/main.o $(OBJ)/slopbox/common.o \
+                $(OBJ)/slopbox/fs.o $(OBJ)/slopbox/text.o $(OBJ)/slopbox/system.o
+SLOPBOX       := $(BIN)/slopbox
+SLOPBOX_AUDIT := $(BUILD)/.audit-slopbox
 SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
 SLOPINIT_SELFTEST_AUDIT := $(BUILD)/.audit-slopinit-selftest
@@ -189,16 +196,17 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
         slopinit slopctl sloplogd sloplog slopinit-test slopinit-selftest \
-        slopinit-test-service slopinit-initramfs slopinit-initramfs-test \
-        slopinit-reboot-initramfs slopinit-sigterm-initramfs \
-        slopinit-sigint-initramfs slopinit-test-run sloplog-test \
+        slopinit-test-service slopbox slopbox-test slopinit-initramfs \
+        slopinit-initramfs-test slopinit-reboot-initramfs \
+        slopinit-sigterm-initramfs slopinit-sigint-initramfs \
+        slopinit-test-run sloplog-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
         repro-check run run-slophello run-test run-test-libc run-test-libc-ubsan \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
         run-test-slopinit-sigint run-tests run-qemu-test math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
-     $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT)
+     $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT)
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -503,6 +511,25 @@ $(SLOPINIT_TEST_AUDIT): $(SLOPINIT_TEST)
 	@echo "slopinit-test: audited"
 
 slopinit: $(SLOPINIT_AUDIT)
+
+$(OBJ)/slopbox/%.o: slopbox/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopbox-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -Islopbox -c -o $@ $<
+
+$(SLOPBOX): $(SLOPBOX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopbox.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPBOX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(SLOPBOX_AUDIT): $(SLOPBOX)
+	@$(BUILD_STEP) $(LOGS)/audit-slopbox.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPBOX).map $(SLOPBOX)
+	@touch $@
+	@echo "slopbox: audited"
+
+slopbox: $(SLOPBOX_AUDIT)
 slopctl: $(SLOPCTL_AUDIT)
 sloplogd: $(SLOPLOGD_AUDIT)
 sloplog: $(SLOPLOG_AUDIT)
@@ -581,7 +608,7 @@ libc-test-ubsan-initramfs: $(LIBC_TEST_UBSAN_INITRAMFS)
 slopinit-initramfs: $(SLOPINIT_INITRAMFS)
 
 $(SLOPINIT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
-                       $(SLOPLOG_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
+                       $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
                        $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
@@ -592,7 +619,7 @@ $(SLOPINIT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 slopinit-reboot-initramfs: $(SLOPINIT_REBOOT_INITRAMFS)
 
 $(SLOPINIT_REBOOT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
-                       $(SLOPLOG_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
+                       $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
                        $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
@@ -604,7 +631,7 @@ $(SLOPINIT_REBOOT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDI
 slopinit-sigterm-initramfs: $(SLOPINIT_SIGTERM_INITRAMFS)
 
 $(SLOPINIT_SIGTERM_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
-                       $(SLOPLOG_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
+                       $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
                        $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
@@ -616,7 +643,7 @@ $(SLOPINIT_SIGTERM_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUD
 slopinit-sigint-initramfs: $(SLOPINIT_SIGINT_INITRAMFS)
 
 $(SLOPINIT_SIGINT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
-                       $(SLOPLOG_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
+                       $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
                        $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
@@ -723,6 +750,9 @@ mkcpio-test:
 slopinit-test-run: $(SLOPINIT_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopinit-test.sh
 
+slopbox-test: $(SLOPBOX_AUDIT)
+	@BUILD="$(BUILD)" scripts/tests/slopbox-test.sh
+
 sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
 
@@ -732,9 +762,9 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run analyze analyze-test mkcpio-test slopinit-test-run \
-       sloplog-test slopinit-initramfs-test libc-test-initramfs slopinit-initramfs \
-       libc-test-ubsan-initramfs initramfs-test run-qemu-test math-consts-check \
-       repro-check
+       sloplog-test slopbox-test slopinit-initramfs-test libc-test-initramfs \
+       slopinit-initramfs libc-test-ubsan-initramfs initramfs-test run-qemu-test \
+       math-consts-check repro-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
 	@echo "check: PASS"
 
@@ -758,4 +788,4 @@ clean:
 -include $(SLOPINIT_OBJS:.o=.d) $(SLOPCTL_OBJ:.o=.d) \
          $(SLOPLOGD_OBJ:.o=.d) $(SLOPLOG_OBJ:.o=.d) \
          $(SLOPINIT_TEST_OBJS:.o=.d) $(SLOPINIT_SELFTEST_OBJ:.o=.d) \
-         $(SLOPINIT_SERVICE_OBJ:.o=.d)
+         $(SLOPINIT_SERVICE_OBJ:.o=.d) $(SLOPBOX_OBJS:.o=.d)

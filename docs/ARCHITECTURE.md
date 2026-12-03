@@ -182,7 +182,8 @@ Common conventions every component follows. Expanded as components appear.
 ## 7. Filesystem layout (target)
 
 ```
-/bin            all Slopinux executables (no /usr split)
+/bin            all Slopinux executables (no /usr split); command names may be
+                symlinks to the multi-call slopbox
 /sbin -> bin
 /lib            reserved (static binaries; nothing required here)
 /etc/slop/      configuration
@@ -223,6 +224,7 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make slopinit-initramfs-test` | Inspect the Stage 3 archive: entries, modes, device, symlinks | 3 |
 | `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
 | `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal | 3 |
+| `make slopbox` / `slopbox-test` | Build/audit slopbox; run its host command suite | 4 |
 | `make run` | Boot the Stage 3 image in QEMU interactively | 3 |
 | `make run-slophello` | Boot the Stage 1 image interactively | 1 |
 | `make run-test` | Boot the slophello image and check the serial result | 1 |
@@ -241,10 +243,10 @@ binaries; `build/lib/libsloplibc-ubsan.a` and `build/lib/libsloplibc-ubsan-debug
 the two allocator variants built with UBSan traps (D-017), also used only by test
 binaries; `build/bin/slophello` is the first runtime binary; `make initramfs` writes an
 uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/init`.
-Stage 3 adds `slopinit`, `slopctl`, `sloplogd` and `sloplog`, and
-`scripts/make-slopinit-initramfs.sh` assembles the Stage 3 root filesystem; the device
-node `/dev/console` is written directly by `scripts/mkcpio.py`, so the build does not need
-root. `scripts/run-qemu.sh` boots an archive and writes
+Stage 3 adds `slopinit`, `slopctl`, `sloplogd` and `sloplog`; Stage 4 adds the
+multi-call `slopbox` and command symlinks in `/bin`. `scripts/make-slopinit-initramfs.sh`
+assembles the test root filesystem; the device node `/dev/console` is written directly by
+`scripts/mkcpio.py`, so the build does not need root. `scripts/run-qemu.sh` boots an archive and writes
 `build/reports/qemu-test-*.txt`. `make check` runs the host suites (each writes a report),
 builds twice through `scripts/tests/repro-test.sh` with different `BUILD=` directories and
 compares every runtime/test binary and all seven initramfs archives byte for byte.

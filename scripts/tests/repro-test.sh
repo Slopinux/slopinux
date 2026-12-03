@@ -89,6 +89,7 @@ compare_pair "slopinit-selftest" "$B1/bin/slopinit-selftest" "$B2/bin/slopinit-s
 compare_pair "slopinit-test-service" \
     "$B1/bin/slopinit-test-service" "$B2/bin/slopinit-test-service"
 compare_pair "slopinit-test" "$B1/bin/slopinit-test" "$B2/bin/slopinit-test"
+compare_pair "slopbox" "$B1/bin/slopbox" "$B2/bin/slopbox"
 compare_pair "slopinit initramfs" \
     "$B1/slopinit-initramfs.cpio" "$B2/slopinit-initramfs.cpio"
 compare_pair "slopinit reboot initramfs" \
@@ -108,7 +109,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries and all seven initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries, slopbox and all seven initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

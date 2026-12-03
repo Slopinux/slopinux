@@ -28,6 +28,8 @@
 #define F_GETFL 3
 #define F_SETFL 4
 #define FD_CLOEXEC 1
+#define AT_FDCWD (-100)
+#define AT_SYMLINK_NOFOLLOW 0x100
 
 /*
  * Open `path`. A third argument (mode_t) is read only when `flags` contains O_CREAT.

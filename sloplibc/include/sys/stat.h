@@ -82,6 +82,8 @@ int lstat(const char *path, struct stat *buf);
 int mkdir(const char *path, mode_t mode);
 int mknod(const char *path, mode_t mode, dev_t dev);
 int chmod(const char *path, mode_t mode);
+int utimensat(int dirfd, const char *path, const struct timespec times[2],
+              int flags);
 
 /* Linux dev_t encoding (major(7), makedev(3)). */
 #define SLOP_DEV_MAJOR(dev) \

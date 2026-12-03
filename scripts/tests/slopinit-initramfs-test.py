@@ -63,9 +63,14 @@ def main():
         return 1
     entries = list_archive(archive)
 
+    commands = {
+        "cat", "chmod", "chown", "cp", "date", "echo", "env", "head", "id",
+        "ln", "ls", "mkdir", "mv", "printf", "pwd", "readlink", "rm", "rmdir",
+        "stat", "tail", "touch", "uname", "wc", "whoami",
+    }
     expected = {
         ".", "init", "bin", "dev", "etc", "proc", "run", "sys", "tmp",
-        "bin/slopctl", "bin/sloplogd", "bin/sloplog",
+        "bin/slopctl", "bin/sloplogd", "bin/sloplog", "bin/slopbox",
         "bin/slopinit-selftest", "bin/slopinit-test-service",
         "etc/slop", "etc/slop/services",
         "etc/slop/services/available", "etc/slop/services/enabled",
@@ -76,6 +81,7 @@ def main():
     for path in (config / "enabled").iterdir():
         if path.name.endswith(".conf"):
             expected.add(f"etc/slop/services/enabled/{path.name}")
+    expected.update(f"bin/{command}" for command in commands)
 
     check("archive has no unexpected entries", set(entries) <= expected,
           str(sorted(set(entries) - expected)))
@@ -85,9 +91,14 @@ def main():
     check("root directory entry", entries.get(".", {}).get("mode") == "40755")
     check("init is executable", entries.get("init", {}).get("mode") == "100755")
     check("tmp is world-writable", entries.get("tmp", {}).get("mode") == "41777")
-    for name in ("bin/slopctl", "bin/sloplogd", "bin/sloplog",
+    for name in ("bin/slopctl", "bin/sloplogd", "bin/sloplog", "bin/slopbox",
                  "bin/slopinit-selftest", "bin/slopinit-test-service"):
         check(f"{name} is executable", entries.get(name, {}).get("mode") == "100755")
+    for command in commands:
+        name = f"bin/{command}"
+        check(f"{name} is a slopbox symlink",
+              entries.get(name, {}).get("mode") == "120777" and
+              entries.get(name, {}).get("target") == "slopbox")
     check("all entries have uid/gid 0",
           all(e["uid"] == "0" and e["gid"] == "0" for e in entries.values()))
     check("all entries have a fixed mtime",

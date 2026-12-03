@@ -167,12 +167,12 @@ Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 4 #N`.
 
 | # | Item | State |
 |---|---|---|
-| 1 | `slopbox` dispatcher (`slopbox CMD`, symlink name) and the libc calls it needs: `getcwd`, `rename`, `link`, `chown`, `getuid`, `getgid`, `uname`, `utimensat` | open |
-| 2 | Filesystem commands: `ls`, `mkdir`, `rmdir`, `rm`, `cp`, `mv`, `ln`, `readlink`, `stat`, `touch`, `chmod`, `chown` | open |
-| 3 | Text commands: `echo`, `cat`, `head`, `tail`, `wc`, `printf` | open |
-| 4 | System information: `uname`, `env`, `date`, `id`, `whoami` | open |
+| 1 | `slopbox` dispatcher (`slopbox CMD`, symlink name) and the libc calls it needs: `getcwd`, `rename`, `link`, `chown`, `getuid`, `getgid`, `uname`, `utimensat` | done 2026-12-03 |
+| 2 | Filesystem commands: `ls`, `mkdir`, `rmdir`, `rm`, `cp`, `mv`, `ln`, `readlink`, `stat`, `touch`, `chmod`, `chown` | done 2026-12-03; `cp` regular files only |
+| 3 | Text commands: `echo`, `cat`, `head`, `tail`, `wc`, `printf` | done 2026-12-03 |
+| 4 | System information: `uname`, `env`, `date`, `id`, `whoami` | done 2026-12-03; `id`/`whoami` are numeric/root-only until Stage 6 |
 | 5 | Remaining commands: `find`, `grep`, `sort`, `ps`, `kill`, `df`, `mount`, `umount`, `dmesg` | open |
-| 6 | Host suite (`slopbox-test`), QEMU smoke test, ELF audit, reproducibility and docs | open |
+| 6 | Host suite (`slopbox-test`), QEMU smoke test, ELF audit, reproducibility and docs | done 2026-12-03 |
 
 Acceptance criteria for this stage:
 
