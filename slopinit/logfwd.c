@@ -160,9 +160,11 @@ void logfwd_flush(void)
             continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
             return;
-        /* A new connection must start at a record boundary. */
-        if (head->sent != 0)
+        /* A new connection must start at a record boundary. The unsent tail is lost. */
+        if (head->sent != 0) {
+            logfwd_drop(head->len - head->sent);
             pop_record();
+        }
         (void)close(log_fd);
         log_fd = -1;
         return;

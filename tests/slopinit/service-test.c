@@ -103,7 +103,8 @@ static void test_valid_units(void)
                "console = no\n");
     write_text(AVAILABLE "/beta.conf",
                "exec = /bin/beta\n"
-               "type = oneshot\n");
+               "type = oneshot\n"
+               "start_timeout = 3\n");
     link_unit("alpha");
     link_unit("beta");
 
@@ -144,6 +145,8 @@ static void test_valid_units(void)
         check(table.services[index].type == SERVICE_ONESHOT, "oneshot type");
         check(table.services[index].restart == RESTART_NO,
               "oneshot defaults to restart=no");
+        check(table.services[index].start_timeout_ms == 3000,
+              "start_timeout seconds to ms");
     }
 
     count = service_order(&table, order, SLOP_MAX_SERVICES);

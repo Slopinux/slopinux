@@ -65,7 +65,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   inside QEMU.
 - `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
-  orphan, stop-timeout and poweroff checks.
+  orphan, stop-timeout, oneshot start-timeout, busy-output drain and poweroff checks.
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
   `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending; `scripts/run-qemu.sh`
   accepts `EXPECT=poweroff|reboot` and records it in the report.
