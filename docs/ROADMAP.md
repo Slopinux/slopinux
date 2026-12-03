@@ -130,6 +130,10 @@ item and is never reused or renumbered.
 | 4 | Service manager and `slopctl`: `key = value` units, `available/` + `enabled/`, `after`/`requires`, restart policy, start/stop/status | done 2026-12-03 |
 | 5 | Journal: `sloplogd` (in-memory ring) and `sloplog` (filter, last N, follow), fed by slopinit | done 2026-12-03; QEMU fallback/follow follow-ups |
 | 6 | Integration/system tests in QEMU, fault injection, ELF audit, reproducibility, docs | done 2026-12-03 |
+| 7 | Oneshot start timeout: a oneshot that never exits blocks PID 1 (no signals, no `slopctl`) until it ends; add a per-unit timeout after which it is killed and marked failed | open (PR #14 review) |
+| 8 | Keep draining other services' stdout/stderr while PID 1 waits for a oneshot, so a busy service does not stall on a full pipe | open (PR #14 review) |
+| 9 | Count the remainder of a half-sent journal record, dropped when the `sloplogd` connection dies, in the "records lost" note | open (PR #14 review) |
+| 10 | `sloplog-test` fails when the build path makes its Unix socket path longer than 108 bytes; use a short socket path independent of the checkout location | open (PR #14 review) |
 
 Acceptance criteria:
 
