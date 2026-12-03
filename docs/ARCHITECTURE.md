@@ -224,6 +224,7 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make initramfs` | Assemble the slophello `/init` test image | 1 |
 | `make slopinit-initramfs` | Assemble the Stage 3 image (slopinit, tools, units, `/dev/console`) | 3 |
 | `make slopinit-initramfs-test` | Inspect the Stage 3 archive: entries, modes, device, symlinks | 3 |
+| `make slopinit-nolog-initramfs` / `run-test-slopinit-nolog` | Boot without `sloplogd`: missing-logger restart loop, journal-queue overflow, control socket and `sloplog` failure | 3 |
 | `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
 | `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal | 3 |
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
@@ -252,7 +253,7 @@ assembles the test root filesystem; the device node `/dev/console` is written di
 `scripts/mkcpio.py`, so the build does not need root. `scripts/run-qemu.sh` boots an archive and writes
 `build/reports/qemu-test-*.txt`. `make check` runs the host suites (each writes a report),
 builds twice through `scripts/tests/repro-test.sh` with different `BUILD=` directories and
-compares every runtime/test binary and all seven initramfs archives byte for byte.
+compares every runtime/test binary and all eight initramfs archives byte for byte.
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
@@ -270,7 +271,7 @@ compares every runtime/test binary and all seven initramfs archives byte for byt
 - Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
   inputs, and `scripts/mkcpio.py` writing sorted newc entries with fixed inode order,
   mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0. `make check` builds twice into
-  different `BUILD=` directories and requires every compared binary and all seven
+  different `BUILD=` directories and requires every compared binary and all eight
   initramfs archives to be byte-identical.
 
 ## 9. Security model
