@@ -43,7 +43,7 @@ Acceptance criteria:
    log contains no `Kernel panic`.
 5. Each test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
-## Stage 2 — sloplibc foundation  *(current)*
+## Stage 2 — sloplibc foundation  *(all criteria met 2026-12-03, evidence in STATUS.md)*
 
 Original startup code (`_start`, argv/envp/auxv parsing), syscall layer, and these
 functions, each with unit and error-path tests run on the host and inside QEMU:
@@ -73,7 +73,7 @@ Work items. `docs/STATUS.md` (*Next tasks*, *In progress*) and PR titles refer t
 | 5 | Process and environment, time interfaces, basic maths | done (PR #10); scope set by the owner: exact maths basics, time with time zones (D-016) |
 | 6 | UBSan trap build of the libc test suite (criterion 5a) | done (D-017) |
 | 7 | Kernel path that survives host upgrades (follow-up from the Stage 1 review, below) | done (D-010 update 2026-12-03) |
-| 8 | Transcendental maths, added to the Stage 2 scope by the owner on 2026-12-03 (D-016); scope set when it starts | open |
+| 8 | Transcendental maths, added to the Stage 2 scope by the owner on 2026-12-03 (D-016); scope: core functions in `double`/`float`/`long double`, under 1 ulp (D-018) | done (D-018) |
 
 Acceptance criteria:
 1. Every function and interface listed above is `implemented` in the STATUS.md per-function

@@ -55,7 +55,7 @@ and honest about what works.
 
 | Component | Purpose | Notes |
 |---|---|---|
-| sloplibc | Syscall layer, memory, strings, stdio, malloc, env, errno, time, ctype, basic math | Clearly marks implemented / partial / unsupported functions. No claim of POSIX/ISO C compliance without tests. |
+| sloplibc | Syscall layer, memory, strings, stdio, malloc, env, errno, time, ctype, maths (exact basics; transcendental functions in three types, D-018) | Clearly marks implemented / partial / unsupported functions. No claim of POSIX/ISO C compliance without tests. |
 | slopinit | PID 1 | Mounts, env, services, supervision, orphan reaping, signals, shutdown/reboot |
 | slopbox | Core utilities | Initial set: ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat find grep head tail wc sort uname date env id whoami ps kill df mount umount dmesg |
 | slopshell | Shell | Parsing, env vars, pipes, `<` `>` `>>`, background jobs, exit codes, builtins, `cd`, history, signals, scripts |

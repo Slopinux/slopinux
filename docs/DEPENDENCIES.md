@@ -57,6 +57,7 @@ Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-0
 | Name | Version | Purpose | Verified |
 |---|---|---|---|
 | gdb | 18.1 | Debugging, including QEMU `-s` | yes 2026-12-01 |
+| host glibc `libm.so.6` (through Python `ctypes`) | glibc 2.44 | Independent cross-check when regenerating the maths tables by hand (D-015, D-016, D-018); never linked into Slopinux, not used by `make` | yes 2026-12-03 |
 | GCC `-fanalyzer` | 16.2.1 | Static analysis from Stage 2 | yes (part of GCC) |
 | strace | — | Syscall tracing of host-run test binaries | **not installed** |
 | cppcheck | — | Static analysis from Stage 2 | **not installed** |

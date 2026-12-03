@@ -64,6 +64,15 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/fcntl.o \
                         $(OBJ)/sloplibc/src/intmath.o \
                         $(OBJ)/sloplibc/src/math.o \
+                        $(OBJ)/sloplibc/src/math-atrig.o \
+                        $(OBJ)/sloplibc/src/math-consts.o \
+                        $(OBJ)/sloplibc/src/math-exp.o \
+                        $(OBJ)/sloplibc/src/math-hyp.o \
+                        $(OBJ)/sloplibc/src/math-log.o \
+                        $(OBJ)/sloplibc/src/math-pow.o \
+                        $(OBJ)/sloplibc/src/math-root.o \
+                        $(OBJ)/sloplibc/src/math-scale.o \
+                        $(OBJ)/sloplibc/src/math-trig.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/startup.o \
@@ -88,7 +97,7 @@ SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
 # libc-test is one binary built from several test sources (tests/sloplibc/libc-test*.c).
 LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
                    tests/sloplibc/libc-test-env.c tests/sloplibc/libc-test-file.c \
-                   tests/sloplibc/libc-test-float.c tests/sloplibc/libc-test-math.c \
+                   tests/sloplibc/libc-test-float.c tests/sloplibc/libc-test-math.c tests/sloplibc/libc-test-mtrans.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-time.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c
 LIBC_TEST       := $(BIN)/libc-test
@@ -138,7 +147,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         malloc-debug malloc-debug-run analyze analyze-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
         repro-check run run-test run-test-libc run-test-libc-ubsan run-tests \
-        run-qemu-test clean
+        run-qemu-test math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT)
 
@@ -451,6 +460,18 @@ run-qemu-test:
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" KERNEL_DEFAULT="$(KERNEL)" \
 	    scripts/tests/run-qemu-test.sh
 
+# The generated maths constants must match their generator (D-018).
+math-consts-check:
+	@mkdir -p $(BUILD)/test
+	@$(BUILD_STEP) $(LOGS)/math-consts-check.log \
+	    sh -c '$(PYTHON) -I sloplibc/gen/gen-math-consts.py > $(BUILD)/test/math-consts.c'
+	@if cmp -s $(BUILD)/test/math-consts.c sloplibc/src/math-consts.c; then \
+	    echo "math-consts-check: PASS (sloplibc/src/math-consts.c matches its generator)"; \
+	else \
+	    echo "math-consts-check: FAIL: sloplibc/src/math-consts.c differs from gen-math-consts.py output" >&2; \
+	    exit 1; \
+	fi
+
 repro-check:
 	@BUILD="$(BUILD)" scripts/tests/repro-test.sh
 
@@ -463,7 +484,7 @@ analyze-test:
 
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run analyze analyze-test libc-test-initramfs libc-test-ubsan-initramfs \
-       initramfs-test run-qemu-test repro-check
+       initramfs-test run-qemu-test math-consts-check repro-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
 	@echo "check: PASS"
 

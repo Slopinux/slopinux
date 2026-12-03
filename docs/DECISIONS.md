@@ -573,3 +573,71 @@ one and mark the old one `Superseded by D-NNN`.
     painful.
   - The first run found no undefined behaviour in sloplibc or its tests (761 trap sites
     in `libc-test-ubsan`).
+
+## D-018 — Transcendental maths: scope, design and test oracle (Stage 2 #8)
+
+- **Date:** 2026-12-03 · **Status:** accepted. The owner set the scope on 2026-12-03
+  (follow-up to D-016).
+- **Scope (owner decision):**
+  - **Functions:** `exp exp2 expm1 log log2 log10 log1p pow sin cos tan asin acos atan
+    atan2 sinh cosh tanh hypot cbrt`, and the exact helpers `frexp ldexp modf scalbn`.
+  - **Types:** `double`, `float` (`…f`) and `long double` (`…l`, the x87 80-bit
+    format: 64-bit significand, 15-bit exponent).
+  - **Accuracy:** error below 1 ulp for every input. Equivalently, the result is one of
+    the two representable numbers around the exact value. Where the exact value is
+    representable (`exp(0)`, `log(1)`, `pow(2, 10)`, …), that value is returned.
+  - Not in scope: the other C17 functions (`erf`, `tgamma`, `asinh`, `fma`, …), and
+    `float`/`long double` variants of the D-016 basics. They come when a component
+    needs them.
+- **Errors and special values:** as in D-016, `math_errhandling` stays 0 and `errno`
+  is never set. Special cases (infinities, NaN, signed zeros, overflow to
+  `±HUGE_VAL`, underflow, `pow`'s table) follow C17 Annex F (F.10).
+- **Design:**
+  1. **One core per function, computed in extended pairs.** A value is an unevaluated
+     sum `hi + lo` of two `long double`s, about 128 significant bits. It is built with
+     error-free transformations: TwoSum (Knuth) and Dekker's product, with Veltkamp
+     splitting at 2^32 + 1 for the 64-bit significand. The x87 has no FMA.
+  2. **Rounding per type.** The `long double` result is the pair's rounded sum. `double`
+     and `float` round that once more. Since the core's error is many orders of
+     magnitude below their ulp, the second rounding stays under 1 ulp.
+  3. **Algorithms:** table-driven argument reduction to a small interval, then a Taylor
+     series with exact rational coefficients (`1/n!`, `1/(2n+1)`, …). No fitted
+     (minimax) polynomials, so every constant can be recomputed and checked from its
+     definition.
+     - **Tables:** `2^(j/N)`, `log(c_j)`, `sin`/`cos` and `atan` at grid points.
+     - **Trig reduction:** large arguments use Payne–Hanek reduction against a table of
+       the bits of 2/π, long enough for the largest `long double` exponent, in 64-bit
+       integer arithmetic. No `__int128`, as in D-015.
+  4. The x87 control word must select 64-bit precision with round-to-nearest. This is
+     Linux's initial state for a process. A test checks it.
+  5. **Originality:** the algorithms are implemented from their published descriptions
+     (Knuth TAOCP vol. 2 §4.2.2; Dekker 1971; Payne & Hanek 1983) and from C17 Annex F,
+     not ported from any libm.
+- **Test oracle:** `tests/sloplibc/gen/gen-math-transcendental.py`, a build-time Python
+  tool using only the standard library's `decimal` (about 600 bits of precision, with
+  π computed to the needed length).
+  - **Per case:** the generator stores the two representable neighbours of the exact
+    value in each type; for exact cases both are the same value.
+  - **Cross-check:** it compares its results with the host glibc libm (through
+    `ctypes`) and stops on a disagreement over 1 ulp, so a bug in the oracle is caught
+    by a second, independent implementation.
+  - **The generator is kept in the repository**, unlike the D-015/D-016 table
+    generators. This oracle is our own arbitrary-precision code, so it must be
+    reviewable and re-runnable. The data is still committed, and `make check` does not
+    run Python against libm.
+- **Outcome (2026-12-03):** all functions in scope are implemented and pass 16,962
+  generated cases in all three types, on the host, under UBSan (both allocators) and in
+  QEMU. Each function group was also checked by mutation: deliberately broken builds
+  (too few series terms, missing table low parts, a narrow 2/pi window, wrong
+  quadrant or parity, unscaled squares, a cancelling formula) must fail the table.
+  - **Bugs found by the cases and fixed before commit:** `log` of the top binade
+    (`ld_pow2(-16383)` out of range), `atan(LDBL_MAX)` (Veltkamp split overflow),
+    `hypot(-0, 0)` (an abs helper that kept -0), and an argument-evaluation-order bug.
+  - **Oracle bugs found by the glibc cross-check or exactness asserts:** decimal
+    conversions rounding to the default 28-digit context (`scaleb`, unary minus), a
+    float-seeded integer root, a non-representable "double" argument, loose error
+    bounds near 1. A representability guard on every case input now stops the generator
+    on the last kind.
+  - **Limits:** a within-1-ulp table cannot see internal errors below about half an ulp
+    (the pairs' low parts of some constants are not needed for faithful results). Speed
+    was not a goal: 0.6-1.4 µs per call (STATUS.md).

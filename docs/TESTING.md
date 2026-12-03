@@ -44,7 +44,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   `libc-test`, the tests that exhaust the heap run last (D-016).
 - Generated expected-value tables (`tests/sloplibc/*-cases.h`) hold data produced once
   from the host's glibc and cross-checked where a second oracle exists. Only the data is
-  committed; each file's header says how it was made.
+  committed; each file's header says how it was made. The Stage 2 #8 maths table
+  (`tests/sloplibc/math-trans-cases.h`) is the exception: its generator
+  (`tests/sloplibc/gen/gen-math-transcendental.py`, standard-library Python only, fixed
+  seed, deterministic) is kept and re-run by hand, because it is our own
+  arbitrary-precision oracle (D-018). A result passes when it equals one of the two
+  representable neighbours of the exact value (error below 1 ulp).
+- `make math-consts-check` (part of `make check`) — re-runs
+  `sloplibc/gen/gen-math-consts.py` and requires the committed
+  `sloplibc/src/math-consts.c` to be identical (D-018).
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, and the bzImage version
   reader is unit-tested (D-010).
