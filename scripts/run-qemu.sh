@@ -20,7 +20,8 @@ case "$BUILD" in
 esac
 
 KERNEL=${KERNEL:-}
-PYTHON=${PYTHON:-python3}
+# PYTHON may contain arguments (e.g. "python3 -X dev"); it is split on purpose below.
+PYTHON=${PYTHON-python3}
 INITRAMFS=${INITRAMFS:-$BUILD/slopinux-initramfs.cpio}
 TIMEOUT=${TIMEOUT:-60}
 LABEL=${LABEL:-QEMU boot}
@@ -83,7 +84,8 @@ qemu_status="not run"
 # The default KERNEL path follows host upgrades, so record what actually booted.
 kernel_version=unknown
 if [ -n "$KERNEL" ] && [ -f "$KERNEL" ]; then
-    if v=$("$PYTHON" -I scripts/kernel-version.py "$KERNEL" 2>&1); then
+    # shellcheck disable=SC2086
+    if v=$($PYTHON -I scripts/kernel-version.py "$KERNEL" 2>&1); then
         kernel_version=$v
     else
         kernel_version="unknown ($v)"
@@ -94,10 +96,8 @@ panic_lines=0
 powerdown_lines=0
 restart_lines=0
 
-if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
-    result=FAIL
-    reason="qemu-system-x86_64 not found"
-elif [ -z "$KERNEL" ]; then
+# Inputs first, then the tool, in the same order as run mode.
+if [ -z "$KERNEL" ]; then
     result=FAIL
     reason="KERNEL is not set; $KERNEL_HINT"
 elif [ ! -f "$KERNEL" ]; then
@@ -106,6 +106,9 @@ elif [ ! -f "$KERNEL" ]; then
 elif [ ! -f "$INITRAMFS" ]; then
     result=FAIL
     reason="initramfs not found: $INITRAMFS"
+elif ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
+    result=FAIL
+    reason="qemu-system-x86_64 not found"
 else
     timeout "$TIMEOUT" qemu-system-x86_64 \
         -kernel "$KERNEL" \

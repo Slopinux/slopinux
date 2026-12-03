@@ -174,6 +174,16 @@ one and mark the old one `Superseded by D-NNN`.
     magic, old protocol, zero or out-of-range pointer, missing NUL, overlong, empty,
     non-printable and non-ASCII strings), and reading the default kernel's version when it
     exists. Against the old runner the test reported 8 failures.
+  - **PR #12 review fixes:**
+    - `PYTHON` may carry arguments, as everywhere else in the build.
+    - The reader exits 2 for a file that is unreadable or not a bzImage, and 1 for a
+      malformed bzImage. `make check` skips the default kernel on exit 2 (a root-only
+      `/boot/vmlinuz-*`, an ELF `vmlinux`), so it never needs a kernel file.
+    - Test mode checks `KERNEL` before looking for QEMU, so the message is right on a
+      host without QEMU.
+    - The reader avoids Python 3.9 syntax.
+    - `run-qemu-test` covers these cases: 14 cases, run with both `PYTHON=python3` and
+      `PYTHON="python3 -X dev"`.
   - **Consequences:**
     - Test results can now silently change kernels after an upgrade. The report's
       `kernel version:` line is the record of which kernel a result belongs to.

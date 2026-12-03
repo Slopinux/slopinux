@@ -7,9 +7,14 @@ little-endian kernel_version field at 0x20E. The NUL-terminated version string s
 at kernel_version + 0x200. The image is treated as untrusted input: every offset is
 bounds-checked and the string must be printable ASCII.
 
-Exit status: 0 and the version on stdout; 1 with a reason on stderr otherwise.
+Exit status: 0 and the version on stdout; otherwise a reason on stderr and
+  1  the file is a bzImage (it has the HdrS magic) but its header is malformed;
+  2  the file cannot be read or is not a bzImage (for example an ELF vmlinux, which
+     QEMU can still boot, or a root-only /boot/vmlinuz-* on some distributions).
 Used by run-qemu.sh to record which kernel a QEMU report belongs to (D-010).
 """
+
+from __future__ import annotations  # list[str] annotations on Python 3.8
 
 import sys
 
@@ -21,11 +26,15 @@ MAX_VERSION_LEN = 256
 HEADER_BYTES = 0x8000  # the setup code is at most 32 KiB; enough for the string
 
 
+class NotBzImage(ValueError):
+    """The data has no x86 boot header at all (as opposed to a malformed one)."""
+
+
 def kernel_version(data: bytes) -> str:
     if len(data) < KERNEL_VERSION_OFFSET + 2:
-        raise ValueError("file too short for an x86 boot header")
+        raise NotBzImage("file too short for an x86 boot header (not a bzImage)")
     if data[HDRS_OFFSET:HDRS_OFFSET + 4] != b"HdrS":
-        raise ValueError("no 'HdrS' boot header magic (not a bzImage?)")
+        raise NotBzImage("no 'HdrS' boot header magic (not a bzImage)")
     protocol = int.from_bytes(data[VERSION_PROTOCOL_OFFSET:VERSION_PROTOCOL_OFFSET + 2],
                               "little")
     if protocol < 0x200:
@@ -36,7 +45,8 @@ def kernel_version(data: bytes) -> str:
         raise ValueError("kernel_version field is 0")
     start = pointer + SETUP_BASE
     if start >= len(data):
-        raise ValueError("kernel_version points past the end of the file")
+        raise ValueError("kernel_version points past the data read (the end of the "
+                         f"file or the first {HEADER_BYTES // 1024} KiB setup area)")
     end = data.find(b"\0", start, start + MAX_VERSION_LEN)
     if end < 0:
         raise ValueError("version string is not NUL-terminated within "
@@ -55,7 +65,10 @@ def main(argv: list[str]) -> int:
         with open(argv[1], "rb") as f:
             data = f.read(HEADER_BYTES)
         print(kernel_version(data))
-    except (OSError, ValueError) as e:
+    except (OSError, NotBzImage) as e:
+        print(f"kernel-version: {argv[1]}: {e}", file=sys.stderr)
+        return 2
+    except ValueError as e:
         print(f"kernel-version: {argv[1]}: {e}", file=sys.stderr)
         return 1
     return 0
