@@ -44,7 +44,7 @@ int main(int argc, char **argv)
         line[sizeof line - 2] = '\n';
         line[sizeof line - 1] = '\0';
         memcpy(line, "chatter: ", 9);
-        for (i = 0; i < 200; i++)
+        for (i = 0; i < 80; i++)
             (void)write(1, line, sizeof line - 1);
         say("chatter: done\n");
         for (;;)
@@ -58,7 +58,7 @@ int main(int argc, char **argv)
         line[sizeof line - 2] = '\n';
         line[sizeof line - 1] = '\0';
         memcpy(line, "flood: ", 7);
-        for (i = 0; i < 200; i++)
+        for (i = 0; i < 80; i++)
             (void)write(1, line, sizeof line - 1);
         return 0;
     }

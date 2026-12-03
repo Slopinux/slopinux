@@ -34,6 +34,26 @@ static struct log_record *tail;
 static size_t queued_bytes;
 static unsigned long dropped_bytes;
 
+#ifdef SLOPLOG_TEST
+static size_t test_send_limit;
+static int test_single_send;
+
+void logfwd_test_set_send_limit(size_t limit)
+{
+    test_send_limit = limit;
+}
+
+void logfwd_test_set_single_send(int enabled)
+{
+    test_single_send = enabled;
+}
+
+size_t logfwd_test_dropped(void)
+{
+    return dropped_bytes;
+}
+#endif
+
 void logfwd_init(void)
 {
     while (head != NULL) {
@@ -146,14 +166,23 @@ void logfwd_flush(void)
 {
     logfwd_connect();
     while (log_fd >= 0 && head != NULL) {
-        ssize_t n = send(log_fd, head->data + head->sent,
-                         head->len - head->sent, MSG_NOSIGNAL);
+        size_t chunk = head->len - head->sent;
+        ssize_t n;
+#ifdef SLOPLOG_TEST
+        if (test_send_limit != 0 && chunk > test_send_limit)
+            chunk = test_send_limit;
+#endif
+        n = send(log_fd, head->data + head->sent, chunk, MSG_NOSIGNAL);
 
         if (n > 0) {
             head->sent += (size_t)n;
             queued_bytes -= (size_t)n;
             if (head->sent == head->len)
                 pop_record();
+#ifdef SLOPLOG_TEST
+            if (test_single_send)
+                return;
+#endif
             continue;
         }
         if (n < 0 && errno == EINTR)

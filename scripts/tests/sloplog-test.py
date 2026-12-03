@@ -8,7 +8,6 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -67,13 +66,17 @@ def query(*args):
 
 def main():
     global WORK
-    # Unix socket paths are limited to 108 bytes. Keep the fixture under a short
-    # temporary path instead of the (possibly deep) checkout path (Stage 3 #10).
-    WORK = Path(tempfile.mkdtemp(prefix="sloplog-test-", dir="/tmp"))
+    # Unix socket paths are limited to 108 bytes. Keep the fixture under build/
+    # and pass a short relative path to the daemon/client (Stage 3 #10).
+    os.chdir(ROOT)
+    build_rel = os.path.relpath(BUILD, ROOT)
+    WORK = Path(build_rel) / "s"
     if len(str(WORK / "log.sock")) >= 108:
         print(f"sloplog-test: FAIL: socket path too long: {WORK}", file=sys.stderr)
         shutil.rmtree(WORK, ignore_errors=True)
         return 1
+    shutil.rmtree(WORK, ignore_errors=True)
+    WORK.mkdir(parents=True)
     logd = start_logd()
     try:
         ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

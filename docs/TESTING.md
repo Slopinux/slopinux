@@ -37,8 +37,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   sloplibc's `abs`, must each end with SIGILL. It also requires traps in both UBSan
   libraries, a UBSan library in every UBSan binary's linker map, and no sanitizer runtime
   symbol. Stage 3 adds `slopinit-test-run` (unit parser/dependency order),
-  `sloplog-test` (journal daemon/client on the host), `slopinit-initramfs-test` (entries,
-  modes, symlinks, `/dev/console`) and `mkcpio-test` (the newc writer).
+  `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
+  record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
+  `/dev/console`) and `mkcpio-test` (the newc writer).
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
@@ -57,8 +58,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `sloplibc/gen/gen-math-consts.py` and requires the committed
   `sloplibc/src/math-consts.c` to be identical (D-018).
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
-  missing or unset `KERNEL` with a message naming `KERNEL=`, and the bzImage version
-  reader is unit-tested (D-010).
+  missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
+  is unit-tested (D-010), and a fake-QEMU log with passing check lines but a final
+  selftest FAIL must fail the run.
 - `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
   QEMU report records the kernel path and the version read from its header.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests

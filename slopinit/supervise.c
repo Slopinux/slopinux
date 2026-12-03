@@ -63,16 +63,18 @@ static void feed(struct service *svc, int is_err, const char *data, size_t len)
     }
 }
 
-static void read_one(struct service *svc, int is_err)
+static void read_one(struct service *svc, int is_err, unsigned int max_chunks)
 {
     int *fd = is_err ? &svc->err_fd : &svc->out_fd;
     char buffer[1024];
+    unsigned int chunks = 0;
 
-    while (*fd >= 0) {
+    while (*fd >= 0 && (max_chunks == 0 || chunks < max_chunks)) {
         ssize_t n = read(*fd, buffer, sizeof buffer);
 
         if (n > 0) {
             feed(svc, is_err, buffer, (size_t)n);
+            chunks++;
             continue;
         }
         if (n < 0 && errno == EINTR)
@@ -86,8 +88,9 @@ static void read_one(struct service *svc, int is_err)
 
 void supervise_read(struct service *svc)
 {
-    read_one(svc, 0);
-    read_one(svc, 1);
+    /* Bounded: a writer that never pauses must not starve the main poll loop. */
+    read_one(svc, 0, 16);
+    read_one(svc, 1, 16);
 }
 
 static void flush_line(struct service *svc, int is_err)
@@ -103,7 +106,8 @@ static void flush_line(struct service *svc, int is_err)
 
 void supervise_close_output(struct service *svc)
 {
-    supervise_read(svc);
+    read_one(svc, 0, 256);
+    read_one(svc, 1, 256);
     flush_line(svc, 0);
     flush_line(svc, 1);
     if (svc->out_fd >= 0) {
@@ -336,16 +340,19 @@ static int wait_oneshot_child(struct service_table *table, struct service *svc)
             while (svc->pid > 0 && slop_now_ms() < kill_deadline) {
                 drain_all_outputs(table, 50);
                 supervise_reap(table, 0);
+                logfwd_flush();
             }
             if (svc->pid > 0) {
+                svc->state = SERVICE_FAILED;
                 slop_log("slopinit: %s: still running after the timeout kill\n",
                          svc->name);
                 return -1;
             }
-            return 0;
+            return -1;
         }
         drain_all_outputs(table, 100);
         supervise_reap(table, 0);
+        logfwd_flush();
     }
     return 0;
 }

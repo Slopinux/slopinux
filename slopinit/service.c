@@ -287,6 +287,10 @@ static int parse_unit(struct service *svc, const char *path,
         svc->restart = RESTART_NO;
         if (!saw_start_timeout)
             svc->start_timeout_ms = 30000;
+    } else if (saw_start_timeout) {
+        set_error(table, "%s: start_timeout is only valid for oneshot services",
+                  path);
+        return -1;
     }
 
     return 0;

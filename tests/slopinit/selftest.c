@@ -259,6 +259,8 @@ static void test_journal(void)
     check(run("/bin/slopctl", "status", "hang", output, sizeof output) == 0 &&
               contains(output, "state=failed"),
           "a oneshot that exceeds start_timeout is failed");
+    check(run("/bin/slopctl", "start", "hang", output, sizeof output) != 0,
+          "slopctl start reports a start_timeout failure");
     check(run("/bin/sloplog", "-u", "slopinit", output, sizeof output) == 0 &&
               contains(output, "start timed out"),
           "PID 1 reports the oneshot start timeout");
