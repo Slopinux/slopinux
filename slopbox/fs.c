@@ -318,30 +318,6 @@ int cmd_rmdir(int argc, char **argv)
     return result;
 }
 
-static int safe_removal(const char *path)
-{
-    size_t end = strlen(path);
-    size_t start;
-    size_t name_length;
-
-    while (end > 1 && path[end - 1] == '/')
-        end--;
-    if (end == 1 && path[0] == '/') {
-        box_error("refusing to remove '%s'", path);
-        return -1;
-    }
-    start = end;
-    while (start > 0 && path[start - 1] != '/')
-        start--;
-    name_length = end - start;
-    if ((name_length == 1 && path[start] == '.') ||
-        (name_length == 2 && path[start] == '.' && path[start + 1] == '.')) {
-        box_error("refusing to remove '%s'", path);
-        return -1;
-    }
-    return 0;
-}
-
 int cmd_rm(int argc, char **argv)
 {
     int force = 0;
@@ -367,7 +343,7 @@ int cmd_rm(int argc, char **argv)
     if (first >= argc)
         return box_usage("[-f] [-r] PATH...");
     for (int i = first; i < argc; i++) {
-        if (safe_removal(argv[i]) != 0) {
+        if (box_safe_removal(argv[i]) != 0) {
             result = 1;
             continue;
         }

@@ -129,6 +129,9 @@ SLOPBOX_OBJS := $(OBJ)/slopbox/main.o $(OBJ)/slopbox/common.o \
                 $(OBJ)/slopbox/fs.o $(OBJ)/slopbox/text.o $(OBJ)/slopbox/system.o
 SLOPBOX       := $(BIN)/slopbox
 SLOPBOX_AUDIT := $(BUILD)/.audit-slopbox
+SLOPBOX_GUARD_TEST := $(BIN)/slopbox-guard-test
+SLOPBOX_GUARD_TEST_OBJ := $(OBJ)/tests/slopbox/guard-test.o
+SLOPBOX_GUARD_TEST_AUDIT := $(BUILD)/.audit-slopbox-guard-test
 SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
 SLOPINIT_SELFTEST_AUDIT := $(BUILD)/.audit-slopinit-selftest
@@ -200,7 +203,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
         slopinit slopctl sloplogd sloplog slopinit-test slopinit-selftest \
-        slopinit-test-service slopbox slopbox-test logfwd-test logfwd-test-run \
+        slopinit-test-service slopbox slopbox-test slopbox-guard-test \
+        logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
         slopinit-test-run sloplog-test \
@@ -534,6 +538,28 @@ $(SLOPBOX_AUDIT): $(SLOPBOX)
 	@echo "slopbox: audited"
 
 slopbox: $(SLOPBOX_AUDIT)
+
+$(OBJ)/tests/slopbox/%.o: tests/slopbox/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopbox-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -Islopbox -c -o $@ $<
+
+$(SLOPBOX_GUARD_TEST): $(SLOPBOX_GUARD_TEST_OBJ) $(OBJ)/slopbox/common.o \
+                        $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopbox-guard-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPBOX_GUARD_TEST_OBJ) $(OBJ)/slopbox/common.o \
+	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(SLOPBOX_GUARD_TEST_AUDIT): $(SLOPBOX_GUARD_TEST)
+	@$(BUILD_STEP) $(LOGS)/audit-slopbox-guard-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPBOX_GUARD_TEST).map \
+	    $(SLOPBOX_GUARD_TEST)
+	@touch $@
+	@echo "slopbox-guard-test: audited"
+
+slopbox-guard-test: $(SLOPBOX_GUARD_TEST_AUDIT)
 slopctl: $(SLOPCTL_AUDIT)
 sloplogd: $(SLOPLOGD_AUDIT)
 sloplog: $(SLOPLOG_AUDIT)
@@ -786,7 +812,7 @@ slopinit-test-run: $(SLOPINIT_TEST_AUDIT)
 logfwd-test-run: $(LOGFWD_TEST_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/logfwd-test.py
 
-slopbox-test: $(SLOPBOX_AUDIT)
+slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopbox-test.sh
 
 sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT)
@@ -825,4 +851,5 @@ clean:
          $(SLOPLOGD_OBJ:.o=.d) $(SLOPLOG_OBJ:.o=.d) \
          $(SLOPINIT_TEST_OBJS:.o=.d) $(SLOPINIT_SELFTEST_OBJ:.o=.d) \
          $(SLOPINIT_SERVICE_OBJ:.o=.d) $(SLOPBOX_OBJS:.o=.d) \
+         $(SLOPBOX_GUARD_TEST_OBJ:.o=.d) \
          $(LOGFWD_TEST_OBJ:.o=.d) $(LOGFWD_TEST_IMPL:.o=.d)

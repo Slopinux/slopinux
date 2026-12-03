@@ -226,7 +226,7 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make slopinit-initramfs-test` | Inspect the Stage 3 archive: entries, modes, device, symlinks | 3 |
 | `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
 | `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal | 3 |
-| `make slopbox` / `slopbox-test` | Build/audit slopbox; run its host command suite | 4 |
+| `make slopbox` / `slopbox-test` / `slopbox-guard-test` | Build/audit slopbox; run its host command suite and the rm path-guard unit test | 4 |
 | `make run` | Boot the Stage 3 image in QEMU interactively | 3 |
 | `make run-slophello` | Boot the Stage 1 image interactively | 1 |
 | `make run-test` | Boot the slophello image and check the serial result | 1 |

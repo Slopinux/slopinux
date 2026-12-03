@@ -162,12 +162,9 @@ mkdir -p rm-tree/sub
 printf 'x' >rm-tree/sub/file
 check_status "rm -r" 0 "$BOX" rm -r rm-tree
 check_missing "rm -r result" rm-tree
+check_status "removal guard unit test" 0 "$BUILD/bin/slopbox-guard-test"
 mkdir -p rm-guard/sub
 printf 'x' >rm-guard/sub/file
-check_status "rm refuses //" 1 "$BOX" rm -rf //
-check_status "rm refuses /./" 1 "$BOX" rm -rf /./
-check_status "rm refuses a .. component" 1 "$BOX" rm -rf rm-guard/..
-check_exists "rm guard keeps content" rm-guard/sub/file
 check_status "rm accepts ./prefix" 0 "$BOX" rm -rf ./rm-guard
 check_missing "rm ./prefix result" rm-guard
 

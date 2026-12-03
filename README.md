@@ -41,6 +41,7 @@ make check       # host tests (incl. debug allocator, UBSan traps, slopinit unit
 make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
 make run         # boot the Stage 3 image in QEMU (serial console)
 make slopbox-test        # host tests for the slopbox commands
+make slopbox-guard-test  # unit test for the rm path guard
 make run-test-slopinit   # boot slopinit, run service/journal/slopbox/shutdown checks
 make run-tests   # every QEMU suite (slophello, libc, slopinit poweroff/reboot/signals)
 make run-test    # Stage 1 slophello regression boot

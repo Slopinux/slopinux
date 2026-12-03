@@ -266,6 +266,30 @@ int box_read_all(FILE *stream, char **data, size_t *length)
     return 0;
 }
 
+int box_safe_removal(const char *path)
+{
+    size_t end = strlen(path);
+    size_t start;
+    size_t name_length;
+
+    while (end > 1 && path[end - 1] == '/')
+        end--;
+    if (end == 1 && path[0] == '/') {
+        box_error("refusing to remove '%s'", path);
+        return -1;
+    }
+    start = end;
+    while (start > 0 && path[start - 1] != '/')
+        start--;
+    name_length = end - start;
+    if ((name_length == 1 && path[start] == '.') ||
+        (name_length == 2 && path[start] == '.' && path[start + 1] == '.')) {
+        box_error("refusing to remove '%s'", path);
+        return -1;
+    }
+    return 0;
+}
+
 int box_remove_tree(const char *path, int force)
 {
     struct stat st;

@@ -23,6 +23,7 @@ int box_is_dot(const char *name);
 
 void box_mode_string(mode_t mode, char result[11]);
 int box_read_all(FILE *stream, char **data, size_t *length);
+int box_safe_removal(const char *path);
 int box_remove_tree(const char *path, int force);
 int box_copy_file(const char *source, const char *destination, int preserve);
 
