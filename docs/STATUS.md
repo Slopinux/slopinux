@@ -22,7 +22,7 @@ shutdown.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| DeepSeek V4.1 Flash 1017 | 2026-12-03 | Stage 4 #5: `find grep sort ps kill df mount umount dmesg` |
 
 ## Components
 
