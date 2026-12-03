@@ -67,8 +67,10 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/math-atrig.o \
                         $(OBJ)/sloplibc/src/math-consts.o \
                         $(OBJ)/sloplibc/src/math-exp.o \
+                        $(OBJ)/sloplibc/src/math-hyp.o \
                         $(OBJ)/sloplibc/src/math-log.o \
                         $(OBJ)/sloplibc/src/math-pow.o \
+                        $(OBJ)/sloplibc/src/math-root.o \
                         $(OBJ)/sloplibc/src/math-scale.o \
                         $(OBJ)/sloplibc/src/math-trig.o \
                         $(OBJ)/sloplibc/src/printf.o \

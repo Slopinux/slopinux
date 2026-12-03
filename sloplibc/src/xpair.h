@@ -130,6 +130,29 @@ static inline xpair xp_div(xpair a, xpair b)
     return xp_add(q, xp_from(q3));
 }
 
+/* Correctly rounded x87 square root (fsqrt; no libm, no errno path). */
+static inline long double xp_ld_sqrt(long double x)
+{
+    long double r;
+
+    __asm__("fsqrt" : "=t"(r) : "0"(x));
+    return r;
+}
+
+/* sqrt(a) for a pair a >= 0: one Newton correction on the x87 square root. */
+static inline xpair xp_sqrt(xpair a)
+{
+    long double s = xp_ld_sqrt(a.hi);
+    xpair sq;
+    long double rem;
+
+    if (s == 0.0L)
+        return xp_from(0.0L);
+    sq = xp_two_prod(s, s);
+    rem = ((a.hi - sq.hi) - sq.lo) + a.lo;
+    return xp_fast_two_sum(s, rem / (2.0L * s));
+}
+
 /* Exact scaling by a power of two that keeps the pair in the normal range. */
 static inline xpair xp_scale(xpair a, long double pow2)
 {

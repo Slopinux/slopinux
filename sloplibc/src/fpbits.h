@@ -47,6 +47,14 @@ static inline long double ld_from_parts(unsigned long mant, unsigned int se)
     return v.x;
 }
 
+/* |x| by clearing the sign bit: unlike x < 0 ? -x : x, it also turns -0 into +0. */
+static inline long double ld_fabs(long double x)
+{
+    struct slop_ld_parts p = ld_parts(x);
+
+    return ld_from_parts(p.mant, p.se & 0x7fffU);
+}
+
 /* 2^n for n in [-16382, 16383], exactly. Callers must keep n in that range: outside
  * it the bit pattern is a different number (n = -16383 encodes a pseudo-denormal worth
  * 2^-16382), with no error. Split larger scalings into two steps. */

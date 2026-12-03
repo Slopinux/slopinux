@@ -117,4 +117,23 @@ double atan2(double y, double x);
 float atan2f(float y, float x);
 long double atan2l(long double y, long double x);
 
+/* Hyperbolic functions, error below 1 ulp (D-018). */
+double sinh(double x);
+float sinhf(float x);
+long double sinhl(long double x);
+double cosh(double x);
+float coshf(float x);
+long double coshl(long double x);
+double tanh(double x);
+float tanhf(float x);
+long double tanhl(long double x);
+
+/* hypot and cbrt, error below 1 ulp (D-018). */
+double hypot(double x, double y);
+float hypotf(float x, float y);
+long double hypotl(long double x, long double y);
+double cbrt(double x);
+float cbrtf(float x);
+long double cbrtl(long double x);
+
 #endif

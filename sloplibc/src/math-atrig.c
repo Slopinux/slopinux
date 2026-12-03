@@ -19,28 +19,6 @@
 
 #define ATAN_TERMS 10
 
-static long double ld_fsqrt(long double x)
-{
-    long double r;
-
-    __asm__("fsqrt" : "=t"(r) : "0"(x)); /* correctly rounded x87 square root */
-    return r;
-}
-
-/* sqrt(a) for a pair a >= 0: one Newton correction on the x87 square root. */
-static xpair xp_sqrt(xpair a)
-{
-    long double s = ld_fsqrt(a.hi);
-    xpair sq;
-    long double rem;
-
-    if (s == 0.0L)
-        return xp_from(0.0L);
-    sq = xp_two_prod(s, s);
-    rem = ((a.hi - sq.hi) - sq.lo) + a.lo;
-    return xp_fast_two_sum(s, rem / (2.0L * s));
-}
-
 /* atan(t) for a pair t in [0, 1]. */
 static xpair atan_core(xpair t)
 {
@@ -81,11 +59,6 @@ static xpair atan_ratio(xpair n, xpair d)
     return xp_sub(slop_pi_2, atan_core(xp_div(d, n)));
 }
 
-static long double ld_abs(long double x)
-{
-    return x < 0 ? -x : x;
-}
-
 static int ld_signbit(long double x)
 {
     return (ld_parts(x).se & 0x8000U) != 0;
@@ -93,7 +66,7 @@ static int ld_signbit(long double x)
 
 long double atanl(long double x)
 {
-    long double ax = ld_abs(x);
+    long double ax = ld_fabs(x);
     xpair a;
 
     if (x != x)
@@ -110,8 +83,8 @@ long double atanl(long double x)
 long double atan2l(long double y, long double x)
 {
     long double inf = __builtin_huge_vall();
-    long double ay = ld_abs(y);
-    long double ax = ld_abs(x);
+    long double ay = ld_fabs(y);
+    long double ax = ld_fabs(x);
     int ny = ld_signbit(y);
     int nx = ld_signbit(x);
     xpair a;
@@ -156,7 +129,7 @@ long double atan2l(long double y, long double x)
 
 long double asinl(long double x)
 {
-    long double ax = ld_abs(x);
+    long double ax = ld_fabs(x);
     xpair a;
 
     if (x != x)
@@ -174,7 +147,7 @@ long double asinl(long double x)
 
 long double acosl(long double x)
 {
-    long double ax = ld_abs(x);
+    long double ax = ld_fabs(x);
     xpair a;
 
     if (x != x)

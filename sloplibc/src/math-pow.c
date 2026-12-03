@@ -37,15 +37,10 @@ static enum int_kind int_kind(long double y)
     return ((p.mant >> frac_bits) & 1) ? ODD_INTEGER : EVEN_INTEGER;
 }
 
-static long double ld_abs(long double x)
-{
-    return x < 0 ? -x : x;
-}
-
 long double powl(long double x, long double y)
 {
     long double inf = __builtin_huge_vall();
-    long double ax = ld_abs(x);
+    long double ax = ld_fabs(x);
     enum int_kind kind;
     int neg;
     int m;
@@ -59,7 +54,7 @@ long double powl(long double x, long double y)
         return 1.0L;
     if (x != x || y != y)
         return x + y;
-    if (ld_abs(y) == inf) {
+    if (ld_fabs(y) == inf) {
         if (ax == 1.0L)                  /* pow(-1, +-inf) = 1 */
             return 1.0L;
         return ((ax < 1.0L) == (y < 0)) ? inf : 0.0L;
@@ -83,7 +78,7 @@ long double powl(long double x, long double y)
 
     /* |y| > 2^16000 with |x| != 1: |y log|x|| is far beyond the range either way (and
      * would overflow the Veltkamp split below). */
-    if (ld_abs(y) > ld_pow2(16000)) {
+    if (ld_fabs(y) > ld_pow2(16000)) {
         r = ((ax > 1.0L) == (y > 0)) ? inf : 0.0L;
         return neg ? -r : r;
     }

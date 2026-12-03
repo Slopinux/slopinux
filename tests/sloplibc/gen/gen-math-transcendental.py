@@ -72,9 +72,9 @@ def specials(f: Fmt):
 HELPER_OPS = ["FREXP", "LDEXP", "SCALBN", "MODF"]
 # Unary functions: C name of the double version; the others add f and l.
 UNARY = ["exp", "exp2", "expm1", "log", "log2", "log10", "log1p", "sin", "cos", "tan",
-         "asin", "acos", "atan"]
+         "asin", "acos", "atan", "sinh", "cosh", "tanh", "cbrt"]
 # Binary functions (two floating arguments).
-BINARY = ["pow", "atan2"]
+BINARY = ["pow", "atan2", "hypot"]
 OPS = HELPER_OPS + [u.upper() for u in UNARY] + [b.upper() for b in BINARY]
 OP = {name: i for i, name in enumerate(OPS)}
 
@@ -386,6 +386,44 @@ def oracle(name: str, x: Fraction):
         v, e = atan_oracle(rt / abs(x))
         e += abs(v) * Fraction(1, 10 ** (PREC + 20))
         return (PI_FRAC - v if x < 0 else v), e + PI_ERR, False
+    if name in ("sinh", "cosh", "tanh"):
+        ax = abs(x)
+        sg = -1 if x < 0 else 1
+        if ax < Fraction(2) ** -40:       # exact polynomials, generous remainders
+            if name == "sinh":
+                return x + x ** 3 / 6 + x ** 5 / 120, ax ** 7, False
+            if name == "cosh":
+                return 1 + x * x / 2 + x ** 4 / 24, x ** 6, False
+            return x - x ** 3 / 3 + 2 * x ** 5 / 15, ax ** 7, False
+        if ax > 12000:                    # far beyond every range
+            if name == "tanh":
+                return sg * (1 - Fraction(2) ** -30000), Fraction(0), False
+            return (sg if name == "sinh" else 1) * Fraction(2) ** 20000, Fraction(0), False
+        prec = PREC + digits_below_one(ax)
+        if name == "tanh":
+            # tanh = 1 - 2/(e2 + 1): the only error is in that term, relative to it
+            # (a fixed bound would swamp it once tanh is within 1e-75 of 1)
+            e2 = Fraction(ctx(prec).exp(dec_exact(2 * ax)))
+            tail = 2 / (e2 + 1)
+            return sg * (1 - tail), tail * Fraction(1, 10 ** (prec - 5)), False
+        e = Fraction(ctx(prec).exp(dec_exact(ax)))
+        err = e * Fraction(1, 10 ** (prec - 5))
+        if name == "sinh":
+            return sg * (e - 1 / e) / 2, err, False
+        return (e + 1 / e) / 2, err, False
+    if name == "cbrt":
+        if x == 0:
+            return x, Fraction(0), True
+        ax = abs(x)
+        p, k = ax.numerator, ax.denominator.bit_length() - 1
+        pad = (-k) % 3                    # make the power of two a multiple of 3
+        r = iroot(p << pad, 3)
+        if r is not None:
+            v = Fraction(r, 1 << ((k + pad) // 3))
+            return (-v if x < 0 else v), Fraction(0), True
+        c = ctx(PREC + 20)
+        v = Fraction(c.exp(c.divide(c.ln(dec_exact(ax)), 3)))
+        return (-v if x < 0 else v), v * Fraction(1, 10 ** (PREC - 5)), False
     if name in ("sin", "cos", "tan"):
         if abs(x) < Fraction(2) ** -40:   # exact polynomials, generous remainders
             if name == "sin":
@@ -437,6 +475,15 @@ def special_result(name: str, a):
             return NAN
         if a[2] == 0:
             return fin(0, 1) if name == "cos" else a   # sin/tan keep the zero's sign
+    if name in ("sinh", "cosh", "tanh", "cbrt"):
+        if a[0] == "inf":
+            if name == "cosh":
+                return POS_INF
+            if name == "tanh":
+                return fin(a[1], 1)
+            return a
+        if a[2] == 0:
+            return fin(0, 1) if name == "cosh" else a
     if name == "atan":
         if a[0] == "inf":
             return ("pim", 2, a[1])                     # +-pi/2
@@ -648,23 +695,17 @@ def int_kind(y: Fraction) -> str:
 
 
 def iroot(n: int, k: int):
-    """Exact integer k-th root of n >= 0, or None."""
+    """Exact integer k-th root of n >= 0, or None (integer Newton iteration; a float
+    estimate has only 17 digits and cannot find large roots)."""
     if n < 2:
         return n
-    r = round(n ** (1.0 / k)) if n.bit_length() < 1000 else None
-    if r is None:
-        lo, hi = 0, 1 << (n.bit_length() // k + 2)
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if mid ** k < n:
-                lo = mid + 1
-            else:
-                hi = mid
-        r = lo
-    for c in (r - 1, r, r + 1):
-        if c >= 0 and c ** k == n:
-            return c
-    return None
+    x = 1 << (n.bit_length() // k + 1)          # above the root
+    while True:
+        y = ((k - 1) * x + n // x ** (k - 1)) // k
+        if y >= x:
+            break
+        x = y
+    return x if x ** k == n else None
 
 
 def pow_special(a, b):
@@ -756,12 +797,45 @@ def atan2_oracle(y: Fraction, x: Fraction):
     return (-v if y < 0 else v), e
 
 
+def hypot_special(x, y):
+    if x[0] == "inf" or y[0] == "inf":
+        return POS_INF                      # even if the other is a NaN
+    if x[0] == "nan" or y[0] == "nan":
+        return NAN
+    return None
+
+
+def hypot_oracle(x: Fraction, y: Fraction):
+    s = x * x + y * y
+    if s == 0:
+        return Fraction(0), Fraction(0), True
+    a, b = max(abs(x), abs(y)), min(abs(x), abs(y))
+    if b != 0 and b < a * Fraction(2) ** -40:
+        # a sqrt(1 + t^2) = a (1 + t^2/2 - t^4/8 + ...), the rest below a t^6; decimal
+        # at PREC digits cannot separate sqrt(1 + 2^-298) from 1
+        t = b / a
+        return a * (1 + t * t / 2 - t ** 4 / 8), a * t ** 6, False
+    p, k = s.numerator, s.denominator.bit_length() - 1
+    if k % 2 == 0:
+        r = iroot(p, 2)
+        if r is not None:
+            return Fraction(r, 1 << (k // 2)), Fraction(0), True
+    v = Fraction(ctx(PREC).sqrt(dec_exact(s)))
+    return v, v * Fraction(1, 10 ** (PREC - 5)), False
+
+
 def binary_case(name, f, a, b):
-    sr = pow_special(a, b) if name == "pow" else atan2_special(a, b)
+    sr = {"pow": pow_special, "atan2": atan2_special, "hypot": hypot_special}[name](a, b)
     if sr is not None and sr[0] == "pim":
         lo, hi = pi_multiple(sr, f)
     elif sr is not None:
         lo = hi = round_nearest(sr, f) if sr[0] == "fin" else sr
+    elif name == "hypot":
+        v, err, exact = hypot_oracle(fp.value_of(a), fp.value_of(b))
+        try:
+            lo, hi = fp.neighbours(v, err, f, exact)
+        except ValueError as e:
+            raise SystemExit(f"hypot {f.name} x={fp.value_of(a)} y={fp.value_of(b)}: {e}")
     elif name == "atan2":
         v, err = atan2_oracle(fp.value_of(a), fp.value_of(b))
         try:
@@ -946,6 +1020,61 @@ def atan2_args(f, rng):
     return pairs
 
 
+def hyp_args(name, f, rng):
+    l2 = LN2
+    top = (f.emax + 1) * l2 + l2              # ln(2 * max): sinh/cosh overflow
+    args = specials(f)
+    args += [round_to(top * Fraction(rng.uniform(-1, 1)), f) for _ in range(60)]
+    args += [round_to(Fraction(rng.uniform(-2, 2)), f) for _ in range(40)]
+    for _ in range(25):
+        e = rng.randint(-f.prec - 20, -31)
+        args.append(fin(rng.randrange(2), Fraction(rng.randrange(2 ** (f.prec - 1), 2 ** f.prec))
+                        * Fraction(2) ** (e - f.prec + 1)))
+    base = round_to(top, f)
+    v = fp.value_of(base)
+    for d in range(-3, 4):
+        args.append(round_to(v + d * f.ulp_at(v), f))
+    args += [round_to(Fraction(t), f) for t in (0.005, 0.0051, 0.004, 25, 24.9, 25.1, 40,
+                                                 39.9, 40.1, 20, 30, -22.5, 0.5, -1)]
+    return args
+
+
+def cbrt_args(f, rng):
+    args = specials(f)
+    args += [random_in(f, rng) for _ in range(80)]
+    args += [random_in(f, rng, sub=True) for _ in range(15)]
+    for _ in range(40):                       # exact cubes across the range
+        k = rng.randint(1, 2 ** (f.prec // 3))
+        j = rng.randint((f.emin + 10) // 3, (f.emax - f.prec) // 3)
+        v = Fraction(k ** 3) * Fraction(2) ** (3 * j)
+        args.append(fin(rng.randrange(2), v) if fp.is_representable(v, f) else round_to(v, f))
+    args += [fin(0, Fraction(n)) for n in (8, 27, 64, 1000)] + [fin(1, Fraction(1, 8))]
+    return args
+
+
+def hypot_args(f, rng):
+    one = Fraction(1)
+    vals = [fin(0, 0), fin(1, 0), POS_INF, NEG_INF, NAN, fin(0, one), fin(1, one),
+            fin(0, f.min_sub), fin(0, f.max_finite)]
+    pairs = [(x, y) for x in vals for y in vals]
+    for _ in range(100):
+        x = random_in(f, rng)
+        gap = rng.randint(-80, 80)
+        y = round_to(x[2] * Fraction(rng.uniform(1, 2)) * Fraction(2) ** gap, f)
+        if y[0] == "fin":                     # skip gaps that overflow the format
+            pairs.append((x, fin(rng.randrange(2), y[2])))
+    for a, b in ((3, 4), (5, 12), (8, 15), (20, 21), (119, 120)):   # exact results
+        for _ in range(4):
+            j = rng.randint(f.emin + 10, f.emax - 10)
+            pairs.append((fin(rng.randrange(2), Fraction(a) * Fraction(2) ** j),
+                          fin(rng.randrange(2), Fraction(b) * Fraction(2) ** j)))
+    big = round_to(f.max_finite * Fraction(7, 10), f)
+    pairs += [(big, big), (fin(0, f.max_finite), fin(0, f.max_finite))]
+    for _ in range(20):
+        pairs.append((random_in(f, rng, sub=True), random_in(f, rng, sub=True)))
+    return pairs
+
+
 def function_cases():
     cases = []
     for name in UNARY:
@@ -957,6 +1086,10 @@ def function_cases():
                 args = log_family_args(name, f, rng)
             elif name in ("asin", "acos", "atan"):
                 args = atrig_args(name, f, rng)
+            elif name in ("sinh", "cosh", "tanh"):
+                args = hyp_args(name, f, rng)
+            elif name == "cbrt":
+                args = cbrt_args(f, rng)
             else:
                 args = trig_args(name, f, rng)
             for a in args:
@@ -969,6 +1102,10 @@ def function_cases():
         rng = random.Random(f"20261203-atan2-{f.name}")
         for a, b in atan2_args(f, rng):
             cases.append(binary_case("atan2", f, a, b))
+    for f in FORMATS:
+        rng = random.Random(f"20261203-hypot-{f.name}")
+        for a, b in hypot_args(f, rng):
+            cases.append(binary_case("hypot", f, a, b))
     return cases
 
 # ---------------------------------------------------------------------------
