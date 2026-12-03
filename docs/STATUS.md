@@ -2,9 +2,12 @@
 
 Last updated: 2026-12-03. Only verified facts go here (see AGENTS.md §5).
 
-**Current stage:** 2 — sloplibc foundation (Stage 1 complete 2026-12-01).
+**Current stage:** 2 — sloplibc foundation: every acceptance criterion met 2026-12-03 (see
+the Stage 2 checklist below; complete once the owner merges the Stage 2 #8 pull request).
+Next: Stage 3 (slopinit). Stage 1 complete 2026-12-01.
 **Builds:** `make check` ok 2026-12-03 (environment, slophello, libc test suite with the
-default and debug allocator, each with and without UBSan traps, UBSan trap probes,
+default and debug allocator, each with and without UBSan traps, including 16,952
+generated maths cases, UBSan trap probes, maths constants regenerated and compared,
 initramfs, reproducibility, allocator debug mode, `-fanalyzer`, ELF audit and its
 self-tests). **Boots:** `make run-tests` PASS 2026-12-03 with `/boot/vmlinuz-linux-zen`
 (7.3.6-zen1-2-zen) — slophello, the libc test suite and
@@ -15,7 +18,7 @@ its UBSan trap build each run as `/init`, print on `ttyS0`, power the VM off via
 
 | Agent / model | Since | Task |
 |---|---|---|
-| Claude Opus 5.5 | 2026-12-03 | Stage 2 #8: transcendental maths (D-018) |
+| — | — | — |
 
 ## Components
 
@@ -25,7 +28,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 |---|---|---|---|---|---|---|---|
 | build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `libc-test-debug`, `malloc-debug`, `malloc-debug-run`, `libc-test-ubsan`, `libc-test-ubsan-debug`, `malloc-debug-ubsan`, `ubsan-trap`, `ubsan-trap-run`, `libc-test-ubsan-initramfs`, `run-test-libc-ubsan`, `run-qemu-test`, `math-consts-check`, `analyze`, `analyze-test`, `initramfs`, `libc-test-initramfs`, `run`, `run-test`, `run-test-libc`, `run-tests`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 9) | n/a | ok 2026-12-03 (`make check`; all three initramfs archives, libc-test/libc-test-debug/libc-test-ubsan/libc-test-ubsan-debug/malloc-debug/malloc-debug-ubsan/ubsan-trap compared and reproduced; missing-tool paths exit 1) | kernel default is Arch `linux-zen` specific (`KERNEL=` elsewhere, D-010) | keep audit coverage |
 | ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; audits slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap and the probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-03 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
-| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; file wrappers (`open` `read` `close` `lseek` `unlink` `stat` `fstat` `lstat`); stdio streams and the printf family (integers, strings, pointers, exact floating point; D-015) with flush after `main`; environment (`getenv` `setenv` `unsetenv`), `exit`/`atexit`/`abort`, exact maths basics and integer arithmetic, `<time.h>` with time zones (POSIX TZ strings and TZif files; D-016); `memcpy`/`memmove`/`memset`/`memcmp`; string functions (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr` `strstr` `strtok`); `<ctype.h>` (C locale, D-014); `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing) with an opt-in debug mode (canaries from the requested size, poison, double-free/realloc-freed detection); `errno` with the values these functions report; `stddef`/`stdarg`/`errno`/`stdlib`/`string`/`ctype`/`stdio`/`fcntl`/`unistd`/`math`/`time`/`sys/types`/`sys/stat`/`sys/reboot` headers | transcendental maths and float/long double variants (Stage 2 #8, D-016) | ok 2026-12-03 | `libc-test` checks startup/envp/auxv, syscalls, memory functions, string functions, ctype (every value from EOF to 255 against reference lists), file wrappers, printf formatting (10,561 generated floating-point cases), stdio streams, environment, maths (5,282 generated cases), time (gmtime, strftime, localtime and mktime against 24 zones, hostile and fuzzed TZif files) and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and in QEMU; `libc-test-debug` runs the same suite against the debug allocator; `libc-test-ubsan` and `libc-test-ubsan-debug` run it with sloplibc and the tests built with UBSan traps (D-017; default allocator on the host and in QEMU, debug allocator on the host), with no trap hit; `ubsan-trap` proves eight kinds of undefined behaviour trap with SIGILL, including one inside sloplibc; `malloc-debug` proves canary overflow (including alignment slack), double free, write-after-free and realloc-after-free detection; the script also feeds a fixed stdin, compares stdout byte for byte, checks stderr is unbuffered, runs exit/atexit and abort (normal, blocked, ignored SIGABRT) modes and times out a hung run; the low-RLIMIT_AS cases, `/dev/full`, `/proc` symlink and `O_CLOEXEC` checks are host-only; `make analyze` covers all C sources and both allocator builds | default build has no canaries (debug mode is opt-in); no thread safety (`strtok`, stdio, the environment and time zones keep static state); `EINTR` paths untested until signals exist; the error tests' deliberate fd misuse is exempt from three `-fanalyzer` fd checks (`DELIBERATE_FD_MISUSE_BEGIN/END` in `libc-test-file.c`) | Stage 2 #8 (transcendental maths, D-016) |
+| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; file wrappers (`open` `read` `close` `lseek` `unlink` `stat` `fstat` `lstat`); stdio streams and the printf family (integers, strings, pointers, exact floating point; D-015) with flush after `main`; environment (`getenv` `setenv` `unsetenv`), `exit`/`atexit`/`abort`, exact maths basics and integer arithmetic, transcendental maths in `float`/`double`/`long double` with error below 1 ulp (`exp exp2 expm1 log log2 log10 log1p pow sin cos tan asin acos atan atan2 sinh cosh tanh hypot cbrt` and the exact helpers `frexp ldexp scalbn modf`; D-018), `<time.h>` with time zones (POSIX TZ strings and TZif files; D-016); `memcpy`/`memmove`/`memset`/`memcmp`; string functions (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr` `strstr` `strtok`); `<ctype.h>` (C locale, D-014); `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing) with an opt-in debug mode (canaries from the requested size, poison, double-free/realloc-freed detection); `errno` with the values these functions report; `stddef`/`stdarg`/`errno`/`stdlib`/`string`/`ctype`/`stdio`/`fcntl`/`unistd`/`math`/`time`/`sys/types`/`sys/stat`/`sys/reboot` headers | other C17 maths functions (`erf`, `tgamma`, `asinh`, `fma`, …) and `float`/`long double` variants of the D-016 basics (outside the agreed scope, D-018) | ok 2026-12-03 | `libc-test` checks startup/envp/auxv, syscalls, memory functions, string functions, ctype (every value from EOF to 255 against reference lists), file wrappers, printf formatting (10,561 generated floating-point cases), stdio streams, environment, maths (5,282 generated cases for the D-016 basics; 16,952 for the D-018 functions in all three types, each result one of the two neighbours of a high-precision oracle's value), time (gmtime, strftime, localtime and mktime against 24 zones, hostile and fuzzed TZif files) and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and in QEMU; `libc-test-debug` runs the same suite against the debug allocator; `libc-test-ubsan` and `libc-test-ubsan-debug` run it with sloplibc and the tests built with UBSan traps (D-017; default allocator on the host and in QEMU, debug allocator on the host), with no trap hit; `ubsan-trap` proves eight kinds of undefined behaviour trap with SIGILL, including one inside sloplibc; `malloc-debug` proves canary overflow (including alignment slack), double free, write-after-free and realloc-after-free detection; the script also feeds a fixed stdin, compares stdout byte for byte, checks stderr is unbuffered, runs exit/atexit and abort (normal, blocked, ignored SIGABRT) modes and times out a hung run; the low-RLIMIT_AS cases, `/dev/full`, `/proc` symlink and `O_CLOEXEC` checks are host-only; `make analyze` covers all C sources and both allocator builds | default build has no canaries (debug mode is opt-in); no thread safety (`strtok`, stdio, the environment and time zones keep static state); `EINTR` paths untested until signals exist; the error tests' deliberate fd misuse is exempt from three `-fanalyzer` fd checks (`DELIBERATE_FD_MISUSE_BEGIN/END` in `libc-test-file.c`); the D-018 maths functions take about 0.6–1.4 µs per call (extended-pair arithmetic) | added as later components need them |
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-02 | host exact-output/exit test ok; `make run-test` PASS 2026-12-02 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
 | slopinit | PLANNED | — | everything | — | — | — | Stage 3 |
 | slopbox | PLANNED | — | everything | — | — | — | Stage 4 |
@@ -114,11 +117,33 @@ Target list in `docs/ROADMAP.md` Stage 2.
   `Kernel panic`, QEMU exits 0 (2026-12-01, report in `build/reports/qemu-test-*.txt`)
 - [x] 5. Test reports are written to `build/reports/` by every suite (2026-12-01)
 
+## Stage 2 checklist (criteria in docs/ROADMAP.md)
+
+- [x] 1. Every listed function and interface is `implemented` in the table above, each
+  row naming its tests; exclusions are recorded and accepted by the owner (D-015 printf,
+  2026-12-03; D-018 maths scope, 2026-12-03)
+- [x] 2. Unit and error-path tests pass on the host (`make check`) and in QEMU
+  (`make run-tests`), 2026-12-03
+- [x] 3. `make analyze` has no open findings (the three recorded fd exemptions excepted),
+  2026-12-03
+- [x] 4. Every runtime and test binary passes the ELF audit; `repro-check` byte-identical,
+  2026-12-03
+- [x] 5. a. UBSan trap build passes on the host and in QEMU (D-017); b. allocator debug
+  mode detects overflow, double free and write after free (2026-12-02/03)
+- [x] 6. Stage 2 #7 resolved and recorded in D-010 (2026-12-03)
+
 ## Known issues
 
-- Stage 2 work items #1–#7 are done. On 2026-12-03 the owner accepted the printf
-  exclusions (`%n`, wide characters, `L`; D-015) for now and added transcendental maths
-  to Stage 2 as #8 (D-016). Stage 2 is complete when #8 is done.
+- All Stage 2 work items (#1–#8) are done. On 2026-12-03 the owner accepted the printf
+  exclusions (`%n`, wide characters, `L`; D-015) for now and set the maths scope (D-018).
+- The D-018 maths functions favour accuracy and simplicity over speed: about 0.6 µs
+  (`exp`, `log`, `atan`), 0.9 µs (`sin`) and 1.3 µs (`pow`) per `double` call on the
+  build host (measured 2026-12-03 with a scratch loop, not a maintained benchmark), where
+  a tuned libm takes tens of nanoseconds. Faster paths can come later, with the same
+  generated table as the guard.
+- The maths table checks results to within 1 ulp; internal errors below that cannot be
+  seen by it (dropping π/2's or the atan table's low parts passes; recorded in the
+  per-function rows).
 - Time zones and `strftime` follow RFC 8536 and C17 where glibc differs (all-year DST,
   footers without transitions, type 0 first, POSIX rules before 1970, rule periods
   across 1 January and order-swapping rules, `%C` below year 1000, `mktime` on
@@ -146,9 +171,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Stage 2 #8: transcendental maths (D-018). In progress; order: helpers and extended
-   pairs, exp family, log family, pow, sin/cos/tan, inverse trig, hyperbolic,
-   hypot/cbrt.
-2. Stage 3 preparation: `/dev/console` (5:1) in the initramfs, probably via an original
+1. Stage 3 preparation: `/dev/console` (5:1) in the initramfs, probably via an original
    newc writer (ROADMAP Stage 3, D-011).
+2. Stage 3: slopinit (ROADMAP Stage 3; write its acceptance criteria first).
 3. Record a kernel config once a project-built kernel is approved (D-010).

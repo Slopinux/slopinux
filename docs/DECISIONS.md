@@ -625,3 +625,19 @@ one and mark the old one `Superseded by D-NNN`.
     generators. This oracle is our own arbitrary-precision code, so it must be
     reviewable and re-runnable. The data is still committed, and `make check` does not
     run Python against libm.
+- **Outcome (2026-12-03):** all functions in scope are implemented and pass 16,952
+  generated cases in all three types, on the host, under UBSan (both allocators) and in
+  QEMU. Each function group was also checked by mutation: deliberately broken builds
+  (too few series terms, missing table low parts, a narrow 2/pi window, wrong
+  quadrant or parity, unscaled squares, a cancelling formula) must fail the table.
+  - **Bugs found by the cases and fixed before commit:** `log` of the top binade
+    (`ld_pow2(-16383)` out of range), `atan(LDBL_MAX)` (Veltkamp split overflow),
+    `hypot(-0, 0)` (an abs helper that kept -0), and an argument-evaluation-order bug.
+  - **Oracle bugs found by the glibc cross-check or exactness asserts:** decimal
+    conversions rounding to the default 28-digit context (`scaleb`, unary minus), a
+    float-seeded integer root, a non-representable "double" argument, loose error
+    bounds near 1. A representability guard on every case input now stops the generator
+    on the last kind.
+  - **Limits:** a within-1-ulp table cannot see internal errors below about half an ulp
+    (the pairs' low parts of some constants are not needed for faithful results). Speed
+    was not a goal: 0.6-1.4 µs per call (STATUS.md).

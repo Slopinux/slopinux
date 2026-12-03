@@ -15,8 +15,10 @@ and documentation.
 
 ## Status
 
-**Stage 1 complete; Stage 2 — sloplibc foundation — in progress.** `make` builds slophello
-on original Slopinux startup code and syscall wrappers; `make initramfs` packs it as
+**Stages 1 and 2 complete** (Stage 2 pending the owner's merge of its last pull request).
+sloplibc, the from-scratch C library, has startup code, syscall wrappers, memory, strings,
+stdio with exact floating-point printf, environment, time zones and maths with error below
+1 ulp in `float`, `double` and `long double`. `make` builds slophello on it; `make initramfs` packs it as
 `/init`, and `make run-test` boots it in QEMU, checks the serial banner and a clean
 power-off. There is no init, shell or coreutils yet. See [`docs/STATUS.md`](docs/STATUS.md)
 for the real, per-component state.
