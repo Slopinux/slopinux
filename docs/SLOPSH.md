@@ -8,6 +8,10 @@ Ctrl-C ends the shell together with the running command (Slopsh has no signal
 handling yet) and slopinit starts a fresh prompt a second later; `slopctl poweroff`
 ends the VM.
 
+Stage 5 covers Phases 1, 2 and 5 (Unix shell and interactive editing); Phases 3, 4
+and 6 (typed scripting, structured pipelines, Slopbox structured output) are Stage 10
+([ROADMAP](ROADMAP.md#stage-5--slopsh), D-026).
+
 ```sh
 build/bin/slopsh -c 'name="Slopinux"; /bin/printf "Hello, %s\n" "$name"'
 build/bin/slopsh my-script.sl 'one argument'

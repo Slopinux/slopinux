@@ -196,10 +196,9 @@ Acceptance criteria for this stage:
 
 The native shell grows in reviewable phases; each phase includes tests and an
 implementation report before the next phase. See [the language and phase report](SLOPSH.md).
-
-*Measurable acceptance criteria for Stage 5 have not been written yet. The rule at the
-top of this file requires them before the stage can be called complete; they are to be
-agreed with the owner.*
+On 2026-12-03 the owner set the scope of this stage to Phases 1, 2 and 5 below: a
+complete Unix shell with interactive editing. Phases 3, 4 and 6 (typed scripting and
+structured pipelines) move to [Stage 10](#stage-10--structured-slopsh) (D-026).
 
 1. **Minimal shell:** audited executable, prompt, lexer and command-list parser,
    argument quoting and expansion, environment, streams, status and shebangs.
@@ -209,18 +208,69 @@ agreed with the owner.*
    changing the default boot target to a Slopsh prompt. (The scripted session
    exists since 2026-12-03: `make run-test-slopsh` drives `make run-slopsh`'s
    image, D-025. `make run` still boots the self-test image.)
-3. **Modern scripting:** local typed values, arrays and maps, functions and
-   control flow, structured errors, argv-based process API and the small native
-   filesystem, process, system and JSON library.
-4. **Structured pipelines:** separate `|>` grammar, compact values, filters,
-   projection, sorting, limits, deduplication, counting and formatting;
-   explicit JSON conversion at the boundary with Unix streams.
 5. **Interactive improvements:** history/search, completion, highlighting,
    suggestions, multiline editing and minimal configuration. Script semantics
    stay the same without interactive configuration.
-6. **Slopbox interoperability and performance:** opt-in structured output for
-   commands with a documented need, integration tests, and text/structured
-   pipeline benchmarks. Preserve the existing Slopbox command-line interface.
+
+Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 5 #N`; a number names
+one item and is never reused or renumbered.
+
+| # | Item | State |
+|---|---|---|
+| 1 | Phase 1 minimal shell | done (PR #19) |
+| 2 | Phase 2: text pipes and ordered redirections | done (PR #20, D-024) |
+| 3 | `console = interactive` units, `make run-slopsh` and the scripted QEMU console session | done (PR #21, D-025) |
+| 4 | Phase 2: globbing, command substitution, `&&`/`\|\|`, multiline input (quotes, escapes and compound commands spanning lines) | open |
+| 5 | Phase 2: `if`/`while`/`for`/`case`, functions with `return` and `local`, subshells, `cd`, here-documents | open |
+| 6 | Phase 2: signals (`trap`, Ctrl-C at the prompt) and job control (`&`, `jobs`, `fg`, `bg`, Ctrl-Z) | open |
+| 7 | POSIX subset table and deviations list in SLOPSH.md, each row tied to a test (criterion 4) | open |
+| 8 | Phase 5: line editor, history with search, completion, multiline editing | open |
+| 9 | Phase 5: highlighting, suggestions and the minimal configuration file | open |
+| 10 | UBSan trap build and bounded generated-input tests of the lexer and parser | open |
+| 11 | `make run` boots to a Slopsh prompt; the QEMU console session covers the criteria below | open |
+
+Acceptance criteria (agreed with the owner 2026-12-03):
+
+1. `make` builds `build/bin/slopsh`, a static x86_64 ELF that passes the ELF audit; two
+   clean builds are byte-identical (`repro-check`).
+2. Every Phase 1, 2 and 5 construct is documented in `docs/SLOPSH.md` and has at least
+   one success test and one error-path test (syntax error, failed expansion or failed
+   system call) in `make slopsh-test`, comparing stdout, stderr and exit status exactly.
+   Exit statuses follow SLOPSH.md (0 success, 1 runtime failure, 2 syntax/usage, 126,
+   127, 128 + signal).
+3. Phase 2 is complete: globbing (`*`, `?`, `[...]`, documented no-match behaviour),
+   `$(...)` command substitution, `&&` and `||`, `if`/`while`/`for`/`case`, functions
+   with positional parameters, `return` and `local`, subshells `( ... )`, `cd`,
+   here-documents with quoted and unquoted delimiters, input whose quotes, escapes and
+   compound commands span physical lines, `trap`, and job control. Job control is
+   tested on a pseudo-terminal on the host: `&` and `jobs` list a background job, Ctrl-Z
+   stops the foreground job, `bg` and `fg` resume it, and Ctrl-C ends the foreground
+   job while the shell keeps running.
+4. `docs/SLOPSH.md` contains a table of the POSIX shell (XCU chapter 2) behaviours
+   Slopsh follows, each row naming the test that checks it, and a list of deliberate
+   deviations (such as no field splitting), each with its reason. Expected outputs are
+   written in the tests, not taken from a host shell. Slopsh claims no full POSIX
+   conformance.
+5. Phase 5 is complete and tested on a host pseudo-terminal: in-line editing (cursor
+   movement, insertion and deletion mid-line), history recall with up/down and
+   incremental reverse search, history kept in a file with mode 0600 and a documented
+   size bound, completion of command names from `PATH` and of file paths, editing of an
+   incomplete multiline command, highlighting and suggestions. Without a terminal, or
+   with `TERM=dumb`, none of these emit escape sequences. A test runs the same scripts
+   with and without the configuration file and gets byte-identical output and status.
+6. Slopsh also builds with `-fsanitize=undefined -fsanitize-trap=all`, that build passes
+   the ELF audit and the host suite, and a bounded generated-input test feeds the lexer
+   and parser at least 10,000 inputs with no crash, no sanitizer trap and no run longer
+   than its timeout (TESTING.md, fuzz category).
+7. `make run` boots QEMU to a Slopsh prompt on the serial console. The scripted console
+   test (`run-test-slopsh`) types a pipeline with a redirection, a glob, a function, a
+   here-document, a background job with `jobs` and `fg`, a Ctrl-C that interrupts a
+   foreground command while the shell keeps running, a history recall, and
+   `slopctl poweroff`, which ends the VM cleanly with no `Kernel panic`. The self-test
+   images still run through `make run-tests`.
+8. `make slopsh-bench` reports startup, a 1,000-line script and a text pipeline, and each
+   phase's implementation report in SLOPSH.md records the results.
+9. `make check` and `make run-tests` pass, and the evidence is recorded in STATUS.md.
 
 ## Stage 6 — System management
 
@@ -240,3 +290,19 @@ slopnet: interfaces, addresses, routes via netlink, DNS resolver, diagnostics.
 Disk image and ISO via `make image` / `make iso` (existing bootloader allowed), installer,
 release docs, install testing, first stable release. Real x86_64 hardware is a long-term goal
 after this.
+
+## Stage 10 — Structured Slopsh
+
+Moved out of Stage 5 by the owner on 2026-12-03 (D-026). The phase numbers are kept so
+SLOPSH.md references stay valid. Acceptance criteria are written with the owner before
+this stage starts. It may be started before Stage 9 if the owner decides so.
+
+3. **Modern scripting:** local typed values, arrays and maps, functions and
+   control flow, structured errors, argv-based process API and the small native
+   filesystem, process, system and JSON library.
+4. **Structured pipelines:** separate `|>` grammar, compact values, filters,
+   projection, sorting, limits, deduplication, counting and formatting;
+   explicit JSON conversion at the boundary with Unix streams.
+6. **Slopbox interoperability and performance:** opt-in structured output for
+   commands with a documented need, integration tests, and text/structured
+   pipeline benchmarks. Preserve the existing Slopbox command-line interface.

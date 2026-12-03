@@ -871,3 +871,23 @@ one and mark the old one `Superseded by D-NNN`.
   fresh shell after one second, so the session recovers. `exit` and Ctrl-D also
   give a fresh prompt; `slopctl poweroff` (or QEMU's Ctrl-A X) ends the VM. The
   shell runs as root, like every unit (per-service users are later work).
+
+## D-026 — Stage 5 covers Slopsh Phases 1, 2 and 5; Phases 3, 4 and 6 move to Stage 10
+
+- **Date:** 2026-12-03 · **Status:** accepted by the owner.
+- **Problem:** The ROADMAP rule requires measurable acceptance criteria before a stage can
+  be called complete, and Stage 5 had none. Its six Slopsh phases span a full Unix shell,
+  a typed scripting language, structured pipelines and Slopbox structured output; holding
+  Stages 6–9 until all six are done delays login, packages and networking for features
+  none of them needs.
+- **Options:** (a) all six phases close Stage 5; (b) Phases 1–2 only; (c) Phases 1, 2
+  and 5: a complete Unix shell with interactive editing.
+- **Choice:** (c), chosen by the owner. Phases 3, 4 and 6 form Stage 10, keeping their
+  phase numbers; its criteria are written before it starts. The owner also decided that
+  `make run` boots to a Slopsh prompt at the end of Stage 5 (VISION.md success criterion
+  1), and that correctness is measured against SLOPSH.md plus a tested list of POSIX
+  shell behaviours with documented deviations, not full POSIX conformance.
+- **Consequences:** The Stage 5 criteria and work items are in ROADMAP.md. A system
+  built through Stage 9 has a Unix-style shell with no typed values or `|>`; `slopbox
+  ps --json` and the other structured-output work wait for Stage 10 unless the owner
+  moves it forward.
