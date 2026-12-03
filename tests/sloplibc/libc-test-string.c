@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "libc-test.h"
@@ -249,10 +250,57 @@ static void test_strtok(void)
     expect(strtok(NULL, ";") == NULL, "strtok end after a set change");
 }
 
+static void test_strtok_r(void)
+{
+    char a[] = "a,b,c";
+    char b[] = "1;2";
+    char *save_a = NULL;
+    char *save_b = NULL;
+    char *t;
+
+    expect(strtok_r(NULL, ",", NULL) == NULL, "strtok_r rejects a NULL saveptr");
+    t = strtok_r(a, ",", &save_a);
+    expect(t != NULL && strcmp(t, "a") == 0, "strtok_r first token");
+    t = strtok_r(b, ";", &save_b);
+    expect(t != NULL && strcmp(t, "1") == 0, "strtok_r keeps a second state");
+    t = strtok_r(NULL, ",", &save_a);
+    expect(t != NULL && strcmp(t, "b") == 0, "strtok_r resumes the first string");
+    t = strtok_r(NULL, ";", &save_b);
+    expect(t != NULL && strcmp(t, "2") == 0, "strtok_r resumes the second string");
+    t = strtok_r(NULL, ",", &save_a);
+    expect(t != NULL && strcmp(t, "c") == 0, "strtok_r last token");
+    expect(strtok_r(NULL, ",", &save_a) == NULL, "strtok_r reaches the end");
+    expect(strtok_r(NULL, ";", &save_b) == NULL, "strtok_r second state reaches the end");
+}
+
+static void test_strdup(void)
+{
+    char *copy;
+    char *empty;
+
+    copy = strdup("hello");
+    expect(copy != NULL, "strdup allocates");
+    if (copy != NULL) {
+        expect(strcmp(copy, "hello") == 0, "strdup copies the contents");
+        expect(copy[5] == '\0', "strdup copies the terminator");
+        copy[0] = 'H';
+        expect(strcmp(copy, "Hello") == 0, "strdup returns an independent buffer");
+        free(copy);
+    }
+    empty = strdup("");
+    expect(empty != NULL, "strdup of an empty string allocates");
+    if (empty != NULL) {
+        expect(empty[0] == '\0', "strdup of an empty string is empty");
+        free(empty);
+    }
+}
+
 void test_strings(void)
 {
     errno = ERRNO_SENTINEL;
     test_strtok(); /* first: it checks the initial NULL state */
+    test_strtok_r();
+    test_strdup();
     test_strlen();
     test_strcpy();
     test_strncpy();

@@ -47,23 +47,24 @@ check_archive() {
     if [ "$(head -c 6 "$archive")" != "070701" ]; then
         fail "$name: $archive does not start with the newc magic 070701"
     fi
-    if ! cpio -it --quiet <"$archive" >"$list" 2>>"$log"; then
+    if ! entries=$(python3 scripts/mkcpio.py --list "$archive" 2>>"$log"); then
         fail "$name: cannot list $archive"
         return
     fi
+    printf '%s\n' "$entries" | cut -f1 >"$list"
 
-    if ! grep -qx '\./init' "$list" && ! grep -qx 'init' "$list"; then
+    if ! grep -qx 'init' "$list"; then
         fail "$name: archive has no /init"
     fi
 
-    unexpected=$(grep -vE '^(\.|\./init|init)$' "$list")
+    unexpected=$(grep -vx 'init' "$list")
     if [ -n "$unexpected" ]; then
         fail "$name: unexpected archive members: $(echo "$unexpected" | tr '\n' ' ')"
     fi
 
     rm -rf "$extract"
     mkdir -p "$extract"
-    if (cd "$extract" && cpio -id --quiet <"$archive") 2>>"$log"; then
+    if python3 scripts/mkcpio.py --extract "$archive" "$extract" 2>>"$log"; then
         if [ ! -f "$extract/init" ]; then
             fail "$name: extracted archive has no init file"
         elif [ ! -x "$extract/init" ]; then
@@ -131,7 +132,7 @@ fi
     echo "test: initramfs contents"
     echo "when: $stamp"
     echo "archives: slophello, libc-test, libc-test-ubsan"
-    echo "checks: newc format, only . and ./init, /init executable and byte-identical; unsafe rootfs paths (outside build/ or build/ itself) refused"
+    echo "checks: newc format, only init, /init executable and byte-identical; unsafe rootfs paths (outside build/ or build/ itself) refused"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

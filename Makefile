@@ -58,10 +58,12 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/abort.o \
                         $(OBJ)/sloplibc/src/calendar.o \
                         $(OBJ)/sloplibc/src/ctype.o \
+                        $(OBJ)/sloplibc/src/dirent.o \
                         $(OBJ)/sloplibc/src/env.o \
                         $(OBJ)/sloplibc/src/errno.o \
                         $(OBJ)/sloplibc/src/exit.o \
                         $(OBJ)/sloplibc/src/fcntl.o \
+                        $(OBJ)/sloplibc/src/fs.o \
                         $(OBJ)/sloplibc/src/intmath.o \
                         $(OBJ)/sloplibc/src/math.o \
                         $(OBJ)/sloplibc/src/math-atrig.o \
@@ -75,6 +77,9 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/math-trig.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
+                        $(OBJ)/sloplibc/src/process.o \
+                        $(OBJ)/sloplibc/src/signal.o \
+                        $(OBJ)/sloplibc/src/socket.o \
                         $(OBJ)/sloplibc/src/startup.o \
                         $(OBJ)/sloplibc/src/stat.o \
                         $(OBJ)/sloplibc/src/stdio.o \
@@ -97,9 +102,12 @@ SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
 # libc-test is one binary built from several test sources (tests/sloplibc/libc-test*.c).
 LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
                    tests/sloplibc/libc-test-env.c tests/sloplibc/libc-test-file.c \
-                   tests/sloplibc/libc-test-float.c tests/sloplibc/libc-test-math.c tests/sloplibc/libc-test-mtrans.c \
-                   tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-time.c \
-                   tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c
+                   tests/sloplibc/libc-test-float.c tests/sloplibc/libc-test-fs.c \
+                   tests/sloplibc/libc-test-math.c tests/sloplibc/libc-test-mtrans.c \
+                   tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
+                   tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
+                   tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \
+                   tests/sloplibc/libc-test-time.c
 LIBC_TEST       := $(BIN)/libc-test
 LIBC_TEST_OBJS  := $(patsubst tests/%.c,$(OBJ)/tests/%.o,$(LIBC_TEST_SRCS))
 LIBC_TEST_AUDIT := $(BUILD)/.audit-libc-test
@@ -144,7 +152,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 .PHONY: all check check-env toolchain-check audit-slophello slophello-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run analyze analyze-test \
+        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
         repro-check run run-test run-test-libc run-test-libc-ubsan run-tests \
         run-qemu-test math-consts-check clean
@@ -404,23 +412,23 @@ toolchain-check: $(PROBE)
 
 initramfs: $(INITRAMFS)
 
-$(INITRAMFS): $(SLOPHELLO_AUDIT) scripts/make-initramfs.sh
+$(INITRAMFS): $(SLOPHELLO_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-slophello.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-initramfs.sh $(SLOPHELLO) $@ $(ROOTFS)
 
 libc-test-initramfs: $(LIBC_TEST_INITRAMFS)
 
-$(LIBC_TEST_INITRAMFS): $(LIBC_TEST_AUDIT) scripts/make-initramfs.sh
+$(LIBC_TEST_INITRAMFS): $(LIBC_TEST_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-initramfs.sh $(LIBC_TEST) $@ $(ROOTFS_TEST)
 
 libc-test-ubsan-initramfs: $(LIBC_TEST_UBSAN_INITRAMFS)
 
-$(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh
+$(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test-ubsan.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-initramfs.sh $(LIBC_TEST_UBSAN) $@ $(ROOTFS_TEST_UBSAN)
 
 run: $(INITRAMFS)
@@ -482,9 +490,13 @@ analyze-test:
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" \
 	    scripts/tests/analyze-test.sh
 
+mkcpio-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/mkcpio-test.py
+
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
-       ubsan-trap-run analyze analyze-test libc-test-initramfs libc-test-ubsan-initramfs \
-       initramfs-test run-qemu-test math-consts-check repro-check
+       ubsan-trap-run analyze analyze-test mkcpio-test libc-test-initramfs \
+       libc-test-ubsan-initramfs initramfs-test run-qemu-test math-consts-check \
+       repro-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
 	@echo "check: PASS"
 

@@ -455,6 +455,10 @@ int main(int argc, char **argv, char **envp)
     test_strings();
     test_ctype();
     test_files();
+    test_process();
+    test_signals();
+    test_sockets();
+    test_filesystem();
     test_math();
     test_mtrans();
     test_time();

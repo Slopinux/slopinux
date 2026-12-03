@@ -18,18 +18,50 @@
 #define SLOP_SYS_stat       4L
 #define SLOP_SYS_fstat      5L
 #define SLOP_SYS_lstat      6L
+#define SLOP_SYS_poll       7L
 #define SLOP_SYS_lseek      8L
 #define SLOP_SYS_brk        12L
 #define SLOP_SYS_rt_sigaction   13L
 #define SLOP_SYS_rt_sigprocmask 14L
+#define SLOP_SYS_dup2       33L
 #define SLOP_SYS_nanosleep  35L
 #define SLOP_SYS_getpid     39L
+#define SLOP_SYS_socket     41L
+#define SLOP_SYS_connect    42L
+#define SLOP_SYS_accept     43L
+#define SLOP_SYS_sendto     44L
+#define SLOP_SYS_recvfrom   45L
+#define SLOP_SYS_shutdown   48L
+#define SLOP_SYS_bind       49L
+#define SLOP_SYS_listen     50L
+#define SLOP_SYS_socketpair 53L
+#define SLOP_SYS_fork       57L
+#define SLOP_SYS_execve     59L
+#define SLOP_SYS_wait4      61L
+#define SLOP_SYS_kill       62L
+#define SLOP_SYS_uname      63L
+#define SLOP_SYS_chdir      80L
+#define SLOP_SYS_mkdir      83L
+#define SLOP_SYS_rmdir      84L
 #define SLOP_SYS_unlink     87L
+#define SLOP_SYS_symlink    88L
+#define SLOP_SYS_readlink   89L
+#define SLOP_SYS_umask      95L
+#define SLOP_SYS_setpgid    109L
+#define SLOP_SYS_setsid     112L
+#define SLOP_SYS_mknod      133L
+#define SLOP_SYS_sync       162L
+#define SLOP_SYS_mount      165L
+#define SLOP_SYS_umount2    166L
 #define SLOP_SYS_reboot     169L
 #define SLOP_SYS_gettid     186L
-#define SLOP_SYS_exit_group 231L
+#define SLOP_SYS_getdents64 217L
 #define SLOP_SYS_clock_gettime 228L
+#define SLOP_SYS_exit_group 231L
 #define SLOP_SYS_tgkill     234L
+#define SLOP_SYS_accept4    288L
+#define SLOP_SYS_signalfd4  289L
+#define SLOP_SYS_pipe2      293L
 
 /* The kernel returns results in -4095..-1 on error (ARCHITECTURE.md §5). */
 #define SLOP_SYSCALL_ERR_MAX 4095L
@@ -65,6 +97,12 @@ static inline long slop_syscall3(long number, long a1, long a2, long a3)
 static inline long slop_syscall4(long number, long a1, long a2, long a3, long a4)
 {
     return slop_syscall6(number, a1, a2, a3, a4, 0, 0);
+}
+
+static inline long slop_syscall5(long number, long a1, long a2, long a3, long a4,
+                                 long a5)
+{
+    return slop_syscall6(number, a1, a2, a3, a4, a5, 0);
 }
 
 #endif
