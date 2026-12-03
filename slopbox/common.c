@@ -85,13 +85,16 @@ int box_parse_octal(const char *text, unsigned int *value)
 
 int box_parse_number(const char *text, long long *value)
 {
+    const unsigned long long max = ~0ULL >> 1;
     int negative = 0;
     unsigned long long number = 0;
     unsigned int base = 10;
     int any = 0;
 
-    if (text == NULL || *text == '\0')
+    if (text == NULL || *text == '\0') {
+        errno = EINVAL;
         return -1;
+    }
     if (*text == '+' || *text == '-') {
         negative = *text == '-';
         text++;
@@ -109,19 +112,40 @@ int box_parse_number(const char *text, long long *value)
             digit = (unsigned int)(*text - 'a' + 10);
         else if (base == 16 && *text >= 'A' && *text <= 'F')
             digit = (unsigned int)(*text - 'A' + 10);
-        else
+        else {
+            errno = EINVAL;
             return -1;
-        if (digit >= base)
+        }
+        if (digit >= base) {
+            errno = EINVAL;
             return -1;
-        if (number > (0xffffffffffffffffULL - digit) / base)
+        }
+        if (number > (0xffffffffffffffffULL - digit) / base) {
+            errno = ERANGE;
             return -1;
+        }
         number = number * base + digit;
         any = 1;
         text++;
     }
-    if (!any)
+    if (!any) {
+        errno = EINVAL;
         return -1;
-    *value = negative ? -(long long)number : (long long)number;
+    }
+    if (negative) {
+        if (number > max + 1ULL) {
+            errno = ERANGE;
+            return -1;
+        }
+        *value = number == max + 1ULL ? (-(long long)max) - 1 :
+                                        -(long long)number;
+    } else {
+        if (number > max) {
+            errno = ERANGE;
+            return -1;
+        }
+        *value = (long long)number;
+    }
     return 0;
 }
 
@@ -304,6 +328,7 @@ int box_copy_file(const char *source, const char *destination, int preserve)
     char buffer[8192];
     int input = -1;
     int output = -1;
+    int destination_opened = 0;
     int result = -1;
 
     input = open(source, O_RDONLY | O_CLOEXEC);
@@ -330,6 +355,7 @@ int box_copy_file(const char *source, const char *destination, int preserve)
         box_perror(destination);
         goto done;
     }
+    destination_opened = 1;
     {
         ssize_t got;
 
@@ -360,15 +386,17 @@ int box_copy_file(const char *source, const char *destination, int preserve)
     }
     result = 0;
 done:
-    if (input >= 0)
-        (void)close(input);
-    if (output >= 0) {
-        if (close(output) != 0 && result == 0) {
-            box_perror(destination);
-            result = -1;
-        }
+    if (input >= 0 && close(input) != 0) {
+        box_perror(source);
+        result = -1;
     }
-    if (result != 0)
-        (void)unlink(destination);
+    if (output >= 0 && close(output) != 0) {
+        box_perror(destination);
+        result = -1;
+    }
+    if (result != 0 && destination_opened) {
+        if (unlink(destination) != 0 && errno != ENOENT)
+            box_perror(destination);
+    }
     return result;
 }

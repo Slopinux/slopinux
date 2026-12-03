@@ -133,6 +133,21 @@ check_exists "mkdir -p result" tree/a/b
 check_status "mkdir existing" 1 "$BOX" mkdir tree
 check_status "mkdir -m" 0 "$BOX" mkdir -m 700 tree/mode
 if [ "$(stat -c %a tree/mode)" = 700 ]; then pass; else fail "mkdir -m mode"; fi
+if [ "$(umask 022; "$BOX" mkdir -m 777 mode-open; stat -c %a mode-open)" = 777 ]; then
+    pass
+else
+    fail "mkdir -m ignores the umask"
+fi
+if [ "$(umask 022; "$BOX" mkdir -p -m 555 mode-parent/child; stat -c %a mode-parent)" = 755 ]; then
+    pass
+else
+    fail "mkdir -p parent uses the default mode"
+fi
+if [ "$(stat -c %a mode-parent/child)" = 555 ]; then
+    pass
+else
+    fail "mkdir -p -m mode applies to the final directory"
+fi
 check_status "rmdir nonempty" 1 "$BOX" rmdir tree/a
 check_status "rmdir empty" 0 "$BOX" rmdir tree/a/b
 check_status "rmdir missing" 1 "$BOX" rmdir no-such-dir
@@ -147,6 +162,14 @@ mkdir -p rm-tree/sub
 printf 'x' >rm-tree/sub/file
 check_status "rm -r" 0 "$BOX" rm -r rm-tree
 check_missing "rm -r result" rm-tree
+mkdir -p rm-guard/sub
+printf 'x' >rm-guard/sub/file
+check_status "rm refuses //" 1 "$BOX" rm -rf //
+check_status "rm refuses /./" 1 "$BOX" rm -rf /./
+check_status "rm refuses a .. component" 1 "$BOX" rm -rf rm-guard/..
+check_exists "rm guard keeps content" rm-guard/sub/file
+check_status "rm accepts ./prefix" 0 "$BOX" rm -rf ./rm-guard
+check_missing "rm ./prefix result" rm-guard
 
 # cp/mv.
 printf 'copy me\n' >cp-source
@@ -157,11 +180,30 @@ mkdir cp-dir
 check_status "cp into dir" 0 "$BOX" cp cp-source cp-dir
 check_file_equal "cp into dir content" cp-expected cp-dir/cp-source
 check_status "cp missing" 1 "$BOX" cp missing-source cp-dest2
+printf 'same\n' >cp-same
+check_status "cp refuses the same file" 1 "$BOX" cp cp-same ./cp-same
+check_exists "cp same file keeps the source" cp-same
+printf 'hard\n' >cp-hard1
+ln cp-hard1 cp-hard2
+check_status "cp refuses hard links" 1 "$BOX" cp cp-hard1 cp-hard2
+check_exists "cp hard link keeps the destination" cp-hard2
+printf 'original\n' >cp-existing
+check_status "cp rejects a non-regular source" 1 "$BOX" cp /dev/null cp-existing
+check_output "cp failure keeps the destination" "original" cat cp-existing
+mkdir cp-slash-src cp-slash-dest
+printf 's\n' >cp-slash-src/x
+check_status "cp trailing slash directory source" 1 "$BOX" cp cp-slash-src/ cp-slash-dest
+check_exists "cp trailing slash keeps the destination" cp-slash-dest
 check_status "mv" 0 "$BOX" mv cp-dest cp-moved
 check_missing "mv old" cp-dest
 check_exists "mv new" cp-moved
 check_status "mv into dir" 0 "$BOX" mv cp-moved cp-dir
 check_exists "mv into dir result" cp-dir/cp-moved
+mkdir -p mv-slash-src mv-slash-dest
+printf 's\n' >mv-slash-src/x
+check_status "mv directory with trailing slash" 0 "$BOX" mv mv-slash-src/ mv-slash-dest
+check_exists "mv trailing slash result" mv-slash-dest/mv-slash-src/x
+check_missing "mv trailing slash source" mv-slash-src
 check_status "mv missing" 1 "$BOX" mv missing-source nowhere
 
 # ln/readlink.
@@ -182,6 +224,8 @@ check_output "ls sorted" "a
 b" "$BOX" ls ls-dir
 check_contains "ls -a" ".hidden" "$BOX" ls -a ls-dir
 check_contains "ls -l" "b" "$BOX" ls -l ls-dir
+ln -s missing-target ls-dangling
+check_contains "ls -l dangling symlink" "ls-dangling -> missing-target" "$BOX" ls -l ls-dangling
 check_output "ls -d" "ls-dir" "$BOX" ls -d ls-dir
 check_status "ls missing" 1 "$BOX" ls missing-dir
 
@@ -200,6 +244,22 @@ check_output "head defaults" "1
 5" "$BOX" head lines
 check_output "tail -n 0" "" "$BOX" tail -n 0 lines
 check_status "head missing" 1 "$BOX" head missing
+check_output "head stdin" "1
+2
+3
+4
+5" sh -c "printf '1\\n2\\n3\\n4\\n5\\n' | '$BOX' head"
+check_output "head -n stdin" "1" sh -c "printf '1\\n2\\n3\\n' | '$BOX' head -n 1"
+check_output "head -- stdin" "1
+2" sh -c "printf '1\\n2\\n' | '$BOX' head --"
+check_output "tail stdin" "4
+5" sh -c "printf '1\\n2\\n3\\n4\\n5\\n' | '$BOX' tail -n 2"
+printf 'a\nb\nc' >tail-unterminated
+check_output "tail unterminated" "c" "$BOX" tail -n 1 tail-unterminated
+check_output "tail two unterminated" "b
+c" "$BOX" tail -n 2 tail-unterminated
+printf 'a\nb\nc\n' >tail-terminated
+check_output "tail terminated" "c" "$BOX" tail -n 1 tail-terminated
 
 # wc.
 printf 'one two\nthree\n' >words
@@ -213,6 +273,22 @@ check_status "touch creates" 0 "$BOX" touch touched
 check_exists "touch result" touched
 check_status "touch -c missing" 0 "$BOX" touch -c missing-touched
 check_missing "touch -c result" missing-touched
+printf 't\n' >touch-target
+ln -s touch-target touch-link
+touch -d '2020-01-01 00:00:00' touch-target
+touch_before=$(stat -c %Y touch-target)
+check_status "touch -a symlink" 0 "$BOX" touch -a touch-link
+if [ "$(stat -c %Y touch-target)" = "$touch_before" ]; then
+    pass
+else
+    fail "touch -a symlink changed the target mtime"
+fi
+ln -s touch-created touch-dangling
+check_status "touch dangling symlink" 0 "$BOX" touch touch-dangling
+check_exists "touch dangling symlink creates the target" touch-created
+ln -s touch-c-missing touch-c-dangling
+check_status "touch -c dangling symlink" 0 "$BOX" touch -c touch-c-dangling
+check_missing "touch -c dangling result" touch-c-missing
 check_status "chmod" 0 "$BOX" chmod 640 touched
 if [ "$(stat -c %a touched)" = 640 ]; then pass; else fail "chmod mode"; fi
 uid=$(id -u)
@@ -243,6 +319,28 @@ check_output "printf missing arg" "" "$BOX" printf '%s'
 check_output "printf width" "   hi" "$BOX" printf '%5s' hi
 check_status "printf bad conversion" 2 "$BOX" printf '%q' x
 check_status "printf star" 2 "$BOX" printf '%*s' 3 x
+check_output "printf %c letter" "A" "$BOX" printf '%c' A
+check_output "printf %c digit" "6" "$BOX" printf '%c' 65
+check_output "printf %c empty" "" "$BOX" printf '%c' ''
+check_status "printf invalid number" 1 "$BOX" printf '%d' nope
+if "$BOX" printf '%d' nope 2>printf-invalid-err; then
+    fail "printf invalid number: no diagnostic"
+elif grep -q 'invalid number' printf-invalid-err; then
+    pass
+else
+    fail "printf invalid number: wrong diagnostic"
+fi
+check_status "printf unsigned overflow" 1 "$BOX" printf '%d' 18446744073709551615
+check_status "printf negative overflow" 1 "$BOX" printf '%d' -9223372036854775809
+if "$BOX" printf '%d' 18446744073709551615 2>printf-range-err; then
+    fail "printf range error: no diagnostic"
+elif grep -q 'out of range' printf-range-err; then
+    pass
+else
+    fail "printf range error: wrong diagnostic"
+fi
+check_output "printf LLONG_MAX" "9223372036854775807" "$BOX" printf '%d' 9223372036854775807
+check_output "printf LLONG_MIN" "-9223372036854775808" "$BOX" printf '%d' -9223372036854775808
 
 if [ "$failures" -eq 0 ]; then
     result=PASS

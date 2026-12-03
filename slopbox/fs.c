@@ -88,12 +88,22 @@ static int print_long(const char *path, const char *name)
     struct stat st;
     char mode[11];
     char when[32];
+    char target[4096];
+    ssize_t target_length = -1;
     struct tm tm;
     FILE *out = stdout;
 
     if (lstat(path, &st) != 0) {
         box_perror(path);
         return -1;
+    }
+    if (S_ISLNK(st.st_mode)) {
+        target_length = readlink(path, target, sizeof target - 1);
+        if (target_length < 0) {
+            box_perror(path);
+            return -1;
+        }
+        target[target_length] = '\0';
     }
     box_mode_string(st.st_mode, mode);
     if (localtime_r(&st.st_mtime, &tm) == NULL ||
@@ -102,15 +112,8 @@ static int print_long(const char *path, const char *name)
     (void)fprintf(out, "%s %3lu %5u %5u %10lld %s %s", mode,
                   (unsigned long)st.st_nlink, (unsigned int)st.st_uid,
                   (unsigned int)st.st_gid, (long long)st.st_size, when, name);
-    if (S_ISLNK(st.st_mode)) {
-        char target[4096];
-        ssize_t length = readlink(path, target, sizeof target - 1);
-
-        if (length >= 0) {
-            target[length] = '\0';
-            (void)fprintf(out, " -> %s", target);
-        }
-    }
+    if (target_length >= 0)
+        (void)fprintf(out, " -> %s", target);
     (void)fputc('\n', out);
     return 0;
 }
@@ -212,10 +215,16 @@ int cmd_ls(int argc, char **argv)
     return result;
 }
 
-static int make_one(const char *path, mode_t mode)
+/* Returns 1 when the directory was created, 0 when it already existed. */
+static int make_one(const char *path, mode_t mode, int explicit_mode)
 {
-    if (mkdir(path, mode) == 0)
-        return 0;
+    if (mkdir(path, 0777) == 0) {
+        if (explicit_mode && chmod(path, mode) != 0) {
+            box_perror(path);
+            return -1;
+        }
+        return 1;
+    }
     if (errno == EEXIST) {
         struct stat st;
 
@@ -228,7 +237,7 @@ static int make_one(const char *path, mode_t mode)
     return -1;
 }
 
-static int make_parents(const char *path, mode_t mode)
+static int make_parents(const char *path, mode_t mode, int explicit_mode)
 {
     char *copy = strdup(path);
     char *p;
@@ -241,15 +250,15 @@ static int make_parents(const char *path, mode_t mode)
     for (p = copy + 1; *p != '\0'; p++) {
         if (*p == '/') {
             *p = '\0';
-            if (make_one(copy, mode) != 0) {
+            if (make_one(copy, 0, 0) < 0) {
                 result = -1;
                 break;
             }
             *p = '/';
         }
     }
-    if (result == 0)
-        result = make_one(copy, mode);
+    if (result == 0 && make_one(copy, mode, explicit_mode) < 0)
+        result = -1;
     free(copy);
     return result;
 }
@@ -257,6 +266,7 @@ static int make_parents(const char *path, mode_t mode)
 int cmd_mkdir(int argc, char **argv)
 {
     int parents = 0;
+    int explicit_mode = 0;
     mode_t mode = 0777;
     int first = 1;
     int result = 0;
@@ -270,6 +280,7 @@ int cmd_mkdir(int argc, char **argv)
             if (++first >= argc || box_parse_octal(argv[first], &parsed) != 0)
                 return box_usage("[-p] [-m MODE] DIR...");
             mode = (mode_t)parsed;
+            explicit_mode = 1;
         } else {
             return box_usage("[-p] [-m MODE] DIR...");
         }
@@ -279,9 +290,12 @@ int cmd_mkdir(int argc, char **argv)
         return box_usage("[-p] [-m MODE] DIR...");
     for (int i = first; i < argc; i++) {
         if (parents) {
-            if (make_parents(argv[i], mode) != 0)
+            if (make_parents(argv[i], mode, explicit_mode) != 0)
                 result = 1;
-        } else if (mkdir(argv[i], mode) != 0) {
+        } else if (mkdir(argv[i], 0777) != 0) {
+            box_perror(argv[i]);
+            result = 1;
+        } else if (explicit_mode && chmod(argv[i], mode) != 0) {
             box_perror(argv[i]);
             result = 1;
         }
@@ -306,8 +320,22 @@ int cmd_rmdir(int argc, char **argv)
 
 static int safe_removal(const char *path)
 {
-    if (strcmp(path, "/") == 0 || strcmp(path, ".") == 0 ||
-        strcmp(path, "..") == 0) {
+    size_t end = strlen(path);
+    size_t start;
+    size_t name_length;
+
+    while (end > 1 && path[end - 1] == '/')
+        end--;
+    if (end == 1 && path[0] == '/') {
+        box_error("refusing to remove '%s'", path);
+        return -1;
+    }
+    start = end;
+    while (start > 0 && path[start - 1] != '/')
+        start--;
+    name_length = end - start;
+    if ((name_length == 1 && path[start] == '.') ||
+        (name_length == 2 && path[start] == '.' && path[start + 1] == '.')) {
         box_error("refusing to remove '%s'", path);
         return -1;
     }
@@ -368,6 +396,34 @@ int cmd_rm(int argc, char **argv)
     return result;
 }
 
+/* The final path component of SOURCE, with trailing slashes removed. */
+static char *source_name(const char *source)
+{
+    size_t end = strlen(source);
+    size_t start;
+    size_t length;
+    char *name;
+
+    while (end > 1 && source[end - 1] == '/')
+        end--;
+    start = end;
+    while (start > 0 && source[start - 1] != '/')
+        start--;
+    length = end - start;
+    if (length == 0) {
+        errno = EINVAL;
+        return NULL;
+    }
+    name = malloc(length + 1);
+    if (name == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    memcpy(name, source + start, length);
+    name[length] = '\0';
+    return name;
+}
+
 int cmd_cp(int argc, char **argv)
 {
     int preserve = 0;
@@ -391,7 +447,17 @@ int cmd_cp(int argc, char **argv)
     source = argv[first];
     destination = argv[first + 1];
     if (stat(destination, &st) == 0 && S_ISDIR(st.st_mode)) {
-        target = box_path_join(destination, box_basename(source));
+        char *name = source_name(source);
+
+        if (name == NULL) {
+            if (errno == ENOMEM)
+                box_error("out of memory");
+            else
+                box_error("%s: cannot determine the file name", source);
+            return 1;
+        }
+        target = box_path_join(destination, name);
+        free(name);
         if (target == NULL) {
             box_error("out of memory");
             return 1;
@@ -418,7 +484,17 @@ int cmd_mv(int argc, char **argv)
         return box_usage("SOURCE DEST");
     target = NULL;
     if (stat(argv[2], &st) == 0 && S_ISDIR(st.st_mode)) {
-        target = box_path_join(argv[2], box_basename(argv[1]));
+        char *name = source_name(argv[1]);
+
+        if (name == NULL) {
+            if (errno == ENOMEM)
+                box_error("out of memory");
+            else
+                box_error("%s: cannot determine the file name", argv[1]);
+            return 1;
+        }
+        target = box_path_join(argv[2], name);
+        free(name);
         if (target == NULL) {
             box_error("out of memory");
             return 1;
@@ -576,14 +652,14 @@ int cmd_touch(int argc, char **argv)
         struct timespec times[2];
         struct timespec now;
 
-        if (lstat(argv[i], &st) != 0) {
+        if (stat(argv[i], &st) != 0) {
             int fd;
 
-            if (no_create) {
-                if (errno != ENOENT) {
-                    box_perror(argv[i]);
-                    result = 1;
-                }
+            if (no_create && errno == ENOENT)
+                continue;
+            if (errno != ENOENT) {
+                box_perror(argv[i]);
+                result = 1;
                 continue;
             }
             fd = open(argv[i], O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
@@ -592,8 +668,7 @@ int cmd_touch(int argc, char **argv)
                 result = 1;
                 continue;
             }
-            (void)close(fd);
-            if (stat(argv[i], &st) != 0) {
+            if (close(fd) != 0) {
                 box_perror(argv[i]);
                 result = 1;
                 continue;
@@ -604,8 +679,14 @@ int cmd_touch(int argc, char **argv)
             result = 1;
             continue;
         }
-        times[0] = set_atime ? now : st.st_atim;
-        times[1] = set_mtime ? now : st.st_mtim;
+        times[0].tv_sec = 0;
+        times[0].tv_nsec = UTIME_OMIT;
+        times[1].tv_sec = 0;
+        times[1].tv_nsec = UTIME_OMIT;
+        if (set_atime)
+            times[0] = now;
+        if (set_mtime)
+            times[1] = now;
         if (utimensat(AT_FDCWD, argv[i], times, 0) != 0) {
             box_perror(argv[i]);
             result = 1;

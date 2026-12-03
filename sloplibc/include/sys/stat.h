@@ -85,6 +85,10 @@ int chmod(const char *path, mode_t mode);
 int utimensat(int dirfd, const char *path, const struct timespec times[2],
               int flags);
 
+/* utimensat(2) special tv_nsec values. */
+#define UTIME_NOW  ((1L << 30) - 1L)
+#define UTIME_OMIT ((1L << 30) - 2L)
+
 /* Linux dev_t encoding (major(7), makedev(3)). */
 #define SLOP_DEV_MAJOR(dev) \
     ((unsigned int)(((dev) >> 8) & 0xfffU) | (unsigned int)(((dev) >> 32) & ~0xfffU))

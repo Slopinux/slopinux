@@ -182,13 +182,17 @@ int cmd_head(int argc, char **argv)
         if (argc < 3 || box_parse_uint(argv[2], &lines) != 0)
             return box_usage("[-n COUNT] [FILE...]");
         first = 3;
-    } else if (argc > 1 && argv[1][0] == '-') {
+    } else if (argc > 1 && strcmp(argv[1], "--") == 0) {
+        first = 2;
+    } else if (argc > 1 && argv[1][0] == '-' && argv[1][1] != '\0') {
         return box_usage("[-n COUNT] [FILE...]");
     }
     if (first == argc) {
         static char *dash[] = { (char *)"head", (char *)"-" };
 
-        return cmd_head(2, dash);
+        argv = dash;
+        argc = 2;
+        first = 1;
     }
     for (int i = first; i < argc; i++) {
         FILE *in;
@@ -231,13 +235,17 @@ int cmd_tail(int argc, char **argv)
         if (argc < 3 || box_parse_uint(argv[2], &lines) != 0)
             return box_usage("[-n COUNT] [FILE...]");
         first = 3;
-    } else if (argc > 1 && argv[1][0] == '-') {
+    } else if (argc > 1 && strcmp(argv[1], "--") == 0) {
+        first = 2;
+    } else if (argc > 1 && argv[1][0] == '-' && argv[1][1] != '\0') {
         return box_usage("[-n COUNT] [FILE...]");
     }
     if (first == argc) {
         static char *dash[] = { (char *)"tail", (char *)"-" };
 
-        return cmd_tail(2, dash);
+        argv = dash;
+        argc = 2;
+        first = 1;
     }
     for (int i = first; i < argc; i++) {
         FILE *in;
@@ -265,7 +273,8 @@ int cmd_tail(int argc, char **argv)
         if (lines == 0) {
             start = length;
         } else {
-            unsigned int seen = 0;
+            unsigned int seen =
+                length > 0 && data[length - 1] != '\n' ? 1U : 0U;
             size_t pos = length;
 
             while (pos > 0) {
@@ -381,7 +390,14 @@ static int parse_printf_arg(const char *text, long long *value)
         *value = 0;
         return 0;
     }
-    return box_parse_number(text, value);
+    if (box_parse_number(text, value) != 0) {
+        if (errno == ERANGE)
+            box_error("%s: number out of range", text);
+        else
+            box_error("%s: invalid number", text);
+        return -1;
+    }
+    return 0;
 }
 
 int cmd_printf(int argc, char **argv)
@@ -472,18 +488,19 @@ int cmd_printf(int argc, char **argv)
                 if (printf(fmt, text) < 0)
                     return 1;
             } else if (conversion == 'c') {
-                char fmt[140];
-                long long value = 0;
+                const char *text = arg < argc ? argv[arg] : "";
 
-                if (parse_printf_arg(arg < argc ? argv[arg] : NULL, &value) != 0)
-                    return 1;
                 if (arg < argc)
                     arg++;
-                (void)memcpy(fmt, spec, used);
-                fmt[used++] = 'c';
-                fmt[used] = '\0';
-                if (printf(fmt, (int)value) < 0)
-                    return 1;
+                if (text[0] != '\0') {
+                    char fmt[140];
+
+                    (void)memcpy(fmt, spec, used);
+                    fmt[used++] = 'c';
+                    fmt[used] = '\0';
+                    if (printf(fmt, (int)(unsigned char)text[0]) < 0)
+                        return 1;
+                }
             } else {
                 return box_usage("FORMAT [ARG...]");
             }
