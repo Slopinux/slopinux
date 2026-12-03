@@ -85,6 +85,8 @@ def main():
     check("archive lists", entries is not None)
     if entries is None:
         return 1
+    check("root entry", entries.get(".", [None])[0] == "40755",
+          str(entries.get(".")))
     check("directory entry", entries.get("etc", [None])[0] == "40755",
           str(entries.get("etc")))
     check("regular entry", entries.get("init", [None])[0] == "100755",
@@ -109,6 +111,7 @@ def main():
     result = run(["--extract", str(archive_a), str(extract)])
     check("extract succeeds", result.returncode == 0,
           result.stderr.decode(errors="replace"))
+    check("extracted root", extract.is_dir())
     check("extracted init", (extract / "init").read_bytes() == b"INIT\n")
     check("extracted data", (extract / "data").read_bytes() == b"\x00\xffbinary\n")
     check("extracted symlink", os.readlink(extract / "link") == "data")
@@ -150,12 +153,31 @@ def main():
     result = run(["--extract", str(truncated), str(WORK / "bad-extract")], expect=2)
     check("truncated extraction rejected", result.returncode == 2)
 
+    traversal_root = WORK / "traversal-root"
+    (traversal_root / "a").mkdir(parents=True)
+    (traversal_root / "a/x").write_bytes(b"x")
+    traversal_archive = WORK / "traversal.cpio"
+    result = run([str(traversal_root), str(traversal_archive)], env=env)
+    check("traversal archive builds", result.returncode == 0)
+    outside = WORK / "outside"
+    outside.mkdir()
+    destination = WORK / "symlink-destination"
+    destination.mkdir()
+    os.symlink(outside, destination / "a")
+    result = run(["--extract", str(traversal_archive), str(destination)], expect=2)
+    check("extraction refuses a symlink parent", result.returncode == 2)
+    check("extraction did not write outside the destination",
+          not (outside / "x").exists())
+
     empty_root = WORK / "empty-root"
     empty_root.mkdir()
     empty_archive = WORK / "empty.cpio"
     result = run([str(empty_root), str(empty_archive)], env=env)
     check("empty tree succeeds", result.returncode == 0)
-    check("empty tree lists nothing", list_entries(empty_archive) == {})
+    empty_entries = list_entries(empty_archive)
+    check("empty tree has only the root entry",
+          empty_entries is not None and set(empty_entries) == {"."} and
+          empty_entries["."][0] == "40755")
 
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)

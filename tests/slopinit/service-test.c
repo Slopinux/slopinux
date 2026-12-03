@@ -49,8 +49,8 @@ static void clear_tree(void)
     static const char *const names[] = {
         AVAILABLE "/alpha.conf", AVAILABLE "/beta.conf", AVAILABLE "/gamma.conf",
         AVAILABLE "/bad.conf", AVAILABLE "/cycle-a.conf", AVAILABLE "/cycle-b.conf",
-        AVAILABLE "/missing.conf", ENABLED "/alpha.conf", ENABLED "/beta.conf",
-        ENABLED "/gamma.conf"
+        AVAILABLE "/missing.conf", AVAILABLE "/oneshot-restart.conf",
+        ENABLED "/alpha.conf", ENABLED "/beta.conf", ENABLED "/gamma.conf"
     };
     size_t i;
 
@@ -172,16 +172,20 @@ static void test_disabled_and_invalid(void)
     write_text(AVAILABLE "/missing.conf",
                "exec = /bin/missing\n"
                "requires = nowhere\n");
+    write_text(AVAILABLE "/oneshot-restart.conf",
+               "exec = /bin/oneshot\n"
+               "type = oneshot\n"
+               "restart = always\n");
     link_unit("alpha");
 
     count = service_load(&table, AVAILABLE, ENABLED);
-    check(count == 4, "all available units load, even invalid ones");
+    check(count == 5, "all available units load, even invalid ones");
     {
         int order[SLOP_MAX_SERVICES];
 
         (void)service_order(&table, order, SLOP_MAX_SERVICES);
     }
-    check(table.errors >= 2, "invalid units are reported");
+    check(table.errors >= 3, "invalid units are reported");
     index = service_find(&table, "alpha");
     check(index >= 0 && table.services[index].enabled == 1, "alpha enabled");
     index = service_find(&table, "gamma");
@@ -192,6 +196,9 @@ static void test_disabled_and_invalid(void)
     index = service_find(&table, "missing");
     check(index >= 0 && table.services[index].config_error == 1,
           "an unknown requires marks the unit invalid");
+    index = service_find(&table, "oneshot-restart");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a oneshot with restart=always is invalid");
 
     /* A broken enabled link must not enable the unit. */
     clear_tree();

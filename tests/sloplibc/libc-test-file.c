@@ -18,6 +18,7 @@
 #include "libc-test.h"
 
 #define FILE_A "slop-file-a"
+#define FILE_FCNTL "slop-file-fcntl"
 #define FILE_B "slop-file-b"
 #define MISSING "slop-file-missing"
 
@@ -97,6 +98,43 @@ static void test_create_write_seek(void)
     DELIBERATE_FD_MISUSE_BEGIN
     EXPECT_ERR(close(fd), EBADF, "close an already closed fd");
     DELIBERATE_FD_MISUSE_END
+}
+
+static void test_fcntl(void)
+{
+    int fd;
+    int flags;
+    int copy;
+
+    (void)unlink(FILE_FCNTL);
+    fd = open(FILE_FCNTL, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    expect(fd >= 0, "fcntl test: open a file");
+    if (fd < 0)
+        return;
+
+    flags = fcntl(fd, F_GETFL, 0);
+    expect(flags >= 0 && (flags & O_ACCMODE) == O_RDWR,
+           "fcntl F_GETFL reports the access mode");
+    expect(fcntl(fd, F_GETFD, 0) == FD_CLOEXEC,
+           "fcntl F_GETFD reports O_CLOEXEC");
+    expect(fcntl(fd, F_SETFD, 0) == 0, "fcntl F_SETFD clears FD_CLOEXEC");
+    expect(fcntl(fd, F_GETFD, 0) == 0, "fcntl F_SETFD took effect");
+    expect(fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0,
+           "fcntl F_SETFL sets O_NONBLOCK");
+    expect((fcntl(fd, F_GETFL, 0) & O_NONBLOCK) != 0,
+           "fcntl F_SETFL took effect");
+    expect(fcntl(fd, F_SETFL, flags) == 0, "fcntl F_SETFL restores the flags");
+
+    copy = fcntl(fd, F_DUPFD, 10);
+    expect(copy >= 10, "fcntl F_DUPFD returns a descriptor at or above the minimum");
+    if (copy >= 0)
+        expect(close(copy) == 0, "close the F_DUPFD copy");
+
+    errno = 0;
+    expect(fcntl(fd, 999, 0) == -1, "fcntl rejects an unknown command");
+    expect(errno == EINVAL, "an unknown fcntl command sets EINVAL");
+    expect(close(fd) == 0, "close the fcntl test file");
+    expect(unlink(FILE_FCNTL) == 0, "unlink the fcntl test file");
 }
 
 static void test_read_back(void)
@@ -232,6 +270,7 @@ void test_files(void)
     struct stat st;
 
     test_create_write_seek();
+    test_fcntl();
     test_read_back();
     test_flags();
     test_errors();

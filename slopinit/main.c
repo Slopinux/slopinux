@@ -55,6 +55,9 @@ static void mount_one(const char *source, const char *target, const char *type,
     }
 }
 
+/* -fanalyzer does not model dup2 replacing the standard descriptors. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
 static void setup_console(void)
 {
     struct stat st;
@@ -82,11 +85,16 @@ static void setup_console(void)
         (void)close(fd);
         fd = copy;
     }
-    (void)dup2(fd, 0);
-    (void)dup2(fd, 1);
-    (void)dup2(fd, 2);
-    (void)close(fd);
+    if (dup2(fd, 0) != 0)
+        slop_log("slopinit: dup2 console stdin failed: errno %d\n", errno);
+    if (dup2(fd, 1) != 1)
+        slop_log("slopinit: dup2 console stdout failed: errno %d\n", errno);
+    if (dup2(fd, 2) != 2)
+        slop_log("slopinit: dup2 console stderr failed: errno %d\n", errno);
+    if (close(fd) != 0)
+        slop_log("slopinit: close console failed: errno %d\n", errno);
 }
+#pragma GCC diagnostic pop
 
 static void set_environment(void)
 {

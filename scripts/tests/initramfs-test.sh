@@ -53,11 +53,14 @@ check_archive() {
     fi
     printf '%s\n' "$entries" | cut -f1 >"$list"
 
+    if ! grep -qx '\.' "$list"; then
+        fail "$name: archive has no root directory entry"
+    fi
     if ! grep -qx 'init' "$list"; then
         fail "$name: archive has no /init"
     fi
 
-    unexpected=$(grep -vx 'init' "$list")
+    unexpected=$(grep -vxE '^\.$|^init$' "$list")
     if [ -n "$unexpected" ]; then
         fail "$name: unexpected archive members: $(echo "$unexpected" | tr '\n' ' ')"
     fi
@@ -132,7 +135,7 @@ fi
     echo "test: initramfs contents"
     echo "when: $stamp"
     echo "archives: slophello, libc-test, libc-test-ubsan"
-    echo "checks: newc format, only init, /init executable and byte-identical; unsafe rootfs paths (outside build/ or build/ itself) refused"
+    echo "checks: newc format, root and init entries, /init executable and byte-identical; unsafe rootfs paths (outside build/ or build/ itself) refused"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

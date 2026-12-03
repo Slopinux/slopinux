@@ -666,7 +666,8 @@ one and mark the old one `Superseded by D-NNN`.
     `slopctl enable/disable` creates or removes that symlink through PID 1, which validates
     the target. The format follows the SSI configuration convention.
   - **First-version scope:** `simple` and `oneshot` service types, `restart =
-    no|on-failure|always`, `restart_delay`, `stop_timeout`, `after` and `requires`.
+    no|on-failure|always` (`oneshot` accepts only `no`), `restart_delay`,
+    `stop_timeout`, `after` and `requires`.
     `slopctl` offers `list`, `status`, `start`, `stop`, `restart`, `enable`, `disable`,
     `poweroff` and `reboot`. Readiness notification (`READY=1`), socket activation,
     targets and `enable --now` are deferred.

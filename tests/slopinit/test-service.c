@@ -36,6 +36,18 @@ int main(int argc, char **argv)
         say("oneshot: done\n");
         return 0;
     }
+    if (strcmp(mode, "flood") == 0) {
+        char line[1024];
+        int i;
+
+        memset(line, 'F', sizeof line - 1);
+        line[sizeof line - 2] = '\n';
+        line[sizeof line - 1] = '\0';
+        memcpy(line, "flood: ", 7);
+        for (i = 0; i < 200; i++)
+            (void)write(1, line, sizeof line - 1);
+        return 0;
+    }
     if (strcmp(mode, "flaky") == 0) {
         say("flaky: attempt\n");
         _exit(1);

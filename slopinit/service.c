@@ -271,8 +271,14 @@ static int parse_unit(struct service *svc, const char *path,
         set_error(table, "%s: exec is required", path);
         return -1;
     }
-    if (svc->type == SERVICE_ONESHOT && !saw_restart)
+    if (svc->type == SERVICE_ONESHOT) {
+        if (saw_restart && svc->restart != RESTART_NO) {
+            set_error(table, "%s: oneshot services cannot use restart other than no",
+                      path);
+            return -1;
+        }
         svc->restart = RESTART_NO;
+    }
 
     return 0;
 }
@@ -438,14 +444,17 @@ int service_load(struct service_table *table, const char *available,
                  const char *enabled)
 {
     int i;
+    int result = 0;
 
     memset(table, 0, sizeof *table);
-    (void)load_available(table, available);
+    if (load_available(table, available) != 0)
+        result = -1;
     sort_units(table);
     for (i = 0; i < table->count; i++)
         build_argv(&table->services[i]);
-    (void)load_enabled(table, enabled);
-    return table->count;
+    if (load_enabled(table, enabled) != 0)
+        result = -1;
+    return result == 0 ? table->count : -1;
 }
 
 int service_find(const struct service_table *table, const char *name)

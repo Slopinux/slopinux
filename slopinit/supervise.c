@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -134,47 +135,55 @@ static int make_pipe(int fds[2])
     return 0;
 }
 
-static void child_exec(struct service *svc, int in_fd, int out_fd, int err_fd)
+static void child_fail(struct service *svc, const char *what, int error)
 {
     char message[512];
-    int null_fd;
-    sigset_t empty;
-    int n;
+    int n = snprintf(message, sizeof message,
+                     "slopinit: %s: %s failed: errno %d\n",
+                     svc->name, what, error);
 
-    (void)setsid();
-    (void)sigemptyset(&empty);
-    (void)sigprocmask(SIG_SETMASK, &empty, NULL);
-    null_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
-    if (null_fd >= 0) {
-        (void)dup2(null_fd, 0);
-        if (null_fd > 2)
-            (void)close(null_fd);
-    }
-    (void)dup2(out_fd, 1);
-    (void)dup2(err_fd, 2);
-    if (in_fd > 2)
-        (void)close(in_fd);
-    if (out_fd > 2)
-        (void)close(out_fd);
-    if (err_fd > 2)
-        (void)close(err_fd);
-
-    if (strcmp(svc->workdir, "/") != 0 && chdir(svc->workdir) != 0) {
-        n = snprintf(message, sizeof message,
-                     "slopinit: %s: chdir %s failed: errno %d\n",
-                     svc->name, svc->workdir, errno);
-        if (n > 0)
-            (void)slop_write_all(2, message, (size_t)n);
-        _exit(127);
-    }
-    execve(svc->exec, svc->argv, environ);
-    n = snprintf(message, sizeof message,
-                 "slopinit: %s: exec %s failed: errno %d\n",
-                 svc->name, svc->exec, errno);
     if (n > 0)
         (void)slop_write_all(2, message, (size_t)n);
     _exit(127);
 }
+
+/* -fanalyzer does not model dup2 replacing the standard descriptors. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
+static void child_exec(struct service *svc, int in_fd, int out_fd, int err_fd)
+{
+    int null_fd;
+    sigset_t empty;
+
+    if (setsid() < 0 && setpgid(0, 0) != 0)
+        child_fail(svc, "setsid/setpgid", errno);
+    if (sigemptyset(&empty) != 0 ||
+        sigprocmask(SIG_SETMASK, &empty, NULL) != 0)
+        child_fail(svc, "sigprocmask", errno);
+    null_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (null_fd < 0)
+        child_fail(svc, "open /dev/null", errno);
+    if (dup2(null_fd, 0) != 0)
+        child_fail(svc, "dup2 stdin", errno);
+    if (null_fd > 2 && close(null_fd) != 0)
+        child_fail(svc, "close /dev/null", errno);
+    if (dup2(out_fd, 1) != 1)
+        child_fail(svc, "dup2 stdout", errno);
+    if (dup2(err_fd, 2) != 2)
+        child_fail(svc, "dup2 stderr", errno);
+    if (in_fd > 2 && close(in_fd) != 0)
+        child_fail(svc, "close stdin pipe", errno);
+    if (out_fd > 2 && close(out_fd) != 0)
+        child_fail(svc, "close stdout pipe", errno);
+    if (err_fd > 2 && close(err_fd) != 0)
+        child_fail(svc, "close stderr pipe", errno);
+
+    if (strcmp(svc->workdir, "/") != 0 && chdir(svc->workdir) != 0)
+        child_fail(svc, "chdir", errno);
+    execve(svc->exec, svc->argv, environ);
+    child_fail(svc, "exec", errno);
+}
+#pragma GCC diagnostic pop
 
 static void finish_service(struct service_table *table, struct service *svc,
                            int status, int shutting_down)
@@ -250,13 +259,47 @@ void supervise_reap(struct service_table *table, int shutting_down)
     }
 }
 
+/*
+ * Wait for a oneshot without stopping supervision: poll its output pipes, forward
+ * what is ready and reap children. A oneshot that fills a pipe must not deadlock PID 1.
+ */
+static int wait_oneshot_child(struct service_table *table, struct service *svc)
+{
+    while (svc->pid > 0) {
+        struct pollfd fds[2];
+        int count = 0;
+        int ret;
+
+        if (svc->out_fd >= 0) {
+            fds[count].fd = svc->out_fd;
+            fds[count].events = POLLIN;
+            fds[count].revents = 0;
+            count++;
+        }
+        if (svc->err_fd >= 0) {
+            fds[count].fd = svc->err_fd;
+            fds[count].events = POLLIN;
+            fds[count].revents = 0;
+            count++;
+        }
+        ret = poll(fds, (nfds_t)count, 100);
+        if (ret < 0 && errno != EINTR) {
+            slop_log("slopinit: %s: poll failed: errno %d\n", svc->name, errno);
+            return -1;
+        }
+        if (ret > 0)
+            supervise_read(svc);
+        supervise_reap(table, 0);
+    }
+    return 0;
+}
+
 int supervise_start(struct service_table *table, struct service *svc,
                     int wait_oneshot)
 {
     int out[2];
     int err[2];
     pid_t pid;
-    int status;
 
     if (svc->config_error || svc->cycle)
         return -1;
@@ -306,15 +349,8 @@ int supervise_start(struct service_table *table, struct service *svc,
     slop_log("slopinit: started %s (pid %d)\n", svc->name, (int)pid);
 
     if (svc->type == SERVICE_ONESHOT && wait_oneshot) {
-        do {
-            pid = waitpid(svc->pid, &status, 0);
-        } while (pid < 0 && errno == EINTR);
-        if (pid == svc->pid) {
-            finish_service(table, svc, status, 0);
-        } else if (pid < 0) {
-            slop_log("slopinit: %s: wait failed (errno %d)\n", svc->name, errno);
+        if (wait_oneshot_child(table, svc) != 0)
             return -1;
-        }
     }
     return 0;
 }
@@ -372,10 +408,28 @@ void supervise_timers(struct service_table *table, int shutting_down)
     for (i = 0; i < table->count; i++) {
         struct service *svc = &table->services[i];
 
+        int j;
+        int missing = 0;
+
         if (svc->state != SERVICE_RESTARTING)
             continue;
         if (shutting_down || now < svc->restart_at_ms)
             continue;
+        for (j = 0; j < svc->requires_count; j++) {
+            int dep = service_find(table, svc->requires[j]);
+
+            if (dep < 0 || !supervise_satisfies(&table->services[dep])) {
+                missing = 1;
+                break;
+            }
+        }
+        if (missing) {
+            svc->state = SERVICE_FAILED;
+            svc->manual_stop = 1;
+            slop_log("slopinit: %s: not restarting, a required unit is down\n",
+                     svc->name);
+            continue;
+        }
         if (supervise_start(table, svc, 0) != 0)
             svc->state = SERVICE_FAILED;
     }
@@ -503,7 +557,9 @@ static int stop_dependents(struct service_table *table, const char *name,
         return -1;
     for (i = 0; i < table->count; i++) {
         if (table->services[i].pid <= 0 &&
-            table->services[i].state != SERVICE_RUNNING)
+            (table->services[i].state == SERVICE_STOPPED ||
+             table->services[i].state == SERVICE_EXITED ||
+             table->services[i].state == SERVICE_FAILED))
             continue;
         if (!requires_service(&table->services[i], name))
             continue;

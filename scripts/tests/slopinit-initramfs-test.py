@@ -64,7 +64,7 @@ def main():
     entries = list_archive(archive)
 
     expected = {
-        "init", "bin", "dev", "etc", "proc", "run", "sys", "tmp",
+        ".", "init", "bin", "dev", "etc", "proc", "run", "sys", "tmp",
         "bin/slopctl", "bin/sloplogd", "bin/sloplog",
         "bin/slopinit-selftest", "bin/slopinit-test-service",
         "etc/slop", "etc/slop/services",
@@ -82,6 +82,7 @@ def main():
     check("archive has every expected entry", expected <= set(entries),
           str(sorted(expected - set(entries))))
 
+    check("root directory entry", entries.get(".", {}).get("mode") == "40755")
     check("init is executable", entries.get("init", {}).get("mode") == "100755")
     check("tmp is world-writable", entries.get("tmp", {}).get("mode") == "41777")
     for name in ("bin/slopctl", "bin/sloplogd", "bin/sloplog",

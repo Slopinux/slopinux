@@ -45,6 +45,8 @@ def archive_path(name):
     """Return a safe relative archive path, or None."""
     if not name or name.startswith("/") or name == ".." or name.startswith("../"):
         return None
+    if name == ".":
+        return name
     parts = name.split("/")
     if any(part in ("", ".", "..") for part in parts):
         return None
@@ -122,6 +124,10 @@ def collect(root, devices, epoch):
             else:
                 fail(f"unsupported file type in rootfs: {child.path}")
 
+    root_stat = os.stat(root)
+    if not stat.S_ISDIR(root_stat.st_mode):
+        fail(f"root is not a directory: {root}")
+    add(".", stat.S_IFDIR | (root_stat.st_mode & 0o7777), b"", 0)
     walk(root, "")
     for path, mode, major, minor in devices:
         name = archive_path(path)
@@ -263,24 +269,52 @@ def list_archive(archive):
         )
 
 
+def safe_parent(destination, name):
+    """Create missing parent directories, refusing any symlink component."""
+    if name == ".":
+        return
+    current = destination
+    for part in name.split("/")[:-1]:
+        current = os.path.join(current, part)
+        try:
+            st = os.lstat(current)
+        except FileNotFoundError:
+            os.mkdir(current, 0o755)
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            raise FormatError(f"archive path goes through a symlink: {name}")
+        if not stat.S_ISDIR(st.st_mode):
+            raise FormatError(f"archive parent is not a directory: {name}")
+
+
 def extract_archive(archive, destination):
-    """Extract regular files, directories and symlinks; device nodes are skipped."""
+    """Extract regular files, directories and symlinks; device nodes are skipped.
+
+    Non-symlink entries are created first. Symlinks come last and every parent component
+    is checked with lstat, so an archive cannot write through a link it just created.
+    """
     os.makedirs(destination, exist_ok=True)
-    for name, mode, uid, gid, mtime, size, rdev, payload in iter_archive(archive):
+    entries = list(iter_archive(archive))
+    for name, mode, uid, gid, mtime, size, rdev, payload in entries:
         del uid, gid, mtime, size, rdev
-        path = os.path.join(destination, *name.split("/"))
-        parent = os.path.dirname(path)
-        os.makedirs(parent, exist_ok=True)
+        if stat.S_ISLNK(mode):
+            continue
+        path = destination if name == "." else os.path.join(destination,
+                                                            *name.split("/"))
+        safe_parent(destination, name)
         if stat.S_ISDIR(mode):
-            os.makedirs(path, exist_ok=True)
-            os.chmod(path, mode & 0o7777)
-        elif stat.S_ISLNK(mode):
-            target = payload.decode("utf-8", "surrogateescape")
             if os.path.lexists(path):
-                os.unlink(path)
-            os.symlink(target, path)
+                st = os.lstat(path)
+                if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                    raise FormatError(f"archive directory conflicts with an entry: {name}")
+            else:
+                os.mkdir(path, mode & 0o7777)
+            os.chmod(path, mode & 0o7777)
         elif stat.S_ISREG(mode):
             if os.path.lexists(path):
+                st = os.lstat(path)
+                if stat.S_ISDIR(st.st_mode):
+                    raise FormatError(f"archive file conflicts with a directory: {name}")
                 os.unlink(path)
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                          0o600)
@@ -298,6 +332,16 @@ def extract_archive(archive, destination):
         else:
             raise FormatError(f"unsupported archive entry type: {name}")
 
+    for name, mode, uid, gid, mtime, size, rdev, payload in entries:
+        del uid, gid, mtime, size, rdev
+        if not stat.S_ISLNK(mode):
+            continue
+        path = os.path.join(destination, *name.split("/"))
+        safe_parent(destination, name)
+        if os.path.lexists(path):
+            raise FormatError(f"archive symlink conflicts with an entry: {name}")
+        target = payload.decode("utf-8", "surrogateescape")
+        os.symlink(target, path)
 
 def parse_device(value, epoch):
     parts = value.split(":")

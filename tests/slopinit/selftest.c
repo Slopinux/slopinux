@@ -128,6 +128,9 @@ static void test_mounts_and_environment(void)
     struct stat st;
     char output[4096];
 
+    check(stat("/", &st) == 0 && S_ISDIR(st.st_mode) &&
+              (st.st_mode & 0777) == 0755,
+          "/ is a 0755 directory");
     check(stat("/proc/self/stat", &st) == 0 && S_ISREG(st.st_mode),
           "/proc is mounted");
     check(stat("/sys/kernel", &st) == 0 && S_ISDIR(st.st_mode),
@@ -160,8 +163,8 @@ static void test_mounts_and_environment(void)
     check(run("/bin/slopctl", "list", NULL, output, sizeof output) == 0,
           "slopctl list succeeds");
     check(contains(output, "logger") && contains(output, "sleeper") &&
-              contains(output, "flaky"),
-          "slopctl list shows the boot services");
+              contains(output, "flaky") && contains(output, "stubborn"),
+          "slopctl list shows the boot services and does not truncate at END");
     check(run("/bin/slopctl", "status", "sleeper", output, sizeof output) == 0 &&
               contains(output, "state=running"),
           "sleeper is running");
@@ -186,6 +189,12 @@ static void test_service_lifecycle(void)
     check(run("/bin/slopctl", "status", "sleeper", output, sizeof output) == 0 &&
               contains(output, "state=running"),
           "sleeper is running after restart");
+
+    check(run("/bin/slopctl", "stop", "dep-a", output, sizeof output) == 0,
+          "stopping a required unit cancels a restarting dependent");
+    check(run("/bin/slopctl", "status", "dep-b", output, sizeof output) == 0 &&
+              contains(output, "state=stopped"),
+          "the restarting dependent is stopped instead of restarted");
 
     check(run("/bin/slopctl", "stop", "stubborn", output, sizeof output) == 0,
           "a service that ignores SIGTERM is stopped");
@@ -218,6 +227,19 @@ static void test_journal(void)
     check(run("/bin/sloplog", "-u", "oneshot", output, sizeof output) == 0 &&
               contains(output, "oneshot: done"),
           "the journal contains the second oneshot output");
+    {
+        char *argv[6];
+
+        argv[0] = (char *)"/bin/sloplog";
+        argv[1] = (char *)"-u";
+        argv[2] = (char *)"flood";
+        argv[3] = (char *)"-n";
+        argv[4] = (char *)"1";
+        argv[5] = NULL;
+        check(run_capture(argv[0], argv, output, sizeof output) == 0 &&
+                  contains(output, "flood:"),
+              "the large oneshot output was drained");
+    }
     check(run("/bin/sloplog", "-u", "slopinit", output, sizeof output) == 0 &&
               contains(output, "reaped orphan"),
           "PID 1 reaped the orphan");

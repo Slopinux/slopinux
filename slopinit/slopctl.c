@@ -131,10 +131,15 @@ int main(int argc, char **argv)
     }
     {
         char *body = response + 3;
-        char *end = strstr(body, "END\n");
+        char *end;
 
-        if (end != NULL)
-            *end = '\0';
+        if (strcmp(body, "END\n") == 0) {
+            body[0] = '\0';
+        } else {
+            end = strstr(body, "\nEND\n");
+            if (end != NULL)
+                end[1] = '\0';
+        }
         (void)write(1, body, strlen(body));
     }
     return 0;

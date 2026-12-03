@@ -195,6 +195,10 @@ Target list in `docs/ROADMAP.md` Stage 2.
   notification, socket activation, targets, reload and `enable --now` are not implemented.
 - `mount`/`umount2` have no host test because the host must not be mounted; slopinit's
   QEMU suites exercise them.
+- GCC `-fanalyzer` cannot model `dup2` replacing descriptors 0–2; `setup_console` and
+  `child_exec` carry a local `-Wanalyzer-fd-leak` exemption for that deliberate pattern.
+  Every `dup2`, `setsid`/`setpgid`, `sigprocmask`, `open`, `close`, `chdir` and `execve`
+  result in those paths is checked at runtime.
 - Stage 1 review follow-up (PR #2) resolved 2026-12-03: the Stage 3 initramfs carries a
   real `/dev/console` (5:1) node written by `scripts/mkcpio.py` (D-020).
 - `strace` and `cppcheck` are not installed. Both are optional; static analysis uses GCC
