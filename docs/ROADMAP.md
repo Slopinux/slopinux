@@ -172,14 +172,14 @@ Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 4 #N`.
 | 2 | Filesystem commands: `ls`, `mkdir`, `rmdir`, `rm`, `cp`, `mv`, `ln`, `readlink`, `stat`, `touch`, `chmod`, `chown` | done 2026-12-03; `cp` regular files only |
 | 3 | Text commands: `echo`, `cat`, `head`, `tail`, `wc`, `printf` | done 2026-12-03 |
 | 4 | System information: `uname`, `env`, `date`, `id`, `whoami` | done 2026-12-03; `id`/`whoami` are numeric/root-only until Stage 6 |
-| 5 | Remaining commands: `find`, `grep`, `sort`, `ps`, `kill`, `df`, `mount`, `umount`, `dmesg` | open |
+| 5 | Remaining commands: `find`, `grep`, `sort`, `ps`, `kill`, `df`, `mount`, `umount`, `dmesg` | done 2026-12-03; narrow subsets in D-022 |
 | 6 | Host suite (`slopbox-test`), QEMU smoke test, ELF audit, reproducibility and docs | done 2026-12-03 |
 
 Acceptance criteria for this stage:
 
 1. `make` builds `build/bin/slopbox`, a static audited binary. `slopbox CMD ARGS...`
    dispatches, and a symlink named after a command invokes the same implementation.
-2. Every command in items 2–4 is implemented and has success, usage-error and
+2. Every command in items 2–5 is implemented and has success, usage-error and
    representative I/O-error tests; exit codes follow SSI (0 success, 1 failure,
    2 usage). Filesystem tests run in a fresh directory under `build/`.
 3. `cat`, `head`, `tail`, `wc` and `printf` handle binary data and stdin/stdout without a

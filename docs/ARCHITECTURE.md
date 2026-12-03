@@ -246,7 +246,8 @@ the two allocator variants built with UBSan traps (D-017), also used only by tes
 binaries; `build/bin/slophello` is the first runtime binary; `make initramfs` writes an
 uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/init`.
 Stage 3 adds `slopinit`, `slopctl`, `sloplogd` and `sloplog`; Stage 4 adds the
-multi-call `slopbox` and command symlinks in `/bin`. `scripts/make-slopinit-initramfs.sh`
+multi-call `slopbox` (filesystem, text, system, process, disk and kernel-log commands)
+and command symlinks in `/bin`. `scripts/make-slopinit-initramfs.sh`
 assembles the test root filesystem; the device node `/dev/console` is written directly by
 `scripts/mkcpio.py`, so the build does not need root. `scripts/run-qemu.sh` boots an archive and writes
 `build/reports/qemu-test-*.txt`. `make check` runs the host suites (each writes a report),

@@ -15,16 +15,17 @@ and documentation.
 
 ## Status
 
-**Stages 1–3 are implemented and system-tested; Stage 4 — slopbox — is in progress.** sloplibc has startup code, syscall
+**Stages 1–4 are implemented and tested; Stage 4 — slopbox — is awaiting PR review.** sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopinit, `slopctl` and the journal
 (`sloplogd`, `sloplog`). `make run` boots slopinit as PID 1 in QEMU: it mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
 `slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot` and
-`sloplog [-u NAME] [-n N] [-f]`. `slopbox` provides the first core utilities
+`sloplog [-u NAME] [-n N] [-f]`. `slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
-uname date env id whoami`) in one audited multi-call binary. There is no shell yet. See
+uname date env id whoami find grep sort ps kill df mount umount dmesg`) in one audited
+multi-call binary. There is no shell yet. See
 [`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
 
 ## Building and running
@@ -60,7 +61,7 @@ version that booted.
 | sloplibc | Original C library and syscall layer |
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
-| slopbox | Multi-call core utilities (initial filesystem/text/system set) |
+| slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |
 | slopshell | Interactive shell with pipes, redirection, job control, scripting |
 | sloppkg | Package manager for `.slpkg` packages |
 | slopcrypto | Hashing, signatures, randomness for package verification |

@@ -40,9 +40,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
   record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
   `/dev/console`) and `mkcpio-test` (the newc writer). Stage 4 adds `slopbox-test`
-  (host command checks), `slopbox-guard-test` (rm path guard, kept as a unit
-  test so a regression cannot delete the host root) and the QEMU slopbox smoke
-  checks inside `run-test-slopinit`.
+  (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
+  (rm path guard, kept as a unit test so a regression cannot delete the host root) and
+  the QEMU slopbox checks inside `run-test-slopinit`, including a real tmpfs
+  `mount`/`umount` pair and `dmesg`. `libc-test-fs` covers the `statfs`/`fstatfs`/
+  `klogctl` wrappers.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
