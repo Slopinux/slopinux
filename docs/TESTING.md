@@ -41,7 +41,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
   `/dev/console`) and `mkcpio-test` (the newc writer). Stage 4 adds `slopbox-test`
   (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
-  (rm path guard, kept as a unit test so a regression cannot delete the host root) and
+  (rm path guard, kept as a unit test so a regression cannot delete the host root),
+  `slopbox-ps-race-test` (a process that exits between opening and reading
+  `/proc/PID/stat` is skipped; the race is created deterministically with its own child) and
   the QEMU slopbox checks inside `run-test-slopinit`, including a real tmpfs
   `mount`/`umount` pair and `dmesg`. `libc-test-fs` covers the `statfs`/`fstatfs`/
   `klogctl` wrappers.
