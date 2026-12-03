@@ -14,7 +14,7 @@ its UBSan trap build each run as `/init`, print on `ttyS0`, power the VM off via
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| Claude Opus 5.5 | 2026-12-03 | Stage 2 #7: kernel path that survives host upgrades |
 
 ## Components
 
