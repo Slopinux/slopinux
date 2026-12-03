@@ -24,6 +24,6 @@
 #define SLOPLOG_QUERY_SOCKET "/run/slop/logq.sock"
 #define SLOPLOG_ENTRY_MAX 4096
 #define SLOPLOG_HEADER_MAX 256
-#define SLOPLOG_RING_ENTRIES 256
+#define SLOPLOG_RING_ENTRIES 512
 
 #endif

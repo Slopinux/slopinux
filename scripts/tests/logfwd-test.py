@@ -61,6 +61,18 @@ def main():
         conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
                         struct.pack("ii", 1, 0))
         conn.close()
+        # The forwarder reconnects and emits the dropped-bytes note.
+        server.settimeout(5)
+        note_conn, _ = server.accept()
+        note_data = b""
+        while True:
+            chunk = note_conn.recv(4096)
+            if not chunk:
+                break
+            note_data += chunk
+        note_conn.close()
+        check("dropped-bytes note is emitted", b"bytes dropped" in note_data,
+              repr(note_data))
     except Exception as exc:
         print(f"logfwd-test: FAIL: server: {exc}", file=sys.stderr)
         failures += 1

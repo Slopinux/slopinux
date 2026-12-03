@@ -135,13 +135,13 @@ def main():
         except subprocess.TimeoutExpired:
             follower.kill()
 
-        # Ring eviction: 300 records into a 256-entry ring.
-        for i in range(300):
+        # Ring eviction: 600 records into a 512-entry ring.
+        for i in range(600):
             ingest(ingest_sock, "ring", f"msg-{i}\n")
         time.sleep(0.1)
         result = query("-u", "ring", "-n", "5")
         check("ring tail succeeds", result.returncode == 0, result.stderr.decode())
-        for i in range(295, 300):
+        for i in range(595, 600):
             check(f"ring keeps msg-{i}", f"msg-{i}".encode() in result.stdout)
         check("ring evicted old records", b"msg-0\n" not in result.stdout)
 
