@@ -18,7 +18,7 @@ Every tool or component Slopinux uses, at build, test or run time.
 
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
-| Linux kernel | 7.3.6-zen1-2-zen (Arch `linux-zen` 7.3.6.zen1-2) | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-01 (D-010) |
+| Linux kernel | the host's Arch `linux-zen` via `/boot/vmlinuz-linux-zen` (7.3.6-zen1-2-zen on 2026-12-03); each QEMU report records the booted version | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-03 (D-010) |
 | Rust `core` / `compiler_builtins` | toolchain's | Language runtime for Rust components only (D-003) | yes, Rust components only | no |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).

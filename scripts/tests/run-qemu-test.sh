@@ -1,0 +1,195 @@
+#!/bin/sh
+# Stage 2 #7 (D-010): the QEMU runner's kernel handling, without booting anything.
+# - A missing or unset KERNEL fails in both modes with a message that names KERNEL=.
+#   The same holds on a host without QEMU: the kernel is checked first.
+# - kernel-version.py reads the version from a bzImage header and rejects bad headers;
+#   its exit status tells "not a readable bzImage" (2) from "malformed bzImage" (1).
+# - If the default kernel is a readable bzImage, its version can be read. A kernel that
+#   is unreadable (root-only /boot/vmlinuz-*) or not a bzImage (ELF vmlinux) is skipped,
+#   because make check must not need it.
+# The runner's own reports go to a scratch BUILD so they do not mix with real QEMU runs.
+set -u
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+cd "$root" || exit 1
+
+BUILD=${BUILD:-build}
+case "$BUILD" in
+    /*) ;;
+    *) BUILD="$root/$BUILD" ;;
+esac
+
+# PYTHON may contain arguments (e.g. "python3 -X dev"); it is split on purpose
+# (shellcheck SC2086) wherever it is run.
+PYTHON=${PYTHON-python3}
+KERNEL_DEFAULT=${KERNEL_DEFAULT:-}
+TMP=$BUILD/test/run-qemu
+REPORTS=$BUILD/reports
+LOGS=$BUILD/logs
+stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
+report="$REPORTS/run-qemu-$stamp.txt"
+log="$LOGS/run-qemu-test-$stamp.log"
+failures=0
+cases=0
+
+rm -rf "$TMP"
+mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
+: >"$log"
+
+fail() {
+    echo "run-qemu-test: FAIL: $*" >&2
+    echo "FAIL: $*" >>"$log"
+    failures=$((failures + 1))
+}
+
+# An initramfs file that exists, so a failure can only come from KERNEL.
+initramfs=$TMP/present.cpio
+: >"$initramfs" || exit 1
+missing=$TMP/no-such-vmlinuz
+
+# A PATH with only the tools run-qemu.sh needs before its kernel check, and no QEMU.
+noqemu=$TMP/noqemu-bin
+mkdir -p "$noqemu" || exit 1
+for tool in dirname date mkdir; do
+    p=$(command -v "$tool") || { echo "run-qemu-test: $tool not found" >&2; exit 1; }
+    ln -sf "$p" "$noqemu/$tool" || exit 1
+done
+
+# expect_refusal <name> <mode> <kernel> <text that must appear in stderr> [PATH]
+expect_refusal() {
+    name=$1
+    mode=$2
+    kernel=$3
+    want=$4
+    path=${5:-$PATH}
+    cases=$((cases + 1))
+    env PATH="$path" BUILD="$TMP/build-$name" KERNEL="$kernel" INITRAMFS="$initramfs" \
+        TIMEOUT=5 PYTHON="$PYTHON" scripts/run-qemu.sh "$mode" \
+        </dev/null >"$TMP/$name.out" 2>"$TMP/$name.err"
+    status=$?
+    echo "$name: exit $status" >>"$log"
+    sed 's/^/    /' "$TMP/$name.err" >>"$log"
+    if [ "$status" -eq 0 ]; then
+        fail "$name: runner exited 0"
+    fi
+    if ! grep -qF -- "$want" "$TMP/$name.err"; then
+        fail "$name: stderr does not say '$want'"
+    fi
+    if ! grep -qF -- 'KERNEL=' "$TMP/$name.err"; then
+        fail "$name: stderr does not tell the user to set KERNEL="
+    fi
+}
+
+expect_refusal test-missing test "$missing" "kernel not found: $missing"
+expect_refusal test-unset test "" "KERNEL is not set"
+expect_refusal run-missing run "$missing" "kernel not found: $missing"
+expect_refusal run-unset run "" "KERNEL is not set"
+expect_refusal test-missing-noqemu test "$missing" "kernel not found: $missing" "$noqemu"
+expect_refusal test-unset-noqemu test "" "KERNEL is not set" "$noqemu"
+
+# The test-mode report must record the failure and an unknown version.
+cases=$((cases + 1))
+r=$(ls "$TMP"/build-test-missing/reports/qemu-test-*.txt 2>/dev/null | head -n 1)
+if [ -z "$r" ]; then
+    fail "test mode wrote no report for a missing kernel"
+else
+    grep -qx 'result: FAIL' "$r" || fail "missing-kernel report does not say FAIL"
+    grep -qx 'kernel version: unknown' "$r" ||
+        fail "missing-kernel report does not record an unknown kernel version"
+fi
+
+# Header parser unit tests.
+cases=$((cases + 1))
+# shellcheck disable=SC2086
+if $PYTHON -I scripts/tests/kernel-version-test.py >>"$log" 2>&1; then
+    echo "kernel-version-test: PASS" >>"$log"
+else
+    fail "kernel-version-test.py reported problems (see $log)"
+fi
+
+# kernel_version_status <file>: runs the reader, sets KV_STATUS and KV_OUT.
+kernel_version_status() {
+    # shellcheck disable=SC2086
+    KV_OUT=$($PYTHON -I scripts/kernel-version.py "$1" 2>&1)
+    KV_STATUS=$?
+    echo "kernel-version.py $1: exit $KV_STATUS: $KV_OUT" >>"$log"
+}
+
+# expect_kv_status <name> <file> <status>
+expect_kv_status() {
+    cases=$((cases + 1))
+    kernel_version_status "$2"
+    if [ "$KV_STATUS" -ne "$3" ]; then
+        fail "$1: kernel-version.py exited $KV_STATUS, expected $3"
+    fi
+}
+
+# Command-line exit status. A synthetic bzImage header: HdrS at 0x202, protocol 2.0f,
+# kernel_version 0x0e00 -> string at 0x1000.
+# shellcheck disable=SC2086
+$PYTHON -I - "$TMP" <<'PYEOF' 2>>"$log" || fail "cannot write synthetic kernel headers"
+import sys
+tmp = sys.argv[1]
+def write(name, version, pointer=0x0E00):
+    d = bytearray(0x2000)
+    d[0x202:0x206] = b"HdrS"
+    d[0x206:0x208] = (0x20F).to_bytes(2, "little")
+    d[0x20E:0x210] = pointer.to_bytes(2, "little")
+    d[0x1000:0x1000 + len(version)] = version
+    with open(f"{tmp}/{name}", "wb") as f:
+        f.write(d)
+write("good.bzimage", b"6.1.0-test #1\0")
+write("bad.bzimage", b"6.1\x07\0")
+PYEOF
+expect_kv_status "valid bzImage" "$TMP/good.bzimage" 0
+expect_kv_status "malformed bzImage" "$TMP/bad.bzimage" 1
+expect_kv_status "not a bzImage" "$initramfs" 2
+expect_kv_status "missing file" "$missing" 2
+cp "$TMP/good.bzimage" "$TMP/unreadable.bzimage" && chmod 000 "$TMP/unreadable.bzimage"
+if [ -r "$TMP/unreadable.bzimage" ]; then
+    echo "SKIP: unreadable-file case (running with privileges that ignore modes)" >>"$log"
+else
+    expect_kv_status "unreadable file" "$TMP/unreadable.bzimage" 2
+fi
+chmod 600 "$TMP/unreadable.bzimage"
+
+# The default kernel is host-specific (D-010). make check must not need it: a missing,
+# unreadable or non-bzImage kernel is skipped; a malformed bzImage fails.
+if [ -n "$KERNEL_DEFAULT" ] && [ -f "$KERNEL_DEFAULT" ]; then
+    kernel_version_status "$KERNEL_DEFAULT"
+    case $KV_STATUS in
+        0)
+            cases=$((cases + 1))
+            echo "default kernel $KERNEL_DEFAULT: $KV_OUT" >>"$log" ;;
+        2)
+            echo "run-qemu-test: SKIP: default kernel: $KV_OUT" >&2
+            echo "SKIP: default kernel: $KV_OUT" >>"$log" ;;
+        *)
+            cases=$((cases + 1))
+            fail "default kernel $KERNEL_DEFAULT has a malformed boot header: $KV_OUT" ;;
+    esac
+else
+    echo "run-qemu-test: SKIP: default kernel '$KERNEL_DEFAULT' not present" >&2
+    echo "SKIP: default kernel '$KERNEL_DEFAULT' not present" >>"$log"
+fi
+
+if [ "$failures" -eq 0 ]; then
+    result=PASS
+else
+    result=FAIL
+fi
+
+{
+    echo "test: QEMU runner kernel handling (no boot)"
+    echo "when: $stamp"
+    echo "checks: missing and unset KERNEL refused in run and test mode (also without QEMU), naming KERNEL=; report records FAIL and an unknown version; bzImage version parser unit tests and exit status 0/1/2; default kernel version readable when it is a readable bzImage, skipped otherwise"
+    echo "result: $result"
+    echo "log: $log"
+} >"$report"
+
+if [ "$failures" -ne 0 ]; then
+    echo "run-qemu-test: FAIL ($failures problem(s)); report: $report" >&2
+    exit 1
+fi
+echo "run-qemu-test: PASS ($cases cases); report: $report"
+exit 0

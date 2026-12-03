@@ -45,7 +45,11 @@ never end up in a runtime image, and the ELF audit enforces that.
 - Generated expected-value tables (`tests/sloplibc/*-cases.h`) hold data produced once
   from the host's glibc and cross-checked where a second oracle exists. Only the data is
   committed; each file's header says how it was made.
-- `make run-test` — boots the image in QEMU and runs the system tests over serial.
+- `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
+  missing or unset `KERNEL` with a message naming `KERNEL=`, and the bzImage version
+  reader is unit-tested (D-010).
+- `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
+  QEMU report records the kernel path and the version read from its header.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
   inside QEMU.
 - `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build.

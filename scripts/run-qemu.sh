@@ -5,7 +5,8 @@
 #   run   interactive serial console
 #   test  boot with a timeout, verify the banner and a clean power-off, write a report
 #
-# BUILD, KERNEL, INITRAMFS and TIMEOUT come from the Makefile.
+# BUILD, KERNEL, INITRAMFS, TIMEOUT and PYTHON come from the Makefile. KERNEL has no
+# default here: the Makefile holds the only one (D-010).
 set -u
 
 mode=${1:-test}
@@ -18,7 +19,9 @@ case "$BUILD" in
     *) BUILD="$root/$BUILD" ;;
 esac
 
-KERNEL=${KERNEL:-/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz}
+KERNEL=${KERNEL:-}
+# PYTHON may contain arguments (e.g. "python3 -X dev"); it is split on purpose below.
+PYTHON=${PYTHON-python3}
 INITRAMFS=${INITRAMFS:-$BUILD/slopinux-initramfs.cpio}
 TIMEOUT=${TIMEOUT:-60}
 LABEL=${LABEL:-QEMU boot}
@@ -29,6 +32,9 @@ log="$BUILD/logs/qemu-$mode-$stamp.log"
 report="$BUILD/reports/qemu-$mode-$stamp.txt"
 mkdir -p "$BUILD/logs" "$BUILD/reports" || exit 1
 
+# How to point the runner at another kernel; part of every "kernel not found" message.
+KERNEL_HINT="set KERNEL=/path/to/vmlinuz, e.g. make run-tests KERNEL=/boot/vmlinuz-linux"
+
 is_uint() {
     case "$1" in
         ''|*[!0-9]*) return 1 ;;
@@ -37,8 +43,16 @@ is_uint() {
 }
 
 if [ "$mode" = run ]; then
-    if [ ! -f "$KERNEL" ] || [ ! -f "$INITRAMFS" ]; then
-        echo "run: missing kernel or initramfs (KERNEL=$KERNEL INITRAMFS=$INITRAMFS)" >&2
+    if [ -z "$KERNEL" ]; then
+        echo "run: KERNEL is not set; $KERNEL_HINT" >&2
+        exit 1
+    fi
+    if [ ! -f "$KERNEL" ]; then
+        echo "run: kernel not found: $KERNEL; $KERNEL_HINT" >&2
+        exit 1
+    fi
+    if [ ! -f "$INITRAMFS" ]; then
+        echo "run: initramfs not found: $INITRAMFS" >&2
         exit 1
     fi
     if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
@@ -67,20 +81,34 @@ fi
 result=PASS
 reason=""
 qemu_status="not run"
+# The default KERNEL path follows host upgrades, so record what actually booted.
+kernel_version=unknown
+if [ -n "$KERNEL" ] && [ -f "$KERNEL" ]; then
+    # shellcheck disable=SC2086
+    if v=$($PYTHON -I scripts/kernel-version.py "$KERNEL" 2>&1); then
+        kernel_version=$v
+    else
+        kernel_version="unknown ($v)"
+    fi
+fi
 banner_lines=0
 panic_lines=0
 powerdown_lines=0
 restart_lines=0
 
-if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
+# Inputs first, then the tool, in the same order as run mode.
+if [ -z "$KERNEL" ]; then
     result=FAIL
-    reason="qemu-system-x86_64 not found"
+    reason="KERNEL is not set; $KERNEL_HINT"
 elif [ ! -f "$KERNEL" ]; then
     result=FAIL
-    reason="kernel not found: $KERNEL"
+    reason="kernel not found: $KERNEL; $KERNEL_HINT"
 elif [ ! -f "$INITRAMFS" ]; then
     result=FAIL
     reason="initramfs not found: $INITRAMFS"
+elif ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
+    result=FAIL
+    reason="qemu-system-x86_64 not found"
 else
     timeout "$TIMEOUT" qemu-system-x86_64 \
         -kernel "$KERNEL" \
@@ -126,6 +154,7 @@ fi
     echo "test: $LABEL"
     echo "when: $stamp"
     echo "kernel: $KERNEL"
+    echo "kernel version: $kernel_version"
     echo "initramfs: $INITRAMFS"
     echo "expected banner: $BANNER"
     echo "timeout: ${TIMEOUT}s"

@@ -33,12 +33,14 @@ Sequence: firmware → bootloader → kernel → `/init` (PID 1) → mount `/pro
 
 ## 3. Kernel
 
-*Decided in Stage 0 (D-010):* development boots use the build host's installed kernel,
-`/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` (Arch `linux-zen` 7.3.6.zen1-2), loaded by QEMU
-with `-kernel -initrd`. It was verified to boot a cpio initramfs to `/init` with a serial
-console and without modules. Verified again in Stage 1: `make run-test` boots slophello as
-`/init` and the VM powers off. The path is host-specific; the Makefile takes it from
-`KERNEL` (default: the file above). Later, Slopinux builds its own kernel from upstream
+*Decided in Stage 0 (D-010):* development boots use the build host's installed Arch
+`linux-zen` kernel, loaded by QEMU with `-kernel -initrd`. It was verified to boot a cpio
+initramfs to `/init` with a serial console and without modules. The Makefile takes the
+path from `KERNEL`. Its default is `/boot/vmlinuz-linux-zen`, the stable name that
+survives package upgrades (Stage 2 #7). Because the file behind that name changes, every
+QEMU report records the booted version, read from the bzImage header by
+`scripts/kernel-version.py`. A missing or unset kernel fails with a message naming
+`KERNEL=`. Later, Slopinux builds its own kernel from upstream
 source with a small config stored in `kernel/` (the source itself is never committed;
 fetching it needs owner approval).
 

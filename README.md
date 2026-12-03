@@ -39,8 +39,9 @@ make run         # interactive QEMU serial console
 make clean
 ```
 
-The kernel image defaults to the build host's `linux-zen` image (D-010); override it with
-`make run-test KERNEL=/path/to/vmlinuz`.
+The kernel image defaults to the build host's `/boot/vmlinuz-linux-zen` (D-010); override
+it with `make run-tests KERNEL=/path/to/vmlinuz`. Each QEMU report records the kernel
+version that booted.
 
 ## Components (planned)
 

@@ -117,7 +117,8 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-010 — Kernel image for QEMU boots
 
-- **Date:** 2026-12-01 · **Status:** accepted
+- **Date:** 2026-12-01 · **Status:** accepted; default path revised 2026-12-03 (Stage 2 #7,
+  see *Update* below)
 - **Problem:** Stages 1–8 boot in QEMU and need a kernel image; ARCHITECTURE.md §3 proposed
   starting with an image already on the build host.
 - **Options:** use the host's installed kernel image; download an upstream image (needs
@@ -139,6 +140,55 @@ one and mark the old one `Superseded by D-NNN`.
   project-built kernel with a recorded config replaces it later (needs owner approval, §7).
   `make run-test` fails with a clear message when the image is missing; `check-env` cannot
   check `KERNEL` because the path is a make variable (default recorded above).
+- **Update 2026-12-03 (Stage 2 #7, follow-up from the PR #2 review):**
+  - **Problem:** the pinned default `/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` disappears
+    when the host's `linux-zen` package is upgraded, and every QEMU test then fails.
+  - **Options:**
+    1. Keep the pinned path and only improve the error message: every upgrade breaks
+       `make run-tests` until someone edits the Makefile.
+    2. Pick the newest directory under `/usr/lib/modules` automatically: more code, and the
+       choice depends on directory order and leftover directories (this host has three).
+    3. Use `/boot/vmlinuz-linux-zen`, the stable name mkinitcpio rewrites on every
+       `linux-zen` install or upgrade.
+  - **Choice:** option 3. The default `KERNEL` is now `/boot/vmlinuz-linux-zen`. On
+    2026-12-03 it was byte-identical to the old pinned file, and all three QEMU suites
+    passed with it. It is readable without root on this host. The Makefile holds the only
+    default: `scripts/run-qemu.sh` no longer has its own fallback and refuses an unset
+    `KERNEL`. Before this change, `run` mode with an empty `KERNEL` silently fell back to
+    the pinned path.
+  - **Recording what booted:** the kernel prints nothing about its version on the serial
+    console here. So every QEMU report has a `kernel version:` line, read from the
+    bzImage setup header by `scripts/kernel-version.py`:
+    - the header must start with the `HdrS` magic at 0x202 and use boot protocol 2.00 or
+      later;
+    - `kernel_version` at 0x20E, plus 0x200, gives the string's offset;
+    - every offset is bounds-checked, and the string must be printable ASCII.
+
+    It reads `7.3.6-zen1-2-zen (linux-zen@archlinux) #1 ZEN SMP PREEMPT_DYNAMIC …`, the
+    same version `file(1)` reports.
+  - **Error messages:** a missing or unset kernel fails both runner modes with a message
+    naming `KERNEL=` and an example (`make run-tests KERNEL=/boot/vmlinuz-linux`).
+  - **Tests:** `scripts/tests/run-qemu-test.sh` (in `make check`, no boot) covers the
+    missing and unset cases in both modes, the report's FAIL result and unknown version,
+    the header parser's unit tests (`kernel-version-test.py`: valid header, short file, no
+    magic, old protocol, zero or out-of-range pointer, missing NUL, overlong, empty,
+    non-printable and non-ASCII strings), and reading the default kernel's version when it
+    exists. Against the old runner the test reported 8 failures.
+  - **PR #12 review fixes:**
+    - `PYTHON` may carry arguments, as everywhere else in the build.
+    - The reader exits 2 for a file that is unreadable or not a bzImage, and 1 for a
+      malformed bzImage. `make check` skips the default kernel on exit 2 (a root-only
+      `/boot/vmlinuz-*`, an ELF `vmlinux`), so it never needs a kernel file.
+    - Test mode checks `KERNEL` before looking for QEMU, so the message is right on a
+      host without QEMU.
+    - The reader avoids Python 3.9 syntax.
+    - `run-qemu-test` covers these cases: 14 cases, run with both `PYTHON=python3` and
+      `PYTHON="python3 -X dev"`.
+  - **Consequences:**
+    - Test results can now silently change kernels after an upgrade. The report's
+      `kernel version:` line is the record of which kernel a result belongs to.
+    - The default is still specific to Arch with `linux-zen`. Other hosts set `KERNEL=`.
+    - A project-built kernel (needs owner approval) remains the long-term replacement.
 
 ## D-011 — Initramfs is an uncompressed newc cpio built by GNU cpio
 
@@ -294,6 +344,8 @@ one and mark the old one `Superseded by D-NNN`.
     - `L` (`long double`): the x87 80-bit format would need its own extraction and a
       big integer about sixteen times larger, and no component uses it. `L`, and any
       length other than `l` on a float conversion, fails with `EINVAL`.
+    - **Owner decision, 2026-12-03:** these exclusions are accepted for now (Stage 2
+      criterion 1). They are revisited if a component needs one of them.
   - **Floating point is exact.** A finite double is m x 2^e. Its decimal expansion is
     computed exactly: an integer part m x 2^e, and a fraction frac x 5^k / 10^k, which
     has exactly k digits. This uses a base-10^9 big integer of up to 90 limbs, built on
@@ -371,6 +423,10 @@ one and mark the old one `Superseded by D-NNN`.
   - `math_errhandling` is 0: errno is never set; a domain error returns NaN.
   - Not provided: transcendental functions and `float`/`long double` variants. They
     come when a component needs them.
+  - **Owner decision, 2026-12-03:** transcendental maths will be useful later, so it is
+    not left out. It becomes Stage 2 #8, the next task after the Stage 2 #7 pull
+    request merges. Its scope (which functions, which types, the accuracy target) is
+    set when the task starts, in a new decision entry.
 - **Time.**
   - **Functions:** `time clock clock_gettime nanosleep sleep difftime gmtime(_r)
     timegm localtime(_r) mktime strftime tzset` and `tzname`/`timezone`/`daylight`.
