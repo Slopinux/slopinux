@@ -185,15 +185,19 @@ static int compare_lines(const struct line *left, const struct line *right,
     size_t length;
     int result;
 
-    if (options->numeric)
-        return compare_numeric(left, right);
-    length = left->length < right->length ? left->length : right->length;
-    result = memcmp(left->text, right->text, length);
-    if (result != 0)
-        return result < 0 ? -1 : 1;
-    if (left->length == right->length)
-        return 0;
-    return left->length < right->length ? -1 : 1;
+    if (options->numeric) {
+        result = compare_numeric(left, right);
+    } else {
+        length = left->length < right->length ? left->length : right->length;
+        result = memcmp(left->text, right->text, length);
+        if (result != 0)
+            result = result < 0 ? -1 : 1;
+        else if (left->length != right->length)
+            result = left->length < right->length ? -1 : 1;
+        else
+            result = 0;
+    }
+    return options->reverse ? -result : result;
 }
 
 /* GCC's analyzer cannot follow pointers stored in a reallocated array. */
@@ -336,14 +340,6 @@ int cmd_sort(int argc, char **argv)
     }
     if (options.unique)
         remove_duplicates(&lines, &options);
-    if (options.reverse) {
-        for (size_t i = 0; i < lines.count / 2; i++) {
-            struct line swap = lines.items[i];
-
-            lines.items[i] = lines.items[lines.count - 1 - i];
-            lines.items[lines.count - 1 - i] = swap;
-        }
-    }
     for (size_t i = 0; i < lines.count; i++) {
         if (fwrite(lines.items[i].text, 1, lines.items[i].length, stdout) !=
                 lines.items[i].length ||

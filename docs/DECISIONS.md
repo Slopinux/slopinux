@@ -755,9 +755,11 @@ one and mark the old one `Superseded by D-NNN`.
 - **Choice:**
   - `find` supports paths, `-name` (with `*` and `?` only), `-type f|d|l` and `-print`;
     it uses `lstat()` and never follows symlinks.
-  - `grep` matches fixed strings only, with `-c -i -l -n -q -v` (ASCII case folding) and a no-op `-F`;
-    regular expressions and `-E` are rejected. It returns 0 on a match, 1 on no match
-    and 2 on usage or I/O errors.
+  - `grep` matches fixed strings only, with `-c -i -l -n -q -v` (ASCII case folding).
+    A pattern containing the BRE metacharacters `^ $ . * [ \` is rejected with a
+    diagnostic unless `-F` is given, so a regex-looking pattern cannot silently search
+    for its literal text; `-E` is rejected. It returns 0 on a match, 1 on no match and
+    2 on usage or I/O errors.
   - `sort` is stable, compares bytes by default, and supports `-n` (decimal numeric
     prefix, no exponent), `-r` and `-u`.
   - `ps` reads `/proc/PID/stat` and prints `PID PPID STAT COMMAND` using the kernel
@@ -766,10 +768,13 @@ one and mark the old one `Superseded by D-NNN`.
     `SIG` prefix; it does not accept negative process-group ids yet.
   - `df` uses `statfs(2)` for each path, reports 1K blocks (or `-h`), and uses the path
     as the filesystem name.
-  - `mount` supports `-r`, `-w`, `-t`, `-o` and the common `ms_*` flags; unrecognised
-    `-o` tokens are passed as filesystem data. `umount` supports `-f` and `-l`.
-    Neither reads `/etc/fstab` or lists mounts.
-  - `dmesg` uses `klogctl()` (`syslog(2)`), with `-c` to clear the ring after reading.
+  - `mount` supports `-r`, `-w`, `-t`, `-o` and the common `ms_*` flags, including
+    both the negative and positive forms (`noexec`/`exec`, `nosuid`/`suid`,
+    `nodev`/`dev`, `sync`/`async`, `noatime`/`atime`, `nodiratime`/`diratime`) and
+    `relatime`/`strictatime`; unrecognised `-o` tokens are passed as filesystem data.
+    `umount` supports `-f` and `-l`. Neither reads `/etc/fstab` or lists mounts.
+  - `dmesg` uses `klogctl()` (`syslog(2)`), strips the leading `<N>` priority marker
+    from each line and supports `-c` to clear the ring after reading.
 - **sloplibc additions:** `statfs`, `fstatfs`, `klogctl` and the `sys/statfs.h` /
   `sys/klog.h` headers, with the x86_64 layouts checked by static assertions.
 - **Why:** these are the smallest useful implementations for the booted system and

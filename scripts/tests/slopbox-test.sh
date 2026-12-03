@@ -433,6 +433,21 @@ printf '%s\n' '-x' >grep-dash
 check_output "grep -- pattern" "-x" "$BOX" grep -- -x grep-dash
 check_output "grep -F" "Alpha
 gamma Alpha" "$BOX" grep -F Alpha grep-input
+printf 'a.b\naxb\n^exec\n' >grep-regex
+check_status "grep rejects a regex-looking pattern" 2 "$BOX" grep 'a.b' grep-regex
+check_output "grep -F matches a literal dot" "a.b" "$BOX" grep -F 'a.b' grep-regex
+check_status "grep rejects an anchor" 2 "$BOX" grep '^exec' grep-regex
+check_output "grep -F matches a literal caret" "^exec" "$BOX" grep -F '^exec' grep-regex
+check_status "grep rejects a backslash" 2 "$BOX" grep 'a\b' grep-regex
+if "$BOX" grep 'a.b' grep-regex 2>grep-regex-err; then
+    fail "grep regex rejection: no error status"
+elif [ "$?" -eq 2 ] && grep -q 'regular expressions are not supported' grep-regex-err; then
+    pass
+else
+    fail "grep regex rejection: missing diagnostic"
+fi
+check_status "grep -q succeeds after an earlier file error" 0 "$BOX" grep -q Alpha no-such-file grep-input
+check_status "grep -q no match with an error" 2 "$BOX" grep -q zzz no-such-file grep-input
 
 # sort.
 printf 'b\na\nc\n' >sort-input
@@ -451,6 +466,8 @@ check_output "sort -n" "-1
 1.5
 2
 10" "$BOX" sort -n sort-numbers
+check_output "sort -n -r keeps equal keys in input order" "01
+1" sh -c "printf '01\n1\n' | '$BOX' sort -n -r"
 check_output "sort -u" "a
 b" sh -c "printf 'a\na\nb\n' | '$BOX' sort -u"
 check_output "sort multiple files" "a
@@ -471,6 +488,33 @@ else
 fi
 check_status "ps -e" 0 "$BOX" ps -e
 check_status "ps unknown option" 2 "$BOX" ps -x
+(
+    i=0
+    while [ "$i" -lt 100 ]; do
+        /bin/true
+        i=$((i + 1))
+    done
+) &
+churn=$!
+race_ok=1
+i=0
+while [ "$i" -lt 20 ]; do
+    if ! "$BOX" ps >ps-race.out 2>ps-race.err; then
+        race_ok=0
+        break
+    fi
+    if [ -s ps-race.err ]; then
+        race_ok=0
+        break
+    fi
+    i=$((i + 1))
+done
+wait "$churn" 2>/dev/null || true
+if [ "$race_ok" -eq 1 ]; then
+    pass
+else
+    fail "ps skips processes that exit during the scan: $(cat ps-race.err)"
+fi
 check_status "kill -0 own shell" 0 "$BOX" kill -0 $$
 check_status "kill -s 0 own shell" 0 "$BOX" kill -s 0 $$
 check_contains "kill -l" "KILL" "$BOX" kill -l
@@ -487,6 +531,7 @@ check_contains "df use percent" "Use%" "$BOX" df /
 check_contains "df -h header" "Size" "$BOX" df -h /
 check_status "df missing path" 1 "$BOX" df no-such-path
 check_status "df unknown option" 2 "$BOX" df -x
+check_status "df reports a write error" 1 sh -c "'$BOX' df / >/dev/full"
 
 # mount/umount usage only: the host must not be mounted.
 check_status "mount usage" 2 "$BOX" mount

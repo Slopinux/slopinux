@@ -229,8 +229,13 @@ static void test_slopbox_tools(void)
     char *df_mount_args[] = { (char *)"/bin/slopbox", (char *)"df",
                               (char *)"/tmp/slopbox-mnt", NULL };
     char *mount_args[] = { (char *)"/bin/slopbox", (char *)"mount",
-                           (char *)"-t", (char *)"tmpfs", (char *)"tmpfs",
+                           (char *)"-t", (char *)"tmpfs", (char *)"-o",
+                           (char *)"exec,relatime,mode=755", (char *)"tmpfs",
                            (char *)"/tmp/slopbox-mnt", NULL };
+    char *mount_strict_args[] = { (char *)"/bin/slopbox", (char *)"mount",
+                                  (char *)"-t", (char *)"tmpfs", (char *)"-o",
+                                  (char *)"strictatime,mode=755", (char *)"tmpfs",
+                                  (char *)"/tmp/slopbox-mnt", NULL };
     char *umount_args[] = { (char *)"/bin/slopbox", (char *)"umount",
                             (char *)"/tmp/slopbox-mnt", NULL };
     char *dmesg_args[] = { (char *)"/bin/slopbox", (char *)"dmesg", NULL };
@@ -288,10 +293,23 @@ static void test_slopbox_tools(void)
     check(rmdir("/tmp/slopbox-mnt") == 0,
           "slopbox umount leaves an empty mount point");
 
+    check(mkdir("/tmp/slopbox-mnt", 0700) == 0,
+          "slopbox mount creates a second mount point");
+    mounted = run_capture(mount_strict_args[0], mount_strict_args, output,
+                          sizeof output) == 0;
+    check(mounted, "slopbox mount accepts strictatime");
+    if (mounted)
+        check(run_capture(umount_args[0], umount_args, output,
+                          sizeof output) == 0,
+              "slopbox umount unmounts the second tmpfs");
+    check(rmdir("/tmp/slopbox-mnt") == 0,
+          "slopbox umount leaves the second mount point empty");
+
     check(run_capture(dmesg_args[0], dmesg_args, output, sizeof output) == 0 &&
               (contains(output, "Linux version") ||
-               contains(output, "Booting Linux")),
-          "slopbox dmesg reads the kernel log");
+               contains(output, "Booting Linux")) &&
+              !contains(output, "<6>"),
+          "slopbox dmesg reads and strips kernel priorities");
 }
 
 static void test_service_lifecycle(void)

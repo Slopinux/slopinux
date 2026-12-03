@@ -1,6 +1,7 @@
 /*
  * grep: fixed-string line matching (Stage 4 #5). Regular expressions are outside the
- * documented scope; -F is accepted as a no-op.
+ * documented scope; a pattern containing BRE metacharacters is rejected unless -F is
+ * given, so a regex-looking pattern cannot silently search for its literal text.
  */
 
 #include <stdio.h>
@@ -19,6 +20,7 @@ struct grep_options {
     int count;
     int list_files;
     int quiet;
+    int fixed;
 };
 
 static unsigned char fold(unsigned char c, int ignore_case)
@@ -26,6 +28,16 @@ static unsigned char fold(unsigned char c, int ignore_case)
     if (ignore_case && c >= 'A' && c <= 'Z')
         return (unsigned char)(c + ('a' - 'A'));
     return c;
+}
+
+static int has_bre_metacharacter(const char *pattern)
+{
+    for (const char *p = pattern; *p != '\0'; p++) {
+        if (*p == '^' || *p == '$' || *p == '.' || *p == '*' ||
+            *p == '[' || *p == '\\')
+            return 1;
+    }
+    return 0;
 }
 
 static int contains(const char *text, size_t text_length,
@@ -184,16 +196,20 @@ int cmd_grep(int argc, char **argv)
             else if (*p == 'v')
                 options.invert = 1;
             else if (*p == 'F')
-                ;
+                options.fixed = 1;
             else
-                return box_usage("[-c] [-i] [-l] [-n] [-q] [-v] PATTERN [FILE...]");
+                return box_usage("[-c] [-F] [-i] [-l] [-n] [-q] [-v] PATTERN [FILE...]");
         }
         first++;
     }
     if (first >= argc)
-        return box_usage("[-c] [-i] [-l] [-n] [-q] [-v] PATTERN [FILE...]");
+        return box_usage("[-c] [-F] [-i] [-l] [-n] [-q] [-v] PATTERN [FILE...]");
     options.pattern = argv[first++];
     options.pattern_length = strlen(options.pattern);
+    if (!options.fixed && has_bre_metacharacter(options.pattern)) {
+        box_error("regular expressions are not supported; use -F for a literal pattern");
+        return 2;
+    }
     files = argc - first;
     if (files == 0) {
         if (grep_file("-", 0, &options, &found, &error) != 0)
@@ -206,6 +222,8 @@ int cmd_grep(int argc, char **argv)
                 break;
         }
     }
+    if (options.quiet && found)
+        return 0;
     if (error)
         return 2;
     return found ? 0 : 1;

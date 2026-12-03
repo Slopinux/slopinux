@@ -70,11 +70,17 @@ static int show_filesystem(const char *path, int human)
         human_size(total, total_text, sizeof total_text);
         human_size(used, used_text, sizeof used_text);
         human_size(available, available_text, sizeof available_text);
-        (void)printf("%-16s %8s %8s %8s %3llu%% %s\n", path, total_text,
-                     used_text, available_text, percent, path);
+        if (printf("%-16s %8s %8s %8s %3llu%% %s\n", path, total_text,
+                   used_text, available_text, percent, path) < 0) {
+            box_error("write error");
+            return -1;
+        }
     } else {
-        (void)printf("%-16s %10llu %10llu %10llu %3llu%% %s\n", path, total,
-                     used, available, percent, path);
+        if (printf("%-16s %10llu %10llu %10llu %3llu%% %s\n", path, total,
+                   used, available, percent, path) < 0) {
+            box_error("write error");
+            return -1;
+        }
     }
     return 0;
 }
@@ -102,10 +108,17 @@ int cmd_df(int argc, char **argv)
         }
         first++;
     }
-    if (human)
-        (void)puts("Filesystem           Size     Used    Avail Use% Mounted on");
-    else
-        (void)puts("Filesystem         1K-blocks       Used  Available Use% Mounted on");
+    if (human) {
+        if (puts("Filesystem           Size     Used    Avail Use% Mounted on") ==
+            EOF) {
+            box_error("write error");
+            return 1;
+        }
+    } else if (puts("Filesystem         1K-blocks       Used  Available Use% Mounted on") ==
+               EOF) {
+        box_error("write error");
+        return 1;
+    }
     if (first == argc) {
         if (show_filesystem("/", human) != 0)
             result = 1;
@@ -115,23 +128,36 @@ int cmd_df(int argc, char **argv)
                 result = 1;
         }
     }
+    if (fflush(stdout) != 0) {
+        box_error("write error");
+        result = 1;
+    }
     return result;
 }
 
 struct mount_option {
     const char *name;
-    unsigned long flag;
+    unsigned long set;
+    unsigned long clear;
 };
 
 static const struct mount_option mount_options[] = {
-    { "ro", MS_RDONLY },       { "nosuid", MS_NOSUID },
-    { "nodev", MS_NODEV },     { "noexec", MS_NOEXEC },
-    { "sync", MS_SYNCHRONOUS }, { "dirsync", MS_DIRSYNC },
-    { "noatime", MS_NOATIME }, { "nodiratime", MS_NODIRATIME },
-    { "remount", MS_REMOUNT }, { "bind", MS_BIND },
-    { "move", MS_MOVE },       { "rec", MS_REC },
-    { "silent", MS_SILENT },   { "private", MS_PRIVATE },
-    { "slave", MS_SLAVE },     { "shared", MS_SHARED },
+    { "ro", MS_RDONLY, 0 },        { "rw", 0, MS_RDONLY },
+    { "nosuid", MS_NOSUID, 0 },    { "suid", 0, MS_NOSUID },
+    { "nodev", MS_NODEV, 0 },      { "dev", 0, MS_NODEV },
+    { "noexec", MS_NOEXEC, 0 },    { "exec", 0, MS_NOEXEC },
+    { "sync", MS_SYNCHRONOUS, 0 }, { "async", 0, MS_SYNCHRONOUS },
+    { "dirsync", MS_DIRSYNC, 0 },  { "noatime", MS_NOATIME, 0 },
+    { "atime", 0, MS_NOATIME },    { "nodiratime", MS_NODIRATIME, 0 },
+    { "diratime", 0, MS_NODIRATIME },
+    { "relatime", MS_RELATIME, MS_STRICTATIME },
+    { "norelatime", 0, MS_RELATIME },
+    { "strictatime", MS_STRICTATIME, MS_RELATIME },
+    { "nostrictatime", 0, MS_STRICTATIME },
+    { "remount", MS_REMOUNT, 0 },  { "bind", MS_BIND, 0 },
+    { "move", MS_MOVE, 0 },        { "rec", MS_REC, 0 },
+    { "silent", MS_SILENT, 0 },    { "private", MS_PRIVATE, 0 },
+    { "slave", MS_SLAVE, 0 },      { "shared", MS_SHARED, 0 },
 };
 
 static int option_equal(const char *text, size_t length, const char *name)
@@ -174,16 +200,14 @@ static int parse_mount_options(const char *text, unsigned long *flags,
         if (length != 0) {
             int recognized = 0;
 
-            if (option_equal(start, length, "rw")) {
-                *flags &= ~MS_RDONLY;
-                recognized = 1;
-            } else if (option_equal(start, length, "defaults")) {
+            if (option_equal(start, length, "defaults")) {
                 recognized = 1;
             } else {
                 for (size_t i = 0;
                      i < sizeof mount_options / sizeof mount_options[0]; i++) {
                     if (option_equal(start, length, mount_options[i].name)) {
-                        *flags |= mount_options[i].flag;
+                        *flags |= mount_options[i].set;
+                        *flags &= ~mount_options[i].clear;
                         recognized = 1;
                         break;
                     }

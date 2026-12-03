@@ -65,10 +65,16 @@ static int read_process(const char *name, struct process *process)
         box_perror(path);
         return -1;
     }
+    errno = 0;
     if (box_read_all(in, &text, &length) != 0) {
-        box_perror(path);
+        int saved = errno;
+
+        if (saved != ENOENT && saved != ESRCH) {
+            errno = saved;
+            box_perror(path);
+        }
         (void)fclose(in);
-        return -1;
+        return saved == ENOENT || saved == ESRCH ? 0 : -1;
     }
     if (fclose(in) != 0) {
         box_perror(path);

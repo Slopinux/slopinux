@@ -41,11 +41,40 @@ int cmd_dmesg(int argc, char **argv)
         free(buffer);
         return 1;
     }
-    if (length > 0 &&
-        fwrite(buffer, 1, (size_t)length, stdout) != (size_t)length) {
-        box_error("write error");
-        free(buffer);
-        return 1;
+    {
+        size_t start = 0;
+        size_t total = (size_t)length;
+
+        while (start < total) {
+            size_t end = start;
+            size_t output = start;
+
+            while (end < total && buffer[end] != '\n')
+                end++;
+            if (output < end && buffer[output] == '<') {
+                size_t marker = output + 1;
+
+                while (marker < end && buffer[marker] >= '0' &&
+                       buffer[marker] <= '9')
+                    marker++;
+                if (marker > output + 1 && marker < end &&
+                    buffer[marker] == '>')
+                    output = marker + 1;
+            }
+            if (end > output &&
+                fwrite(buffer + output, 1, end - output, stdout) !=
+                    end - output) {
+                box_error("write error");
+                free(buffer);
+                return 1;
+            }
+            if (end < total && fputc('\n', stdout) == EOF) {
+                box_error("write error");
+                free(buffer);
+                return 1;
+            }
+            start = end + 1;
+        }
     }
     if (fflush(stdout) != 0) {
         box_error("write error");

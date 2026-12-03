@@ -19,6 +19,8 @@
 #define MS_PRIVATE     (1UL << 18)
 #define MS_SLAVE       (1UL << 19)
 #define MS_SHARED      (1UL << 20)
+#define MS_RELATIME    (1UL << 21)
+#define MS_STRICTATIME (1UL << 24)
 
 #define MNT_FORCE       1
 #define MNT_DETACH      2

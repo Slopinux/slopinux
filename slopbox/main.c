@@ -59,7 +59,7 @@ static const struct command commands[] = {
     { "echo",     cmd_echo,     "[-n] [-e] [STRING...]" },
     { "env",      cmd_env,      "" },
     { "find",     cmd_find,     "[PATH...] [-name PATTERN] [-type f|d|l]" },
-    { "grep",     cmd_grep,     "[-c] [-i] [-l] [-n] [-q] [-v] PATTERN [FILE...]" },
+    { "grep",     cmd_grep,     "[-c] [-F] [-i] [-l] [-n] [-q] [-v] PATTERN [FILE...]" },
     { "head",     cmd_head,     "[-n COUNT] [FILE...]" },
     { "id",       cmd_id,       "" },
     { "kill",     cmd_kill,     "[-SIGNAL] PID..." },
