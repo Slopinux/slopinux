@@ -97,13 +97,25 @@ LIBC_TEST_DEBUG       := $(BIN)/libc-test-debug
 LIBC_TEST_DEBUG_OBJS  := $(patsubst tests/%.c,$(OBJ)/tests-debug/%.o,$(LIBC_TEST_SRCS))
 LIBC_TEST_DEBUG_AUDIT := $(BUILD)/.audit-libc-test-debug
 
-# The whole libc test suite and sloplibc, rebuilt with UBSAN_FLAGS.
+# The whole libc test suite and sloplibc, rebuilt with UBSAN_FLAGS, once with each
+# allocator so the debug allocator's code is checked too.
 SLOPLIBC_UBSAN_START := $(OBJ)/ubsan/sloplibc/arch/x86_64/start.o
 SLOPLIBC_UBSAN_OBJS  := $(patsubst $(OBJ)/sloplibc/%,$(OBJ)/ubsan/sloplibc/%,$(SLOPLIBC_OBJS))
 SLOPLIBC_UBSAN_LIB   := $(LIBDIR)/libsloplibc-ubsan.a
+SLOPLIBC_UBSAN_DEBUG_STDLIB := $(OBJ)/ubsan/sloplibc/src/stdlib-debug.o
+SLOPLIBC_UBSAN_DEBUG_OBJS   := $(patsubst $(OBJ)/sloplibc/%,$(OBJ)/ubsan/sloplibc/%,\
+                                 $(SLOPLIBC_COMMON_OBJS)) $(SLOPLIBC_UBSAN_DEBUG_STDLIB)
+SLOPLIBC_UBSAN_DEBUG_LIB    := $(LIBDIR)/libsloplibc-ubsan-debug.a
 LIBC_TEST_UBSAN       := $(BIN)/libc-test-ubsan
 LIBC_TEST_UBSAN_OBJS  := $(patsubst tests/%.c,$(OBJ)/ubsan/tests/%.o,$(LIBC_TEST_SRCS))
 LIBC_TEST_UBSAN_AUDIT := $(BUILD)/.audit-libc-test-ubsan
+LIBC_TEST_UBSAN_DEBUG       := $(BIN)/libc-test-ubsan-debug
+LIBC_TEST_UBSAN_DEBUG_OBJS  := $(patsubst tests/%.c,$(OBJ)/ubsan/tests-debug/%.o,\
+                                 $(LIBC_TEST_SRCS))
+LIBC_TEST_UBSAN_DEBUG_AUDIT := $(BUILD)/.audit-libc-test-ubsan-debug
+MALLOC_DEBUG_UBSAN       := $(BIN)/malloc-debug-ubsan
+MALLOC_DEBUG_UBSAN_OBJ   := $(OBJ)/ubsan/tests/sloplibc/malloc-debug.o
+MALLOC_DEBUG_UBSAN_AUDIT := $(BUILD)/.audit-malloc-debug-ubsan
 UBSAN_TRAP       := $(BIN)/ubsan-trap
 UBSAN_TRAP_OBJ   := $(OBJ)/ubsan/tests/sloplibc/ubsan-trap.o
 UBSAN_TRAP_AUDIT := $(BUILD)/.audit-ubsan-trap
@@ -119,7 +131,8 @@ LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
 ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 
 .PHONY: all check check-env toolchain-check audit-slophello slophello-test \
-        libc-test-run libc-test-debug libc-test-ubsan ubsan-trap ubsan-trap-run \
+        libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
+        malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
         repro-check run run-test run-test-libc run-test-libc-ubsan run-tests clean
@@ -198,7 +211,8 @@ $(LIBC_TEST_AUDIT): $(LIBC_TEST)
 	@touch $@
 	@echo "libc-test: audited"
 
-libc-test-run: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT)
+libc-test-run: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
+               $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/libc-test.sh
 
 $(OBJ)/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
@@ -237,6 +251,50 @@ $(SLOPLIBC_UBSAN_LIB): $(SLOPLIBC_UBSAN_OBJS)
 	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc-ubsan.log \
 	    $(AR) rcs $@ $(SLOPLIBC_UBSAN_OBJS)
 
+$(SLOPLIBC_UBSAN_DEBUG_STDLIB): sloplibc/src/stdlib.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-stdlib-debug.o.log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -c -o $@ $<
+
+$(SLOPLIBC_UBSAN_DEBUG_LIB): $(SLOPLIBC_UBSAN_DEBUG_OBJS)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc-ubsan-debug.log \
+	    $(AR) rcs $@ $(SLOPLIBC_UBSAN_DEBUG_OBJS)
+
+$(OBJ)/ubsan/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-debug-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -c -o $@ $<
+
+$(LIBC_TEST_UBSAN_DEBUG): $(LIBC_TEST_UBSAN_DEBUG_OBJS) $(SLOPLIBC_UBSAN_START) \
+                          $(SLOPLIBC_UBSAN_DEBUG_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-libc-test-ubsan-debug.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(LIBC_TEST_UBSAN_DEBUG_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_DEBUG_LIB)
+
+$(LIBC_TEST_UBSAN_DEBUG_AUDIT): $(LIBC_TEST_UBSAN_DEBUG)
+	@$(BUILD_STEP) $(LOGS)/audit-libc-test-ubsan-debug.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(LIBC_TEST_UBSAN_DEBUG).map \
+	    $(LIBC_TEST_UBSAN_DEBUG)
+	@touch $@
+	@echo "libc-test-ubsan-debug: audited"
+
+$(MALLOC_DEBUG_UBSAN): $(MALLOC_DEBUG_UBSAN_OBJ) $(SLOPLIBC_UBSAN_START) \
+                       $(SLOPLIBC_UBSAN_DEBUG_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-malloc-debug-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(MALLOC_DEBUG_UBSAN_OBJ) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_DEBUG_LIB)
+
+$(MALLOC_DEBUG_UBSAN_AUDIT): $(MALLOC_DEBUG_UBSAN)
+	@$(BUILD_STEP) $(LOGS)/audit-malloc-debug-ubsan.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(MALLOC_DEBUG_UBSAN).map \
+	    $(MALLOC_DEBUG_UBSAN)
+	@touch $@
+	@echo "malloc-debug-ubsan: audited"
+
 $(OBJ)/ubsan/tests/sloplibc/%.o: tests/sloplibc/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-$(notdir $@).log \
@@ -269,9 +327,14 @@ $(UBSAN_TRAP_AUDIT): $(UBSAN_TRAP)
 
 libc-test-ubsan: $(LIBC_TEST_UBSAN_AUDIT)
 
+libc-test-ubsan-debug: $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
+
+malloc-debug-ubsan: $(MALLOC_DEBUG_UBSAN_AUDIT)
+
 ubsan-trap: $(UBSAN_TRAP_AUDIT)
 
-ubsan-trap-run: $(UBSAN_TRAP_AUDIT) $(LIBC_TEST_UBSAN_AUDIT)
+ubsan-trap-run: $(UBSAN_TRAP_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(LIBC_TEST_UBSAN_DEBUG_AUDIT) \
+                $(MALLOC_DEBUG_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/ubsan-trap-test.sh
 
 # Allocator debug mode (criterion 5b).
@@ -293,7 +356,7 @@ $(MALLOC_DEBUG_AUDIT): $(MALLOC_DEBUG)
 	@touch $@
 	@echo "malloc-debug: audited"
 
-malloc-debug-run: $(MALLOC_DEBUG_AUDIT)
+malloc-debug-run: $(MALLOC_DEBUG_AUDIT) $(MALLOC_DEBUG_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/malloc-debug-test.sh
 
 libc-test-debug: $(LIBC_TEST_DEBUG_AUDIT)
@@ -410,4 +473,5 @@ clean:
          $(LIBC_TEST_OBJS:.o=.d) $(LIBC_TEST_DEBUG_OBJS:.o=.d) \
          $(MALLOC_DEBUG_OBJ:.o=.d) $(PROBE_OBJS:.o=.d) \
          $(SLOPLIBC_UBSAN_OBJS:.o=.d) $(SLOPLIBC_UBSAN_START:.o=.d) \
-         $(LIBC_TEST_UBSAN_OBJS:.o=.d) $(UBSAN_TRAP_OBJ:.o=.d)
+         $(LIBC_TEST_UBSAN_OBJS:.o=.d) $(UBSAN_TRAP_OBJ:.o=.d) \
+         $(SLOPLIBC_UBSAN_DEBUG_STDLIB:.o=.d) $(LIBC_TEST_UBSAN_DEBUG_OBJS:.o=.d)

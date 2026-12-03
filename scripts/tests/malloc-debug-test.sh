@@ -1,6 +1,8 @@
 #!/bin/sh
 # Stage 2 criterion 5b: allocator debug mode detects canary overwrites, double free
-# and writes to freed memory. The probes are built against libsloplibc-debug.a.
+# and writes to freed memory. The probes are built against libsloplibc-debug.a, and
+# again against libsloplibc-ubsan-debug.a so the detection paths also run under UBSan
+# traps (D-017).
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -12,7 +14,8 @@ case "$BUILD" in
     *) BUILD="$root/$BUILD" ;;
 esac
 
-BIN=$BUILD/bin/malloc-debug
+BIN_PLAIN=$BUILD/bin/malloc-debug
+BIN_UBSAN=$BUILD/bin/malloc-debug-ubsan
 TMP=$BUILD/test/malloc-debug
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
@@ -30,38 +33,50 @@ fail() {
     failures=$((failures + 1))
 }
 
+# A UBSan trap (SIGILL, 132) instead of the expected abort (134) fails the mode, so the
+# UBSan run shows the detection code itself has no undefined behaviour.
 run_mode() {
     mode=$1
-    "$BIN" "$mode" >"$TMP/$mode.out" 2>"$TMP/$mode.err"
+    out=$TMP/$tag-$mode
+    ( (ulimit -c 0; "$BIN" "$mode") >"$out.out" 2>"$out.err"
+      inner=$?
+      exit "$inner" ) 2>>"$log"
     status=$?
-    echo "$mode: exit $status" >>"$log"
+    echo "$tag $mode: exit $status" >>"$log"
     LAST_STATUS=$status
 }
 
-if [ ! -x "$BIN" ]; then
-    fail "$BIN is missing or not executable"
-else
+run_probes() {
+    BIN=$1
+    tag=$2
+    if [ ! -x "$BIN" ]; then
+        fail "$BIN is missing or not executable"
+        return
+    fi
     run_mode normal
     if [ "$LAST_STATUS" -ne 0 ]; then
-        fail "normal exited $LAST_STATUS, expected 0"
+        fail "$tag normal exited $LAST_STATUS, expected 0"
     fi
-    if ! grep -qx 'malloc-debug: PASS' "$TMP/normal.out"; then
-        fail "normal did not print PASS"
+    if ! grep -qx 'malloc-debug: PASS' "$TMP/$tag-normal.out"; then
+        fail "$tag normal did not print PASS"
     fi
-    if [ -s "$TMP/normal.err" ]; then
-        fail "normal wrote to stderr"
+    if [ -s "$TMP/$tag-normal.err" ]; then
+        fail "$tag normal wrote to stderr"
     fi
 
     for mode in overflow slack slack15 double uaf realloc-freed; do
         run_mode "$mode"
         if [ "$LAST_STATUS" -ne 134 ]; then
-            fail "$mode exited $LAST_STATUS, expected 134"
+            fail "$tag $mode exited $LAST_STATUS, expected 134"
         fi
-        if ! grep -q 'sloplibc: heap corruption detected' "$TMP/$mode.err"; then
-            fail "$mode did not print the heap diagnostic"
+        if ! grep -q 'sloplibc: heap corruption detected' "$TMP/$tag-$mode.err"; then
+            fail "$tag $mode did not print the heap diagnostic"
         fi
     done
-fi
+}
+
+run_probes "$BIN_PLAIN" plain
+run_probes "$BIN_UBSAN" ubsan
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -72,8 +87,8 @@ fi
 {
     echo "test: allocator debug mode"
     echo "when: $stamp"
-    echo "binary: $BIN"
-    echo "checks: normal allocation passes; canary overwrite (including alignment slack), double free, write-after-free and realloc-after-free abort with a diagnostic"
+    echo "binaries: $BIN_PLAIN, $BIN_UBSAN"
+    echo "checks: normal allocation passes; canary overwrite (including alignment slack), double free, write-after-free and realloc-after-free abort with a diagnostic; probes built against the debug allocator, with and without UBSan traps"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
@@ -82,5 +97,5 @@ if [ "$failures" -ne 0 ]; then
     echo "malloc-debug: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "malloc-debug: PASS (canary, alignment slack, double-free, use-after-free and realloc-after-free detection); report: $report"
+echo "malloc-debug: PASS (canary, alignment slack, double-free, use-after-free and realloc-after-free detection, with and without UBSan traps); report: $report"
 exit 0

@@ -7,11 +7,15 @@
  * (ud2, SIGILL, status 132). Division by zero and a null read would otherwise end with
  * SIGFPE or SIGSEGV, so status 132 shows the check fired rather than the hardware.
  *
+ * "libc-abs" performs the overflow inside sloplibc (abs(INT_MIN) negates INT_MIN), so it
+ * traps only if the library itself is instrumented, not just this file.
+ *
  * Operands come from volatile objects so the compiler cannot fold or remove the
  * operation. A mode that returns 0 or 1 means the check did not fire.
  */
 
 #include <stddef.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static int streq(const char *a, const char *b)
@@ -24,6 +28,7 @@ static int streq(const char *a, const char *b)
 }
 
 static volatile int v_int_max = 0x7fffffff; /* INT_MAX; sloplibc has no <limits.h> */
+static volatile int v_int_min = -0x7fffffff - 1; /* INT_MIN */
 static volatile int v_one = 1;
 static volatile int v_zero = 0;
 static volatile int v_shift = 40;
@@ -45,9 +50,12 @@ int main(int argc, char **argv)
         return 2;
 
     if (streq(argv[1], "none")) {
-        (void)!write(1, "ubsan-trap: PASS\n", 17);
+        if (write(1, "ubsan-trap: PASS\n", 17) != 17)
+            return 1;
         return 0;
     }
+    if (streq(argv[1], "libc-abs"))
+        return report((long)abs(v_int_min));
     if (streq(argv[1], "signed-overflow"))
         return report((long)(v_int_max + v_one));
     if (streq(argv[1], "shift"))

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Stage 2 libc tests: run against the default and the debug allocator.
+# Stage 2 libc tests: run against the default and the debug allocator, each also built
+# with UBSan traps (D-017).
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -14,6 +15,7 @@ esac
 BIN=$BUILD/bin/libc-test
 BIN_DEBUG=$BUILD/bin/libc-test-debug
 BIN_UBSAN=$BUILD/bin/libc-test-ubsan
+BIN_UBSAN_DEBUG=$BUILD/bin/libc-test-ubsan-debug
 TMP=$BUILD/test/libc
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
@@ -207,6 +209,7 @@ run_suite() {
 run_suite "$BIN" normal
 run_suite "$BIN_DEBUG" debug
 run_suite "$BIN_UBSAN" ubsan
+run_suite "$BIN_UBSAN_DEBUG" ubsan-debug
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -215,10 +218,10 @@ else
 fi
 
 {
-    echo "test: sloplibc startup, syscalls, memory, heap, strings, ctype, files, stdio, environment, termination, maths and time (default allocator, debug allocator, UBSan trap build)"
+    echo "test: sloplibc startup, syscalls, memory, heap, strings, ctype, files, stdio, environment, termination, maths and time (default and debug allocator, each with and without UBSan traps)"
     echo "when: $stamp"
-    echo "binaries: $BIN, $BIN_DEBUG, $BIN_UBSAN"
-    echo "checks: argc/argv counts 1/2/4, envp/environ, auxv, pid_t, syscall errors, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk, string functions, ctype (EOF and 0..255 against a reference, out-of-range values), file wrappers, printf formatting, stdio streams, stdin/stdout/stderr buffering, flush at exit, fopen ENOMEM (limited run)"
+    echo "binaries: $BIN, $BIN_DEBUG, $BIN_UBSAN, $BIN_UBSAN_DEBUG"
+    echo "checks: argc/argv counts 1/2/4, envp/environ, auxv, pid_t, syscall errors, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk, string functions, ctype (EOF and 0..255 against a reference, out-of-range values), file wrappers, printf formatting, stdio streams, stdin/stdout/stderr buffering, flush at exit, fopen ENOMEM (limited run), environment, exit/atexit and abort modes, maths, time and time zones; every check in all four builds (default and debug allocator, each also with UBSan traps)"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
@@ -227,5 +230,5 @@ if [ "$failures" -ne 0 ]; then
     echo "libc-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "libc-test: PASS (default allocator, debug allocator, UBSan trap build); report: $report"
+echo "libc-test: PASS (default and debug allocator, each with and without UBSan traps); report: $report"
 exit 0
