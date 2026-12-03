@@ -459,3 +459,61 @@ one and mark the old one `Superseded by D-NNN`.
   - Leap-second zones fall back to UTC.
   - The heap-exhausting tests must run last in `libc-test`: after them, the debug
     allocator re-checks every freed byte on each call.
+
+## D-017 — UBSan trap build of sloplibc and its test suite
+
+- **Date:** 2026-12-03 · **Status:** accepted.
+- **Problem:** Stage 2 criterion 5a asks for the libc test suite to run with undefined-
+  behaviour checks, without linking a sanitizer runtime (`libubsan` is a third-party
+  runtime library and would fail the ELF audit).
+- **Options:**
+  1. Instrument only the test sources: cheap, but the code under test (sloplibc) would
+     run unchecked.
+  2. Rebuild sloplibc and the test suite with the checks, as a separate library and
+     binary used only for testing.
+  3. Provide Slopinux's own `__ubsan_handle_*` functions to print diagnostics: more
+     useful messages, but more code in the libc for a test-only feature.
+- **Choice:** option 2. Flags (`UBSAN_FLAGS` in the Makefile):
+  `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all`. Every check becomes an
+  inline `ud2`, so a hit ends the program with SIGILL (status 132) and no runtime is
+  needed. `float-cast-overflow` is added because a double-to-integer conversion out of
+  range is undefined in C17 and GCC's `undefined` group leaves it out.
+  `float-divide-by-zero` is not enabled: Annex F defines it (infinity or NaN), and the
+  maths code relies on that.
+- **Outputs:** two instrumented libraries, one per allocator, so the debug allocator's
+  `SLOP_MALLOC_DEBUG` code is checked too:
+  - `build/lib/libsloplibc-ubsan.a` (default allocator): `build/bin/libc-test-ubsan`
+    (same tests and script modes as `libc-test`), `build/bin/ubsan-trap` (one probe per
+    kind of check) and `build/sloplibc-test-ubsan-initramfs.cpio`, booted by
+    `make run-test-libc-ubsan`.
+  - `build/lib/libsloplibc-ubsan-debug.a` (debug allocator): `build/bin/libc-test-ubsan-debug`
+    (every `libc-test` script mode) and `build/bin/malloc-debug-ubsan` (the allocator
+    corruption probes, which must still end in the allocator's own abort, 134, never in a
+    trap). Like `libc-test-debug`, these run on the host only.
+
+  All are audited and covered by `repro-check`. None goes into a runtime image.
+- **Why the probe:** a passing instrumented suite proves nothing if the checks are
+  silently missing. `ubsan-trap` performs signed overflow, an out-of-range shift,
+  integer division by zero, an out-of-bounds index, a misaligned load, a null read, an
+  out-of-range float conversion and `__builtin_unreachable`, and each must end with
+  status 132. The same probe built without the flags was checked by hand on 2026-12-03:
+  six modes exit 0, division gives SIGFPE (136) and the null read SIGSEGV (139), so 132
+  can only come from the inserted trap.
+- **Proving the library is instrumented (PR #11 review):** the probes above test only the
+  probe's own code, and the test objects alone contain plenty of traps. So
+  `ubsan-trap-test.sh` also:
+  - runs `libc-abs`, which calls sloplibc's `abs(INT_MIN)` (the overflow happens inside
+    `intmath.c`) and must end with 132;
+  - requires `ud2` in both UBSan libraries (the plain libraries contain none);
+  - requires every UBSan binary's linker map to load its UBSan library and no plain one;
+  - checks `nm`'s exit status and output before trusting "no sanitizer symbols".
+
+  On 2026-12-03, mutated builds were checked to fail: library objects compiled without
+  the flags, the UBSan library built from the plain objects, `libc-test-ubsan` linked
+  against the plain library, and a failing or silent `nm`.
+- **Consequences:**
+  - A trap gives no message saying which check fired; the faulting address must be
+    looked up with `objdump -d` on the binary. Option 3 can be revisited if this becomes
+    painful.
+  - The first run found no undefined behaviour in sloplibc or its tests (761 trap sites
+    in `libc-test-ubsan`).

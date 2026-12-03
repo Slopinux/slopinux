@@ -1,0 +1,149 @@
+#!/bin/sh
+# Stage 2 criterion 5a: the UBSan trap build really traps. Each probe mode performs one
+# kind of undefined behaviour and must end with SIGILL (status 132) from the inserted
+# ud2; "none" must pass. "libc-abs" overflows inside sloplibc, proving the library and
+# not only the probe is instrumented. Also checks that no sanitizer runtime is
+# referenced, that every UBSan library contains traps, and that each UBSan binary was
+# linked against a UBSan library.
+set -u
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+cd "$root" || exit 1
+
+BUILD=${BUILD:-build}
+case "$BUILD" in
+    /*) ;;
+    *) BUILD="$root/$BUILD" ;;
+esac
+
+BIN=$BUILD/bin/ubsan-trap
+SUITE=$BUILD/bin/libc-test-ubsan
+SUITE_DEBUG=$BUILD/bin/libc-test-ubsan-debug
+MALLOC=$BUILD/bin/malloc-debug-ubsan
+LIB=$BUILD/lib/libsloplibc-ubsan.a
+LIB_DEBUG=$BUILD/lib/libsloplibc-ubsan-debug.a
+TMP=$BUILD/test/ubsan-trap
+REPORTS=$BUILD/reports
+LOGS=$BUILD/logs
+stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
+report="$REPORTS/ubsan-trap-$stamp.txt"
+log="$LOGS/ubsan-trap-$stamp.log"
+failures=0
+MODES="signed-overflow shift divide bounds alignment null float-cast unreachable libc-abs"
+
+mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
+: >"$log"
+
+fail() {
+    echo "ubsan-trap: FAIL: $*" >&2
+    echo "FAIL: $*" >>"$log"
+    failures=$((failures + 1))
+}
+
+# The outer subshell returns the inner status so the calling shell prints no
+# "Illegal instruction" notice; core dumps are disabled.
+run_mode() {
+    mode=$1
+    ( (ulimit -c 0; timeout 10 "$BIN" "$mode") </dev/null \
+        >"$TMP/$mode.out" 2>"$TMP/$mode.err"
+      inner=$?
+      exit "$inner" ) 2>>"$log"
+    LAST_STATUS=$?
+    echo "$mode: exit $LAST_STATUS" >>"$log"
+}
+
+if [ ! -x "$BIN" ]; then
+    fail "$BIN is missing or not executable"
+else
+    run_mode none
+    if [ "$LAST_STATUS" -ne 0 ]; then
+        fail "none exited $LAST_STATUS, expected 0"
+    fi
+    if ! grep -qx 'ubsan-trap: PASS' "$TMP/none.out"; then
+        fail "none did not print PASS"
+    fi
+
+    for mode in $MODES; do
+        run_mode "$mode"
+        if [ "$LAST_STATUS" -ne 132 ]; then
+            fail "$mode exited $LAST_STATUS, expected 132 (SIGILL from the UBSan trap)"
+        fi
+    done
+fi
+
+# count_traps <file>: sets TRAPS to the number of ud2 instructions, or fails.
+count_traps() {
+    TRAPS=0
+    if ! objdump -d "$1" >"$TMP/objdump.txt" 2>>"$log"; then
+        fail "objdump cannot disassemble $1"
+        return 1
+    fi
+    TRAPS=$(grep -c 'ud2' "$TMP/objdump.txt")
+    echo "$1: $TRAPS ud2 instructions" >>"$log"
+}
+
+# -fsanitize-trap=all must leave no call into a sanitizer runtime. The ELF audit already
+# rejects unresolved and foreign symbols; this names the specific failure. nm's own
+# status is checked, so an nm failure cannot pass as "no symbols".
+for b in "$BIN" "$SUITE" "$SUITE_DEBUG" "$MALLOC"; do
+    if [ ! -f "$b" ]; then
+        fail "$b is missing"
+        continue
+    fi
+    if ! nm "$b" >"$TMP/nm.txt" 2>>"$log"; then
+        fail "nm cannot read $b"
+    elif [ ! -s "$TMP/nm.txt" ]; then
+        fail "nm listed no symbols for $b"
+    elif grep -qi 'ubsan\|sanitizer' "$TMP/nm.txt"; then
+        fail "$b contains sanitizer runtime symbols"
+    fi
+    if count_traps "$b" && [ "$TRAPS" -eq 0 ]; then
+        fail "$b contains no trap instructions; is it instrumented?"
+    fi
+done
+
+# The libraries themselves must be instrumented, independent of the test objects.
+for l in "$LIB" "$LIB_DEBUG"; do
+    if [ ! -f "$l" ]; then
+        fail "$l is missing"
+    elif count_traps "$l" && [ "$TRAPS" -eq 0 ]; then
+        fail "$l contains no trap instructions; sloplibc is not instrumented"
+    fi
+done
+
+# Each UBSan binary must link its UBSan library, not the plain one. The map's LOAD lines
+# name every archive the linker read.
+check_link() {
+    if ! grep -q "^LOAD .*/$2\$" "$1.map" 2>>"$log"; then
+        fail "$1 was not linked against $2"
+    fi
+    if grep -qE '^LOAD .*/libsloplibc(-debug)?\.a$' "$1.map" 2>>"$log"; then
+        fail "$1 was linked against an uninstrumented sloplibc"
+    fi
+}
+check_link "$BIN" libsloplibc-ubsan.a
+check_link "$SUITE" libsloplibc-ubsan.a
+check_link "$SUITE_DEBUG" libsloplibc-ubsan-debug.a
+check_link "$MALLOC" libsloplibc-ubsan-debug.a
+
+if [ "$failures" -eq 0 ]; then
+    result=PASS
+else
+    result=FAIL
+fi
+
+{
+    echo "test: UBSan trap build"
+    echo "when: $stamp"
+    echo "binaries: $BIN, $SUITE, $SUITE_DEBUG, $MALLOC; libraries: $LIB, $LIB_DEBUG"
+    echo "checks: probe 'none' passes; $MODES each end with SIGILL (132); no sanitizer runtime symbols (nm status checked); every UBSan binary and library contains ud2 traps; every UBSan binary links a UBSan sloplibc"
+    echo "result: $result"
+    echo "log: $log"
+} >"$report"
+
+if [ "$failures" -ne 0 ]; then
+    echo "ubsan-trap: FAIL ($failures problem(s)); report: $report" >&2
+    exit 1
+fi
+echo "ubsan-trap: PASS (9 probes trap, one inside sloplibc; libraries instrumented and linked; no sanitizer runtime); report: $report"
+exit 0
