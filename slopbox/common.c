@@ -206,6 +206,31 @@ int box_is_dot(const char *name)
     return strcmp(name, ".") == 0 || strcmp(name, "..") == 0;
 }
 
+/* Shell-style matching with `*` and `?`; brackets are literal. */
+int box_glob_match(const char *pattern, const char *text)
+{
+    const char *star = NULL;
+    const char *retry = NULL;
+
+    while (*text != '\0') {
+        if (*pattern == '?' || (*pattern != '*' && *pattern == *text)) {
+            pattern++;
+            text++;
+        } else if (*pattern == '*') {
+            star = pattern++;
+            retry = text;
+        } else if (star != NULL) {
+            pattern = star + 1;
+            text = ++retry;
+        } else {
+            return 0;
+        }
+    }
+    while (*pattern == '*')
+        pattern++;
+    return *pattern == '\0';
+}
+
 void box_mode_string(mode_t mode, char result[11])
 {
     static const char *const rwx = "rwxrwxrwx";

@@ -731,13 +731,14 @@ one and mark the old one `Superseded by D-NNN`.
 - **Choice:** one `slopbox` binary. `slopbox CMD ARGS...` dispatches; a symlink named
   `CMD` pointing at `slopbox` invokes the same command. Each command is a separate
   source file returning an SSI exit code; shared helpers live in `slopbox/common.c`.
-  The first increment implements:
+  The first increment implemented:
   - filesystem: `ls mkdir rmdir rm cp mv ln readlink stat touch chmod chown`
   - text: `echo cat head tail wc printf`
   - system information: `uname env date id whoami`
-  The remaining VISION commands (`find grep sort ps kill df mount umount dmesg`) are
-  Stage 4 #5. `cp` copies regular files only; `rm -r` implements recursion; `chown`
-  accepts numeric IDs; `id`/`whoami` do not read a user database until Stage 6.
+  Stage 4 #5 added the remaining VISION commands (`find grep sort ps kill df mount
+  umount dmesg`) with the narrower semantics recorded in D-022. `cp` copies regular
+  files only; `rm -r` implements recursion; `chown` accepts numeric IDs; `id`/`whoami`
+  do not read a user database until Stage 6.
 - **Why:** a multi-call binary keeps the image small, gives every command identical
   diagnostics and exit-code handling, and is what slopshell can invoke later. The
   command split lets each command be tested and reviewed independently.
@@ -745,3 +746,45 @@ one and mark the old one `Superseded by D-NNN`.
   dispatch by `argv[0]` has no PATH search. Unsupported options fail with status 2
   rather than being silently ignored. Numeric `chown` and `id` are deliberately
   narrower than POSIX until users exist.
+
+## D-022 — Stage 4 #5 commands use narrow, documented subsets
+
+- **Date:** 2026-12-03 · **Status:** accepted. Owner asked for the remaining Stage 4
+  commands; the subsets below avoid a regex engine, a passwd database and a mount table
+  parser that the project does not have yet.
+- **Choice:**
+  - `find` supports paths, `-name` (with `*` and `?` only), `-type f|d|l` and `-print`;
+    it uses `lstat()` and never follows symlinks.
+  - `grep` matches fixed strings only, with `-c -i -l -n -q -v` (ASCII case folding).
+    A pattern containing the BRE metacharacters `^ $ . * [ \` is rejected with a
+    diagnostic unless `-F` is given, so a regex-looking pattern cannot silently search
+    for its literal text; `-E` is rejected. It returns 0 on a match, 1 on no match and
+    2 on usage or I/O errors.
+  - `sort` is stable, compares bytes by default, and supports `-n` (decimal numeric
+    prefix, no exponent), `-r` and `-u`.
+  - `ps` reads `/proc/PID/stat` and prints `PID PPID STAT COMMAND` using the kernel
+    `comm`; `-e`, `-A` and `-a` are accepted as "all processes".
+  - `kill` accepts numeric signals 0–64 and the usual uppercase names, including a
+    `SIG` prefix; it does not accept negative process-group ids yet.
+  - `df` uses `statfs(2)` for each path, reports 1K blocks (or `-h`), and uses the path
+    as the filesystem name.
+  - `mount` supports `-r`, `-w`, `-t`, `-o` and the common `ms_*` flags, including
+    both the negative and positive forms (`noexec`/`exec`, `nosuid`/`suid`,
+    `nodev`/`dev`, `sync`/`async`, `noatime`/`atime`, `nodiratime`/`diratime`) and
+    `relatime`/`strictatime`; unrecognised `-o` tokens are passed as filesystem data.
+    `umount` supports `-f` and `-l`. Neither reads `/etc/fstab` or lists mounts.
+  - `dmesg` uses `klogctl()` (`syslog(2)`), strips the leading `<N>` priority marker
+    from each line and supports `-c` to clear the ring after reading.
+- **sloplibc additions:** `statfs`, `fstatfs`, `klogctl` and the `sys/statfs.h` /
+  `sys/klog.h` headers, with the x86_64 layouts checked by static assertions.
+- **Why:** these are the smallest useful implementations for the booted system and
+  slopshell's first scripts; the omitted features need components that arrive later
+  (a regex engine, users, fstab/disk management).
+- **Evidence:** `make check` (191 `slopbox-test` checks plus the guard unit test,
+  `libc-test` host and UBSan runs), `make analyze` (86 sources) and the QEMU
+  `run-test-slopinit` suite, which mounts and unmounts tmpfs and exercises every new
+  command.
+- **Consequences:** `grep` is not POSIX BRE/ERE; `sort -n` does not parse exponents;
+  `ps` shows only the short command name; `kill` cannot signal a process group by a
+  negative id; `df` does not resolve mount sources; `mount`/`umount` are privileged
+  commands with host tests limited to usage errors.

@@ -20,6 +20,7 @@ int box_parse_owner(const char *text, uid_t *uid, gid_t *gid);
 char *box_path_join(const char *directory, const char *name);
 const char *box_basename(const char *path);
 int box_is_dot(const char *name);
+int box_glob_match(const char *pattern, const char *text);
 
 void box_mode_string(mode_t mode, char result[11]);
 int box_read_all(FILE *stream, char **data, size_t *length);

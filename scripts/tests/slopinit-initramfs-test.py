@@ -64,9 +64,10 @@ def main():
     entries = list_archive(archive)
 
     commands = {
-        "cat", "chmod", "chown", "cp", "date", "echo", "env", "head", "id",
-        "ln", "ls", "mkdir", "mv", "printf", "pwd", "readlink", "rm", "rmdir",
-        "stat", "tail", "touch", "uname", "wc", "whoami",
+        "cat", "chmod", "chown", "cp", "date", "df", "dmesg", "echo", "env",
+        "find", "grep", "head", "id", "kill", "ln", "ls", "mkdir", "mount",
+        "mv", "printf", "ps", "pwd", "readlink", "rm", "rmdir", "sort", "stat",
+        "tail", "touch", "umount", "uname", "wc", "whoami",
     }
     expected = {
         ".", "init", "bin", "dev", "etc", "proc", "run", "sys", "tmp",

@@ -59,7 +59,7 @@ cp "$bin/slopinit" "$rootfs/init"
 for file in slopctl sloplogd sloplog slopbox slopinit-selftest slopinit-test-service; do
     cp "$bin/$file" "$rootfs/bin/$file"
 done
-for command in cat chmod chown cp date echo env head id ln ls mkdir mv printf pwd readlink rm rmdir stat tail touch uname wc whoami; do
+for command in cat chmod chown cp date df dmesg echo env find grep head id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch umount uname wc whoami; do
     ln -s slopbox "$rootfs/bin/$command"
 done
 cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"
