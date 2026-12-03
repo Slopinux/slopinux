@@ -185,7 +185,7 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make analyze` | GCC `-fanalyzer` over the C sources (part of `make check`) | 2 |
 | `make libc-test-debug` | Build and audit the libc test suite against the debug allocator (run by `make check`) | 2 |
 | `make malloc-debug` / `make malloc-debug-run` | Build and audit / run the allocator debug-mode probes (run by `make check`) | 2 |
-| `make libc-test-ubsan` | Build and audit the libc test suite and sloplibc with UBSan traps, D-017 (run by `make check`) | 2 |
+| `make libc-test-ubsan` / `make libc-test-ubsan-debug` / `make malloc-debug-ubsan` | Build and audit the libc test suite (default or debug allocator) and the allocator probes with sloplibc built with UBSan traps, D-017 (run by `make check`) | 2 |
 | `make ubsan-trap` / `make ubsan-trap-run` | Build and audit / run the UBSan trap probes (run by `make check`) | 2 |
 | `make initramfs` | Assemble root filesystem into a cpio archive | 1 |
 | `make run` | Boot the image in QEMU interactively | 1 |
@@ -200,13 +200,15 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 Implemented from Stage 1: `sloplibc/` is archived as `build/lib/libsloplibc.a` and linked
 with an original `_start`; `build/lib/libsloplibc-debug.a` is the same library with the
 allocator built in debug mode (`-DSLOP_MALLOC_DEBUG=1`, D-013), used only by test
-binaries; `build/lib/libsloplibc-ubsan.a` is sloplibc built with UBSan traps (D-017),
-also used only by test binaries; `build/bin/slophello` is the first runtime binary; `make initramfs` writes an
+binaries; `build/lib/libsloplibc-ubsan.a` and `build/lib/libsloplibc-ubsan-debug.a` are
+the two allocator variants built with UBSan traps (D-017), also used only by test
+binaries; `build/bin/slophello` is the first runtime binary; `make initramfs` writes an
 uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/init`;
 `scripts/run-qemu.sh` boots it and writes `build/reports/qemu-test-*.txt`. `make check`
 runs the host suites (each writes a report), builds twice through
 `scripts/tests/repro-test.sh` with different `BUILD=` directories and compares the binaries
-(slophello, libc-test, libc-test-debug, libc-test-ubsan, malloc-debug, ubsan-trap) and all
+(slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug,
+malloc-debug, malloc-debug-ubsan, ubsan-trap) and all
 three initramfs archives byte for byte.
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,

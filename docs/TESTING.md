@@ -29,11 +29,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   GCC `-fanalyzer` over every C source (`scripts/analyze.sh`), runs the libc test suite a
   second time against the debug allocator (`libc-test-debug`), and runs the allocator
   debug-mode probes (`malloc-debug-run`: canary overwrite including alignment slack, double
-  free, write after free, realloc after free). It runs the suite a third time as
-  `libc-test-ubsan`, with sloplibc and the tests built with
-  `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` (D-017), and runs the
-  trap probes (`ubsan-trap-run`: eight kinds of undefined behaviour must each end with
-  SIGILL, and no sanitizer runtime symbol may appear). `scripts/tests/libc-test.sh` runs each case
+  free, write after free, realloc after free). Both the suite and the allocator probes run
+  again with sloplibc and the tests built with
+  `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` (D-017):
+  `libc-test-ubsan`, `libc-test-ubsan-debug` and `malloc-debug-ubsan`. `ubsan-trap-run`
+  proves the traps work: eight kinds of undefined behaviour, plus one overflow inside
+  sloplibc's `abs`, must each end with SIGILL. It also requires traps in both UBSan
+  libraries, a UBSan library in every UBSan binary's linker map, and no sanitizer runtime
+  symbol. `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
   kills any run that exceeds 60 s. It also runs host-only modes for `exit`/`atexit` and
