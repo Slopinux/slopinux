@@ -143,7 +143,8 @@ SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
 # Stage 5: Slopsh Phase 1.
 SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
                $(OBJ)/slopsh/parse.o $(OBJ)/slopsh/variables.o \
-               $(OBJ)/slopsh/eval.o $(OBJ)/slopsh/process.o $(OBJ)/slopsh/terminal.o
+               $(OBJ)/slopsh/eval.o $(OBJ)/slopsh/process.o $(OBJ)/slopsh/pipeline.o \
+               $(OBJ)/slopsh/redirect.o $(OBJ)/slopsh/terminal.o
 SLOPSH       := $(BIN)/slopsh
 SLOPSH_AUDIT := $(BUILD)/.audit-slopsh
 SLOPSH_SMOKE := tests/slopsh/smoke.sl
@@ -872,10 +873,10 @@ slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) $(SLOPBOX_PS_RACE_TES
 	@BUILD="$(BUILD)" scripts/tests/slopbox-test.sh
 
 slopsh-test: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
-	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/test_phase1.py
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/test_slopsh.py
 
 slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
-	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_phase1.py
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
 
 sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py

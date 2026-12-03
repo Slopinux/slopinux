@@ -1,4 +1,4 @@
-# Slopsh language version 1 — Phase 1
+# Slopsh language version 1
 
 Slopsh is the native shell for Slopinux. `make slopsh` builds and audits
 `build/bin/slopsh`. The slopinit test image installs it as `/bin/slopsh` and sets
@@ -28,7 +28,7 @@ printf '%s: %s\n' "$title" "$1"
 exit "$?"
 ```
 
-- A physical line contains simple commands separated by `;`, optionally with one
+- A physical line contains commands or pipelines separated by `;`, optionally with one
   trailing semicolon. Spaces and tabs separate words. A `#` beginning a word
   starts a comment; `a#b` is literal. Blank lines and comments preserve the
   previous status. Slopsh parses the full line before executing its commands.
@@ -41,7 +41,7 @@ exit "$?"
   positional arguments. Use `${10}` for position ten; `$10` is `$1` followed by
   `0`. Unset parameters expand to empty strings. A lexical word always produces
   one argument, even after an empty unquoted expansion. There is no field
-  splitting, pathname expansion, or re-parsing of expanded text in Phase 1.
+  splitting, pathname expansion, or re-parsing of expanded text in the current subset.
 - An assignment-only command, `NAME=VALUE [NAME=VALUE ...]`, updates variables
   from left to right. Names match `[a-zA-Z_][a-zA-Z_0-9]*`. New names stay local
   to the shell unless exported. Inherited environment names retain their export
@@ -68,27 +68,56 @@ exit "$?"
 
 An optional `# slopsh-version: 1` header goes on the first line or immediately
 after a shebang. Omitting it selects version 1. An unsupported version in that
-location is rejected before any script command runs. Phase 1 implements a subset
-of version 1; new constructs require working implementations and tests before
-they become part of this reference. A future breaking language change requires
-a new version rather than changing the interpretation of marked scripts.
+location is rejected before any script command runs. Slopsh is implementing
+version 1 incrementally; new constructs require implementation and tests before
+they become part of this reference. A future breaking language change requires a
+new version rather than changing the interpretation of marked scripts.
 
-Phase 1 limits each physical line to 16,384 bytes and 256 words, and each
+Slopsh limits each physical line to 16,384 bytes and 256 words and redirections, and each
 expanded command to 131,072 bytes including argument terminators. The kernel
 also enforces executable argument and environment limits. Line/column errors
 use byte offsets; UTF-8 bytes in arguments are preserved. NUL is rejected in
-script input. Quotes and escapes cannot span physical lines yet. Operators
-such as `|`, `>`, `&&` and `$()` or unquoted reserved words such as `if` at the
-start of a command produce syntax errors. Globs and tildes are passed literally.
-`cd`, functions, control flow, redirections, pipelines, shell-level signal
-handling and job control are not implemented in this phase.
+script input. Quotes and escapes cannot span physical lines yet. Operators such
+as `&&` and `$()` or unquoted reserved words such as `if` at the start of a
+command produce syntax errors. Globs and tildes are passed literally. `cd`,
+functions, control flow, here-documents, shell-level signal handling and job control
+are still pending.
+
+## Text pipelines and redirections
+
+```sh
+printf '%s\n' 'ready' 'waiting' | grep -F ready >output.txt
+printf '%s\n' 'done' >>output.txt
+cat <output.txt
+slopbox ls /missing >combined.log 2>&1
+```
+
+- `|` connects stdout of each stage to stdin of the next. Stages run concurrently
+  and Slopsh waits for every stage. The last stage determines the pipeline's exit
+  status. A builtin or assignment in a pipeline affects only that stage; for
+  example, `: | exit 7` produces status 7 without exiting the shell.
+  `pipefail`, `||`, `|&` and structured `|>` are not implemented.
+- Use `[n]<word` to open a file for input, `[n]>word` to truncate or create an
+  output file, and `[n]>>word` to append. `n` defaults to 0 for input and 1 for
+  output. A literal decimal `n` must touch its operator to designate a descriptor;
+  for example `2>file` redirects stderr, while `2 >file` supplies an argument `2`
+  and redirects stdout. Use `n<&m` and `n>&m` to duplicate a descriptor open in
+  the requested direction, or `n<&-` and `n>&-` to close it. User redirections
+  support descriptors 0 through 9. New files use mode `0666` restricted by umask.
+- Redirections apply left to right after pipe connections. Thus `>file 2>&1`
+  sends both output streams to the file, while `2>&1 >file` duplicates the
+  original stdout into stderr first. A failed redirection prevents its command
+  from running; earlier effects such as creating an empty file still count.
+  A stand-alone builtin temporarily uses the redirected descriptors and restores
+  the shell's descriptors afterward. A redirection can also stand alone.
 
 ## Architecture and Slopbox interface
 
 The lexer validates words with the same quote scanner used at expansion time.
-The parser produces a command-list AST containing source spans. The evaluator
-expands those spans after parsing and passes the resulting argv to the process
-layer. The process layer handles `fork`, PATH search, `execve` and `waitpid`.
+The parser produces an AST of pipeline, command, argument and redirection spans.
+The evaluator expands those spans after parsing and passes argv to the process
+layer. The process layer handles PATH search, `execve` and child waiting. The
+pipeline layer uses `fork` and `pipe2` to set up concurrently running stages.
 Variable storage and terminal detection are separate. The same parser and
 evaluator serve `-c`, script files, and the prompt. New syntax extends that AST,
 and future `run()` calls should supply argv directly to the process layer.
@@ -104,7 +133,9 @@ by default. Use explicit JSON conversion in Slopsh; there is no shared ABI or
 Slopsh-specific protocol in Phase 1. See [D-023](DECISIONS.md#d-023--slopsh-phase-1-uses-freestanding-c-and-the-unix-process-interface)
 for the language choice.
 
-## Phase report
+## Implementation reports
+
+### Phase 1: minimal shell
 
 `make slopsh-test` covers words, parser errors, expansion, environment
 isolation, exit and signal status, inherited streams, script entry points, a
@@ -119,3 +150,18 @@ Warm medians (60 samples, including host process launch) were 0.170 ms for
 `-c ':'`, 0.370 ms for one Slopbox command, and 0.936 ms for the 1,000-line
 script. The waiting shell used 76 KiB RSS after one assignment and external
 command. `make check` and all seven `make run-tests` QEMU suites passed.
+
+### Phase 2 increment: text pipes and redirections
+
+The host tests exercise a pipeline larger than a pipe buffer, last-stage exit
+status, builtin isolation, redirect order and overrides, closed standard
+descriptors, and a descriptor limit that forces pipeline setup to fail before a
+stage can open a file. The QEMU smoke test composes Slopbox `printf`, `grep` and
+`cat`. `make slopsh-bench` adds a 4.25 MB `cat | wc` workload. See
+[D-024](DECISIONS.md#d-024--text-pipelines-start-concurrently-with-ordered-redirections)
+for the process and descriptor decisions.
+
+The 2026-12-03 benchmark measured 51,952 bytes of ELF, 0.181 ms median startup,
+0.389 ms for one Slopbox command, 1.122 ms for the 1,000-line script, 12.234 ms
+for the text pipeline, and 96 KiB RSS for the waiting shell. All 25 shell host
+tests, `make check` and all seven QEMU suites passed.

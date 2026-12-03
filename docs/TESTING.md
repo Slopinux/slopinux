@@ -73,14 +73,16 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
   inside QEMU.
 - `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build.
-- `make slopsh-test` (part of `make check`) — Phase 1 command-list syntax, word
-  expansion, process and environment behavior, POSIX subset comparisons using the
-  host's `/bin/sh`, generated malformed inputs and prompt recovery using a PTY.
-- `make slopsh-bench` — optional Phase 1 benchmark: host startup, a Slopbox command,
-  a 1,000-line script and RSS from `/proc/PID/smaps_rollup`.
+- `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
+  process and environment behavior, POSIX subset comparisons with the host's
+  `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
+  ordered fd redirections and descriptor exhaustion during pipeline setup.
+- `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
+  a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
   orphan, stop-timeout, oneshot start-timeout, busy-output drain and poweroff checks,
-  plus the Slopsh `-c` and kernel shebang tests against real Slopbox commands.
+  plus the Slopsh `-c`, kernel shebang and text pipeline tests against real
+  Slopbox commands.
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
   `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending; `scripts/run-qemu.sh`
   accepts `EXPECT=poweroff|reboot` and records it in the report.

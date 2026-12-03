@@ -1,6 +1,7 @@
 #include "shell.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -48,24 +49,20 @@ static int exec_command(char **argv, const char *path)
     }
 }
 
-int sh_run(char **argv, const char *path)
+int sh_exec(char **argv, const char *path)
 {
     if (argv[0][0] == '\0') {
         (void)fputs("slopsh: empty command name\n", stderr);
         return 127;
     }
 
-    pid_t pid = fork();
-    if (pid < 0) {
-        (void)fprintf(stderr, "slopsh: fork: %s\n", strerror(errno));
-        return 1;
-    }
-    if (pid == 0) {
-        int error = exec_command(argv, path);
-        (void)fprintf(stderr, "slopsh: %s: %s\n", argv[0], strerror(error));
-        _exit(missing(error) ? 127 : 126);
-    }
+    int error = exec_command(argv, path);
+    (void)fprintf(stderr, "slopsh: %s: %s\n", argv[0], strerror(error));
+    return missing(error) ? 127 : 126;
+}
 
+int sh_wait(pid_t pid)
+{
     int status;
     pid_t waited;
     do {
@@ -78,4 +75,65 @@ int sh_run(char **argv, const char *path)
     if (WIFEXITED(status))
         return WEXITSTATUS(status);
     return 128 + WTERMSIG(status);
+}
+
+int sh_close(int fd)
+{
+    if (close(fd) == 0)
+        return 0;
+    int error = errno;
+    (void)fprintf(stderr, "slopsh: close %d: %s\n", fd, strerror(error));
+    errno = error;
+    return -1;
+}
+
+/* Takes ownership of fd on entry, including on failure. */
+int sh_move_fd(int fd, int minimum)
+{
+    if (fd >= minimum)
+        return fd;
+    int moved = fcntl(fd, F_DUPFD_CLOEXEC, minimum);
+    int saved = errno;
+    if (sh_close(fd) < 0 && moved >= 0) {
+        saved = errno;
+        (void)sh_close(moved);
+        moved = -1;
+    }
+    errno = saved;
+    return moved;
+}
+
+int sh_pipe(int pipefd[2])
+{
+    if (pipe2(pipefd, O_CLOEXEC) < 0)
+        return -1;
+    pipefd[0] = sh_move_fd(pipefd[0], 3);
+    if (pipefd[0] < 0) {
+        int error = errno;
+        (void)sh_close(pipefd[1]);
+        errno = error;
+        return -1;
+    }
+    pipefd[1] = sh_move_fd(pipefd[1], 3);
+    if (pipefd[1] < 0) {
+        int error = errno;
+        (void)sh_close(pipefd[0]);
+        errno = error;
+        return -1;
+    }
+    return 0;
+}
+
+int sh_dup(int from, int to)
+{
+    int result;
+    do {
+        if (from == to)
+            result = fcntl(from, F_SETFD, 0);
+        else
+            result = dup2(from, to);
+    } while (result < 0 && errno == EINTR);
+    if (from == to && result == 0)
+        return to;
+    return result;
 }

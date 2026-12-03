@@ -1,0 +1,111 @@
+#include "shell.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+static void connect_pipeline(int input_fd, const int output[2])
+{
+    if ((input_fd >= 0 && sh_dup(input_fd, 0) < 0) ||
+        (output[1] >= 0 && sh_dup(output[1], 1) < 0)) {
+        (void)fprintf(stderr, "slopsh: connect pipe: %s\n", strerror(errno));
+        _exit(1);
+    }
+    if ((input_fd >= 0 && sh_close(input_fd) < 0) ||
+        (output[0] >= 0 && sh_close(output[0]) < 0) ||
+        (output[1] >= 0 && sh_close(output[1]) < 0))
+        _exit(1);
+}
+
+static void await_start(const int gate[2])
+{
+    char start;
+    ssize_t result;
+
+    if (sh_close(gate[1]) < 0)
+        _exit(1);
+    do {
+        result = read(gate[0], &start, 1);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0)
+        (void)fprintf(stderr, "slopsh: read pipeline start: %s\n", strerror(errno));
+    if (sh_close(gate[0]) < 0 || result != 1)
+        _exit(1);
+}
+
+/* A byte per stage releases the entire pipeline atomically (fits in PIPE_BUF).
+ * Leaving the parent's read end open through the write avoids SIGPIPE here. */
+static int release_pipeline(int fd, size_t count)
+{
+    static const char start[SH_WORDS_MAX] = {0};
+    ssize_t result;
+    do {
+        result = write(fd, start, count);
+    } while (result < 0 && errno == EINTR);
+    if (result == (ssize_t)count)
+        return 0;
+    (void)fprintf(stderr, "slopsh: start pipeline: %s\n",
+                  result < 0 ? strerror(errno) : "short write");
+    return -1;
+}
+
+int sh_execute_pipeline(struct sh_state *shell, const struct sh_list *list,
+                        const struct sh_pipeline *pipeline, char *arguments)
+{
+    const struct sh_command *commands = list->commands + pipeline->first_command;
+    if (pipeline->command_count == 1)
+        return sh_execute_command(shell, list, commands, arguments, 0);
+
+    int gate[2];
+    if (sh_pipe(gate) < 0) {
+        (void)fprintf(stderr, "slopsh: pipeline start pipe: %s\n", strerror(errno));
+        return 1;
+    }
+    pid_t children[SH_WORDS_MAX];
+    size_t started = 0;
+    int input_fd = -1;
+    int failed = 0;
+
+    for (size_t i = 0; i < pipeline->command_count; i++) {
+        int output[2] = {-1, -1};
+        if (i + 1 < pipeline->command_count && sh_pipe(output) < 0) {
+            (void)fprintf(stderr, "slopsh: pipe: %s\n", strerror(errno));
+            failed = 1;
+            break;
+        }
+        pid_t pid = fork();
+        if (pid == 0) {
+            await_start(gate);
+            connect_pipeline(input_fd, output);
+            _exit(sh_execute_command(shell, list, &commands[i], arguments, 1));
+        }
+        if (pid < 0) {
+            (void)fprintf(stderr, "slopsh: fork: %s\n", strerror(errno));
+            failed = 1;
+        } else {
+            children[started++] = pid;
+        }
+        if (input_fd >= 0 && sh_close(input_fd) < 0)
+            failed = 1;
+        input_fd = output[0];
+        if (output[1] >= 0 && sh_close(output[1]) < 0)
+            failed = 1;
+        if (failed)
+            break;
+    }
+
+    if (input_fd >= 0 && sh_close(input_fd) < 0)
+        failed = 1;
+    if (!failed && release_pipeline(gate[1], started) < 0)
+        failed = 1;
+    /* On setup failure, the children see EOF and exit before running commands. */
+    if (sh_close(gate[1]) < 0)
+        failed = 1;
+    if (sh_close(gate[0]) < 0)
+        failed = 1;
+    int status = 0;
+    for (size_t i = 0; i < started; i++)
+        status = sh_wait(children[i]);
+    return failed ? 1 : status;
+}

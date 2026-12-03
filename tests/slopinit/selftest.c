@@ -326,6 +326,11 @@ static void test_slopsh(void)
               contains(output, "SLOPSH_SMOKE=hello from Slopsh\n") &&
               !contains(output, "greeting="),
           "Slopsh shebang, positional argument, local assignment and export");
+    check(run("/bin/slopsh", "-c",
+              "printf 'one\\ntwo\\n' | grep -F two >/tmp/slopsh-pipe;"
+              " printf 'three\\n' >>/tmp/slopsh-pipe; cat </tmp/slopsh-pipe",
+              output, sizeof output) == 0 && strcmp(output, "two\nthree\n") == 0,
+          "Slopsh pipes Slopbox commands and redirects input, output and append");
 }
 
 static void test_service_lifecycle(void)

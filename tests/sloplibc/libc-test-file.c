@@ -130,6 +130,13 @@ static void test_fcntl(void)
     if (copy >= 0)
         expect(close(copy) == 0, "close the F_DUPFD copy");
 
+    copy = fcntl(fd, F_DUPFD_CLOEXEC, 10);
+    expect(copy >= 10, "fcntl F_DUPFD_CLOEXEC observes the minimum");
+    if (copy >= 0) {
+        expect(fcntl(copy, F_GETFD) == FD_CLOEXEC, "F_DUPFD_CLOEXEC sets FD_CLOEXEC");
+        expect(close(copy) == 0, "close the F_DUPFD_CLOEXEC copy");
+    }
+
     errno = 0;
     expect(fcntl(fd, 999, 0) == -1, "fcntl rejects an unknown command");
     expect(errno == EINVAL, "an unknown fcntl command sets EINVAL");
