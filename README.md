@@ -15,29 +15,33 @@ and documentation.
 
 ## Status
 
-**Stages 1 and 2 complete** (Stage 2 pending the owner's merge of its last pull request).
-sloplibc, the from-scratch C library, has startup code, syscall wrappers, memory, strings,
-stdio with exact floating-point printf, environment, time zones and maths with error below
-1 ulp in `float`, `double` and `long double`. `make` builds slophello on it; `make initramfs` packs it as
-`/init`, and `make run-test` boots it in QEMU, checks the serial banner and a clean
-power-off. There is no init, shell or coreutils yet. See [`docs/STATUS.md`](docs/STATUS.md)
-for the real, per-component state.
+**Stages 1–3 are implemented and system-tested.** sloplibc has startup code, syscall
+wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
+the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
+`long double`. `make` builds sloplibc, slophello, slopinit, `slopctl` and the journal
+(`sloplogd`, `sloplog`). `make run` boots slopinit as PID 1 in QEMU: it mounts `/proc`,
+`/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
+`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot` and
+`sloplog [-u NAME] [-n N] [-f]`. There is no shell or coreutils yet. See
+[`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
 
 ## Building and running
 
-Requires an x86_64 Linux host with GCC, GNU binutils, make, Python 3, cpio and QEMU; exact
-versions are in [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
+Requires an x86_64 Linux host with GCC, GNU binutils, make, Python 3, cpio (for
+`analyze-test`) and QEMU; exact versions are in
+[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
 
 ```
 make check-env   # verify the build host; name every missing required tool
 make             # build and audit every runtime binary
-make check       # host tests (incl. debug allocator, UBSan traps), static analysis, initramfs
-                 # contents, audit self-tests, reproducibility
-make initramfs   # build/slopinux-initramfs.cpio with slophello as /init
-make run-test    # boot it in QEMU, verify banner and power-off, write a report
-make run-test-libc  # boot the sloplibc test suite as /init in QEMU
-make run-tests   # every QEMU suite
-make run         # interactive QEMU serial console
+make check       # host tests (incl. debug allocator, UBSan traps, slopinit units,
+                 # sloplogd), static analysis, initramfs contents, audit, reproducibility
+make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
+make run         # boot the Stage 3 image in QEMU (serial console)
+make run-test-slopinit   # boot slopinit, run all service/journal/shutdown checks
+make run-tests   # every QEMU suite (slophello, libc, slopinit poweroff/reboot/signals)
+make run-test    # Stage 1 slophello regression boot
+make run-slophello       # interactive Stage 1 image
 make clean
 ```
 
@@ -45,12 +49,13 @@ The kernel image defaults to the build host's `/boot/vmlinuz-linux-zen` (D-010);
 it with `make run-tests KERNEL=/path/to/vmlinuz`. Each QEMU report records the kernel
 version that booted.
 
-## Components (planned)
+## Components
 
 | Component | Role |
 |---|---|
 | sloplibc | Original C library and syscall layer |
-| slopinit | PID 1: mounts, service startup, supervision, shutdown |
+| slopinit | PID 1: mounts, service supervision, control socket, shutdown |
+| sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Core utilities (`ls`, `cat`, `cp`, `grep`, `ps`, `mount`, …) |
 | slopshell | Interactive shell with pipes, redirection, job control, scripting |
 | sloppkg | Package manager for `.slpkg` packages |

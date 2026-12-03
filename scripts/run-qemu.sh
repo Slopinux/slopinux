@@ -26,6 +26,7 @@ INITRAMFS=${INITRAMFS:-$BUILD/slopinux-initramfs.cpio}
 TIMEOUT=${TIMEOUT:-60}
 LABEL=${LABEL:-QEMU boot}
 BANNER=${BANNER:-'Slopinux slophello: boot ok'}
+EXPECT=${EXPECT:-poweroff}
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 log="$BUILD/logs/qemu-$mode-$stamp.log"
@@ -141,12 +142,21 @@ else
     elif [ "$panic_lines" -ne 0 ]; then
         result=FAIL
         reason="serial log contains a kernel panic"
-    elif [ "$powerdown_lines" -eq 0 ]; then
+    elif [ "$EXPECT" != poweroff ] && [ "$EXPECT" != reboot ]; then
+        result=FAIL
+        reason="EXPECT must be poweroff or reboot, got '$EXPECT'"
+    elif [ "$EXPECT" = poweroff ] && [ "$powerdown_lines" -eq 0 ]; then
         result=FAIL
         reason="serial log does not show 'reboot: Power down'"
-    elif [ "$restart_lines" -ne 0 ]; then
+    elif [ "$EXPECT" = poweroff ] && [ "$restart_lines" -ne 0 ]; then
         result=FAIL
         reason="serial log shows a reboot instead of a power-off"
+    elif [ "$EXPECT" = reboot ] && [ "$restart_lines" -eq 0 ]; then
+        result=FAIL
+        reason="serial log does not show 'reboot: Restarting system'"
+    elif [ "$EXPECT" = reboot ] && [ "$powerdown_lines" -ne 0 ]; then
+        result=FAIL
+        reason="serial log shows a power-off instead of a reboot"
     fi
 fi
 
@@ -157,6 +167,7 @@ fi
     echo "kernel version: $kernel_version"
     echo "initramfs: $INITRAMFS"
     echo "expected banner: $BANNER"
+    echo "expected outcome: $EXPECT"
     echo "timeout: ${TIMEOUT}s"
     echo "qemu exit: $qemu_status"
     echo "banner lines: $banner_lines"
@@ -169,7 +180,7 @@ fi
 } >"$report"
 
 if [ "$result" = PASS ]; then
-    echo "$LABEL: PASS (banner printed, VM powered off, no panic); log: $log"
+    echo "$LABEL: PASS (banner printed, VM ended as expected: $EXPECT, no panic); log: $log"
     exit 0
 fi
 echo "$LABEL: FAIL: $reason; report: $report" >&2

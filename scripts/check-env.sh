@@ -105,7 +105,7 @@ report objdump  yes "ELF audit"       || true
 report nm       yes "ELF audit"       || true
 report git      yes "version control" || true
 report qemu-system-x86_64 yes "Stage 1 boot tests" || true
-report cpio     yes "Stage 1 initramfs"            || true
+report cpio     yes "analyze-test tree copy"       || true
 check_group "shell utilities" env grep timeout find sort cmp sed tee date cp chmod head realpath || true
 check_static_file crt1.o              || true
 check_static_file libgcc.a            || true

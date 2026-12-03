@@ -10,7 +10,7 @@ The archive is deterministic: entries are sorted bytewise, inode numbers are ass
 that order, uid/gid are 0 and every mtime is SOURCE_DATE_EPOCH (default 0). A device node
 can be added without creating one on the build host with --device; PATH is relative to
 ROOT and its parent directory must already exist in the tree. Symlinks are stored as
-links, never followed. ARCHITECTURE.md §8 and DECISIONS.md D-019 describe the format.
+links, never followed. ARCHITECTURE.md §8 and DECISIONS.md D-020 describe the format.
 """
 
 import os
@@ -39,10 +39,6 @@ def u32(value):
 
 def cstr(name):
     return name.encode("utf-8") + b"\0"
-
-
-def pad4(data):
-    return data + b"\0" * (-len(data) % 4)
 
 
 def archive_path(name):
@@ -190,8 +186,10 @@ def write_archive(entries, archive, epoch):
     for ino, entry in enumerate(entries, start=1):
         header, name, data = write_header(entry, ino)
         out += header
-        out += pad4(name)
-        out += pad4(data)
+        out += name
+        out += b"\0" * (-len(out) % 4)
+        out += data
+        out += b"\0" * (-len(out) % 4)
     trailer = {
         "name": TRAILER.decode("ascii"),
         "mode": 0,
@@ -202,7 +200,10 @@ def write_archive(entries, archive, epoch):
         "mtime": epoch,
     }
     header, name, data = write_header(trailer, len(entries) + 1)
-    out += header + pad4(name) + pad4(data)
+    out += header + name
+    out += b"\0" * (-len(out) % 4)
+    out += data
+    out += b"\0" * (-len(out) % 4)
     out += b"\0" * (-len(out) % BLOCK)
     tmp = archive + f".tmp.{os.getpid()}"
     try:
@@ -238,11 +239,13 @@ def iter_archive(archive):
         if raw_name[-1:] != b"\0" or b"\0" in raw_name[:-1]:
             raise FormatError("bad name")
         name = raw_name[:-1].decode("utf-8", "surrogateescape")
-        pos += (namesize + 3) & ~3
+        pos += namesize
+        pos = (pos + 3) & ~3
         if pos + size > len(data):
             raise FormatError("truncated data")
         payload = data[pos : pos + size]
-        pos += (size + 3) & ~3
+        pos += size
+        pos = (pos + 3) & ~3
         if name == TRAILER.decode("ascii"):
             break
         if name == "" or archive_path(name) is None:

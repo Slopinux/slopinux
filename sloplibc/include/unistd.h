@@ -29,7 +29,7 @@ ssize_t readlink(const char *path, char *buf, size_t bufsiz);
 mode_t umask(mode_t mask);
 void sync(void);
 
-/* Process control (D-018). execve does not search PATH; use an absolute path. */
+/* Process control (D-019). execve does not search PATH; use an absolute path. */
 pid_t fork(void);
 int execve(const char *path, char *const argv[], char *const envp[]);
 int dup2(int oldfd, int newfd);

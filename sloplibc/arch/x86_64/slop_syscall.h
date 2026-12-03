@@ -40,12 +40,14 @@
 #define SLOP_SYS_wait4      61L
 #define SLOP_SYS_kill       62L
 #define SLOP_SYS_uname      63L
+#define SLOP_SYS_fcntl      72L
 #define SLOP_SYS_chdir      80L
 #define SLOP_SYS_mkdir      83L
 #define SLOP_SYS_rmdir      84L
 #define SLOP_SYS_unlink     87L
 #define SLOP_SYS_symlink    88L
 #define SLOP_SYS_readlink   89L
+#define SLOP_SYS_chmod      90L
 #define SLOP_SYS_umask      95L
 #define SLOP_SYS_setpgid    109L
 #define SLOP_SYS_setsid     112L

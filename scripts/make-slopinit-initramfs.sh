@@ -1,0 +1,81 @@
+#!/bin/sh
+# Build the Stage 3 test initramfs: slopinit as /init, its tools, test services, units
+# and a real /dev/console device node (the node is written by mkcpio, not created on
+# the build host).
+#
+# Usage: make-slopinit-initramfs.sh <bin-dir> <config-dir> <archive> <rootfs-workdir>
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root" || exit 1
+
+if [ $# -ne 4 ]; then
+    echo "usage: $0 BIN_DIR CONFIG_DIR ARCHIVE ROOTFS" >&2
+    exit 2
+fi
+
+bin=$1
+config=$2
+archive=$3
+rootfs=$4
+python=${PYTHON:-python3}
+
+case "$rootfs" in
+    ""|"/"|"."|"..")
+        echo "make-slopinit-initramfs: refusing unsafe rootfs path: '$rootfs'" >&2
+        exit 2
+        ;;
+esac
+
+build_dir=$(realpath -m "$root/build")
+rootfs_abs=$(realpath -m "$rootfs")
+case "$rootfs_abs" in
+    "$build_dir"/?*) ;;
+    *)
+        echo "make-slopinit-initramfs: rootfs must be under $build_dir: '$rootfs'" >&2
+        exit 2
+        ;;
+esac
+rootfs=$rootfs_abs
+
+for file in slopinit slopctl sloplogd sloplog slopinit-selftest slopinit-test-service; do
+    if [ ! -f "$bin/$file" ]; then
+        echo "make-slopinit-initramfs: missing binary: $bin/$file" >&2
+        exit 2
+    fi
+done
+if [ ! -d "$config/available" ] || [ ! -d "$config/enabled" ]; then
+    echo "make-slopinit-initramfs: missing unit directories under $config" >&2
+    exit 2
+fi
+
+work="$archive.tmp.$$"
+trap 'rm -f "$work"' 0
+
+rm -rf "$rootfs"
+mkdir -p "$rootfs/bin" "$rootfs/etc/slop/services" "$rootfs/proc" \
+    "$rootfs/sys" "$rootfs/dev" "$rootfs/run" "$rootfs/tmp"
+cp "$bin/slopinit" "$rootfs/init"
+for file in slopctl sloplogd sloplog slopinit-selftest slopinit-test-service; do
+    cp "$bin/$file" "$rootfs/bin/$file"
+done
+cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"
+
+mode=${SLOPINIT_SELFTEST_MODE:-}
+if [ -n "$mode" ]; then
+    printf '%s\n' "$mode" >"$rootfs/etc/slop/selftest-mode"
+    chmod 0644 "$rootfs/etc/slop/selftest-mode"
+fi
+
+chmod 0755 "$rootfs" "$rootfs/bin" "$rootfs/etc" "$rootfs/etc/slop" \
+    "$rootfs/etc/slop/services" "$rootfs/proc" "$rootfs/sys" "$rootfs/dev" \
+    "$rootfs/run" "$rootfs/init"
+chmod 1777 "$rootfs/tmp"
+chmod 0755 "$rootfs/bin/"*
+chmod 0644 "$rootfs/etc/slop/services/available/"*.conf
+find "$rootfs" -exec touch -h -d "@${SOURCE_DATE_EPOCH:-0}" {} +
+
+$python "$root/scripts/mkcpio.py" "$rootfs" "$work" \
+    --device dev/console:600:5:1
+mv "$work" "$archive"
+trap - 0

@@ -1,5 +1,5 @@
 /*
- * Process control tests (D-018): fork, pipes, waitpid/wait4, execve failure, kill,
+ * Process control tests (D-019): fork, pipes, waitpid/wait4, execve failure, kill,
  * dup2, setsid and process groups. The success path of execve is exercised by
  * slopinit's QEMU tests, where real service binaries exist.
  */
@@ -23,9 +23,11 @@ static void test_fork_wait(void)
 
     fds[0] = -1;
     fds[1] = -1;
-    expect(pipe2(fds, 0) == 0, "pipe2 creates a pipe");
-    if (fds[0] < 0)
+    if (pipe2(fds, 0) != 0) {
+        expect(0, "pipe2 creates a pipe");
         return;
+    }
+    expect(1, "pipe2 creates a pipe");
 
     pid = fork();
     expect(pid >= 0, "fork returns a pid");
@@ -107,9 +109,11 @@ static void test_dup2_and_setsid(void)
 
     fds[0] = -1;
     fds[1] = -1;
-    expect(pipe(fds) == 0, "pipe creates a pipe");
-    if (fds[0] < 0)
+    if (pipe(fds) != 0) {
+        expect(0, "pipe creates a pipe");
         return;
+    }
+    expect(1, "pipe creates a pipe");
 
     pid = fork();
     expect(pid >= 0, "fork for dup2/setsid");
@@ -117,8 +121,12 @@ static void test_dup2_and_setsid(void)
         child_result = (long)setsid();
         (void)write(fds[1], &child_result, sizeof child_result);
         if (child_result > 0) {
-            if (dup2(fds[1], 1) == 1)
-                (void)write(1, "d", 1);
+            int copy = dup2(fds[1], 10);
+
+            if (copy == 10) {
+                (void)write(copy, "d", 1);
+                (void)close(copy);
+            }
         }
         _exit(0);
     }
@@ -142,9 +150,13 @@ static void test_dup2_and_setsid(void)
     expect(WIFEXITED(status) && WEXITSTATUS(status) == 0,
            "the dup2 child exited successfully");
 
+    /* The bad descriptor is the point of this check; -fanalyzer flags it by design. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wanalyzer-fd-use-without-check"
     errno = 0;
     expect(dup2(-1, 1) == -1, "dup2 with a bad source fails");
     expect(errno == EBADF, "dup2 with a bad source sets EBADF");
+#pragma GCC diagnostic pop
 }
 
 void test_process(void)

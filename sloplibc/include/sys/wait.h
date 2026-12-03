@@ -3,7 +3,7 @@
 
 #include <sys/types.h>
 
-/* waitpid(2) options and status decoding (wait(2), D-018). */
+/* waitpid(2) options and status decoding (wait(2), D-019). */
 #define WNOHANG    1
 #define WUNTRACED  2
 #define WCONTINUED 8

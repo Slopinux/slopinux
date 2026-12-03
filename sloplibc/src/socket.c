@@ -1,5 +1,5 @@
 /*
- * Unix-domain sockets and poll(2) for slopinit's control and journal channels (D-018).
+ * Unix-domain sockets and poll(2) for slopinit's control and journal channels (D-019).
  * Thin wrappers over the x86_64 socket syscalls; no address-family abstraction.
  */
 

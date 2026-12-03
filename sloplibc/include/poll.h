@@ -1,7 +1,7 @@
 #ifndef SLOP_POLL_H
 #define SLOP_POLL_H
 
-/* poll(2) event flags (poll(2); D-018). */
+/* poll(2) event flags (poll(2); D-019). */
 #define POLLIN   0x001
 #define POLLPRI  0x002
 #define POLLOUT  0x004

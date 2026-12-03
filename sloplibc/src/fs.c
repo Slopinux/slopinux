@@ -1,5 +1,5 @@
 /*
- * Filesystem and mount operations used by PID 1 (D-018): chdir, mkdir, mknod,
+ * Filesystem and mount operations used by PID 1 (D-019): chdir, mkdir, mknod,
  * symlinks, readlink, umask, sync, mount and umount2.
  */
 
@@ -39,6 +39,11 @@ int mknod(const char *path, mode_t mode, dev_t dev)
 {
     return (int)result(slop_syscall3(SLOP_SYS_mknod, (long)path, (long)mode,
                                     (long)dev));
+}
+
+int chmod(const char *path, mode_t mode)
+{
+    return (int)result(slop_syscall2(SLOP_SYS_chmod, (long)path, (long)mode));
 }
 
 int symlink(const char *target, const char *linkpath)

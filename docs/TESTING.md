@@ -36,7 +36,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   proves the traps work: eight kinds of undefined behaviour, plus one overflow inside
   sloplibc's `abs`, must each end with SIGILL. It also requires traps in both UBSan
   libraries, a UBSan library in every UBSan binary's linker map, and no sanitizer runtime
-  symbol. `scripts/tests/libc-test.sh` runs each case
+  symbol. Stage 3 adds `slopinit-test-run` (unit parser/dependency order),
+  `sloplog-test` (journal daemon/client on the host), `slopinit-initramfs-test` (entries,
+  modes, symlinks, `/dev/console`) and `mkcpio-test` (the newc writer).
+  `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
   kills any run that exceeds 60 s. It also runs host-only modes for `exit`/`atexit` and
@@ -61,8 +64,13 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
   inside QEMU.
 - `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build.
+- `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
+  orphan, stop-timeout and poweroff checks.
+- `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
+  `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending; `scripts/run-qemu.sh`
+  accepts `EXPECT=poweroff|reboot` and records it in the report.
 - `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
-  `run-test-libc-ubsan`, and future ones);
+  `run-test-libc-ubsan`, the four slopinit suites, and future ones);
   it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not

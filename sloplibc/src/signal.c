@@ -1,5 +1,5 @@
 /*
- * Signal masks and signalfd (signal(7), signalfd(2)), D-018. Slopinux blocks the
+ * Signal masks and signalfd (signal(7), signalfd(2)), D-019. Slopinux blocks the
  * signals it cares about and reads them from a file descriptor instead of installing
  * asynchronous handlers.
  */

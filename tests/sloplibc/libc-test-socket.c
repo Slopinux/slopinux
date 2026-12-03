@@ -1,5 +1,5 @@
 /*
- * Unix socket and poll tests (D-018). Uses abstract-free paths in the current
+ * Unix socket and poll tests (D-019). Uses abstract-free paths in the current
  * directory; the host script runs the suite in a fresh directory under build/ and the
  * QEMU image's root is writable.
  */
@@ -82,9 +82,18 @@ static void test_named_socket(void)
     if (server < 0)
         return;
     fill_un(&addr, SOCK_PATH);
-    expect(bind(server, (struct sockaddr *)&addr, un_len(SOCK_PATH)) == 0,
-           "bind creates the socket path");
-    expect(listen(server, 4) == 0, "listen starts the backlog");
+    if (bind(server, (struct sockaddr *)&addr, un_len(SOCK_PATH)) != 0) {
+        expect(0, "bind creates the socket path");
+        (void)close(server);
+        return;
+    }
+    expect(1, "bind creates the socket path");
+    if (listen(server, 4) != 0) {
+        expect(0, "listen starts the backlog");
+        (void)close(server);
+        return;
+    }
+    expect(1, "listen starts the backlog");
 
     extra = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     expect(extra >= 0, "socket creates a second socket");

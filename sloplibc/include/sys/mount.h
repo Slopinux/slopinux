@@ -1,7 +1,7 @@
 #ifndef SLOP_SYS_MOUNT_H
 #define SLOP_SYS_MOUNT_H
 
-/* Mount flags and operations (mount(2), umount(2); D-006, D-018). */
+/* Mount flags and operations (mount(2), umount(2); D-006, D-019). */
 #define MS_RDONLY      1UL
 #define MS_NOSUID      2UL
 #define MS_NODEV       4UL

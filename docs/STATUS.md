@@ -7,17 +7,20 @@ complete, including #8, D-018; Stage 1 complete 2026-12-01).
 **Builds:** `make check` ok 2026-12-03 (environment, slophello, libc test suite with the
 default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes, maths constants regenerated and compared,
-initramfs, reproducibility, allocator debug mode, `-fanalyzer`, ELF audit and its
-self-tests). **Boots:** `make run-tests` PASS 2026-12-03 with `/boot/vmlinuz-linux-zen`
-(7.3.6-zen1-2-zen) — slophello, the libc test suite and
-its UBSan trap build each run as `/init`, print on `ttyS0`, power the VM off via
-`reboot(2)`, with no kernel panic.
+initramfs and its newc/symlink/device checks, reproducibility, allocator debug mode,
+`-fanalyzer`, ELF audit and its self-tests, the slopinit unit parser, sloplogd/sloplog
+host tests). **Boots:** `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`
+PASS 2026-12-03 — slophello, the libc test suite, its UBSan trap build and four slopinit
+images (normal poweroff, `slopctl reboot`, SIGTERM poweroff, SIGINT reboot) each run as
+`/init`, print on `ttyS0`, end the VM through `reboot(2)`, with no kernel panic. The
+slopinit suite exercises mounts, console, environment, service ordering, restart,
+stop timeout, `slopctl`, enable/disable, the journal, orphan reaping and shutdown.
 
 ## In progress
 
 | Agent / model | Since | Task |
 |---|---|---|
-| DeepSeek V4.1 Flash 1017 | 2026-12-03 | Stage 3 #1: sloplibc process, signal, filesystem, socket and poll APIs |
+| — | — | — |
 
 ## Components
 
@@ -25,11 +28,12 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 
 | Component | State | Implemented | Missing | Builds | Tests | Known problems | Next task |
 |---|---|---|---|---|---|---|---|
-| build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `libc-test-debug`, `malloc-debug`, `malloc-debug-run`, `libc-test-ubsan`, `libc-test-ubsan-debug`, `malloc-debug-ubsan`, `ubsan-trap`, `ubsan-trap-run`, `libc-test-ubsan-initramfs`, `run-test-libc-ubsan`, `run-qemu-test`, `math-consts-check`, `analyze`, `analyze-test`, `initramfs`, `libc-test-initramfs`, `run`, `run-test`, `run-test-libc`, `run-tests`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 9) | n/a | ok 2026-12-03 (`make check`; all three initramfs archives, libc-test/libc-test-debug/libc-test-ubsan/libc-test-ubsan-debug/malloc-debug/malloc-debug-ubsan/ubsan-trap compared and reproduced; missing-tool paths exit 1) | kernel default is Arch `linux-zen` specific (`KERNEL=` elsewhere, D-010) | keep audit coverage |
-| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; audits slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap and the probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-03 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
-| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; file wrappers (`open` `read` `close` `lseek` `unlink` `stat` `fstat` `lstat`); stdio streams and the printf family (integers, strings, pointers, exact floating point; D-015) with flush after `main`; environment (`getenv` `setenv` `unsetenv`), `exit`/`atexit`/`abort`, exact maths basics and integer arithmetic, transcendental maths in `float`/`double`/`long double` with error below 1 ulp (`exp exp2 expm1 log log2 log10 log1p pow sin cos tan asin acos atan atan2 sinh cosh tanh hypot cbrt` and the exact helpers `frexp ldexp scalbn modf`; D-018), `<time.h>` with time zones (POSIX TZ strings and TZif files; D-016); `memcpy`/`memmove`/`memset`/`memcmp`; string functions (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr` `strstr` `strtok`); `<ctype.h>` (C locale, D-014); `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing) with an opt-in debug mode (canaries from the requested size, poison, double-free/realloc-freed detection); `errno` with the values these functions report; `stddef`/`stdarg`/`errno`/`stdlib`/`string`/`ctype`/`stdio`/`fcntl`/`unistd`/`math`/`time`/`sys/types`/`sys/stat`/`sys/reboot` headers | other C17 maths functions (`erf`, `tgamma`, `asinh`, `fma`, …) and `float`/`long double` variants of the D-016 basics (outside the agreed scope, D-018) | ok 2026-12-03 | `libc-test` checks startup/envp/auxv, syscalls, memory functions, string functions, ctype (every value from EOF to 255 against reference lists), file wrappers, printf formatting (10,561 generated floating-point cases), stdio streams, environment, maths (5,282 generated cases for the D-016 basics; 16,962 for the D-018 functions in all three types, each result one of the two neighbours of a high-precision oracle's value), time (gmtime, strftime, localtime and mktime against 24 zones, hostile and fuzzed TZif files) and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and in QEMU; `libc-test-debug` runs the same suite against the debug allocator; `libc-test-ubsan` and `libc-test-ubsan-debug` run it with sloplibc and the tests built with UBSan traps (D-017; default allocator on the host and in QEMU, debug allocator on the host), with no trap hit; `ubsan-trap` proves eight kinds of undefined behaviour trap with SIGILL, including one inside sloplibc; `malloc-debug` proves canary overflow (including alignment slack), double free, write-after-free and realloc-after-free detection; the script also feeds a fixed stdin, compares stdout byte for byte, checks stderr is unbuffered, runs exit/atexit and abort (normal, blocked, ignored SIGABRT) modes and times out a hung run; the low-RLIMIT_AS cases, `/dev/full`, `/proc` symlink and `O_CLOEXEC` checks are host-only; `make analyze` covers all C sources and both allocator builds | default build has no canaries (debug mode is opt-in); no thread safety (`strtok`, stdio, the environment and time zones keep static state); `EINTR` paths untested until signals exist; the error tests' deliberate fd misuse is exempt from three `-fanalyzer` fd checks (`DELIBERATE_FD_MISUSE_BEGIN/END` in `libc-test-file.c`); the D-018 maths functions take about 0.6–1.4 µs per call (extended-pair arithmetic) | added as later components need them |
+| build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `libc-test-debug`, `malloc-debug`, `malloc-debug-run`, `libc-test-ubsan`, `libc-test-ubsan-debug`, `malloc-debug-ubsan`, `ubsan-trap`, `ubsan-trap-run`, `libc-test-ubsan-initramfs`, `run-test-libc-ubsan`, `run-qemu-test`, `math-consts-check`, `analyze`, `analyze-test`, `mkcpio-test`, `slopinit`, `slopctl`, `sloplogd`, `sloplog`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `slopinit-initramfs[-test]`, `slopinit-reboot/sigterm/sigint-initramfs`, `slopinit-test-run`, `sloplog-test`, `initramfs`, `libc-test-initramfs`, `run`, `run-slophello`, `run-test`, `run-test-libc`, `run-test-slopinit[-reboot|-sigterm|-sigint]`, `run-tests`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 9) | n/a | ok 2026-12-03 (`make check`; seven initramfs archives and every test binary compared and reproduced; missing-tool paths exit 1) | kernel default is Arch `linux-zen` specific (`KERNEL=` elsewhere, D-010) | keep audit coverage |
+| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; audits slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, slopinit-test, slopinit-selftest, slopinit-test-service and the probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-03 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
+| sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; process control (`fork` `execve` `waitpid` `wait4` `dup2` `pipe` `pipe2` `setsid` `setpgid`), signals (`sigemptyset` `sigfillset` `sigaddset` `sigdelset` `sigismember` `sigprocmask` `signalfd` `kill`), filesystem (`chdir` `mkdir` `rmdir` `mknod` `chmod` `symlink` `readlink` `umask` `sync` `mount` `umount2`), Unix sockets and `poll`, `opendir`/`readdir`/`closedir`; file wrappers (`open` `read` `close` `lseek` `unlink` `stat` `fstat` `lstat`); stdio streams and the printf family (integers, strings, pointers, exact floating point; D-015) with flush after `main`; environment (`getenv` `setenv` `unsetenv`), `exit`/`atexit`/`abort`, exact maths basics and integer arithmetic, transcendental maths in `float`/`double`/`long double` with error below 1 ulp (`exp exp2 expm1 log log2 log10 log1p pow sin cos tan asin acos atan atan2 sinh cosh tanh hypot cbrt` and the exact helpers `frexp ldexp scalbn modf`; D-018), `<time.h>` with time zones (POSIX TZ strings and TZif files; D-016); `memcpy`/`memmove`/`memset`/`memcmp`/`memchr`; string functions (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr` `strstr` `strtok` `strtok_r` `strdup`); `<ctype.h>` (C locale, D-014); `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing) with an opt-in debug mode (canaries from the requested size, poison, double-free/realloc-freed detection); `errno` with the values these functions report; `stddef`/`stdarg`/`errno`/`stdlib`/`string`/`ctype`/`stdio`/`fcntl`/`unistd`/`math`/`time`/`signal`/`poll`/`dirent`/`sys/types`/`sys/stat`/`sys/reboot`/`sys/wait`/`sys/signalfd`/`sys/socket`/`sys/un`/`sys/mount` headers | other C17 maths functions (`erf`, `tgamma`, `asinh`, `fma`, …) and `float`/`long double` variants of the D-016 basics (outside the agreed scope, D-018); `mount`/`umount2` are exercised only by slopinit in QEMU | ok 2026-12-03 | `libc-test` checks startup/envp/auxv, syscalls, memory functions, string functions, ctype (every value from EOF to 255 against reference lists), file wrappers, printf formatting (10,561 generated floating-point cases), stdio streams, environment, maths (5,282 generated cases for the D-016 basics; 16,962 for the D-018 functions in all three types), time (gmtime, strftime, localtime and mktime against 24 zones, hostile and fuzzed TZif files) and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and in QEMU; `libc-test-process`, `libc-test-signal`, `libc-test-socket` and `libc-test-fs` cover Stage 3's process, signal, Unix-socket, poll and filesystem additions on the host and in QEMU; `libc-test-debug` runs the same suite against the debug allocator; `libc-test-ubsan` and `libc-test-ubsan-debug` run it with sloplibc and the tests built with UBSan traps (D-017; default allocator on the host and in QEMU, debug allocator on the host), with no trap hit; `ubsan-trap` proves eight kinds of undefined behaviour trap with SIGILL, including one inside sloplibc; `malloc-debug` proves canary overflow (including alignment slack), double free, write-after-free and realloc-after-free detection; the script also feeds a fixed stdin, compares stdout byte for byte, checks stderr is unbuffered, runs exit/atexit and abort (normal, blocked, ignored SIGABRT) modes and times out a hung run; the low-RLIMIT_AS cases, `/dev/full`, `/proc` symlink and `O_CLOEXEC` checks are host-only; `make analyze` covers all C sources and both allocator builds | default build has no canaries (debug mode is opt-in); no thread safety (`strtok`, stdio, the environment and time zones keep static state); `EINTR` paths untested until signals exist; the error tests' deliberate fd misuse is exempt from three `-fanalyzer` fd checks (`DELIBERATE_FD_MISUSE_BEGIN/END` in `libc-test-file.c`); the D-018 maths functions take about 0.6–1.4 µs per call | added as later components need them |
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-02 | host exact-output/exit test ok; `make run-test` PASS 2026-12-02 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
-| slopinit | PLANNED | — | everything | — | — | — | Stage 3 |
+| slopinit | SYSTEM-TESTED | PID 1 mounts `/proc` `/sys` `/dev` `/run` `/tmp`, opens `/dev/console` for fds 0–2, sets `PATH`/`HOME`/`USER`/`SHELL`/`TERM`/`PWD`, blocks signals and reads them through `signalfd`, reaps children and orphans, loads `key = value` units from available/ and enabled/ symlinks, orders `after`/`requires`, starts `simple`/`oneshot` units, restarts per policy with backoff, stops process groups with SIGTERM then SIGKILL after `stop_timeout`, forwards stdout/stderr to sloplogd through a bounded non-blocking buffer, serves `/run/slop/control.sock` (`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot`), and powers off/reboots on command or SIGTERM/SIGINT | readiness notification (`READY=1`), socket activation, targets, reload, per-service users, persistent logs; runtime failure of a required unit does not stop dependents | ok 2026-12-03 (ELF audit) | `slopinit-test` 41 host checks; QEMU `run-test-slopinit` (poweroff), `-reboot`, `-sigterm`, `-sigint` all PASS 2026-12-03; report in `build/reports/` | root-only control/journal sockets; `oneshot` startup waits in PID 1; no cgroups; journal volatile | Stage 3 follow-ups: readiness, reload, fallback test without sloplogd |
+| sloplog | SYSTEM-TESTED | `sloplogd`: in-memory 256-entry ring, ingest/query Unix sockets mode 0600, service/stream/pid/timestamp records, filters by service, last N, sequence cursor and drop counter; `sloplog`: `-u`, `-n`, `-f` polling snapshots | persistent journal, `/dev/log`, kernel log capture, rate limiting, structured priorities | ok 2026-12-03 (ELF audit) | host `sloplog-test` 16 checks (filters, tail, follow, malformed record, ring eviction, no daemon); QEMU journal checks in `run-test-slopinit` | volatile ring; one ingest connection; query responses block the daemon while being written | Stage 6: persistence and `/dev/log` |
 | slopbox | PLANNED | — | everything | — | — | — | Stage 4 |
 | slopshell | PLANNED | — | everything | — | — | — | Stage 5 |
 | sloppkg | PLANNED | — | everything | — | — | — | Stage 7 |
@@ -52,7 +56,14 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | `write` | implemented | slophello banner tests, `libc-test` EBADF path |
 | `getpid` (`pid_t`) | implemented | slophello PID 1 power-off path, `libc-test` |
 | `_exit` | implemented | host exit-code tests |
-| `slop_reboot` | implemented | `make run-test`, `make run-test-libc` power-off |
+| `slop_reboot` | implemented | `make run-test`, `make run-test-libc` and the four slopinit QEMU suites power off/reboot |
+| `fork` `execve` `waitpid` `wait4` `dup2` `pipe` `pipe2` `setsid` `setpgid` | implemented | `libc-test-process.c` (exit status, WNOHANG, SIGTERM, ECHILD, exec ENOENT, setsid, dup2 and pipe) on the host and in QEMU; slopinit execs every service in QEMU |
+| `sigemptyset` `sigfillset` `sigaddset` `sigdelset` `sigismember` `sigprocmask` `signalfd` `kill` | implemented | `libc-test-signal.c` (set membership, invalid signals, blocked SIGUSR1 through signalfd, poll, non-blocking read, EINVAL/ESRCH) on the host and in QEMU; SIGTERM/SIGINT tested by the slopinit QEMU suites |
+| `chdir` `mkdir` `rmdir` `mknod` `chmod` `symlink` `readlink` `umask` `sync` | implemented | `libc-test-fs.c` (directory lifecycle, umask, symlink follow/no-follow, readlink truncation, chmod, QEMU-only mknod, opendir/readdir) on the host and in QEMU |
+| `mount` `umount2` | implemented | slopinit mounts and unmounts `/proc` `/sys` `/dev` `/run` `/tmp` in every slopinit QEMU suite; no host test |
+| `socket` `socketpair` `bind` `listen` `accept` `accept4` `connect` `shutdown` `send` `recv` `poll` | implemented | `libc-test-socket.c` (pair I/O, poll, shutdown/EOF, named socket, EADDRINUSE, missing path) on the host and in QEMU; slopinit's control and journal sockets in QEMU |
+| `opendir` `readdir` `closedir` | implemented | `libc-test-fs.c` (listing, `.`/`..`, child type, ENOENT) on the host and in QEMU; used by slopinit to scan units |
+| `memchr` `strtok_r` `strdup` | implemented | `libc-test-string.c` (count limits, NUL, independent state, independent copy) on the host and in QEMU |
 | `environ` / auxv handoff | implemented | `libc-test` (controlled env on the host, kernel env as PID 1, AT_NULL/AT_PAGESZ) |
 | `memcpy` `memmove` `memset` `memcmp` | implemented | `libc-test` (overlap both ways, zero count, memcmp count limit and embedded NUL), host and QEMU |
 | `malloc` `calloc` `realloc` `free` | implemented | `libc-test` (split adjacency, odd-size alignment, forced move, shrink, zeroing, realloc preservation, coalescing, calloc overflow including a wrapping product, near-SIZE_MAX/PTRDIFF_MAX ENOMEM, limited-brk ENOMEM), host and QEMU; the low-RLIMIT_AS case is host-only |
@@ -130,6 +141,20 @@ Target list in `docs/ROADMAP.md` Stage 2.
 - [x] 5. a. UBSan trap build passes on the host and in QEMU (D-017); b. allocator debug
   mode detects overflow, double free and write after free (2026-12-02/03)
 - [x] 6. Stage 2 #7 resolved and recorded in D-010 (2026-12-03)
+## Stage 3 checklist (criteria in docs/ROADMAP.md)
+
+- [x] 1. sloplibc process, signal, filesystem, socket and poll APIs, host and QEMU tests
+  (2026-12-03)
+- [x] 2. Original newc writer with directories, symlinks and `/dev/console` (D-020,
+  2026-12-03)
+- [x] 3. slopinit PID 1: mounts, console, environment, orphan reaping, signals,
+  shutdown/poweroff/reboot (2026-12-03)
+- [x] 4. Service manager and slopctl: units, available/enabled, dependencies, restart,
+  start/stop/status (2026-12-03)
+- [x] 5. Journal: sloplogd ring and sloplog filters/last/follow, host tests (2026-12-03)
+- [x] 6. QEMU suite: normal poweroff, `slopctl reboot`, SIGTERM, SIGINT (2026-12-03)
+- [x] 7. Initramfs device/symlink checks, ELF audit, reproducibility (2026-12-03)
+- [ ] Follow-up: QEMU test with sloplogd absent and a QEMU `sloplog -f` test.
 
 ## Known issues
 
@@ -156,10 +181,22 @@ Target list in `docs/ROADMAP.md` Stage 2.
   `kernel version:` line. Its embedded config could not be extracted, so serial-console
   and initramfs support are proven by an actual boot, nothing more. `KERNEL=` overrides
   the path.
-- The initramfs is uncompressed and contains only `/init`; mounting `/proc`, `/sys`, `/dev`
-  and `/run` is Stage 3 work.
-- Open follow-up from the Stage 1 review (PR #2), listed in `docs/ROADMAP.md`: a
-  `/dev/console` node in the initramfs (Stage 3).
+- The initramfs is uncompressed. The Stage 1/2 test archives contain only `/init`; the
+  Stage 3 archive contains slopinit, its tools, test services, units and `/dev/console`.
+- The slopinit journal is volatile: `sloplogd` keeps 256 records (4 KiB payload maximum)
+  in memory and loses them on restart. It accepts one ingest connection. `sloplog -f` is
+  covered by the host suite, not yet by a QEMU test.
+- PID 1's fallback when `sloplogd` is absent or dead is implemented (bounded buffer plus
+  console) but not separately tested in QEMU; the normal suite always starts `sloplogd`.
+- Slopinit runs services as root, exposes control and journal sockets only to root
+  (mode 0600), and stops a service tree by process group, not a cgroup. Per-service users
+  and cgroups wait for later stages.
+- A `oneshot` unit is waited for during boot, so a hung oneshot blocks PID 1. Readiness
+  notification, socket activation, targets, reload and `enable --now` are not implemented.
+- `mount`/`umount2` have no host test because the host must not be mounted; slopinit's
+  QEMU suites exercise them.
+- Stage 1 review follow-up (PR #2) resolved 2026-12-03: the Stage 3 initramfs carries a
+  real `/dev/console` (5:1) node written by `scripts/mkcpio.py` (D-020).
 - `strace` and `cppcheck` are not installed. Both are optional; static analysis uses GCC
   `-fanalyzer` (`make analyze`, part of `make check`).
 - The ELF audit resolves relative linker-map input paths from the repository root, so builds
@@ -170,6 +207,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Stage 3 #1–#6: slopinit, service manager, journal and their QEMU tests
-   (ROADMAP Stage 3, D-019).
+1. Stage 3 follow-ups: a QEMU test with `sloplogd` disabled (PID 1 fallback), a QEMU
+   `sloplog -f` test, readiness notification (`READY=1`), `slopctl reload`, and a
+   post-start required-unit failure policy.
 2. Record a kernel config once a project-built kernel is approved (D-010).

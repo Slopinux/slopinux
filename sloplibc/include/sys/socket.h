@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <sys/types.h>
 
-/* Address families and socket types used by Slopinux (socket(2), D-018). */
+/* Address families and socket types used by Slopinux (socket(2), D-019). */
 #define AF_UNIX 1
 #define AF_LOCAL AF_UNIX
 

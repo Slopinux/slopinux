@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/mkcpio.py (Stage 3 #2, D-019)."""
+"""Unit tests for scripts/mkcpio.py (Stage 3 #2, D-020)."""
 
 import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -156,10 +157,20 @@ def main():
     check("empty tree succeeds", result.returncode == 0)
     check("empty tree lists nothing", list_entries(empty_archive) == {})
 
+    reports = BUILD / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    report = reports / f"mkcpio-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{os.getpid()}.txt"
+    report.write_text(
+        "test: newc writer\n"
+        f"when: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n"
+        f"checks: {cases}\n"
+        f"result: {'FAIL' if failures else 'PASS'}\n"
+    )
     if failures:
-        print(f"mkcpio-test: FAIL ({failures} of {cases} checks)", file=sys.stderr)
+        print(f"mkcpio-test: FAIL ({failures} of {cases} checks); report: {report}",
+              file=sys.stderr)
         return 1
-    print(f"mkcpio-test: PASS ({cases} checks)")
+    print(f"mkcpio-test: PASS ({cases} checks); report: {report}")
     return 0
 
 

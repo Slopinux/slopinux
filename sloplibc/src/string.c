@@ -56,6 +56,19 @@ int memcmp(const void *left, const void *right, size_t count)
     return 0;
 }
 
+void *memchr(const void *s, int c, size_t count)
+{
+    const unsigned char *p = s;
+    unsigned char byte = (unsigned char)c;
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        if (p[i] == byte)
+            return (void *)(p + i);
+    }
+    return NULL;
+}
+
 /*
  * String functions (C17 7.24, POSIX). Bytes are compared as unsigned char. None of
  * these can fail, so none sets errno; passing NULL or an unterminated array is

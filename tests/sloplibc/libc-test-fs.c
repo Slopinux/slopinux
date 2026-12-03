@@ -1,5 +1,5 @@
 /*
- * Filesystem tests for the Stage 3 additions (D-018): mkdir/rmdir, chdir, umask,
+ * Filesystem tests for the Stage 3 additions (D-019): mkdir/rmdir, chdir, umask,
  * symlinks/readlink, mknod (QEMU only, root), opendir/readdir and sync.
  */
 
@@ -84,6 +84,12 @@ static void test_umask(void)
 
     expect(stat(FS_FILE, &st) == 0, "stat the umask file");
     expect((st.st_mode & 0777) == 0600, "umask 077 removes group and other bits");
+    expect(chmod(FS_FILE, 0640) == 0, "chmod changes the mode");
+    expect(stat(FS_FILE, &st) == 0, "stat after chmod");
+    expect((st.st_mode & 0777) == 0640, "chmod stored the new mode");
+    errno = 0;
+    expect(chmod(FS_MISSING, 0640) == -1, "chmod of a missing file fails");
+    expect(errno == ENOENT, "chmod of a missing file sets ENOENT");
     expect(unlink(FS_FILE) == 0, "unlink the umask file");
 }
 

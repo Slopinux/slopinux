@@ -1,5 +1,5 @@
 /*
- * Signal mask and signalfd tests (D-018). No asynchronous handlers are installed:
+ * Signal mask and signalfd tests (D-019). No asynchronous handlers are installed:
  * signals are blocked, delivered as signalfd records and decoded by the test.
  */
 

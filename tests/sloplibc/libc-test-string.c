@@ -250,6 +250,20 @@ static void test_strtok(void)
     expect(strtok(NULL, ";") == NULL, "strtok end after a set change");
 }
 
+static void test_memchr(void)
+{
+    const char data[5] = {'a', '\0', 'b', 'a', 'c'};
+
+    expect(memchr(data, 'a', sizeof data) == data, "memchr finds the first byte");
+    expect(memchr(data, 'b', sizeof data) == data + 2, "memchr finds a middle byte");
+    expect(memchr(data, 'a', 1) == data, "memchr respects the count");
+    expect(memchr(data, 'a', 0) == NULL, "memchr with count 0 finds nothing");
+    expect(memchr(data, 'z', sizeof data) == NULL, "memchr returns NULL when absent");
+    expect(memchr(data, '\0', sizeof data) == data + 1,
+           "memchr can find a NUL byte");
+    expect(memchr("abc", 0x17a, 3) == NULL, "memchr converts c to unsigned char");
+}
+
 static void test_strtok_r(void)
 {
     char a[] = "a,b,c";
@@ -301,6 +315,7 @@ void test_strings(void)
     test_strtok(); /* first: it checks the initial NULL state */
     test_strtok_r();
     test_strdup();
+    test_memchr();
     test_strlen();
     test_strcpy();
     test_strncpy();

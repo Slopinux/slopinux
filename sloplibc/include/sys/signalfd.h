@@ -5,7 +5,7 @@
 
 /*
  * signalfd(2): a file descriptor that delivers blocked signals as records. This is
- * Slopinux's alternative to asynchronous signal handlers (D-018). The record layout is
+ * Slopinux's alternative to asynchronous signal handlers (D-019). The record layout is
  * the x86_64 Linux ABI's struct signalfd_siginfo (128 bytes); sys/signalfd.c checks it.
  */
 

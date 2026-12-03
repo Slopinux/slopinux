@@ -38,14 +38,18 @@ fail() {
 
 if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         malloc-debug libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
-        malloc-debug-ubsan ubsan-trap \
-        libc-test-ubsan-initramfs >"$log1" 2>&1; then
+        malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
+        slopinit-test slopinit-selftest slopinit-test-service \
+        slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
+        slopinit-sigint-initramfs >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
 if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         malloc-debug libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
-        malloc-debug-ubsan ubsan-trap \
-        libc-test-ubsan-initramfs >"$log2" 2>&1; then
+        malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
+        slopinit-test slopinit-selftest slopinit-test-service \
+        slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
+        slopinit-sigint-initramfs >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
@@ -77,6 +81,22 @@ compare_pair "slophello initramfs" \
     "$B1/slopinux-initramfs.cpio" "$B2/slopinux-initramfs.cpio"
 compare_pair "libc-test initramfs" \
     "$B1/sloplibc-test-initramfs.cpio" "$B2/sloplibc-test-initramfs.cpio"
+compare_pair "slopinit" "$B1/bin/slopinit" "$B2/bin/slopinit"
+compare_pair "slopctl" "$B1/bin/slopctl" "$B2/bin/slopctl"
+compare_pair "sloplogd" "$B1/bin/sloplogd" "$B2/bin/sloplogd"
+compare_pair "sloplog" "$B1/bin/sloplog" "$B2/bin/sloplog"
+compare_pair "slopinit-selftest" "$B1/bin/slopinit-selftest" "$B2/bin/slopinit-selftest"
+compare_pair "slopinit-test-service" \
+    "$B1/bin/slopinit-test-service" "$B2/bin/slopinit-test-service"
+compare_pair "slopinit-test" "$B1/bin/slopinit-test" "$B2/bin/slopinit-test"
+compare_pair "slopinit initramfs" \
+    "$B1/slopinit-initramfs.cpio" "$B2/slopinit-initramfs.cpio"
+compare_pair "slopinit reboot initramfs" \
+    "$B1/slopinit-reboot-initramfs.cpio" "$B2/slopinit-reboot-initramfs.cpio"
+compare_pair "slopinit SIGTERM initramfs" \
+    "$B1/slopinit-sigterm-initramfs.cpio" "$B2/slopinit-sigterm-initramfs.cpio"
+compare_pair "slopinit SIGINT initramfs" \
+    "$B1/slopinit-sigint-initramfs.cpio" "$B2/slopinit-sigint-initramfs.cpio"
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -88,7 +108,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap and all three initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries and all seven initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"
