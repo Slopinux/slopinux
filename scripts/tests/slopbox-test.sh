@@ -96,6 +96,26 @@ check_not_contains() {
     fi
 }
 
+check_no_line() {
+    name=$1
+    line=$2
+    shift 2
+    actual=$("$@" 2>>"$log")
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        fail "$name: status $status"
+    else
+        case "
+$actual
+" in
+            *"
+$line
+"*) fail "$name: output contains line '$line'" ;;
+            *) pass ;;
+        esac
+    fi
+}
+
 check_exists() {
     name=$1
     path=$2
@@ -376,9 +396,9 @@ check_contains "find -name matches a file" "find-tree/a.txt" "$BOX" find find-tr
 check_contains "find -name matches a nested file" "find-tree/sub/b.txt" "$BOX" find find-tree -name '*.txt'
 check_contains "find -name ? matches" "find-tree/a.txt" "$BOX" find find-tree -name '?.txt'
 check_contains "find -type f" "find-tree/a.txt" "$BOX" find find-tree -type f
-check_not_contains "find -type f skips directories" "find-tree/sub\n" "$BOX" find find-tree -type f
+check_no_line "find -type f skips directories" "find-tree/sub" "$BOX" find find-tree -type f
 check_contains "find -type d" "find-tree/sub" "$BOX" find find-tree -type d
-check_not_contains "find -type d skips files" "find-tree/a.txt" "$BOX" find find-tree -type d
+check_no_line "find -type d skips files" "find-tree/a.txt" "$BOX" find find-tree -type d
 check_contains "find -type l" "find-tree/link" "$BOX" find find-tree -type l
 check_status "find missing path" 1 "$BOX" find no-such-tree
 check_status "find unknown option" 2 "$BOX" find find-tree -bogus
