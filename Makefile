@@ -118,6 +118,10 @@ SLOPINIT_TEST  := $(BIN)/slopinit-test
 SLOPINIT_TEST_OBJS := $(OBJ)/tests/slopinit/service-test.o \
                       $(OBJ)/slopinit/service.o $(OBJ)/slopinit/util.o
 SLOPINIT_TEST_AUDIT := $(BUILD)/.audit-slopinit-test
+LOGFWD_TEST       := $(BIN)/logfwd-test
+LOGFWD_TEST_OBJ   := $(OBJ)/tests/slopinit/logfwd-test.o
+LOGFWD_TEST_IMPL  := $(OBJ)/tests/slopinit/logfwd-test-impl.o
+LOGFWD_TEST_AUDIT := $(BUILD)/.audit-logfwd-test
 SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
 SLOPINIT_SELFTEST_AUDIT := $(BUILD)/.audit-slopinit-selftest
@@ -192,7 +196,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit-test-service slopinit-initramfs slopinit-initramfs-test \
         slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-test-run sloplog-test \
-        initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
+        logfwd-test logfwd-test-run initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
         repro-check run run-slophello run-test run-test-libc run-test-libc-ubsan \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
         run-test-slopinit-sigint run-tests run-qemu-test math-consts-check clean
@@ -508,6 +512,27 @@ sloplogd: $(SLOPLOGD_AUDIT)
 sloplog: $(SLOPLOG_AUDIT)
 slopinit-test: $(SLOPINIT_TEST_AUDIT)
 
+$(LOGFWD_TEST_IMPL): slopinit/logfwd.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-logfwd-test-impl.log \
+	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplibc/src -Isloplog -c -o $@ $<
+
+$(LOGFWD_TEST): $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
+                $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-logfwd-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
+	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(LOGFWD_TEST_AUDIT): $(LOGFWD_TEST)
+	@$(BUILD_STEP) $(LOGS)/audit-logfwd-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(LOGFWD_TEST).map $(LOGFWD_TEST)
+	@touch $@
+	@echo "logfwd-test: audited"
+
+logfwd-test: $(LOGFWD_TEST_AUDIT)
+
 $(SLOPINIT_SELFTEST): $(SLOPINIT_SELFTEST_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-slopinit-selftest.log \
@@ -649,22 +674,30 @@ run-test-libc: $(LIBC_TEST_INITRAMFS)
 
 run-test-slopinit: $(SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit)" BANNER="slopinit-selftest: PASS" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit)" \
+	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
+	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-reboot: $(SLOPINIT_REBOOT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_REBOOT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit reboot)" BANNER="slopinit-selftest: PASS" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit reboot)" \
+	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
+	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-slopinit-sigterm: $(SLOPINIT_SIGTERM_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_SIGTERM_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit SIGTERM)" BANNER="slopinit-selftest: PASS" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit SIGTERM)" \
+	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
+	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 run-test-slopinit-sigint: $(SLOPINIT_SIGINT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_SIGINT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit SIGINT)" BANNER="slopinit-selftest: PASS" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit SIGINT)" \
+	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
+	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
@@ -723,6 +756,9 @@ mkcpio-test:
 slopinit-test-run: $(SLOPINIT_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopinit-test.sh
 
+logfwd-test-run: $(LOGFWD_TEST_AUDIT)
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/logfwd-test.py
+
 sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
 
@@ -732,7 +768,8 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run analyze analyze-test mkcpio-test slopinit-test-run \
-       sloplog-test slopinit-initramfs-test libc-test-initramfs slopinit-initramfs \
+       sloplog-test logfwd-test-run slopinit-initramfs-test libc-test-initramfs \
+       slopinit-initramfs \
        libc-test-ubsan-initramfs initramfs-test run-qemu-test math-consts-check \
        repro-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh

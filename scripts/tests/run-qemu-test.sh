@@ -153,6 +153,64 @@ else
 fi
 chmod 600 "$TMP/unreadable.bzimage"
 
+# The test-mode evaluator must reject a serial log with a final selftest FAIL even
+# when one passing check line contains the banner text (Stage 3 #7 review fix).
+fake_bin=$TMP/fake-bin
+mkdir -p "$fake_bin" || exit 1
+cat >"$fake_bin/qemu-system-x86_64" <<'FAKEQEMU'
+#!/bin/sh
+cat "$FAKE_QEMU_LOG"
+exit 0
+FAKEQEMU
+chmod +x "$fake_bin/qemu-system-x86_64"
+fake_kernel=$TMP/fake-kernel
+: >"$fake_kernel"
+fake_fail=$TMP/fake-fail.log
+{
+    echo "[selftest] slopinit-selftest: PASS: a passing check"
+    echo "[selftest] slopinit-selftest: FAIL: a failing check"
+    echo "[selftest] slopinit-selftest: FAIL (1 checks)"
+    echo "reboot: Power down"
+} >"$fake_fail"
+fake_pass=$TMP/fake-pass.log
+{
+    echo "[selftest] slopinit-selftest: PASS: a passing check"
+    echo "[selftest] slopinit-selftest: PASS"
+    echo "reboot: Power down"
+} >"$fake_pass"
+
+# run_fake_qemu <name> <log> [expected status]
+run_fake_qemu() {
+    name=$1
+    fake_log=$2
+    expected_status=$3
+    cases=$((cases + 1))
+    env PATH="$fake_bin:$PATH" FAKE_QEMU_LOG="$fake_log" \
+        BUILD="$TMP/fake-build-$name" KERNEL="$fake_kernel" INITRAMFS="$initramfs" \
+        TIMEOUT=5 PYTHON="$PYTHON" BANNER="slopinit-selftest: PASS" \
+        BANNER_PREFIX="[selftest] " BANNER_WHOLE=1 \
+        FAIL_PATTERN="slopinit-selftest: FAIL" EXPECT=poweroff \
+        scripts/run-qemu.sh test >>"$log" 2>&1
+    status=$?
+    echo "fake-qemu $name: exit $status" >>"$log"
+    if [ "$status" -ne "$expected_status" ]; then
+        fail "fake-qemu $name: exit $status, expected $expected_status"
+    fi
+    r=$(ls "$TMP/fake-build-$name"/reports/qemu-test-*.txt 2>/dev/null | head -n 1)
+    if [ -z "$r" ]; then
+        fail "fake-qemu $name: no report"
+    elif [ "$expected_status" -eq 0 ]; then
+        grep -qx 'result: PASS' "$r" || fail "fake-qemu $name: report is not PASS"
+    else
+        grep -qx 'result: FAIL' "$r" || fail "fake-qemu $name: report is not FAIL"
+        grep -qx 'failure lines: 2' "$r" ||
+            fail "fake-qemu $name: FAIL line count is not 2"
+    fi
+}
+
+run_fake_qemu fail "$fake_fail" 1
+run_fake_qemu pass "$fake_pass" 0
+
 # The default kernel is host-specific (D-010). make check must not need it: a missing,
 # unreadable or non-bzImage kernel is skipped; a malformed bzImage fails.
 if [ -n "$KERNEL_DEFAULT" ] && [ -f "$KERNEL_DEFAULT" ]; then
@@ -182,7 +240,7 @@ fi
 {
     echo "test: QEMU runner kernel handling (no boot)"
     echo "when: $stamp"
-    echo "checks: missing and unset KERNEL refused in run and test mode (also without QEMU), naming KERNEL=; report records FAIL and an unknown version; bzImage version parser unit tests and exit status 0/1/2; default kernel version readable when it is a readable bzImage, skipped otherwise"
+    echo "checks: missing and unset KERNEL refused in run and test mode (also without QEMU), naming KERNEL=; report records FAIL and an unknown version; fake-QEMU logs reject a final selftest FAIL and accept a final PASS; bzImage version parser unit tests and exit status 0/1/2; default kernel version readable when it is a readable bzImage, skipped otherwise"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

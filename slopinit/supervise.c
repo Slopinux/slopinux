@@ -63,16 +63,18 @@ static void feed(struct service *svc, int is_err, const char *data, size_t len)
     }
 }
 
-static void read_one(struct service *svc, int is_err)
+static void read_one(struct service *svc, int is_err, unsigned int max_chunks)
 {
     int *fd = is_err ? &svc->err_fd : &svc->out_fd;
     char buffer[1024];
+    unsigned int chunks = 0;
 
-    while (*fd >= 0) {
+    while (*fd >= 0 && (max_chunks == 0 || chunks < max_chunks)) {
         ssize_t n = read(*fd, buffer, sizeof buffer);
 
         if (n > 0) {
             feed(svc, is_err, buffer, (size_t)n);
+            chunks++;
             continue;
         }
         if (n < 0 && errno == EINTR)
@@ -86,8 +88,9 @@ static void read_one(struct service *svc, int is_err)
 
 void supervise_read(struct service *svc)
 {
-    read_one(svc, 0);
-    read_one(svc, 1);
+    /* Bounded: a writer that never pauses must not starve the main poll loop. */
+    read_one(svc, 0, 16);
+    read_one(svc, 1, 16);
 }
 
 static void flush_line(struct service *svc, int is_err)
@@ -103,7 +106,8 @@ static void flush_line(struct service *svc, int is_err)
 
 void supervise_close_output(struct service *svc)
 {
-    supervise_read(svc);
+    read_one(svc, 0, 256);
+    read_one(svc, 1, 256);
     flush_line(svc, 0);
     flush_line(svc, 1);
     if (svc->out_fd >= 0) {
@@ -260,36 +264,95 @@ void supervise_reap(struct service_table *table, int shutting_down)
 }
 
 /*
- * Wait for a oneshot without stopping supervision: poll its output pipes, forward
- * what is ready and reap children. A oneshot that fills a pipe must not deadlock PID 1.
+ * Drain every ready service pipe. Used while a oneshot is waited for, so another
+ * service that fills a pipe does not stall (Stage 3 #8).
  */
-static int wait_oneshot_child(struct service_table *table, struct service *svc)
+static void drain_all_outputs(struct service_table *table, int timeout)
 {
-    while (svc->pid > 0) {
-        struct pollfd fds[2];
-        int count = 0;
-        int ret;
+    struct pollfd fds[SLOP_MAX_SERVICES * 2];
+    int indexes[SLOP_MAX_SERVICES * 2];
+    int errors[SLOP_MAX_SERVICES * 2];
+    int count = 0;
+    int ret;
+    int i;
+
+    for (i = 0; i < table->count; i++) {
+        struct service *svc = &table->services[i];
 
         if (svc->out_fd >= 0) {
             fds[count].fd = svc->out_fd;
             fds[count].events = POLLIN;
             fds[count].revents = 0;
+            indexes[count] = i;
+            errors[count] = 0;
             count++;
         }
         if (svc->err_fd >= 0) {
             fds[count].fd = svc->err_fd;
             fds[count].events = POLLIN;
             fds[count].revents = 0;
+            indexes[count] = i;
+            errors[count] = 1;
             count++;
         }
-        ret = poll(fds, (nfds_t)count, 100);
-        if (ret < 0 && errno != EINTR) {
-            slop_log("slopinit: %s: poll failed: errno %d\n", svc->name, errno);
+    }
+    ret = poll(fds, (nfds_t)count, timeout);
+    if (ret < 0 && errno != EINTR) {
+        slop_log("slopinit: poll while draining service output failed: errno %d\n",
+                 errno);
+        return;
+    }
+    if (ret <= 0)
+        return;
+    for (i = 0; i < count; i++) {
+        struct service *svc;
+        int current;
+
+        if (fds[i].revents == 0)
+            continue;
+        svc = &table->services[indexes[i]];
+        current = errors[i] ? svc->err_fd : svc->out_fd;
+        if (current == fds[i].fd)
+            supervise_read(svc);
+    }
+}
+
+/*
+ * Wait for a oneshot without stopping supervision: drain every service's output and
+ * reap children. A oneshot gets start_timeout_ms to finish; a hung one is killed.
+ */
+static int wait_oneshot_child(struct service_table *table, struct service *svc)
+{
+    slop_u64 deadline = 0;
+
+    if (svc->start_timeout_ms != 0)
+        deadline = svc->start_time_ms + svc->start_timeout_ms;
+    while (svc->pid > 0) {
+        slop_u64 now = slop_now_ms();
+
+        if (deadline != 0 && now >= deadline) {
+            slop_u64 kill_deadline = now + 2000U;
+
+            slop_log("slopinit: %s: start timed out after %u ms, killing\n",
+                     svc->name, svc->start_timeout_ms);
+            if (kill(-svc->pid, SIGKILL) != 0)
+                (void)kill(svc->pid, SIGKILL);
+            while (svc->pid > 0 && slop_now_ms() < kill_deadline) {
+                drain_all_outputs(table, 50);
+                supervise_reap(table, 0);
+                logfwd_flush();
+            }
+            if (svc->pid > 0) {
+                svc->state = SERVICE_FAILED;
+                slop_log("slopinit: %s: still running after the timeout kill\n",
+                         svc->name);
+                return -1;
+            }
             return -1;
         }
-        if (ret > 0)
-            supervise_read(svc);
+        drain_all_outputs(table, 100);
         supervise_reap(table, 0);
+        logfwd_flush();
     }
     return 0;
 }
@@ -344,6 +407,7 @@ int supervise_start(struct service_table *table, struct service *svc,
     svc->manual_stop = 0;
     svc->out_len = 0;
     svc->err_len = 0;
+    svc->start_time_ms = slop_now_ms();
     svc->state = svc->type == SERVICE_ONESHOT ? SERVICE_STARTING
                                               : SERVICE_RUNNING;
     slop_log("slopinit: started %s (pid %d)\n", svc->name, (int)pid);

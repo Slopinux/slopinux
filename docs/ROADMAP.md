@@ -130,19 +130,20 @@ item and is never reused or renumbered.
 | 4 | Service manager and `slopctl`: `key = value` units, `available/` + `enabled/`, `after`/`requires`, restart policy, start/stop/status | done 2026-12-03 |
 | 5 | Journal: `sloplogd` (in-memory ring) and `sloplog` (filter, last N, follow), fed by slopinit | done 2026-12-03; QEMU fallback/follow follow-ups |
 | 6 | Integration/system tests in QEMU, fault injection, ELF audit, reproducibility, docs | done 2026-12-03 |
-| 7 | Oneshot start timeout: a oneshot that never exits blocks PID 1 (no signals, no `slopctl`) until it ends; add a per-unit timeout after which it is killed and marked failed | open (PR #14 review) |
-| 8 | Keep draining other services' stdout/stderr while PID 1 waits for a oneshot, so a busy service does not stall on a full pipe | open (PR #14 review) |
-| 9 | Count the remainder of a half-sent journal record, dropped when the `sloplogd` connection dies, in the "records lost" note | open (PR #14 review) |
-| 10 | `sloplog-test` fails when the build path makes its Unix socket path longer than 108 bytes; use a short socket path independent of the checkout location | open (PR #14 review) |
+| 7 | Oneshot start timeout: a oneshot that never exits blocks PID 1 (no signals, no `slopctl`) until it ends; add a per-unit timeout after which it is killed and marked failed | done 2026-12-03: `start_timeout` (default 30 s, 0 disables), QEMU hang test |
+| 8 | Keep draining other services' stdout/stderr while PID 1 waits for a oneshot, so a busy service does not stall on a full pipe | done 2026-12-03: `drain_all_outputs`, QEMU chatter test |
+| 9 | Count the remainder of a half-sent journal record, dropped when the `sloplogd` connection dies, in the "records lost" note | done 2026-12-03: `logfwd_drop` on partial reconnect |
+| 10 | `sloplog-test` fails when the build path makes its Unix socket path longer than 108 bytes; use a short socket path independent of the checkout location | done 2026-12-03: `/tmp` temp directory |
 
 Acceptance criteria:
 
 1. `slopinit` runs as `/init` in QEMU, mounts `/proc`, `/sys`, `/dev` and `/run`, opens
    `/dev/console` for fds 0–2, and sets the documented environment. The test observes each
    mount and the environment from inside the booted system.
-2. Enabled services start in `after`/`requires` order. `oneshot` services are waited for;
-   `simple` services are supervised. A service that exits is restarted according to its
-   policy; a service that ignores `SIGTERM` is killed after `stop_timeout`.
+2. Enabled services start in `after`/`requires` order. `oneshot` services are waited for,
+   with `start_timeout` (default 30 s) ending a hung one; `simple` services are
+   supervised. A service that exits is restarted according to its policy; a service that
+   ignores `SIGTERM` is killed after `stop_timeout`.
 3. `slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot` works against the
    running PID 1. `enable`/`disable` create or remove the symlink under
    `/etc/slop/services/enabled/`; the target is validated.

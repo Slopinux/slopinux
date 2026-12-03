@@ -239,10 +239,31 @@ static void test_journal(void)
         check(run_capture(argv[0], argv, output, sizeof output) == 0 &&
                   contains(output, "flood:"),
               "the large oneshot output was drained");
+    {
+        char *argv[6];
+
+        argv[0] = (char *)"/bin/sloplog";
+        argv[1] = (char *)"-u";
+        argv[2] = (char *)"chatter";
+        argv[3] = (char *)"-n";
+        argv[4] = (char *)"1";
+        argv[5] = NULL;
+        check(run_capture(argv[0], argv, output, sizeof output) == 0 &&
+                  contains(output, "chatter: done"),
+              "a busy service kept draining during the oneshot wait");
+    }
     }
     check(run("/bin/sloplog", "-u", "slopinit", output, sizeof output) == 0 &&
               contains(output, "reaped orphan"),
           "PID 1 reaped the orphan");
+    check(run("/bin/slopctl", "status", "hang", output, sizeof output) == 0 &&
+              contains(output, "state=failed"),
+          "a oneshot that exceeds start_timeout is failed");
+    check(run("/bin/slopctl", "start", "hang", output, sizeof output) != 0,
+          "slopctl start reports a start_timeout failure");
+    check(run("/bin/sloplog", "-u", "slopinit", output, sizeof output) == 0 &&
+              contains(output, "start timed out"),
+          "PID 1 reports the oneshot start timeout");
     {
         char *argv[6];
 

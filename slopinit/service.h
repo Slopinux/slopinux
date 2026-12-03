@@ -47,6 +47,7 @@ struct service {
     enum restart_policy restart;
     unsigned int restart_delay_ms;
     unsigned int stop_timeout_ms;
+    unsigned int start_timeout_ms;
     char after[SLOP_DEP_MAX][SLOP_NAME_MAX];
     int after_count;
     char requires[SLOP_DEP_MAX][SLOP_NAME_MAX];
@@ -59,6 +60,7 @@ struct service {
     pid_t pid;
     int exit_status;
     int manual_stop;
+    slop_u64 start_time_ms;
     slop_u64 restart_at_ms;
     unsigned int restart_attempts;
     int out_fd;
