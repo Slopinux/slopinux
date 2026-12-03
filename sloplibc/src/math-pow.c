@@ -76,6 +76,10 @@ long double powl(long double x, long double y)
         return __builtin_nanl("");
     neg = x < 0 && kind == ODD_INTEGER;
 
+    /* x = -1 (x = +1 returned above): every |y| > 2^64 is an even integer, and finite
+     * integer y give +-1 exactly; the shortcut below must not see |x| == 1. */
+    if (ax == 1.0L)
+        return neg ? -1.0L : 1.0L;
     /* |y| > 2^16000 with |x| != 1: |y log|x|| is far beyond the range either way (and
      * would overflow the Veltkamp split below). */
     if (ld_fabs(y) > ld_pow2(16000)) {

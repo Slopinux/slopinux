@@ -8,9 +8,9 @@
  * reported through the return value only (NaN for a domain error); errno is never
  * set, as math_errhandling allows.
  *
- * Stage 2 #8 (D-018) adds the exact helpers below and, in progress, the transcendental
- * functions in double, float and long double with errors below 1 ulp. Only the
- * functions declared here exist; the D-016 basics have no float/long double variants.
+ * Stage 2 #8 (D-018) adds the exact helpers below and the transcendental functions in
+ * double, float and long double, each with an error below 1 ulp. Only the functions
+ * declared here exist; the D-016 basics have no float/long double variants.
  */
 
 #define MATH_ERRNO 1

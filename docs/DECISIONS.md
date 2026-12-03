@@ -625,7 +625,7 @@ one and mark the old one `Superseded by D-NNN`.
     generators. This oracle is our own arbitrary-precision code, so it must be
     reviewable and re-runnable. The data is still committed, and `make check` does not
     run Python against libm.
-- **Outcome (2026-12-03):** all functions in scope are implemented and pass 16,952
+- **Outcome (2026-12-03):** all functions in scope are implemented and pass 16,962
   generated cases in all three types, on the host, under UBSan (both allocators) and in
   QEMU. Each function group was also checked by mutation: deliberately broken builds
   (too few series terms, missing table low parts, a narrow 2/pi window, wrong

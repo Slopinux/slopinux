@@ -891,6 +891,14 @@ def pow_args(f, rng):
               f.emin - f.prec - 1):  # exact powers of two at the range edges
         pairs.append((fin(0, Fraction(2)), round_to(Fraction(n), f)))
     pairs.append((fin(1, Fraction(8)), round_to(Fraction(1, 3), f)))   # NaN: -8^(1/3)
+    # x = -1 with |y| beyond 2^16000 (long double only reaches it): every such y is an
+    # even integer, so the result is 1 (PR #13 review: a shortcut returned 0 or inf).
+    for y in (fin(0, f.max_finite), fin(1, f.max_finite)):
+        pairs.append((fin(1, one), y))
+    if f is LDOUBLE:
+        for sgn in (0, 1):
+            pairs.append((fin(1, one), fin(sgn, Fraction(2) ** 16001)))
+            pairs.append((round_to(one - f.ulp_at(one) / 2, f), fin(sgn, Fraction(2) ** 16001)))
     return pairs
 
 
