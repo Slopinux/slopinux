@@ -1,5 +1,6 @@
 #include "shell.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -9,7 +10,6 @@ struct input {
     const char *text;
     FILE *file;
     const char *label;
-    int interactive;
 };
 
 enum line_result {
@@ -66,19 +66,29 @@ static enum line_result read_line(struct input *input, char *line)
     return invalid;
 }
 
+static const char *skip_blanks(const char *text)
+{
+    while (*text == ' ' || *text == '\t')
+        text++;
+    return text;
+}
+
 static int supported_version(const char *line)
 {
-    static const char prefix[] = "# slopsh-version:";
-    if (strncmp(line, prefix, sizeof prefix - 1) != 0)
+    static const char marker[] = "slopsh-version";
+    if (*line != '#')
         return 1;
-    const char *version = line + sizeof prefix - 1;
-    while (*version == ' ' || *version == '\t')
-        version++;
-    if (*version++ != '1')
-        return 0;
-    while (*version == ' ' || *version == '\t')
-        version++;
-    return *version == '\0';
+    const char *version = skip_blanks(line + 1);
+    for (size_t i = 0; i < sizeof marker - 1; i++, version++) {
+        if (tolower((unsigned char)*version) != marker[i])
+            return 1;
+    }
+    if (*version != ':' && *version != ' ' && *version != '\t' && *version != '\0')
+        return 1;                      /* A different comment word. */
+    version = skip_blanks(version);
+    if (*version == ':')
+        version = skip_blanks(version + 1);
+    return *version == '1' && *skip_blanks(version + 1) == '\0';
 }
 
 static int run_input(struct input *input, struct sh_state *shell)
@@ -89,7 +99,7 @@ static int run_input(struct input *input, struct sh_state *shell)
     int shebang = 0;
 
     for (size_t number = 1; !shell->exiting; number++) {
-        if (input->interactive && fputs("slopsh$ ", stderr) == EOF)
+        if (shell->interactive && fputs("slopsh$ ", stderr) == EOF)
             return 1;
         enum line_result result = read_line(input, line);
         if (result == LINE_EOF)
@@ -104,7 +114,7 @@ static int run_input(struct input *input, struct sh_state *shell)
             error.message = "line too long";
         else if (result == LINE_NUL)
             error.message = "NUL byte in input";
-        else if (!input->interactive && (number == 1 || (number == 2 && shebang)) &&
+        else if (!shell->interactive && (number == 1 || (number == 2 && shebang)) &&
                  !supported_version(line))
             error.message = "unsupported Slopsh language version";
         else if (sh_parse(line, &list, &error) == 0) {
@@ -117,7 +127,7 @@ static int run_input(struct input *input, struct sh_state *shell)
         (void)fprintf(stderr, "slopsh: %s:%zu:%zu: %s\n",
                       input->label, number, error.column, error.message);
         shell->status = 2;
-        if (!input->interactive)
+        if (!shell->interactive)
             break;
     }
     return shell->status;
@@ -158,7 +168,7 @@ int main(int argc, char **argv)
                 return 2;
             }
         } else {
-            input.interactive = sh_is_terminal(0) && sh_is_terminal(2);
+            shell.interactive = sh_is_terminal(0) && sh_is_terminal(2);
         }
     }
 
@@ -169,7 +179,7 @@ int main(int argc, char **argv)
     }
     if (script != NULL) {
         input.label = script;
-        input.file = fopen(script, "r");
+        input.file = fopen(script, "r"); /* sloplibc fopen uses O_CLOEXEC. */
         if (input.file == NULL) {
             (void)fprintf(stderr, "slopsh: %s: %s\n", input.label, strerror(errno));
             return 1;

@@ -7,6 +7,7 @@ import random
 import select
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -98,6 +99,12 @@ printf '<%s>' "${alias}" """)
         self.command('""', status=127, diagnostic=b"empty command name")
         self.command(":", output=b"")
 
+    def test_invalid_exit_stops_noninteractive_input(self):
+        for invalid in ("300", "bad", "1 2", "''"):
+            with self.subTest(invalid=invalid):
+                self.command(f"exit {invalid}; printf unexpected\nprintf unexpected",
+                             status=2, output=b"", diagnostic=b"usage: exit")
+
     def test_no_exec_format_fallback(self):
         script = self.work / "text"
         script.write_text("printf unexpected\n")
@@ -132,6 +139,22 @@ printf '<%s>' "${alias}" """)
         self.assertIn(b":2:1: unsupported Slopsh language version", result.stderr)
         self.command("# slopsh-version: 1x\nprintf unexpected", status=2, output=b"",
                      diagnostic=b"unsupported Slopsh language version")
+        for marker in ("#slopsh-version: 2", "# slopsh-version 2", "# Slopsh-version: 2"):
+            with self.subTest(marker=marker):
+                self.command(f"{marker}\nprintf unexpected", status=2, output=b"",
+                             diagnostic=b"unsupported Slopsh language version")
+        self.command("#\tSLOPSH-VERSION 1\nprintf allowed", output=b"allowed")
+
+    def test_script_file_is_closed_on_exec(self):
+        script = self.work / "private-script"
+        script.write_text(
+            f"'{sys.executable}' -c 'import os, sys; "
+            "want = os.path.abspath(sys.argv[1]); "
+            "assert not any(os.path.realpath(\"/proc/self/fd/\" + fd) == want "
+            "for fd in os.listdir(\"/proc/self/fd\"))' \"$0\"\n"
+        )
+        result = self.run_shell(script)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_syntax_error_prevents_execution_of_that_line(self):
         for suffix in ("'unclosed", '"unclosed', "escape\\", "| cat", "&& :",
@@ -217,6 +240,8 @@ printf '<%s>' "${alias}" """)
                     self.assertEqual(read_prompt(), b"slopsh$ ")
                     os.write(master, b"printf 'unclosed\n")
                     self.assertIn(b"unclosed quote", read_prompt())
+                    os.write(master, b"exit bad\n")
+                    self.assertIn(b"usage: exit", read_prompt())
                     os.write(master, b"printf '%s' recovered; exit 23\n")
                     self.assertEqual(child.communicate(timeout=5)[0], b"recovered")
                     self.assertEqual(child.returncode, 23)

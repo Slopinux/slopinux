@@ -51,7 +51,8 @@ exit "$?"
   Prefix assignments on external commands are unsupported.
 - `:` succeeds without doing work. `exit [STATUS]` ends the shell with the last
   status, or a decimal status from 0 to 255. An invalid operand reports usage
-  and returns 2.
+  and terminates a script with status 2. At the prompt it returns status 2
+  and leaves the shell running.
 - A command containing `/` is passed directly to `execve`. Other names search
   `PATH` left to right, using `/bin:/usr/bin` if unset. An empty `PATH` component
   means the current directory. Slopsh passes separate argv entries and exported
@@ -67,8 +68,9 @@ exit "$?"
   when no command ran).
 
 An optional `# slopsh-version: 1` header goes on the first line or immediately
-after a shebang. Omitting it selects version 1. An unsupported version in that
-location is rejected before any script command runs. Phase 1 implements a subset
+after a shebang. The marker is case-insensitive, and space after `#` and the
+colon are optional. Omitting the marker selects version 1. An unsupported version
+in that location is rejected before any script command runs. Phase 1 implements a subset
 of version 1; new constructs require working implementations and tests before
 they become part of this reference. A future breaking language change requires
 a new version rather than changing the interpretation of marked scripts.
@@ -118,4 +120,5 @@ On the development host on 2026-12-03, the audited ELF was 47,248 bytes.
 Warm medians (60 samples, including host process launch) were 0.170 ms for
 `-c ':'`, 0.370 ms for one Slopbox command, and 0.936 ms for the 1,000-line
 script. The waiting shell used 76 KiB RSS after one assignment and external
-command. `make check` and all seven `make run-tests` QEMU suites passed.
+command. After review, `make check` and all eight `make run-tests` QEMU suites
+passed, including a direct `nolog` image build and Slopsh smoke checks inside it.

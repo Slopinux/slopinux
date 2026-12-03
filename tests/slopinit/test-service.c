@@ -1,6 +1,6 @@
 /*
  * Test-only service process for the slopinit QEMU suite. Modes are selected by argv[1]:
- * hello, oneshot, flaky, sleeper, stubborn and orphan.
+ * hello, oneshot, flaky, sleeper, stubborn, orphan, chatter, flood, hang and follow.
  */
 
 #include <signal.h>
@@ -73,6 +73,11 @@ int main(int argc, char **argv)
     }
     if (strcmp(mode, "sleeper") == 0) {
         say("sleeper: up\n");
+        for (;;)
+            sleep_seconds(3600);
+    }
+    if (strcmp(mode, "follow") == 0) {
+        say("follow: ready\n");
         for (;;)
             sleep_seconds(3600);
     }

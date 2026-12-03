@@ -57,6 +57,8 @@ static int shell_exit(struct sh_state *shell, char **argv)
 
 invalid:
     (void)fputs("slopsh: usage: exit [0..255]\n", stderr);
+    if (!shell->interactive)
+        shell->exiting = 1;
     return 2;
 }
 

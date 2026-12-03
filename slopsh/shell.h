@@ -18,6 +18,7 @@ struct sh_state {
     size_t positional_count;
     int pid;
     int status;
+    int interactive;
     int exiting;
 };
 

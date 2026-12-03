@@ -128,7 +128,7 @@ item and is never reused or renumbered.
 | 2 | Original newc writer with directories, symlinks and device nodes; `/dev/console` | done 2026-12-03 (D-020) |
 | 3 | `slopinit` PID 1: mounts, console, environment, orphan reaping, signals, shutdown/poweroff/reboot | done 2026-12-03 |
 | 4 | Service manager and `slopctl`: `key = value` units, `available/` + `enabled/`, `after`/`requires`, restart policy, start/stop/status | done 2026-12-03 |
-| 5 | Journal: `sloplogd` (in-memory ring) and `sloplog` (filter, last N, follow), fed by slopinit | done 2026-12-03; QEMU fallback/follow follow-ups |
+| 5 | Journal: `sloplogd` (in-memory ring) and `sloplog` (filter, last N, follow), fed by slopinit | done 2026-12-03; QEMU fallback/follow tests done 2026-12-03 |
 | 6 | Integration/system tests in QEMU, fault injection, ELF audit, reproducibility, docs | done 2026-12-03 |
 | 7 | Oneshot start timeout: a oneshot that never exits blocks PID 1 (no signals, no `slopctl`) until it ends; add a per-unit timeout after which it is killed and marked failed | done 2026-12-03: `start_timeout` (default 30 s, 0 disables), QEMU hang test |
 | 8 | Keep draining other services' stdout/stderr while PID 1 waits for a oneshot, so a busy service does not stall on a full pipe | done 2026-12-03: `drain_all_outputs`, QEMU chatter test |

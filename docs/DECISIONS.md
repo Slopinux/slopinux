@@ -717,7 +717,7 @@ one and mark the old one `Superseded by D-NNN`.
   symlink targets, virtual device nodes, extraction, bad/duplicate/unsafe device paths,
   truncated and bad-magic archives, determinism and reproducibility.
   `scripts/tests/slopinit-initramfs-test.py` checks the real Stage 3 archive (including
-  `/dev/console` 5:1) and `scripts/tests/repro-test.sh` compares all seven archives.
+  `/dev/console` 5:1) and `scripts/tests/repro-test.sh` compares all eight archives.
 - **Consequences:** `mkcpio.py` is now part of the build and must be changed with the newc
   format tests. Compression and ownership policy beyond uid/gid 0 remain deferred.
 
@@ -811,5 +811,8 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** C requires explicit bounds and error checks. Phase 1 caps
   source lines, word count and expanded arguments; tests cover limits,
   representative scripts, malformed input, a PTY and real Slopbox dispatch in a
-  booted image. `# slopsh-version: 1` is an optional language marker. Structured
+  booted image. `# slopsh-version: 1` is an optional language marker, matched
+  case-insensitively with optional blanks and colon to avoid running a versioned
+  script under unintended semantics. Invalid `exit` operands stop a non-interactive
+  script and leave an interactive session running. Structured
   pipeline conversion and any Slopbox JSON schema are later phase work.
