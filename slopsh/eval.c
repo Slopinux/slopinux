@@ -99,27 +99,11 @@ static int run_builtin(struct sh_state *shell, enum builtin builtin, char **argv
     return 0;
 }
 
-struct command_space {
-    char *next;
-    size_t remaining;
-};
-
-static char *expand_word(const struct sh_word *word, const struct sh_state *shell,
-                         struct command_space *space)
-{
-    char *text = space->next;
-    if (sh_expand(word, shell, &space->next, &space->remaining) < 0) {
-        (void)fprintf(stderr, "slopsh: word expansion: %s\n", strerror(errno));
-        return NULL;
-    }
-    return text;
-}
-
 static int run_assignments(struct sh_state *shell, const struct sh_word *words,
-                           size_t count, struct command_space *space)
+                           size_t count, struct sh_space *space)
 {
     for (size_t i = 0; i < count; i++) {
-        char *assignment = expand_word(&words[i], shell, space);
+        char *assignment = sh_expand(&words[i], shell, space);
         if (assignment == NULL)
             return 1;
         int status = change_variable(shell, assignment, 0, 0);
@@ -130,10 +114,10 @@ static int run_assignments(struct sh_state *shell, const struct sh_word *words,
 }
 
 static int apply_redirects(struct sh_state *shell, const struct sh_redirect *redirects,
-                           size_t count, struct command_space *space)
+                           size_t count, struct sh_space *space)
 {
     for (size_t i = 0; i < count; i++) {
-        char *operand = expand_word(&redirects[i].operand, shell, space);
+        char *operand = sh_expand(&redirects[i].operand, shell, space);
         if (operand == NULL || sh_apply_redirect(&redirects[i], operand) < 0)
             return -1;
     }
@@ -141,7 +125,7 @@ static int apply_redirects(struct sh_state *shell, const struct sh_redirect *red
 }
 
 static int run_external(struct sh_state *shell, char **argv, const struct sh_redirect *redirects,
-                        size_t count, struct command_space *space)
+                        size_t count, struct sh_space *space)
 {
     if (apply_redirects(shell, redirects, count, space) < 0)
         return 1;
@@ -152,20 +136,19 @@ static int run_external(struct sh_state *shell, char **argv, const struct sh_red
 int sh_execute_command(struct sh_state *shell, const struct sh_list *list,
                        const struct sh_command *command, char *arguments, int child)
 {
-    char *argv[SH_WORDS_MAX + 1] = {NULL};
-    struct command_space space = {arguments, SH_ARGUMENT_BYTES};
+    static char *argv[SH_ARGS_MAX + 1];
+    size_t argc = 0;
+    struct sh_space space = {arguments, SH_ARGUMENT_BYTES};
     const struct sh_word *words = list->words + command->first_word;
     const struct sh_redirect *redirects = list->redirects + command->first_redirect;
     size_t count = command->redirect_count;
 
-    if (!command->assignments_only) {
-        for (size_t i = 0; i < command->word_count; i++) {
-            argv[i] = expand_word(&words[i], shell, &space);
-            if (argv[i] == NULL)
-                return 1;
-        }
-        argv[command->word_count] = NULL;
+    shell->substitution_ran = 0;
+    for (size_t i = 0; !command->assignments_only && i < command->word_count; i++) {
+        if (sh_expand_fields(&words[i], shell, &space, argv, &argc, SH_ARGS_MAX) < 0)
+            return 1;
     }
+    argv[argc] = NULL;
     enum builtin builtin = builtin_for(argv[0]);
     if (builtin == NONE) {
         if (child)
@@ -193,6 +176,9 @@ int sh_execute_command(struct sh_state *shell, const struct sh_list *list,
         status = command->assignments_only
             ? run_assignments(shell, words, command->word_count, &space)
             : run_builtin(shell, builtin, argv);
+        /* With no command name, the last command substitution sets the status. */
+        if (status == 0 && command->assignments_only && shell->substitution_ran)
+            status = shell->substitution_status;
     } else if (abort_on_redirect) {
         shell->exiting = 1;
     }
@@ -208,7 +194,13 @@ int sh_execute_command(struct sh_state *shell, const struct sh_list *list,
 
 int sh_execute(struct sh_state *shell, const struct sh_list *list, char *arguments)
 {
-    for (size_t i = 0; i < list->pipeline_count && !shell->exiting; i++)
-        shell->status = sh_execute_pipeline(shell, list, &list->pipelines[i], arguments);
+    for (size_t i = 0; i < list->pipeline_count && !shell->exiting; i++) {
+        const struct sh_pipeline *pipeline = &list->pipelines[i];
+        /* `&&` and `||` have equal precedence and group left to right. */
+        if ((pipeline->connector == SH_AND && shell->status != 0) ||
+            (pipeline->connector == SH_OR && shell->status == 0))
+            continue;
+        shell->status = sh_execute_pipeline(shell, list, pipeline, arguments);
+    }
     return shell->status;
 }

@@ -891,3 +891,40 @@ one and mark the old one `Superseded by D-NNN`.
   built through Stage 9 has a Unix-style shell with no typed values or `|>`; `slopbox
   ps --json` and the other structured-output work wait for Stage 10 unless the owner
   moves it forward.
+
+## D-027 — Slopsh command substitution, globbing and multiline input
+
+- **Date:** 2026-12-03 · **Status:** implemented (Stage 5 #4).
+- **Problem:** Phase 2 needs `$(...)`, pathname expansion, `&&`/`||` and commands
+  spanning lines, without giving up Slopsh's rule that expanded text is never
+  re-parsed or split (D-023), and with bounded memory.
+- **Choices:**
+  - **Input:** read physical lines until the parser stops reporting an
+    *incomplete* error (open quote, trailing `\`, `|`, `&&`, `||`, open `$(`),
+    then parse and run the whole command. Per-line 16 KiB and per-command 64 KiB
+    limits; the AST limits stay as in Phase 1. A syntax error discards the whole
+    command. Errors point at the opening quote or `$(` when the input ends.
+  - **`$(...)`:** the body is validated by parsing it as a nested list (no
+    parenthesis counting), at most 16 levels deep; each validation borrows a
+    heap AST. At expansion time the body runs in a fork with stdout on a pipe,
+    and the parent reads the output into the command's argument space. Trailing
+    newlines are removed. Output with a NUL byte or over the argument space fails
+    the command (status 1). Rejecting NUL is chosen over silently dropping it.
+    The output is never split or globbed. An empty substitution is still one
+    (empty) argument, consistent with "one lexical word, one argument". Backquotes
+    are rejected: their escaping rules are error-prone and `$(...)` covers them.
+    `$((` is rejected until arithmetic is designed.
+  - **Globbing:** only the unquoted `*`, `?`, `[` written in the script are
+    pattern characters; expansion results and quoted text are escaped in a
+    parallel pattern buffer. This keeps the no-re-parsing rule while giving the
+    usual `*.c` behaviour. A pattern matching nothing stays literal (POSIX), not
+    an error, so POSIX-style scripts keep working. `.` and `..` are never results,
+    even for `.*`, so `rm -r .*` cannot reach the parent directory. Matching is
+    byte-wise (no locale). Results are sorted by full path in byte order (insertion
+    sort; at most 4,096 arguments per command). Assignment values and redirection
+    operands are not globbed, which POSIX permits and avoids ambiguous redirects.
+  - **`&&`/`||`:** a connector on each pipeline in the flat AST; equal precedence,
+    left to right.
+- **Consequences:** `$(...)` costs a fork per substitution. Scripts relying on
+  field splitting of `$(cmd)` (`for f in $(ls)`) must be written differently once
+  loops exist; that deviation goes into the POSIX table (Stage 5 #7).

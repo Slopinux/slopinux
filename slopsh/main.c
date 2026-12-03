@@ -101,41 +101,94 @@ static int supported_version(const char *line)
     return *version == '1' && *skip_blanks(version + 1) == '\0';
 }
 
+static void report(const struct input *input, size_t line, size_t column, const char *message)
+{
+    (void)fprintf(stderr, "slopsh: %s:%zu:%zu: %s\n", input->label, line, column, message);
+}
+
+/* Reports a syntax error at its physical line and byte column. */
+static void report_at(const struct input *input, size_t first_line, const char *text,
+                      const struct sh_syntax_error *error)
+{
+    size_t line = first_line;
+    const char *line_start = text;
+    for (const char *p = text; p < error->where; p++) {
+        if (*p == '\n') {
+            line++;
+            line_start = p + 1;
+        }
+    }
+    report(input, line, (size_t)(error->where - line_start) + 1, error->message);
+}
+
+/*
+ * Reads physical lines until they form a complete command, then parses and runs
+ * it. A syntax error discards the whole command.
+ */
 static int run_input(struct input *input, struct sh_state *shell)
 {
     static char arguments[SH_ARGUMENT_BYTES];
+    static char text[SH_INPUT_MAX + 1];
+    static struct sh_list list;
     char line[SH_LINE_MAX + 1];
-    struct sh_list list;
+    struct sh_syntax_error pending = {0};
+    size_t used = 0;
+    size_t first_line = 1;
     int shebang = 0;
 
     for (size_t number = 1; !shell->exiting; number++) {
-        if (shell->interactive && fputs("slopsh$ ", stderr) == EOF)
+        if (shell->interactive && fputs(used == 0 ? "slopsh$ " : "> ", stderr) == EOF)
             return 1;
         enum line_result result = read_line(input, line);
-        if (result == LINE_EOF)
+        if (result == LINE_EOF) {
+            if (used != 0) {           /* the input ended inside a command */
+                report_at(input, first_line, text, &pending);
+                shell->status = 2;
+            }
             break;
+        }
         if (result == LINE_IO_ERROR) {
             (void)fprintf(stderr, "slopsh: %s: %s\n", input->label, strerror(errno));
             return 1;
         }
 
-        struct sh_syntax_error error = {.column = 1};
+        const char *message = NULL;
+        size_t length = strlen(line);
         if (result == LINE_TOO_LONG)
-            error.message = "line too long";
+            message = "line too long";
         else if (result == LINE_NUL)
-            error.message = "NUL byte in input";
+            message = "NUL byte in input";
         else if (!shell->interactive && (number == 1 || (number == 2 && shebang)) &&
                  !supported_version(line))
-            error.message = "unsupported Slopsh language version";
-        else if (sh_parse(line, &list, &error) == 0) {
-            if (number == 1)
-                shebang = line[0] == '#' && line[1] == '!';
-            sh_execute(shell, &list, arguments);
-            continue;
-        }
+            message = "unsupported Slopsh language version";
+        else if (used + (used != 0) + length > SH_INPUT_MAX)
+            message = "command too long";
+        if (number == 1)
+            shebang = line[0] == '#' && line[1] == '!';
 
-        (void)fprintf(stderr, "slopsh: %s:%zu:%zu: %s\n",
-                      input->label, number, error.column, error.message);
+        if (message == NULL) {
+            if (used == 0)
+                first_line = number;
+            else
+                text[used++] = '\n';
+            memcpy(text + used, line, length + 1);
+            used += length;
+
+            struct sh_syntax_error error = {0};
+            if (sh_parse(text, &list, &error) == 0) {
+                used = 0;
+                sh_execute(shell, &list, arguments);
+                continue;
+            }
+            if (error.incomplete) {
+                pending = error;
+                continue;
+            }
+            report_at(input, first_line, text, &error);
+        } else {
+            report(input, number, 1, message);
+        }
+        used = 0;
         shell->status = 2;
         if (!shell->interactive)
             break;

@@ -36,10 +36,12 @@ printf '%s: %s\n' "$title" "$1"
 exit "$?"
 ```
 
-- A physical line contains commands or pipelines separated by `;`, optionally with one
-  trailing semicolon. Spaces and tabs separate words. A `#` beginning a word
-  starts a comment; `a#b` is literal. Blank lines and comments preserve the
-  previous status. Slopsh parses the full line before executing its commands.
+- A command is a list of pipelines separated by `;` or newlines and joined by
+  `&&` and `||`, optionally with one trailing semicolon. Spaces and tabs separate
+  words. A `#` beginning a word starts a comment that runs to the end of the
+  physical line; `a#b` is literal. Blank lines and comments preserve the previous
+  status. Slopsh reads physical lines until they form a complete command (see
+  *Multiline input* below), parses all of it, and only then executes it.
 - Single quotes preserve every enclosed byte. Double quotes allow parameter
   expansion and backslash escapes of `$`, backtick, `"`, and `\`. Backslash
   outside quotes protects the next byte. Adjacent quoted and bare segments
@@ -47,9 +49,11 @@ exit "$?"
 - `$NAME` and `${NAME}` expand variables. `$?` is the previous status, `$#` is the
   argument count, `$$` is the shell's PID, and `$0`–`$9` and `${N}` access
   positional arguments. Use `${10}` for position ten; `$10` is `$1` followed by
-  `0`. Unset parameters expand to empty strings. A lexical word always produces
-  one argument, even after an empty unquoted expansion. There is no field
-  splitting, pathname expansion, or re-parsing of expanded text in the current subset.
+  `0`. Unset parameters expand to empty strings. `$(...)` is command
+  substitution (below). Apart from pathname expansion of unquoted pattern
+  characters, a lexical word always produces one argument, even after an empty
+  unquoted expansion. There is no field splitting and no re-parsing of expanded
+  text: `$x` and `$(cmd)` are never split into several arguments or globbed.
 - An assignment-only command, `NAME=VALUE [NAME=VALUE ...]`, updates variables
   from left to right. Names match `[a-zA-Z_][a-zA-Z_0-9]*`. New names stay local
   to the shell unless exported. Inherited environment names retain their export
@@ -72,7 +76,7 @@ exit "$?"
   command it could not execute. Failure to expand words or use a system API
   returns 1; syntax and usage errors return 2. A nonzero command result does not
   terminate a script. A syntax error stops a script and discards the offending
-  line; interactively it returns to the prompt. EOF returns the last status (0
+  command; interactively it returns to the prompt. EOF returns the last status (0
   when no command ran).
 
 An optional `# slopsh-version: 1` header goes on the first line or immediately
@@ -83,15 +87,63 @@ version 1 incrementally; new constructs require implementation and tests before
 they become part of this reference. A future breaking language change requires a
 new version rather than changing the interpretation of marked scripts.
 
-Slopsh limits each physical line to 16,384 bytes and 256 words and redirections, and each
-expanded command to 131,072 bytes including argument terminators. The kernel
-also enforces executable argument and environment limits. Line/column errors
-use byte offsets; UTF-8 bytes in arguments are preserved. NUL is rejected in
-script input. Quotes and escapes cannot span physical lines yet. Operators such
-as `&&` and `$()` or unquoted reserved words such as `if` at the start of a
-command produce syntax errors. Globs and tildes are passed literally. `cd`,
-functions, control flow, here-documents, shell-level signal handling and job control
-are still pending.
+Slopsh limits each physical line to 16,384 bytes, each command (all its physical
+lines, joined by newlines) to 65,536 bytes and 256 words and redirections, and
+each expanded command to 4,096 arguments and 131,072 bytes including argument
+terminators. The kernel also enforces executable argument and environment
+limits. Errors give the physical line and byte column; UTF-8 bytes in arguments
+are preserved. NUL is rejected in script input. Unquoted reserved words such as
+`if` at the start of a command, `&` (background jobs), subshell parentheses,
+backquotes and `$((...))` produce syntax errors. Tildes are passed literally.
+`cd`, functions, control flow, here-documents, shell-level signal handling and
+job control are still pending.
+
+## Lists, command substitution, globbing and multiline input
+
+```sh
+version=$(slopbox uname -r)
+slopbox grep -F ready status.txt && printf 'ready\n' || printf 'waiting\n'
+for_review=$(slopbox ls src/*.c |
+    slopbox wc)
+printf '%s\n' "kernel $version" src/[a-m]*.c
+```
+
+- **`&&` and `||`** run the next pipeline only if the previous status was 0
+  (`&&`) or nonzero (`||`). They have equal precedence and group from the left,
+  so `false || a && b` runs `a` and then `b` if `a` succeeds. A skipped pipeline
+  keeps the previous status. Newlines and comments may follow either operator.
+- **`$(list)`** runs `list` in a forked copy of the shell whose stdout is a pipe,
+  and substitutes the output with every trailing newline removed. The body is a
+  complete command list: it may span lines and contain quotes, pipes and further
+  `$(...)`, up to 16 levels deep. Variable changes and `exit` inside the body
+  affect only that copy; its stdin and stderr are the shell's. The result is
+  part of the surrounding word: it is not split into fields and not globbed, and
+  `$(cmd)` on its own is one argument even when empty (so as a command name it
+  gives the 127 "empty command name" error). Output containing a NUL byte, or
+  more output than fits in the command's 131,072-byte argument space, fails the
+  command with status 1 without running it. In a command with no command name
+  (only assignments and redirections), the status is that of the last command
+  substitution when the assignments succeed: `x=$(false)` sets `$?` to 1.
+- **Pathname expansion** applies to the unquoted `*`, `?` and `[...]` written
+  in a command's words. `*` matches any bytes, `?` one byte, and `[...]` one
+  byte from a set of bytes, ranges (`a-z`, by byte value) and classes such as
+  `[:alpha:]`, `[:digit:]`, `[:space:]`; `[!...]` negates it, and a `[` with no
+  closing `]` is an ordinary byte. Matching is byte-wise as in the C locale and
+  never crosses `/`. A name starting with `.` is matched only by a pattern
+  starting with a literal `.`, and `.` and `..` are never results. Matches are
+  sorted by byte value of the full path. **A word matching nothing stays as
+  written**, as in POSIX. Quoted or escaped pattern characters and characters
+  produced by `$x` or `$(...)` are always literal. Assignment values and
+  redirection operands are never globbed. Unreadable or missing directories
+  give no matches.
+- **Multiline input:** a command continues onto the next physical line when a
+  quote is still open, a line ends with a backslash (the backslash-newline pair
+  is removed, outside single quotes), a line ends with `|`, `&&` or `||`, or a
+  `$(` is still open. Newlines inside quotes are kept. On a terminal the
+  continuation prompt is `> `. If the input ends inside a command, the shell
+  reports the error (for an unclosed quote or `$(`, at its opening position) and
+  exits with status 2. A syntax error discards the whole command, all its lines;
+  an earlier command on a separate line has already run.
 
 ## Text pipelines and redirections
 
@@ -166,7 +218,7 @@ script. The waiting shell used 76 KiB RSS after one assignment and external
 command. After review, `make check` and all eight `make run-tests` QEMU suites
 passed, including a direct `nolog` image build and Slopsh smoke checks inside it.
 
-### Phase 2 increment: text pipes and redirections
+### Phase 2 increment: text pipes and redirections (PR #20)
 
 The host tests exercise a pipeline larger than a pipe buffer, last-stage exit
 status, builtin isolation, redirect order and overrides, closed standard
@@ -180,3 +232,28 @@ The 2026-12-03 benchmark measured 51,952 bytes of ELF, 0.181 ms median startup,
 0.389 ms for one Slopbox command, 1.122 ms for the 1,000-line script, 12.234 ms
 for the text pipeline, and 96 KiB RSS for the waiting shell. After review, 31 shell
 host tests, `make check` and all eight QEMU suites passed.
+
+### Phase 2 increment: lists, command substitution, globbing and multiline input (Stage 5 #4)
+
+The parser now reads a complete command across physical lines and builds the
+same pipeline AST with a connector (`;`/newline, `&&`, `||`) per pipeline. The
+word scanner validates a `$(...)` body by parsing it as a nested command list,
+so quotes, comments and nested substitutions inside it are handled by the real
+grammar rather than by counting parentheses. Expansion runs the body in a fork
+(`slopsh/subst.c`) and, for command words, builds a parallel glob pattern in
+which every quoted or expanded byte is escaped, so only pattern characters
+written unquoted in the script act (`slopsh/glob.c`). See
+[D-026](DECISIONS.md#d-026--stage-5-covers-slopsh-phases-1-2-and-5-phases-3-4-and-6-move-to-stage-10)
+for scope and [D-027](DECISIONS.md#d-027--slopsh-command-substitution-globbing-and-multiline-input)
+for the design choices.
+
+`make slopsh-test` has 43 host tests; the 12 new ones cover glob wildcards,
+brackets, classes, hidden names, ordering, absolute and multi-directory
+patterns, no-match, quoting, the 4,096-argument limit and unreadable
+directories; command substitution output, nesting to the 16-level limit,
+status rules, isolation, NUL and oversized output, and syntax errors in a
+body; `&&`/`||` precedence, statuses and syntax errors; quotes, escapes and
+operators spanning lines, error line/column, the 65,536-byte command limit and
+the `> ` continuation prompt on a pseudo-terminal. The QEMU self-test runs a
+two-line command with a glob, a substitution, `&&` and `||`, and the console
+test types a command across two lines at the prompt.

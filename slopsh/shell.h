@@ -5,9 +5,12 @@
 #include <sys/types.h>
 
 enum {
-    SH_LINE_MAX = 16384,
+    SH_LINE_MAX = 16384,               /* one physical line */
+    SH_INPUT_MAX = 65536,              /* one command spanning physical lines */
     SH_WORDS_MAX = 256,
+    SH_ARGS_MAX = 4096,                /* arguments after pathname expansion */
     SH_ARGUMENT_BYTES = 131072,
+    SH_NESTING_MAX = 16,               /* nested command substitutions */
     SH_FD_MAX = 9
 };
 
@@ -22,6 +25,8 @@ struct sh_state {
     int status;
     int interactive;
     int exiting;
+    int substitution_ran;              /* set by command substitution */
+    int substitution_status;
 };
 
 struct sh_word {
@@ -48,9 +53,13 @@ struct sh_redirect {
     struct sh_word operand;
 };
 
+/* How a pipeline depends on the status of the one before it. */
+enum sh_connector { SH_THEN, SH_AND, SH_OR };
+
 struct sh_pipeline {
     size_t first_command;
     size_t command_count;
+    enum sh_connector connector;
 };
 
 /* The AST borrows the input line until evaluation finishes. */
@@ -74,18 +83,37 @@ enum sh_fd_restore {
     SH_FDS_RESTORED, SH_FDS_CLEANUP_ERROR, SH_FDS_STANDARD_LOST
 };
 
+/* `where` points into the parsed text. An incomplete error can be resolved by
+ * reading more input (unclosed quote, trailing `|`, `&&`, `||` or `\`, open `$(`). */
 struct sh_syntax_error {
     const char *message;
-    size_t column;
+    const char *where;
+    int incomplete;
+};
+
+/* Unused bytes of the buffer that holds one command's expanded words. */
+struct sh_space {
+    char *next;
+    size_t remaining;
 };
 
 int sh_name_start(char c);
 int sh_name_char(char c);
-int sh_scan_word(const char **cursor, struct sh_word *word, const char **error);
+int sh_syntax_fail(struct sh_syntax_error *error, const char *where,
+                   const char *message, int incomplete);
+int sh_scan_word(const char **cursor, struct sh_word *word, struct sh_syntax_error *error);
 int sh_fd_number(const char *text, size_t length);
-int sh_expand(const struct sh_word *word, const struct sh_state *shell,
-              char **output, size_t *available);
-int sh_parse(const char *line, struct sh_list *list, struct sh_syntax_error *error);
+char *sh_expand(const struct sh_word *word, struct sh_state *shell, struct sh_space *space);
+int sh_expand_fields(const struct sh_word *word, struct sh_state *shell,
+                     struct sh_space *space, char **argv, size_t *argc, size_t capacity);
+int sh_match(const char *pattern, const char *name);
+int sh_glob(const char *pattern, struct sh_space *space, char **argv, size_t *argc,
+            size_t capacity);
+int sh_parse(const char *text, struct sh_list *list, struct sh_syntax_error *error);
+int sh_skip_substitution(const char **cursor, struct sh_syntax_error *error);
+int sh_parse_substitution(const char *inner, struct sh_list *list,
+                          struct sh_syntax_error *error);
+int sh_substitute(struct sh_state *shell, const char *inner, struct sh_space *space);
 const char *sh_getvar(const struct sh_state *shell, const char *name);
 int sh_setvar(struct sh_state *shell, const char *name, const char *value, int exported);
 int sh_unsetvar(struct sh_state *shell, const char *name);

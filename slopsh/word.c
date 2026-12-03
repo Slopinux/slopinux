@@ -4,11 +4,22 @@
 #include <stdio.h>
 #include <string.h>
 
+/*
+ * One scanner both validates a word (expansion == NULL) and expands it.
+ * When the word may be globbed, a parallel pattern is built in which every
+ * quoted, escaped or expanded byte that is special to sh_match is preceded by
+ * a backslash, so only pattern characters written unquoted in the script act.
+ */
 struct expansion {
-    const struct sh_state *shell;
-    char *output;
-    size_t remaining;
+    struct sh_state *shell;
+    struct sh_space *space;
+    char *pattern;                     /* NULL when the word is not globbed */
+    size_t pattern_remaining;
+    int glob;                          /* an unquoted '*', '?' or '[' was seen */
+    int reported;                      /* a diagnostic was already printed */
 };
+
+static char pattern_buffer[2 * SH_ARGUMENT_BYTES + 1];
 
 int sh_name_start(char c)
 {
@@ -25,18 +36,43 @@ int sh_name_char(char c)
     return sh_name_start(c) || digit(c);
 }
 
-static int append(struct expansion *expansion, const char *text, size_t length)
+static int pattern_append(struct expansion *expansion, const char *text, size_t length,
+                          int active)
+{
+    if (expansion->pattern == NULL)
+        return 0;
+    for (size_t i = 0; i < length; i++) {
+        char c = text[i];
+        int special = c != '\0' && strchr("*?[]!-:\\", c) != NULL;
+        size_t need = special && !active ? 2 : 1;
+
+        if (active && (c == '*' || c == '?' || c == '['))
+            expansion->glob = 1;
+        if (need > expansion->pattern_remaining) {
+            errno = E2BIG;
+            return -1;
+        }
+        if (need == 2)
+            *expansion->pattern++ = '\\';
+        *expansion->pattern++ = c;
+        expansion->pattern_remaining -= need;
+    }
+    return 0;
+}
+
+static int append(struct expansion *expansion, const char *text, size_t length, int active)
 {
     if (expansion == NULL)
         return 0;
-    if (length > expansion->remaining) {
+    struct sh_space *space = expansion->space;
+    if (length > space->remaining) {
         errno = E2BIG;
         return -1;
     }
-    memcpy(expansion->output, text, length);
-    expansion->output += length;
-    expansion->remaining -= length;
-    return 0;
+    memcpy(space->next, text, length);
+    space->next += length;
+    space->remaining -= length;
+    return pattern_append(expansion, text, length, active);
 }
 
 static const char *expansion_value(const struct sh_state *shell, const char *name,
@@ -71,14 +107,39 @@ static const char *expansion_value(const struct sh_state *shell, const char *nam
     return buffer;
 }
 
+static int substitution(const char **cursor, struct expansion *expansion,
+                        struct sh_syntax_error *error)
+{
+    const char *dollar = *cursor - 2;
+    const char *inner = *cursor;
+
+    if (*inner == '(')
+        return sh_syntax_fail(error, dollar, "arithmetic expansion is not supported", 0);
+    if (sh_skip_substitution(cursor, error) < 0)
+        return -1;
+    if (expansion == NULL)
+        return 0;
+
+    char *start = expansion->space->next;
+    if (sh_substitute(expansion->shell, inner, expansion->space) < 0) {
+        expansion->reported = 1;
+        return -1;
+    }
+    return pattern_append(expansion, start, (size_t)(expansion->space->next - start), 0);
+}
+
 static int parameter(const char **cursor, struct expansion *expansion,
-                     const char **error)
+                     struct sh_syntax_error *error)
 {
     const char *dollar = (*cursor)++;
     const char *name = *cursor;
     const char *end;
     int braced = *name == '{';
 
+    if (*name == '(') {
+        (*cursor)++;
+        return substitution(cursor, expansion, error);
+    }
     if (braced)
         name++;
     end = name;
@@ -92,40 +153,39 @@ static int parameter(const char **cursor, struct expansion *expansion,
             end++;
     } else if (*end == '?' || *end == '#' || *end == '$') {
         end++;
-    } else if (braced || (*end != '\0' && strchr("(@*!-", *end) != NULL)) {
-        *error = "unsupported parameter or command substitution";
-        return -1;
+    } else if (braced || (*end != '\0' && strchr("@*!-", *end) != NULL)) {
+        return sh_syntax_fail(error, dollar, "unsupported parameter", 0);
     } else {
-        return append(expansion, dollar, 1);
+        return append(expansion, dollar, 1, 0);
     }
-    if (braced && *end != '}') {
-        *error = "expected '}' after parameter";
-        return -1;
-    }
+    if (braced && *end != '}')
+        return sh_syntax_fail(error, end, "expected '}' after parameter", 0);
     *cursor = end + braced;
     if (expansion != NULL) {
         char buffer[SH_LINE_MAX + 1];
         const char *value = expansion_value(expansion->shell, name,
                                             (size_t)(end - name), buffer);
         if (value != NULL)
-            return append(expansion, value, strlen(value));
+            return append(expansion, value, strlen(value), 0);
     }
     return 0;
 }
 
 static int word_end(char c)
 {
-    return c == '\0' || strchr(" \t;|&<>()", c) != NULL;
+    return c == '\0' || strchr(" \t\n;|&<>()", c) != NULL;
 }
 
-/* A null expansion validates syntax using the same quoting rules as evaluation. */
-static int walk_word(const char **cursor, struct expansion *expansion, const char **error)
+static int walk_word(const char **cursor, struct expansion *expansion,
+                     struct sh_syntax_error *error)
 {
     char quote = '\0';
+    const char *quote_start = *cursor;
 
     while (**cursor != '\0' && (quote != '\0' || !word_end(**cursor))) {
         const char *literal = (*cursor)++;
         char c = *literal;
+        int active = quote == '\0';
 
         if (c == quote) {
             quote = '\0';
@@ -133,12 +193,12 @@ static int walk_word(const char **cursor, struct expansion *expansion, const cha
         }
         if (quote == '\0' && (c == '\'' || c == '"')) {
             quote = c;
+            quote_start = literal;
             continue;
         }
-        if (quote != '\'' && c == '`') {
-            *error = "command substitution is not supported";
-            return -1;
-        }
+        if (quote != '\'' && c == '`')
+            return sh_syntax_fail(error, literal,
+                                  "backquote substitution is not supported; use $(...)", 0);
         if (quote != '\'' && c == '$') {
             *cursor = literal;
             if (parameter(cursor, expansion, error) < 0)
@@ -147,32 +207,32 @@ static int walk_word(const char **cursor, struct expansion *expansion, const cha
         }
         if (quote != '\'' && c == '\\') {
             char next = **cursor;
-            if (next == '\0') {
-                *error = "unfinished escape";
-                return -1;
+            if (next == '\0')
+                return sh_syntax_fail(error, literal, "unfinished escape", 1);
+            if (next == '\n') {        /* line continuation */
+                (*cursor)++;
+                continue;
             }
-            if (quote == '\0' || strchr("$`\"\\", next) != NULL)
+            if (quote == '\0' || strchr("$`\"\\", next) != NULL) {
                 literal = (*cursor)++;
+                active = 0;
+            }
         }
-        if (append(expansion, literal, 1) < 0)
+        if (append(expansion, literal, 1, active) < 0)
             return -1;
     }
-    if (quote != '\0') {
-        *error = "unclosed quote";
-        return -1;
-    }
+    if (quote != '\0')
+        return sh_syntax_fail(error, quote_start, "unclosed quote", 1);
     return 0;
 }
 
-int sh_scan_word(const char **cursor, struct sh_word *word, const char **error)
+int sh_scan_word(const char **cursor, struct sh_word *word, struct sh_syntax_error *error)
 {
     const char *start = *cursor;
     const char *name_end = start;
 
-    if (word_end(*start)) {
-        *error = "unsupported operator";
-        return -1;
-    }
+    if (word_end(*start))
+        return sh_syntax_fail(error, start, "unsupported operator", 0);
     if (walk_word(cursor, NULL, error) < 0)
         return -1;
     if (sh_name_start(*name_end)) {
@@ -188,17 +248,53 @@ int sh_scan_word(const char **cursor, struct sh_word *word, const char **error)
     return 0;
 }
 
-int sh_expand(const struct sh_word *word, const struct sh_state *shell,
-              char **output, size_t *available)
+/* Expansion errors are reported here; the caller only sees the failure. */
+static int expand(const struct sh_word *word, struct expansion *expansion)
 {
     const char *cursor = word->text;
-    const char *error = NULL;
-    struct expansion expansion = {shell, *output, *available};
+    struct sh_syntax_error ignored;
 
-    if (walk_word(&cursor, &expansion, &error) < 0 ||
-        append(&expansion, "", 1) < 0)
+    if (walk_word(&cursor, expansion, &ignored) == 0 && append(expansion, "", 1, 0) == 0)
+        return 0;
+    if (!expansion->reported)
+        (void)fprintf(stderr, "slopsh: word expansion: %s\n", strerror(errno));
+    return -1;
+}
+
+char *sh_expand(const struct sh_word *word, struct sh_state *shell, struct sh_space *space)
+{
+    char *start = space->next;
+    struct expansion expansion = {.shell = shell, .space = space};
+
+    return expand(word, &expansion) == 0 ? start : NULL;
+}
+
+int sh_expand_fields(const struct sh_word *word, struct sh_state *shell,
+                     struct sh_space *space, char **argv, size_t *argc, size_t capacity)
+{
+    char *start = space->next;
+    struct expansion expansion = {
+        .shell = shell,
+        .space = space,
+        .pattern = pattern_buffer,
+        .pattern_remaining = sizeof pattern_buffer - 1
+    };
+
+    if (expand(word, &expansion) < 0)
         return -1;
-    *output = expansion.output;
-    *available = expansion.remaining;
+    if (expansion.glob) {
+        struct sh_space saved = *space;
+        *expansion.pattern = '\0';
+        *space = (struct sh_space){start, saved.remaining + (size_t)(saved.next - start)};
+        int matches = sh_glob(pattern_buffer, space, argv, argc, capacity);
+        if (matches != 0)
+            return matches < 0 ? -1 : 0;
+        *space = saved;                /* no match: the word stays as written */
+    }
+    if (*argc == capacity) {
+        (void)fputs("slopsh: word expansion: too many arguments\n", stderr);
+        return -1;
+    }
+    argv[(*argc)++] = start;
     return 0;
 }

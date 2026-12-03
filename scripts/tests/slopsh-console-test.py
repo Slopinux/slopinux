@@ -103,6 +103,14 @@ def run():
         check("a typed command runs", console.wait_for(b"console-ok\r\n"))
         check("the prompt returns", console.wait_for(PROMPT))
 
+        console.type(b"printf '%s-%s\\n' \"$(printf sub)\" ok &&\n")
+        check("an unfinished command shows the continuation prompt",
+              console.wait_for(b"\r\n> "))
+        console.type(b"printf 'line\\n' | cat\n")
+        check("a command spanning two lines runs",
+              console.wait_for(b"sub-ok\r\nline\r\n"))
+        check("the prompt returns after a multiline command", console.wait_for(PROMPT))
+
         console.type(b"cat\n")
         console.read(1.0)
         console.type(b"\x03")
