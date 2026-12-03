@@ -24,145 +24,20 @@ import sys
 from fractions import Fraction
 
 # ---------------------------------------------------------------------------
-# Formats
+# Formats, rounding and encoding (shared module, loaded by path because -I keeps the
+# script's directory off sys.path)
 
+import importlib.util as _ilu
+from pathlib import Path as _Path
 
-class Fmt:
-    def __init__(self, name, code, prec, emin, emax):
-        self.name = name      # C type name, for comments
-        self.code = code      # type code in the table: 0 float, 1 double, 2 long double
-        self.prec = prec      # significand bits, including the leading bit
-        self.emin = emin      # exponent of the smallest normal number
-        self.emax = emax      # exponent of the largest finite number
-
-    @property
-    def min_sub(self):
-        return Fraction(2) ** (self.emin - self.prec + 1)
-
-    @property
-    def max_finite(self):
-        return (2 - Fraction(2) ** (1 - self.prec)) * Fraction(2) ** self.emax
-
-    def ulp_at(self, mag: Fraction) -> Fraction:
-        """Spacing of representable numbers at magnitude mag (mag > 0, finite range)."""
-        e = exponent_of(mag)
-        if e < self.emin:
-            e = self.emin
-        return Fraction(2) ** (e - self.prec + 1)
-
-
-FLOAT = Fmt("float", 0, 24, -126, 127)
-DOUBLE = Fmt("double", 1, 53, -1022, 1023)
-LDOUBLE = Fmt("long double", 2, 64, -16382, 16383)
-FORMATS = (FLOAT, DOUBLE, LDOUBLE)
-
-# Special values are tagged tuples; finite values are (sign, Fraction magnitude) so
-# that signed zeros are kept.
-NAN = ("nan",)
-POS_INF = ("inf", 0)
-NEG_INF = ("inf", 1)
-
-
-def fin(sign: int, mag: Fraction):
-    return ("fin", sign, Fraction(mag))
-
-
-def from_frac(v: Fraction):
-    return fin(1 if v < 0 else 0, abs(v))
-
-
-def exponent_of(mag: Fraction) -> int:
-    """floor(log2(mag)) for mag > 0, exactly."""
-    e = mag.numerator.bit_length() - mag.denominator.bit_length()
-    if Fraction(2) ** e > mag:
-        e -= 1
-    elif Fraction(2) ** (e + 1) <= mag:
-        e += 1
-    return e
-
-
-def is_representable(mag: Fraction, f: Fmt) -> bool:
-    if mag == 0:
-        return True
-    if mag > f.max_finite:
-        return False
-    q = mag / f.ulp_at(mag)
-    return q.denominator == 1
-
-
-def round_down_mag(mag: Fraction, f: Fmt) -> Fraction:
-    """Largest representable magnitude <= mag (mag finite, >= 0; may exceed max)."""
-    if mag >= f.max_finite:
-        return f.max_finite
-    if mag == 0:
-        return Fraction(0)
-    u = f.ulp_at(mag)
-    return (mag // u) * u
-
-
-def next_up_mag(m: Fraction, f: Fmt):
-    """Next representable magnitude above m (m representable, >= 0), or None for inf."""
-    if m >= f.max_finite:
-        return None
-    if m == 0:
-        return f.min_sub
-    u = f.ulp_at(m)
-    return m + u
-
-
-def round_nearest(v, f: Fmt):
-    """Correctly rounded (ties to even) value of an exact v, as a tagged value."""
-    if v[0] != "fin":
-        return v
-    sign, mag = v[1], v[2]
-    if mag == 0:
-        return v
-    lo = round_down_mag(mag, f)
-    if lo == mag:
-        return fin(sign, mag)
-    hi = next_up_mag(lo, f)
-    if hi is None:  # beyond max: overflow threshold is max + ulp/2
-        half = f.ulp_at(f.max_finite) / 2
-        return ("inf", sign) if mag >= f.max_finite + half else fin(sign, f.max_finite)
-    d_lo, d_hi = mag - lo, hi - mag
-    if d_lo < d_hi:
-        return fin(sign, lo)
-    if d_hi < d_lo:
-        return fin(sign, hi)
-    # tie: even significand
-    u = f.ulp_at(lo) if lo != 0 else f.min_sub
-    return fin(sign, lo) if (lo / u) % 2 == 0 else fin(sign, hi)
-
-
-# ---------------------------------------------------------------------------
-# Encoding as x87 long double bits
-
-
-def ld_bits(v):
-    """(mant, se) of a tagged value; finite values must be long double values."""
-    if v[0] == "nan":
-        return 0xC000000000000000, 0x7FFF
-    if v[0] == "inf":
-        return 0x8000000000000000, 0x7FFF | (v[1] << 15)
-    sign, mag = v[1], v[2]
-    se_sign = sign << 15
-    if mag == 0:
-        return 0, se_sign
-    assert is_representable(mag, LDOUBLE), mag
-    e = exponent_of(mag)
-    if e < LDOUBLE.emin:  # subnormal: exponent field 0, value mant * 2^(emin - 63)
-        mant = mag / Fraction(2) ** (LDOUBLE.emin - 63)
-        assert mant.denominator == 1
-        return int(mant), se_sign
-    mant = mag / Fraction(2) ** (e - 63)
-    assert mant.denominator == 1 and int(mant) >> 63 == 1
-    return int(mant), se_sign | (e + 16383)
-
-
-def fmt_value(v):
-    m, se = ld_bits(v)
-    return f"0x{m:016x}UL, 0x{se:04x}"
-
+_spec = _ilu.spec_from_file_location(
+    "fpformat", _Path(__file__).resolve().parents[3] / "sloplibc" / "gen" / "fpformat.py")
+fp = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(fp)
+Fmt, FLOAT, DOUBLE, LDOUBLE, FORMATS = fp.Fmt, fp.FLOAT, fp.DOUBLE, fp.LDOUBLE, fp.FORMATS
+NAN, POS_INF, NEG_INF = fp.NAN, fp.POS_INF, fp.NEG_INF
+fin, from_frac, exponent_of, round_nearest = fp.fin, fp.from_frac, fp.exponent_of, fp.round_nearest
+fmt_value = fp.fmt_value
 
 # ---------------------------------------------------------------------------
 # Value generators
@@ -194,7 +69,10 @@ def specials(f: Fmt):
 # ---------------------------------------------------------------------------
 # Cases
 
-OPS = ["FREXP", "LDEXP", "SCALBN", "MODF"]
+HELPER_OPS = ["FREXP", "LDEXP", "SCALBN", "MODF"]
+# Unary functions: C name of the double version; the others add f and l.
+UNARY = ["exp", "exp2", "expm1"]
+OPS = HELPER_OPS + [u.upper() for u in UNARY]
 OP = {name: i for i, name in enumerate(OPS)}
 
 ZERO = fin(0, 0)
@@ -281,6 +159,223 @@ def helper_cases(rng: random.Random):
     return cases
 
 
+
+# ---------------------------------------------------------------------------
+# Oracle: decimal at high precision (D-018)
+
+import ctypes
+import decimal
+
+PREC = 80          # decimal digits; results carry a relative error below 10^-75
+
+
+def dec_exact(x: Fraction) -> decimal.Decimal:
+    """x (a binary fraction p / 2^k) as an exact Decimal: p * 5^k * 10^-k."""
+    k = x.denominator.bit_length() - 1
+    assert x.denominator == 1 << k
+    return decimal.Decimal(x.numerator * 5 ** k).scaleb(-k)
+
+
+def ctx(prec):
+    return decimal.Context(prec=prec, rounding=decimal.ROUND_HALF_EVEN,
+                           Emax=10 ** 8, Emin=-10 ** 8)
+
+
+def digits_below_one(x: Fraction) -> int:
+    """About how many decimal digits |x| (< 1) has before its first significant one."""
+    if x == 0 or abs(x) >= 1:
+        return 0
+    return int((-exponent_of(abs(x))) * 0.30103) + 2
+
+
+LN2 = Fraction(ctx(PREC + 40).ln(decimal.Decimal(2)))
+
+
+def oracle(name: str, x: Fraction):
+    """(value, err, exact) for a finite argument: |true - value| <= err."""
+    rel = Fraction(1, 10 ** (PREC - 5))
+    # Beyond every format's range the result is decided: stand-ins far outside it.
+    limit = 17000 if name == "exp2" else 12000
+    if x > limit:
+        return Fraction(2) ** 20000, Fraction(0), False
+    if x < -limit:
+        tiny = Fraction(2) ** -20000
+        return (tiny - 1 if name == "expm1" else tiny), Fraction(0), False
+    if name in ("exp", "exp2") and x != 0 and abs(x) < Fraction(2) ** -40:
+        # 1 + y + y^2/2 + y^3/6 in exact rationals; the rest is below y^4 for tiny y.
+        # (Decimal at PREC digits cannot separate 1 + 2^-16445 from 1.)
+        y = x if name == "exp" else x * LN2
+        err = y ** 4 + (abs(x) * Fraction(1, 10 ** (PREC + 30)) if name == "exp2" else 0)
+        return 1 + y + y * y / 2 + y ** 3 / 6, err, False
+    if name == "exp":
+        if x == 0:
+            return Fraction(1), Fraction(0), True
+        v = Fraction(ctx(PREC).exp(dec_exact(x)))
+        return v, abs(v) * rel, False
+    if name == "exp2":
+        if x.denominator == 1:
+            return Fraction(2) ** int(x), Fraction(0), True
+        c = ctx(PREC + 10)
+        ln2 = c.divide(decimal.Decimal(LN2.numerator), decimal.Decimal(LN2.denominator))
+        v = Fraction(c.exp(c.multiply(dec_exact(x), ln2)))
+        return v, abs(v) * rel, False
+    if name == "expm1":
+        if x == 0:
+            return Fraction(0), Fraction(0), True
+        # e^x to its own relative precision, then subtract 1 exactly: the error is
+        # relative to e^x (not to e^x - 1, which may be -1 + tiny or tiny itself).
+        extra = digits_below_one(x)
+        e = Fraction(ctx(PREC + extra).exp(dec_exact(x)))
+        return e - 1, e * Fraction(1, 10 ** (PREC + extra - 5)), False
+    raise ValueError(name)
+
+
+def special_result(name: str, a):
+    """Result for NaN/inf/zero arguments where C17 Annex F fixes it, else None."""
+    if a[0] == "nan":
+        return NAN
+    if a[0] == "inf":
+        neg = a[1] == 1
+        if name in ("exp", "exp2"):
+            return fin(0, 0) if neg else POS_INF
+        if name == "expm1":
+            return fin(1, 1) if neg else POS_INF
+    if a[0] == "fin" and a[2] == 0 and name == "expm1":
+        return a  # expm1(+-0) = +-0
+    return None
+
+
+# Cross-check against the host glibc libm (an independent implementation). glibc is
+# not exact either, so the bound is loose: it only has to catch a wrong oracle.
+CROSS_ULPS = 4
+_libm = ctypes.CDLL("libm.so.6")
+
+
+class _LD(ctypes.c_longdouble):
+    """Subclass: ctypes returns it without converting to a Python float."""
+
+
+def _ld_from_tagged(v) -> _LD:
+    m, se = fp.ld_bits(v)
+    raw = m.to_bytes(8, "little") + se.to_bytes(2, "little") + bytes(6)
+    return _LD.from_buffer_copy(raw)
+
+
+def _tagged_from_ld(x: _LD):
+    raw = bytes(x)
+    m = int.from_bytes(raw[0:8], "little")
+    se = int.from_bytes(raw[8:10], "little")
+    sign, e = se >> 15, se & 0x7FFF
+    if e == 0x7FFF:
+        return ("inf", sign) if m == 1 << 63 else NAN
+    if e == 0:
+        return fin(sign, Fraction(m) * Fraction(2) ** (-16382 - 63))
+    return fin(sign, Fraction(m) * Fraction(2) ** (e - 16383 - 63))
+
+
+def _float_value(x: float):
+    if x != x:
+        return NAN
+    if x in (float("inf"), float("-inf")):
+        return ("inf", 1 if x < 0 else 0)
+    return fin(1 if str(x).startswith("-") else 0, abs(Fraction(x)))
+
+
+def glibc_eval(name: str, f: Fmt, a):
+    if f is LDOUBLE:
+        fn = getattr(_libm, name + "l")
+        fn.argtypes, fn.restype = [_LD], _LD
+        return _tagged_from_ld(fn(_ld_from_tagged(a)))
+    ctype = ctypes.c_float if f is FLOAT else ctypes.c_double
+    fn = getattr(_libm, name + ("f" if f is FLOAT else ""))
+    fn.argtypes, fn.restype = [ctype], ctype
+    x = fp.value_of(a) if a[0] == "fin" else (float("nan") if a[0] == "nan" else
+                                             (float("-inf") if a[1] else float("inf")))
+    return _float_value(fn(float(x)))
+
+
+def cross_check(name, f, a, lo, hi):
+    g = glibc_eval(name, f, a)
+    if lo[0] != "fin" or g[0] != "fin":
+        if not (g[0] == lo[0] or g[0] == hi[0] or (lo[0] == "fin" and g[0] == "inf"
+                                                  and hi[0] == "inf")):
+            raise SystemExit(f"oracle/glibc disagree: {name} {f.name} {a}: "
+                             f"oracle {lo} {hi}, glibc {g}")
+        return
+    gv, lv = fp.value_of(g), fp.value_of(lo)
+    hv = fp.value_of(hi) if hi[0] == "fin" else lv
+    ulp = f.ulp_at(max(abs(lv), abs(hv)) or f.min_sub)
+    if not (min(lv, hv) - CROSS_ULPS * ulp <= gv <= max(lv, hv) + CROSS_ULPS * ulp):
+        raise SystemExit(f"oracle/glibc disagree by more than {CROSS_ULPS} ulp: {name} "
+                         f"{f.name} x={fp.value_of(a)}: oracle {lv}..{hv}, glibc {gv}")
+
+
+def unary_case(name, f, a):
+    sr = special_result(name, a)
+    if sr is not None:
+        r = round_nearest(sr, f) if sr[0] == "fin" else sr
+        lo = hi = r
+    else:
+        v, err, exact = oracle(name, fp.value_of(a))
+        try:
+            lo, hi = fp.neighbours(v, err, f, exact)
+        except ValueError as e:
+            raise SystemExit(f"{name} {f.name} x={fp.value_of(a)} ({float(fp.value_of(a))!r}): "
+                             f"{e}; value {float(v)!r}, err {float(err)!r}")
+    cross_check(name, f, a, lo, hi)
+    return Case(name.upper(), f, a, lo, hi)
+
+
+def round_to(x: Fraction, f: Fmt):
+    return round_nearest(from_frac(x), f)
+
+
+def exp_family_args(name, f, rng):
+    """Arguments for exp, exp2, expm1 in format f."""
+    l2 = LN2
+    big = f.emax + 1                      # log2 of the overflow threshold
+    small = f.emin - f.prec               # log2 of half the least subnormal
+    hi_x = big * (l2 if name != "exp2" else 1)
+    lo_x = small * (l2 if name != "exp2" else 1)
+    args = specials(f)
+    args += [round_to(lo_x + (hi_x - lo_x) * Fraction(rng.random()), f) for _ in range(60)]
+    args += [round_to(Fraction(rng.uniform(-30, 30)), f) for _ in range(40)]
+    for _ in range(40):  # tiny arguments, both signs
+        e = rng.randint(-f.prec - 20, -1)
+        args.append(fin(rng.randrange(2), Fraction(rng.randrange(2 ** (f.prec - 1),
+                                                                  2 ** f.prec))
+                        * Fraction(2) ** (e - f.prec + 1)))
+    # around the overflow and underflow thresholds
+    for t in (hi_x, lo_x):
+        base = round_to(t, f)
+        for d in range(-3, 4):
+            v = fp.value_of(base)
+            args.append(round_to(v + d * f.ulp_at(abs(v)), f))
+    # near reduction boundaries (k + 1/2) * ln(2)/64, and integers / halves for exp2
+    for _ in range(15):
+        k = rng.randint(-500, 500)
+        step = (l2 if name != "exp2" else 1) / 64
+        args.append(round_to((k + Fraction(1, 2)) * step, f))
+    if name == "exp2":
+        args += [fin(0, Fraction(n)) for n in (1, 2, 10, 63, 64, 100)]
+        args += [fin(1, Fraction(n)) for n in (1, 2, 10, 63, 64, 100)]
+        args += [round_to(Fraction(n, 2), f) for n in range(-9, 10, 2)]
+        args += [fin(0, Fraction(f.emax)), fin(1, Fraction(-f.emin + f.prec - 1))]
+    if name == "expm1":
+        args += [round_to(Fraction(v), f) for v in (-50, -46, -45, -40, -20, 0.005,
+                                                     -0.005, 0.0055, 50, 51)]
+    return args
+
+
+def function_cases():
+    cases = []
+    for name in UNARY:
+        for f in FORMATS:
+            rng = random.Random(f"20261203-{name}-{f.name}")
+            for a in exp_family_args(name, f, rng):
+                cases.append(unary_case(name, f, a))
+    return cases
+
 # ---------------------------------------------------------------------------
 # Output
 
@@ -300,6 +395,10 @@ def emit(cases):
     out.append(" */")
     out.append("")
     out.append("enum mt_op { " + ", ".join(f"MT_{o}" for o in OPS) + " };")
+    out.append(f"#define MT_FIRST_UNARY MT_{UNARY[0].upper()}")
+    out.append("")
+    out.append("static const char *const mt_op_names[] = {"
+               + ", ".join(f'"{o.lower()}"' for o in OPS) + "};")
     out.append("enum mt_type { MT_FLOAT, MT_DOUBLE, MT_LDOUBLE };")
     out.append("")
     out.append("struct mt_val {")
@@ -314,6 +413,18 @@ def emit(cases):
     out.append("    struct mt_val a, b, lo, hi, out2;")
     out.append("};")
     out.append("")
+    out.append("/* Unary functions in op order from MT_FIRST_UNARY (needs <math.h>). */")
+    out.append("struct mt_unary_fn {")
+    out.append("    float (*f)(float);")
+    out.append("    double (*d)(double);")
+    out.append("    long double (*l)(long double);")
+    out.append("};")
+    out.append("")
+    out.append("static const struct mt_unary_fn mt_unary[] = {")
+    for u in UNARY:
+        out.append(f"    {{{u}f, {u}, {u}l}},")
+    out.append("};")
+    out.append("")
     out.append("static const struct mt_case mt_cases[] = {")
     for c in cases:
         out.append(f"    {{MT_{c.op}, {c.f.code}, {c.n}, {{{fmt_value(c.a)}}}, "
@@ -325,7 +436,7 @@ def emit(cases):
 
 def main() -> int:
     rng = random.Random(20261203)
-    cases = helper_cases(rng)
+    cases = helper_cases(rng) + function_cases()
     sys.stdout.write(emit(cases))
     return 0
 

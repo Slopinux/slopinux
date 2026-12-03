@@ -189,6 +189,7 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make malloc-debug` / `make malloc-debug-run` | Build and audit / run the allocator debug-mode probes (run by `make check`) | 2 |
 | `make libc-test-ubsan` / `make libc-test-ubsan-debug` / `make malloc-debug-ubsan` | Build and audit the libc test suite (default or debug allocator) and the allocator probes with sloplibc built with UBSan traps, D-017 (run by `make check`) | 2 |
 | `make ubsan-trap` / `make ubsan-trap-run` | Build and audit / run the UBSan trap probes (run by `make check`) | 2 |
+| `make math-consts-check` | Regenerate the maths constant tables and compare with the committed file, D-018 (run by `make check`) | 2 |
 | `make initramfs` | Assemble root filesystem into a cpio archive | 1 |
 | `make run` | Boot the image in QEMU interactively | 1 |
 | `make run-test` | Boot in QEMU and run system tests over serial | 1 |

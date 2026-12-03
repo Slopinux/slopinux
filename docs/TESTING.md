@@ -50,6 +50,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   seed, deterministic) is kept and re-run by hand, because it is our own
   arbitrary-precision oracle (D-018). A result passes when it equals one of the two
   representable neighbours of the exact value (error below 1 ulp).
+- `make math-consts-check` (part of `make check`) — re-runs
+  `sloplibc/gen/gen-math-consts.py` and requires the committed
+  `sloplibc/src/math-consts.c` to be identical (D-018).
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, and the bzImage version
   reader is unit-tested (D-010).

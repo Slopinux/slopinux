@@ -48,7 +48,6 @@ static int accepted(long double got, struct mt_val lo, struct mt_val hi)
 }
 
 static const char *const type_names[] = {"float", "double", "long double"};
-static const char *const op_names[] = {"frexp", "ldexp", "scalbn", "modf"};
 
 /* Runs one case; *n2 receives frexp's exponent, *out2 modf's integral part. */
 static long double run(const struct mt_case *c, int *n2, long double *out2)
@@ -57,6 +56,15 @@ static long double run(const struct mt_case *c, int *n2, long double *out2)
 
     *n2 = 0;
     *out2 = 0.0L;
+    if (c->op >= MT_FIRST_UNARY) {
+        const struct mt_unary_fn *fn = &mt_unary[c->op - MT_FIRST_UNARY];
+
+        switch (c->type) {
+        case MT_FLOAT: return fn->f((float)a);
+        case MT_DOUBLE: return fn->d((double)a);
+        default: return fn->l(a);
+        }
+    }
     switch (c->type) {
     case MT_FLOAT: {
         float x = (float)a;
@@ -105,7 +113,7 @@ static void report_bad(const struct mt_case *c, long double got, const char *why
 
     (void)snprintf(what, sizeof what,
                    "%s %s(%016lx:%04x, n=%d): %s; got %016lx:%04x, want %016lx:%04x "
-                   "or %016lx:%04x", type_names[c->type], op_names[c->op], c->a.m,
+                   "or %016lx:%04x", type_names[c->type], mt_op_names[c->op], c->a.m,
                    c->a.se, c->n, why, g.mant, g.se, c->lo.m, c->lo.se, c->hi.m,
                    c->hi.se);
     expect(0, what);

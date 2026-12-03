@@ -62,4 +62,15 @@ double modf(double x, double *iptr);
 float modff(float x, float *iptr);
 long double modfl(long double x, long double *iptr);
 
+/* Exponentials, error below 1 ulp (D-018). */
+double exp(double x);
+float expf(float x);
+long double expl(long double x);
+double exp2(double x);
+float exp2f(float x);
+long double exp2l(long double x);
+double expm1(double x);
+float expm1f(float x);
+long double expm1l(long double x);
+
 #endif
