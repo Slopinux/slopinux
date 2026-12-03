@@ -144,52 +144,68 @@ static int start_capture(const char *program, char *const argv[], int *read_fd,
     return 0;
 }
 
+static unsigned long long now_ms(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (unsigned long long)ts.tv_sec * 1000ULL +
+           (unsigned long long)ts.tv_nsec / 1000000ULL;
+}
+
+/*
+ * Read from FD until NEEDLE appears or TIMEOUT_MS passes. The bound is time, not the
+ * number of reads, so a talkative writer cannot use it up early. When OUTPUT fills,
+ * the newer half is kept (a sliding tail), so a late NEEDLE is still found.
+ */
 static int read_until(int fd, char *output, size_t cap, const char *needle,
-                      unsigned int attempts)
+                      unsigned int timeout_ms)
 {
     size_t used = 0;
+    unsigned long long deadline = now_ms() + timeout_ms;
 
+    if (cap < 2)
+        return 0;
     output[0] = '\0';
-    while (attempts > 0) {
+    for (;;) {
         struct pollfd descriptor;
+        unsigned long long now = now_ms();
         int ready;
         ssize_t n;
 
+        if (now >= deadline)
+            return 0;
         descriptor.fd = fd;
         descriptor.events = POLLIN | POLLHUP;
         descriptor.revents = 0;
-        ready = poll(&descriptor, 1, 250);
+        ready = poll(&descriptor, 1, (int)(deadline - now < 250 ? deadline - now : 250));
         if (ready < 0) {
             if (errno == EINTR)
                 continue;
             return 0;
         }
-        if (ready == 0) {
-            attempts--;
+        if (ready == 0)
             continue;
-        }
-        if (used + 1 < cap) {
-            n = read(fd, output + used, cap - used - 1);
-            if (n > 0) {
-                used += (size_t)n;
-                output[used] = '\0';
-                if (contains(output, needle))
-                    return 1;
-            } else if (n == 0) {
-                return contains(output, needle);
-            } else if (errno != EINTR) {
-                return 0;
-            }
-        } else {
-            char discard[256];
+        if (used + 1 >= cap) {
+            size_t keep = (cap - 1) / 2;
 
-            n = read(fd, discard, sizeof discard);
-            if (n <= 0)
-                return 0;
+            memmove(output, output + used - keep, keep);
+            used = keep;
+            output[used] = '\0';
         }
-        attempts--;
+        n = read(fd, output + used, cap - used - 1);
+        if (n > 0) {
+            used += (size_t)n;
+            output[used] = '\0';
+            if (contains(output, needle))
+                return 1;
+        } else if (n == 0) {
+            return contains(output, needle);
+        } else if (errno != EINTR) {
+            return 0;
+        }
     }
-    return 0;
 }
 
 static int run(const char *program, const char *arg1, const char *arg2,
@@ -410,8 +426,32 @@ static void test_nolog(void)
     check(run("/bin/slopctl", "list", NULL, output, sizeof output) == 0 &&
               contains(output, "selftest"),
           "without sloplogd: PID 1 serves the control socket");
-    check(run("/bin/sloplog", "-u", "selftest", output, sizeof output) != 0,
+    /* A clean failure is exit 1 with the connect message, not a crash or exec error. */
+    check(run("/bin/sloplog", "-u", "selftest", output, sizeof output) == 1 &&
+              contains(output, "sloplog: cannot connect"),
           "without sloplogd: sloplog fails cleanly");
+    /* flood wrote 80 KiB with no journal daemon, overflowing PID 1's 64 KiB queue:
+     * the records are dropped, PID 1 does not block, and the oneshot completed. */
+    check(run("/bin/slopctl", "status", "flood", output, sizeof output) == 0 &&
+              contains(output, "state=exited") && contains(output, "exit=0\n"),
+          "without sloplogd: a queue-overflowing oneshot completes");
+    /* The logger unit points at the missing /bin/sloplogd with restart = always:
+     * PID 1 records the failed exec (status 127 << 8) and keeps retrying. */
+    {
+        int settled = 0;
+
+        for (int i = 0; i < 30 && !settled; i++) {
+            if (run("/bin/slopctl", "status", "logger", output, sizeof output) == 0 &&
+                contains(output, "state=restarting") && contains(output, "exit=32512\n"))
+                settled = 1;
+            else
+                sleep_ms(100);
+        }
+        check(settled, "without sloplogd: the missing logger is being retried");
+    }
+    check(run("/bin/slopctl", "list", NULL, output, sizeof output) == 0 &&
+              contains(output, "logger") && contains(output, "flood"),
+          "without sloplogd: PID 1 still answers after the overflow and failed execs");
     check(run("/bin/slopbox", "echo", "fallback", output, sizeof output) == 0 &&
               contains(output, "fallback\n"),
           "without sloplogd: slopbox still runs");
@@ -539,7 +579,7 @@ static void test_journal(void)
                       sizeof output) == 0,
                   "slopctl starts the follow test service");
             check(read_until(follow_fd, follow_output, sizeof follow_output,
-                             "follow: ready", 20),
+                             "follow: ready", 5000),
                   "sloplog -f follows a new service record");
             (void)kill(follow_pid, SIGTERM);
             while (waitpid(follow_pid, NULL, 0) < 0 && errno == EINTR)

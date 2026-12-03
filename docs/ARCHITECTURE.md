@@ -224,7 +224,7 @@ QEMU runner, reports) and POSIX sh for wrappers. Targets, created as the stages 
 | `make initramfs` | Assemble the slophello `/init` test image | 1 |
 | `make slopinit-initramfs` | Assemble the Stage 3 image (slopinit, tools, units, `/dev/console`) | 3 |
 | `make slopinit-initramfs-test` | Inspect the Stage 3 archive: entries, modes, device, symlinks | 3 |
-| `make slopinit-nolog-initramfs` / `run-test-slopinit-nolog` | Boot without `sloplogd` and check PID 1 fallback, control socket and `sloplog` failure | 3 |
+| `make slopinit-nolog-initramfs` / `run-test-slopinit-nolog` | Boot without `sloplogd`: missing-logger restart loop, journal-queue overflow, control socket and `sloplog` failure | 3 |
 | `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
 | `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal | 3 |
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
