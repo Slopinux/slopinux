@@ -334,6 +334,8 @@ one and mark the old one `Superseded by D-NNN`.
     - `L` (`long double`): the x87 80-bit format would need its own extraction and a
       big integer about sixteen times larger, and no component uses it. `L`, and any
       length other than `l` on a float conversion, fails with `EINVAL`.
+    - **Owner decision, 2026-12-03:** these exclusions are accepted for now (Stage 2
+      criterion 1). They are revisited if a component needs one of them.
   - **Floating point is exact.** A finite double is m x 2^e. Its decimal expansion is
     computed exactly: an integer part m x 2^e, and a fraction frac x 5^k / 10^k, which
     has exactly k digits. This uses a base-10^9 big integer of up to 90 limbs, built on
@@ -411,6 +413,10 @@ one and mark the old one `Superseded by D-NNN`.
   - `math_errhandling` is 0: errno is never set; a domain error returns NaN.
   - Not provided: transcendental functions and `float`/`long double` variants. They
     come when a component needs them.
+  - **Owner decision, 2026-12-03:** transcendental maths will be useful later, so it is
+    not left out. It becomes Stage 2 #8, the next task after the Stage 2 #7 pull
+    request merges. Its scope (which functions, which types, the accuracy target) is
+    set when the task starts, in a new decision entry.
 - **Time.**
   - **Functions:** `time clock clock_gettime nanosleep sleep difftime gmtime(_r)
     timegm localtime(_r) mktime strftime tzset` and `tzname`/`timezone`/`daylight`.

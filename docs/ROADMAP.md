@@ -73,6 +73,7 @@ Work items. `docs/STATUS.md` (*Next tasks*, *In progress*) and PR titles refer t
 | 5 | Process and environment, time interfaces, basic maths | done (PR #10); scope set by the owner: exact maths basics, time with time zones (D-016) |
 | 6 | UBSan trap build of the libc test suite (criterion 5a) | done (D-017) |
 | 7 | Kernel path that survives host upgrades (follow-up from the Stage 1 review, below) | done (D-010 update 2026-12-03) |
+| 8 | Transcendental maths, added to the Stage 2 scope by the owner on 2026-12-03 (D-016); scope set when it starts | open |
 
 Acceptance criteria:
 1. Every function and interface listed above is `implemented` in the STATUS.md per-function
