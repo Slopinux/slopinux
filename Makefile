@@ -145,7 +145,9 @@ SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
                $(OBJ)/slopsh/parse.o $(OBJ)/slopsh/variables.o \
                $(OBJ)/slopsh/eval.o $(OBJ)/slopsh/process.o $(OBJ)/slopsh/pipeline.o \
                $(OBJ)/slopsh/redirect.o $(OBJ)/slopsh/terminal.o \
-               $(OBJ)/slopsh/subst.o $(OBJ)/slopsh/glob.o
+               $(OBJ)/slopsh/subst.o $(OBJ)/slopsh/glob.o \
+               $(OBJ)/slopsh/arena.o $(OBJ)/slopsh/compound.o $(OBJ)/slopsh/exec.o \
+               $(OBJ)/slopsh/builtins.o $(OBJ)/slopsh/functions.o
 SLOPSH       := $(BIN)/slopsh
 SLOPSH_AUDIT := $(BUILD)/.audit-slopsh
 SLOPSH_SMOKE := tests/slopsh/smoke.sl

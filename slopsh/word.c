@@ -171,9 +171,20 @@ static int parameter(const char **cursor, struct expansion *expansion,
     return 0;
 }
 
-static int word_end(char c)
+int sh_word_end(char c)
 {
     return c == '\0' || strchr(" \t\n;|&<>()", c) != NULL;
+}
+
+int sh_valid_name(const char *name)
+{
+    if (!sh_name_start(*name++))
+        return 0;
+    while (*name != '\0') {
+        if (!sh_name_char(*name++))
+            return 0;
+    }
+    return 1;
 }
 
 static int walk_word(const char **cursor, struct expansion *expansion,
@@ -182,7 +193,7 @@ static int walk_word(const char **cursor, struct expansion *expansion,
     char quote = '\0';
     const char *quote_start = *cursor;
 
-    while (**cursor != '\0' && (quote != '\0' || !word_end(**cursor))) {
+    while (**cursor != '\0' && (quote != '\0' || !sh_word_end(**cursor))) {
         const char *literal = (*cursor)++;
         char c = *literal;
         int active = quote == '\0';
@@ -231,7 +242,7 @@ int sh_scan_word(const char **cursor, struct sh_word *word, struct sh_syntax_err
     const char *start = *cursor;
     const char *name_end = start;
 
-    if (word_end(*start))
+    if (sh_word_end(*start))
         return sh_syntax_fail(error, start, "unsupported operator", 0);
     if (walk_word(cursor, NULL, error) < 0)
         return -1;
@@ -297,4 +308,107 @@ int sh_expand_fields(const struct sh_word *word, struct sh_state *shell,
     }
     argv[(*argc)++] = start;
     return 0;
+}
+
+/* Case patterns: unquoted pattern characters act, everything else is literal. */
+char *sh_expand_pattern(const struct sh_word *word, struct sh_state *shell,
+                        struct sh_space *space)
+{
+    char *mark = space->next;
+    struct expansion expansion = {
+        .shell = shell,
+        .space = space,
+        .pattern = pattern_buffer,
+        .pattern_remaining = sizeof pattern_buffer - 1
+    };
+
+    if (expand(word, &expansion) < 0)
+        return NULL;
+    size_t length = strlen(pattern_buffer) + 1;  /* expand() ended it with NUL */
+    /* Reuse the space taken by the plain expansion for the pattern. */
+    space->remaining += (size_t)(space->next - mark);
+    space->next = mark;
+    if (length > space->remaining) {
+        (void)fprintf(stderr, "slopsh: word expansion: %s\n", strerror(E2BIG));
+        return NULL;
+    }
+    memcpy(mark, pattern_buffer, length);
+    space->next += length;
+    space->remaining -= length;
+    return mark;
+}
+
+/*
+ * A here-document body with an unquoted delimiter: `$` expansions and
+ * command substitution apply, and a backslash escapes only `$`, backquote,
+ * backslash and newline. Quotes are ordinary characters. With `<<-`, leading
+ * tabs are removed from each line.
+ */
+static int walk_heredoc(const char *text, size_t length, int literal, int strip_tabs,
+                        struct expansion *expansion, struct sh_syntax_error *error)
+{
+    const char *end = text + length;
+    const char *cursor = text;
+    int line_start = 1;
+
+    while (cursor < end) {
+        const char *literal_byte = cursor++;
+        char c = *literal_byte;
+
+        if (line_start && strip_tabs && c == '\t')
+            continue;
+        line_start = c == '\n';
+        if (!literal && c == '`')
+            return sh_syntax_fail(error, literal_byte,
+                                  "backquote substitution is not supported; use $(...)", 0);
+        if (!literal && c == '$') {
+            cursor = literal_byte;
+            if (parameter(&cursor, expansion, error) < 0)
+                return -1;
+            if (cursor > end)
+                return sh_syntax_fail(error, literal_byte,
+                                      "expansion runs past the end of the here-document", 0);
+            continue;
+        }
+        if (!literal && c == '\\' && cursor < end) {
+            if (*cursor == '\n') {
+                cursor++;
+                line_start = 1;
+                continue;
+            }
+            if (strchr("$`\\", *cursor) != NULL)
+                literal_byte = cursor++;
+        }
+        if (append(expansion, literal_byte, 1, 0) < 0)
+            return -1;
+    }
+    return 0;
+}
+
+const char *sh_check_heredoc(const struct sh_word *body, const char **where)
+{
+    struct sh_syntax_error error = {0};
+    if (walk_heredoc(body->text, body->length, 0, 0, NULL, &error) == 0)
+        return NULL;
+    *where = error.where;
+    return error.message;
+}
+
+char *sh_expand_heredoc(const struct sh_redirect *redirect, struct sh_state *shell,
+                        struct sh_space *space, size_t *length)
+{
+    char *start = space->next;
+    struct expansion expansion = {.shell = shell, .space = space};
+    struct sh_syntax_error error = {0};
+
+    if (walk_heredoc(redirect->body, redirect->body_length, redirect->body_literal,
+                     redirect->strip_tabs, &expansion, &error) < 0) {
+        if (error.message != NULL)
+            (void)fprintf(stderr, "slopsh: here-document: %s\n", error.message);
+        else if (!expansion.reported)
+            (void)fprintf(stderr, "slopsh: here-document: %s\n", strerror(errno));
+        return NULL;
+    }
+    *length = (size_t)(space->next - start);
+    return start;
 }

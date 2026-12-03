@@ -930,3 +930,50 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** `$(...)` costs a fork per substitution. Scripts relying on
   field splitting of `$(cmd)` (`for f in $(ls)`) must be written differently once
   loops exist; that deviation goes into the POSIX table (Stage 5 #7).
+
+## D-028 — Slopsh compound commands, functions and here-documents
+
+- **Date:** 2026-12-03 · **Status:** implemented (Stage 5 #5).
+- **Problem:** Compound commands nest lists inside commands, which the flat
+  Phase 1 arrays cannot represent; functions must outlive the input line that
+  defined them; here-document bodies come after the command that uses them.
+- **Choices:**
+  - **Syntax tree in an arena, owned by a reference-counted source.** Each
+    complete command is copied into a `sh_source` and parsed into that source's
+    arena. Nodes point into the text, as before. Defining a function takes a
+    reference to its source, and each running call takes another, so a body
+    stays valid if the function is redefined (even by itself) while it runs. No
+    function body is copied or re-parsed. Options rejected: copying the
+    definition's text and re-parsing it (breaks bodies whose here-document lines
+    follow the closing brace, and parses twice); deep-copying the tree.
+  - **Grammar:** reserved words are recognised only unquoted, as whole words, in
+    command position; every list stops at `)`, `;;`, NUL or a closing reserved
+    word, and the caller checks that it is the one expected. Missing closing
+    words at the end of input are *incomplete*, so the multiline reader of D-027
+    keeps reading. Limits: 100 nested compound commands, 256 pipeline stages,
+    256 nested function calls; all fit a 1 MiB stack (tested).
+  - **Here-documents:** a `<<` operand queues the redirection; the next newline
+    token reads the bodies in order. Bodies with an unquoted delimiter are
+    validated when read (backquotes, unterminated `$(`), expanded each time the
+    redirection is applied, and written to an anonymous `memfd_create` file
+    before being placed on the descriptor. A pipe would need a writer process
+    (and reaping it) for bodies larger than the pipe buffer; a temporary file
+    needs a writable directory. `memfd_create` needs Linux 3.17 with
+    `CONFIG_MEMFD_CREATE`, which a project-built kernel must keep (D-010).
+  - **Functions and builtins:** lookup order special builtins (`:`, `break`,
+    `continue`, `exit`, `export`, `return`, `unset`), functions, regular
+    builtins (`cd`, `local`), `PATH` (POSIX 2.9.1). Special builtins cannot be
+    redefined. `local` is dynamic scoping with saved and restored value and
+    export state per call frame. `break`/`continue`/`return` set flags on the
+    shell state that every list checks; function calls, subshells and pipeline
+    stages start with no enclosing loop.
+  - **`cd` is physical:** `PWD` is `getcwd()` after `chdir`; there is no logical
+    `-L` mode and no `CDPATH`. This avoids tracking `..` through symbolic links;
+    it is listed for the POSIX deviation table (Stage 5 #7).
+  - **`case` patterns follow D-027:** expansion results in a pattern are literal,
+    unlike POSIX; also for the deviation table.
+- **Consequences:** Expanded words for `for` and function arguments are copied
+  out of the shared argument buffer before the body runs. GCC `-fanalyzer`
+  cannot follow a `local` save record into the caller's frame list; `save_variable`
+  carries a local `-Wanalyzer-malloc-leak` exemption (STATUS.md). Slopbox has no
+  `true`, `false` or `test`, so conditions use other commands until those exist.

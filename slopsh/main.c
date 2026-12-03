@@ -127,9 +127,7 @@ static void report_at(const struct input *input, size_t first_line, const char *
  */
 static int run_input(struct input *input, struct sh_state *shell)
 {
-    static char arguments[SH_ARGUMENT_BYTES];
     static char text[SH_INPUT_MAX + 1];
-    static struct sh_list list;
     char line[SH_LINE_MAX + 1];
     struct sh_syntax_error pending = {0};
     size_t used = 0;
@@ -175,11 +173,23 @@ static int run_input(struct input *input, struct sh_state *shell)
             used += length;
 
             struct sh_syntax_error error = {0};
-            if (sh_parse(text, &list, &error) == 0) {
+            struct sh_pipeline *list;
+            struct sh_source *source = sh_source_new(text, used);
+            if (source == NULL) {
+                (void)fprintf(stderr, "slopsh: %s: %s\n", input->label, strerror(errno));
+                return 1;
+            }
+            if (sh_parse(source->text, &source->arena, &list, &error) == 0) {
                 used = 0;
-                sh_execute(shell, &list, arguments);
+                sh_current_source = source;
+                sh_execute(shell, list);
+                sh_current_source = NULL;
+                sh_source_release(source);
                 continue;
             }
+            /* Error positions refer to the source copy of the text. */
+            error.where = text + (error.where - source->text);
+            sh_source_release(source);
             if (error.incomplete) {
                 pending = error;
                 continue;
@@ -261,6 +271,7 @@ int main(int argc, char **argv)
         if (status == 0)
             status = 1;
     }
+    sh_free_functions(&shell);
     sh_freevars(&shell);
     return status;
 }

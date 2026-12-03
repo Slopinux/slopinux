@@ -429,6 +429,17 @@ static void test_slopsh(void)
               "  printf '%s|' \"$x\" /dev/con*le || printf failed",
               output, sizeof output) == 0 && strcmp(output, "/bin/slopbox|/dev/console|") == 0,
           "Slopsh globs, command substitution, && and || across lines");
+    check(run("/bin/slopsh", "-c",
+              "f() {\n"
+              "  local dir=\"$1\"\n"
+              "  cd \"$dir\" && for x in *; do\n"
+              "    case $x in console) printf '%s:' \"$x\";; esac\n"
+              "  done\n"
+              "}\n"
+              "f /dev; (cd /; printf '%s:' \"$PWD\")\n"
+              "cat <<EOF\n$PWD $dir\nEOF",
+              output, sizeof output) == 0 && strcmp(output, "console:/:/dev \n") == 0,
+          "Slopsh functions, local, cd, for, case, subshell and here-document");
 }
 
 static void test_nolog(void)

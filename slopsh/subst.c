@@ -13,29 +13,30 @@
  * quoted text.
  */
 
-static char child_arguments[SH_ARGUMENT_BYTES];
-
-static int run_body(const struct sh_state *parent, const char *inner)
+/* Runs in the child. Functions defined in the body refer to its own source. */
+static int run_body(struct sh_state *shell, const char *inner)
 {
-    struct sh_state shell = *parent;
     struct sh_syntax_error error;
-    struct sh_list *list = malloc(sizeof *list);
+    struct sh_pipeline *list;
+    struct sh_source *source = sh_source_new(inner, strlen(inner));
 
-    shell.interactive = 0;
-    shell.exiting = 0;
-    if (list == NULL) {
+    shell->interactive = 0;
+    shell->exiting = 0;
+    shell->loop_depth = 0;
+    if (source == NULL) {
         (void)fprintf(stderr, "slopsh: command substitution: %s\n", strerror(errno));
         return 1;
     }
     /* The body was validated while the enclosing command was parsed. */
-    if (sh_parse_substitution(inner, list, &error) < 0) {
+    if (sh_parse_substitution(source->text, &source->arena, &list, &error) < 0) {
         (void)fprintf(stderr, "slopsh: command substitution: %s\n", error.message);
         return 2;
     }
     /* An empty body (or only comments) runs nothing and succeeds. */
-    if (list->pipeline_count == 0)
+    if (list == NULL)
         return 0;
-    return sh_execute(&shell, list, child_arguments);
+    sh_current_source = source;
+    return sh_execute(shell, list);
 }
 
 static int collect(int fd, struct sh_space *space, const char **problem)

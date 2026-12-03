@@ -4,7 +4,8 @@ Last updated: 2026-12-03. Only verified facts go here (see AGENTS.md §5).
 
 **Current stage:** 5 — Slopsh. Phase 1 (PR #19) and the first Phase 2 increment (text
 pipes and redirections, PR #20) are merged; Stage 5 #4 (globbing, command substitution,
-`&&`/`||`, multiline input) is implemented and tested; `make run-slopsh` boots to a Slopsh prompt
+`&&`/`||`, multiline input) and #5 (compound commands, functions, `local`, `cd`,
+here-documents) are implemented and tested; `make run-slopsh` boots to a Slopsh prompt
 (D-025). Stages 3 and 4 met their criteria (PRs #14–#18). Stage 3 follow-ups are listed
 under Next tasks. Stage 5 acceptance criteria were agreed with the owner on 2026-12-03:
 Phases 1, 2 and 5; Phases 3, 4 and 6 move to Stage 10 (D-026).
@@ -43,7 +44,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | slopinit | SYSTEM-TESTED | PID 1 mounts `/proc` `/sys` `/dev` `/run` `/tmp`, opens `/dev/console` for fds 0–2, sets `PATH`/`HOME`/`USER`/`SHELL`/`TERM`/`PWD`, blocks signals and reads them through `signalfd`, reaps children and orphans, loads `key = value` units from available/ and enabled/ symlinks, orders `after`/`requires`, starts `simple`/`oneshot` units, restarts per policy with backoff, enforces `start_timeout` (oneshot default 30 s, 0 disables), drains every service while waiting for a oneshot, stops process groups with SIGTERM then SIGKILL after `stop_timeout`, forwards stdout/stderr to sloplogd through a bounded non-blocking buffer, serves `/run/slop/control.sock` (`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot`), hands `console = interactive` units the console's tty as stdin/stdout/stderr and controlling terminal (D-025), and powers off/reboots on command or SIGTERM/SIGINT | readiness notification (`READY=1`), socket activation, targets, reload, per-service users, persistent logs; runtime failure of a required unit does not stop dependents | ok 2026-12-03 (ELF audit) | `slopinit-test` 47 host checks (including `console = interactive` parsing); `logfwd-test` 4 checks for the partial-record drop count; QEMU `run-test-slopinit` (poweroff), `-reboot`, `-sigterm`, `-sigint`, `-nolog` and `run-test-slopsh` (interactive console: Ctrl-C reaches the shell's session, never PID 1) all PASS 2026-12-03, including a oneshot over the start timeout, a busy service drained during the wait, root mode, restart cancellation, slopbox smoke, a `sloplog -f` live-follow check and a boot without `sloplogd` (missing-binary restart loop, queue overflow); report in `build/reports/` | root-only control/journal sockets; no cgroups; journal volatile | Stage 3 follow-ups: readiness, reload, post-start required-unit failure |
 | sloplog | SYSTEM-TESTED | `sloplogd`: in-memory 512-entry ring, ingest/query Unix sockets mode 0600, service/stream/pid/timestamp records, filters by service, last N, sequence cursor and drop counter; `sloplog`: `-u`, `-n`, `-f` polling snapshots | persistent journal, `/dev/log`, kernel log capture, rate limiting, structured priorities | ok 2026-12-03 (ELF audit) | host `sloplog-test` 16 checks (filters, tail, follow, malformed record, ring eviction, no daemon); QEMU journal checks in `run-test-slopinit` | volatile ring; one ingest connection; query responses block the daemon while being written | Stage 6: persistence and `/dev/log` |
 | slopbox | INTEGRATION-TESTED | multi-call `slopbox` dispatcher; `ls mkdir rmdir rm cp mv ln readlink stat touch chmod chown echo cat head tail wc printf uname env date id whoami find grep sort ps kill df mount umount dmesg`; command symlinks in the image; libc `getcwd`/`rename`/`link`/`chown`/`getuid`/`getgid`/`uname`/`utimensat`/`strrchr`/`strerror`/`statfs`/`fstatfs`/`klogctl` | recursive `cp`, symbolic `chmod`, passwd-backed `id`/`whoami`, regex `grep`, `kill` process groups, `mount` fstab/listing, richer `ps` options | ok 2026-12-03 (ELF audit) | host `slopbox-test` 202 checks plus `slopbox-guard-test` (18 path cases) plus `slopbox-ps-race-test` (deterministic ps exit race, 7 checks), including the PR #16 regressions and success/error paths for every new command; QEMU slopinit selftest runs `find`, `grep`, `sort -n`, `ps`, `kill -0`, `df`, a real tmpfs `mount`/`umount` pair and `dmesg`, plus the earlier command smoke checks | `grep` is fixed-string; a pattern with BRE metacharacters needs `-F`; `sort -n` compares a decimal numeric prefix (no exponent); `ps` prints the kernel `comm`; `df` uses the path as the filesystem name; `dmesg` needs CAP_SYSLOG; `mount`/`umount` host tests cover usage only (QEMU mounts tmpfs) | Stage 4 #5 done; Stage 5 |
-| Slopsh | SYSTEM-TESTED (implemented subset) | shared script/prompt parser, quoting and parameters, local/exported variables, command lists, PATH lookup, foreground execution, kernel shebang, language version marker, concurrent text pipes, ordered file and fd redirections, `&&`/`\|\|`, `$(...)` command substitution, pathname expansion (`*` `?` `[...]`, classes), commands spanning lines with a `> ` continuation prompt (Stage 5 #4, D-027) | rest of Phase 2 and Phase 5 (Stage 5), Phases 3, 4 and 6 (Stage 10); see [SLOPSH.md](SLOPSH.md) and [ROADMAP.md](ROADMAP.md#stage-5--slopsh) | ok 2026-12-03 (ELF audit, reproducibility) | 44 host tests including malformed pipe/redirection input, injected close/restore failures, and success and error paths for globbing, substitution, `&&`/`\|\|` and multiline input; all five slopinit QEMU suites run Slopsh and Slopbox together, including a two-line glob/substitution/`&&` command; `run-test-slopsh` types into an interactive prompt on the QEMU console, including a two-line command | AST still capped at 256 words per command; user fds 0–9; no backquotes or `$((...))`; Ctrl+C terminates the interactive shell with the foreground command (under `make run-slopsh`, slopinit starts a fresh shell); no field splitting (by design, D-027), compound commands, structured pipes or job control yet | Stage 5 #5: compound commands, functions, `cd`, here-documents |
+| Slopsh | SYSTEM-TESTED (implemented subset) | shared script/prompt parser, quoting and parameters, local/exported variables, command lists, PATH lookup, foreground execution, kernel shebang, language version marker, concurrent text pipes, ordered file and fd redirections, `&&`/`\|\|`, `$(...)` command substitution, pathname expansion (`*` `?` `[...]`, classes), commands spanning lines with a `> ` continuation prompt (Stage 5 #4, D-027), `if`/`while`/`until`/`for`/`case`, `!`, subshells, `{ ...; }`, functions with `return` and `local`, `break`/`continue`, `cd`, here-documents (Stage 5 #5, D-028) | rest of Phase 2 and Phase 5 (Stage 5), Phases 3, 4 and 6 (Stage 10); see [SLOPSH.md](SLOPSH.md) and [ROADMAP.md](ROADMAP.md#stage-5--slopsh) | ok 2026-12-03 (ELF audit, reproducibility) | 59 host tests including malformed pipe/redirection input, injected close/restore failures, and success and error paths for globbing, substitution, `&&`/`\|\|`, multiline input, every compound command, functions, `local`, `cd` and here-documents, plus nesting limits under a 1 MiB stack; all five slopinit QEMU suites run Slopsh and Slopbox together, including a two-line glob/substitution/`&&` command and a multi-line function with `local`, `cd`, `for`, `case`, a subshell and a here-document; `run-test-slopsh` types into an interactive prompt on the QEMU console, including a two-line command | 256 words and redirections per simple command; user fds 0–9; no backquotes, `$((...))`, `${...}` operators or `"$@"`; physical `cd` only; Ctrl+C terminates the interactive shell with the foreground command (under `make run-slopsh`, slopinit starts a fresh shell); no field splitting (by design, D-027), structured pipes, signals or job control yet; Slopbox has no `true`/`false`/`test` | Stage 5 #6: signals and job control |
 | sloppkg | PLANNED | — | everything | — | — | — | Stage 7 |
 | slopcrypto | PLANNED | — | everything | — | — | — | Stage 7 |
 | slopnet | PLANNED | — | everything | — | — | — | Stage 8 |
@@ -216,6 +217,10 @@ Target list in `docs/ROADMAP.md` Stage 2.
   fields, so `for f in $(ls)`-style scripts need rewriting (D-027); glob results are
   sorted by insertion sort, bounded by the 4,096-argument limit. Backquotes and
   `$((...))` are syntax errors.
+- Slopsh here-documents use `memfd_create(2)`; a project-built kernel must keep
+  `CONFIG_MEMFD_CREATE` (D-028). `cd` is physical only (no `-L`, no `CDPATH`), and
+  case patterns treat expansion results literally; both go into the POSIX
+  deviation table (Stage 5 #7).
 - `make run-slopsh` runs the interactive shell as root with no login (Stage 6); its output
   is not journaled, and only the kernel's canonical-mode line editing is available.
 - The slopinit journal is volatile: `sloplogd` keeps 512 records (4 KiB payload maximum)
@@ -246,7 +251,8 @@ Target list in `docs/ROADMAP.md` Stage 2.
   Every `dup2`, `setsid`/`setpgid`, `sigprocmask`, `open`, `close`, `chdir` and `execve`
   result in those paths is checked at runtime. It also cannot follow pointers stored in a
   reallocated array; `slopbox/fs.c` `collect_names` and `slopbox/sort.c` `merge`
-  carry local `-Wanalyzer-malloc-leak` exemptions (STATUS records both).
+  carry local `-Wanalyzer-malloc-leak` exemptions, and so does `slopsh/functions.c`
+  `save_variable`, whose record goes into the caller's `local` frame list (D-028).
 - Stage 1 review follow-up (PR #2) resolved 2026-12-03: the Stage 3 initramfs carries a
   real `/dev/console` (5:1) node written by `scripts/mkcpio.py` (D-020).
 - `cppcheck` is not installed (optional); static analysis uses GCC `-fanalyzer`
@@ -259,9 +265,10 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Slopsh Phase 2, Stage 5 #5: `if`/`while`/`for`/`case`, functions with `return`
-   and `local`, subshells, `cd`, here-documents; then #6 (signals, job control).
-   Criteria and the full item list are in ROADMAP.md.
+1. Slopsh Phase 2, Stage 5 #6: signals (`trap`, Ctrl-C at the prompt) and job
+   control (`&`, `jobs`, `fg`, `bg`, Ctrl-Z). Criteria and the full item list are
+   in ROADMAP.md. Owner to decide: whether `true`, `false` and `test`/`[` join
+   Slopbox (or Slopsh as builtins) for shell conditions; they are in no work item yet.
 2. Stage 3 follow-ups: readiness notification (`READY=1`), `slopctl reload`, and a
    post-start required-unit failure policy.
 3. Record a kernel config once a project-built kernel is approved (D-010).
