@@ -13,6 +13,7 @@ esac
 
 BIN=$BUILD/bin/libc-test
 BIN_DEBUG=$BUILD/bin/libc-test-debug
+BIN_UBSAN=$BUILD/bin/libc-test-ubsan
 TMP=$BUILD/test/libc
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
@@ -205,6 +206,7 @@ run_suite() {
 
 run_suite "$BIN" normal
 run_suite "$BIN_DEBUG" debug
+run_suite "$BIN_UBSAN" ubsan
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -213,9 +215,9 @@ else
 fi
 
 {
-    echo "test: sloplibc startup, syscalls, memory, heap, strings, ctype, files and stdio (default and debug allocator)"
+    echo "test: sloplibc startup, syscalls, memory, heap, strings, ctype, files, stdio, environment, termination, maths and time (default allocator, debug allocator, UBSan trap build)"
     echo "when: $stamp"
-    echo "binaries: $BIN, $BIN_DEBUG"
+    echo "binaries: $BIN, $BIN_DEBUG, $BIN_UBSAN"
     echo "checks: argc/argv counts 1/2/4, envp/environ, auxv, pid_t, syscall errors, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk, string functions, ctype (EOF and 0..255 against a reference, out-of-range values), file wrappers, printf formatting, stdio streams, stdin/stdout/stderr buffering, flush at exit, fopen ENOMEM (limited run)"
     echo "result: $result"
     echo "log: $log"
@@ -225,5 +227,5 @@ if [ "$failures" -ne 0 ]; then
     echo "libc-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "libc-test: PASS (default and debug allocator); report: $report"
+echo "libc-test: PASS (default allocator, debug allocator, UBSan trap build); report: $report"
 exit 0

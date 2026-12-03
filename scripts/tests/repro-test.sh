@@ -37,11 +37,13 @@ fail() {
 }
 
 if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
-        malloc-debug libc-test-debug >"$log1" 2>&1; then
+        malloc-debug libc-test-debug libc-test-ubsan ubsan-trap \
+        libc-test-ubsan-initramfs >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
 if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
-        malloc-debug libc-test-debug >"$log2" 2>&1; then
+        malloc-debug libc-test-debug libc-test-ubsan ubsan-trap \
+        libc-test-ubsan-initramfs >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
@@ -62,6 +64,10 @@ compare_pair "slophello" "$B1/bin/slophello" "$B2/bin/slophello"
 compare_pair "libc-test" "$B1/bin/libc-test" "$B2/bin/libc-test"
 compare_pair "libc-test-debug" "$B1/bin/libc-test-debug" "$B2/bin/libc-test-debug"
 compare_pair "malloc-debug" "$B1/bin/malloc-debug" "$B2/bin/malloc-debug"
+compare_pair "libc-test-ubsan" "$B1/bin/libc-test-ubsan" "$B2/bin/libc-test-ubsan"
+compare_pair "ubsan-trap" "$B1/bin/ubsan-trap" "$B2/bin/ubsan-trap"
+compare_pair "libc-test-ubsan initramfs" \
+    "$B1/sloplibc-test-ubsan-initramfs.cpio" "$B2/sloplibc-test-ubsan-initramfs.cpio"
 compare_pair "slophello initramfs" \
     "$B1/slopinux-initramfs.cpio" "$B2/slopinux-initramfs.cpio"
 compare_pair "libc-test initramfs" \
@@ -77,7 +83,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, malloc-debug and both initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, malloc-debug, ubsan-trap and all three initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"
