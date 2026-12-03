@@ -75,6 +75,19 @@ static int append(struct expansion *expansion, const char *text, size_t length, 
     return pattern_append(expansion, text, length, active);
 }
 
+/* Not inlined: its buffer must not sit in parameter()'s frame, which stays
+ * live while command substitutions are parsed recursively. */
+static const char *expansion_value(const struct sh_state *shell, const char *name,
+                                   size_t length, char *buffer);
+
+__attribute__((noinline))
+static int append_value(struct expansion *expansion, const char *name, size_t length)
+{
+    char buffer[SH_LINE_MAX + 1];
+    const char *value = expansion_value(expansion->shell, name, length, buffer);
+    return value == NULL ? 0 : append(expansion, value, strlen(value), 0);
+}
+
 static const char *expansion_value(const struct sh_state *shell, const char *name,
                                    size_t length, char *buffer)
 {
@@ -161,13 +174,8 @@ static int parameter(const char **cursor, struct expansion *expansion,
     if (braced && *end != '}')
         return sh_syntax_fail(error, end, "expected '}' after parameter", 0);
     *cursor = end + braced;
-    if (expansion != NULL) {
-        char buffer[SH_LINE_MAX + 1];
-        const char *value = expansion_value(expansion->shell, name,
-                                            (size_t)(end - name), buffer);
-        if (value != NULL)
-            return append(expansion, value, strlen(value), 0);
-    }
+    if (expansion != NULL)
+        return append_value(expansion, name, (size_t)(end - name));
     return 0;
 }
 

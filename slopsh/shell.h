@@ -13,6 +13,7 @@ enum {
     SH_NESTING_MAX = 16,               /* nested command substitutions */
     SH_PARSE_DEPTH_MAX = 100,          /* nested compound commands */
     SH_CALL_DEPTH_MAX = 256,           /* nested function calls */
+    SH_EXEC_DEPTH_MAX = 1000,          /* compound commands and calls being run */
     SH_FD_MAX = 9
 };
 
@@ -38,7 +39,16 @@ struct sh_state {
     int continuing;                    /* `continue` the innermost loop being left */
     int returning;                     /* `return` from the current function */
     unsigned call_depth;
+    unsigned exec_depth;               /* bounded by SH_EXEC_DEPTH_MAX */
+    int aborting;                      /* a depth limit unwinds to the top-level command */
 };
+
+/* Whether lists and loops must stop running commands. */
+static inline int sh_unwinding(const struct sh_state *shell)
+{
+    return shell->exiting || shell->returning || shell->breaking || shell->continuing ||
+        shell->aborting;
+}
 
 /* Memory for one parsed command; released all at once. */
 struct sh_arena {

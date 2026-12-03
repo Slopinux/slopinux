@@ -1,5 +1,6 @@
 #include "parser.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /*
@@ -107,10 +108,9 @@ static const char *parse_loop(struct sh_parser *parser, const char *cursor,
     return expect(parser, cursor, "done");
 }
 
-static const char *parse_for(struct sh_parser *parser, const char *cursor,
-                             struct sh_command *command)
+static const char *scan_for(struct sh_parser *parser, const char *cursor,
+                            struct sh_command *command, struct sh_word *words)
 {
-    struct sh_word words[SH_WORDS_MAX];
     size_t count = 0;
 
     cursor = sh_p_gap(cursor);
@@ -154,7 +154,60 @@ static const char *parse_for(struct sh_parser *parser, const char *cursor,
         return NULL;
     memcpy(command->words, words, count * sizeof *words);
     command->word_count = count;
+    return cursor;
+}
+
+static const char *parse_for(struct sh_parser *parser, const char *cursor,
+                             struct sh_command *command)
+{
+    struct sh_word *words = sh_p_scratch(parser, SH_WORDS_MAX * sizeof *words, cursor);
+    if (words == NULL)
+        return NULL;
+    cursor = scan_for(parser, cursor, command, words);
+    free(words);
+    if (cursor == NULL)
+        return NULL;
     return parse_loop(parser, cursor, command, SH_FOR);
+}
+
+static const char *scan_patterns_into(struct sh_parser *parser, const char *cursor,
+                                      struct sh_case_item *item, struct sh_word *patterns)
+{
+    if (*cursor == '(')
+        cursor = sh_p_gap(cursor + 1);
+    for (;;) {
+        if (item->pattern_count == SH_WORDS_MAX)
+            return sh_p_fail(parser, cursor, "too many words and redirections", 0);
+        if (*cursor == '\0')
+            return missing(parser, cursor, "expected a case pattern");
+        if (sh_word_end(*cursor))
+            return sh_p_fail(parser, cursor, "expected a case pattern", 0);
+        if (sh_scan_word(&cursor, &patterns[item->pattern_count++], parser->error) < 0)
+            return NULL;
+        cursor = sh_p_gap(cursor);
+        if (*cursor != '|')
+            break;
+        cursor = sh_p_gap(cursor + 1);
+    }
+    if ((cursor = expect(parser, cursor, ")")) == NULL)
+        return NULL;
+    item->patterns = sh_p_alloc(parser, item->pattern_count * sizeof *patterns, cursor);
+    if (item->patterns == NULL)
+        return NULL;
+    memcpy(item->patterns, patterns, item->pattern_count * sizeof *patterns);
+    return cursor;
+}
+
+/* `( pattern | ... )`; the scratch array is freed before the item's body is parsed. */
+static const char *scan_patterns(struct sh_parser *parser, const char *cursor,
+                                 struct sh_case_item *item)
+{
+    struct sh_word *patterns = sh_p_scratch(parser, SH_WORDS_MAX * sizeof *patterns, cursor);
+    if (patterns == NULL)
+        return NULL;
+    cursor = scan_patterns_into(parser, cursor, item, patterns);
+    free(patterns);
+    return cursor;
 }
 
 static const char *parse_case(struct sh_parser *parser, const char *cursor,
@@ -186,32 +239,9 @@ static const char *parse_case(struct sh_parser *parser, const char *cursor,
         if (*cursor == '\0')
             return missing(parser, cursor, "expected 'esac'");
 
-        struct sh_word patterns[SH_WORDS_MAX];
         struct sh_case_item *item = sh_p_alloc(parser, sizeof *item, cursor);
-        if (item == NULL)
+        if (item == NULL || (cursor = scan_patterns(parser, cursor, item)) == NULL)
             return NULL;
-        if (*cursor == '(')
-            cursor = sh_p_gap(cursor + 1);
-        for (;;) {
-            if (item->pattern_count == SH_WORDS_MAX)
-                return sh_p_fail(parser, cursor, "too many words and redirections", 0);
-            if (*cursor == '\0')
-                return missing(parser, cursor, "expected a case pattern");
-            if (sh_word_end(*cursor))
-                return sh_p_fail(parser, cursor, "expected a case pattern", 0);
-            if (sh_scan_word(&cursor, &patterns[item->pattern_count++], parser->error) < 0)
-                return NULL;
-            cursor = sh_p_gap(cursor);
-            if (*cursor != '|')
-                break;
-            cursor = sh_p_gap(cursor + 1);
-        }
-        if ((cursor = expect(parser, cursor, ")")) == NULL)
-            return NULL;
-        item->patterns = sh_p_alloc(parser, item->pattern_count * sizeof *patterns, cursor);
-        if (item->patterns == NULL)
-            return NULL;
-        memcpy(item->patterns, patterns, item->pattern_count * sizeof *patterns);
         *tail = item;
         tail = &item->next;
 

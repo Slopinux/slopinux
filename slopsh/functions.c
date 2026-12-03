@@ -100,8 +100,9 @@ static void restore_locals(struct sh_state *shell, struct sh_local_frame *frame)
 
 int sh_call_function(struct sh_state *shell, struct sh_function *function, char **argv)
 {
-    if (shell->call_depth == SH_CALL_DEPTH_MAX) {
+    if (shell->call_depth == SH_CALL_DEPTH_MAX || shell->exec_depth == SH_EXEC_DEPTH_MAX) {
         (void)fprintf(stderr, "slopsh: %s: function calls nested too deeply\n", argv[0]);
+        shell->aborting = 1;
         return 1;
     }
     /* argv lives in the shared argument buffer, which the body reuses. */
@@ -136,10 +137,12 @@ int sh_call_function(struct sh_state *shell, struct sh_function *function, char 
     shell->loop_depth = 0;
     shell->frame = &frame;
     shell->call_depth++;
+    shell->exec_depth++;
 
     int status = sh_execute_command(shell, function->body, 0);
 
     shell->call_depth--;
+    shell->exec_depth--;
     shell->frame = frame.outer;
     restore_locals(shell, &frame);
     shell->loop_depth = caller_loops;

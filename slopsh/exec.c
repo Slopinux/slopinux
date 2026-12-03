@@ -11,7 +11,7 @@
 /* After a loop body: returns 1 if the loop must stop. */
 static int leave_loop(struct sh_state *shell)
 {
-    if (shell->exiting || shell->returning)
+    if (shell->exiting || shell->returning || shell->aborting)
         return 1;
     if (shell->breaking > 0) {
         shell->breaking--;
@@ -24,7 +24,7 @@ static int leave_loop(struct sh_state *shell)
 static int run_if(struct sh_state *shell, const struct sh_command *command)
 {
     int condition = sh_execute(shell, command->condition);
-    if (shell->exiting || shell->returning || shell->breaking || shell->continuing)
+    if (sh_unwinding(shell))
         return condition;
     if (condition == 0)
         return sh_execute(shell, command->body);
@@ -40,7 +40,7 @@ static int run_while(struct sh_state *shell, const struct sh_command *command)
     shell->loop_depth++;
     for (;;) {
         int condition = sh_execute(shell, command->condition);
-        if (shell->exiting || shell->returning || shell->breaking || shell->continuing) {
+        if (sh_unwinding(shell)) {
             if (leave_loop(shell))
                 break;
             continue;
@@ -178,7 +178,8 @@ static int run_subshell(struct sh_state *shell, const struct sh_command *command
     return status;
 }
 
-int sh_execute_compound(struct sh_state *shell, const struct sh_command *command, int child)
+static int execute_compound(struct sh_state *shell, const struct sh_command *command,
+                            int child)
 {
     if (command->kind == SH_SUBSHELL) {
         if (child)
@@ -195,4 +196,19 @@ int sh_execute_compound(struct sh_state *shell, const struct sh_command *command
     struct sh_space space = {sh_arguments(), SH_ARGUMENT_BYTES};
     return sh_with_redirects(shell, command->redirects, command->redirect_count, &space,
                              child, 0, run_body, command);
+}
+
+/* One budget covers nested compound commands and function calls, so any mix of
+ * them stops with an error before the stack runs out (D-028). */
+int sh_execute_compound(struct sh_state *shell, const struct sh_command *command, int child)
+{
+    if (shell->exec_depth == SH_EXEC_DEPTH_MAX) {
+        (void)fputs("slopsh: commands nested too deeply\n", stderr);
+        shell->aborting = 1;
+        return 1;
+    }
+    shell->exec_depth++;
+    int status = execute_compound(shell, command, child);
+    shell->exec_depth--;
+    return status;
 }

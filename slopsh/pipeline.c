@@ -50,11 +50,12 @@ static int release_pipeline(int fd, size_t count)
     return -1;
 }
 
-int sh_execute_pipeline(struct sh_state *shell, const struct sh_pipeline *pipeline)
+/* Not inlined, so a single command's frame does not carry the stage arrays
+ * through nested execution. */
+__attribute__((noinline))
+static int run_stages(struct sh_state *shell, const struct sh_pipeline *pipeline)
 {
     const struct sh_command *command = pipeline->first;
-    if (pipeline->command_count == 1)
-        return sh_execute_command(shell, command, 0);
 
     int gate[2];
     if (sh_pipe(gate) < 0) {
@@ -111,4 +112,11 @@ int sh_execute_pipeline(struct sh_state *shell, const struct sh_pipeline *pipeli
     for (size_t i = 0; i < started; i++)
         status = sh_wait(children[i]);
     return failed ? 1 : status;
+}
+
+int sh_execute_pipeline(struct sh_state *shell, const struct sh_pipeline *pipeline)
+{
+    if (pipeline->command_count == 1)
+        return sh_execute_command(shell, pipeline->first, 0);
+    return run_stages(shell, pipeline);
 }

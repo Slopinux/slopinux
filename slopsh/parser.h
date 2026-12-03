@@ -22,6 +22,7 @@ struct sh_parser {
 const char *sh_p_fail(struct sh_parser *parser, const char *where, const char *message,
                       int incomplete);
 void *sh_p_alloc(struct sh_parser *parser, size_t size, const char *where);
+void *sh_p_scratch(struct sh_parser *parser, size_t size, const char *where);
 const char *sh_p_gap(const char *cursor);
 const char *sh_p_linebreaks(struct sh_parser *parser, const char *cursor);
 const char *sh_p_keyword(const char *cursor, const char *keyword);

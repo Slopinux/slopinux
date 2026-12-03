@@ -771,14 +771,44 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
             return subprocess.run([SHELL, "-c", text], cwd=self.work, env=self.env,
                                   capture_output=True, preexec_fn=small_stack, timeout=20)
 
+        # A depth limit fails the whole top-level command with status 1.
         result = run("d() { for y in a; do while :; do d; break; done; done; }; d")
-        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 1)
         self.assertIn(b"function calls nested too deeply", result.stderr)
         result = run("if :; then " * 100 + "printf deep" + "; fi" * 100)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"deep", b""))
         result = run("if :; then " * 101 + "printf deep" + "; fi" * 101)
         self.assertEqual((result.returncode, result.stdout), (2, b""))
         self.assertIn(b"compound commands nested too deeply", result.stderr)
+
+    def test_deep_recursion_through_nested_bodies(self):
+        # Regression (PR #25 review): recursion through nested loops or ifs
+        # overflowed the stack (SIGSEGV) within the documented limits.
+        def small_stack():
+            resource.setrlimit(resource.RLIMIT_STACK, (1 << 20, 1 << 20))
+
+        def run(text):
+            return subprocess.run([SHELL, "-c", text], cwd=self.work, env=self.env,
+                                  capture_output=True, preexec_fn=small_stack, timeout=20)
+
+        loops = "while :; do " * 97 + "f; break 97; " + "done; " * 96 + "done"
+        ifs = "if :; then " * 97 + "f" + "; fi" * 97
+        for body in (loops, ifs):
+            with self.subTest(body=body[:20]):
+                result = run("f() { " + body + "; }; f; printf 'after:%s' \"$?\"\nprintf ' next'")
+                self.assertEqual((result.returncode, result.stdout), (0, b"after:1 next"))
+                self.assertIn(b"commands nested too deeply", result.stderr)
+        # A limit abandons the whole top-level command, including enclosing loops.
+        result = run("f() { " + "while :; do " * 50 + "f; break; " + "done; " * 50 + "}; f; "
+                     "printf 'after:%s' \"$?\"")
+        self.assertEqual((result.returncode, result.stdout), (0, b"after:1"))
+
+    def test_here_document_body_after_substitution_is_rejected(self):
+        # Regression (PR #25 review): the body after `)` ran as commands.
+        self.command("x=$(slopbox cat <<EOF)\nprintf BODY-RAN\nEOF\nprintf '<%s>' \"$x\"",
+                     status=2, output=b"", diagnostic=b"must have its body before the closing")
+        self.command("x=$(slopbox cat <<EOF\nbody\nEOF\n); printf '<%s>' \"$x\"",
+                     output=b"<body>")
 
     def test_compound_commands_span_lines_and_prompt(self):
         master, slave = os.openpty()

@@ -1,6 +1,6 @@
 #include "parser.h"
 
-#include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 /*
@@ -279,37 +279,59 @@ static int store_redirects(struct sh_parser *parser, const struct sh_redirect *s
 }
 
 /* Redirections after a compound command. */
-const char *sh_p_redirects(struct sh_parser *parser, const char *cursor,
-                           struct sh_redirect **redirects, size_t *count)
+/* Scratch arrays live on the heap: parsing recurses through command
+ * substitutions and compound commands, and the stack must stay small. */
+void *sh_p_scratch(struct sh_parser *parser, size_t size, const char *where)
 {
-    struct sh_redirect scanned[SH_WORDS_MAX];
-    const char *start = cursor;
+    void *memory = malloc(size);
+    if (memory == NULL)
+        (void)sh_p_fail(parser, where, "out of memory", 0);
+    return memory;
+}
 
+static const char *scan_redirects(struct sh_parser *parser, const char *cursor,
+                                  struct sh_redirect *scanned, size_t *count)
+{
     *count = 0;
     for (;;) {
         cursor = sh_p_gap(cursor);
         if (*count == SH_WORDS_MAX)
             return sh_p_fail(parser, cursor, "too many words and redirections", 0);
         const char *next = scan_redirect(parser, cursor, &scanned[*count]);
-        if (next == NULL)
-            return NULL;
-        if (next == cursor)
-            break;
+        if (next == NULL || next == cursor)
+            return next;
         (*count)++;
         cursor = next;
     }
-    if (store_redirects(parser, scanned, *count, redirects, start) < 0)
+}
+
+const char *sh_p_redirects(struct sh_parser *parser, const char *cursor,
+                           struct sh_redirect **redirects, size_t *count)
+{
+    struct sh_redirect *scanned = sh_p_scratch(parser, SH_WORDS_MAX * sizeof *scanned,
+                                               cursor);
+    const char *start = cursor;
+
+    if (scanned == NULL)
         return NULL;
-    if (!sh_p_command_end(*cursor) && !sh_p_list_end(cursor))
+    cursor = scan_redirects(parser, cursor, scanned, count);
+    if (cursor != NULL && store_redirects(parser, scanned, *count, redirects, start) < 0)
+        cursor = NULL;
+    free(scanned);
+    if (cursor != NULL && !sh_p_command_end(*cursor) && !sh_p_list_end(cursor))
         return sh_p_fail(parser, cursor, "expected a separator after a compound command", 0);
     return cursor;
 }
 
-static const char *parse_simple(struct sh_parser *parser, const char *cursor,
-                                struct sh_command *command)
-{
+struct simple_scratch {
     struct sh_word words[SH_WORDS_MAX];
     struct sh_redirect redirects[SH_WORDS_MAX];
+};
+
+static const char *scan_simple(struct sh_parser *parser, const char *cursor,
+                               struct sh_command *command, struct sh_word *words,
+                               struct sh_redirect *redirects)
+{
     const char *start = cursor;
 
     command->kind = SH_SIMPLE;
@@ -349,6 +371,17 @@ static const char *parse_simple(struct sh_parser *parser, const char *cursor,
     if (store_redirects(parser, redirects, command->redirect_count,
                         &command->redirects, start) < 0)
         return NULL;
+    return cursor;
+}
+
+static const char *parse_simple(struct sh_parser *parser, const char *cursor,
+                                struct sh_command *command)
+{
+    struct simple_scratch *scratch = sh_p_scratch(parser, sizeof *scratch, cursor);
+    if (scratch == NULL)
+        return NULL;
+    cursor = scan_simple(parser, cursor, command, scratch->words, scratch->redirects);
+    free(scratch);
     return cursor;
 }
 
@@ -497,6 +530,10 @@ static int parse_top(const char *text, struct sh_arena *arena, struct sh_pipelin
     if (nested) {
         if (*cursor == '\0')
             return sh_syntax_fail(error, text - 2, "unclosed command substitution", 1);
+        if (*cursor == ')' && parser->pending_count != 0)
+            return sh_syntax_fail(error, parser->pending[0].redirect->operand.text,
+                                  "a here-document in $(...) must have its body "
+                                  "before the closing ')'", 0);
         if (*cursor == ')') {
             *end = cursor;
             return 0;

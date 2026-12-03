@@ -91,7 +91,10 @@ Slopsh limits each physical line to 16,384 bytes; each complete command (all
 its physical lines, joined by newlines, including compound commands and
 here-document bodies) to 65,536 bytes; each simple command to 256 words and
 redirections, and each pipeline to 256 stages; compound commands to 100 levels
-of nesting and function calls to 256; and each expanded command to 4,096
+of nesting in the text, function calls to 256, and compound commands and calls
+being executed together to 1,000 levels (reaching a depth limit reports
+"nested too deeply" and abandons the whole top-level command with status 1;
+the next one runs normally); and each expanded command to 4,096
 arguments and 131,072 bytes including argument terminators. The kernel also
 enforces executable argument and environment limits. Errors give the physical
 line and byte column; UTF-8 bytes in arguments are preserved. NUL is rejected
@@ -180,7 +183,8 @@ fi
   loop iteration), and a backslash escapes only `$`, backquote, backslash and
   newline (a backslash-newline joins lines). Quotes have no special meaning in a
   body. Several here-documents on one line are read in order. A missing
-  delimiter is a syntax error; Slopsh writes the expanded body into an anonymous
+  delimiter is a syntax error, and so is a here-document inside `$(...)` whose
+  body would follow the closing `)` (POSIX allows that form); Slopsh writes the expanded body into an anonymous
   memory file (`memfd_create`), so bodies of any size cannot block.
 
 ## Lists, command substitution, globbing and multiline input
@@ -357,7 +361,7 @@ holds a reference, so function bodies, including multi-line bodies with
 here-documents, are never re-parsed or copied. See
 [D-028](DECISIONS.md#d-028--slopsh-compound-commands-functions-and-here-documents).
 
-`make slopsh-test` has 59 host tests; the 15 new ones cover each construct with
+`make slopsh-test` has 61 host tests; the 17 new ones cover each construct with
 success and error paths: `if`/`elif`/`else` statuses, `while`/`until`, nested
 `break`/`continue` with counts and their errors, `for` with words, globs and
 positional parameters, `case` with alternatives, brackets, quoting and literal
@@ -367,7 +371,8 @@ redirected function bodies, special-builtin protection and the call-depth limit,
 `!`, `cd` with `HOME`, `-`, `PWD`/`OLDPWD` and errors, here-documents (expansion,
 quoted delimiters, backslashes, `<<-`, several per line, descriptor numbers, in
 functions and groups, a 60 KB body no command reads), here-document syntax
-errors, nesting limits under a 1 MiB stack, and a function with a loop and a
+errors and the rejected body-after-`)` form, nesting limits and recursion
+through 97 nested loops or ifs under a 1 MiB stack, and a function with a loop and a
 here-document typed line by line at the `> ` prompt. The QEMU self-test runs a
 multi-line function using `local`, `cd`, `for`, `case`, a subshell and a
 here-document.

@@ -950,8 +950,20 @@ one and mark the old one `Superseded by D-NNN`.
     command position; every list stops at `)`, `;;`, NUL or a closing reserved
     word, and the caller checks that it is the one expected. Missing closing
     words at the end of input are *incomplete*, so the multiline reader of D-027
-    keeps reading. Limits: 100 nested compound commands, 256 pipeline stages,
-    256 nested function calls; all fit a 1 MiB stack (tested).
+    keeps reading. Limits: 100 nested compound commands in the text, 256
+    pipeline stages, 256 nested function calls.
+  - **Stack budget (corrected after the PR #25 review).** The first version
+    claimed these limits fit a 1 MiB stack; they did not: recursion through
+    nested bodies multiplies them (97 nested loops × recursion crashed an 8 MiB
+    stack). Now one run-time budget, 1,000 levels, counts compound commands and
+    function calls being executed together. Large scratch arrays (parser word and
+    redirection lists, `for`/`case` words, the variable-name buffer of `$NAME`,
+    pipeline stage arrays) were moved to the heap or out of the recursive path,
+    leaving about 400 bytes per level, so the budget uses under half of a 1 MiB
+    stack. Reaching a depth limit prints an error and abandons the whole
+    top-level command (status 1), including enclosing loops, which would
+    otherwise keep running; the next top-level command runs normally. Tests
+    recurse through 97 nested loops and ifs under a 1 MiB stack.
   - **Here-documents:** a `<<` operand queues the redirection; the next newline
     token reads the bodies in order. Bodies with an unquoted delimiter are
     validated when read (backquotes, unterminated `$(`), expanded each time the
@@ -960,6 +972,10 @@ one and mark the old one `Superseded by D-NNN`.
     (and reaping it) for bodies larger than the pipe buffer; a temporary file
     needs a writable directory. `memfd_create` needs Linux 3.17 with
     `CONFIG_MEMFD_CREATE`, which a project-built kernel must keep (D-010).
+    A here-document started inside `$(...)` must have its body inside it too;
+    POSIX lets the body follow the enclosing command, but Slopsh rejects that
+    form (a syntax error) instead of handing the pending body to the outer
+    parser. It goes into the POSIX deviation table (Stage 5 #7).
   - **Functions and builtins:** lookup order special builtins (`:`, `break`,
     `continue`, `exit`, `export`, `return`, `unset`), functions, regular
     builtins (`cd`, `local`), `PATH` (POSIX 2.9.1). Special builtins cannot be

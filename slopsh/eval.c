@@ -187,14 +187,9 @@ int sh_execute_command(struct sh_state *shell, const struct sh_command *command,
     return sh_execute_compound(shell, command, child);
 }
 
-static int stopped(const struct sh_state *shell)
-{
-    return shell->exiting || shell->returning || shell->breaking || shell->continuing;
-}
-
 int sh_execute(struct sh_state *shell, const struct sh_pipeline *list)
 {
-    for (const struct sh_pipeline *pipeline = list; pipeline != NULL && !stopped(shell);
+    for (const struct sh_pipeline *pipeline = list; pipeline != NULL && !sh_unwinding(shell);
          pipeline = pipeline->next) {
         /* `&&` and `||` have equal precedence and group left to right. */
         if ((pipeline->connector == SH_AND && shell->status != 0) ||
@@ -202,6 +197,11 @@ int sh_execute(struct sh_state *shell, const struct sh_pipeline *list)
             continue;
         int status = sh_execute_pipeline(shell, pipeline);
         shell->status = pipeline->negated ? status == 0 : status;
+        /* A depth limit abandons the whole top-level command, then clears. */
+        if (shell->aborting && shell->exec_depth == 0) {
+            shell->aborting = 0;
+            shell->status = 1;
+        }
     }
     return shell->status;
 }
