@@ -23,7 +23,7 @@ shutdown.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| DeepSeek V4.1 Flash 1017 | 2026-12-03 | Stage 3 follow-ups: QEMU test without sloplogd and QEMU `sloplog -f` test |
 
 ## Components
 
