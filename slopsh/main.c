@@ -1,0 +1,191 @@
+#include "shell.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+struct input {
+    const char *text;
+    FILE *file;
+    const char *label;
+    int interactive;
+};
+
+enum line_result {
+    LINE_OK, LINE_EOF, LINE_IO_ERROR, LINE_TOO_LONG, LINE_NUL
+};
+
+/* When commands come from fd 0, avoid stdio read-ahead: children share fd 0. */
+static int input_byte(struct input *input, unsigned char *byte)
+{
+    if (input->text != NULL) {
+        if (*input->text == '\0')
+            return 0;
+        *byte = (unsigned char)*input->text++;
+        return 1;
+    }
+    if (input->file != NULL) {
+        int c = fgetc(input->file);
+        if (c == EOF)
+            return ferror(input->file) ? -1 : 0;
+        *byte = (unsigned char)c;
+        return 1;
+    }
+    ssize_t count;
+    do {
+        count = read(0, byte, 1);
+    } while (count < 0 && errno == EINTR);
+    return (int)count;
+}
+
+static enum line_result read_line(struct input *input, char *line)
+{
+    size_t length = 0;
+    enum line_result invalid = LINE_OK;
+
+    for (;;) {
+        unsigned char byte;
+        int read_result = input_byte(input, &byte);
+        if (read_result < 0)
+            return LINE_IO_ERROR;
+        if (read_result == 0 && length == 0 && invalid == LINE_OK)
+            return LINE_EOF;
+        if (read_result == 0 || byte == '\n')
+            break;
+        if (invalid != LINE_OK)
+            continue;
+        if (byte == '\0')
+            invalid = LINE_NUL;
+        else if (length == SH_LINE_MAX)
+            invalid = LINE_TOO_LONG;
+        else
+            line[length++] = (char)byte;
+    }
+    line[length] = '\0';
+    return invalid;
+}
+
+static int supported_version(const char *line)
+{
+    static const char prefix[] = "# slopsh-version:";
+    if (strncmp(line, prefix, sizeof prefix - 1) != 0)
+        return 1;
+    const char *version = line + sizeof prefix - 1;
+    while (*version == ' ' || *version == '\t')
+        version++;
+    if (*version++ != '1')
+        return 0;
+    while (*version == ' ' || *version == '\t')
+        version++;
+    return *version == '\0';
+}
+
+static int run_input(struct input *input, struct sh_state *shell)
+{
+    static char arguments[SH_ARGUMENT_BYTES];
+    char line[SH_LINE_MAX + 1];
+    struct sh_list list;
+    int shebang = 0;
+
+    for (size_t number = 1; !shell->exiting; number++) {
+        if (input->interactive && fputs("slopsh$ ", stderr) == EOF)
+            return 1;
+        enum line_result result = read_line(input, line);
+        if (result == LINE_EOF)
+            break;
+        if (result == LINE_IO_ERROR) {
+            (void)fprintf(stderr, "slopsh: %s: %s\n", input->label, strerror(errno));
+            return 1;
+        }
+
+        struct sh_syntax_error error = {.column = 1};
+        if (result == LINE_TOO_LONG)
+            error.message = "line too long";
+        else if (result == LINE_NUL)
+            error.message = "NUL byte in input";
+        else if (!input->interactive && (number == 1 || (number == 2 && shebang)) &&
+                 !supported_version(line))
+            error.message = "unsupported Slopsh language version";
+        else if (sh_parse(line, &list, &error) == 0) {
+            if (number == 1)
+                shebang = line[0] == '#' && line[1] == '!';
+            sh_execute(shell, &list, arguments);
+            continue;
+        }
+
+        (void)fprintf(stderr, "slopsh: %s:%zu:%zu: %s\n",
+                      input->label, number, error.column, error.message);
+        shell->status = 2;
+        if (!input->interactive)
+            break;
+    }
+    return shell->status;
+}
+
+static void usage(FILE *stream)
+{
+    (void)fputs("usage: slopsh [-c command [name [arg ...]] | [--] script [arg ...]]\n",
+                stream);
+}
+
+int main(int argc, char **argv)
+{
+    struct sh_state shell = {.name = argc > 0 ? argv[0] : "slopsh"};
+    struct input input = {.label = "stdin"};
+    const char *script = NULL;
+    int first_arg = 1;
+
+    if (argc > 1 && strcmp(argv[1], "-c") == 0 && argc > 2) {
+        input.text = argv[2];
+        input.label = "-c";
+        first_arg = 3;
+        if (first_arg < argc)
+            shell.name = argv[first_arg++];
+    } else if (argc > 1 && strcmp(argv[1], "--help") == 0) {
+        usage(stdout);
+        return 0;
+    } else if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+        return puts("Slopsh (language version 1, Phase 1)") == EOF ? 1 : 0;
+    } else {
+        int end_options = argc > 1 && strcmp(argv[1], "--") == 0;
+        if (end_options)
+            first_arg++;
+        if (first_arg < argc) {
+            script = argv[first_arg++];
+            if (!end_options && script[0] == '-') {
+                usage(stderr);
+                return 2;
+            }
+        } else {
+            input.interactive = sh_is_terminal(0) && sh_is_terminal(2);
+        }
+    }
+
+    shell.pid = getpid();
+    if (shell.pid < 0) {
+        (void)fprintf(stderr, "slopsh: getpid: %s\n", strerror(errno));
+        return 1;
+    }
+    if (script != NULL) {
+        input.label = script;
+        input.file = fopen(script, "r");
+        if (input.file == NULL) {
+            (void)fprintf(stderr, "slopsh: %s: %s\n", input.label, strerror(errno));
+            return 1;
+        }
+        shell.name = script;
+    }
+    if (first_arg < argc) {
+        shell.positionals = argv + first_arg;
+        shell.positional_count = (size_t)(argc - first_arg);
+    }
+    int status = run_input(&input, &shell);
+    if (input.file != NULL && fclose(input.file) == EOF) {
+        (void)fprintf(stderr, "slopsh: %s: close: %s\n", input.label, strerror(errno));
+        if (status == 0)
+            status = 1;
+    }
+    sh_freevars(&shell);
+    return status;
+}

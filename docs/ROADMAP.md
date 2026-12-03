@@ -189,10 +189,29 @@ Acceptance criteria for this stage:
    regressing the existing slopinit suites.
 6. The binary passes the ELF audit; two clean builds are byte-identical.
 
-## Stage 5 — slopshell
+## Stage 5 — Slopsh
 
-Interactive shell: parser, execution, pipes, redirection, env vars, builtins, background
-jobs, history, signals, basic scripting. Boot target becomes a slopshell prompt.
+The native shell grows in reviewable phases; each phase includes tests and an
+implementation report before the next phase. See [the language and phase report](SLOPSH.md).
+
+1. **Minimal shell:** audited executable, prompt, lexer and command-list parser,
+   argument quoting and expansion, environment, streams, status and shebangs.
+2. **Unix shell:** text pipes, ordered redirections, globbing, command
+   substitution, functions, conditions, loops, here-documents, subshells,
+   signals and job control. Add a scripted QEMU terminal session before
+   changing the default boot target to a Slopsh prompt.
+3. **Modern scripting:** local typed values, arrays and maps, functions and
+   control flow, structured errors, argv-based process API and the small native
+   filesystem, process, system and JSON library.
+4. **Structured pipelines:** separate `|>` grammar, compact values, filters,
+   projection, sorting, limits, deduplication, counting and formatting;
+   explicit JSON conversion at the boundary with Unix streams.
+5. **Interactive improvements:** history/search, completion, highlighting,
+   suggestions, multiline editing and minimal configuration. Script semantics
+   stay the same without interactive configuration.
+6. **Slopbox interoperability and performance:** opt-in structured output for
+   commands with a documented need, integration tests, and text/structured
+   pipeline benchmarks. Preserve the existing Slopbox command-line interface.
 
 ## Stage 6 — System management
 

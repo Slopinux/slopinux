@@ -12,7 +12,7 @@ than the real output.
 | **ELF / dependency audit** | Every runtime binary checked per ARCHITECTURE.md §4.1 | Host, part of `make` | Stage 0 |
 | **Unit** | Single functions / modules (e.g. each sloplibc function, the shell parser) | Host (if harmless, AGENTS.md §7) and QEMU | Stage 1 |
 | **Error-path** | Every failure branch reachable from input: bad args, missing files, `ENOMEM`, `EINTR`, short reads/writes, syscall failures | Host and QEMU | Stage 2 |
-| **Integration** | Components together (slopshell running slopbox, slopinit starting services, sloppkg + slopcrypto) | QEMU | Stage 3 |
+| **Integration** | Components together (Slopsh running Slopbox, slopinit starting services, sloppkg + slopcrypto) | QEMU | Stage 3 |
 | **System / boot** | Full image boots in QEMU, scripted session over serial console, checks output and exit status | QEMU | Stage 1 |
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
 | **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
@@ -73,8 +73,14 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
   inside QEMU.
 - `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build.
+- `make slopsh-test` (part of `make check`) — Phase 1 command-list syntax, word
+  expansion, process and environment behavior, POSIX subset comparisons using the
+  host's `/bin/sh`, generated malformed inputs and prompt recovery using a PTY.
+- `make slopsh-bench` — optional Phase 1 benchmark: host startup, a Slopbox command,
+  a 1,000-line script and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
-  orphan, stop-timeout, oneshot start-timeout, busy-output drain and poweroff checks.
+  orphan, stop-timeout, oneshot start-timeout, busy-output drain and poweroff checks,
+  plus the Slopsh `-c` and kernel shebang tests against real Slopbox commands.
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
   `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending; `scripts/run-qemu.sh`
   accepts `EXPECT=poweroff|reboot` and records it in the report.

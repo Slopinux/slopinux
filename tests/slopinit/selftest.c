@@ -168,6 +168,8 @@ static void test_mounts_and_environment(void)
           "USER is set");
     check(getenv("TERM") != NULL && strcmp(getenv("TERM"), "linux") == 0,
           "TERM is set");
+    check(getenv("SHELL") != NULL && strcmp(getenv("SHELL"), "/bin/slopsh") == 0,
+          "SHELL points to Slopsh");
 
     check(run("/bin/slopctl", "list", NULL, output, sizeof output) == 0,
           "slopctl list succeeds");
@@ -312,6 +314,20 @@ static void test_slopbox_tools(void)
           "slopbox dmesg reads and strips kernel priorities");
 }
 
+static void test_slopsh(void)
+{
+    char output[4096];
+
+    check(run("/bin/slopsh", "-c", "echo 'through PATH'; exit 7",
+              output, sizeof output) == 7 && strcmp(output, "through PATH\n") == 0,
+          "Slopsh -c runs a Slopbox symlink and preserves exit status");
+    check(run("/bin/slopsh-smoke", "two words", NULL, output, sizeof output) == 19 &&
+              contains(output, "hello from Slopsh: [two words]\n") &&
+              contains(output, "SLOPSH_SMOKE=hello from Slopsh\n") &&
+              !contains(output, "greeting="),
+          "Slopsh shebang, positional argument, local assignment and export");
+}
+
 static void test_service_lifecycle(void)
 {
     char output[2048];
@@ -451,6 +467,7 @@ int main(void)
     test_mounts_and_environment();
     test_slopbox();
     test_slopbox_tools();
+    test_slopsh();
     test_service_lifecycle();
     test_journal();
     if (failures != 0) {

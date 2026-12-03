@@ -102,7 +102,7 @@ static void set_environment(void)
         "PATH=/bin",
         "HOME=/root",
         "USER=root",
-        "SHELL=/bin/slopshell",
+        "SHELL=/bin/slopsh",
         "TERM=linux",
         "PWD=/"
     };
