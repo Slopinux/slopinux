@@ -321,6 +321,15 @@ check_status "printf star" 2 "$BOX" printf '%*s' 3 x
 check_output "printf %c letter" "A" "$BOX" printf '%c' A
 check_output "printf %c digit" "6" "$BOX" printf '%c' 65
 check_output "printf %c empty" "" "$BOX" printf '%c' ''
+# POSIX: the format is reused until every argument is consumed.
+check_output "printf reuses the format" "1
+2
+3" "$BOX" printf '%d\n' 1 2 3
+check_output "printf pads a partial last pass" "a-b
+c-" "$BOX" printf '%s-%s\n' a b c
+check_output "printf without conversions runs once" "x" "$BOX" printf 'x\n' a b
+check_output "printf \\c ends every pass" "a" "$BOX" printf '%s\c' a b
+check_status "printf bad argument in a later pass" 1 "$BOX" printf '%d\n' 1 x
 check_status "printf invalid number" 1 "$BOX" printf '%d' nope
 if "$BOX" printf '%d' nope 2>printf-invalid-err; then
     fail "printf invalid number: no diagnostic"

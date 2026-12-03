@@ -404,15 +404,17 @@ static int parse_printf_arg(const char *text, long long *value)
     return 0;
 }
 
-int cmd_printf(int argc, char **argv)
+/*
+ * One pass over FORMAT, consuming arguments from *argp onwards. Sets *stopp when a
+ * \c escape ends all output. Returns 0, 1 after a write or argument error, or the
+ * usage status (2) for a malformed format.
+ */
+static int printf_pass(const char *format, int argc, char **argv, int *argp,
+                       int *stopp)
 {
-    const char *format;
-    int arg = 2;
+    int arg = *argp;
     int stop = 0;
 
-    if (argc < 2)
-        return box_usage("FORMAT [ARG...]");
-    format = argv[1];
     while (*format != '\0' && !stop) {
         if (*format == '\\') {
             format++;
@@ -510,5 +512,29 @@ int cmd_printf(int argc, char **argv)
             }
         }
     }
+    *argp = arg;
+    *stopp = stop;
     return 0;
+}
+
+/*
+ * POSIX printf: the format is reused until every argument is consumed. A pass that
+ * consumes no argument (a format without conversions) or a \c escape ends output.
+ */
+int cmd_printf(int argc, char **argv)
+{
+    int arg = 2;
+    int stop = 0;
+
+    if (argc < 2)
+        return box_usage("FORMAT [ARG...]");
+    for (;;) {
+        int before = arg;
+        int status = printf_pass(argv[1], argc, argv, &arg, &stop);
+
+        if (status != 0)
+            return status;
+        if (stop || arg >= argc || arg == before)
+            return 0;
+    }
 }
