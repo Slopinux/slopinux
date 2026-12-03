@@ -1,5 +1,7 @@
 #include "shell.h"
 
+#include "slop_syscall.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -130,13 +132,57 @@ static int redirect_file(const struct sh_redirect *redirect, const char *operand
     return result;
 }
 
-int sh_apply_redirect(const struct sh_redirect *redirect, const char *operand)
+/* Linux x86_64 memfd_create(2); MFD_CLOEXEC. */
+#define X86_64_SYS_MEMFD_CREATE 319L
+#define X86_64_MFD_CLOEXEC 1L
+
+/* The body goes into an anonymous memory file: no helper process, no pipe
+ * capacity limit, and the reader can seek like a regular file. */
+static int redirect_heredoc(const struct sh_redirect *redirect, const char *body,
+                            size_t length)
 {
-    int result = redirect->op == SH_DUP_IN || redirect->op == SH_DUP_OUT
-        ? redirect_dup(redirect, operand)
-        : redirect_file(redirect, operand);
+    long fd = slop_syscall2(X86_64_SYS_MEMFD_CREATE, (long)"slopsh-here-document",
+                            X86_64_MFD_CLOEXEC);
+    if (fd < 0) {
+        errno = (int)-fd;
+        return -1;
+    }
+    int memory = sh_move_fd((int)fd, SH_FD_MAX + 1);
+    if (memory < 0)
+        return -1;
+    for (size_t offset = 0; offset < length;) {
+        ssize_t written = write(memory, body + offset, length - offset);
+        if (written < 0 && errno == EINTR)
+            continue;
+        if (written <= 0) {
+            int error = written < 0 ? errno : EIO;
+            (void)sh_close(memory);
+            errno = error;
+            return -1;
+        }
+        offset += (size_t)written;
+    }
+    int result = lseek(memory, 0, SEEK_SET) < 0 ? -1 : sh_dup(memory, redirect->fd);
+    int error = errno;
+    if (sh_close(memory) < 0 && result >= 0)
+        return -1;
+    errno = error;
+    return result;
+}
+
+int sh_apply_redirect(const struct sh_redirect *redirect, const char *operand,
+                      size_t length)
+{
+    int result;
+    if (redirect->op == SH_HEREDOC)
+        result = redirect_heredoc(redirect, operand, length);
+    else if (redirect->op == SH_DUP_IN || redirect->op == SH_DUP_OUT)
+        result = redirect_dup(redirect, operand);
+    else
+        result = redirect_file(redirect, operand);
     if (result < 0)
-        (void)fprintf(stderr, "slopsh: redirect fd %d (%s): %s\n",
-                      redirect->fd, operand, strerror(errno));
+        (void)fprintf(stderr, "slopsh: redirect fd %d (%s): %s\n", redirect->fd,
+                      redirect->op == SH_HEREDOC ? "here-document" : operand,
+                      strerror(errno));
     return result;
 }

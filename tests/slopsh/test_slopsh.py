@@ -576,6 +576,274 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
             os.close(master)
 
 
+    # Stage 5 #5: compound commands, functions, cd and here-documents.
+    # Slopbox has no true/false; these functions stand in for them.
+    BOOLS = "true() { :; }; false() { ! :; }\n"
+
+    def script(self, text, *args, **kwargs):
+        return self.command(self.BOOLS + text, *args, **kwargs)
+
+    def test_if_elif_else(self):
+        self.script("if true; then printf a; fi; if false; then printf no; elif false\n"
+                    "then printf no\nelif true; then printf b; else printf no; fi\n"
+                    "if false; then :; else printf c; fi", output=b"abc")
+        self.script("if false; then :; fi; printf %s \"$?\"; "
+                    "if true; then cat missing; fi; printf %s \"$?\"; "
+                    "if cat missing; then :; fi >/dev/null 2>&1; printf %s \"$?\"",
+                    output=b"010", diagnostic=b"missing")
+        for text in ("if true; then printf a", "if; then :; fi", "if true; fi",
+                     "printf no; then :", "fi", "if true; then; fi", "if true then :; fi"):
+            with self.subTest(text=text):
+                self.script(text, status=2, output=b"", diagnostic=b"slopsh: -c:")
+
+    def test_while_until_break_continue(self):
+        self.script("""i=
+while case $i in xxx) false;; *) true;; esac; do i=x$i; printf %s "$i"; done
+printf ' %s ' "$?"
+until true; do printf no; done; printf %s "$?"
+""", output=b"xxxxxx 0 0")
+        self.script("""for a in 1 2 3; do
+  for b in x y z; do
+    case $b in y) continue;; esac
+    case $a$b in 2x) continue 2;; 3z) break 2;; esac
+    printf '%s%s ' "$a" "$b"
+  done
+done; printf %s "$?"
+while true; do while true; do break 2; done; printf no; done; printf ' ok'""",
+                    output=b"1x 1z 3x 0 ok")
+        self.command("break; printf '%s' \"$?\"", output=b"1", diagnostic=b"not in a loop")
+        for text in ("while true; do :", "while true; done", "until; do :; done",
+                     "while true; do; done"):
+            with self.subTest(text=text):
+                self.script(text, status=2, output=b"", diagnostic=b"slopsh: -c:")
+
+    def test_while_break_status(self):
+        # `break 0` is a usage error; the loop keeps running, so cap it.
+        self.script("for i in a; do break 0; done; printf %s \"$?\"", output=b"2",
+                    diagnostic=b"usage: break")
+
+    def test_for_loops(self):
+        self.make_files("g", "a.c", "b.c")
+        self.command("""for word in one "two words" g/*.c; do printf '<%s>' "$word"; done
+for none in; do printf no; done; printf ' %s %s' "$?" "$word"
+for arg; do printf '[%s]' "$arg"; done
+for arg
+do printf '(%s)' "$arg"; done""", "script", "p1", "p 2",
+                     output=b"<one><two words><g/a.c><g/b.c> 0 g/b.c[p1][p 2](p1)(p 2)")
+        for text in ("for 1x in a; do :; done", "for x in a b do :; done",
+                     "for x in a; :; done", "for; do :; done", "for x=1 in a; do :; done"):
+            with self.subTest(text=text):
+                self.command(text, status=2, output=b"", diagnostic=b"slopsh: -c:")
+
+    def test_case(self):
+        self.make_files("g", "a.c")
+        self.command("""for value in apple b.c '*' Q ''; do
+  case $value in
+    a*|z) printf 'a-word ' ;;
+    (*.c) printf 'c-file ' ;;
+    "*") printf 'star ' ;;
+    [[:upper:]]) printf 'upper '
+    ;;
+    '') ;;
+  esac
+done; printf '%s' "$?"
+pattern='*'; case x in $pattern) printf no;; "$pattern") printf no;; esac; printf ' %s' "$?"
+case g/*.c in g/a.c) printf no;; g/\\*.c) printf ' literal';; esac""",
+                     output=b"a-word c-file star upper 0 0 literal")
+        for text in ("case x in x) :", "case x in x :; esac", "case x x) :; esac",
+                     "case in x) :; esac", "case x in x) :;; y) :; z) :; esac"):
+            with self.subTest(text=text):
+                self.command(text, status=2, output=b"", diagnostic=b"slopsh: -c:")
+
+    def test_functions(self):
+        self.command("""show() {
+  printf '%s|%s|%s|%s\\n' "$0" "$#" "$1" "$2"
+  return 7
+}
+show "a b" c; printf '%s\\n' "$?"; printf '%s|%s\\n' "$#" "$1"
+fact() { case $1 in xxxx) printf done;; *) fact "x$1";; esac; }; fact ""
+printf '\\n'
+last() { cat missing 2>/dev/null; return; }; last; printf '%s\\n' "$?"
+printf() { slopbox printf "<%s>" "$1"; }; printf shadowed
+""", "name", "outer", output=b"name|2|a b|c\n7\n1|outer\ndone\n1\n<shadowed>")
+
+    def test_function_definitions_and_scope(self):
+        self.command("""redefine() { redefine() { slopbox printf second; }; slopbox printf first; }
+redefine; redefine; slopbox printf ' '
+out() { slopbox printf "$1"; } >fn-out; out a; out b; slopbox cat fn-out
+slopbox printf ' '; slopbox printf x | { slopbox cat; slopbox printf y; }""",
+                     output=b"firstsecond b xy")
+        self.command("exit() { :; }", status=1, diagnostic=b"special builtin cannot be redefined")
+        self.command("f() printf x", status=2, diagnostic=b"must be a compound command")
+        self.command("f( ) { :; }; f; f (", status=2, diagnostic=b"slopsh: -c:")
+        self.command("deep() { deep; }; deep; printf '%s' \"$?\"", output=b"1",
+                     diagnostic=b"nested too deeply")
+
+    def test_local_and_return(self):
+        self.command("""value=global; export EXPORTED=outer
+inner() { printf '%s %s|' "$value" "$EXPORTED"; value=changed-by-inner; }
+outer() {
+  local value=local EXPORTED
+  printf '%s [%s]|' "$value" "$EXPORTED"; inner; slopbox env | slopbox grep -c EXPORTED=
+  local value; printf '<%s>|' "$value"
+}
+outer; printf '%s %s|' "$value" "$EXPORTED"; slopbox env | slopbox grep EXPORTED=
+""", output=b"local []|local |0\n<changed-by-inner>|global outer|EXPORTED=outer\n")
+        self.command("local x=1", status=2, diagnostic=b"not in a function")
+        self.command("return 3; printf '%s' \"$?\"", output=b"1", diagnostic=b"not in a function")
+        self.command("f() { local 1x; }; f", status=2, diagnostic=b"invalid variable name")
+        self.command("f() { return 256; }; f", status=2, diagnostic=b"usage: return")
+
+    def test_subshells_and_groups(self):
+        self.command("""x=outer; (x=inner; cd /; printf '%s %s|' "$x" "$PWD"; exit 4; printf no)
+printf '%s %s|' "$?" "$x"
+{ x=group; printf '%s|' "$x"; } >grouped; slopbox cat grouped; printf '%s|' "$x"
+(printf sub) | slopbox cat; ( (exit 3) ); printf '|%s' "$?" """,
+                     output=b"inner /|4 outer|group|group|sub|3")
+        self.assertNotEqual(Path(self.work), Path("/"))
+        for text in ("()", "( :", "{ :; }}", "{ }", "{ printf x }", "( : ) x"):
+            with self.subTest(text=text):
+                self.command(text, status=2, output=b"", diagnostic=b"slopsh: -c:")
+
+    def test_negation(self):
+        self.command("! cat missing 2>/dev/null; printf %s \"$?\"; ! :; printf %s \"$?\"; "
+                     "! printf a | cat missing 2>/dev/null; printf %s \"$?\"", output=b"010")
+        self.command("! ! :", status=2, diagnostic=b"slopsh: -c:")
+
+    def test_cd(self):
+        sub = self.make_files("g", "sub/") / "sub"
+        env = {**self.env, "HOME": str(sub), "PWD": str(self.work)}
+        result = self.run_shell("-c", """cd g/sub; printf '%s|%s|' "$PWD" "$OLDPWD"
+cd ..; cd -; cd; printf '%s|' "$PWD"; slopbox env""", env=env)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        output = result.stdout.decode()
+        self.assertTrue(output.startswith(f"{sub}|{self.work}|{sub}\n{sub}|"), output)
+        self.assertIn(f"\nPWD={sub}\n", "\n" + output)
+        result = self.run_shell("-c", "cd g; cd sub; printf '%s' \"$OLDPWD\"", env=env)
+        self.assertEqual(result.stdout, f"{self.work}/g".encode())
+        result = self.run_shell("-c", "cd missing; printf '%s' \"$?\"; cd a b; printf '%s' \"$?\"; "
+                                "unset HOME; cd; printf '%s' \"$?\"; cd -; printf '%s' \"$?\"",
+                                env={k: v for k, v in env.items() if k != "OLDPWD"})
+        self.assertEqual((result.returncode, result.stdout), (0, b"1211"))
+        for message in (b"cd: missing:", b"usage: cd", b"HOME is not set", b"OLDPWD is not set"):
+            self.assertIn(message, result.stderr)
+
+    def test_here_documents(self):
+        self.command("""name=world
+slopbox cat <<END; slopbox cat <<'RAW' 3<<-TABS
+hello $name $(printf sub) \\$name \\\\ \\x 'q' "d"
+line \\
+joined
+END
+raw $name \\
+RAW
+	tabbed $name
+	TABS
+cat 3<<X 0<&3
+three
+X
+show() { slopbox cat; }; show <<EOF
+$name in function
+EOF
+{ slopbox cat; } <<EOF
+group
+EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name \\\nthree\n"
+                     b"world in function\ngroup\n")
+        self.command("f() { slopbox cat <<EOF\n$1\nEOF\n}; f one; f two", output=b"one\ntwo\n")
+        big = "x" * 1000 + "\n"
+        self.command(": <<EOF\n" + big * 60 + "EOF\nprintf ok", output=b"ok")
+        self.command("slopbox wc <<EOF\n" + big * 60 + "EOF", output=b"60 60 60060\n")
+
+    def test_here_document_errors(self):
+        for text in ("printf no; cat <<EOF\nbody", "printf no; cat <<EOF",
+                     "printf no; cat <<EOF\n`printf x`\nEOF",
+                     "printf no; cat <<EOF\n$(printf x\nEOF", "printf no; cat <<\nEOF"):
+            with self.subTest(text=text):
+                self.command(text, status=2, output=b"", diagnostic=b"slopsh: -c:")
+        self.command("cat <<EOF\nbody\nEOF more", status=2, output=b"",
+                     diagnostic=b"unterminated here-document")
+
+    def test_nesting_limits_with_a_small_stack(self):
+        def small_stack():
+            resource.setrlimit(resource.RLIMIT_STACK, (1 << 20, 1 << 20))
+
+        def run(text):
+            return subprocess.run([SHELL, "-c", text], cwd=self.work, env=self.env,
+                                  capture_output=True, preexec_fn=small_stack, timeout=20)
+
+        # A depth limit fails the whole top-level command with status 1.
+        result = run("d() { for y in a; do while :; do d; break; done; done; }; d")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"function calls nested too deeply", result.stderr)
+        result = run("if :; then " * 100 + "printf deep" + "; fi" * 100)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"deep", b""))
+        result = run("if :; then " * 101 + "printf deep" + "; fi" * 101)
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"compound commands nested too deeply", result.stderr)
+
+    def test_deep_recursion_through_nested_bodies(self):
+        # Regression (PR #25 review): recursion through nested loops or ifs
+        # overflowed the stack (SIGSEGV) within the documented limits.
+        def small_stack():
+            resource.setrlimit(resource.RLIMIT_STACK, (1 << 20, 1 << 20))
+
+        def run(text):
+            return subprocess.run([SHELL, "-c", text], cwd=self.work, env=self.env,
+                                  capture_output=True, preexec_fn=small_stack, timeout=20)
+
+        loops = "while :; do " * 97 + "f; break 97; " + "done; " * 96 + "done"
+        ifs = "if :; then " * 97 + "f" + "; fi" * 97
+        for body in (loops, ifs):
+            with self.subTest(body=body[:20]):
+                result = run("f() { " + body + "; }; f; printf 'after:%s' \"$?\"\nprintf ' next'")
+                self.assertEqual((result.returncode, result.stdout), (0, b"after:1 next"))
+                self.assertIn(b"commands nested too deeply", result.stderr)
+        # A limit abandons the whole top-level command, including enclosing loops.
+        result = run("f() { " + "while :; do " * 50 + "f; break; " + "done; " * 50 + "}; f; "
+                     "printf 'after:%s' \"$?\"")
+        self.assertEqual((result.returncode, result.stdout), (0, b"after:1"))
+
+    def test_here_document_body_after_substitution_is_rejected(self):
+        # Regression (PR #25 review): the body after `)` ran as commands.
+        self.command("x=$(slopbox cat <<EOF)\nprintf BODY-RAN\nEOF\nprintf '<%s>' \"$x\"",
+                     status=2, output=b"", diagnostic=b"must have its body before the closing")
+        self.command("x=$(slopbox cat <<EOF\nbody\nEOF\n); printf '<%s>' \"$x\"",
+                     output=b"<body>")
+
+    def test_compound_commands_span_lines_and_prompt(self):
+        master, slave = os.openpty()
+        try:
+            with subprocess.Popen([SHELL], stdin=slave, stderr=slave, stdout=subprocess.PIPE,
+                                  env=self.env, cwd=self.work) as child:
+                try:
+                    def read_until(marker):
+                        output = b""
+                        deadline = time.monotonic() + 5
+                        while not output.endswith(marker):
+                            remaining = max(0, deadline - time.monotonic())
+                            self.assertTrue(select.select([master], [], [], remaining)[0],
+                                            output)
+                            output += os.read(master, 4096)
+                        return output
+
+                    read_until(b"slopsh$ ")
+                    for line in (b"twice() {\n", b"  for i in 1 2; do\n",
+                                 b"    cat <<EOF\n", b"$1$i\n", b"EOF\n", b"  done\n"):
+                        os.write(master, line)
+                        read_until(b"> ")
+                    os.write(master, b"}\n")
+                    read_until(b"slopsh$ ")
+                    os.write(master, b"twice x; exit\n")
+                    self.assertEqual(child.communicate(timeout=5)[0], b"x1\nx2\n")
+                    self.assertEqual(child.returncode, 0)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+        finally:
+            os.close(slave)
+            os.close(master)
+
+
 if __name__ == "__main__":
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)

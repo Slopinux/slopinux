@@ -7,17 +7,24 @@
 enum {
     SH_LINE_MAX = 16384,               /* one physical line */
     SH_INPUT_MAX = 65536,              /* one command spanning physical lines */
-    SH_WORDS_MAX = 256,
+    SH_WORDS_MAX = 256,                /* words and redirections of one simple command */
     SH_ARGS_MAX = 4096,                /* arguments after pathname expansion */
     SH_ARGUMENT_BYTES = 131072,
     SH_NESTING_MAX = 16,               /* nested command substitutions */
+    SH_PARSE_DEPTH_MAX = 100,          /* nested compound commands */
+    SH_CALL_DEPTH_MAX = 256,           /* nested function calls */
+    SH_EXEC_DEPTH_MAX = 1000,          /* compound commands and calls being run */
     SH_FD_MAX = 9
 };
 
 struct sh_variable;
+struct sh_function;
+struct sh_local_frame;
 
 struct sh_state {
     struct sh_variable *locals;
+    struct sh_function *functions;
+    struct sh_local_frame *frame;      /* innermost function call, or NULL */
     const char *name;                  /* $0 */
     char **positionals;                /* $1 onward */
     size_t positional_count;
@@ -27,7 +34,41 @@ struct sh_state {
     int exiting;
     int substitution_ran;              /* set by command substitution */
     int substitution_status;
+    unsigned loop_depth;               /* loops enclosing the current command */
+    unsigned breaking;                 /* loops still to leave for `break` */
+    int continuing;                    /* `continue` the innermost loop being left */
+    int returning;                     /* `return` from the current function */
+    unsigned call_depth;
+    unsigned exec_depth;               /* bounded by SH_EXEC_DEPTH_MAX */
+    int aborting;                      /* a depth limit unwinds to the top-level command */
 };
+
+/* Whether lists and loops must stop running commands. */
+static inline int sh_unwinding(const struct sh_state *shell)
+{
+    return shell->exiting || shell->returning || shell->breaking || shell->continuing ||
+        shell->aborting;
+}
+
+/* Memory for one parsed command; released all at once. */
+struct sh_arena {
+    struct sh_arena_block *blocks;
+};
+
+void *sh_arena_alloc(struct sh_arena *arena, size_t size);
+void sh_arena_free(struct sh_arena *arena);
+
+/* The text of one complete command and its syntax tree, which points into the
+ * text. Functions keep their defining source alive by holding a reference. */
+struct sh_source {
+    char *text;
+    struct sh_arena arena;
+    unsigned references;
+};
+
+struct sh_source *sh_source_new(const char *text, size_t length);
+void sh_source_hold(struct sh_source *source);
+void sh_source_release(struct sh_source *source);
 
 struct sh_word {
     const char *text;
@@ -35,56 +76,68 @@ struct sh_word {
     size_t name_length;                /* nonzero for a literal NAME= prefix */
 };
 
-struct sh_command {
-    size_t first_word;
-    size_t word_count;
-    size_t first_redirect;
-    size_t redirect_count;
-    int assignments_only;
-};
-
 enum sh_redirect_op {
-    SH_READ, SH_WRITE, SH_APPEND, SH_DUP_IN, SH_DUP_OUT
+    SH_READ, SH_WRITE, SH_APPEND, SH_DUP_IN, SH_DUP_OUT, SH_HEREDOC
 };
 
 struct sh_redirect {
     enum sh_redirect_op op;
     int fd;
-    struct sh_word operand;
+    struct sh_word operand;            /* for a here-document: its delimiter word */
+    const char *body;                  /* here-document body lines (each ending in \n) */
+    size_t body_length;
+    int body_literal;                  /* delimiter was quoted: no expansion */
+    int strip_tabs;                    /* <<- */
+};
+
+enum sh_command_kind {
+    SH_SIMPLE, SH_GROUP, SH_SUBSHELL, SH_IF, SH_WHILE, SH_UNTIL, SH_FOR, SH_CASE,
+    SH_FUNCTION
 };
 
 /* How a pipeline depends on the status of the one before it. */
 enum sh_connector { SH_THEN, SH_AND, SH_OR };
 
+struct sh_command;
+
+/* One pipeline of a list, linked to the next. */
 struct sh_pipeline {
-    size_t first_command;
+    struct sh_command *first;          /* stages linked through `next` */
     size_t command_count;
     enum sh_connector connector;
+    int negated;                       /* `! pipeline` */
+    struct sh_pipeline *next;
 };
 
-/* The AST borrows the input line until evaluation finishes. */
-struct sh_list {
-    struct sh_word words[SH_WORDS_MAX];
-    struct sh_redirect redirects[SH_WORDS_MAX];
-    struct sh_command commands[SH_WORDS_MAX];
-    struct sh_pipeline pipelines[SH_WORDS_MAX];
+struct sh_case_item {
+    struct sh_word *patterns;
+    size_t pattern_count;
+    struct sh_pipeline *body;          /* may be empty (NULL) */
+    struct sh_case_item *next;
+};
+
+struct sh_command {
+    enum sh_command_kind kind;
+    /* SH_SIMPLE: the words. SH_FOR: the name, then the `in` words.
+     * SH_CASE: the subject. SH_FUNCTION: the name. */
+    struct sh_word *words;
     size_t word_count;
+    int assignments_only;              /* SH_SIMPLE */
+    int has_in;                        /* SH_FOR: `in` was given */
+    struct sh_redirect *redirects;
     size_t redirect_count;
-    size_t command_count;
-    size_t pipeline_count;
-};
-
-struct sh_saved_fd {
-    int backup;
-    int flags;
-};
-
-enum sh_fd_restore {
-    SH_FDS_RESTORED, SH_FDS_CLEANUP_ERROR, SH_FDS_STANDARD_LOST
+    struct sh_pipeline *condition;     /* SH_IF, SH_WHILE, SH_UNTIL */
+    struct sh_pipeline *body;          /* group, subshell, then, loop body */
+    struct sh_pipeline *else_body;     /* SH_IF: else, or an elif as a nested SH_IF */
+    struct sh_case_item *items;        /* SH_CASE */
+    struct sh_command *function_body;  /* SH_FUNCTION */
+    const char *text;                  /* first byte, for diagnostics */
+    struct sh_command *next;           /* next stage of the pipeline */
 };
 
 /* `where` points into the parsed text. An incomplete error can be resolved by
- * reading more input (unclosed quote, trailing `|`, `&&`, `||` or `\`, open `$(`). */
+ * reading more input (open quote, compound command or here-document, trailing
+ * `|`, `&&`, `||` or `\`, open `$(`). */
 struct sh_syntax_error {
     const char *message;
     const char *where;
@@ -97,32 +150,73 @@ struct sh_space {
     size_t remaining;
 };
 
+struct sh_saved_fd {
+    int backup;
+    int flags;
+};
+
+enum sh_fd_restore {
+    SH_FDS_RESTORED, SH_FDS_CLEANUP_ERROR, SH_FDS_STANDARD_LOST
+};
+
+/* Lexing and expansion (word.c, glob.c, subst.c) */
 int sh_name_start(char c);
 int sh_name_char(char c);
+int sh_valid_name(const char *name);
+int sh_word_end(char c);
 int sh_syntax_fail(struct sh_syntax_error *error, const char *where,
                    const char *message, int incomplete);
 int sh_scan_word(const char **cursor, struct sh_word *word, struct sh_syntax_error *error);
 int sh_fd_number(const char *text, size_t length);
 char *sh_expand(const struct sh_word *word, struct sh_state *shell, struct sh_space *space);
+char *sh_expand_pattern(const struct sh_word *word, struct sh_state *shell,
+                        struct sh_space *space);
 int sh_expand_fields(const struct sh_word *word, struct sh_state *shell,
                      struct sh_space *space, char **argv, size_t *argc, size_t capacity);
+const char *sh_check_heredoc(const struct sh_word *body, const char **where);
+char *sh_expand_heredoc(const struct sh_redirect *redirect, struct sh_state *shell,
+                        struct sh_space *space, size_t *length);
 int sh_match(const char *pattern, const char *name);
 int sh_glob(char *pattern, struct sh_space *space, char **argv, size_t *argc,
             size_t capacity);
-int sh_parse(const char *text, struct sh_list *list, struct sh_syntax_error *error);
-int sh_skip_substitution(const char **cursor, struct sh_syntax_error *error);
-int sh_parse_substitution(const char *inner, struct sh_list *list,
-                          struct sh_syntax_error *error);
 int sh_substitute(struct sh_state *shell, const char *inner, struct sh_space *space);
+
+/* Parsing (parse.c, compound.c) */
+int sh_parse(const char *text, struct sh_arena *arena, struct sh_pipeline **list,
+             struct sh_syntax_error *error);
+int sh_skip_substitution(const char **cursor, struct sh_syntax_error *error);
+int sh_parse_substitution(const char *inner, struct sh_arena *arena,
+                          struct sh_pipeline **list, struct sh_syntax_error *error);
+
+/* Variables and functions (variables.c, functions.c) */
 const char *sh_getvar(const struct sh_state *shell, const char *name);
 int sh_setvar(struct sh_state *shell, const char *name, const char *value, int exported);
 int sh_unsetvar(struct sh_state *shell, const char *name);
 void sh_freevars(struct sh_state *shell);
-int sh_execute(struct sh_state *shell, const struct sh_list *list, char *arguments);
-int sh_execute_command(struct sh_state *shell, const struct sh_list *list,
-                       const struct sh_command *command, char *arguments, int child);
-int sh_execute_pipeline(struct sh_state *shell, const struct sh_list *list,
-                        const struct sh_pipeline *pipeline, char *arguments);
+int sh_define_function(struct sh_state *shell, const struct sh_command *definition,
+                       struct sh_source *source);
+struct sh_function *sh_find_function(const struct sh_state *shell, const char *name);
+int sh_call_function(struct sh_state *shell, struct sh_function *function, char **argv);
+int sh_local(struct sh_state *shell, char **argv);
+void sh_free_functions(struct sh_state *shell);
+
+/* Execution (eval.c, compound.c exec, builtins.c, pipeline.c) */
+extern struct sh_source *sh_current_source;
+int sh_execute(struct sh_state *shell, const struct sh_pipeline *list);
+int sh_execute_command(struct sh_state *shell, const struct sh_command *command, int child);
+int sh_execute_compound(struct sh_state *shell, const struct sh_command *command, int child);
+int sh_execute_pipeline(struct sh_state *shell, const struct sh_pipeline *pipeline);
+enum sh_builtin_kind { SH_NOT_BUILTIN, SH_REGULAR_BUILTIN, SH_SPECIAL_BUILTIN };
+enum sh_builtin_kind sh_builtin_kind(const char *name);
+int sh_builtin(struct sh_state *shell, char **argv, int *status);
+int sh_with_redirects(struct sh_state *shell, const struct sh_redirect *redirects,
+                      size_t count, struct sh_space *space, int child, int special,
+                      int (*run)(struct sh_state *, const void *), const void *data);
+int sh_apply_redirects(struct sh_state *shell, const struct sh_redirect *redirects,
+                       size_t count, struct sh_space *space);
+char *sh_arguments(void);
+
+/* Processes and descriptors (process.c, redirect.c, terminal.c) */
 int sh_exec(char **argv, const char *path);
 int sh_wait(pid_t pid);
 int sh_pipe(int pipefd[2]);
@@ -132,7 +226,8 @@ int sh_dup(int from, int to);
 int sh_save_fds(const struct sh_redirect *redirects, size_t count,
                 struct sh_saved_fd saved[SH_FD_MAX + 1]);
 enum sh_fd_restore sh_restore_fds(const struct sh_saved_fd saved[SH_FD_MAX + 1]);
-int sh_apply_redirect(const struct sh_redirect *redirect, const char *operand);
+int sh_apply_redirect(const struct sh_redirect *redirect, const char *operand,
+                      size_t length);
 int sh_is_terminal(int fd);
 
 #endif

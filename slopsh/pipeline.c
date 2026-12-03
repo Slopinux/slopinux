@@ -50,12 +50,12 @@ static int release_pipeline(int fd, size_t count)
     return -1;
 }
 
-int sh_execute_pipeline(struct sh_state *shell, const struct sh_list *list,
-                        const struct sh_pipeline *pipeline, char *arguments)
+/* Not inlined, so a single command's frame does not carry the stage arrays
+ * through nested execution. */
+__attribute__((noinline))
+static int run_stages(struct sh_state *shell, const struct sh_pipeline *pipeline)
 {
-    const struct sh_command *commands = list->commands + pipeline->first_command;
-    if (pipeline->command_count == 1)
-        return sh_execute_command(shell, list, commands, arguments, 0);
+    const struct sh_command *command = pipeline->first;
 
     int gate[2];
     if (sh_pipe(gate) < 0) {
@@ -67,7 +67,7 @@ int sh_execute_pipeline(struct sh_state *shell, const struct sh_list *list,
     int input_fd = -1;
     int failed = 0;
 
-    for (size_t i = 0; i < pipeline->command_count; i++) {
+    for (size_t i = 0; i < pipeline->command_count; i++, command = command->next) {
         int output[2] = {-1, -1};
         if (i + 1 < pipeline->command_count && sh_pipe(output) < 0) {
             (void)fprintf(stderr, "slopsh: pipe: %s\n", strerror(errno));
@@ -78,7 +78,11 @@ int sh_execute_pipeline(struct sh_state *shell, const struct sh_list *list,
         if (pid == 0) {
             await_start(gate);
             connect_pipeline(input_fd, output);
-            _exit(sh_execute_command(shell, list, &commands[i], arguments, 1));
+            /* Each stage is a child: a loop or function in it cannot break,
+             * continue or return into the shell. */
+            shell->interactive = 0;
+            shell->loop_depth = 0;
+            _exit(sh_execute_command(shell, command, 1));
         }
         if (pid < 0) {
             (void)fprintf(stderr, "slopsh: fork: %s\n", strerror(errno));
@@ -108,4 +112,11 @@ int sh_execute_pipeline(struct sh_state *shell, const struct sh_list *list,
     for (size_t i = 0; i < started; i++)
         status = sh_wait(children[i]);
     return failed ? 1 : status;
+}
+
+int sh_execute_pipeline(struct sh_state *shell, const struct sh_pipeline *pipeline)
+{
+    if (pipeline->command_count == 1)
+        return sh_execute_command(shell, pipeline->first, 0);
+    return run_stages(shell, pipeline);
 }

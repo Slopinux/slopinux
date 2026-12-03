@@ -87,16 +87,105 @@ version 1 incrementally; new constructs require implementation and tests before
 they become part of this reference. A future breaking language change requires a
 new version rather than changing the interpretation of marked scripts.
 
-Slopsh limits each physical line to 16,384 bytes, each command (all its physical
-lines, joined by newlines) to 65,536 bytes and 256 words and redirections, and
-each expanded command to 4,096 arguments and 131,072 bytes including argument
-terminators. The kernel also enforces executable argument and environment
-limits. Errors give the physical line and byte column; UTF-8 bytes in arguments
-are preserved. NUL is rejected in script input. Unquoted reserved words such as
-`if` at the start of a command, `&` (background jobs), subshell parentheses,
-backquotes and `$((...))` produce syntax errors. Tildes are passed literally.
-`cd`, functions, control flow, here-documents, shell-level signal handling and
-job control are still pending.
+Slopsh limits each physical line to 16,384 bytes; each complete command (all
+its physical lines, joined by newlines, including compound commands and
+here-document bodies) to 65,536 bytes; each simple command to 256 words and
+redirections, and each pipeline to 256 stages; compound commands to 100 levels
+of nesting in the text, function calls to 256, and compound commands and calls
+being executed together to 1,000 levels (reaching a depth limit reports
+"nested too deeply" and abandons the whole top-level command with status 1;
+the next one runs normally); and each expanded command to 4,096
+arguments and 131,072 bytes including argument terminators. The kernel also
+enforces executable argument and environment limits. Errors give the physical
+line and byte column; UTF-8 bytes in arguments are preserved. NUL is rejected
+in script input. `&` (background jobs), backquotes, `$((...))`, `${...}`
+operators, `"$@"`/`$*` and the reserved words `in` (outside `for`/`case`),
+`function`, `select`, `let`, `const`, `fn`, `try` and `catch` in command
+position produce syntax errors. Tildes are passed literally. Shell-level signal
+handling and job control are still pending.
+
+## Compound commands, functions, `cd` and here-documents
+
+```sh
+backup() {
+    local source="$1" target="$2"
+    cd "$source" || return 1
+    for file in *.conf; do
+        case $file in
+            local-*) continue ;;
+            *) slopbox cp "$file" "$target/$file" || return ;;
+        esac
+    done
+}
+if ! backup /etc/slop /tmp/backup; then
+    slopbox cat >&2 <<EOF
+backup of $HOME failed
+EOF
+fi
+```
+
+- **Reserved words** (`if then elif else fi while until do done for in case
+  esac { } !`) are recognised only unquoted, as a whole word, where a command
+  starts (`in` after `for NAME`/`case WORD`). A closing word needs a separator
+  before it: `{ cmd; }`, not `{ cmd }`. A compound command may be followed by
+  redirections, which apply to the whole command, and then by `|`, `&&`, `||`,
+  `;` or a newline. Compound commands may span any number of lines; at the
+  prompt each further line gets the `> ` prompt.
+- **`if list; then list; [elif list; then list;]... [else list;] fi`** runs the
+  first branch whose condition list ends with status 0. Its status is that of
+  the branch that ran, or 0 when none did.
+- **`while list; do list; done`** and **`until`** repeat while the condition
+  succeeds (fails, for `until`). **`for NAME in WORD...; do list; done`** sets
+  `NAME` to each expanded word in turn (globs expand; `for NAME; do` and
+  `for NAME do` iterate over `$1`, `$2`, ...). Loop statuses are those of the
+  last body run, or 0 when the body never ran. `NAME` keeps its last value.
+- **`break [N]`** leaves `N` (default 1) enclosing loops and **`continue [N]`**
+  starts the next iteration of the `N`th; `N` above the nesting depth means the
+  outermost loop. Outside a loop they report an error with status 1; `N` must be
+  a positive decimal number (status 2 otherwise). Loops do not extend into
+  function calls, subshells or pipeline stages.
+- **`case WORD in [(]PATTERN[|PATTERN]...) list ;; ... esac`** runs the first
+  item with a matching pattern; the last `;;` is optional and a body may be
+  empty. Patterns use the pathname-expansion syntax (`*`, `?`, `[...]`) matched
+  against the whole word, `/` and leading dots included. As with globbing, only
+  pattern characters written unquoted in the script act: in `case $x in $p)`
+  the value of `$p` is matched literally. Status: the item's, or 0 if none matched.
+- **`! pipeline`** inverts the status: 0 becomes 1 and anything else becomes 0.
+- **`( list )`** runs `list` in a forked copy of the shell. Variable changes,
+  `cd`, `exit` and function definitions stay inside it. **`{ list; }`** groups
+  commands in the shell itself.
+- **`NAME() compound-command`** defines a function (the body is usually
+  `{ ...; }`). Defining it has status 0; the definition takes effect when it is
+  executed and replaces an earlier one, even while that one runs. Calling
+  `NAME ARG...` sets `$1`, `$2`, ... and `$#` for the body and restores them
+  afterwards; `$0` is unchanged. Command lookup order is: special builtins
+  (`:`, `break`, `continue`, `exit`, `export`, `return`, `unset`, which cannot be
+  redefined), functions, the regular builtins `cd` and `local`, then `PATH`.
+  Calls nest at most 256 deep (status 1 beyond that).
+- **`return [N]`** ends the function with status `N` (0–255) or the last status;
+  outside a function it is an error (status 1). **`local NAME[=VALUE]...`**
+  gives variables dynamic scope: the previous value and export state are restored
+  when the function returns, and functions called meanwhile see the local value.
+  A variable newly declared local without a value is unset; declaring it local
+  again in the same call keeps its value. `local` outside a function is a usage
+  error (status 2).
+- **`cd [DIRECTORY | -]`** changes the working directory; without an operand it
+  uses `$HOME`, and `-` goes to `$OLDPWD` and prints the new directory. Slopsh
+  sets `PWD` to the physical directory (`getcwd` after `chdir`; symbolic links
+  are resolved) and `OLDPWD` to the previous `PWD`. Errors give status 1, extra
+  operands status 2. `CDPATH` is not used.
+- **Here-documents** `[n]<<WORD` and `[n]<<-WORD` feed the lines after the
+  current command, up to a line consisting of the delimiter, to descriptor `n`
+  (default 0). With `<<-` leading tabs are removed from each body line and from
+  the delimiter line. If any part of `WORD` is quoted or escaped, the body is
+  used as written; otherwise `$NAME`, `${NAME}`, special parameters and `$(...)`
+  are expanded each time the redirection is applied (each function call, each
+  loop iteration), and a backslash escapes only `$`, backquote, backslash and
+  newline (a backslash-newline joins lines). Quotes have no special meaning in a
+  body. Several here-documents on one line are read in order. A missing
+  delimiter is a syntax error, and so is a here-document inside `$(...)` whose
+  body would follow the closing `)` (POSIX allows that form); Slopsh writes the expanded body into an anonymous
+  memory file (`memfd_create`), so bodies of any size cannot block.
 
 ## Lists, command substitution, globbing and multiline input
 
@@ -180,8 +269,10 @@ slopbox ls /missing >combined.log 2>&1
 ## Architecture and Slopbox interface
 
 The lexer validates words with the same quote scanner used at expansion time.
-The parser produces an AST of pipeline, command, argument and redirection spans.
-The evaluator expands those spans after parsing and passes argv to the process
+The parser builds a syntax tree (lists of pipelines; simple and compound
+commands; word and redirection spans) in an arena owned by a reference-counted
+*source* holding the command text; functions keep their source alive. The
+evaluator expands those spans after parsing and passes argv to the process
 layer. The process layer handles PATH search, `execve` and child waiting. The
 pipeline layer uses `fork` and `pipe2` to set up concurrently running stages.
 Variable storage and terminal detection are separate. The same parser and
@@ -257,3 +348,31 @@ operators spanning lines, error line/column, the 65,536-byte command limit and
 the `> ` continuation prompt on a pseudo-terminal. The QEMU self-test runs a
 two-line command with a glob, a substitution, `&&` and `||`, and the console
 test types a command across two lines at the prompt.
+
+### Phase 2 increment: compound commands, functions, `cd` and here-documents (Stage 5 #5)
+
+The flat Phase 1 command list became a tree: `slopsh/parse.c` keeps lists,
+pipelines, simple commands and here-document reading, `slopsh/compound.c`
+parses compound commands and function definitions, `slopsh/exec.c` runs
+compound commands, `slopsh/functions.c` holds functions and `local` frames, and
+`slopsh/builtins.c` the builtins. Each complete command is parsed into an arena
+owned by a reference-counted source (`slopsh/arena.c`); a function definition
+holds a reference, so function bodies, including multi-line bodies with
+here-documents, are never re-parsed or copied. See
+[D-028](DECISIONS.md#d-028--slopsh-compound-commands-functions-and-here-documents).
+
+`make slopsh-test` has 61 host tests; the 17 new ones cover each construct with
+success and error paths: `if`/`elif`/`else` statuses, `while`/`until`, nested
+`break`/`continue` with counts and their errors, `for` with words, globs and
+positional parameters, `case` with alternatives, brackets, quoting and literal
+expansions, function arguments, `return`, recursion, redefinition while running,
+redirected function bodies, special-builtin protection and the call-depth limit,
+`local` with dynamic scope and export restoration, subshell isolation and groups,
+`!`, `cd` with `HOME`, `-`, `PWD`/`OLDPWD` and errors, here-documents (expansion,
+quoted delimiters, backslashes, `<<-`, several per line, descriptor numbers, in
+functions and groups, a 60 KB body no command reads), here-document syntax
+errors and the rejected body-after-`)` form, nesting limits and recursion
+through 97 nested loops or ifs under a 1 MiB stack, and a function with a loop and a
+here-document typed line by line at the `> ` prompt. The QEMU self-test runs a
+multi-line function using `local`, `cd`, `for`, `case`, a subshell and a
+here-document.

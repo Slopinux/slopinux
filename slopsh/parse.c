@@ -1,4 +1,4 @@
-#include "shell.h"
+#include "parser.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -8,27 +8,22 @@
  *
  *   list     := linebreak [and_or (separator and_or)* [';']] linebreak
  *   and_or   := pipeline (('&&' | '||') linebreak pipeline)*
- *   pipeline := command ('|' linebreak command)*
+ *   pipeline := ['!'] command ('|' linebreak command)*
+ *   command  := simple | compound redirect* | NAME '(' ')' linebreak compound
  *   separator:= ';' | newline
  *
- * A command substitution body is a list ending at its closing ')'.
+ * A list ends at NUL, ')', ';;' or a reserved word that closes a compound
+ * command; the caller decides which of those it accepts. Here-document bodies
+ * are read at the newline that follows their command.
  */
 
-static int reserved(const struct sh_word *word)
-{
-    static const char *const keywords[] = {
-        "!", "{", "}", "if", "then", "elif", "else", "fi", "for", "while",
-        "until", "do", "done", "case", "esac", "in", "function", "select",
-        "let", "const", "fn", "try", "catch"
-    };
+static const char *const terminators[] = {
+    "then", "elif", "else", "fi", "do", "done", "esac", "}"
+};
 
-    for (size_t i = 0; i < sizeof keywords / sizeof keywords[0]; i++) {
-        if (strlen(keywords[i]) == word->length &&
-            memcmp(word->text, keywords[i], word->length) == 0)
-            return 1;
-    }
-    return 0;
-}
+static const char *const unsupported_words[] = {
+    "in", "function", "select", "let", "const", "fn", "try", "catch"
+};
 
 int sh_syntax_fail(struct sh_syntax_error *error, const char *where,
                    const char *message, int incomplete)
@@ -39,11 +34,19 @@ int sh_syntax_fail(struct sh_syntax_error *error, const char *where,
     return -1;
 }
 
-static const char *fail(struct sh_syntax_error *error, const char *where,
-                        const char *message, int incomplete)
+const char *sh_p_fail(struct sh_parser *parser, const char *where, const char *message,
+                      int incomplete)
 {
-    (void)sh_syntax_fail(error, where, message, incomplete);
+    (void)sh_syntax_fail(parser->error, where, message, incomplete);
     return NULL;
+}
+
+void *sh_p_alloc(struct sh_parser *parser, size_t size, const char *where)
+{
+    void *memory = sh_arena_alloc(parser->arena, size);
+    if (memory == NULL)
+        (void)sh_p_fail(parser, where, "out of memory", 0);
+    return memory;
 }
 
 int sh_fd_number(const char *text, size_t length)
@@ -75,9 +78,10 @@ static const char *skip_blanks(const char *cursor)
     }
 }
 
-/* A comment runs to the end of the physical line, leaving the newline. */
-static const char *skip_comment(const char *cursor)
+/* Blanks and a comment, which runs to the end of the physical line. */
+const char *sh_p_gap(const char *cursor)
 {
+    cursor = skip_blanks(cursor);
     if (*cursor == '#') {
         while (*cursor != '\0' && *cursor != '\n')
             cursor++;
@@ -85,28 +89,140 @@ static const char *skip_comment(const char *cursor)
     return cursor;
 }
 
-static const char *skip_gap(const char *cursor)
+/* Returns the end of `keyword` if it stands as an unquoted word at cursor. */
+const char *sh_p_keyword(const char *cursor, const char *keyword)
 {
-    return skip_comment(skip_blanks(cursor));
+    size_t length = strlen(keyword);
+    if (strncmp(cursor, keyword, length) != 0 || !sh_word_end(cursor[length]))
+        return NULL;
+    return cursor + length;
 }
 
-static const char *skip_linebreaks(const char *cursor)
+static const char *any_keyword(const char *cursor, const char *const *words, size_t count)
 {
-    for (;;) {
-        cursor = skip_gap(cursor);
-        if (*cursor != '\n')
-            return cursor;
-        cursor++;
+    for (size_t i = 0; i < count; i++) {
+        if (sh_p_keyword(cursor, words[i]) != NULL)
+            return words[i];
     }
+    return NULL;
 }
 
-static int command_end(char c)
+int sh_p_command_end(char c)
 {
     return c == '\0' || strchr(";|&\n)", c) != NULL;
 }
 
-static const char *scan_redirect(const char *cursor, struct sh_redirect *redirect,
-                                 struct sh_syntax_error *error)
+int sh_p_list_end(const char *cursor)
+{
+    return *cursor == '\0' || *cursor == ')' || (cursor[0] == ';' && cursor[1] == ';') ||
+        any_keyword(cursor, terminators, sizeof terminators / sizeof terminators[0]) != NULL;
+}
+
+static int read_heredoc(struct sh_parser *parser, const char **cursor,
+                        const struct sh_pending_heredoc *pending)
+{
+    struct sh_redirect *redirect = pending->redirect;
+    const char *start = *cursor;
+    const char *line = start;
+
+    for (;;) {
+        const char *compare = line;
+        if (redirect->strip_tabs) {
+            while (*compare == '\t')
+                compare++;
+        }
+        const char *end = strchr(line, '\n');
+        if (end == NULL)
+            end = line + strlen(line);
+        if ((size_t)(end - compare) == pending->delimiter_length &&
+            memcmp(compare, pending->delimiter, pending->delimiter_length) == 0) {
+            redirect->body = start;
+            redirect->body_length = (size_t)(line - start);
+            *cursor = *end == '\n' ? end + 1 : end;
+            break;
+        }
+        if (*end == '\0') {
+            (void)sh_p_fail(parser, redirect->operand.text, "unterminated here-document", 1);
+            return -1;
+        }
+        line = end + 1;
+    }
+    if (redirect->body_literal)
+        return 0;
+    /* Expansions in the body are checked now, like those in words. */
+    struct sh_word body = {redirect->body, redirect->body_length, 0};
+    const char *where = NULL;
+    const char *message = sh_check_heredoc(&body, &where);
+    if (message != NULL) {
+        (void)sh_p_fail(parser, where, message, 0);
+        return -1;
+    }
+    return 0;
+}
+
+/* Consumes the newline at cursor and the bodies of pending here-documents. */
+static const char *newline(struct sh_parser *parser, const char *cursor)
+{
+    cursor++;
+    for (size_t i = 0; i < parser->pending_count; i++) {
+        if (read_heredoc(parser, &cursor, &parser->pending[i]) < 0)
+            return NULL;
+    }
+    parser->pending_count = 0;
+    return cursor;
+}
+
+const char *sh_p_linebreaks(struct sh_parser *parser, const char *cursor)
+{
+    for (;;) {
+        cursor = sh_p_gap(cursor);
+        if (*cursor != '\n')
+            return cursor;
+        cursor = newline(parser, cursor);
+        if (cursor == NULL)
+            return NULL;
+    }
+}
+
+/* The delimiter is the operand word after quote removal, without expansion. */
+static int queue_heredoc(struct sh_parser *parser, struct sh_redirect *redirect)
+{
+    const struct sh_word *word = &redirect->operand;
+    char *delimiter = sh_p_alloc(parser, word->length + 1, word->text);
+    size_t length = 0;
+    char quote = '\0';
+
+    if (delimiter == NULL)
+        return -1;
+    if (parser->pending_count == SH_WORDS_MAX) {
+        (void)sh_p_fail(parser, word->text, "too many here-documents", 0);
+        return -1;
+    }
+    for (size_t i = 0; i < word->length; i++) {
+        char c = word->text[i];
+        if (c == quote) {
+            quote = '\0';
+            continue;
+        }
+        if (quote == '\0' && (c == '\'' || c == '"')) {
+            quote = c;
+            redirect->body_literal = 1;
+            continue;
+        }
+        if (quote != '\'' && c == '\\' && i + 1 < word->length) {
+            redirect->body_literal = 1;
+            c = word->text[++i];
+        }
+        delimiter[length++] = c;
+    }
+    parser->pending[parser->pending_count++] = (struct sh_pending_heredoc){
+        redirect, delimiter, length
+    };
+    return 0;
+}
+
+static const char *scan_redirect(struct sh_parser *parser, const char *cursor,
+                                 struct sh_redirect *redirect)
 {
     const char *start = cursor;
     const char *digits = cursor;
@@ -119,174 +235,342 @@ static const char *scan_redirect(const char *cursor, struct sh_redirect *redirec
     int fd = cursor - 1 == digits ? (op == '<' ? 0 : 1)
                                  : sh_fd_number(digits, (size_t)(cursor - 1 - digits));
     if (fd < 0)
-        return fail(error, start, "file descriptor outside 0..9", 0);
+        return sh_p_fail(parser, start, "file descriptor outside 0..9", 0);
 
-    redirect->fd = fd;
-    redirect->op = op == '<' ? SH_READ : SH_WRITE;
+    *redirect = (struct sh_redirect){.fd = fd, .op = op == '<' ? SH_READ : SH_WRITE};
     if (*cursor == '&') {
         redirect->op = op == '<' ? SH_DUP_IN : SH_DUP_OUT;
         cursor++;
     } else if (op == '>' && *cursor == '>') {
         redirect->op = SH_APPEND;
         cursor++;
+    } else if (op == '<' && *cursor == '<') {
+        redirect->op = SH_HEREDOC;
+        cursor++;
+        if (*cursor == '-') {
+            redirect->strip_tabs = 1;
+            cursor++;
+        }
     }
     cursor = skip_blanks(cursor);
-    if (command_end(*cursor) || strchr("#<>(", *cursor) != NULL)
-        return fail(error, start, "expected redirection operand", 0);
-    if (sh_scan_word(&cursor, &redirect->operand, error) < 0)
+    if (sh_p_command_end(*cursor) || strchr("#<>(", *cursor) != NULL)
+        return sh_p_fail(parser, start, "expected redirection operand", 0);
+    if (sh_scan_word(&cursor, &redirect->operand, parser->error) < 0)
         return NULL;
     return cursor;
 }
 
-static const char *parse_command(const char *cursor, struct sh_list *list,
-                                 struct sh_syntax_error *error)
+/* Copies redirections into the arena and queues their here-documents. */
+static int store_redirects(struct sh_parser *parser, const struct sh_redirect *scanned,
+                           size_t count, struct sh_redirect **stored, const char *where)
 {
-    struct sh_command command = {
-        .first_word = list->word_count,
-        .first_redirect = list->redirect_count,
-        .assignments_only = 1
-    };
+    *stored = NULL;
+    if (count == 0)
+        return 0;
+    *stored = sh_p_alloc(parser, count * sizeof **stored, where);
+    if (*stored == NULL)
+        return -1;
+    memcpy(*stored, scanned, count * sizeof **stored);
+    for (size_t i = 0; i < count; i++) {
+        if ((*stored)[i].op == SH_HEREDOC && queue_heredoc(parser, &(*stored)[i]) < 0)
+            return -1;
+    }
+    return 0;
+}
 
-    while (!command_end(*cursor)) {
-        if (list->word_count + list->redirect_count == SH_WORDS_MAX)
-            return fail(error, cursor, "too many words and redirections", 0);
-        struct sh_redirect redirect;
-        const char *next = scan_redirect(cursor, &redirect, error);
+/* Redirections after a compound command. */
+/* Scratch arrays live on the heap: parsing recurses through command
+ * substitutions and compound commands, and the stack must stay small. */
+void *sh_p_scratch(struct sh_parser *parser, size_t size, const char *where)
+{
+    void *memory = malloc(size);
+    if (memory == NULL)
+        (void)sh_p_fail(parser, where, "out of memory", 0);
+    return memory;
+}
+
+static const char *scan_redirects(struct sh_parser *parser, const char *cursor,
+                                  struct sh_redirect *scanned, size_t *count)
+{
+    *count = 0;
+    for (;;) {
+        cursor = sh_p_gap(cursor);
+        if (*count == SH_WORDS_MAX)
+            return sh_p_fail(parser, cursor, "too many words and redirections", 0);
+        const char *next = scan_redirect(parser, cursor, &scanned[*count]);
+        if (next == NULL || next == cursor)
+            return next;
+        (*count)++;
+        cursor = next;
+    }
+}
+
+const char *sh_p_redirects(struct sh_parser *parser, const char *cursor,
+                           struct sh_redirect **redirects, size_t *count)
+{
+    struct sh_redirect *scanned = sh_p_scratch(parser, SH_WORDS_MAX * sizeof *scanned,
+                                               cursor);
+    const char *start = cursor;
+
+    if (scanned == NULL)
+        return NULL;
+    cursor = scan_redirects(parser, cursor, scanned, count);
+    if (cursor != NULL && store_redirects(parser, scanned, *count, redirects, start) < 0)
+        cursor = NULL;
+    free(scanned);
+    if (cursor != NULL && !sh_p_command_end(*cursor) && !sh_p_list_end(cursor))
+        return sh_p_fail(parser, cursor, "expected a separator after a compound command", 0);
+    return cursor;
+}
+
+struct simple_scratch {
+    struct sh_word words[SH_WORDS_MAX];
+    struct sh_redirect redirects[SH_WORDS_MAX];
+};
+
+static const char *scan_simple(struct sh_parser *parser, const char *cursor,
+                               struct sh_command *command, struct sh_word *words,
+                               struct sh_redirect *redirects)
+{
+    const char *start = cursor;
+
+    command->kind = SH_SIMPLE;
+    command->assignments_only = 1;
+    while (!sh_p_command_end(*cursor)) {
+        if (command->word_count + command->redirect_count == SH_WORDS_MAX)
+            return sh_p_fail(parser, cursor, "too many words and redirections", 0);
+        const char *next = scan_redirect(parser, cursor, &redirects[command->redirect_count]);
         if (next == NULL)
             return NULL;
         if (next != cursor) {
-            list->redirects[list->redirect_count++] = redirect;
-            command.redirect_count++;
-            cursor = skip_gap(next);
+            command->redirect_count++;
+            cursor = sh_p_gap(next);
             continue;
         }
 
-        struct sh_word *word = &list->words[list->word_count];
-        if (sh_scan_word(&cursor, word, error) < 0)
+        struct sh_word *word = &words[command->word_count];
+        if (sh_scan_word(&cursor, word, parser->error) < 0)
             return NULL;
-        if (command.word_count == 0) {
-            if (reserved(word))
-                return fail(error, word->text, "reserved word is not supported", 0);
-            command.assignments_only = word->name_length != 0;
-        } else if (command.assignments_only && word->name_length == 0) {
-            return fail(error, word->text,
-                        "assignment before a command is not supported", 0);
+        if (command->word_count == 0) {
+            command->assignments_only = word->name_length != 0;
+        } else if (command->assignments_only && word->name_length == 0) {
+            return sh_p_fail(parser, word->text,
+                             "assignment before a command is not supported", 0);
         }
-        list->word_count++;
-        command.word_count++;
-        cursor = skip_gap(cursor);
+        command->word_count++;
+        cursor = sh_p_gap(cursor);
     }
-    if (command.word_count == 0 && command.redirect_count == 0)
-        return fail(error, cursor, "expected command", 0);
-    list->commands[list->command_count++] = command;
+    if (command->word_count == 0 && command->redirect_count == 0)
+        return sh_p_fail(parser, cursor, "expected command", *cursor == '\0');
+    if (command->word_count != 0) {
+        command->words = sh_p_alloc(parser, command->word_count * sizeof *words, start);
+        if (command->words == NULL)
+            return NULL;
+        memcpy(command->words, words, command->word_count * sizeof *words);
+    }
+    if (store_redirects(parser, redirects, command->redirect_count,
+                        &command->redirects, start) < 0)
+        return NULL;
     return cursor;
 }
 
-static const char *parse_pipeline(const char *cursor, struct sh_list *list,
-                                  enum sh_connector connector,
-                                  struct sh_syntax_error *error)
+static const char *parse_simple(struct sh_parser *parser, const char *cursor,
+                                struct sh_command *command)
 {
-    size_t first = list->command_count;
+    struct simple_scratch *scratch = sh_p_scratch(parser, sizeof *scratch, cursor);
+    if (scratch == NULL)
+        return NULL;
+    cursor = scan_simple(parser, cursor, command, scratch->words, scratch->redirects);
+    free(scratch);
+    return cursor;
+}
 
+static int plain_name(const struct sh_word *word)
+{
+    if (!sh_name_start(word->text[0]))
+        return 0;
+    for (size_t i = 1; i < word->length; i++) {
+        if (!sh_name_char(word->text[i]))
+            return 0;
+    }
+    return 1;
+}
+
+static const char *parse_command(struct sh_parser *parser, const char *cursor,
+                                 struct sh_command **out)
+{
+    const char *next = sh_p_compound(parser, cursor, out);
+    if (next == NULL || *out != NULL)
+        return next;
+
+    const char *word = any_keyword(cursor, terminators,
+                                   sizeof terminators / sizeof terminators[0]);
+    if (word != NULL || sh_p_keyword(cursor, "!") != NULL ||
+        any_keyword(cursor, unsupported_words,
+                    sizeof unsupported_words / sizeof unsupported_words[0]) != NULL)
+        return sh_p_fail(parser, cursor, word != NULL ? "unexpected reserved word"
+                                                     : "reserved word is not supported", 0);
+
+    /* NAME() starts a function definition. */
+    if (!sh_word_end(*cursor)) {
+        const char *after = cursor;
+        struct sh_word name;
+        struct sh_syntax_error ignored;
+        if (sh_scan_word(&after, &name, &ignored) == 0 && plain_name(&name) &&
+            *sh_p_gap(after) == '(')
+            return sh_p_function(parser, sh_p_gap(after), &name, out);
+    }
+
+    struct sh_command *command = sh_p_alloc(parser, sizeof *command, cursor);
+    if (command == NULL)
+        return NULL;
+    command->text = cursor;
+    *out = command;
+    return parse_simple(parser, cursor, command);
+}
+
+static const char *parse_pipeline(struct sh_parser *parser, const char *cursor,
+                                  enum sh_connector connector, struct sh_pipeline **out)
+{
+    struct sh_pipeline *pipeline = sh_p_alloc(parser, sizeof *pipeline, cursor);
+    struct sh_command **tail;
+
+    if (pipeline == NULL)
+        return NULL;
+    pipeline->connector = connector;
+    const char *bang = sh_p_keyword(cursor, "!");
+    if (bang != NULL) {
+        pipeline->negated = 1;
+        cursor = sh_p_gap(bang);
+    }
+    tail = &pipeline->first;
     for (;;) {
-        cursor = parse_command(cursor, list, error);
+        cursor = parse_command(parser, cursor, tail);
         if (cursor == NULL)
             return NULL;
+        pipeline->command_count++;
+        tail = &(*tail)->next;
+        cursor = sh_p_gap(cursor);
         if (cursor[0] != '|' || cursor[1] == '|')
             break;
         if (cursor[1] == '>' || cursor[1] == '&')
-            return fail(error, cursor, "unsupported pipeline operator", 0);
-        cursor = skip_linebreaks(cursor + 1);
+            return sh_p_fail(parser, cursor, "unsupported pipeline operator", 0);
+        if (pipeline->command_count == SH_WORDS_MAX)
+            return sh_p_fail(parser, cursor, "too many pipeline stages", 0);
+        cursor = sh_p_linebreaks(parser, cursor + 1);
+        if (cursor == NULL)
+            return NULL;
         if (*cursor == '\0')
-            return fail(error, cursor, "expected command after '|'", 1);
+            return sh_p_fail(parser, cursor, "expected command after '|'", 1);
     }
-    /* Each command holds a word or redirection, so the arrays cannot overflow. */
-    list->pipelines[list->pipeline_count++] = (struct sh_pipeline){
-        .first_command = first,
-        .command_count = list->command_count - first,
-        .connector = connector
-    };
+    *out = pipeline;
     return cursor;
 }
 
-/* Returns the end of the list: its NUL, or its ')' when nested. */
-static const char *parse_list(const char *cursor, struct sh_list *list, int nested,
-                              struct sh_syntax_error *error)
+const char *sh_p_list(struct sh_parser *parser, const char *cursor,
+                      struct sh_pipeline **list)
 {
     enum sh_connector connector = SH_THEN;
-    const char *start = cursor;
+    struct sh_pipeline **tail = list;
 
-    list->word_count = 0;
-    list->redirect_count = 0;
-    list->command_count = 0;
-    list->pipeline_count = 0;
-    cursor = skip_linebreaks(cursor);
+    *list = NULL;
+    cursor = sh_p_linebreaks(parser, cursor);
     for (;;) {
-        if (connector == SH_THEN && *cursor == '\0') {
-            if (nested)
-                return fail(error, start - 2, "unclosed command substitution", 1);
-            return cursor;
-        }
-        if (connector == SH_THEN && *cursor == ')') {
-            if (nested)
-                return cursor;
-            return fail(error, cursor, "unexpected ')'", 0);
-        }
-        cursor = parse_pipeline(cursor, list, connector, error);
         if (cursor == NULL)
             return NULL;
+        if (connector == SH_THEN && sh_p_list_end(cursor))
+            return cursor;
+        cursor = parse_pipeline(parser, cursor, connector, tail);
+        if (cursor == NULL)
+            return NULL;
+        tail = &(*tail)->next;
 
         if ((cursor[0] == '&' && cursor[1] == '&') || (cursor[0] == '|' && cursor[1] == '|')) {
             connector = cursor[0] == '&' ? SH_AND : SH_OR;
-            cursor = skip_linebreaks(cursor + 2);
-            if (*cursor == '\0')
-                return fail(error, cursor, connector == SH_AND
-                            ? "expected command after '&&'"
-                            : "expected command after '||'", 1);
+            cursor = sh_p_linebreaks(parser, cursor + 2);
+            if (cursor != NULL && *cursor == '\0')
+                return sh_p_fail(parser, cursor, connector == SH_AND
+                                 ? "expected command after '&&'"
+                                 : "expected command after '||'", 1);
             continue;
         }
         connector = SH_THEN;
-        if (*cursor == ';') {
-            cursor = skip_gap(cursor + 1);
-            if (*cursor == ';')
-                return fail(error, cursor, "expected command", 0);
-            cursor = skip_linebreaks(cursor);
+        if (cursor[0] == ';' && cursor[1] != ';') {
+            cursor = sh_p_gap(cursor + 1);
+            if (cursor[0] == ';' && cursor[1] != ';')
+                return sh_p_fail(parser, cursor, "expected command", 0);
+            cursor = sh_p_linebreaks(parser, cursor);
         } else if (*cursor == '\n') {
-            cursor = skip_linebreaks(cursor);
+            cursor = sh_p_linebreaks(parser, cursor);
         } else if (*cursor == '&') {
-            return fail(error, cursor, "background jobs are not supported", 0);
-        } else if (*cursor != '\0' && *cursor != ')') {
-            return fail(error, cursor, "unsupported operator", 0);
+            return sh_p_fail(parser, cursor, "background jobs are not supported", 0);
+        } else if (!sh_p_list_end(cursor)) {
+            return sh_p_fail(parser, cursor, "unsupported operator", 0);
         }
     }
 }
 
-int sh_parse(const char *text, struct sh_list *list, struct sh_syntax_error *error)
+static int parse_top(const char *text, struct sh_arena *arena, struct sh_pipeline **list,
+                     struct sh_syntax_error *error, int nested, const char **end)
 {
-    return parse_list(text, list, 0, error) == NULL ? -1 : 0;
+    static struct sh_parser parsers[SH_NESTING_MAX + 1];
+    static size_t depth;
+
+    if (depth > SH_NESTING_MAX)
+        return sh_syntax_fail(error, text, "command substitution nested too deeply", 0);
+    struct sh_parser *parser = &parsers[depth++];
+    *parser = (struct sh_parser){.arena = arena, .error = error};
+    const char *cursor = sh_p_list(parser, text, list);
+    depth--;
+    if (cursor == NULL)
+        return -1;
+    if (*cursor == '\0' && parser->pending_count != 0)
+        return sh_syntax_fail(error, parser->pending[0].redirect->operand.text,
+                              "unterminated here-document", 1);
+    if (nested) {
+        if (*cursor == '\0')
+            return sh_syntax_fail(error, text - 2, "unclosed command substitution", 1);
+        if (*cursor == ')' && parser->pending_count != 0)
+            return sh_syntax_fail(error, parser->pending[0].redirect->operand.text,
+                                  "a here-document in $(...) must have its body "
+                                  "before the closing ')'", 0);
+        if (*cursor == ')') {
+            *end = cursor;
+            return 0;
+        }
+    } else if (*cursor == '\0') {
+        return 0;
+    }
+    if (*cursor == ')')
+        return sh_syntax_fail(error, cursor, "unexpected ')'", 0);
+    if (*cursor == ';')
+        return sh_syntax_fail(error, cursor, "unexpected ';;'", 0);
+    return sh_syntax_fail(error, cursor, "unexpected reserved word", 0);
 }
 
-int sh_parse_substitution(const char *inner, struct sh_list *list,
-                          struct sh_syntax_error *error)
+int sh_parse(const char *text, struct sh_arena *arena, struct sh_pipeline **list,
+             struct sh_syntax_error *error)
 {
-    return parse_list(inner, list, 1, error) == NULL ? -1 : 0;
+    return parse_top(text, arena, list, error, 0, NULL);
+}
+
+int sh_parse_substitution(const char *inner, struct sh_arena *arena,
+                          struct sh_pipeline **list, struct sh_syntax_error *error)
+{
+    const char *end;
+    return parse_top(inner, arena, list, error, 1, &end);
 }
 
 /* Validates the body after `$(` and moves the cursor past its `)`. */
 int sh_skip_substitution(const char **cursor, struct sh_syntax_error *error)
 {
-    static int depth;
+    struct sh_arena arena = {NULL};
+    struct sh_pipeline *list;
+    const char *end;
 
-    if (depth == SH_NESTING_MAX)
-        return sh_syntax_fail(error, *cursor, "command substitution nested too deeply", 0);
-    struct sh_list *list = malloc(sizeof *list);
-    if (list == NULL)
-        return sh_syntax_fail(error, *cursor, "out of memory", 0);
-    depth++;
-    const char *end = parse_list(*cursor, list, 1, error);
-    depth--;
-    free(list);
-    if (end == NULL)
+    int result = parse_top(*cursor, &arena, &list, error, 1, &end);
+    sh_arena_free(&arena);
+    if (result < 0)
         return -1;
     *cursor = end + 1;
     return 0;
