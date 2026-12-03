@@ -641,3 +641,50 @@ one and mark the old one `Superseded by D-NNN`.
   - **Limits:** a within-1-ulp table cannot see internal errors below about half an ulp
     (the pairs' low parts of some constants are not needed for faithful results). Speed
     was not a goal: 0.6-1.4 µs per call (STATUS.md).
+## D-019 — slopinit architecture and Stage 3 scope
+
+- **Date:** 2026-12-03 · **Status:** accepted (owner)
+- **Problem:** Stage 2 is complete (#8, transcendental maths, D-018); Stage 3 starts
+  now. Slopinit must be light and fast like runit but offer convenient
+  service management and a journal like systemd, without systemd's monolithic scope or
+  compatibility with any existing init system.
+- **Choices:**
+  - **Ordering:** Stage 3 starts after Stage 2 #8 completed.
+  - **PID 1 does only PID-1 work and supervision:** mounts, console, environment, orphan
+    reaping, `SIGCHLD`/`SIGTERM`/`SIGINT` through `signalfd` plus `poll` (no async signal
+    handlers), service supervision, the control socket, bounded log forwarding and
+    shutdown. It does not store the journal, manage devices, cgroups, D-Bus, targets,
+    socket activation or networking.
+  - **Separate tools:** `slopctl` is the control client. `sloplogd` is a separate journal
+    daemon started and supervised as an ordinary service; `sloplog` queries it. If
+    `sloplogd` is absent or dies, PID 1 keeps console logging and a bounded buffer, and
+    never blocks.
+  - **Units:** one `key = value` file per service. Definitions live in
+    `/etc/slop/services/available/<name>.conf`; an enabled service has a symlink in
+    `/etc/slop/services/enabled/<name>.conf` pointing at `../available/<name>.conf`.
+    `slopctl enable/disable` creates or removes that symlink through PID 1, which validates
+    the target. The format follows the SSI configuration convention.
+  - **First-version scope:** `simple` and `oneshot` service types, `restart =
+    no|on-failure|always`, `restart_delay`, `stop_timeout`, `after` and `requires`.
+    `slopctl` offers `list`, `status`, `start`, `stop`, `restart`, `enable`, `disable`,
+    `poweroff` and `reboot`. Readiness notification (`READY=1`), socket activation,
+    targets and `enable --now` are deferred.
+  - **Journal:** a bounded in-memory ring (default 1 MiB) with service, stream, pid and
+    timestamp. `sloplog` supports service filtering, the last N records and follow mode.
+    On-disk persistence waits for a writable disk image (Stage 9). The wire protocol is
+    line-oriented headers plus a raw payload; no binary structures are exposed to other
+    components.
+  - **Security:** control and journal sockets live under `/run/slop/`, mode 0600, owned
+    by root. Services run as root until Stage 6 introduces users. No listener on the
+    network.
+- **Why:** supervision belongs in PID 1 because it already owns child reaping and
+  shutdown; putting it in a second manager would add IPC and a failure mode without
+  reducing PID 1's responsibilities. Moving the journal out keeps PID 1 small and makes
+  the log store restartable and independently testable. Plain text units and protocols
+  are easy to audit and fit the project's SSI conventions. `signalfd` avoids hand-written
+  signal-return assembly and the usual handler races.
+- **Consequences:** there is no systemd compatibility, no cgroups, no per-service
+  supervisor processes and no persistent journal yet. A crashing `sloplogd` loses the
+  current ring; only the bounded in-PID-1 buffer can be replayed after it returns.
+  A service tree is stopped through its process group (`SIGTERM`, then `SIGKILL` after
+  `stop_timeout`), not a cgroup.

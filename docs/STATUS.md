@@ -2,9 +2,8 @@
 
 Last updated: 2026-12-03. Only verified facts go here (see AGENTS.md §5).
 
-**Current stage:** 2 — sloplibc foundation: every acceptance criterion met 2026-12-03 (see
-the Stage 2 checklist below; complete once the owner merges the Stage 2 #8 pull request).
-Next: Stage 3 (slopinit). Stage 1 complete 2026-12-01.
+**Current stage:** 3 — slopinit (started 2026-12-03 by owner decision D-019; Stage 2 is
+complete, including #8, D-018; Stage 1 complete 2026-12-01).
 **Builds:** `make check` ok 2026-12-03 (environment, slophello, libc test suite with the
 default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes, maths constants regenerated and compared,
@@ -18,7 +17,7 @@ its UBSan trap build each run as `/init`, print on `ttyS0`, power the VM off via
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| DeepSeek V4.1 Flash 1017 | 2026-12-03 | Stage 3 #1: sloplibc process, signal, filesystem, socket and poll APIs |
 
 ## Components
 
@@ -171,7 +170,6 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Stage 3 preparation: `/dev/console` (5:1) in the initramfs, probably via an original
-   newc writer (ROADMAP Stage 3, D-011).
-2. Stage 3: slopinit (ROADMAP Stage 3; write its acceptance criteria first).
-3. Record a kernel config once a project-built kernel is approved (D-010).
+1. Stage 3 #1–#6: slopinit, service manager, journal and their QEMU tests
+   (ROADMAP Stage 3, D-019).
+2. Record a kernel config once a project-built kernel is approved (D-010).
