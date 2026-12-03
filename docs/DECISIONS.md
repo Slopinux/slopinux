@@ -816,3 +816,32 @@ one and mark the old one `Superseded by D-NNN`.
   script under unintended semantics. Invalid `exit` operands stop a non-interactive
   script and leave an interactive session running. Structured
   pipeline conversion and any Slopbox JSON schema are later phase work.
+
+## D-024 — Text pipelines start concurrently with ordered redirections
+
+- **Date:** 2026-12-03 · **Status:** implemented on the Slopsh development branch.
+- **Problem:** Text pipelines need to stream without deadlock, preserve Unix
+  descriptor ordering, and clean up even if a pipe or fork fails during setup.
+- **Choice:** Keep a rolling pair of `O_CLOEXEC` data pipes and launch all
+  stages before waiting. A private start pipe holds each child until setup
+  succeeds. The parent releases one byte per stage atomically, or closes the
+  pipe on failure so children exit without running a partial pipeline. No
+  process-wide cleanup signals are needed. The last stage's status is reported.
+- **Descriptors:** Connect the pipe first, then apply redirections in parse
+  order. Isolate pipeline builtins in child processes. For a stand-alone
+  builtin, save each changed descriptor and its close-on-exec flag and restore
+  them after use. Shell syntax exposes descriptors 0–9; the script source and
+  backups use private descriptors above that range via `F_DUPFD_CLOEXEC`.
+  Output redirections create files with mode `0666` filtered through `umask`,
+  matching conventional shells.
+- **Errors:** Failure setting up a special builtin's redirections (`exit`,
+  `export`, `unset`, `:`) stops a non-interactive shell with status 1. An
+  interactive shell reports it and continues. Descriptor restoration exits only
+  if a standard descriptor or its original flags cannot be restored; diagnostics
+  use the saved stderr when available. Backup-close errors and nonstandard
+  descriptor restoration errors are reported as status 1 without forcing exit.
+- **Consequences:** Parent pipe descriptor use is bounded, independent of
+  stage count. Setup needs two extra descriptors for the start pipe.
+  A setup failure produces status 1; redirection failure during a running
+  pipeline affects that stage. Process groups, terminal handoff and `pipefail`
+  are out of scope for this increment.

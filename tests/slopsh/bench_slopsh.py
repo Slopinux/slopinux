@@ -1,4 +1,4 @@
-"""Reproducible Phase 1 startup, execution, script, and RSS workloads."""
+"""Reproducible Slopsh startup, execution, script, pipeline and RSS workloads."""
 
 import os
 from pathlib import Path
@@ -57,12 +57,16 @@ def main():
     with tempfile.TemporaryDirectory(prefix="slopsh-bench-", dir=work) as directory:
         script = Path(directory) / "assignments.sl"
         script.write_text("value='two words'; : \"$value\"\n" * 1000)
+        source = Path(directory) / "data"
+        source.write_bytes(b"0123456789abcdef\n" * 250000)
+        pipeline = 'slopbox cat <"$1" | slopbox wc'
         results = (
-            "Slopsh Phase 1 benchmark (host; warm median, 60 samples per timing)\n"
+            "Slopsh benchmark (host; warm median, 60 samples per timing)\n"
             f"ELF size: {SHELL.stat().st_size} bytes\n"
             f"startup (-c ':'): {median_ms(['-c', ':']):.3f} ms\n"
             f"one Slopbox command: {median_ms(['-c', 'slopbox echo ok']):.3f} ms\n"
             f"1,000 assignment/no-op lines: {median_ms([script]):.3f} ms\n"
+            f"4.25 MB cat | wc: {median_ms(['-c', pipeline, 'bench', source]):.3f} ms\n"
             f"shell RSS after one assignment and external command: {resident_kib()} KiB\n"
         )
     reports = BUILD / "reports"

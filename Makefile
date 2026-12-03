@@ -143,10 +143,14 @@ SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
 # Stage 5: Slopsh Phase 1.
 SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
                $(OBJ)/slopsh/parse.o $(OBJ)/slopsh/variables.o \
-               $(OBJ)/slopsh/eval.o $(OBJ)/slopsh/process.o $(OBJ)/slopsh/terminal.o
+               $(OBJ)/slopsh/eval.o $(OBJ)/slopsh/process.o $(OBJ)/slopsh/pipeline.o \
+               $(OBJ)/slopsh/redirect.o $(OBJ)/slopsh/terminal.o
 SLOPSH       := $(BIN)/slopsh
 SLOPSH_AUDIT := $(BUILD)/.audit-slopsh
 SLOPSH_SMOKE := tests/slopsh/smoke.sl
+SLOPSH_FAULT_TEST := $(BIN)/slopsh-fault-test
+SLOPSH_FAULT_OBJ := $(OBJ)/tests/slopsh/fd-faults.o
+SLOPSH_FAULT_AUDIT := $(BUILD)/.audit-slopsh-fault-test
 SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
 SLOPINIT_SELFTEST_AUDIT := $(BUILD)/.audit-slopinit-selftest
@@ -579,6 +583,20 @@ $(SLOPSH_AUDIT): $(SLOPSH) scripts/elf-audit.py
 
 slopsh: $(SLOPSH_AUDIT)
 
+$(SLOPSH_FAULT_OBJ): tests/slopsh/fd-faults.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopsh-fd-faults.log $(CC) $(CFLAGS) -c -o $@ $<
+
+$(SLOPSH_FAULT_TEST): $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopsh-fault-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map,--wrap=close,--wrap=sh_dup -o $@ $^
+
+$(SLOPSH_FAULT_AUDIT): $(SLOPSH_FAULT_TEST) scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-slopsh-fault-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPSH_FAULT_TEST).map $(SLOPSH_FAULT_TEST)
+	@touch $@
+
 $(OBJ)/tests/slopbox/%.o: tests/slopbox/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopbox-test-$(notdir $@).log \
@@ -897,11 +915,11 @@ logfwd-test-run: $(LOGFWD_TEST_AUDIT)
 slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) $(SLOPBOX_PS_RACE_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopbox-test.sh
 
-slopsh-test: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
-	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/test_phase1.py
+slopsh-test: $(SLOPSH_AUDIT) $(SLOPSH_FAULT_AUDIT) $(SLOPBOX_AUDIT)
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/test_slopsh.py
 
 slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
-	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_phase1.py
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
 
 sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
@@ -940,5 +958,5 @@ clean:
          $(SLOPINIT_TEST_OBJS:.o=.d) $(SLOPINIT_SELFTEST_OBJ:.o=.d) \
          $(SLOPINIT_SERVICE_OBJ:.o=.d) $(SLOPBOX_OBJS:.o=.d) \
          $(SLOPBOX_GUARD_TEST_OBJ:.o=.d) $(SLOPBOX_PS_RACE_TEST_OBJ:.o=.d) \
-         $(SLOPSH_OBJS:.o=.d) \
+         $(SLOPSH_OBJS:.o=.d) $(SLOPSH_FAULT_OBJ:.o=.d) \
          $(LOGFWD_TEST_OBJ:.o=.d) $(LOGFWD_TEST_IMPL:.o=.d)

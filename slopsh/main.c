@@ -2,14 +2,18 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
 struct input {
     const char *text;
-    FILE *file;
     const char *label;
+    int fd;
+    unsigned char buffer[4096];
+    size_t position;
+    size_t length;
 };
 
 enum line_result {
@@ -25,18 +29,24 @@ static int input_byte(struct input *input, unsigned char *byte)
         *byte = (unsigned char)*input->text++;
         return 1;
     }
-    if (input->file != NULL) {
-        int c = fgetc(input->file);
-        if (c == EOF)
-            return ferror(input->file) ? -1 : 0;
-        *byte = (unsigned char)c;
-        return 1;
-    }
     ssize_t count;
-    do {
-        count = read(0, byte, 1);
-    } while (count < 0 && errno == EINTR);
-    return (int)count;
+    if (input->fd == 0) {
+        do {
+            count = read(0, byte, 1);
+        } while (count < 0 && errno == EINTR);
+        return (int)count;
+    }
+    if (input->position == input->length) {
+        do {
+            count = read(input->fd, input->buffer, sizeof input->buffer);
+        } while (count < 0 && errno == EINTR);
+        if (count <= 0)
+            return (int)count;
+        input->position = 0;
+        input->length = (size_t)count;
+    }
+    *byte = input->buffer[input->position++];
+    return 1;
 }
 
 static enum line_result read_line(struct input *input, char *line)
@@ -156,7 +166,7 @@ int main(int argc, char **argv)
         usage(stdout);
         return 0;
     } else if (argc > 1 && strcmp(argv[1], "--version") == 0) {
-        return puts("Slopsh (language version 1, Phase 1)") == EOF ? 1 : 0;
+        return puts("Slopsh (language version 1)") == EOF ? 1 : 0;
     } else {
         int end_options = argc > 1 && strcmp(argv[1], "--") == 0;
         if (end_options)
@@ -179,8 +189,10 @@ int main(int argc, char **argv)
     }
     if (script != NULL) {
         input.label = script;
-        input.file = fopen(script, "r"); /* sloplibc fopen uses O_CLOEXEC. */
-        if (input.file == NULL) {
+        input.fd = open(script, O_RDONLY | O_CLOEXEC);
+        if (input.fd >= 0)
+            input.fd = sh_move_fd(input.fd, SH_FD_MAX + 1);
+        if (input.fd < 0) {
             (void)fprintf(stderr, "slopsh: %s: %s\n", input.label, strerror(errno));
             return 1;
         }
@@ -191,7 +203,7 @@ int main(int argc, char **argv)
         shell.positional_count = (size_t)(argc - first_arg);
     }
     int status = run_input(&input, &shell);
-    if (input.file != NULL && fclose(input.file) == EOF) {
+    if (input.fd != 0 && close(input.fd) < 0) {
         (void)fprintf(stderr, "slopsh: %s: close: %s\n", input.label, strerror(errno));
         if (status == 0)
             status = 1;

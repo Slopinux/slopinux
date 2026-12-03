@@ -40,6 +40,7 @@ int fcntl(int fd, int cmd, ...)
     case F_SETFD:
     case F_SETFL:
     case F_DUPFD:
+    case F_DUPFD_CLOEXEC:
         va_start(ap, cmd);
         arg = va_arg(ap, int);
         va_end(ap);

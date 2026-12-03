@@ -1,9 +1,10 @@
-"""Phase 1 language, process, and terminal checks with the real Slopbox."""
+"""Shell language, process, and terminal checks with the real Slopbox."""
 
 import errno
 import os
 from pathlib import Path
 import random
+import resource
 import select
 import signal
 import subprocess
@@ -17,22 +18,23 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 SHELL = BUILD / "bin" / "slopsh"
 BOX = BUILD / "bin" / "slopbox"
+FAULT_SHELL = BUILD / "bin" / "slopsh-fault-test"
 
 
-class PhaseOne(unittest.TestCase):
+class SlopshTests(unittest.TestCase):
     def setUp(self):
         work = BUILD / "test"
         work.mkdir(parents=True, exist_ok=True)
         directory = tempfile.TemporaryDirectory(prefix="slopsh-", dir=work)
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name)
-        for name in ("slopbox", "printf", "env", "cat"):
+        for name in ("slopbox", "printf", "env", "cat", "wc"):
             (self.work / name).symlink_to(BOX)
         self.env = {"PATH": str(self.work), "INHERITED": "parent"}
 
-    def run_shell(self, *args, data=b"", env=None):
-        return subprocess.run([SHELL, *args], input=data, capture_output=True,
-                              env=self.env if env is None else env, cwd=self.work,
+    def run_shell(self, *args, data=b"", env=None, shell=SHELL, cwd=None):
+        return subprocess.run([shell, *args], input=data, capture_output=True,
+                              env=self.env if env is None else env, cwd=cwd or self.work,
                               timeout=5)
 
     def command(self, text, *args, data=b"", status=0, output=None, diagnostic=None):
@@ -157,9 +159,10 @@ printf '<%s>' "${alias}" """)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_syntax_error_prevents_execution_of_that_line(self):
-        for suffix in ("'unclosed", '"unclosed', "escape\\", "| cat", "&& :",
-                       "> result", "$(printf x)", "`printf x`", "${bad:-test}",
-                       "ok; if", "ok; A=x printf y", "ok;; :"):
+        for suffix in ("'unclosed", '"unclosed', "escape\\", "|", "|> cat", "&& :",
+                       "> result |", "$(printf x)", "`printf x`", "${bad:-test}",
+                       "ok; if", "ok; A=x printf y", "ok;; :", "ok >",
+                       "9>result <<HERE", "10>result"):
             with self.subTest(suffix=suffix):
                 self.command(f"printf unexpected; printf {suffix}", status=2,
                              output=b"", diagnostic=b"slopsh: -c:1:")
@@ -189,6 +192,8 @@ printf '<%s>' "${alias}" """)
             "export INHERITED=\"new value\"; slopbox env; unset INHERITED",
             "printf '%s\\n' \"${1}\" \"$#\"; exit 41",
             "printf '<%s>\\n' 'literal #;' a\\ b \"\\$1\"; :",
+            "printf '%s' 'two words' | cat | wc -c",
+            "printf '%s' first >file; printf '%s' second >>file; cat <file",
         ]
         for text in scripts:
             with self.subTest(text=text):
@@ -208,13 +213,127 @@ printf '<%s>' "${alias}" """)
 
     def test_generated_lexer_inputs(self):
         generator = random.Random(1)
-        # Always one no-op command if it parses. No command separators or newlines.
+        # No slashes or names of available commands; redirections are confined to scratch.
         alphabet = "aB09_ \t$?{}#'\"`\\<>|()&"
-        for _ in range(120):
-            sample = "".join(generator.choices(alphabet, k=generator.randrange(1, 200)))
-            result = self.run_shell("-c", ": " + sample)
-            self.assertIn(result.returncode, (0, 2), (sample, result))
-            self.assertEqual(result.stdout, b"")
+        with tempfile.TemporaryDirectory(prefix="parser-", dir=self.work) as scratch:
+            for _ in range(120):
+                sample = "".join(generator.choices(alphabet, k=generator.randrange(1, 200)))
+                result = self.run_shell("-c", ": " + sample + "\n:", cwd=scratch)
+                self.assertIn(result.returncode, (0, 1, 2), (sample, result))
+                self.assertEqual(result.stdout, b"")
+
+    def test_pipeline_streams_and_status(self):
+        source = self.work / "large file"
+        source.write_bytes(b"0123456789abcdef" * 32768)
+        self.command('cat "large file" | cat | wc', output=b"0 1 524288\n")
+        self.command("unknown-command | cat", status=0, output=b"",
+                     diagnostic=b"unknown-command:")
+        self.command(": | unknown-command", status=127, output=b"",
+                     diagnostic=b"unknown-command:")
+        self.command("exit 72 | exit 17; printf '%s' \"$?\"; : | exit 23",
+                     status=23, output=b"17")
+        self.command('x=parent; x=child | export x; printf "%s" "$x"', output=b"parent")
+
+    def test_redirect_files_and_pipeline_precedence(self):
+        self.command('''filename="with spaces"
+printf 'before' >"$filename"; printf 'after' >>"$filename"
+cat <"$filename" | cat
+cat <"$filename" >copy | wc
+cat copy''', output=b"beforeafter0 0 0\nbeforeafter")
+        self.assertEqual((self.work / "copy").read_bytes(), b"beforeafter")
+        self.command("cat 3<copy 0<&3", output=b"beforeafter")
+        self.command("printf '%s' three 3>third >&3", output=b"")
+        self.assertEqual((self.work / "third").read_bytes(), b"three")
+        self.command("printf '<%s>' '2'>digits", output=b"")
+        self.assertEqual((self.work / "digits").read_bytes(), b"<2>")
+        self.command(">empty", output=b"")
+        self.assertEqual((self.work / "empty").read_bytes(), b"")
+
+    def test_descriptor_redirections_are_applied_in_order(self):
+        self.command("slopbox no-such-command >combined 2>&1", status=2, output=b"")
+        self.assertIn(b"unknown command", (self.work / "combined").read_bytes())
+        result = self.command("slopbox no-such-command 2>&1 >separate", status=2)
+        self.assertIn(b"unknown command", result.stdout)
+        self.assertEqual((self.work / "separate").read_bytes(), b"")
+        self.command("slopbox no-such-command 2>&-", status=2, output=b"")
+        self.command("printf no 1>&0", status=1, output=b"", diagnostic=b"redirect fd 1")
+        self.command("cat <missing", status=1, output=b"", diagnostic=b"redirect fd 0")
+        self.command("printf no >&invalid", status=1, output=b"", diagnostic=b"redirect fd 1")
+
+    def test_builtin_descriptors_are_restored_even_on_error(self):
+        self.command('''export KEEP=ok 7>built 2>&7
+NEVER=set 2>errors 8>&9
+printf '<%s><%s>' "$KEEP" "$NEVER"
+export bad-name=1''', status=2, output=b"<ok><>", diagnostic=b"invalid variable name")
+        self.assertEqual((self.work / "built").read_bytes(), b"")
+        self.assertIn(b"redirect fd 8", (self.work / "errors").read_bytes())
+        self.command('''export bad-name=1 2>built
+export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable name")
+        self.assertIn(b"bad-name: invalid variable name", (self.work / "built").read_bytes())
+
+    def test_bad_redirection_on_special_builtin_stops_noninteractive_input(self):
+        for builtin in ("exit 3", "export X=1", "unset X", ":"):
+            with self.subTest(builtin=builtin):
+                self.command(f"{builtin} 2>missing/log; printf unexpected\nprintf unexpected",
+                             status=1, output=b"", diagnostic=b"redirect fd 2")
+        self.command("exit 3 2>missing/log | cat; printf recovered", output=b"recovered",
+                     diagnostic=b"redirect fd 2")
+
+    def test_script_close_error_names_the_script(self):
+        script = self.work / "close-error.sl"
+        script.write_text(":\n")
+        result = self.run_shell(script.name, shell=FAULT_SHELL,
+                                env={**self.env, "SLOPSH_TEST_CLOSE_ERROR": "1"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"close-error.sl: close:", result.stderr)
+
+    def test_backup_close_error_does_not_end_the_shell(self):
+        result = self.run_shell("-c", ': >output; printf "%s" "$?"',
+                                shell=FAULT_SHELL,
+                                env={**self.env, "SLOPSH_TEST_CLOSE_ERROR": "1"})
+        self.assertEqual((result.returncode, result.stdout), (0, b"1"))
+        self.assertIn(b"close", result.stderr)
+
+    def test_standard_fd_restore_error_is_reported_to_original_stderr(self):
+        result = self.run_shell("-c", ": 2>output; printf unexpected", shell=FAULT_SHELL,
+                                env={**self.env, "SLOPSH_TEST_RESTORE_ERROR": "1"})
+        self.assertEqual((result.returncode, result.stdout), (1, b""))
+        self.assertIn(b"cannot restore standard fd 2; exiting", result.stderr)
+        self.assertEqual((self.work / "output").read_bytes(), b"")
+
+    def test_script_source_is_not_a_user_descriptor(self):
+        script = self.work / "fd-script"
+        script.write_text('cat <&3; printf "%s" "$?"\n')
+        result = self.run_shell(script)
+        self.assertEqual((result.returncode, result.stdout), (0, b"1"))
+        self.assertIn(b"redirect fd 0", result.stderr)
+
+    def test_pipeline_works_with_standard_descriptors_closed(self):
+        for closed in (0, 1, 2):
+            with self.subTest(closed=closed):
+                result = subprocess.run(
+                    [SHELL, "-c", "printf '%s' data | cat >result"],
+                    env=self.env, cwd=self.work, timeout=5,
+                    preexec_fn=lambda: os.close(closed),
+                )
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual((self.work / "result").read_bytes(), b"data")
+                (self.work / "result").unlink()
+
+    def test_pipeline_setup_failure_does_not_run_a_partial_pipeline(self):
+        def limit_descriptors():
+            resource.setrlimit(resource.RLIMIT_NOFILE, (7, 7))
+
+        # 0–2 are the standard streams, 3–4 are the start pipe and 5–6 the
+        # first data pipe. The second data pipe needs two more free slots.
+        result = subprocess.run(
+            [SHELL, "-c", ": >unexpected | cat | cat; exit $?"],
+            cwd=self.work, env=self.env, input=b"", capture_output=True,
+            preexec_fn=limit_descriptors, timeout=5,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"slopsh: pipe:", result.stderr)
+        self.assertFalse((self.work / "unexpected").exists())
 
     def test_prompt_and_recovery_on_a_pty(self):
         master, slave = os.openpty()
@@ -242,6 +361,8 @@ printf '<%s>' "${alias}" """)
                     self.assertIn(b"unclosed quote", read_prompt())
                     os.write(master, b"exit bad\n")
                     self.assertIn(b"usage: exit", read_prompt())
+                    os.write(master, b"exit 3 2>missing/log\n")
+                    self.assertIn(b"redirect fd 2", read_prompt())
                     os.write(master, b"printf '%s' recovered; exit 23\n")
                     self.assertEqual(child.communicate(timeout=5)[0], b"recovered")
                     self.assertEqual(child.returncode, 23)
@@ -260,7 +381,7 @@ if __name__ == "__main__":
     report = reports / f"slopsh-{stamp}-{os.getpid()}.txt"
     with report.open("w") as stream:
         result = unittest.TextTestRunner(stream=stream, verbosity=2).run(
-            unittest.defaultTestLoader.loadTestsFromTestCase(PhaseOne)
+            unittest.defaultTestLoader.loadTestsFromTestCase(SlopshTests)
         )
     print(f"slopsh-test: {'PASS' if result.wasSuccessful() else 'FAIL'} "
           f"({result.testsRun} tests); report: {report}")

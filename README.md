@@ -15,7 +15,7 @@ and documentation.
 
 ## Status
 
-**Stages 1–4 are implemented and tested; Stage 5 starts with Slopsh Phase 1.** sloplibc has startup code, syscall
+**Stages 1–4 are implemented and tested; Stage 5 — Slopsh — is in progress.** sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopinit, `slopctl` and the journal
@@ -25,8 +25,8 @@ the exact maths basics and transcendental maths below 1 ulp in `float`, `double`
 `sloplog [-u NAME] [-n N] [-f]`. `slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
 uname date env id whoami find grep sort ps kill df mount umount dmesg`) in one audited
-multi-call binary. [Slopsh](docs/SLOPSH.md) runs foreground commands, simple scripts
-and an interactive prompt. See
+multi-call binary. [Slopsh](docs/SLOPSH.md) runs foreground commands, simple scripts,
+text pipelines and ordered redirections, with an interactive prompt. See
 [`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
 
 ## Building and running
@@ -65,7 +65,7 @@ version that booted.
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |
-| slopsh | Native shell: Phase 1 prompt, simple scripts, variables and foreground execution |
+| slopsh | Native shell: prompt, simple scripts, variables, text pipes and redirections |
 | sloppkg | Package manager for `.slpkg` packages |
 | slopcrypto | Hashing, signatures, randomness for package verification |
 | slopnet | Interface, address, route and DNS tools |

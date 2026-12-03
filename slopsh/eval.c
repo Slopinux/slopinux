@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 static int valid_name(const char *name)
 {
@@ -62,59 +63,152 @@ invalid:
     return 2;
 }
 
-static int simple_command(struct sh_state *shell, char **argv)
+enum builtin { NONE, NOOP, EXIT, EXPORT, UNSET };
+
+static enum builtin builtin_for(const char *name)
 {
-    if (strcmp(argv[0], ":") == 0)
-        return 0;
-    if (strcmp(argv[0], "exit") == 0)
-        return shell_exit(shell, argv);
-
-    int exported = strcmp(argv[0], "export") == 0;
-    int unset = strcmp(argv[0], "unset") == 0;
-    if (exported || unset) {
-        if (argv[1] == NULL) {
-            (void)fprintf(stderr, "slopsh: usage: %s NAME%s ...\n",
-                          argv[0], exported ? "[=VALUE]" : "");
-            return 2;
-        }
-        for (size_t i = 1; argv[i] != NULL; i++) {
-            int status = change_variable(shell, argv[i], exported, unset);
-            if (status != 0)
-                return status;
-        }
-        return 0;
-    }
-
-    const char *path = sh_getvar(shell, "PATH");
-    return sh_run(argv, path == NULL ? "/bin:/usr/bin" : path);
+    if (name == NULL || strcmp(name, ":") == 0)
+        return NOOP;
+    if (strcmp(name, "exit") == 0)
+        return EXIT;
+    if (strcmp(name, "export") == 0)
+        return EXPORT;
+    if (strcmp(name, "unset") == 0)
+        return UNSET;
+    return NONE;
 }
 
-static int execute_command(struct sh_state *shell, const struct sh_list *list,
-                           const struct sh_command *command, char *arguments)
+static int run_builtin(struct sh_state *shell, enum builtin builtin, char **argv)
 {
-    char *argv[SH_WORDS_MAX + 1];
-    size_t available = SH_ARGUMENT_BYTES;
+    if (builtin == NOOP)
+        return 0;
+    if (builtin == EXIT)
+        return shell_exit(shell, argv);
 
-    for (size_t i = 0; i < command->word_count; i++) {
-        const struct sh_word *word = &list->words[command->first_word + i];
-        argv[i] = arguments;
-        if (sh_expand(word, shell, &arguments, &available) < 0) {
-            (void)fprintf(stderr, "slopsh: word expansion: %s\n", strerror(errno));
+    int exported = builtin == EXPORT;
+    if (argv[1] == NULL) {
+        (void)fprintf(stderr, "slopsh: usage: %s NAME%s ...\n",
+                      argv[0], exported ? "[=VALUE]" : "");
+        return 2;
+    }
+    for (size_t i = 1; argv[i] != NULL; i++) {
+        int status = change_variable(shell, argv[i], exported, !exported);
+        if (status != 0)
+            return status;
+    }
+    return 0;
+}
+
+struct command_space {
+    char *next;
+    size_t remaining;
+};
+
+static char *expand_word(const struct sh_word *word, const struct sh_state *shell,
+                         struct command_space *space)
+{
+    char *text = space->next;
+    if (sh_expand(word, shell, &space->next, &space->remaining) < 0) {
+        (void)fprintf(stderr, "slopsh: word expansion: %s\n", strerror(errno));
+        return NULL;
+    }
+    return text;
+}
+
+static int run_assignments(struct sh_state *shell, const struct sh_word *words,
+                           size_t count, struct command_space *space)
+{
+    for (size_t i = 0; i < count; i++) {
+        char *assignment = expand_word(&words[i], shell, space);
+        if (assignment == NULL)
+            return 1;
+        int status = change_variable(shell, assignment, 0, 0);
+        if (status != 0)
+            return status;
+    }
+    return 0;
+}
+
+static int apply_redirects(struct sh_state *shell, const struct sh_redirect *redirects,
+                           size_t count, struct command_space *space)
+{
+    for (size_t i = 0; i < count; i++) {
+        char *operand = expand_word(&redirects[i].operand, shell, space);
+        if (operand == NULL || sh_apply_redirect(&redirects[i], operand) < 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int run_external(struct sh_state *shell, char **argv, const struct sh_redirect *redirects,
+                        size_t count, struct command_space *space)
+{
+    if (apply_redirects(shell, redirects, count, space) < 0)
+        return 1;
+    const char *path = sh_getvar(shell, "PATH");
+    return sh_exec(argv, path == NULL ? "/bin:/usr/bin" : path);
+}
+
+int sh_execute_command(struct sh_state *shell, const struct sh_list *list,
+                       const struct sh_command *command, char *arguments, int child)
+{
+    char *argv[SH_WORDS_MAX + 1] = {NULL};
+    struct command_space space = {arguments, SH_ARGUMENT_BYTES};
+    const struct sh_word *words = list->words + command->first_word;
+    const struct sh_redirect *redirects = list->redirects + command->first_redirect;
+    size_t count = command->redirect_count;
+
+    if (!command->assignments_only) {
+        for (size_t i = 0; i < command->word_count; i++) {
+            argv[i] = expand_word(&words[i], shell, &space);
+            if (argv[i] == NULL)
+                return 1;
+        }
+        argv[command->word_count] = NULL;
+    }
+    enum builtin builtin = builtin_for(argv[0]);
+    if (builtin == NONE) {
+        if (child)
+            return run_external(shell, argv, redirects, count, &space);
+        pid_t pid = fork();
+        if (pid < 0) {
+            (void)fprintf(stderr, "slopsh: fork: %s\n", strerror(errno));
             return 1;
         }
-        if (command->assignments_only) {
-            int status = change_variable(shell, argv[i], 0, 0);
-            if (status != 0)
-                return status;
-        }
+        if (pid == 0)
+            _exit(run_external(shell, argv, redirects, count, &space));
+        return sh_wait(pid);
     }
-    argv[command->word_count] = NULL;
-    return command->assignments_only ? 0 : simple_command(shell, argv);
+
+    struct sh_saved_fd saved[SH_FD_MAX + 1];
+    int restore = !child && count != 0;
+    int abort_on_redirect = !child && !shell->interactive && !command->assignments_only;
+    if (restore && sh_save_fds(redirects, count, saved) < 0) {
+        if (abort_on_redirect)
+            shell->exiting = 1;
+        return 1;
+    }
+    int status = 1;
+    if (apply_redirects(shell, redirects, count, &space) == 0) {
+        status = command->assignments_only
+            ? run_assignments(shell, words, command->word_count, &space)
+            : run_builtin(shell, builtin, argv);
+    } else if (abort_on_redirect) {
+        shell->exiting = 1;
+    }
+    if (restore) {
+        enum sh_fd_restore outcome = sh_restore_fds(saved);
+        if (outcome == SH_FDS_STANDARD_LOST)
+            shell->exiting = 1;
+        if (outcome != SH_FDS_RESTORED)
+            return 1;
+    }
+    return status;
 }
 
 int sh_execute(struct sh_state *shell, const struct sh_list *list, char *arguments)
 {
-    for (size_t i = 0; i < list->command_count && !shell->exiting; i++)
-        shell->status = execute_command(shell, list, &list->commands[i], arguments);
+    for (size_t i = 0; i < list->pipeline_count && !shell->exiting; i++)
+        shell->status = sh_execute_pipeline(shell, list, &list->pipelines[i], arguments);
     return shell->status;
 }
