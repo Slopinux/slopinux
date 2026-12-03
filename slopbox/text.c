@@ -182,6 +182,8 @@ int cmd_head(int argc, char **argv)
         if (argc < 3 || box_parse_uint(argv[2], &lines) != 0)
             return box_usage("[-n COUNT] [FILE...]");
         first = 3;
+        if (first < argc && strcmp(argv[first], "--") == 0)
+            first++;
     } else if (argc > 1 && strcmp(argv[1], "--") == 0) {
         first = 2;
     } else if (argc > 1 && argv[1][0] == '-' && argv[1][1] != '\0') {
@@ -235,6 +237,8 @@ int cmd_tail(int argc, char **argv)
         if (argc < 3 || box_parse_uint(argv[2], &lines) != 0)
             return box_usage("[-n COUNT] [FILE...]");
         first = 3;
+        if (first < argc && strcmp(argv[first], "--") == 0)
+            first++;
     } else if (argc > 1 && strcmp(argv[1], "--") == 0) {
         first = 2;
     } else if (argc > 1 && argv[1][0] == '-' && argv[1][1] != '\0') {

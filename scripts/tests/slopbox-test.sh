@@ -247,6 +247,8 @@ check_output "head stdin" "1
 4
 5" sh -c "printf '1\\n2\\n3\\n4\\n5\\n' | '$BOX' head"
 check_output "head -n stdin" "1" sh -c "printf '1\\n2\\n3\\n' | '$BOX' head -n 1"
+check_output "head -n -- file" "1" "$BOX" head -n 1 -- lines
+check_output "tail -n -- file" "5" "$BOX" tail -n 1 -- lines
 check_output "head -- stdin" "1
 2" sh -c "printf '1\\n2\\n' | '$BOX' head --"
 check_output "tail stdin" "4
