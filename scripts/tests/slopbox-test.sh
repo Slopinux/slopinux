@@ -488,33 +488,9 @@ else
 fi
 check_status "ps -e" 0 "$BOX" ps -e
 check_status "ps unknown option" 2 "$BOX" ps -x
-(
-    i=0
-    while [ "$i" -lt 100 ]; do
-        /bin/true
-        i=$((i + 1))
-    done
-) &
-churn=$!
-race_ok=1
-i=0
-while [ "$i" -lt 20 ]; do
-    if ! "$BOX" ps >ps-race.out 2>ps-race.err; then
-        race_ok=0
-        break
-    fi
-    if [ -s ps-race.err ]; then
-        race_ok=0
-        break
-    fi
-    i=$((i + 1))
-done
-wait "$churn" 2>/dev/null || true
-if [ "$race_ok" -eq 1 ]; then
-    pass
-else
-    fail "ps skips processes that exit during the scan: $(cat ps-race.err)"
-fi
+# A process that exits between opening and reading /proc/PID/stat is skipped;
+# the unit test creates that race deterministically with its own child.
+check_status "ps exit-race unit test" 0 "$BUILD/bin/slopbox-ps-race-test"
 check_status "kill -0 own shell" 0 "$BOX" kill -0 $$
 check_status "kill -s 0 own shell" 0 "$BOX" kill -s 0 $$
 check_contains "kill -l" "KILL" "$BOX" kill -l

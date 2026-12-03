@@ -11,13 +11,8 @@
 #include <sys/types.h>
 
 #include "common.h"
+#include "proc.h"
 
-struct process {
-    int pid;
-    int ppid;
-    char state;
-    char command[64];
-};
 
 static int parse_uint_prefix(const char **cursor, unsigned int *value)
 {
@@ -45,12 +40,6 @@ static int read_process(const char *name, struct process *process)
     char path[64];
     unsigned int pid;
     FILE *in;
-    char *text;
-    size_t length;
-    char *open;
-    char *close;
-    const char *cursor;
-    unsigned int ppid;
     int written;
 
     if (box_parse_uint(name, &pid) != 0 || pid > 0x7fffffffU)
@@ -65,6 +54,25 @@ static int read_process(const char *name, struct process *process)
         box_perror(path);
         return -1;
     }
+    return box_parse_process_stream(in, path, pid, process);
+}
+
+/*
+ * Reads and parses an opened /proc/PID/stat stream and closes it. The process can
+ * exit between the open and the read; the read then fails with ESRCH (or ENOENT),
+ * which counts as "disappeared" (0), not as an error. Split out so a host test can
+ * create that race deterministically (tests/slopbox/ps-race-test.c).
+ */
+int box_parse_process_stream(FILE *in, const char *path, unsigned int pid,
+                             struct process *process)
+{
+    char *text;
+    size_t length;
+    char *open;
+    char *close;
+    const char *cursor;
+    unsigned int ppid;
+
     errno = 0;
     if (box_read_all(in, &text, &length) != 0) {
         int saved = errno;
