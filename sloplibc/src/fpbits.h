@@ -47,7 +47,9 @@ static inline long double ld_from_parts(unsigned long mant, unsigned int se)
     return v.x;
 }
 
-/* 2^n for n in [-16382, 16383], exactly. */
+/* 2^n for n in [-16382, 16383], exactly. Callers must keep n in that range: outside
+ * it the bit pattern is a different number (n = -16383 encodes a pseudo-denormal worth
+ * 2^-16382), with no error. Split larger scalings into two steps. */
 static inline long double ld_pow2(int n)
 {
     return ld_from_parts(LD_INT_BIT, (unsigned int)(n + LD_BIAS));

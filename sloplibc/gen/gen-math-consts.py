@@ -29,6 +29,8 @@ _spec.loader.exec_module(fp)
 DIGITS = 300
 EXP_N = 64          # table size for exp: 2^(j/64)
 INV_FACT_MAX = 20   # 1/n! for n = 0 .. INV_FACT_MAX
+LOG_J_MIN, LOG_J_MAX = 45, 91   # log(j/64) table: j/64 covers [sqrt(1/2), sqrt(2)]
+INV_ODD_MAX = 15    # 1/(2n+1) for n = 0 .. INV_ODD_MAX
 
 
 def ctx():
@@ -42,6 +44,12 @@ def dec_to_frac(d: decimal.Decimal) -> Fraction:
 
 def ln2() -> Fraction:
     return dec_to_frac(ctx().ln(decimal.Decimal(2)))
+
+
+def ln_frac(x: Fraction) -> Fraction:
+    c = ctx()
+    d = c.divide(decimal.Decimal(x.numerator), decimal.Decimal(x.denominator))
+    return dec_to_frac(c.ln(d))
 
 
 def exp_frac(x: Fraction) -> Fraction:
@@ -114,6 +122,29 @@ def main() -> int:
         if n:
             f *= n
         out.append(f"    {pair_init(Fraction(1, f))},")
+    out.append("};")
+    out.append("")
+
+    l10 = ln_frac(Fraction(10))
+    out.append("/* 1/ln 2, 1/ln 10 and log10(2) = ln 2 / ln 10. */")
+    out.append(f"const xpair slop_inv_ln2 = {pair_init(1 / l2)};")
+    out.append(f"const xpair slop_inv_ln10 = {pair_init(1 / l10)};")
+    out.append(f"const xpair slop_log10_2 = {pair_init(l2 / l10)};")
+    out.append("")
+
+    out.append(f"/* log(j/64) for j = {LOG_J_MIN} .. {LOG_J_MAX} (index j - {LOG_J_MIN});"
+               " log(64/64) is exactly 0. */")
+    out.append(f"const xpair slop_log_tab[{LOG_J_MAX - LOG_J_MIN + 1}] = {{")
+    for j in range(LOG_J_MIN, LOG_J_MAX + 1):
+        v = ln_frac(Fraction(j, 64)) if j != 64 else Fraction(0)
+        out.append(f"    {pair_init(v)},")
+    out.append("};")
+    out.append("")
+
+    out.append(f"/* 1/(2n+1) for n = 0 .. {INV_ODD_MAX}. */")
+    out.append(f"const xpair slop_inv_odd[{INV_ODD_MAX + 1}] = {{")
+    for n in range(INV_ODD_MAX + 1):
+        out.append(f"    {pair_init(Fraction(1, 2 * n + 1))},")
     out.append("};")
     sys.stdout.write("\n".join(out) + "\n")
     return 0

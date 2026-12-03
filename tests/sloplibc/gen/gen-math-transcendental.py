@@ -71,7 +71,7 @@ def specials(f: Fmt):
 
 HELPER_OPS = ["FREXP", "LDEXP", "SCALBN", "MODF"]
 # Unary functions: C name of the double version; the others add f and l.
-UNARY = ["exp", "exp2", "expm1"]
+UNARY = ["exp", "exp2", "expm1", "log", "log2", "log10", "log1p"]
 OPS = HELPER_OPS + [u.upper() for u in UNARY]
 OP = {name: i for i, name in enumerate(OPS)}
 
@@ -166,6 +166,10 @@ def helper_cases(rng: random.Random):
 import ctypes
 import decimal
 
+# Exact decimal forms of long double subnormals have about 11,500 digits; this tool only
+# converts its own generated values.
+sys.set_int_max_str_digits(0)
+
 PREC = 80          # decimal digits; results carry a relative error below 10^-75
 
 
@@ -173,7 +177,11 @@ def dec_exact(x: Fraction) -> decimal.Decimal:
     """x (a binary fraction p / 2^k) as an exact Decimal: p * 5^k * 10^-k."""
     k = x.denominator.bit_length() - 1
     assert x.denominator == 1 << k
-    return decimal.Decimal(x.numerator * 5 ** k).scaleb(-k)
+    # The constructor is exact; arithmetic such as scaleb() would round to the
+    # current context's precision (28 digits by default).
+    d = decimal.Decimal(f"{x.numerator * 5 ** k}E-{k}")
+    assert Fraction(d) == x
+    return d
 
 
 def ctx(prec):
@@ -196,11 +204,14 @@ def oracle(name: str, x: Fraction):
     rel = Fraction(1, 10 ** (PREC - 5))
     # Beyond every format's range the result is decided: stand-ins far outside it.
     limit = 17000 if name == "exp2" else 12000
-    if x > limit:
+    if name.startswith("exp") and x > limit:
         return Fraction(2) ** 20000, Fraction(0), False
-    if x < -limit:
+    if name.startswith("exp") and x < -limit:
         tiny = Fraction(2) ** -20000
         return (tiny - 1 if name == "expm1" else tiny), Fraction(0), False
+    if name == "expm1" and x != 0 and abs(x) < Fraction(2) ** -40:
+        # x + x^2/2 + x^3/6 exactly; the rest is below x^4
+        return x + x * x / 2 + x ** 3 / 6, x ** 4, False
     if name in ("exp", "exp2") and x != 0 and abs(x) < Fraction(2) ** -40:
         # 1 + y + y^2/2 + y^3/6 in exact rationals; the rest is below y^4 for tiny y.
         # (Decimal at PREC digits cannot separate 1 + 2^-16445 from 1.)
@@ -227,6 +238,45 @@ def oracle(name: str, x: Fraction):
         extra = digits_below_one(x)
         e = Fraction(ctx(PREC + extra).exp(dec_exact(x)))
         return e - 1, e * Fraction(1, 10 ** (PREC + extra - 5)), False
+    if name in ("log", "log2", "log10"):
+        if x == 1:
+            return Fraction(0), Fraction(0), True
+        # x = p / 2^k in lowest terms is a power of two exactly when p is
+        if name == "log2" and x.numerator & (x.numerator - 1) == 0:
+            return Fraction(exponent_of(x)), Fraction(0), True
+        if name == "log10" and x.denominator == 1:
+            n = x.numerator
+            k = 0
+            while n % 10 == 0:
+                n //= 10
+                k += 1
+            if n == 1:
+                return Fraction(k), Fraction(0), True
+        c = ctx(PREC)
+        d = dec_exact(x)
+        if name == "log":
+            v = Fraction(c.ln(d))
+        elif name == "log10":
+            v = Fraction(c.log10(d))
+        else:
+            c2 = ctx(PREC + 10)
+            v = Fraction(c2.divide(c2.ln(d), c2.ln(decimal.Decimal(2))))
+        return v, abs(v) * rel, False
+    if name == "log1p":
+        if x == 0:
+            return Fraction(0), Fraction(0), True
+        if abs(x) < Fraction(2) ** -40:
+            # x - x^2/2 + x^3/3 - x^4/4, the rest below |x|^5
+            return x - x * x / 2 + x ** 3 / 3 - x ** 4 / 4, abs(x) ** 5, False
+        # 1 + x exactly: x = p / 2^k has k decimal digits after the point, plus the
+        # integer digits.
+        k = x.denominator.bit_length()
+        int_digits = len(str(abs(x.numerator) // x.denominator + 1))
+        c_exact = ctx(k + int_digits + 10)
+        one_plus = c_exact.add(decimal.Decimal(1), dec_exact(x))
+        assert Fraction(one_plus) == 1 + x
+        v = Fraction(ctx(PREC).ln(one_plus))
+        return v, abs(v) * rel, False
     raise ValueError(name)
 
 
@@ -240,8 +290,23 @@ def special_result(name: str, a):
             return fin(0, 0) if neg else POS_INF
         if name == "expm1":
             return fin(1, 1) if neg else POS_INF
-    if a[0] == "fin" and a[2] == 0 and name == "expm1":
-        return a  # expm1(+-0) = +-0
+    if a[0] == "fin" and a[2] == 0 and name in ("expm1", "log1p"):
+        return a  # expm1(+-0) = log1p(+-0) = +-0
+    if name in ("log", "log2", "log10"):
+        if a[0] == "inf":
+            return NAN if a[1] else POS_INF
+        if a[2] == 0:
+            return NEG_INF            # log(+-0) = -inf
+        if a[1]:
+            return NAN                # log(x < 0)
+    if name == "log1p":
+        if a[0] == "inf":
+            return NAN if a[1] else POS_INF
+        v = fp.value_of(a)
+        if v == -1:
+            return NEG_INF
+        if v < -1:
+            return NAN
     return None
 
 
@@ -367,12 +432,55 @@ def exp_family_args(name, f, rng):
     return args
 
 
+def log_family_args(name, f, rng):
+    """Arguments for log, log2, log10, log1p in format f."""
+    args = specials(f)
+    args += [fin(1, Fraction(2)), fin(1, Fraction(1, 3) * 3)]
+    for _ in range(60):        # log-uniform over the whole positive range
+        args.append(random_in(f, rng) if rng.random() < 0.9 else random_in(f, rng, sub=True))
+        args[-1] = fin(0, args[-1][2])
+    one = Fraction(1)
+    for k in range(1, 12):     # 1 +- k ulps and 1 +- 2^-j
+        args.append(fin(0, one + k * f.ulp_at(one)))
+        args.append(fin(0, one - k * f.ulp_at(one) / 2))
+    for _ in range(25):
+        j = rng.randint(1, f.prec + 4)
+        args.append(round_to(one + rng.choice([-1, 1]) * Fraction(rng.random()) * Fraction(2) ** -j, f))
+    args += [round_to(Fraction(rng.uniform(0.5, 2.0)), f) for _ in range(30)]
+    args += [fin(0, Fraction(2) ** n) for n in (-1, 1, 2, 10, 63, 64, f.emax, f.emin)]
+    max10 = {0: 10, 1: 22, 2: 27}[f.code]
+    args += [fin(0, Fraction(10) ** n) for n in (1, 2, 3, max10)]
+    args += [round_to(Fraction(10) ** n, f) for n in (-1, -3, max10 + 1)]
+    # Two random points in every table interval [(j - 1/2)/64, (j + 1/2)/64] of the
+    # log reduction: here e = 0 and the result is small, so errors in the table or the
+    # series are largest relative to the result.
+    for j in range(45, 92):
+        for _ in range(2):
+            args.append(round_to((j + Fraction(rng.random()) - Fraction(1, 2)) / 64, f))
+    for j in (45, 63, 65, 90, 91):   # table points j/64 and halfway between them
+        args.append(round_to(Fraction(j, 64), f))
+        args.append(round_to(Fraction(2 * j + 1, 128), f))
+    if name == "log1p":
+        args += [fin(1, one), round_to(Fraction(-1) + f.ulp_at(Fraction(1, 2)), f),
+                 fin(1, one + f.ulp_at(one))]
+        for _ in range(40):
+            e = rng.randint(-f.prec - 20, -1)
+            args.append(fin(rng.randrange(2), Fraction(rng.randrange(2 ** (f.prec - 1),
+                                                                      2 ** f.prec))
+                            * Fraction(2) ** (e - f.prec + 1)))
+        args += [round_to(Fraction(v), f) for v in (-0.9999, -0.5, -1 / 128, 1 / 128,
+                                                     0.0078125001, 1e10, 1e30)]
+    return args
+
+
 def function_cases():
     cases = []
     for name in UNARY:
         for f in FORMATS:
             rng = random.Random(f"20261203-{name}-{f.name}")
-            for a in exp_family_args(name, f, rng):
+            args = exp_family_args(name, f, rng) if name.startswith("exp") else \
+                log_family_args(name, f, rng)
+            for a in args:
                 cases.append(unary_case(name, f, a))
     return cases
 

@@ -73,4 +73,18 @@ double expm1(double x);
 float expm1f(float x);
 long double expm1l(long double x);
 
+/* Logarithms, error below 1 ulp (D-018). */
+double log(double x);
+float logf(float x);
+long double logl(long double x);
+double log2(double x);
+float log2f(float x);
+long double log2l(long double x);
+double log10(double x);
+float log10f(float x);
+long double log10l(long double x);
+double log1p(double x);
+float log1pf(float x);
+long double log1pl(long double x);
+
 #endif
