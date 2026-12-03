@@ -15,7 +15,7 @@ its UBSan trap build each run as `/init`, print on `ttyS0`, power the VM off via
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| Claude Opus 5.5 | 2026-12-03 | Stage 2 #8: transcendental maths (D-018) |
 
 ## Components
 
@@ -135,9 +135,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Stage 2 #8: transcendental maths (owner decision 2026-12-03, D-016). Starts after the
-   Stage 2 #7 pull request merges; agree its scope (functions, `float`/`long double`
-   variants, accuracy target) with the owner first and record it in a new decision.
+1. Stage 2 #8: transcendental maths (D-018). In progress; order: helpers and extended
+   pairs, exp family, log family, pow, sin/cos/tan, inverse trig, hyperbolic,
+   hypot/cbrt.
 2. Stage 3 preparation: `/dev/console` (5:1) in the initramfs, probably via an original
    newc writer (ROADMAP Stage 3, D-011).
 3. Record a kernel config once a project-built kernel is approved (D-010).
