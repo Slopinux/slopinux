@@ -41,7 +41,7 @@ if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
-        slopinit-sigint-initramfs >"$log1" 2>&1; then
+        slopinit-sigint-initramfs slopinit-nolog-initramfs >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
 if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
@@ -49,7 +49,7 @@ if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
-        slopinit-sigint-initramfs >"$log2" 2>&1; then
+        slopinit-sigint-initramfs slopinit-nolog-initramfs >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
@@ -99,6 +99,8 @@ compare_pair "slopinit SIGTERM initramfs" \
     "$B1/slopinit-sigterm-initramfs.cpio" "$B2/slopinit-sigterm-initramfs.cpio"
 compare_pair "slopinit SIGINT initramfs" \
     "$B1/slopinit-sigint-initramfs.cpio" "$B2/slopinit-sigint-initramfs.cpio"
+compare_pair "slopinit nolog initramfs" \
+    "$B1/slopinit-nolog-initramfs.cpio" "$B2/slopinit-nolog-initramfs.cpio"
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -110,7 +112,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries, slopbox, slopsh and all seven initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries, slopbox, slopsh and all eight initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

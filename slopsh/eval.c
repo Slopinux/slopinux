@@ -58,6 +58,8 @@ static int shell_exit(struct sh_state *shell, char **argv)
 
 invalid:
     (void)fputs("slopsh: usage: exit [0..255]\n", stderr);
+    if (!shell->interactive)
+        shell->exiting = 1;
     return 2;
 }
 
@@ -180,17 +182,26 @@ int sh_execute_command(struct sh_state *shell, const struct sh_list *list,
 
     struct sh_saved_fd saved[SH_FD_MAX + 1];
     int restore = !child && count != 0;
-    if (restore && sh_save_fds(redirects, count, saved) < 0)
+    int abort_on_redirect = !child && !shell->interactive && !command->assignments_only;
+    if (restore && sh_save_fds(redirects, count, saved) < 0) {
+        if (abort_on_redirect)
+            shell->exiting = 1;
         return 1;
+    }
     int status = 1;
     if (apply_redirects(shell, redirects, count, &space) == 0) {
         status = command->assignments_only
             ? run_assignments(shell, words, command->word_count, &space)
             : run_builtin(shell, builtin, argv);
-    }
-    if (restore && sh_restore_fds(saved) < 0) {
+    } else if (abort_on_redirect) {
         shell->exiting = 1;
-        return 1;
+    }
+    if (restore) {
+        enum sh_fd_restore outcome = sh_restore_fds(saved);
+        if (outcome == SH_FDS_STANDARD_LOST)
+            shell->exiting = 1;
+        if (outcome != SH_FDS_RESTORED)
+            return 1;
     }
     return status;
 }

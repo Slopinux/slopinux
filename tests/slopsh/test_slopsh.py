@@ -8,6 +8,7 @@ import resource
 import select
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 SHELL = BUILD / "bin" / "slopsh"
 BOX = BUILD / "bin" / "slopbox"
+FAULT_SHELL = BUILD / "bin" / "slopsh-fault-test"
 
 
 class SlopshTests(unittest.TestCase):
@@ -30,9 +32,9 @@ class SlopshTests(unittest.TestCase):
             (self.work / name).symlink_to(BOX)
         self.env = {"PATH": str(self.work), "INHERITED": "parent"}
 
-    def run_shell(self, *args, data=b"", env=None):
-        return subprocess.run([SHELL, *args], input=data, capture_output=True,
-                              env=self.env if env is None else env, cwd=self.work,
+    def run_shell(self, *args, data=b"", env=None, shell=SHELL, cwd=None):
+        return subprocess.run([shell, *args], input=data, capture_output=True,
+                              env=self.env if env is None else env, cwd=cwd or self.work,
                               timeout=5)
 
     def command(self, text, *args, data=b"", status=0, output=None, diagnostic=None):
@@ -99,6 +101,12 @@ printf '<%s>' "${alias}" """)
         self.command('""', status=127, diagnostic=b"empty command name")
         self.command(":", output=b"")
 
+    def test_invalid_exit_stops_noninteractive_input(self):
+        for invalid in ("300", "bad", "1 2", "''"):
+            with self.subTest(invalid=invalid):
+                self.command(f"exit {invalid}; printf unexpected\nprintf unexpected",
+                             status=2, output=b"", diagnostic=b"usage: exit")
+
     def test_no_exec_format_fallback(self):
         script = self.work / "text"
         script.write_text("printf unexpected\n")
@@ -133,6 +141,22 @@ printf '<%s>' "${alias}" """)
         self.assertIn(b":2:1: unsupported Slopsh language version", result.stderr)
         self.command("# slopsh-version: 1x\nprintf unexpected", status=2, output=b"",
                      diagnostic=b"unsupported Slopsh language version")
+        for marker in ("#slopsh-version: 2", "# slopsh-version 2", "# Slopsh-version: 2"):
+            with self.subTest(marker=marker):
+                self.command(f"{marker}\nprintf unexpected", status=2, output=b"",
+                             diagnostic=b"unsupported Slopsh language version")
+        self.command("#\tSLOPSH-VERSION 1\nprintf allowed", output=b"allowed")
+
+    def test_script_file_is_closed_on_exec(self):
+        script = self.work / "private-script"
+        script.write_text(
+            f"'{sys.executable}' -c 'import os, sys; "
+            "want = os.path.abspath(sys.argv[1]); "
+            "assert not any(os.path.realpath(\"/proc/self/fd/\" + fd) == want "
+            "for fd in os.listdir(\"/proc/self/fd\"))' \"$0\"\n"
+        )
+        result = self.run_shell(script)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_syntax_error_prevents_execution_of_that_line(self):
         for suffix in ("'unclosed", '"unclosed', "escape\\", "|", "|> cat", "&& :",
@@ -189,13 +213,14 @@ printf '<%s>' "${alias}" """)
 
     def test_generated_lexer_inputs(self):
         generator = random.Random(1)
-        # Always one no-op command if it parses. No command separators or newlines.
-        alphabet = "aB09_ \t$?{}#'\"`\\()&"
-        for _ in range(120):
-            sample = "".join(generator.choices(alphabet, k=generator.randrange(1, 200)))
-            result = self.run_shell("-c", ": " + sample)
-            self.assertIn(result.returncode, (0, 2), (sample, result))
-            self.assertEqual(result.stdout, b"")
+        # No slashes or names of available commands; redirections are confined to scratch.
+        alphabet = "aB09_ \t$?{}#'\"`\\<>|()&"
+        with tempfile.TemporaryDirectory(prefix="parser-", dir=self.work) as scratch:
+            for _ in range(120):
+                sample = "".join(generator.choices(alphabet, k=generator.randrange(1, 200)))
+                result = self.run_shell("-c", ": " + sample + "\n:", cwd=scratch)
+                self.assertIn(result.returncode, (0, 1, 2), (sample, result))
+                self.assertEqual(result.stdout, b"")
 
     def test_pipeline_streams_and_status(self):
         source = self.work / "large file"
@@ -237,7 +262,7 @@ cat copy''', output=b"beforeafter0 0 0\nbeforeafter")
 
     def test_builtin_descriptors_are_restored_even_on_error(self):
         self.command('''export KEEP=ok 7>built 2>&7
-export NEVER=set 2>errors 8>&9
+NEVER=set 2>errors 8>&9
 printf '<%s><%s>' "$KEEP" "$NEVER"
 export bad-name=1''', status=2, output=b"<ok><>", diagnostic=b"invalid variable name")
         self.assertEqual((self.work / "built").read_bytes(), b"")
@@ -245,6 +270,36 @@ export bad-name=1''', status=2, output=b"<ok><>", diagnostic=b"invalid variable 
         self.command('''export bad-name=1 2>built
 export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable name")
         self.assertIn(b"bad-name: invalid variable name", (self.work / "built").read_bytes())
+
+    def test_bad_redirection_on_special_builtin_stops_noninteractive_input(self):
+        for builtin in ("exit 3", "export X=1", "unset X", ":"):
+            with self.subTest(builtin=builtin):
+                self.command(f"{builtin} 2>missing/log; printf unexpected\nprintf unexpected",
+                             status=1, output=b"", diagnostic=b"redirect fd 2")
+        self.command("exit 3 2>missing/log | cat; printf recovered", output=b"recovered",
+                     diagnostic=b"redirect fd 2")
+
+    def test_script_close_error_names_the_script(self):
+        script = self.work / "close-error.sl"
+        script.write_text(":\n")
+        result = self.run_shell(script.name, shell=FAULT_SHELL,
+                                env={**self.env, "SLOPSH_TEST_CLOSE_ERROR": "1"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"close-error.sl: close:", result.stderr)
+
+    def test_backup_close_error_does_not_end_the_shell(self):
+        result = self.run_shell("-c", ': >output; printf "%s" "$?"',
+                                shell=FAULT_SHELL,
+                                env={**self.env, "SLOPSH_TEST_CLOSE_ERROR": "1"})
+        self.assertEqual((result.returncode, result.stdout), (0, b"1"))
+        self.assertIn(b"close", result.stderr)
+
+    def test_standard_fd_restore_error_is_reported_to_original_stderr(self):
+        result = self.run_shell("-c", ": 2>output; printf unexpected", shell=FAULT_SHELL,
+                                env={**self.env, "SLOPSH_TEST_RESTORE_ERROR": "1"})
+        self.assertEqual((result.returncode, result.stdout), (1, b""))
+        self.assertIn(b"cannot restore standard fd 2; exiting", result.stderr)
+        self.assertEqual((self.work / "output").read_bytes(), b"")
 
     def test_script_source_is_not_a_user_descriptor(self):
         script = self.work / "fd-script"
@@ -304,6 +359,10 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
                     self.assertEqual(read_prompt(), b"slopsh$ ")
                     os.write(master, b"printf 'unclosed\n")
                     self.assertIn(b"unclosed quote", read_prompt())
+                    os.write(master, b"exit bad\n")
+                    self.assertIn(b"usage: exit", read_prompt())
+                    os.write(master, b"exit 3 2>missing/log\n")
+                    self.assertIn(b"redirect fd 2", read_prompt())
                     os.write(master, b"printf '%s' recovered; exit 23\n")
                     self.assertEqual(child.communicate(timeout=5)[0], b"recovered")
                     self.assertEqual(child.returncode, 23)

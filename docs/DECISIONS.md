@@ -717,7 +717,7 @@ one and mark the old one `Superseded by D-NNN`.
   symlink targets, virtual device nodes, extraction, bad/duplicate/unsafe device paths,
   truncated and bad-magic archives, determinism and reproducibility.
   `scripts/tests/slopinit-initramfs-test.py` checks the real Stage 3 archive (including
-  `/dev/console` 5:1) and `scripts/tests/repro-test.sh` compares all seven archives.
+  `/dev/console` 5:1) and `scripts/tests/repro-test.sh` compares all eight archives.
 - **Consequences:** `mkcpio.py` is now part of the build and must be changed with the newc
   format tests. Compression and ownership policy beyond uid/gid 0 remain deferred.
 
@@ -811,7 +811,10 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** C requires explicit bounds and error checks. Phase 1 caps
   source lines, word count and expanded arguments; tests cover limits,
   representative scripts, malformed input, a PTY and real Slopbox dispatch in a
-  booted image. `# slopsh-version: 1` is an optional language marker. Structured
+  booted image. `# slopsh-version: 1` is an optional language marker, matched
+  case-insensitively with optional blanks and colon to avoid running a versioned
+  script under unintended semantics. Invalid `exit` operands stop a non-interactive
+  script and leave an interactive session running. Structured
   pipeline conversion and any Slopbox JSON schema are later phase work.
 
 ## D-024 — Text pipelines start concurrently with ordered redirections
@@ -831,6 +834,12 @@ one and mark the old one `Superseded by D-NNN`.
   backups use private descriptors above that range via `F_DUPFD_CLOEXEC`.
   Output redirections create files with mode `0666` filtered through `umask`,
   matching conventional shells.
+- **Errors:** Failure setting up a special builtin's redirections (`exit`,
+  `export`, `unset`, `:`) stops a non-interactive shell with status 1. An
+  interactive shell reports it and continues. Descriptor restoration exits only
+  if a standard descriptor or its original flags cannot be restored; diagnostics
+  use the saved stderr when available. Backup-close errors and nonstandard
+  descriptor restoration errors are reported as status 1 without forcing exit.
 - **Consequences:** Parent pipe descriptor use is bounded, independent of
   stage count. Setup needs two extra descriptors for the start pipe.
   A setup failure produces status 1; redirection failure during a running

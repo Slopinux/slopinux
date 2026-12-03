@@ -45,8 +45,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopbox-ps-race-test` (a process that exits between opening and reading
   `/proc/PID/stat` is skipped; the race is created deterministically with its own child) and
   the QEMU slopbox checks inside `run-test-slopinit`, including a real tmpfs
-  `mount`/`umount` pair and `dmesg`. `libc-test-fs` covers the `statfs`/`fstatfs`/
-  `klogctl` wrappers.
+  `mount`/`umount` pair and `dmesg`. `run-test-slopinit` also checks that `sloplog -f`
+  follows a new service record. `run-test-slopinit-nolog` boots an image without the
+  `sloplogd` binary: a `logger` unit retries the missing binary, a `console = no`
+  oneshot overflows PID 1's 64 KiB journal queue, and the selftest checks that PID 1
+  keeps serving the control socket and supervising, and that `sloplog` exits 1 with
+  "cannot connect". `libc-test-fs` covers the `statfs`/`fstatfs`/`klogctl` wrappers.
   `scripts/tests/libc-test.sh` runs each case
   in a fresh directory under `build/` (the file and stdio tests create files there),
   feeds a fixed stdin, compares stdout byte for byte, checks that stderr is unbuffered and
@@ -77,6 +81,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
   ordered fd redirections and descriptor exhaustion during pipeline setup.
+  A separately audited host shell uses linker wrappers to inject script-close,
+  backup-close and stderr-restoration failures. It is not in the boot image.
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,

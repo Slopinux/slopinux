@@ -51,7 +51,8 @@ exit "$?"
   Prefix assignments on external commands are unsupported.
 - `:` succeeds without doing work. `exit [STATUS]` ends the shell with the last
   status, or a decimal status from 0 to 255. An invalid operand reports usage
-  and returns 2.
+  and terminates a script with status 2. At the prompt it returns status 2
+  and leaves the shell running.
 - A command containing `/` is passed directly to `execve`. Other names search
   `PATH` left to right, using `/bin:/usr/bin` if unset. An empty `PATH` component
   means the current directory. Slopsh passes separate argv entries and exported
@@ -67,8 +68,9 @@ exit "$?"
   when no command ran).
 
 An optional `# slopsh-version: 1` header goes on the first line or immediately
-after a shebang. Omitting it selects version 1. An unsupported version in that
-location is rejected before any script command runs. Slopsh is implementing
+after a shebang. The marker is case-insensitive, and space after `#` and the
+colon are optional. Omitting it selects version 1. An unsupported version in
+that location is rejected before any script command runs. Slopsh is implementing
 version 1 incrementally; new constructs require implementation and tests before
 they become part of this reference. A future breaking language change requires a
 new version rather than changing the interpretation of marked scripts.
@@ -108,8 +110,12 @@ slopbox ls /missing >combined.log 2>&1
   sends both output streams to the file, while `2>&1 >file` duplicates the
   original stdout into stderr first. A failed redirection prevents its command
   from running; earlier effects such as creating an empty file still count.
+  If redirection setup fails on a stand-alone `exit`, `export`, `unset` or `:`,
+  a non-interactive script stops with status 1 and an interactive shell continues.
   A stand-alone builtin temporarily uses the redirected descriptors and restores
-  the shell's descriptors afterward. A redirection can also stand alone.
+  the shell's descriptors afterward. If a standard descriptor cannot be restored,
+  Slopsh reports the failure and exits. A failure to close a backup is reported
+  and sets status 1 while leaving the shell running. A redirection can also stand alone.
 
 ## Architecture and Slopbox interface
 
@@ -149,7 +155,8 @@ On the development host on 2026-12-03, the audited ELF was 47,248 bytes.
 Warm medians (60 samples, including host process launch) were 0.170 ms for
 `-c ':'`, 0.370 ms for one Slopbox command, and 0.936 ms for the 1,000-line
 script. The waiting shell used 76 KiB RSS after one assignment and external
-command. `make check` and all seven `make run-tests` QEMU suites passed.
+command. After review, `make check` and all eight `make run-tests` QEMU suites
+passed, including a direct `nolog` image build and Slopsh smoke checks inside it.
 
 ### Phase 2 increment: text pipes and redirections
 
@@ -163,5 +170,5 @@ for the process and descriptor decisions.
 
 The 2026-12-03 benchmark measured 51,952 bytes of ELF, 0.181 ms median startup,
 0.389 ms for one Slopbox command, 1.122 ms for the 1,000-line script, 12.234 ms
-for the text pipeline, and 96 KiB RSS for the waiting shell. All 25 shell host
-tests, `make check` and all seven QEMU suites passed.
+for the text pipeline, and 96 KiB RSS for the waiting shell. After review, 31 shell
+host tests, `make check` and all eight QEMU suites passed.

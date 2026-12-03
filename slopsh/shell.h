@@ -20,6 +20,7 @@ struct sh_state {
     size_t positional_count;
     int pid;
     int status;
+    int interactive;
     int exiting;
 };
 
@@ -69,6 +70,10 @@ struct sh_saved_fd {
     int flags;
 };
 
+enum sh_fd_restore {
+    SH_FDS_RESTORED, SH_FDS_CLEANUP_ERROR, SH_FDS_STANDARD_LOST
+};
+
 struct sh_syntax_error {
     const char *message;
     size_t column;
@@ -98,7 +103,7 @@ int sh_move_fd(int fd, int minimum);
 int sh_dup(int from, int to);
 int sh_save_fds(const struct sh_redirect *redirects, size_t count,
                 struct sh_saved_fd saved[SH_FD_MAX + 1]);
-int sh_restore_fds(struct sh_saved_fd saved[SH_FD_MAX + 1]);
+enum sh_fd_restore sh_restore_fds(const struct sh_saved_fd saved[SH_FD_MAX + 1]);
 int sh_apply_redirect(const struct sh_redirect *redirect, const char *operand);
 int sh_is_terminal(int fd);
 

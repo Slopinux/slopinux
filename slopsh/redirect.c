@@ -40,28 +40,52 @@ failed:
     return -1;
 }
 
-int sh_restore_fds(struct sh_saved_fd saved[SH_FD_MAX + 1])
+static void report_restore_error(int diagnostic_fd, int fd, int error, int fatal)
 {
-    int failed = 0;
+    char message[160];
+    int length = snprintf(message, sizeof message, fatal
+        ? "slopsh: cannot restore standard fd %d; exiting: %s\n"
+        : "slopsh: restore fd %d: %s\n", fd, strerror(error));
+    if (length <= 0 || (size_t)length >= sizeof message)
+        return;
+    for (size_t offset = 0; offset < (size_t)length;) {
+        ssize_t written = write(diagnostic_fd, message + offset, (size_t)length - offset);
+        if (written > 0)
+            offset += (size_t)written;
+        else if (written == 0 || errno != EINTR)
+            break;
+    }
+}
+
+enum sh_fd_restore sh_restore_fds(const struct sh_saved_fd saved[SH_FD_MAX + 1])
+{
+    enum sh_fd_restore result = SH_FDS_RESTORED;
+    int diagnostic_fd = saved[2].backup >= 0 ? saved[2].backup : 2;
 
     for (int fd = 0; fd <= SH_FD_MAX; fd++) {
         int backup = saved[fd].backup;
         if (backup == CLOSED) {
             if (close(fd) < 0 && errno != EBADF) {
-                (void)fprintf(stderr, "slopsh: restore closed fd %d: %s\n",
-                              fd, strerror(errno));
-                failed = 1;
+                /* On Linux a close error still releases the descriptor. */
+                report_restore_error(diagnostic_fd, fd, errno, 0);
+                if (result == SH_FDS_RESTORED)
+                    result = SH_FDS_CLEANUP_ERROR;
             }
-        } else if (backup >= 0) {
-            if (sh_dup(backup, fd) < 0 || fcntl(fd, F_SETFD, saved[fd].flags) < 0) {
-                (void)fprintf(stderr, "slopsh: restore fd %d: %s\n", fd, strerror(errno));
-                failed = 1;
-            }
-            if (sh_close(backup) < 0)
-                failed = 1;
+        } else if (backup >= 0 &&
+                   (sh_dup(backup, fd) < 0 || fcntl(fd, F_SETFD, saved[fd].flags) < 0)) {
+            report_restore_error(diagnostic_fd, fd, errno, fd <= 2);
+            if (fd <= 2)
+                result = SH_FDS_STANDARD_LOST;
+            else if (result == SH_FDS_RESTORED)
+                result = SH_FDS_CLEANUP_ERROR;
         }
     }
-    return failed ? -1 : 0;
+    for (int fd = 0; fd <= SH_FD_MAX; fd++) {
+        if (saved[fd].backup >= 0 && sh_close(saved[fd].backup) < 0 &&
+            result == SH_FDS_RESTORED)
+            result = SH_FDS_CLEANUP_ERROR;
+    }
+    return result;
 }
 
 static int redirect_dup(const struct sh_redirect *redirect, const char *operand)
