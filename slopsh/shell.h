@@ -107,7 +107,7 @@ char *sh_expand(const struct sh_word *word, struct sh_state *shell, struct sh_sp
 int sh_expand_fields(const struct sh_word *word, struct sh_state *shell,
                      struct sh_space *space, char **argv, size_t *argc, size_t capacity);
 int sh_match(const char *pattern, const char *name);
-int sh_glob(const char *pattern, struct sh_space *space, char **argv, size_t *argc,
+int sh_glob(char *pattern, struct sh_space *space, char **argv, size_t *argc,
             size_t capacity);
 int sh_parse(const char *text, struct sh_list *list, struct sh_syntax_error *error);
 int sh_skip_substitution(const char **cursor, struct sh_syntax_error *error);

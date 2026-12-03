@@ -220,7 +220,7 @@ one item and is never reused or renumbered.
 | 1 | Phase 1 minimal shell | done (PR #19) |
 | 2 | Phase 2: text pipes and ordered redirections | done (PR #20, D-024) |
 | 3 | `console = interactive` units, `make run-slopsh` and the scripted QEMU console session | done (PR #21, D-025) |
-| 4 | Phase 2: globbing, command substitution, `&&`/`\|\|`, multiline input (quotes, escapes and compound commands spanning lines) | done 2026-12-03 (D-027); compound commands spanning lines arrive with #5 on the same multiline reader |
+| 4 | Phase 2: globbing, command substitution, `&&`/`\|\|`, multiline input (quotes, escapes and compound commands spanning lines) | done 2026-12-03 (D-027) except compound commands spanning lines: those need the compound commands themselves (#5), which will use the same multiline reader |
 | 5 | Phase 2: `if`/`while`/`for`/`case`, functions with `return` and `local`, subshells, `cd`, here-documents | open |
 | 6 | Phase 2: signals (`trap`, Ctrl-C at the prompt) and job control (`&`, `jobs`, `fg`, `bg`, Ctrl-Z) | open |
 | 7 | POSIX subset table and deviations list in SLOPSH.md, each row tied to a test (criterion 4) | open |

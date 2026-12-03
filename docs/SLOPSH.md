@@ -247,11 +247,11 @@ written unquoted in the script act (`slopsh/glob.c`). See
 for scope and [D-027](DECISIONS.md#d-027--slopsh-command-substitution-globbing-and-multiline-input)
 for the design choices.
 
-`make slopsh-test` has 43 host tests; the 12 new ones cover glob wildcards,
+`make slopsh-test` has 44 host tests; the 13 new ones cover glob wildcards,
 brackets, classes, hidden names, ordering, absolute and multi-directory
-patterns, no-match, quoting, the 4,096-argument limit and unreadable
-directories; command substitution output, nesting to the 16-level limit,
-status rules, isolation, NUL and oversized output, and syntax errors in a
+patterns, no-match, quoting, the 4,096-argument limit, unreadable
+directories and a 2,000-component pattern under a 1 MiB stack; command substitution output, nesting to the 16-level limit,
+status rules (including an empty body), isolation, NUL and oversized output, and syntax errors in a
 body; `&&`/`||` precedence, statuses and syntax errors; quotes, escapes and
 operators spanning lines, error line/column, the 65,536-byte command limit and
 the `> ` continuation prompt on a pseudo-terminal. The QEMU self-test runs a

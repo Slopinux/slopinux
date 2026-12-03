@@ -13,7 +13,7 @@
  * was quoted or came from an expansion.
  */
 
-enum { NAME_MAX_BYTES = 255, PATH_BYTES = 4096 };
+enum { PATH_BYTES = 4096 };
 
 struct glob {
     struct sh_space *space;
@@ -150,6 +150,16 @@ static size_t unescape(const char *component, char *out)
     return length;
 }
 
+static size_t unescaped_length(const char *component)
+{
+    size_t length = 0;
+    for (; *component != '\0'; component++, length++) {
+        if (*component == '\\' && component[1] != '\0')
+            component++;
+    }
+    return length;
+}
+
 static void add_match(struct glob *glob, size_t length)
 {
     struct sh_space *space = glob->space;
@@ -182,71 +192,77 @@ static void add_if_exists(struct glob *glob, size_t length)
         add_match(glob, length);
 }
 
-/* path[0..length) is a directory prefix, empty or ending in '/'. */
-static void walk(struct glob *glob, size_t length, const char *pattern)
+/*
+ * path[0..length) is a directory prefix, empty or ending in '/'. Each component
+ * is matched in place: its terminating '/' is replaced by NUL while it is used.
+ * Literal components are appended in a loop, so only wildcard components
+ * recurse, and frames hold no buffers.
+ */
+static void walk(struct glob *glob, size_t length, char *pattern)
 {
-    char component[2 * NAME_MAX_BYTES + 2];
-    const char *end = pattern;
-
-    if (*pattern == '\0') {            /* a pattern ending in '/' */
-        add_if_exists(glob, length);
-        return;
-    }
-    while (*end != '\0' && *end != '/') {
-        if (*end == '\\' && end[1] != '\0')
-            end++;
-        end++;
-    }
-    size_t component_length = (size_t)(end - pattern);
-    if (component_length >= sizeof component)
-        return;                        /* longer than any file name */
-    memcpy(component, pattern, component_length);
-    component[component_length] = '\0';
-    const char *rest = end;
-    while (*rest == '/')
-        rest++;
-    size_t slashes = (size_t)(rest - end);
-
-    if (!has_wildcard(component)) {
-        char literal[sizeof component];
-        size_t literal_length = unescape(component, literal);
-        if (length + literal_length + slashes >= sizeof glob->path)
-            return;
-        memcpy(glob->path + length, literal, literal_length);
-        length += literal_length;
-        if (*end == '\0') {
+    for (;;) {
+        if (*pattern == '\0') {        /* a pattern ending in '/' */
             add_if_exists(glob, length);
-        } else {
-            memset(glob->path + length, '/', slashes);
-            walk(glob, length + slashes, rest);
+            return;
         }
+        char *end = pattern;
+        while (*end != '\0' && *end != '/') {
+            if (*end == '\\' && end[1] != '\0')
+                end++;
+            end++;
+        }
+        char *rest = end;
+        while (*rest == '/')
+            rest++;
+        size_t slashes = (size_t)(rest - end);
+        char separator = *end;
+        *end = '\0';
+
+        if (!has_wildcard(pattern)) {
+            size_t literal_length = unescaped_length(pattern);
+            if (length + literal_length + slashes >= sizeof glob->path) {
+                *end = separator;
+                return;
+            }
+            length += unescape(pattern, glob->path + length);
+            *end = separator;
+            if (separator == '\0') {
+                add_if_exists(glob, length);
+                return;
+            }
+            memset(glob->path + length, '/', slashes);
+            length += slashes;
+            pattern = rest;
+            continue;
+        }
+
+        glob->path[length] = '\0';
+        DIR *directory = opendir(length == 0 ? "." : glob->path);
+        if (directory != NULL) {
+            int explicit_dot = pattern[0] == '.' || (pattern[0] == '\\' && pattern[1] == '.');
+            struct dirent *entry;
+            while (!glob->failed && (entry = readdir(directory)) != NULL) {
+                const char *name = entry->d_name;
+                if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+                    continue;
+                if ((name[0] == '.' && !explicit_dot) || !sh_match(pattern, name))
+                    continue;
+                size_t name_length = strlen(name);
+                if (length + name_length + slashes >= sizeof glob->path)
+                    continue;
+                memcpy(glob->path + length, name, name_length);
+                if (separator == '\0') {
+                    add_match(glob, length + name_length);
+                } else {
+                    memset(glob->path + length + name_length, '/', slashes);
+                    walk(glob, length + name_length + slashes, rest);
+                }
+            }
+            (void)closedir(directory);  /* unreadable or missing: no matches */
+        }
+        *end = separator;
         return;
     }
-
-    glob->path[length] = '\0';
-    DIR *directory = opendir(length == 0 ? "." : glob->path);
-    if (directory == NULL)
-        return;                        /* unreadable or missing: no matches */
-    int explicit_dot = component[0] == '.' || (component[0] == '\\' && component[1] == '.');
-    struct dirent *entry;
-    while (!glob->failed && (entry = readdir(directory)) != NULL) {
-        const char *name = entry->d_name;
-        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
-            continue;
-        if ((name[0] == '.' && !explicit_dot) || !sh_match(component, name))
-            continue;
-        size_t name_length = strlen(name);
-        if (length + name_length + slashes >= sizeof glob->path)
-            continue;
-        memcpy(glob->path + length, name, name_length);
-        if (*end == '\0') {
-            add_match(glob, length + name_length);
-        } else {
-            memset(glob->path + length + name_length, '/', slashes);
-            walk(glob, length + name_length + slashes, rest);
-        }
-    }
-    (void)closedir(directory);
 }
 
 static void sort(char **items, size_t count)
@@ -261,7 +277,7 @@ static void sort(char **items, size_t count)
 }
 
 /* Appends the sorted matches to argv; returns their number, or -1 after a diagnostic. */
-int sh_glob(const char *pattern, struct sh_space *space, char **argv, size_t *argc,
+int sh_glob(char *pattern, struct sh_space *space, char **argv, size_t *argc,
             size_t capacity)
 {
     static struct glob glob;

@@ -32,6 +32,9 @@ static int run_body(const struct sh_state *parent, const char *inner)
         (void)fprintf(stderr, "slopsh: command substitution: %s\n", error.message);
         return 2;
     }
+    /* An empty body (or only comments) runs nothing and succeeds. */
+    if (list->pipeline_count == 0)
+        return 0;
     return sh_execute(&shell, list, child_arguments);
 }
 

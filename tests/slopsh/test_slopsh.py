@@ -397,7 +397,6 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
                      output=b"<g/a.c><g/b.c><g/!.c><g/B.c><g/_.c><g/a.c><g/b.c>")
         self.command("printf '<%s>' g/[[:upper:]_].c g/[[:alpha:]][[:lower:]].c",
                      output=b"<g/B.c><g/_.c><g/ab.c>")
-        self.command("""printf '<%s>' g/["!"a].c g/[a""")
         self.command("""printf '<%s>' g/["!"a].c g/[a""", output=b"<g/!.c><g/a.c><g/[a>")
         self.command("printf '<%s>' g/*/*.c g/d/* g/*/", output=b"<g/d/g.c><g/d/e><g/d/g.c><g/d/h><g/d/>")
         self.command(f"printf '<%s>' {self.work}/g/a*.c",
@@ -420,6 +419,21 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
         self.make_files("g", "a.c")
         self.command("printf '<%s>' g/*.h g/missing/*.c g/[z] '' g/a.c/*",
                      output=b"<g/*.h><g/missing/*.c><g/[z]><><g/a.c/*>")
+
+    def test_glob_deep_pattern_with_a_small_stack(self):
+        # Regression (PR #24 review): one recursive call per path component
+        # overflowed a 1 MiB stack for a ~2,000-component pattern.
+        self.make_files("g", "d/")
+
+        def small_stack():
+            resource.setrlimit(resource.RLIMIT_STACK, (1 << 20, 1 << 20))
+
+        pattern = "*/" + "a/" * 2040 + "*"
+        result = subprocess.run([SHELL, "-c", f"printf '%s' {pattern}"], cwd=self.work,
+                                env=self.env, capture_output=True, preexec_fn=small_stack,
+                                timeout=5)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, pattern.encode(), b""))
 
     def test_glob_errors(self):
         root = self.make_files("many", *(f"{i:05}" for i in range(4097)))
@@ -445,7 +459,7 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
         self.command("""printf '<%s>' "$(x=inner; printf '%s' "$x")" "$x" "$(cat)" """,
                      data=b"from stdin\n", output=b"<inner><><from stdin>")
         self.command("""printf %s "$(printf out; printf err >&2)" >"$(printf target)" """,
-                     output=b"", diagnostic=None if False else b"err")
+                     output=b"", diagnostic=b"err")
         self.assertEqual((self.work / "target").read_bytes(), b"out")
 
     def test_command_substitution_statuses(self):
@@ -457,6 +471,12 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
         self.command("printf '<%s>' \"$(unknown-command)\"", output=b"<>",
                      diagnostic=b"unknown-command:")
         self.command("printf '<%s>' \"$(exit 2; printf not-reached)\"", output=b"<>")
+        # Regression (PR #24 review): an empty body kept the previous status.
+        self.command("cat missing; x=$(); printf %s \"$?\"", output=b"0", diagnostic=b"missing")
+        self.command("cat missing; x=$(  # only a comment\n); printf %s \"$?\"", output=b"0",
+                     diagnostic=b"missing")
+        self.command("cat missing; printf %s \"$(printf '%s' \"$?\")\"", output=b"1",
+                     diagnostic=b"missing")
 
     def test_command_substitution_errors(self):
         (self.work / "nul").write_bytes(b"a\0b")

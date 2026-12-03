@@ -921,7 +921,9 @@ one and mark the old one `Superseded by D-NNN`.
     an error, so POSIX-style scripts keep working. `.` and `..` are never results,
     even for `.*`, so `rm -r .*` cannot reach the parent directory. Matching is
     byte-wise (no locale). Results are sorted by full path in byte order (insertion
-    sort; at most 4,096 arguments per command). Assignment values and redirection
+    sort; at most 4,096 arguments per command). The directory walk loops over
+    literal components and recurses only for wildcard ones, with no per-call
+    buffers, so deep patterns do not exhaust the stack. Assignment values and redirection
     operands are not globbed, which POSIX permits and avoids ambiguous redirects.
   - **`&&`/`||`:** a connector on each pipeline in the flat AST; equal precedence,
     left to right.
