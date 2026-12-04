@@ -68,11 +68,20 @@ forked privilege-drop cases.
 seed `0x6A10`, fed to the passwd, group and shadow parsers in the debug, UBSan and
 default builds (90 s limit per build); 30,000 files parsed in total, no crash, trap or
 timeout. Report in `build/reports/userdb-fuzz-*.txt`.
-**Stage 6 #3:** `make slopuser-test-run` PASS 2026-12-04 — add/delete users and
-groups, lock/unlock, PBKDF2 password set, duplicate and root-deletion refusal, modes
-0644/0644/0600, the 0600 lock file, a read-only database failure with no partial
-entry, and the production binary's non-root refusal. `make analyze` PASS 2026-12-04
-(136 sources).
+**Stage 6 #3:** `make slopuser-test-run` PASS 2026-12-05 — add/delete users and
+groups, lock/unlock, PBKDF2 password set, duplicate names/UIDs/GIDs (including a
+second uid/gid 0), root and primary-group deletion refusal, a held `flock` (a second
+writer blocked until release), modes 0644/0644/0600, the 0600 lock file, a read-only
+database failure with no partial entry, exact 4 KiB line acceptance and over-4 KiB
+rejection, and best-effort rollback after an injected `ENOSPC` on each of the three
+writes for both add and delete. The production binary's non-root refusal checks the
+exact diagnostic. `make libc-test-run` PASS 2026-12-05 also covers the exact 4 KiB
+parser boundary and the 256/257-group list limit. `make check` PASS 2026-12-05
+(host suites; the QEMU runner skipped its cases because
+`/boot/vmlinuz-linux-zen` is absent on this host), and `make analyze` PASS
+2026-12-05 (136 sources). Rollback cannot repair a process kill or power loss between the
+three renames, or a rollback write that itself fails; the home directory is not
+removed (D-051).
 **Stage 6 #5a:** `make slopcrypto-test-run` PASS 2026-12-04 — SHA-256 (empty, `abc`,
 two-block and one-million-`a` vectors), HMAC-SHA256 (RFC 4231 cases 1–4 and 6),
 PBKDF2-HMAC-SHA256 (c=1/2/4096, 40-byte output, embedded NUL and error paths),
@@ -116,9 +125,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | sloppkg | PLANNED | — | everything | — | — | — | Stage 8 |
 | slopcrypto | UNIT-TESTED | SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, `getrandom`, constant-time comparison (Stage 6 #5a); `slopcrypto-test` and its UBSan-trap build pass the ELF audit | Ed25519, package signatures and the rest of the Stage 8 crypto | ok 2026-12-04 (ELF audits) | `slopcrypto-test` vectors: FIPS 180-4 SHA-256 (empty, abc, two-block, one-million-a), RFC 4231 HMAC cases 1-4/6, PBKDF2 c=1/2/4096, 40-byte and embedded-NUL outputs, error paths, getrandom and constant-time compare; normal and UBSan-trap builds; report in `build/reports/slopcrypto-*.txt` | not independently reviewed; PBKDF2 is tuned for correctness, not speed | Stage 6 #5b: use it in login/passwd; Stage 8: signatures |
 | slopnet | PLANNED | — | everything | — | — | — | Stage 9 |
-| slopuser | UNIT-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set; atomic `fsync`+rename writes under `flock`; test binary with `--root` | lock-contention/`ENOSPC` tests | ok 2026-12-04 (ELF audits) | `slopuser-test` host suite: users, groups, password hash, lock/unlock, duplicates, root refusal, modes, read-only `/etc`, non-root production refusal; `make analyze` PASS | test build only for `--root`; no QEMU system test yet | Stage 6 #9 integration (persistent root) |
-| getty/login | SYSTEM-TESTED (RAM initramfs) | `getty` ttyS0 prompt, `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD`, `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048) | persistent-root form (#1/#9), successful-session journal records, login accounting/expiry, independent review | ok 2026-12-05 (ELF audits) | `slopuser-auth-test` 31 file/hash checks; `run-test-login` 35 QEMU checks: unknown, wrong and locked logins, timing >= 1.8 s, no echo, environment, passwd-backed `id`/`whoami`, `pwd`, `/dev/ttyS0`, cross-user and old-password refusal, password change, old/new password, logout, root login, `sloplog -u login` failure records, clean poweroff; report in `build/reports/login-console-*.txt` | test image is RAM-only and its accounts/salts are public test data; no `su`, PAM or session accounting | Stage 6 #9 integration; independent review |
-| passwd | SYSTEM-TESTED (RAM initramfs) | only setuid-root binary, mode 4755; real-uid target selection, old-password re-authentication for non-root, root any-account changes, locked refusal, safe `/etc`/passwd/shadow metadata checks, whole-database validation, `flock`, mode-0600 `O_EXCL` temp, `fsync`+rename+directory `fsync`, privilege drop and ID verification, no external commands (D-048) | lock-contention/`ENOSPC` host cases, independent security review, persistent-root form | ok 2026-12-05 (ELF audit) | `passwd-test` scratch-root suite: setuid refusal, wrong/correct old password, cross-user refusal, root change, locked account, symlink/hard-link/writable/unreadable/corrupt shadow, mode 0600/no temp file, injected `setgroups`/`setgid`/`setuid` failures; QEMU setuid path changes alice's password and logs in with it | test build relaxes only the root-owner check; production successful drop is checked by `auth_check_privileges` but the non-root host suite simulates it; not independently reviewed | Stage 6 #9 integration; security review |
+| slopuser | UNIT-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set; atomic `fsync`+rename writes under `flock`; snapshots and best-effort rollback of multi-file edits; duplicate UID/GID and primary-group protections; test binary with `--root` and write-fault injection | a QEMU system test and a real disk-full run | ok 2026-12-05 (ELF audits) | `slopuser-test` host suite: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` rollback for add and delete, missing-user `passwd`/lock/unlock, exact production non-root diagnostic; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; `make slopuser-test-run`, `make libc-test-run`, `make check` and `make analyze` PASS 2026-12-05 | rollback cannot repair a kill or power loss between renames or a failed restore write, and a created home directory is not removed (D-051); `ENOSPC` is injected, not a full disk; test build only for `--root` | Stage 6 #9 integration (persistent root) |
 
 "Builds" and "Tests" give the result of the last real run with its date, e.g.
 `ok 2026-12-03` or `FAIL 2026-12-03 (see build/reports/…)`, never a guess.

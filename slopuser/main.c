@@ -130,6 +130,10 @@ static int command_passwd(const char *root, int argc, char **argv)
         usage();
         return 2;
     }
+    if (!db_user_exists(root, argv[1])) {
+        fprintf(stderr, "%s: user %s does not exist\n", program, argv[1]);
+        return 1;
+    }
     if (auth_read_password(0, "New password: ", first, sizeof first) != 0 ||
         auth_read_password(0, "Retype new password: ", second, sizeof second)
             != 0) {

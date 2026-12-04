@@ -464,7 +464,7 @@ slopuser: $(SLOPUSER_AUDIT)
 
 slopuser-test: $(SLOPUSER_TEST_AUDIT)
 
-slopuser-test-run: slopuser-test
+slopuser-test-run: slopuser-test $(SLOPUSER_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopuser-test.sh
 
 # Stage 6 #5b: getty, login, the setuid passwd tool and their tests.

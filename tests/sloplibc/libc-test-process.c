@@ -293,8 +293,10 @@ static void test_terminal(void)
            "getpgrp names the group a child leads after setpgid(0, 0)");
 
     /* The QEMU test image (PID 1) has no devpts; pseudo-terminals are host-only. */
-    if (getpid() == 1)
+    if (getpid() == 1) {
+        (void)printf("terminal: SKIP pseudo-terminal checks (PID 1 has no devpts)\n");
         return;
+    }
     pid_t pid = fork();
     if (pid == 0)
         _exit(terminal_child());

@@ -107,9 +107,14 @@ dependency order),
   instrumented sloplibc. `make slopsh-test-ubsan` reruns the whole host suite
   against those binaries (part of `make check`).
 - `make slopuser-test-run` (part of `make check`) — add/delete users and groups,
-  lock/unlock, PBKDF2 password set, duplicate/root/read-only failures, modes and lock
-  file on a scratch `/etc` under `build/`; the production binary must refuse a
-  non-root caller. Report in `build/reports/slopuser-*.txt` (#3).
+  lock/unlock, PBKDF2 password set, duplicate names/UIDs/GIDs (including a second
+  uid/gid 0), root/primary-gid/group-gid-0 deletion refusal, a held-`flock`
+  contention case, exact 4 KiB and over-long database lines, and missing-user
+  `passwd`/lock/unlock failures on a scratch `/etc` under `build/`. The test build's
+  `SLOPUSER_TEST_FAIL_WRITE=N` hook fails the Nth database write with `ENOSPC` once,
+  so the suite can check that add and delete restore every already-replaced file;
+  the production binary must refuse a non-root caller with the exact diagnostic.
+  Report in `build/reports/slopuser-*.txt`, rollback limits in D-051 (#3).
 - `make slopuser-auth-test-run` (part of `make check`) — the D-045 hash format against
   fixed PBKDF2 vectors, malformed iteration/salt/digest fields, the `!`/`*` lock
   convention, a hash round trip with a maximum-length password and the CR/LF/over-long
