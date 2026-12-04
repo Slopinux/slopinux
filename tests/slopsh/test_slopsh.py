@@ -1476,7 +1476,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                 ("printf a 10>f", b"slopsh: -c:1:")):
             with self.subTest(text=text):
                 self.command(text, status=2, output=b"", diagnostic=message)
-        for builtin in ("read x", "umask", "getopts a x", "kill -0 $$"):
+        for builtin in ("kill -0 $$", "type cd", "alias x=y"):
             with self.subTest(builtin=builtin):
                 result = self.run_shell("-c", f"{builtin}; printf %s $?")
                 self.assertEqual(result.stdout, b"127", result)
@@ -1670,7 +1670,7 @@ f 1 2; printf '%s|' "$@"; set -- after; f; printf '%s' "$@" """, "name", "top",
         result = self.run_shell("-c", "b=2 a='x y'; set", env=env)
         self.assertEqual((result.returncode, result.stderr), (0, b""))
         self.assertEqual(result.stdout,
-                         b"INHERITED='parent'\nPATH='" + str(self.work).encode() + b"'\n"
+                         b"INHERITED='parent'\nOPTIND='1'\nPATH='" + str(self.work).encode() + b"'\n"
                          b"QUOTED='it'\\''s'\na='x y'\nb='2'\n")
         # The listing can be read back.
         (self.work / "listing").write_bytes(result.stdout)
@@ -2108,6 +2108,95 @@ case $((2+2)) in 4) printf four;; esac; printf '%s' "${u:-$((5+5))}" >out; cat o
 for n in $((1)) $((2)); do printf $n; done""", output=b"01242 3\nfour1012")
         # $(( always starts arithmetic; $( ( ... ) ) is a command substitution of a subshell.
         self.command("printf '[%s]' \"$( (printf sub) )\"", output=b"[sub]")
+
+    def test_read(self):
+        self.command("""read a b c; printf '[%s]' "$a" "$b" "$c"; read d; printf '[%s]' "$d"
+read e f; printf '[%s]' "$e" "$f"; read -r g h; printf '[%s]' "$g" "$h"; read -d : i; read j
+printf '[%s]' "$i" "$j"; read k; printf '[%s|%s]' "$?" "$k"; read l; printf '[%s|%s]' "$?" "$l" """,
+                     data=b"  one  two three four  \nx\\ y \\\nz\n\t\ta\\\tb\n"
+                          b"p\\ q r\\\nx y:rest\npartial",
+                     output=b"[one][two][three four][x y z][a\tb][][p\\][q r\\][x y][rest]"
+                     b"[1|partial][1|]")
+        # Byte by byte: a later command still reads the rest; NUL bytes are dropped.
+        self.command("read a; cat; printf '[%s]' \"$a\"", data=b"fi\0rst\nsecond\n",
+                     output=b"second\n[first]")
+        # Prefix assignment, redirection and a function's local.
+        self.command("""printf 'from file\\n' >in; read -r v <in; printf '[%s]' "$v"
+f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
+                     data=b"typed\n", output=b"[from file][typed][unset]")
+
+    def test_read_errors(self):
+        for text, message in (("read", b"usage: read"), ("read -x a", b"usage: read"),
+                              ("read -d ab a", b"usage: read"), ("read 1x", b"1x: invalid variable name"),
+                              ("readonly r; read r", b"r: readonly variable"),
+                              ("read a <&-", b"slopsh: read: Bad file descriptor")):
+            with self.subTest(text=text):
+                self.command(f"{text}; printf '%s' \"$?\"", data=b"v\n", output=b"2",
+                             diagnostic=message)
+        session = self.terminal()
+        session.send(b"read x; printf after\n")
+        time.sleep(0.2)
+        session.send(b"\x03")
+        self.assertNotIn(b"after", session.read_until(b"slopsh$ ").split(b"^C")[-1])
+        self.assertIn(b"130|", session.run(b"printf '%s|' $?"))
+
+    def test_umask(self):
+        self.command("""umask 022; umask; umask -S; umask 027; umask; umask -S; umask u=rwx,g=rx,o=
+umask; umask g+w; umask; umask a-x; umask; umask o=u; umask; umask -- 0; umask; umask =; umask
+umask 077; printf x >new""",
+                     output=b"0022\nu=rwx,g=rx,o=rx\n0027\nu=rwx,g=rx,o=\n0027\n0007\n0117\n"
+                            b"0111\n0000\n0777\n")
+        self.assertEqual((self.work / "new").stat().st_mode & 0o777, 0o600)
+
+    def test_umask_errors(self):
+        for text, status, message in (("umask 8", 1, b"umask: 8: invalid mask"),
+                                      ("umask 1000", 1, b"umask: 1000: invalid mask"),
+                                      ("umask x+q", 1, b"umask: x+q: invalid mode"),
+                                      ("umask u", 1, b"umask: u: invalid mode"),
+                                      ("umask 1 2", 2, b"usage: umask"),
+                                      ("umask -x", 2, b"usage: umask")):
+            with self.subTest(text=text):
+                self.command(f"umask 022; {text}; printf '%s|' \"$?\"; umask", output=f"{status}|0022\n".encode(),
+                             diagnostic=message)
+
+    def test_getopts(self):
+        self.command("""printf '%s|' "$OPTIND"
+while getopts ab:f: o; do printf '[%s|%s]' "$o" "${OPTARG-unset}"; done
+printf '{%s}' "$OPTIND"; shift $((OPTIND - 1)); printf '<%s>' "$@" """,
+                     "name", "-a", "-bc", "-f", "file", "arg", "-z",
+                     output=b"1|[a|unset][b|c][f|file]{5}<arg><-z>")
+        self.command("""getopts ab o -a -- -b; printf '%s|' "$o"; getopts ab o -a -- -b
+printf '%s|%s|%s|' "$?" "$o" "$OPTIND"; OPTIND=1; getopts ab o -ba; getopts ab o -ba
+printf '%s%s|' "$o" "$OPTIND"; OPTIND=1; getopts ab o x; printf '%s|%s|%s' "$?" "$o" "$OPTIND" """,
+                     output=b"a|1|?|3|a2|1|?|1")
+        # A leading ':' silences errors and reports them through NAME and OPTARG.
+        self.command("""getopts :a o -z; printf '[%s|%s|%s]' "$?" "$o" "$OPTARG"; OPTIND=1
+getopts :a: o -a; printf '[%s|%s|%s]' "$?" "$o" "$OPTARG" """,
+                     output=b"[0|?|z][0|:|a]")
+
+    def test_getopts_errors(self):
+        self.command("""getopts a o -z; printf '[%s|%s|%s]' "$?" "$o" "${OPTARG-unset}"; OPTIND=1
+getopts a: o -a; printf '[%s|%s]' "$?" "$o" """, output=b"[0|?|unset][0|?]",
+                     diagnostic=b"getopts: illegal option -- z")
+        for text, message in (("getopts a", b"usage: getopts"), ("getopts a 1x", b"invalid variable name"),
+                              ("OPTIND=x; getopts a o -a", b"OPTIND: invalid value"),
+                              ("OPTIND=0; getopts a o -a", b"OPTIND: invalid value"),
+                              ("readonly o; getopts a o -a", b"o: readonly variable")):
+            with self.subTest(text=text):
+                self.command(f"{text}; printf '%s' \"$?\"", output=b"2", diagnostic=message)
+
+    def test_posix_script(self):
+        # The script run in QEMU for criterion 10 (tests/slopsh/posix.sl); here its
+        # #! options are passed by hand. Expected output as in slopinit's selftest.
+        for name in ("grep",):
+            (self.work / name).symlink_to(BOX)
+        result = self.run_shell("-eu", str(ROOT / "tests" / "slopsh" / "posix.sl"),
+                                env=dict(self.env, TMPDIR=str(self.work)))
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        self.assertEqual(result.stdout,
+                         b"2:two words|eval:three|GREETING=prefix|default:5|set-once|"
+                         b"name.tar.gz:/archive/name|2|/home/slop/bin|command|0027|"
+                         b"first+rest of line|a|bvalue|dot-missing|dot|set-eu|\n")
 
     def test_interactive_shell_ignores_sigterm_and_sigquit(self):
         session = self.terminal()

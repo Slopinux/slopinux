@@ -17,16 +17,14 @@ enum line_result {
     LINE_OK, LINE_EOF, LINE_IO_ERROR, LINE_TOO_LONG, LINE_NUL, LINE_INTERRUPTED
 };
 
-enum { INPUT_INTERRUPTED = -2 };
 
 /*
  * At an interactive prompt, waits for input or a signal. Trap actions run while
  * waiting; Ctrl-C (SIGINT) cancels the input. Returns 1 when input is ready, 0 if a
- * trap action ran `exit`, or INPUT_INTERRUPTED.
+ * trap action ran `exit`, or SH_INPUT_INTERRUPTED.
  */
-static int await_input(struct sh_input *input)
+int sh_await_input(struct sh_state *shell, const char *prompt)
 {
-    struct sh_state *shell = input->shell;
     int fd = sh_signals_fd();
     if (fd < 0)
         return 1;
@@ -40,16 +38,16 @@ static int await_input(struct sh_input *input)
         if (events[1].revents != 0) {
             unsigned long received = sh_signals_read();
             if (sh_signals_take_interrupt())
-                return INPUT_INTERRUPTED;
+                return SH_INPUT_INTERRUPTED;
             sh_signals_run_traps(shell);
             if (shell->exiting)
                 return 0;
             if (sh_signals_cancels_input(received))
-                return INPUT_INTERRUPTED;
+                return SH_INPUT_INTERRUPTED;
             /* `set -b`: report a finished job now, then show the prompt again. */
             if (sh_option(SH_OPT_NOTIFY) && sh_signals_child_changed(received) &&
-                sh_jobs_notify(shell, "\n") > 0 && input->prompt != NULL)
-                (void)fputs(input->prompt, stderr);
+                sh_jobs_notify(shell, "\n") > 0 && prompt != NULL)
+                (void)fputs(prompt, stderr);
         }
         if (events[0].revents != 0)
             return 1;
@@ -68,7 +66,7 @@ static int input_byte(struct sh_input *input, unsigned char *byte)
     ssize_t count;
     if (input->fd == 0) {
         if (input->top_level && input->shell->interactive) {
-            int ready = await_input(input);
+            int ready = sh_await_input(input->shell, input->prompt);
             if (ready != 1)
                 return ready;
         }
@@ -98,7 +96,7 @@ static enum line_result read_line(struct sh_input *input, char *line)
     for (;;) {
         unsigned char byte;
         int read_result = input_byte(input, &byte);
-        if (read_result == INPUT_INTERRUPTED)
+        if (read_result == SH_INPUT_INTERRUPTED)
             return LINE_INTERRUPTED;
         if (read_result < 0)
             return LINE_IO_ERROR;

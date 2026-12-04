@@ -73,6 +73,7 @@ def main():
         ".", "init", "bin", "dev", "etc", "proc", "run", "sys", "tmp",
         "bin/slopctl", "bin/sloplogd", "bin/sloplog", "bin/slopbox",
         "bin/slopinit-selftest", "bin/slopinit-test-service", "bin/slopsh", "bin/slopsh-smoke",
+        "bin/slopsh-posix",
         "etc/slop", "etc/slop/services",
         "etc/slop/services/available", "etc/slop/services/enabled",
         "dev/console",
@@ -94,7 +95,7 @@ def main():
     check("tmp is world-writable", entries.get("tmp", {}).get("mode") == "41777")
     for name in ("bin/slopctl", "bin/sloplogd", "bin/sloplog", "bin/slopbox",
                  "bin/slopinit-selftest", "bin/slopinit-test-service", "bin/slopsh",
-                 "bin/slopsh-smoke"):
+                 "bin/slopsh-smoke", "bin/slopsh-posix"):
         check(f"{name} is executable", entries.get(name, {}).get("mode") == "100755")
     for command in commands:
         name = f"bin/{command}"

@@ -152,10 +152,10 @@ SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
                $(OBJ)/slopsh/test.o $(OBJ)/slopsh/signals.o $(OBJ)/slopsh/jobs.o \
                $(OBJ)/slopsh/command.o $(OBJ)/slopsh/input.o $(OBJ)/slopsh/script.o \
                $(OBJ)/slopsh/options.o $(OBJ)/slopsh/param.o $(OBJ)/slopsh/tilde.o \
-               $(OBJ)/slopsh/arith.o
+               $(OBJ)/slopsh/arith.o $(OBJ)/slopsh/utilities.o
 SLOPSH       := $(BIN)/slopsh
 SLOPSH_AUDIT := $(BUILD)/.audit-slopsh
-SLOPSH_SMOKE := tests/slopsh/smoke.sl
+SLOPSH_SMOKE := tests/slopsh/smoke.sl tests/slopsh/posix.sl
 SLOPSH_FAULT_TEST := $(BIN)/slopsh-fault-test
 SLOPSH_FAULT_OBJ := $(OBJ)/tests/slopsh/fd-faults.o
 SLOPSH_FAULT_AUDIT := $(BUILD)/.audit-slopsh-fault-test

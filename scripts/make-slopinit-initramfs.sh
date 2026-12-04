@@ -64,6 +64,7 @@ for file in slopctl sloplogd sloplog slopbox slopsh slopinit-selftest slopinit-t
     cp "$bin/$file" "$rootfs/bin/$file"
 done
 cp tests/slopsh/smoke.sl "$rootfs/bin/slopsh-smoke"
+cp tests/slopsh/posix.sl "$rootfs/bin/slopsh-posix"
 for command in cat chmod chown cp date df dmesg echo env find grep head id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch umount uname wc whoami; do
     ln -s slopbox "$rootfs/bin/$command"
 done

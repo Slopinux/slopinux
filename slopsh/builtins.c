@@ -9,9 +9,10 @@
 /*
  * Special builtins (POSIX XCU 2.14) are found before functions; a redirection
  * error on one stops a non-interactive shell. `cd`, `local`, `true`, `false`,
- * `test` and `[` (D-029), `jobs`, `fg`, `bg` and `wait` (D-030) and `command`
- * (D-034) are regular builtins, found after functions. `exec` and `command` are
- * run by eval.c, which owns the descriptors and prefix assignments they change.
+ * `test` and `[` (D-029), `jobs`, `fg`, `bg` and `wait` (D-030), `command`
+ * (D-034), and `read`, `umask` and `getopts` (D-039) are regular builtins, found
+ * after functions. `exec` and `command` are run by eval.c, which owns the
+ * descriptors and prefix assignments they change.
  */
 
 static int change_variable(struct sh_state *shell, char *arg, int exported, int unset)
@@ -184,7 +185,8 @@ static const struct {
     {"set", SH_SPECIAL_BUILTIN}, {"shift", SH_SPECIAL_BUILTIN},
     {"eval", SH_SPECIAL_BUILTIN}, {".", SH_SPECIAL_BUILTIN},
     {"times", SH_SPECIAL_BUILTIN},
-    {"command", SH_REGULAR_BUILTIN},
+    {"command", SH_REGULAR_BUILTIN}, {"read", SH_REGULAR_BUILTIN},
+    {"umask", SH_REGULAR_BUILTIN}, {"getopts", SH_REGULAR_BUILTIN},
     {"cd", SH_REGULAR_BUILTIN}, {"jobs", SH_REGULAR_BUILTIN}, {"fg", SH_REGULAR_BUILTIN},
     {"bg", SH_REGULAR_BUILTIN}, {"wait", SH_REGULAR_BUILTIN},
     {"local", SH_REGULAR_BUILTIN}, {"true", SH_REGULAR_BUILTIN},
@@ -234,6 +236,12 @@ int sh_builtin(struct sh_state *shell, char **argv, int *status)
         *status = sh_dot(shell, argv);
     else if (strcmp(name, "times") == 0)
         *status = sh_times(argv);
+    else if (strcmp(name, "read") == 0)
+        *status = sh_read(shell, argv);
+    else if (strcmp(name, "umask") == 0)
+        *status = sh_umask(argv);
+    else if (strcmp(name, "getopts") == 0)
+        *status = sh_getopts(shell, argv);
     else if (strcmp(name, "jobs") == 0)
         *status = sh_jobs(shell, argv);
     else if (strcmp(name, "fg") == 0)
