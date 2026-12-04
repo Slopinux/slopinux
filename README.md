@@ -22,8 +22,10 @@ the exact maths basics and transcendental maths below 1 ulp in `float`, `double`
 (`sloplogd`, `sloplog`), `slopbox` and `slopsh`. `make run` boots slopinit as PID 1 in
 QEMU and opens the Slopsh prompt on the serial console. slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
-`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot` and
-`sloplog [-u NAME] [-n N] [-f]`. `slopbox` provides the core utilities
+`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot` and a
+disk-backed journal queried with `sloplog [-u NAME] [-i IDENT] [-n N] [-f]`
+(`/var/log/slop/`, checksummed and rotated; `/dev/log` carries kernel credentials).
+`slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
 uname date env id whoami find grep sort ps kill df mount umount dmesg`) in one audited
 multi-call binary. [Slopsh](docs/SLOPSH.md) runs scripts, text pipelines and ordered
@@ -40,8 +42,8 @@ Requires an x86_64 Linux host with GCC, GNU binutils, make, Python 3, cpio (for
 make check-env   # verify the build host; name every missing required tool
 make             # build and audit every runtime binary
 make check       # host tests (incl. debug allocator, UBSan traps, slopinit units,
-                 # sloplogd, slopbox, slopsh), static analysis, initramfs contents,
-                 # audit, reproducibility
+                 # sloplogd/journal-test, slopbox, slopsh), static analysis, initramfs
+                 # contents, audit, reproducibility
 make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
 make run         # boot to the Slopsh prompt in QEMU; quit with `slopctl poweroff` or Ctrl-A X
 make run-slopsh  # alias for make run

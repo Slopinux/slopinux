@@ -40,8 +40,8 @@ Sequence: firmware → bootloader → kernel → `/init` (PID 1, slopinit) → m
 `make run` (also `make run-slopsh`) boots an image whose `shell`
 unit (`console = interactive`, D-025) gives a Slopsh prompt on the console; login comes
 in Stage 6.
-`slopctl` controls services and shutdown at runtime; `sloplog` queries the volatile
-journal.
+`slopctl` controls services and shutdown at runtime; `sloplog` queries the persistent
+journal under `/var/log/slop/` (D-048).
 
 ## 3. Kernel
 
@@ -156,17 +156,32 @@ Common conventions every component follows. Expanded as components appear.
 - **Environment:** `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, `PWD` set by slopinit/login.
 - **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
   `#` comments. Target: one documented parser in sloplibc used by every component. Not
-  built yet; slopinit parses its unit files (`slopinit/service.c`) and Slopsh reads
-  per-user editor preferences from `$HOME/.slopsh.conf` (D-042).
+  built yet; slopinit parses its unit files (`slopinit/service.c`), Slopsh reads
+  per-user editor preferences from `$HOME/.slopsh.conf` (D-042), and `sloplogd` has a
+  temporary local parser for `/etc/slop/sloplog.conf` (D-048) that Stage 6 #6 must
+  replace.
 - **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
-  timestamp, pid, service name and stream. `sloplog` queries `/run/slop/logq.sock` and
-  supports service filtering, the last N records and follow mode. `sloplogd` is an
-  ordinary service; if it is absent or dies, PID 1 never blocks: it queues up to 64 KiB
-  of records, drops and counts the rest, and still echoes the output of `console = yes`
-  units to the console. The journal is volatile until Stage 6 #7 adds the persistent
-  store on the ext4 root (D-045, D-046); until then it is the in-memory ring.
+  timestamp, pid, service name and stream. `sloplogd` writes checksummed records to
+  `/var/log/slop/journal.log` (mode 0600), `fsync`s every record, rotates at
+  `max_file_size` (default 1 MiB) keeping `keep_files` files (default 4), and recovers a
+  truncated or corrupt tail by cutting the active file back to the last valid record
+  (D-048). `sloplog` queries `/run/slop/logq.sock` and supports service filtering, `/dev/log`
+  ident filtering, the last N records and follow mode; records written before a daemon
+  restart or (on a persistent root) a reboot remain queryable.
+  `/dev/log` is a Unix datagram socket owned root:root mode 0666. Its datagram format is
+  `ident\nmessage`; sloplogd enables `SO_PASSCRED`, records the kernel-supplied uid/gid
+  and a sanitized ident, rejects datagrams over 4 KiB, and rate-limits per uid (default
+  100/s, burst 200). The ident is never a managed service name: only `/run/slop/log.sock`
+  (mode 0600, PID 1 forwarding and the fixed `login` writer) can set one. An ident that
+  matches a managed name is counted as a spoofing attempt and stored only as an ident.
+  `sloplogd` is an ordinary service; if it is absent or dies, PID 1 never blocks: it
+  queues up to 64 KiB of records, drops and counts the rest, and still echoes the output
+  of `console = yes` units to the console. `/etc/slop/sloplog.conf` holds the limits
+  through a small temporary parser (`max_file_size`, `keep_files`, `rate`, `burst`);
+  Stage 6 #6 replaces it with the shared parser. Persistent files depend on the Stage 6
+  root image (D-045, D-046); the initramfs keeps them only until poweroff.
 - **Process conventions:** programs never assume fds 0–2 are open (slopinit guarantees them
   for its children; others check). Children inherit only intended fds (`O_CLOEXEC` by
   default). `SIGTERM` means clean shutdown; `SIGHUP` means reload config for daemons.
@@ -230,7 +245,7 @@ Common conventions every component follows. Expanded as components appear.
                         owned by the unit's uid/gid)
 /tmp            tmpfs
 /var/lib/slop/  persistent state (package database, …)
-/var/log/slop/  persistent journal files (0600, Stage 6 #7)
+/var/log/slop/  persistent journal: journal.log plus journal.log.N (0600, Stage 6 #7)
 /var/log        logs
 /home  /root    user homes
 ```
@@ -257,7 +272,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopinit-initramfs-test` | Inspect the Stage 3 archive: entries, modes, device, symlinks | 3 |
 | `make slopinit-nolog-initramfs` / `run-test-slopinit-nolog` | Boot without `sloplogd`: missing-logger restart loop, journal-queue overflow, control socket and `sloplog` failure | 3 |
 | `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
-| `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal | 3 |
+| `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal; includes the audited `journal-test` record/recovery/rotation suite | 3, 6 |
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
@@ -335,10 +350,15 @@ compares every runtime/test binary and all nine initramfs archives byte for byte
   service-facing datagram socket (Stage 6 #7), owned root:root mode 0666: `sloplogd`
   reads `SCM_CREDENTIALS` with `SO_PASSCRED`, records the kernel-supplied uid/gid and a
   sanitized self-declared ident, rejects records over 4 KiB and rate-limits per uid
-  (default 100/s, burst 200). The ident is not a managed service name: only the
-  root-only `/run/slop/log.sock` (PID 1 forwarding and the fixed `login` writer) can
-  assign one, so a local sender cannot make a record appear to come from `sloplogd` or
-  another unit. The enabled-unit symlink is
+  (default 100/s, burst 200; token bucket, at most 64 tracked uids). The ident is not a
+  managed service name: only the root-only `/run/slop/log.sock` (PID 1 forwarding and the
+  fixed `login` writer) can assign one, so a local sender cannot make a record appear to
+  come from `sloplogd` or another unit. An ident equal to a managed name already seen
+  since startup increments the spoof counter but is still stored only as an ident. The
+  journal directory `/var/log/slop` and the active `journal.log` are root-only (file mode
+  0600); records carry a CRC32C integrity checksum, not authentication. Disk-write and
+  `fsync` failures truncate the torn record, increment `disk_drops`, and never stop the
+  daemon or PID 1. The enabled-unit symlink is
   validated to point at `../available/<name>.conf`; a wrong target is reported and does
   not enable the unit. Unit files are trusted root-owned input for now; the package
   manager will own them in Stage 8.

@@ -58,7 +58,7 @@ and honest about what works.
 |---|---|---|
 | sloplibc | Syscall layer, memory, strings, stdio, malloc, env, errno, time, ctype, maths (exact basics; transcendental functions in three types, D-018) | Clearly marks implemented / partial / unsupported functions. No claim of POSIX/ISO C compliance without tests. |
 | slopinit | PID 1 | Mounts, env, service supervision, control socket, orphan reaping, signals, shutdown/reboot |
-| sloplog | Journal | `sloplogd` in-memory ring and `sloplog` query client; persistent files and `/dev/log` in Stage 6 #7 |
+| sloplog | Journal | `sloplogd` persistent checksummed files under `/var/log/slop/`, rotating with `keep_files`, plus the `sloplog` query client and credential-checked `/dev/log` (D-048) |
 | slopbox | Core utilities | Implemented: ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc uname date env id whoami find grep sort ps kill df mount umount dmesg. Narrow command subsets are recorded in D-022. |
 | [Slopsh](SLOPSH.md) | Shell | Unix and structured pipelines, redirection, environment, jobs, builtins, history, signals, scripts |
 | sloppkg | Package manager | `.slpkg` format, metadata, versions, dependencies, manifests, repositories, building |

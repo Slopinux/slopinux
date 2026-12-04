@@ -1612,3 +1612,95 @@ one and mark the old one `Superseded by D-NNN`.
   sloplibc. The 1 MiB/4 KiB/256 limits are documented here and in the headers; raising
   one needs a new entry. The #2c suite generates 10,000 deterministic files and feeds
   each to all three parsers in the debug, UBSan-trap and default builds.
+
+## D-048 — Persistent journal format, `/dev/log` credentials and rate limiting
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #7). Supersedes the
+  in-memory-ring journal sentence of D-019. Reboot-persistence evidence waits for the
+  ext4 root from #1/#9 (D-045, D-046); this branch verifies daemon restart and on-disk
+  recovery.
+- **Problem:** Stage 3's journal was a 512-entry in-memory ring. Stage 6 #7 requires
+  checksummed records on disk with `fsync`, recovery from a truncated or corrupt tail,
+  size rotation, a credential-checked `/dev/log`, per-uid rate limiting, and queries for
+  records written before a restart. Stage 6 #6's shared configuration parser does not
+  exist yet, so the journal limits need a temporary documented parser.
+- **Options:**
+  - Storage: one append-only file per journal generation with rotation, a sqlite-like
+    file, or an external log library. Chosen: append-only files with an original fixed
+    record format; no external library is permitted.
+  - Checksum: SHA-256 from the new slopcrypto library, CRC32C, or a hand-written sum.
+    Chosen: CRC32C (Castagnoli), because it detects torn or corrupted records cheaply and
+    sloplogd does not need the crypto library. It is an integrity check, not
+    authentication; the journal directory is root-only.
+  - `/dev/log` ident: trust the self-declared ident as a service name, drop it, or keep it
+    separate from managed names. Chosen: keep it only as an untrusted ident with
+    kernel-supplied uid/gid; a `service=` query never matches a `/dev/log` record.
+  - Rate limit: drop all `/dev/log` traffic, use a fixed window, or a token bucket.
+    Chosen: token bucket per uid (default 100/s, burst 200) with a bounded table.
+  - Configuration: wait for #6, or add a temporary local parser. Chosen: a small local
+    `key = value` parser, documented as temporary; #6 must replace it.
+- **Choices:**
+  - Files live in `/var/log/slop/` (directory created if needed) as `journal.log` plus
+    `journal.log.1` … `journal.log.(keep_files-1)`, newest first. `keep_files` counts the
+    active file and the rotated files, so the default 4 keeps at most four files. Each
+    record is written with one `write(2)` and `fsync(2)`; the active file is mode 0600.
+  - Record format: 48-byte little-endian header (magic `SLOPJNL1`, total length, CRC32C of
+    bytes 16..total-1, sequence, realtime nanoseconds, pid, uid, gid, origin, stream,
+    service length, ident length) followed by service, ident and payload bytes. A record
+    is at most 4,270 bytes. A reader stops at the first invalid/truncated record; startup
+    truncates the active file at that boundary. Rotated files are not rewritten.
+  - Sequence numbers continue across restarts by scanning every kept file for the largest
+    sequence. Rotation drops the oldest file; records in the kept files stay queryable in
+    sequence order. `max_file_size` defaults to 1 MiB and is the threshold before appending
+    a record; a single record larger than the configured size is written after rotating,
+    so the file may exceed the limit by that record.
+  - Managed records still come only from `/run/slop/log.sock` (mode 0600): PID 1 forwarding
+    and the fixed `login` writer. They store the service name, PID 1's uid/gid and the
+    stream.
+  - `/dev/log` is a Unix datagram socket owned root:root mode 0666. sloplogd enables
+    `SO_PASSCRED` and reads `SCM_CREDENTIALS`; it records the kernel uid/gid (and pid) and
+    a sanitized first-line ident. The datagram format is `ident\nmessage`; the ident is at
+    most 63 bytes and bytes outside `[A-Za-z0-9._-]` become `_`. Datagrams over 4096
+    bytes, datagrams without a newline, and datagrams without credentials are rejected and
+    counted. An ident equal to a managed service name seen since startup is counted as a
+    spoofing attempt but is still stored only as an ident, never as a service.
+  - The rate limiter is a per-uid token bucket with `rate` records/s and `burst` tokens
+    (defaults 100 and 200), capped at 64 tracked uids. A new uid starts with a full burst.
+  - A write or `fsync` failure truncates the active file back to the last complete record,
+    increments `disk_drops`, and leaves sloplogd running. A subsequent record may succeed.
+  - The query protocol gained uid, gid, origin, service and ident fields, an `ident=`
+    filter for `/dev/log` records, and cumulative END counters for disk drops, oversized
+    datagrams, rate-limited senders, spoofed idents, missing credentials and malformed
+    datagrams. `sloplog` prints a counter change on stderr and gained `-i IDENT`; `-u`
+    still filters managed services.
+  - `/etc/slop/sloplog.conf` is the temporary parser: `key = value`, `#` comments,
+    `max_file_size`, `keep_files`, `rate`, `burst`. The values default to
+    1,048,576 bytes, 4, 100 and 200. A line that is malformed or out of range is reported
+    as `file:line` and ignored; a missing file keeps the defaults. A root-owned config must
+    be a regular file without group/other write permission; otherwise it is ignored with a
+    diagnostic. #6 replaces this parser and must keep the format and diagnostics.
+  - sloplibc gained `setsockopt`, `recvmsg`, the `struct msghdr`/`cmsghdr`/`ucred` and
+    `CMSG_*` definitions, and `ftruncate`; `fsync`/`fdatasync` already existed.
+- **Why:** The fixed record format is small enough to audit, has an explicit bound for
+  every field, and can be scanned with one record of memory. Keeping `/dev/log`
+  identifiers out of the service namespace preserves the Stage 3 trust boundary: only the
+  root-only socket can assign a managed service name. The token bucket is the smallest
+  design that satisfies both a sustained rate and a burst, and the counters make every
+  drop visible instead of silent.
+- **Consequences:** The journal uses at most about `max_file_size * keep_files` bytes by
+  default (4 MiB) and loses old records by rotation. Counters and the rate-limit table are
+  volatile across a daemon restart. `/dev/log` has no priority field, no `openlog` API and
+  no kernel-log capture; those remain future work. The local config parser is not shared
+  yet; #6 must migrate slopinit and this file to one parser. Reboot persistence depends on
+  #1's ext4 root and is exercised by #9's two-boot integration suite, not by this branch;
+  host and QEMU tests verify restart, recovery, rotation, filters and `/dev/log`.
+- **Evidence:** `make check` PASS 2026-12-04T23:19Z (UTC), including `journal-test`
+  (record format, CRC32C, recovery, rotation, injected `ENOSPC`/`EIO`), `sloplog-test`
+  (45 checks: filters, tail, follow, restart, truncated tail, `/dev/log` credentials,
+  sanitization, spoofing, oversized datagrams, rate limiting, configured rotation,
+  write-failure accounting, malformed config diagnostics) and `make analyze` (139
+  sources). `make run-tests
+  KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` PASS 2026-12-04T23:12Z; every
+  slopinit image checks `/dev/log` mode/ownership, the 0600 journal file, a `/dev/log`
+  record with uid/gid, and its survival across a sloplogd restart. Reports are under
+  `build/reports/` and `build/logs/`.

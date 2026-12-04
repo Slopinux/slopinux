@@ -38,8 +38,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   libraries, a UBSan library in every UBSan binary's linker map, and no sanitizer runtime
   symbol. Stage 3 adds `slopinit-test-run` (unit parser including `console = interactive`,
 dependency order),
-  `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
-  record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
+  `sloplog-test` (journal daemon/client on the host, now including `journal-test`),
+  `logfwd-test` (partial journal record drop count), `slopinit-initramfs-test` (entries,
+  modes, symlinks,
   `/dev/console`) and `mkcpio-test` (the newc writer). Stage 4 adds `slopbox-test`
   (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
@@ -63,12 +64,17 @@ dependency order),
   `libc-test-identity.c` (the identity, supplementary-group and terminal helpers).
   #2a and #2b are implemented in 2026-12-04 and run in all four host builds and the
   default/UBSan builds in QEMU. The userdb fuzz suite (#2c) is implemented in
-  2026-12-04; a shared-config parser fuzz suite and a journal-record fuzz suite follow. The
-  PBKDF2/SHA-256/HMAC code from Stage 6 #5a is checked against NIST CAVP SHA-256 vectors
-  (the FIPS 180-4 algorithm), RFC 4231 and NIST CAVP PBKDF2-HMAC-SHA256 vectors; #5a is
-  implemented in 2026-12-04. `make run-test-stage6-system` is the planned two-boot
-  integration suite (two users, per-user service, persistent journal, `id`/`whoami`);
-  it joins `make run-tests` with the #1 disk probe.
+  2026-12-04; a shared-config parser fuzz suite follows with #6. Stage 6 #7 adds
+  `journal-test` (record format and CRC32C, truncated and corrupt tails, rotation,
+  injected `ENOSPC`/`EIO` write failures) and extends `sloplog-test` to 45 checks
+  (filters, tail, follow, daemon restart, on-disk records, `/dev/log` kernel credentials,
+  ident sanitization, spoofing, oversized datagrams, per-uid rate limiting, write-failure
+  accounting and config diagnostics). The PBKDF2/SHA-256/HMAC code from Stage 6 #5a is
+  checked against NIST CAVP SHA-256 vectors (the FIPS 180-4 algorithm), RFC 4231 and NIST
+  CAVP PBKDF2-HMAC-SHA256 vectors; #5a is implemented in 2026-12-04. `make
+  run-test-stage6-system` is the planned two-boot integration suite (two users, per-user
+  service, persistent journal, `id`/`whoami`); it joins `make run-tests` with the #1 disk
+  probe and is where reboot-persistence is proven.
 - Generated expected-value tables (`tests/sloplibc/*-cases.h`) hold data produced once
   from the host's glibc and cross-checked where a second oracle exists. Only the data is
   committed; each file's header says how it was made. The Stage 2 #8 maths table
@@ -131,7 +137,10 @@ dependency order),
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
   orphan, stop-timeout, oneshot start-timeout, busy-output drain and poweroff checks,
   plus the Slopsh `-c`, kernel shebang and text pipeline tests against real
-  Slopbox commands.
+  Slopbox commands. The journal part checks the 0600 on-disk journal, `/dev/log` mode
+  0666 and root:root ownership, a datagram's kernel uid/gid and sanitized ident, and
+  that both a `/dev/log` record and a managed record survive a deliberately terminated
+  and PID-1-restarted `sloplogd` (Stage 6 #7).
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
   `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending; `scripts/run-qemu.sh`
   accepts `EXPECT=poweroff|reboot` and records it in the report.
