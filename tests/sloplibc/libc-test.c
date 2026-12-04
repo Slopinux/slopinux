@@ -459,6 +459,7 @@ int main(int argc, char **argv, char **envp)
     test_signals();
     test_sockets();
     test_filesystem();
+    test_userdb();
     test_math();
     test_mtrans();
     test_time();
