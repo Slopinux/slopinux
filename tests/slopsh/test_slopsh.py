@@ -2142,6 +2142,15 @@ printf '[%s]' "$((x))" "$((y + 1))" "$((-(x + 1)))" """,
                      output=b"[-9223372036854775808][-9223372036854775807][9223372036854775807]")
         self.command("x=9223372036854775808; printf %s $((x)); printf no", status=1,
                      diagnostic=b"x: not a number")
+        # Regression (PR #35 review): also written out, as $(($x)) produces it.
+        self.command("""x=$((-9223372036854775807 - 1))
+printf '[%s]' "$(($x))" "$((-9223372036854775808))" "$(( - 9223372036854775808 + 1))" """,
+                     output=b"[-9223372036854775808][-9223372036854775808][-9223372036854775807]")
+        for text, message in (("$((9223372036854775808))", b"invalid number"),
+                              ("$((-(-9223372036854775808)))", b"overflow"),
+                              ("$((- -9223372036854775808))", b"overflow")):
+            with self.subTest(text=text):
+                self.command(f"printf %s {text}; printf no", status=1, diagnostic=message)
         # The branch not taken is not evaluated: no errors, no assignments.
         self.command("""printf '[%s]' $((0&&1/0)) $((1||1/0)) $((0?1/0:4)) $((1?4:(a=9))) "${a-unset}"
 printf '[%s]' $((0&&(b=1))) "${b-unset}" $((1&&(c=2))) "$c" """,
