@@ -253,7 +253,8 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
                 used = 0;
                 struct sh_source *outer = sh_current_source;
                 sh_current_source = source;
-                input->set_status = 1;
+                if (list != NULL)          /* a comment or blank line runs nothing */
+                    input->set_status = 1;
                 /* `set -n` checks syntax only; an interactive shell ignores it. */
                 if (interactive || !sh_option(SH_OPT_NOEXEC))
                     sh_execute(shell, list);

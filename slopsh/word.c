@@ -362,6 +362,13 @@ int sh_xp_walk(const char **cursor, struct expansion *expansion,
                 return sh_syntax_fail(error, literal, "unfinished escape", 1);
             if (next == '\n') {        /* line continuation */
                 (*cursor)++;
+                /* Removed text: a tilde-prefix may still start after it, as it
+                 * could before it (PR #34 review). */
+                previous = before;
+                if (literal == value)
+                    value = *cursor;
+                if (literal == start)
+                    start = *cursor;
                 continue;
             }
             /* In double quotes, \ escapes only $ ` " \ (and } in a brace word). */
