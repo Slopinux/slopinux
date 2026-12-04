@@ -217,6 +217,13 @@ SLOPINIT_SERVICE   := $(BIN)/slopinit-test-service
 SLOPINIT_SERVICE_OBJ := $(OBJ)/tests/slopinit/test-service.o
 SLOPINIT_SERVICE_AUDIT := $(BUILD)/.audit-slopinit-test-service
 
+# Stage 6 #1: proves that an ext4 root on a virtio disk survives a restart.
+STAGE6_DISK_TEST := $(BIN)/stage6-disk-test
+STAGE6_DISK_TEST_OBJ := $(OBJ)/tests/stage6/disk-test.o
+STAGE6_DISK_TEST_AUDIT := $(BUILD)/.audit-stage6-disk-test
+STAGE6_DISK_IMAGE := $(BUILD)/stage6-disk.img
+STAGE6_DISK_ROOTFS := $(BUILD)/rootfs-stage6-disk
+
 # libc-test is one binary built from several test sources (tests/sloplibc/libc-test*.c).
 LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
                    tests/sloplibc/libc-test-env.c tests/sloplibc/libc-test-file.c \
@@ -307,14 +314,15 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         repro-check run run-login run-slophello run-slopsh run-test run-test-libc run-test-libc-ubsan \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
         run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-login run-tests \
-        run-qemu-test \
+        run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
         math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
      $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
-     $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)
+     $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
+     $(STAGE6_DISK_TEST_AUDIT)
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -544,6 +552,34 @@ $(SLOPHELLO_AUDIT): $(SLOPHELLO)
 	@echo "slophello: audited"
 
 audit-slophello: $(SLOPHELLO_AUDIT)
+
+# ---------------------------------------------------------------------------
+# Stage 6 #1: ext4 persistence probe (test binary and disk image)
+
+$(OBJ)/tests/stage6/%.o: tests/stage6/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-stage6-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -c -o $@ $<
+
+$(STAGE6_DISK_TEST): $(STAGE6_DISK_TEST_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-stage6-disk-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(STAGE6_DISK_TEST_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(STAGE6_DISK_TEST_AUDIT): $(STAGE6_DISK_TEST)
+	@$(BUILD_STEP) $(LOGS)/audit-stage6-disk-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(STAGE6_DISK_TEST).map $(STAGE6_DISK_TEST)
+	@touch $@
+	@echo "stage6-disk-test: audited"
+
+stage6-disk-test: $(STAGE6_DISK_TEST_AUDIT)
+
+stage6-disk-image: $(STAGE6_DISK_TEST_AUDIT) scripts/make-disk-image.sh
+	@$(BUILD_STEP) $(LOGS)/stage6-disk-image.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    scripts/make-disk-image.sh $(STAGE6_DISK_TEST) $(STAGE6_DISK_IMAGE) \
+	    $(STAGE6_DISK_ROOTFS)
 
 # ---------------------------------------------------------------------------
 # sloplibc startup/syscall test (host and QEMU fixture)
@@ -1202,6 +1238,10 @@ run-test-login: $(LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LOGIN_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
 
+run-test-stage6-disk: stage6-disk-image
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" IMAGE="$(STAGE6_DISK_IMAGE)" \
+	    TIMEOUT="$(TIMEOUT)" scripts/tests/disk-persistence-test.sh
+
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:
 	@$(MAKE) --no-print-directory run-test
@@ -1214,6 +1254,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-nolog
 	@$(MAKE) --no-print-directory run-test-slopsh
 	@$(MAKE) --no-print-directory run-test-login
+	@$(MAKE) --no-print-directory run-test-stage6-disk
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -1311,7 +1352,7 @@ clean:
          $(SLOPLIBC_UBSAN_OBJS:.o=.d) $(SLOPLIBC_UBSAN_START:.o=.d) \
          $(LIBC_TEST_UBSAN_OBJS:.o=.d) $(UBSAN_TRAP_OBJ:.o=.d) \
          $(SLOPLIBC_UBSAN_DEBUG_STDLIB:.o=.d) $(LIBC_TEST_UBSAN_DEBUG_OBJS:.o=.d) \
-         $(MALLOC_DEBUG_UBSAN_OBJ:.o=.d)
+         $(MALLOC_DEBUG_UBSAN_OBJ:.o=.d) $(STAGE6_DISK_TEST_OBJ:.o=.d)
 
 -include $(SLOPSH_UBSAN_OBJS:.o=.d) $(SLOPSH_UBSAN_FAULT_OBJ:.o=.d)
 

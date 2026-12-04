@@ -51,6 +51,11 @@ slopinit suite exercises mounts, console, environment, service ordering, restart
 stop timeout, `slopctl`, enable/disable, the journal, orphan reaping, Slopbox smoke,
 Slopsh `-c`, kernel shebang execution and text pipes and redirections (also in the
 `nolog` image), and shutdown.
+**Stage 6 #1:** `make run-test-stage6-disk KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`
+PASS 2026-12-04 — two boots of a 64 MiB ext4 image on virtio; the first wrote
+`/persist/marker`, the second verified it, both powered down with no kernel panic; report
+`build/reports/stage6-disk-20261204T212955Z-1124686.txt` (D-046). The image and probe
+binary are part of `repro-check`; the real slopinit root image is #9.
 **Stage 6 #2a:** `make libc-test-run` PASS 2026-12-04 (default and debug allocator,
 each with and without UBSan traps), and `run-test-libc` plus `run-test-libc-ubsan`
 PASS 2026-12-04 — the user, group and shadow parser tests pass on the host and as
@@ -275,8 +280,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Stage 6 checklist (criteria in docs/ROADMAP.md)
 
-- [ ] 1. Real Stage 6 ext4 root on virtio: a user and a journal record created in boot 1
-  are used in boot 2 (or #1 fails and the owner decides the persistence route before #2/#7)
+- [x] 1. Persistence probe: the ext4 root on virtio wrote `/persist/marker` in boot 1
+  and verified it in boot 2; `run-test-stage6-disk` PASS 2026-12-04 (D-046). The real
+  root image with a user and a journal record is criterion 1/#9 and remains open.
 - [ ] 2. User/group/shadow database (2a), identity syscalls (2b) and the 10,000-input
   fuzz suite (2c) are done and PASS 2026-12-04; the `slopuser` writers and the
   `/etc` mode/atomicity checks are #3.

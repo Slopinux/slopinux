@@ -33,7 +33,8 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
 | binutils (`ar`, `readelf`, `objdump`, `nm`) | 2.47 | Static archives and ELF audit | yes | yes 2026-12-01 |
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
-| GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
+| GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
+| GNU awk (`awk`) | 5.4.1 | QEMU serial-line checks and disk-test reports | yes | yes 2026-12-04 |
 | `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 root image (D-046, PR #44) | yes, from Stage 6 | yes 2026-12-04 |
 | `fakeroot` | 1.37.2 | `/dev/console` and root ownership in the disk image without root (D-046, PR #44) | yes, from Stage 6 | yes 2026-12-04 |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
@@ -42,7 +43,7 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
 | GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
-| qemu-system-x86_64 | 11.1.3 | Kernel/initramfs boot tests | yes, from Stage 1 | yes 2026-12-01 |
+| qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests | yes, from Stage 1 | yes 2026-12-01 |
 | rustc / cargo | 1.100.1 (`/usr/bin`); a rustup toolchain 1.96.0 in `~/.cargo/bin` comes first in `PATH` (checked 2026-12-03) | Rust components | only once a Rust component exists; pin the toolchain then | yes 2026-12-01 |
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
@@ -51,7 +52,7 @@ Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-0
 
 | Name | Version | Purpose | Required | Verified |
 |---|---|---|---|---|
-| qemu-system-x86_64 | 11.1.3 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
+| qemu-system-x86_64 | 11.1.4 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
 | static host C runtime | `crt1.o`, `libgcc.a`, `libc.a` via `$(CC) -static -print-file-name=…` | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
 | host `/bin/sh` | POSIX shell interface | Build/test scripts; also Slopsh's Phase 1 compatibility reference on the host | yes | yes 2026-12-03 |

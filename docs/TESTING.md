@@ -166,6 +166,10 @@ dependency order),
   wrong-old-password refusals, a password change, logout back to the login prompt,
   old/new password verification, root login, the `login` failure records in `sloplog`,
   and a clean poweroff (D-048).
+- `make run-test-stage6-disk` (part of `run-tests`) — builds the Stage 6 #1 ext4 image
+  with a fixed UUID and hash seed, boots it twice on virtio with `root=/dev/vda`, and
+  requires the marker written in boot 1 to be read back in boot 2 with no kernel panic
+  (D-046). `repro-check` compares the image and probe byte for byte.
 - `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
   `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, `run-test-login`,
   the Stage 6 disk probe from #1, and the planned `run-test-stage6-system`; future
