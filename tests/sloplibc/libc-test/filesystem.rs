@@ -1,6 +1,6 @@
 //! Filesystem tests (D-019): mkdir/rmdir, chdir and getcwd, rename and hard links,
-//! umask and chmod, chown, access, symlinks, utimensat, statfs, mknod (QEMU only,
-//! root), directory reading, uname, the kernel log and sync.
+//! umask and chmod, chown, access, symlinks, utimensat, statfs, mknod (device nodes
+//! only in QEMU as root), directory reading, uname, the kernel log and sync.
 
 use sloplibc::fd::{self, AT_FDCWD, O_CLOEXEC, O_CREAT, O_EXCL, O_TRUNC, O_WRONLY};
 use sloplibc::fs::{self, ReadDir, F_OK, R_OK, W_OK, X_OK};
@@ -212,11 +212,50 @@ fn test_symlinks() {
 }
 
 fn test_mknod() {
+    let _ = fs::unlink(FS_NODE);
+    // The kernel reads the device number as 32 bits; a larger one must be refused,
+    // not cut down to another device (here 4096:0 would become 0:0).
+    expect(
+        is_err(fs::mknod(FS_NODE, fs::S_IFCHR | 0o600, fs::makedev(4096, 0)), Errno::EINVAL),
+        "mknod of a device number beyond 32 bits fails with EINVAL",
+    );
+    expect(is_err(fs::lstat(FS_NODE), Errno::ENOENT), "the refused mknod created nothing");
+
+    // A FIFO needs no privilege.
+    expect(fs::mknod(FS_NODE, fs::S_IFIFO | 0o600, 0).is_ok(), "mknod creates a FIFO");
+    expect(
+        fs::lstat(FS_NODE).is_ok_and(|st| st.is_fifo() && st.st_mode & 0o777 == 0o600),
+        "mknod created a FIFO with the requested mode",
+    );
+    expect(
+        is_err(fs::mknod(FS_NODE, fs::S_IFIFO | 0o600, 0), Errno::EEXIST),
+        "mknod of an existing name fails with EEXIST",
+    );
+    expect(fs::unlink(FS_NODE).is_ok(), "unlink removes the FIFO");
+
     // A device node needs CAP_MKNOD; the host run is unprivileged.
     if !harness::is_init() {
+        if process::getuid() != 0 {
+            expect(
+                is_err(fs::mknod(FS_NODE, fs::S_IFCHR | 0o600, fs::makedev(1, 3)), Errno::EPERM),
+                "mknod of a device without privilege fails with EPERM",
+            );
+        }
         return;
     }
 
+    // The largest device number the kernel can store round-trips.
+    let widest = fs::makedev(0xfff, 0xf_ffff);
+    expect(widest == 0xffff_ffff, "makedev of the widest 32-bit device number");
+    expect(
+        fs::mknod(FS_NODE, fs::S_IFBLK | 0o600, widest).is_ok()
+            && fs::lstat(FS_NODE).is_ok_and(|st| {
+                st.is_block_device()
+                    && fs::dev_major(st.st_rdev) == 0xfff
+                    && fs::dev_minor(st.st_rdev) == 0xf_ffff
+            }),
+        "mknod stores the widest device number",
+    );
     let _ = fs::unlink(FS_NODE);
     expect(
         fs::mknod(FS_NODE, fs::S_IFCHR | 0o600, fs::makedev(1, 3)).is_ok(),

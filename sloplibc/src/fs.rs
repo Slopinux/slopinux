@@ -208,7 +208,11 @@ pub fn chown(path: &[u8], owner: u32, group: u32) -> Result<()> {
     })
 }
 
+/// Creates a filesystem node. The kernel takes the device number as 32 bits (major
+/// below 4096, minor below 2^20); a larger `dev` fails with `EINVAL` instead of being
+/// cut down to a different device.
 pub fn mknod(path: &[u8], mode: u32, dev: u64) -> Result<()> {
+    let dev = u32::try_from(dev).map_err(|_| Errno::EINVAL)?;
     with_path(path, |p| {
         // SAFETY: `p` is a NUL-terminated path valid for the call.
         check(unsafe { syscall3(SYS_MKNOD, p as usize, mode as usize, dev as usize) }).map(|_| ())
