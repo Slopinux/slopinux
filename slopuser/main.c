@@ -214,6 +214,10 @@ static int command_passwd(const char *root, int argc, char **argv)
         usage();
         return 2;
     }
+    if (!db_user_exists(root, argv[1])) {
+        fprintf(stderr, "%s: user %s does not exist\n", program, argv[1]);
+        return 1;
+    }
     if (read_password("New password: ", first, sizeof first) != 0 ||
         read_password("Retype new password: ", second, sizeof second) != 0) {
         fprintf(stderr, "%s: cannot read password\n", program);

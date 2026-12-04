@@ -1612,3 +1612,40 @@ one and mark the old one `Superseded by D-NNN`.
   sloplibc. The 1 MiB/4 KiB/256 limits are documented here and in the headers; raising
   one needs a new entry. The #2c suite generates 10,000 deterministic files and feeds
   each to all three parsers in the debug, UBSan-trap and default builds.
+
+## D-048 — slopuser multi-file rollback and account-ID uniqueness
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #3).
+- **Problem:** `slopuser add` and `del` edit `/etc/passwd`, `/etc/shadow` and
+  `/etc/group`. Each file is replaced atomically, but the three replacements are not:
+  a failure after the first rename can leave a user without a shadow entry or group.
+  Separately, duplicate UIDs/GIDs and deleting a group that is a user's primary GID
+  break the identity invariants the rest of Stage 6 relies on.
+- **Choices:**
+  - Under the existing `flock`, read all three files and clone their contents, modes
+    and whether they existed before making any edit. Write passwd, shadow, then group.
+    If a write or the later home-directory setup fails, restore every file that was
+    already replaced, in reverse order, from its snapshot; a file that did not exist
+    is unlinked. The original write error is preserved and reported.
+  - Rollback is best effort and has documented limits: a process kill or power loss
+    between the renames is not repaired, a rollback write can itself fail (read-only
+    directory, full disk), and a home directory created before a later failure is not
+    removed. There is no journal or transaction marker; #5b/#9 may revisit this.
+  - A new user or group must not use uid/gid 0. `db_add_user` rejects any UID or GID
+    already present in passwd and any GID already present in group under another name;
+    an existing same-name group must have the requested GID. `db_add_group` rejects an
+    existing name or GID and GID 0.
+  - `groupdel` refuses `root`, any group with gid 0, and any group whose GID is a
+    primary GID in passwd (`EBUSY`).
+  - The test build honours `SLOPUSER_TEST_FAIL_WRITE=N`: the Nth `db_write_atomic`
+    call fails once with `ENOSPC`, letting the host suite exercise every rollback
+    position for add and delete. Production builds compile the hook out.
+- **Why:** cloning the three files is small, bounded by the existing 1 MiB/4 KiB parser
+  limits, and removes a partial account after the ordinary failure cases without
+  introducing a journal or a second on-disk format. Fail-closed uniqueness and
+  primary-group protection keep passwd/group consistent; refusing GID 0 also covers a
+  malformed database that has no `root` group line.
+- **Consequences:** the host suite covers lock contention, injected `ENOSPC`,
+  read-only `/etc`, duplicate IDs, root/primary-group deletion and exact 4 KiB lines.
+  A real disk-full run and a QEMU system test remain with #5b/#9. The rollback limits
+  are part of the component contract, not a claim of crash consistency.

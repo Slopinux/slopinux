@@ -8,6 +8,8 @@ struct text_file {
     char *data;
     size_t length;
     size_t capacity;
+    mode_t mode;
+    int exists;
 };
 
 int db_read(const char *path, struct text_file *file);

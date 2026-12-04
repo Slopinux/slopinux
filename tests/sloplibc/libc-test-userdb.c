@@ -363,6 +363,27 @@ static void test_parser_bounds(void)
            "userdb: an over-large file fails");
     expect(errno == E2BIG, "userdb: an over-large file sets E2BIG");
 
+    /* Exactly 4 KiB is accepted; the malformed-line test rejects one byte more. */
+    {
+        static const char prefix[] = "alice:x:1000:1000::/";
+        static const char suffix[] = ":/bin/sh";
+        char line[4099];
+        size_t prefix_length = strlen(prefix);
+        size_t suffix_length = strlen(suffix);
+        size_t fill = 4096 - prefix_length - suffix_length;
+
+        memcpy(line, prefix, prefix_length);
+        memset(line + prefix_length, 'a', fill);
+        memcpy(line + prefix_length + fill, suffix, suffix_length);
+        line[4096] = '\n';
+        line[4097] = '\0';
+        expect(write_text(PASSWD_FILE, line) == 0,
+               "userdb: write an exactly 4 KiB passwd line");
+        pw = slop_getpwnam_file(PASSWD_FILE, "alice");
+        expect(pw != NULL && strlen(pw->pw_dir) == 1 + fill,
+               "userdb: an exactly 4 KiB line is accepted");
+    }
+
     /* 256 group members are accepted; the 257th is rejected. */
     pos = (size_t)snprintf(members, sizeof members, "many:x:500:");
     for (i = 0; i < 256; i++)

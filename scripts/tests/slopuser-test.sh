@@ -14,6 +14,8 @@ esac
 BIN=$BUILD/bin/slopuser-test
 PROD=$BUILD/bin/slopuser
 ETC=$BUILD/test/slopuser/etc
+SNAP=$BUILD/test/slopuser/snapshot
+LONG=$BUILD/test/slopuser/longlines
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -48,6 +50,39 @@ expect_ok() {
     fi
 }
 
+run_injected() {
+    fail_at=$1
+    shift
+    SLOPUSER_TEST_FAIL_WRITE=$fail_at "$BIN" --root "$ETC" "$@" >>"$log" 2>&1
+}
+
+snapshot_db() {
+    mkdir -p "$SNAP" || exit 1
+    cp "$ETC/passwd" "$SNAP/passwd" || exit 1
+    cp "$ETC/shadow" "$SNAP/shadow" || exit 1
+    cp "$ETC/group" "$SNAP/group" || exit 1
+}
+
+db_unchanged() {
+    cmp -s "$SNAP/passwd" "$ETC/passwd" &&
+        cmp -s "$SNAP/shadow" "$ETC/shadow" &&
+        cmp -s "$SNAP/group" "$ETC/group"
+}
+
+# Write a valid shadow line of exactly $2 bytes (excluding the newline).
+write_long_shadow() {
+    path=$1
+    length=$2
+    prefix='longshadow:!'
+    suffix=':19000:0:99999:7:::'
+    fill=$((length - ${#prefix} - ${#suffix}))
+    {
+        printf '%s' "$prefix"
+        printf '%*s' "$fill" '' | tr ' ' 'a'
+        printf '%s\n' "$suffix"
+    } >"$path"
+}
+
 if ! run add alice; then
     fail "add alice"
 fi
@@ -59,6 +94,31 @@ expect_ok test -d "$ETC/home/alice"
 if run add alice; then
     fail "duplicate user was accepted"
 fi
+
+# Duplicate account and group ids are rejected, including a second uid/gid 0.
+if ! run add donor 1200 1200; then
+    fail "add donor"
+fi
+if run add dupeuid 1200 1300; then
+    fail "duplicate uid was accepted"
+fi
+if run add dupegid 1300 1200; then
+    fail "duplicate gid was accepted"
+fi
+if run add rootuid 0 4000; then
+    fail "a second uid 0 was accepted"
+fi
+if run add rootgid 4000 0; then
+    fail "a second gid 0 was accepted"
+fi
+if run groupadd donorcopy 1200; then
+    fail "duplicate group gid was accepted"
+fi
+if run groupadd zerocopy 0; then
+    fail "a second gid 0 group was accepted"
+fi
+if run del donor; then :; else fail "del donor"; fi
+if run groupdel donor; then :; else fail "groupdel donor"; fi
 
 printf 'secret\nsecret\n' | run passwd alice || fail "passwd alice"
 expect_ok grep -qF 'alice:$pbkdf2-sha256$600000$' "$ETC/shadow"
@@ -89,11 +149,99 @@ fi
 if run groupadd staff 201; then
     fail "duplicate group was accepted"
 fi
+if run add staffuser 1400 200; then
+    fail "a gid already used by a group was accepted for a new user"
+fi
 if run groupdel staff; then
     expect_ok test -z "$(grep '^staff:' "$ETC/group")"
 else
     fail "groupdel staff"
 fi
+
+# A group that is a user's primary gid cannot be removed until the user is gone.
+if ! run add primary 3100 3100; then
+    fail "add primary"
+fi
+if run groupdel primary; then
+    fail "deletion of a primary group was accepted"
+fi
+if run del primary; then :; else fail "del primary"; fi
+if run groupdel primary; then :; else fail "groupdel primary after user deletion"; fi
+
+# gid 0 is the root group even under another name.
+printf 'zerogroup:x:0:\n' >>"$ETC/group"
+if run groupdel zerogroup; then
+    fail "deletion of a group with gid 0 was accepted"
+fi
+if ! grep -v '^zerogroup:' "$ETC/group" >"$ETC/group.new"; then
+    fail "cannot remove the temporary gid 0 group"
+elif ! mv "$ETC/group.new" "$ETC/group"; then
+    fail "cannot restore the group file"
+fi
+
+# A second writer waits for the flock instead of editing concurrently.
+LOCK_READY=$BUILD/test/slopuser/lock.ready
+rm -f "$LOCK_READY"
+python3 - "$ETC/.slopuser.lock" "$LOCK_READY" <<'PY' &
+import fcntl
+import sys
+import time
+
+lock = open(sys.argv[1], "a+")
+fcntl.flock(lock, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+time.sleep(2)
+PY
+holder=$!
+tries=0
+while [ ! -e "$LOCK_READY" ] && [ "$tries" -lt 100 ]; do
+    sleep 0.05
+    tries=$((tries + 1))
+done
+if [ ! -e "$LOCK_READY" ]; then
+    fail "the lock-holder process did not start"
+    kill "$holder" 2>/dev/null
+    wait "$holder" 2>/dev/null
+else
+    timeout 0.5 "$BIN" --root "$ETC" groupadd lockprobe 700 >>"$log" 2>&1
+    status=$?
+    if [ "$status" -ne 124 ]; then
+        fail "groupadd did not wait for a held lock (status $status)"
+    fi
+    wait "$holder"
+    if ! run groupadd lockprobe 700; then
+        fail "groupadd after the lock was released"
+    fi
+    if run groupdel lockprobe; then :; else fail "groupdel lockprobe"; fi
+fi
+
+# An injected write failure must restore every file already replaced.
+snapshot_db
+for fail_at in 1 2 3; do
+    if run_injected "$fail_at" add rollback 3400 3400; then
+        fail "add with injected write $fail_at failure was accepted"
+    fi
+    if ! db_unchanged; then
+        fail "add with injected write $fail_at failure was not rolled back"
+    fi
+    if [ -e "$ETC/home/rollback" ]; then
+        fail "a failed add created the home directory"
+    fi
+done
+if ! run add rollback 3400 3400; then
+    fail "add rollback"
+fi
+snapshot_db
+for fail_at in 1 2 3; do
+    if run_injected "$fail_at" del rollback; then
+        fail "del with injected write $fail_at failure was accepted"
+    fi
+    if ! db_unchanged; then
+        fail "del with injected write $fail_at failure was not rolled back"
+    fi
+done
+if run del rollback; then :; else fail "del rollback"; fi
+if run groupdel rollback; then :; else fail "groupdel rollback"; fi
 
 if run del alice; then
     expect_ok test -z "$(grep '^alice:' "$ETC/passwd" "$ETC/shadow")"
@@ -126,6 +274,39 @@ EOF
 then
     fail "passwd for a missing user was accepted"
 fi
+if run lock ghost; then
+    fail "lock for a missing user was accepted"
+fi
+if run unlock ghost; then
+    fail "unlock for a missing user was accepted"
+fi
+if grep -q '^ghost:' "$ETC/passwd" "$ETC/shadow"; then
+    fail "a missing-user command created an entry"
+fi
+
+# A line of exactly the 4 KiB limit is accepted; one byte more is rejected.
+rm -rf "$LONG" || exit 1
+mkdir -p "$LONG/home" || exit 1
+printf 'root:x:0:0:root:/root:/bin/sh\n' >"$LONG/passwd"
+printf 'root:x:0:\n' >"$LONG/group"
+write_long_shadow "$LONG/shadow" 4096
+if [ "$(stat -c %s "$LONG/shadow")" -ne 4097 ]; then
+    fail "the exact 4 KiB line helper produced the wrong size"
+fi
+if ! "$BIN" --root "$LONG" add lineuser 3600 3600 >>"$log" 2>&1; then
+    fail "an exact 4 KiB line was rejected"
+fi
+expect_ok grep -q '^lineuser:x:3600:3600:' "$LONG/passwd"
+write_long_shadow "$LONG/shadow" 4097
+if [ "$(stat -c %s "$LONG/shadow")" -ne 4098 ]; then
+    fail "the over-long line helper produced the wrong size"
+fi
+if "$BIN" --root "$LONG" add toolong 3601 3601 >>"$log" 2>&1; then
+    fail "a line over 4 KiB was accepted"
+fi
+if grep -q '^toolong:' "$LONG/passwd" "$LONG/group" "$LONG/shadow"; then
+    fail "an over-long line rejection left partial entries"
+fi
 
 expect_ok test "$(stat -c %a "$ETC/passwd")" = 644
 expect_ok test "$(stat -c %a "$ETC/group")" = 644
@@ -146,10 +327,14 @@ fi
 if [ ! -x "$PROD" ]; then
     fail "production slopuser is missing"
 elif [ "$(id -u)" -ne 0 ]; then
-    output=$("$PROD" add nobody 2>&1) && fail "production slopuser accepted a non-root caller"
+    output=$("$PROD" add nobody 2>&1)
+    status=$?
+    if [ "$status" -eq 0 ]; then
+        fail "production slopuser accepted a non-root caller"
+    fi
     case "$output" in
-        *"must be run as root"*) ;;
-        *) fail "production slopuser did not report the root check: $output" ;;
+        "slopuser: must be run as root") ;;
+        *) fail "production slopuser did not report the exact root check: $output" ;;
     esac
 else
     echo "slopuser-test: SKIP production non-root check (running as root)" >>"$log"
