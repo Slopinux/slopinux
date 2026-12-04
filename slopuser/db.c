@@ -132,7 +132,7 @@ int db_read(const char *path, struct text_file *file)
     file->capacity = 0;
     file->mode = 0;
     file->exists = 0;
-    fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
         if (errno == ENOENT)
             return 0;
@@ -342,7 +342,7 @@ static int file_clone(struct text_file *destination, const struct text_file *sou
  * rollback write can itself fail (for example when the directory became read-only or
  * the disk is full). The caller still reports the original write error; the database
  * may then contain a subset of the requested change. This is the same window that any
- * multiple-file account update has without a journal (D-048).
+ * multiple-file account update has without a journal (D-051).
  */
 static int restore_file(const char *path, const struct text_file *snapshot)
 {
@@ -819,22 +819,30 @@ int db_unlock_user(const char *root, const char *name)
         errno = EINVAL;
         goto fail;
     }
-    if (field_length <= 1 || (start[0] != '!' && start[0] != '*')) {
-        errno = EINVAL;
-        goto fail;
-    }
     {
-        size_t prefix = (size_t)(start - line);
-        size_t suffix = prefix + field_length;
+        size_t markers = 0;
+        size_t prefix;
+        size_t suffix;
+        size_t remaining;
 
-        if (length - 1 >= sizeof rebuilt) {
+        while (markers < field_length &&
+               (start[markers] == '!' || start[markers] == '*'))
+            markers++;
+        if (markers == 0 || markers == field_length) {
+            errno = EINVAL;
+            goto fail;
+        }
+        prefix = (size_t)(start - line);
+        suffix = prefix + field_length;
+        remaining = field_length - markers;
+        if (length - markers >= sizeof rebuilt) {
             errno = E2BIG;
             goto fail;
         }
         memcpy(rebuilt, line, prefix);
-        memcpy(rebuilt + prefix, start + 1, field_length - 1);
-        memcpy(rebuilt + prefix + field_length - 1, line + suffix, length - suffix);
-        rebuilt[prefix + field_length - 1 + (length - suffix)] = '\0';
+        memcpy(rebuilt + prefix, start + markers, remaining);
+        memcpy(rebuilt + prefix + remaining, line + suffix, length - suffix);
+        rebuilt[prefix + remaining + (length - suffix)] = '\0';
         if (replace_line(&file, line, length, rebuilt) != 0)
             goto fail;
     }
