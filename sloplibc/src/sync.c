@@ -28,6 +28,11 @@ int fdatasync(int fd)
     return result(slop_syscall1(SLOP_SYS_fdatasync, (long)fd));
 }
 
+int ftruncate(int fd, off_t length)
+{
+    return result(slop_syscall2(SLOP_SYS_ftruncate, (long)fd, (long)length));
+}
+
 int flock(int fd, int operation)
 {
     return result(slop_syscall2(SLOP_SYS_flock, (long)fd, (long)operation));

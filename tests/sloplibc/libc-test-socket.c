@@ -64,6 +64,76 @@ static void test_socketpair(void)
     expect(close(sv[1]) == 0, "close the second pair fd");
 }
 
+static void test_credentials(void)
+{
+    int sv[2] = { -1, -1 };
+    int enabled = 1;
+    char payload[16];
+    char received[16];
+    union {
+        struct cmsghdr align;
+        char data[CMSG_SPACE(sizeof(struct ucred))];
+    } control;
+    struct iovec iov;
+    struct msghdr message;
+    struct cmsghdr *cmsg;
+    int found = 0;
+
+    expect(socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, sv) == 0,
+           "socketpair creates a datagram pair");
+    if (sv[0] < 0)
+        return;
+    expect(setsockopt(sv[1], SOL_SOCKET, SO_PASSCRED, &enabled,
+                      sizeof enabled) == 0,
+           "setsockopt enables SO_PASSCRED");
+    errno = 0;
+    expect(setsockopt(-1, SOL_SOCKET, SO_PASSCRED, &enabled,
+                      sizeof enabled) == -1,
+           "setsockopt rejects a bad descriptor");
+    expect(errno == EBADF, "a bad setsockopt descriptor sets EBADF");
+
+    (void)strcpy(payload, "cred");
+    expect(send(sv[0], payload, 4, MSG_NOSIGNAL) == 4,
+           "send delivers a datagram for credentials");
+
+    memset(&message, 0, sizeof message);
+    memset(&iov, 0, sizeof iov);
+    memset(control.data, 0, sizeof control.data);
+    iov.iov_base = received;
+    iov.iov_len = sizeof received;
+    message.msg_iov = &iov;
+    message.msg_iovlen = 1;
+    message.msg_control = control.data;
+    message.msg_controllen = sizeof control.data;
+    expect(recvmsg(sv[1], &message, 0) == 4, "recvmsg receives the datagram");
+    expect(memcmp(received, "cred", 4) == 0, "recvmsg copied the payload");
+    for (cmsg = CMSG_FIRSTHDR(&message); cmsg != NULL;
+         cmsg = CMSG_NXTHDR(&message, cmsg)) {
+        if (cmsg->cmsg_level == SOL_SOCKET &&
+            cmsg->cmsg_type == SCM_CREDENTIALS &&
+            cmsg->cmsg_len >= CMSG_LEN(sizeof(struct ucred))) {
+            struct ucred credentials;
+
+            memcpy(&credentials, CMSG_DATA(cmsg), sizeof credentials);
+            expect(credentials.pid == getpid(),
+                   "SCM_CREDENTIALS carries the sender pid");
+            expect(credentials.uid == getuid(),
+                   "SCM_CREDENTIALS carries the sender uid");
+            expect(credentials.gid == getgid(),
+                   "SCM_CREDENTIALS carries the sender gid");
+            found = 1;
+        }
+    }
+    expect(found, "recvmsg returned SCM_CREDENTIALS");
+    expect(message.msg_flags == 0, "recvmsg reports no truncation flags");
+    expect(close(sv[0]) == 0, "close the datagram sender");
+    expect(close(sv[1]) == 0, "close the datagram receiver");
+
+    errno = 0;
+    expect(recvmsg(-1, &message, 0) == -1, "recvmsg rejects a bad descriptor");
+    expect(errno == EBADF, "a bad recvmsg descriptor sets EBADF");
+}
+
 static void test_named_socket(void)
 {
     struct sockaddr_un addr;
@@ -140,5 +210,6 @@ static void test_named_socket(void)
 void test_sockets(void)
 {
     test_socketpair();
+    test_credentials();
     test_named_socket();
 }

@@ -57,6 +57,7 @@ mode_t umask(mode_t mask);
 void sync(void);
 int fsync(int fd);
 int fdatasync(int fd);
+int ftruncate(int fd, off_t length);
 
 /* flock(2) operations. */
 #define LOCK_SH 1
