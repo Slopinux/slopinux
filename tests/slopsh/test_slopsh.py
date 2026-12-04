@@ -1744,6 +1744,11 @@ END' >out; cat out; eval "exit 4"; printf no""",
         (self.work / "status").write_bytes(b"printf '%s|' \"$?\"\n")
         self.command(". ./status; false; . ./status; false; . ./empty; printf '%s' \"$?\"",
                      output=b"0|1|0")
+        # Files with only comments or blank lines run no commands either: status 0.
+        (self.work / "comments").write_bytes(b"# no commands\n\n  # more\n")
+        (self.work / "blank").write_bytes(b"\n \n\t\n")
+        self.command("false; . ./comments; printf '%s|' \"$?\"; false; . ./blank; printf '%s' \"$?\"",
+                     output=b"0|0")
         # `return` in a . file inside a function ends only the file.
         self.command("""f() { . ./ret; printf 'in f %s|' "$?"; return 2; }; f; printf '%s' "$?" """,
                      output=b"in f 7|2")
