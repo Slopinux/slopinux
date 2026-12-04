@@ -74,7 +74,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `HOME`/`USER`/`LOGNAME`/`SHELL`, proves it cannot read the file or `setuid(0)`, units
   naming a missing user or group are failed while PID 1 stays up, and a user in 256
   supplementary groups makes `initgroups` fail with `E2BIG`, failing only that unit
-  before `exec` (D-048).
+  before `exec` (D-050).
   `make run-test-stage6-system` is the planned two-boot
   integration suite (two users, per-user service, persistent journal, `id`/`whoami`);
   it joins `make run-tests` with the #1 disk probe.

@@ -187,7 +187,7 @@ Common conventions every component follows. Expanded as components appear.
   (absolute path), `user` and `group` (Stage 6 #4; names resolved through the passwd
   database at unit load with `getpwnam`/`getgrnam`; `group` without `user` is invalid;
   the child sets `HOME`/`USER`/`LOGNAME`/`SHELL` and drops identity with
-  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`, D-048), `console = yes|no|interactive` (`interactive`: the console's tty is the
+  `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`, D-050), `console = yes|no|interactive` (`interactive`: the console's tty is the
   service's stdin/stdout/stderr and controlling terminal, output is not journaled;
   simple units only, D-025), `after` and `requires` (space-separated names). `after`
   orders startup; `requires` also gates it.
@@ -326,7 +326,7 @@ compares every runtime/test binary and all nine initramfs archives byte for byte
   a malicious build host.
 - **Privilege boundaries:** the kernel enforces them; Slopinux must not weaken them.
   PID 1 runs as root and stays minimal. Units without `user` run as root; a unit with
-  `user`/`group` (Stage 6 #4, D-048) resolves the names at load and drops
+  `user`/`group` (Stage 6 #4, D-050) resolves the names at load and drops
   `initgroups`/`setgroups`, `setgid`, `setuid` before `exec`; a failed drop fails the
   unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
   before dropping privileges. `slopuser` is root-only. `passwd` is the only setuid-root

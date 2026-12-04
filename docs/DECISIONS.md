@@ -1613,7 +1613,7 @@ one and mark the old one `Superseded by D-NNN`.
   one needs a new entry. The #2c suite generates 10,000 deterministic files and feeds
   each to all three parsers in the debug, UBSan-trap and default builds.
 
-## D-048 — Per-service users in slopinit units
+## D-050 — Per-service users in slopinit units
 
 - **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #4).
 - **Problem:** a unit must be able to run as an unprivileged account without weakening
