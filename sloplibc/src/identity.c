@@ -84,7 +84,13 @@ int getresgid(gid_t *rgid, gid_t *egid, gid_t *sgid)
 
 int getgroups(int size, gid_t list[])
 {
-    return (int)result(slop_syscall2(SLOP_SYS_getgroups, (long)size, (long)list));
+    long ret = slop_syscall2(SLOP_SYS_getgroups, (long)size, (long)list);
+
+    if (slop_syscall_failed(ret)) {
+        errno = (int)-ret;
+        return -1;
+    }
+    return (int)ret;
 }
 
 int setgroups(size_t size, const gid_t list[])

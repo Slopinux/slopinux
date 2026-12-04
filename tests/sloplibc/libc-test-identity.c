@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <stdio.h>
 #include <stddef.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -140,19 +141,24 @@ static void test_credential_children(void)
         errno = 0;
         if (geteuid() == 0) {
             if (setgroups(1, &one) != 0)
-                _exit(1);
+                _exit(11);
             if (getgroups(0, NULL) != 1)
-                _exit(2);
+                _exit(12);
             if (setgroups(0, NULL) != 0)
-                _exit(3);
+                _exit(13);
             if (getgroups(0, NULL) != 0)
-                _exit(4);
+                _exit(14);
         } else if (setgroups(1, &one) != -1 || errno != EPERM) {
             _exit(5);
         }
         _exit(0);
     }
-    expect(child_status(pid) == 0, "identity: setgroups child follows the privilege rules");
+    {
+        int rc = child_status(pid);
+        if (rc != 0)
+            fprintf(stderr, "identity: setgroups child exit %d\n", rc);
+        expect(rc == 0, "identity: setgroups child follows the privilege rules");
+    }
 
     pid = fork();
     expect(pid >= 0, "identity: fork for initgroups test");
@@ -160,15 +166,20 @@ static void test_credential_children(void)
         errno = 0;
         if (geteuid() == 0) {
             if (initgroups("root", 0) != 0)
-                _exit(1);
+                _exit(21);
             if (getgroups(0, NULL) < 1)
-                _exit(2);
+                _exit(22);
         } else if (initgroups("root", 0) != -1 || errno != EPERM) {
             _exit(3);
         }
         _exit(0);
     }
-    expect(child_status(pid) == 0, "identity: initgroups child follows the privilege rules");
+    {
+        int rc = child_status(pid);
+        if (rc != 0)
+            fprintf(stderr, "identity: initgroups child exit %d\n", rc);
+        expect(rc == 0, "identity: initgroups child follows the privilege rules");
+    }
 }
 
 static void test_grouplist_parser(void)
@@ -226,9 +237,13 @@ static void test_terminal_helpers(void)
     struct winsize ws;
     int pipefd[2];
 
-    expect(pipe(pipefd) == 0, "identity: create a pipe for isatty");
-    if (pipefd[0] < 0)
-        return;
+    {
+        int rc = pipe(pipefd);
+
+        expect(rc == 0, "identity: create a pipe for isatty");
+        if (rc != 0)
+            return;
+    }
 
     errno = 0;
     expect(isatty(pipefd[0]) == 0, "identity: a pipe is not a terminal");
