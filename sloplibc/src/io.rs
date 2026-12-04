@@ -277,8 +277,9 @@ impl Inner {
 
     /// Appends input to `out` up to and including the next newline. Returns the
     /// number of bytes appended; fewer than a whole line only at end of file or on
-    /// an error.
-    fn read_line(&mut self, out: &mut Vec<u8>) -> usize {
+    /// an error. Fails with `ENOMEM` when `out` cannot grow; the input that did not
+    /// fit stays in the stream.
+    fn read_line(&mut self, out: &mut Vec<u8>) -> Result<usize> {
         let mut total = 0;
         loop {
             if self.state == State::Reading && self.pos < self.len {
@@ -287,22 +288,24 @@ impl Inner {
                     Some(i) => (i + 1, true),
                     None => (avail.len(), false),
                 };
+                out.try_reserve(take).map_err(|_| Errno::ENOMEM)?;
                 out.extend_from_slice(&avail[..take]);
                 self.pos += take;
                 total += take;
                 if complete {
-                    return total;
+                    return Ok(total);
                 }
                 continue;
             }
+            out.try_reserve(1).map_err(|_| Errno::ENOMEM)?;
             let mut byte = [0u8; 1];
             if self.read(&mut byte) != 1 {
-                return total;
+                return Ok(total);
             }
             out.push(byte[0]);
             total += 1;
             if byte[0] == b'\n' {
-                return total;
+                return Ok(total);
             }
         }
     }
@@ -492,10 +495,12 @@ impl Stream {
 
     /// Appends the next line, including its newline if it has one, to `line`.
     /// Returns `Ok(false)` at end of file when nothing was appended, and the
-    /// stream's error if a read failed before anything was appended.
+    /// stream's error if a read failed before anything was appended. Fails with
+    /// `ENOMEM` if `line` cannot grow: what was appended so far stays in `line`, the
+    /// rest of the line stays in the stream, and the stream's indicators are not set.
     pub fn read_line(&mut self, line: &mut Vec<u8>) -> Result<bool> {
         self.with(|s| {
-            if s.read_line(line) != 0 {
+            if s.read_line(line)? != 0 {
                 Ok(true)
             } else if s.flags & F_ERR != 0 {
                 Err(s.last_error)
