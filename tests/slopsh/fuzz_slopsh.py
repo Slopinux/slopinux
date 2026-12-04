@@ -1,4 +1,4 @@
-"""Deterministic, time-bounded lexer/parser corpus for the Slopsh build (overflow checks on, D-045)."""
+"""Deterministic, time-bounded lexer/parser corpus for the Slopsh build (overflow checks on, D-047)."""
 
 from collections import Counter
 import os
@@ -69,7 +69,7 @@ def corpus():
 
 
 def check_instrumentation():
-    # Every Rust build has overflow checks (D-045); a violation is a panic (SIGABRT),
+    # Every Rust build has overflow checks (D-047); a violation is a panic (SIGABRT),
     # which run_input reports as a failure like any status other than 0 or 2.
     # Checking just the executable could count checks from sloplibc and miss an
     # accidentally unchecked lexer or parser, so look for calls to the overflow

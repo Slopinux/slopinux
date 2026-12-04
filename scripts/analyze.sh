@@ -1,6 +1,6 @@
 #!/bin/sh
 # Static analysis: Clippy on every Rust crate, warnings as errors (docs/TESTING.md,
-# D-045).
+# D-047).
 #
 # The Makefile has one clippy-NAME target per crate (`make clippy-roots` lists them as
 # "clippy-NAME:crate-root"). This script

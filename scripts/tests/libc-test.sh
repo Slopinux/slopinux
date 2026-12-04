@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stage 2 libc tests: run against the default and the debug allocator. Overflow and
 # bounds checks are on in every Rust build, so there are no separate UBSan variants
-# (D-045).
+# (D-047).
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

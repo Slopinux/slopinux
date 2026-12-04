@@ -2,7 +2,7 @@
 # Stage 2 criterion 5b: allocator debug mode detects canary overwrites, double free
 # and writes to freed memory. The probes are built against the debug sloplibc
 # (--cfg slop_malloc_debug, D-013). Overflow and bounds checks are on in every Rust
-# build, so the detection code itself runs checked; there is no UBSan variant (D-045).
+# build, so the detection code itself runs checked; there is no UBSan variant (D-047).
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

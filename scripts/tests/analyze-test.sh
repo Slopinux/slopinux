@@ -1,5 +1,5 @@
 #!/bin/sh
-# Self-test of scripts/analyze.sh (Clippy on every crate, D-045).
+# Self-test of scripts/analyze.sh (Clippy on every crate, D-047).
 #
 # Works on a copy of the source tree under build/test/analyze-tree, with three small
 # crates added to it and declared in its Makefile:

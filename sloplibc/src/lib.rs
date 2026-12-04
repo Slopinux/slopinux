@@ -4,7 +4,7 @@
 //! thing between a program and the Linux syscall ABI: it provides the process entry
 //! point, the raw syscall layer, the heap behind `alloc`, and safe wrappers for files,
 //! processes, signals, sockets, terminals and time. Only the toolchain's `core` and
-//! `alloc` crates are used (AGENTS.md §3, D-045).
+//! `alloc` crates are used (AGENTS.md §3, D-047).
 //!
 //! Conventions shared by every module:
 //!

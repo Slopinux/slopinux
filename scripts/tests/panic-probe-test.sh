@@ -1,5 +1,5 @@
 #!/bin/sh
-# Every run-time fault ends the process (D-017, D-045). build/bin/panic-probe is built
+# Every run-time fault ends the process (D-017, D-047). build/bin/panic-probe is built
 # with the production flags (overflow checks on) and the production sloplibc. Each mode
 # performs one fault and must:
 #   - die of SIGABRT (status 134 from the shell),

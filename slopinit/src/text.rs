@@ -1,7 +1,7 @@
 //! Fixed-capacity byte strings and message building for PID 1.
 //!
 //! slopinit must never panic and never depend on the heap while it runs (D-019,
-//! D-045), so every string it keeps lives in a [`Text`]: an array with a length, which
+//! D-047), so every string it keeps lives in a [`Text`]: an array with a length, which
 //! truncates instead of growing. Messages are assembled from pieces with [`put!`]
 //! rather than with `core::fmt`, whose machinery can panic and cannot carry bytes that
 //! are not UTF-8 (unit files, paths and control requests are arbitrary bytes).

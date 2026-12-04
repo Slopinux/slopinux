@@ -1,5 +1,5 @@
 # Slopinux development container: the build host of docs/DEPENDENCIES.md as an image,
-# for machines that are not x86_64 Arch Linux (see D-045).
+# for machines that are not x86_64 Arch Linux (see D-047).
 #
 # Build:  docker build --platform linux/amd64 -t slopinux-dev scripts/dev-container
 # Use:    scripts/dev-container/run.sh make check

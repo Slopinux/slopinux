@@ -5,7 +5,7 @@
 //! PID 1 must never die (a dying PID 1 panics the kernel), so this program does not
 //! panic on any input: unit files, control requests and child statuses are handled
 //! with fixed-size buffers, checked arithmetic and `get` instead of indexing, and it
-//! does not allocate after boot (D-045). Messages are built with `text::put!`, not
+//! does not allocate after boot (D-047). Messages are built with `text::put!`, not
 //! `core::fmt`.
 
 #![no_std]

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests for scripts/elf-audit.py (ROADMAP Stage 0 #5, D-045).
+# Tests for scripts/elf-audit.py (ROADMAP Stage 0 #5, D-047).
 #
 # The audit must accept the clean toolchain probe, slophello, a probe whose input paths
 # contain dots, repeated slashes or a space, and a probe whose memcpy has a section name

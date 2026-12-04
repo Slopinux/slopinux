@@ -10,7 +10,7 @@
 //! never blocks PID 1.
 //!
 //! The queue is one fixed buffer, not a heap list: PID 1 does not allocate while it
-//! runs (D-045). At most [`QUEUE_MAX`] unsent bytes are kept; a record that does not
+//! runs (D-047). At most [`QUEUE_MAX`] unsent bytes are kept; a record that does not
 //! fit is dropped and counted, and the count is reported to the journal once the
 //! queue has drained.
 

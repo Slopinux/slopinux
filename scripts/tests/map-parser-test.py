@@ -5,7 +5,7 @@ Regression tests for review findings on PR #1: input paths were truncated or ski
 when they contained dots, leading dots, repeated slashes or whitespace, and symbols with
 sizes of 100000 bytes or more (printed as hex by readelf) were silently skipped.
 
-Also covers the two rules the Rust build added (D-045): which files of the toolchain
+Also covers the two rules the Rust build added (D-047): which files of the toolchain
 count as the Rust language runtime, and where the linker map says the compiler's
 memory helpers come from (check 7).
 """

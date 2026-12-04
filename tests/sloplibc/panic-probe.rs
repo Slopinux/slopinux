@@ -1,4 +1,4 @@
-//! Panic probe: every class of run-time fault ends the process (D-017, D-045).
+//! Panic probe: every class of run-time fault ends the process (D-017, D-047).
 //!
 //! Built with the production flags and linked against the production sloplibc, like
 //! every Slopinux program. Overflow checks are on in production builds, so arithmetic

@@ -21,7 +21,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-003 — C by default, Rust where it clearly fits better
 
-- **Date:** 2026-12-01 · **Status:** Superseded by D-045 (everything is Rust)
+- **Date:** 2026-12-01 · **Status:** Superseded by D-047 (everything is Rust)
 - **Choice:** C17 freestanding is the default. Rust (`no_std`, `panic = "abort"`, only
   `core`/`alloc`, no crates.io runtime dependencies) for components where it clearly makes
   more sense — typically parsers of untrusted input, crypto, networking, package handling.
@@ -47,7 +47,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-005 — No libgcc / compiler-rt in C runtime binaries
 
-- **Date:** 2026-12-01 · **Status:** accepted; since D-045 the rule holds for the Rust
+- **Date:** 2026-12-01 · **Status:** accepted; since D-047 the rule holds for the Rust
   binaries (no libgcc, sloplibc provides the memory functions, audit check 7)
 - **Problem:** `-nostdlib` drops libgcc; some code makes the compiler emit calls into it,
   and the compiler emits `memcpy`/`memset`/`memmove`/`memcmp` calls even when freestanding.
@@ -87,7 +87,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-009 — Toolchain flags verified on the build host
 
-- **Date:** 2026-12-01 · **Status:** Superseded by D-045 (the C flags are gone; the
+- **Date:** 2026-12-01 · **Status:** Superseded by D-047 (the C flags are gone; the
   probe and the principle that every binary is audited stay)
 - **Problem:** distribution compilers and linkers enable defaults that silently add runtime
   dependencies, and `-ffreestanding -nostdlib` alone proves nothing (D-008).
@@ -520,7 +520,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-017 — UBSan trap build of sloplibc and its test suite
 
-- **Date:** 2026-12-03 · **Status:** Superseded by D-045 (overflow checks in every
+- **Date:** 2026-12-03 · **Status:** Superseded by D-047 (overflow checks in every
   build and `panic-probe` replace the UBSan build).
 - **Problem:** Stage 2 criterion 5a asks for the libc test suite to run with undefined-
   behaviour checks, without linking a sanitizer runtime (`libubsan` is a third-party
@@ -1389,7 +1389,7 @@ one and mark the old one `Superseded by D-NNN`.
   `type`, `pwd`, `echo` as builtins, `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`,
   `-i`, `-s`) stays outside #13; the owner can add any of it later.
 
-## D-045 — The runtime is rewritten in Rust; sloplibc becomes a Rust library
+## D-047 — The runtime is rewritten in Rust; sloplibc becomes a Rust library
 
 - **Date:** 2026-12-04 · **Status:** accepted (owner: "rewrite everything in Rust"; the
   owner chose the scope, the runtime and its test programs, and a container for hosts

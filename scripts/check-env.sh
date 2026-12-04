@@ -7,7 +7,7 @@
 # Optional tools are reported with their status but never fail the check. Versions are
 # printed so that docs/DEPENDENCIES.md can record real values (Stage 0 #2).
 #
-# The build itself needs rustc, clippy-driver and GNU ld, and no C compiler (D-045).
+# The build itself needs rustc, clippy-driver and GNU ld, and no C compiler (D-047).
 # The C compiler driver is only the linker of the deliberately bad host programs that
 # the ELF audit's self-test builds (tests/toolchain/audit/), which also need the host's
 # static C runtime files and the toolchain's std libraries.

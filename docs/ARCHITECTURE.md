@@ -52,7 +52,7 @@ fetching it needs owner approval).
 
 ## 4. Toolchain
 
-*D-045 (supersedes D-009).* Everything is Rust, compiled by `rustc` and linked by GNU
+*D-047 (supersedes D-009).* Everything is Rust, compiled by `rustc` and linked by GNU
 ld, both called by `make` (no Cargo, no compiler driver at link time):
 
 ```
@@ -66,7 +66,7 @@ link:    -C linker=ld -C linker-flavor=ld -C link-arg=-static -C link-arg=-nostd
 
 - Every crate is `#![no_std]`; programs are `#![no_main]` and start at sloplibc's own
   `_start`. No crates.io code. The only code that is not Slopinux's is the toolchain's
-  prebuilt `core`, `alloc` and `compiler_builtins` (the Rust language runtime, D-045).
+  prebuilt `core`, `alloc` and `compiler_builtins` (the Rust language runtime, D-047).
 - sloplibc provides what that runtime expects from its environment: the allocator, the
   panic handler, `memcpy`/`memmove`/`memset`/`memcmp`/`bcmp`/`strlen`, and
   `rust_eh_personality` and `_Unwind_Resume` (both abort: nothing unwinds).
@@ -90,7 +90,7 @@ The build fails unless every runtime binary passes all of these checks:
    `build/` directory (relative paths are resolved from the repository root, where `make`
    runs), with one exception: when the caller passes `--rust-sysroot DIR`, exactly the
    files `DIR/lib/rustlib/x86_64-unknown-linux-gnu/lib/lib{core,alloc,compiler_builtins}-<hash>.rlib`
-   are admitted (D-045). Any other host file (`crt*.o`, `libgcc*.a`, `libc*`, `libstd-*`,
+   are admitted (D-047). Any other host file (`crt*.o`, `libgcc*.a`, `libc*`, `libstd-*`,
    `liblibc-*`, `libpanic_unwind-*`, `libclang_rt*`, …) → reject. A
    map with no `LOAD` lines, an empty `LOAD` line or a malformed `LOAD` line is an error;
    an unreadable map or a path that cannot be resolved (for example one containing NUL)
@@ -121,7 +121,7 @@ The build fails unless every runtime binary passes all of these checks:
    `bcmp` and `strlen` in the binary must be attributed by the linker map, at the
    symbol's address, to an input under `build/`. A helper that the map attributes to
    anything else (for example `compiler_builtins`) or does not list at all is a finding
-   (D-045).
+   (D-047).
 
 The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
 the map and symbol parsers (dotted paths, repeated slashes, archive members, linker script
@@ -240,11 +240,11 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make` / `make all` | Build all components in dependency order (sloplibc first), audit every binary | 0–1 |
 | `make check` | Host-safe tests (TESTING.md): `make check-build`, then `make host-tests` | 0–1 |
 | `make check-build` / `make host-tests` | The two halves of `make check`: build, audit and the checks that run no Slopinux code / the suites that run Slopinux binaries on the host | 2 |
-| `scripts/dev-container/check.sh` | The whole test run on a machine that is not x86_64 Linux: container, test VM, QEMU (D-045) | 2 |
+| `scripts/dev-container/check.sh` | The whole test run on a machine that is not x86_64 Linux: container, test VM, QEMU (D-047) | 2 |
 | `make analyze` / `make clippy-NAME` | Clippy, warnings as errors, on every crate / on one (part of `make check`) | 2 |
 | `make libc-test-debug` | Build and audit the libc test suite against the debug allocator (run by `make check`) | 2 |
 | `make malloc-debug` / `make malloc-debug-run` | Build and audit / run the allocator debug-mode probes (run by `make check`) | 2 |
-| `make panic-probe` / `make panic-probe-run` | Build and audit / run the panic probes that replace the UBSan trap build, D-045 (run by `make check`) | 2 |
+| `make panic-probe` / `make panic-probe-run` | Build and audit / run the panic probes that replace the UBSan trap build, D-047 (run by `make check`) | 2 |
 | `make math-consts-check` | Regenerate the maths constant tables and compare with the committed file, D-018 (run by `make check`) | 2 |
 | `make initramfs` | Assemble the slophello `/init` test image | 1 |
 | `make slopinit-initramfs` | Assemble the Stage 3 image (slopinit, tools, units, `/dev/console`) | 3 |

@@ -50,7 +50,7 @@ Never rely on memory of earlier sessions or other agents. The repository is the 
   guarantee independence: compilers and linker drivers silently add CRT objects
   (`crt1.o`, `crti.o`, `crtbegin.o`), libgcc/compiler-rt helpers, `std`, PIE defaults and
   calls to `memcpy` & co. Startup code (`_start`) is original Slopinux code; the linker
-  is called directly with `-static -nostdlib` (D-045).
+  is called directly with `-static -nostdlib` (D-047).
 - Every runtime binary is a static x86_64 ELF with no `PT_INTERP` and no `DT_NEEDED`, and
   **must pass the automated ELF audit** (`scripts/`, built in Stage 0) or the build fails.
   The audit rejects any unapproved external dependency (see `docs/ARCHITECTURE.md` §4.1).
@@ -71,7 +71,7 @@ an ignored directory).
 
 ## 4. Language choice
 
-- **Everything is Rust** (edition 2021, `no_std`), since the owner's decision D-045:
+- **Everything is Rust** (edition 2021, `no_std`), since the owner's decision D-047:
   the runtime, the test programs and every new component. sloplibc is the one crate
   all of them use; there is no C or assembly source in the tree.
 - Build and test scripts stay in POSIX sh and Python (build-time tools, §3).
