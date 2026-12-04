@@ -59,16 +59,20 @@ static int load_file(const char *path, char **slot, size_t *slot_size)
     size_t size = 0;
     int saved;
 
-    free(*slot);
-    *slot = NULL;
-    *slot_size = 0;
-
     if (path == NULL) {
+        free(*slot);
+        *slot = NULL;
+        *slot_size = 0;
         errno = EINVAL;
         return -1;
     }
 
-    fd = open(path, O_RDONLY | O_CLOEXEC);
+    /* Open before freeing: the internal path argument may alias the slot. O_NONBLOCK
+     * keeps a FIFO without a writer from blocking before the regular-file check. */
+    fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    free(*slot);
+    *slot = NULL;
+    *slot_size = 0;
     if (fd < 0)
         return -1;
 

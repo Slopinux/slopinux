@@ -4,6 +4,7 @@
 #include <sys/types.h>
 
 /*
+ * A database file is limited to 1 MiB and a line to 4 KiB.
  * Group database entry (POSIX grp.h). The pointers refer to static storage that the
  * next group lookup overwrites; a passwd or shadow lookup does not invalidate them.
  * Slopinux is single-threaded (D-013).
