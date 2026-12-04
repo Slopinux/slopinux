@@ -209,6 +209,8 @@ int sh_execute_pipeline(struct sh_state *shell, const struct sh_pipeline *pipeli
 enum sh_builtin_kind { SH_NOT_BUILTIN, SH_REGULAR_BUILTIN, SH_SPECIAL_BUILTIN };
 enum sh_builtin_kind sh_builtin_kind(const char *name);
 int sh_builtin(struct sh_state *shell, char **argv, int *status);
+/* `test` and `[` (test.c): 0 true, 1 false, 2 usage error. */
+int sh_test(char **argv);
 int sh_with_redirects(struct sh_state *shell, const struct sh_redirect *redirects,
                       size_t count, struct sh_space *space, int child, int special,
                       int (*run)(struct sh_state *, const void *), const void *data);

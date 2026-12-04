@@ -228,6 +228,7 @@ one item and is never reused or renumbered.
 | 9 | Phase 5: highlighting, suggestions and the minimal configuration file | open |
 | 10 | UBSan trap build and bounded generated-input tests of the lexer and parser | open |
 | 11 | `make run` boots to a Slopsh prompt; the QEMU console session covers the criteria below | open |
+| 12 | `true`, `false` and `test`/`[` as Slopsh builtins (owner decision 2026-12-04, D-029) | done 2026-12-04 |
 
 Acceptance criteria (agreed with the owner 2026-12-03):
 

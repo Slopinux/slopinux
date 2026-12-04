@@ -362,8 +362,46 @@ static void test_utimensat(void)
     expect(unlink(FS_FILE) == 0, "utimensat: remove the file");
 }
 
+/* Permission results depend on the caller: root passes read/write checks on mode 0. */
+static void test_access(void)
+{
+    int fd;
+
+    (void)unlink(FS_FILE);
+    fd = open(FS_FILE, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    expect(fd >= 0, "access: create a file");
+    if (fd >= 0)
+        expect(close(fd) == 0, "access: close the file");
+    expect(access(FS_FILE, F_OK) == 0, "access F_OK finds an existing file");
+    expect(access(FS_FILE, R_OK | W_OK) == 0, "access R_OK|W_OK on a 0600 file");
+    errno = 0;
+    expect(access(FS_FILE, X_OK) == -1, "access X_OK fails on a 0600 file");
+    expect(errno == EACCES, "access X_OK on a 0600 file sets EACCES");
+    expect(chmod(FS_FILE, 0700) == 0, "access: chmod 0700");
+    expect(access(FS_FILE, X_OK) == 0, "access X_OK on a 0700 file");
+    expect(chmod(FS_FILE, 0) == 0, "access: chmod 0");
+    if (getuid() != 0) {
+        errno = 0;
+        expect(access(FS_FILE, R_OK) == -1, "access R_OK fails on a mode 0 file");
+        expect(errno == EACCES, "access R_OK on a mode 0 file sets EACCES");
+    } else {
+        expect(access(FS_FILE, R_OK | W_OK) == 0, "access: root reads a mode 0 file");
+    }
+    errno = 0;
+    expect(access(FS_MISSING, F_OK) == -1, "access of a missing file fails");
+    expect(errno == ENOENT, "access of a missing file sets ENOENT");
+    errno = 0;
+    expect(access(FS_FILE "/x", F_OK) == -1, "access through a regular file fails");
+    expect(errno == ENOTDIR, "access through a regular file sets ENOTDIR");
+    errno = 0;
+    expect(access(FS_FILE, 8) == -1, "access with an invalid mode fails");
+    expect(errno == EINVAL, "access with an invalid mode sets EINVAL");
+    expect(unlink(FS_FILE) == 0, "access: remove the file");
+}
+
 void test_filesystem(void)
 {
+    test_access();
     test_mkdir_chdir();
     test_getcwd();
     test_rename_link();

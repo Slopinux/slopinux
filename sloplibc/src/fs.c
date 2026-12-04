@@ -1,6 +1,6 @@
 /*
  * Filesystem and mount operations used by PID 1 (D-019): chdir, mkdir, mknod,
- * symlinks, readlink, umask, sync, mount and umount2.
+ * symlinks, readlink, umask, sync, mount and umount2; access for Slopsh `test` (D-029).
  */
 
 #include <errno.h>
@@ -28,6 +28,11 @@ int chdir(const char *path)
 int mkdir(const char *path, mode_t mode)
 {
     return (int)result(slop_syscall2(SLOP_SYS_mkdir, (long)path, (long)mode));
+}
+
+int access(const char *path, int mode)
+{
+    return (int)result(slop_syscall2(SLOP_SYS_access, (long)path, (long)mode));
 }
 
 int rmdir(const char *path)

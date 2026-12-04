@@ -844,6 +844,165 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
             os.close(master)
 
 
+    # true, false, test and [ are builtins (D-029).
+
+    def statuses(self, *conditions, cwd=None, stdin=None):
+        """Runs each condition and returns the statuses as one string, e.g. "012"."""
+        script = "; ".join(f"{c}; printf %s $?" for c in conditions)
+        result = subprocess.run([SHELL, "-c", script], capture_output=True, env=self.env,
+                                cwd=cwd or self.work, timeout=5,
+                                stdin=subprocess.DEVNULL if stdin is None else stdin)
+        self.assertEqual((result.returncode, result.stderr), (0, b""), result)
+        return result.stdout.decode()
+
+    def test_true_and_false(self):
+        self.assertEqual(self.statuses("true", "false", "true ignored -x", "false 0",
+                                       "! true", "! false"), "010110")
+        # Builtins need no PATH lookup and no fork.
+        result = subprocess.run([SHELL, "-c", "true && false || printf ok"],
+                                capture_output=True, env={}, timeout=5)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"ok", b""))
+        self.command("n=0; while true; do n=x$n; [ $n = xxx0 ] && break; done; "
+                     "until false; do printf %s $n; break; done", output=b"xxx0")
+        # Regular builtins come after functions, so a function may replace them.
+        self.command("true() { printf f; return 1; }; true; printf %s $?", output=b"f1")
+        self.command("false() { printf f; }; false; printf %s $?", output=b"f0")
+
+    def test_test_argument_counts(self):
+        # 0 arguments: false; 1: non-empty; 2: ! or unary; 3: binary, then ! and ( );
+        # 4: ! or ( ).
+        self.assertEqual(self.statuses(
+            "test", "test x", "test ''", "test -n", "test !", "test '('",
+            "test ! ''", "test ! x", "test -n ''", "test -z ''",
+            "test x = x", "test ! = x", "test ! -n ''", "test '(' x ')'",
+            "test '(' '' ')'", "test -n = -n", "test ! ! x", "test = = =",
+            "test ! x = x", "test ! x != x", "test '(' -n x ')'", "test '(' ! '' ')'"),
+            "1" "0" "1" "0" "0" "0"
+            "0" "1" "1" "0"
+            "0" "1" "0" "0"
+            "1" "0" "0" "0"
+            "1" "0" "0" "0")
+        # [ is the same test with a closing ] that is not an operand.
+        self.assertEqual(self.statuses("[ ]", "[ x ]", "[ '' ]", "[ ! '' ]", "[ ']' ]", "[ ] ]",
+                                       "[ x = x ]", "[ ! x = y ]", "[ '(' x ')' ]"),
+                         "101000000")
+
+    def test_test_strings_and_integers(self):
+        self.assertEqual(self.statuses(
+            "[ abc = abc ]", "[ abc = abd ]", "[ abc != abd ]", "[ abc != abc ]",
+            "[ a '<' b ]", "[ b '<' a ]", "[ B '<' a ]", "[ b '>' a ]", "[ a '>' a ]",
+            "[ 'x y' = 'x y' ]", "[ -z abc ]", "[ -n abc ]"),
+            "010101001010")
+        self.assertEqual(self.statuses(
+            "[ 2 -eq 2 ]", "[ 2 -eq 3 ]", "[ 2 -ne 3 ]", "[ 2 -ne 2 ]",
+            "[ 3 -gt 2 ]", "[ 2 -gt 2 ]", "[ 2 -ge 2 ]", "[ 1 -ge 2 ]",
+            "[ -5 -lt 2 ]", "[ 2 -lt 2 ]", "[ 2 -le 2 ]", "[ 3 -le 2 ]",
+            "[ 007 -eq 7 ]", "[ +7 -eq 7 ]", "[ -0 -eq 0 ]", "[ 10 -gt 9 ]",
+            "[ 9223372036854775807 -gt -9223372036854775808 ]",
+            "[ -9223372036854775808 -lt -9223372036854775807 ]"),
+            "010101010101000000")
+
+    def test_test_files(self):
+        root = self.make_files("f", "empty", "sub/")
+        (root / "data").write_bytes(b"x")
+        (root / "data").chmod(0o600)
+        (root / "run").write_bytes(b"x")
+        (root / "run").chmod(0o700)
+        (root / "suid").touch(mode=0o755)
+        (root / "suid").chmod(0o4755)
+        (root / "sgid").touch(mode=0o755)
+        (root / "sgid").chmod(0o2755)
+        (root / "link").symlink_to("data")
+        (root / "dangling").symlink_to("missing")
+        os.link(root / "data", root / "hard")
+        os.mkfifo(root / "fifo")
+        os.utime(root / "data", ns=(2_000_000_000_000_000_000, 2_000_000_000_000_000_001))
+        os.utime(root / "empty", ns=(2_000_000_000_000_000_000, 2_000_000_000_000_000_000))
+        import socket
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        previous = os.getcwd()
+        os.chdir(root)
+        try:
+            listener.bind("sock")              # relative: the build path may exceed 108 bytes
+        finally:
+            os.chdir(previous)
+
+        self.assertEqual(self.statuses(
+            "[ -e data ]", "[ -e missing ]", "[ -e dangling ]", "[ -e link ]",
+            "[ -f data ]", "[ -f sub ]", "[ -f link ]", "[ -d sub ]", "[ -d data ]",
+            "[ -s data ]", "[ -s empty ]", "[ -s missing ]",
+            "[ -h link ]", "[ -L dangling ]", "[ -L data ]", "[ -h missing ]",
+            "[ -p fifo ]", "[ -p data ]", "[ -S sock ]", "[ -S data ]",
+            "[ -c /dev/null ]", "[ -b /dev/null ]", "[ -c data ]",
+            "[ -u suid ]", "[ -u data ]", "[ -g sgid ]", "[ -g data ]",
+            "[ -r data ]", "[ -w data ]", "[ -x data ]", "[ -x run ]", "[ -x sub ]",
+            "[ -r missing ]", "[ -x missing ]", cwd=root),
+            "0" "1" "1" "0" "0" "1" "0" "0" "1"
+            "0" "1" "1" "0" "0" "1" "1" "0" "1" "0" "1" "0" "1" "1" "0" "1" "0" "1"
+            "0" "0" "1" "0" "0" "1" "1")
+        self.assertEqual(self.statuses(
+            "[ data -nt empty ]", "[ empty -nt data ]", "[ empty -ot data ]",
+            "[ data -ot empty ]", "[ data -nt missing ]", "[ missing -nt data ]",
+            "[ missing -ot data ]", "[ data -ot missing ]", "[ missing -nt missing ]",
+            "[ data -ef hard ]", "[ data -ef link ]", "[ data -ef empty ]",
+            "[ data -ef missing ]", "[ data -nt data ]", cwd=root),
+            "01010101100111")
+        if os.getuid() != 0:
+            (root / "data").chmod(0)
+            self.assertEqual(self.statuses("[ -r data ]", "[ -w data ]", "[ -e data ]",
+                                           cwd=root), "110")
+
+    def test_test_terminal(self):
+        self.assertEqual(self.statuses("[ -t 0 ]", "[ -t 9 ]", "[ -t 2147483648 ]",
+                                       "[ -t -1 ]"), "1111")
+        primary, secondary = os.openpty()
+        self.addCleanup(os.close, primary)
+        try:
+            self.assertEqual(self.statuses("[ -t 0 ]", "[ ! -t 0 ]", "[ -t 1 ]",
+                                           stdin=secondary), "011")
+        finally:
+            os.close(secondary)
+
+    def test_test_errors(self):
+        cases = (
+            ("[ a -eq 1 ]", b"slopsh: [: a: integer expected\n"),
+            ("test 1 -lt ''", b"slopsh: test: : integer expected\n"),
+            ("test 1 -lt 2x", b"slopsh: test: 2x: integer expected\n"),
+            ("test - -eq 1", b"slopsh: test: -: integer expected\n"),
+            ("test 1 -eq ' 1'", b"slopsh: test:  1: integer expected\n"),
+            ("test '1 ' -eq 1", b"slopsh: test: 1 : integer expected\n"),
+            ("[ 9223372036854775808 -gt 0 ]",
+             b"slopsh: [: 9223372036854775808: integer out of range\n"),
+            ("[ -9223372036854775809 -lt 0 ]",
+             b"slopsh: [: -9223372036854775809: integer out of range\n"),
+            ("[ 99999999999999999999999 -lt 0 ]",
+             b"slopsh: [: 99999999999999999999999: integer out of range\n"),
+            ("[ -t x ]", b"slopsh: [: x: integer expected\n"),
+            ("[ -q x ]", b"slopsh: [: -q: unknown unary operator\n"),
+            ("test x y", b"slopsh: test: x: unknown unary operator\n"),
+            ("[ ! -q x ]", b"slopsh: [: -q: unknown unary operator\n"),
+            ("[ x -eqq y ]", b"slopsh: [: -eqq: unknown binary operator\n"),
+            ("test a b c d", b"slopsh: test: syntax error (four arguments)\n"),
+            ("test 1 -eq 1 -a 2",
+             b"slopsh: test: too many arguments (combine tests with && and ||)\n"),
+            ("[ x = x", b"slopsh: [: missing ]\n"),
+            ("[", b"slopsh: [: missing ]\n"),
+        )
+        for text, message in cases:
+            with self.subTest(text=text):
+                result = self.run_shell("-c", f"{text}; printf %s $?")
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (0, b"2", message))
+        # A usage error is a false condition, not a fatal one. The shell's `!` turns
+        # any non-zero status into 0; test's own `!` keeps the error.
+        result = self.run_shell("-c", "if [ a -eq 1 ]; then printf t; else printf e; fi; "
+                                "! [ a -eq 1 ]; printf %s $?; [ ! a -eq 1 ]; printf %s $?")
+        self.assertEqual((result.returncode, result.stdout), (0, b"e02"))
+        # Output errors do not apply: test writes nothing to stdout.
+        result = self.run_shell("-c", "test x >&-; printf %s $?")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"0", b""))
+
 if __name__ == "__main__":
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)

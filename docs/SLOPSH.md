@@ -160,7 +160,9 @@ fi
   `NAME ARG...` sets `$1`, `$2`, ... and `$#` for the body and restores them
   afterwards; `$0` is unchanged. Command lookup order is: special builtins
   (`:`, `break`, `continue`, `exit`, `export`, `return`, `unset`, which cannot be
-  redefined), functions, the regular builtins `cd` and `local`, then `PATH`.
+  redefined), functions, the regular builtins `cd`, `local`, `true`, `false`,
+  `test` and `[`, then `PATH`. A regular builtin is used even when `PATH` has no
+  program of that name (POSIX expects a `PATH` search first).
   Calls nest at most 256 deep (status 1 beyond that).
 - **`return [N]`** ends the function with status `N` (0–255) or the last status;
   outside a function it is an error (status 1). **`local NAME[=VALUE]...`**
@@ -186,6 +188,32 @@ fi
   delimiter is a syntax error, and so is a here-document inside `$(...)` whose
   body would follow the closing `)` (POSIX allows that form); Slopsh writes the expanded body into an anonymous
   memory file (`memfd_create`), so bodies of any size cannot block.
+- **`true`** and **`false`** ignore their operands and have status 0 and 1.
+- **`test EXPRESSION`** and **`[ EXPRESSION ]`** evaluate a condition: status 0
+  true, 1 false, 2 usage error (`[` also needs a final `]`). As in POSIX, the
+  number of arguments decides how they are read, so an operand that looks like an
+  operator (`-n`, `!`, `=`) still works in its place:
+  0 arguments false; 1 true if not empty; 2 `! X` or a unary operator;
+  3 a binary operator, else `! X Y`, else `( X )`; 4 `! X Y Z` or `( X Y )`.
+  More than four arguments (the obsolescent `-a`, `-o` and nesting) is a usage
+  error: combine tests with `&&`, `||` and `!` instead. A usage error is only a
+  false condition for `if`; the script continues.
+  - Strings: `-n S`, `-z S`, `S1 = S2`, `S1 != S2`, `S1 < S2`, `S1 > S2` (byte
+    order; Slopinux has only the C locale; quote `<` and `>`).
+  - Integers: `-eq -ne -gt -ge -lt -le` on optionally signed decimal 64-bit
+    integers; anything else, including empty text, overflow and leading or
+    trailing blanks (`' 1'`, which many other shells accept), is a usage error.
+  - Files: `-e` exists, `-f` regular, `-d` directory, `-c`/`-b` character/block
+    device, `-p` FIFO, `-S` socket, `-h`/`-L` symbolic link (not followed),
+    `-s` larger than zero, `-u`/`-g` set-user/group-ID, `-r`/`-w`/`-x` access
+    allowed for the real user (`access(2)`; root passes `-r` and `-w` on any
+    file; POSIX asks for the effective user, which differs only in a set-ID
+    program), `-t FD` a terminal. `F1 -ef F2` same file, `F1 -nt F2`/`F1 -ot F2`
+    modification time newer/older (to the nanosecond; a missing file counts as
+    older than an existing one). Every file operator except `-h`/`-L` follows
+    symbolic links. A missing file is false, not an error.
+  - The same commands may also become Slopbox programs later, for callers
+    outside the shell ([D-029](DECISIONS.md#d-029--true-false-and-test-are-slopsh-builtins-first)).
 
 ## Lists, command substitution, globbing and multiline input
 
@@ -376,3 +404,22 @@ through 97 nested loops or ifs under a 1 MiB stack, and a function with a loop a
 here-document typed line by line at the `> ` prompt. The QEMU self-test runs a
 multi-line function using `local`, `cd`, `for`, `case`, a subshell and a
 here-document.
+
+### Phase 2 increment: `true`, `false`, `test` and `[` (Stage 5 #12)
+
+`slopsh/test.c` implements `test` and `[` from the POSIX `test` description,
+dispatching on the argument count; `true` and `false` are two lines in
+`slopsh/builtins.c`. sloplibc gained `access()` for `-r`, `-w` and `-x`. The
+owner decided these are Slopsh builtins first, with a Slopbox version possible
+later (D-029).
+
+`make slopsh-test` has 67 host tests; the 6 new ones check `true`/`false` (also
+with an empty environment, in loops and replaced by functions), every argument
+count of `test` and `[` including operands that look like operators, string and
+integer operators up to the 64-bit limits, every file operator on real files (a
+FIFO, a socket, set-ID bits, links, nanosecond modification times, a mode 0 file
+as non-root), `-t` on a pseudo-terminal, and each usage error with its exact
+message and status 2. The QEMU self-test runs device, directory and permission
+tests as root (`-r`/`-w` pass and `-x` fails on a mode 0 file). Benchmarks are
+unchanged: the builtins add no work to startup or to scripts that do not use
+them.
