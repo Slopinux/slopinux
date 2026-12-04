@@ -107,36 +107,6 @@ struct simple {
     int describe;                      /* `command -v` ('v') or `-V` ('V') */
 };
 
-/* `set -x`: PS4 (default "+ ", not expanded, D-036), then each word, quoted
- * when the shell would read it differently. */
-static void trace_word(const char *word, char before)
-{
-    int plain = *word != '\0';
-    for (const char *c = word; plain && *c != '\0'; c++)
-        plain = strchr("_-./:=,+@%^", *c) != NULL ||
-            (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9');
-    if (before != '\0')
-        (void)fputc(before, stderr);
-    if (plain) {
-        (void)fputs(word, stderr);
-        return;
-    }
-    (void)fputc('\'', stderr);
-    for (const char *c = word; *c != '\0'; c++) {
-        if (*c == '\'')
-            (void)fputs("'\\''", stderr);
-        else
-            (void)fputc(*c, stderr);
-    }
-    (void)fputc('\'', stderr);
-}
-
-static void trace_start(const struct sh_state *shell)
-{
-    const char *prompt = sh_getvar(shell, "PS4");
-    (void)fputs(prompt == NULL ? "+ " : prompt, stderr);
-}
-
 /* Expands the leading NAME=VALUE words in order, after the redirections, then
  * traces the command for `set -x`. */
 static int assign(struct sh_state *shell, const struct simple *simple)
@@ -145,22 +115,30 @@ static int assign(struct sh_state *shell, const struct simple *simple)
     int trace = sh_option(SH_OPT_XTRACE) &&
         (command->assignment_count != 0 || simple->words[0] != NULL);
     char separator = '\0';
+    struct sh_trace line = {0};
+    int status = 0;
 
     if (trace)
-        trace_start(shell);
-    for (size_t i = 0; i < command->assignment_count; i++) {
+        sh_trace_start(&line, shell);
+    for (size_t i = 0; status == 0 && i < command->assignment_count; i++) {
         char *text = sh_expand(&command->words[i], shell, simple->space);
-        if (text == NULL)
-            return 1;
+        if (text == NULL) {
+            status = 1;
+            break;
+        }
         char *equals = strchr(text, '=');  /* the name is literal: the parser checked */
         if (equals == NULL) {
             (void)fprintf(stderr, "slopsh: %s: not an assignment\n", text);
-            return 1;
+            status = 1;
+            break;
         }
         *equals = '\0';
         if (trace) {
-            (void)fprintf(stderr, "%s%s=", separator != '\0' ? " " : "", text);
-            trace_word(equals + 1, '\0');
+            if (separator != '\0')
+                sh_trace_text(&line, " ");
+            sh_trace_text(&line, text);
+            sh_trace_text(&line, "=");
+            sh_trace_word(&line, equals + 1, '\0');
             separator = ' ';
         }
         int result = 0;
@@ -168,21 +146,22 @@ static int assign(struct sh_state *shell, const struct simple *simple)
             result = sh_save_variable(shell, simple->frame, text);
         if (result >= 0)
             result = sh_setvar(shell, text, equals + 1, simple->mode != ASSIGN_SHELL);
-        if (result == SH_VAR_READONLY)
-            return sh_assignment_error(shell);
-        if (result < 0) {
+        if (result == SH_VAR_READONLY) {
+            status = sh_assignment_error(shell);
+        } else if (result < 0) {
             (void)fprintf(stderr, "slopsh: %s: %s\n", text, strerror(errno));
-            return 1;
+            status = 1;
         }
     }
-    if (trace) {
+    if (trace && status == 0) {
         for (char **word = simple->words; *word != NULL; word++) {
-            trace_word(*word, separator);
+            sh_trace_word(&line, *word, separator);
             separator = ' ';
         }
-        (void)fputc('\n', stderr);
+        sh_trace_finish(&line);
     }
-    return 0;
+    sh_trace_discard(&line);
+    return status;
 }
 
 /* Reported before anything runs, so a program never starts with a readonly name

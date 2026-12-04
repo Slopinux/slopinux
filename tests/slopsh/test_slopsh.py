@@ -1878,6 +1878,16 @@ f() { printf in-f >/dev/null; }; f; printf a | cat >/dev/null; PS4='> '; true; s
         self.assertEqual(sorted(lines[5:7]), ["+ cat", "+ printf a"])
         self.assertEqual(lines[7:], ["+ PS4='> '", "> true", "> set +x"])
 
+    def test_set_xtrace_lines_from_pipeline_stages_do_not_mix(self):
+        # Regression (PR #33 review): stages trace at the same time; each trace line
+        # is one write, so no line is ever made of pieces of two.
+        pipelines = [" | ".join(f": stage{j}-{i}-{'x' * 40}" for j in range(10))
+                     for i in range(20)]
+        result = self.run_shell("-c", "set -x; " + "; ".join(pipelines))
+        self.assertEqual(result.returncode, 0)
+        expected = sorted(f"+ : stage{j}-{i}-{'x' * 40}" for i in range(20) for j in range(10))
+        self.assertEqual(sorted(result.stderr.decode().splitlines()), expected)
+
     def test_set_noglob_noclobber_allexport_pipefail(self):
         self.make_files("g", "a1", "a2")
         self.command("""cd g; set -f; printf '%s|' a*; set +f; printf '%s|' a*""",
