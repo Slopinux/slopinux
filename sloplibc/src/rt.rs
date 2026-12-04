@@ -178,17 +178,21 @@ static PANICKING: Global<bool> = Global::new(false);
 /// standard error and aborts; nothing is unwound (`panic = "abort"`).
 #[panic_handler]
 fn panic(info: &PanicInfo<'_>) -> ! {
-    // A panic while formatting the first one must not loop.
+    // A panic while formatting the first one must not loop. Its report names only
+    // the location: formatting a file name and numbers cannot panic again. (The first
+    // message is lost with the buffer it was being formatted into.)
     let nested = PANICKING.try_with(|flag| core::mem::replace(flag, true)).unwrap_or(true);
-    if !nested {
-        let mut out = PanicWriter { buf: [0; 512], len: 0 };
-        let _ = out.write_str("sloplibc: panic");
-        if let Some(location) = info.location() {
-            let _ = write!(out, " at {}:{}:{}", location.file(), location.line(), location.column());
-        }
-        let _ = writeln!(out, ": {}", info.message());
-        out.flush();
+    let mut out = PanicWriter { buf: [0; 512], len: 0 };
+    let _ = out.write_str(if nested { "sloplibc: panic while panicking" } else { "sloplibc: panic" });
+    if let Some(location) = info.location() {
+        let _ = write!(out, " at {}:{}:{}", location.file(), location.line(), location.column());
     }
+    if nested {
+        let _ = out.write_str("\n");
+    } else {
+        let _ = writeln!(out, ": {}", info.message());
+    }
+    out.flush();
     abort()
 }
 
