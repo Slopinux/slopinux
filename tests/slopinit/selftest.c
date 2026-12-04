@@ -440,6 +440,16 @@ static void test_slopsh(void)
               "cat <<EOF\n$PWD $dir\nEOF",
               output, sizeof output) == 0 && strcmp(output, "console:/:/dev \n") == 0,
           "Slopsh functions, local, cd, for, case, subshell and here-document");
+    /* As root, -r and -w pass on a mode 0 file but -x does not (access(2)). */
+    check(run("/bin/slopsh", "-c",
+              "printf '' >/tmp/slopsh-mode0 && chmod 0 /tmp/slopsh-mode0 &&\n"
+              "[ -c /dev/console ] && [ -d /proc/1 ] && [ -x /bin/slopsh ] &&\n"
+              "[ -r /tmp/slopsh-mode0 ] && [ -w /tmp/slopsh-mode0 ] &&\n"
+              "! [ -x /tmp/slopsh-mode0 ] && ! [ -s /tmp/slopsh-mode0 ] &&\n"
+              "true && ! false && test 3 -gt 2 && printf ok\n"
+              "[ -b /dev/console ]; printf %s $?; [ a -eq 1 ] 2>/dev/null; printf %s $?",
+              output, sizeof output) == 0 && strcmp(output, "ok12") == 0,
+          "Slopsh true, false, test and [ on the booted system");
 }
 
 static void test_nolog(void)

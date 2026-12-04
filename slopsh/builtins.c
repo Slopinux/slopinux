@@ -8,8 +8,8 @@
 
 /*
  * Special builtins (POSIX XCU 2.14) are found before functions; a redirection
- * error on one stops a non-interactive shell. `cd` and `local` are regular
- * builtins, found after functions.
+ * error on one stops a non-interactive shell. `cd`, `local`, `true`, `false`,
+ * `test` and `[` are regular builtins, found after functions (D-029).
  */
 
 static int change_variable(struct sh_state *shell, char *arg, int exported, int unset)
@@ -171,7 +171,9 @@ static const struct {
     {"continue", SH_SPECIAL_BUILTIN}, {"exit", SH_SPECIAL_BUILTIN},
     {"export", SH_SPECIAL_BUILTIN}, {"return", SH_SPECIAL_BUILTIN},
     {"unset", SH_SPECIAL_BUILTIN}, {"cd", SH_REGULAR_BUILTIN},
-    {"local", SH_REGULAR_BUILTIN}
+    {"local", SH_REGULAR_BUILTIN}, {"true", SH_REGULAR_BUILTIN},
+    {"false", SH_REGULAR_BUILTIN}, {"test", SH_REGULAR_BUILTIN},
+    {"[", SH_REGULAR_BUILTIN}
 };
 
 enum sh_builtin_kind sh_builtin_kind(const char *name)
@@ -202,6 +204,12 @@ int sh_builtin(struct sh_state *shell, char **argv, int *status)
         *status = change_directory(shell, argv);
     else if (strcmp(name, "local") == 0)
         *status = sh_local(shell, argv);
+    else if (strcmp(name, "true") == 0)
+        *status = 0;
+    else if (strcmp(name, "false") == 0)
+        *status = 1;
+    else if (strcmp(name, "test") == 0 || strcmp(name, "[") == 0)
+        *status = sh_test(argv);
     else
         return 0;
     /* Builtins write through stdio; flush before the descriptors are restored. */

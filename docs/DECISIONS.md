@@ -998,7 +998,7 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-029 — `true`, `false` and `test`/`[` are Slopsh builtins first
 
 - **Date:** 2026-12-04 · **Status:** decided by the owner (with the second developer);
-  implementation is Stage 5 #12.
+  implemented (Stage 5 #12).
 - **Problem:** Shell conditions (`if`, `while`, `&&`) need `true`, `false` and
   `test`/`[`. Neither Slopsh nor Slopbox provides them (D-028 consequences).
 - **Options:** Slopbox commands only; Slopsh builtins only; both.
@@ -1012,5 +1012,8 @@ one and mark the old one `Superseded by D-NNN`.
   absent. Nothing outside the shell needs them yet.
 - **Consequences:** `test`/`[` follows the POSIX `test` utility specification
   (XCU, argument-count rules); the supported operators and any deviations go into
-  SLOPSH.md and the POSIX table of Stage 5 #7. If a Slopbox version is added later,
+  SLOPSH.md and the POSIX table of Stage 5 #7. Deviations so far: more than four
+  arguments (`-a`, `-o`, nested parentheses; obsolescent in POSIX) is a usage error,
+  and a regular builtin is used without first searching `PATH`. `-r`/`-w`/`-x` use
+  `access(2)` (real IDs), added to sloplibc for this. If a Slopbox version is added later,
   both implementations must give the same results, checked by shared test cases.
