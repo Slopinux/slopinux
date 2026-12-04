@@ -146,24 +146,6 @@ def ld_bits(v):
     return int(mant), se_sign | (e + 16383)
 
 
-def fmt_value(v):
-    m, se = ld_bits(v)
-    return f"0x{m:016x}UL, 0x{se:04x}"
-
-
-def c_ld_literal(v) -> str:
-    """A C long double literal with exactly this value (finite values only)."""
-    if v[0] != "fin":
-        raise ValueError("only finite constants")
-    sign, mag = v[1], v[2]
-    if mag == 0:
-        return "-0.0L" if sign else "0.0L"
-    e = exponent_of(mag)
-    mant = mag / Fraction(2) ** (e - 63)
-    assert mant.denominator == 1, "not a long double value"
-    return f"{'-' if sign else ''}0x{int(mant):016x}p{e - 63}L"
-
-
 def ld_pair(x: Fraction):
     """(hi, lo) long doubles with hi = RN(x), lo = RN(x - hi): x to about 128 bits."""
     hi = round_nearest(from_frac(x), LDOUBLE)
