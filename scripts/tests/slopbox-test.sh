@@ -353,6 +353,8 @@ check_status "chmod" 0 "$BOX" chmod 640 touched
 if [ "$(stat -c %a touched)" = 640 ]; then pass; else fail "chmod mode"; fi
 uid=$(id -u)
 gid=$(id -g)
+user_name=$(id -un)
+group_name=$(id -gn)
 check_status "chown" 0 "$BOX" chown "$uid:$gid" touched
 check_status "chmod missing" 1 "$BOX" chmod 600 missing-mode
 check_status "chown missing" 1 "$BOX" chown "$uid:$gid" missing-owner
@@ -367,9 +369,10 @@ check_contains "uname -a" "Linux" "$BOX" uname -a
 check_contains "env" "SLOPBOX_TEST=yes" env SLOPBOX_TEST=yes "$BOX" env
 check_contains "date" "$(date +%Y)" "$BOX" date +%Y
 check_contains "id" "uid=" "$BOX" id
+check_contains "id name" "uid=$uid($user_name)" "$BOX" id
+check_contains "id gid name" "gid=$gid($group_name)" "$BOX" id
 check_contains "id -u" "$(id -u)" "$BOX" id -u
-if [ "$(id -u)" = 0 ]; then who=root; else who=$(id -u); fi
-check_output "whoami" "$who" "$BOX" whoami
+check_output "whoami" "$user_name" "$BOX" whoami
 
 # printf.
 check_output "printf string/int/hex" "hi 42 ff" "$BOX" printf '%s %d %x' hi 42 255

@@ -41,7 +41,8 @@ if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
-        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs slopsh-ubsan >"$log1" 2>&1; then
+        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
+        login-initramfs slopsh-ubsan >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
 if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
@@ -49,7 +50,8 @@ if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
-        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs slopsh-ubsan >"$log2" 2>&1; then
+        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
+        login-initramfs slopsh-ubsan >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
@@ -96,6 +98,12 @@ compare_pair "slopcrypto-test" "$B1/bin/slopcrypto-test" "$B2/bin/slopcrypto-tes
 compare_pair "slopcrypto-test-ubsan" "$B1/bin/slopcrypto-test-ubsan" "$B2/bin/slopcrypto-test-ubsan"
 compare_pair "slopuser" "$B1/bin/slopuser" "$B2/bin/slopuser"
 compare_pair "slopuser-test" "$B1/bin/slopuser-test" "$B2/bin/slopuser-test"
+compare_pair "getty" "$B1/bin/getty" "$B2/bin/getty"
+compare_pair "login" "$B1/bin/login" "$B2/bin/login"
+compare_pair "passwd" "$B1/bin/passwd" "$B2/bin/passwd"
+compare_pair "passwd-test" "$B1/bin/passwd-test" "$B2/bin/passwd-test"
+compare_pair "slopuser-auth-test" \
+    "$B1/bin/slopuser-auth-test" "$B2/bin/slopuser-auth-test"
 compare_pair "slopsh-fault-test-ubsan" "$B1/bin/slopsh-fault-test-ubsan" "$B2/bin/slopsh-fault-test-ubsan"
 compare_pair "slopinit initramfs" \
     "$B1/slopinit-initramfs.cpio" "$B2/slopinit-initramfs.cpio"
@@ -109,6 +117,8 @@ compare_pair "slopinit nolog initramfs" \
     "$B1/slopinit-nolog-initramfs.cpio" "$B2/slopinit-nolog-initramfs.cpio"
 compare_pair "slopsh initramfs" \
     "$B1/slopsh-initramfs.cpio" "$B2/slopsh-initramfs.cpio"
+compare_pair "login initramfs" \
+    "$B1/login-initramfs.cpio" "$B2/login-initramfs.cpio"
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -120,7 +130,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test and all nine initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test and all ten initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

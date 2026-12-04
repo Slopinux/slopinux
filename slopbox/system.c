@@ -2,6 +2,8 @@
  * System-information commands for slopbox (Stage 4, D-021).
  */
 
+#include <grp.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -123,26 +125,57 @@ int cmd_id(int argc, char **argv)
     }
     if (only_uid && only_gid)
         return box_usage("[-u] [-g]");
-    if (only_uid)
+    if (only_uid) {
         (void)printf("%u\n", (unsigned int)uid);
-    else if (only_gid)
+    } else if (only_gid) {
         (void)printf("%u\n", (unsigned int)gid);
-    else
-        (void)printf("uid=%u gid=%u\n", (unsigned int)uid, (unsigned int)gid);
+    } else {
+        struct passwd *pw = getpwuid(uid);
+        struct group *gr = getgrgid(gid);
+        gid_t groups[256];
+        int count = getgroups(256, groups);
+
+        (void)printf("uid=%u", (unsigned int)uid);
+        if (pw != NULL)
+            (void)printf("(%s)", pw->pw_name);
+        (void)printf(" gid=%u", (unsigned int)gid);
+        if (gr != NULL)
+            (void)printf("(%s)", gr->gr_name);
+        (void)printf(" groups=%u", (unsigned int)gid);
+        if (gr != NULL)
+            (void)printf("(%s)", gr->gr_name);
+        for (int i = 0; count > 0 && i < count; i++) {
+            struct group *extra;
+            int duplicate = groups[i] == gid;
+
+            for (int j = 0; !duplicate && j < i; j++) {
+                if (groups[j] == groups[i])
+                    duplicate = 1;
+            }
+            if (duplicate)
+                continue;
+            extra = getgrgid(groups[i]);
+            (void)printf(",%u", (unsigned int)groups[i]);
+            if (extra != NULL)
+                (void)printf("(%s)", extra->gr_name);
+        }
+        (void)fputc('\n', stdout);
+    }
     return 0;
 }
 
 int cmd_whoami(int argc, char **argv)
 {
     uid_t uid;
+    struct passwd *pw;
 
     (void)argv;
-
     if (argc != 1)
         return box_usage("");
     uid = getuid();
-    if (uid == 0)
-        (void)puts("root");
+    pw = getpwuid(uid);
+    if (pw != NULL)
+        (void)puts(pw->pw_name);
     else
         (void)printf("%u\n", (unsigned int)uid);
     return 0;

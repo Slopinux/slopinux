@@ -72,6 +72,7 @@ def main():
     expected = {
         ".", "init", "bin", "dev", "etc", "proc", "run", "sys", "tmp",
         "bin/slopctl", "bin/sloplogd", "bin/sloplog", "bin/slopbox",
+        "bin/getty", "bin/login", "bin/passwd",
         "bin/slopinit-selftest", "bin/slopinit-test-service", "bin/slopsh", "bin/slopsh-smoke",
         "bin/slopsh-posix",
         "etc/slop", "etc/slop/services",
@@ -94,9 +95,12 @@ def main():
     check("init is executable", entries.get("init", {}).get("mode") == "100755")
     check("tmp is world-writable", entries.get("tmp", {}).get("mode") == "41777")
     for name in ("bin/slopctl", "bin/sloplogd", "bin/sloplog", "bin/slopbox",
+                 "bin/getty", "bin/login",
                  "bin/slopinit-selftest", "bin/slopinit-test-service", "bin/slopsh",
                  "bin/slopsh-smoke", "bin/slopsh-posix"):
         check(f"{name} is executable", entries.get(name, {}).get("mode") == "100755")
+    check("bin/passwd is setuid root mode 4755",
+          entries.get("bin/passwd", {}).get("mode") == "104755")
     for command in commands:
         name = f"bin/{command}"
         check(f"{name} is a slopbox symlink",

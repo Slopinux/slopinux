@@ -175,7 +175,8 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
     fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
     if (fd < 0)
         return -1;
-    if (write_all(fd, data, length) != 0 || fsync(fd) != 0) {
+    if (chmod(temporary, mode) != 0 || write_all(fd, data, length) != 0 ||
+        fsync(fd) != 0) {
         int saved = errno;
 
         (void)close(fd);

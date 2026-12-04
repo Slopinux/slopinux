@@ -1,7 +1,8 @@
 /*
  * sloplogd: the in-memory journal daemon (D-019). It accepts framed records from
- * slopinit and answers snapshot queries from sloplog. It is an ordinary service, not
- * part of PID 1; a restart loses the volatile ring.
+ * slopinit, login and other root-only writers (a few connections at once) and answers
+ * snapshot queries from sloplog. It is an ordinary service, not part of PID 1; a
+ * restart loses the volatile ring.
  */
 
 #include <errno.h>
@@ -50,7 +51,8 @@ static unsigned long next_seq = 1;
 static unsigned long dropped;
 static int ingest_listener = -1;
 static int query_listener = -1;
-static struct ingest ingest_client = { -1, {0}, 0, 0, 0, 0, "", "", 0, 0, {0} };
+#define SLOPLOG_INGEST_CLIENTS 4
+static struct ingest ingest_clients[SLOPLOG_INGEST_CLIENTS];
 
 static int write_all(int fd, const void *buffer, size_t len)
 {
@@ -394,11 +396,12 @@ static int make_path(char *buffer, size_t cap, const char *name)
 
 int main(void)
 {
-    struct pollfd fds[2];
+    struct pollfd fds[SLOPLOG_INGEST_CLIENTS + 2];
     sigset_t empty;
     char ingest_path[108];
     char query_path[108];
     const char *dir = getenv(SLOPLOG_SOCKET_DIR_ENV);
+    int i;
 
     if (dir == NULL)
         dir = SLOPLOG_SOCKET_DIR;
@@ -414,6 +417,8 @@ int main(void)
         (void)fprintf(stderr, "sloplogd: socket path too long\n");
         return 1;
     }
+    for (i = 0; i < SLOPLOG_INGEST_CLIENTS; i++)
+        ingest_clients[i].fd = -1;
     (void)umask(077);
     ingest_listener = make_listener(ingest_path);
     query_listener = make_listener(query_path);
@@ -431,38 +436,53 @@ int main(void)
         fds[0].fd = ingest_listener;
         fds[0].events = POLLIN;
         fds[0].revents = 0;
-        fds[1].fd = query_listener;
-        fds[1].events = POLLIN;
-        fds[1].revents = 0;
-        if (ingest_client.fd >= 0) {
-            fds[0].fd = ingest_client.fd;
-            fds[0].events = POLLIN;
+        for (i = 0; i < SLOPLOG_INGEST_CLIENTS; i++) {
+            fds[1 + i].fd = ingest_clients[i].fd;
+            fds[1 + i].events = POLLIN;
+            fds[1 + i].revents = 0;
         }
-        ret = poll(fds, 2, -1);
+        fds[SLOPLOG_INGEST_CLIENTS + 1].fd = query_listener;
+        fds[SLOPLOG_INGEST_CLIENTS + 1].events = POLLIN;
+        fds[SLOPLOG_INGEST_CLIENTS + 1].revents = 0;
+        ret = poll(fds, SLOPLOG_INGEST_CLIENTS + 2, -1);
         if (ret < 0) {
             if (errno == EINTR)
                 continue;
             (void)fprintf(stderr, "sloplogd: poll failed: errno %d\n", errno);
             return 1;
         }
-        if (fds[1].revents & POLLIN) {
+        if (fds[SLOPLOG_INGEST_CLIENTS + 1].revents & POLLIN) {
             int fd = accept(query_listener, NULL, NULL);
 
             if (fd >= 0)
                 handle_query(fd);
         }
-        if (fds[0].fd == ingest_client.fd && fds[0].revents != 0) {
-            ingest_read(&ingest_client);
-        } else if (fds[0].revents & POLLIN) {
+        for (i = 0; i < SLOPLOG_INGEST_CLIENTS; i++) {
+            if (ingest_clients[i].fd >= 0 && fds[1 + i].revents != 0)
+                ingest_read(&ingest_clients[i]);
+        }
+        if (fds[0].revents & POLLIN) {
             int fd = accept4(ingest_listener, NULL, NULL,
                              SOCK_CLOEXEC | SOCK_NONBLOCK);
 
             if (fd >= 0) {
-                if (ingest_client.fd >= 0)
-                    (void)close(ingest_client.fd);
-                ingest_client.fd = fd;
-                ingest_client.len = 0;
-                ingest_client.have_header = 0;
+                int slot = -1;
+
+                for (i = 0; i < SLOPLOG_INGEST_CLIENTS; i++) {
+                    if (ingest_clients[i].fd < 0) {
+                        slot = i;
+                        break;
+                    }
+                }
+                if (slot < 0) {
+                    (void)close(fd);
+                } else {
+                    ingest_clients[slot].fd = fd;
+                    ingest_clients[slot].len = 0;
+                    ingest_clients[slot].have_header = 0;
+                    ingest_clients[slot].payload_len = 0;
+                    ingest_clients[slot].payload_used = 0;
+                }
             }
         }
     }

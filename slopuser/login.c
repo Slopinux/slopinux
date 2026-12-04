@@ -1,0 +1,258 @@
+/*
+ * login: authenticate a user against the shadow database and start their shell
+ * (Stage 6 #5b). slopinit runs getty on the console; getty execs login with the
+ * user name, and login replaces itself with the shell after dropping privileges.
+ * A failed attempt is journaled through the root-only ingest socket with the fixed
+ * service name "login" and ends after a two-second delay. Exiting the shell ends
+ * the login process, so slopinit restarts getty and the login prompt returns.
+ */
+
+#include <errno.h>
+#include <pwd.h>
+#include <shadow.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "auth.h"
+
+#define PASSWD_FILE "/etc/passwd"
+#define SHADOW_FILE "/etc/shadow"
+#define DEFAULT_SHELL "/bin/slopsh"
+#define DEFAULT_PATH "/bin"
+#define FAILURE_DELAY 2
+
+static const char *program = "login";
+
+static void usage(void)
+{
+    (void)fprintf(stderr, "usage: %s [USER]\n", program);
+}
+
+static int valid_name(const char *name)
+{
+    size_t i;
+    size_t length = strlen(name);
+
+    if (length == 0 || length > AUTH_NAME_MAX)
+        return 0;
+    if (name[0] == '-' || name[0] == '.')
+        return 0;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+        return 0;
+    for (i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)name[i];
+
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
+}
+
+static void failure_delay(void)
+{
+    struct timespec remaining;
+
+    remaining.tv_sec = FAILURE_DELAY;
+    remaining.tv_nsec = 0;
+    while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR)
+        ;
+}
+
+static void sleep_retry(void)
+{
+    struct timespec remaining;
+
+    remaining.tv_sec = 1;
+    remaining.tv_nsec = 0;
+    while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR)
+        ;
+}
+
+static int read_user_name(char *name, size_t size)
+{
+    for (;;) {
+        if (auth_read_line(0, "login: ", name, size) != 0) {
+            if (errno == E2BIG)
+                (void)fputs("login: user name too long\n", stderr);
+            else if (errno == 0)
+                return -1;
+            sleep_retry();
+            continue;
+        }
+        if (name[0] != '\0')
+            return 0;
+    }
+}
+
+/* Return 1 on success with the passwd entry copied to `account`, 0 on failure with a
+ * journal reason in *reason, -1 when the identity database itself is unsafe. */
+static int authenticate(const char *user, const char *password,
+                        struct passwd *account, const char **reason)
+{
+    struct passwd *pw;
+    struct spwd *sp;
+    int verified;
+
+    if (!valid_name(user)) {
+        auth_waste_time(password);
+        *reason = "invalid user name";
+        return 0;
+    }
+    if (auth_dir_is_safe("/etc", 0) != 0 ||
+        auth_file_is_safe(PASSWD_FILE, 0) != 0 ||
+        auth_file_is_safe(SHADOW_FILE, 0) != 0) {
+        auth_waste_time(password);
+        *reason = "unsafe identity database";
+        return -1;
+    }
+    pw = getpwnam(user);
+    if (pw == NULL) {
+        auth_waste_time(password);
+        *reason = "unknown user";
+        return 0;
+    }
+    sp = getspnam(user);
+    if (sp == NULL) {
+        auth_waste_time(password);
+        *reason = "missing shadow entry";
+        return 0;
+    }
+    if (auth_locked(sp->sp_pwdp)) {
+        auth_waste_time(password);
+        *reason = "account is locked";
+        return 0;
+    }
+    verified = auth_verify_password(password, sp->sp_pwdp);
+    if (verified != 1) {
+        *reason = verified < 0 ? "invalid password hash" : "authentication failure";
+        return 0;
+    }
+    *account = *pw;
+    return 1;
+}
+
+static int set_env(char *buffer, size_t size, const char *name, const char *value)
+{
+    int length = snprintf(buffer, size, "%s=%s", name, value);
+
+    return length >= 0 && (size_t)length < size ? 0 : -1;
+}
+
+static int valid_term(const char *term)
+{
+    size_t i;
+    size_t length = strlen(term);
+
+    if (length == 0 || length > 63)
+        return 0;
+    for (i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)term[i];
+
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
+}
+
+int main(int argc, char **argv)
+{
+    const char *user = NULL;
+    const char *reason = NULL;
+    struct passwd account;
+    char name[AUTH_NAME_MAX + 1];
+    char password[AUTH_PASSWORD_MAX + 1];
+    char home[4096];
+    char shell[4096];
+    char home_env[4200];
+    char shell_env[4200];
+    char user_env[AUTH_NAME_MAX + 16];
+    char logname_env[AUTH_NAME_MAX + 16];
+    char term_env[80];
+    char term_value[64];
+    char pwd_env[4200];
+    char *envp[8];
+    char *shell_argv[2];
+    const char *term;
+
+    if (argc > 1 && strcmp(argv[1], "--help") == 0) {
+        usage();
+        return 0;
+    }
+    if (argc > 2 || (argc == 2 && argv[1][0] == '-' && argv[1][1] != '\0')) {
+        usage();
+        return 2;
+    }
+    if (argc == 2)
+        user = argv[1];
+    if (user == NULL) {
+        if (read_user_name(name, sizeof name) != 0)
+            return 1;
+        user = name;
+    }
+    if (auth_read_password(0, "Password: ", password, sizeof password) != 0) {
+        (void)fputs("Login incorrect\n", stderr);
+        return 1;
+    }
+
+    if (authenticate(user, password, &account, &reason) != 1) {
+        (void)auth_journal_failure(valid_name(user) ? user : "(invalid)", reason);
+        (void)fputs("Login incorrect\n", stderr);
+        failure_delay();
+        return 1;
+    }
+
+    if (account.pw_dir[0] == '\0')
+        (void)snprintf(home, sizeof home, "/");
+    else
+        (void)snprintf(home, sizeof home, "%s", account.pw_dir);
+    if (account.pw_shell[0] == '\0')
+        (void)snprintf(shell, sizeof shell, "%s", DEFAULT_SHELL);
+    else
+        (void)snprintf(shell, sizeof shell, "%s", account.pw_shell);
+    term = getenv("TERM");
+    if (term == NULL || !valid_term(term))
+        term = "linux";
+    (void)snprintf(term_value, sizeof term_value, "%s", term);
+
+    if (set_env(home_env, sizeof home_env, "HOME", home) != 0 ||
+        set_env(shell_env, sizeof shell_env, "SHELL", shell) != 0 ||
+        set_env(user_env, sizeof user_env, "USER", account.pw_name) != 0 ||
+        set_env(logname_env, sizeof logname_env, "LOGNAME", account.pw_name) != 0 ||
+        set_env(term_env, sizeof term_env, "TERM", term_value) != 0 ||
+        set_env(pwd_env, sizeof pwd_env, "PWD", home) != 0) {
+        (void)fputs("login: environment too long\n", stderr);
+        return 1;
+    }
+    envp[0] = home_env;
+    envp[1] = shell_env;
+    envp[2] = user_env;
+    envp[3] = logname_env;
+    envp[4] = (char *)"PATH=" DEFAULT_PATH;
+    envp[5] = term_env;
+    envp[6] = pwd_env;
+    envp[7] = NULL;
+
+    if (auth_drop_privileges(account.pw_uid, account.pw_gid) != 0) {
+        (void)fprintf(stderr, "login: cannot drop privileges: %s\n",
+                      strerror(errno));
+        return 1;
+    }
+    if (chdir(home) != 0) {
+        (void)fprintf(stderr, "login: cannot change to %s: %s\n", home,
+                      strerror(errno));
+        return 1;
+    }
+    (void)umask(022);
+    shell_argv[0] = shell;
+    shell_argv[1] = NULL;
+    execve(shell, shell_argv, envp);
+    (void)fprintf(stderr, "login: %s: %s\n", shell, strerror(errno));
+    return 126;
+}

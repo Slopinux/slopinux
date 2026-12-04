@@ -11,13 +11,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <termios.h>
 #include <unistd.h>
 
+#include "auth.h"
 #include "db.h"
-#include "slopcrypto.h"
 
-#define MAX_PASSWORD 128
+#define MAX_PASSWORD AUTH_PASSWORD_MAX
 
 static const char *program = "slopuser";
 
@@ -51,89 +50,6 @@ static int parse_id(const char *text, unsigned long max, unsigned long *value)
     }
     *value = result;
     return 0;
-}
-
-static int read_password(const char *prompt, char *out, size_t size)
-{
-    struct termios old;
-    struct termios hidden;
-    int restore = 0;
-    size_t used = 0;
-    int overflow = 0;
-
-    fprintf(stderr, "%s", prompt);
-    fflush(stderr);
-    if (isatty(0) && tcgetattr(0, &old) == 0) {
-        hidden = old;
-        hidden.c_lflag &= ~(tcflag_t)ECHO;
-        if (tcsetattr(0, TCSAFLUSH, &hidden) == 0)
-            restore = 1;
-    }
-    for (;;) {
-        char c;
-        ssize_t got = read(0, &c, 1);
-
-        if (got == 0)
-            break;
-        if (got < 0) {
-            if (errno == EINTR)
-                continue;
-            if (restore)
-                (void)tcsetattr(0, TCSAFLUSH, &old);
-            return -1;
-        }
-        if (c == '\n')
-            break;
-        if (c == '\r')
-            continue;
-        if (used + 1 >= size) {
-            overflow = 1;
-            continue;
-        }
-        out[used++] = c;
-    }
-    out[used] = '\0';
-    if (restore) {
-        (void)tcsetattr(0, TCSAFLUSH, &old);
-        fputc('\n', stderr);
-    }
-    if (overflow) {
-        errno = E2BIG;
-        return -1;
-    }
-    return 0;
-}
-
-static int hex_encode(const unsigned char *input, size_t length, char *out)
-{
-    static const char digits[] = "0123456789abcdef";
-    size_t i;
-
-    for (i = 0; i < length; i++) {
-        out[2 * i] = digits[input[i] >> 4];
-        out[2 * i + 1] = digits[input[i] & 15];
-    }
-    out[2 * length] = '\0';
-    return 0;
-}
-
-static int make_hash(const char *password, char *out, size_t size)
-{
-    unsigned char salt[SLOP_PBKDF2_SALT_SIZE];
-    unsigned char derived[SLOP_SHA256_DIGEST_SIZE];
-    char salt_hex[SLOP_PBKDF2_SALT_SIZE * 2 + 1];
-    char hash_hex[SLOP_SHA256_DIGEST_SIZE * 2 + 1];
-    int length;
-
-    if (slop_getrandom(salt, sizeof salt) != 0)
-        return -1;
-    if (slop_pbkdf2_sha256((const unsigned char *)password, strlen(password), salt,
-                           sizeof salt, 600000UL, derived, sizeof derived) != 0)
-        return -1;
-    hex_encode(salt, sizeof salt, salt_hex);
-    hex_encode(derived, sizeof derived, hash_hex);
-    length = snprintf(out, size, "$pbkdf2-sha256$600000$%s$%s", salt_hex, hash_hex);
-    return length >= 0 && (size_t)length < size ? 0 : -1;
 }
 
 static int command_add(const char *root, int argc, char **argv)
@@ -214,8 +130,9 @@ static int command_passwd(const char *root, int argc, char **argv)
         usage();
         return 2;
     }
-    if (read_password("New password: ", first, sizeof first) != 0 ||
-        read_password("Retype new password: ", second, sizeof second) != 0) {
+    if (auth_read_password(0, "New password: ", first, sizeof first) != 0 ||
+        auth_read_password(0, "Retype new password: ", second, sizeof second)
+            != 0) {
         fprintf(stderr, "%s: cannot read password\n", program);
         return 1;
     }
@@ -223,7 +140,7 @@ static int command_passwd(const char *root, int argc, char **argv)
         fprintf(stderr, "%s: passwords do not match or are empty\n", program);
         return 1;
     }
-    if (make_hash(first, hash, sizeof hash) != 0) {
+    if (auth_hash_password(first, hash, sizeof hash) != 0) {
         fprintf(stderr, "%s: cannot hash password: %s\n", program, strerror(errno));
         return 1;
     }

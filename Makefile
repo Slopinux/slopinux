@@ -117,13 +117,31 @@ SLOPCRYPTO_TEST_UBSAN := $(BIN)/slopcrypto-test-ubsan
 SLOPCRYPTO_TEST_UBSAN_OBJ := $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test.o
 SLOPCRYPTO_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopcrypto-test-ubsan
 
-# Stage 6 #3: slopuser account administration.
-SLOPUSER_OBJS := $(OBJ)/slopuser/main.o $(OBJ)/slopuser/db.o
+# Stage 6 #3/#5b: account administration, console login and the setuid passwd tool.
+SLOPUSER_AUTH_OBJ := $(OBJ)/slopuser/auth.o
+SLOPUSER_OBJS := $(OBJ)/slopuser/main.o $(OBJ)/slopuser/db.o $(SLOPUSER_AUTH_OBJ)
 SLOPUSER := $(BIN)/slopuser
 SLOPUSER_AUDIT := $(BUILD)/.audit-slopuser
 SLOPUSER_TEST := $(BIN)/slopuser-test
-SLOPUSER_TEST_OBJS := $(OBJ)/slopuser-test/main.o $(OBJ)/slopuser-test/db.o
+SLOPUSER_TEST_OBJS := $(OBJ)/slopuser-test/main.o $(OBJ)/slopuser-test/db.o \
+                      $(OBJ)/slopuser-test/auth.o
 SLOPUSER_TEST_AUDIT := $(BUILD)/.audit-slopuser-test
+GETTY := $(BIN)/getty
+GETTY_OBJS := $(OBJ)/slopuser/getty.o $(SLOPUSER_AUTH_OBJ)
+GETTY_AUDIT := $(BUILD)/.audit-getty
+LOGIN := $(BIN)/login
+LOGIN_OBJS := $(OBJ)/slopuser/login.o $(SLOPUSER_AUTH_OBJ)
+LOGIN_AUDIT := $(BUILD)/.audit-login
+PASSWD := $(BIN)/passwd
+PASSWD_OBJS := $(OBJ)/slopuser/passwd.o $(OBJ)/slopuser/db.o $(SLOPUSER_AUTH_OBJ)
+PASSWD_AUDIT := $(BUILD)/.audit-passwd
+PASSWD_TEST := $(BIN)/passwd-test
+PASSWD_TEST_OBJS := $(OBJ)/passwd-test/passwd.o $(OBJ)/passwd-test/db.o \
+                    $(OBJ)/passwd-test/auth.o
+PASSWD_TEST_AUDIT := $(BUILD)/.audit-passwd-test
+SLOPUSER_AUTH_TEST := $(BIN)/slopuser-auth-test
+SLOPUSER_AUTH_TEST_OBJ := $(OBJ)/tests/slopuser/auth-test.o
+SLOPUSER_AUTH_TEST_AUDIT := $(BUILD)/.audit-slopuser-auth-test
 
 SLOPHELLO       := $(BIN)/slophello
 SLOPHELLO_OBJ   := $(OBJ)/slophello/slophello.o
@@ -260,6 +278,10 @@ SLOPINIT_NOLOG_CONFIG := config/slop/services-nolog
 SLOPSH_INITRAMFS     := $(BUILD)/slopsh-initramfs.cpio
 ROOTFS_SLOPSH        := $(BUILD)/rootfs-slopsh
 SLOPSH_CONFIG        := config/slop/services-shell
+LOGIN_INITRAMFS      := $(BUILD)/login-initramfs.cpio
+ROOTFS_LOGIN         := $(BUILD)/rootfs-login
+LOGIN_CONFIG         := config/slop/services-login
+LOGIN_OVERLAY        := config/slop/login-overlay
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
@@ -273,24 +295,26 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
         slopcrypto-test slopcrypto-test-ubsan slopcrypto-test-run \
-        slopuser slopuser-test slopuser-test-run \
+        slopuser slopuser-test slopuser-test-run getty login passwd \
+        slopuser-auth-test-run passwd-test-run \
         userdb-fuzz \
         logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
-        slopinit-nolog-initramfs slopsh-initramfs \
+        slopinit-nolog-initramfs slopsh-initramfs login-initramfs login-initramfs-test \
         slopinit-test-run sloplog-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
-        repro-check run run-slophello run-slopsh run-test run-test-libc run-test-libc-ubsan \
+        repro-check run run-login run-slophello run-slopsh run-test run-test-libc run-test-libc-ubsan \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
-        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-tests \
+        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-login run-tests \
         run-qemu-test \
         math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
      $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
-     $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT)
+     $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
+     $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -434,6 +458,70 @@ slopuser-test: $(SLOPUSER_TEST_AUDIT)
 
 slopuser-test-run: slopuser-test
 	@BUILD="$(BUILD)" scripts/tests/slopuser-test.sh
+
+# Stage 6 #5b: getty, login, the setuid passwd tool and their tests.
+
+$(GETTY): $(GETTY_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-getty.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(GETTY_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(LOGIN): $(LOGIN_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-login.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(LOGIN_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(PASSWD): $(PASSWD_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-passwd.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(PASSWD_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(OBJ)/passwd-test/%.o: slopuser/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-passwd-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -DSLOPPASSWD_TEST=1 -Islopuser -Islopcrypto/include \
+	    -Isloplibc/src -c -o $@ $<
+
+$(PASSWD_TEST): $(PASSWD_TEST_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-passwd-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(PASSWD_TEST_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(OBJ)/tests/slopuser/%.o: tests/slopuser/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopuser-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -Islopuser -c -o $@ $<
+
+$(SLOPUSER_AUTH_TEST): $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) \
+                        $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopuser-auth-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPUSER_AUTH_TEST_OBJ) $(SLOPUSER_AUTH_OBJ) $(SLOPCRYPTO_LIB) \
+	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) \
+$(SLOPUSER_AUTH_TEST_AUDIT): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-$*.log \
+	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@touch $@
+	@echo "$*: audited"
+
+getty: $(GETTY_AUDIT)
+login: $(LOGIN_AUDIT)
+passwd: $(PASSWD_AUDIT)
+passwd-test: $(PASSWD_TEST_AUDIT)
+slopuser-auth-test: $(SLOPUSER_AUTH_TEST_AUDIT)
+
+slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT)
+	@BUILD="$(BUILD)" scripts/tests/slopuser-auth-test.sh
+
+passwd-test-run: $(PASSWD_TEST_AUDIT)
+	@BUILD="$(BUILD)" scripts/tests/passwd-test.sh
 
 # ---------------------------------------------------------------------------
 # slophello
@@ -925,6 +1013,7 @@ slopinit-initramfs: $(SLOPINIT_INITRAMFS)
 
 $(SLOPINIT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                        $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
+                       $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                        $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
@@ -937,6 +1026,7 @@ slopinit-reboot-initramfs: $(SLOPINIT_REBOOT_INITRAMFS)
 
 $(SLOPINIT_REBOOT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                         $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
+                       $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                         $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
@@ -950,6 +1040,7 @@ slopinit-sigterm-initramfs: $(SLOPINIT_SIGTERM_INITRAMFS)
 
 $(SLOPINIT_SIGTERM_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                          $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
+                       $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                          $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
@@ -963,6 +1054,7 @@ slopinit-sigint-initramfs: $(SLOPINIT_SIGINT_INITRAMFS)
 
 $(SLOPINIT_SIGINT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                         $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
+                       $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                         $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
@@ -976,6 +1068,7 @@ slopinit-nolog-initramfs: $(SLOPINIT_NOLOG_INITRAMFS)
 
 $(SLOPINIT_NOLOG_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                        $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
+                       $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                        $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_NOLOG_CONFIG)/available/*.conf) \
@@ -990,6 +1083,7 @@ slopsh-initramfs: $(SLOPSH_INITRAMFS)
 
 $(SLOPSH_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                      $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
+                       $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                      $(SLOPINIT_SELFTEST_AUDIT) \
                      $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
                      scripts/mkcpio.py $(wildcard $(SLOPSH_CONFIG)/available/*.conf) \
@@ -997,6 +1091,27 @@ $(SLOPSH_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopsh.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPSH_CONFIG) $@ $(ROOTFS_SLOPSH)
+
+# Console login image (Stage 6 #5b): logger plus the getty unit, with the test
+# passwd/group/shadow databases and home directories from the overlay.
+login-initramfs: $(LOGIN_INITRAMFS)
+
+$(LOGIN_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                    $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+                    $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                    $(SLOPSH_SMOKE) $(SLOPINIT_SELFTEST_AUDIT) \
+                    $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                    scripts/mkcpio.py $(wildcard $(LOGIN_CONFIG)/available/*.conf) \
+                    $(wildcard $(LOGIN_CONFIG)/enabled/*.conf) \
+                    $(shell find $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/initramfs-login.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(LOGIN_CONFIG) $@ $(ROOTFS_LOGIN)
+
+login-initramfs-test: $(LOGIN_INITRAMFS)
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/login-initramfs-test.py \
+	    $(LOGIN_INITRAMFS) $(LOGIN_CONFIG) $(LOGIN_OVERLAY)
 
 $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test-ubsan.log \
@@ -1010,6 +1125,10 @@ run: $(SLOPSH_INITRAMFS)
 	    scripts/run-qemu.sh run
 
 run-slopsh: run
+
+run-login: $(LOGIN_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
+	    INITRAMFS="$(LOGIN_INITRAMFS)" scripts/run-qemu.sh run
 
 run-slophello: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" \
@@ -1073,6 +1192,16 @@ run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
+# Drive the console login image: failed, locked and successful logins, the session
+# environment, setuid passwd, logout back to the prompt and the failure journal.
+run-test-login: $(LOGIN_INITRAMFS)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-login: KERNEL is not set (make run-test-login KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LOGIN_INITRAMFS)" \
+	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
+
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:
 	@$(MAKE) --no-print-directory run-test
@@ -1084,6 +1213,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-sigint
 	@$(MAKE) --no-print-directory run-test-slopinit-nolog
 	@$(MAKE) --no-print-directory run-test-slopsh
+	@$(MAKE) --no-print-directory run-test-login
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -1158,9 +1288,10 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run analyze analyze-test mkcpio-test slopinit-test-run \
        sloplog-test slopbox-test slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
-       slopcrypto-test-run slopuser-test-run \
+       slopcrypto-test-run slopuser-test-run slopuser-auth-test-run passwd-test-run \
        logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
+       login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test math-consts-check repro-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
 	@echo "check: PASS"
@@ -1195,4 +1326,6 @@ clean:
 -include $(SLOPCRYPTO_OBJS:.o=.d) $(SLOPCRYPTO_TEST_OBJ:.o=.d) \
          $(SLOPCRYPTO_UBSAN_OBJS:.o=.d) $(SLOPCRYPTO_TEST_UBSAN_OBJ:.o=.d)
 
--include $(SLOPUSER_OBJS:.o=.d) $(SLOPUSER_TEST_OBJS:.o=.d)
+-include $(SLOPUSER_OBJS:.o=.d) $(SLOPUSER_TEST_OBJS:.o=.d) \
+         $(GETTY_OBJS:.o=.d) $(LOGIN_OBJS:.o=.d) $(PASSWD_OBJS:.o=.d) \
+         $(PASSWD_TEST_OBJS:.o=.d) $(SLOPUSER_AUTH_TEST_OBJ:.o=.d)

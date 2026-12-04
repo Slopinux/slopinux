@@ -112,6 +112,19 @@ def main():
         result = query("-u", "alpha")
         check("logd survives a malformed record", b"after bad" in result.stdout)
 
+        # A second root-only writer (login) must not displace PID 1's connection.
+        second = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        second.connect(str(WORK / "log.sock"))
+        ingest(second, "login", "login failed\n", pid=77, stream="err")
+        ingest(ingest_sock, "alpha", "first still connected\n")
+        time.sleep(0.05)
+        second.close()
+        result = query()
+        check("a second ingest writer is accepted",
+              b"login failed" in result.stdout)
+        check("the first ingest writer stays connected",
+              b"first still connected" in result.stdout)
+
         # Follow mode: start with no history, then inject a record.
         follower = subprocess.Popen([str(LOG), "-f"], env=env(),
                                     stdout=subprocess.PIPE,
