@@ -306,7 +306,7 @@ static void test_lifetime_and_alias(void)
     if (pw == NULL)
         return;
 
-    /* The lookup name points into passwd_data; load_file frees passwd_data. */
+    /* The lookup name points into passwd_data; the shadow lookup must copy it. */
     sp = slop_getspnam_file(SHADOW_FILE, pw->pw_name);
     expect(sp != NULL && strcmp(sp->sp_namp, "alice") == 0,
            "userdb: a lookup name may alias another database's buffer");
@@ -345,6 +345,51 @@ static void test_parser_bounds(void)
            "userdb: a directory path fails");
     expect(errno == EISDIR, "userdb: a directory path sets EISDIR");
     expect(rmdir("slop-userdb-dir") == 0, "userdb: remove the directory");
+
+    /* A FIFO opened without a writer must not block; it is rejected as non-regular. */
+    (void)unlink("slop-userdb-fifo");
+    expect(mknod("slop-userdb-fifo", S_IFIFO | 0600, 0) == 0,
+           "userdb: make a FIFO");
+    errno = 0;
+    expect(slop_getpwnam_file("slop-userdb-fifo", "alice") == NULL,
+           "userdb: a FIFO path fails");
+    expect(errno == EINVAL, "userdb: a FIFO path sets EINVAL");
+    expect(unlink("slop-userdb-fifo") == 0, "userdb: remove the FIFO");
+
+    /* A symlink to a regular file is followed. */
+    expect(write_text(PASSWD_FILE,
+                      "alice:x:1000:1000::/home/alice:/bin/sh\n") == 0,
+           "userdb: write passwd for a symlink");
+    (void)unlink("slop-userdb-link");
+    expect(symlink(PASSWD_FILE, "slop-userdb-link") == 0,
+           "userdb: make a database symlink");
+    pw = slop_getpwnam_file("slop-userdb-link", "alice");
+    expect(pw != NULL && strcmp(pw->pw_name, "alice") == 0,
+           "userdb: a symlink to a regular database is followed");
+    expect(unlink("slop-userdb-link") == 0, "userdb: remove the symlink");
+
+    /* Exactly 1 MiB is accepted; one byte more is E2BIG. */
+    expect(write_repeated(PASSWD_FILE, '\n', 1024UL * 1024UL) == 0,
+           "userdb: write an exactly 1 MiB file");
+    errno = 0;
+    expect(slop_getpwnam_file(PASSWD_FILE, "alice") == NULL,
+           "userdb: an exactly 1 MiB file is parsed");
+    expect(errno == ENOENT, "userdb: an exactly 1 MiB file has no entries");
+
+    /* A 4 KiB line is accepted; 4 KiB + 1 is EOVERFLOW. */
+    {
+        char line[4096 + 64];
+        const char alice[] = "alice:x:1000:1000::/home/alice:/bin/sh\n";
+
+        line[0] = '#';
+        memset(line + 1, 'a', 4094);
+        line[4095] = '\n';
+        memcpy(line + 4096, alice, sizeof alice - 1);
+        expect(write_bytes(PASSWD_FILE, line, 4096 + sizeof alice - 1) == 0,
+               "userdb: write a 4 KiB comment line");
+        pw = slop_getpwnam_file(PASSWD_FILE, "alice");
+        expect(pw != NULL, "userdb: a 4 KiB line is accepted");
+    }
 
     /* The largest accepted uid/gid is one below the reserved (uid_t)-1. */
     expect(write_text(PASSWD_FILE,
@@ -413,6 +458,12 @@ static void test_parser_bounds(void)
     expect(errno == EINVAL, "userdb: shadow -2 sets EINVAL");
 
     /* CRLF, comments and blank lines are accepted in all databases. */
+    expect(write_text(PASSWD_FILE,
+                      "# comment\r\n\r\nalice:x:1000:1000::/home/alice:/bin/sh\r\n") == 0,
+           "userdb: write CRLF passwd file");
+    pw = slop_getpwnam_file(PASSWD_FILE, "alice");
+    expect(pw != NULL && strcmp(pw->pw_dir, "/home/alice") == 0,
+           "userdb: CRLF passwd file parses");
     expect(write_text(GROUP_FILE,
                       "# comment\r\n\r\nusers:x:100:alice,bob\r\n") == 0,
            "userdb: write CRLF group file");
@@ -451,6 +502,42 @@ static void test_parser_bounds(void)
            "userdb: a path with a control byte is rejected");
     expect(errno == EINVAL, "userdb: a control byte sets EINVAL");
 
+    /* A 256-byte name is accepted; 257 bytes and a leading . or - are rejected. */
+    {
+        char name[258];
+        char line[512];
+
+        memset(name, 'a', 256);
+        name[256] = '\0';
+        snprintf(line, sizeof line, "%s:x:1000:1000::/home:/bin/sh\n", name);
+        expect(write_text(PASSWD_FILE, line) == 0, "userdb: write a 256-byte name");
+        pw = slop_getpwnam_file(PASSWD_FILE, name);
+        expect(pw != NULL && strlen(pw->pw_name) == 256,
+               "userdb: a 256-byte name is accepted");
+        name[256] = 'a';
+        name[257] = '\0';
+        snprintf(line, sizeof line, "%s:x:1000:1000::/home:/bin/sh\n", name);
+        expect(write_text(PASSWD_FILE, line) == 0, "userdb: write a 257-byte name");
+        errno = 0;
+        expect(slop_getpwnam_file(PASSWD_FILE, name) == NULL,
+               "userdb: a 257-byte name is rejected");
+        expect(errno == EINVAL, "userdb: a 257-byte name sets EINVAL");
+        expect(write_text(PASSWD_FILE,
+                          ".alice:x:1000:1000::/home:/bin/sh\n") == 0,
+               "userdb: write a leading-dot name");
+        errno = 0;
+        expect(slop_getpwnam_file(PASSWD_FILE, ".alice") == NULL,
+               "userdb: a leading-dot name is rejected");
+        expect(errno == EINVAL, "userdb: a leading-dot name sets EINVAL");
+        expect(write_text(PASSWD_FILE,
+                          "-alice:x:1000:1000::/home:/bin/sh\n") == 0,
+               "userdb: write a leading-dash name");
+        errno = 0;
+        expect(slop_getpwnam_file(PASSWD_FILE, "-alice") == NULL,
+               "userdb: a leading-dash name is rejected");
+        expect(errno == EINVAL, "userdb: a leading-dash name sets EINVAL");
+    }
+
     errno = 0;
     expect(slop_getgrnam_file(GROUP_FILE, NULL) == NULL,
            "userdb: NULL group name returns NULL");
@@ -459,6 +546,45 @@ static void test_parser_bounds(void)
     expect(slop_getspnam_file(SHADOW_FILE, NULL) == NULL,
            "userdb: NULL shadow name returns NULL");
     expect(errno == EINVAL, "userdb: NULL shadow name sets EINVAL");
+}
+
+
+static void test_grouplist(void)
+{
+    static const char groups[] =
+        "root:x:0:\n"
+        "users:x:100:alice,bob\n"
+        "guest:x:200:alice\n";
+    gid_t list[8];
+    int count;
+
+    expect(write_text(GROUP_FILE, groups) == 0, "userdb: write grouplist file");
+    count = slop_getgrouplist_file(GROUP_FILE, "alice", 1000, list, 8);
+    expect(count == 3, "userdb: grouplist includes base and matching groups");
+    if (count == 3) {
+        expect(list[0] == 1000, "userdb: grouplist base is first");
+        expect((list[1] == 100 && list[2] == 200) ||
+               (list[1] == 200 && list[2] == 100),
+               "userdb: grouplist has both matching groups");
+    }
+    count = slop_getgrouplist_file(GROUP_FILE, "alice", 100, list, 8);
+    expect(count == 2 && list[0] == 100 && list[1] == 200,
+           "userdb: grouplist does not duplicate the base gid");
+    count = slop_getgrouplist_file(GROUP_FILE, "nobody", 1000, list, 8);
+    expect(count == 1 && list[0] == 1000,
+           "userdb: grouplist without memberships is just the base");
+    errno = 0;
+    expect(slop_getgrouplist_file(GROUP_FILE, "alice", 1000, list, 1) == -1,
+           "userdb: grouplist rejects a too-small list");
+    expect(errno == E2BIG, "userdb: grouplist too small sets E2BIG");
+    errno = 0;
+    expect(slop_getgrouplist_file("slop-userdb-missing", "alice", 1000, list, 8) == -1,
+           "userdb: grouplist missing file fails");
+    expect(errno == ENOENT, "userdb: grouplist missing file sets ENOENT");
+    errno = 0;
+    expect(slop_getgrouplist_file(GROUP_FILE, "bad/name", 1000, list, 8) == -1,
+           "userdb: grouplist rejects an invalid name");
+    expect(errno == EINVAL, "userdb: grouplist invalid name sets EINVAL");
 }
 
 void test_userdb(void)
@@ -470,5 +596,6 @@ void test_userdb(void)
     test_shadow();
     test_lifetime_and_alias();
     test_parser_bounds();
+    test_grouplist();
     remove_files();
 }

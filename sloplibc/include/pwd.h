@@ -4,6 +4,7 @@
 #include <sys/types.h>
 
 /*
+ * A database file is limited to 1 MiB and a line to 4 KiB.
  * Password database entry (POSIX pwd.h). The pointers refer to static storage that
  * the next passwd lookup overwrites; a group or shadow lookup does not invalidate
  * them. Slopinux is single-threaded (D-013).
