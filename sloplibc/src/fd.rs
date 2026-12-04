@@ -1,12 +1,12 @@
 //! File descriptors: thin wrappers over `open`, `read`, `write`, `close`, `lseek`,
-//! `dup2`, `pipe2` and `fcntl`.
+//! `dup2`, `pipe2`, `fcntl` and `flock`.
 //!
 //! None of these retries on `EINTR` except [`write_all`]; callers that need that loop
 //! themselves (the streams in [`crate::io`] do).
 
 use crate::arch::{
-    syscall1, syscall2, syscall3, SYS_CLOSE, SYS_DUP2, SYS_FCNTL, SYS_LSEEK, SYS_MEMFD_CREATE,
-    SYS_OPEN, SYS_PIPE2, SYS_READ, SYS_WRITE,
+    syscall1, syscall2, syscall3, SYS_CLOSE, SYS_DUP2, SYS_FCNTL, SYS_FLOCK, SYS_LSEEK,
+    SYS_MEMFD_CREATE, SYS_OPEN, SYS_PIPE2, SYS_READ, SYS_WRITE,
 };
 use crate::cstr::with_path;
 use crate::errno::{check, Errno, Result};
@@ -43,6 +43,12 @@ pub const F_GETFL: i32 = 3;
 pub const F_SETFL: i32 = 4;
 pub const F_DUPFD_CLOEXEC: i32 = 1030;
 pub const FD_CLOEXEC: i32 = 1;
+
+// flock(2) operations: a shared or an exclusive lock, release, and "do not wait".
+pub const LOCK_SH: i32 = 1;
+pub const LOCK_EX: i32 = 2;
+pub const LOCK_NB: i32 = 4;
+pub const LOCK_UN: i32 = 8;
 
 pub const AT_FDCWD: Fd = -100;
 pub const AT_SYMLINK_NOFOLLOW: i32 = 0x100;
@@ -135,6 +141,19 @@ pub fn fcntl(fd: Fd, cmd: i32, arg: i32) -> Result<i32> {
     // SAFETY: every accepted command takes an integer argument.
     check(unsafe { syscall3(SYS_FCNTL, fd as usize, cmd as usize, arg as usize) })
         .map(|value| value as i32)
+}
+
+/// Takes or releases an advisory lock on the open file of `fd` (flock(2)). `operation`
+/// is `LOCK_SH`, `LOCK_EX` or `LOCK_UN`, optionally with `LOCK_NB`; a lock held
+/// elsewhere then fails with `EAGAIN` instead of waiting. Anything else fails with
+/// `EINVAL`. A wait interrupted by a signal fails with `EINTR`.
+pub fn flock(fd: Fd, operation: i32) -> Result<()> {
+    match operation & !LOCK_NB {
+        LOCK_SH | LOCK_EX | LOCK_UN => {}
+        _ => return Err(Errno::EINVAL),
+    }
+    // SAFETY: flock takes two integers.
+    check(unsafe { syscall2(SYS_FLOCK, fd as usize, operation as usize) }).map(|_| ())
 }
 
 /// Creates an anonymous memory file (memfd_create(2)). `name` is a debugging label.

@@ -15,6 +15,8 @@ const TCSETSW: usize = 0x5403;
 const TCSETSF: usize = 0x5404;
 const TIOCGPGRP: usize = 0x540F;
 const TIOCSPGRP: usize = 0x5410;
+const TIOCGWINSZ: usize = 0x5413;
+const TIOCSWINSZ: usize = 0x5414;
 
 /// Number of control characters in the kernel's `struct termios`.
 pub const NCCS: usize = 19;
@@ -41,11 +43,34 @@ pub const TCSANOW: i32 = 0;
 pub const TCSADRAIN: i32 = 1;
 pub const TCSAFLUSH: i32 = 2;
 
+// Input mode flags (`c_iflag`).
+pub const IXON: u32 = 0o002000;
+
 // Local mode flags (`c_lflag`).
 pub const ISIG: u32 = 0o000001;
 pub const ICANON: u32 = 0o000002;
 pub const ECHO: u32 = 0o000010;
+pub const ECHONL: u32 = 0o000100;
 pub const TOSTOP: u32 = 0o000400;
+pub const IEXTEN: u32 = 0o100000;
+
+// `c_cc` indices used in noncanonical mode: the read timeout in tenths of a second
+// and the minimum number of bytes a read waits for.
+pub const VTIME: usize = 5;
+pub const VMIN: usize = 6;
+
+/// The window size of a terminal (`struct winsize`, ioctl_tty(2)): rows, columns and
+/// the size in pixels, which most terminals leave at 0.
+#[repr(C)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
+pub struct Winsize {
+    pub ws_row: u16,
+    pub ws_col: u16,
+    pub ws_xpixel: u16,
+    pub ws_ypixel: u16,
+}
+
+const _: () = assert!(size_of::<Winsize>() == 8);
 
 /// Reads the terminal attributes of `fd`. Fails with `ENOTTY` if `fd` is not a
 /// terminal.
@@ -83,6 +108,23 @@ pub fn tcgetpgrp(fd: Fd) -> Result<Pid> {
 pub fn tcsetpgrp(fd: Fd, pgrp: Pid) -> Result<()> {
     // SAFETY: the kernel reads one int.
     check(unsafe { syscall3(SYS_IOCTL, fd as usize, TIOCSPGRP, &pgrp as *const i32 as usize) })
+        .map(|_| ())
+}
+
+/// The window size of the terminal `fd` (`TIOCGWINSZ`). A terminal whose size was
+/// never set (a serial console, a new pseudo-terminal) reports 0 rows and columns.
+pub fn tcgetwinsize(fd: Fd) -> Result<Winsize> {
+    let mut size = Winsize::default();
+    // SAFETY: the kernel writes the 8-byte structure.
+    check(unsafe { syscall3(SYS_IOCTL, fd as usize, TIOCGWINSZ, &mut size as *mut Winsize as usize) })?;
+    Ok(size)
+}
+
+/// Sets the window size of the terminal `fd` (`TIOCSWINSZ`); the kernel sends
+/// SIGWINCH to its foreground process group when the size changes.
+pub fn tcsetwinsize(fd: Fd, size: &Winsize) -> Result<()> {
+    // SAFETY: the kernel reads the 8-byte structure.
+    check(unsafe { syscall3(SYS_IOCTL, fd as usize, TIOCSWINSZ, size as *const Winsize as usize) })
         .map(|_| ())
 }
 

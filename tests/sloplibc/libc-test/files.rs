@@ -1,5 +1,5 @@
 //! Tests for the file-descriptor wrappers: open, read, write, close, lseek, fcntl,
-//! stat, fstat, lstat and unlink.
+//! flock, stat, fstat, lstat and unlink.
 //!
 //! Files are created with relative names in the current directory: a fresh directory
 //! under build/ on the host (scripts/tests/libc-test.sh), the initramfs root in QEMU.
@@ -8,9 +8,9 @@
 
 use sloplibc::cstr::PATH_MAX;
 use sloplibc::fd::{
-    self, Fd, FD_CLOEXEC, F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_GETFL, F_SETFD, F_SETFL, O_ACCMODE,
-    O_APPEND, O_CLOEXEC, O_CREAT, O_DIRECTORY, O_EXCL, O_NONBLOCK, O_RDONLY, O_RDWR, O_TRUNC,
-    O_WRONLY, SEEK_CUR, SEEK_END, SEEK_SET,
+    self, Fd, FD_CLOEXEC, F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_GETFL, F_SETFD, F_SETFL, LOCK_EX,
+    LOCK_NB, LOCK_SH, LOCK_UN, O_ACCMODE, O_APPEND, O_CLOEXEC, O_CREAT, O_DIRECTORY, O_EXCL,
+    O_NONBLOCK, O_RDONLY, O_RDWR, O_TRUNC, O_WRONLY, SEEK_CUR, SEEK_END, SEEK_SET,
 };
 use sloplibc::{fs, Errno};
 
@@ -20,6 +20,7 @@ const FILE_A: &[u8] = b"slop-file-a";
 const FILE_A_CHILD: &[u8] = b"slop-file-a/x";
 const FILE_FCNTL: &[u8] = b"slop-file-fcntl";
 const FILE_B: &[u8] = b"slop-file-b";
+const FILE_LOCK: &[u8] = b"slop-file-lock";
 const MISSING: &[u8] = b"slop-file-missing";
 
 /// Checks that opening `path` fails with `errno`; closes the descriptor if the open
@@ -378,6 +379,47 @@ fn test_memfd() {
     expect(fd::close(fd).is_ok(), "close the memfd");
 }
 
+/// flock locks belong to an open file description: a second open of the same file
+/// competes with the first, and `LOCK_NB` turns waiting into `EAGAIN`.
+fn test_flock() {
+    let first = fd::open(FILE_LOCK, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0o600);
+    let second = fd::open(FILE_LOCK, O_RDONLY | O_CLOEXEC, 0);
+    expect(first.is_ok() && second.is_ok(), "flock: open the lock file twice");
+    if let (Ok(first), Ok(second)) = (first, second) {
+        expect(fd::flock(first, LOCK_EX).is_ok(), "flock LOCK_EX on a free file");
+        expect(fd::flock(first, LOCK_EX | LOCK_NB).is_ok(), "flock LOCK_EX again on the same open file");
+        expect(
+            is_err(fd::flock(second, LOCK_EX | LOCK_NB), Errno::EAGAIN),
+            "flock LOCK_EX|LOCK_NB of a locked file fails with EAGAIN",
+        );
+        expect(
+            is_err(fd::flock(second, LOCK_SH | LOCK_NB), Errno::EWOULDBLOCK),
+            "flock LOCK_SH|LOCK_NB of an exclusively locked file fails with EWOULDBLOCK",
+        );
+        expect(fd::flock(first, LOCK_UN).is_ok(), "flock LOCK_UN releases the lock");
+        expect(fd::flock(second, LOCK_SH | LOCK_NB).is_ok(), "flock LOCK_SH after the release");
+        expect(fd::flock(first, LOCK_SH | LOCK_NB).is_ok(), "two shared locks coexist");
+        expect(
+            is_err(fd::flock(first, LOCK_EX | LOCK_NB), Errno::EAGAIN),
+            "flock cannot upgrade to LOCK_EX while another shared lock is held",
+        );
+        expect(fd::close(second).is_ok(), "close the second descriptor");
+        expect(fd::flock(first, LOCK_EX | LOCK_NB).is_ok(), "closing releases the other lock");
+        expect(is_err(fd::flock(first, 0), Errno::EINVAL), "flock with no operation fails with EINVAL");
+        expect(
+            is_err(fd::flock(first, LOCK_SH | LOCK_EX), Errno::EINVAL),
+            "flock with two operations fails with EINVAL",
+        );
+        expect(fd::close(first).is_ok(), "close the lock file");
+    } else {
+        for fd in [first, second].into_iter().flatten() {
+            let _ = fd::close(fd);
+        }
+    }
+    expect(is_err(fd::flock(-1, LOCK_EX), Errno::EBADF), "flock of fd -1 fails with EBADF");
+    expect(fs::unlink(FILE_LOCK).is_ok(), "unlink the lock file");
+}
+
 pub fn run() {
     test_create_write_seek();
     test_fcntl();
@@ -386,6 +428,7 @@ pub fn run() {
     test_partial_writes();
     test_errors();
     test_memfd();
+    test_flock();
 
     expect(fs::unlink(FILE_A).is_ok(), "unlink the test file");
     expect(is_err(fs::stat(FILE_A), Errno::ENOENT), "stat after unlink fails with ENOENT");

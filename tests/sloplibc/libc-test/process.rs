@@ -313,7 +313,7 @@ fn test_dup2_and_setsid() {
     }
 }
 
-/// Steps 6-15 on the controlling terminal `tty`; 0, or the failed step's number.
+/// Steps 6-17 on the controlling terminal `tty`; 0, or the failed step's number.
 fn terminal_steps(tty: Fd) -> i32 {
     let Ok(original) = termios::tcgetattr(tty) else {
         return 6;
@@ -335,6 +335,46 @@ fn terminal_steps(tty: Fd) -> i32 {
         || !is_err(termios::tcsetattr(tty, -1, &original), Errno::EINVAL)
     {
         return 9;
+    }
+
+    // The noncanonical, no-echo mode of the shell's line editor: every flag and
+    // control character it changes is stored and read back, and the original
+    // attributes come back unchanged.
+    let mut raw = original;
+    raw.c_iflag &= !termios::IXON;
+    raw.c_lflag &= !(termios::ICANON | termios::ECHO | termios::ECHONL | termios::IEXTEN);
+    raw.c_cc[termios::VMIN] = 1;
+    raw.c_cc[termios::VTIME] = 0;
+    let editor_mode = |check: &termios::Termios| {
+        check.c_iflag & termios::IXON == 0
+            && check.c_lflag & (termios::ICANON | termios::ECHO | termios::ECHONL | termios::IEXTEN) == 0
+            && check.c_lflag & termios::ISIG == original.c_lflag & termios::ISIG
+            && check.c_cc[termios::VMIN] == 1
+            && check.c_cc[termios::VTIME] == 0
+    };
+    // A new pseudo-terminal starts in canonical mode with echo, start/stop control
+    // and extended input processing on.
+    let default_mode = termios::ICANON | termios::ECHO | termios::IEXTEN;
+    if original.c_lflag & default_mode != default_mode
+        || original.c_iflag & termios::IXON == 0
+        || termios::tcsetattr(tty, TCSANOW, &raw).is_err()
+        || !termios::tcgetattr(tty).is_ok_and(|check| editor_mode(&check))
+        || termios::tcsetattr(tty, TCSANOW, &original).is_err()
+        || termios::tcgetattr(tty) != Ok(original)
+    {
+        return 16;
+    }
+
+    // The window size is stored by the terminal and read back unchanged.
+    let size = termios::Winsize { ws_row: 24, ws_col: 132, ws_xpixel: 0, ws_ypixel: 0 };
+    let wide = termios::Winsize { ws_row: 65535, ws_col: 65535, ws_xpixel: 1, ws_ypixel: 2 };
+    if termios::tcgetwinsize(tty).is_err()
+        || termios::tcsetwinsize(tty, &size).is_err()
+        || termios::tcgetwinsize(tty) != Ok(size)
+        || termios::tcsetwinsize(tty, &wide).is_err()
+        || termios::tcgetwinsize(tty) != Ok(wide)
+    {
+        return 17;
     }
 
     // Hand the terminal to another process group and take it back. The other
@@ -488,6 +528,28 @@ fn test_terminal() {
         is_err(termios::tcsetpgrp(reader, process::getpgrp()), Errno::ENOTTY),
         "tcsetpgrp of a pipe fails with ENOTTY",
     );
+    expect(
+        is_err(termios::tcgetwinsize(reader), Errno::ENOTTY),
+        "tcgetwinsize of a pipe fails with ENOTTY",
+    );
+    expect(
+        is_err(termios::tcsetwinsize(reader, &termios::Winsize::default()), Errno::ENOTTY),
+        "tcsetwinsize of a pipe fails with ENOTTY",
+    );
+    expect(
+        is_err(termios::tcgetwinsize(-1), Errno::EBADF),
+        "tcgetwinsize of fd -1 fails with EBADF",
+    );
+    expect(
+        termios::IXON == 0o2000
+            && termios::ICANON == 0o2
+            && termios::ECHO == 0o10
+            && termios::ECHONL == 0o100
+            && termios::IEXTEN == 0o100000
+            && termios::VTIME == 5
+            && termios::VMIN == 6,
+        "terminal mode constants have their x86_64 Linux values",
+    );
     let _ = fd::close(reader);
     let _ = fd::close(writer);
 
@@ -537,7 +599,7 @@ fn test_terminal() {
             expect(status.is_some(), "terminal: reap the child");
             if !exited_with(status, 0) {
                 fail_fmt(format_args!(
-                    "tcgetattr/tcsetattr/tcgetpgrp/tcsetpgrp/getpgrp on a pseudo-terminal \
+                    "tcgetattr/tcsetattr/tcgetwinsize/tcsetwinsize/tcgetpgrp/tcsetpgrp/getpgrp on a pseudo-terminal \
                      (wait status {:#x}; the exit code names the failed step)",
                     status.map_or(-1, |status| status.0)
                 ));

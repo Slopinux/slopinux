@@ -61,6 +61,7 @@ pub const SYS_WAIT4: usize = 61;
 pub const SYS_KILL: usize = 62;
 pub const SYS_UNAME: usize = 63;
 pub const SYS_FCNTL: usize = 72;
+pub const SYS_FLOCK: usize = 73;
 pub const SYS_GETCWD: usize = 79;
 pub const SYS_CHDIR: usize = 80;
 pub const SYS_RENAME: usize = 82;
