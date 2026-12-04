@@ -87,10 +87,6 @@ pub struct Deps {
 impl Deps {
     const EMPTY: Deps = Deps { names: [Text::EMPTY; DEP_MAX], count: 0 };
 
-    pub fn len(&self) -> usize {
-        self.count
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = &[u8]> {
         self.names.iter().take(self.count).map(|name| name.as_bytes())
     }

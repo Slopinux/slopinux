@@ -175,9 +175,9 @@ fn test_valid_units() {
         check(svc.restart == RestartPolicy::Always, "restart policy");
         check(svc.restart_delay_ms == 2000, "restart_delay seconds to ms");
         check(svc.stop_timeout_ms == 7000, "stop_timeout seconds to ms");
-        check(svc.after.len() == 1 && svc.after.get(0) == Some(b"beta".as_slice()), "after is parsed");
+        check(svc.after.iter().count() == 1 && svc.after.get(0) == Some(b"beta".as_slice()), "after is parsed");
         check(
-            svc.requires.len() == 1 && svc.requires.get(0) == Some(b"beta".as_slice()),
+            svc.requires.iter().count() == 1 && svc.requires.get(0) == Some(b"beta".as_slice()),
             "requires is parsed",
         );
         check(svc.console == Console::No, "console=no is parsed");
