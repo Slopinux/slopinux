@@ -134,6 +134,7 @@ clippy-$(2):
 	    --out-dir $(BUILD)/test/clippy/$(2) --emit=metadata sloplibc/src/lib.rs
 	@echo "clippy-$(2): clean"
 CLIPPY_TARGETS += clippy-$(2)
+CLIPPY_ROOTS += clippy-$(2):sloplibc/src/lib.rs
 endef
 
 $(eval $(call SLOPLIBC_RULE,$(SLOPLIBC_RLIB),sloplibc,))
@@ -171,6 +172,7 @@ clippy-$(1): $(3)
 	    --out-dir $(BUILD)/test/clippy/$(1) --emit=metadata $(2)
 	@echo "clippy-$(1): clean"
 CLIPPY_TARGETS += clippy-$(1)
+CLIPPY_ROOTS += clippy-$(1):$(2)
 endef
 
 # Runtime programs (these are what an image contains).
@@ -228,6 +230,7 @@ clippy-toolchain-probe:
 	    --emit=metadata tests/toolchain/probe.rs
 	@echo "clippy-toolchain-probe: clean"
 CLIPPY_TARGETS += clippy-toolchain-probe
+CLIPPY_ROOTS += clippy-toolchain-probe:tests/toolchain/probe.rs
 
 # ---------------------------------------------------------------------------
 # initramfs and QEMU
@@ -425,13 +428,19 @@ math-consts-check:
 repro-check:
 	@BUILD="$(BUILD)" scripts/tests/repro-test.sh
 
-# Static analysis: Clippy over every crate, warnings as errors (TESTING.md).
+# Static analysis: Clippy over every crate, warnings as errors (TESTING.md). The
+# script runs the clippy-NAME targets (all of them, or those named in ANALYZE_ONLY) and
+# fails if the tree has a crate root that no target covers.
 analyze:
-	@BUILD="$(BUILD)" CLIPPY="$(CLIPPY)" RUSTFLAGS="$(RUSTFLAGS)" scripts/analyze.sh
+	@BUILD="$(BUILD)" MAKE="$(MAKE)" scripts/analyze.sh
 
 analyze-test:
-	@BUILD="$(BUILD)" CLIPPY="$(CLIPPY)" RUSTFLAGS="$(RUSTFLAGS)" \
-	    scripts/tests/analyze-test.sh
+	@BUILD="$(BUILD)" MAKE="$(MAKE)" scripts/tests/analyze-test.sh
+
+# One "clippy-NAME:crate-root" line per Clippy target, for scripts/analyze.sh.
+.PHONY: clippy-roots
+clippy-roots:
+	@printf '%s\n' $(CLIPPY_ROOTS)
 
 # Everything that does not need to run a Slopinux binary on the build host...
 CHECK_BUILD := check-env all toolchain-check host-tests-build analyze analyze-test \
