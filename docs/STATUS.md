@@ -29,7 +29,7 @@ Slopsh `-c`, kernel shebang execution and text pipes and redirections (also in t
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| Claude Opus 5.5 | 2026-12-04 | Stage 5 #6: Slopsh signals (`trap`, Ctrl-C at the prompt) and job control (`&`, `jobs`, `fg`, `bg`, Ctrl-Z); branch `slopsh-stage5-6` |
 
 ## Components
 
