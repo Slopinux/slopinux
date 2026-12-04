@@ -30,49 +30,72 @@ static void sort_names(char **names, size_t count)
     }
 }
 
+/*
+ * Collects the names to print. Returns 0 on success with *names_out holding an
+ * array of *count_out names (NULL when the directory has none) and -1 with
+ * errno set on failure. An empty or all-hidden directory is not an error.
+ */
 /* GCC's analyzer cannot follow pointers stored in a reallocated array. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wanalyzer-malloc-leak"
-static char **collect_names(const char *directory, int all, size_t *count)
+static int collect_names(const char *directory, int all, char ***names_out,
+                         size_t *count_out)
 {
     DIR *dir = opendir(directory);
     struct dirent *entry;
     char **names = NULL;
     size_t used = 0;
+    int error = 0;
 
+    *names_out = NULL;
+    *count_out = 0;
     if (dir == NULL)
-        return NULL;
-    while ((entry = readdir(dir)) != NULL) {
+        return -1;
+    for (;;) {
         char **grown;
 
+        errno = 0;
+        entry = readdir(dir);
+        if (entry == NULL) {
+            if (errno != 0) {
+                error = errno;
+                goto fail;
+            }
+            break;
+        }
         if (!all && entry->d_name[0] == '.')
             continue;
+        if (used >= ((size_t)-1 / sizeof *names) - 1) {
+            error = ENOMEM;
+            goto fail;
+        }
         grown = realloc(names, (used + 1) * sizeof *names);
         if (grown == NULL) {
-            (void)closedir(dir);
-            for (size_t i = 0; i < used; i++)
-                free(names[i]);
-            free(names);
-            errno = ENOMEM;
-            return NULL;
+            error = ENOMEM;
+            goto fail;
         }
         names = grown;
         names[used] = strdup(entry->d_name);
         if (names[used] == NULL) {
-            (void)closedir(dir);
-            for (size_t i = 0; i < used; i++)
-                free(names[i]);
-            free(names);
-            errno = ENOMEM;
-            return NULL;
+            error = ENOMEM;
+            goto fail;
         }
         used++;
     }
     (void)closedir(dir);
     if (used > 1)
         sort_names(names, used);
-    *count = used;
-    return names;
+    *names_out = names;
+    *count_out = used;
+    return 0;
+
+fail:
+    (void)closedir(dir);
+    for (size_t i = 0; i < used; i++)
+        free(names[i]);
+    free(names);
+    errno = error;
+    return -1;
 }
 #pragma GCC diagnostic pop
 
@@ -125,8 +148,7 @@ static int list_directory(const char *path, int all, int long_format,
     size_t count;
     int result = 0;
 
-    names = collect_names(path, all, &count);
-    if (names == NULL) {
+    if (collect_names(path, all, &names, &count) != 0) {
         box_perror(path);
         return 1;
     }
