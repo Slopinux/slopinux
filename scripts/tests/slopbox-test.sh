@@ -261,6 +261,31 @@ ln -s missing-target ls-dangling
 check_contains "ls -l dangling symlink" "ls-dangling -> missing-target" "$BOX" ls -l ls-dangling
 check_output "ls -d" "ls-dir" "$BOX" ls -d ls-dir
 check_status "ls missing" 1 "$BOX" ls missing-dir
+# Regression for issue #26: no entries is not an error.
+mkdir ls-empty
+if "$BOX" ls ls-empty >ls-empty-out 2>ls-empty-err &&
+   [ ! -s ls-empty-out ] && [ ! -s ls-empty-err ]; then
+    pass
+else
+    fail "ls empty directory: status, output or diagnostic"
+fi
+mkdir ls-hidden-only
+printf c >ls-hidden-only/.hidden
+if "$BOX" ls ls-hidden-only >ls-hidden-out 2>ls-hidden-err &&
+   [ ! -s ls-hidden-out ] && [ ! -s ls-hidden-err ]; then
+    pass
+else
+    fail "ls hidden-only directory: status, output or diagnostic"
+fi
+check_contains "ls -a hidden-only" ".hidden" "$BOX" ls -a ls-hidden-only
+if "$BOX" ls missing-dir >ls-missing-out 2>ls-missing-err; then
+    fail "ls missing: no error status"
+elif grep -q 'No such file or directory' ls-missing-err &&
+     ! grep -q 'Success' ls-missing-err; then
+    pass
+else
+    fail "ls missing: wrong diagnostic"
+fi
 
 # head/tail.
 printf '1\n2\n3\n4\n5\n' >lines
