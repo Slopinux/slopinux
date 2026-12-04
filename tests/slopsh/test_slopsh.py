@@ -1589,6 +1589,10 @@ printf b >&3; printf '|%s|' "$?"; exec >out; printf c; exec >&2 2>/dev/null; cat
         self.command("exec printf a | cat; exec; printf b", output=b"ab")
         self.command("exec 3>kept; x=1 exec; printf '%s' \"$x\"; printf c >&3; cat kept",
                      output=b"1c")
+        # Regression (PR #31 review): through `command`, exec is not special, so a
+        # prefix assignment without a program is temporary; the descriptors stay.
+        self.command("""x=old; x=new command exec 3>kept2; printf '%s' "$x"; printf d >&3; cat kept2""",
+                     output=b"oldd")
 
     def test_exec_errors(self):
         (self.work / "plain").write_bytes(b"#!/nonexistent\n")
@@ -2102,6 +2106,9 @@ HOME=/elsewhere; printf '[%s]' ~""", env=env)
         entry = next((e for e in pwd.getpwall() if e.pw_dir and "/" in e.pw_dir), None)
         if entry is not None:
             self.command(f"printf '%s' ~{entry.pw_name}/x", output=f"{entry.pw_dir}/x".encode())
+            if len(entry.pw_name) > 1:
+                split = f"~{entry.pw_name[:1]}\\\n{entry.pw_name[1:]}/x"
+                self.command(f"printf '%s' {split}", output=f"{entry.pw_dir}/x".encode())
         # Regression (PR #34 review): only the first '=' of an assignment starts a
         # tilde-prefix; later ones are part of the value.
         result = self.run_shell("-c", "x=a=~/bin; y=a:~/bin; z=~=~; printf '[%s]' \"$x\" \"$y\" \"$z\"",
@@ -2113,6 +2120,9 @@ HOME=/elsewhere; printf '[%s]' ~""", env=env)
         result = self.run_shell("-c", "x=\\\n~/bin; y=a:\\\n~/c; printf '[%s]' \"$x\" \"$y\" \\\n~/w",
                                 env=env)
         self.assertEqual(result.stdout, b"[" + h + b"/bin][a:" + h + b"/c][" + h + b"/w]")
+        # ... nor inside the prefix: it does not quote it (second PR #34 review).
+        result = self.run_shell("-c", "x=~\\\n/bin; printf '[%s]' \"$x\" ~\\\n/w", env=env)
+        self.assertEqual(result.stdout, b"[" + h + b"/bin][" + h + b"/w]")
         # With HOME unset, ~ stays.
         self.command("printf '[%s]' ~ ~/a", output=b"[~][~/a]")
 
