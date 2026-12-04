@@ -205,11 +205,8 @@ int sh_xp_positionals(struct expansion *expansion, int separate)
 static int substitution(const char **cursor, struct expansion *expansion,
                         struct sh_syntax_error *error)
 {
-    const char *dollar = *cursor - 2;
     const char *inner = *cursor;
 
-    if (*inner == '(')
-        return sh_syntax_fail(error, dollar, "arithmetic expansion is not supported", 0);
     if (sh_skip_substitution(cursor, error) < 0)
         return -1;
     if (expansion == NULL)
@@ -229,6 +226,8 @@ static int parameter(const char **cursor, struct expansion *expansion,
 {
     if ((*cursor)[1] == '{')
         return sh_xp_braced(cursor, expansion, error, quoted);
+    if ((*cursor)[1] == '(' && (*cursor)[2] == '(')
+        return sh_xp_arithmetic(cursor, expansion, error);
     const char *dollar = (*cursor)++;
     const char *name = *cursor;
     const char *end = name;
@@ -288,14 +287,20 @@ int sh_xp_walk(const char **cursor, struct expansion *expansion,
     const char *quote_start = *cursor;
     int list_before_quote = 0;
     int braced = (flags & XP_BRACED) != 0;
+    int arith = (flags & XP_ARITH) != 0;
+    size_t depth = 0;                  /* open '(' in $((...)) */
     int inactive = (flags & XP_INACTIVE) != 0;
     int seen_equals = 0;
     char previous = '\0';
 
     while (**cursor != '\0' &&
-           (quote != '\0' || (braced ? **cursor != '}' : !sh_word_end(**cursor)))) {
+           (quote != '\0' || (braced ? **cursor != '}'
+                               : arith ? **cursor != ')' || depth > 0
+                               : !sh_word_end(**cursor)))) {
         const char *literal = (*cursor)++;
         char c = *literal;
+        if (arith && quote == '\0')
+            depth += c == '(' ? 1 : c == ')' ? (size_t)-1 : 0;
         int active = quote == '\0' && !inactive;
         char before = previous;
         previous = quote == '\0' ? c : '\0';
@@ -364,6 +369,8 @@ int sh_xp_walk(const char **cursor, struct expansion *expansion,
         return sh_syntax_fail(error, quote_start, "unclosed quote", 1);
     if (braced && **cursor != '}')
         return sh_syntax_fail(error, *cursor, "expected '}' to end ${", 1);
+    if (arith && **cursor != ')')
+        return sh_syntax_fail(error, *cursor, "expected '))' to end $((", 1);
     return 0;
 }
 

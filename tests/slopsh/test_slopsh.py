@@ -212,7 +212,7 @@ printf '<%s>' "${alias}" """)
 
     def test_syntax_error_prevents_execution_of_that_line(self):
         for suffix in ("'unclosed", '"unclosed', "escape\\", "|", "|> cat", "x &;",
-                       "> result |", "$((1 + 1))", "`printf x`", "${bad!x}",
+                       "> result |", "$((1 + 1)", "`printf x`", "${bad!x}",
                        "&&", "||", "$(printf x", "$(printf ')'", ") :", "x & & :",
                        "ok; if", "ok; printf y <>f", "ok;; :", "ok >",
                        "9>result <<HERE", "10>result"):
@@ -538,7 +538,7 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
         self.command(nested, status=2,
                      output=b"", diagnostic=b"nested too deeply")
         for text in ("printf unexpected; $(printf x |)", "printf unexpected; $(if)",
-                     "printf unexpected; $((1))", "printf unexpected; `printf x`",
+                     "printf unexpected; $((1)", "printf unexpected; `printf x`",
                      "printf unexpected; $(printf x"):
             with self.subTest(text=text):
                 self.command(text, status=2, output=b"", diagnostic=b"slopsh: -c:1:")
@@ -1471,7 +1471,6 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
     def test_documented_deviations(self):
         # Each case pins a deviation listed in SLOPSH.md ("Deviations from POSIX").
         for text, message in (
-                ("printf %s $((1 + 1))", b"arithmetic expansion is not supported"),
                 ("printf %s `printf x`", b"backquote substitution is not supported"),
                 ("printf a <>f", b"expected redirection operand"),
                 ("printf a 10>f", b"slopsh: -c:1:")):
@@ -2042,6 +2041,73 @@ HOME=/elsewhere; printf '[%s]' ~""", env=env)
             self.command(f"printf '%s' ~{entry.pw_name}/x", output=f"{entry.pw_dir}/x".encode())
         # With HOME unset, ~ stays.
         self.command("printf '[%s]' ~ ~/a", output=b"[~][~/a]")
+
+    def test_arithmetic(self):
+        self.command("""printf '[%s]' $((1+2*3)) $(( (1+2)*3 )) $((7/2)) $((-7/2)) $((-7%3)) $((7%-3))
+printf '[%s]' $((010)) $((0x1F)) $((0X1f)) $((1<<62)) $((-8>>1)) $((~0)) $((!5)) $((!0))
+printf '[%s]' $((3>2)) $((2>=3)) $((1<2)) $((2<=1)) $((1==1)) $((1!=1)) $((5&3)) $((5|3)) $((5^3))
+printf '[%s]' $((1?2:3)) $((0?2:3)) $((0?1:0?5:6)) $((1&&2)) $((0||0)) $((- -3)) $((+4)) $((1 - -1))
+printf '[%s]' $(( )) $((-9223372036854775807-1)) $((0x7fffffffffffffff)) $((-9223372036854775807 % -1))""",
+                     output=b"[7][9][3][-3][-1][1][8][31][31][4611686018427387904][-4][-1][0][1]"
+                     b"[1][0][1][0][1][0][1][7][6][2][3][6][1][0][3][4][2]"
+                     b"[0][-9223372036854775808][9223372036854775807][0]")
+
+    def test_arithmetic_variables_and_assignments(self):
+        self.command("""x=5; e=; s=' -7 '; printf '[%s]' $((x)) $((x*2)) $(($x+1)) $((e+1)) $((u+1)) $((s+1))
+printf '[%s]' $((x+=3)) "$x" $((x-=1)) $((x*=2)) $((x/=3)) $((x%=3)) $((x<<=4)) $((x>>=2))
+printf '[%s]' $((x&=12)) $((x|=1)) $((x^=3)) $((y=z=4)) "$y$z" $((n=0x10)) "$n" $((m=010))""",
+                     output=b"[5][10][6][1][1][-6][8][8][7][14][4][1][16][4][4][5][6][4][44][16][16][8]")
+        # Expanded first as in double quotes: parameters, $(...), nested $((...)), quotes.
+        result = self.run_shell("-c", """p='1 + 1'; printf '[%s]' $(($p*2)) "$((1+1))" $(("1"+2)) $(($(printf 3)+1))
+printf '[%s]' $((${u:-4}+1)) $(($((2*3))+1)) $(($1*$#)) $(( 2 * ( 3 + 4 ) ))""", "name", "7")
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, b"[3][2][3][4][5][7][7][14]", b""))
+        # The branch not taken is not evaluated: no errors, no assignments.
+        self.command("""printf '[%s]' $((0&&1/0)) $((1||1/0)) $((0?1/0:4)) $((1?4:(a=9))) "${a-unset}"
+printf '[%s]' $((0&&(b=1))) "${b-unset}" $((1&&(c=2))) "$c" """,
+                     output=b"[0][1][4][4][unset][0][unset][1][2]")
+
+    def test_arithmetic_errors(self):
+        for text, message in (("$((1/0))", b"$((1/0)): division by zero"),
+                              ("$((5%0))", b"division by zero"),
+                              ("$((9223372036854775807+1))", b"overflow"),
+                              ("$((-9223372036854775807-2))", b"overflow"),
+                              ("$((3037000500*3037000500))", b"overflow"),
+                              ("$((-(-9223372036854775807-1)))", b"overflow"),
+                              ("$(((-9223372036854775807-1)/-1))", b"overflow"),
+                              ("$((1<<63))", b"overflow"), ("$((1<<64))", b"shift count out of range"),
+                              ("$((1>>-1))", b"shift count out of range"),
+                              ("$((99999999999999999999))", b"invalid number"),
+                              ("$((08))", b"invalid number"), ("$((12abc))", b"invalid number"),
+                              ("$((x))", b"x: not a number"), ("$((y+1))", b"y: not a number"),
+                              ("$((1+))", b"expression ends early"), ("$((2**3))", b"expected a number"),
+                              ("$((n++))", b"++ and -- are not supported"),
+                              ("$((--x))", b"++ and -- are not supported"),
+                              ("$((1,2))", b"unexpected text after the expression"),
+                              ("$((1 2))", b"unexpected text after the expression"),
+                              ("$(((1))", b"slopsh: -c:"), ("$((1?2))", b"expected ':'"),
+                              ("$((3=1))", b"unexpected text"), ("$((r=2))", b"r: readonly variable"),
+                              ("$((" + "(" * 201 + "1" + ")" * 201 + "))", b"nested too deeply")):
+            with self.subTest(text=text):
+                status = 2 if text == "$(((1))" else 1
+                self.command(f"trap 'printf trap' EXIT; x=abc; y=1.5; readonly r=1; printf %s {text}; printf no",
+                             status=status, output=b"trap" if status == 1 else b"", diagnostic=message)
+        self.command("set -u; printf %s $((u+1)); printf no", status=1,
+                     diagnostic=b"$((u+1)): u: parameter not set")
+        # An interactive shell reports and continues.
+        session = self.terminal()
+        self.assertIn(b"division by zero", session.run(b"printf %s $((1/0))"))
+        self.assertIn(b"3", session.run(b"printf %s $((1+2))"))
+
+    def test_arithmetic_in_other_contexts(self):
+        self.command("""i=0; while [ $i -lt 3 ]; do printf $i; i=$((i+1)); done
+cat <<END
+$((6*7)) $((i))
+END
+case $((2+2)) in 4) printf four;; esac; printf '%s' "${u:-$((5+5))}" >out; cat out
+for n in $((1)) $((2)); do printf $n; done""", output=b"01242 3\nfour1012")
+        # $(( always starts arithmetic; $( ( ... ) ) is a command substitution of a subshell.
+        self.command("printf '[%s]' \"$( (printf sub) )\"", output=b"[sub]")
 
     def test_interactive_shell_ignores_sigterm_and_sigquit(self):
         session = self.terminal()

@@ -55,8 +55,8 @@ static int expand_word(struct expansion *expansion, const char *word, unsigned f
 
 /* Expands `word` on its own and returns a malloc'd copy; the current word keeps it
  * only if `keep`. */
-static char *expand_apart(struct expansion *expansion, const char *word, unsigned flags,
-                          int keep)
+char *sh_xp_expand_apart(struct expansion *expansion, const char *word, unsigned flags,
+                         int keep)
 {
     struct sh_space *space = expansion->space;
     char *mark = space->next;
@@ -175,7 +175,7 @@ static int evaluate(struct expansion *expansion, const char *name, size_t name_l
     } else if (operation == OP_ALTERNATIVE) {
         status = use_word ? (expansion->other = 1, 0) : expand_word(expansion, word, flags);
     } else if (operation == OP_ERROR && use_word) {
-        char *message = expand_apart(expansion, word, flags, 0);
+        char *message = sh_xp_expand_apart(expansion, word, flags, 0);
         if (message == NULL)
             status = -1;
         else
@@ -186,7 +186,7 @@ static int evaluate(struct expansion *expansion, const char *name, size_t name_l
         if (!sh_name_start(*name)) {
             status = report(expansion, name, name_length, "cannot assign in this way");
         } else {
-            char *assigned = expand_apart(expansion, word, flags, 1);
+            char *assigned = sh_xp_expand_apart(expansion, word, flags, 1);
             char *variable = malloc(name_length + 1);
             if (variable != NULL) {
                 memcpy(variable, name, name_length);
