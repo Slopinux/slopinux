@@ -72,22 +72,32 @@ static int login_char(char c)
 
 int sh_xp_tilde(const char **cursor, struct expansion *expansion, unsigned flags)
 {
-    const char *name = *cursor + 1;
-    const char *end = name;
-    while (*end != '\0' && *end != '/' && !((flags & XP_ASSIGNMENT) && *end == ':') &&
-           !((flags & XP_BRACED) && *end == '}') && !sh_word_end(*end)) {
-        if (!login_char(*end))
+    /* The login name, without removed backslash-newlines, which do not quote the
+     * prefix (PR #34 review). */
+    char name[256];
+    size_t length = 0;
+    const char *end = *cursor + 1;
+    for (;;) {
+        if (end[0] == '\\' && end[1] == '\n') {
+            end += 2;
+            continue;
+        }
+        if (*end == '\0' || *end == '/' || ((flags & XP_ASSIGNMENT) && *end == ':') ||
+            ((flags & XP_BRACED) && *end == '}') || sh_word_end(*end))
+            break;
+        if (!login_char(*end) || length + 1 == sizeof name)
             return 0;                  /* quoted, expanded or not a user name */
-        end++;
+        name[length++] = *end++;
     }
+    name[length] = '\0';
 
     char buffer[4096];
     const char *home;
-    if (end == name) {
+    if (length == 0) {
         home = sh_getvar(expansion->shell, "HOME");
         if (home == NULL)
             return 0;
-    } else if (passwd_home(name, (size_t)(end - name), buffer, sizeof buffer) == 0) {
+    } else if (passwd_home(name, length, buffer, sizeof buffer) == 0) {
         home = buffer;
     } else {
         return 0;
