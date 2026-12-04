@@ -1856,6 +1856,13 @@ false && true; { false && true; }; for i in 1; do false && true; done; printf ' 
             with self.subTest(text=text):
                 self.command(f"trap 'printf trap' EXIT\nset -u\n{text}\nprintf no", status=1,
                              output=b"trap", diagnostic=b"slopsh: " + name + b": parameter not set")
+        # Regression (PR #33 review): the error in a loop condition gives the status.
+        for loop in ("while", "until"):
+            with self.subTest(loop=loop):
+                self.command(f'set -u; {loop} test "$missing"; do :; done; printf after',
+                             status=1, output=b"", diagnostic=b"missing: parameter not set")
+        self.command("f() { while return 3; do :; done; }; f; printf '%s|' $?\n"
+                     "g() { until return 4; do :; done; }; g; printf '%s' $?", output=b"3|4")
         # Deviation (D-036): a program's redirections and prefix assignments are
         # expanded in its own process, so the error fails only that command.
         self.command("set -u; printf a >$unset; printf '%s|' $?; x=$unset env; printf '%s' $?",
