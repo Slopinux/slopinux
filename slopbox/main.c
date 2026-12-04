@@ -14,6 +14,7 @@ int cmd_df(int argc, char **argv);
 int cmd_dmesg(int argc, char **argv);
 int cmd_echo(int argc, char **argv);
 int cmd_head(int argc, char **argv);
+int cmd_insmod(int argc, char **argv);
 int cmd_ln(int argc, char **argv);
 int cmd_ls(int argc, char **argv);
 int cmd_mkdir(int argc, char **argv);
@@ -62,6 +63,7 @@ static const struct command commands[] = {
     { "grep",     cmd_grep,     "[-c] [-F] [-i] [-l] [-n] [-q] [-v] PATTERN [FILE...]" },
     { "head",     cmd_head,     "[-n COUNT] [FILE...]" },
     { "id",       cmd_id,       "" },
+    { "insmod",   cmd_insmod,   "FILE [PARAM...]" },
     { "kill",     cmd_kill,     "[-SIGNAL] PID..." },
     { "ln",       cmd_ln,       "[-s] [-f] TARGET LINK" },
     { "ls",       cmd_ls,       "[-a] [-1] [-d] [-l] [PATH...]" },

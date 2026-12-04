@@ -141,7 +141,8 @@ SLOPNET_AUDIT := $(BUILD)/.audit-slopnet
 SLOPBOX_OBJS := $(OBJ)/slopbox/main.o $(OBJ)/slopbox/common.o \
                 $(OBJ)/slopbox/fs.o $(OBJ)/slopbox/text.o $(OBJ)/slopbox/system.o \
                 $(OBJ)/slopbox/find.o $(OBJ)/slopbox/grep.o $(OBJ)/slopbox/sort.o \
-                $(OBJ)/slopbox/proc.o $(OBJ)/slopbox/disk.o $(OBJ)/slopbox/dmesg.o
+                $(OBJ)/slopbox/proc.o $(OBJ)/slopbox/disk.o $(OBJ)/slopbox/dmesg.o \
+                $(OBJ)/slopbox/module.o
 SLOPBOX       := $(BIN)/slopbox
 SLOPBOX_AUDIT := $(BUILD)/.audit-slopbox
 SLOPBOX_GUARD_TEST := $(BIN)/slopbox-guard-test

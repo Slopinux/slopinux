@@ -546,6 +546,22 @@ check_status "umount unknown option" 2 "$BOX" umount -x /
 check_status "dmesg extra argument" 2 "$BOX" dmesg extra
 check_status "dmesg unknown option" 2 "$BOX" dmesg -x
 
+# insmod: usage and file errors everywhere; the permission check only when not root,
+# so the host kernel is never asked to load anything (D-053). QEMU loads a real module.
+check_status "insmod without a file" 2 "$BOX" insmod
+check_status "insmod of a missing file" 1 "$BOX" insmod "$WORK/no-such-module.ko"
+long_param=$(printf '%01100d' 0)
+check_status "insmod with over-long parameters" 2 "$BOX" insmod /dev/null "$long_param"
+if [ "$(id -u)" -ne 0 ]; then
+    printf 'not a module\n' > "$WORK/fake.ko"
+    check_status "insmod without privilege" 1 "$BOX" insmod "$WORK/fake.ko"
+    if "$BOX" insmod "$WORK/fake.ko" 2>&1 | grep -q "Operation not permitted"; then
+        pass
+    else
+        fail "insmod without privilege reports EPERM"
+    fi
+fi
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
