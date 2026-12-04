@@ -644,7 +644,9 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-019 — slopinit architecture and Stage 3 scope
 
-- **Date:** 2026-12-03 · **Status:** accepted (owner)
+- **Date:** 2026-12-03 · **Status:** accepted (owner); readiness, `enable --now` and
+  on-disk journal are superseded by D-045 (Stage 6 #7/#8). Socket activation, targets
+  and cgroups remain deferred.
 - **Problem:** Stage 2 is complete (#8, transcendental maths, D-018); Stage 3 starts
   now. Slopinit must be light and fast like runit but offer convenient
   service management and a journal like systemd, without systemd's monolithic scope or
@@ -670,11 +672,12 @@ one and mark the old one `Superseded by D-NNN`.
     `stop_timeout`, `start_timeout` (oneshot default 30 s, 0 disables), `after` and
     `requires`.
     `slopctl` offers `list`, `status`, `start`, `stop`, `restart`, `enable`, `disable`,
-    `poweroff` and `reboot`. Readiness notification (`READY=1`), socket activation,
-    targets and `enable --now` are deferred.
+    `poweroff` and `reboot`. Readiness notification (`READY=1`) and `enable --now` are
+    now Stage 6 #8 (D-045); socket activation and targets remain deferred.
   - **Journal:** a bounded in-memory ring (512 records, about 2 MiB) with service, stream, pid and
     timestamp. `sloplog` supports service filtering, the last N records and follow mode.
-    On-disk persistence waits for a writable disk image (Stage 9). The wire protocol is
+    On-disk persistence arrives with the Stage 6 root image and journal (D-045, D-046);
+    the old "Stage 9" is today's Stage 10 after D-032. The wire protocol is
     line-oriented headers plus a raw payload; no binary structures are exposed to other
     components.
   - **Security:** control and journal sockets live under `/run/slop/`, mode 0600, owned
@@ -1500,37 +1503,73 @@ one and mark the old one `Superseded by D-NNN`.
   - Record how many bytes of a suggestion were drawn and insert only those.
   - Report every unusable `.slopsh.conf` except a missing one.
 
-## D-045 — Stage 6 scope, split and order
+## D-045 — Stage 6 scope, split, order and login privilege model
 
-- **Date:** 2026-12-04 · **Status:** accepted (owner instruction to start the plan).
+- **Date:** 2026-12-04 · **Status:** split, order and PBKDF2 direction accepted (owner
+  reviewed the plan and replied "W takim razie zaczynaj" — "in that case, begin" — on
+  2026-12-04); the setuid-`passwd` exception is an agent decision recorded here and
+  reviewed again in #5b. Supersedes the Stage 6 parts of D-019 noted below.
 - **Problem:** Stages 0–5 are complete, but Stage 6 was only a one-line goal. It
   combines identity, permissions, login, persistent state, configuration and service
-  management, so it needs reviewable pieces and a decision about the order in which
-  they depend on each other.
+  management, so it needs reviewable pieces, a persistence route and a decision about
+  who may write `/etc/shadow`.
+- **Options considered:**
+  - Persistence: keep the RAM-only initramfs until Stage 10, or introduce an ext4 root
+    on a virtio disk in Stage 6. Chosen: ext4 root, because a user database and journal
+    that reset on every boot are not a real multi-user system.
+  - Login authentication: accept any name until Stage 8, or implement the first
+    slopcrypto primitives in Stage 6. Chosen: PBKDF2-HMAC-SHA256 in Stage 6; a login
+    without authentication would be a fake feature.
+  - Password change: root-only `slopuser passwd`, a setuid-root `passwd`, or a
+    privileged helper. Chosen: setuid-root `passwd` with a single, audited code path and
+    no external commands; it is the only setuid binary in the image.
+  - Order: Stage 7 after Stage 6; Stage 8 (crypto/packages) and Stage 9 (networking)
+    may then run in parallel on separate branches; Stage 10 waits for both; Stage 11
+    follows Stage 10 unless the owner decides otherwise.
 - **Choices:**
-  - Stage 6 is delivered as items #1–#9 in ROADMAP.md: persistence spike, user/group
-    database, `slopuser`, per-service users, login, shared configuration parser,
-    persistent journal, service-management follow-ups, and integration/docs.
-  - Persistence is a prerequisite for the user database and the journal. Item #1 first
-    proves that the host kernel boots an ext4 filesystem on a virtio disk and that data
-    survives a restart. If it cannot, the item is closed with a new decision and
-    persistence moves to Stage 10; the rest of Stage 6 then works on a volatile image.
-  - Login uses PBKDF2-HMAC-SHA256 with a per-user salt and an iteration count stored in
-    `/etc/shadow`. The hash, HMAC and KDF code lands as the first part of the slopcrypto
-    work (Stage 8) and is verified against RFC test vectors. A login without
-    authentication is not an acceptable substitute. The detailed format is recorded in
-    a separate decision when that code lands.
-  - Stage 7 follows Stage 6. After Stage 7, Stage 8 (crypto/packages) and Stage 9
-    (networking) may run in parallel on separate branches because they do not share
-    runtime files. Stage 10 waits for both. Stage 11 follows Stage 10 unless the owner
-    decides otherwise.
+  - Stage 6 is delivered as items #1–#9 in ROADMAP.md. `#2a`/`#2b` and `#5a`/`#5b` are
+    PR-sized parts of one item, not new numbers. `#5a` (SHA-256, HMAC, PBKDF2,
+    `getrandom`, vectors) must land before `#5b` (login).
+  - Item #1 proves the ext4 root on virtio with a marker probe (D-046, the evidence
+    entry in PR #44). If it cannot,
+    Stage 6 stops before #2/#7 and the owner chooses between a project kernel and moving
+    persistence, criterion 1, criterion 5 and criterion 9 to Stage 10. Stage 6 is not
+    declared complete on a volatile image.
+  - PBKDF2-HMAC-SHA256 format: `$pbkdf2-sha256$<iterations>$<salt-hex>$<hash-hex>`,
+    16-byte salt from `getrandom`, 32-byte derived key, 600,000 iterations, lowercase
+    hex, constant-time comparison, and a maximum accepted iteration count of
+    10,000,000 to bound a hostile shadow file. Vectors: FIPS 180-4/NIST CAVP for
+    SHA-256, RFC 4231 for HMAC-SHA256, NIST CAVP for PBKDF2-HMAC-SHA256. A malformed or
+    oversized field fails the login closed.
+  - Privilege model: `getty` and `login` run as root from slopinit's console unit and
+    exec the user's shell after `setgroups`/`setgid`/`setuid`. `slopuser` is root-only.
+    `passwd` is the only setuid-root binary (mode 4755): it uses the real uid, verifies
+    the old password for non-root, refuses symlinked/hard-linked or unsafe shadow files,
+    writes a temporary file in `/etc`, `fsync`s and renames it, drops privileges and
+    never runs an external command. A shadow password field starting with `!` or `*`
+    locks the account; `slopuser lock`/`unlock` set and clear it. This setuid exception
+    is reviewed as part of #5b and its threat model is recorded there.
+  - The real root image boots slopinit from ext4 on virtio (not the #1 probe), so `/etc`
+    and `/var` persist. The initramfs remains the default development image until #9
+    wires the root image and its tests.
+  - Stage 3 follow-ups move into Stage 6 #8: readiness notification, `slopctl reload`
+    and `enable --now`. Socket activation, targets and cgroups remain deferred.
+  - The D-019 sentence "on-disk persistence waits for a writable disk image (Stage 9)"
+    referred to the old stage numbering; today's Complete distribution is Stage 10, and
+    the writable root now arrives in Stage 6 #1/#9. D-019's readiness and `enable --now`
+    deferrals are superseded by this entry; its socket activation, targets and cgroups
+    deferrals stand.
   - Out of scope for Stage 6: socket activation, targets, cgroups, `su`/`sudo`,
     network-authenticated login, encrypted home directories, and a graphical login.
 - **Why:** a real multi-user system needs persistent `/etc` and `/var`; a login prompt
   that accepts any name would be a fake feature. Splitting the stage keeps each PR
   testable and lets review run while the next independent piece starts. PBKDF2 is a
   standard, well-specified KDF that can be implemented and vector-tested without a
-  third-party library.
-- **Consequences:** the build gains a build-time `mke2fs` dependency if item #1
-  succeeds. The first crypto code arrives earlier than Stage 8. The journal remains
-  volatile until item #7; until then the existing in-memory ring is unchanged.
+  third-party library. Setuid-root `passwd` is the smallest standard way for an
+  unprivileged user to change a shadow password; keeping it to one strict binary avoids
+  a privileged daemon or a setuid shell.
+- **Consequences:** the build gains build-time `mke2fs`/`fakeroot` dependencies for the
+  root image (D-046). The first crypto code arrives in Stage 6 #5a, so Stage 8's
+  slopcrypto work starts from a tested hash/HMAC/KDF core. The journal stays volatile
+  until #7. `passwd` needs a security review and a setuid-mode test before it ships;
+  `login` and `slopuser` never become setuid.
