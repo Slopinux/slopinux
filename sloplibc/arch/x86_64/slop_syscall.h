@@ -37,6 +37,9 @@
 #define SLOP_SYS_bind       49L
 #define SLOP_SYS_listen     50L
 #define SLOP_SYS_socketpair 53L
+#define SLOP_SYS_flock      73L
+#define SLOP_SYS_fsync      74L
+#define SLOP_SYS_fdatasync  75L
 #define SLOP_SYS_fork       57L
 #define SLOP_SYS_execve     59L
 #define SLOP_SYS_wait4      61L

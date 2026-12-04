@@ -55,6 +55,15 @@ int symlink(const char *target, const char *linkpath);
 ssize_t readlink(const char *path, char *buf, size_t bufsiz);
 mode_t umask(mode_t mask);
 void sync(void);
+int fsync(int fd);
+int fdatasync(int fd);
+
+/* flock(2) operations. */
+#define LOCK_SH 1
+#define LOCK_EX 2
+#define LOCK_NB 4
+#define LOCK_UN 8
+int flock(int fd, int operation);
 
 /* access(2) modes: test for existence, or for read/write/execute permission. */
 #define F_OK 0
