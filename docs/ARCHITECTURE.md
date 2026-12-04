@@ -271,6 +271,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` / `-nolog` | Boot slopinit and check service, journal, poweroff/reboot, signal and no-journal paths | 3 |
 | `make run-test-slopsh` | Drive the `run-slopsh` image over the serial console: prompt, commands, Ctrl-C, trap, job control, `slopctl poweroff` | 5 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
+| `make stage6-disk-test` / `stage6-disk-image` / `run-test-stage6-disk` | Build/audit the ext4 persistence probe, build its image and boot it twice | 6 |
 | `make image` | Bootable disk image | 10 |
 | `make iso` | Bootable ISO | 10 |
 | `make clean` | Remove `build/` | 0 |

@@ -63,9 +63,10 @@ dependency order),
   and privilege syscalls, a generated userdb fuzz suite, a shared-config parser fuzz
   suite and a journal-record fuzz suite. The PBKDF2/SHA-256/HMAC code from Stage 6 #5a
   is checked against NIST CAVP SHA-256 vectors (the FIPS 180-4 algorithm), RFC 4231
-  and NIST CAVP PBKDF2-HMAC-SHA256 vectors before login uses it. `make run-test-stage6-system` is the planned two-boot
-  integration suite (two users, per-user service, persistent journal, `id`/`whoami`);
-  it joins `make run-tests` with the #1 disk probe.
+  and NIST CAVP PBKDF2-HMAC-SHA256 vectors before login uses it. `make run-test-stage6-disk`
+  is implemented in 2026-12-04 (#1) and `make run-test-stage6-system` is the planned
+  two-boot integration suite (two users, per-user service, persistent journal,
+  `id`/`whoami`); both join `make run-tests`.
 - Generated expected-value tables (`tests/sloplibc/*-cases.h`) hold data produced once
   from the host's glibc and cross-checked where a second oracle exists. Only the data is
   committed; each file's header says how it was made. The Stage 2 #8 maths table
@@ -125,6 +126,11 @@ dependency order),
   expanding here-document, Ctrl-C at the prompt and during `cat`, an INT trap,
   background jobs with `jobs` and `fg`, Ctrl-Z and `fg`, and `slopctl status`.
   `slopctl poweroff` must end the VM cleanly without a kernel panic (D-043).
+- `make run-test-stage6-disk` — builds a 64 MiB ext4 image with a test `/init`, boots
+  it twice with `root=/dev/vda` on virtio, and requires the marker written by the first
+  boot to match in the second. Both boots must power down without a kernel panic
+  (D-046). The image is rebuilt before every run, so a stale marker cannot pass; the
+  report records the image SHA-256 and the QEMU/mke2fs versions.
 - `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
   `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, the Stage 6 disk
   probe from #1, and the planned `run-test-stage6-system`; future suites join too);
