@@ -1326,3 +1326,31 @@ one and mark the old one `Superseded by D-NNN`.
     expanded. The result is literal.
   - Inside double quotes, `"${x:-~/a}"` is not tilde-expanded (the word is
     quoted), as in dash.
+
+## D-038 — Arithmetic expansion `$((...))` in Slopsh
+
+- **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 5 of D-033).
+- **Problem:** XCU 2.6.4 leaves the integer width, overflow, `++`/`--` and the
+  `$((` versus `$( (` ambiguity to the shell, and C's own rules make overflow and
+  some shifts undefined behaviour, which Slopsh must never execute.
+- **Choices:**
+  - *Signed 64-bit (`long`)*, the C type XCU names. Constants are decimal, octal
+    (leading `0`) and hexadecimal (`0x`); a constant that does not fit is an error.
+  - *Errors instead of wrapping:* overflow of `+ - * / << unary-`, division or
+    remainder by zero and shift counts outside 0..63 are expansion errors (a
+    script ends with status 1; an interactive command fails). Silent wrap-around
+    hides bugs, and C leaves it undefined. `LONG_MIN % -1` is defined as 0; `>>`
+    keeps the sign. The checks use the compiler's overflow built-ins, which need
+    no runtime library (the ELF audit passes).
+  - *Operators:* everything XCU lists, by C precedence, with `&&`, `||` and `?:`
+    short-circuiting (the branch not taken is parsed but neither evaluated nor
+    allowed to fail). `++`, `--` (optional in XCU) and the comma operator are
+    errors, so `x--1` cannot mean two different things.
+  - *Variables* named without `$` must hold an integer constant with an optional
+    sign and blanks around it; unset or empty is 0, or an error under `set -u`.
+    Assignments go through `sh_setvar` (readonly, `set -a`).
+  - *Expansion first:* the text up to the matching `))` (parentheses counted) is
+    expanded as in double quotes, then evaluated. `$((` always starts arithmetic;
+    a command substitution that starts with a subshell needs a space: `$( (cmd) )`.
+  - Nesting is limited to 200 levels of parentheses and operators, so a hostile
+    expression cannot exhaust the stack.
