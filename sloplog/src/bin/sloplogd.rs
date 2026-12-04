@@ -124,7 +124,7 @@ fn main() -> i32 {
     loop {
         // While a writer is connected, its socket takes the listener's slot: further
         // writers wait in the backlog.
-        let first = if ingest.fd >= 0 { ingest.fd } else { ingest_listener };
+        let first = ingest.fd.unwrap_or(ingest_listener);
         let mut fds = [PollFd::new(first, POLLIN), PollFd::new(query_listener, POLLIN)];
         match poll(&mut fds, -1) {
             Ok(_) => {}
@@ -139,7 +139,7 @@ fn main() -> i32 {
                 query::handle(fd, ring);
             }
         }
-        if fds[0].fd == ingest.fd && fds[0].revents != 0 {
+        if ingest.fd == Some(fds[0].fd) && fds[0].revents != 0 {
             ingest.read(ring);
         } else if fds[0].revents & POLLIN != 0 {
             if let Ok(fd) = socket::accept4(ingest_listener, SOCK_CLOEXEC | SOCK_NONBLOCK) {

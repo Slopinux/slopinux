@@ -91,8 +91,10 @@ pub struct Ring {
     /// Index of the oldest record.
     start: usize,
     count: usize,
-    /// Sequence number of the next record; the first is 1.
-    next_seq: u64,
+    /// How many sequence numbers were handed out; the next record gets this plus
+    /// one, so the first is 1. (Counted from zero so that an empty ring is all zero
+    /// bytes: a static with any other byte in it is stored in the binary's file.)
+    issued: u64,
     /// Records evicted to make room, saturating at `u64::MAX`.
     dropped: u64,
 }
@@ -103,13 +105,16 @@ impl Ring {
             entries: [Entry::EMPTY; RING_ENTRIES],
             start: 0,
             count: 0,
-            next_seq: 1,
+            issued: 0,
             dropped: 0,
         }
     }
 
+    /// Sequence number of the next record.
     pub fn next_seq(&self) -> u64 {
-        self.next_seq
+        // A 64-bit counter cannot wrap in practice; if it ever did, it would wrap
+        // as the unsigned counter of the wire format does.
+        self.issued.wrapping_add(1)
     }
 
     pub fn dropped(&self) -> u64 {
@@ -126,10 +131,8 @@ impl Ring {
             self.dropped = self.dropped.saturating_add(1);
         }
         let entry = &mut self.entries[(self.start + self.count) % RING_ENTRIES];
-        entry.seq = self.next_seq;
-        // A 64-bit counter cannot wrap in practice; if it ever did, it would wrap
-        // as the unsigned counter of the wire format does.
-        self.next_seq = self.next_seq.wrapping_add(1);
+        self.issued = self.issued.wrapping_add(1);
+        entry.seq = self.issued;
         entry.origin = *origin;
         entry.len = len;
         entry.data[..len].copy_from_slice(&data[..len]);

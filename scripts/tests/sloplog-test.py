@@ -216,6 +216,11 @@ def main():
         return 1
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
+    # The 2 MiB ring must be zero-initialised storage (.bss), not bytes of the file:
+    # one non-zero field in the daemon's static state once put all of it in the binary.
+    size = LOGD.stat().st_size
+    check("the journal ring is not stored in the sloplogd binary",
+          size < 512 * 1024, f"{size} bytes")
     logd = start_logd()
     try:
         ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

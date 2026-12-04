@@ -14,8 +14,9 @@ use crate::ring::{Origin, Ring, Service, Stream};
 const BUFFER_SIZE: usize = HEADER_MAX + ENTRY_MAX;
 
 pub struct Ingest {
-    /// The connected writer, or -1.
-    pub fd: Fd,
+    /// The connected writer, if there is one. (`None` rather than -1: the daemon's
+    /// static state must start as all zero bytes to stay out of the binary's file.)
+    pub fd: Option<Fd>,
     /// Received bytes not yet consumed: `buffer[..len]`.
     buffer: [u8; BUFFER_SIZE],
     len: usize,
@@ -55,7 +56,7 @@ fn parse_header(line: &[u8]) -> Option<(Origin, usize)> {
 impl Ingest {
     pub const fn new() -> Ingest {
         Ingest {
-            fd: -1,
+            fd: None,
             buffer: [0; BUFFER_SIZE],
             len: 0,
             have_header: false,
@@ -68,17 +69,18 @@ impl Ingest {
 
     /// Takes a newly accepted writer, dropping the current one if there is one.
     pub fn connect(&mut self, fd: Fd) {
-        if self.fd >= 0 {
-            let _ = fd::close(self.fd);
+        if let Some(old) = self.fd {
+            let _ = fd::close(old);
         }
-        self.fd = fd;
+        self.fd = Some(fd);
         self.len = 0;
         self.have_header = false;
     }
 
     fn disconnect(&mut self) {
-        let _ = fd::close(self.fd);
-        self.fd = -1;
+        if let Some(fd) = self.fd.take() {
+            let _ = fd::close(fd);
+        }
         self.len = 0;
         self.have_header = false;
     }
@@ -86,8 +88,11 @@ impl Ingest {
     /// Reads what the writer has sent and stores every complete record. Returns when
     /// the socket has no more data or the connection was closed.
     pub fn read(&mut self, ring: &mut Ring) {
-        while self.fd >= 0 && self.len < BUFFER_SIZE {
-            match fd::read(self.fd, &mut self.buffer[self.len..]) {
+        while self.len < BUFFER_SIZE {
+            let Some(writer) = self.fd else {
+                break;
+            };
+            match fd::read(writer, &mut self.buffer[self.len..]) {
                 Ok(0) => {
                     self.disconnect();
                     return;
