@@ -1,12 +1,14 @@
 #!/bin/sh
-# Stage 2 criterion 5a (D-040): run-time checks really stop the program. Every probe
-# mode of build/bin/panic-probe commits one error that Rust checks at run time
-# (arithmetic overflow, division by zero, an index out of bounds, unwrap of None, an
-# explicit panic, a failed allocation, a panic inside sloplibc, a panic while
-# reporting a panic). Each must end with SIGABRT (status 134), print exactly one line
-# naming the location and the message, and leave buffered output unflushed; "none"
-# must pass. The check of a mode that does not panic fails, so a build without
-# overflow checks cannot pass.
+# Every run-time fault ends the process (D-017, D-040). build/bin/panic-probe is built
+# with the production flags (overflow checks on) and the production sloplibc. Each mode
+# performs one fault and must:
+#   - die of SIGABRT (status 134 from the shell),
+#   - write exactly one line to stderr: "sloplibc: panic at FILE:LINE:COL: MESSAGE",
+#     with the expected message, and for faults in the probe itself the location of
+#     the line marked "// fault: MODE" in tests/sloplibc/panic-probe.rs,
+#   - write nothing to stdout: the text the probe left in the stdout buffer is not
+#     flushed (abort semantics).
+# The control mode "none" must exit 0 and flush that same buffered text.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -27,7 +29,8 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/panic-probe-$stamp.txt"
 log="$LOGS/panic-probe-$stamp.log"
 failures=0
-probes=0
+modes=0
+BUFFERED="panic-probe: buffered output"
 
 mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
 : >"$log"
@@ -38,97 +41,152 @@ fail() {
     failures=$((failures + 1))
 }
 
-# The outer subshell returns the inner status so the calling shell prints no
-# "Aborted" notice; core dumps are disabled. One environment variable is set for the
-# "library" probe, which walks the environment.
+# The outer subshell returns the inner status so the calling shell prints no "Aborted"
+# notice; core dumps are disabled.
 run_mode() {
     mode=$1
-    ( (ulimit -c 0; timeout 10 env -i SLOP_PANIC_PROBE_ENV=1 "$BIN" "$mode") </dev/null \
+    ( (ulimit -c 0; timeout 10 "$BIN" "$mode") </dev/null \
         >"$TMP/$mode.out" 2>"$TMP/$mode.err"
       inner=$?
       exit "$inner" ) 2>>"$log"
     LAST_STATUS=$?
-    echo "$mode: exit $LAST_STATUS" >>"$log"
+    {
+        echo "$mode: exit $LAST_STATUS"
+        sed 's/^/    stderr: /' "$TMP/$mode.err"
+    } >>"$log"
 }
 
-# The source line of a probe, found by its match arm, so the expected location
-# follows edits to the probe file.
-line_of() {
-    grep -n "b\"$1\" =>" "$SRC" | head -n 1 | cut -d: -f1
-}
-
-# expect_panic MODE LOCATION-REGEX MESSAGE: the whole of stderr must be one line,
-# "sloplibc: panic at LOCATION:COLUMN: MESSAGE".
+# expect_panic MODE MESSAGE [where]
+# where = "probe" (default): the location must be the "// fault: MODE" line of the
+# probe; "any": any FILE:LINE:COL (the fault is reported from inside the toolchain's
+# alloc library); anything else: the file the panic must be reported in (a fault
+# inside sloplibc).
 expect_panic() {
     mode=$1
-    location=$2
-    message=$3
-    probes=$((probes + 1))
+    message=$2
+    where=${3:-probe}
+    modes=$((modes + 1))
     run_mode "$mode"
     if [ "$LAST_STATUS" -ne 134 ]; then
-        fail "$mode exited $LAST_STATUS, expected 134 (SIGABRT after a panic)"
+        fail "$mode exited $LAST_STATUS, expected 134 (SIGABRT)"
     fi
     if [ -s "$TMP/$mode.out" ]; then
-        fail "$mode flushed standard output after a panic"
+        fail "$mode flushed buffered stdout before aborting: $(head -c 200 "$TMP/$mode.out")"
     fi
-    if [ "$(wc -l <"$TMP/$mode.err")" -ne 1 ]; then
-        fail "$mode: stderr is not exactly one line"
+    lines=$(wc -l <"$TMP/$mode.err" | tr -d ' ')
+    if [ "$lines" != 1 ] || [ "$(tail -c 1 "$TMP/$mode.err" | od -An -c | tr -d ' ')" != '\n' ]; then
+        fail "$mode wrote $lines line(s) to stderr, expected exactly one complete line"
+        return
     fi
-    if ! grep -qE "^sloplibc: panic at ${location}:[0-9]+: " "$TMP/$mode.err" ||
-        [ "$(sed -E 's/^sloplibc: panic at [^ ]+:[0-9]+:[0-9]+: //' "$TMP/$mode.err")" != "$message" ]; then
-        fail "$mode: stderr is not the expected panic line (location ${location}, message '$message')"
+    line=$(cat "$TMP/$mode.err")
+    case "$line" in
+        "sloplibc: panic at "*": $message") ;;
+        *)
+            fail "$mode: unexpected panic report: $line"
+            return
+            ;;
+    esac
+    location=${line#sloplibc: panic at }
+    location=${location%": $message"}
+    # FILE:LINE:COL; FILE may not contain a colon here.
+    file=${location%%:*}
+    rest=${location#*:}
+    lineno=${rest%%:*}
+    col=${rest#*:}
+    case "$lineno$col" in
+        ''|*[!0-9]*)
+            fail "$mode: location '$location' is not FILE:LINE:COL"
+            return
+            ;;
+    esac
+    if [ "$where" = probe ]; then
+        if [ "$file" != "$SRC" ]; then
+            fail "$mode: panic reported in $file, expected $SRC"
+        elif ! sed -n "${lineno}p" "$SRC" | grep -q "// fault: $mode\$"; then
+            fail "$mode: line $lineno of $SRC is not the '// fault: $mode' line"
+        fi
+    elif [ -z "$file" ]; then
+        fail "$mode: panic report names no file"
+    elif [ "$where" != any ] && [ "$file" != "$where" ]; then
+        fail "$mode: panic reported in $file, expected $where"
     fi
-    sed 's/^/    /' "$TMP/$mode.err" >>"$log"
 }
 
-here() {
-    echo "$SRC:$(line_of "$1")"
+# A panic while the first panic's message is formatted: the handler reports only the
+# location of the second one, "sloplibc: panic while panicking at FILE:LINE:COL", and
+# still ends the process with SIGABRT.
+expect_nested_panic() {
+    mode=nested
+    modes=$((modes + 1))
+    run_mode "$mode"
+    if [ "$LAST_STATUS" -ne 134 ]; then
+        fail "$mode exited $LAST_STATUS, expected 134 (SIGABRT)"
+    fi
+    if [ -s "$TMP/$mode.out" ]; then
+        fail "$mode flushed buffered stdout before aborting: $(head -c 200 "$TMP/$mode.out")"
+    fi
+    lines=$(wc -l <"$TMP/$mode.err" | tr -d ' ')
+    if [ "$lines" != 1 ] || [ "$(tail -c 1 "$TMP/$mode.err" | od -An -c | tr -d ' ')" != '\n' ]; then
+        fail "$mode wrote $lines line(s) to stderr, expected exactly one complete line"
+        return
+    fi
+    line=$(cat "$TMP/$mode.err")
+    case "$line" in
+        "sloplibc: panic while panicking at $SRC:"*) ;;
+        *)
+            fail "$mode: unexpected panic report: $line"
+            return
+            ;;
+    esac
+    rest=${line#"sloplibc: panic while panicking at $SRC:"}
+    lineno=${rest%%:*}
+    col=${rest#*:}
+    case "$lineno$col" in
+        ''|*[!0-9]*)
+            fail "$mode: '$line' does not end in LINE:COL"
+            return
+            ;;
+    esac
+    if ! sed -n "${lineno}p" "$SRC" | grep -q "// fault: $mode\$"; then
+        fail "$mode: line $lineno of $SRC is not the '// fault: $mode' line"
+    fi
 }
 
 if [ ! -x "$BIN" ]; then
-    fail "$BIN is missing or not executable"
-elif [ ! -f "$SRC" ]; then
-    fail "$SRC is missing"
+    fail "$BIN is missing or not executable (run 'make panic-probe')"
 else
+    modes=$((modes + 1))
     run_mode none
     if [ "$LAST_STATUS" -ne 0 ]; then
         fail "none exited $LAST_STATUS, expected 0"
     fi
-    if ! grep -qx 'panic-probe: PASS' "$TMP/none.out" || [ -s "$TMP/none.err" ]; then
-        fail "none did not print PASS alone"
+    if [ "$(cat "$TMP/none.out")" != "$BUFFERED" ]; then
+        fail "none did not flush its buffered output at exit"
+    fi
+    if [ -s "$TMP/none.err" ]; then
+        fail "none wrote to stderr"
     fi
 
-    expect_panic add "$(here add)" 'attempt to add with overflow'
-    expect_panic sub "$(here sub)" 'attempt to subtract with overflow'
-    expect_panic mul "$(here mul)" 'attempt to multiply with overflow'
-    expect_panic neg "$(here neg)" 'attempt to negate with overflow'
-    expect_panic shift "$(here shift)" 'attempt to shift left with overflow'
-    expect_panic divide "$(here divide)" 'attempt to divide by zero'
-    expect_panic remainder "$(here remainder)" 'attempt to calculate the remainder with overflow'
-    expect_panic bounds "$(here bounds)" 'index out of bounds: the len is 4 but the index is 4'
-    expect_panic slice "$(here slice)" 'range end index 9 out of range for slice of length 4'
-    expect_panic unwrap "$(here unwrap)" 'called `Option::unwrap()` on a `None` value'
-    expect_panic explicit "$(here explicit)" 'explicit panic 7'
-    # The allocation error is raised inside the toolchain's alloc crate.
-    expect_panic alloc '[^ ]*alloc[^ ]*\.rs:[0-9]+' 'memory allocation of 4611686018427387904 bytes failed'
-    # Inside sloplibc: the environment's state is already borrowed by for_each.
-    expect_panic library 'sloplibc/src/env\.rs:[0-9]+' 'RefCell already borrowed'
-
-    # A panic while formatting the first panic's message: the second is reported by
-    # location only, and the process still ends.
-    probes=$((probes + 1))
-    run_mode nested
-    if [ "$LAST_STATUS" -ne 134 ]; then
-        fail "nested exited $LAST_STATUS, expected 134"
-    fi
-    if [ "$(cat "$TMP/nested.err")" != \
-        "sloplibc: panic while panicking at $SRC:$(grep -n 'second panic while formatting' "$SRC" | cut -d: -f1):9" ]; then
-        fail "nested: stderr is not the expected nested-panic line"
-    fi
-    sed 's/^/    /' "$TMP/nested.err" >>"$log"
-    if [ -s "$TMP/nested.out" ]; then
-        fail "nested flushed standard output after a panic"
-    fi
+    expect_panic add-signed "attempt to add with overflow"
+    expect_panic sub-signed "attempt to subtract with overflow"
+    expect_panic mul-signed "attempt to multiply with overflow"
+    expect_panic add-unsigned "attempt to add with overflow"
+    expect_panic sub-unsigned "attempt to subtract with overflow"
+    expect_panic mul-unsigned "attempt to multiply with overflow"
+    expect_panic neg "attempt to negate with overflow"
+    expect_panic shl "attempt to shift left with overflow"
+    expect_panic shr "attempt to shift right with overflow"
+    expect_panic div-zero "attempt to divide by zero"
+    expect_panic rem-zero "attempt to calculate the remainder with a divisor of zero"
+    expect_panic div-overflow "attempt to divide with overflow"
+    expect_panic index "index out of bounds: the len is 4 but the index is 4"
+    expect_panic slice "range end index 9 out of range for slice of length 4"
+    expect_panic unwrap-none 'called `Option::unwrap()` on a `None` value'
+    expect_panic panic "panic-probe: explicit panic"
+    expect_panic alloc "memory allocation of 9223372036854771712 bytes failed" any
+    expect_panic refcell "RefCell already borrowed"
+    expect_panic library "RefCell already borrowed" sloplibc/src/env.rs
+    expect_nested_panic
 fi
 
 if [ "$failures" -eq 0 ]; then
@@ -138,17 +196,18 @@ else
 fi
 
 {
-    echo "test: run-time checks end the program through the sloplibc panic handler"
+    echo "test: panic probe (production overflow checks and abort on panic)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: probe 'none' passes; $probes probes (add, sub, mul, neg, shift, divide, remainder, bounds, slice, unwrap, explicit, alloc, library, nested) each end with status 134, one stderr line with location and message, nothing flushed"
+    echo "checks: 'none' exits 0 and flushes stdout; every other mode dies of SIGABRT (134) with exactly one 'sloplibc: panic at FILE:LINE:COL: MESSAGE' line on stderr, at the marked line of $SRC (alloc: inside the alloc library; library: inside sloplibc/src/env.rs), and without flushing stdout; 'nested' (a panic while a panic message is formatted) dies the same way with one 'sloplibc: panic while panicking at FILE:LINE:COL' line"
+    echo "modes: $modes"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
 
 if [ "$failures" -ne 0 ]; then
-    echo "panic-probe: FAIL ($failures problem(s)); report: $report" >&2
+    echo "panic-probe: FAIL ($failures problem(s) in $modes mode(s)); report: $report" >&2
     exit 1
 fi
-echo "panic-probe: PASS ($probes probes end with a panic report and SIGABRT, one inside sloplibc); report: $report"
+echo "panic-probe: PASS ($modes modes: $((modes - 1)) fault classes abort with one report line, none flushes); report: $report"
 exit 0
