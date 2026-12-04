@@ -9,8 +9,8 @@
 
 static void usage(FILE *stream)
 {
-    (void)fputs("usage: slopsh [-c command [name [arg ...]] | [--] script [arg ...]]\n",
-                stream);
+    (void)fputs("usage: slopsh [-+abCefhmnuvx] [-+o option] [-c command [name [arg ...]] |\n"
+                "              [--] script [arg ...]]\n", stream);
 }
 
 int main(int argc, char **argv)
@@ -19,31 +19,67 @@ int main(int argc, char **argv)
     struct sh_input input = {.shell = &shell, .label = "stdin", .top_level = 1};
     const char *script = NULL;
     int first_arg = 1;
+    int command_mode = 0;
+    int end_options = 0;
+    int monitor = -1;                  /* -m or +m given: applied with job control */
 
-    if (argc > 1 && strcmp(argv[1], "-c") == 0 && argc > 2) {
-        input.text = argv[2];
-        input.label = "-c";
-        first_arg = 3;
-        if (first_arg < argc)
-            shell.name = argv[first_arg++];
-    } else if (argc > 1 && strcmp(argv[1], "--help") == 0) {
+    if (argc > 1 && strcmp(argv[1], "--help") == 0) {
         usage(stdout);
         return 0;
-    } else if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+    }
+    if (argc > 1 && strcmp(argv[1], "--version") == 0)
         return puts("Slopsh (language version 1)") == EOF ? 1 : 0;
-    } else {
-        int end_options = argc > 1 && strcmp(argv[1], "--") == 0;
-        if (end_options)
+    /* The `set` options, and -c, as invocation options (XCU sh). */
+    for (; first_arg < argc && (argv[first_arg][0] == '-' || argv[first_arg][0] == '+') &&
+           argv[first_arg][1] != '\0'; first_arg++) {
+        if (strcmp(argv[first_arg], "--") == 0) {
             first_arg++;
-        if (first_arg < argc) {
-            script = argv[first_arg++];
-            if (!end_options && script[0] == '-') {
+            end_options = 1;
+            break;
+        }
+        int on = argv[first_arg][0] == '-';
+        for (const char *letter = argv[first_arg] + 1; *letter != '\0'; letter++) {
+            int status = 0;
+            if (*letter == 'c' && on) {
+                command_mode = 1;
+            } else if (*letter == 'm') {
+                monitor = on;
+            } else if (*letter == 'o') {
+                const char *name = first_arg + 1 < argc ? argv[++first_arg] : NULL;
+                if (name == NULL || letter[1] != '\0')
+                    status = 2;
+                else if (strcmp(name, "monitor") == 0)
+                    monitor = on;
+                else
+                    status = sh_option_name(&shell, name, on);
+                if (status == 0)
+                    break;
+            } else {
+                status = sh_option_letter(&shell, *letter, on);
+            }
+            if (status != 0) {
                 usage(stderr);
                 return 2;
             }
-        } else {
-            shell.interactive = sh_is_terminal(0) && sh_is_terminal(2);
         }
+    }
+    if (command_mode) {
+        if (first_arg == argc) {
+            usage(stderr);
+            return 2;
+        }
+        input.text = argv[first_arg++];
+        input.label = "-c";
+        if (first_arg < argc)
+            shell.name = argv[first_arg++];
+    } else if (first_arg < argc) {
+        script = argv[first_arg++];
+        if (!end_options && strcmp(script, "-") == 0) {
+            usage(stderr);
+            return 2;
+        }
+    } else {
+        shell.interactive = sh_is_terminal(0) && sh_is_terminal(2);
     }
 
     shell.pid = getpid();
@@ -54,6 +90,8 @@ int main(int argc, char **argv)
     if (sh_signals_init(shell.interactive) < 0)
         return 1;
     sh_jobs_init(&shell);
+    if (monitor >= 0)
+        (void)sh_jobs_monitor(&shell, monitor);
     if (script != NULL) {
         input.label = script;
         input.fd = open(script, O_RDONLY | O_CLOEXEC);

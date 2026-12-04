@@ -9,9 +9,8 @@
 #include <unistd.h>
 
 /*
- * The special builtins that change what the shell is running: `set` (operands
- * and the variable listing; options come with D-033 PR 3), `shift`, `eval`, `.`
- * and `times` (XCU 2.15).
+ * The special builtins that change what the shell is running: `set` (options,
+ * operands and the variable listing), `shift`, `eval`, `.` and `times` (XCU 2.15).
  */
 
 int sh_syntax_error_status(struct sh_state *shell)
@@ -48,21 +47,64 @@ static int set_positionals(struct sh_state *shell, char **values)
     return 0;
 }
 
-/* `set` lists the variables; `set -- ARG...` or `set ARG...` (ARG not starting
- * with - or +) sets the positional parameters. */
+/*
+ * `set` lists the variables. `set [-+abCefhmnuvx] [-+o NAME]... [--] [ARG...]`
+ * changes options, then, if ARG or `--` is given, the positional parameters.
+ * `set -o` and `set +o` alone list the options; `set -` ends the options and
+ * turns -v and -x off (XCU, obsolescent but required).
+ */
 int sh_set(struct sh_state *shell, char **argv)
 {
-    char **operands = argv + 1;
-    if (*operands == NULL)
+    char **arg = argv + 1;
+    int replace = 0;
+
+    if (*arg == NULL)
         return sh_list_variables(shell);
-    if (strcmp(*operands, "--") == 0)
-        operands++;
-    else if ((*operands)[0] == '-' || (*operands)[0] == '+') {
-        (void)fprintf(stderr, "slopsh: set: %s: options are not implemented yet\n",
-                      *operands);
-        return 2;
+    for (; *arg != NULL && ((*arg)[0] == '-' || (*arg)[0] == '+'); arg++) {
+        int on = (*arg)[0] == '-';
+        if (strcmp(*arg, "--") == 0) {
+            arg++;
+            replace = 1;
+            break;
+        }
+        if (strcmp(*arg, "-") == 0) {
+            sh_options &= ~(unsigned)(SH_OPT_VERBOSE | SH_OPT_XTRACE);
+            arg++;
+            break;
+        }
+        if ((*arg)[1] == '\0') {
+            (void)fputs("slopsh: usage: set [-+abCefhmnuvx] [-+o NAME] [--] [ARG ...]\n",
+                        stderr);
+            return 2;
+        }
+        for (const char *letter = *arg + 1; *letter != '\0'; letter++) {
+            int status;
+            if (*letter == 'o') {
+                if (arg[1] == NULL) {
+                    if (letter[1] != '\0' || arg - argv != 1) {
+                        (void)fputs("slopsh: set: -o needs an option name\n", stderr);
+                        return 2;
+                    }
+                    return sh_option_list(!on);
+                }
+                if (letter[1] != '\0') {
+                    (void)fputs("slopsh: set: -o must end a group of option letters\n",
+                                stderr);
+                    return 2;
+                }
+                status = sh_option_name(shell, *++arg, on);
+                if (status != 0)
+                    return status;
+                break;
+            }
+            status = sh_option_letter(shell, *letter, on);
+            if (status != 0)
+                return status;
+        }
     }
-    return set_positionals(shell, operands);
+    if (*arg == NULL && !replace)
+        return 0;
+    return set_positionals(shell, arg);
 }
 
 /* `shift [N]` drops the first N (default 1) positional parameters. */

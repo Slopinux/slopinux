@@ -21,9 +21,18 @@ static int leave_loop(struct sh_state *shell)
     return 0;
 }
 
+/* `set -e` does not apply while a condition runs (XCU 2.8.1). */
+static int run_condition(struct sh_state *shell, const struct sh_command *command)
+{
+    shell->errexit_ignored++;
+    int status = sh_execute(shell, command->condition);
+    shell->errexit_ignored--;
+    return status;
+}
+
 static int run_if(struct sh_state *shell, const struct sh_command *command)
 {
-    int condition = sh_execute(shell, command->condition);
+    int condition = run_condition(shell, command);
     if (sh_unwinding(shell))
         return condition;
     if (condition == 0)
@@ -39,8 +48,11 @@ static int run_while(struct sh_state *shell, const struct sh_command *command)
 
     shell->loop_depth++;
     for (;;) {
-        int condition = sh_execute(shell, command->condition);
+        int condition = run_condition(shell, command);
         if (sh_unwinding(shell)) {
+            /* An error, `return` or `exit` in the condition: its status is the
+             * loop's, not the last body's (PR #33 review). */
+            status = condition;
             if (leave_loop(shell))
                 break;
             continue;

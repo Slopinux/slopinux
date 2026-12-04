@@ -60,14 +60,12 @@ static int have_shell_modes;
 static struct termios shell_modes;
 
 /* Job control needs the terminal and the foreground process group. */
-void sh_jobs_init(struct sh_state *shell)
+static int enable_monitor(struct sh_state *shell)
 {
-    if (!shell->interactive)
-        return;
     int fd = fcntl(0, F_DUPFD_CLOEXEC, SH_FD_MAX + 1);
     if (fd < 0) {
         (void)fprintf(stderr, "slopsh: no job control: %s\n", strerror(errno));
-        return;
+        return -1;
     }
     pid_t pgid = getpgrp();
     pid_t foreground = tcgetpgrp(fd);
@@ -75,25 +73,50 @@ void sh_jobs_init(struct sh_state *shell)
         (void)fputs("slopsh: no job control: not the terminal's foreground process "
                     "group\n", stderr);
         (void)close(fd);
-        return;
+        return -1;
     }
     original_pgid = pgid;
     if (pgid != shell->pid) {          /* lead a process group of our own */
         if (setpgid(0, 0) < 0 || tcsetpgrp(fd, shell->pid) < 0) {
             (void)fprintf(stderr, "slopsh: no job control: %s\n", strerror(errno));
             (void)close(fd);
-            return;
+            return -1;
         }
     }
     shell_pgid = shell->pid;
     tty_fd = fd;
     monitor = 1;
+    sh_options |= SH_OPT_MONITOR;
     have_shell_modes = tcgetattr(tty_fd, &shell_modes) == 0;
+    return 0;
+}
+
+void sh_jobs_init(struct sh_state *shell)
+{
+    if (shell->interactive)
+        (void)enable_monitor(shell);
+}
+
+/* Turning job control off keeps the shell in its own process group and the
+ * terminal descriptor (to hand the terminal back on exit); commands then run in
+ * the shell's group and do not get the terminal of their own. */
+int sh_jobs_monitor(struct sh_state *shell, int on)
+{
+    if (on == monitor)
+        return 0;
+    if (on && tty_fd < 0)
+        return enable_monitor(shell);
+    monitor = on;
+    if (on)
+        sh_options |= SH_OPT_MONITOR;
+    else
+        sh_options &= ~SH_OPT_MONITOR;
+    return 0;
 }
 
 void sh_jobs_finish(void)
 {
-    if (monitor && original_pgid != shell_pgid)
+    if (tty_fd >= 0 && original_pgid != shell_pgid)
         (void)tcsetpgrp(tty_fd, original_pgid);
 }
 
@@ -145,6 +168,7 @@ pid_t sh_fork(struct sh_state *shell, struct sh_launch *launch)
             (void)close(tty_fd);
         tty_fd = -1;
         monitor = 0;
+        sh_options &= ~SH_OPT_MONITOR;
         forget_jobs();
         shell->interactive = 0;
         sh_signals_child(launch->background && !was_monitor);
@@ -194,9 +218,17 @@ static enum process_state job_state(const struct sh_job *job)
     return stopped ? STOPPED : DONE;
 }
 
-/* The status of a job is that of its last process. */
+/* The status of a job is that of its last process; with `set -o pipefail`, of
+ * the last process that failed. */
 static int job_status(const struct sh_job *job)
 {
+    if (sh_option(SH_OPT_PIPEFAIL)) {
+        for (size_t i = job->count; i > 0; i--) {
+            int status = exit_status(job->processes[i - 1].status);
+            if (status != 0)
+                return status;
+        }
+    }
     return exit_status(job->processes[job->count - 1].status);
 }
 
@@ -451,21 +483,27 @@ static int wait_owned(struct sh_state *shell, struct sh_job *job, int listed)
     return status;
 }
 
+static int wait_all(const pid_t *pids, size_t count)
+{
+    int status = 0;
+    int failed = 0;
+    for (size_t i = 0; i < count; i++) {
+        status = sh_wait(pids[i]);
+        if (status != 0)
+            failed = status;
+    }
+    return sh_option(SH_OPT_PIPEFAIL) ? failed : status;
+}
+
 int sh_wait_foreground(struct sh_state *shell, const pid_t *pids, size_t count, pid_t pgid)
 {
-    if (!monitor || pgid == 0) {
-        int status = 0;
-        for (size_t i = 0; i < count; i++)
-            status = sh_wait(pids[i]);
-        return status;
-    }
+    if (!monitor || pgid == 0)
+        return wait_all(pids, count);
     struct sh_job *job = new_job(pids, count, pgid, shell->job_text, shell->job_text_end);
     if (job == NULL) {
         /* Cannot track a stop: still wait, so nothing is left behind. */
         (void)fprintf(stderr, "slopsh: %s\n", strerror(ENOMEM));
-        int status = 0;
-        for (size_t i = 0; i < count; i++)
-            status = sh_wait(pids[i]);
+        int status = wait_all(pids, count);
         (void)tcsetpgrp(tty_fd, shell_pgid);
         return status;
     }
@@ -512,18 +550,22 @@ void sh_job_started(struct sh_state *shell, struct sh_job *job, pid_t pid, pid_t
         (void)fprintf(stderr, "[%u] %d\n", job->id, (int)pid);
 }
 
-/* Before a prompt: report jobs that stopped or ended since the last report. */
-void sh_jobs_notify(struct sh_state *shell)
+/* Before a prompt, or while waiting at one with `set -b`. */
+int sh_jobs_notify(struct sh_state *shell, const char *before)
 {
     (void)shell;
+    int reported = 0;
     poll_jobs();
     struct sh_job *job = jobs;
     while (job != NULL) {
         struct sh_job *next = job->next;
         int state = job_state(job);
         if (state != job->reported) {
-            if (state != RUNNING)
+            if (state != RUNNING) {
+                if (reported++ == 0 && before != NULL)
+                    (void)fputs(before, stderr);
                 print_job(stderr, job, 0);
+            }
             job->reported = state;
             if (state == STOPPED)
                 job->sequence = ++sequence;
@@ -532,6 +574,7 @@ void sh_jobs_notify(struct sh_state *shell)
             remove_job(job);
         job = next;
     }
+    return reported;
 }
 
 /* A positive decimal number up to 2^31 - 1; 0 if `text` is anything else. */

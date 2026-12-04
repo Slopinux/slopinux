@@ -18,6 +18,20 @@ enum {
     SH_FD_MAX = 9
 };
 
+/* Shell options (options.c, D-036). */
+enum {
+    SH_OPT_ALLEXPORT = 1u << 0, SH_OPT_ERREXIT = 1u << 1, SH_OPT_IGNOREEOF = 1u << 2,
+    SH_OPT_MONITOR = 1u << 3, SH_OPT_NOCLOBBER = 1u << 4, SH_OPT_NOEXEC = 1u << 5,
+    SH_OPT_NOGLOB = 1u << 6, SH_OPT_NOLOG = 1u << 7, SH_OPT_NOTIFY = 1u << 8,
+    SH_OPT_NOUNSET = 1u << 9, SH_OPT_PIPEFAIL = 1u << 10, SH_OPT_VERBOSE = 1u << 11,
+    SH_OPT_VI = 1u << 12, SH_OPT_XTRACE = 1u << 13, SH_OPT_HASHALL = 1u << 14
+};
+extern unsigned sh_options;
+static inline int sh_option(unsigned bit)
+{
+    return (sh_options & bit) != 0;
+}
+
 /* PATH when it is unset, and for `command -p`. */
 #define SH_DEFAULT_PATH "/bin:/usr/bin"
 
@@ -44,6 +58,9 @@ struct sh_state {
     char **positional_block;           /* set by `set`; freed when replaced or the
                                         * function call that made it returns */
     unsigned dot_depth;                /* `.` files being read */
+    unsigned errexit_ignored;          /* inside a condition, `!` or a non-final
+                                        * and-or member: `set -e` does not apply */
+    int redirect_failed;               /* the last command's own redirection failed */
     int pid;
     pid_t last_background;             /* $!, 0 before the first `&` */
     int status;
@@ -97,7 +114,7 @@ struct sh_word {
 };
 
 enum sh_redirect_op {
-    SH_READ, SH_WRITE, SH_APPEND, SH_DUP_IN, SH_DUP_OUT, SH_HEREDOC
+    SH_READ, SH_WRITE, SH_CLOBBER, SH_APPEND, SH_DUP_IN, SH_DUP_OUT, SH_HEREDOC
 };
 
 struct sh_redirect {
@@ -189,6 +206,7 @@ struct sh_input {
     const char *label;                 /* for diagnostics */
     int fd;
     int top_level;                     /* the shell's own input: prompts, Ctrl-C */
+    const char *prompt;                /* being shown, for `set -b` reports */
     int set_status;                    /* a command ran or an error set $? */
     unsigned char buffer[4096];
     size_t position;
@@ -204,6 +222,25 @@ int sh_dot(struct sh_state *shell, char **argv);
 int sh_times(char **argv);
 /* A syntax error in `eval` or `.` ends a non-interactive shell, as at top level. */
 int sh_syntax_error_status(struct sh_state *shell);
+
+/* Options (options.c): 0, or 1 for an error, 2 for a usage error, after reporting. */
+int sh_option_letter(struct sh_state *shell, char letter, int on);
+int sh_option_name(struct sh_state *shell, const char *name, int on);
+int sh_option_list(int restorable);
+void sh_option_dash(const struct sh_state *shell, char *buffer);  /* 16 bytes */
+
+/* `set -x` trace lines, each written with one write(2) (trace.c) */
+struct sh_trace {
+    char *text;
+    size_t length;
+    size_t capacity;
+    int failed;
+};
+void sh_trace_start(struct sh_trace *trace, const struct sh_state *shell);
+void sh_trace_text(struct sh_trace *trace, const char *text);
+void sh_trace_word(struct sh_trace *trace, const char *word, char before);
+void sh_trace_finish(struct sh_trace *trace);
+void sh_trace_discard(struct sh_trace *trace);
 
 /* Lexing and expansion (word.c, glob.c, subst.c) */
 int sh_name_start(char c);
@@ -295,6 +332,7 @@ int sh_signals_fd(void);
 unsigned long sh_signals_read(void);
 int sh_signals_take_interrupt(void);
 int sh_signals_cancels_input(unsigned long received);
+int sh_signals_child_changed(unsigned long received);
 /* Ends a forked child of the shell, running an EXIT trap the child itself set. */
 void sh_child_exit(struct sh_state *shell, int status) __attribute__((noreturn));
 int sh_signals_trap_pending(void);
@@ -312,6 +350,8 @@ struct sh_launch {
     int job;                           /* part of a job (not a command substitution) */
 };
 void sh_jobs_init(struct sh_state *shell);
+/* `set -m`/`set +m`: -1 (reported) if job control cannot be turned on. */
+int sh_jobs_monitor(struct sh_state *shell, int on);
 void sh_jobs_finish(void);
 pid_t sh_fork(struct sh_state *shell, struct sh_launch *launch);
 int sh_wait_foreground(struct sh_state *shell, const pid_t *pids, size_t count, pid_t pgid);
@@ -321,7 +361,9 @@ void sh_job_discard(struct sh_job *job);
 /* Collects background job status changes; returns how many there have been so far. */
 unsigned long sh_jobs_poll(void);
 void sh_job_started(struct sh_state *shell, struct sh_job *job, pid_t pid, pid_t pgid);
-void sh_jobs_notify(struct sh_state *shell);
+/* Reports jobs that stopped or ended since the last report, writing `before`
+ * first if there is any; returns how many were reported. */
+int sh_jobs_notify(struct sh_state *shell, const char *before);
 int sh_jobs(struct sh_state *shell, char **argv);
 int sh_fg(struct sh_state *shell, char **argv);
 int sh_bg(struct sh_state *shell, char **argv);

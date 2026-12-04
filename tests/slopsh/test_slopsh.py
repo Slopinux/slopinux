@@ -214,7 +214,7 @@ printf '<%s>' "${alias}" """)
         for suffix in ("'unclosed", '"unclosed', "escape\\", "|", "|> cat", "x &;",
                        "> result |", "$((1 + 1))", "`printf x`", "${bad:-test}",
                        "&&", "||", "$(printf x", "$(printf ')'", ") :", "x & & :",
-                       "ok; if", "ok; printf y >|f", "ok;; :", "ok >",
+                       "ok; if", "ok; printf y <>f", "ok;; :", "ok >",
                        "9>result <<HERE", "10>result"):
             with self.subTest(suffix=suffix):
                 self.command(f"printf unexpected; printf {suffix}", status=2,
@@ -1456,8 +1456,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
 
     def test_all_positional_parameters_errors(self):
         for text, message in (("printf %s ${@x}", b"expected '}' after parameter"),
-                              ("printf %s $-", b"unsupported parameter"),
-                              ("printf %s ${-}", b"unsupported parameter")):
+                              ("printf %s ${-x}", b"expected '}' after parameter")):
             with self.subTest(text=text):
                 self.command(text, status=2, output=b"", diagnostic=message)
         # "$@" is bounded by the argument limit like any other expansion.
@@ -1476,7 +1475,6 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                 ("printf %s ${#x}", b"expected '}' after parameter"),
                 ("printf %s $((1 + 1))", b"arithmetic expansion is not supported"),
                 ("printf %s `printf x`", b"backquote substitution is not supported"),
-                ("printf a >|f", b"expected redirection operand"),
                 ("printf a <>f", b"expected redirection operand"),
                 ("printf a 10>f", b"slopsh: -c:1:")):
             with self.subTest(text=text):
@@ -1694,11 +1692,17 @@ f 1 2; printf '%s|' "$@"; set -- after; f; printf '%s' "$@" """, "name", "top",
         self.assertEqual(again.stdout, result.stdout)
 
     def test_set_errors(self):
-        # Options are D-033 PR 3; until then they are a usage error.
-        for option in ("-x", "+e", "-o"):
-            with self.subTest(option=option):
-                self.command(f"set {option}; printf '%s' \"$?\"", output=b"2",
-                             diagnostic=f"set: {option}: options are not implemented yet".encode())
+        for text, status, message in (("set -q", 2, b"slopsh: -q: unknown option"),
+                                      ("set +Q", 2, b"slopsh: +Q: unknown option"),
+                                      ("set -o nosuch", 2, b"slopsh: nosuch: unknown option name"),
+                                      ("set -a -o", 2, b"set: -o needs an option name"),
+                                      ("set -oe errexit", 2, b"-o must end a group"),
+                                      ("set +", 2, b"usage: set"),
+                                      ("set -o vi", 2, b"vi editing is not implemented yet"),
+                                      ("set -m", 1, b"slopsh: no job control")):
+            with self.subTest(text=text):
+                self.command(f"{text}; printf '%s' \"$?\"", output=str(status).encode(),
+                             diagnostic=message)
         self.command("set() { :; }", status=1, diagnostic=b"special builtin cannot be redefined")
 
     def test_shift(self):
@@ -1814,6 +1818,179 @@ END' >out; cat out; eval "exit 4"; printf no""",
         self.assertIn(b"alive", session.run(b"printf alive"))
         session.send(b"exit 0\n")
         self.assertEqual(session.child.wait(timeout=5), 0)
+
+    def test_set_errexit(self):
+        # Exempt: conditions, `!`, non-final and-or members, and what they run.
+        self.command("""set -e; if false; then :; fi; while false; do :; done; until true; do :; done
+false || true; ! true; f() { false; printf in-f; }; f && printf ' ok'; if f; then :; fi
+false && true; { false && true; }; for i in 1; do false && true; done; printf ' end'""",
+                     output=b"in-f okin-f end")
+        for text, status, message in (
+                ("false", 1, None), ("(exit 3)", 3, None), ("f() { false; printf no; }; f", 1, None),
+                ("x=$(false)", 1, None), ("x=$(false; printf y)", 1, None),
+                ("false | false", 1, None), ("{ false; printf no; }", 1, None),
+                ("if true; then false; fi", 1, None), ("printf a >/dev/null | (exit 4)", 4, None),
+                ("eval false", 1, None), ("cat missing", 1, b"missing"),
+                ("export bad-name", 2, b"invalid variable name")):
+            with self.subTest(text=text):
+                self.command(f"trap 'printf trap' EXIT; set -e; {text}; printf no", status=status,
+                             output=b"trap", diagnostic=message)
+        # Regression (PR #33 review): a compound command whose own redirection fails
+        # did not run its body, so -e applies to it.
+        for text in ("{ true; } >/dev/null/review", "if true; then :; fi </missing",
+                     "for i in 1; do :; done >/dev/null/review"):
+            with self.subTest(text=text):
+                self.command(f"set -e; {text}; printf after", status=1, output=b"",
+                             diagnostic=b"slopsh: redirect fd")
+        # ... but a redirection that fails inside the body, where -e is ignored, does not.
+        self.command("set -e; { true <missing || true; }; printf after", output=b"after",
+                     diagnostic=b"redirect fd 0 (missing)")
+        # A background list's status does not count; inside it, -e applies.
+        self.command("set -e; { false; printf no; } & wait $!; printf '%s' $?", status=1)
+        self.command("set -e; set +e; false; printf '%s' $?", output=b"1")
+
+    def test_set_nounset(self):
+        result = self.command("""set -u; x=; printf '[%s]' "$x" "${x}" "$#" "$?" "$0" "$-"; printf '<%s>' "$@" """,
+                              "name")
+        self.assertEqual(result.stdout, b"[][][0][0][name][u]<>")
+        for text, name in (("printf %s \"$unset\"", b"unset"), ("printf %s ${unset}", b"unset"),
+                           ("printf %s \"$1\"", b"1"), ("printf %s \"$!\"", b"!"),
+                           (": <<END\n$unset\nEND", b"unset"), ("x=$unset", b"unset"),
+                           ("for i in $unset; do :; done", b"unset"), (": >$unset", b"unset")):
+            with self.subTest(text=text):
+                self.command(f"trap 'printf trap' EXIT\nset -u\n{text}\nprintf no", status=1,
+                             output=b"trap", diagnostic=b"slopsh: " + name + b": parameter not set")
+        # Regression (PR #33 review): the error in a loop condition gives the status.
+        for loop in ("while", "until"):
+            with self.subTest(loop=loop):
+                self.command(f'set -u; {loop} test "$missing"; do :; done; printf after',
+                             status=1, output=b"", diagnostic=b"missing: parameter not set")
+        self.command("f() { while return 3; do :; done; }; f; printf '%s|' $?\n"
+                     "g() { until return 4; do :; done; }; g; printf '%s' $?", output=b"3|4")
+        # Deviation (D-036): a program's redirections and prefix assignments are
+        # expanded in its own process, so the error fails only that command.
+        self.command("set -u; printf a >$unset; printf '%s|' $?; x=$unset env; printf '%s' $?",
+                     output=b"1|1", diagnostic=b"slopsh: unset: parameter not set")
+
+    def test_set_xtrace(self):
+        result = self.run_shell("-c", """set -x; x=1 printf '%s\\n' 'a b' "it's" ''; y=2; :
+f() { printf in-f >/dev/null; }; f; printf a | cat >/dev/null; PS4='> '; true; set +x; printf off""")
+        self.assertEqual((result.returncode, result.stdout), (0, b"a b\nit's\n\noff"))
+        lines = result.stderr.decode().splitlines()
+        self.assertEqual(lines[:5], ["+ x=1 printf '%s\\n' 'a b' 'it'\\''s' ''", "+ y=2", "+ :",
+                                     "+ f", "+ printf in-f"])
+        self.assertEqual(sorted(lines[5:7]), ["+ cat", "+ printf a"])
+        self.assertEqual(lines[7:], ["+ PS4='> '", "> true", "> set +x"])
+
+    def test_set_xtrace_lines_from_pipeline_stages_do_not_mix(self):
+        # Regression (PR #33 review): stages trace at the same time; each trace line
+        # is one write, so no line is ever made of pieces of two.
+        pipelines = [" | ".join(f": stage{j}-{i}-{'x' * 40}" for j in range(10))
+                     for i in range(20)]
+        result = self.run_shell("-c", "set -x; " + "; ".join(pipelines))
+        self.assertEqual(result.returncode, 0)
+        expected = sorted(f"+ : stage{j}-{i}-{'x' * 40}" for i in range(20) for j in range(10))
+        self.assertEqual(sorted(result.stderr.decode().splitlines()), expected)
+
+    def test_set_noglob_noclobber_allexport_pipefail(self):
+        self.make_files("g", "a1", "a2")
+        self.command("""cd g; set -f; printf '%s|' a*; set +f; printf '%s|' a*""",
+                     output=b"a*|a1|a2|")
+        self.command("""set -C; printf a >f; printf b >f; printf '%s|' "$?"; printf c >>f
+printf d >|f; printf e >/dev/null; printf '%s|' "$?"; cat f; set +C; printf g >f; cat f""",
+                     output=b"1|0|dg", diagnostic=b"slopsh: redirect fd 1 (f): File exists")
+        self.command("""set -a; v=1; f() { local l=2; env | slopbox grep -c l=2; }; f
+for i in x; do :; done; env | slopbox grep -c i=x; set +a; w=3; env | slopbox grep -c w=3; :""",
+                     output=b"1\n1\n0\n")
+        self.command("""set -o pipefail; false | true; printf '%s|' "$?"; (exit 3) | (exit 4) | true
+printf '%s|' "$?"; true | true; printf '%s|' "$?"; ! false | true; printf '%s|' "$?"
+set +o pipefail; false | true; printf '%s' "$?" """, output=b"1|4|0|0|0")
+
+    def test_set_verbose_and_noexec(self):
+        (self.work / "verbose").write_bytes(b"set -v\nprintf a\n# note\nset +v\nprintf b\n")
+        result = self.run_shell("verbose")
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, b"ab", b"printf a\n# note\nset +v\n"))
+        # -n reads the rest without running it, but still reports syntax errors.
+        (self.work / "noexec").write_bytes(b"printf a\nset -n\nprintf no\nset +n\nprintf no\n")
+        result = self.run_shell("noexec")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"a", b""))
+        (self.work / "bad").write_bytes(b"set -n\nprintf no\nfi\n")
+        result = self.run_shell("bad")
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"bad:3:1: unexpected reserved word", result.stderr)
+
+    def test_set_option_listing_and_dash(self):
+        self.command("set -o errexit -o pipefail; set -o", output=(
+            b"allexport   off\nerrexit     on\nignoreeof   off\nmonitor     off\n"
+            b"noclobber   off\nnoexec      off\nnoglob      off\nnolog       off\n"
+            b"notify      off\nnounset     off\npipefail    on\nverbose     off\n"
+            b"vi          off\nxtrace      off\n"))
+        # `set +o` can be read back to restore the options.
+        self.command("""set -Cu -o nolog; set +o >saved; set +Cu +o nolog; printf '%s|' "$-"
+. ./saved; printf '%s|' "$-"; set -o | slopbox grep nolog""", output=b"|Cu|nolog       on\n")
+        self.command("""set -abCefhnuvx +n +v +x; printf '%s|' "$-"; set +abCefhu; printf '[%s]|' "$-"
+set -vx -- a; set -; printf '%s|%s' "$-" "$@" """, output=b"abCefhu|[]||a", diagnostic=b"+ set -")
+
+    def test_invocation_options(self):
+        for args, status, output in ((["-e", "-c", "false; printf no"], 1, b""),
+                                     (["-ec", "false; printf no"], 1, b""),
+                                     (["-o", "pipefail", "-c", "false | true; printf $?"], 0, b"1"),
+                                     (["-eu", "+e", "-c", "printf $-"], 0, b"u"),
+                                     (["-c", "printf '%s|' \"$0\" \"$@\" \"$-\"", "-e", "+x"], 0,
+                                      b"-e|+x||")):
+            with self.subTest(args=args):
+                result = self.run_shell(*args)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (status, output, b""))
+        (self.work / "script").write_bytes(b"printf '%s|' \"$-\" \"$@\"\nfalse\nprintf no\n")
+        result = self.run_shell("-ex", "script", "-a")
+        self.assertEqual((result.returncode, result.stdout), (1, b"ex|-a|"))
+        self.assertEqual(result.stderr, b"+ printf '%s|' ex -a\n+ false\n")
+        # A shebang line passes one option to the shell.
+        (self.work / "shebang").write_bytes(f"#!{SHELL} -e\nfalse\nprintf no\n".encode())
+        (self.work / "shebang").chmod(0o755)
+        result = self.run_shell("-c", "./shebang; printf '%s' $?")
+        self.assertEqual(result.stdout, b"1")
+
+    def test_invocation_option_errors(self):
+        for args, message in ((["-q"], b"slopsh: -q: unknown option"),
+                              (["-o"], b"usage: slopsh"), (["-o", "nosuch", "-c", ":"],
+                                                           b"nosuch: unknown option name"),
+                              (["-c"], b"usage: slopsh"), (["-o", "vi", "-c", ":"],
+                                                           b"vi editing is not implemented"),
+                              (["-"], b"usage: slopsh")):
+            with self.subTest(args=args):
+                result = self.run_shell(*args)
+                self.assertEqual((result.returncode, result.stdout), (2, b""), result)
+                self.assertIn(message, result.stderr)
+
+    def test_interactive_options(self):
+        fifo = self.fifo()
+        session = self.terminal()
+        self.assertIn(b"[mi]", session.run(b"printf '[%s]' \"$-\""))
+        # set +m: no job control, commands stay in the shell's group; set -m: back.
+        self.assertIn(b"fg: no job control", session.run(b"set +m; fg"))
+        self.assertIn(b"[i]", session.run(b"printf '[%s]' \"$-\""))
+        self.assertIn(b"[mi]", session.run(b"set -m; printf '[%s]' \"$-\""))
+        # set -b: a job that ends while the shell waits at the prompt is reported then.
+        session.run(b"set -b; cat fifo >/dev/null &")
+        with open(fifo, "wb"):
+            pass
+        self.assertIn(b"Done", session.read_until(b"slopsh$ "))
+        # -n is ignored, -u reports and the shell keeps running.
+        self.assertIn(b"ran", session.run(b"set -n; printf ran"))
+        self.assertIn(b"x: parameter not set", session.run(b"set -u; printf %s \"$x\""))
+        self.assertIn(b"1|", session.run(b"printf '%s|' $?"))
+        session.run(b"set +u")
+        # ignoreeof: Ctrl-D does not leave.
+        session.run(b"set -o ignoreeof")
+        session.send(b"\x04")
+        self.assertIn(b'use "exit" to leave the shell', session.read_until(b"slopsh$ "))
+        # pipefail with job control; then -e ends the interactive shell too.
+        self.assertIn(b"1|", session.run(b"set -o pipefail; false | true; printf '%s|' $?"))
+        session.send(b"set -e; false\n")
+        self.assertEqual(session.child.wait(timeout=5), 1)
 
     def test_interactive_shell_ignores_sigterm_and_sigquit(self):
         session = self.terminal()

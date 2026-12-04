@@ -85,12 +85,25 @@ static int append(struct expansion *expansion, const char *text, size_t length, 
 static const char *expansion_value(const struct sh_state *shell, const char *name,
                                    size_t length, char *buffer);
 
+/* `set -u`: expanding an unset parameter is an expansion error, which ends a
+ * non-interactive shell (XCU 2.8.1). */
+static int unset_parameter(struct expansion *expansion, const char *name, size_t length)
+{
+    (void)fprintf(stderr, "slopsh: %.*s: parameter not set\n", (int)length, name);
+    expansion->reported = 1;
+    if (!expansion->shell->interactive)
+        expansion->shell->exiting = 1;
+    return -1;
+}
+
 __attribute__((noinline))
 static int append_value(struct expansion *expansion, const char *name, size_t length)
 {
     char buffer[SH_LINE_MAX + 1];
     const char *value = expansion_value(expansion->shell, name, length, buffer);
-    return value == NULL ? 0 : append(expansion, value, strlen(value), 0);
+    if (value == NULL)
+        return sh_option(SH_OPT_NOUNSET) ? unset_parameter(expansion, name, length) : 0;
+    return append(expansion, value, strlen(value), 0);
 }
 
 static const char *expansion_value(const struct sh_state *shell, const char *name,
@@ -102,9 +115,11 @@ static const char *expansion_value(const struct sh_state *shell, const char *nam
         (void)snprintf(buffer, 32, "%zu", shell->positional_count);
     } else if (name[0] == '$') {
         (void)snprintf(buffer, 32, "%d", shell->pid);
-    } else if (name[0] == '!') {       /* empty until a background job starts */
+    } else if (name[0] == '-') {
+        sh_option_dash(shell, buffer);
+    } else if (name[0] == '!') {       /* unset until a background job starts */
         if (shell->last_background == 0)
-            return "";
+            return NULL;
         (void)snprintf(buffer, 32, "%d", (int)shell->last_background);
     } else if (digit(name[0])) {
         size_t position = 0;
@@ -113,14 +128,14 @@ static const char *expansion_value(const struct sh_state *shell, const char *nam
             size_t value = (size_t)(name[i] - '0');
             if (position > (size_t)-1 / 10 ||
                 value > (size_t)-1 - position * 10)
-                return "";
+                return NULL;
             position = position * 10 + value;
         }
         if (position == 0)
             return shell->name;
         if (position <= shell->positional_count)
             return shell->positionals[position - 1];
-        return "";
+        return NULL;
     } else {
         memcpy(buffer, name, length);
         buffer[length] = '\0';
@@ -205,9 +220,9 @@ static int parameter(const char **cursor, struct expansion *expansion,
         end++;
         while (braced && digit(*end))
             end++;
-    } else if (*end != '\0' && strchr("?#$!@*", *end) != NULL) {
+    } else if (*end != '\0' && strchr("?#$!@*-", *end) != NULL) {
         end++;
-    } else if (braced || *end == '-') {
+    } else if (braced) {
         return sh_syntax_fail(error, dollar, "unsupported parameter", 0);
     } else {
         return append(expansion, dollar, 1, 0);
@@ -376,7 +391,7 @@ int sh_expand_fields(const struct sh_word *word, struct sh_state *shell,
         }
         return 0;
     }
-    if (expansion.glob) {
+    if (expansion.glob && !sh_option(SH_OPT_NOGLOB)) {
         struct sh_space saved = *space;
         *expansion.pattern = '\0';
         *space = (struct sh_space){start, saved.remaining + (size_t)(saved.next - start)};

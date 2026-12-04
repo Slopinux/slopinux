@@ -1250,3 +1250,46 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** `set` lists variables sorted by byte value (C locale) and
   leaves out inherited names that are not valid shell names, so the listing can
   always be read back.
+
+## D-036 — Slopsh shell options (`set -e`, `-u`, `-x`, … and `-o` names)
+
+- **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 3 of D-033).
+- **Problem:** the owner asked for every POSIX `set` option (D-033). Several touch
+  the whole shell (`-e`, `-u`, `-x`), some depend on features Slopsh does not have
+  yet (`vi` needs the line editor of Stage 5 #8, `nolog` needs history, `-h` a
+  command-location memory), and the XCU rules for `-e` are subtle.
+- **Choices:**
+  - *Storage:* one process-wide bit set (`sh_options`); forks copy it, which is the
+    subshell inheritance XCU requires. Job control keeps its own state and mirrors
+    `monitor` into the set.
+  - *`-e`:* checked once per pipeline, where it ran. A counter marks where -e is
+    ignored (conditions of `if`/`while`/`until`, `!` pipelines, and-or members
+    before the last) and is inherited by everything run there, function bodies
+    included. A compound command other than a subshell never triggers on its own
+    status, because the commands inside it were already checked; a function call
+    is a simple command and does.
+  - *`-u`:* an unset variable, positional parameter or `$!` is an expansion error
+    that ends a non-interactive shell (XCU 2.8.1). Words that Slopsh expands in a
+    program's own process (its redirections, here-documents and prefix
+    assignments) fail only that command; moving those expansions into the shell
+    would change the D-034 order for a rare case. With `-e` the failure still ends
+    the script.
+  - *`-x`:* the trace is written when the prefix assignments are expanded, the one
+    point every simple command passes after expansion; words are quoted with the
+    `set` listing's rules. `PS4` is used without expansion: parameter expansion of
+    arbitrary text is not available outside a word.
+  - *`-C`:* `>` creates new files with `O_EXCL` and accepts an existing file only
+    if it is not regular (`/dev/null`); `>|` was added to override it.
+  - *`-b`:* a job's end is reported while the shell waits at the prompt (on
+    SIGCHLD), then the prompt is shown again; while a command runs, reports wait
+    for the next prompt as before.
+  - *`ignoreeof`:* ten consecutive end-of-files still leave, so a terminal that has
+    gone away cannot make the shell spin.
+  - *Deferred or without effect:* `set -o vi` is refused until Stage 5 #8 (turning
+    it off is accepted); `nolog` and `-h` are accepted and have no effect, because
+    there is no history and no remembered command locations; PATH is searched on
+    every call.
+  - *Invocation:* `slopsh` takes the same letters and `-o` names before `-c` or the
+    script, so `#!/bin/slopsh -e` works; `-i` and `-s` are not supported.
+- **Consequences:** `pipefail` (POSIX.1-2024) is included. Each deferred piece is
+  listed in SLOPSH.md's deviations.

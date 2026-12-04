@@ -57,13 +57,15 @@ int sh_with_redirects(struct sh_state *shell, const struct sh_redirect *redirect
     int restore = !child && count != 0;
     int abort_on_failure = !child && !shell->interactive && special;
 
+    shell->redirect_failed = 1;        /* until `run` has run */
     if (restore && sh_save_fds(redirects, count, saved) < 0) {
         if (abort_on_failure)
             shell->exiting = 1;
         return 1;
     }
     int status = 1;
-    if (sh_apply_redirects(shell, redirects, count, space) == 0)
+    int applied = sh_apply_redirects(shell, redirects, count, space) == 0;
+    if (applied)
         status = run(shell, data);
     else if (abort_on_failure)
         shell->exiting = 1;
@@ -74,6 +76,8 @@ int sh_with_redirects(struct sh_state *shell, const struct sh_redirect *redirect
         if (outcome != SH_FDS_RESTORED)
             return 1;
     }
+    /* Failures inside `run` (a group's body) are not this command's own. */
+    shell->redirect_failed = !applied;
     return status;
 }
 
@@ -94,6 +98,7 @@ enum assign_mode {
 struct simple {
     const struct sh_command *command;
     struct sh_space *space;
+    char **words;                      /* the expanded command name and arguments */
     char **argv;                       /* from the command name; past any `command` */
     const char *path;                  /* NULL: $PATH; set by `command -p` */
     enum assign_mode mode;
@@ -102,34 +107,61 @@ struct simple {
     int describe;                      /* `command -v` ('v') or `-V` ('V') */
 };
 
-/* Expands the leading NAME=VALUE words in order, after the redirections. */
+/* Expands the leading NAME=VALUE words in order, after the redirections, then
+ * traces the command for `set -x`. */
 static int assign(struct sh_state *shell, const struct simple *simple)
 {
     const struct sh_command *command = simple->command;
+    int trace = sh_option(SH_OPT_XTRACE) &&
+        (command->assignment_count != 0 || simple->words[0] != NULL);
+    char separator = '\0';
+    struct sh_trace line = {0};
+    int status = 0;
 
-    for (size_t i = 0; i < command->assignment_count; i++) {
+    if (trace)
+        sh_trace_start(&line, shell);
+    for (size_t i = 0; status == 0 && i < command->assignment_count; i++) {
         char *text = sh_expand(&command->words[i], shell, simple->space);
-        if (text == NULL)
-            return 1;
+        if (text == NULL) {
+            status = 1;
+            break;
+        }
         char *equals = strchr(text, '=');  /* the name is literal: the parser checked */
         if (equals == NULL) {
             (void)fprintf(stderr, "slopsh: %s: not an assignment\n", text);
-            return 1;
+            status = 1;
+            break;
         }
         *equals = '\0';
+        if (trace) {
+            if (separator != '\0')
+                sh_trace_text(&line, " ");
+            sh_trace_text(&line, text);
+            sh_trace_text(&line, "=");
+            sh_trace_word(&line, equals + 1, '\0');
+            separator = ' ';
+        }
         int result = 0;
         if (simple->mode == ASSIGN_TEMPORARY)
             result = sh_save_variable(shell, simple->frame, text);
         if (result >= 0)
             result = sh_setvar(shell, text, equals + 1, simple->mode != ASSIGN_SHELL);
-        if (result == SH_VAR_READONLY)
-            return sh_assignment_error(shell);
-        if (result < 0) {
+        if (result == SH_VAR_READONLY) {
+            status = sh_assignment_error(shell);
+        } else if (result < 0) {
             (void)fprintf(stderr, "slopsh: %s: %s\n", text, strerror(errno));
-            return 1;
+            status = 1;
         }
     }
-    return 0;
+    if (trace && status == 0) {
+        for (char **word = simple->words; *word != NULL; word++) {
+            sh_trace_word(&line, *word, separator);
+            separator = ' ';
+        }
+        sh_trace_finish(&line);
+    }
+    sh_trace_discard(&line);
+    return status;
 }
 
 /* Reported before anything runs, so a program never starts with a readonly name
@@ -308,6 +340,7 @@ static int run_exec(struct sh_state *shell, struct simple *simple, int child, in
         return 1;
     }
     sh_discard_fds(saved);
+    shell->redirect_failed = 0;
     if (special) {
         simple->mode = ASSIGN_SHELL;
         return assign(shell, simple);
@@ -368,7 +401,7 @@ static int execute_simple(struct sh_state *shell, const struct sh_command *comma
     char **argv = argv_buffer;
     size_t argc = 0;
     struct sh_space space = {arguments, SH_ARGUMENT_BYTES};
-    struct simple simple = {.command = command, .space = &space, .argv = argv};
+    struct simple simple = {.command = command, .space = &space, .words = argv, .argv = argv};
 
     shell->substitution_ran = 0;
     for (size_t i = command->assignment_count; i < command->word_count; i++) {
@@ -405,6 +438,39 @@ int sh_execute_command(struct sh_state *shell, const struct sh_command *command,
     return sh_execute_compound(shell, command, child);
 }
 
+/*
+ * `set -e` (XCU 2.8.1, `set`): a failing pipeline ends the shell unless it is
+ * negated, not the last of its and-or list, or run where -e is ignored (a
+ * condition, or anything those run). A compound command other than a subshell
+ * never triggers it itself: the commands inside it already were checked.
+ */
+static int errexit_exempt(const struct sh_pipeline *pipeline)
+{
+    return pipeline->negated ||
+        (pipeline->next != NULL && pipeline->next->connector != SH_THEN);
+}
+
+static int run_pipeline(struct sh_state *shell, const struct sh_pipeline *pipeline)
+{
+    int exempt = errexit_exempt(pipeline);
+    shell->job_text = pipeline->text;
+    shell->job_text_end = pipeline->text_end;
+    shell->errexit_ignored += (unsigned)exempt;
+    shell->redirect_failed = 0;
+    int status = sh_execute_pipeline(shell, pipeline);
+    shell->errexit_ignored -= (unsigned)exempt;
+    shell->status = pipeline->negated ? status == 0 : status;
+    const struct sh_command *only = pipeline->first;
+    /* A compound command's body was checked inside; a redirection of its own that
+     * failed (the body did not run) counts like any failed command. */
+    int compound = pipeline->command_count == 1 && only->kind != SH_SIMPLE &&
+        only->kind != SH_SUBSHELL && !shell->redirect_failed;
+    if (shell->status != 0 && sh_option(SH_OPT_ERREXIT) && !exempt && !compound &&
+        shell->errexit_ignored == 0)
+        shell->exiting = 1;
+    return shell->status;
+}
+
 /* Runs the and-or list first..last (inclusive) on its own. */
 static int execute_and_or(struct sh_state *shell, const struct sh_pipeline *first,
                           const struct sh_pipeline *last)
@@ -412,12 +478,8 @@ static int execute_and_or(struct sh_state *shell, const struct sh_pipeline *firs
     for (const struct sh_pipeline *pipeline = first; !sh_unwinding(shell);
          pipeline = pipeline->next) {
         if (!((pipeline->connector == SH_AND && shell->status != 0) ||
-              (pipeline->connector == SH_OR && shell->status == 0))) {
-            shell->job_text = pipeline->text;
-            shell->job_text_end = pipeline->text_end;
-            int status = sh_execute_pipeline(shell, pipeline);
-            shell->status = pipeline->negated ? status == 0 : status;
-        }
+              (pipeline->connector == SH_OR && shell->status == 0)))
+            (void)run_pipeline(shell, pipeline);
         if (pipeline == last)
             break;
     }
@@ -478,10 +540,7 @@ int sh_execute(struct sh_state *shell, const struct sh_pipeline *list)
             sh_signals_check(shell);
             continue;
         }
-        shell->job_text = pipeline->text;
-        shell->job_text_end = pipeline->text_end;
-        int status = sh_execute_pipeline(shell, pipeline);
-        shell->status = pipeline->negated ? status == 0 : status;
+        (void)run_pipeline(shell, pipeline);
         sh_signals_check(shell);
         /* A depth limit abandons the whole top-level command, then clears. */
         if (shell->aborting && shell->exec_depth == 0) {

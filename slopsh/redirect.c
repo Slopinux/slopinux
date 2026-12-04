@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 enum { UNCHANGED = -2, CLOSED = -1 };
@@ -122,6 +123,29 @@ static int redirect_dup(const struct sh_redirect *redirect, const char *operand)
     return sh_dup(source, redirect->fd);
 }
 
+/*
+ * `>` with `set -C` (XCU 2.7.2): fails if the file exists and is a regular file.
+ * A new file is created exclusively; an existing one is opened without truncation
+ * and accepted only if it is not a regular file (a device such as /dev/null).
+ */
+static int open_noclobber(const char *operand)
+{
+    int fd = open(operand, O_CLOEXEC | O_WRONLY | O_CREAT | O_EXCL, (mode_t)0666);
+    if (fd >= 0 || errno != EEXIST)
+        return fd;
+    fd = open(operand, O_CLOEXEC | O_WRONLY);
+    if (fd < 0)
+        return -1;
+    struct stat info;
+    int error = fstat(fd, &info) < 0 ? errno : S_ISREG(info.st_mode) ? EEXIST : 0;
+    if (error != 0) {
+        (void)sh_close(fd);
+        errno = error;
+        return -1;
+    }
+    return fd;
+}
+
 static int redirect_file(const struct sh_redirect *redirect, const char *operand)
 {
     int flags = O_CLOEXEC | O_RDONLY;
@@ -130,7 +154,8 @@ static int redirect_file(const struct sh_redirect *redirect, const char *operand
             (redirect->op == SH_APPEND ? O_APPEND : O_TRUNC);
     }
     /* As with standard Unix shells, new output files are subject to the umask. */
-    int fd = open(operand, flags, (mode_t)0666);
+    int fd = redirect->op == SH_WRITE && sh_option(SH_OPT_NOCLOBBER)
+        ? open_noclobber(operand) : open(operand, flags, (mode_t)0666);
     if (fd < 0)
         return -1;
     int result = sh_dup(fd, redirect->fd);
