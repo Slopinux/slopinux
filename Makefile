@@ -1,6 +1,6 @@
 # Slopinux build system. See docs/ARCHITECTURE.md §8.
 #
-# Every component is Rust (D-033). make calls rustc directly: one invocation for the
+# Every component is Rust (D-040). make calls rustc directly: one invocation for the
 # sloplibc runtime library, one per program. There is no Cargo and no crates.io.
 
 CURDIR := $(abspath .)
@@ -38,7 +38,7 @@ SOURCE_DATE_EPOCH ?= 0
 # Keep Python from writing __pycache__ into the source tree.
 export PYTHONDONTWRITEBYTECODE := 1
 
-# Production flags, ARCHITECTURE.md §4, verified against the toolchain in D-033.
+# Production flags, ARCHITECTURE.md §4, verified against the toolchain in D-040.
 #
 # The target is the toolchain's ordinary x86_64 Linux target, used freestanding: every
 # crate is #![no_std], nothing links the standard library or a C library, and the
@@ -61,7 +61,7 @@ RUSTLINK  := -C linker=$(LD) -C linker-flavor=ld \
              -C link-arg=--undefined=rust_eh_personality
 
 # The only inputs a Slopinux binary may take from outside build/ are the toolchain's
-# core, alloc and compiler_builtins libraries (D-003, D-033). The audit is told where
+# core, alloc and compiler_builtins libraries (D-003, D-040). The audit is told where
 # the toolchain keeps them; anything else in that directory is still rejected.
 RUST_SYSROOT := $(shell $(RUSTC) --print sysroot 2>/dev/null)
 AUDIT := $(PYTHON) scripts/elf-audit.py --rust-sysroot "$(RUST_SYSROOT)"
@@ -200,7 +200,7 @@ $(eval $(call RUST_BIN,slopbox-ps-race-test,tests/slopbox/ps-race-test.rs,$(SLOP
 $(eval $(call RUST_BIN,slopsh-fault-test,slopsh/src/main.rs,$(SLOPLIBC_RLIB),--cfg slop_fault_injection))
 
 # ---------------------------------------------------------------------------
-# Toolchain probe (kept as a regression check for the flags, D-009/D-033): a program
+# Toolchain probe (kept as a regression check for the flags, D-009/D-040): a program
 # with its own entry point that uses nothing but core, built with the production flags.
 
 PROBE := $(BIN)/toolchain-probe
@@ -358,7 +358,7 @@ run-tests:
 # A target that runs Slopinux binaries on the build host is split in two: `X-build`
 # builds and audits what the test needs, and `X` runs the test script. On a build host
 # that is not x86_64 Linux the first half runs in the development container and the
-# second in the test VM (scripts/dev-container, D-033); `make check` does both.
+# second in the test VM (scripts/dev-container, D-040); `make check` does both.
 
 HOST_TEST_BUILDS := slophello libc-test libc-test-debug malloc-debug panic-probe \
                     slopinit-test logfwd-test sloplogd sloplog slopbox \

@@ -44,7 +44,7 @@ Slopsh `-c`, kernel shebang execution and text pipes and redirections (also in t
 
 | Agent / model | Since | Task |
 |---|---|---|
-| Claude Fable 5.2 | 2026-12-04 | Rewrite the runtime (sloplibc, slopinit/slopctl, sloplog/sloplogd, slopbox, slopsh, slophello) and its test programs in Rust; branch `rust-rewrite` (D-033) |
+| Claude Fable 5.2 | 2026-12-04 | Rewrite the runtime (sloplibc, slopinit/slopctl, sloplog/sloplogd, slopbox, slopsh, slophello) and its test programs in Rust; branch `rust-rewrite` (D-040) |
 
 ## Components
 

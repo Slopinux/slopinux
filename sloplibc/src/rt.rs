@@ -1,5 +1,5 @@
 //! Process start and end: the Rust half of `_start`, `exit`/`atexit`, `abort` and the
-//! panic handler (D-016, D-033).
+//! panic handler (D-016, D-040).
 
 use core::fmt::{self, Write};
 use core::panic::PanicInfo;

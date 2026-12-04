@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run a command in the Slopinux test VM: a QEMU guest booted from the development
-# container's own Arch Linux userland and kernel (D-033).
+# container's own Arch Linux userland and kernel (D-040).
 #
 # Why: on a machine that is not x86_64 Linux the container runs under an emulator
 # that is good enough to compile but not to test (static binaries are loaded and run
