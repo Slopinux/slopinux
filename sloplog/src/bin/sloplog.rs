@@ -16,7 +16,7 @@ use core::fmt::Write;
 use sloplibc::errno::Errno;
 use sloplibc::fd::{self, Fd};
 use sloplibc::socket::{self, AF_UNIX, SOCK_CLOEXEC, SOCK_STREAM};
-use sloplibc::time::{nanosleep, Timespec};
+use sloplibc::time::{localtime, nanosleep, strftime, Timespec};
 use sloplibc::bytes::Lossy;
 use sloplibc::{env, eprintln, io, print, println};
 
@@ -101,21 +101,24 @@ fn put(bytes: &[u8]) {
     let _ = io::stdout().write_all(bytes);
 }
 
-/// Formats `seconds` since the epoch as local `YYYY-MM-DD HH:MM:SS` into `out`.
-/// `None` if the time cannot be converted.
-// UNFINISHED: waits for the calendar and time-zone code of sloplibc::time; until it
-// is there every timestamp takes the numeric fallback in print_prefix.
-fn local_time(_seconds: i64, _out: &mut LineBuf<32>) -> Option<()> {
-    None
+/// Room for a formatted local time; the result must leave a byte free, as it did in
+/// a NUL-terminated buffer of 32 bytes.
+const WHEN_MAX: usize = 31;
+
+/// Formats `seconds` since the epoch as local `YYYY-MM-DD HH:MM:SS` into `out` and
+/// returns its length. `None` if the time cannot be converted or does not fit.
+fn local_time(seconds: i64, out: &mut [u8; WHEN_MAX]) -> Option<usize> {
+    let tm = localtime(seconds).ok()?;
+    strftime(out, b"%Y-%m-%d %H:%M:%S", &tm).filter(|&len| len != 0)
 }
 
 fn print_prefix(timestamp: u64, pid: i32, service: &[u8], stream: &[u8]) {
-    let mut when = LineBuf::<32>::new();
+    let mut when = [0u8; WHEN_MAX];
     // The timestamp is in nanoseconds; u64::MAX / 10^9 always fits in an i64.
     let seconds = i64::try_from(timestamp / 1_000_000_000).unwrap_or(i64::MAX);
-    match local_time(seconds, &mut when).and_then(|()| when.get()) {
-        Some(text) => {
-            put(text);
+    match local_time(seconds, &mut when) {
+        Some(len) => {
+            put(&when[..len]);
             put(b" ");
         }
         None => print!("{} ", timestamp),
