@@ -1538,20 +1538,23 @@ one and mark the old one `Superseded by D-NNN`.
   - PBKDF2-HMAC-SHA256 format: `$pbkdf2-sha256$<iterations>$<salt-hex>$<hash-hex>`,
     16-byte salt from `getrandom`, 32-byte derived key, 600,000 iterations, lowercase
     hex, constant-time comparison, and a maximum accepted iteration count of
-    10,000,000 to bound a hostile shadow file. Vectors: FIPS 180-4/NIST CAVP for
-    SHA-256, RFC 4231 for HMAC-SHA256, NIST CAVP for PBKDF2-HMAC-SHA256. A malformed or
-    oversized field fails the login closed.
+    10,000,000 to bound a hostile shadow file. Vectors: NIST CAVP SHA-256 vectors (the
+    FIPS 180-4 algorithm), RFC 4231 for HMAC-SHA256, NIST CAVP for PBKDF2-HMAC-SHA256.
+    A malformed or oversized field fails the login closed.
   - Privilege model: `getty` and `login` run as root from slopinit's console unit and
     exec the user's shell after `setgroups`/`setgid`/`setuid`. `slopuser` is root-only.
     `passwd` is the only setuid-root binary (mode 4755): it uses the real uid, verifies
     the old password for non-root, refuses symlinked/hard-linked or unsafe shadow files,
     writes a temporary file in `/etc`, `fsync`s and renames it, drops privileges and
     never runs an external command. A shadow password field starting with `!` or `*`
-    locks the account; `slopuser lock`/`unlock` set and clear it. This setuid exception
-    is reviewed as part of #5b and its threat model is recorded there.
+    locks the account; `slopuser lock`/`unlock` set and clear it. Login writes failed
+    attempts to PID 1's root-only ingest socket before dropping privileges. This setuid
+    exception is reviewed as part of #5b and its threat model is recorded there.
   - The real root image boots slopinit from ext4 on virtio (not the #1 probe), so `/etc`
     and `/var` persist. The initramfs remains the default development image until #9
-    wires the root image and its tests.
+    wires the root image and its tests. Base accounts baked into the image use fixed test
+    salts so the image stays byte-reproducible; users created at runtime are test state,
+    not build output.
   - Stage 3 follow-ups move into Stage 6 #8: readiness notification, `slopctl reload`
     and `enable --now`. Socket activation, targets and cgroups remain deferred.
   - The D-019 sentence "on-disk persistence waits for a writable disk image (Stage 9)"
