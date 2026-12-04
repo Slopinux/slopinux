@@ -646,63 +646,6 @@ int slop_getgrouplist_file(const char *path, const char *user, gid_t base,
     return count;
 }
 
-int slop_getgrouplist_file(const char *path, const char *user, gid_t base,
-                           gid_t *list, int max)
-{
-    char *cursor;
-    char *line;
-    int count = 0;
-
-    if (user == NULL || user[0] == '\0' || list == NULL || max <= 0) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (load_file(path) != 0)
-        return -1;
-
-    list[count++] = base;
-    cursor = file_data;
-    for (;;) {
-        int status = next_line(&cursor, &line);
-        size_t i;
-        int found = 0;
-        int duplicate = 0;
-
-        if (status < 0)
-            return -1;
-        if (status == 0)
-            break;
-        if (is_ignored_line(line))
-            continue;
-        if (parse_group_line(line, &gr_entry) != 0) {
-            errno = EINVAL;
-            return -1;
-        }
-        for (i = 0; gr_entry.gr_mem[i] != NULL; i++) {
-            if (strcmp(gr_entry.gr_mem[i], user) == 0) {
-                found = 1;
-                break;
-            }
-        }
-        if (!found)
-            continue;
-        for (i = 0; i < (size_t)count; i++) {
-            if (list[i] == gr_entry.gr_gid) {
-                duplicate = 1;
-                break;
-            }
-        }
-        if (duplicate)
-            continue;
-        if (count == max) {
-            errno = E2BIG;
-            return -1;
-        }
-        list[count++] = gr_entry.gr_gid;
-    }
-    return count;
-}
-
 struct spwd *slop_getspnam_file(const char *path, const char *name)
 {
     char lookup[USERDB_NAME_MAX + 1];
