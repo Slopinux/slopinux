@@ -2034,6 +2034,25 @@ printf '[%s]' "${1#?}" "${@%?}" """, "name", "abc", "de",
                 self.command(f"printf unexpected; printf %s {text}", status=2, output=b"",
                              diagnostic=message)
 
+    def test_parameter_nesting_limit_with_a_small_stack(self):
+        # Regression (PR #34 review): nested ${...} words had no depth limit; spread
+        # over lines, 9,000 levels overflowed a 1 MiB stack (status 139).
+        def small_stack():
+            resource.setrlimit(resource.RLIMIT_STACK, (1 << 20, 1 << 20))
+
+        def run(depth, separator):
+            text = "printf %s " + ("${x:-" + separator) * depth + "y" + "}" * depth
+            return subprocess.run([SHELL, "-c", text], cwd=self.work, env=self.env,
+                                  capture_output=True, preexec_fn=small_stack, timeout=20)
+
+        result = run(100, "")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"y", b""))
+        for depth, separator in ((101, ""), (9000, "\n")):
+            with self.subTest(depth=depth):
+                result = run(depth, separator)
+                self.assertEqual((result.returncode, result.stdout), (2, b""), result.stderr[:200])
+                self.assertIn(b"expansions nested too deeply", result.stderr)
+
     def test_parameter_operators_in_here_documents_and_case(self):
         self.command("""x=val; cat <<END
 ${u:-def} ${x#v} ${#x} ${u:-'q'} "${u:-dq}"
@@ -2061,6 +2080,12 @@ HOME=/elsewhere; printf '[%s]' ~""", env=env)
         entry = next((e for e in pwd.getpwall() if e.pw_dir and "/" in e.pw_dir), None)
         if entry is not None:
             self.command(f"printf '%s' ~{entry.pw_name}/x", output=f"{entry.pw_dir}/x".encode())
+        # Regression (PR #34 review): only the first '=' of an assignment starts a
+        # tilde-prefix; later ones are part of the value.
+        result = self.run_shell("-c", "x=a=~/bin; y=a:~/bin; z=~=~; printf '[%s]' \"$x\" \"$y\" \"$z\"",
+                                env=env)
+        # (In z=~=~ the prefix "~=~" names no user: the word stays.)
+        self.assertEqual(result.stdout, b"[a=~/bin][a:" + h + b"/bin][~=~]")
         # With HOME unset, ~ stays.
         self.command("printf '[%s]' ~ ~/a", output=b"[~][~/a]")
 

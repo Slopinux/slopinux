@@ -535,7 +535,8 @@ cd ~/src; ls ~admin
   `NAME` may be a variable, a positional parameter (`${10:-x}`) or a special one
   (`${@:-none}`, `${?:-}`). `word` is expanded only when it is used; it may hold
   blanks, quotes, `$...`, `$(...)` and newlines, and ends at the matching
-  unquoted `}` (`\}` and `"}"` are literal). Inside double quotes and
+  unquoted `}` (`\}` and `"}"` are literal). `${...}` words nest at most 100
+  deep (more is a syntax error, "expansions nested too deeply"). Inside double quotes and
   here-documents the word is quoted too: `"${x:-'q'}"` gives `'q'`, and `*` in it
   is not a pattern.
 - **`${#NAME}`** is the length of the value in bytes (`${#@}`, `${#*}` are `$#`).
@@ -548,8 +549,9 @@ cd ~/src; ls ~admin
 - **`set -u`** does not apply to `-`, `=`, `?` and `+`; it does to `${#NAME}`,
   `%` and `#`.
 - **Tilde expansion**: an unquoted `~` at the start of a word, of an operator's
-  word (`${x:-~/a}`), or after `=` or `:` in an assignment (`PATH=~/bin:~/sbin
-  cmd`), up to the first `/` (or `:` in an assignment), becomes `$HOME`; `~NAME`
+  word (`${x:-~/a}`), or in an assignment at the start of the value (after the
+  first `=`) or after an unquoted `:` (`PATH=~/bin:~/sbin cmd`; `x=a=~` keeps
+  its `~`), up to the first `/` (or `:` in an assignment), becomes `$HOME`; `~NAME`
   becomes the home directory of user `NAME` from `/etc/passwd`. Any quoting in
   the prefix (`"~"`, `\~`, `~"/a"`), an unset `HOME` or an unknown user leaves it
   as written. The result is never a pattern. Arguments that look like
@@ -693,7 +695,8 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `test_job_table_limit_and_many_job_operands`.
 - **Limits**: 256 words and redirections per simple command, 4,096 arguments and
   131,072 bytes per expanded command, 16,384-byte lines, 65,536-byte commands, 100
-  nested compound commands, 256 nested function calls, 64 nested `.` files (see
+  nested compound commands, 100 nested `${...}` words, 256 nested function calls,
+  64 nested `.` files (see
   "Syntax and execution"). `test_limits_and_embedded_nul`,
   `test_nesting_limits_with_a_small_stack`, `test_eval_and_dot_nesting_with_a_small_stack`.
 - **Extensions** (not deviations, but not POSIX): `local`, the
