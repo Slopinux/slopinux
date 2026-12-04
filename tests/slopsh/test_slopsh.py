@@ -8,6 +8,7 @@ import random
 import resource
 import select
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -29,9 +30,11 @@ NO_JOB_CONTROL = b"slopsh: no job control: not the terminal's foreground process
 class Terminal:
     """Slopsh on a pseudo-terminal, as its controlling terminal (a session leader)."""
 
-    def __init__(self, test, env, cwd):
+    def __init__(self, test, env, cwd, columns=0):
         self.test = test
         self.primary, secondary = os.openpty()
+        if columns:
+            fcntl.ioctl(secondary, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
 
         def controlling_terminal():
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
@@ -101,8 +104,8 @@ class SlopshTests(unittest.TestCase):
             self.assertEqual(result.stderr, b"")
         return result
 
-    def editor_terminal(self, **variables):
-        terminal = Terminal(self, dict(self.env, TERM="xterm", **variables), self.work)
+    def editor_terminal(self, columns=0, **variables):
+        terminal = Terminal(self, dict(self.env, TERM="xterm", **variables), self.work, columns)
         self.addCleanup(terminal.close)
         terminal.read_until(b"slopsh$ ")
         return terminal
@@ -258,6 +261,80 @@ class SlopshTests(unittest.TestCase):
         # An accepted suffix becomes part of the command recalled from history.
         self.assertIn(b"\r\n<new>\r\n", session.run(b"\x1b[A"))
 
+    def test_editor_ignores_nul_keystroke(self):
+        # Ctrl-Space sends NUL. It inserts nothing, so it must not reject the line.
+        result = self.editor_terminal().run(b"printf '<%s>\\n' o\x00k")
+        self.assertIn(b"\a", result)
+        self.assertIn(b"\r\n<ok>\r\n", result)
+        self.assertNotIn(b"NUL byte", result)
+
+    def test_editor_accepts_only_the_visible_suggestion(self):
+        # 30 columns: 21 cells after the prompt, 16 for the draft and 5 for the
+        # preview, so only "abcde" of the history suffix is on the screen.
+        session = self.editor_terminal(columns=30)
+        prefix = b"printf '<%s>\\n' "
+        session.run(prefix + b"abcdefghijklmnopqrstuvwxyz")
+        session.send(prefix)
+        session.read_until(b"\x1b[2mabcde\x1b[0m")
+        self.assertIn(b"\r\n<abcde>\r\n", session.run(b"\x1b[C"))
+        # The rest of the suffix is then offered from the newer, longer match.
+        session.send(prefix + b"abcde")
+        session.read_until(b"\x1b[2m")
+        self.assertIn(b"\r\n<abcdefghijklmnopqrstuvwxyz>\r\n",
+                      session.run(b"\x1b[C" * 6))
+
+    def test_editor_displays_and_edits_utf8_letters(self):
+        session = self.editor_terminal()
+        word = "żółw".encode()
+        # Two Lefts cross "w" and "ł"; Backspace deletes the two-byte "ó".
+        result = session.run(b"printf '<%s>\\n' " + word + b"\x1b[D\x1b[D\x7f")
+        self.assertIn("żółw".encode(), result)
+        self.assertNotIn(b"\\xc5", result)
+        self.assertIn("\r\n<żłw>\r\n".encode(), result)
+        # Delete removes a whole letter too.
+        self.assertIn("\r\n<ąę>\r\n".encode(),
+                      session.run("printf '<%s>\\n' ąćę\x1b[D\x1b[D\x1b[3~".encode()))
+        # Invisible or terminal-controlling code points stay escaped: a bidi
+        # override, a zero-width space, the C1 CSI control, an overlong "ż",
+        # a soft hyphen and a Cyrillic combining mark.
+        for raw, shown in ((b"\xe2\x80\xae", b"\\xe2\\x80\\xae"),
+                           (b"\xe2\x80\x8b", b"\\xe2\\x80\\x8b"),
+                           (b"\xc2\x9b", b"\\xc2\\x9b"),
+                           (b"\xe0\x85\xbc", b"\\xe0\\x85\\xbc"),
+                           (b"\xc2\xad", b"\\xc2\\xad"),
+                           (b"\xd2\x83", b"\\xd2\\x83")):
+            with self.subTest(raw=raw):
+                result = session.run(b": " + raw)
+                self.assertIn(shown, result)
+                self.assertNotIn(raw, result)
+
+    def test_editor_refreshes_after_interrupted_utf8_input(self):
+        prefix = b"printf '<%s>\\n' "
+        session = self.editor_terminal()
+        session.run(prefix + b"old")
+        session.send(prefix)
+        session.read_until(b"\x1b[2mold\x1b[0m")
+        # Right must not accept the suggestion drawn for the previous draft.
+        result = session.run(b"\xc5\x1b[C")
+        self.assertIn(b"\\xc5", result)
+        self.assertIn(b"\r\n<\xc5>\r\n", result)
+
+        config = self.work / ".slopsh.conf"
+        config.write_bytes(b"highlight = off\nsuggestions = off\n")
+        config.chmod(0o600)
+        plain = self.editor_terminal(HOME=str(self.work))
+        result = plain.run(prefix + b"\xc5x")
+        self.assertIn(b"\\xc5x\r\n", result)
+        self.assertIn(b"\r\n<\xc5x>\r\n", result)
+
+    def test_editor_joining_utf8_bytes_keeps_cursor_between_glyphs(self):
+        session = self.editor_terminal()
+        # Delete removes the ASCII byte between the two malformed bytes.
+        # Backspace should then remove the complete, newly joined letter.
+        result = session.run(b"printf '<%s>\\n' '\xc5x\xbc'" +
+                             b"\x1b[D" * 3 + b"\x1b[3~\x7f")
+        self.assertIn(b"\r\n<>\r\n", result)
+
     def test_editor_configuration_disables_highlighting_and_suggestions(self):
         config = self.work / ".slopsh.conf"
         config.write_bytes(b"# turn off decorations\r\nhighlight = on\r\n"
@@ -278,18 +355,14 @@ class SlopshTests(unittest.TestCase):
             (b"highlight = off\nunknown = on\n", 0o600, b":2: invalid setting"),
             (b"highlight = off\0", 0o600, b"too large or contains NUL"),
             (b"#" * 4097, 0o600, b"too large or contains NUL"),
-            (b"highlight = off\n", 0o666, None),
+            (b"highlight = off\n", 0o666, b"ignored: not a singly linked regular file"),
         ):
             with self.subTest(content=content[:40], mode=mode):
                 config.write_bytes(content)
                 config.chmod(mode)
                 terminal = Terminal(self, env, self.work)
                 self.addCleanup(terminal.close)
-                start = terminal.read_until(b"slopsh$ ")
-                if warning:
-                    self.assertIn(warning, start)
-                else:
-                    self.assertEqual(start, b"slopsh$ ")
+                self.assertIn(warning, terminal.read_until(b"slopsh$ "))
                 self.assertIn(b"\x1b[33m'quoted'\x1b[0m",
                               terminal.run(b"printf '%s\\n' 'quoted'"))
         config.unlink()
@@ -297,7 +370,10 @@ class SlopshTests(unittest.TestCase):
         target.write_bytes(b"highlight = off\n")
         target.chmod(0o600)
         config.symlink_to(target)
-        terminal = self.editor_terminal(HOME=str(self.work))
+        terminal = Terminal(self, env, self.work)
+        self.addCleanup(terminal.close)
+        self.assertIn(b"ignored: not a singly linked regular file",
+                      terminal.read_until(b"slopsh$ "))
         self.assertIn(b"\x1b[33m'linked'\x1b[0m",
                       terminal.run(b"printf '%s\\n' 'linked'"))
 

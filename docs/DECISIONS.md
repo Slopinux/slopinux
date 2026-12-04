@@ -1466,3 +1466,36 @@ one and mark the old one `Superseded by D-NNN`.
   `make run-tests`. The serial test launches `make run` rather than duplicating
   the QEMU invocation. It drains the console at power-off, and can terminate
   the entire launcher's private process group if the run times out.
+
+## D-044 — Slopsh editor: UTF-8 letters and review fixes
+
+- **Date:** 2026-12-04 · **Status:** implemented (review follow-up to PRs #38–#41).
+  Supersedes the "byte escapes for text" part of D-040 for narrow letters.
+- **Problem:** Review of the Stage 5 editor found that letters outside ASCII
+  (e.g. Polish ż, ó) were shown as `\xNN` and edited byte by byte; a NUL
+  keystroke, which inserts nothing, made the whole visible command be rejected;
+  the row drawing subtracted the prompt length from the terminal width without
+  a guard, so a prompt as wide as the terminal would overflow a stack buffer
+  (unreachable while prompts are fixed strings, but PS1 would expose it); Right
+  inserted a whole history suggestion, including the part cut off by the
+  screen edge; and an untrusted `.slopsh.conf` was ignored without a message.
+- **Choices:**
+  - Show a UTF-8 sequence as itself only if it is complete, in shortest form, and
+    encodes a code point from a fixed list of one-cell ranges (U+00A0–U+02FF,
+     U+0370–U+052F, U+1E00–U+1EFF, U+20A0–U+20BF, excluding U+00AD and
+     U+0483–U+0489). Everything else stays an
+    escape, so combining marks, wide characters, zero-width and bidirectional
+    controls and C1 controls can neither misalign the cursor nor hide or
+    reorder text. No Unicode width tables: the list covers European scripts
+    and can grow when a use needs it. Valid sequences cannot overlap, so
+    scanning forwards and backwards split a line identically; movement,
+     deletion and the search query step over whole glyphs. An edit that joins
+     a glyph across the cursor moves the cursor past it. Redraw a pending
+     partial sequence when another key interrupts it, before echoing,
+     accepting a suggestion or submitting the draft.
+  - Ignore NUL keystrokes with a bell. Script and pipe input still reject NUL.
+  - Use the plain line reader for a prompt over 200 bytes, and widen the
+    assumed terminal so at least 11 cells remain; a row is at most 239 cells
+    and 717 bytes, inside its 720-byte buffer.
+  - Record how many bytes of a suggestion were drawn and insert only those.
+  - Report every unusable `.slopsh.conf` except a missing one.

@@ -72,6 +72,12 @@ static ssize_t read_config(int fd, char bytes[CONFIG_MAX + 1])
     return (ssize_t)length;
 }
 
+static void ignore_untrusted(void)
+{
+    (void)fputs("slopsh: .slopsh.conf: ignored: not a singly linked regular file owned by "
+                "you without group or world write permission; using defaults\n", stderr);
+}
+
 void sh_editor_config_load(struct sh_editor_config *config, const char *home)
 {
     *config = (struct sh_editor_config){.highlight = 1, .suggestions = 1};
@@ -82,16 +88,33 @@ void sh_editor_config_load(struct sh_editor_config *config, const char *home)
     if (n < 0 || (size_t)n >= sizeof path)
         return;
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
-    if (fd < 0)
+    if (fd < 0) {
+        /* A missing file is the normal case; anything else should not be silent. */
+        if (errno == ELOOP)
+            ignore_untrusted();
+        else if (errno != ENOENT)
+            (void)fprintf(stderr, "slopsh: .slopsh.conf: %s; using defaults\n", strerror(errno));
         return;
+    }
     struct stat info;
     char bytes[CONFIG_MAX + 1];
     ssize_t length = -1;
-    if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1 &&
-        info.st_uid == getuid() && (info.st_mode & 0022) == 0)
-        length = info.st_size > CONFIG_MAX ? CONFIG_MAX + 1 : read_config(fd, bytes);
-    if (close(fd) < 0 || length < 0)
+    int trusted = 0;
+    if (fstat(fd, &info) < 0) {
+        (void)fprintf(stderr, "slopsh: .slopsh.conf: %s; using defaults\n", strerror(errno));
+    } else {
+        trusted = S_ISREG(info.st_mode) && info.st_nlink == 1 &&
+            info.st_uid == getuid() && (info.st_mode & 0022) == 0;
+        if (!trusted)
+            ignore_untrusted();
+        else
+            length = info.st_size > CONFIG_MAX ? CONFIG_MAX + 1 : read_config(fd, bytes);
+    }
+    if (close(fd) < 0 || length < 0) {
+        if (trusted)
+            (void)fputs("slopsh: .slopsh.conf: read error; using defaults\n", stderr);
         return;
+    }
     if (length > CONFIG_MAX || memchr(bytes, '\0', (size_t)length) != NULL) {
         (void)fputs("slopsh: .slopsh.conf: too large or contains NUL; using defaults\n", stderr);
         return;
