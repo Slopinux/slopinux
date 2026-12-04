@@ -1742,6 +1742,58 @@ one and mark the old one `Superseded by D-NNN`.
   password changes at poweroff. A persistent root (#1/#9) and an independent review
   remain required before describing any of this as production-ready.
 
+## D-049 — Shared configuration parser syntax and limits
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #6).
+- **Problem:** slopinit parses `key = value` unit files and Stage 6 #7 adds
+  `/etc/slop/sloplog.conf`. Two hand-written parsers would drift in whitespace,
+  comments, limits and diagnostics, and a config file is external input to PID 1.
+  The parser needs one documented syntax, bounds that cannot be exhausted by a hostile
+  file, and a duplicate-key policy that keeps slopinit's repeated keys working.
+- **Choices:**
+  - One parser in sloplibc: `slop_config_parse_file` (bounded whole-file read) and
+    `slop_config_parse_buffer` (same syntax over memory), both in `slopconfig.h` with a
+    line callback. There is no static state.
+  - Syntax: `key = value`, split at the first `=`; spaces, tabs and a trailing CR around
+    the key and value are trimmed. A line whose first non-blank character is `#` is a
+    comment, as is a blank line. An inline `#`, a `=` inside the value and quotes are
+    ordinary value bytes: there are no escape sequences, quoted strings or environment
+    expansion.
+  - Bounds: a file is at most 65,535 bytes (`SLOP_CONFIG_MAX_FILE`, the 64 KiB unit
+    buffer minus its terminating NUL) and a line is at most 4,096 bytes without its
+    newline (`SLOP_CONFIG_MAX_LINE`). Over-long files fail with `E2BIG`, over-long lines
+    with `EOVERFLOW`. Embedded NUL bytes, empty keys and lines without `=` fail with
+    `EINVAL`. A missing/unreadable file reports the open/read error.
+  - The file must be a regular file after `fstat`. Symlinks are followed (unit files may
+    be linked), while a FIFO, device or directory fails without blocking; the old
+    slopinit reader could block on a FIFO. This is a stricter failure for input that was
+    never a valid unit.
+  - Errors are `path:line: message`; read errors name the path. The callback receives
+    `path`, the 1-based line, and NUL-terminated key/value pointers that are valid during
+    the call. It returns 0 to continue or non-zero to stop (parser returns 1, with the
+    caller's diagnostic untouched). A parser error returns -1 with `errno` set.
+  - Duplicate policy: the parser delivers repeated keys in file order and never merges
+    or rejects them; the consumer owns the policy. slopinit keeps its exact rules:
+    `arg`, `after`, `requires` and `description` may repeat (`description` last wins),
+    every other key may appear once and a duplicate is an error at its line. The
+    `sloplog.conf` reader in #7 records the same policy for its keys.
+  - Slopsh's per-user `.slopsh.conf` parser is not migrated: it accepts inline `#`
+    comments and only `on`/`off`, so forcing it through this grammar would silently
+    change accepted user configuration. It is a candidate for the Stage 7 cleanup.
+- **Why:** one small grammar and one bounded reader remove a duplicated attack surface
+  and give every component consistent diagnostics. Keeping repeated keys visible to the
+  consumer preserves the existing unit files and lets one-shot keys reject duplicates
+  with an exact line. A 4 KiB line bound is far above every valid unit line (the largest
+  is a 16-name `after`/`requires` list) and the 64 KiB file bound matches the historical
+  unit limit.
+- **Consequences:** slopinit's unit syntax and accepted values are unchanged; only
+  inputs that were never valid (embedded NUL, non-regular files) now fail explicitly.
+  `/etc/slop/sloplog.conf` (#7) and later components use the same parser unless a
+  DECISIONS.md entry records a different syntax. Raising either limit needs a new
+  entry. The generated fuzz suite writes 10,000 deterministic inputs (seed `0x6C0F`) and
+  parses them in the debug, UBSan-trap and default builds under a 90-second limit per
+  build, wired into `make check` as `config-fuzz`.
+
 ## D-050 — Per-service users in slopinit units
 
 - **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #4).

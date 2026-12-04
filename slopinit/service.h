@@ -55,7 +55,7 @@ struct service {
     char *argv[SLOP_ARG_MAX + 2];
     char workdir[SLOP_PATH_MAX];
     /* user/group are unit-file names; uid/gid, home and shell are resolved from the
-     * passwd/group databases when the unit is loaded (D-048). */
+     * passwd/group databases when the unit is loaded (D-050). */
     char user[SLOP_ACCOUNT_MAX];
     char group[SLOP_ACCOUNT_MAX];
     int has_user;

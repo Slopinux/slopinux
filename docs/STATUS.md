@@ -111,6 +111,13 @@ including the new 35-check console-login suite (unknown/wrong/locked logins, 2-s
 delay, no password echo, environment, passwd-backed `id`/`whoami`, `pwd`, terminal,
 setuid `passwd` cross-user and old-password refusals, password change, logout, root
 login, failure journal and clean poweroff), with no `Kernel panic`.
+**Stage 6 #6:** `make libc-test-run` PASS 2026-12-04 (all four host builds, including the
+parser syntax, limit, diagnostic and callback-stop tests), `make slopinit-test-run`
+PASS 2026-12-04 (including `file:line` unit diagnostics and CRLF units) and
+`make config-fuzz` PASS 2026-12-04 — 10,000 generated configuration inputs (seed
+`0x6C0F`), parsed in the debug, UBSan-trap and default builds under 90 s each (30,000
+parses, no crash, trap or timeout; report in `build/reports/config-fuzz-*.txt`). The
+unit parser now uses sloplibc's shared `key = value` parser (D-049).
 
 ## In progress
 
@@ -320,8 +327,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
   suites; `passwd` is the only 4755 file in the login image).
 - [ ] 5. Persistent journal with recovery, rotation, credential-checked `/dev/log`,
   rate limiting and post-reboot queries
-- [ ] 6. One shared configuration parser used by slopinit and `sloplog.conf`, with
-  `file:line` diagnostics and a 10,000-input fuzz suite
+- [x] 6. One shared parser used by slopinit units, with `file:line` diagnostics and a
+  10,000-input fuzz suite (2026-12-04, D-049); `/etc/slop/sloplog.conf` is introduced by
+  #7 and must use the same parser. Parser tests pass on the host and in QEMU.
 - [ ] 7. Readiness, `slopctl reload`, required-unit failure policy and `enable --now`
 - [ ] 8. The named gates in criterion 8 pass and the evidence is recorded here
 - [ ] 9. Two-user integration boot: boot-1 user logs in on boot 2, per-user service,

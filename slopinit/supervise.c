@@ -203,7 +203,7 @@ static void child_fail(struct service *svc, const char *what, int error)
  * Child side of a unit with user = NAME. HOME/USER/LOGNAME/SHELL replace PID 1's
  * root environment with the resolved passwd entry, then the identity is dropped in
  * the order initgroups (which calls setgroups), setgid, setuid. Any failure exits the
- * child; it never falls back to running as root (D-048).
+ * child; it never falls back to running as root (D-050).
  */
 static void child_set_identity_environment(struct service *svc)
 {

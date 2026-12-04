@@ -57,6 +57,7 @@ SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
 SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/abort.o \
                         $(OBJ)/sloplibc/src/calendar.o \
+                        $(OBJ)/sloplibc/src/config.o \
                         $(OBJ)/sloplibc/src/ctype.o \
                         $(OBJ)/sloplibc/src/dirent.o \
                         $(OBJ)/sloplibc/src/env.o \
@@ -225,8 +226,9 @@ STAGE6_DISK_IMAGE := $(BUILD)/stage6-disk.img
 STAGE6_DISK_ROOTFS := $(BUILD)/rootfs-stage6-disk
 
 # libc-test is one binary built from several test sources (tests/sloplibc/libc-test*.c).
-LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
-                   tests/sloplibc/libc-test-env.c tests/sloplibc/libc-test-file.c \
+LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c \
+                   tests/sloplibc/libc-test-ctype.c tests/sloplibc/libc-test-env.c \
+                   tests/sloplibc/libc-test-file.c \
                    tests/sloplibc/libc-test-float.c tests/sloplibc/libc-test-fs.c \
                    tests/sloplibc/libc-test-math.c tests/sloplibc/libc-test-mtrans.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
@@ -1325,6 +1327,10 @@ userdb-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT
              tests/sloplibc/gen/gen-userdb-fuzz.py scripts/tests/userdb-fuzz-test.sh
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/userdb-fuzz-test.sh
 
+config-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
+             tests/sloplibc/gen/gen-config-fuzz.py scripts/tests/config-fuzz-test.sh
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/config-fuzz-test.sh
+
 slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
 
@@ -1338,7 +1344,8 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run analyze analyze-test mkcpio-test slopinit-test-run \
        sloplog-test slopbox-test slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
-       slopcrypto-test-run slopuser-test-run slopuser-auth-test-run passwd-test-run \
+       config-fuzz slopcrypto-test-run slopuser-test-run slopuser-auth-test-run \
+       passwd-test-run \
        logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        login-initramfs login-initramfs-test \
