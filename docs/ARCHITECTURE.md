@@ -184,7 +184,7 @@ Common conventions every component follows. Expanded as components appear.
   (seconds; oneshot only, default 30, `0` disables), `ready_timeout` (seconds; notify
   only, default 30, `0` disables; the unit receives `/run/slop/notify/<name>.sock` mode
   0600 owned by its uid/gid as `NOTIFY_SOCKET` and becomes running after a `READY=1`
-  line; PID 1 also requires the sender's session to be the unit's, D-048), `workdir`
+  line; PID 1 also requires the sender's session to be the unit's, D-052), `workdir`
   (absolute path), `user` and `group` (Stage 6 #4; names resolved through the passwd
   database), `console = yes|no|interactive` (`interactive`: the console's tty is the
   service's stdin/stdout/stderr and controlling terminal, output is not journaled;
@@ -195,7 +195,7 @@ Common conventions every component follows. Expanded as components appear.
   policy with exponential backoff, and stops a service's process group with SIGTERM then
   SIGKILL after `stop_timeout`. A required unit that ends failed (or a simple unit that
   exits with `restart = no`) stops its active transitive dependents deepest first and
-  marks them failed; PID 1 keeps running (D-048). Per-service users are Stage 6 #4;
+  marks them failed; PID 1 keeps running (D-052). Per-service users are Stage 6 #4;
   socket activation, targets and cgroups remain deferred.
 - **Control protocol:** `/run/slop/control.sock`, Unix stream, mode 0600. One line per
   request (`LIST`, `STATUS NAME`, `START NAME`, `STOP NAME`, `RESTART NAME`,
@@ -340,7 +340,7 @@ compares every runtime/test binary and all nine initramfs archives byte for byte
   `/run/slop/logq.sock` are created mode 0600 under `/run/slop` (0755).
   `/run/slop/notify/` is root-owned 0711 (traversable, not listable); each readiness
   socket is 0600 owned by the unit's uid/gid, and PID 1 accepts a `READY=1` message only
-  from a process in that unit's session with matching uid/gid (D-048). `/dev/log` is the
+  from a process in that unit's session with matching uid/gid (D-052). `/dev/log` is the
   service-facing datagram socket (Stage 6 #7), owned root:root mode 0666: `sloplogd`
   reads `SCM_CREDENTIALS` with `SO_PASSCRED`, records the kernel-supplied uid/gid and a
   sanitized self-declared ident, rejects records over 4 KiB and rate-limits per uid

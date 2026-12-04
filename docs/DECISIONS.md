@@ -1613,7 +1613,7 @@ one and mark the old one `Superseded by D-NNN`.
   one needs a new entry. The #2c suite generates 10,000 deterministic files and feeds
   each to all three parsers in the debug, UBSan-trap and default builds.
 
-## D-048 — Service readiness, reload reconciliation and required-unit failure policy
+## D-052 — Service readiness, reload reconciliation and required-unit failure policy
 
 - **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #8).
 - **Problem:** Stage 3 deferred readiness notification, reload and `enable --now`; it also
