@@ -1603,6 +1603,13 @@ printf b >&3; printf '|%s|' "$?"; exec >out; printf c; exec >&2 2>/dev/null; cat
         # Through `command`, a redirection error does not end the shell.
         self.command("command exec <missing; printf '%s' \"$?\"", output=b"1",
                      diagnostic=b"redirect fd 0 (missing)")
+        # Regression (PR #31 review): when a later redirection fails, the earlier
+        # ones are undone, so the shell keeps its stdout.
+        self.command("command exec 1>&- 2>/dev/null/review; printf 'after %s' \"$?\"",
+                     output=b"after 1", diagnostic=b"redirect fd 2 (/dev/null/review)")
+        session = self.terminal()
+        session.run(b"exec 1>&- 2>/dev/null/review")
+        self.assertIn(b"still here", session.run(b"printf 'still here'"))
         # A failed exec in a pipeline stage ends only that stage.
         self.command("exec nosuch | cat; printf '%s' \"$?\"", output=b"0",
                      diagnostic=b"nosuch")
@@ -1734,6 +1741,10 @@ END' >out; cat out; eval "exit 4"; printf no""",
 . ./ret; printf '%s|%s|' "$?" "$r"; false; . ./empty; printf '%s|' "$?"
 . ./inner; . ./nested; PATH="$PATH:{self.work}/lib" . funcs.sl""", "name", "p",
                      status=1, output=b"1|p|1|loaded|hi you|7|1|0|f 3|nested 7|1|p|")
+        # Regression (PR #32 review): the file's first command sees the caller's $?.
+        (self.work / "status").write_bytes(b"printf '%s|' \"$?\"\n")
+        self.command(". ./status; false; . ./status; false; . ./empty; printf '%s' \"$?\"",
+                     output=b"0|1|0")
         # `return` in a . file inside a function ends only the file.
         self.command("""f() { . ./ret; printf 'in f %s|' "$?"; return 2; }; f; printf '%s' "$?" """,
                      output=b"in f 7|2")
@@ -1812,6 +1823,16 @@ false && true; { false && true; }; for i in 1; do false && true; done; printf ' 
             with self.subTest(text=text):
                 self.command(f"trap 'printf trap' EXIT; set -e; {text}; printf no", status=status,
                              output=b"trap", diagnostic=message)
+        # Regression (PR #33 review): a compound command whose own redirection fails
+        # did not run its body, so -e applies to it.
+        for text in ("{ true; } >/dev/null/review", "if true; then :; fi </missing",
+                     "for i in 1; do :; done >/dev/null/review"):
+            with self.subTest(text=text):
+                self.command(f"set -e; {text}; printf after", status=1, output=b"",
+                             diagnostic=b"slopsh: redirect fd")
+        # ... but a redirection that fails inside the body, where -e is ignored, does not.
+        self.command("set -e; { true <missing || true; }; printf after", output=b"after",
+                     diagnostic=b"redirect fd 0 (missing)")
         # A background list's status does not count; inside it, -e applies.
         self.command("set -e; { false; printf no; } & wait $!; printf '%s' $?", status=1)
         self.command("set -e; set +e; false; printf '%s' $?", output=b"1")
@@ -2012,6 +2033,25 @@ printf '[%s]' "${1#?}" "${@%?}" """, "name", "abc", "de",
                 self.command(f"printf unexpected; printf %s {text}", status=2, output=b"",
                              diagnostic=message)
 
+    def test_parameter_nesting_limit_with_a_small_stack(self):
+        # Regression (PR #34 review): nested ${...} words had no depth limit; spread
+        # over lines, 9,000 levels overflowed a 1 MiB stack (status 139).
+        def small_stack():
+            resource.setrlimit(resource.RLIMIT_STACK, (1 << 20, 1 << 20))
+
+        def run(depth, separator):
+            text = "printf %s " + ("${x:-" + separator) * depth + "y" + "}" * depth
+            return subprocess.run([SHELL, "-c", text], cwd=self.work, env=self.env,
+                                  capture_output=True, preexec_fn=small_stack, timeout=20)
+
+        result = run(100, "")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"y", b""))
+        for depth, separator in ((101, ""), (9000, "\n")):
+            with self.subTest(depth=depth):
+                result = run(depth, separator)
+                self.assertEqual((result.returncode, result.stdout), (2, b""), result.stderr[:200])
+                self.assertIn(b"expansions nested too deeply", result.stderr)
+
     def test_parameter_operators_in_here_documents_and_case(self):
         self.command("""x=val; cat <<END
 ${u:-def} ${x#v} ${#x} ${u:-'q'} "${u:-dq}"
@@ -2039,6 +2079,12 @@ HOME=/elsewhere; printf '[%s]' ~""", env=env)
         entry = next((e for e in pwd.getpwall() if e.pw_dir and "/" in e.pw_dir), None)
         if entry is not None:
             self.command(f"printf '%s' ~{entry.pw_name}/x", output=f"{entry.pw_dir}/x".encode())
+        # Regression (PR #34 review): only the first '=' of an assignment starts a
+        # tilde-prefix; later ones are part of the value.
+        result = self.run_shell("-c", "x=a=~/bin; y=a:~/bin; z=~=~; printf '[%s]' \"$x\" \"$y\" \"$z\"",
+                                env=env)
+        # (In z=~=~ the prefix "~=~" names no user: the word stays.)
+        self.assertEqual(result.stdout, b"[a=~/bin][a:" + h + b"/bin][~=~]")
         # With HOME unset, ~ stays.
         self.command("printf '[%s]' ~ ~/a", output=b"[~][~/a]")
 

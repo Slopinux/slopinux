@@ -409,7 +409,8 @@ exec /bin/server            # replace the shell
     status 2.
 - **`exec [--] [COMMAND [ARGUMENT...]]`** (a special builtin). Without a command,
   its redirections stay in effect in the shell (`exec 3>file`, `exec >log`,
-  `exec 3>&-`) and its prefix assignments stay set, like `x=1 :`. With one, the
+  `exec 3>&-`) and its prefix assignments stay set, like `x=1 :`; if one of the
+  redirections fails, the earlier ones are undone (all or nothing). With one, the
   program found through `PATH` (functions and builtins are not looked up)
   replaces the shell: the redirections and the prefix assignments, exported,
   apply to it; EXIT traps do not run; ignored signals stay ignored, and the
@@ -499,7 +500,7 @@ or name is a usage error (status 2; at startup, before anything runs).
 | `-a` | `allexport` | Every variable that is assigned is exported (including `for` and `local` variables). |
 | `-b` | `notify` | A background job that ends while the shell waits at the prompt is reported at once, and the prompt is shown again. |
 | `-C` | `noclobber` | `>` fails with "File exists" on an existing regular file; `>\|` overwrites anyway. Devices such as `/dev/null` are allowed. |
-| `-e` | `errexit` | A pipeline that fails ends the shell with its status (the EXIT trap runs), except in the condition of `if`, `while` or `until`, after `!`, before `&&`/`\|\|` and inside anything those run (functions included). A compound command other than `( ... )` never ends the shell itself. Background lists apply it in their own process. |
+| `-e` | `errexit` | A pipeline that fails ends the shell with its status (the EXIT trap runs), except in the condition of `if`, `while` or `until`, after `!`, before `&&`/`\|\|` and inside anything those run (functions included). A compound command other than `( ... )` ends the shell only when its own redirection fails (its body did not run). Background lists apply it in their own process. |
 | `-f` | `noglob` | No pathname expansion: `*`, `?`, `[` stay literal. |
 | `-h` | — | Accepted; no effect (Slopsh searches `PATH` on every call). |
 | `-m` | `monitor` | Job control (on by default in an interactive shell on a terminal). `set +m` runs commands in the shell's own process group; `fg`, `bg` and Ctrl-Z then do nothing. `set -m` needs the terminal (status 1 otherwise). |
@@ -534,7 +535,8 @@ cd ~/src; ls ~admin
   `NAME` may be a variable, a positional parameter (`${10:-x}`) or a special one
   (`${@:-none}`, `${?:-}`). `word` is expanded only when it is used; it may hold
   blanks, quotes, `$...`, `$(...)` and newlines, and ends at the matching
-  unquoted `}` (`\}` and `"}"` are literal). Inside double quotes and
+  unquoted `}` (`\}` and `"}"` are literal). `${...}` words nest at most 100
+  deep (more is a syntax error, "expansions nested too deeply"). Inside double quotes and
   here-documents the word is quoted too: `"${x:-'q'}"` gives `'q'`, and `*` in it
   is not a pattern.
 - **`${#NAME}`** is the length of the value in bytes (`${#@}`, `${#*}` are `$#`).
@@ -547,8 +549,9 @@ cd ~/src; ls ~admin
 - **`set -u`** does not apply to `-`, `=`, `?` and `+`; it does to `${#NAME}`,
   `%` and `#`.
 - **Tilde expansion**: an unquoted `~` at the start of a word, of an operator's
-  word (`${x:-~/a}`), or after `=` or `:` in an assignment (`PATH=~/bin:~/sbin
-  cmd`), up to the first `/` (or `:` in an assignment), becomes `$HOME`; `~NAME`
+  word (`${x:-~/a}`), or in an assignment at the start of the value (after the
+  first `=`) or after an unquoted `:` (`PATH=~/bin:~/sbin cmd`; `x=a=~` keeps
+  its `~`), up to the first `/` (or `:` in an assignment), becomes `$HOME`; `~NAME`
   becomes the home directory of user `NAME` from `/etc/passwd`. Any quoting in
   the prefix (`"~"`, `\~`, `~"/a"`), an unset `HOME` or an unknown user leaves it
   as written. The result is never a pattern. Arguments that look like
@@ -726,7 +729,8 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `test_job_table_limit_and_many_job_operands`.
 - **Limits**: 256 words and redirections per simple command, 4,096 arguments and
   131,072 bytes per expanded command, 16,384-byte lines, 65,536-byte commands, 100
-  nested compound commands, 256 nested function calls, 64 nested `.` files (see
+  nested compound commands, 100 nested `${...}` words, 256 nested function calls,
+  64 nested `.` files (see
   "Syntax and execution"). `test_limits_and_embedded_nul`,
   `test_nesting_limits_with_a_small_stack`, `test_eval_and_dot_nesting_with_a_small_stack`.
 - **Extensions** (not deviations, but not POSIX): `local`, the
