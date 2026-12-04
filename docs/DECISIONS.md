@@ -1499,3 +1499,38 @@ one and mark the old one `Superseded by D-NNN`.
     and 717 bytes, inside its 720-byte buffer.
   - Record how many bytes of a suggestion were drawn and insert only those.
   - Report every unusable `.slopsh.conf` except a missing one.
+
+## D-045 — Stage 6 scope, split and order
+
+- **Date:** 2026-12-04 · **Status:** accepted (owner instruction to start the plan).
+- **Problem:** Stages 0–5 are complete, but Stage 6 was only a one-line goal. It
+  combines identity, permissions, login, persistent state, configuration and service
+  management, so it needs reviewable pieces and a decision about the order in which
+  they depend on each other.
+- **Choices:**
+  - Stage 6 is delivered as items #1–#9 in ROADMAP.md: persistence spike, user/group
+    database, `slopuser`, per-service users, login, shared configuration parser,
+    persistent journal, service-management follow-ups, and integration/docs.
+  - Persistence is a prerequisite for the user database and the journal. Item #1 first
+    proves that the host kernel boots an ext4 filesystem on a virtio disk and that data
+    survives a restart. If it cannot, the item is closed with a new decision and
+    persistence moves to Stage 10; the rest of Stage 6 then works on a volatile image.
+  - Login uses PBKDF2-HMAC-SHA256 with a per-user salt and an iteration count stored in
+    `/etc/shadow`. The hash, HMAC and KDF code lands as the first part of the slopcrypto
+    work (Stage 8) and is verified against RFC test vectors. A login without
+    authentication is not an acceptable substitute. The detailed format is recorded in
+    a separate decision when that code lands.
+  - Stage 7 follows Stage 6. After Stage 7, Stage 8 (crypto/packages) and Stage 9
+    (networking) may run in parallel on separate branches because they do not share
+    runtime files. Stage 10 waits for both. Stage 11 follows Stage 10 unless the owner
+    decides otherwise.
+  - Out of scope for Stage 6: socket activation, targets, cgroups, `su`/`sudo`,
+    network-authenticated login, encrypted home directories, and a graphical login.
+- **Why:** a real multi-user system needs persistent `/etc` and `/var`; a login prompt
+  that accepts any name would be a fake feature. Splitting the stage keeps each PR
+  testable and lets review run while the next independent piece starts. PBKDF2 is a
+  standard, well-specified KDF that can be implemented and vector-tested without a
+  third-party library.
+- **Consequences:** the build gains a build-time `mke2fs` dependency if item #1
+  succeeds. The first crypto code arrives earlier than Stage 8. The journal remains
+  volatile until item #7; until then the existing in-memory ring is unchanged.

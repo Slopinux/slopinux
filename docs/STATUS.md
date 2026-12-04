@@ -53,7 +53,7 @@ Slopsh `-c`, kernel shebang execution and text pipes and redirections (also in t
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| DeepSeek V4.1 Flash 1017 | 2026-12-04 | Stage 6 plan and #1 persistence spike |
 
 ## Components
 
@@ -233,6 +233,19 @@ Target list in `docs/ROADMAP.md` Stage 2.
 - [x] 10. The Stage 5 #13 features are in the host suite and the POSIX table; the
   criterion-10 script passes in the five slopinit self-test images (D-039).
 
+## Stage 6 checklist (criteria in docs/ROADMAP.md)
+
+- [ ] 1. Persistence across two QEMU boots (ext4 root or data disk), or an owner-approved
+  decision moving persistence to Stage 10
+- [ ] 2. User/group database, atomic files, correct modes, hostile-input tests and fuzz
+- [ ] 3. `login`/`passwd` on `ttyS0`, correct environment and controlling terminal,
+  failed-login delay and journal record
+- [ ] 4. Per-service `user`/`group`, no path back to root, missing user fails the unit only
+- [ ] 5. Persistent journal with recovery, rotation, `/dev/log` and post-reboot queries
+- [ ] 6. One shared configuration parser with `file:line` diagnostics and fuzz coverage
+- [ ] 7. Readiness, `slopctl reload`, required-unit failure policy and `enable --now`
+- [ ] 8. Every gate in the criterion passes and the evidence is recorded here
+
 ## Known issues
 
 - PR #42 review (2026-12-04, `0f65339`, merged as `0836b8b`): a dangling or
@@ -337,12 +350,11 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Stage 6 — system management: define measurable acceptance criteria in ROADMAP.md
-   for users, groups, permissions, login, logging, configuration and service management.
-2. Stage 3 follow-ups: readiness notification (`READY=1`), `slopctl reload`, and a
-   post-start required-unit failure policy.
-3. Record a kernel config once a project-built kernel is approved (D-010).
-4. Stage 7 (bugs and known issues, D-032) collects the Slopbox issues (`wc` options,
+1. Stage 6 — system management (D-045): start with #1 (persistence spike), then #2–#3
+   (user database and `slopuser`), #4–#5 (service users and login), #6 (configuration),
+   #7–#8 (journal and service-management follow-ups) and #9 (integration and docs).
+2. Record a kernel config once a project-built kernel is approved (D-010).
+3. Stage 7 (bugs and known issues, D-032) collects the Slopbox issues (`wc` options,
    `printf` exit status on write errors, `cat` buffering on a terminal) and the
    other *Known issues*; its proposed criteria need the owner's confirmation before
    it starts. A bug that blocks current work is still fixed in that work.

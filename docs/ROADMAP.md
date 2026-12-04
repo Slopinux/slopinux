@@ -282,7 +282,54 @@ Acceptance criteria (agreed with the owner 2026-12-03):
 
 ## Stage 6 — System management
 
-Users, groups, permissions, login, logging (sloplog), configuration, service management.
+A multi-user system with persistent identity and logs, per-service users, a console login,
+one configuration parser, and the Stage 3 service-management follow-ups. The owner approved
+the split and order on 2026-12-04 (D-045).
+
+Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 6 #N`; a number names one
+item and is never reused or renumbered.
+
+| # | Item | State |
+|---|---|---|
+| 1 | Persistence spike: prove that an ext4 root filesystem on a virtio disk boots and survives a restart with the host kernel, or record why persistence moves to Stage 10 (D-045) | in progress 2026-12-04 |
+| 2 | User and group database in sloplibc: `getpwnam`/`getpwuid`/`getgrnam`/`getgrgid`, `getgroups`/`initgroups`, the `setuid`/`setgid` family, `ioctl`/`isatty`; bounded parsers for `/etc/passwd`, `/etc/group` and `/etc/shadow` with host and QEMU tests and fuzzing | planned |
+| 3 | `slopuser` tool: add, delete and modify users and groups; `passwd`; atomic file replacement, a lock, correct modes and error paths | planned |
+| 4 | Per-service users: `user`/`group` unit keys; `setgroups`/`setgid`/`setuid` before `exec`; a missing user fails the unit without ending PID 1; QEMU tests | planned |
+| 5 | Login and sessions: `getty`/`login`/`passwd` on the console, PBKDF2-HMAC-SHA256 password verification, environment, controlling terminal, logout, failed-login delay and journal record (format decision with the code) | planned |
+| 6 | One shared `key = value` configuration parser in sloplibc; migrate slopinit's unit parser; `file:line` diagnostics; fuzzing | planned |
+| 7 | Persistent journal: disk-backed records with checksums, truncated-tail recovery, size rotation, `/dev/log`, queries after a reboot, survival of a `sloplogd` restart | planned |
+| 8 | Service-management follow-ups: readiness `READY=1`, `slopctl reload`, a post-start required-unit failure policy and `enable --now`; socket activation, targets and cgroups stay out of scope | planned |
+| 9 | Integration and documentation: two users, login, a service running as a user and a persistent log across two boots; update the docs and record every gate | planned |
+
+Acceptance criteria (agreed with the owner 2026-12-04; D-045):
+
+1. A QEMU boot with a writable ext4 root or data disk proves persistence across two boots:
+   a file written by the first boot is present in the second. If the host kernel cannot do
+   this, the item is closed with a DECISIONS.md entry and persistence moves to Stage 10.
+2. `slopuser` creates, modifies and deletes users and groups. `/etc/passwd` and
+   `/etc/group` are mode 0644, `/etc/shadow` is 0600, writes are atomic, and duplicate
+   names or UIDs, malformed lines and hostile input are rejected with a diagnostic.
+   The parsers pass a bounded fuzz test.
+3. `login` on `ttyS0` authenticates a correct password and starts Slopsh with the user's
+   UID/GID, `HOME`, `SHELL`, `USER`, `LOGNAME`, `PATH` and a controlling terminal.
+   A wrong password, an unknown user and a locked account fail with a delay and a journal
+   record; `logout` returns to the login prompt; `passwd` follows the documented
+   self/root rules and never makes `/etc/shadow` world-readable.
+4. A unit with `user = NAME` (and optional `group =`) runs with that UID/GID and
+   supplementary groups; it cannot read a root-only file or regain root; a missing user
+   fails the unit without crashing PID 1; the control and journal sockets stay root-only.
+5. `sloplogd` writes records to disk, survives its own restart, recovers from a truncated
+   or corrupt tail, rotates at the configured size keeping the configured number of files,
+   and accepts `/dev/log` datagrams. `sloplog` returns persistent records after a reboot,
+   and a dead `sloplogd` never blocks PID 1.
+6. One documented parser is used by slopinit units and sloplogd configuration. Invalid
+   input reports `file:line` and does not crash; a fuzz test covers the parser.
+7. Readiness (`READY=1`), `slopctl reload` and the post-start required-unit failure policy
+   are implemented and tested, or explicitly deferred with an owner-approved decision.
+   `enable --now` is implemented.
+8. `make check`, `make run-tests`, `make analyze`, the ELF audit, `repro-check`, the UBSan
+   trap builds and the fuzz tests pass; the evidence and dates are recorded in
+   `docs/STATUS.md`.
 
 ## Stage 7 — Stabilisation: bugs and known issues
 
