@@ -50,6 +50,9 @@ static int run_while(struct sh_state *shell, const struct sh_command *command)
     for (;;) {
         int condition = run_condition(shell, command);
         if (sh_unwinding(shell)) {
+            /* An error, `return` or `exit` in the condition: its status is the
+             * loop's, not the last body's (PR #33 review). */
+            status = condition;
             if (leave_loop(shell))
                 break;
             continue;

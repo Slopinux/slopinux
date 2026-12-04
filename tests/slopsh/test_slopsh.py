@@ -1610,7 +1610,8 @@ printf b >&3; printf '|%s|' "$?"; exec >out; printf c; exec >&2 2>/dev/null; cat
                      output=b"after 1", diagnostic=b"redirect fd 2 (/dev/null/review)")
         session = self.terminal()
         session.run(b"exec 1>&- 2>/dev/null/review")
-        self.assertIn(b"still here", session.run(b"printf 'still here'"))
+        # The marker is formatted, so the echoed input line cannot match it.
+        self.assertIn(b"still-here", session.run(b"printf '%s-%s' still here"))
         # A failed exec in a pipeline stage ends only that stage.
         self.command("exec nosuch | cat; printf '%s' \"$?\"", output=b"0",
                      diagnostic=b"nosuch")
@@ -1746,6 +1747,11 @@ END' >out; cat out; eval "exit 4"; printf no""",
         (self.work / "status").write_bytes(b"printf '%s|' \"$?\"\n")
         self.command(". ./status; false; . ./status; false; . ./empty; printf '%s' \"$?\"",
                      output=b"0|1|0")
+        # Files with only comments or blank lines run no commands either: status 0.
+        (self.work / "comments").write_bytes(b"# no commands\n\n  # more\n")
+        (self.work / "blank").write_bytes(b"\n \n\t\n")
+        self.command("false; . ./comments; printf '%s|' \"$?\"; false; . ./blank; printf '%s' \"$?\"",
+                     output=b"0|0")
         # `return` in a . file inside a function ends only the file.
         self.command("""f() { . ./ret; printf 'in f %s|' "$?"; return 2; }; f; printf '%s' "$?" """,
                      output=b"in f 7|2")
@@ -1849,6 +1855,13 @@ false && true; { false && true; }; for i in 1; do false && true; done; printf ' 
             with self.subTest(text=text):
                 self.command(f"trap 'printf trap' EXIT\nset -u\n{text}\nprintf no", status=1,
                              output=b"trap", diagnostic=b"slopsh: " + name + b": parameter not set")
+        # Regression (PR #33 review): the error in a loop condition gives the status.
+        for loop in ("while", "until"):
+            with self.subTest(loop=loop):
+                self.command(f'set -u; {loop} test "$missing"; do :; done; printf after',
+                             status=1, output=b"", diagnostic=b"missing: parameter not set")
+        self.command("f() { while return 3; do :; done; }; f; printf '%s|' $?\n"
+                     "g() { until return 4; do :; done; }; g; printf '%s' $?", output=b"3|4")
         # Deviation (D-036): a program's redirections and prefix assignments are
         # expanded in its own process, so the error fails only that command.
         self.command("set -u; printf a >$unset; printf '%s|' $?; x=$unset env; printf '%s' $?",
@@ -1863,6 +1876,16 @@ f() { printf in-f >/dev/null; }; f; printf a | cat >/dev/null; PS4='> '; true; s
                                      "+ f", "+ printf in-f"])
         self.assertEqual(sorted(lines[5:7]), ["+ cat", "+ printf a"])
         self.assertEqual(lines[7:], ["+ PS4='> '", "> true", "> set +x"])
+
+    def test_set_xtrace_lines_from_pipeline_stages_do_not_mix(self):
+        # Regression (PR #33 review): stages trace at the same time; each trace line
+        # is one write, so no line is ever made of pieces of two.
+        pipelines = [" | ".join(f": stage{j}-{i}-{'x' * 40}" for j in range(10))
+                     for i in range(20)]
+        result = self.run_shell("-c", "set -x; " + "; ".join(pipelines))
+        self.assertEqual(result.returncode, 0)
+        expected = sorted(f"+ : stage{j}-{i}-{'x' * 40}" for i in range(20) for j in range(10))
+        self.assertEqual(sorted(result.stderr.decode().splitlines()), expected)
 
     def test_set_noglob_noclobber_allexport_pipefail(self):
         self.make_files("g", "a1", "a2")

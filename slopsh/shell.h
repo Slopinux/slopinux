@@ -229,6 +229,19 @@ int sh_option_name(struct sh_state *shell, const char *name, int on);
 int sh_option_list(int restorable);
 void sh_option_dash(const struct sh_state *shell, char *buffer);  /* 16 bytes */
 
+/* `set -x` trace lines, each written with one write(2) (trace.c) */
+struct sh_trace {
+    char *text;
+    size_t length;
+    size_t capacity;
+    int failed;
+};
+void sh_trace_start(struct sh_trace *trace, const struct sh_state *shell);
+void sh_trace_text(struct sh_trace *trace, const char *text);
+void sh_trace_word(struct sh_trace *trace, const char *word, char before);
+void sh_trace_finish(struct sh_trace *trace);
+void sh_trace_discard(struct sh_trace *trace);
+
 /* Lexing and expansion (word.c, glob.c, subst.c) */
 int sh_name_start(char c);
 int sh_name_char(char c);
