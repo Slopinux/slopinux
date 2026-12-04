@@ -1,0 +1,234 @@
+/*
+ * slopcrypto vector tests (Stage 6 #5a).
+ *
+ * SHA-256: FIPS 180-4 / NIST CAVP vectors.
+ * HMAC-SHA256: RFC 4231 cases 1-4 and 6.
+ * PBKDF2-HMAC-SHA256: NIST CAVP-style vectors (cross-checked with Python hashlib).
+ */
+
+#include <errno.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/reboot.h>
+#include <unistd.h>
+
+#include "slopcrypto.h"
+
+static int failures;
+static unsigned char million_a[1000000];
+
+static int hex_value(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+static size_t from_hex(const char *hex, unsigned char *out, size_t capacity)
+{
+    size_t length = strlen(hex);
+    size_t i;
+
+    if ((length & 1U) != 0 || length / 2U > capacity)
+        return 0;
+    for (i = 0; i < length / 2U; i++) {
+        int high = hex_value(hex[2U * i]);
+        int low = hex_value(hex[2U * i + 1U]);
+
+        if (high < 0 || low < 0)
+            return 0;
+        out[i] = (unsigned char)((high << 4) | low);
+    }
+    return length / 2U;
+}
+
+static void check_digest(const char *what, const unsigned char *got,
+                         const char *expected_hex)
+{
+    unsigned char expected[64];
+    size_t length = from_hex(expected_hex, expected, sizeof expected);
+
+    if (length != 32 || memcmp(got, expected, 32) != 0) {
+        fprintf(stderr, "slopcrypto-test: FAIL: %s\n", what);
+        failures++;
+    }
+}
+
+static void test_sha256(void)
+{
+    unsigned char digest[32];
+
+    slop_sha256("", 0, digest);
+    check_digest("SHA-256 empty", digest,
+                 "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    slop_sha256("abc", 3, digest);
+    check_digest("SHA-256 abc", digest,
+                 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    slop_sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56,
+                digest);
+    check_digest("SHA-256 two blocks", digest,
+                 "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    memset(million_a, 'a', sizeof million_a);
+    slop_sha256(million_a, sizeof million_a, digest);
+    check_digest("SHA-256 one million a", digest,
+                 "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+}
+
+static void test_hmac(void)
+{
+    unsigned char key[131];
+    unsigned char data[64];
+    unsigned char mac[32];
+
+    memset(key, 0x0b, 20);
+    slop_hmac_sha256(key, 20, "Hi There", 8, mac);
+    check_digest("HMAC RFC 4231 case 1", mac,
+                 "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+
+    slop_hmac_sha256("Jefe", 4, "what do ya want for nothing?", 28, mac);
+    check_digest("HMAC RFC 4231 case 2", mac,
+                 "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+
+    memset(key, 0xaa, 20);
+    memset(data, 0xdd, 50);
+    slop_hmac_sha256(key, 20, data, 50, mac);
+    check_digest("HMAC RFC 4231 case 3", mac,
+                 "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe");
+
+    {
+        unsigned char key25[25];
+        unsigned char data50[50];
+        size_t i;
+
+        for (i = 0; i < sizeof key25; i++)
+            key25[i] = (unsigned char)(i + 1);
+        for (i = 0; i < sizeof data50; i++)
+            data50[i] = (unsigned char)(0xcd + i);
+        slop_hmac_sha256(key25, sizeof key25, data50, sizeof data50, mac);
+        check_digest("HMAC RFC 4231 case 4", mac,
+                     "79dd29b48def42ae11262b5aa4e2441e96ea33cf241d4c0d8b0f41e6c3666292");
+    }
+
+    memset(key, 0xaa, 131);
+    slop_hmac_sha256(key, 131, "Test Using Larger Than Block-Size Key - Hash Key First",
+                     54, mac);
+    check_digest("HMAC RFC 4231 case 6", mac,
+                 "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+}
+
+static void test_pbkdf2(void)
+{
+    unsigned char out[40];
+    unsigned char salt[125];
+
+    slop_pbkdf2_sha256((const unsigned char *)"password", 8,
+                       (const unsigned char *)"salt", 4, 1, out, 32);
+    check_digest("PBKDF2 c=1", out,
+                 "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
+
+    slop_pbkdf2_sha256((const unsigned char *)"password", 8,
+                       (const unsigned char *)"salt", 4, 2, out, 32);
+    check_digest("PBKDF2 c=2", out,
+                 "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
+
+    slop_pbkdf2_sha256((const unsigned char *)"password", 8,
+                       (const unsigned char *)"salt", 4, 4096, out, 32);
+    check_digest("PBKDF2 c=4096", out,
+                 "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a");
+
+    slop_pbkdf2_sha256((const unsigned char *)"passwordPASSWORDpassword", 24,
+                       (const unsigned char *)"saltSALTsaltSALTsaltSALTsaltSALTsalt",
+                       36, 4096, out, 40);
+    {
+        unsigned char expected[40];
+
+        if (from_hex("348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1"
+                     "c635518c7dac47e9", expected, sizeof expected) != 40 ||
+            memcmp(out, expected, 40) != 0) {
+            fprintf(stderr, "slopcrypto-test: FAIL: PBKDF2 dkLen=40\n");
+            failures++;
+        }
+    }
+
+    slop_pbkdf2_sha256((const unsigned char *)"pass\0word", 9,
+                       (const unsigned char *)"sa\0lt", 5, 4096, out, 16);
+    {
+        unsigned char expected[16];
+
+        if (from_hex("89b69d0516f829893c696226650a8687", expected,
+                     sizeof expected) != 16 ||
+            memcmp(out, expected, 16) != 0) {
+            fprintf(stderr, "slopcrypto-test: FAIL: PBKDF2 embedded NUL\n");
+            failures++;
+        }
+    }
+
+    errno = 0;
+    if (slop_pbkdf2_sha256((const unsigned char *)"p", 1,
+                           (const unsigned char *)"s", 1, 0, out, 32) != -1 ||
+        errno != EINVAL) {
+        fprintf(stderr, "slopcrypto-test: FAIL: PBKDF2 zero iterations\n");
+        failures++;
+    }
+    memset(salt, 0, sizeof salt);
+    errno = 0;
+    if (slop_pbkdf2_sha256((const unsigned char *)"p", 1, salt, sizeof salt,
+                           1, out, 32) != -1 || errno != EINVAL) {
+        fprintf(stderr, "slopcrypto-test: FAIL: PBKDF2 salt too long\n");
+        failures++;
+    }
+}
+
+static void test_random_and_compare(void)
+{
+    unsigned char a[64];
+    unsigned char b[64];
+
+    if (slop_getrandom(a, sizeof a) != 0) {
+        fprintf(stderr, "slopcrypto-test: FAIL: getrandom\n");
+        failures++;
+        return;
+    }
+    if (slop_getrandom(b, sizeof b) != 0) {
+        fprintf(stderr, "slopcrypto-test: FAIL: getrandom second call\n");
+        failures++;
+        return;
+    }
+    if (memcmp(a, b, sizeof a) == 0) {
+        fprintf(stderr, "slopcrypto-test: FAIL: two random buffers are equal\n");
+        failures++;
+    }
+    if (!slop_constant_time_equal(a, a, sizeof a) ||
+        slop_constant_time_equal(a, b, sizeof a)) {
+        fprintf(stderr, "slopcrypto-test: FAIL: constant-time comparison\n");
+        failures++;
+    }
+    errno = 0;
+    if (slop_getrandom(NULL, 1) != -1 || errno != EFAULT) {
+        fprintf(stderr, "slopcrypto-test: FAIL: getrandom NULL\n");
+        failures++;
+    }
+}
+
+int main(void)
+{
+    test_sha256();
+    test_hmac();
+    test_pbkdf2();
+    test_random_and_compare();
+    if (failures != 0) {
+        fprintf(stderr, "slopcrypto-test: FAIL (%d problem(s))\n", failures);
+        return 1;
+    }
+    printf("slopcrypto-test: PASS\n");
+    if (getpid() == 1) {
+        if (slop_reboot(SLOP_REBOOT_POWER_OFF) != 0)
+            return 1;
+    }
+    return 0;
+}
