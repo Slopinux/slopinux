@@ -26,7 +26,11 @@ struct group {
 struct group *getgrnam(const char *name);
 struct group *getgrgid(gid_t gid);
 
-/* Set the supplementary groups for `user`, always including `group`. */
+/*
+ * Set the supplementary groups for `user`, always including `group`. The group
+ * database must be present, root-owned, not group/other writable and have one link;
+ * a missing or untrusted database fails with ENOENT or EPERM.
+ */
 int initgroups(const char *user, gid_t group);
 
 #endif

@@ -26,5 +26,8 @@ struct spwd *slop_getspnam_file(const char *path, const char *name);
  */
 int slop_getgrouplist_file(const char *path, const char *user, gid_t base,
                            gid_t *list, int max);
+int slop_getgrouplist_checked_file(const char *path, const char *user, gid_t base,
+                                   gid_t *list, int max);
+int slop_initgroups_file(const char *path, const char *user, gid_t group);
 
 #endif

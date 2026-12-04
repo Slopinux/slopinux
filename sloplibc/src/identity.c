@@ -95,5 +95,9 @@ int getgroups(int size, gid_t list[])
 
 int setgroups(size_t size, const gid_t list[])
 {
+    if (size > 65536) {
+        errno = EINVAL;
+        return -1;
+    }
     return result(slop_syscall2(SLOP_SYS_setgroups, (long)size, (long)list));
 }

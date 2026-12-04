@@ -1603,8 +1603,10 @@ one and mark the old one `Superseded by D-NNN`.
     database does not invalidate a result from another. The next lookup in the same
     database does. The process is single-threaded (D-013). A lookup name may point into
     any of these buffers; the lookup copies the name before replacing its buffer.
-  - Privileged callers (`slopuser`, `login`, `passwd`) must still check ownership, mode
-    and hard-link count of the opened file; the parser checks type, not trust.
+  - Privileged callers (`slopuser`, `login`, `passwd`, `initgroups`) must still check
+    ownership, mode and hard-link count of the opened file; the parser checks type, not
+    trust. `initgroups` opens `/etc/group` with that check and propagates a missing or
+    untrusted database as ENOENT/EPERM instead of falling back to the base gid.
 - **Why:** a bounded, fail-closed parser cannot be turned into an out-of-bounds read or
   a silent identity change by a malformed database. Separate buffers match the natural
   `getpwnam` then `getspnam` flow and POSIX expectations, while the documented
@@ -1613,3 +1615,18 @@ one and mark the old one `Superseded by D-NNN`.
   parser is read-only. The identity API is not thread-safe, consistent with the rest of
   sloplibc. The 1 MiB/4 KiB/256 limits are documented here and in the headers where
   they apply; raising one needs a new entry.
+
+## D-048 — The first ioctl wrapper takes a pointer argument
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #2b).
+- **Problem:** login needs `TIOCSCTTY` and the shell needs `TIOCGWINSZ`; sloplibc had no
+  general `ioctl` wrapper. POSIX `ioctl` is variadic and accepts either a pointer or a
+  scalar in its third argument.
+- **Choice:** declare `int ioctl(int fd, unsigned long request, void *arg)`. Every caller
+  passes a pointer, `NULL` for `TIOCSCTTY` (whose value is not needed), or a cast for
+  `TIOCSWINSZ`. Constants and `struct winsize` are defined in `sys/ioctl.h`.
+- **Why:** a fixed pointer parameter is type-checked and avoids reading a variadic
+  argument as the wrong width. Slopinux has no caller that needs a non-zero scalar
+  request argument today.
+- **Consequences:** this is not a full POSIX `ioctl`; a future scalar request needs a
+  separate helper or a new decision. The wrapper's third argument is always a pointer.
