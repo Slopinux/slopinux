@@ -74,6 +74,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | sloppkg | PLANNED | — | everything | — | — | — | Stage 8 |
 | slopcrypto | PLANNED | — | everything | — | — | — | Stage 6 #5a: SHA-256/HMAC/PBKDF2/`getrandom` for login; Stage 8: package signatures |
 | slopnet | PLANNED | — | everything | — | — | — | Stage 9 |
+| slopuser | PLANNED | — | everything | — | — | — | Stage 6 #3/#5: `slopuser`, `getty`, `login`, `passwd` |
 
 "Builds" and "Tests" give the result of the last real run with its date, e.g.
 `ok 2026-12-03` or `FAIL 2026-12-03 (see build/reports/…)`, never a guess.

@@ -327,13 +327,14 @@ Acceptance criteria (written per the owner's direction, 2026-12-04; D-045):
    UID/GID and supplementary groups; `HOME`, `USER`, `LOGNAME` and `SHELL` come from the
    passwd entry; a failed `setgroups`/`setgid`/`setuid`, or a missing user, fails the unit
    without crashing PID 1; the service cannot read a root-only file or regain root; the
-   control socket and the PID 1 ingest socket stay root-only.
+   control socket and `/run/slop/log.sock` stay root-only.
 4. `login` on `ttyS0` authenticates the correct password with PBKDF2-HMAC-SHA256 after the
    #5a vector suite passes, then starts Slopsh with the user's UID/GID, `HOME`, `SHELL`,
    `USER`, `LOGNAME`, `PATH`, `TERM`, `PWD` and a controlling terminal. A wrong password,
    an unknown user and an account whose shadow password starts with `!` or `*` fail after
-   a 2-second delay and a journal record written through PID 1's root-only ingest socket
-   before login drops privileges; `logout` returns to the login prompt.
+   a 2-second delay and a journal record written through the root-only
+   `/run/slop/log.sock` with the fixed service name `login` before login drops
+   privileges; `logout` returns to the login prompt.
    `passwd` is the only setuid-root binary (D-045): a user may change only their own
    password after the old one, root may change any password, and `/etc/shadow` stays 0600.
    Tests cover wrong old passwords, cross-user attempts, `setgroups`/`setgid`/`setuid`
@@ -344,7 +345,8 @@ Acceptance criteria (written per the owner's direction, 2026-12-04; D-045):
    datagram socket owned root:root, mode 0666, with `SO_PASSCRED`/`SCM_CREDENTIALS`: it
    records the kernel-supplied uid/gid and a sanitized self-declared ident, but never
    treats that ident as a managed service name. Managed service names come only from
-   PID 1's root-only ingest socket. `/dev/log` rejects records over 4 KiB and rate-limits
+   the root-only `/run/slop/log.sock` (PID 1 forwarding and the fixed `login` writer).
+   `/dev/log` rejects records over 4 KiB and rate-limits
    per uid (default 100 records/s, burst 200). `sloplog` returns records written before a
    reboot, and a dead `sloplogd` never blocks PID 1. Disk-full drops, oversized datagrams,
    spoofed idents and rate-limited senders are counted and reported; tests cover each.
@@ -357,14 +359,16 @@ Acceptance criteria (written per the owner's direction, 2026-12-04; D-045):
    the unit on timeout. `slopctl reload [NAME]` re-reads the available/enabled unit
    files, starts new enabled units, stops disabled/removed units and restarts running
    units whose definition changed; unchanged units are untouched and the response lists
-   the action per unit. `RELOAD [NAME]` is part of the control protocol. A required unit
+   the action per unit. `RELOAD [NAME]` is part of the control protocol; `NAME` restricts
+   reconciliation to that unit and an unknown or disabled name is an error. A required unit
    that fails after starting stops its dependents in reverse order and marks them failed
    without ending PID 1; `enable --now` is implemented. Each behaviour has a QEMU test.
 8. `make check`, `make run-tests` (including `run-test-stage6-disk` and a new
    `run-test-stage6-system`), `make analyze`, the ELF audit, `repro-check` (including the
-   disk image), the UBSan trap builds of `libc-test`, `slopuser`, `passwd`, `login`,
-   `slopsh` and `sloplogd`, the userdb/config/journal fuzz suites and `slopsh-fuzz` pass;
-   the evidence and dates are recorded in `docs/STATUS.md`.
+   disk image), the UBSan trap builds of `libc-test`, `slopcrypto`, `slopinit`,
+   `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`, `slopsh` and `sloplogd`, the
+   userdb/config/journal fuzz suites and `slopsh-fuzz` pass; the evidence and dates are
+   recorded in `docs/STATUS.md`.
 9. The integration image has two users and a service running as one of them. A user created
    in boot 1 logs in during boot 2, Slopbox `id`/`whoami` resolve that user's name, the
    service's output is journaled and returned by `sloplog` after the reboot, and no root

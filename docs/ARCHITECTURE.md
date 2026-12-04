@@ -29,6 +29,8 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
   (`root=/dev/vda`, D-046) so `/etc` and `/var` persist; the Stage 1–5 regression and
   shell suites keep their initramfs images. The #1 probe proves the disk path without
   slopinit; #9 wires the real root image and its two-boot tests.
+- **Stages 7–9:** system tests use the Stage 6 disk root; the shell and Stage 1–5
+  regression suites keep their initramfs images.
 - **Stage 10:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —
   to be decided), root filesystem on disk, initramfs optional.
 
@@ -196,8 +198,9 @@ Common conventions every component follows. Expanded as components appear.
   request (`LIST`, `STATUS NAME`, `START NAME`, `STOP NAME`, `RESTART NAME`,
   `RELOAD [NAME]`, `ENABLE NAME`, `DISABLE NAME`, `POWEROFF`, `REBOOT`); the response is
   `OK` plus a body ending in `END`, or `ERR message`. `RELOAD` re-reads the unit files
-  and starts/stops/restarts only what changed; it is not a blanket `SIGHUP`. `slopctl`
-  is the client.
+  and starts/stops/restarts only what changed; `RELOAD NAME` restricts that to one unit
+  and rejects an unknown or disabled name. It is not a blanket `SIGHUP`. `slopctl` is
+  the client.
 - **Packages:** defined in Stage 8.
 
 ## 7. Filesystem layout (target)
@@ -223,6 +226,8 @@ Common conventions every component follows. Expanded as components appear.
 /run/slop/control.sock  slopinit control socket (0600)
 /run/slop/log.sock      sloplogd ingest socket (0600)
 /run/slop/logq.sock     sloplogd query socket (0600)
+/run/slop/notify/       per-unit readiness sockets (0700 root; each socket 0600,
+                        owned by the unit's uid/gid)
 /tmp            tmpfs
 /var/lib/slop/  persistent state (package database, …)
 /var/log/slop/  persistent journal files (0600, Stage 6 #7)
@@ -328,9 +333,10 @@ compares every runtime/test binary and all nine initramfs archives byte for byte
   service-facing datagram socket (Stage 6 #7), owned root:root mode 0666: `sloplogd`
   reads `SCM_CREDENTIALS` with `SO_PASSCRED`, records the kernel-supplied uid/gid and a
   sanitized self-declared ident, rejects records over 4 KiB and rate-limits per uid
-  (default 100/s, burst 200). The ident is not a managed service name: only PID 1's
-  root-only ingest socket can assign a service name, so a local sender cannot make a
-  record appear to come from `sloplogd` or another unit. The enabled-unit symlink is
+  (default 100/s, burst 200). The ident is not a managed service name: only the
+  root-only `/run/slop/log.sock` (PID 1 forwarding and the fixed `login` writer) can
+  assign one, so a local sender cannot make a record appear to come from `sloplogd` or
+  another unit. The enabled-unit symlink is
   validated to point at `../available/<name>.conf`; a wrong target is reported and does
   not enable the unit. Unit files are trusted root-owned input for now; the package
   manager will own them in Stage 8.
