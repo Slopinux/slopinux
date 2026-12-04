@@ -132,7 +132,8 @@ SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
 # Stage 3 components: PID 1 and its control client, plus the journal daemon and client.
 SLOPINIT_OBJS := $(OBJ)/slopinit/main.o $(OBJ)/slopinit/util.o \
                  $(OBJ)/slopinit/service.o $(OBJ)/slopinit/supervise.o \
-                 $(OBJ)/slopinit/logfwd.o $(OBJ)/slopinit/control.o
+                 $(OBJ)/slopinit/logfwd.o $(OBJ)/slopinit/control.o \
+                 $(OBJ)/slopinit/reload.o
 SLOPINIT       := $(BIN)/slopinit
 SLOPINIT_AUDIT := $(BUILD)/.audit-slopinit
 SLOPCTL        := $(BIN)/slopctl
@@ -146,7 +147,8 @@ SLOPLOG_OBJ    := $(OBJ)/sloplog/sloplog.o
 SLOPLOG_AUDIT  := $(BUILD)/.audit-sloplog
 SLOPINIT_TEST  := $(BIN)/slopinit-test
 SLOPINIT_TEST_OBJS := $(OBJ)/tests/slopinit/service-test.o \
-                      $(OBJ)/slopinit/service.o $(OBJ)/slopinit/util.o
+                      $(OBJ)/slopinit/service.o $(OBJ)/slopinit/reload.o \
+                      $(OBJ)/slopinit/util.o
 SLOPINIT_TEST_AUDIT := $(BUILD)/.audit-slopinit-test
 LOGFWD_TEST       := $(BIN)/logfwd-test
 LOGFWD_TEST_OBJ   := $(OBJ)/tests/slopinit/logfwd-test.o

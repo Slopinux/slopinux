@@ -16,6 +16,7 @@
 
 #define SOL_SOCKET 1
 #define SO_REUSEADDR 2
+#define SO_PEERCRED 17
 
 #define SHUT_RD   0
 #define SHUT_WR   1
@@ -27,6 +28,13 @@
 struct sockaddr {
     unsigned short sa_family;
     char sa_data[14];
+};
+
+/* Linux's struct ucred, returned for SO_PEERCRED on an AF_UNIX connection. */
+struct ucred {
+    pid_t pid;
+    uid_t uid;
+    gid_t gid;
 };
 
 int socket(int domain, int type, int protocol);
@@ -41,5 +49,6 @@ int shutdown(int sockfd, int how);
 /* send/recv are thin wrappers; MSG_NOSIGNAL avoids SIGPIPE on a closed peer. */
 ssize_t send(int sockfd, const void *buf, size_t len, int flags);
 ssize_t recv(int sockfd, void *buf, size_t len, int flags);
+int getsockopt(int sockfd, int level, int option, void *value, socklen_t *len);
 
 #endif

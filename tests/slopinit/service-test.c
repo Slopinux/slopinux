@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "reload.h"
 #include "service.h"
 
 #define AVAILABLE "slopinit-unit-available"
@@ -51,7 +52,21 @@ static void clear_tree(void)
         AVAILABLE "/bad.conf", AVAILABLE "/cycle-a.conf", AVAILABLE "/cycle-b.conf",
         AVAILABLE "/missing.conf", AVAILABLE "/oneshot-restart.conf",
         AVAILABLE "/simple-timeout.conf", AVAILABLE "/oneshot-console.conf",
-        AVAILABLE "/bad-console.conf", ENABLED "/alpha.conf", ENABLED "/beta.conf", ENABLED "/gamma.conf"
+        AVAILABLE "/bad-console.conf", ENABLED "/alpha.conf", ENABLED "/beta.conf", ENABLED "/gamma.conf",
+        AVAILABLE "/notify.conf", AVAILABLE "/notify-default.conf",
+        AVAILABLE "/ready-simple.conf", AVAILABLE "/notify-bad.conf",
+        AVAILABLE "/notify-dup.conf", AVAILABLE "/notify-interactive.conf",
+        AVAILABLE "/notify-start-timeout.conf", AVAILABLE "/type-bad.conf",
+        AVAILABLE "/same.conf",
+        AVAILABLE "/keep.conf", AVAILABLE "/change.conf", AVAILABLE "/drop.conf",
+        AVAILABLE "/disable.conf", AVAILABLE "/dependent.conf",
+        AVAILABLE "/dependent2.conf", AVAILABLE "/gone.conf",
+        AVAILABLE "/enable-me.conf", AVAILABLE "/newunit.conf",
+        ENABLED "/notify.conf", ENABLED "/notify-default.conf",
+        ENABLED "/same.conf", ENABLED "/keep.conf", ENABLED "/change.conf",
+        ENABLED "/drop.conf", ENABLED "/disable.conf", ENABLED "/dependent.conf",
+        ENABLED "/dependent2.conf", ENABLED "/gone.conf",
+        ENABLED "/enable-me.conf", ENABLED "/newunit.conf"
     };
     size_t i;
 
@@ -297,6 +312,269 @@ static void test_state_names(void)
           "state name restarting");
 }
 
+static void test_notify_units(void)
+{
+    struct service_table table;
+    int index;
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/notify.conf",
+               "exec = /bin/notify\n"
+               "type = notify\n"
+               "ready_timeout = 5\n"
+               "restart = always\n");
+    write_text(AVAILABLE "/notify-default.conf",
+               "exec = /bin/notify\n"
+               "type = notify\n");
+    write_text(AVAILABLE "/ready-simple.conf",
+               "exec = /bin/simple\n"
+               "ready_timeout = 1\n");
+    write_text(AVAILABLE "/notify-bad.conf",
+               "exec = /bin/notify\n"
+               "type = notify\n"
+               "ready_timeout = soon\n");
+    write_text(AVAILABLE "/notify-dup.conf",
+               "exec = /bin/notify\n"
+               "type = notify\n"
+               "ready_timeout = 1\n"
+               "ready_timeout = 2\n");
+    write_text(AVAILABLE "/notify-interactive.conf",
+               "exec = /bin/notify\n"
+               "type = notify\n"
+               "console = interactive\n");
+    write_text(AVAILABLE "/notify-start-timeout.conf",
+               "exec = /bin/notify\n"
+               "type = notify\n"
+               "start_timeout = 1\n");
+    write_text(AVAILABLE "/type-bad.conf",
+               "exec = /bin/bad\n"
+               "type = socket\n");
+    link_unit("notify");
+    link_unit("notify-default");
+
+    check(service_load(&table, AVAILABLE, ENABLED) == 8,
+          "all notify test units load");
+    index = service_find(&table, "notify");
+    check(index >= 0 && table.services[index].type == SERVICE_NOTIFY &&
+              table.services[index].ready_timeout_ms == 5000 &&
+              table.services[index].restart == RESTART_ALWAYS &&
+              table.services[index].config_error == 0,
+          "type=notify parses ready_timeout and restart");
+    index = service_find(&table, "notify-default");
+    check(index >= 0 && table.services[index].ready_timeout_ms == 30000,
+          "notify defaults to a 30-second ready_timeout");
+    index = service_find(&table, "ready-simple");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "ready_timeout is rejected on a simple unit");
+    index = service_find(&table, "notify-bad");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a non-numeric ready_timeout is rejected");
+    index = service_find(&table, "notify-dup");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a duplicate ready_timeout is rejected");
+    index = service_find(&table, "notify-interactive");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "console=interactive is rejected on a notify unit");
+    index = service_find(&table, "notify-start-timeout");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "start_timeout is rejected on a notify unit");
+    index = service_find(&table, "type-bad");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "an unknown unit type is rejected");
+    check(table.errors >= 6, "every invalid notify unit is reported");
+}
+
+static void test_definition_equality(void)
+{
+    struct service_table first;
+    struct service_table second;
+    int index;
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "description = Same\n"
+               "exec = /bin/same\n"
+               "arg = one\n"
+               "after = beta\n"
+               "requires = beta\n");
+    write_text(AVAILABLE "/beta.conf", "exec = /bin/beta\n");
+    link_unit("same");
+    link_unit("beta");
+    check(service_load(&first, AVAILABLE, ENABLED) == 2, "first copy loads");
+    check(service_load(&second, AVAILABLE, ENABLED) == 2, "second copy loads");
+    index = service_find(&first, "same");
+    check(index >= 0 &&
+              service_definition_equal(&first.services[index],
+                                       &second.services[service_find(&second,
+                                                                     "same")]),
+          "two identical loads have equal definitions");
+    first.services[index].pid = 42;
+    first.services[index].state = SERVICE_RUNNING;
+    first.services[index].enabled = 0;
+    check(service_definition_equal(&first.services[index],
+                                   &second.services[service_find(&second, "same")]),
+          "definition equality ignores pid, state and enabled");
+
+    write_text(AVAILABLE "/same.conf",
+               "description = Same\n"
+               "exec = /bin/same\n"
+               "arg = one\n"
+               "arg = two\n"
+               "after = beta\n"
+               "requires = beta\n");
+    check(service_load(&second, AVAILABLE, ENABLED) == 2, "changed copy loads");
+    check(!service_definition_equal(&first.services[index],
+                                    &second.services[service_find(&second, "same")]),
+          "a different arg is a definition change");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/same\n"
+               "type = notify\n"
+               "ready_timeout = 1\n");
+    link_unit("same");
+    check(service_load(&first, AVAILABLE, ENABLED) == 1, "notify copy one loads");
+    write_text(AVAILABLE "/same.conf",
+               "exec = /bin/same\n"
+               "type = notify\n"
+               "ready_timeout = 2\n");
+    check(service_load(&second, AVAILABLE, ENABLED) == 1, "notify copy two loads");
+    check(!service_definition_equal(&first.services[0], &second.services[0]),
+          "a different ready_timeout is a definition change");
+}
+
+static void expect_action(struct reload_plan *plan, const char *name,
+                          enum reload_action action, const char *what)
+{
+    struct reload_entry *entry = reload_plan_find(plan, name);
+
+    check(entry != NULL && entry->action == action && !entry->failed, what);
+}
+
+static void test_reload_planning(void)
+{
+    struct service_table old;
+    struct service_table fresh;
+    struct reload_plan plan;
+    int order[SLOP_MAX_SERVICES];
+    char error[128];
+    int i;
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/keep.conf", "exec = /bin/keep\ntype = simple\n");
+    write_text(AVAILABLE "/change.conf", "exec = /bin/change\n");
+    write_text(AVAILABLE "/drop.conf", "exec = /bin/drop\n");
+    write_text(AVAILABLE "/disable.conf", "exec = /bin/disable\n");
+    write_text(AVAILABLE "/dependent.conf",
+               "exec = /bin/dependent\n"
+               "requires = change\n");
+    write_text(AVAILABLE "/dependent2.conf",
+               "exec = /bin/dependent2\n"
+               "requires = disable\n");
+    write_text(AVAILABLE "/gone.conf", "exec = /bin/gone\n");
+    write_text(AVAILABLE "/enable-me.conf", "exec = /bin/enable-me\n");
+    link_unit("keep");
+    link_unit("change");
+    link_unit("drop");
+    link_unit("disable");
+    link_unit("dependent");
+    link_unit("dependent2");
+    link_unit("gone");
+    check(service_load(&old, AVAILABLE, ENABLED) == 8, "old tree loads");
+    (void)service_order(&old, order, SLOP_MAX_SERVICES);
+    for (i = 0; i < old.count; i++) {
+        if (strcmp(old.services[i].name, "enable-me") == 0)
+            continue;
+        old.services[i].state = SERVICE_RUNNING;
+        old.services[i].pid = 100 + i;
+    }
+    check(!old.services[service_find(&old, "enable-me")].enabled,
+          "enable-me starts disabled and stopped");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/keep.conf", "exec = /bin/keep\ntype = simple\n");
+    write_text(AVAILABLE "/change.conf", "exec = /bin/change\narg = extra\n");
+    write_text(AVAILABLE "/disable.conf", "exec = /bin/disable\n");
+    write_text(AVAILABLE "/dependent.conf",
+               "exec = /bin/dependent\n"
+               "requires = change\n");
+    write_text(AVAILABLE "/dependent2.conf",
+               "exec = /bin/dependent2\n"
+               "requires = disable\n");
+    write_text(AVAILABLE "/enable-me.conf", "exec = /bin/enable-me\n");
+    write_text(AVAILABLE "/newunit.conf", "exec = /bin/newunit\n");
+    link_unit("keep");
+    link_unit("change");
+    link_unit("dependent");
+    link_unit("dependent2");
+    link_unit("enable-me");
+    link_unit("newunit");
+    check(service_load(&fresh, AVAILABLE, ENABLED) == 7, "fresh tree loads");
+    (void)service_order(&fresh, order, SLOP_MAX_SERVICES);
+
+    check(reload_plan_all(&old, &fresh, &plan) == 0, "full reload plan builds");
+    check(plan.count == 9, "the plan lists every fresh and removed unit");
+    expect_action(&plan, "keep", RELOAD_UNCHANGED,
+                  "an unchanged running unit is left alone");
+    expect_action(&plan, "change", RELOAD_RESTART,
+                  "a changed running unit is restarted");
+    expect_action(&plan, "dependent", RELOAD_RESTART,
+                  "a dependent of a restarted unit is restarted");
+    expect_action(&plan, "disable", RELOAD_STOP,
+                  "a newly disabled unit is stopped");
+    expect_action(&plan, "dependent2", RELOAD_STOP,
+                  "a dependent of a disabled unit is stopped");
+    expect_action(&plan, "enable-me", RELOAD_START,
+                  "a newly enabled stopped unit is started");
+    expect_action(&plan, "newunit", RELOAD_START,
+                  "a new enabled unit is started");
+    expect_action(&plan, "drop", RELOAD_STOP, "a removed running unit is stopped");
+    expect_action(&plan, "gone", RELOAD_STOP, "a second removed unit is stopped");
+
+    old.services[service_find(&old, "change")].pid = 0;
+    old.services[service_find(&old, "change")].state = SERVICE_STOPPED;
+    check(reload_plan_all(&old, &fresh, &plan) == 0,
+          "plan builds with a stopped changed unit");
+    expect_action(&plan, "change", RELOAD_UNCHANGED,
+                  "a changed but stopped unit only updates its definition");
+    expect_action(&plan, "dependent", RELOAD_UNCHANGED,
+                  "stopping the changed unit removes its restart cascade");
+    old.services[service_find(&old, "change")].state = SERVICE_RUNNING;
+    old.services[service_find(&old, "change")].pid = 101;
+
+    check(reload_plan_one(&old, &fresh, "change", &plan, error,
+                          sizeof error) == 0,
+          "a one-unit plan builds");
+    check(plan.count == 1, "a one-unit plan has one entry");
+    expect_action(&plan, "change", RELOAD_RESTART,
+                  "RELOAD NAME restarts a changed unit");
+    check(reload_plan_one(&old, &fresh, "keep", &plan, error,
+                          sizeof error) == 0,
+          "RELOAD NAME accepts an unchanged unit");
+    expect_action(&plan, "keep", RELOAD_UNCHANGED,
+                  "RELOAD NAME leaves an unchanged unit alone");
+    check(reload_plan_one(&old, &fresh, "newunit", &plan, error,
+                          sizeof error) == 0,
+          "RELOAD NAME accepts a new enabled unit");
+    expect_action(&plan, "newunit", RELOAD_START,
+                  "RELOAD NAME starts a new enabled unit");
+    check(reload_plan_one(&old, &fresh, "disable", &plan, error,
+                          sizeof error) == -1 &&
+              strstr(error, "disabled") != NULL,
+          "RELOAD NAME rejects a disabled unit");
+    check(reload_plan_one(&old, &fresh, "gone", &plan, error,
+                          sizeof error) == -1 &&
+              strstr(error, "unknown") != NULL,
+          "RELOAD NAME rejects an unknown unit");
+    check(strcmp(reload_action_name(RELOAD_RESTART), "restart") == 0,
+          "reload action names are stable");
+}
+
 int main(void)
 {
     test_valid_units();
@@ -304,6 +582,9 @@ int main(void)
     test_interactive_console();
     test_missing_directories();
     test_state_names();
+    test_notify_units();
+    test_definition_equality();
+    test_reload_planning();
     clear_tree();
     if (failures != 0) {
         (void)fprintf(stderr, "slopinit-test: FAIL (%d of %d checks)\n",

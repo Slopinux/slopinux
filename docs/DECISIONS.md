@@ -1612,3 +1612,73 @@ one and mark the old one `Superseded by D-NNN`.
   sloplibc. The 1 MiB/4 KiB/256 limits are documented here and in the headers; raising
   one needs a new entry. The #2c suite generates 10,000 deterministic files and feeds
   each to all three parsers in the debug, UBSan-trap and default builds.
+
+## D-048 — Service readiness, reload reconciliation and required-unit failure policy
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #8).
+- **Problem:** Stage 3 deferred readiness notification, reload and `enable --now`; it also
+  left a required unit that fails after boot with its dependents still running. A unit has
+  to be able to declare itself ready without a sleep, `slopctl` has to reconcile changed
+  unit files without rebooting, and a failed requirement must not leave orphaned
+  dependents or take PID 1 down.
+- **Choices:**
+  - **Notify units.** `type = notify` is a long-running service (like `simple`) that
+    reaches `running` only after it sends `READY=1`. PID 1 creates a per-unit Unix stream
+    socket at `/run/slop/notify/<name>.sock`, mode 0600, owned by the unit's uid/gid, and
+    passes the path as `NOTIFY_SOCKET`. `ready_timeout` defaults to 30 s and `0` disables
+    the deadline (consistent with `start_timeout = 0`). Any other line in the message is
+    ignored; the unit is ready when a line is exactly `READY=1` (a trailing `\r` is
+    accepted).
+  - **Socket directory.** `/run/slop/notify` is root-owned mode 0711 rather than 0700.
+    A non-root service must be able to traverse the directory to reach its own
+    service-owned socket; 0711 keeps the directory unlistable. This supersedes the 0700
+    note in the first draft of ARCHITECTURE.md §7.
+  - **Peer check.** The socket's 0600 mode and ownership separate unprivileged units.
+    Root-run units share uid 0, so PID 1 also checks `SO_PEERCRED` and the peer's session
+    ID from `/proc/<pid>/stat`: it must equal the unit's session leader pid (the service
+    is started with `setsid`). A process in another unit's session is rejected and logged.
+    This is what stops one notify unit from reporting readiness for another before Stage 6
+    #4 gives units their own users.
+  - **Timeout.** A missed deadline kills the unit's process group, marks the unit failed
+    and does not apply its restart policy; its running dependents are stopped and failed.
+    A notify unit that exits before `READY=1` follows its normal restart policy.
+  - **Reload.** `RELOAD` re-reads `available/` and `enabled/` and reconciles by unit name:
+    a new or newly enabled unit is started; a removed or newly disabled unit is stopped;
+    a running unit whose definition changed is restarted; an unchanged unit keeps its pid,
+    pipes, timers and readiness socket. A changed definition of a stopped unit only
+    updates the table. Comparing definitions covers description, exec/args, type,
+    restart/delay/deadlines, workdir, console, after/requires and parse/cycle validity;
+    it ignores enabled/state/pid.
+  - **Dependent cascade.** When a running required unit is stopped or restarted by reload,
+    its active dependents (transitively, via `requires`) are stopped and restarted too, in
+    reverse dependency order; if the requirement was disabled or removed they are stopped
+    and left stopped. Reload never starts a disabled required unit implicitly; an enabled
+    unit whose requirement is unavailable is marked `failed`.
+  - **`RELOAD NAME`.** Restricts reconciliation to that one unit and rejects an unknown or
+    disabled name. It does not cascade to dependents: the named unit alone is stopped and
+    restarted, so an operator can restart one service without a wider outage.
+  - **Response.** The body lists one line per unit, `name<TAB>started|stopped|restarted|
+    unchanged|failed`, including removed units when they had to be stopped.
+  - **Required-unit failure after start.** When a unit ends in `failed` (non-zero or
+    killed), or a `simple` unit exits cleanly with `restart = no`, PID 1 stops every
+    active transitive dependent (`requires`) deepest first, marks each `failed` and does
+    not restart it. A unit that is restarting, stopping on purpose or stopping because of
+    shutdown does not trigger the cascade. PID 1 keeps running and serving control.
+    Oneshot failure propagates the same way if a dependent had already been started.
+  - **`enable --now`.** `slopctl enable --now NAME` (also accepted after the name) enables
+    the symlink and immediately starts the unit through the control protocol
+    (`ENABLE NAME NOW`). A start failure leaves the unit enabled and reports an error.
+- **Why:** stream sockets give PID 1 a trustworthy peer identity, which is needed while
+  all services still run as root; the session check is cheap and testable. Reconciling by
+  name with an explicit per-unit action list is simpler than a generation counter and lets
+  the QEMU test assert exactly what happened. Restarting dependents of a restarted
+  requirement preserves the `requires` invariant; `RELOAD NAME` stays a narrow operator
+  action. The failure cascade keeps the "required means required" promise from boot time
+  after boot.
+- **Consequences:** `/run/slop/notify` joins the runtime layout; `slopinit-test` covers
+  parsing, definition equality and the pure reconciliation plan; the QEMU suite covers
+  readiness, timeout, cross-unit rejection, full and named reload, required-unit failure
+  and `enable --now`. Notify timeouts are final until an operator acts; a service that is
+  slow to start should raise `ready_timeout`. Reload is best-effort: a failed start is
+  reported as `failed` and is not retried automatically. Socket activation, targets and
+  cgroups remain out of scope (D-045).

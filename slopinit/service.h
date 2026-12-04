@@ -16,7 +16,8 @@
 
 enum service_type {
     SERVICE_SIMPLE,
-    SERVICE_ONESHOT
+    SERVICE_ONESHOT,
+    SERVICE_NOTIFY
 };
 
 enum restart_policy {
@@ -57,6 +58,7 @@ struct service {
     unsigned int restart_delay_ms;
     unsigned int stop_timeout_ms;
     unsigned int start_timeout_ms;
+    unsigned int ready_timeout_ms;  /* notify units only; default 30 s */
     char after[SLOP_DEP_MAX][SLOP_NAME_MAX];
     int after_count;
     char requires[SLOP_DEP_MAX][SLOP_NAME_MAX];
@@ -65,10 +67,16 @@ struct service {
     int config_error;
     int cycle;
     int console;            /* SERVICE_CONSOLE_NO, _YES or _INTERACTIVE */
+    /* UID/GID the unit runs as. Stage 6 #4 fills these from user/group; until then a
+     * unit runs as root, and the notify socket is owned by the same IDs. */
+    uid_t uid;
+    gid_t gid;
     enum service_state state;
     pid_t pid;
     int exit_status;
     int manual_stop;
+    int stop_failed;        /* a stop that must leave the unit failed (notify timeout) */
+    int notify_fd;          /* listening readiness socket, -1 when not waiting */
     slop_u64 start_time_ms;
     slop_u64 restart_at_ms;
     unsigned int restart_attempts;
@@ -100,5 +108,18 @@ int service_find(const struct service_table *table, const char *name);
 int service_order(struct service_table *table, int *order, int max);
 
 const char *service_state_name(enum service_state state);
+
+/* True when the unit has a live process or is being started, stopped or restarted. */
+int service_is_active(const struct service *svc);
+
+/* True when both units have the same execution definition (state, pid and enabled
+ * are deliberately ignored). */
+int service_definition_equal(const struct service *a, const struct service *b);
+
+/* Rebuild argv from exec/args in place; needed after a table is copied. */
+void service_build_argv(struct service *svc);
+
+/* Sort the services by name (used after a single-unit reload). */
+void service_sort(struct service_table *table);
 
 #endif

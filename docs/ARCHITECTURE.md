@@ -174,33 +174,39 @@ Common conventions every component follows. Expanded as components appear.
 - **Component communication:** prefer plain mechanisms: exit codes, pipes, files in
   `/run/slop/`, and later Unix-domain sockets with a documented line-based text protocol.
   No custom binary IPC without a DECISIONS.md entry. *To be specified in Stage 6.*
-- **Services (Stage 3):** one unit per file, `key = value`, under
+- **Services:** one unit per file, `key = value`, under
   `/etc/slop/services/available/<name>.conf`. Every available unit is a definition; a
   symlink in `/etc/slop/services/enabled/<name>.conf` pointing at
   `../available/<name>.conf` selects it for boot. `slopctl enable`/`disable` manage that
   link through PID 1, which validates the target. Keys: `description`, `exec`, repeated
-  `arg`, `type = simple|oneshot|notify` (`notify` is Stage 6 #8), `restart =
-  no|on-failure|always` (`oneshot` accepts only `no`), `restart_delay` (seconds),
-  `stop_timeout` (seconds), `start_timeout` (seconds; oneshot only, default 30,
-  `0` disables), `ready_timeout` (seconds; notify only, default 30; the unit receives
-  `/run/slop/notify/<name>.sock` mode 0600 owned by its uid/gid as `NOTIFY_SOCKET`), `workdir`
+  `arg`, `type = simple|oneshot|notify`, `restart = no|on-failure|always` (`oneshot`
+  accepts only `no`), `restart_delay` (seconds), `stop_timeout` (seconds), `start_timeout`
+  (seconds; oneshot only, default 30, `0` disables), `ready_timeout` (seconds; notify
+  only, default 30, `0` disables; the unit receives `/run/slop/notify/<name>.sock` mode
+  0600 owned by its uid/gid as `NOTIFY_SOCKET` and becomes running after a `READY=1`
+  line; PID 1 also requires the sender's session to be the unit's, D-048), `workdir`
   (absolute path), `user` and `group` (Stage 6 #4; names resolved through the passwd
   database), `console = yes|no|interactive` (`interactive`: the console's tty is the
   service's stdin/stdout/stderr and controlling terminal, output is not journaled;
   simple units only, D-025), `after` and `requires` (space-separated names). `after`
   orders startup; `requires` also gates it.
   PID 1 starts enabled units in topological order, treats a `oneshot` as started when it
-  exits 0, restarts according to policy with exponential backoff, and stops a service's
-  process group with SIGTERM then SIGKILL after `stop_timeout`. Readiness, per-service
-  users and reload are Stage 6 #4/#8 (D-045); socket activation, targets and cgroups
-  remain deferred.
+  exits 0, waits for `notify` readiness up to `ready_timeout`, restarts according to
+  policy with exponential backoff, and stops a service's process group with SIGTERM then
+  SIGKILL after `stop_timeout`. A required unit that ends failed (or a simple unit that
+  exits with `restart = no`) stops its active transitive dependents deepest first and
+  marks them failed; PID 1 keeps running (D-048). Per-service users are Stage 6 #4;
+  socket activation, targets and cgroups remain deferred.
 - **Control protocol:** `/run/slop/control.sock`, Unix stream, mode 0600. One line per
   request (`LIST`, `STATUS NAME`, `START NAME`, `STOP NAME`, `RESTART NAME`,
-  `RELOAD [NAME]`, `ENABLE NAME`, `DISABLE NAME`, `POWEROFF`, `REBOOT`); the response is
-  `OK` plus a body ending in `END`, or `ERR message`. `RELOAD` re-reads the unit files
-  and starts/stops/restarts only what changed; `RELOAD NAME` restricts that to one unit
-  and rejects an unknown or disabled name. It is not a blanket `SIGHUP`. `slopctl` is
-  the client.
+  `RELOAD [NAME]`, `ENABLE NAME [NOW]`, `DISABLE NAME`, `POWEROFF`, `REBOOT`); the
+  response is `OK` plus a body ending in `END`, or `ERR message`. `RELOAD` re-reads the
+  unit files and starts new/newly enabled units, stops removed/newly disabled units,
+  restarts running units whose definition changed and leaves unchanged units alone; its
+  body lists `name<TAB>started|stopped|restarted|unchanged|failed` per unit. `RELOAD NAME`
+  restricts that to one unit and rejects an unknown or disabled name. It is not a blanket
+  `SIGHUP`. `ENABLE NAME NOW` enables and then starts the unit (`slopctl enable --now`
+  sends it). `slopctl` is the client.
 - **Packages:** defined in Stage 8.
 
 ## 7. Filesystem layout (target)
@@ -226,8 +232,8 @@ Common conventions every component follows. Expanded as components appear.
 /run/slop/control.sock  slopinit control socket (0600)
 /run/slop/log.sock      sloplogd ingest socket (0600)
 /run/slop/logq.sock     sloplogd query socket (0600)
-/run/slop/notify/       per-unit readiness sockets (0700 root; each socket 0600,
-                        owned by the unit's uid/gid)
+/run/slop/notify/       per-unit readiness sockets (0711 root, not listable; each
+                        socket 0600, owned by the unit's uid/gid)
 /tmp            tmpfs
 /var/lib/slop/  persistent state (package database, …)
 /var/log/slop/  persistent journal files (0600, Stage 6 #7)
@@ -257,7 +263,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopinit-initramfs-test` | Inspect the Stage 3 archive: entries, modes, device, symlinks | 3 |
 | `make slopinit-nolog-initramfs` / `run-test-slopinit-nolog` | Boot without `sloplogd`: missing-logger restart loop, journal-queue overflow, control socket and `sloplog` failure | 3 |
 | `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
-| `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal | 3 |
+| `make slopinit-test-run` / `sloplog-test` | Host unit tests for units (including notify parsing, definition equality and reload planning) and the journal | 3, 6 |
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
@@ -270,7 +276,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-test` | Boot the slophello image and check the serial result | 1 |
 | `make run-test-libc` | Boot the sloplibc test suite as `/init` in QEMU | 2 |
 | `make run-test-libc-ubsan` | Boot the UBSan trap build of the test suite as `/init` in QEMU | 2 |
-| `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` / `-nolog` | Boot slopinit and check service, journal, poweroff/reboot, signal and no-journal paths | 3 |
+| `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` / `-nolog` | Boot slopinit and check service, notify readiness, reload, required-unit failure, `enable --now`, journal, poweroff/reboot, signal and no-journal paths | 3, 6 |
 | `make run-test-slopsh` | Drive the `run-slopsh` image over the serial console: prompt, commands, Ctrl-C, trap, job control, `slopctl poweroff` | 5 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
 | `make image` | Bootable disk image | 10 |
@@ -331,7 +337,10 @@ compares every runtime/test binary and all nine initramfs archives byte for byte
   unsafe shadow files, writes atomically with `fsync`, drops privileges and runs no
   external command. Login and `slopuser` never become setuid.
 - **Init sockets:** `/run/slop/control.sock`, `/run/slop/log.sock` and
-  `/run/slop/logq.sock` are created mode 0600 under `/run/slop` (0755). `/dev/log` is the
+  `/run/slop/logq.sock` are created mode 0600 under `/run/slop` (0755).
+  `/run/slop/notify/` is root-owned 0711 (traversable, not listable); each readiness
+  socket is 0600 owned by the unit's uid/gid, and PID 1 accepts a `READY=1` message only
+  from a process in that unit's session with matching uid/gid (D-048). `/dev/log` is the
   service-facing datagram socket (Stage 6 #7), owned root:root mode 0666: `sloplogd`
   reads `SCM_CREDENTIALS` with `SO_PASSCRED`, records the kernel-supplied uid/gid and a
   sanitized self-declared ident, rejects records over 4 KiB and rate-limits per uid

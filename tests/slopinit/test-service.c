@@ -1,11 +1,16 @@
 /*
  * Test-only service process for the slopinit QEMU suite. Modes are selected by argv[1]:
- * hello, oneshot, flaky, sleeper, stubborn, orphan, chatter, flood, hang and follow.
+ * hello, oneshot, flaky, sleeper, stubborn, orphan, chatter, flood, hang, follow,
+ * notify-ok, notify-slow, notify-none, notify-spoof and fail-after.
  */
 
+#include <errno.h>
 #include <signal.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -22,6 +27,58 @@ static void sleep_seconds(unsigned int seconds)
     req.tv_nsec = 0;
     while (nanosleep(&req, &req) != 0)
         ;
+}
+
+static void sleep_milliseconds(unsigned int milliseconds)
+{
+    struct timespec req;
+
+    req.tv_sec = (time_t)(milliseconds / 1000U);
+    req.tv_nsec = (long)(milliseconds % 1000U) * 1000000L;
+    while (nanosleep(&req, &req) != 0 && errno == EINTR)
+        ;
+}
+
+static unsigned int parse_seconds(const char *text)
+{
+    unsigned int value = 0;
+
+    while (*text >= '0' && *text <= '9') {
+        value = value * 10U + (unsigned int)(*text - '0');
+        text++;
+    }
+    return value;
+}
+
+static int send_ready(const char *path)
+{
+    struct sockaddr_un addr;
+    socklen_t len;
+    int fd;
+
+    if (path == NULL || path[0] == '\0')
+        return -1;
+    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return -1;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof addr.sun_path) {
+        (void)close(fd);
+        return -1;
+    }
+    (void)strcpy(addr.sun_path, path);
+    len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + strlen(path) + 1);
+    if (connect(fd, (struct sockaddr *)&addr, len) != 0) {
+        (void)close(fd);
+        return -1;
+    }
+    if (write(fd, "READY=1\n", 8) != 8) {
+        (void)close(fd);
+        return -1;
+    }
+    (void)close(fd);
+    return 0;
 }
 
 int main(int argc, char **argv)
@@ -100,6 +157,48 @@ int main(int argc, char **argv)
         }
         say("orphan: parent exiting\n");
         return 0;
+    }
+    if (strcmp(mode, "notify-ok") == 0) {
+        say("notify-ok: starting\n");
+        if (send_ready(getenv("NOTIFY_SOCKET")) == 0)
+            say("notify-ok: ready sent\n");
+        else
+            say("notify-ok: ready failed\n");
+        for (;;)
+            sleep_seconds(3600);
+    }
+    if (strcmp(mode, "notify-slow") == 0) {
+        say("notify-slow: starting\n");
+        sleep_milliseconds(2000);
+        if (send_ready(getenv("NOTIFY_SOCKET")) == 0)
+            say("notify-slow: ready sent\n");
+        else
+            say("notify-slow: ready failed\n");
+        for (;;)
+            sleep_seconds(3600);
+    }
+    if (strcmp(mode, "notify-none") == 0) {
+        say("notify-none: waiting\n");
+        for (;;)
+            sleep_seconds(3600);
+    }
+    if (strcmp(mode, "notify-spoof") == 0) {
+        const char *path = argc > 2 ? argv[2] : NULL;
+
+        sleep_milliseconds(500);
+        if (send_ready(path) == 0)
+            say("notify-spoof: sent\n");
+        else
+            say("notify-spoof: failed\n");
+        return 0;
+    }
+    if (strcmp(mode, "fail-after") == 0) {
+        unsigned int seconds = argc > 2 ? parse_seconds(argv[2]) : 1;
+
+        say("fail-after: running\n");
+        sleep_seconds(seconds);
+        say("fail-after: failing\n");
+        return 1;
     }
     say("test-service: unknown mode\n");
     return 2;
