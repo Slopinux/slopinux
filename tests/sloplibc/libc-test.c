@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/reboot.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "libc-test.h"
@@ -85,9 +86,19 @@ static int userdb_fuzz(const char *directory)
     dir = opendir(directory);
     if (dir == NULL)
         return 1;
-    while ((entry = readdir(dir)) != NULL) {
+    for (;;) {
         int length;
+        struct stat st;
 
+        errno = 0;
+        entry = readdir(dir);
+        if (entry == NULL) {
+            if (errno != 0) {
+                (void)closedir(dir);
+                return 1;
+            }
+            break;
+        }
         if (streq(entry->d_name, ".") || streq(entry->d_name, ".."))
             continue;
         length = snprintf(path, sizeof path, "%s/%s", directory, entry->d_name);
@@ -95,6 +106,8 @@ static int userdb_fuzz(const char *directory)
             (void)closedir(dir);
             return 1;
         }
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+            continue;
         (void)slop_getpwnam_file(path, "alice");
         (void)slop_getgrnam_file(path, "users");
         (void)slop_getspnam_file(path, "alice");

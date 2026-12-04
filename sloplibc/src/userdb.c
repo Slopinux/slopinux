@@ -51,7 +51,8 @@ static struct spwd sp_entry;
  * Read the whole regular file into *slot, NUL-terminated, replacing the previous
  * buffer. At most USERDB_MAX_FILE bytes. Non-regular files fail without blocking.
  */
-static int load_file(const char *path, char **slot, size_t *slot_size)
+static int load_file(const char *path, char **slot, size_t *slot_size,
+                     int trusted)
 {
     int fd;
     struct stat st;
@@ -60,16 +61,20 @@ static int load_file(const char *path, char **slot, size_t *slot_size)
     size_t size = 0;
     int saved;
 
-    free(*slot);
-    *slot = NULL;
-    *slot_size = 0;
-
     if (path == NULL) {
+        free(*slot);
+        *slot = NULL;
+        *slot_size = 0;
         errno = EINVAL;
         return -1;
     }
 
-    fd = open(path, O_RDONLY | O_CLOEXEC);
+    /* Open before freeing: the internal path argument may alias the slot. O_NONBLOCK
+     * keeps a FIFO without a writer from blocking before the regular-file check. */
+    fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    free(*slot);
+    *slot = NULL;
+    *slot_size = 0;
     if (fd < 0)
         return -1;
 
@@ -77,6 +82,11 @@ static int load_file(const char *path, char **slot, size_t *slot_size)
         goto fail;
     if (!S_ISREG(st.st_mode)) {
         errno = S_ISDIR(st.st_mode) ? EISDIR : EINVAL;
+        goto fail;
+    }
+    if (trusted && (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
+                    st.st_nlink != 1)) {
+        errno = EPERM;
         goto fail;
     }
     if (st.st_size > (off_t)USERDB_MAX_FILE) {
@@ -420,7 +430,7 @@ struct passwd *slop_getpwnam_file(const char *path, const char *name)
         errno = EINVAL;
         return NULL;
     }
-    if (load_file(path, &passwd_data, &passwd_size) != 0)
+    if (load_file(path, &passwd_data, &passwd_size, 0) != 0)
         return NULL;
 
     cursor = passwd_data;
@@ -457,7 +467,7 @@ struct passwd *slop_getpwuid_file(const char *path, uid_t uid)
     struct passwd found;
     int have = 0;
 
-    if (load_file(path, &passwd_data, &passwd_size) != 0)
+    if (load_file(path, &passwd_data, &passwd_size, 0) != 0)
         return NULL;
 
     cursor = passwd_data;
@@ -501,7 +511,7 @@ struct group *slop_getgrnam_file(const char *path, const char *name)
         errno = EINVAL;
         return NULL;
     }
-    if (load_file(path, &group_data, &group_size) != 0)
+    if (load_file(path, &group_data, &group_size, 0) != 0)
         return NULL;
 
     cursor = group_data;
@@ -545,7 +555,7 @@ struct group *slop_getgrgid_file(const char *path, gid_t gid)
     struct group found;
     int have = 0;
 
-    if (load_file(path, &group_data, &group_size) != 0)
+    if (load_file(path, &group_data, &group_size, 0) != 0)
         return NULL;
 
     cursor = group_data;
@@ -582,8 +592,8 @@ struct group *slop_getgrgid_file(const char *path, gid_t gid)
     return &gr_entry;
 }
 
-int slop_getgrouplist_file(const char *path, const char *user, gid_t base,
-                           gid_t *list, int max)
+static int grouplist(const char *path, const char *user, gid_t base,
+                     gid_t *list, int max, int trusted)
 {
     char lookup[USERDB_NAME_MAX + 1];
     char *cursor;
@@ -600,7 +610,7 @@ int slop_getgrouplist_file(const char *path, const char *user, gid_t base,
         errno = EINVAL;
         return -1;
     }
-    if (load_file(path, &group_data, &group_size) != 0)
+    if (load_file(path, &group_data, &group_size, trusted) != 0)
         return -1;
 
     list[count++] = base;
@@ -646,6 +656,18 @@ int slop_getgrouplist_file(const char *path, const char *user, gid_t base,
     return count;
 }
 
+int slop_getgrouplist_file(const char *path, const char *user, gid_t base,
+                           gid_t *list, int max)
+{
+    return grouplist(path, user, base, list, max, 0);
+}
+
+int slop_getgrouplist_checked_file(const char *path, const char *user, gid_t base,
+                                   gid_t *list, int max)
+{
+    return grouplist(path, user, base, list, max, 1);
+}
+
 struct spwd *slop_getspnam_file(const char *path, const char *name)
 {
     char lookup[USERDB_NAME_MAX + 1];
@@ -660,7 +682,7 @@ struct spwd *slop_getspnam_file(const char *path, const char *name)
         errno = EINVAL;
         return NULL;
     }
-    if (load_file(path, &shadow_data, &shadow_size) != 0)
+    if (load_file(path, &shadow_data, &shadow_size, 0) != 0)
         return NULL;
 
     cursor = shadow_data;
@@ -715,7 +737,7 @@ struct spwd *getspnam(const char *name)
     return slop_getspnam_file("/etc/shadow", name);
 }
 
-int initgroups(const char *user, gid_t group)
+int slop_initgroups_file(const char *path, const char *user, gid_t group)
 {
     gid_t list[USERDB_MAX_GROUPS];
     int count;
@@ -724,13 +746,14 @@ int initgroups(const char *user, gid_t group)
         errno = EINVAL;
         return -1;
     }
-    count = slop_getgrouplist_file("/etc/group", user, group, list,
-                                   USERDB_MAX_GROUPS);
-    if (count < 0) {
-        if (errno != ENOENT)
-            return -1;
-        list[0] = group;
-        count = 1;
-    }
+    count = slop_getgrouplist_checked_file(path, user, group, list,
+                                           USERDB_MAX_GROUPS);
+    if (count < 0)
+        return -1;
     return setgroups((size_t)count, list);
+}
+
+int initgroups(const char *user, gid_t group)
+{
+    return slop_initgroups_file("/etc/group", user, group);
 }

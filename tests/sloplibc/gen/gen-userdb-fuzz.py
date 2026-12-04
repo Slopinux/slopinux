@@ -17,7 +17,7 @@ import sys
 
 DEFAULT_COUNT = 10000
 DEFAULT_SEED = 0x6A10
-NAMES = ["alice", "bob", "root", "carol", "dave", "user1", "..", ".bad",
+NAMES = ["alice", "bob", "root", "carol", "dave", "user1", "users", "..", ".bad",
          "bad/name", "x" * 300, ""]
 
 

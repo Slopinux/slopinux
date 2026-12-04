@@ -2,6 +2,7 @@
 #define SLOP_SHADOW_H
 
 /*
+ * A database file is limited to 1 MiB and a line to 4 KiB.
  * Shadow password entry (shadow.h). The pointers refer to static storage that the
  * next shadow lookup overwrites; a passwd or group lookup does not invalidate them.
  * Slopinux is single-threaded (D-013).
