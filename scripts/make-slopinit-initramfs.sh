@@ -4,6 +4,13 @@
 # the build host).
 #
 # Usage: make-slopinit-initramfs.sh <bin-dir> <config-dir> <archive> <rootfs-workdir>
+#
+# Optional, for the slopnet network image (Stage 9 #7):
+#   SLOPINIT_EXTRA_BINS  space-separated names of further binaries in <bin-dir> for /bin
+#   SLOPINIT_OVERLAY     a directory whose files are copied over the root (modes: 0755
+#                        for executable files, 0644 for the rest, 0755 directories)
+#   SLOPINIT_KMODS       a directory from scripts/kernel-module.py: its *.ko files and
+#                        load-order go to /lib/modules (D-053)
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -44,6 +51,29 @@ for file in slopinit slopctl sloplogd sloplog slopbox slopsh slopinit-selftest s
         exit 2
     fi
 done
+extra_bins=${SLOPINIT_EXTRA_BINS:-}
+for file in $extra_bins; do
+    case "$file" in
+        */*|.*)
+            echo "make-slopinit-initramfs: bad extra binary name: $file" >&2
+            exit 2
+            ;;
+    esac
+    if [ ! -f "$bin/$file" ]; then
+        echo "make-slopinit-initramfs: missing binary: $bin/$file" >&2
+        exit 2
+    fi
+done
+overlay=${SLOPINIT_OVERLAY:-}
+if [ -n "$overlay" ] && [ ! -d "$overlay" ]; then
+    echo "make-slopinit-initramfs: missing overlay directory: $overlay" >&2
+    exit 2
+fi
+kmods=${SLOPINIT_KMODS:-}
+if [ -n "$kmods" ] && [ ! -f "$kmods/load-order" ]; then
+    echo "make-slopinit-initramfs: missing $kmods/load-order" >&2
+    exit 2
+fi
 if [ ! -d "$config/available" ] || [ ! -d "$config/enabled" ]; then
     echo "make-slopinit-initramfs: missing unit directories under $config" >&2
     exit 2
@@ -63,12 +93,57 @@ for file in slopctl sloplogd sloplog slopbox slopsh slopinit-selftest slopinit-t
     fi
     cp "$bin/$file" "$rootfs/bin/$file"
 done
+for file in $extra_bins; do
+    cp "$bin/$file" "$rootfs/bin/$file"
+done
 cp tests/slopsh/smoke.sl "$rootfs/bin/slopsh-smoke"
 cp tests/slopsh/posix.sl "$rootfs/bin/slopsh-posix"
 for command in cat chmod chown cp date df dmesg echo env find grep head id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch umount uname wc whoami; do
     ln -s slopbox "$rootfs/bin/$command"
 done
 cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"
+if [ -n "$overlay" ]; then
+    # Directories first, then files; links and special files are not allowed.
+    (cd "$overlay" && find . -type d) | while IFS= read -r dir; do
+        mkdir -p "$rootfs/$dir"
+        chmod 0755 "$rootfs/$dir"
+    done
+    (cd "$overlay" && find . ! -type d) | while IFS= read -r file; do
+        if [ ! -f "$overlay/$file" ] || [ -L "$overlay/$file" ]; then
+            echo "make-slopinit-initramfs: overlay entry is not a regular file: $file" >&2
+            exit 2
+        fi
+        cp "$overlay/$file" "$rootfs/$file"
+        if [ -x "$overlay/$file" ]; then
+            chmod 0755 "$rootfs/$file"
+        else
+            chmod 0644 "$rootfs/$file"
+        fi
+    done
+fi
+if [ -n "$kmods" ]; then
+    mkdir -p "$rootfs/lib/modules"
+    chmod 0755 "$rootfs/lib" "$rootfs/lib/modules"
+    while IFS= read -r module; do
+        case "$module" in
+            *.ko) ;;
+            *)
+                echo "make-slopinit-initramfs: bad load-order entry: $module" >&2
+                exit 2
+                ;;
+        esac
+        case "$module" in
+            */*|.*)
+                echo "make-slopinit-initramfs: bad load-order entry: $module" >&2
+                exit 2
+                ;;
+        esac
+        cp "$kmods/$module" "$rootfs/lib/modules/$module"
+        chmod 0644 "$rootfs/lib/modules/$module"
+    done <"$kmods/load-order"
+    cp "$kmods/load-order" "$rootfs/lib/modules/load-order"
+    chmod 0644 "$rootfs/lib/modules/load-order"
+fi
 
 mode=${SLOPINIT_SELFTEST_MODE:-}
 if [ -n "$mode" ]; then

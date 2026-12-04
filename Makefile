@@ -246,6 +246,14 @@ SLOPINIT_NOLOG_CONFIG := config/slop/services-nolog
 SLOPSH_INITRAMFS     := $(BUILD)/slopsh-initramfs.cpio
 ROOTFS_SLOPSH        := $(BUILD)/rootfs-slopsh
 SLOPSH_CONFIG        := config/slop/services-shell
+# Stage 9 #7: slopinit with slopnet, a virtio card driver from KERNEL's own modules
+# (D-053) and the network selftest.
+SLOPNET_INITRAMFS    := $(BUILD)/slopnet-initramfs.cpio
+ROOTFS_SLOPNET       := $(BUILD)/rootfs-slopnet
+SLOPNET_CONFIG       := config/slop/services-net
+SLOPNET_GUEST        := tests/slopnet/guest
+NET_MODULES          := virtio_net
+NET_KMODS            := $(BUILD)/kmods-net
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
@@ -261,12 +269,13 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
-        slopinit-nolog-initramfs slopsh-initramfs \
+        slopinit-nolog-initramfs slopsh-initramfs slopnet-initramfs \
         slopinit-test-run sloplog-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
         repro-check run run-slophello run-slopsh run-test run-test-libc run-test-libc-ubsan \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
-        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-tests \
+        run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-slopnet \
+        run-tests \
         run-qemu-test \
         math-consts-check clean
 
@@ -885,6 +894,28 @@ $(SLOPSH_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPSH_CONFIG) $@ $(ROOTFS_SLOPSH)
 
+slopnet-initramfs: $(SLOPNET_INITRAMFS)
+
+# The modules must come from the kernel that boots the image; a new KERNEL path or a
+# rebuilt kernel file rebuilds them.
+$(NET_KMODS)/load-order: scripts/kernel-module.py scripts/kernel-version.py \
+                         $(wildcard $(KERNEL))
+	@$(BUILD_STEP) $(LOGS)/kmods-net.log \
+	    $(PYTHON) scripts/kernel-module.py "$(KERNEL)" $(NET_KMODS) $(NET_MODULES)
+
+$(SLOPNET_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                      $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
+                      $(SLOPINIT_SELFTEST_AUDIT) $(SLOPINIT_SERVICE_AUDIT) $(SLOPNET_AUDIT) \
+                      $(NET_KMODS)/load-order scripts/make-slopinit-initramfs.sh \
+                      scripts/mkcpio.py $(wildcard $(SLOPNET_CONFIG)/available/*.conf) \
+                      $(wildcard $(SLOPNET_CONFIG)/enabled/*.conf) \
+                      $(shell find $(SLOPNET_GUEST) -type f 2>/dev/null)
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopnet.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_EXTRA_BINS=slopnet SLOPINIT_OVERLAY=$(SLOPNET_GUEST) \
+	    SLOPINIT_KMODS=$(NET_KMODS) \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPNET_CONFIG) $@ $(ROOTFS_SLOPNET)
+
 $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test-ubsan.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
@@ -960,6 +991,11 @@ run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
+# QEMU user networking with a virtio card; the runner serves TCP on the host side.
+run-test-slopnet: $(SLOPNET_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPNET_INITRAMFS)" \
+	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/slopnet-qemu-test.py
+
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:
 	@$(MAKE) --no-print-directory run-test
@@ -971,6 +1007,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-sigint
 	@$(MAKE) --no-print-directory run-test-slopinit-nolog
 	@$(MAKE) --no-print-directory run-test-slopsh
+	@$(MAKE) --no-print-directory run-test-slopnet
 
 # ---------------------------------------------------------------------------
 # Tests

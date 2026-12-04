@@ -1553,3 +1553,29 @@ one and mark the old one `Superseded by D-NNN`.
   it, so it is not mistaken for a native run.
 - **Follow-up:** porting `scripts/dev-container/` to `main` (with targets that match
   `main`'s Makefile) would make this setup reproducible for every agent.
+
+## D-053 — Network card drivers in test images come from the kernel's own modules
+
+- **Date:** 2026-12-05 · **Status:** in use for the Stage 9 QEMU network test.
+- **Problem:** the Stage 9 QEMU suite needs a network card. The Arch kernel used for
+  `make run-tests` builds `virtio` and `virtio_pci` in, but `virtio_net` (with
+  `failover` and `net_failover`) and `e1000` are loadable modules. A Slopinux image
+  had no way to load a module.
+- **Options:** require a kernel with the drivers built in (a custom kernel build, a
+  large download and new build dependency); use QEMU's e1000 (still a module here);
+  load the matching modules from the kernel package at boot.
+- **Choice:** load modules. sloplibc wraps `finit_module(2)`; `slopbox insmod FILE
+  [PARAM...]` loads one file. At build time `scripts/kernel-module.py` reads the
+  release from KERNEL's boot header, takes `virtio_net` and its dependencies from that
+  release's `modules.dep` under `/usr/lib/modules`, decompresses them (zstd needs
+  Python 3.14's `compression.zstd`; xz and gzip use the standard library) and checks
+  that each is an x86_64 ELF relocatable file. The image's `modules` oneshot loads
+  them in `load-order`, before the `network` unit.
+- **Why:** kernel modules are part of the Linux kernel, the one pre-existing component
+  a Slopinux image may contain (AGENTS.md §3); they are copied, not built or changed.
+  The modules must match the booting kernel exactly, which a lookup by its release
+  guarantees; the kernel itself refuses a mismatched one.
+- **Consequences:** the network image is not reproducible across kernels, only for one
+  kernel. `make check` does not build it (it needs the kernel's module tree);
+  `make run-tests` does. No module autoloading (no udev, no `modprobe`): an image
+  lists the modules it needs.

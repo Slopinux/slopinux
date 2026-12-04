@@ -30,6 +30,11 @@ BANNER_PREFIX=${BANNER_PREFIX:-}
 BANNER_WHOLE=${BANNER_WHOLE:-0}
 FAIL_PATTERN=${FAIL_PATTERN:-}
 EXPECT=${EXPECT:-poweroff}
+# QEMU_NET: network options for test mode, split into words, e.g.
+# "-nic user,model=virtio-net-pci" (Stage 9 #7); empty keeps QEMU's default.
+# APPEND_EXTRA: words added to the kernel command line in test mode.
+QEMU_NET=${QEMU_NET:-}
+APPEND_EXTRA=${APPEND_EXTRA:-}
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 log="$BUILD/logs/qemu-$mode-$stamp.log"
@@ -115,13 +120,15 @@ elif ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
     result=FAIL
     reason="qemu-system-x86_64 not found"
 else
+    # shellcheck disable=SC2086
     timeout "$TIMEOUT" qemu-system-x86_64 \
         -kernel "$KERNEL" \
         -initrd "$INITRAMFS" \
         -nographic \
         -no-reboot \
         -m 256 \
-        -append "console=ttyS0 panic=1" >"$log" 2>&1
+        $QEMU_NET \
+        -append "console=ttyS0 panic=1${APPEND_EXTRA:+ $APPEND_EXTRA}" >"$log" 2>&1
     qemu_status=$?
 
     if [ "$BANNER_WHOLE" = 1 ]; then
@@ -182,6 +189,8 @@ fi
     echo "kernel: $KERNEL"
     echo "kernel version: $kernel_version"
     echo "initramfs: $INITRAMFS"
+    [ -n "$QEMU_NET" ] && echo "network: $QEMU_NET"
+    [ -n "$APPEND_EXTRA" ] && echo "extra kernel arguments: $APPEND_EXTRA"
     echo "expected banner: ${BANNER_PREFIX}${BANNER}"
     echo "banner whole line: $BANNER_WHOLE"
     echo "expected outcome: $EXPECT"
