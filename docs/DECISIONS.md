@@ -1062,6 +1062,9 @@ one and mark the old one `Superseded by D-NNN`.
     while the CHLD action runs is discarded: the action's own commands would
     otherwise queue it again forever. Each child of the shell outside the action
     still runs the action once (an external `printf` in a script is such a child).
+    Since the action's foreground commands are reaped before it returns, the shell
+    checks its job table before and after the action: if a background job ended or
+    stopped meanwhile, the action runs once more instead of losing that SIGCHLD.
   - **`trap '' SIG` uses `SIG_IGN`**, so started commands inherit it, as POSIX
     requires. This needs a real disposition change, so sloplibc gained `sigaction`,
     **limited to `SIG_DFL` and `SIG_IGN`**: a function handler or `sa_flags` is

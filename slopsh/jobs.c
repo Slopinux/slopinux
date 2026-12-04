@@ -217,6 +217,8 @@ static void record(struct sh_job *job, pid_t pid, int status)
     }
 }
 
+static unsigned long changes;          /* status changes collected by poll_jobs() */
+
 /* Collects every status change of the jobs' processes without blocking. */
 static void poll_jobs(void)
 {
@@ -232,6 +234,7 @@ static void poll_jobs(void)
             } while (result < 0 && errno == EINTR);
             if (result == process->pid) {
                 record(job, result, status);
+                changes++;
             } else if (result < 0 && errno == ECHILD) {
                 process->state = DONE;  /* not ours any more: nothing to report */
                 process->status = 0;
@@ -486,6 +489,12 @@ struct sh_job *sh_job_reserve(const char *text, const char *end)
     if (job == NULL)
         (void)fprintf(stderr, "slopsh: cannot record a job: %s\n", strerror(ENOMEM));
     return job;
+}
+
+unsigned long sh_jobs_poll(void)
+{
+    poll_jobs();
+    return changes;
 }
 
 void sh_job_discard(struct sh_job *job)

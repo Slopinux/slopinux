@@ -256,6 +256,8 @@ int sh_wait_foreground(struct sh_state *shell, const pid_t *pids, size_t count, 
 struct sh_job;
 struct sh_job *sh_job_reserve(const char *text, const char *end);
 void sh_job_discard(struct sh_job *job);
+/* Collects background job status changes; returns how many there have been so far. */
+unsigned long sh_jobs_poll(void);
 void sh_job_started(struct sh_state *shell, struct sh_job *job, pid_t pid, pid_t pgid);
 void sh_jobs_notify(struct sh_state *shell);
 int sh_jobs(struct sh_state *shell, char **argv);

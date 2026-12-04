@@ -268,13 +268,19 @@ void sh_signals_run_traps(struct sh_state *shell)
             continue;
         }
         strcpy(copy, action);
+        unsigned long jobs_before = signum == SIGCHLD ? sh_jobs_poll() : 0;
         run_action(shell, copy);
         free(copy);
         if (signum == SIGCHLD) {
             /* Children of the action itself raise SIGCHLD again; acting on that
-             * would run the action forever (PR #28 review). */
+             * would run the action forever (PR #28 review). Discard it, but run the
+             * action once more if a background job changed state meanwhile: the
+             * action's own foreground commands are reaped by now, so only the
+             * shell's jobs can still have one to report. */
             (void)sh_signals_read();
             pending &= ~bit(SIGCHLD);
+            if (sh_jobs_poll() != jobs_before)
+                pending |= bit(SIGCHLD);
         }
     }
 }

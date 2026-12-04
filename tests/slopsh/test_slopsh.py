@@ -1376,6 +1376,15 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.command("trap 'cat </dev/null; printf c' CHLD; (exit 0); (exit 0); : ",
                      output=b"cc")
 
+    def test_trap_chld_job_ending_during_the_action_runs_it_again(self):
+        # The first action ends the background cat and waits for it, so the job's
+        # SIGCHLD arrives while the action runs. It must not be discarded with the
+        # action's own: the action runs a second time.
+        self.fifo()
+        self.command("cat fifo >/dev/null & p=$!; n=; "
+                     "trap 'n=x$n; case $n in x) : >fifo; wait $p;; esac' CHLD; (exit 0); "
+                     "case $n in xx) printf ok;; *) printf %s $n;; esac", output=b"ok")
+
     def test_job_table_limit_and_many_job_operands(self):
         # Hold every job on a pipe the test closes, so none ends early.
         read_end, write_end = os.pipe()

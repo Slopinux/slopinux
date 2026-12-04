@@ -263,7 +263,8 @@ fi
   ignored when a script started cannot be trapped or reset, except SIGCHLD, which
   Slopsh always resets so it can wait for its commands; `trap '' CHLD` is recorded
   but does not ignore SIGCHLD. A CHLD action runs once for each child of the shell,
-  not for the children of the action itself.
+  not for the children of the action itself; a background job that ends or stops
+  while the action runs makes it run once more.
 - At most 1,024 unfinished jobs: beyond that `&` prints
   `slopsh: too many unfinished jobs (1024)`, fails with status 1 and starts nothing.
 - **An interactive shell** ignores SIGTERM and SIGQUIT (and SIGTSTP, SIGTTIN,
@@ -493,7 +494,7 @@ gained `sigaction` (SIG_DFL/SIG_IGN only), `getpgrp`, `tcgetpgrp`/`tcsetpgrp`,
 `tcgetattr`/`tcsetattr` and `ENOTTY`. See
 [D-030](DECISIONS.md#d-030--slopsh-signals-traps-and-job-control-without-signal-handlers).
 
-`make slopsh-test` has 82 host tests; the 15 new ones cover background lists
+`make slopsh-test` has 83 host tests; the 16 new ones cover background lists
 (`&&`/`||`/`!` in them, in loops and groups, `$!`, `wait` statuses), `/dev/null`
 input and ignored SIGINT/SIGQUIT for background jobs in scripts, `wait` and `jobs`
 errors and job specs, traps between commands (in loops and functions, `$?` around
@@ -501,7 +502,8 @@ the action, an action resetting itself or calling `exit`), EXIT traps (with `exi
 in subshells), ignoring and resetting, listing with quoting, signals ignored on
 entry, `trap` errors, and `wait` interrupted by a trapped signal; after the PR
 #28 review also `trap '' CHLD` and a SIGCHLD ignored on entry (statuses and `wait`
-still work), a CHLD action that runs a command (runs once), the 1,024-job limit and
+still work), a CHLD action that runs a command (runs once), a background job ending
+while the CHLD action runs (the action runs again), the 1,024-job limit and
 `jobs` with 70 operands, each failing before its fix. On a host
 pseudo-terminal that is the shell's controlling terminal: Ctrl-C at the prompt and
 at a continuation prompt, Ctrl-C ending a foreground command (the rest of the line
