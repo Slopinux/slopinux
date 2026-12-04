@@ -1181,3 +1181,40 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** until PR 3 lands, `set` with an option is a usage error (status 2),
   documented as unfinished in SLOPSH.md and STATUS.md. Technical choices inside each
   PR (such as how `read` splits fields without `IFS`, D-027) get their own entries.
+
+## D-034 — Prefix assignments, `readonly`, `exec` and `command` in Slopsh
+
+- **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 1 of D-033).
+- **Problem:** XCU 2.9.1 leaves open whether prefix assignments to a function
+  persist or are exported, and how they combine with `local`; `readonly` needs a
+  place in a variable model that keeps shell variables in a list and exported
+  ones only in `environ`; `exec` and `command` change descriptors and the lookup
+  order that the evaluator owns.
+- **Choices:**
+  - *Prefix assignments* are expanded after the redirections (XCU order). For a
+    program they are set in the forked child just before `execve`, so the shell
+    never changes; for a function or regular builtin they are saved in a frame
+    like `local`'s, set exported, and restored afterwards (as bash does); for a
+    special builtin they stay in the shell. Reusing the `local` save/restore code
+    keeps one mechanism for every temporary variable.
+  - *`readonly`* is a separate list of names, so a name can be readonly while
+    unset. `sh_setvar`/`sh_unsetvar` refuse readonly names; only restoring a saved
+    frame bypasses the check and drops the mark (the readonly variable was the
+    temporary one). Prefix assignments are checked by their literal names before
+    anything runs, so a readonly error never starts a program or forks.
+  - *Assigning a readonly variable* ends a non-interactive shell (XCU 2.8.1); other
+    builtin failures on readonly names keep the existing Phase 1 deviation (status
+    1 or 2, script continues). Ending the script protects whatever relied on the
+    value; a builtin's failure is visible in `$?`.
+  - *`exec` with a command* runs through the same temporary path as a regular
+    builtin: redirections saved and assignments framed. On success the backups
+    (close-on-exec) vanish with the shell; on failure an interactive shell gets its
+    descriptors, variables and signal mask back. `exec` without a command applies
+    redirections without saving them.
+  - *`command`* is resolved in the evaluator, not as a builtin body, because it
+    re-enters the lookup (skipping functions, demoting special builtins) and must
+    still honour prefix assignments and redirections. `-v`/`-V` share a
+    `sh_find_program` that mirrors the `execve` search without executing.
+- **Consequences:** `export NAME` of an unset readonly name is an error (no
+  exported-but-unset variables). The `set` options of D-033 PR 3 will add `-a`
+  (allexport) on top of `sh_setvar`.
