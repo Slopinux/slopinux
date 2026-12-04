@@ -2,10 +2,11 @@
 
 Slopsh is the native shell for Slopinux. `make slopsh` builds and audits
 `build/bin/slopsh`. The slopinit images install it as `/bin/slopsh` and set
-`SHELL` to that path. `make run` still runs the system self-tests; `make run-slopsh`
-boots an image whose `shell` unit puts a Slopsh prompt on the console (D-025), with
+`SHELL` to that path. `make run` (also `make run-slopsh`) boots an image whose
+`shell` unit puts a Slopsh prompt on the console (D-025, D-043), with
 job control: Ctrl-C ends the running command, Ctrl-Z stops it, and the shell keeps
-running (D-030); `slopctl poweroff` ends the VM.
+running (D-030); `slopctl poweroff` ends the VM. The system self-test images run
+through `make run-tests`.
 
 Stage 5 covers Phases 1, 2 and 5 (Unix shell and interactive editing); Phases 3, 4
 and 6 (typed scripting, structured pipelines, Slopbox structured output) are Stage 11
@@ -1253,3 +1254,16 @@ suites run these tests.
 The 2026-12-04 host benchmark (warm median of 60): 166,432-byte ELF, 0.231 ms
 startup, 0.472 ms for one Slopbox command, 2.507 ms for the 1,000-line script,
 12.658 ms for the 4.25 MB `cat | wc` pipeline, and 200 KiB RSS.
+
+### Default boot and serial acceptance (Stage 5 #11, D-043)
+
+`make run` boots the interactive image. `make run-test-slopsh` launches the same
+target and types the Stage 5 acceptance session: a redirected pipeline whose
+output is read back from the file, a sorted glob, a multiline function with an
+expanding here-document, history recall, job control, Ctrl-C and
+`slopctl poweroff`. The test verifies a clean exit and checks the serial log
+for kernel panic. All 49 console checks passed on 2026-12-04.
+
+The closing benchmark (host warm median of 60): 166,432-byte ELF, 0.268 ms
+startup, 0.449 ms for one Slopbox command, 2.327 ms for the 1,000-line script,
+12.171 ms for the 4.25 MB `cat | wc` pipeline, and 204 KiB RSS.

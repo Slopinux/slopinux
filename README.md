@@ -15,20 +15,19 @@ and documentation.
 
 ## Status
 
-**Stages 1–4 are implemented and tested; Stage 5 — Slopsh — is in progress.** sloplibc has startup code, syscall
+**Stages 1–5 are implemented and tested.** sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopinit, `slopctl`, the journal
 (`sloplogd`, `sloplog`), `slopbox` and `slopsh`. `make run` boots slopinit as PID 1 in
-QEMU and runs its self-test: it mounts `/proc`,
+QEMU and opens the Slopsh prompt on the serial console. slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
 `slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot` and
 `sloplog [-u NAME] [-n N] [-f]`. `slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
 uname date env id whoami find grep sort ps kill df mount umount dmesg`) in one audited
-multi-call binary. [Slopsh](docs/SLOPSH.md) runs foreground commands, simple scripts,
-text pipelines and ordered redirections, with an interactive prompt; `make run-slopsh`
-boots straight to that prompt. See
+multi-call binary. [Slopsh](docs/SLOPSH.md) runs scripts, text pipelines and ordered
+redirections, with job control and an editor with history and completion. See
 [`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
 
 ## Building and running
@@ -44,13 +43,13 @@ make check       # host tests (incl. debug allocator, UBSan traps, slopinit unit
                  # sloplogd, slopbox, slopsh), static analysis, initramfs contents,
                  # audit, reproducibility
 make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
-make run         # boot the Stage 3 self-test image in QEMU (serial console)
-make run-slopsh  # boot slopinit with an interactive Slopsh prompt on the console;
-                 # quit with `slopctl poweroff` (or Ctrl-A X)
+make run         # boot to the Slopsh prompt in QEMU; quit with `slopctl poweroff` or Ctrl-A X
+make run-slopsh  # alias for make run
 make slopbox-test        # host tests for the slopbox commands
 make slopbox-guard-test  # unit test for the rm path guard
 make slopsh-test         # shell syntax, Slopbox integration, and PTY tests
 make slopsh-bench        # shell startup, script and RSS measurements
+make run-test-slopsh     # run the Stage 5 acceptance session against make run
 make run-test-slopinit   # boot slopinit, test services, journal, utilities and shell
 make run-tests   # every QEMU suite (slophello, libc and its UBSan build, slopinit
                  # poweroff/reboot/signals/no journal, the Slopsh console session)

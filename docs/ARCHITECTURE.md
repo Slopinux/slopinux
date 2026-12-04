@@ -31,7 +31,7 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
 Sequence: firmware → bootloader → kernel → `/init` (PID 1, slopinit) → mount `/proc` `/sys`
 `/dev` `/run` `/tmp` → open `/dev/console` and set the environment → start enabled units in
 `after`/`requires` order → sloplogd receives service output → Slopsh or login. Today
-`make run` boots the self-test image, and `make run-slopsh` boots an image whose `shell`
+`make run` (also `make run-slopsh`) boots an image whose `shell`
 unit (`console = interactive`, D-025) gives a Slopsh prompt on the console; login comes
 in Stage 6.
 `slopctl` controls services and shutdown at runtime; `sloplog` queries the volatile
@@ -242,8 +242,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
 | `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` | Host tests for the journal forwarder, the newc writer and the QEMU runner (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
-| `make run` | Boot the Stage 3 self-test image in QEMU interactively | 3 |
-| `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
+| `make run` / `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
 | `make run-slophello` | Boot the Stage 1 image interactively | 1 |
 | `make run-test` | Boot the slophello image and check the serial result | 1 |
 | `make run-test-libc` | Boot the sloplibc test suite as `/init` in QEMU | 2 |
@@ -332,7 +331,7 @@ tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/
              for the self-test images, services-nolog/ without sloplogd,
-             services-shell/ for make run-slopsh)
+              services-shell/ for make run)
 assets/      project artwork (logo SVGs and the avatar PNG); never part of an image
 build/       all build output (ignored)
 ```
