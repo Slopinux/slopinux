@@ -5,8 +5,9 @@
  * first boot /persist/marker is absent: the program creates it, syncs and powers off.
  * On the second boot the marker must contain the exact bytes written by the first boot.
  *
- * The program only runs as PID 1 inside QEMU. It refuses to run anywhere else so an
- * accidental host invocation cannot write to the host's /persist.
+ * The program refuses to run unless it is PID 1. This is a guard against an accidental
+ * host invocation, not a security boundary: a process in a PID namespace can also be
+ * PID 1, so the QEMU test runner is the actual place that keeps it off the host's root.
  */
 
 #include <errno.h>

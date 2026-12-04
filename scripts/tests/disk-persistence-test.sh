@@ -15,6 +15,20 @@ esac
 KERNEL=${KERNEL:-}
 PYTHON=${PYTHON-python3}
 IMAGE=${IMAGE:-$BUILD/stage6-disk.img}
+case "$IMAGE" in
+    /*) ;;
+    *) IMAGE="$root/$IMAGE" ;;
+esac
+build_dir=$(realpath -m "$root/build")
+image_abs=$(realpath -m "$IMAGE")
+case "$image_abs" in
+    "$build_dir"/?*) ;;
+    *)
+        echo "disk-persistence-test: image must be under $build_dir: '$IMAGE'" >&2
+        exit 2
+        ;;
+esac
+IMAGE=$image_abs
 TIMEOUT=${TIMEOUT:-60}
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -35,6 +49,9 @@ powerdown2=0
 fail1=0
 fail2=0
 kernel_version=unknown
+image_hash=unavailable
+mke2fs_version=unavailable
+qemu_version=unavailable
 
 KERNEL_HINT="set KERNEL=/path/to/vmlinuz, e.g. make run-tests KERNEL=/boot/vmlinuz-linux"
 
@@ -52,6 +69,11 @@ else
     else
         kernel_version="unknown ($v)"
     fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        image_hash=$(sha256sum "$IMAGE" | awk '{print $1}')
+    fi
+    mke2fs_version=$(mke2fs -V 2>&1 | sed -n '1p')
+    qemu_version=$(qemu-system-x86_64 --version 2>/dev/null | sed -n '1p')
 
     run_boot() {
         label=$1
@@ -135,6 +157,9 @@ fi
     echo "kernel: $KERNEL"
     echo "kernel version: $kernel_version"
     echo "image: $IMAGE"
+    echo "image sha256: $image_hash"
+    echo "mke2fs: $mke2fs_version"
+    echo "qemu: $qemu_version"
     echo "timeout: ${TIMEOUT}s"
     echo "boot 1 qemu exit: $qemu1"
     echo "boot 1 phase markers: $phase1"

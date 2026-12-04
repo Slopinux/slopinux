@@ -1562,12 +1562,14 @@ one and mark the old one `Superseded by D-NNN`.
   enters a runtime binary.
 - **Evidence:** `make run-test-stage6-disk KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`
   PASS 2026-12-04, report
-  `build/reports/stage6-disk-20261204T210452Z-1049800.txt`; phase 1 wrote the marker,
-  phase 2 verified it, both boots powered down with no panic. A manual two-build
-  comparison of the image was byte-identical.
-- **Consequences:** `mke2fs`, `fakeroot` and `truncate` join `docs/DEPENDENCIES.md` as
-  build-time tools. The probe image is 64 MiB and has no journal; the real root image
-  for users and the journal will be larger and will be built by the same script in a
-  later Stage 6 item. The disk image is not yet part of `repro-check`; that is part of
-  the real-root-image work. The initramfs remains the development/test image until the
-  disk root carries slopinit and the tools.
+  `build/reports/stage6-disk-20261204T212955Z-1124686.txt`; phase 1 wrote the marker,
+  phase 2 verified it, both boots powered down with no panic. The reported image SHA-256
+  is `5b76c597b29c32a5efef6d283f42c882d47420704235b7611219134314047f4b`; QEMU 11.1.4 and
+  mke2fs 1.47.4. `repro-check` builds the probe binary and the image twice and compares
+  both byte for byte.
+- **Consequences:** `mke2fs`, `fakeroot`, `truncate`, `awk` and `sha256sum` join
+  `docs/DEPENDENCIES.md` as build-time tools. The probe image is 64 MiB and has no
+  journal; the real root image for users and the journal will be larger and will be
+  built by the same script in a later Stage 6 item. The disk image is part of
+  `repro-check`; the initramfs remains the development/test image until the disk root
+  carries slopinit and the tools.

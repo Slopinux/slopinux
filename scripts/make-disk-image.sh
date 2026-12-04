@@ -8,6 +8,10 @@
 # fakeroot, so the build does not need root; mke2fs copies that metadata into the image.
 set -eu
 
+# A direct invocation must produce the same image as the Makefile target.
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
+export SOURCE_DATE_EPOCH
+
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root" || exit 1
 

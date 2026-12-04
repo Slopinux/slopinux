@@ -111,7 +111,7 @@ report qemu-system-x86_64 yes "Stage 1 boot tests" || true
 report cpio     yes "analyze-test tree copy"       || true
 report mke2fs   yes "Stage 6 disk images"          || true
 report fakeroot yes "Stage 6 /dev/console in disk images" || true
-check_group "shell utilities" env grep timeout find sort cmp sed tee date cp chmod head realpath truncate || true
+check_group "shell utilities" env grep timeout find sort cmp sed tee date cp chmod head realpath truncate awk mknod sha256sum || true
 check_static_file crt1.o              || true
 check_static_file libgcc.a            || true
 check_static_file libc.a              || true
