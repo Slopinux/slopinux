@@ -120,6 +120,7 @@ int sh_call_function(struct sh_state *shell, struct sh_function *function, char 
     struct sh_source *source = function->source;
     struct sh_source *caller_source = sh_current_source;
     char **caller_positionals = shell->positionals;
+    char **caller_block = shell->positional_block;
     size_t caller_count = shell->positional_count;
     unsigned caller_loops = shell->loop_depth;
     struct sh_local_frame frame = {shell->frame, NULL};
@@ -127,6 +128,7 @@ int sh_call_function(struct sh_state *shell, struct sh_function *function, char 
     sh_source_hold(source);
     sh_current_source = source;
     shell->positionals = arguments;
+    shell->positional_block = NULL;
     shell->positional_count = count;
     shell->loop_depth = 0;
     shell->frame = &frame;
@@ -140,6 +142,8 @@ int sh_call_function(struct sh_state *shell, struct sh_function *function, char 
     shell->frame = frame.outer;
     sh_restore_variables(shell, &frame);
     shell->loop_depth = caller_loops;
+    free(shell->positional_block);     /* from a `set` in the body */
+    shell->positional_block = caller_block;
     shell->positional_count = caller_count;
     shell->positionals = caller_positionals;
     shell->returning = 0;

@@ -55,6 +55,7 @@
 #define SLOP_SYS_chmod      90L
 #define SLOP_SYS_umask      95L
 #define SLOP_SYS_chown      92L
+#define SLOP_SYS_times      100L
 #define SLOP_SYS_getuid     102L
 #define SLOP_SYS_syslog     103L
 #define SLOP_SYS_getgid     104L

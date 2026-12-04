@@ -14,6 +14,7 @@ enum {
     SH_PARSE_DEPTH_MAX = 100,          /* nested compound commands */
     SH_CALL_DEPTH_MAX = 256,           /* nested function calls */
     SH_EXEC_DEPTH_MAX = 1000,          /* compound commands and calls being run */
+    SH_DOT_DEPTH_MAX = 64,             /* nested `.` files (each holds a descriptor) */
     SH_FD_MAX = 9
 };
 
@@ -40,6 +41,9 @@ struct sh_state {
     const char *name;                  /* $0 */
     char **positionals;                /* $1 onward */
     size_t positional_count;
+    char **positional_block;           /* set by `set`; freed when replaced or the
+                                        * function call that made it returns */
+    unsigned dot_depth;                /* `.` files being read */
     int pid;
     pid_t last_background;             /* $!, 0 before the first `&` */
     int status;
@@ -178,6 +182,29 @@ enum sh_fd_restore {
     SH_FDS_RESTORED, SH_FDS_CLEANUP_ERROR, SH_FDS_STANDARD_LOST
 };
 
+/* Reading commands (input.c): a script, `-c` text, the prompt or a `.` file. */
+struct sh_input {
+    struct sh_state *shell;
+    const char *text;                  /* `-c` text, or NULL to read fd */
+    const char *label;                 /* for diagnostics */
+    int fd;
+    int top_level;                     /* the shell's own input: prompts, Ctrl-C */
+    int set_status;                    /* a command ran or an error set $? */
+    unsigned char buffer[4096];
+    size_t position;
+    size_t length;
+};
+int sh_run_input(struct sh_input *input, struct sh_state *shell);
+
+/* `set`, `shift`, `eval`, `.` and `times` (script.c) */
+int sh_set(struct sh_state *shell, char **argv);
+int sh_shift(struct sh_state *shell, char **argv);
+int sh_eval(struct sh_state *shell, char **argv);
+int sh_dot(struct sh_state *shell, char **argv);
+int sh_times(char **argv);
+/* A syntax error in `eval` or `.` ends a non-interactive shell, as at top level. */
+int sh_syntax_error_status(struct sh_state *shell);
+
 /* Lexing and expansion (word.c, glob.c, subst.c) */
 int sh_name_start(char c);
 int sh_name_char(char c);
@@ -221,6 +248,8 @@ int sh_readonly_error(const char *name);
 int sh_restore_variable(struct sh_state *shell, const char *name, const char *value,
                         int exported);
 int sh_readonly(struct sh_state *shell, char **argv);
+/* `set` without operands: every variable, sorted, as NAME='VALUE'. */
+int sh_list_variables(const struct sh_state *shell);
 /* Writes `text` in single quotes so the shell can read it back; -1 on error. */
 int sh_print_quoted(const char *text);
 void sh_freevars(struct sh_state *shell);
@@ -244,6 +273,8 @@ int sh_execute_pipeline(struct sh_state *shell, const struct sh_pipeline *pipeli
 enum sh_builtin_kind { SH_NOT_BUILTIN, SH_REGULAR_BUILTIN, SH_SPECIAL_BUILTIN };
 enum sh_builtin_kind sh_builtin_kind(const char *name);
 int sh_builtin(struct sh_state *shell, char **argv, int *status);
+/* A decimal operand argv[1] in [minimum, maximum], `fallback` if absent; -1 if invalid. */
+long sh_operand(char **argv, long fallback, long minimum, long maximum);
 /* `command -v` and `command -V` (command.c) */
 int sh_describe(struct sh_state *shell, char **names, int verbose, const char *path);
 /* `test` and `[` (test.c): 0 true, 1 false, 2 usage error. */
@@ -298,7 +329,8 @@ int sh_wait_builtin(struct sh_state *shell, char **argv);
 
 /* Processes and descriptors (process.c, redirect.c, terminal.c) */
 int sh_exec(char **argv, const char *path);
-int sh_find_program(const char *name, const char *path, char *file, size_t size);
+/* PATH search without executing: a regular file `access`ible with `mode`. */
+int sh_find_file(const char *name, const char *path, int mode, char *file, size_t size);
 int sh_wait(pid_t pid);
 int sh_pipe(int pipefd[2]);
 int sh_close(int fd);

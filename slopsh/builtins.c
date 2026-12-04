@@ -55,8 +55,7 @@ static int variables(struct sh_state *shell, char **argv)
     return 0;
 }
 
-/* Parses an optional decimal operand in [minimum, maximum]; -1 if invalid. */
-static long operand(char **argv, long fallback, long minimum, long maximum)
+long sh_operand(char **argv, long fallback, long minimum, long maximum)
 {
     if (argv[1] == NULL)
         return fallback;
@@ -75,7 +74,7 @@ static long operand(char **argv, long fallback, long minimum, long maximum)
 
 static int shell_exit(struct sh_state *shell, char **argv)
 {
-    long status = operand(argv, shell->status, 0, 255);
+    long status = sh_operand(argv, shell->status, 0, 255);
     if (status < 0) {
         (void)fputs("slopsh: usage: exit [0..255]\n", stderr);
         if (!shell->interactive)
@@ -88,11 +87,11 @@ static int shell_exit(struct sh_state *shell, char **argv)
 
 static int shell_return(struct sh_state *shell, char **argv)
 {
-    if (shell->frame == NULL) {
-        (void)fputs("slopsh: return: not in a function\n", stderr);
+    if (shell->frame == NULL && shell->dot_depth == 0) {
+        (void)fputs("slopsh: return: not in a function or . file\n", stderr);
         return 1;
     }
-    long status = operand(argv, shell->status, 0, 255);
+    long status = sh_operand(argv, shell->status, 0, 255);
     if (status < 0) {
         (void)fputs("slopsh: usage: return [0..255]\n", stderr);
         status = 2;
@@ -109,7 +108,7 @@ static int loop_control(struct sh_state *shell, char **argv)
         (void)fprintf(stderr, "slopsh: %s: not in a loop\n", argv[0]);
         return 1;
     }
-    long count = operand(argv, 1, 1, 1000000);
+    long count = sh_operand(argv, 1, 1, 1000000);
     if (count < 0) {
         (void)fprintf(stderr, "slopsh: usage: %s [1..]\n", argv[0]);
         return 2;
@@ -182,6 +181,9 @@ static const struct {
     {"export", SH_SPECIAL_BUILTIN}, {"return", SH_SPECIAL_BUILTIN},
     {"unset", SH_SPECIAL_BUILTIN}, {"trap", SH_SPECIAL_BUILTIN},
     {"readonly", SH_SPECIAL_BUILTIN}, {"exec", SH_SPECIAL_BUILTIN},
+    {"set", SH_SPECIAL_BUILTIN}, {"shift", SH_SPECIAL_BUILTIN},
+    {"eval", SH_SPECIAL_BUILTIN}, {".", SH_SPECIAL_BUILTIN},
+    {"times", SH_SPECIAL_BUILTIN},
     {"command", SH_REGULAR_BUILTIN},
     {"cd", SH_REGULAR_BUILTIN}, {"jobs", SH_REGULAR_BUILTIN}, {"fg", SH_REGULAR_BUILTIN},
     {"bg", SH_REGULAR_BUILTIN}, {"wait", SH_REGULAR_BUILTIN},
@@ -222,6 +224,16 @@ int sh_builtin(struct sh_state *shell, char **argv, int *status)
         *status = sh_trap(shell, argv);
     else if (strcmp(name, "readonly") == 0)
         *status = sh_readonly(shell, argv);
+    else if (strcmp(name, "set") == 0)
+        *status = sh_set(shell, argv);
+    else if (strcmp(name, "shift") == 0)
+        *status = sh_shift(shell, argv);
+    else if (strcmp(name, "eval") == 0)
+        *status = sh_eval(shell, argv);
+    else if (strcmp(name, ".") == 0)
+        *status = sh_dot(shell, argv);
+    else if (strcmp(name, "times") == 0)
+        *status = sh_times(argv);
     else if (strcmp(name, "jobs") == 0)
         *status = sh_jobs(shell, argv);
     else if (strcmp(name, "fg") == 0)

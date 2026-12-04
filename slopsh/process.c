@@ -52,20 +52,20 @@ static int exec_command(char **argv, const char *path)
     }
 }
 
-static int runnable(const char *file)
+static int usable(const char *file, int mode)
 {
     struct stat info;
-    return stat(file, &info) == 0 && S_ISREG(info.st_mode) && access(file, X_OK) == 0;
+    return stat(file, &info) == 0 && S_ISREG(info.st_mode) && access(file, mode) == 0;
 }
 
-/* Finds what sh_exec would run for `name` (a regular file that may be executed),
- * without running it; 0 when found, with its path name in `file`. */
-int sh_find_program(const char *name, const char *path, char *file, size_t size)
+/* With X_OK, finds what sh_exec would run for `name`; with R_OK, the file `.`
+ * reads. 0 when found, with its path name in `file`. */
+int sh_find_file(const char *name, const char *path, int mode, char *file, size_t size)
 {
     size_t name_length = strlen(name);
 
     if (strchr(name, '/') != NULL) {
-        if (name_length >= size || !runnable(name))
+        if (name_length >= size || !usable(name, mode))
             return -1;
         memcpy(file, name, name_length + 1);
         return 0;
@@ -81,7 +81,7 @@ int sh_find_program(const char *name, const char *path, char *file, size_t size)
                 file[length] = '/';
             }
             memcpy(file + prefix, name, name_length + 1);
-            if (runnable(file))
+            if (usable(file, mode))
                 return 0;
         }
         if (end == NULL)

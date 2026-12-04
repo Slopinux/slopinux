@@ -1,10 +1,12 @@
 /*
  * Process control: fork, execve, wait4/waitpid, pipes, descriptor duplication and
- * session/process-group setup (D-019). Thin wrappers over the x86_64 syscalls.
+ * session/process-group setup (D-019), and process times. Thin wrappers over the
+ * x86_64 syscalls.
  */
 
 #include <errno.h>
 #include <stddef.h>
+#include <sys/times.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -64,6 +66,13 @@ pid_t setsid(void)
 pid_t getpgrp(void)
 {
     return (pid_t)slop_syscall0(SLOP_SYS_getpgrp);    /* cannot fail */
+}
+
+/* The tick count is not expected near the top of the unsigned range, where the
+ * kernel's value would look like an error code. */
+clock_t times(struct tms *buffer)
+{
+    return (clock_t)result(slop_syscall1(SLOP_SYS_times, (long)buffer));
 }
 
 int setpgid(pid_t pid, pid_t pgid)
