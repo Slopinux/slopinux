@@ -274,6 +274,38 @@ static void test_mounts_and_environment(void)
           "sleeper is running");
 }
 
+static void test_service_users(void)
+{
+    char output[4096];
+    struct stat st;
+
+    check(stat("/etc/slop/root-only", &st) == 0 &&
+              (st.st_mode & 0777) == 0600,
+          "the root-only service-user file is mode 0600");
+    check(run("/bin/slopctl", "status", "baduser", output, sizeof output) == 0 &&
+              contains(output, "state=failed"),
+          "a unit with a missing user is failed at load");
+    check(run("/bin/slopctl", "start", "baduser", output, sizeof output) != 0,
+          "a unit with a missing user cannot be started");
+    check(run("/bin/slopctl", "status", "badgroup", output, sizeof output) == 0 &&
+              contains(output, "state=failed"),
+          "a unit with a missing group is failed at load");
+    check(run("/bin/slopctl", "start", "badgroup", output, sizeof output) != 0,
+          "a unit with a missing group cannot be started");
+    check(run("/bin/slopctl", "status", "badpriv", output, sizeof output) == 0 &&
+              contains(output, "state=failed"),
+          "a failed initgroups drop fails only its unit");
+    check(run("/bin/slopctl", "status", "selftest", output, sizeof output) == 0 &&
+              contains(output, "state=running"),
+          "PID 1 still runs after the missing identity and failed-drop units");
+    check(stat("/run/slop/control.sock", &st) == 0 &&
+              (st.st_mode & 0777) == 0600,
+          "the control socket stays root-only");
+    check(stat("/run/slop/log.sock", &st) == 0 &&
+              (st.st_mode & 0777) == 0600,
+          "the journal ingest socket stays root-only");
+}
+
 static void test_slopbox(void)
 {
     char output[4096];
@@ -566,6 +598,27 @@ static void test_journal(void)
           "sloplog queries hello");
     check(contains(output, "hello: service output"),
           "the journal contains the oneshot output");
+    {
+        int status = run("/bin/sloplog", "-u", "serviceuser", output,
+                         sizeof output);
+
+        check(status == 0 &&
+                  contains(output, "user: uid=1000 euid=1000 gid=1002 "
+                                    "egid=1002 groups=1001,1002"),
+              "the service runs with the passwd uid and override/supplementary gids");
+        check(status == 0 &&
+                  contains(output, " HOME=/home/sloptest USER=sloptest "
+                                    "LOGNAME=sloptest SHELL=/bin/slopsh"),
+              "HOME, USER, LOGNAME and SHELL come from the passwd entry");
+        check(status == 0 && contains(output, "rootfile=denied"),
+              "the service cannot read a root-only file");
+        check(status == 0 && contains(output, "root=denied group=denied"),
+              "the service cannot regain root or its old group");
+    }
+    check(run("/bin/sloplog", "-u", "badpriv", output, sizeof output) == 0 &&
+              contains(output, "initgroups failed: errno 7") &&
+              !contains(output, "hello: service output"),
+          "a failed initgroups aborts the child before exec");
     check(run("/bin/sloplog", "-u", "oneshot", output, sizeof output) == 0 &&
               contains(output, "oneshot: done"),
           "the journal contains the second oneshot output");
@@ -680,6 +733,7 @@ int main(void)
         test_nolog();
     } else {
         test_mounts_and_environment();
+        test_service_users();
         test_slopbox();
         test_slopbox_tools();
         test_service_lifecycle();

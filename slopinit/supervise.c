@@ -5,10 +5,12 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <poll.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -197,6 +199,38 @@ static void child_fail(struct service *svc, const char *what, int error)
     _exit(127);
 }
 
+/*
+ * Child side of a unit with user = NAME. HOME/USER/LOGNAME/SHELL replace PID 1's
+ * root environment with the resolved passwd entry, then the identity is dropped in
+ * the order initgroups (which calls setgroups), setgid, setuid. Any failure exits the
+ * child; it never falls back to running as root (D-048).
+ */
+static void child_set_identity_environment(struct service *svc)
+{
+    if (!svc->has_user)
+        return;
+    if (setenv("HOME", svc->home, 1) != 0)
+        child_fail(svc, "setenv HOME", errno);
+    if (setenv("USER", svc->user, 1) != 0)
+        child_fail(svc, "setenv USER", errno);
+    if (setenv("LOGNAME", svc->user, 1) != 0)
+        child_fail(svc, "setenv LOGNAME", errno);
+    if (setenv("SHELL", svc->shell, 1) != 0)
+        child_fail(svc, "setenv SHELL", errno);
+}
+
+static void child_drop_identity(struct service *svc)
+{
+    if (!svc->has_user)
+        return;
+    if (initgroups(svc->user, svc->gid) != 0)
+        child_fail(svc, "initgroups", errno);
+    if (setgid(svc->gid) != 0)
+        child_fail(svc, "setgid", errno);
+    if (setuid(svc->uid) != 0)
+        child_fail(svc, "setuid", errno);
+}
+
 /* -fanalyzer does not model dup2 replacing the standard descriptors. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
@@ -229,6 +263,8 @@ static void child_exec_interactive(struct service *svc)
         child_fail(svc, "close console", errno);
     if (strcmp(svc->workdir, "/") != 0 && chdir(svc->workdir) != 0)
         child_fail(svc, "chdir", errno);
+    child_set_identity_environment(svc);
+    child_drop_identity(svc);
     execve(svc->exec, svc->argv, environ);
     child_fail(svc, "exec", errno);
 }
@@ -263,6 +299,8 @@ static void child_exec(struct service *svc, int in_fd, int out_fd, int err_fd)
 
     if (strcmp(svc->workdir, "/") != 0 && chdir(svc->workdir) != 0)
         child_fail(svc, "chdir", errno);
+    child_set_identity_environment(svc);
+    child_drop_identity(svc);
     execve(svc->exec, svc->argv, environ);
     child_fail(svc, "exec", errno);
 }

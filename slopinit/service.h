@@ -13,6 +13,8 @@
 #define SLOP_DEP_MAX 16
 #define SLOP_DESC_MAX 128
 #define SLOP_LINE_MAX 2048
+#define SLOP_ACCOUNT_MAX 257
+#define SLOP_ID_PATH_MAX 512
 
 enum service_type {
     SERVICE_SIMPLE,
@@ -52,6 +54,16 @@ struct service {
     int arg_count;
     char *argv[SLOP_ARG_MAX + 2];
     char workdir[SLOP_PATH_MAX];
+    /* user/group are unit-file names; uid/gid, home and shell are resolved from the
+     * passwd/group databases when the unit is loaded (D-048). */
+    char user[SLOP_ACCOUNT_MAX];
+    char group[SLOP_ACCOUNT_MAX];
+    int has_user;
+    int has_group;
+    uid_t uid;
+    gid_t gid;
+    char home[SLOP_ID_PATH_MAX];
+    char shell[SLOP_ID_PATH_MAX];
     enum service_type type;
     enum restart_policy restart;
     unsigned int restart_delay_ms;

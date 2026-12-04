@@ -71,6 +71,10 @@ for command in cat chmod chown cp date df dmesg echo env find grep head id kill 
     ln -s slopbox "$rootfs/bin/$command"
 done
 cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"
+# Stage 6 #4 identity fixtures: a root entry and an unprivileged test account with
+# supplementary groups, plus a file only root may read.
+cp tests/slopinit/passwd tests/slopinit/group "$rootfs/etc/"
+cp tests/slopinit/root-only "$rootfs/etc/slop/root-only"
 
 # An optional overlay supplies the login image's /etc databases and home directories.
 # It must stay inside the repository and is copied without following its own root.
@@ -111,6 +115,8 @@ if [ -d "$rootfs/home" ]; then
     find "$rootfs/home" -type f -exec chmod 0644 {} +
 fi
 chmod 0644 "$rootfs/etc/slop/services/available/"*.conf
+chmod 0644 "$rootfs/etc/passwd" "$rootfs/etc/group"
+chmod 0600 "$rootfs/etc/slop/root-only"
 find "$rootfs" -exec touch -h -d "@${SOURCE_DATE_EPOCH:-0}" {} +
 
 $python "$root/scripts/mkcpio.py" "$rootfs" "$work" \

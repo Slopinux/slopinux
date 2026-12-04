@@ -75,9 +75,9 @@ def main():
         "bin/getty", "bin/login", "bin/passwd",
         "bin/slopinit-selftest", "bin/slopinit-test-service", "bin/slopsh", "bin/slopsh-smoke",
         "bin/slopsh-posix",
-        "etc/slop", "etc/slop/services",
+        "etc/passwd", "etc/group", "etc/slop", "etc/slop/services",
         "etc/slop/services/available", "etc/slop/services/enabled",
-        "dev/console",
+        "etc/slop/root-only", "dev/console",
     }
     for path in (config / "available").glob("*.conf"):
         expected.add(f"etc/slop/services/available/{path.name}")
@@ -94,6 +94,12 @@ def main():
     check("root directory entry", entries.get(".", {}).get("mode") == "40755")
     check("init is executable", entries.get("init", {}).get("mode") == "100755")
     check("tmp is world-writable", entries.get("tmp", {}).get("mode") == "41777")
+    check("etc/passwd is mode 0644", entries.get("etc/passwd", {}).get("mode") ==
+          "100644")
+    check("etc/group is mode 0644", entries.get("etc/group", {}).get("mode") ==
+          "100644")
+    check("etc/slop/root-only is mode 0600",
+          entries.get("etc/slop/root-only", {}).get("mode") == "100600")
     for name in ("bin/slopctl", "bin/sloplogd", "bin/sloplog", "bin/slopbox",
                  "bin/getty", "bin/login",
                  "bin/slopinit-selftest", "bin/slopinit-test-service", "bin/slopsh",
@@ -134,6 +140,19 @@ def main():
         check("extracted /init matches slopinit",
               (WORK / "init").read_bytes() == init_binary.read_bytes())
         check("extracted /bin/slopctl exists", (WORK / "bin/slopctl").is_file())
+        passwd = (WORK / "etc/passwd").read_text() if (WORK / "etc/passwd").is_file() else ""
+        group = (WORK / "etc/group").read_text() if (WORK / "etc/group").is_file() else ""
+        check("the test user is in /etc/passwd", "sloptest:x:1000:1000:" in passwd)
+        check("the failed-drop user is in /etc/passwd",
+              "slopfail:x:1001:1100:" in passwd)
+        check("the test supplementary group is in /etc/group",
+              "sloppriv:x:1001:sloptest" in group)
+        check("the failed-drop user has 256 supplementary groups",
+              sum(1 for line in group.splitlines()
+                  if line.endswith(":slopfail")) == 256)
+        check("the root-only probe file has its contents",
+              (WORK / "etc/slop/root-only").is_file() and
+              (WORK / "etc/slop/root-only").stat().st_size > 0)
         check("device node is not created on the host",
               not os.path.lexists(WORK / "dev/console"))
 

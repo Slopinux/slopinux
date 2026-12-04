@@ -289,6 +289,9 @@ LOGIN_INITRAMFS      := $(BUILD)/login-initramfs.cpio
 ROOTFS_LOGIN         := $(BUILD)/rootfs-login
 LOGIN_CONFIG         := config/slop/services-login
 LOGIN_OVERLAY        := config/slop/login-overlay
+# Stage 6 #4 test identity database and root-only probe file.
+SLOPINIT_IDENTITY    := tests/slopinit/passwd tests/slopinit/group \
+                        tests/slopinit/root-only
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
@@ -1052,6 +1055,7 @@ $(SLOPINIT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                        $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                        $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                       $(SLOPINIT_IDENTITY) \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
                        $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit.log \
@@ -1065,6 +1069,7 @@ $(SLOPINIT_REBOOT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDI
                        $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                         $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                       $(SLOPINIT_IDENTITY) \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
                        $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit-reboot.log \
@@ -1079,6 +1084,7 @@ $(SLOPINIT_SIGTERM_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUD
                        $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                          $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                       $(SLOPINIT_IDENTITY) \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
                        $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit-sigterm.log \
@@ -1093,6 +1099,7 @@ $(SLOPINIT_SIGINT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDI
                        $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                         $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                       $(SLOPINIT_IDENTITY) \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
                        $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit-sigint.log \
@@ -1107,6 +1114,7 @@ $(SLOPINIT_NOLOG_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT
                        $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                        $(SLOPINIT_SELFTEST_AUDIT) \
                        $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                       $(SLOPINIT_IDENTITY) \
                        scripts/mkcpio.py $(wildcard $(SLOPINIT_NOLOG_CONFIG)/available/*.conf) \
                        $(wildcard $(SLOPINIT_NOLOG_CONFIG)/enabled/*.conf)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit-nolog.log \
@@ -1122,6 +1130,7 @@ $(SLOPSH_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                        $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                      $(SLOPINIT_SELFTEST_AUDIT) \
                      $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
+                     $(SLOPINIT_IDENTITY) \
                      scripts/mkcpio.py $(wildcard $(SLOPSH_CONFIG)/available/*.conf) \
                      $(wildcard $(SLOPSH_CONFIG)/enabled/*.conf)
 	@$(BUILD_STEP) $(LOGS)/initramfs-slopsh.log \

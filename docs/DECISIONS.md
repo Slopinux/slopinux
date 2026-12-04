@@ -1742,6 +1742,51 @@ one and mark the old one `Superseded by D-NNN`.
   password changes at poweroff. A persistent root (#1/#9) and an independent review
   remain required before describing any of this as production-ready.
 
+## D-050 — Per-service users in slopinit units
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #4).
+- **Problem:** a unit must be able to run as an unprivileged account without weakening
+  PID 1 or silently falling back to root when the account database is missing or
+  malformed. The unit parser, the child setup and the environment all need a defined
+  contract, and the host parser tests must not depend on a writable `/etc`.
+- **Choices:**
+  - Add `user = NAME` and optional `group = NAME` keys. Names use the same syntax as the
+    identity database parser (D-047): 1–256 bytes of letters, digits, `.`, `_` or `-`,
+    not starting with `.` or `-`, not `.`/`..`. `group` without `user` is rejected;
+    `user = root` is allowed only when written explicitly.
+  - Resolve both names with `getpwnam`/`getgrnam` while the unit is loaded, before PID 1
+    forks anything. Missing or malformed entries mark the unit `config_error` and
+    `failed`; the diagnostic names the file, key and errno. The resolved UID, GID, home
+    and shell are copied into the unit because the libc lookups return static storage.
+    Without `group`, the GID is the passwd entry's primary GID. A database change while
+    PID 1 runs needs the Stage 6 #8 reload; this version fixes the IDs at load.
+  - In the forked child, just before `execve`, set `HOME`, `USER`, `LOGNAME` and `SHELL`
+    from the passwd entry, then call `initgroups(user, gid)` (which calls `setgroups`),
+    `setgid(gid)` and `setuid(uid)`. Any failure writes a diagnostic to stderr and exits
+    127; the parent sees the failure and marks only that unit failed. There is no root
+    fallback. `PATH`, `TERM` and `PWD` stay as PID 1 set them unless the unit overrides
+    them through the environment it inherits.
+  - The normal self-test image carries a fixed test `/etc/passwd` and `/etc/group`
+    (uid/gid 1000 plus a supplementary group) and a mode-0600 root-only file. A oneshot
+    reports its IDs, groups, environment and the denied reads; a second account is in
+    256 supplementary groups so `initgroups` fails with `E2BIG`, and the selftest checks
+    that it exits before `exec` while only its unit fails. Units naming a missing user or
+    group are also failed while PID 1 keeps serving the control socket. These are test
+    fixtures, not the Stage 6 #9 account database.
+  - Services without `user` keep the previous root behaviour; this item does not make
+    root implicit for a unit that names an account.
+- **Why:** resolving at load keeps all privileged database access in PID 1's
+  single-threaded startup path, makes a missing account a visible configuration failure
+  instead of a runtime fork storm, and lets the host parser tests exercise the same code
+  on the host's read-only `/etc`. Dropping in the child preserves fork/exec semantics:
+  PID 1 never changes its own identity, and a failed drop cannot leave a service running
+  as root.
+- **Consequences:** a user or group edited after boot is not re-read until `slopctl
+  reload` exists (#8). Home and shell longer than 511 bytes fail the unit instead of being
+  truncated. The self-test image's test accounts are fixed for reproducibility; the real
+  persistent database arrives with #9. Setuid capability checks are performed by the
+  kernel; the service test proves the resulting process cannot `setuid(0)` or read a
+  root-only file.
 ## D-051 — slopuser multi-file rollback and account-ID uniqueness
 
 - **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #3).
