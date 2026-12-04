@@ -1124,7 +1124,9 @@ one and mark the old one `Superseded by D-NNN`.
     difference POSIX makes is the split. `"$*"` is one field joined with spaces
     (Slopsh has no `IFS`).
   - A word made only of `$@` (quoted or not) gives no field when there are no
-    parameters; any other part, including `''` or `""`, keeps one field.
+    parameters; any other part, including `''` or `""`, keeps one field. An empty
+    parameter is an empty field, unquoted too, since Slopsh never deletes empty
+    fields (D-027); POSIX deletes it from unquoted `$@`.
   - Where a single string is needed (assignments, redirection targets, `case`
     words, here-documents) both join with spaces.
   - A word that `$@` turns into several fields is not globbed: the fields are

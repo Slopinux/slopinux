@@ -1422,6 +1422,13 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         # "$@" keeps each parameter one argument, including empty ones and spaces.
         self.command(fn + 'f a "b c" ""; f; f "$@"', "sh", "x", "y z",
                      output=b"[3][a][b c][]|[0]|[2][x][y z]|")
+        # Regression (PR #29 review): an empty first parameter kept every field, and
+        # an only parameter that is empty is still one field, quoted or not (Slopsh
+        # never deletes empty fields, D-027).
+        self.command(fn + 'f "$@"; f "$@" "$@"; f $@ $*', "sh", "", "x",
+                     output=b"[2][][x]|[4][][x][][x]|[4][][x][][x]|")
+        self.command(fn + 'f "$@"; f $@; f "$@"$@', "sh", "", output=b"[1][]|[1][]|[1][]|")
+        self.command(fn + 'f "$@"', "sh", "", "", output=b"[2][][]|")
         # Text around "$@" joins the first and last fields.
         self.command('printf "[%s]" "a$@b" "<$@>"', "sh", "1", "2",
                      output=b"[a1][2b][<1][2>]")

@@ -56,7 +56,7 @@ exit "$?"
   The one exception is **`$@`**: it gives each positional parameter as its own
   argument (`"a$@b"` with `1 2` gives `a1` and `2b`), and a word made only of
   `$@` gives no argument when there are none (`''"$@"` and `""$@` still give one
-  empty argument). **`"$*"`** joins them with spaces into one argument; unquoted
+  empty argument). An empty parameter is an empty argument, also unquoted. **`"$*"`** joins them with spaces into one argument; unquoted
   `$*` behaves like `$@`. Where one string is needed (assignments, redirection
   targets, `case` words, here-documents) both join with spaces. A word that `$@`
   turns into several arguments is not globbed. `${@}`, `${*}`, `${#}`, `${?}`,
@@ -414,7 +414,9 @@ reason.
 Each is checked by `test_documented_deviations` unless another test is named.
 
 - **No field splitting and no `IFS`** (D-027): `$x` and `$(cmd)` are one argument
-  each; `"$*"` joins with a space. Splitting is a common source of bugs, and
+  each, even when empty; `"$*"` joins with a space. Likewise unquoted `$@` and `$*`
+  keep empty parameters as empty arguments, where POSIX deletes them
+  (`test_all_positional_parameters`). Splitting is a common source of bugs, and
   without it a variable holding a file name with spaces is always safe.
 - **Expansion results are never patterns** (D-027, D-028): `$x` holding `*` is not
   globbed and matches literally in `case`; a word that `$@` turns into several
@@ -642,7 +644,8 @@ lists the behaviours Slopsh follows, each with its test, and the deviations with
 their reasons (acceptance criterion 4).
 
 `make slopsh-test` has 88 host tests; the 5 new ones cover `"$@"` (empty and
-spaced parameters, none at all, text around it, `''`/`""` next to it, braced
+spaced parameters, an empty first or only parameter (added after the PR #29 review,
+failing before its fix), none at all, text around it, `''`/`""` next to it, braced
 forms, `for`, functions, joins in assignments, `case`, here-documents and
 redirections, no globbing of several fields), its errors and the argument limit,
 reserved words when quoted, an interactive shell ignoring SIGTERM and SIGQUIT

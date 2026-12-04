@@ -20,6 +20,7 @@ struct expansion {
     int fields;                        /* "$@" may split the word into several fields */
     size_t breaks;                     /* field boundaries ('\0') written so far */
     int saw_list;                      /* "$@" or unquoted $* was expanded */
+    int listed;                        /* ... with at least one parameter */
     int other;                         /* anything else contributed to the word */
 };
 
@@ -140,9 +141,11 @@ static int append_positionals(struct expansion *expansion, int separate)
     const struct sh_state *shell = expansion->shell;
     int split = separate && expansion->fields;
 
-    if (separate)
+    if (separate) {
         expansion->saw_list = 1;
-    else
+        if (shell->positional_count > 0)
+            expansion->listed = 1;
+    } else
         expansion->other = 1;
     for (size_t i = 0; i < shell->positional_count; i++) {
         if (i > 0) {
@@ -353,8 +356,9 @@ int sh_expand_fields(const struct sh_word *word, struct sh_state *shell,
 
     if (expand(word, &expansion) < 0)
         return -1;
-    /* A word that is nothing but "$@" gives no field when there are no parameters. */
-    if (expansion.saw_list && !expansion.other && start[0] == '\0') {
+    /* A word that is nothing but "$@" gives no field when there are no parameters.
+     * Count parameters, not text: an empty first parameter also starts with '\0'. */
+    if (expansion.saw_list && !expansion.other && !expansion.listed) {
         space->remaining += (size_t)(space->next - start);
         space->next = start;
         return 0;
