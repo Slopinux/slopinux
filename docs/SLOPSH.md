@@ -53,6 +53,14 @@ exit "$?"
   characters, a lexical word always produces one argument, even after an empty
   unquoted expansion. There is no field splitting and no re-parsing of expanded
   text: `$x` and `$(cmd)` are never split into several arguments or globbed.
+  The one exception is **`$@`**: it gives each positional parameter as its own
+  argument (`"a$@b"` with `1 2` gives `a1` and `2b`), and a word made only of
+  `$@` gives no argument when there are none (`''"$@"` and `""$@` still give one
+  empty argument). **`"$*"`** joins them with spaces into one argument; unquoted
+  `$*` behaves like `$@`. Where one string is needed (assignments, redirection
+  targets, `case` words, here-documents) both join with spaces. A word that `$@`
+  turns into several arguments is not globbed. `${@}`, `${*}`, `${#}`, `${?}`,
+  `${$}` and `${!}` are the braced forms.
 - An assignment-only command, `NAME=VALUE [NAME=VALUE ...]`, updates variables
   from left to right. Names match `[a-zA-Z_][a-zA-Z_0-9]*`. New names stay local
   to the shell unless exported. Inherited environment names retain their export
@@ -353,6 +361,104 @@ slopbox ls /missing >combined.log 2>&1
   Slopsh reports the failure and exits. A failure to close a backup is reported
   and sets status 1 while leaving the shell running. A redirection can also stand alone.
 
+## POSIX conformance (XCU chapter 2)
+
+Slopsh claims no full POSIX conformance. The table lists the behaviours of the
+POSIX shell command language (XCU chapter 2, POSIX.1-2024) that Slopsh follows,
+each with the test that checks it; tests are in `tests/slopsh/test_slopsh.py`
+(`make slopsh-test`) unless marked *console* (`make run-test-slopsh`, QEMU).
+Expected results are written in the tests, never taken from a host shell. The
+deviations below the table are deliberate or not yet implemented; each has its
+reason.
+
+| XCU | Behaviour Slopsh follows | Test |
+|---|---|---|
+| 2.2.1 | A backslash outside quotes keeps the next character literal; backslash-newline joins lines | `test_words_quotes_and_utf8`, `test_multiline_input` |
+| 2.2.2 | Single quotes keep every character literal, including `$` and `\` | `test_words_quotes_and_utf8`, `test_expansion_preserves_arguments_and_does_not_reparse` |
+| 2.2.3 | Double quotes keep characters literal except `$` and `\` before `$`, `` ` ``, `"`, `\`, newline | `test_words_quotes_and_utf8`, `test_expansion_preserves_arguments_and_does_not_reparse` |
+| 2.3 | `#` starts a comment only at the start of a word; `;` and other operators end words | `test_comment_and_semicolon_boundaries` |
+| 2.4 | Reserved words are recognised only unquoted and in command position | `test_reserved_words_only_unquoted_in_command_position`, `test_if_elif_else` |
+| 2.5.1 | Positional parameters `$1`…; `${10}` for ten and above; `$10` is `$1` then `0` | `test_positional_and_special_parameters` |
+| 2.5.2 | `$@` gives one field per parameter (none when there are none), `"$*"` one field | `test_all_positional_parameters` |
+| 2.5.2 | `$#`, `$?`, `$$`, `$0` (unchanged in functions), `$!` (empty before the first `&`) | `test_positional_and_special_parameters`, `test_functions`, `test_background_lists_and_last_pid` |
+| 2.5.3 | `PATH` search (empty component is the current directory), `HOME`, `PWD`, `OLDPWD` | `test_local_path_and_empty_path_component`, `test_cd` |
+| 2.6.2 | `$name` and `${name}`; unset names expand to nothing | `test_representative_posix_subset`, `test_assignment_order_and_environment` |
+| 2.6.3 | `$(...)` runs in a subshell; trailing newlines are removed; its status is used by an assignment-only command | `test_command_substitution`, `test_command_substitution_statuses` |
+| 2.6.6 | Pathname expansion of unquoted `*`, `?`, `[...]` (ranges, `!`, classes) in sorted order; a leading `.` must be matched explicitly; a word without a match stays as written | `test_glob_wildcards_brackets_and_order`, `test_glob_hidden_names_and_dot_entries`, `test_glob_without_a_match_keeps_the_word` |
+| 2.6.7 | Quote removal | `test_words_quotes_and_utf8` |
+| 2.7 | Redirections `<`, `>`, `>>`, `n<&m`, `n>&m`, `n>&-`, applied left to right; a failed redirection fails the command | `test_redirect_files_and_pipeline_precedence`, `test_descriptor_redirections_are_applied_in_order` |
+| 2.7.4 | Here-documents `<<` and `<<-` (tabs removed); a quoted delimiter disables expansion; several per line in order | `test_here_documents`, `test_here_document_errors` |
+| 2.8.1 | A syntax error runs nothing of that command; a redirection error on a special builtin ends a non-interactive shell; an interactive shell continues | `test_syntax_error_prevents_execution_of_that_line`, `test_bad_redirection_on_special_builtin_stops_noninteractive_input`, `test_prompt_and_recovery_on_a_pty` |
+| 2.8.2 | Exit status 127 for a command not found, 126 for one not executable (the `PATH` search continues past `EACCES`), 128 + n for a command ended by signal n | `test_statuses`, `test_path_search_continues_after_eacces`, `test_wait_reports_signal_status` |
+| 2.9.1 | Command search: special builtins, then functions, then regular builtins, then `PATH` | `test_functions`, `test_function_definitions_and_scope`, `test_path_search_continues_after_eacces` |
+| 2.9.1 | Assignments are not exported unless `export`ed; exported variables reach commands | `test_assignment_order_and_environment` |
+| 2.9.2 | A pipeline's status is its last command's; `!` negates it; stages run concurrently in subshells | `test_pipeline_streams_and_status`, `test_negation` |
+| 2.9.3 | `&&` and `\|\|` have equal precedence, left to right; `;` and newline run in sequence | `test_and_or_lists` |
+| 2.9.3 | `&` runs an and-or list asynchronously with status 0; without job control it ignores SIGINT/SIGQUIT and reads `/dev/null` | `test_background_lists_and_last_pid`, `test_background_without_job_control` |
+| 2.9.4 | `( list )` in a subshell, `{ list; }` in the current shell | `test_subshells_and_groups` |
+| 2.9.4 | `for` with and without `in` (positional parameters); status 0 when the list is empty | `test_for_loops` |
+| 2.9.4 | `case` with `\|`, an optional `(` and quoted patterns | `test_case` |
+| 2.9.4 | `if`/`elif`/`else`, `while`, `until` with their statuses; `break n`, `continue n` | `test_if_elif_else`, `test_while_until_break_continue`, `test_while_break_status` |
+| 2.9.5 | Functions: positional parameters set and restored, `return [n]`, recursion, redefinition while running | `test_functions`, `test_function_definitions_and_scope`, `test_local_and_return` |
+| 2.10 | Compound commands, pipelines and lists span lines; the shell asks for more input | `test_multiline_input`, `test_compound_commands_span_lines_and_prompt`, `test_continuation_prompt_on_a_pty` |
+| 2.11 | A trap runs after the foreground command; `wait` is interrupted by a trapped signal; traps are reset (ignored signals kept) in subshells and commands | `test_trap_runs_between_commands`, `test_wait_is_interrupted_by_a_trapped_signal`, `test_trap_ignore_reset_and_listing`, `test_trap_exit` |
+| 2.11 | An interactive shell ignores SIGTERM and SIGQUIT; with job control, SIGINT and SIGTSTP reach only the foreground job | `test_interactive_shell_ignores_sigterm_and_sigquit`, `test_interactive_ctrl_c`, `test_interactive_job_control`, *console* |
+| 2.12 | Subshells, pipeline stages and `$(...)` cannot change the shell's variables or directory | `test_subshells_and_groups`, `test_pipeline_streams_and_status` |
+| 2.13 | Pattern matching for globs and `case`: `*`, `?`, brackets, `!`, ranges, classes, backslash escapes | `test_case`, `test_glob_wildcards_brackets_and_order` |
+| 2.14 | Special builtins `:`, `break`, `continue`, `exit`, `export`, `return`, `trap`, `unset`; they cannot be redefined as functions | `test_statuses`, `test_while_until_break_continue`, `test_function_definitions_and_scope`, `test_trap_errors` |
+| 2.14 | `trap` actions, `''`, `-`, numeric reset, `EXIT`, listing that can be read back | `test_trap_runs_between_commands`, `test_trap_exit`, `test_trap_ignore_reset_and_listing`, `test_trap_errors` |
+| XCU utilities | `cd` (`-`, `HOME`, `OLDPWD`), `test`/`[` (argument-count rules), `true`, `false`, `wait`, `jobs`, `fg`, `bg` and job IDs | `test_cd`, `test_test_argument_counts`, `test_test_strings_and_integers`, `test_test_files`, `test_true_and_false`, `test_wait_errors`, `test_jobs_without_job_control`, `test_interactive_job_control` |
+
+### Deviations from POSIX
+
+Each is checked by `test_documented_deviations` unless another test is named.
+
+- **No field splitting and no `IFS`** (D-027): `$x` and `$(cmd)` are one argument
+  each; `"$*"` joins with a space. Splitting is a common source of bugs, and
+  without it a variable holding a file name with spaces is always safe.
+- **Expansion results are never patterns** (D-027, D-028): `$x` holding `*` is not
+  globbed and matches literally in `case`; a word that `$@` turns into several
+  arguments is not globbed. Same reason: text from variables and commands is data.
+- **Not implemented (outside the Stage 5 scope agreed on 2026-12-03, criterion 3):**
+  prefix assignments (`x=1 cmd`, a syntax error); tilde expansion (`~` stays);
+  `${...}` operators such as `${x:-y}` and `${#x}`; arithmetic `$((...))`;
+  backquotes (use `$(...)`); the redirections `>|` and `<>`; descriptors above 9;
+  the special builtins `.`, `eval`, `exec`, `readonly`, `set`, `shift`, `times`;
+  the utilities usually built in, such as `command`, `read`, `umask`, `getopts`,
+  `alias`, `kill`, `type`, `pwd` and `echo` (Slopbox provides `echo`, `kill` and
+  `printf` as programs); the variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`,
+  `PS4`, `ENV` and the parameter `$-`. Each gives a syntax error or "not found"
+  (127) rather than doing something else.
+- **A usage error in a special builtin other than `exit`** (for example
+  `export bad-name=1`) reports status 2 and lets a script continue; POSIX says a
+  non-interactive shell exits. Kept from Phase 1; a script can check `$?`.
+- **Regular builtins are found before the `PATH` search** (D-029), like `cd` in
+  most shells; POSIX looks in `PATH` first for builtins it does not list as
+  intrinsic. Checked by `test_true_and_false` (they work with no `PATH`).
+- **`test`/`[`** (D-029): more than four arguments (the obsolescent `-a`, `-o`,
+  nested parentheses) is a usage error; integers with blanks are rejected; `-r`,
+  `-w`, `-x` check the real IDs (`access(2)`), which differ from the effective IDs
+  only in set-ID programs, which Slopinux does not have. `test_test_errors`,
+  `test_test_files`.
+- **`cd` is physical only** (D-028): no `-L`/`-P` and no `CDPATH`; `PWD` is the
+  resolved directory. Tracking `..` through symbolic links is avoided. `test_cd`.
+- **A here-document inside `$(...)` must end before the `)`** (D-028), so the
+  outer parser never inherits a pending body. `test_here_document_body_after_substitution_is_rejected`.
+- **SIGCHLD** (D-030): it is reset to the default if ignored on entry, and
+  `trap '' CHLD` does not ignore it, because with SIGCHLD ignored the kernel
+  reaps children and no exit status could be reported. `test_trap_chld_ignore_keeps_waiting`.
+- **Job control gaps** (D-030): no `kill` builtin, so no `kill %1`; `jobs` lists
+  nothing in a subshell or pipeline stage; `trap` inside `$(...)` lists nothing;
+  no SIGHUP to jobs when the shell exits; `wait` does not return for a stopped job;
+  at most 1,024 unfinished jobs. `test_jobs_without_job_control`,
+  `test_job_table_limit_and_many_job_operands`.
+- **Limits**: 256 words and redirections per simple command, 4,096 arguments and
+  131,072 bytes per expanded command, 16,384-byte lines, 65,536-byte commands, 100
+  nested compound commands, 256 nested function calls (see "Syntax and execution").
+  `test_limits_and_embedded_nul`, `test_nesting_limits_with_a_small_stack`.
+- **Extensions** (not deviations, but not POSIX): `local`, the
+  `# slopsh-version: 1` language marker, and the `.sl` script convention.
+
 ## Architecture and Slopbox interface
 
 The lexer validates words with the same quote scanner used at expansion time.
@@ -525,3 +631,22 @@ startup, 0.237 ms for one Slopbox command, 1.132 ms for the 1,000-line script,
 7.725 ms for the 4.25 MB `cat | wc`, 152 KiB RSS. Each fork now changes the
 signal mask twice more in the shell and once in the child; the results are within
 the variation of earlier runs.
+
+### Phase 2 increment: `"$@"`, `$*` and the POSIX table (Stage 5 #7)
+
+`slopsh/word.c` expands `$@` and `$*` (and the braced special parameters): while
+fields are produced, `$@` writes a field boundary after each parameter, and the
+simple-command and `for` expansion turns a word into several arguments; elsewhere
+both join with spaces. The section "POSIX conformance (XCU chapter 2)" above
+lists the behaviours Slopsh follows, each with its test, and the deviations with
+their reasons (acceptance criterion 4).
+
+`make slopsh-test` has 88 host tests; the 5 new ones cover `"$@"` (empty and
+spaced parameters, none at all, text around it, `''`/`""` next to it, braced
+forms, `for`, functions, joins in assignments, `case`, here-documents and
+redirections, no globbing of several fields), its errors and the argument limit,
+reserved words when quoted, an interactive shell ignoring SIGTERM and SIGQUIT
+(and running a TERM trap), and every deviation listed above.
+`test_representative_posix_subset` compared Slopsh with the host's `/bin/sh`;
+criterion 4 asks for written expectations, so it now has them. Benchmarks are
+unchanged: the new code runs only when a word contains `$@` or `$*`.

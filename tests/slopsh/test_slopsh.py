@@ -240,29 +240,22 @@ printf '<%s>' "${alias}" """)
         self.assertIn(b"NUL byte in input", result.stderr)
 
     def test_representative_posix_subset(self):
+        # Expected results are written here, not taken from a host shell (criterion 4).
         scripts = [
-            "name='two words'; printf '[%s]\\n' \"${name}\"",
-            "export INHERITED=\"new value\"; slopbox env; unset INHERITED",
-            "printf '%s\\n' \"${1}\" \"$#\"; exit 41",
-            "printf '<%s>\\n' 'literal #;' a\\ b \"\\$1\"; :",
-            "printf '%s' 'two words' | cat | wc -c",
-            "printf '%s' first >file; printf '%s' second >>file; cat <file",
+            ("name='two words'; printf '[%s]\\n' \"${name}\"", 0, b"[two words]\n"),
+            ("printf '%s\\n' \"${1}\" \"$#\"; exit 41", 41, b"one arg\n1\n"),
+            ("printf '<%s>\\n' 'literal #;' a\\ b \"\\$1\"; :", 0,
+             b"<literal #;>\n<a b>\n<$1>\n"),
+            # Slopbox wc prints lines, words and bytes whatever the option.
+            ("printf '%s' 'two words' | cat | wc -c", 0, b"0 2 9\n"),
+            ("printf '%s' first >file; printf '%s' second >>file; cat <file", 0,
+             b"firstsecond"),
         ]
-        for text in scripts:
+        for text, status, output in scripts:
             with self.subTest(text=text):
-                args = ["-c", text, "script", "one arg"]
-                actual = self.run_shell(*args)
-                expected = subprocess.run(["/bin/sh", *args], capture_output=True,
-                                          env=self.env, cwd=self.work, timeout=5)
-                self.assertEqual(actual.returncode, expected.returncode)
-                # The host shell may add PWD, SHLVL or other implementation variables.
-                if "slopbox env" in text:
-                    line = b"INHERITED=new value\n"
-                    self.assertIn(line, expected.stdout)
-                    self.assertIn(line, actual.stdout)
-                else:
-                    self.assertEqual(actual.stdout, expected.stdout)
-                self.assertEqual(actual.stderr, expected.stderr)
+                self.command(text, "script", "one arg", status=status, output=output)
+        result = self.command("export INHERITED=\"new value\"; slopbox env; unset INHERITED")
+        self.assertIn(b"INHERITED=new value\n", result.stdout)
 
     def test_generated_lexer_inputs(self):
         generator = random.Random(1)
@@ -1421,6 +1414,92 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         counts, ready, status = (lines + output).split(b"\n")
         self.assertEqual((counts.split()[0], ready, status), (b"70", b"1 ready", b"0"))
         self.assertEqual(errors, b"slopsh: too many unfinished jobs (1024)\n")
+
+    # Stage 5 #7: "$@" and $*.
+
+    def test_all_positional_parameters(self):
+        fn = 'f() { printf "[%s]" "$#" "$@"; printf "|"; }; '
+        # "$@" keeps each parameter one argument, including empty ones and spaces.
+        self.command(fn + 'f a "b c" ""; f; f "$@"', "sh", "x", "y z",
+                     output=b"[3][a][b c][]|[0]|[2][x][y z]|")
+        # Text around "$@" joins the first and last fields.
+        self.command('printf "[%s]" "a$@b" "<$@>"', "sh", "1", "2",
+                     output=b"[a1][2b][<1][2>]")
+        # With no parameters a word of only "$@" is no argument at all; anything else
+        # in the word keeps one (possibly empty) argument.
+        self.command(fn + """g() { f "$@" "$@"$@ "x$@" ''"$@" ""$@ "$*"; }; g""",
+                     output=b"[4][x][][][]|")
+        # "$*" is one argument joined by spaces; unquoted $* and ${@}/${*} as above.
+        self.command('printf "[%s]" "$*" $* ${@} "${*}"', "sh", "a b", "c",
+                     output=b"[a b c][a b][c][a b][c][a b c]")
+        self.command('printf "[%s]" "${#}" "${?}" "${1}"', "sh", "p", output=b"[1][0][p]")
+        # Where one string is needed, the parameters are joined by spaces.
+        self.command('x="$@"; printf "[%s]" "$x"; case "$@" in "a b") printf ok;; esac; '
+                     'cat <<EOF\n$@|$*\nEOF\nprintf "%s" "$@" >"$@"; cat "a b"',
+                     "sh", "a", "b", output=b"[a b]oka b|a b\nab")
+        # for and functions see the same fields; positional parameters are restored.
+        self.command('for x in "$@"; do printf "(%s)" "$x"; done; '
+                     'h() { printf "{%s}" "$@"; }; h "$@" end; printf "%s" "$#"',
+                     "sh", "1 2", "3", output=b"(1 2)(3){1 2}{3}{end}2")
+        # Expanded text is never a pattern; a multi-field word is not globbed.
+        self.make_files("g", "a1", "a2")
+        self.command('cd g; printf "[%s]" "$@"* $@', "sh", "a", "*",
+                     output=b"[a][**][a][*]")
+        self.command('cd g; printf "[%s]" "$@"*', "sh", "a", output=b"[a1][a2]")
+
+    def test_all_positional_parameters_errors(self):
+        for text, message in (("printf %s ${@x}", b"expected '}' after parameter"),
+                              ("printf %s $-", b"unsupported parameter"),
+                              ("printf %s ${-}", b"unsupported parameter")):
+            with self.subTest(text=text):
+                self.command(text, status=2, output=b"", diagnostic=message)
+        # "$@" is bounded by the argument limit like any other expansion.
+        self.make_files("many", *(f"{i:04d}" for i in range(2100)))
+        self.command('cd many; f() { printf x "$@" "$@"; }; f *; printf " %s" $?',
+                     output=b" 1", diagnostic=b"slopsh: word expansion: too many arguments\n")
+
+    def test_reserved_words_only_unquoted_in_command_position(self):
+        self.command("printf '%s ' if then done; 'if' 2>/dev/null; printf %s $?; "
+                     "\\if 2>/dev/null; printf ' %s' $?", output=b"if then done 127 127")
+
+    def test_documented_deviations(self):
+        # Each case pins a deviation listed in SLOPSH.md ("Deviations from POSIX").
+        for text, message in (
+                ("x=1 printf a", b"assignment before a command is not supported"),
+                ("printf %s ${x:-y}", b"expected '}' after parameter"),
+                ("printf %s ${#x}", b"expected '}' after parameter"),
+                ("printf %s $((1 + 1))", b"arithmetic expansion is not supported"),
+                ("printf %s `printf x`", b"backquote substitution is not supported"),
+                ("printf a >|f", b"expected redirection operand"),
+                ("printf a <>f", b"expected redirection operand"),
+                ("printf a 10>f", b"slopsh: -c:1:")):
+            with self.subTest(text=text):
+                self.command(text, status=2, output=b"", diagnostic=message)
+        for builtin in ("set -- a", "shift", "eval :", "exec :", "readonly x", "times",
+                        "read x", "umask", "command :", "getopts a x", "kill -0 $$"):
+            with self.subTest(builtin=builtin):
+                result = self.run_shell("-c", f"{builtin}; printf %s $?")
+                self.assertEqual(result.stdout, b"127", result)
+        # No tilde expansion, no field splitting, expansions never act as patterns.
+        self.make_files("g", "a1")
+        self.command('x="a b"; y="*"; cd g; printf "[%s]" ~ $x $y', output=b"[~][a b][*]")
+        # PPID, LINENO, IFS and PS1 are not set by the shell.
+        self.command('printf "[%s]" "$PPID" "$LINENO" "$IFS" "$PS1"', output=b"[][][][]")
+        # A usage error in a special builtin other than exit does not end the script.
+        self.command("export bad-name=1; printf ' after %s' $?", output=b" after 2",
+                     diagnostic=b"invalid variable name")
+
+    def test_interactive_shell_ignores_sigterm_and_sigquit(self):
+        session = self.terminal()
+        session.child.send_signal(signal.SIGTERM)
+        session.child.send_signal(signal.SIGQUIT)
+        self.assertIn(b"alive", session.run(b"printf alive"))
+        # Trapped, they run their action instead.
+        session.run(b"trap 'printf got-term' TERM")
+        session.child.send_signal(signal.SIGTERM)
+        self.assertIn(b"got-term", session.run(b""))
+        session.send(b"exit 0\n")
+        self.assertEqual(session.child.wait(timeout=5), 0)
 
 if __name__ == "__main__":
     reports = BUILD / "reports"
