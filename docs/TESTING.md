@@ -134,7 +134,7 @@ dependency order),
   line boundaries, random bytes and one over-large file. The same `libc-test` suite has
   the parser's syntax, limit, `file:line`, callback-stop and buffer-mode unit tests;
   `slopinit-test-run` covers the migration (`file:line` unit diagnostics, CRLF). Report
-  in `build/reports/config-fuzz-*.txt` (#6, D-048).
+  in `build/reports/config-fuzz-*.txt` (#6, D-049).
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,

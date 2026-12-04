@@ -155,14 +155,14 @@ Common conventions every component follows. Expanded as components appear.
 - **Options:** short options `-x`; `--` ends options; `--help` prints usage and exits 0.
 - **Environment:** `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, `PWD` set by slopinit/login.
 - **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
-  `#` comments. One documented parser in sloplibc (`slopconfig.h`, D-048) is used by
+  `#` comments. One documented parser in sloplibc (`slopconfig.h`, D-049) is used by
   slopinit's unit files and `/etc/slop/sloplog.conf`. It splits at the first `=`, trims
   spaces/tabs/CR around the key and value, ignores blank lines and lines whose first
   non-blank byte is `#`, and treats inline `#`, `=`, quotes and escapes as ordinary
   value bytes. A file is at most 65,535 bytes, a line at most 4,096 bytes; embedded NUL
   bytes, empty keys, missing `=` and non-regular files fail closed with a `path:line:`
   (or path-only read) diagnostic. Repeated keys are delivered in file order; the
-  consumer decides whether a repeat is allowed (D-048). Slopsh reads per-user editor
+  consumer decides whether a repeat is allowed (D-049). Slopsh reads per-user editor
   preferences from `$HOME/.slopsh.conf` with its own small parser (D-042); that format
   accepts inline comments and is not the shared grammar.
 - **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.

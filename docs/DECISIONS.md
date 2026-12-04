@@ -1613,7 +1613,7 @@ one and mark the old one `Superseded by D-NNN`.
   one needs a new entry. The #2c suite generates 10,000 deterministic files and feeds
   each to all three parsers in the debug, UBSan-trap and default builds.
 
-## D-048 — Shared configuration parser syntax and limits
+## D-049 — Shared configuration parser syntax and limits
 
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #6).
 - **Problem:** slopinit parses `key = value` unit files and Stage 6 #7 adds
