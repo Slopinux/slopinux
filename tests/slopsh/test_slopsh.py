@@ -1739,6 +1739,10 @@ END' >out; cat out; eval "exit 4"; printf no""",
 . ./ret; printf '%s|%s|' "$?" "$r"; false; . ./empty; printf '%s|' "$?"
 . ./inner; . ./nested; PATH="$PATH:{self.work}/lib" . funcs.sl""", "name", "p",
                      status=1, output=b"1|p|1|loaded|hi you|7|1|0|f 3|nested 7|1|p|")
+        # Regression (PR #32 review): the file's first command sees the caller's $?.
+        (self.work / "status").write_bytes(b"printf '%s|' \"$?\"\n")
+        self.command(". ./status; false; . ./status; false; . ./empty; printf '%s' \"$?\"",
+                     output=b"0|1|0")
         # `return` in a . file inside a function ends only the file.
         self.command("""f() { . ./ret; printf 'in f %s|' "$?"; return 2; }; f; printf '%s' "$?" """,
                      output=b"in f 7|2")

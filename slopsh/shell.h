@@ -189,6 +189,7 @@ struct sh_input {
     const char *label;                 /* for diagnostics */
     int fd;
     int top_level;                     /* the shell's own input: prompts, Ctrl-C */
+    int set_status;                    /* a command ran or an error set $? */
     unsigned char buffer[4096];
     size_t position;
     size_t length;

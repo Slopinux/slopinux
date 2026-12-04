@@ -176,8 +176,9 @@ int sh_dot(struct sh_state *shell, char **argv)
     *input = (struct sh_input){.shell = shell, .label = label, .fd = fd};
     shell->dot_depth++;
     shell->exec_depth++;
-    shell->status = 0;                 /* a file with no commands gives 0 */
     int status = sh_run_input(input, shell);
+    if (!input->set_status)
+        status = 0;                    /* a file with no commands gives 0 */
     shell->exec_depth--;
     shell->dot_depth--;
     shell->returning = 0;              /* `return` ended this file only */
