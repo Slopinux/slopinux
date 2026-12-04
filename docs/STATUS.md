@@ -62,7 +62,7 @@ default builds (90 s limit per build); 30,000 files parsed in total, no crash, t
 timeout. Report in `build/reports/userdb-fuzz-*.txt`.
 **Stage 6 #5a:** `make slopcrypto-test-run` PASS 2026-12-04 — SHA-256 (empty, `abc`,
 two-block and one-million-`a` vectors), HMAC-SHA256 (RFC 4231 cases 1–4 and 6),
-PBKDF2-HMAC-SHA256 (c=1/2/4096, 40-byte output, embedded NUL and error paths),
+PBKDF2-HMAC-SHA256 (RFC 6070-derived SHA-256 vectors, c=1/2/4096, 40-byte output, embedded NUL and error paths),
 `getrandom` and the constant-time comparison, in the normal and UBSan-trap builds
 (`slopcrypto-test` and `slopcrypto-test-ubsan` pass the ELF audit). `make analyze`
 PASS 2026-12-04 (133 sources).

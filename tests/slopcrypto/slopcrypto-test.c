@@ -107,11 +107,10 @@ static void test_hmac(void)
 
         for (i = 0; i < sizeof key25; i++)
             key25[i] = (unsigned char)(i + 1);
-        for (i = 0; i < sizeof data50; i++)
-            data50[i] = (unsigned char)(0xcd + i);
+        memset(data50, 0xcd, sizeof data50);
         slop_hmac_sha256(key25, sizeof key25, data50, sizeof data50, mac);
         check_digest("HMAC RFC 4231 case 4", mac,
-                     "79dd29b48def42ae11262b5aa4e2441e96ea33cf241d4c0d8b0f41e6c3666292");
+                     "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b");
     }
 
     memset(key, 0xaa, 131);

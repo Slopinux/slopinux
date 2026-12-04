@@ -37,7 +37,8 @@ int slop_pbkdf2_sha256(const unsigned char *password, size_t password_length,
         unsigned long round;
         size_t take;
 
-        memcpy(block, salt, salt_length);
+        if (salt_length > 0)
+            memcpy(block, salt, salt_length);
         block[salt_length + 0] = (unsigned char)(block_index >> 24);
         block[salt_length + 1] = (unsigned char)(block_index >> 16);
         block[salt_length + 2] = (unsigned char)(block_index >> 8);

@@ -376,6 +376,8 @@ $(SLOPCRYPTO_TEST_UBSAN_AUDIT): $(SLOPCRYPTO_TEST_UBSAN)
 
 slopcrypto-test: $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT)
 
+slopcrypto-test-ubsan: $(SLOPCRYPTO_TEST_UBSAN_AUDIT)
+
 slopcrypto-test-run: slopcrypto-test
 	@BUILD="$(BUILD)" scripts/tests/slopcrypto-test.sh
 

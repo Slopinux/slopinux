@@ -65,7 +65,7 @@ dependency order),
   default/UBSan builds in QEMU. The userdb fuzz suite (#2c) is implemented in
   2026-12-04; a shared-config parser fuzz suite and a journal-record fuzz suite follow. The
   PBKDF2/SHA-256/HMAC code from Stage 6 #5a is checked against NIST CAVP SHA-256 vectors
-  (the FIPS 180-4 algorithm), RFC 4231 and NIST CAVP PBKDF2-HMAC-SHA256 vectors; #5a is
+  (the FIPS 180-4 algorithm), RFC 4231 and RFC 6070-derived PBKDF2-HMAC-SHA256 reference vectors; #5a is
   implemented in 2026-12-04. `make run-test-stage6-system` is the planned two-boot
   integration suite (two users, per-user service, persistent journal, `id`/`whoami`);
   it joins `make run-tests` with the #1 disk probe.

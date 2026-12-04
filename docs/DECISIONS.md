@@ -1539,7 +1539,7 @@ one and mark the old one `Superseded by D-NNN`.
     16-byte salt from `getrandom`, 32-byte derived key, 600,000 iterations, lowercase
     hex, constant-time comparison, and a maximum accepted iteration count of
     10,000,000 to bound a hostile shadow file. Vectors: NIST CAVP SHA-256 vectors (the
-    FIPS 180-4 algorithm), RFC 4231 for HMAC-SHA256, NIST CAVP for PBKDF2-HMAC-SHA256.
+    FIPS 180-4 algorithm), RFC 4231 for HMAC-SHA256, RFC 6070-derived PBKDF2-HMAC-SHA256 reference vectors.
     A malformed or oversized field fails the login closed.
   - Privilege model: `getty` and `login` run as root from slopinit's console unit and
     exec the user's shell after `setgroups`/`setgid`/`setuid`. `slopuser` is root-only.
