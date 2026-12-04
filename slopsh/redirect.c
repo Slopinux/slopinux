@@ -59,6 +59,15 @@ static void report_restore_error(int diagnostic_fd, int fd, int error, int fatal
     }
 }
 
+/* Keeps the new descriptors: only the backups are closed. */
+void sh_discard_fds(const struct sh_saved_fd saved[SH_FD_MAX + 1])
+{
+    for (int fd = 0; fd <= SH_FD_MAX; fd++) {
+        if (saved[fd].backup >= 0)
+            (void)sh_close(saved[fd].backup);
+    }
+}
+
 enum sh_fd_restore sh_restore_fds(const struct sh_saved_fd saved[SH_FD_MAX + 1])
 {
     enum sh_fd_restore result = SH_FDS_RESTORED;

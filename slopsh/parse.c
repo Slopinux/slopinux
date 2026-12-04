@@ -335,7 +335,7 @@ static const char *scan_simple(struct sh_parser *parser, const char *cursor,
     const char *start = cursor;
 
     command->kind = SH_SIMPLE;
-    command->assignments_only = 1;
+    int naming = 1;                    /* still in the leading NAME=VALUE words */
     while (!sh_p_command_end(*cursor)) {
         if (command->word_count + command->redirect_count == SH_WORDS_MAX)
             return sh_p_fail(parser, cursor, "too many words and redirections", 0);
@@ -351,12 +351,11 @@ static const char *scan_simple(struct sh_parser *parser, const char *cursor,
         struct sh_word *word = &words[command->word_count];
         if (sh_scan_word(&cursor, word, parser->error) < 0)
             return NULL;
-        if (command->word_count == 0) {
-            command->assignments_only = word->name_length != 0;
-        } else if (command->assignments_only && word->name_length == 0) {
-            return sh_p_fail(parser, word->text,
-                             "assignment before a command is not supported", 0);
-        }
+        /* After the command name, NAME=VALUE is an ordinary argument. */
+        if (naming && word->name_length != 0)
+            command->assignment_count++;
+        else
+            naming = 0;
         command->word_count++;
         cursor = sh_p_gap(cursor);
     }

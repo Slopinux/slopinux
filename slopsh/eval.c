@@ -77,104 +77,323 @@ int sh_with_redirects(struct sh_state *shell, const struct sh_redirect *redirect
     return status;
 }
 
-static int change_assignment(struct sh_state *shell, char *assignment)
+int sh_assignment_error(struct sh_state *shell)
 {
-    char *equals = strchr(assignment, '=');
-    if (equals == NULL) {              /* the parser only marks NAME=... words */
-        (void)fprintf(stderr, "slopsh: %s: not an assignment\n", assignment);
-        return 1;
-    }
-    *equals = '\0';
-    if (sh_setvar(shell, assignment, equals + 1, 0) < 0) {
-        (void)fprintf(stderr, "slopsh: %s: %s\n", assignment, strerror(errno));
-        return 1;
-    }
-    return 0;
+    if (!shell->interactive)
+        shell->exiting = 1;
+    return 1;
 }
+
+/* Where prefix assignments go (XCU 2.9.1, D-034). */
+enum assign_mode {
+    ASSIGN_SHELL,                      /* no command name, or a special builtin */
+    ASSIGN_EXPORT,                     /* a program: exported in its process */
+    ASSIGN_TEMPORARY                   /* a function or regular builtin: until it ends */
+};
 
 struct simple {
     const struct sh_command *command;
     struct sh_space *space;
-    char **argv;
+    char **argv;                       /* from the command name; past any `command` */
+    const char *path;                  /* NULL: $PATH; set by `command -p` */
+    enum assign_mode mode;
+    struct sh_local_frame *frame;      /* ASSIGN_TEMPORARY */
+    int (*run)(struct sh_state *, const struct simple *);
+    int describe;                      /* `command -v` ('v') or `-V` ('V') */
 };
+
+/* Expands the leading NAME=VALUE words in order, after the redirections. */
+static int assign(struct sh_state *shell, const struct simple *simple)
+{
+    const struct sh_command *command = simple->command;
+
+    for (size_t i = 0; i < command->assignment_count; i++) {
+        char *text = sh_expand(&command->words[i], shell, simple->space);
+        if (text == NULL)
+            return 1;
+        char *equals = strchr(text, '=');  /* the name is literal: the parser checked */
+        if (equals == NULL) {
+            (void)fprintf(stderr, "slopsh: %s: not an assignment\n", text);
+            return 1;
+        }
+        *equals = '\0';
+        int result = 0;
+        if (simple->mode == ASSIGN_TEMPORARY)
+            result = sh_save_variable(shell, simple->frame, text);
+        if (result >= 0)
+            result = sh_setvar(shell, text, equals + 1, simple->mode != ASSIGN_SHELL);
+        if (result == SH_VAR_READONLY)
+            return sh_assignment_error(shell);
+        if (result < 0) {
+            (void)fprintf(stderr, "slopsh: %s: %s\n", text, strerror(errno));
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Reported before anything runs, so a program never starts with a readonly name
+ * changed and a non-interactive shell can stop (XCU 2.8.1). */
+static int check_readonly(struct sh_state *shell, const struct sh_command *command)
+{
+    for (size_t i = 0; i < command->assignment_count; i++) {
+        const struct sh_word *word = &command->words[i];
+        if (sh_is_readonly_name(shell, word->text, word->name_length)) {
+            (void)fprintf(stderr, "slopsh: %.*s: readonly variable\n",
+                          (int)word->name_length, word->text);
+            return sh_assignment_error(shell);
+        }
+    }
+    return 0;
+}
+
+static int flushed(int status)
+{
+    /* Builtins write through stdio; flush before the descriptors are restored. */
+    if (fflush(stdout) == EOF && status == 0)
+        return 1;
+    return status;
+}
 
 static int run_assignments(struct sh_state *shell, const void *data)
 {
-    const struct simple *simple = data;
-    for (size_t i = 0; i < simple->command->word_count; i++) {
-        char *assignment = sh_expand(&simple->command->words[i], shell, simple->space);
-        if (assignment == NULL)
-            return 1;
-        int status = change_assignment(shell, assignment);
-        if (status != 0)
-            return status;
-    }
+    int status = assign(shell, data);
+    if (status != 0)
+        return status;
     /* With no command name, the last command substitution sets the status. */
     return shell->substitution_ran ? shell->substitution_status : 0;
 }
 
-static int run_builtin(struct sh_state *shell, const void *data)
+static int run_builtin(struct sh_state *shell, const struct simple *simple)
 {
-    const struct simple *simple = data;
     int status = 0;
     (void)sh_builtin(shell, simple->argv, &status);
     return status;
 }
 
-static int run_function(struct sh_state *shell, const void *data)
+static int run_function(struct sh_state *shell, const struct simple *simple)
 {
-    const struct simple *simple = data;
     return sh_call_function(shell, sh_find_function(shell, simple->argv[0]), simple->argv);
 }
 
-static int run_external(struct sh_state *shell, char **argv, const struct sh_command *command,
-                        struct sh_space *space)
+static int run_describe(struct sh_state *shell, const struct simple *simple)
 {
-    if (sh_apply_redirects(shell, command->redirects, command->redirect_count, space) < 0)
-        return 1;
-    const char *path = sh_getvar(shell, "PATH");
-    return sh_exec(argv, path == NULL ? "/bin:/usr/bin" : path);
+    return flushed(sh_describe(shell, simple->argv, simple->describe == 'V', simple->path));
 }
 
-static int execute_simple(struct sh_state *shell, const struct sh_command *command, int child)
+static int run_nothing(struct sh_state *shell, const struct simple *simple)
 {
-    char **argv = argv_buffer;
-    size_t argc = 0;
-    struct sh_space space = {arguments, SH_ARGUMENT_BYTES};
-    struct simple simple = {command, &space, argv};
+    (void)shell;
+    (void)simple;
+    return 0;
+}
 
-    shell->substitution_ran = 0;
-    for (size_t i = 0; !command->assignments_only && i < command->word_count; i++) {
-        if (sh_expand_fields(&command->words[i], shell, &space, argv, &argc, SH_ARGS_MAX) < 0)
-            return 1;
-    }
-    argv[argc] = NULL;
+static int run_command_usage(struct sh_state *shell, const struct simple *simple)
+{
+    (void)shell;
+    (void)simple;
+    (void)fputs("slopsh: usage: command [-p] [-v | -V] NAME [ARGUMENT ...]\n", stderr);
+    return 2;
+}
 
-    const struct sh_redirect *redirects = command->redirects;
-    size_t count = command->redirect_count;
-    if (argc == 0)
-        return sh_with_redirects(shell, redirects, count, &space, child, 0,
-                                 run_assignments, &simple);
-    enum sh_builtin_kind builtin = sh_builtin_kind(argv[0]);
-    if (builtin == SH_SPECIAL_BUILTIN)
-        return sh_with_redirects(shell, redirects, count, &space, child, 1,
-                                 run_builtin, &simple);
-    if (sh_find_function(shell, argv[0]) != NULL)
-        return sh_with_redirects(shell, redirects, count, &space, child, 0,
-                                 run_function, &simple);
-    if (builtin == SH_REGULAR_BUILTIN)
-        return sh_with_redirects(shell, redirects, count, &space, child, 0,
-                                 run_builtin, &simple);
+static int assign_then_run(struct sh_state *shell, const void *data)
+{
+    const struct simple *simple = data;
+    int status = assign(shell, simple);
+    if (status != 0)
+        return status;
+    return simple->run(shell, simple);
+}
+
+/* A special builtin: assignments stay in the shell. */
+static int run_special(struct sh_state *shell, struct simple *simple, int child)
+{
+    const struct sh_command *command = simple->command;
+    simple->mode = ASSIGN_SHELL;
+    simple->run = run_builtin;
+    return sh_with_redirects(shell, command->redirects, command->redirect_count,
+                             simple->space, child, 1, assign_then_run, simple);
+}
+
+/* A function or regular builtin, a special builtin run through `command`, or the
+ * program of `exec`: the assignments are exported while it runs, then restored. */
+static int run_temporary(struct sh_state *shell, struct simple *simple, int child,
+                         int special, int (*run)(struct sh_state *, const struct simple *))
+{
+    const struct sh_command *command = simple->command;
+    struct sh_local_frame frame = {NULL, NULL};
+    simple->mode = ASSIGN_TEMPORARY;
+    simple->frame = &frame;
+    simple->run = run;
+    int status = sh_with_redirects(shell, command->redirects, command->redirect_count,
+                                   simple->space, child, special, assign_then_run, simple);
+    sh_restore_variables(shell, &frame);
+    return status;
+}
+
+static const char *search_path(const struct sh_state *shell, const struct simple *simple)
+{
+    if (simple->path != NULL)
+        return simple->path;
+    const char *path = sh_getvar(shell, "PATH");
+    return path == NULL ? SH_DEFAULT_PATH : path;
+}
+
+/* Runs in the process that becomes the program. */
+static int run_external(struct sh_state *shell, struct simple *simple)
+{
+    const struct sh_command *command = simple->command;
+    if (sh_apply_redirects(shell, command->redirects, command->redirect_count,
+                           simple->space) < 0)
+        return 1;
+    simple->mode = ASSIGN_EXPORT;
+    int status = assign(shell, simple);
+    if (status != 0)
+        return status;
+    return sh_exec(simple->argv, search_path(shell, simple));
+}
+
+static int run_program(struct sh_state *shell, struct simple *simple, int child)
+{
     if (child)
-        return run_external(shell, argv, command, &space);
+        return run_external(shell, simple);
 
     struct sh_launch launch = {0, 1, 0, 1};
     pid_t pid = sh_fork(shell, &launch);
     if (pid < 0)
         return 1;
     if (pid == 0)
-        _exit(run_external(shell, argv, command, &space));
+        _exit(run_external(shell, simple));
     return sh_wait_foreground(shell, &pid, 1, launch.pgid);
+}
+
+static int replace_shell(struct sh_state *shell, const struct simple *simple)
+{
+    (void)fflush(stdout);
+    int status = sh_exec(simple->argv, search_path(shell, simple));
+    /* Still here: the signal mask was reset for the program. */
+    if (sh_signals_resume() < 0 || !shell->interactive)
+        shell->exiting = 1;
+    return status;
+}
+
+/*
+ * `exec` (XCU 2.15): without a command, its redirections and assignments stay in
+ * effect in the shell. With one, the program replaces the shell, with the
+ * assignments exported. If that fails, a non-interactive shell exits with 126 or
+ * 127; an interactive one keeps running with its descriptors and variables as
+ * they were. Through `command`, a redirection error does not end the shell.
+ */
+static int run_exec(struct sh_state *shell, struct simple *simple, int child, int special)
+{
+    const struct sh_command *command = simple->command;
+
+    simple->argv++;
+    if (*simple->argv != NULL && strcmp(*simple->argv, "--") == 0)
+        simple->argv++;
+    if (*simple->argv != NULL)
+        return run_temporary(shell, simple, child, special, replace_shell);
+    /* All or nothing: if one redirection fails, the earlier ones are undone. */
+    struct sh_saved_fd saved[SH_FD_MAX + 1];
+    if (sh_save_fds(command->redirects, command->redirect_count, saved) < 0) {
+        if (special && !child && !shell->interactive)
+            shell->exiting = 1;
+        return 1;
+    }
+    if (sh_apply_redirects(shell, command->redirects, command->redirect_count,
+                           simple->space) < 0) {
+        if (sh_restore_fds(saved) == SH_FDS_STANDARD_LOST ||
+            (special && !child && !shell->interactive))
+            shell->exiting = 1;
+        return 1;
+    }
+    sh_discard_fds(saved);
+    if (special) {
+        simple->mode = ASSIGN_SHELL;
+        return assign(shell, simple);
+    }
+    /* Through `command`, exec is not special: the assignments are temporary, and
+     * with no program to receive them they end at once (PR #31 review). */
+    struct sh_local_frame frame = {NULL, NULL};
+    simple->mode = ASSIGN_TEMPORARY;
+    simple->frame = &frame;
+    int status = assign(shell, simple);
+    sh_restore_variables(shell, &frame);
+    return status;
+}
+
+/*
+ * `command [-p] [-v | -V] NAME [ARGUMENT...]` (XCU utilities): runs NAME skipping
+ * functions, as a regular builtin if it is a special one; -p searches the default
+ * PATH; -v and -V describe NAME instead.
+ */
+static int run_command(struct sh_state *shell, struct simple *simple, int child)
+{
+    char **argv = simple->argv + 1;
+
+    for (; *argv != NULL && (*argv)[0] == '-' && (*argv)[1] != '\0'; argv++) {
+        if (strcmp(*argv, "--") == 0) {
+            argv++;
+            break;
+        }
+        for (const char *option = *argv + 1; *option != '\0'; option++) {
+            if (*option == 'p')
+                simple->path = SH_DEFAULT_PATH;
+            else if (*option == 'v' || *option == 'V')
+                simple->describe = *option;
+            else
+                return run_temporary(shell, simple, child, 0, run_command_usage);
+        }
+    }
+    simple->argv = argv;
+    if (simple->describe != 0)
+        return run_temporary(shell, simple, child, 0,
+                             *argv == NULL ? run_command_usage : run_describe);
+    if (*argv == NULL)
+        return run_temporary(shell, simple, child, 0, run_nothing);
+    if (strcmp(*argv, "command") == 0)
+        return run_command(shell, simple, child);
+    enum sh_builtin_kind builtin = sh_builtin_kind(*argv);
+    if (builtin == SH_SPECIAL_BUILTIN && strcmp(*argv, "exec") == 0)
+        return run_exec(shell, simple, child, 0);
+    if (builtin != SH_NOT_BUILTIN)
+        return run_temporary(shell, simple, child, 0, run_builtin);
+    return run_program(shell, simple, child);
+}
+
+/* Lookup order (XCU 2.9.1.1): special builtins, functions, regular builtins
+ * (D-029), then PATH. */
+static int execute_simple(struct sh_state *shell, const struct sh_command *command, int child)
+{
+    char **argv = argv_buffer;
+    size_t argc = 0;
+    struct sh_space space = {arguments, SH_ARGUMENT_BYTES};
+    struct simple simple = {.command = command, .space = &space, .argv = argv};
+
+    shell->substitution_ran = 0;
+    for (size_t i = command->assignment_count; i < command->word_count; i++) {
+        if (sh_expand_fields(&command->words[i], shell, &space, argv, &argc, SH_ARGS_MAX) < 0)
+            return 1;
+    }
+    argv[argc] = NULL;
+    if (check_readonly(shell, command) != 0)
+        return 1;
+
+    if (argc == 0)
+        return sh_with_redirects(shell, command->redirects, command->redirect_count,
+                                 &space, child, 0, run_assignments, &simple);
+    enum sh_builtin_kind builtin = sh_builtin_kind(argv[0]);
+    if (builtin == SH_SPECIAL_BUILTIN && strcmp(argv[0], "exec") == 0)
+        return run_exec(shell, &simple, child, 1);
+    if (builtin == SH_SPECIAL_BUILTIN)
+        return run_special(shell, &simple, child);
+    if (sh_find_function(shell, argv[0]) != NULL)
+        return run_temporary(shell, &simple, child, 0, run_function);
+    if (strcmp(argv[0], "command") == 0)
+        return run_command(shell, &simple, child);
+    if (builtin == SH_REGULAR_BUILTIN)
+        return run_temporary(shell, &simple, child, 0, run_builtin);
+    return run_program(shell, &simple, child);
 }
 
 int sh_execute_command(struct sh_state *shell, const struct sh_command *command, int child)

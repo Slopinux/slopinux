@@ -21,16 +21,11 @@ struct sh_function {
     struct sh_source *source;
 };
 
-struct saved_variable {
-    struct saved_variable *next;
+struct sh_saved_variable {
+    struct sh_saved_variable *next;
     char *name;
     char *value;                       /* NULL if it was unset */
     int exported;
-};
-
-struct sh_local_frame {
-    struct sh_local_frame *outer;
-    struct saved_variable *saved;
 };
 
 struct sh_function *sh_find_function(const struct sh_state *shell, const char *name)
@@ -82,14 +77,13 @@ int sh_define_function(struct sh_state *shell, const struct sh_command *definiti
     return 0;
 }
 
-static void restore_locals(struct sh_state *shell, struct sh_local_frame *frame)
+/* A variable made readonly while saved loses the mark: it was the saved one. */
+void sh_restore_variables(struct sh_state *shell, struct sh_local_frame *frame)
 {
     while (frame->saved != NULL) {
-        struct saved_variable *saved = frame->saved;
+        struct sh_saved_variable *saved = frame->saved;
         frame->saved = saved->next;
-        int result = sh_unsetvar(shell, saved->name);
-        if (result == 0 && saved->value != NULL)
-            result = sh_setvar(shell, saved->name, saved->value, saved->exported);
+        int result = sh_restore_variable(shell, saved->name, saved->value, saved->exported);
         if (result < 0)
             (void)fprintf(stderr, "slopsh: restore %s: %s\n", saved->name, strerror(errno));
         free(saved->name);
@@ -144,7 +138,7 @@ int sh_call_function(struct sh_state *shell, struct sh_function *function, char 
     shell->call_depth--;
     shell->exec_depth--;
     shell->frame = frame.outer;
-    restore_locals(shell, &frame);
+    sh_restore_variables(shell, &frame);
     shell->loop_depth = caller_loops;
     shell->positional_count = caller_count;
     shell->positionals = caller_positionals;
@@ -155,22 +149,21 @@ int sh_call_function(struct sh_state *shell, struct sh_function *function, char 
     return status;
 }
 
-/* Returns 1 if the variable is already local in this call, else saves it.
+/* Returns 1 if the variable is already saved in this frame, else saves it.
  * GCC's analyzer cannot follow the node into the caller's frame list, which
- * restore_locals frees when the function returns. */
+ * sh_restore_variables frees when the frame ends. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wanalyzer-malloc-leak"
-static int save_variable(struct sh_state *shell, struct sh_local_frame *frame,
-                         const char *name)
+int sh_save_variable(struct sh_state *shell, struct sh_local_frame *frame, const char *name)
 {
-    for (struct saved_variable *saved = frame->saved; saved != NULL; saved = saved->next) {
+    for (struct sh_saved_variable *saved = frame->saved; saved != NULL; saved = saved->next) {
         if (strcmp(saved->name, name) == 0)
             return 1;
     }
     const char *value = sh_getvar(shell, name);
     char *name_copy = strdup(name);
     char *value_copy = value == NULL ? NULL : strdup(value);
-    struct saved_variable *saved = malloc(sizeof *saved);
+    struct sh_saved_variable *saved = malloc(sizeof *saved);
     if (name_copy == NULL || (value != NULL && value_copy == NULL) || saved == NULL) {
         free(name_copy);
         free(value_copy);
@@ -206,7 +199,12 @@ int sh_local(struct sh_state *shell, char **argv)
             (void)fprintf(stderr, "slopsh: %s: invalid variable name\n", argv[i]);
             return 2;
         }
-        int result = save_variable(shell, shell->frame, argv[i]);
+        /* Checked first: saving it would drop the mark when the call returns. */
+        if (sh_is_readonly(shell, argv[i])) {
+            (void)sh_readonly_error(argv[i]);
+            return 1;
+        }
+        int result = sh_save_variable(shell, shell->frame, argv[i]);
         if (result >= 0 && equals != NULL)
             result = sh_setvar(shell, argv[i], equals + 1, 0);
         else if (result == 0)

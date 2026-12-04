@@ -214,7 +214,7 @@ printf '<%s>' "${alias}" """)
         for suffix in ("'unclosed", '"unclosed', "escape\\", "|", "|> cat", "x &;",
                        "> result |", "$((1 + 1))", "`printf x`", "${bad:-test}",
                        "&&", "||", "$(printf x", "$(printf ')'", ") :", "x & & :",
-                       "ok; if", "ok; A=x printf y", "ok;; :", "ok >",
+                       "ok; if", "ok; printf y >|f", "ok;; :", "ok >",
                        "9>result <<HERE", "10>result"):
             with self.subTest(suffix=suffix):
                 self.command(f"printf unexpected; printf {suffix}", status=2,
@@ -1472,7 +1472,6 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
     def test_documented_deviations(self):
         # Each case pins a deviation listed in SLOPSH.md ("Deviations from POSIX").
         for text, message in (
-                ("x=1 printf a", b"assignment before a command is not supported"),
                 ("printf %s ${x:-y}", b"expected '}' after parameter"),
                 ("printf %s ${#x}", b"expected '}' after parameter"),
                 ("printf %s $((1 + 1))", b"arithmetic expansion is not supported"),
@@ -1482,8 +1481,8 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                 ("printf a 10>f", b"slopsh: -c:1:")):
             with self.subTest(text=text):
                 self.command(text, status=2, output=b"", diagnostic=message)
-        for builtin in ("set -- a", "shift", "eval :", "exec :", "readonly x", "times",
-                        "read x", "umask", "command :", "getopts a x", "kill -0 $$"):
+        for builtin in ("set -- a", "shift", "eval :", "times",
+                        "read x", "umask", "getopts a x", "kill -0 $$"):
             with self.subTest(builtin=builtin):
                 result = self.run_shell("-c", f"{builtin}; printf %s $?")
                 self.assertEqual(result.stdout, b"127", result)
@@ -1495,6 +1494,180 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         # A usage error in a special builtin other than exit does not end the script.
         self.command("export bad-name=1; printf ' after %s' $?", output=b" after 2",
                      diagnostic=b"invalid variable name")
+
+    def test_prefix_assignments(self):
+        # A program gets them in its environment only; they are expanded after the
+        # command's other words and in order.
+        environment = b"PATH=" + str(self.work).encode() + b"\nINHERITED=parent\n"
+        self.command("""x=old; x=new y=$x printf '%s|' "$x"; x=new y=$x env >env-out
+printf '%s|' "$x"; cat env-out; env""",
+                     output=b"old|old|" + environment + b"x=new\ny=new\n" + environment)
+        # A function: exported while it runs, then the old value and state return.
+        self.command("""show() { printf '%s|' "$x"; env | slopbox grep 'x='; x=changed; }
+x=old; x=tmp show; printf '%s|' "$x"; env | slopbox grep -c 'x='
+unset x; x=tmp show; printf '[%s]' "${x}"
+peek() { env | slopbox grep INHERITED=; }; INHERITED=tmp peek; env | slopbox grep INHERITED=""",
+                     output=b"tmp|x=tmp\nold|0\ntmp|x=tmp\n[]INHERITED=tmp\nINHERITED=parent\n")
+        # A regular builtin: only while it runs. A special builtin: in the shell, not
+        # exported.
+        (self.work / "home").mkdir()
+        self.command(f"""HOME={self.work}/home cd; printf '%s|%s|' "$PWD" "$HOME"
+x=1 :; printf '%s|' "$x"; env | slopbox grep -c 'x='; :""",
+                     output=f"{self.work}/home||1|0\n".encode())
+        # With no command name left, they stay in the shell; NAME=VALUE after the
+        # command name is an argument.
+        self.command("""x=1 "$@"; printf '%s|' "$x"; printf '%s|' a=b; x=2 slopbox printf '%s' x=3""",
+                     output=b"1|a=b|x=3")
+        # PATH from a prefix assignment is used for the search; pipelines and
+        # background commands get them too.
+        self.command("""PATH=/nonexistent printf a; printf '%s|' "$?"
+x=1 env | slopbox grep 'x='; x=2 env >bg & wait; slopbox grep 'x=' bg""",
+                     output=b"127|x=1\nx=2\n", diagnostic=b"printf: No such file or directory")
+        # They are expanded after the redirections.
+        (self.work / "input").write_bytes(b"from-file")
+        self.command("""x=$(cat) env <input | slopbox grep 'x='""", output=b"x=from-file\n")
+
+    def test_prefix_assignment_errors(self):
+        for text in ("readonly x=1; x=2 printf no", "readonly x; x=2 env",
+                     "readonly x=1; x=2", "readonly x; y=1 x=2 :",
+                     "readonly x; f() { :; }; x=2 f", "readonly x; x=2 cd /"):
+            with self.subTest(text=text):
+                self.command(f"{text}; printf after", status=1, output=b"",
+                             diagnostic=b"slopsh: x: readonly variable")
+        # The EXIT trap still runs; a subshell's error ends only the subshell.
+        self.command("trap 'printf trap' EXIT; readonly x=1; x=2 printf no; printf no",
+                     status=1, output=b"trap", diagnostic=b"readonly variable")
+        self.command("readonly x=1; (x=2 printf no; printf no); printf '%s' \"$?\"",
+                     output=b"1", diagnostic=b"readonly variable")
+        self.command("readonly y; y=$(printf side >side) printf no", status=1,
+                     diagnostic=b"readonly variable")
+        self.assertFalse((self.work / "side").exists())
+
+    def test_readonly(self):
+        self.command("""readonly a=1 'b=it'"'"'s' c; readonly a; export a
+printf '%s|' "$a" "$b"; env | slopbox grep 'a='; readonly; readonly -p; readonly --""",
+                     output=b"1|it's|a=1\n" + b"readonly a='1'\nreadonly b='it'\\''s'\nreadonly c\n" * 3)
+        # The listing can be read back by the shell.
+        listing = self.command("readonly a=1 'b=x y' c; readonly -p").stdout
+        (self.work / "readback").write_bytes(listing + b"readonly -p\n")
+        self.assertEqual(self.run_shell("readback").stdout, listing)
+        # readonly inside a function on a local name ends with the call.
+        self.command("""f() { local v=1; readonly v; unset v; printf '%s|' "$?"; }; f; v=3; printf '%s' "$v" """,
+                     output=b"1|3", diagnostic=b"slopsh: v: readonly variable")
+        self.command("""f() { readonly g=1; }; f; g=2""", status=1,
+                     diagnostic=b"slopsh: g: readonly variable")
+
+    def test_readonly_errors(self):
+        # Changing a readonly variable through a builtin fails and the script goes on.
+        for text, message in (("unset r", b"slopsh: r: readonly variable"),
+                              ("export r=2", b"slopsh: r: readonly variable"),
+                              ("f() { local r; }; f", b"slopsh: r: readonly variable"),
+                              ("readonly r=2", b"slopsh: r: readonly variable"),
+                              ("readonly u; export u", b"slopsh: u: readonly variable"),
+                              ("readonly PWD; cd /", b"slopsh: PWD: readonly variable")):
+            with self.subTest(text=text):
+                self.command(f"readonly r=1; {text}; printf '%s %s' \"$?\" \"$r\"",
+                             output=b"1 1", diagnostic=message)
+        # A for loop on a readonly name is an assignment error: the script ends.
+        self.command("readonly r; for r in a; do printf no; done; printf no", status=1,
+                     output=b"", diagnostic=b"slopsh: r: readonly variable")
+        for text, message in (("readonly -x", b"usage: readonly"),
+                              ("readonly -p x", b"usage: readonly"),
+                              ("readonly bad-name=1", b"bad-name=1: invalid variable name"),
+                              ("readonly 1x", b"1x: invalid variable name")):
+            with self.subTest(text=text):
+                self.command(f"{text}; printf '%s' \"$?\"", output=b"2", diagnostic=message)
+        self.command("readonly() { :; }", status=1,
+                     diagnostic=b"special builtin cannot be redefined")
+
+    def test_exec(self):
+        # Without a command, its redirections stay in effect.
+        self.command("""exec 3>three; printf a >&3; exec 3>&-; cat three
+printf b >&3; printf '|%s|' "$?"; exec >out; printf c; exec >&2 2>/dev/null; cat out""",
+                     output=b"a|1|", diagnostic=b"c")
+        # With one, the program replaces the shell; traps do not run.
+        self.command("trap 'printf trap' EXIT; X=1 exec -- env; printf no",
+                     output=b"PATH=" + str(self.work).encode() + b"\nINHERITED=parent\nX=1\n")
+        self.command("x=1; exec env", output=b"PATH=" + str(self.work).encode() +
+                     b"\nINHERITED=parent\n")
+        self.command("exec 2>&1 printf %s a; printf no", output=b"a")
+        self.command("exec printf a | cat; exec; printf b", output=b"ab")
+        self.command("exec 3>kept; x=1 exec; printf '%s' \"$x\"; printf c >&3; cat kept",
+                     output=b"1c")
+        # Regression (PR #31 review): through `command`, exec is not special, so a
+        # prefix assignment without a program is temporary; the descriptors stay.
+        self.command("""x=old; x=new command exec 3>kept2; printf '%s' "$x"; printf d >&3; cat kept2""",
+                     output=b"oldd")
+
+    def test_exec_errors(self):
+        (self.work / "plain").write_bytes(b"#!/nonexistent\n")
+        for text, status, message in (("exec nosuch", 127, b"nosuch: No such file"),
+                                      ("f() { :; }; exec f", 127, b"f: No such file"),
+                                      ("exec ./plain", 126, b"./plain: Permission denied"),
+                                      ("exec <missing", 1, b"redirect fd 0 (missing)"),
+                                      ("exec <missing printf no", 1, b"redirect fd 0")):
+            with self.subTest(text=text):
+                self.command(f"trap 'printf trap' EXIT; {text}; printf no", status=status,
+                             output=b"trap", diagnostic=message)
+        # Through `command`, a redirection error does not end the shell.
+        self.command("command exec <missing; printf '%s' \"$?\"", output=b"1",
+                     diagnostic=b"redirect fd 0 (missing)")
+        # Regression (PR #31 review): when a later redirection fails, the earlier
+        # ones are undone, so the shell keeps its stdout.
+        self.command("command exec 1>&- 2>/dev/null/review; printf 'after %s' \"$?\"",
+                     output=b"after 1", diagnostic=b"redirect fd 2 (/dev/null/review)")
+        session = self.terminal()
+        session.run(b"exec 1>&- 2>/dev/null/review")
+        # The marker is formatted, so the echoed input line cannot match it.
+        self.assertIn(b"still-here", session.run(b"printf '%s-%s' still here"))
+        # A failed exec in a pipeline stage ends only that stage.
+        self.command("exec nosuch | cat; printf '%s' \"$?\"", output=b"0",
+                     diagnostic=b"nosuch")
+
+    def test_command(self):
+        (self.work / "only-here").symlink_to(BOX)
+        self.command("""env() { printf function; }; command env | slopbox grep -c PATH=
+x=1 command :; printf '[%s]' "$x"; x=1 command env | slopbox grep 'x='
+command command env | slopbox grep -c PATH=; command; printf '%s|' "$?"
+command : <missing; printf '%s|' "$?" """,
+                     output=b"1\n[]x=1\n1\n0|1|", diagnostic=b"redirect fd 0 (missing)")
+        work = str(self.work).encode()
+        self.command("f() { :; }; command -v f cd exec if command printf ./printf",
+                     output=b"f\ncd\nexec\nif\ncommand\n" + work + b"/printf\n./printf\n")
+        self.command("f() { :; }; command -V f cd exec if printf",
+                     output=b"f is a function\ncd is a shell builtin\n"
+                            b"exec is a special shell builtin\nif is a reserved word\n"
+                            b"printf is " + work + b"/printf\n")
+        # -p searches the default PATH (/bin:/usr/bin) instead of $PATH.
+        self.command("command -v only-here; command -pv only-here; printf '%s' \"$?\"",
+                     output=work + b"/only-here\n1")
+        # An empty PATH component (the current directory) gives a relative name.
+        self.command("PATH=/nonexistent: command -v only-here", output=b"only-here\n")
+
+    def test_command_errors(self):
+        self.command("command -v nosuch '' ./missing; printf '%s' \"$?\"", output=b"1")
+        self.command("command -V nosuch; printf '%s' \"$?\"", output=b"1",
+                     diagnostic=b"slopsh: command: nosuch: not found")
+        self.command("command nosuch; printf '%s' \"$?\"", output=b"127",
+                     diagnostic=b"nosuch: No such file or directory")
+        for text in ("command -x printf", "command -v", "command -V -- "):
+            with self.subTest(text=text):
+                self.command(f"{text}; printf '%s' \"$?\"", output=b"2",
+                             diagnostic=b"usage: command [-p] [-v | -V] NAME")
+        self.command("command -v nosuch 2>/dev/null >/dev/full; printf '%s' \"$?\"",
+                     output=b"1")
+
+    def test_interactive_exec_failure_and_readonly_keep_the_shell(self):
+        session = self.terminal()
+        self.assertIn(b"nosuch: No such file", session.run(b"exec nosuch"))
+        self.assertIn(b"x: readonly variable", session.run(b"readonly x=1; x=2 printf no"))
+        self.assertIn(b"127|", session.run(b"exec nosuch 2>/dev/null; printf '%s|' $?"))
+        # Signals are still handled by the shell: Ctrl-C cancels the typed line.
+        session.send(b"printf typed\x03")
+        session.read_until(b"slopsh$ ")
+        self.assertIn(b"alive", session.run(b"printf alive"))
+        session.send(b"exit 0\n")
+        self.assertEqual(session.child.wait(timeout=5), 0)
 
     def test_interactive_shell_ignores_sigterm_and_sigquit(self):
         session = self.terminal()

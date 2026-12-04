@@ -153,6 +153,11 @@ void sh_signals_exec(void)
     (void)sigprocmask(SIG_SETMASK, &startup_mask, NULL);
 }
 
+int sh_signals_resume(void)
+{
+    return apply(0);
+}
+
 int sh_signals_fd(void)
 {
     if (signal_fd < 0 && apply(1) < 0)
@@ -345,26 +350,13 @@ static int all_digits(const char *text)
     return 1;
 }
 
-/* Writes `text` in single quotes so the line can be read back by the shell. */
-static void print_quoted(const char *text)
-{
-    (void)putchar('\'');
-    for (; *text != '\0'; text++) {
-        if (*text == '\'')
-            (void)fputs("'\\''", stdout);
-        else
-            (void)putchar(*text);
-    }
-    (void)putchar('\'');
-}
-
 static void list_traps(void)
 {
     for (int signum = 0; signum < SIGNAL_COUNT; signum++) {
         if (actions[signum] == NULL)
             continue;
         (void)fputs("trap -- ", stdout);
-        print_quoted(actions[signum]);
+        (void)sh_print_quoted(actions[signum]);
         (void)printf(" %s\n", names[signum]);
     }
 }
