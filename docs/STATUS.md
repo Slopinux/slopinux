@@ -31,7 +31,7 @@ Slopsh `-c`, kernel shebang execution and text pipes and redirections (also in t
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| Claude Opus 5.5 | 2026-12-04 | Stage 5 #7: `"$@"`/`$*` and the POSIX behaviour table with deviations in SLOPSH.md; branch `slopsh-stage5-7` |
 
 ## Components
 
