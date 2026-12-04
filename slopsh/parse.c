@@ -438,6 +438,7 @@ static const char *parse_pipeline(struct sh_parser *parser, const char *cursor,
     if (pipeline == NULL)
         return NULL;
     pipeline->connector = connector;
+    pipeline->text = cursor;
     const char *bang = sh_p_keyword(cursor, "!");
     if (bang != NULL) {
         pipeline->negated = 1;
@@ -450,6 +451,7 @@ static const char *parse_pipeline(struct sh_parser *parser, const char *cursor,
             return NULL;
         pipeline->command_count++;
         tail = &(*tail)->next;
+        pipeline->text_end = cursor;
         cursor = sh_p_gap(cursor);
         if (cursor[0] != '|' || cursor[1] == '|')
             break;
@@ -483,6 +485,7 @@ const char *sh_p_list(struct sh_parser *parser, const char *cursor,
         cursor = parse_pipeline(parser, cursor, connector, tail);
         if (cursor == NULL)
             return NULL;
+        struct sh_pipeline *last = *tail;
         tail = &(*tail)->next;
 
         if ((cursor[0] == '&' && cursor[1] == '&') || (cursor[0] == '|' && cursor[1] == '|')) {
@@ -495,15 +498,16 @@ const char *sh_p_list(struct sh_parser *parser, const char *cursor,
             continue;
         }
         connector = SH_THEN;
-        if (cursor[0] == ';' && cursor[1] != ';') {
+        /* `&` ends an and-or list like `;` and runs the whole list in the background. */
+        if (cursor[0] == '&')
+            last->background = 1;
+        if ((cursor[0] == ';' && cursor[1] != ';') || cursor[0] == '&') {
             cursor = sh_p_gap(cursor + 1);
             if (cursor[0] == ';' && cursor[1] != ';')
                 return sh_p_fail(parser, cursor, "expected command", 0);
             cursor = sh_p_linebreaks(parser, cursor);
         } else if (*cursor == '\n') {
             cursor = sh_p_linebreaks(parser, cursor);
-        } else if (*cursor == '&') {
-            return sh_p_fail(parser, cursor, "background jobs are not supported", 0);
         } else if (!sh_p_list_end(cursor)) {
             return sh_p_fail(parser, cursor, "unsupported operator", 0);
         }

@@ -109,6 +109,48 @@ int signalfd(int fd, const sigset_t *mask, int flags)
     return (int)ret;
 }
 
+/* Kernel ABI for rt_sigaction(2) on x86_64 (D-006). */
+struct kernel_sigaction {
+    unsigned long handler;
+    unsigned long flags;
+    unsigned long restorer;
+    unsigned long mask;
+};
+
+int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact)
+{
+    struct kernel_sigaction new_action = {0, 0, 0, 0};
+    struct kernel_sigaction old_action = {0, 0, 0, 0};
+    long ret;
+
+    if (!valid_signal(signum)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (act != NULL) {
+        if ((act->sa_handler != SIG_DFL && act->sa_handler != SIG_IGN) ||
+            act->sa_flags != 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        new_action.handler = act->sa_handler == SIG_IGN ? 1UL : 0UL;
+    }
+    ret = slop_syscall4(SLOP_SYS_rt_sigaction, (long)signum,
+                        act != NULL ? (long)&new_action : 0L, (long)&old_action,
+                        (long)SLOP_SIGSET_SIZE);
+    if (slop_syscall_failed(ret)) {
+        errno = (int)-ret;
+        return -1;
+    }
+    if (oldact != NULL) {
+        /* A handler can only come from outside Slopinux code; report it unchanged. */
+        oldact->sa_handler = (void (*)(int))old_action.handler;
+        oldact->sa_mask.bits = old_action.mask;
+        oldact->sa_flags = (int)old_action.flags;
+    }
+    return 0;
+}
+
 int kill(pid_t pid, int sig)
 {
     long ret = slop_syscall2(SLOP_SYS_kill, (long)pid, (long)sig);

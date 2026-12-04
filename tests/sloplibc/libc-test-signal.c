@@ -8,6 +8,7 @@
 #include <signal.h>
 #include <stddef.h>
 #include <sys/signalfd.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "libc-test.h"
@@ -92,8 +93,68 @@ static void test_signalfd(void)
     expect(errno == ESRCH, "kill of a missing pid sets ESRCH");
 }
 
+/* Dispositions: SIG_IGN survives a real signal, SIG_DFL is restored, handlers are refused. */
+static void handler(int signum)
+{
+    (void)signum;
+}
+
+static void test_sigaction(void)
+{
+    struct sigaction ignore = {SIG_IGN, {0}, 0};
+    struct sigaction defaults = {SIG_DFL, {0}, 0};
+    struct sigaction old;
+    struct sigaction catcher = {handler, {0}, 0};
+    struct sigaction flagged = {SIG_IGN, {0}, 1};
+
+    expect(sigaction(SIGUSR1, NULL, &old) == 0, "sigaction reads a disposition");
+    expect(old.sa_handler == SIG_DFL, "SIGUSR1 starts with SIG_DFL");
+    expect(sigaction(SIGUSR1, &ignore, &old) == 0, "sigaction installs SIG_IGN");
+    expect(old.sa_handler == SIG_DFL, "sigaction returns the previous SIG_DFL");
+    expect(kill(getpid(), SIGUSR1) == 0, "an ignored SIGUSR1 is sent");
+    expect(sigaction(SIGUSR1, NULL, &old) == 0 && old.sa_handler == SIG_IGN,
+           "the process survives an ignored SIGUSR1 and reads SIG_IGN back");
+
+    pid_t pid = fork();
+    if (pid == 0)                      /* SIG_IGN is inherited by a child */
+        _exit(sigaction(SIGUSR1, NULL, &old) == 0 && old.sa_handler == SIG_IGN ? 0 : 1);
+    int status = -1;
+    expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+           WEXITSTATUS(status) == 0, "a forked child inherits SIG_IGN");
+
+    expect(sigaction(SIGUSR1, &defaults, &old) == 0 && old.sa_handler == SIG_IGN,
+           "sigaction restores SIG_DFL and returns SIG_IGN");
+    pid = fork();
+    if (pid == 0) {
+        (void)kill(getpid(), SIGUSR1);
+        _exit(0);
+    }
+    status = -1;
+    expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) &&
+           WTERMSIG(status) == SIGUSR1, "SIG_DFL SIGUSR1 terminates a child");
+
+    errno = 0;
+    expect(sigaction(SIGUSR1, &catcher, NULL) == -1 && errno == EINVAL,
+           "sigaction refuses a function handler with EINVAL");
+    errno = 0;
+    expect(sigaction(SIGUSR1, &flagged, NULL) == -1 && errno == EINVAL,
+           "sigaction refuses sa_flags with EINVAL");
+    errno = 0;
+    expect(sigaction(SIGKILL, &ignore, NULL) == -1 && errno == EINVAL,
+           "sigaction of SIGKILL sets EINVAL");
+    errno = 0;
+    expect(sigaction(0, NULL, &old) == -1 && errno == EINVAL,
+           "sigaction of signal 0 sets EINVAL");
+    errno = 0;
+    expect(sigaction(65, NULL, &old) == -1 && errno == EINVAL,
+           "sigaction of signal 65 sets EINVAL");
+    expect(sigaction(SIGKILL, NULL, &old) == 0 && old.sa_handler == SIG_DFL,
+           "sigaction reads SIGKILL's disposition");
+}
+
 void test_signals(void)
 {
     test_signal_sets();
     test_signalfd();
+    test_sigaction();
 }

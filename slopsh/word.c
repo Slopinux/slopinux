@@ -97,6 +97,10 @@ static const char *expansion_value(const struct sh_state *shell, const char *nam
         (void)snprintf(buffer, 32, "%zu", shell->positional_count);
     } else if (name[0] == '$') {
         (void)snprintf(buffer, 32, "%d", shell->pid);
+    } else if (name[0] == '!') {       /* empty until a background job starts */
+        if (shell->last_background == 0)
+            return "";
+        (void)snprintf(buffer, 32, "%d", (int)shell->last_background);
     } else if (digit(name[0])) {
         size_t position = 0;
 
@@ -164,9 +168,9 @@ static int parameter(const char **cursor, struct expansion *expansion,
         end++;
         while (braced && digit(*end))
             end++;
-    } else if (*end == '?' || *end == '#' || *end == '$') {
+    } else if (*end == '?' || *end == '#' || *end == '$' || *end == '!') {
         end++;
-    } else if (braced || (*end != '\0' && strchr("@*!-", *end) != NULL)) {
+    } else if (braced || (*end != '\0' && strchr("@*-", *end) != NULL)) {
         return sh_syntax_fail(error, dollar, "unsupported parameter", 0);
     } else {
         return append(expansion, dollar, 1, 0);

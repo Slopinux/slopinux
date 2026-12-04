@@ -247,7 +247,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-test-libc` | Boot the sloplibc test suite as `/init` in QEMU | 2 |
 | `make run-test-libc-ubsan` | Boot the UBSan trap build of the test suite as `/init` in QEMU | 2 |
 | `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` / `-nolog` | Boot slopinit and check service, journal, poweroff/reboot, signal and no-journal paths | 3 |
-| `make run-test-slopsh` | Drive the `run-slopsh` image over the serial console: prompt, command, Ctrl-C and restart, `slopctl poweroff` | 5 |
+| `make run-test-slopsh` | Drive the `run-slopsh` image over the serial console: prompt, commands, Ctrl-C, trap, job control, `slopctl poweroff` | 5 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
 | `make image` | Bootable disk image | 9 |
 | `make iso` | Bootable ISO | 9 |

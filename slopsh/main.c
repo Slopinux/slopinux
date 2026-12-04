@@ -3,11 +3,13 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
 struct input {
+    struct sh_state *shell;
     const char *text;
     const char *label;
     int fd;
@@ -17,8 +19,42 @@ struct input {
 };
 
 enum line_result {
-    LINE_OK, LINE_EOF, LINE_IO_ERROR, LINE_TOO_LONG, LINE_NUL
+    LINE_OK, LINE_EOF, LINE_IO_ERROR, LINE_TOO_LONG, LINE_NUL, LINE_INTERRUPTED
 };
+
+enum { INPUT_INTERRUPTED = -2 };
+
+/*
+ * At an interactive prompt, waits for input or a signal. Trap actions run while
+ * waiting; Ctrl-C (SIGINT) cancels the input. Returns 1 when input is ready, 0 if a
+ * trap action ran `exit`, or INPUT_INTERRUPTED.
+ */
+static int await_input(struct sh_state *shell)
+{
+    int fd = sh_signals_fd();
+    if (fd < 0)
+        return 1;
+    for (;;) {
+        struct pollfd events[2] = {{0, POLLIN, 0}, {fd, POLLIN, 0}};
+        if (poll(events, 2, -1) < 0) {
+            if (errno == EINTR)
+                continue;
+            return 1;                  /* let read() report the problem */
+        }
+        if (events[1].revents != 0) {
+            unsigned long received = sh_signals_read();
+            if (sh_signals_take_interrupt())
+                return INPUT_INTERRUPTED;
+            sh_signals_run_traps(shell);
+            if (shell->exiting)
+                return 0;
+            if (sh_signals_cancels_input(received))
+                return INPUT_INTERRUPTED;
+        }
+        if (events[0].revents != 0)
+            return 1;
+    }
+}
 
 /* When commands come from fd 0, avoid stdio read-ahead: children share fd 0. */
 static int input_byte(struct input *input, unsigned char *byte)
@@ -31,6 +67,11 @@ static int input_byte(struct input *input, unsigned char *byte)
     }
     ssize_t count;
     if (input->fd == 0) {
+        if (input->shell->interactive) {
+            int ready = await_input(input->shell);
+            if (ready != 1)
+                return ready;
+        }
         do {
             count = read(0, byte, 1);
         } while (count < 0 && errno == EINTR);
@@ -57,6 +98,8 @@ static enum line_result read_line(struct input *input, char *line)
     for (;;) {
         unsigned char byte;
         int read_result = input_byte(input, &byte);
+        if (read_result == INPUT_INTERRUPTED)
+            return LINE_INTERRUPTED;
         if (read_result < 0)
             return LINE_IO_ERROR;
         if (read_result == 0 && length == 0 && invalid == LINE_OK)
@@ -135,9 +178,17 @@ static int run_input(struct input *input, struct sh_state *shell)
     int shebang = 0;
 
     for (size_t number = 1; !shell->exiting; number++) {
+        if (shell->interactive && used == 0)
+            sh_jobs_notify(shell);
         if (shell->interactive && fputs(used == 0 ? "slopsh$ " : "> ", stderr) == EOF)
             return 1;
         enum line_result result = read_line(input, line);
+        if (result == LINE_INTERRUPTED) {  /* Ctrl-C: drop the command being typed */
+            (void)fputc('\n', stderr);
+            used = 0;
+            shell->status = 128 + 2;
+            continue;
+        }
         if (result == LINE_EOF) {
             if (used != 0) {           /* the input ended inside a command */
                 report_at(input, first_line, text, &pending);
@@ -184,6 +235,10 @@ static int run_input(struct input *input, struct sh_state *shell)
                 sh_current_source = source;
                 sh_execute(shell, list);
                 sh_current_source = NULL;
+                if (shell->interrupted) {
+                    shell->interrupted = 0;
+                    shell->status = 128 + 2;
+                }
                 sh_source_release(source);
                 continue;
             }
@@ -215,7 +270,7 @@ static void usage(FILE *stream)
 int main(int argc, char **argv)
 {
     struct sh_state shell = {.name = argc > 0 ? argv[0] : "slopsh"};
-    struct input input = {.label = "stdin"};
+    struct input input = {.shell = &shell, .label = "stdin"};
     const char *script = NULL;
     int first_arg = 1;
 
@@ -250,6 +305,9 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "slopsh: getpid: %s\n", strerror(errno));
         return 1;
     }
+    if (sh_signals_init(shell.interactive) < 0)
+        return 1;
+    sh_jobs_init(&shell);
     if (script != NULL) {
         input.label = script;
         input.fd = open(script, O_RDONLY | O_CLOEXEC);
@@ -265,7 +323,8 @@ int main(int argc, char **argv)
         shell.positionals = argv + first_arg;
         shell.positional_count = (size_t)(argc - first_arg);
     }
-    int status = run_input(&input, &shell);
+    int status = sh_signals_exit(&shell, run_input(&input, &shell));
+    sh_jobs_finish();
     if (input.fd != 0 && close(input.fd) < 0) {
         (void)fprintf(stderr, "slopsh: %s: close: %s\n", input.label, strerror(errno));
         if (status == 0)

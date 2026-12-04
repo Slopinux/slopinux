@@ -52,6 +52,11 @@ int pipe(int pipefd[2]);
 int pipe2(int pipefd[2], int flags);
 pid_t setsid(void);
 int setpgid(pid_t pid, pid_t pgid);
+pid_t getpgrp(void);
+
+/* Foreground process group of the terminal `fd` (tcgetpgrp(3), tcsetpgrp(3)). */
+pid_t tcgetpgrp(int fd);
+int tcsetpgrp(int fd, pid_t pgrp);
 
 /* Sleep for the given seconds; returns the seconds left if a signal interrupted it. */
 unsigned int sleep(unsigned int seconds);

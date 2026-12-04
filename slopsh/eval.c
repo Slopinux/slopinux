@@ -168,14 +168,13 @@ static int execute_simple(struct sh_state *shell, const struct sh_command *comma
     if (child)
         return run_external(shell, argv, command, &space);
 
-    pid_t pid = fork();
-    if (pid < 0) {
-        (void)fprintf(stderr, "slopsh: fork: %s\n", strerror(errno));
+    struct sh_launch launch = {0, 1, 0, 1};
+    pid_t pid = sh_fork(shell, &launch);
+    if (pid < 0)
         return 1;
-    }
     if (pid == 0)
         _exit(run_external(shell, argv, command, &space));
-    return sh_wait(pid);
+    return sh_wait_foreground(shell, &pid, 1, launch.pgid);
 }
 
 int sh_execute_command(struct sh_state *shell, const struct sh_command *command, int child)
@@ -187,16 +186,84 @@ int sh_execute_command(struct sh_state *shell, const struct sh_command *command,
     return sh_execute_compound(shell, command, child);
 }
 
+/* Runs the and-or list first..last (inclusive) on its own. */
+static int execute_and_or(struct sh_state *shell, const struct sh_pipeline *first,
+                          const struct sh_pipeline *last)
+{
+    for (const struct sh_pipeline *pipeline = first; !sh_unwinding(shell);
+         pipeline = pipeline->next) {
+        if (!((pipeline->connector == SH_AND && shell->status != 0) ||
+              (pipeline->connector == SH_OR && shell->status == 0))) {
+            shell->job_text = pipeline->text;
+            shell->job_text_end = pipeline->text_end;
+            int status = sh_execute_pipeline(shell, pipeline);
+            shell->status = pipeline->negated ? status == 0 : status;
+        }
+        if (pipeline == last)
+            break;
+    }
+    return shell->status;
+}
+
+/*
+ * `LIST &` runs the and-or list in a forked shell, which is the job (D-030). A lone
+ * simple command is executed by that child directly, so `$!` is the command itself.
+ */
+static void execute_background(struct sh_state *shell, const struct sh_pipeline *first,
+                               const struct sh_pipeline *last)
+{
+    struct sh_job *job = sh_job_reserve(first->text, last->text_end);
+    if (job == NULL) {
+        shell->status = 1;
+        return;
+    }
+    struct sh_launch launch = {0, 0, 1, 1};
+    pid_t pid = sh_fork(shell, &launch);
+    if (pid < 0) {
+        sh_job_discard(job);
+        shell->status = 1;
+        return;
+    }
+    if (pid == 0) {
+        sh_job_discard(job);
+        shell->loop_depth = 0;
+        if (first == last && first->command_count == 1 && !first->negated &&
+            first->connector == SH_THEN)
+            sh_child_exit(shell, sh_execute_command(shell, first->first, 1));
+        shell->status = 0;
+        sh_child_exit(shell, execute_and_or(shell, first, last));
+    }
+    sh_job_started(shell, job, pid, launch.pgid);
+    shell->status = 0;
+}
+
 int sh_execute(struct sh_state *shell, const struct sh_pipeline *list)
 {
     for (const struct sh_pipeline *pipeline = list; pipeline != NULL && !sh_unwinding(shell);
          pipeline = pipeline->next) {
+        if (pipeline->connector == SH_THEN) {
+            /* An and-or list starts here; `&` after its last pipeline backgrounds it. */
+            const struct sh_pipeline *last = pipeline;
+            while (last->next != NULL && last->next->connector != SH_THEN)
+                last = last->next;
+            if (last->background) {
+                execute_background(shell, pipeline, last);
+                sh_signals_check(shell);
+                pipeline = last;
+                continue;
+            }
+        }
         /* `&&` and `||` have equal precedence and group left to right. */
         if ((pipeline->connector == SH_AND && shell->status != 0) ||
-            (pipeline->connector == SH_OR && shell->status == 0))
+            (pipeline->connector == SH_OR && shell->status == 0)) {
+            sh_signals_check(shell);
             continue;
+        }
+        shell->job_text = pipeline->text;
+        shell->job_text_end = pipeline->text_end;
         int status = sh_execute_pipeline(shell, pipeline);
         shell->status = pipeline->negated ? status == 0 : status;
+        sh_signals_check(shell);
         /* A depth limit abandons the whole top-level command, then clears. */
         if (shell->aborting && shell->exec_depth == 0) {
             shell->aborting = 0;

@@ -87,6 +87,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/stdio.o \
                         $(OBJ)/sloplibc/src/strftime.o \
                         $(OBJ)/sloplibc/src/sysinfo.o \
+                        $(OBJ)/sloplibc/src/termios.o \
                         $(OBJ)/sloplibc/src/string.o \
                         $(OBJ)/sloplibc/src/time.o \
                         $(OBJ)/sloplibc/src/tz.o \
@@ -148,7 +149,7 @@ SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
                $(OBJ)/slopsh/subst.o $(OBJ)/slopsh/glob.o \
                $(OBJ)/slopsh/arena.o $(OBJ)/slopsh/compound.o $(OBJ)/slopsh/exec.o \
                $(OBJ)/slopsh/builtins.o $(OBJ)/slopsh/functions.o \
-               $(OBJ)/slopsh/test.o
+               $(OBJ)/slopsh/test.o $(OBJ)/slopsh/signals.o $(OBJ)/slopsh/jobs.o
 SLOPSH       := $(BIN)/slopsh
 SLOPSH_AUDIT := $(BUILD)/.audit-slopsh
 SLOPSH_SMOKE := tests/slopsh/smoke.sl

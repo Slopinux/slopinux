@@ -7,8 +7,12 @@
 #include <errno.h>
 #include <signal.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <termios.h>
+#include <fcntl.h>
+#include "slop_syscall.h"
 #include <time.h>
 #include <unistd.h>
 
@@ -159,8 +163,152 @@ static void test_dup2_and_setsid(void)
 #pragma GCC diagnostic pop
 }
 
+/* Steps 6-15 on the controlling terminal `tty`; 0, or the failed step's number. */
+static int terminal_steps(int tty)
+{
+    struct termios original, changed, check;
+    sigset_t ttou;
+
+    if (tcgetattr(tty, &original) != 0)
+        return 6;
+    changed = original;
+    changed.c_lflag ^= 010;            /* ECHO */
+    if (tcsetattr(tty, TCSANOW, &changed) != 0 || tcgetattr(tty, &check) != 0 ||
+        check.c_lflag != changed.c_lflag)
+        return 7;
+    if (tcsetattr(tty, TCSADRAIN, &original) != 0 || tcsetattr(tty, TCSAFLUSH, &original) != 0 ||
+        tcgetattr(tty, &check) != 0 || check.c_lflag != original.c_lflag)
+        return 8;
+    errno = 0;
+    if (tcsetattr(tty, 3, &original) != -1 || errno != EINVAL)
+        return 9;
+
+    /* Hand the terminal to another process group and take it back. The other
+     * process waits for EOF on the gate pipe, which closing gate[1] here sends. */
+    int gate[2];
+    if (pipe2(gate, O_CLOEXEC) != 0)
+        return 10;
+    pid_t other = fork();
+    if (other == 0) {
+        char byte;
+        (void)setpgid(0, 0);
+        (void)close(gate[1]);
+        (void)read(gate[0], &byte, 1);
+        _exit(0);
+    }
+    (void)close(gate[0]);
+    int step = 0;
+    if (other < 0 || (setpgid(other, other) != 0 && errno != EACCES))
+        step = 11;
+    else if (tcsetpgrp(tty, other) != 0 || tcgetpgrp(tty) != other)
+        step = 12;
+    else {
+        /* Now in the background: SIGTTOU must be blocked to take the terminal back. */
+        (void)sigemptyset(&ttou);
+        (void)sigaddset(&ttou, SIGTTOU);
+        if (sigprocmask(SIG_BLOCK, &ttou, NULL) != 0 || tcsetpgrp(tty, getpid()) != 0 ||
+            tcgetpgrp(tty) != getpid())
+            step = 13;
+    }
+    (void)close(gate[1]);
+    int status;
+    if (other > 0 && waitpid(other, &status, 0) != other && step == 0)
+        step = 14;
+    errno = 0;
+    if (step == 0 && (tcsetpgrp(tty, 1) != -1 || errno != EPERM))  /* another session */
+        step = 15;
+    return step;
+}
+
+/*
+ * Runs in a forked child that becomes a session leader with a pseudo-terminal as its
+ * controlling terminal. Returns 0, or the number of the first failed step.
+ */
+static int terminal_child(void)
+{
+    int zero = 0;
+    unsigned int number = 0;
+    char path[32];
+
+    /* Closing the primary side at the end hangs up this session's terminal. */
+    struct sigaction ignore = {SIG_IGN, {0}, 0};
+    if (setsid() != getpid() || sigaction(SIGHUP, &ignore, NULL) != 0)
+        return 1;
+    int primary = open("/dev/ptmx", O_RDWR | O_CLOEXEC);
+    if (primary < 0)
+        return 2;
+    /* TIOCSPTLCK and TIOCGPTN (ioctl_tty(2)): unlock the secondary, read its number. */
+    if (slop_syscall3(SLOP_SYS_ioctl, primary, 0x40045431L, (long)&zero) != 0 ||
+        slop_syscall3(SLOP_SYS_ioctl, primary, 0x80045430L, (long)&number) != 0) {
+        (void)close(primary);
+        return 3;
+    }
+    (void)snprintf(path, sizeof path, "/dev/pts/%u", number);
+    int tty = open(path, O_RDWR | O_CLOEXEC);  /* no O_NOCTTY: becomes controlling */
+    int step = 0;
+    if (tty < 0)
+        step = 4;
+    else if (getpgrp() != getpid() || tcgetpgrp(tty) != getpid())
+        step = 5;
+    else
+        step = terminal_steps(tty);
+    if (tty >= 0)
+        (void)close(tty);
+    (void)close(primary);
+    return step;
+}
+
+static void test_terminal(void)
+{
+    int fds[2];
+    struct termios t;
+
+    if (pipe2(fds, O_CLOEXEC) != 0) {
+        expect(0, "terminal: pipe2");
+        return;
+    }
+    errno = 0;
+    expect(tcgetattr(fds[0], &t) == -1 && errno == ENOTTY, "tcgetattr of a pipe sets ENOTTY");
+    errno = 0;
+    expect(tcgetpgrp(fds[0]) == -1 && errno == ENOTTY, "tcgetpgrp of a pipe sets ENOTTY");
+    errno = 0;
+    expect(tcsetpgrp(fds[0], getpgrp()) == -1 && errno == ENOTTY,
+           "tcsetpgrp of a pipe sets ENOTTY");
+    (void)close(fds[0]);
+    (void)close(fds[1]);
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wanalyzer-fd-use-without-check"
+    errno = 0;
+    expect(tcsetattr(-1, TCSANOW, &t) == -1 && errno == EBADF, "tcsetattr of fd -1 sets EBADF");
+#pragma GCC diagnostic pop
+    /* PID 1 (QEMU) is in process group 0; a new group leader is in its own. */
+    expect(getpgrp() >= 0, "getpgrp returns a process group");
+    pid_t leader = fork();
+    if (leader == 0)
+        _exit(setpgid(0, 0) == 0 && getpgrp() == getpid() ? 0 : 1);
+    int leader_status = -1;
+    expect(leader > 0 && waitpid(leader, &leader_status, 0) == leader &&
+           WIFEXITED(leader_status) && WEXITSTATUS(leader_status) == 0,
+           "getpgrp names the group a child leads after setpgid(0, 0)");
+
+    /* The QEMU test image (PID 1) has no devpts; pseudo-terminals are host-only. */
+    if (getpid() == 1)
+        return;
+    pid_t pid = fork();
+    if (pid == 0)
+        _exit(terminal_child());
+    int status = -1;
+    expect(pid > 0 && waitpid(pid, &status, 0) == pid, "terminal: reap the child");
+    expect(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+           "tcgetattr/tcsetattr/tcgetpgrp/tcsetpgrp/getpgrp on a pseudo-terminal "
+           "(exit code names the failed step)");
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        (void)printf("terminal child status %d\n", status);
+}
+
 void test_process(void)
 {
+    test_terminal();
     test_fork_wait();
     test_wait_nohang_and_kill();
     test_exec_failure();

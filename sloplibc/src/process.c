@@ -61,6 +61,11 @@ pid_t setsid(void)
     return (pid_t)result(slop_syscall0(SLOP_SYS_setsid));
 }
 
+pid_t getpgrp(void)
+{
+    return (pid_t)slop_syscall0(SLOP_SYS_getpgrp);    /* cannot fail */
+}
+
 int setpgid(pid_t pid, pid_t pgid)
 {
     return (int)result(slop_syscall2(SLOP_SYS_setpgid, (long)pid, (long)pgid));

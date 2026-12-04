@@ -29,6 +29,7 @@ struct sh_state {
     char **positionals;                /* $1 onward */
     size_t positional_count;
     int pid;
+    pid_t last_background;             /* $!, 0 before the first `&` */
     int status;
     int interactive;
     int exiting;
@@ -41,13 +42,16 @@ struct sh_state {
     unsigned call_depth;
     unsigned exec_depth;               /* bounded by SH_EXEC_DEPTH_MAX */
     int aborting;                      /* a depth limit unwinds to the top-level command */
+    int interrupted;                   /* interactive Ctrl-C abandons the top-level command */
+    const char *job_text;              /* pipeline being run, for job listings */
+    const char *job_text_end;
 };
 
 /* Whether lists and loops must stop running commands. */
 static inline int sh_unwinding(const struct sh_state *shell)
 {
     return shell->exiting || shell->returning || shell->breaking || shell->continuing ||
-        shell->aborting;
+        shell->aborting || shell->interrupted;
 }
 
 /* Memory for one parsed command; released all at once. */
@@ -106,6 +110,9 @@ struct sh_pipeline {
     size_t command_count;
     enum sh_connector connector;
     int negated;                       /* `! pipeline` */
+    int background;                    /* `&` ends the and-or list this pipeline ends */
+    const char *text;                  /* source text, for job listings */
+    const char *text_end;
     struct sh_pipeline *next;
 };
 
@@ -217,6 +224,46 @@ int sh_with_redirects(struct sh_state *shell, const struct sh_redirect *redirect
 int sh_apply_redirects(struct sh_state *shell, const struct sh_redirect *redirects,
                        size_t count, struct sh_space *space);
 char *sh_arguments(void);
+
+/* Signals and traps (signals.c, D-030) */
+int sh_signals_init(int interactive);
+void sh_signals_child(int ignore_interrupts);
+void sh_signals_exec(void);
+int sh_signals_fd(void);
+unsigned long sh_signals_read(void);
+int sh_signals_take_interrupt(void);
+int sh_signals_cancels_input(unsigned long received);
+/* Ends a forked child of the shell, running an EXIT trap the child itself set. */
+void sh_child_exit(struct sh_state *shell, int status) __attribute__((noreturn));
+int sh_signals_trap_pending(void);
+void sh_signals_run_traps(struct sh_state *shell);
+void sh_signals_check(struct sh_state *shell);
+int sh_signals_exit(struct sh_state *shell, int status);
+const char *sh_signal_name(int signum);
+int sh_trap(struct sh_state *shell, char **argv);
+
+/* Jobs and job control (jobs.c, D-030) */
+struct sh_launch {
+    pid_t pgid;                        /* process group to join; 0: lead a new one */
+    int foreground;                    /* give it the terminal (job control only) */
+    int background;                    /* an asynchronous list */
+    int job;                           /* part of a job (not a command substitution) */
+};
+void sh_jobs_init(struct sh_state *shell);
+void sh_jobs_finish(void);
+pid_t sh_fork(struct sh_state *shell, struct sh_launch *launch);
+int sh_wait_foreground(struct sh_state *shell, const pid_t *pids, size_t count, pid_t pgid);
+struct sh_job;
+struct sh_job *sh_job_reserve(const char *text, const char *end);
+void sh_job_discard(struct sh_job *job);
+/* Collects background job status changes; returns how many there have been so far. */
+unsigned long sh_jobs_poll(void);
+void sh_job_started(struct sh_state *shell, struct sh_job *job, pid_t pid, pid_t pgid);
+void sh_jobs_notify(struct sh_state *shell);
+int sh_jobs(struct sh_state *shell, char **argv);
+int sh_fg(struct sh_state *shell, char **argv);
+int sh_bg(struct sh_state *shell, char **argv);
+int sh_wait_builtin(struct sh_state *shell, char **argv);
 
 /* Processes and descriptors (process.c, redirect.c, terminal.c) */
 int sh_exec(char **argv, const char *path);

@@ -97,8 +97,9 @@ dependency order),
   (see above).
 - `make run-test-slopsh` — boots the `make run-slopsh` image and types into its serial
   console (`scripts/tests/slopsh-console-test.py`): the prompt appears, a typed command
-  runs (its output differs from the echoed input), Ctrl-C during `cat` ends the shell
-  through its controlling terminal and slopinit starts a fresh one, `slopctl status`
+  runs (its output differs from the echoed input), a multiline command, Ctrl-C at
+  the prompt and during `cat` (the shell keeps running), an INT trap, a background
+  job stopped by terminal input and `fg`, Ctrl-Z and `fg` (D-030), `slopctl status`
   still answers, and `slopctl poweroff` ends the VM cleanly (D-025).
 - `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
   `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, and future ones);

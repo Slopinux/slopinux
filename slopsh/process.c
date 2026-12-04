@@ -18,6 +18,8 @@ static int exec_command(char **argv, const char *path)
     size_t name_length = strlen(argv[0]);
     int saved_error = ENOENT;
 
+    sh_signals_exec();                 /* the command gets the startup signal mask */
+
     if (strchr(argv[0], '/') != NULL) {
         execve(argv[0], argv, environ);
         return errno;

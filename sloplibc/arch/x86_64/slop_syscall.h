@@ -23,6 +23,7 @@
 #define SLOP_SYS_brk        12L
 #define SLOP_SYS_rt_sigaction   13L
 #define SLOP_SYS_rt_sigprocmask 14L
+#define SLOP_SYS_ioctl      16L
 #define SLOP_SYS_access     21L
 #define SLOP_SYS_dup2       33L
 #define SLOP_SYS_nanosleep  35L
@@ -58,6 +59,7 @@
 #define SLOP_SYS_syslog     103L
 #define SLOP_SYS_getgid     104L
 #define SLOP_SYS_setpgid    109L
+#define SLOP_SYS_getpgrp    111L
 #define SLOP_SYS_setsid     112L
 #define SLOP_SYS_mknod      133L
 #define SLOP_SYS_statfs     137L

@@ -187,6 +187,9 @@ static void test_strerror(void)
 
     expect(text != NULL && strcmp(text, "No such file or directory") == 0,
            "strerror describes ENOENT");
+    text = strerror(ENOTTY);
+    expect(text != NULL && strcmp(text, "Inappropriate ioctl for device") == 0,
+           "strerror describes ENOTTY");
     text = strerror(999999);
     expect(text != NULL && text[0] != '\0', "strerror describes an unknown error");
     text = strerror(0);
