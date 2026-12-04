@@ -27,5 +27,6 @@ void test_float(void);
 void test_stdio(void);
 void test_std_streams(void);
 void test_userdb(void);
+void test_identity(void);
 
 #endif

@@ -64,7 +64,9 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/exit.o \
                         $(OBJ)/sloplibc/src/fcntl.o \
                         $(OBJ)/sloplibc/src/fs.o \
+                        $(OBJ)/sloplibc/src/identity.o \
                         $(OBJ)/sloplibc/src/intmath.o \
+                        $(OBJ)/sloplibc/src/ioctl.o \
                         $(OBJ)/sloplibc/src/klog.o \
                         $(OBJ)/sloplibc/src/math.o \
                         $(OBJ)/sloplibc/src/math-atrig.o \
@@ -182,7 +184,8 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \
-                   tests/sloplibc/libc-test-time.c tests/sloplibc/libc-test-userdb.c
+                   tests/sloplibc/libc-test-time.c tests/sloplibc/libc-test-userdb.c \
+                   tests/sloplibc/libc-test-identity.c
 LIBC_TEST       := $(BIN)/libc-test
 LIBC_TEST_OBJS  := $(patsubst tests/%.c,$(OBJ)/tests/%.o,$(LIBC_TEST_SRCS))
 LIBC_TEST_AUDIT := $(BUILD)/.audit-libc-test

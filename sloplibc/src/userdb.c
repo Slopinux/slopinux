@@ -28,6 +28,7 @@
 #define USERDB_MAX_FILE (1024UL * 1024UL)
 #define USERDB_MAX_LINE 4096UL
 #define USERDB_MAX_MEMBERS 256
+#define USERDB_MAX_GROUPS 256
 #define USERDB_ID_MAX 4294967294UL
 #define USERDB_SHADOW_MAX 2147483647UL
 #define USERDB_NAME_MAX 256
@@ -468,6 +469,63 @@ struct group *slop_getgrgid_file(const char *path, gid_t gid)
     return NULL;
 }
 
+int slop_getgrouplist_file(const char *path, const char *user, gid_t base,
+                           gid_t *list, int max)
+{
+    char *cursor;
+    char *line;
+    int count = 0;
+
+    if (user == NULL || user[0] == '\0' || list == NULL || max <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (load_file(path) != 0)
+        return -1;
+
+    list[count++] = base;
+    cursor = file_data;
+    for (;;) {
+        int status = next_line(&cursor, &line);
+        size_t i;
+        int found = 0;
+        int duplicate = 0;
+
+        if (status < 0)
+            return -1;
+        if (status == 0)
+            break;
+        if (is_ignored_line(line))
+            continue;
+        if (parse_group_line(line, &gr_entry) != 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        for (i = 0; gr_entry.gr_mem[i] != NULL; i++) {
+            if (strcmp(gr_entry.gr_mem[i], user) == 0) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found)
+            continue;
+        for (i = 0; i < (size_t)count; i++) {
+            if (list[i] == gr_entry.gr_gid) {
+                duplicate = 1;
+                break;
+            }
+        }
+        if (duplicate)
+            continue;
+        if (count == max) {
+            errno = E2BIG;
+            return -1;
+        }
+        list[count++] = gr_entry.gr_gid;
+    }
+    return count;
+}
+
 struct spwd *slop_getspnam_file(const char *path, const char *name)
 {
     char *cursor;
@@ -524,4 +582,24 @@ struct group *getgrgid(gid_t gid)
 struct spwd *getspnam(const char *name)
 {
     return slop_getspnam_file("/etc/shadow", name);
+}
+
+int initgroups(const char *user, gid_t group)
+{
+    gid_t list[USERDB_MAX_GROUPS];
+    int count;
+
+    if (user == NULL || user[0] == '\0') {
+        errno = EINVAL;
+        return -1;
+    }
+    count = slop_getgrouplist_file("/etc/group", user, group, list,
+                                   USERDB_MAX_GROUPS);
+    if (count < 0) {
+        if (errno != ENOENT)
+            return -1;
+        list[0] = group;
+        count = 1;
+    }
+    return setgroups((size_t)count, list);
 }

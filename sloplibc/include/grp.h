@@ -23,4 +23,7 @@ struct group {
 struct group *getgrnam(const char *name);
 struct group *getgrgid(gid_t gid);
 
+/* Set the supplementary groups for `user`, always including `group`. */
+int initgroups(const char *user, gid_t group);
+
 #endif
