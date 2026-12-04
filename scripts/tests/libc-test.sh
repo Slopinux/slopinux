@@ -1,6 +1,7 @@
 #!/bin/sh
-# Stage 2 libc tests: run against the default and the debug allocator, each also built
-# with UBSan traps (D-017).
+# Stage 2 libc tests: run against the default and the debug allocator. Overflow and
+# bounds checks are on in every Rust build, so there are no separate UBSan variants
+# (D-040).
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -14,8 +15,6 @@ esac
 
 BIN=$BUILD/bin/libc-test
 BIN_DEBUG=$BUILD/bin/libc-test-debug
-BIN_UBSAN=$BUILD/bin/libc-test-ubsan
-BIN_UBSAN_DEBUG=$BUILD/bin/libc-test-ubsan-debug
 TMP=$BUILD/test/libc
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
@@ -74,7 +73,7 @@ run_one() {
 }
 
 # Stream behaviour visible only from outside, so stdout is compared byte for byte
-# (order included): line-buffered printf/putchar/puts before a raw write, a pending
+# (order included): line-buffered stream output before a raw write, a pending
 # prompt flushed by reading stdin, and the flush after main returns (no final newline).
 printf '%s\n' 'libc-test: stdout 42 ok puts' 'libc-test: line-buffered' \
     'libc-test: prompt-order AB' 'libc-test: PASS' >"$TMP/stdout.expected" || exit 1
@@ -90,7 +89,7 @@ check_stdout() {
     fi
 }
 
-# A large fread from stdin reads directly into the caller's buffer; it must still flush
+# A large read from stdin goes directly into the caller's buffer; it must still flush
 # the pending prompt first.
 run_stdin_fread() {
     timeout "$RUN_TIMEOUT" "$bin" slop-stdin-fread <"$STDIN_FILE" \
@@ -136,10 +135,27 @@ run_termination() {
     # [registers] runs, is the newest and runs right after it.
     check_mode slop-exit 3 '[buffered][registers][late][second][first]'
     check_mode slop-exit-return 5 '[returned][first]'
+    # Closing standard output flushes it; later writes fail instead of reaching
+    # whatever the descriptor is reused for.
+    check_mode slop-stdout-closed 0 '[before]'
     check_mode slop-abort 134 ''
     check_mode slop-abort-blocked 134 ''
     # An inherited SIG_IGN for SIGABRT must not stop abort.
     check_mode slop-abort 134 '' sh -c 'trap "" ABRT; exec "$@"' sh
+}
+
+# An allocation through alloc that cannot be satisfied is a panic: one line on stderr
+# naming the source location, then SIGABRT (134) with nothing flushed.
+run_alloc_failure() {
+    check_mode slop-alloc-failure 134 ''
+    if ! grep -q '^sloplibc: panic at .*memory allocation of .* failed' \
+        "$TMP/$tag-slop-alloc-failure.err"; then
+        fail "$tag slop-alloc-failure: no panic message on stderr"
+        sed 's/^/    /' "$TMP/$tag-slop-alloc-failure.err" >>"$log"
+    fi
+    if [ "$(wc -l <"$TMP/$tag-slop-alloc-failure.err")" -ne 1 ]; then
+        fail "$tag slop-alloc-failure: stderr is not exactly one line"
+    fi
 }
 
 # stderr is unbuffered: formatted text reaches fd 2 before a later raw write.
@@ -204,12 +220,11 @@ run_suite() {
     run_stderr_order
     run_stdin_fread
     run_termination
+    run_alloc_failure
 }
 
 run_suite "$BIN" normal
 run_suite "$BIN_DEBUG" debug
-run_suite "$BIN_UBSAN" ubsan
-run_suite "$BIN_UBSAN_DEBUG" ubsan-debug
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -218,10 +233,10 @@ else
 fi
 
 {
-    echo "test: sloplibc startup, syscalls, memory, heap, strings, ctype, files, stdio, environment, termination, maths and time (default and debug allocator, each with and without UBSan traps)"
+    echo "test: sloplibc startup, syscalls, memory, heap, strings, ctype, files, processes, signals, sockets, filesystem, stdio, environment, termination, maths and time (default and debug allocator)"
     echo "when: $stamp"
-    echo "binaries: $BIN, $BIN_DEBUG, $BIN_UBSAN, $BIN_UBSAN_DEBUG"
-    echo "checks: argc/argv counts 1/2/4, envp/environ, auxv, pid_t, syscall errors, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk, string functions, ctype (EOF and 0..255 against a reference, out-of-range values), file wrappers, printf formatting, stdio streams, stdin/stdout/stderr buffering, flush at exit, fopen ENOMEM (limited run), environment, exit/atexit and abort modes, maths, time and time zones; every check in all four builds (default and debug allocator, each also with UBSan traps)"
+    echo "binaries: $BIN, $BIN_DEBUG"
+    echo "checks: argc/argv counts 1/2/4, envp/environ, auxv, pid_t, syscall errors, write EBADF, memory functions, malloc/calloc/realloc/free, limited brk, string functions, ctype (EOF and 0..255 against a reference, out-of-range values), file wrappers, printf formatting, stdio streams, stdin/stdout/stderr buffering, flush at exit, stream open and read_line ENOMEM (limited run), environment, exit/atexit and abort modes, a closed stdout, an allocation failure as a panic, maths, time and time zones; every check in both builds (default and debug allocator)"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
@@ -230,5 +245,5 @@ if [ "$failures" -ne 0 ]; then
     echo "libc-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "libc-test: PASS (default and debug allocator, each with and without UBSan traps); report: $report"
+echo "libc-test: PASS (default and debug allocator); report: $report"
 exit 0
