@@ -8,7 +8,7 @@ job control: Ctrl-C ends the running command, Ctrl-Z stops it, and the shell kee
 running (D-030); `slopctl poweroff` ends the VM.
 
 Stage 5 covers Phases 1, 2 and 5 (Unix shell and interactive editing); Phases 3, 4
-and 6 (typed scripting, structured pipelines, Slopbox structured output) are Stage 10
+and 6 (typed scripting, structured pipelines, Slopbox structured output) are Stage 11
 ([ROADMAP](ROADMAP.md#stage-5--slopsh), D-026).
 
 ```sh
@@ -419,7 +419,8 @@ Each is checked by `test_documented_deviations` unless another test is named.
 - **Expansion results are never patterns** (D-027, D-028): `$x` holding `*` is not
   globbed and matches literally in `case`; a word that `$@` turns into several
   arguments is not globbed. Same reason: text from variables and commands is data.
-- **Not implemented (outside the Stage 5 scope agreed on 2026-12-03, criterion 3):**
+- **Not implemented yet (planned as Stage 5 #13, D-032; outside the criteria agreed
+  on 2026-12-03):**
   prefix assignments (`x=1 cmd`, a syntax error); tilde expansion (`~` stays);
   `${...}` operators such as `${x:-y}` and `${#x}`; arithmetic `$((...))`;
   backquotes (use `$(...)`); the redirections `>|` and `<>`; descriptors above 9;
@@ -428,7 +429,9 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `alias`, `kill`, `type`, `pwd` and `echo` (Slopbox provides `echo`, `kill` and
   `printf` as programs); the variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`,
   `PS4`, `ENV` and the parameter `$-`. Each gives a syntax error or "not found"
-  (127) rather than doing something else.
+  (127) rather than doing something else. Of these, #13 covers prefix assignments, the
+  special builtins, `${...}` operators, `$((...))`, tilde expansion, `read`,
+  `command`, `umask` and `getopts`.
 - **A usage error in a special builtin other than `exit`** (for example
   `export bad-name=1`) reports status 2 and lets a script continue; POSIX says a
   non-interactive shell exits. Kept from Phase 1; a script can check `$?`.
