@@ -84,8 +84,9 @@ static int digit_value(char c, int base)
     return value < base ? value : -1;
 }
 
-/* An integer constant: decimal, 0 octal or 0x hexadecimal. */
-static int constant(const char **cursor, long *value)
+/* An integer constant (decimal, 0 octal or 0x hexadecimal) whose magnitude is at
+ * most `limit`. */
+static int magnitude(const char **cursor, unsigned long limit, unsigned long *value)
 {
     const char *p = *cursor;
     int base = 10;
@@ -98,16 +99,26 @@ static int constant(const char **cursor, long *value)
     const char *digits = p;
     unsigned long total = 0;
     for (; digit_value(*p, base) >= 0; p++) {
-        if (total > (unsigned long)LONG_MAX / (unsigned long)base)
+        if (total > limit / (unsigned long)base)
             return -1;
         total = total * (unsigned long)base + (unsigned long)digit_value(*p, base);
-        if (total > (unsigned long)LONG_MAX)
+        if (total > limit)
             return -1;
     }
     if (p == digits || sh_name_char(*p))
         return -1;
-    *value = (long)total;
+    *value = total;
     *cursor = p;
+    return 0;
+}
+
+/* A constant in an expression: 0..LONG_MAX (a minus sign is an operator). */
+static int constant(const char **cursor, long *value)
+{
+    unsigned long total;
+    if (magnitude(cursor, (unsigned long)LONG_MAX, &total) < 0)
+        return -1;
+    *value = (long)total;
     return 0;
 }
 
@@ -140,14 +151,19 @@ static int variable(struct arith *a, const char *name, size_t length, long *valu
         if (*p == '-' || *p == '+')
             p++;
         if (*p != '\0' || p != text) {
-            if (constant(&p, value) < 0)
+            /* With a minus sign the magnitude may be LONG_MAX + 1: LONG_MIN, which
+             * $((...)) itself produces (PR #35 review). */
+            unsigned long total = 0;
+            unsigned long limit = (unsigned long)LONG_MAX + (negative ? 1UL : 0UL);
+            if (magnitude(&p, limit, &total) < 0)
                 status = -1;
             while (*p == ' ' || *p == '\t' || *p == '\n')
                 p++;
             if (*p != '\0')
                 status = -1;
-            if (negative)
-                *value = -*value;
+            if (status == 0)
+                *value = !negative ? (long)total
+                    : total > (unsigned long)LONG_MAX ? LONG_MIN : -(long)total;
         }
     }
     free(text);

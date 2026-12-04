@@ -2108,6 +2108,12 @@ printf '[%s]' $((x&=12)) $((x|=1)) $((x^=3)) $((y=z=4)) "$y$z" $((n=0x10)) "$n" 
 printf '[%s]' $((${u:-4}+1)) $(($((2*3))+1)) $(($1*$#)) $(( 2 * ( 3 + 4 ) ))""", "name", "7")
         self.assertEqual((result.returncode, result.stdout, result.stderr),
                          (0, b"[3][2][3][4][5][7][7][14]", b""))
+        # Regression (PR #35 review): the lowest 64-bit value goes through a variable.
+        self.command("""x=$((-9223372036854775807 - 1)); y=' -9223372036854775808 '
+printf '[%s]' "$((x))" "$((y + 1))" "$((-(x + 1)))" """,
+                     output=b"[-9223372036854775808][-9223372036854775807][9223372036854775807]")
+        self.command("x=9223372036854775808; printf %s $((x)); printf no", status=1,
+                     diagnostic=b"x: not a number")
         # The branch not taken is not evaluated: no errors, no assignments.
         self.command("""printf '[%s]' $((0&&1/0)) $((1||1/0)) $((0?1/0:4)) $((1?4:(a=9))) "${a-unset}"
 printf '[%s]' $((0&&(b=1))) "${b-unset}" $((1&&(c=2))) "$c" """,
@@ -2144,6 +2150,23 @@ printf '[%s]' $((0&&(b=1))) "${b-unset}" $((1&&(c=2))) "$c" """,
         session = self.terminal()
         self.assertIn(b"division by zero", session.run(b"printf %s $((1/0))"))
         self.assertIn(b"3", session.run(b"printf %s $((1+2))"))
+
+    def test_arithmetic_nesting_with_a_small_stack(self):
+        # $((...)) shares the 100-level budget of ${...} (PR #34 review), so deep
+        # nesting spread over lines cannot overflow a 1 MiB stack.
+        def small_stack():
+            resource.setrlimit(resource.RLIMIT_STACK, (1 << 20, 1 << 20))
+
+        for depth, separator, expected in ((50, "", 0), (101, "", 2), (9000, "\n", 2)):
+            with self.subTest(depth=depth):
+                text = "printf %s " + ("$((" + separator) * depth + "1" + "))" * depth
+                result = subprocess.run([SHELL, "-c", text], cwd=self.work, env=self.env,
+                                        capture_output=True, preexec_fn=small_stack, timeout=20)
+                self.assertEqual(result.returncode, expected, result.stderr[:200])
+                if expected:
+                    self.assertIn(b"expansions nested too deeply", result.stderr)
+                else:
+                    self.assertEqual(result.stdout, b"1")
 
     def test_arithmetic_in_other_contexts(self):
         self.command("""i=0; while [ $i -lt 3 ]; do printf $i; i=$((i+1)); done
