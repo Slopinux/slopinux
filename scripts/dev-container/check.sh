@@ -21,6 +21,8 @@ step() {
 }
 
 step "make check-build (container)" "$here/run.sh" make check-build
-step "make host-tests (test VM)" "$here/vm-run.sh" 'make host-tests'
+# The guest is emulated without KVM: the generated Slopsh corpus gets more than the
+# 90 seconds it has on a native host (tests/slopsh/fuzz_slopsh.py).
+step "make host-tests (test VM)" "$here/vm-run.sh" 'SLOPSH_FUZZ_SECONDS=300 make host-tests'
 step "make run-tests (container)" "$here/run.sh" make run-tests
 echo "check: PASS (check-build in the container, host-tests in the test VM, run-tests in the container)"

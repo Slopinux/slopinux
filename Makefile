@@ -99,7 +99,7 @@ ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 
 .PHONY: all check check-env toolchain-check slophello-test \
         libc-test-run malloc-debug-run panic-probe-run analyze analyze-test mkcpio-test \
-        slopbox-test slopsh-test slopsh-bench logfwd-test-run \
+        slopbox-test slopsh-test slopsh-fuzz slopsh-bench logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
         slopinit-nolog-initramfs slopsh-initramfs \
@@ -398,6 +398,11 @@ slopbox-test: slopbox slopbox-guard-test slopbox-ps-race-test
 
 slopsh-test: slopsh slopsh-fault-test slopbox
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/test_slopsh.py
+
+# The generated lexer/parser corpus (D-041), run against the production shell: every
+# build has overflow checks (D-045).
+slopsh-fuzz: slopsh
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/fuzz_slopsh.py
 
 slopsh-bench: slopsh slopbox
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py

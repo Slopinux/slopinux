@@ -33,9 +33,10 @@ run "$PYTHON" scripts/tests/logfwd-test.py
 run "$PYTHON" scripts/tests/sloplog-test.py
 run scripts/tests/slopbox-test.sh
 run "$PYTHON" tests/slopsh/test_slopsh.py
+run "$PYTHON" tests/slopsh/fuzz_slopsh.py
 
 if [ -n "$failed" ]; then
     echo "host-tests: FAIL:$failed" >&2
     exit 1
 fi
-echo "host-tests: PASS (9 suites)"
+echo "host-tests: PASS (10 suites)"
