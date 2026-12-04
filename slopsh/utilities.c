@@ -35,6 +35,8 @@ struct line {
     size_t capacity;
 };
 
+/* Keeps one spare byte after the text, so the text can always be terminated in
+ * place (PR #36 review). */
 static int line_add(struct line *line, char c, int escaped)
 {
     if (line->length + 1 >= line->capacity) {
@@ -189,14 +191,15 @@ int sh_read(struct sh_state *shell, char **argv)
                 i++;
             end = i;
         }
-        char saved = line.length > end ? line.text[end] : '\0';
-        if (line.text != NULL && line.length > end)
+        int result;
+        if (line.text == NULL) {
+            result = assign(shell, *arg, "");
+        } else {
+            char saved = line.text[end];   /* end <= length < capacity */
             line.text[end] = '\0';
-        else if (line_add(&line, '\0', 0) == 0)
-            line.length--;
-        int result = assign(shell, *arg, line.text == NULL ? "" : line.text + start);
-        if (line.text != NULL && line.length > end)
+            result = assign(shell, *arg, line.text + start);
             line.text[end] = saved;
+        }
         if (result != 0) {
             status = result;
             break;
@@ -315,9 +318,14 @@ int sh_umask(char **argv)
     return 0;
 }
 
-/* Where getopts is inside a word of grouped options (-abc), and for which OPTIND. */
+/* Where getopts is inside a word of grouped options (-abc). Any assignment to
+ * OPTIND by the script resets it (sh_getopts_reset, PR #36 review). */
 static size_t option_offset;
-static long option_index = -1;
+
+void sh_getopts_reset(void)
+{
+    option_offset = 0;
+}
 
 /* `getopts OPTSTRING NAME [ARG...]` (XCU): the next option of ARG..., or of the
  * positional parameters. */
@@ -354,8 +362,6 @@ int sh_getopts(struct sh_state *shell, char **argv)
         (void)fprintf(stderr, "slopsh: getopts: OPTIND: invalid value\n");
         return 2;
     }
-    if (index != option_index)         /* changed by the script: start that word over */
-        option_offset = 0;
 
     int silent = optstring[0] == ':';
     char letter[2] = {0, 0};
@@ -364,6 +370,10 @@ int sh_getopts(struct sh_state *shell, char **argv)
     int status = 0;
     size_t i = (size_t)index - 1;
     const char *word = i < count ? args[i] : NULL;
+    /* A place remembered for another word (other arguments) is not used. */
+    if (option_offset != 0 && (word == NULL || word[0] != '-' ||
+                               option_offset >= strlen(word)))
+        option_offset = 0;
 
     if (option_offset == 0 && (word == NULL || word[0] != '-' || word[1] == '\0' ||
                                strcmp(word, "--") == 0)) {
@@ -408,8 +418,9 @@ int sh_getopts(struct sh_state *shell, char **argv)
 
     char number[32];
     (void)snprintf(number, sizeof number, "%ld", index);
-    option_index = index;
+    size_t offset = option_offset;
     int error = assign(shell, "OPTIND", number);
+    option_offset = offset;            /* getopts' own update is not a reset */
     if (error == 0)
         error = assign(shell, name, result);
     if (error == 0) {

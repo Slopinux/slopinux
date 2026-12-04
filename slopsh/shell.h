@@ -222,6 +222,7 @@ int sh_await_input(struct sh_state *shell, const char *prompt);
 int sh_read(struct sh_state *shell, char **argv);
 int sh_umask(char **argv);
 int sh_getopts(struct sh_state *shell, char **argv);
+void sh_getopts_reset(void);           /* OPTIND was assigned */
 
 /* `set`, `shift`, `eval`, `.` and `times` (script.c) */
 int sh_set(struct sh_state *shell, char **argv);

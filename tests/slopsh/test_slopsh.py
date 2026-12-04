@@ -2189,6 +2189,12 @@ printf '[%s]' "$i" "$j"; read k; printf '[%s|%s]' "$?" "$k"; read l; printf '[%s
         # Byte by byte: a later command still reads the rest; NUL bytes are dropped.
         self.command("read a; cat; printf '[%s]' \"$a\"", data=b"fi\0rst\nsecond\n",
                      output=b"second\n[first]")
+        # Regression (PR #36 review): a line that fills the buffer to its last byte
+        # still gets its terminator (1 MiB limit, 1,048,575 bytes of text).
+        self.command('read -r v; printf "%s|" "${#v}" "$?"', data=b"a" * 1048575 + b"\n",
+                     output=b"1048575|0|")
+        self.command("read -r v; printf '%s' \"$?\"", data=b"a" * 1048576 + b"\n",
+                     output=b"2", diagnostic=b"read: line too long")
         # Prefix assignment, redirection and a function's local.
         self.command("""printf 'from file\\n' >in; read -r v <in; printf '[%s]' "$v"
 f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
@@ -2238,6 +2244,11 @@ printf '{%s}' "$OPTIND"; shift $((OPTIND - 1)); printf '<%s>' "$@" """,
 printf '%s|%s|%s|' "$?" "$o" "$OPTIND"; OPTIND=1; getopts ab o -ba; getopts ab o -ba
 printf '%s%s|' "$o" "$OPTIND"; OPTIND=1; getopts ab o x; printf '%s|%s|%s' "$?" "$o" "$OPTIND" """,
                      output=b"a|1|?|3|a2|1|?|1")
+        # Regression (PR #36 review): assigning OPTIND starts over even when the value
+        # does not change, and a remembered place in -ab is not used for another word.
+        self.command("""getopts ab o -ab; printf '%s%s|' "$o" "$OPTIND"; OPTIND=1; getopts ab o -ab
+printf '%s%s|' "$o" "$OPTIND"; getopts ab o -c; printf '%s%s' "$o" "$OPTIND" """,
+                     output=b"a1|a1|?2", diagnostic=b"illegal option -- c")
         # A leading ':' silences errors and reports them through NAME and OPTARG.
         self.command("""getopts :a o -z; printf '[%s|%s|%s]' "$?" "$o" "$OPTARG"; OPTIND=1
 getopts :a: o -a; printf '[%s|%s|%s]' "$?" "$o" "$OPTARG" """,
