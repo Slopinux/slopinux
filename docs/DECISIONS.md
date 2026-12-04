@@ -1107,3 +1107,31 @@ one and mark the old one `Superseded by D-NNN`.
   the rest of the line once the command ends); every shell has this window. An
   interactive shell ignores SIGTERM, so the `shell` unit sets `stop_timeout = 1`
   (D-025 update).
+
+## D-031 — `"$@"` and `$*` without field splitting
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #7).
+- **Problem:** `"$@"` (pass every positional parameter on as its own argument) is
+  the usual way to write wrappers, and it was a syntax error. Slopsh has no field
+  splitting (D-027), where POSIX defines `$@` and `$*` partly through it.
+- **Options:** list it as a deviation (leaves the most common wrapper idiom
+  unusable); add field splitting (reverses D-027); expand `$@` into separate fields
+  directly, without splitting anything else (chosen).
+- **Choice:**
+  - Where arguments are produced (simple commands, `for` words), `$@` ends the
+    current field after each parameter; text before and after joins the first and
+    last fields. Unquoted `$*` behaves the same, since without splitting the only
+    difference POSIX makes is the split. `"$*"` is one field joined with spaces
+    (Slopsh has no `IFS`).
+  - A word made only of `$@` (quoted or not) gives no field when there are no
+    parameters; any other part, including `''` or `""`, keeps one field. An empty
+    parameter is an empty field, unquoted too, since Slopsh never deletes empty
+    fields (D-027); POSIX deletes it from unquoted `$@`.
+  - Where a single string is needed (assignments, redirection targets, `case`
+    words, here-documents) both join with spaces.
+  - A word that `$@` turns into several fields is not globbed: the fields are
+    data (D-027), and globbing each piece would let the pattern characters
+    written next to `$@` apply to only some of them.
+- **Consequences:** the expansion keeps one contiguous buffer with `'\0'` field
+  boundaries, so no extra allocation. The POSIX table in SLOPSH.md lists the
+  remaining deviations with their reasons (acceptance criterion 4).

@@ -17,6 +17,11 @@ struct expansion {
     size_t pattern_remaining;
     int glob;                          /* an unquoted '*', '?' or '[' was seen */
     int reported;                      /* a diagnostic was already printed */
+    int fields;                        /* "$@" may split the word into several fields */
+    size_t breaks;                     /* field boundaries ('\0') written so far */
+    int saw_list;                      /* "$@" or unquoted $* was expanded */
+    int listed;                        /* ... with at least one parameter */
+    int other;                         /* anything else contributed to the word */
 };
 
 static char pattern_buffer[2 * SH_ARGUMENT_BYTES + 1];
@@ -124,6 +129,37 @@ static const char *expansion_value(const struct sh_state *shell, const char *nam
     return buffer;
 }
 
+/*
+ * $@ and $* (POSIX XCU 2.5.2). With `separate` ($@, or $* unquoted, since Slopsh never
+ * splits fields), each positional parameter becomes its own field where fields are
+ * being produced; otherwise (quoted $*, or a context that needs one string, such as
+ * an assignment) they are joined with spaces. Slopsh has no IFS: the separator is
+ * always a space.
+ */
+static int append_positionals(struct expansion *expansion, int separate)
+{
+    const struct sh_state *shell = expansion->shell;
+    int split = separate && expansion->fields;
+
+    if (separate) {
+        expansion->saw_list = 1;
+        if (shell->positional_count > 0)
+            expansion->listed = 1;
+    } else
+        expansion->other = 1;
+    for (size_t i = 0; i < shell->positional_count; i++) {
+        if (i > 0) {
+            if (append(expansion, split ? "" : " ", 1, 0) < 0)
+                return -1;
+            expansion->breaks += split;
+        }
+        const char *value = shell->positionals[i];
+        if (append(expansion, value, strlen(value), 0) < 0)
+            return -1;
+    }
+    return 0;
+}
+
 static int substitution(const char **cursor, struct expansion *expansion,
                         struct sh_syntax_error *error)
 {
@@ -137,6 +173,7 @@ static int substitution(const char **cursor, struct expansion *expansion,
     if (expansion == NULL)
         return 0;
 
+    expansion->other = 1;
     char *start = expansion->space->next;
     if (sh_substitute(expansion->shell, inner, expansion->space) < 0) {
         expansion->reported = 1;
@@ -146,7 +183,7 @@ static int substitution(const char **cursor, struct expansion *expansion,
 }
 
 static int parameter(const char **cursor, struct expansion *expansion,
-                     struct sh_syntax_error *error)
+                     struct sh_syntax_error *error, int quoted)
 {
     const char *dollar = (*cursor)++;
     const char *name = *cursor;
@@ -168,9 +205,9 @@ static int parameter(const char **cursor, struct expansion *expansion,
         end++;
         while (braced && digit(*end))
             end++;
-    } else if (*end == '?' || *end == '#' || *end == '$' || *end == '!') {
+    } else if (*end != '\0' && strchr("?#$!@*", *end) != NULL) {
         end++;
-    } else if (braced || (*end != '\0' && strchr("@*-", *end) != NULL)) {
+    } else if (braced || *end == '-') {
         return sh_syntax_fail(error, dollar, "unsupported parameter", 0);
     } else {
         return append(expansion, dollar, 1, 0);
@@ -178,9 +215,12 @@ static int parameter(const char **cursor, struct expansion *expansion,
     if (braced && *end != '}')
         return sh_syntax_fail(error, end, "expected '}' after parameter", 0);
     *cursor = end + braced;
-    if (expansion != NULL)
-        return append_value(expansion, name, (size_t)(end - name));
-    return 0;
+    if (expansion == NULL)
+        return 0;
+    if (*name == '@' || *name == '*')
+        return append_positionals(expansion, *name == '@' || !quoted);
+    expansion->other = 1;
+    return append_value(expansion, name, (size_t)(end - name));
 }
 
 int sh_word_end(char c)
@@ -204,6 +244,7 @@ static int walk_word(const char **cursor, struct expansion *expansion,
 {
     char quote = '\0';
     const char *quote_start = *cursor;
+    int list_before_quote = 0;
 
     while (**cursor != '\0' && (quote != '\0' || !sh_word_end(**cursor))) {
         const char *literal = (*cursor)++;
@@ -211,12 +252,19 @@ static int walk_word(const char **cursor, struct expansion *expansion,
         int active = quote == '\0';
 
         if (c == quote) {
+            /* "" without "$@" inside is an empty field of its own, like ''. */
+            if (quote == '"' && expansion != NULL && expansion->saw_list == list_before_quote)
+                expansion->other = 1;
             quote = '\0';
             continue;
         }
         if (quote == '\0' && (c == '\'' || c == '"')) {
             quote = c;
             quote_start = literal;
+            if (expansion != NULL)
+                list_before_quote = expansion->saw_list;
+            if (c == '\'' && expansion != NULL)
+                expansion->other = 1;  /* '' is an empty field of its own */
             continue;
         }
         if (quote != '\'' && c == '`')
@@ -224,7 +272,7 @@ static int walk_word(const char **cursor, struct expansion *expansion,
                                   "backquote substitution is not supported; use $(...)", 0);
         if (quote != '\'' && c == '$') {
             *cursor = literal;
-            if (parameter(cursor, expansion, error) < 0)
+            if (parameter(cursor, expansion, error, quote == '"') < 0)
                 return -1;
             continue;
         }
@@ -241,6 +289,8 @@ static int walk_word(const char **cursor, struct expansion *expansion,
                 active = 0;
             }
         }
+        if (expansion != NULL)
+            expansion->other = 1;
         if (append(expansion, literal, 1, active) < 0)
             return -1;
     }
@@ -300,11 +350,32 @@ int sh_expand_fields(const struct sh_word *word, struct sh_state *shell,
         .shell = shell,
         .space = space,
         .pattern = pattern_buffer,
-        .pattern_remaining = sizeof pattern_buffer - 1
+        .pattern_remaining = sizeof pattern_buffer - 1,
+        .fields = 1
     };
 
     if (expand(word, &expansion) < 0)
         return -1;
+    /* A word that is nothing but "$@" gives no field when there are no parameters.
+     * Count parameters, not text: an empty first parameter also starts with '\0'. */
+    if (expansion.saw_list && !expansion.other && !expansion.listed) {
+        space->remaining += (size_t)(space->next - start);
+        space->next = start;
+        return 0;
+    }
+    /* Several fields from "$@": each is one argument; they are not globbed. */
+    if (expansion.breaks > 0) {
+        char *field = start;
+        for (size_t i = 0; i <= expansion.breaks; i++) {
+            if (*argc == capacity) {
+                (void)fputs("slopsh: word expansion: too many arguments\n", stderr);
+                return -1;
+            }
+            argv[(*argc)++] = field;
+            field += strlen(field) + 1;
+        }
+        return 0;
+    }
     if (expansion.glob) {
         struct sh_space saved = *space;
         *expansion.pattern = '\0';
@@ -375,7 +446,7 @@ static int walk_heredoc(const char *text, size_t length, int literal, int strip_
                                   "backquote substitution is not supported; use $(...)", 0);
         if (!literal && c == '$') {
             cursor = literal_byte;
-            if (parameter(&cursor, expansion, error) < 0)
+            if (parameter(&cursor, expansion, error, 1) < 0)
                 return -1;
             if (cursor > end)
                 return sh_syntax_fail(error, literal_byte,

@@ -223,7 +223,7 @@ one item and is never reused or renumbered.
 | 4 | Phase 2: globbing, command substitution, `&&`/`\|\|`, multiline input (quotes, escapes and compound commands spanning lines) | done 2026-12-03 (D-027) except compound commands spanning lines: those need the compound commands themselves (#5), which will use the same multiline reader |
 | 5 | Phase 2: `if`/`while`/`for`/`case`, functions with `return` and `local`, subshells, `cd`, here-documents | done 2026-12-03 (D-028); also `!`, `break`/`continue`, `{ ...; }` |
 | 6 | Phase 2: signals (`trap`, Ctrl-C at the prompt) and job control (`&`, `jobs`, `fg`, `bg`, Ctrl-Z) | done 2026-12-04 (D-030); also `wait` and `$!` |
-| 7 | POSIX subset table and deviations list in SLOPSH.md, each row tied to a test (criterion 4) | open |
+| 7 | POSIX subset table and deviations list in SLOPSH.md, each row tied to a test (criterion 4) | done 2026-12-04 (with `"$@"`/`$*`, D-031) |
 | 8 | Phase 5: line editor, history with search, completion, multiline editing | open |
 | 9 | Phase 5: highlighting, suggestions and the minimal configuration file | open |
 | 10 | UBSan trap build and bounded generated-input tests of the lexer and parser | open |
