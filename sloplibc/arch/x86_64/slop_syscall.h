@@ -33,13 +33,16 @@
 #define SLOP_SYS_accept     43L
 #define SLOP_SYS_sendto     44L
 #define SLOP_SYS_recvfrom   45L
+#define SLOP_SYS_recvmsg    47L
 #define SLOP_SYS_shutdown   48L
 #define SLOP_SYS_bind       49L
 #define SLOP_SYS_listen     50L
 #define SLOP_SYS_socketpair 53L
+#define SLOP_SYS_setsockopt 54L
 #define SLOP_SYS_flock      73L
 #define SLOP_SYS_fsync      74L
 #define SLOP_SYS_fdatasync  75L
+#define SLOP_SYS_ftruncate  77L
 #define SLOP_SYS_fork       57L
 #define SLOP_SYS_execve     59L
 #define SLOP_SYS_wait4      61L

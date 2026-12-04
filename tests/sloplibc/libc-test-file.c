@@ -20,6 +20,7 @@
 #define FILE_A "slop-file-a"
 #define FILE_FCNTL "slop-file-fcntl"
 #define FILE_B "slop-file-b"
+#define FILE_TRUNC "slop-file-trunc"
 #define MISSING "slop-file-missing"
 
 /* Call `expr`, then check it returned -1 and set errno to `err`. */
@@ -183,6 +184,38 @@ static void test_read_back(void)
     expect(close(fd) == 0, "close the read-only fd");
 }
 
+static void test_ftruncate(void)
+{
+    struct stat st;
+    char buf[8];
+    int fd;
+
+    (void)unlink(FILE_TRUNC);
+    fd = open(FILE_TRUNC, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    expect(fd >= 0, "open the ftruncate test file");
+    if (fd < 0)
+        return;
+    expect(write(fd, "hello", 5) == 5, "write before ftruncate");
+    expect(ftruncate(fd, 3) == 0, "ftruncate shrinks a file");
+    expect(fstat(fd, &st) == 0 && st.st_size == 3,
+           "fstat reports the truncated size");
+    expect(lseek(fd, 0, SEEK_SET) == 0, "rewind after ftruncate");
+    memset(buf, 0, sizeof buf);
+    expect(read(fd, buf, sizeof buf) == 3 && memcmp(buf, "hel", 3) == 0,
+           "read returns the surviving bytes");
+    expect(ftruncate(fd, 8) == 0, "ftruncate grows a file");
+    expect(fstat(fd, &st) == 0 && st.st_size == 8,
+           "fstat reports the grown size");
+    expect(lseek(fd, 5, SEEK_SET) == 5, "seek into the grown hole");
+    memset(buf, 1, sizeof buf);
+    expect(read(fd, buf, 3) == 3 && buf[0] == 0 && buf[1] == 0 && buf[2] == 0,
+           "the grown region reads as zeros");
+    EXPECT_ERR(ftruncate(fd, -1), EINVAL, "ftruncate with a negative length");
+    EXPECT_ERR(ftruncate(-1, 0), EBADF, "ftruncate a bad fd");
+    expect(close(fd) == 0, "close the ftruncate test file");
+    expect(unlink(FILE_TRUNC) == 0, "unlink the ftruncate test file");
+}
+
 static void test_flags(void)
 {
     struct stat st;
@@ -279,6 +312,7 @@ void test_files(void)
     test_create_write_seek();
     test_fcntl();
     test_read_back();
+    test_ftruncate();
     test_flags();
     test_errors();
 

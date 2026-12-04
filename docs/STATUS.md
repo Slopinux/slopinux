@@ -172,6 +172,8 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | `strrchr` `strerror` | implemented | `libc-test-string.c` (last separator, NUL, absent; known and unknown errno text) on the host and in QEMU |
 | `mount` `umount2` | implemented | slopinit mounts and unmounts `/proc` `/sys` `/dev` `/run` `/tmp` in every slopinit QEMU suite; no host test |
 | `socket` `socketpair` `bind` `listen` `accept` `accept4` `connect` `shutdown` `send` `recv` `poll` | implemented | `libc-test-socket.c` (pair I/O, poll, shutdown/EOF, named socket, EADDRINUSE, missing path) on the host and in QEMU; slopinit's control and journal sockets in QEMU |
+| `setsockopt` `recvmsg` (`msghdr`, `cmsghdr`, `ucred`, `CMSG_*`) | implemented | `libc-test-socket.c`: `SO_PASSCRED` on a datagram pair, `SCM_CREDENTIALS` pid/uid/gid, EBADF on both wrappers; used by `/dev/log` in QEMU |
+| `fsync` `fdatasync` `ftruncate` | implemented | `libc-test-file.c`: shrink, grow with a zero-filled hole, EINVAL and EBADF; `fsync`/`fdatasync` are used by the journal and identity writers |
 | `opendir` `readdir` `closedir` | implemented | `libc-test-fs.c` (listing, `.`/`..`, child type, ENOENT) on the host and in QEMU; used by slopinit to scan units |
 | `memchr` `strtok_r` `strdup` | implemented | `libc-test-string.c` (count limits, NUL, independent state, independent copy) on the host and in QEMU |
 | `environ` / auxv handoff | implemented | `libc-test` (controlled env on the host, kernel env as PID 1, AT_NULL/AT_PAGESZ) |
@@ -414,9 +416,15 @@ Target list in `docs/ROADMAP.md` Stage 2.
 - Slopbox `wc` ignores its options (`wc -l` prints lines, words and bytes), and
   Slopbox `printf` exits 0 when writing its output fails (`printf a >&-`; `echo`
   correctly exits 1). Found while writing the POSIX table (2026-12-04).
-- The slopinit journal is volatile: `sloplogd` keeps 512 records (4 KiB payload maximum)
-  in memory and loses them on restart. It accepts one ingest connection. `sloplog -f` is
-  covered by the host suite and by the QEMU slopinit suite.
+- The journal is now disk-backed (D-048): `/var/log/slop/journal.log` plus rotated
+  `journal.log.N` files, mode 0600, 1 MiB and four files by default. It still accepts one
+  ingest connection and a query blocks the daemon while its response is written. The rate
+  table and the END counters reset when `sloplogd` restarts. `/dev/log` records carry no
+  priority and no kernel-log capture exists; the first line of a datagram is the
+  self-declared ident. Reboot persistence is unproven on this branch because its images
+  are RAM-only: it needs #1's ext4 root and #9's two-boot suite. Host and QEMU tests prove
+  survival of a daemon restart, truncated/corrupt-tail recovery, rotation, filters and
+  every `/dev/log` rejection/counter path.
 - PID 1's fallback when `sloplogd` is absent is covered by the `slopinit-nolog` QEMU image:
   a `logger` unit points at the missing binary with `restart = always`, and PID 1 records
   the failed exec and keeps retrying with backoff; a `console = no` oneshot writes 80 KiB,

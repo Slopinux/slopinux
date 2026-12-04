@@ -77,6 +77,19 @@ ssize_t recv(int sockfd, void *buf, size_t len, int flags)
                                          (long)len, (long)flags, 0, 0));
 }
 
+int setsockopt(int sockfd, int level, int option, const void *value,
+               socklen_t length)
+{
+    return (int)result(slop_syscall5(SLOP_SYS_setsockopt, (long)sockfd, (long)level,
+                                     (long)option, (long)value, (long)length));
+}
+
+ssize_t recvmsg(int sockfd, struct msghdr *message, int flags)
+{
+    return (ssize_t)result(slop_syscall3(SLOP_SYS_recvmsg, (long)sockfd,
+                                         (long)message, (long)flags));
+}
+
 int poll(struct pollfd *fds, nfds_t nfds, int timeout)
 {
     return (int)result(slop_syscall3(SLOP_SYS_poll, (long)fds, (long)nfds,

@@ -17,8 +17,18 @@
 
 struct options {
     const char *service;
+    const char *ident;
     unsigned int tail;
     int follow;
+};
+
+struct stats {
+    unsigned long long disk_drops;
+    unsigned long long oversized;
+    unsigned long long rate_limited;
+    unsigned long long spoofed;
+    unsigned long long no_credentials;
+    unsigned long long malformed;
 };
 
 static int query_path(char *path, size_t cap)
@@ -133,8 +143,10 @@ static int parse_uint(const char *text, unsigned int *value)
     return 0;
 }
 
-static void print_prefix(unsigned long long timestamp, int pid,
-                         const char *service, const char *stream)
+static void print_prefix(unsigned long long timestamp, int pid, unsigned int uid,
+                         unsigned int gid, unsigned int origin,
+                         const char *service, const char *ident,
+                         const char *stream)
 {
     time_t seconds = (time_t)(timestamp / 1000000000ULL);
     struct tm tm;
@@ -145,12 +157,53 @@ static void print_prefix(unsigned long long timestamp, int pid,
         (void)printf("%s ", when);
     else
         (void)printf("%llu ", timestamp);
-    (void)printf("%s[%d]%s: ", service, pid,
-                 strcmp(stream, "err") == 0 ? "!" : "");
+    if (origin == 1)
+        (void)printf("devlog:%s[%d] uid=%u gid=%u%s: ", ident, pid, uid, gid,
+                     strcmp(stream, "err") == 0 ? "!" : "");
+    else
+        (void)printf("%s[%d]%s: ", service, pid,
+                     strcmp(stream, "err") == 0 ? "!" : "");
+}
+
+static void print_stats(const struct stats *old, const struct stats *stats)
+{
+    if (stats->disk_drops < old->disk_drops ||
+        stats->oversized < old->oversized ||
+        stats->rate_limited < old->rate_limited ||
+        stats->spoofed < old->spoofed ||
+        stats->no_credentials < old->no_credentials ||
+        stats->malformed < old->malformed) {
+        (void)fprintf(stderr, "sloplog: the journal daemon restarted\n");
+        return;
+    }
+    if (stats->disk_drops > old->disk_drops)
+        (void)fprintf(stderr,
+                      "sloplog: %llu record(s) dropped because the journal could "
+                      "not be written\n",
+                      stats->disk_drops - old->disk_drops);
+    if (stats->oversized > old->oversized)
+        (void)fprintf(stderr, "sloplog: %llu oversized /dev/log datagram(s) "
+                              "rejected\n",
+                      stats->oversized - old->oversized);
+    if (stats->rate_limited > old->rate_limited)
+        (void)fprintf(stderr, "sloplog: %llu /dev/log record(s) rate-limited\n",
+                      stats->rate_limited - old->rate_limited);
+    if (stats->spoofed > old->spoofed)
+        (void)fprintf(stderr,
+                      "sloplog: %llu /dev/log ident(s) matched a managed service "
+                      "name\n",
+                      stats->spoofed - old->spoofed);
+    if (stats->no_credentials > old->no_credentials)
+        (void)fprintf(stderr, "sloplog: %llu /dev/log datagram(s) had no "
+                              "credentials\n",
+                      stats->no_credentials - old->no_credentials);
+    if (stats->malformed > old->malformed)
+        (void)fprintf(stderr, "sloplog: %llu malformed /dev/log datagram(s)\n",
+                      stats->malformed - old->malformed);
 }
 
 static int query_once(const struct options *options, unsigned long long after,
-                      unsigned long long *next_seq, unsigned long *dropped)
+                      unsigned long long *next_seq, struct stats *stats)
 {
     char request[512];
     char line[512];
@@ -164,9 +217,17 @@ static int query_once(const struct options *options, unsigned long long after,
                       SLOPLOG_QUERY_SOCKET, errno);
         return -1;
     }
-    if (options->service != NULL)
+    if (options->service != NULL && options->ident != NULL)
+        n = snprintf(request, sizeof request,
+                     "QUERY service=%s ident=%s tail=%u after=%llu\n",
+                     options->service, options->ident, options->tail, after);
+    else if (options->service != NULL)
         n = snprintf(request, sizeof request,
                      "QUERY service=%s tail=%u after=%llu\n", options->service,
+                     options->tail, after);
+    else if (options->ident != NULL)
+        n = snprintf(request, sizeof request,
+                     "QUERY ident=%s tail=%u after=%llu\n", options->ident,
                      options->tail, after);
     else
         n = snprintf(request, sizeof request, "QUERY tail=%u after=%llu\n",
@@ -184,12 +245,19 @@ static int query_once(const struct options *options, unsigned long long after,
         char *seq;
         char *stamp;
         char *pid;
+        char *uid;
+        char *gid;
+        char *origin;
         char *service;
+        char *ident;
         char *stream;
         char *len;
         unsigned long long seq_number;
         unsigned long long timestamp;
         unsigned int process;
+        unsigned int user;
+        unsigned int group;
+        unsigned int source;
         unsigned int payload_len;
 
         if (read_line(fd, line, sizeof line) < 0) {
@@ -200,29 +268,46 @@ static int query_once(const struct options *options, unsigned long long after,
         tag = strtok_r(line, " ", &save);
         if (tag != NULL && strcmp(tag, "END") == 0) {
             char *next = strtok_r(NULL, " ", &save);
-            char *lost = strtok_r(NULL, " ", &save);
+            struct stats received = *stats;
+            unsigned long long value;
 
             if (next != NULL && parse_u64(next, next_seq) != 0)
                 *next_seq = after;
-            if (lost != NULL) {
-                unsigned long long value;
-
-                if (parse_u64(lost, &value) == 0)
-                    *dropped = (unsigned long)value;
-            }
+            if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
+                received.disk_drops = value;
+            if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
+                received.oversized = value;
+            if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
+                received.rate_limited = value;
+            if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
+                received.spoofed = value;
+            if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
+                received.no_credentials = value;
+            if (parse_u64(strtok_r(NULL, " ", &save), &value) == 0)
+                received.malformed = value;
+            *stats = received;
             (void)close(fd);
             return 0;
         }
         seq = strtok_r(NULL, " ", &save);
         stamp = strtok_r(NULL, " ", &save);
         pid = strtok_r(NULL, " ", &save);
+        uid = strtok_r(NULL, " ", &save);
+        gid = strtok_r(NULL, " ", &save);
+        origin = strtok_r(NULL, " ", &save);
         service = strtok_r(NULL, " ", &save);
+        ident = strtok_r(NULL, " ", &save);
         stream = strtok_r(NULL, " ", &save);
         len = strtok_r(NULL, " ", &save);
         if (tag == NULL || strcmp(tag, "ENTRY") != 0 || seq == NULL ||
-            stamp == NULL || pid == NULL || service == NULL || stream == NULL ||
-            len == NULL || parse_u64(seq, &seq_number) != 0 ||
+            stamp == NULL || pid == NULL || uid == NULL || gid == NULL ||
+            origin == NULL || service == NULL || ident == NULL ||
+            stream == NULL || len == NULL ||
+            parse_u64(seq, &seq_number) != 0 ||
             parse_u64(stamp, &timestamp) != 0 || parse_uint(pid, &process) != 0 ||
+            parse_uint(uid, &user) != 0 || parse_uint(gid, &group) != 0 ||
+            parse_uint(origin, &source) != 0 || source > 1 ||
+            (strcmp(stream, "out") != 0 && strcmp(stream, "err") != 0) ||
             parse_uint(len, &payload_len) != 0 || payload_len > sizeof payload) {
             (void)fprintf(stderr, "sloplog: malformed entry\n");
             (void)close(fd);
@@ -233,7 +318,8 @@ static int query_once(const struct options *options, unsigned long long after,
             (void)close(fd);
             return -1;
         }
-        print_prefix(timestamp, (int)process, service, stream);
+        print_prefix(timestamp, (int)process, user, group, source, service, ident,
+                     stream);
         if (payload_len > 0)
             (void)fwrite(payload, 1, payload_len, stdout);
         if (payload_len == 0 || payload[payload_len - 1] != '\n')
@@ -244,16 +330,16 @@ static int query_once(const struct options *options, unsigned long long after,
 
 static void usage(void)
 {
-    (void)printf("usage: sloplog [-u SERVICE] [-n COUNT] [-f]\n");
+    (void)printf("usage: sloplog [-u SERVICE] [-i IDENT] [-n COUNT] [-f]\n");
 }
 
 int main(int argc, char **argv)
 {
-    struct options options = { NULL, 0, 0 };
+    struct options options = { NULL, NULL, 0, 0 };
     int i;
     unsigned long long after = 0;
     unsigned long long next_seq = 0;
-    unsigned long dropped = 0;
+    struct stats stats = { 0, 0, 0, 0, 0, 0 };
 
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) {
@@ -264,6 +350,8 @@ int main(int argc, char **argv)
             options.follow = 1;
         } else if (strcmp(argv[i], "-u") == 0 && i + 1 < argc) {
             options.service = argv[++i];
+        } else if (strcmp(argv[i], "-i") == 0 && i + 1 < argc) {
+            options.ident = argv[++i];
         } else if (strcmp(argv[i], "-n") == 0 && i + 1 < argc) {
             if (parse_uint(argv[++i], &options.tail) != 0) {
                 usage();
@@ -278,18 +366,11 @@ int main(int argc, char **argv)
         options.tail = 10;
 
     for (;;) {
-        unsigned long old_dropped = dropped;
+        struct stats old = stats;
 
-        if (query_once(&options, after, &next_seq, &dropped) != 0)
+        if (query_once(&options, after, &next_seq, &stats) != 0)
             return 1;
-        if (dropped != old_dropped) {
-            if (dropped > old_dropped)
-                (void)fprintf(stderr,
-                              "sloplog: %lu record(s) dropped by the ring\n",
-                              dropped - old_dropped);
-            else
-                (void)fprintf(stderr, "sloplog: the journal was restarted\n");
-        }
+        print_stats(&old, &stats);
         if (!options.follow) {
             (void)fflush(stdout);
             return 0;

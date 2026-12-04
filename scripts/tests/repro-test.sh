@@ -87,6 +87,7 @@ compare_pair "slopinit" "$B1/bin/slopinit" "$B2/bin/slopinit"
 compare_pair "slopctl" "$B1/bin/slopctl" "$B2/bin/slopctl"
 compare_pair "sloplogd" "$B1/bin/sloplogd" "$B2/bin/sloplogd"
 compare_pair "sloplog" "$B1/bin/sloplog" "$B2/bin/sloplog"
+compare_pair "journal-test" "$B1/bin/journal-test" "$B2/bin/journal-test"
 compare_pair "slopinit-selftest" "$B1/bin/slopinit-selftest" "$B2/bin/slopinit-selftest"
 compare_pair "slopinit-test-service" \
     "$B1/bin/slopinit-test-service" "$B2/bin/slopinit-test-service"
@@ -132,7 +133,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, stage6-disk-test, the Stage 6 disk image and all ten initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, stage6-disk-test, the Stage 6 disk image and all ten initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

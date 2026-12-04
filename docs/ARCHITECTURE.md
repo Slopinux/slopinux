@@ -242,7 +242,7 @@ Common conventions every component follows. Expanded as components appear.
                         owned by the unit's uid/gid)
 /tmp            tmpfs
 /var/lib/slop/  persistent state (package database, …)
-/var/log/slop/  persistent journal files (0600, Stage 6 #7)
+/var/log/slop/  persistent journal: journal.log plus journal.log.N (0600, Stage 6 #7)
 /var/log        logs
 /home  /root    user homes
 ```
@@ -269,7 +269,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopinit-initramfs-test` | Inspect the Stage 3 archive: entries, modes, device, symlinks | 3 |
 | `make slopinit-nolog-initramfs` / `run-test-slopinit-nolog` | Boot without `sloplogd`: missing-logger restart loop, journal-queue overflow, control socket and `sloplog` failure | 3 |
 | `make slopinit-reboot-initramfs` / `-sigterm-` / `-sigint-` | Variants that exercise `slopctl reboot`, SIGTERM and SIGINT | 3 |
-| `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal | 3 |
+| `make slopinit-test-run` / `sloplog-test` | Host unit tests for units and the journal; includes the audited `journal-test` record/recovery/rotation suite | 3, 6 |
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |

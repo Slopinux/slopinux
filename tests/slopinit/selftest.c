@@ -12,7 +12,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -505,6 +507,9 @@ static void test_nolog(void)
     check(stat("/run/slop/log.sock", &st) != 0 && errno == ENOENT,
           "without sloplogd: no journal socket exists");
     errno = 0;
+    check(stat("/dev/log", &st) != 0 && errno == ENOENT,
+          "without sloplogd: no /dev/log socket exists");
+    errno = 0;
     check(stat("/bin/sloplogd", &st) != 0 && errno == ENOENT,
           "without sloplogd: the daemon binary is absent");
     check(run("/bin/slopctl", "status", "selftest", output, sizeof output) == 0 &&
@@ -586,6 +591,102 @@ static void test_service_lifecycle(void)
     check(run("/bin/slopctl", "status", "spare", output, sizeof output) == 0 &&
               contains(output, "enabled=no"),
           "spare is disabled");
+}
+
+static int devlog_send(const char *ident, const char *text)
+{
+    struct sockaddr_un addr;
+    char datagram[512];
+    socklen_t len;
+    int fd;
+    int n;
+
+    n = snprintf(datagram, sizeof datagram, "%s\n%s", ident, text);
+    if (n <= 0 || (size_t)n >= sizeof datagram)
+        return -1;
+    fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return -1;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    (void)strcpy(addr.sun_path, "/dev/log");
+    len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) +
+                      strlen(addr.sun_path) + 1);
+    if (connect(fd, (struct sockaddr *)&addr, len) != 0 ||
+        send(fd, datagram, (size_t)n, MSG_NOSIGNAL) != n) {
+        (void)close(fd);
+        return -1;
+    }
+    (void)close(fd);
+    return 0;
+}
+
+static int status_pid(const char *output)
+{
+    const char *p = strstr(output, "pid=");
+    int value = 0;
+
+    if (p == NULL)
+        return -1;
+    p += 4;
+    if (*p < '0' || *p > '9')
+        return -1;
+    while (*p >= '0' && *p <= '9') {
+        value = value * 10 + (*p - '0');
+        p++;
+    }
+    return value;
+}
+
+static void test_persistent_journal(void)
+{
+    char output[16384];
+    struct stat st;
+    int attempts;
+    int survived = 0;
+    int logger_pid;
+
+    check(stat("/dev/log", &st) == 0 && S_ISSOCK(st.st_mode),
+          "/dev/log is a Unix socket");
+    check((st.st_mode & 0777) == 0666, "/dev/log is mode 0666");
+    check(st.st_uid == 0 && st.st_gid == 0, "/dev/log is owned root:root");
+    check(stat("/var/log/slop/journal.log", &st) == 0 && S_ISREG(st.st_mode) &&
+              (st.st_mode & 0777) == 0600,
+          "the journal file is a mode 0600 regular file");
+
+    check(devlog_send("selftest-devlog", "devlog record before restart\n") == 0,
+          "/dev/log accepts a datagram");
+    sleep_ms(200);
+    check(run("/bin/sloplog", "-i", "selftest-devlog", output,
+              sizeof output) == 0 &&
+              contains(output, "devlog record before restart") &&
+              contains(output, "uid=0 gid=0"),
+          "/dev/log records the kernel uid/gid and the ident");
+    check(run("/bin/sloplog", "-u", "selftest-devlog", output,
+              sizeof output) == 0 &&
+              !contains(output, "devlog record before restart"),
+          "a /dev/log ident is not a managed service filter");
+
+    check(run("/bin/slopctl", "status", "logger", output, sizeof output) == 0,
+          "slopctl reports the journal daemon");
+    logger_pid = status_pid(output);
+    check(logger_pid > 1 && kill(logger_pid, SIGTERM) == 0,
+          "the journal daemon can be terminated");
+    for (attempts = 0; attempts < 100 && !survived; attempts++) {
+        if (run("/bin/sloplog", "-i", "selftest-devlog", output,
+                sizeof output) == 0 &&
+            contains(output, "devlog record before restart"))
+            survived = 1;
+        else
+            sleep_ms(50);
+    }
+    check(survived, "a /dev/log record survives a sloplogd restart");
+    check(run("/bin/sloplog", "-u", "hello", output, sizeof output) == 0 &&
+              contains(output, "hello: service output"),
+          "a managed record survives a sloplogd restart");
+    check(stat("/var/log/slop/journal.log", &st) == 0 &&
+              (st.st_mode & 0777) == 0600,
+          "the journal file keeps mode 0600 after a restart");
 }
 
 static void test_journal(void)
@@ -738,6 +839,7 @@ int main(void)
         test_slopbox_tools();
         test_service_lifecycle();
         test_journal();
+        test_persistent_journal();
     }
     test_slopsh();
     if (failures != 0) {
