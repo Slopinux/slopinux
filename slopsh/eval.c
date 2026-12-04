@@ -308,8 +308,18 @@ static int run_exec(struct sh_state *shell, struct simple *simple, int child, in
         return 1;
     }
     sh_discard_fds(saved);
-    simple->mode = ASSIGN_SHELL;
-    return assign(shell, simple);
+    if (special) {
+        simple->mode = ASSIGN_SHELL;
+        return assign(shell, simple);
+    }
+    /* Through `command`, exec is not special: the assignments are temporary, and
+     * with no program to receive them they end at once (PR #31 review). */
+    struct sh_local_frame frame = {NULL, NULL};
+    simple->mode = ASSIGN_TEMPORARY;
+    simple->frame = &frame;
+    int status = assign(shell, simple);
+    sh_restore_variables(shell, &frame);
+    return status;
 }
 
 /*
