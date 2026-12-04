@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/times.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <fcntl.h>
@@ -306,8 +307,42 @@ static void test_terminal(void)
         (void)printf("terminal child status %d\n", status);
 }
 
+/* A child burns CPU until times() counts two ticks of its own; once waited for,
+ * they appear in the parent's children times. */
+static void test_times(void)
+{
+    struct tms before;
+    struct tms after;
+    clock_t start = times(&before);
+    expect(start != -1 && before.tms_utime >= 0 && before.tms_stime >= 0,
+           "times reports the caller's times");
+    pid_t pid = fork();
+    if (pid == 0) {
+        struct tms own;
+        for (long spin = 0; spin < 2000000000L; spin++) {
+            if (times(&own) == -1)
+                _exit(2);
+            if (own.tms_utime + own.tms_stime >= 2)
+                _exit(0);
+        }
+        _exit(1);
+    }
+    int status = -1;
+    expect(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+           WEXITSTATUS(status) == 0, "times counts a child's CPU time");
+    clock_t end = times(&after);
+    expect(end >= start, "times' tick count does not go backwards");
+    expect(after.tms_cutime + after.tms_cstime >=
+           before.tms_cutime + before.tms_cstime + 2,
+           "times adds a waited-for child's CPU time");
+    expect(times(NULL) != -1, "times accepts a null buffer");
+    errno = 0;
+    expect(times((struct tms *)8) == -1 && errno == EFAULT, "times of a bad pointer sets EFAULT");
+}
+
 void test_process(void)
 {
+    test_times();
     test_terminal();
     test_fork_wait();
     test_wait_nohang_and_kill();
