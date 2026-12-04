@@ -106,10 +106,9 @@ the next one runs normally); and each expanded command to 4,096
 arguments and 131,072 bytes including argument terminators. The kernel also
 enforces executable argument and environment limits. Errors give the physical
 line and byte column; UTF-8 bytes in arguments are preserved. NUL is rejected
-in script input. Backquotes, `$((...))`, `${...}`
-operators and the reserved words `in` (outside `for`/`case`),
-`function`, `select`, `let`, `const`, `fn`, `try` and `catch` in command
-position produce syntax errors. Tildes are passed literally.
+in script input. Backquotes, `$((...))` and the reserved words `in` (outside
+`for`/`case`), `function`, `select`, `let`, `const`, `fn`, `try` and `catch` in
+command position produce syntax errors.
 
 ## Compound commands, functions, `cd` and here-documents
 
@@ -515,6 +514,51 @@ or name is a usage error (status 2; at startup, before anything runs).
 | — | `pipefail` | A pipeline's status is that of the last stage that failed, or 0. |
 | — | `vi` | Not implemented yet (Stage 5 #8, the line editor): `set -o vi` is a usage error; `set +o vi` is accepted. |
 
+## Parameter operators and tilde expansion
+
+Stage 5 #13, fourth part (D-033, D-037).
+
+```sh
+out=${OUTPUT:-build}            # a default
+: "${PREFIX:=/usr}"             # a default that is also assigned
+: "${CONFIG:?CONFIG must be set}"
+printf '%s\n' "${file%.*}" "${path##*/}" "${#name}"
+cd ~/src; ls ~admin
+```
+
+- **`${NAME:-word}`** gives the value, or `word` if `NAME` is unset or empty;
+  **`${NAME-word}`** only if unset. **`${NAME:=word}`/`${NAME=word}`** do the
+  same and assign `word` to the variable (positional and special parameters cannot
+  be assigned: an error). **`${NAME:?word}`/`${NAME?word}`** report `word` (or
+  "parameter null or not set") as an error instead: in a script the shell exits
+  with status 1, at the prompt the command fails. **`${NAME:+word}`/`${NAME+word}`**
+  give `word` if the parameter is set (and not empty, with `:`), else nothing.
+  `NAME` may be a variable, a positional parameter (`${10:-x}`) or a special one
+  (`${@:-none}`, `${?:-}`). `word` is expanded only when it is used; it may hold
+  blanks, quotes, `$...`, `$(...)` and newlines, and ends at the matching
+  unquoted `}` (`\}` and `"}"` are literal). `${...}` words nest at most 100
+  deep (more is a syntax error, "expansions nested too deeply"). Inside double quotes and
+  here-documents the word is quoted too: `"${x:-'q'}"` gives `'q'`, and `*` in it
+  is not a pattern.
+- **`${#NAME}`** is the length of the value in bytes (`${#@}`, `${#*}` are `$#`).
+- **`${NAME%pattern}`/`${NAME%%pattern}`** remove the shortest/longest suffix
+  matching `pattern`; **`${NAME#pattern}`/`${NAME##pattern}`** a prefix. The
+  pattern is written like a glob (`*`, `?`, `[...]`), with quoted parts literal,
+  also inside double quotes (`"${f%.*}"` works). Matching is by bytes. An expanded
+  value inside the pattern is literal: `${f#$p}` removes the text of `$p`, not a
+  match of it (D-027).
+- **`set -u`** does not apply to `-`, `=`, `?` and `+`; it does to `${#NAME}`,
+  `%` and `#`.
+- **Tilde expansion**: an unquoted `~` at the start of a word, of an operator's
+  word (`${x:-~/a}`), or in an assignment at the start of the value (after the
+  first `=`) or after an unquoted `:` (`PATH=~/bin:~/sbin cmd`; `x=a=~` keeps
+  its `~`), up to the first `/` (or `:` in an assignment), becomes `$HOME`; `~NAME`
+  becomes the home directory of user `NAME` from `/etc/passwd`. Any quoting in
+  the prefix (`"~"`, `\~`, `~"/a"`), an unset `HOME` or an unknown user leaves it
+  as written. The result is never a pattern. Arguments that look like
+  assignments (`export P=~/bin`) are not assignments: only their leading `~`
+  expands.
+
 ## POSIX conformance (XCU chapter 2)
 
 Slopsh claims no full POSIX conformance. The table lists the behaviours of the
@@ -536,7 +580,10 @@ reason.
 | 2.5.2 | `$@` gives one field per parameter (none when there are none), `"$*"` one field | `test_all_positional_parameters` |
 | 2.5.2 | `$#`, `$?`, `$$`, `$0` (unchanged in functions), `$!` (empty before the first `&`) | `test_positional_and_special_parameters`, `test_functions`, `test_background_lists_and_last_pid` |
 | 2.5.3 | `PATH` search (empty component is the current directory), `HOME`, `PWD`, `OLDPWD` | `test_local_path_and_empty_path_component`, `test_cd` |
+| 2.6.1 | Tilde expansion at a word's start and after `=`/`:` in assignments: `HOME`, `/etc/passwd`, quoted prefixes kept | `test_tilde_expansion` |
 | 2.6.2 | `$name` and `${name}`; unset names expand to nothing | `test_representative_posix_subset`, `test_assignment_order_and_environment` |
+| 2.6.2 | `${x:-w}`, `${x-w}`, `${x:=w}`, `${x=w}`, `${x:?w}`, `${x?w}`, `${x:+w}`, `${x+w}`; only the needed word is expanded | `test_parameter_defaults_and_alternatives`, `test_parameter_assign_and_error`, `test_parameter_operator_syntax_errors` |
+| 2.6.2 | `${#x}`, `${x%p}`, `${x%%p}`, `${x#p}`, `${x##p}`; also in here-documents and `case` | `test_parameter_length_and_patterns`, `test_parameter_operators_in_here_documents_and_case`, `test_parameter_operators_with_nounset` |
 | 2.6.3 | `$(...)` runs in a subshell; trailing newlines are removed; its status is used by an assignment-only command | `test_command_substitution`, `test_command_substitution_statuses` |
 | 2.6.6 | Pathname expansion of unquoted `*`, `?`, `[...]` (ranges, `!`, classes) in sorted order; a leading `.` must be matched explicitly; a word without a match stays as written | `test_glob_wildcards_brackets_and_order`, `test_glob_hidden_names_and_dot_entries`, `test_glob_without_a_match_keeps_the_word` |
 | 2.6.7 | Quote removal | `test_words_quotes_and_utf8` |
@@ -587,21 +634,19 @@ Each is checked by `test_documented_deviations` unless another test is named.
   keep empty parameters as empty arguments, where POSIX deletes them
   (`test_all_positional_parameters`). Splitting is a common source of bugs, and
   without it a variable holding a file name with spaces is always safe.
-- **Expansion results are never patterns** (D-027, D-028): `$x` holding `*` is not
-  globbed and matches literally in `case`; a word that `$@` turns into several
-  arguments is not globbed. Same reason: text from variables and commands is data.
+- **Expansion results are never patterns** (D-027, D-028, D-037): `$x` holding
+  `*` is not globbed, matches literally in `case` and in `${y#$x}`; a word that
+  `$@` turns into several arguments is not globbed. Same reason: text from variables and commands is data.
 - **Not implemented yet (planned as Stage 5 #13, D-032; outside the criteria agreed
   on 2026-12-03):**
-  tilde expansion (`~` stays);
-  `${...}` operators such as `${x:-y}` and `${#x}`; arithmetic `$((...))`;
+  arithmetic `$((...))`;
   backquotes (use `$(...)`); the redirection `<>`; descriptors above 9;
   the utilities usually built in, such as `read`, `umask`, `getopts`,
   `alias`, `kill`, `type`, `pwd` and `echo` (Slopbox provides `echo`, `kill` and
   `printf` as programs); the variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`,
   `ENV`; the invocation options `-i` and `-s`. Each gives a syntax error or
-  "not found" (127) rather than doing something else. Of these, #13 covers the
-  `${...}` operators, `$((...))`, tilde expansion, `read`, `umask` and `getopts`
-  (D-033).
+  "not found" (127) rather than doing something else. Of these, #13 covers
+  `$((...))`, `read`, `umask` and `getopts` (D-033).
 - **A usage error in a special builtin other than `exit`** (for example
   `export bad-name=1`), or a failure such as `unset` of a readonly variable,
   `shift` past `$#` or a `.` file that is not found,
@@ -620,6 +665,10 @@ Each is checked by `test_documented_deviations` unless another test is named.
   here-documents or prefix assignments (expanded in its process) fails only that
   command instead of ending the script. `test_set_errors`, `test_set_nounset`,
   `test_set_xtrace`, `test_interactive_options`.
+- **Parameter operators** (D-037): lengths and patterns count bytes (no locale);
+  `~NAME` reads only `/etc/passwd`; `"${x:-~}"` is not tilde-expanded, and tilde
+  expansion after `=` happens only in real assignments, not in arguments such as
+  `export P=~/bin`. `test_parameter_length_and_patterns`, `test_tilde_expansion`.
 - **`.` takes one operand** (D-035): `. FILE ARG...` is a usage error; POSIX has
   no arguments for `.`. `test_dot_errors`.
 - **`command -v`** prints a program found through an empty `PATH` component as
@@ -647,7 +696,8 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `test_job_table_limit_and_many_job_operands`.
 - **Limits**: 256 words and redirections per simple command, 4,096 arguments and
   131,072 bytes per expanded command, 16,384-byte lines, 65,536-byte commands, 100
-  nested compound commands, 256 nested function calls, 64 nested `.` files (see
+  nested compound commands, 100 nested `${...}` words, 256 nested function calls,
+  64 nested `.` files (see
   "Syntax and execution"). `test_limits_and_embedded_nul`,
   `test_nesting_limits_with_a_small_stack`, `test_eval_and_dot_nesting_with_a_small_stack`.
 - **Extensions** (not deviations, but not POSIX): `local`, the
@@ -928,3 +978,29 @@ The 2026-12-04 benchmark (host, warm median of 60): 126,840 bytes of ELF (+4,600
 0.127–0.150 ms startup over three runs, 0.233 ms for one Slopbox command,
 1.127–1.182 ms for the 1,000-line script, 7.912 ms for the 4.25 MB `cat | wc`,
 168 KiB RSS: within the variation of earlier runs.
+
+### Stage 5 #13, PR 4: parameter operators and tilde expansion (D-037)
+
+The word walker in `slopsh/word.c` gained modes (a brace word ending at `}`,
+quoted contexts, assignments for tilde expansion) and shares its state with
+`slopsh/param.c` (the operators) and `slopsh/tilde.c` through the private
+`slopsh/expansion.h`. The same walker validates words at parse time, so an
+operator's word with an open quote or a missing `}` asks for more input.
+
+`make slopsh-test` has 126 host tests; the 7 new ones cover each operator with and
+without `:` (on unset, empty and set variables, positional and special
+parameters), that only the needed word is expanded, words with blanks, quotes,
+`}` and newlines, assignment and error forms (readonly, positional, a script
+ending, an interactive prompt continuing), lengths in bytes, the four pattern
+removals with quoted and expanded pattern parts, `set -u`, syntax errors and
+incomplete input, operators in here-documents and `case`, and tilde expansion
+(start of words and brace words, assignments after `=` and `:`, quoting, `HOME`
+unset or changed, an unknown user, `~NAME` from `/etc/passwd`). Two deliberately
+broken builds (shortest and longest prefix removal swapped; tilde expansion
+anywhere in a word) each failed the matching test.
+
+The 2026-12-04 benchmark (host, warm median of 60, three runs): 131,424 bytes of
+ELF (+4,584), 0.136–0.159 ms startup, 0.251–0.287 ms for one Slopbox command,
+1.206–1.242 ms for the 1,000-line script (1.127–1.182 ms before this PR; the
+assignment-heavy script now goes through the assignment expansion with its
+tilde checks), 7.911 ms for the 4.25 MB `cat | wc`, 172 KiB RSS.

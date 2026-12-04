@@ -121,7 +121,7 @@ static int assign(struct sh_state *shell, const struct simple *simple)
     if (trace)
         sh_trace_start(&line, shell);
     for (size_t i = 0; status == 0 && i < command->assignment_count; i++) {
-        char *text = sh_expand(&command->words[i], shell, simple->space);
+        char *text = sh_expand_assignment(&command->words[i], shell, simple->space);
         if (text == NULL) {
             status = 1;
             break;

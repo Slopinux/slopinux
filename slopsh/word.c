@@ -1,28 +1,9 @@
-#include "shell.h"
+#include "expansion.h"
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-
-/*
- * One scanner both validates a word (expansion == NULL) and expands it.
- * When the word may be globbed, a parallel pattern is built in which every
- * quoted, escaped or expanded byte that is special to sh_match is preceded by
- * a backslash, so only pattern characters written unquoted in the script act.
- */
-struct expansion {
-    struct sh_state *shell;
-    struct sh_space *space;
-    char *pattern;                     /* NULL when the word is not globbed */
-    size_t pattern_remaining;
-    int glob;                          /* an unquoted '*', '?' or '[' was seen */
-    int reported;                      /* a diagnostic was already printed */
-    int fields;                        /* "$@" may split the word into several fields */
-    size_t breaks;                     /* field boundaries ('\0') written so far */
-    int saw_list;                      /* "$@" or unquoted $* was expanded */
-    int listed;                        /* ... with at least one parameter */
-    int other;                         /* anything else contributed to the word */
-};
 
 static char pattern_buffer[2 * SH_ARGUMENT_BYTES + 1];
 
@@ -34,6 +15,11 @@ int sh_name_start(char c)
 static int digit(char c)
 {
     return c >= '0' && c <= '9';
+}
+
+int sh_xp_digit(char c)
+{
+    return digit(c);
 }
 
 int sh_name_char(char c)
@@ -65,7 +51,7 @@ static int pattern_append(struct expansion *expansion, const char *text, size_t 
     return 0;
 }
 
-static int append(struct expansion *expansion, const char *text, size_t length, int active)
+int sh_xp_append(struct expansion *expansion, const char *text, size_t length, int active)
 {
     if (expansion == NULL)
         return 0;
@@ -80,30 +66,71 @@ static int append(struct expansion *expansion, const char *text, size_t length, 
     return pattern_append(expansion, text, length, active);
 }
 
+#define append sh_xp_append
+
 /* Not inlined: its buffer must not sit in parameter()'s frame, which stays
  * live while command substitutions are parsed recursively. */
 static const char *expansion_value(const struct sh_state *shell, const char *name,
                                    size_t length, char *buffer);
 
-/* `set -u`: expanding an unset parameter is an expansion error, which ends a
- * non-interactive shell (XCU 2.8.1). */
-static int unset_parameter(struct expansion *expansion, const char *name, size_t length)
+int sh_xp_fail(struct expansion *expansion)
 {
-    (void)fprintf(stderr, "slopsh: %.*s: parameter not set\n", (int)length, name);
     expansion->reported = 1;
     if (!expansion->shell->interactive)
         expansion->shell->exiting = 1;
     return -1;
 }
 
+/* `set -u`: expanding an unset parameter is an expansion error, which ends a
+ * non-interactive shell (XCU 2.8.1). */
+int sh_xp_unset(struct expansion *expansion, const char *name, size_t length)
+{
+    (void)fprintf(stderr, "slopsh: %.*s: parameter not set\n", (int)length, name);
+    return sh_xp_fail(expansion);
+}
+
 __attribute__((noinline))
-static int append_value(struct expansion *expansion, const char *name, size_t length)
+int sh_xp_append_value(struct expansion *expansion, const char *name, size_t length)
 {
     char buffer[SH_LINE_MAX + 1];
     const char *value = expansion_value(expansion->shell, name, length, buffer);
     if (value == NULL)
-        return sh_option(SH_OPT_NOUNSET) ? unset_parameter(expansion, name, length) : 0;
+        return sh_option(SH_OPT_NOUNSET) ? sh_xp_unset(expansion, name, length) : 0;
     return append(expansion, value, strlen(value), 0);
+}
+
+__attribute__((noinline))
+char *sh_xp_value(const struct sh_state *shell, const char *name, size_t length, int *set)
+{
+    char buffer[SH_LINE_MAX + 1];
+    char *copy;
+
+    *set = 1;
+    if (*name == '@' || *name == '*') {
+        size_t total = 1;
+        for (size_t i = 0; i < shell->positional_count; i++)
+            total += strlen(shell->positionals[i]) + 1;
+        copy = malloc(total);
+        if (copy != NULL) {
+            char *end = copy;
+            for (size_t i = 0; i < shell->positional_count; i++) {
+                if (i > 0)
+                    *end++ = ' ';
+                size_t part = strlen(shell->positionals[i]);
+                memcpy(end, shell->positionals[i], part);
+                end += part;
+            }
+            *end = '\0';
+        }
+        *set = shell->positional_count > 0;
+        return copy;
+    }
+    const char *value = expansion_value(shell, name, length, buffer);
+    if (value == NULL) {
+        *set = 0;
+        return NULL;
+    }
+    return strdup(value);
 }
 
 static const char *expansion_value(const struct sh_state *shell, const char *name,
@@ -151,7 +178,7 @@ static const char *expansion_value(const struct sh_state *shell, const char *nam
  * an assignment) they are joined with spaces. Slopsh has no IFS: the separator is
  * always a space.
  */
-static int append_positionals(struct expansion *expansion, int separate)
+int sh_xp_positionals(struct expansion *expansion, int separate)
 {
     const struct sh_state *shell = expansion->shell;
     int split = separate && expansion->fields;
@@ -200,42 +227,41 @@ static int substitution(const char **cursor, struct expansion *expansion,
 static int parameter(const char **cursor, struct expansion *expansion,
                      struct sh_syntax_error *error, int quoted)
 {
+    if ((*cursor)[1] == '{') {
+        /* One budget for nested ${...} words, checked while parsing, so their
+         * recursion cannot exhaust the stack (PR #34 review). */
+        static unsigned nesting;
+        if (nesting == SH_PARSE_DEPTH_MAX)
+            return sh_syntax_fail(error, *cursor, "expansions nested too deeply", 0);
+        nesting++;
+        int result = sh_xp_braced(cursor, expansion, error, quoted);
+        nesting--;
+        return result;
+    }
     const char *dollar = (*cursor)++;
     const char *name = *cursor;
-    const char *end;
-    int braced = *name == '{';
+    const char *end = name;
 
     if (*name == '(') {
         (*cursor)++;
         return substitution(cursor, expansion, error);
     }
-    if (braced)
-        name++;
-    end = name;
     if (sh_name_start(*end)) {
         do {
             end++;
         } while (sh_name_char(*end));
-    } else if (digit(*end)) {
+    } else if (digit(*end) || (*end != '\0' && strchr("?#$!@*-", *end) != NULL)) {
         end++;
-        while (braced && digit(*end))
-            end++;
-    } else if (*end != '\0' && strchr("?#$!@*-", *end) != NULL) {
-        end++;
-    } else if (braced) {
-        return sh_syntax_fail(error, dollar, "unsupported parameter", 0);
     } else {
         return append(expansion, dollar, 1, 0);
     }
-    if (braced && *end != '}')
-        return sh_syntax_fail(error, end, "expected '}' after parameter", 0);
-    *cursor = end + braced;
+    *cursor = end;
     if (expansion == NULL)
         return 0;
     if (*name == '@' || *name == '*')
-        return append_positionals(expansion, *name == '@' || !quoted);
+        return sh_xp_positionals(expansion, *name == '@' || !quoted);
     expansion->other = 1;
-    return append_value(expansion, name, (size_t)(end - name));
+    return sh_xp_append_value(expansion, name, (size_t)(end - name));
 }
 
 int sh_word_end(char c)
@@ -254,17 +280,51 @@ int sh_valid_name(const char *name)
     return 1;
 }
 
-static int walk_word(const char **cursor, struct expansion *expansion,
-                     struct sh_syntax_error *error)
+/* Tilde expansion starts a word, a brace word, and in an assignment the value
+ * (after the first '=' only) and each part after an unquoted ':' (XCU 2.6.1). */
+static int tilde_point(unsigned flags, int at_start, int at_value, int seen_equals,
+                       char previous)
+{
+    if (at_start)
+        return !(flags & XP_ASSIGNMENT);
+    return (flags & XP_ASSIGNMENT) && seen_equals && (at_value || previous == ':');
+}
+
+int sh_xp_walk(const char **cursor, struct expansion *expansion,
+               struct sh_syntax_error *error, unsigned flags)
 {
     char quote = '\0';
+    const char *start = *cursor;
     const char *quote_start = *cursor;
     int list_before_quote = 0;
+    int braced = (flags & XP_BRACED) != 0;
+    int inactive = (flags & XP_INACTIVE) != 0;
+    int seen_equals = 0;
+    const char *value = NULL;          /* an assignment's value starts here */
+    char previous = '\0';
 
-    while (**cursor != '\0' && (quote != '\0' || !sh_word_end(**cursor))) {
+    while (**cursor != '\0' &&
+           (quote != '\0' || (braced ? **cursor != '}' : !sh_word_end(**cursor)))) {
         const char *literal = (*cursor)++;
         char c = *literal;
-        int active = quote == '\0';
+        int active = quote == '\0' && !inactive;
+        char before = previous;
+        previous = quote == '\0' ? c : '\0';
+
+        if (c == '~' && quote == '\0' && !inactive && expansion != NULL &&
+            tilde_point(flags, literal == start, literal == value, seen_equals, before)) {
+            *cursor = literal;
+            int expanded = sh_xp_tilde(cursor, expansion, flags);
+            if (expanded < 0)
+                return -1;
+            if (expanded > 0)
+                continue;
+            *cursor = literal + 1;
+        }
+        if (c == '=' && quote == '\0' && !seen_equals) {
+            seen_equals = 1;
+            value = *cursor;
+        }
 
         if (c == quote) {
             /* "" without "$@" inside is an empty field of its own, like ''. */
@@ -273,7 +333,7 @@ static int walk_word(const char **cursor, struct expansion *expansion,
             quote = '\0';
             continue;
         }
-        if (quote == '\0' && (c == '\'' || c == '"')) {
+        if (quote == '\0' && (c == '"' || (c == '\'' && !(flags & XP_SQUOTE_LITERAL)))) {
             quote = c;
             quote_start = literal;
             if (expansion != NULL)
@@ -287,7 +347,7 @@ static int walk_word(const char **cursor, struct expansion *expansion,
                                   "backquote substitution is not supported; use $(...)", 0);
         if (quote != '\'' && c == '$') {
             *cursor = literal;
-            if (parameter(cursor, expansion, error, quote == '"') < 0)
+            if (parameter(cursor, expansion, error, quote == '"' || inactive) < 0)
                 return -1;
             continue;
         }
@@ -297,9 +357,18 @@ static int walk_word(const char **cursor, struct expansion *expansion,
                 return sh_syntax_fail(error, literal, "unfinished escape", 1);
             if (next == '\n') {        /* line continuation */
                 (*cursor)++;
+                /* Removed text: a tilde-prefix may still start after it, as it
+                 * could before it (PR #34 review). */
+                previous = before;
+                if (literal == value)
+                    value = *cursor;
+                if (literal == start)
+                    start = *cursor;
                 continue;
             }
-            if (quote == '\0' || strchr("$`\"\\", next) != NULL) {
+            /* In double quotes, \ escapes only $ ` " \ (and } in a brace word). */
+            if ((quote == '\0' && !inactive) || strchr("$`\"\\", next) != NULL ||
+                (braced && next == '}')) {
                 literal = (*cursor)++;
                 active = 0;
             }
@@ -311,6 +380,8 @@ static int walk_word(const char **cursor, struct expansion *expansion,
     }
     if (quote != '\0')
         return sh_syntax_fail(error, quote_start, "unclosed quote", 1);
+    if (braced && **cursor != '}')
+        return sh_syntax_fail(error, *cursor, "expected '}' to end ${", 1);
     return 0;
 }
 
@@ -321,7 +392,7 @@ int sh_scan_word(const char **cursor, struct sh_word *word, struct sh_syntax_err
 
     if (sh_word_end(*start))
         return sh_syntax_fail(error, start, "unsupported operator", 0);
-    if (walk_word(cursor, NULL, error) < 0)
+    if (sh_xp_walk(cursor, NULL, error, 0) < 0)
         return -1;
     if (sh_name_start(*name_end)) {
         do {
@@ -337,16 +408,21 @@ int sh_scan_word(const char **cursor, struct sh_word *word, struct sh_syntax_err
 }
 
 /* Expansion errors are reported here; the caller only sees the failure. */
-static int expand(const struct sh_word *word, struct expansion *expansion)
+static int expand_as(const struct sh_word *word, struct expansion *expansion, unsigned flags)
 {
     const char *cursor = word->text;
     struct sh_syntax_error ignored;
 
-    if (walk_word(&cursor, expansion, &ignored) == 0 && append(expansion, "", 1, 0) == 0)
+    if (sh_xp_walk(&cursor, expansion, &ignored, flags) == 0 && append(expansion, "", 1, 0) == 0)
         return 0;
     if (!expansion->reported)
         (void)fprintf(stderr, "slopsh: word expansion: %s\n", strerror(errno));
     return -1;
+}
+
+static int expand(const struct sh_word *word, struct expansion *expansion)
+{
+    return expand_as(word, expansion, 0);
 }
 
 char *sh_expand(const struct sh_word *word, struct sh_state *shell, struct sh_space *space)
@@ -355,6 +431,16 @@ char *sh_expand(const struct sh_word *word, struct sh_state *shell, struct sh_sp
     struct expansion expansion = {.shell = shell, .space = space};
 
     return expand(word, &expansion) == 0 ? start : NULL;
+}
+
+/* NAME=VALUE: tilde expansion also after '=' and each ':' of the value. */
+char *sh_expand_assignment(const struct sh_word *word, struct sh_state *shell,
+                           struct sh_space *space)
+{
+    char *start = space->next;
+    struct expansion expansion = {.shell = shell, .space = space};
+
+    return expand_as(word, &expansion, XP_ASSIGNMENT) == 0 ? start : NULL;
 }
 
 int sh_expand_fields(const struct sh_word *word, struct sh_state *shell,
