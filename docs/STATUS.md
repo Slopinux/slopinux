@@ -48,12 +48,16 @@ slopinit suite exercises mounts, console, environment, service ordering, restart
 stop timeout, `slopctl`, enable/disable, the journal, orphan reaping, Slopbox smoke,
 Slopsh `-c`, kernel shebang execution and text pipes and redirections (also in the
 `nolog` image), and shutdown.
+**Stage 6 #1:** `make run-test-stage6-disk KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`
+PASS 2026-12-04 — two boots of a 64 MiB ext4 image on virtio; the first wrote
+`/persist/marker`, the second verified it, both powered down with no kernel panic; report
+`build/reports/stage6-disk-20261204T210452Z-1049800.txt` (D-046).
 
 ## In progress
 
 | Agent / model | Since | Task |
 |---|---|---|
-| DeepSeek V4.1 Flash 1017 | 2026-12-04 | Stage 6 plan and #1 persistence spike |
+| — | — | — |
 
 ## Components
 
@@ -61,7 +65,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 
 | Component | State | Implemented | Missing | Builds | Tests | Known problems | Next task |
 |---|---|---|---|---|---|---|---|
-| build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `libc-test-debug`, `malloc-debug`, `malloc-debug-run`, `libc-test-ubsan`, `libc-test-ubsan-debug`, `malloc-debug-ubsan`, `ubsan-trap`, `ubsan-trap-run`, `libc-test-ubsan-initramfs`, `run-test-libc-ubsan`, `run-qemu-test`, `math-consts-check`, `analyze`, `analyze-test`, `mkcpio-test`, `slopinit`, `slopctl`, `sloplogd`, `sloplog`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `logfwd-test`, `logfwd-test-run`, `slopbox`, `slopbox-test`, `slopbox-guard-test`, `slopbox-ps-race-test`, `slopsh`, `slopsh-test`, `slopsh-bench`, `slopinit-initramfs[-test]`, `slopinit-reboot/sigterm/sigint-initramfs`, `slopinit-nolog-initramfs`, `slopsh-initramfs`, `slopinit-test-run`, `sloplog-test`, `initramfs`, `libc-test-initramfs`, `run`, `run-slophello`, `run-slopsh`, `run-test`, `run-test-libc`, `run-test-slopinit[-reboot\|-sigterm\|-sigint\|-nolog]`, `run-test-slopsh`, `run-tests`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 10) | n/a | ok 2026-12-03 (`make check`; nine initramfs archives and every test binary compared and reproduced; missing-tool paths exit 1) | kernel default is Arch `linux-zen` specific (`KERNEL=` elsewhere, D-010) | keep audit coverage |
+| build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `libc-test-debug`, `malloc-debug`, `malloc-debug-run`, `libc-test-ubsan`, `libc-test-ubsan-debug`, `malloc-debug-ubsan`, `ubsan-trap`, `ubsan-trap-run`, `libc-test-ubsan-initramfs`, `run-test-libc-ubsan`, `run-qemu-test`, `math-consts-check`, `analyze`, `analyze-test`, `mkcpio-test`, `slopinit`, `slopctl`, `sloplogd`, `sloplog`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `logfwd-test`, `logfwd-test-run`, `slopbox`, `slopbox-test`, `slopbox-guard-test`, `slopbox-ps-race-test`, `slopsh`, `slopsh-test`, `slopsh-bench`, `slopinit-initramfs[-test]`, `slopinit-reboot/sigterm/sigint-initramfs`, `slopinit-nolog-initramfs`, `slopsh-initramfs`, `slopinit-test-run`, `sloplog-test`, `initramfs`, `libc-test-initramfs`, `run`, `run-slophello`, `run-slopsh`, `run-test`, `run-test-libc`, `run-test-slopinit[-reboot\|-sigterm\|-sigint\|-nolog]`, `run-test-slopsh`, `stage6-disk-test`, `stage6-disk-image`, `run-test-stage6-disk`, `run-tests`, `repro-check`, `clean`), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 10) | n/a | ok 2026-12-03 (`make check`; nine initramfs archives and every test binary compared and reproduced; missing-tool paths exit 1); Stage 6 #1 `stage6-disk-test` audited and `run-test-stage6-disk` PASS 2026-12-04 (two boots) | kernel default is Arch `linux-zen` specific (`KERNEL=` elsewhere, D-010) | Stage 6 #1 image is 64 MiB, has no journal and is not yet in `repro-check` (D-046) | keep audit coverage |
 | ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (six checks of ARCHITECTURE.md §4.1), wired into `make`; audits slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, slopbox, slopbox-guard-test, slopbox-ps-race-test, slopsh, slopsh-fault-test, logfwd-test, slopinit-test, slopinit-selftest, slopinit-test-service and the probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-03 (probe and space-path input accepted; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
 | sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; `access`; process control (`fork` `execve` `waitpid` `wait4` `dup2` `pipe` `pipe2` `setsid` `setpgid` `getpgrp`), signals (`sigemptyset` `sigfillset` `sigaddset` `sigdelset` `sigismember` `sigprocmask` `signalfd` `kill`, `sigaction` for SIG_DFL/SIG_IGN only, D-030), terminals (`tcgetattr` `tcsetattr` `tcgetpgrp` `tcsetpgrp`), `times`; filesystem (`chdir` `getcwd` `mkdir` `rmdir` `mknod` `chmod` `chown` `rename` `link` `symlink` `readlink` `utimensat` `umask` `sync` `mount` `umount2` `statfs` `fstatfs`), `getuid`/`getgid`, `uname`, `klogctl`, Unix sockets and `poll`, `opendir`/`readdir`/`closedir`; file wrappers (`open` `read` `close` `lseek` `unlink` `stat` `fstat` `lstat`); stdio streams and the printf family (integers, strings, pointers, exact floating point; D-015) with flush after `main`; environment (`getenv` `setenv` `unsetenv`), `exit`/`atexit`/`abort`, exact maths basics and integer arithmetic, transcendental maths in `float`/`double`/`long double` with error below 1 ulp (`exp exp2 expm1 log log2 log10 log1p pow sin cos tan asin acos atan atan2 sinh cosh tanh hypot cbrt` and the exact helpers `frexp ldexp scalbn modf`; D-018), `<time.h>` with time zones (POSIX TZ strings and TZif files; D-016); `memcpy`/`memmove`/`memset`/`memcmp`/`memchr`; string functions (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr` `strrchr` `strstr` `strtok` `strtok_r` `strdup` `strerror`); `<ctype.h>` (C locale, D-014); `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing) with an opt-in debug mode (canaries from the requested size, poison, double-free/realloc-freed detection); `errno` with the values these functions report; `stddef`/`stdarg`/`errno`/`stdlib`/`string`/`ctype`/`stdio`/`fcntl`/`unistd`/`math`/`time`/`signal`/`poll`/`dirent`/`sys/types`/`sys/stat`/`sys/reboot`/`sys/wait`/`sys/signalfd`/`sys/socket`/`sys/un`/`sys/mount`/`sys/utsname`/`sys/statfs`/`sys/klog` headers | other C17 maths functions (`erf`, `tgamma`, `asinh`, `fma`, …) and `float`/`long double` variants of the D-016 basics (outside the agreed scope, D-018); `mount`/`umount2` are exercised by slopinit and slopbox in QEMU | ok 2026-12-03 | `libc-test` checks startup/envp/auxv, syscalls, memory functions, string functions, ctype (every value from EOF to 255 against reference lists), file wrappers, printf formatting (10,561 generated floating-point cases), stdio streams, environment, maths (5,282 generated cases for the D-016 basics; 16,962 for the D-018 functions in all three types), time (gmtime, strftime, localtime and mktime against 24 zones, hostile and fuzzed TZif files) and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and in QEMU; `libc-test-process` also checks `times` (a child's CPU time, a null buffer, EFAULT); `libc-test-process`, `libc-test-signal`, `libc-test-socket` and `libc-test-fs` cover Stage 3's process, signal, Unix-socket, poll and filesystem additions, and Stage 4's `statfs`/`fstatfs`/`klogctl` additions, on the host and in QEMU; `libc-test-debug` runs the same suite against the debug allocator; `libc-test-ubsan` and `libc-test-ubsan-debug` run it with sloplibc and the tests built with UBSan traps (D-017; default allocator on the host and in QEMU, debug allocator on the host), with no trap hit; `ubsan-trap` proves eight kinds of undefined behaviour trap with SIGILL, plus an overflow inside sloplibc's `abs` (nine probes); `malloc-debug` proves canary overflow (including alignment slack), double free, write-after-free and realloc-after-free detection; the script also feeds a fixed stdin, compares stdout byte for byte, checks stderr is unbuffered, runs exit/atexit and abort (normal, blocked, ignored SIGABRT) modes and times out a hung run; the low-RLIMIT_AS cases, `/dev/full`, `/proc` symlink and `O_CLOEXEC` checks are host-only; `make analyze` covers all C sources and both allocator builds | default build has no canaries (debug mode is opt-in); no thread safety (`strtok`, stdio, the environment and time zones keep static state); `EINTR` paths untested until signals exist; the error tests' deliberate fd misuse is exempt from three `-fanalyzer` fd checks (`DELIBERATE_FD_MISUSE_BEGIN/END` in `libc-test-file.c`); the D-018 maths functions take about 0.6–1.4 µs per call | added as later components need them |
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-02 | host exact-output/exit test ok; `make run-test` PASS 2026-12-02 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
@@ -235,8 +239,8 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Stage 6 checklist (criteria in docs/ROADMAP.md)
 
-- [ ] 1. Persistence across two QEMU boots (ext4 root or data disk), or an owner-approved
-  decision moving persistence to Stage 10
+- [x] 1. Persistence across two QEMU boots (ext4 root on virtio, D-046): marker written
+  by the first boot verified by the second, `run-test-stage6-disk` PASS 2026-12-04
 - [ ] 2. User/group database, atomic files, correct modes, hostile-input tests and fuzz
 - [ ] 3. `login`/`passwd` on `ttyS0`, correct environment and controlling terminal,
   failed-login delay and journal record
@@ -275,12 +279,17 @@ Target list in `docs/ROADMAP.md` Stage 2.
   at the faulting address (D-017).
 - The kernel is the host's `linux-zen` image at `/boot/vmlinuz-linux-zen`, which follows
   package upgrades (D-010). A QEMU result is tied to a kernel only through its report's
-  `kernel version:` line. Its embedded config could not be extracted, so serial-console
-  and initramfs support are proven by an actual boot, nothing more. `KERNEL=` overrides
-  the path.
+  `kernel version:` line. The running host's config is readable at `/proc/config.gz` and
+  confirmed `CONFIG_EXT4_FS=y`, `CONFIG_VIRTIO_BLK=y` and `CONFIG_VIRTIO_PCI=y` for
+  Stage 6 #1; the bzImage's embedded config was not extracted, so serial-console and
+  initramfs support are still proven by an actual boot. `KERNEL=` overrides the path.
 - The initramfs is uncompressed. The Stage 1/2 test archives contain only `/init`; the
   slopinit archives (self-test variants, no-journal and `slopsh-initramfs.cpio`) contain
   slopinit, its tools, Slopbox, Slopsh, test services, units and `/dev/console`.
+- The Stage 6 #1 disk image is a 64 MiB ext4 test image without a journal. It proves
+  persistence and a disk root, but it is not the user/root image yet. It is not part of
+  `repro-check`; two manual builds with fixed UUID, hash seed and `SOURCE_DATE_EPOCH=0`
+  were byte-identical (D-046).
 - At shutdown slopinit logs `umount /dev failed: errno 16` (EBUSY) in every slopinit
   boot, because PID 1 still holds `/dev/console` open. It is harmless for the RAM-only
   images (power-off follows) but should be handled before a disk root exists.
@@ -350,9 +359,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Stage 6 — system management (D-045): start with #1 (persistence spike), then #2–#3
-   (user database and `slopuser`), #4–#5 (service users and login), #6 (configuration),
-   #7–#8 (journal and service-management follow-ups) and #9 (integration and docs).
+1. Stage 6 — system management (D-045): #1 is done (D-046); start #2 (user and group
+   database), then #3–#9 (`slopuser`, service users, login, configuration, journal,
+   service-management follow-ups and integration).
 2. Record a kernel config once a project-built kernel is approved (D-010).
 3. Stage 7 (bugs and known issues, D-032) collects the Slopbox issues (`wc` options,
    `printf` exit status on write errors, `cat` buffering on a terminal) and the

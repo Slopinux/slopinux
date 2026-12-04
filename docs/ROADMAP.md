@@ -291,7 +291,7 @@ item and is never reused or renumbered.
 
 | # | Item | State |
 |---|---|---|
-| 1 | Persistence spike: prove that an ext4 root filesystem on a virtio disk boots and survives a restart with the host kernel, or record why persistence moves to Stage 10 (D-045) | in progress 2026-12-04 |
+| 1 | Persistence spike: prove that an ext4 root filesystem on a virtio disk boots and survives a restart with the host kernel, or record why persistence moves to Stage 10 (D-045, D-046) | done 2026-12-04 |
 | 2 | User and group database in sloplibc: `getpwnam`/`getpwuid`/`getgrnam`/`getgrgid`, `getgroups`/`initgroups`, the `setuid`/`setgid` family, `ioctl`/`isatty`; bounded parsers for `/etc/passwd`, `/etc/group` and `/etc/shadow` with host and QEMU tests and fuzzing | planned |
 | 3 | `slopuser` tool: add, delete and modify users and groups; `passwd`; atomic file replacement, a lock, correct modes and error paths | planned |
 | 4 | Per-service users: `user`/`group` unit keys; `setgroups`/`setgid`/`setuid` before `exec`; a missing user fails the unit without ending PID 1; QEMU tests | planned |

@@ -1534,3 +1534,40 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** the build gains a build-time `mke2fs` dependency if item #1
   succeeds. The first crypto code arrives earlier than Stage 8. The journal remains
   volatile until item #7; until then the existing in-memory ring is unchanged.
+
+## D-046 — Stage 6 persistence uses an ext4 root on a virtio disk
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #1).
+- **Problem:** Stage 6 needs persistent `/etc` and `/var`, but every image so far is an
+  uncompressed initramfs in RAM. The host kernel's filesystem and block-driver support
+  was not verified, and a fork of the filesystem code would be a large, risky component.
+- **Choices:**
+  - Use the kernel's ext4 driver on a virtio-blk disk. Slopinux does not implement a
+    filesystem; the kernel is the only pre-existing runtime component and already owns
+    that interface.
+  - Build the image at build time with `mke2fs` (e2fsprogs) inside `fakeroot`, so the
+    build does not need root. The image carries a fixed UUID and directory hash seed and
+    is built with `E2FSPROGS_FAKE_TIME=SOURCE_DATE_EPOCH`; two builds were compared
+    byte-identical.
+  - The probe image contains `/init` (the test), an empty `/persist` and a real
+    `/dev/console` node. QEMU boots it with
+    `root=/dev/vda rw rootfstype=ext4 rootwait init=/init console=ttyS0`.
+  - The first boot writes `/persist/marker` and syncs before `reboot(2)`; the second
+    boot verifies the exact bytes. Both boots must print their phase line, power down
+    without a panic, and leave the marker intact.
+- **Why:** the host kernel has `CONFIG_EXT4_FS=y`, `CONFIG_VIRTIO_BLK=y` and
+  `CONFIG_VIRTIO_PCI=y`, so no modules or project kernel are needed. Using the kernel
+  driver keeps Slopinux code small and the on-disk format standard. `mke2fs` and
+  `fakeroot` are build-time tools only; the ELF audit still proves that no host code
+  enters a runtime binary.
+- **Evidence:** `make run-test-stage6-disk KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`
+  PASS 2026-12-04, report
+  `build/reports/stage6-disk-20261204T210452Z-1049800.txt`; phase 1 wrote the marker,
+  phase 2 verified it, both boots powered down with no panic. A manual two-build
+  comparison of the image was byte-identical.
+- **Consequences:** `mke2fs`, `fakeroot` and `truncate` join `docs/DEPENDENCIES.md` as
+  build-time tools. The probe image is 64 MiB and has no journal; the real root image
+  for users and the journal will be larger and will be built by the same script in a
+  later Stage 6 item. The disk image is not yet part of `repro-check`; that is part of
+  the real-root-image work. The initramfs remains the development/test image until the
+  disk root carries slopinit and the tools.
