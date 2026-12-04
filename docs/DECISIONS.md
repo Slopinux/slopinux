@@ -1610,4 +1610,5 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** read-only/`ENOSPC` failure paths belong to the writers (#3); the
   parser is read-only. The identity API is not thread-safe, consistent with the rest of
   sloplibc. The 1 MiB/4 KiB/256 limits are documented here and in the headers; raising
-  one needs a new entry.
+  one needs a new entry. The #2c suite generates 10,000 deterministic files and feeds
+  each to all three parsers in the debug, UBSan-trap and default builds.

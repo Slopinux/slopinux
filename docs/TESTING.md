@@ -62,8 +62,8 @@ dependency order),
   `/etc/shadow` parsers on files under `build/`, never the host's `/etc`) and
   `libc-test-identity.c` (the identity, supplementary-group and terminal helpers).
   #2a and #2b are implemented in 2026-12-04 and run in all four host builds and the
-  default/UBSan builds in QEMU; a generated userdb fuzz suite, a shared-config parser
-  fuzz suite and a journal-record fuzz suite follow. The
+  default/UBSan builds in QEMU. The userdb fuzz suite (#2c) is implemented in
+  2026-12-04; a shared-config parser fuzz suite and a journal-record fuzz suite follow. The
   PBKDF2/SHA-256/HMAC code from Stage 6 #5a is checked against NIST CAVP SHA-256 vectors
   (the FIPS 180-4 algorithm), RFC 4231 and NIST CAVP PBKDF2-HMAC-SHA256 vectors before
   login uses it. `make run-test-stage6-system` is the planned two-boot
@@ -111,6 +111,12 @@ dependency order),
   requires at least 10,000 distinct inputs and enforces 2 seconds per input
   and 90 seconds overall. The report lists the seed, counts and run time;
   failures include the case number and literal input bytes (D-041).
+- `make userdb-fuzz` (part of `make check`) — generates 10,000 deterministic identity
+  database files (seed `0x6A10`) and feeds every file to the passwd, group and shadow
+  parsers through a host-only `libc-test` mode. It runs the debug, UBSan-trap and
+  default builds under a 90-second limit per build, requires at least one parsed file,
+  and writes a report. The corpus mixes valid and malformed fields, CRLF, NUL bytes,
+  comments, 4 KiB boundaries, 256/257-member groups and random tails (#2c, D-047).
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
