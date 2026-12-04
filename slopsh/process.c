@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -47,6 +48,44 @@ static int exec_command(char **argv, const char *path)
         }
         if (end == NULL)
             return saved_error;
+        path = end + 1;
+    }
+}
+
+static int runnable(const char *file)
+{
+    struct stat info;
+    return stat(file, &info) == 0 && S_ISREG(info.st_mode) && access(file, X_OK) == 0;
+}
+
+/* Finds what sh_exec would run for `name` (a regular file that may be executed),
+ * without running it; 0 when found, with its path name in `file`. */
+int sh_find_program(const char *name, const char *path, char *file, size_t size)
+{
+    size_t name_length = strlen(name);
+
+    if (strchr(name, '/') != NULL) {
+        if (name_length >= size || !runnable(name))
+            return -1;
+        memcpy(file, name, name_length + 1);
+        return 0;
+    }
+    for (;;) {
+        const char *end = strchr(path, ':');
+        size_t length = end == NULL ? strlen(path) : (size_t)(end - path);
+        size_t prefix = length + (length != 0);
+
+        if (prefix < size && name_length < size - prefix) {
+            if (length != 0) {
+                memcpy(file, path, length);
+                file[length] = '/';
+            }
+            memcpy(file + prefix, name, name_length + 1);
+            if (runnable(file))
+                return 0;
+        }
+        if (end == NULL)
+            return -1;
         path = end + 1;
     }
 }

@@ -17,12 +17,24 @@ enum {
     SH_FD_MAX = 9
 };
 
+/* PATH when it is unset, and for `command -p`. */
+#define SH_DEFAULT_PATH "/bin:/usr/bin"
+
 struct sh_variable;
+struct sh_readonly;
 struct sh_function;
-struct sh_local_frame;
+struct sh_saved_variable;
+
+/* Variables saved by `local` in a function call, or by prefix assignments to a
+ * function or regular builtin; restored when the frame ends. */
+struct sh_local_frame {
+    struct sh_local_frame *outer;
+    struct sh_saved_variable *saved;
+};
 
 struct sh_state {
     struct sh_variable *locals;
+    struct sh_readonly *readonly;      /* names marked by `readonly`, in order */
     struct sh_function *functions;
     struct sh_local_frame *frame;      /* innermost function call, or NULL */
     const char *name;                  /* $0 */
@@ -129,7 +141,7 @@ struct sh_command {
      * SH_CASE: the subject. SH_FUNCTION: the name. */
     struct sh_word *words;
     size_t word_count;
-    int assignments_only;              /* SH_SIMPLE */
+    size_t assignment_count;           /* SH_SIMPLE: leading NAME=VALUE words */
     int has_in;                        /* SH_FOR: `in` was given */
     struct sh_redirect *redirects;
     size_t redirect_count;
@@ -195,11 +207,25 @@ int sh_skip_substitution(const char **cursor, struct sh_syntax_error *error);
 int sh_parse_substitution(const char *inner, struct sh_arena *arena,
                           struct sh_pipeline **list, struct sh_syntax_error *error);
 
-/* Variables and functions (variables.c, functions.c) */
+/* Variables and functions (variables.c, functions.c). sh_setvar and sh_unsetvar
+ * return -1 with errno set, or SH_VAR_READONLY after reporting the readonly name. */
+enum { SH_VAR_READONLY = -2 };
 const char *sh_getvar(const struct sh_state *shell, const char *name);
 int sh_setvar(struct sh_state *shell, const char *name, const char *value, int exported);
 int sh_unsetvar(struct sh_state *shell, const char *name);
+int sh_is_readonly(const struct sh_state *shell, const char *name);
+int sh_is_readonly_name(const struct sh_state *shell, const char *name, size_t length);
+int sh_export_variable(struct sh_state *shell, const char *name);
+int sh_readonly_error(const char *name);
+/* Restores a saved variable even if it was made readonly since, and drops the mark. */
+int sh_restore_variable(struct sh_state *shell, const char *name, const char *value,
+                        int exported);
+int sh_readonly(struct sh_state *shell, char **argv);
+/* Writes `text` in single quotes so the shell can read it back; -1 on error. */
+int sh_print_quoted(const char *text);
 void sh_freevars(struct sh_state *shell);
+int sh_save_variable(struct sh_state *shell, struct sh_local_frame *frame, const char *name);
+void sh_restore_variables(struct sh_state *shell, struct sh_local_frame *frame);
 int sh_define_function(struct sh_state *shell, const struct sh_command *definition,
                        struct sh_source *source);
 struct sh_function *sh_find_function(const struct sh_state *shell, const char *name);
@@ -211,11 +237,15 @@ void sh_free_functions(struct sh_state *shell);
 extern struct sh_source *sh_current_source;
 int sh_execute(struct sh_state *shell, const struct sh_pipeline *list);
 int sh_execute_command(struct sh_state *shell, const struct sh_command *command, int child);
+/* An assignment to a readonly variable ends a non-interactive shell (XCU 2.8.1). */
+int sh_assignment_error(struct sh_state *shell);
 int sh_execute_compound(struct sh_state *shell, const struct sh_command *command, int child);
 int sh_execute_pipeline(struct sh_state *shell, const struct sh_pipeline *pipeline);
 enum sh_builtin_kind { SH_NOT_BUILTIN, SH_REGULAR_BUILTIN, SH_SPECIAL_BUILTIN };
 enum sh_builtin_kind sh_builtin_kind(const char *name);
 int sh_builtin(struct sh_state *shell, char **argv, int *status);
+/* `command -v` and `command -V` (command.c) */
+int sh_describe(struct sh_state *shell, char **names, int verbose, const char *path);
 /* `test` and `[` (test.c): 0 true, 1 false, 2 usage error. */
 int sh_test(char **argv);
 int sh_with_redirects(struct sh_state *shell, const struct sh_redirect *redirects,
@@ -229,6 +259,7 @@ char *sh_arguments(void);
 int sh_signals_init(int interactive);
 void sh_signals_child(int ignore_interrupts);
 void sh_signals_exec(void);
+int sh_signals_resume(void);         /* after an `exec` that failed */
 int sh_signals_fd(void);
 unsigned long sh_signals_read(void);
 int sh_signals_take_interrupt(void);
@@ -267,6 +298,7 @@ int sh_wait_builtin(struct sh_state *shell, char **argv);
 
 /* Processes and descriptors (process.c, redirect.c, terminal.c) */
 int sh_exec(char **argv, const char *path);
+int sh_find_program(const char *name, const char *path, char *file, size_t size);
 int sh_wait(pid_t pid);
 int sh_pipe(int pipefd[2]);
 int sh_close(int fd);

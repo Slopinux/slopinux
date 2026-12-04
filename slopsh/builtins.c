@@ -9,8 +9,9 @@
 /*
  * Special builtins (POSIX XCU 2.14) are found before functions; a redirection
  * error on one stops a non-interactive shell. `cd`, `local`, `true`, `false`,
- * `test` and `[` (D-029) and `jobs`, `fg`, `bg` and `wait` (D-030) are regular
- * builtins, found after functions.
+ * `test` and `[` (D-029), `jobs`, `fg`, `bg` and `wait` (D-030) and `command`
+ * (D-034) are regular builtins, found after functions. `exec` and `command` are
+ * run by eval.c, which owns the descriptors and prefix assignments they change.
  */
 
 static int change_variable(struct sh_state *shell, char *arg, int exported, int unset)
@@ -22,10 +23,15 @@ static int change_variable(struct sh_state *shell, char *arg, int exported, int 
         (void)fprintf(stderr, "slopsh: %s: invalid variable name\n", arg);
         return 2;
     }
-    const char *value = equals == NULL ? sh_getvar(shell, arg) : equals + 1;
-    if (value == NULL)
-        value = "";
-    int result = unset ? sh_unsetvar(shell, arg) : sh_setvar(shell, arg, value, exported);
+    int result;
+    if (unset)
+        result = sh_unsetvar(shell, arg);
+    else if (equals == NULL)
+        result = sh_export_variable(shell, arg);
+    else
+        result = sh_setvar(shell, arg, equals + 1, exported);
+    if (result == SH_VAR_READONLY)
+        return 1;
     if (result < 0) {
         (void)fprintf(stderr, "slopsh: %s: %s\n", arg, strerror(errno));
         return 1;
@@ -154,9 +160,12 @@ static int change_directory(struct sh_state *shell, char **argv)
         (void)fprintf(stderr, "slopsh: cd: getcwd: %s\n", strerror(errno));
         return 1;
     }
-    if ((previous[0] != '\0' && sh_setvar(shell, "OLDPWD", previous, 0) < 0) ||
-        sh_setvar(shell, "PWD", current, 0) < 0) {
-        (void)fprintf(stderr, "slopsh: cd: %s\n", strerror(errno));
+    int result = previous[0] == '\0' ? 0 : sh_setvar(shell, "OLDPWD", previous, 0);
+    if (result == 0)
+        result = sh_setvar(shell, "PWD", current, 0);
+    if (result < 0) {
+        if (result != SH_VAR_READONLY)
+            (void)fprintf(stderr, "slopsh: cd: %s\n", strerror(errno));
         return 1;
     }
     if (print && printf("%s\n", current) < 0)
@@ -172,6 +181,8 @@ static const struct {
     {"continue", SH_SPECIAL_BUILTIN}, {"exit", SH_SPECIAL_BUILTIN},
     {"export", SH_SPECIAL_BUILTIN}, {"return", SH_SPECIAL_BUILTIN},
     {"unset", SH_SPECIAL_BUILTIN}, {"trap", SH_SPECIAL_BUILTIN},
+    {"readonly", SH_SPECIAL_BUILTIN}, {"exec", SH_SPECIAL_BUILTIN},
+    {"command", SH_REGULAR_BUILTIN},
     {"cd", SH_REGULAR_BUILTIN}, {"jobs", SH_REGULAR_BUILTIN}, {"fg", SH_REGULAR_BUILTIN},
     {"bg", SH_REGULAR_BUILTIN}, {"wait", SH_REGULAR_BUILTIN},
     {"local", SH_REGULAR_BUILTIN}, {"true", SH_REGULAR_BUILTIN},
@@ -209,6 +220,8 @@ int sh_builtin(struct sh_state *shell, char **argv, int *status)
         *status = sh_local(shell, argv);
     else if (strcmp(name, "trap") == 0)
         *status = sh_trap(shell, argv);
+    else if (strcmp(name, "readonly") == 0)
+        *status = sh_readonly(shell, argv);
     else if (strcmp(name, "jobs") == 0)
         *status = sh_jobs(shell, argv);
     else if (strcmp(name, "fg") == 0)

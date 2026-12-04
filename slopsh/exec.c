@@ -111,9 +111,14 @@ static int run_for(struct sh_state *shell, const struct sh_command *command)
     name[word->length] = '\0';
     shell->loop_depth++;
     for (size_t i = 0; i < count; i++) {
-        if (sh_setvar(shell, name, values[i], 0) < 0) {
-            (void)fprintf(stderr, "slopsh: %s: %s\n", name, strerror(errno));
-            status = 1;
+        int result = sh_setvar(shell, name, values[i], 0);
+        if (result < 0) {
+            if (result == SH_VAR_READONLY)
+                status = sh_assignment_error(shell);
+            else {
+                (void)fprintf(stderr, "slopsh: %s: %s\n", name, strerror(errno));
+                status = 1;
+            }
             break;
         }
         status = sh_execute(shell, command->body);

@@ -67,7 +67,8 @@ exit "$?"
   status when assigned. `export NAME[=VALUE] ...` exports the current value
   (empty for a new name) or sets a new value; `unset NAME ...` removes either
   kind of variable. These builtins take operands and do not list variables.
-  Prefix assignments on external commands are unsupported.
+  `NAME=VALUE` words before a command name are *prefix assignments*; see
+  "Prefix assignments, `readonly`, `exec` and `command`" below.
 - `:` succeeds without doing work. `exit [STATUS]` ends the shell with the last
   status, or a decimal status from 0 to 255. An invalid operand reports usage
   and terminates a script with status 2. At the prompt it returns status 2
@@ -106,7 +107,7 @@ arguments and 131,072 bytes including argument terminators. The kernel also
 enforces executable argument and environment limits. Errors give the physical
 line and byte column; UTF-8 bytes in arguments are preserved. NUL is rejected
 in script input. Backquotes, `$((...))`, `${...}`
-operators, `"$@"`/`$*` and the reserved words `in` (outside `for`/`case`),
+operators and the reserved words `in` (outside `for`/`case`),
 `function`, `select`, `let`, `const`, `fn`, `try` and `catch` in command
 position produce syntax errors. Tildes are passed literally.
 
@@ -165,9 +166,10 @@ fi
   executed and replaces an earlier one, even while that one runs. Calling
   `NAME ARG...` sets `$1`, `$2`, ... and `$#` for the body and restores them
   afterwards; `$0` is unchanged. Command lookup order is: special builtins
-  (`:`, `break`, `continue`, `exit`, `export`, `return`, `unset`, which cannot be
-  redefined), functions, the regular builtins `cd`, `local`, `true`, `false`,
-  `test` and `[`, then `PATH`. A regular builtin is used even when `PATH` has no
+  (`:`, `break`, `continue`, `exit`, `exec`, `export`, `readonly`, `return`,
+  `trap`, `unset`, which cannot be redefined), functions, the regular builtins
+  (`cd`, `command`, `local`, `true`, `false`, `test`, `[`, `jobs`, `fg`, `bg`,
+  `wait`), then `PATH`. A regular builtin is used even when `PATH` has no
   program of that name (POSIX expects a `PATH` search first).
   Calls nest at most 256 deep (status 1 beyond that).
 - **`return [N]`** ends the function with status `N` (0–255) or the last status;
@@ -361,6 +363,75 @@ slopbox ls /missing >combined.log 2>&1
   Slopsh reports the failure and exits. A failure to close a backup is reported
   and sets status 1 while leaving the shell running. A redirection can also stand alone.
 
+## Prefix assignments, `readonly`, `exec` and `command`
+
+Stage 5 #13, first part (D-033, D-034).
+
+```sh
+LC_ALL=C sort file          # LC_ALL only in sort's environment
+readonly CONFIG=/etc/app    # can no longer be changed or unset
+exec 3>>log; printf 'started\n' >&3   # fd 3 stays open in the shell
+command -v slopbox          # how a name would be found
+exec /bin/server            # replace the shell
+```
+
+- **Prefix assignments** (`NAME=VALUE ... command`): the leading `NAME=VALUE` words
+  of a simple command are assignments; once a word is not one, the rest are
+  arguments (`env x=1` passes `x=1`). They are expanded left to right after the
+  command's other words and after its redirections, so `a=1 b=$a cmd` gives
+  `b=1` to `cmd`, and `x=$(cat) cmd <file` reads `file`. Their effect depends on
+  what the command turns out to be (D-034):
+  - a program: they are in its environment only, and the shell's variables are
+    unchanged. A prefix `PATH` is used for the program's own `PATH` search.
+  - a function or regular builtin: they are set and exported while it runs, then
+    the previous value and export state come back, even if the function changed
+    them (`HOME=/tmp cd` changes to `/tmp`; `HOME` is restored).
+  - a special builtin: they stay set in the shell, not exported (`x=1 :` sets `x`).
+  - no command name left (`x=1 "$@"` with no parameters): as an assignment-only
+    command.
+- **`readonly [-p]`** lists the readonly variables as `readonly NAME='VALUE'`
+  lines (or `readonly NAME` for an unset one) that the shell can read back, in
+  the order they were marked. **`readonly NAME[=VALUE]...`** (a special builtin)
+  sets the value if one is given and marks the name; the mark cannot be removed.
+  A readonly name may be marked again and exported (`export NAME` keeps the
+  value), but not set, unset, made `local` or used as a `for` variable.
+  - Setting it with an assignment (`NAME=x`, a prefix assignment, `for NAME`) is
+    a *variable assignment error*: the command does not run, and a
+    non-interactive shell exits with status 1 (its EXIT trap runs); an
+    interactive shell reports it and continues (XCU 2.8.1).
+  - Changing it through a builtin (`unset`, `export NAME=x`, `local`, `readonly
+    NAME=x`, `cd` with a readonly `PWD` or `OLDPWD`) fails with status 1 and the
+    script continues.
+  - A name made readonly while it is `local` in a function call, or while it
+    holds a prefix assignment, loses the mark when the call ends and its old
+    value comes back: the readonly variable was the temporary one.
+  - Usage errors (`readonly -x`, `readonly -p NAME`, an invalid name) give
+    status 2.
+- **`exec [--] [COMMAND [ARGUMENT...]]`** (a special builtin). Without a command,
+  its redirections stay in effect in the shell (`exec 3>file`, `exec >log`,
+  `exec 3>&-`) and its prefix assignments stay set, like `x=1 :`. With one, the
+  program found through `PATH` (functions and builtins are not looked up)
+  replaces the shell: the redirections and the prefix assignments, exported,
+  apply to it; EXIT traps do not run; ignored signals stay ignored, and the
+  signals the shell only blocked return to their defaults. If it cannot be run,
+  a non-interactive shell exits with 127 (not found) or 126 (not executable),
+  running its EXIT trap; an interactive shell reports the error and keeps
+  running with its descriptors and variables as they were. A redirection error
+  ends a non-interactive shell like any special builtin's.
+- **`command [-p] NAME [ARGUMENT...]`** (a regular builtin) runs `NAME` without
+  looking up functions. A special builtin run this way loses its special
+  properties: a redirection error does not end the shell and prefix assignments
+  are temporary (`x=1 command :` leaves `x` unset). `-p` searches the default
+  `PATH`, `/bin:/usr/bin`, instead of `$PATH`. With no `NAME` it does nothing
+  (status 0). `command NAME` not found is status 127.
+- **`command -v NAME...`** prints how each name would be found, in the lookup
+  order: a reserved word, special builtin, function or regular builtin as its
+  name, a program as the path name found through `PATH` (or `NAME` itself when it
+  contains `/` and is an executable regular file). **`command -V NAME...`** says
+  the same as a sentence (`cd is a shell builtin`, `ls is /bin/ls`). A name
+  found nowhere gives status 1 and, with `-V`, a "not found" message. An unknown
+  option or a missing `NAME` with `-v`/`-V` is a usage error (status 2).
+
 ## POSIX conformance (XCU chapter 2)
 
 Slopsh claims no full POSIX conformance. The table lists the behaviours of the
@@ -389,9 +460,11 @@ reason.
 | 2.7 | Redirections `<`, `>`, `>>`, `n<&m`, `n>&m`, `n>&-`, applied left to right; a failed redirection fails the command | `test_redirect_files_and_pipeline_precedence`, `test_descriptor_redirections_are_applied_in_order` |
 | 2.7.4 | Here-documents `<<` and `<<-` (tabs removed); a quoted delimiter disables expansion; several per line in order | `test_here_documents`, `test_here_document_errors` |
 | 2.8.1 | A syntax error runs nothing of that command; a redirection error on a special builtin ends a non-interactive shell; an interactive shell continues | `test_syntax_error_prevents_execution_of_that_line`, `test_bad_redirection_on_special_builtin_stops_noninteractive_input`, `test_prompt_and_recovery_on_a_pty` |
+| 2.8.1 | A variable assignment error (assigning a readonly variable) runs nothing of that command and ends a non-interactive shell; an interactive shell continues | `test_prefix_assignment_errors`, `test_readonly_errors`, `test_interactive_exec_failure_and_readonly_keep_the_shell` |
 | 2.8.2 | Exit status 127 for a command not found, 126 for one not executable (the `PATH` search continues past `EACCES`), 128 + n for a command ended by signal n | `test_statuses`, `test_path_search_continues_after_eacces`, `test_wait_reports_signal_status` |
 | 2.9.1 | Command search: special builtins, then functions, then regular builtins, then `PATH` | `test_functions`, `test_function_definitions_and_scope`, `test_path_search_continues_after_eacces` |
 | 2.9.1 | Assignments are not exported unless `export`ed; exported variables reach commands | `test_assignment_order_and_environment` |
+| 2.9.1 | Prefix assignments are expanded in order after the other words and the redirections; a program gets them in its environment only, a regular builtin only while it runs, a special builtin keeps them in the shell; with no command name they apply to the shell | `test_prefix_assignments`, `test_command` |
 | 2.9.2 | A pipeline's status is its last command's; `!` negates it; stages run concurrently in subshells | `test_pipeline_streams_and_status`, `test_negation` |
 | 2.9.3 | `&&` and `\|\|` have equal precedence, left to right; `;` and newline run in sequence | `test_and_or_lists` |
 | 2.9.3 | `&` runs an and-or list asynchronously with status 0; without job control it ignores SIGINT/SIGQUIT and reads `/dev/null` | `test_background_lists_and_last_pid`, `test_background_without_job_control` |
@@ -405,9 +478,12 @@ reason.
 | 2.11 | An interactive shell ignores SIGTERM and SIGQUIT; with job control, SIGINT and SIGTSTP reach only the foreground job | `test_interactive_shell_ignores_sigterm_and_sigquit`, `test_interactive_ctrl_c`, `test_interactive_job_control`, *console* |
 | 2.12 | Subshells, pipeline stages and `$(...)` cannot change the shell's variables or directory | `test_subshells_and_groups`, `test_pipeline_streams_and_status` |
 | 2.13 | Pattern matching for globs and `case`: `*`, `?`, brackets, `!`, ranges, classes, backslash escapes | `test_case`, `test_glob_wildcards_brackets_and_order` |
-| 2.14 | Special builtins `:`, `break`, `continue`, `exit`, `export`, `return`, `trap`, `unset`; they cannot be redefined as functions | `test_statuses`, `test_while_until_break_continue`, `test_function_definitions_and_scope`, `test_trap_errors` |
+| 2.14 | Special builtins `:`, `break`, `continue`, `exec`, `exit`, `export`, `readonly`, `return`, `trap`, `unset`; they cannot be redefined as functions | `test_statuses`, `test_while_until_break_continue`, `test_function_definitions_and_scope`, `test_trap_errors`, `test_readonly_errors` |
+| 2.14 | `readonly NAME[=VALUE]`, `readonly -p` listing that can be read back; a readonly variable cannot be set or unset | `test_readonly`, `test_readonly_errors` |
+| 2.14 | `exec` without a command keeps its redirections; with one it replaces the shell (no EXIT trap); 127/126 when it cannot, ending a non-interactive shell | `test_exec`, `test_exec_errors`, `test_interactive_exec_failure_and_readonly_keep_the_shell` |
 | 2.14 | `trap` actions, `''`, `-`, numeric reset, `EXIT`, listing that can be read back | `test_trap_runs_between_commands`, `test_trap_exit`, `test_trap_ignore_reset_and_listing`, `test_trap_errors` |
 | XCU utilities | `cd` (`-`, `HOME`, `OLDPWD`), `test`/`[` (argument-count rules), `true`, `false`, `wait`, `jobs`, `fg`, `bg` and job IDs | `test_cd`, `test_test_argument_counts`, `test_test_strings_and_integers`, `test_test_files`, `test_true_and_false`, `test_wait_errors`, `test_jobs_without_job_control`, `test_interactive_job_control` |
+| XCU utilities | `command` (skips functions, removes special builtin properties, `-p`, `-v`, `-V`) | `test_command`, `test_command_errors` |
 
 ### Deviations from POSIX
 
@@ -423,20 +499,29 @@ Each is checked by `test_documented_deviations` unless another test is named.
   arguments is not globbed. Same reason: text from variables and commands is data.
 - **Not implemented yet (planned as Stage 5 #13, D-032; outside the criteria agreed
   on 2026-12-03):**
-  prefix assignments (`x=1 cmd`, a syntax error); tilde expansion (`~` stays);
+  tilde expansion (`~` stays);
   `${...}` operators such as `${x:-y}` and `${#x}`; arithmetic `$((...))`;
   backquotes (use `$(...)`); the redirections `>|` and `<>`; descriptors above 9;
-  the special builtins `.`, `eval`, `exec`, `readonly`, `set`, `shift`, `times`;
-  the utilities usually built in, such as `command`, `read`, `umask`, `getopts`,
+  the special builtins `.`, `eval`, `set`, `shift`, `times`;
+  the utilities usually built in, such as `read`, `umask`, `getopts`,
   `alias`, `kill`, `type`, `pwd` and `echo` (Slopbox provides `echo`, `kill` and
   `printf` as programs); the variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`,
   `PS4`, `ENV` and the parameter `$-`. Each gives a syntax error or "not found"
-  (127) rather than doing something else. Of these, #13 covers prefix assignments, the
-  special builtins, `${...}` operators, `$((...))`, tilde expansion, `read`,
-  `command`, `umask` and `getopts`.
+  (127) rather than doing something else. Of these, #13 covers the special
+  builtins, `${...}` operators, `$((...))`, tilde expansion, `read`, `umask`,
+  `getopts` and `$-` (D-033).
 - **A usage error in a special builtin other than `exit`** (for example
-  `export bad-name=1`) reports status 2 and lets a script continue; POSIX says a
+  `export bad-name=1`), or a failure such as `unset` of a readonly variable,
+  reports status 2 (usage) or 1 and lets a script continue; POSIX says a
   non-interactive shell exits. Kept from Phase 1; a script can check `$?`.
+  Assigning a readonly variable does end a non-interactive shell (XCU 2.8.1).
+- **Readonly names** (D-034): `export NAME` on a readonly name that is unset is
+  an error, because Slopsh has no exported-but-unset variables; a readonly mark
+  set on a `local` variable or a prefix assignment ends with it.
+  `test_readonly`, `test_readonly_errors`.
+- **`command -v`** prints a program found through an empty `PATH` component as
+  a relative name (POSIX asks for an absolute path name), and `command -p` uses
+  `/bin:/usr/bin`, the Slopinux default, as the default `PATH`. `test_command`.
 - **Regular builtins are found before the `PATH` search** (D-029), like `cd` in
   most shells; POSIX looks in `PATH` first for builtins it does not list as
   intrinsic. Checked by `test_true_and_false` (they work with no `PATH`).
@@ -656,3 +741,34 @@ reserved words when quoted, an interactive shell ignoring SIGTERM and SIGQUIT
 `test_representative_posix_subset` compared Slopsh with the host's `/bin/sh`;
 criterion 4 asks for written expectations, so it now has them. Benchmarks are
 unchanged: the new code runs only when a word contains `$@` or `$*`.
+
+### Stage 5 #13, PR 1: prefix assignments, `readonly`, `exec` and `command` (D-034)
+
+The parser counts the leading `NAME=VALUE` words of a simple command
+(`assignment_count`) instead of rejecting a command name after them.
+`slopsh/eval.c` resolves the command first, then performs the assignments where
+D-034 puts them: in the child for a program, in a saved frame (the code `local`
+already used, now `sh_save_variable`/`sh_restore_variables`) for a function or
+regular builtin, in the shell for a special builtin. `slopsh/variables.c` keeps
+readonly names in their own list; `sh_setvar` and `sh_unsetvar` refuse them, and
+prefix assignments are checked by name before anything runs. `exec` and
+`command` are resolved in `eval.c`; `slopsh/command.c` implements `command
+-v`/`-V`, and `sh_find_program` in `process.c` mirrors the `execve` search
+without executing. Trap and readonly listings share one quoting routine.
+
+`make slopsh-test` has 97 host tests; the 9 new ones cover prefix assignments
+(programs, functions, regular and special builtins, no command name, expansion
+order, prefix `PATH`, pipelines and background), their readonly errors, `readonly`
+(listing read back by a script, marks ending with a `local`), every refusal on a
+readonly name, `exec` with and without a command and its 126/127 and redirection
+errors, `command` and `-v`/`-V`/`-p`, and on a pseudo-terminal a failed `exec` and a
+readonly error that leave the interactive shell running with Ctrl-C still handled.
+A failed `exec` at the prompt first left fd 2 on `/dev/null` (the redirections
+were applied without a backup); the pseudo-terminal test failed before the fix.
+Two deliberately broken builds (temporary assignments never restored; the signal
+mask not restored after a failed `exec`) each failed the matching tests.
+
+The 2026-12-04 benchmark (host, warm median of 60): 117,736 bytes of ELF (+9,360),
+0.128 ms startup, 0.249 ms for one Slopbox command, 1.157 ms for the 1,000-line
+script, 8.022 ms for the 4.25 MB `cat | wc`, 156 KiB RSS: within the variation
+of earlier runs.
