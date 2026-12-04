@@ -2,6 +2,7 @@
  * System-information commands for slopbox (Stage 4, D-021).
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -145,5 +146,37 @@ int cmd_whoami(int argc, char **argv)
         (void)puts("root");
     else
         (void)printf("%u\n", (unsigned int)uid);
+    return 0;
+}
+
+/*
+ * sleep SECONDS: wait a whole number of seconds (POSIX sleep without fractions or
+ * suffixes; at most 100000000). A signal that does not end the process does not
+ * shorten the wait.
+ */
+int cmd_sleep(int argc, char **argv)
+{
+    struct timespec left = { 0, 0 };
+    const char *s;
+
+    if (argc != 2 || argv[1][0] == '\0')
+        return box_usage("SECONDS");
+    for (s = argv[1]; *s != '\0'; s++) {
+        if (*s < '0' || *s > '9' || left.tv_sec > 100000000 / 10) {
+            box_error("%s: expected a whole number of seconds up to 100000000", argv[1]);
+            return 2;
+        }
+        left.tv_sec = left.tv_sec * 10 + (*s - '0');
+    }
+    if (left.tv_sec > 100000000) {
+        box_error("%s: expected a whole number of seconds up to 100000000", argv[1]);
+        return 2;
+    }
+    while (nanosleep(&left, &left) != 0) {
+        if (errno != EINTR) {
+            box_perror("nanosleep");
+            return 1;
+        }
+    }
     return 0;
 }

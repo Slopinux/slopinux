@@ -562,6 +562,24 @@ if [ "$(id -u)" -ne 0 ]; then
     fi
 fi
 
+# sleep: whole seconds only.
+check_status "sleep 0" 0 "$BOX" sleep 0
+start=$(date +%s)
+check_status "sleep 1" 0 "$BOX" sleep 1
+end=$(date +%s)
+if [ $((end - start)) -ge 1 ] && [ $((end - start)) -le 3 ]; then
+    pass
+else
+    fail "sleep 1 took $((end - start)) s"
+fi
+check_status "sleep without an operand" 2 "$BOX" sleep
+check_status "sleep with two operands" 2 "$BOX" sleep 1 2
+check_status "sleep with a fraction" 2 "$BOX" sleep 0.5
+check_status "sleep with a sign" 2 "$BOX" sleep -1
+check_status "sleep with a suffix" 2 "$BOX" sleep 1s
+check_status "sleep over the limit" 2 "$BOX" sleep 100000001
+check_status "sleep with a huge number" 2 "$BOX" sleep 99999999999999999999
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
