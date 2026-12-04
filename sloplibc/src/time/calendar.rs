@@ -185,10 +185,7 @@ pub(super) fn tm_to_seconds(tm: &Tm) -> i64 {
     // rem_euclid(12) is 0..=11.
     let month = mon.rem_euclid(12) as i32 + 1;
     let days = days_from_civil(y, month, 1) + i64::from(tm.mday) - 1;
-    days * SECS_PER_DAY
-        + i64::from(tm.hour) * 3600
-        + i64::from(tm.min) * 60
-        + i64::from(tm.sec)
+    days * SECS_PER_DAY + i64::from(tm.hour) * 3600 + i64::from(tm.min) * 60 + i64::from(tm.sec)
 }
 
 /// Broken-down UTC time of `t` seconds since the epoch; the zone name is "UTC". Fails
