@@ -33,7 +33,9 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
 | binutils (`ar`, `readelf`, `objdump`, `nm`) | 2.47 | Static archives and ELF audit | yes | yes 2026-12-01 |
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
-| GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, …) | 9.12 | Test runner and initramfs assembly | yes | yes 2026-12-01 |
+| GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
+| `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 root image (D-046, PR #44) | yes, from Stage 6 | yes 2026-12-04 |
+| `fakeroot` | 1.37.2 | `/dev/console` and root ownership in the disk image without root (D-046, PR #44) | yes, from Stage 6 | yes 2026-12-04 |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
 | GNU grep | 3.12 | Test assertions | yes | yes 2026-12-01 |
