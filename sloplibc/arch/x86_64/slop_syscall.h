@@ -65,6 +65,7 @@
 #define SLOP_SYS_getuid     102L
 #define SLOP_SYS_syslog     103L
 #define SLOP_SYS_getgid     104L
+#define SLOP_SYS_geteuid    107L
 #define SLOP_SYS_setpgid    109L
 #define SLOP_SYS_getpgrp    111L
 #define SLOP_SYS_setsid     112L
@@ -84,6 +85,7 @@
 #define SLOP_SYS_signalfd4  289L
 #define SLOP_SYS_utimensat  280L
 #define SLOP_SYS_pipe2      293L
+#define SLOP_SYS_finit_module 313L
 
 /* The kernel returns results in -4095..-1 on error (ARCHITECTURE.md §5). */
 #define SLOP_SYSCALL_ERR_MAX 4095L

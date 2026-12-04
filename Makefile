@@ -77,6 +77,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/math-root.o \
                         $(OBJ)/sloplibc/src/math-scale.o \
                         $(OBJ)/sloplibc/src/math-trig.o \
+                        $(OBJ)/sloplibc/src/module.o \
                         $(OBJ)/sloplibc/src/netif.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \

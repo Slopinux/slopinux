@@ -28,6 +28,7 @@ int chown(const char *path, uid_t owner, gid_t group);
 int chdir(const char *path);
 char *getcwd(char *buf, size_t size);
 uid_t getuid(void);
+uid_t geteuid(void);
 gid_t getgid(void);
 int rmdir(const char *path);
 int symlink(const char *target, const char *linkpath);
