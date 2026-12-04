@@ -1,14 +1,17 @@
 # Slopinux build system. See docs/ARCHITECTURE.md §8.
 #
-# Stage 1 builds sloplibc, slophello, the initramfs and the QEMU runners.
+# Every component is Rust (D-033). make calls rustc directly: one invocation for the
+# sloplibc runtime library, one per program. There is no Cargo and no crates.io.
 
 CURDIR := $(abspath .)
 
+RUSTC   ?= rustc
+CLIPPY  ?= clippy-driver
+LD      ?= ld
+PYTHON  ?= python3
 ifeq ($(origin CC),default)
 CC := gcc
 endif
-AR      ?= ar
-PYTHON  ?= python3
 BUILD_STEP := $(CURDIR)/scripts/build-step.sh
 
 # The build tree must stay inside the repository's build/ directory. This rejects an
@@ -19,6 +22,9 @@ ifeq ($(filter $(CURDIR)/build $(CURDIR)/build/%,$(BUILD_ABS)),)
 $(error BUILD must be $(CURDIR)/build or a subdirectory, got '$(BUILD)')
 endif
 BUILD   := $(BUILD_ABS)
+DEPS    := $(BUILD)/deps
+# rustc's intermediate objects; without --out-dir it would write them to the
+# current directory, which is the source tree.
 OBJ     := $(BUILD)/obj
 BIN     := $(BUILD)/bin
 LIBDIR  := $(BUILD)/lib
@@ -32,17 +38,33 @@ SOURCE_DATE_EPOCH ?= 0
 # Keep Python from writing __pycache__ into the source tree.
 export PYTHONDONTWRITEBYTECODE := 1
 
-# Production flags, ARCHITECTURE.md §4. Verified against this host in DECISIONS.md D-009.
-CFLAGS  := -std=c17 -O2 -ffreestanding -fno-builtin -nostdinc \
-           -Isloplibc/include -Isloplibc/arch/x86_64 -Islopinit -Isloplog \
-           -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables \
-           -U_FORTIFY_SOURCE -Wall -Wextra -Werror -MMD -MP \
-           -ffile-prefix-map=$(CURDIR)=.
-LDFLAGS := -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
+# Production flags, ARCHITECTURE.md §4, verified against the toolchain in D-033.
+#
+# The target is the toolchain's ordinary x86_64 Linux target, used freestanding: every
+# crate is #![no_std], nothing links the standard library or a C library, and the
+# linker is called directly (no compiler driver that could add CRT objects). Overflow
+# checks stay on in production builds: an overflow is a bug and ends the process.
+RUST_TARGET := x86_64-unknown-linux-gnu
+RUSTFLAGS := --edition 2021 --target $(RUST_TARGET) \
+             -C opt-level=2 -C panic=abort -C relocation-model=static \
+             -C codegen-units=1 -C overflow-checks=on -C debuginfo=0 \
+             -C force-unwind-tables=no \
+             --remap-path-prefix=$(CURDIR)=. \
+             --check-cfg 'cfg(slop_malloc_debug)' \
+             --check-cfg 'cfg(slop_fault_injection)' \
+             -D warnings
+# --undefined: the toolchain's prebuilt alloc and core refer to a personality routine
+# that sloplibc defines (rt.rs). They come after sloplibc on the linker's command
+# line, so the linker has to be told to take that definition when it reads sloplibc.
+RUSTLINK  := -C linker=$(LD) -C linker-flavor=ld \
+             -C link-arg=-static -C link-arg=-nostdlib \
+             -C link-arg=--undefined=rust_eh_personality
 
-# Undefined-behaviour checks that trap (ud2) instead of calling a sanitizer runtime
-# (Stage 2 criterion 5a, D-017). Used only for test binaries, never for runtime images.
-UBSAN_FLAGS := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
+# The only inputs a Slopinux binary may take from outside build/ are the toolchain's
+# core, alloc and compiler_builtins libraries (D-003, D-033). The audit is told where
+# the toolchain keeps them; anything else in that directory is still rejected.
+RUST_SYSROOT := $(shell $(RUSTC) --print sysroot 2>/dev/null)
+AUDIT := $(PYTHON) scripts/elf-audit.py --rust-sysroot "$(RUST_SYSROOT)"
 
 # D-010: the build host's kernel image, overridable with KERNEL=... The default is the
 # stable name Arch's mkinitcpio keeps current across linux-zen upgrades; every QEMU
@@ -50,165 +72,10 @@ UBSAN_FLAGS := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
 KERNEL  ?= /boot/vmlinuz-linux-zen
 TIMEOUT ?= 60
 
-PROBE      := $(BIN)/toolchain-probe
-PROBE_OBJS := $(OBJ)/toolchain-probe/start.o $(OBJ)/toolchain-probe/probe.o
-
-SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
-SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
-                        $(OBJ)/sloplibc/src/abort.o \
-                        $(OBJ)/sloplibc/src/calendar.o \
-                        $(OBJ)/sloplibc/src/ctype.o \
-                        $(OBJ)/sloplibc/src/dirent.o \
-                        $(OBJ)/sloplibc/src/env.o \
-                        $(OBJ)/sloplibc/src/errno.o \
-                        $(OBJ)/sloplibc/src/exit.o \
-                        $(OBJ)/sloplibc/src/fcntl.o \
-                        $(OBJ)/sloplibc/src/fs.o \
-                        $(OBJ)/sloplibc/src/intmath.o \
-                        $(OBJ)/sloplibc/src/klog.o \
-                        $(OBJ)/sloplibc/src/math.o \
-                        $(OBJ)/sloplibc/src/math-atrig.o \
-                        $(OBJ)/sloplibc/src/math-consts.o \
-                        $(OBJ)/sloplibc/src/math-exp.o \
-                        $(OBJ)/sloplibc/src/math-hyp.o \
-                        $(OBJ)/sloplibc/src/math-log.o \
-                        $(OBJ)/sloplibc/src/math-pow.o \
-                        $(OBJ)/sloplibc/src/math-root.o \
-                        $(OBJ)/sloplibc/src/math-scale.o \
-                        $(OBJ)/sloplibc/src/math-trig.o \
-                        $(OBJ)/sloplibc/src/printf.o \
-                        $(OBJ)/sloplibc/src/printf-float.o \
-                        $(OBJ)/sloplibc/src/process.o \
-                        $(OBJ)/sloplibc/src/signal.o \
-                        $(OBJ)/sloplibc/src/socket.o \
-                        $(OBJ)/sloplibc/src/startup.o \
-                        $(OBJ)/sloplibc/src/stat.o \
-                        $(OBJ)/sloplibc/src/statfs.o \
-                        $(OBJ)/sloplibc/src/stdio.o \
-                        $(OBJ)/sloplibc/src/strftime.o \
-                        $(OBJ)/sloplibc/src/sysinfo.o \
-                        $(OBJ)/sloplibc/src/termios.o \
-                        $(OBJ)/sloplibc/src/string.o \
-                        $(OBJ)/sloplibc/src/time.o \
-                        $(OBJ)/sloplibc/src/tz.o \
-                        $(OBJ)/sloplibc/src/unistd.o
-SLOPLIBC_STDLIB       := $(OBJ)/sloplibc/src/stdlib.o
-SLOPLIBC_OBJS         := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_STDLIB)
-SLOPLIBC_DEBUG_STDLIB := $(OBJ)/sloplibc/src/stdlib-debug.o
-SLOPLIBC_DEBUG_OBJS   := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_DEBUG_STDLIB)
-SLOPLIBC_LIB          := $(LIBDIR)/libsloplibc.a
-SLOPLIBC_DEBUG_LIB    := $(LIBDIR)/libsloplibc-debug.a
-
-SLOPHELLO       := $(BIN)/slophello
-SLOPHELLO_OBJ   := $(OBJ)/slophello/slophello.o
-SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
-
-# Stage 3 components: PID 1 and its control client, plus the journal daemon and client.
-SLOPINIT_OBJS := $(OBJ)/slopinit/main.o $(OBJ)/slopinit/util.o \
-                 $(OBJ)/slopinit/service.o $(OBJ)/slopinit/supervise.o \
-                 $(OBJ)/slopinit/logfwd.o $(OBJ)/slopinit/control.o
-SLOPINIT       := $(BIN)/slopinit
-SLOPINIT_AUDIT := $(BUILD)/.audit-slopinit
-SLOPCTL        := $(BIN)/slopctl
-SLOPCTL_OBJ    := $(OBJ)/slopinit/slopctl.o
-SLOPCTL_AUDIT  := $(BUILD)/.audit-slopctl
-SLOPLOGD       := $(BIN)/sloplogd
-SLOPLOGD_OBJ   := $(OBJ)/sloplog/logd.o
-SLOPLOGD_AUDIT := $(BUILD)/.audit-sloplogd
-SLOPLOG        := $(BIN)/sloplog
-SLOPLOG_OBJ    := $(OBJ)/sloplog/sloplog.o
-SLOPLOG_AUDIT  := $(BUILD)/.audit-sloplog
-SLOPINIT_TEST  := $(BIN)/slopinit-test
-SLOPINIT_TEST_OBJS := $(OBJ)/tests/slopinit/service-test.o \
-                      $(OBJ)/slopinit/service.o $(OBJ)/slopinit/util.o
-SLOPINIT_TEST_AUDIT := $(BUILD)/.audit-slopinit-test
-LOGFWD_TEST       := $(BIN)/logfwd-test
-LOGFWD_TEST_OBJ   := $(OBJ)/tests/slopinit/logfwd-test.o
-LOGFWD_TEST_IMPL  := $(OBJ)/tests/slopinit/logfwd-test-impl.o
-LOGFWD_TEST_AUDIT := $(BUILD)/.audit-logfwd-test
-
-# Stage 4: slopbox multi-call utility.
-SLOPBOX_OBJS := $(OBJ)/slopbox/main.o $(OBJ)/slopbox/common.o \
-                $(OBJ)/slopbox/fs.o $(OBJ)/slopbox/text.o $(OBJ)/slopbox/system.o \
-                $(OBJ)/slopbox/find.o $(OBJ)/slopbox/grep.o $(OBJ)/slopbox/sort.o \
-                $(OBJ)/slopbox/proc.o $(OBJ)/slopbox/disk.o $(OBJ)/slopbox/dmesg.o
-SLOPBOX       := $(BIN)/slopbox
-SLOPBOX_AUDIT := $(BUILD)/.audit-slopbox
-SLOPBOX_GUARD_TEST := $(BIN)/slopbox-guard-test
-SLOPBOX_GUARD_TEST_OBJ := $(OBJ)/tests/slopbox/guard-test.o
-SLOPBOX_GUARD_TEST_AUDIT := $(BUILD)/.audit-slopbox-guard-test
-SLOPBOX_PS_RACE_TEST := $(BIN)/slopbox-ps-race-test
-SLOPBOX_PS_RACE_TEST_OBJ := $(OBJ)/tests/slopbox/ps-race-test.o
-SLOPBOX_PS_RACE_TEST_AUDIT := $(BUILD)/.audit-slopbox-ps-race-test
-
-# Stage 5: Slopsh Phase 1.
-SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
-               $(OBJ)/slopsh/parse.o $(OBJ)/slopsh/variables.o \
-               $(OBJ)/slopsh/eval.o $(OBJ)/slopsh/process.o $(OBJ)/slopsh/pipeline.o \
-               $(OBJ)/slopsh/redirect.o $(OBJ)/slopsh/terminal.o \
-               $(OBJ)/slopsh/subst.o $(OBJ)/slopsh/glob.o \
-               $(OBJ)/slopsh/arena.o $(OBJ)/slopsh/compound.o $(OBJ)/slopsh/exec.o \
-               $(OBJ)/slopsh/builtins.o $(OBJ)/slopsh/functions.o \
-               $(OBJ)/slopsh/test.o $(OBJ)/slopsh/signals.o $(OBJ)/slopsh/jobs.o \
-               $(OBJ)/slopsh/command.o $(OBJ)/slopsh/input.o $(OBJ)/slopsh/script.o \
-               $(OBJ)/slopsh/options.o $(OBJ)/slopsh/param.o $(OBJ)/slopsh/tilde.o \
-               $(OBJ)/slopsh/trace.o $(OBJ)/slopsh/arith.o $(OBJ)/slopsh/utilities.o
-SLOPSH       := $(BIN)/slopsh
-SLOPSH_AUDIT := $(BUILD)/.audit-slopsh
-SLOPSH_SMOKE := tests/slopsh/smoke.sl tests/slopsh/posix.sl
-SLOPSH_FAULT_TEST := $(BIN)/slopsh-fault-test
-SLOPSH_FAULT_OBJ := $(OBJ)/tests/slopsh/fd-faults.o
-SLOPSH_FAULT_AUDIT := $(BUILD)/.audit-slopsh-fault-test
-SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
-SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
-SLOPINIT_SELFTEST_AUDIT := $(BUILD)/.audit-slopinit-selftest
-SLOPINIT_SERVICE   := $(BIN)/slopinit-test-service
-SLOPINIT_SERVICE_OBJ := $(OBJ)/tests/slopinit/test-service.o
-SLOPINIT_SERVICE_AUDIT := $(BUILD)/.audit-slopinit-test-service
-
-# libc-test is one binary built from several test sources (tests/sloplibc/libc-test*.c).
-LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
-                   tests/sloplibc/libc-test-env.c tests/sloplibc/libc-test-file.c \
-                   tests/sloplibc/libc-test-float.c tests/sloplibc/libc-test-fs.c \
-                   tests/sloplibc/libc-test-math.c tests/sloplibc/libc-test-mtrans.c \
-                   tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
-                   tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
-                   tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \
-                   tests/sloplibc/libc-test-time.c
-LIBC_TEST       := $(BIN)/libc-test
-LIBC_TEST_OBJS  := $(patsubst tests/%.c,$(OBJ)/tests/%.o,$(LIBC_TEST_SRCS))
-LIBC_TEST_AUDIT := $(BUILD)/.audit-libc-test
-
-LIBC_TEST_DEBUG       := $(BIN)/libc-test-debug
-LIBC_TEST_DEBUG_OBJS  := $(patsubst tests/%.c,$(OBJ)/tests-debug/%.o,$(LIBC_TEST_SRCS))
-LIBC_TEST_DEBUG_AUDIT := $(BUILD)/.audit-libc-test-debug
-
-# The whole libc test suite and sloplibc, rebuilt with UBSAN_FLAGS, once with each
-# allocator so the debug allocator's code is checked too.
-SLOPLIBC_UBSAN_START := $(OBJ)/ubsan/sloplibc/arch/x86_64/start.o
-SLOPLIBC_UBSAN_OBJS  := $(patsubst $(OBJ)/sloplibc/%,$(OBJ)/ubsan/sloplibc/%,$(SLOPLIBC_OBJS))
-SLOPLIBC_UBSAN_LIB   := $(LIBDIR)/libsloplibc-ubsan.a
-SLOPLIBC_UBSAN_DEBUG_STDLIB := $(OBJ)/ubsan/sloplibc/src/stdlib-debug.o
-SLOPLIBC_UBSAN_DEBUG_OBJS   := $(patsubst $(OBJ)/sloplibc/%,$(OBJ)/ubsan/sloplibc/%,\
-                                 $(SLOPLIBC_COMMON_OBJS)) $(SLOPLIBC_UBSAN_DEBUG_STDLIB)
-SLOPLIBC_UBSAN_DEBUG_LIB    := $(LIBDIR)/libsloplibc-ubsan-debug.a
-LIBC_TEST_UBSAN       := $(BIN)/libc-test-ubsan
-LIBC_TEST_UBSAN_OBJS  := $(patsubst tests/%.c,$(OBJ)/ubsan/tests/%.o,$(LIBC_TEST_SRCS))
-LIBC_TEST_UBSAN_AUDIT := $(BUILD)/.audit-libc-test-ubsan
-LIBC_TEST_UBSAN_DEBUG       := $(BIN)/libc-test-ubsan-debug
-LIBC_TEST_UBSAN_DEBUG_OBJS  := $(patsubst tests/%.c,$(OBJ)/ubsan/tests-debug/%.o,\
-                                 $(LIBC_TEST_SRCS))
-LIBC_TEST_UBSAN_DEBUG_AUDIT := $(BUILD)/.audit-libc-test-ubsan-debug
-MALLOC_DEBUG_UBSAN       := $(BIN)/malloc-debug-ubsan
-MALLOC_DEBUG_UBSAN_OBJ   := $(OBJ)/ubsan/tests/sloplibc/malloc-debug.o
-MALLOC_DEBUG_UBSAN_AUDIT := $(BUILD)/.audit-malloc-debug-ubsan
-UBSAN_TRAP       := $(BIN)/ubsan-trap
-UBSAN_TRAP_OBJ   := $(OBJ)/ubsan/tests/sloplibc/ubsan-trap.o
-UBSAN_TRAP_AUDIT := $(BUILD)/.audit-ubsan-trap
-
-MALLOC_DEBUG       := $(BIN)/malloc-debug
-MALLOC_DEBUG_OBJ   := $(OBJ)/tests/sloplibc/malloc-debug.o
-MALLOC_DEBUG_AUDIT := $(BUILD)/.audit-malloc-debug
+# sloplibc is built twice: the production library, and one with the allocator's debug
+# mode (canaries, poisoning; D-013) that only test binaries link.
+SLOPLIBC_RLIB       := $(LIBDIR)/libsloplibc.rlib
+SLOPLIBC_DEBUG_RLIB := $(LIBDIR)/debug/libsloplibc.rlib
 
 INITRAMFS            := $(BUILD)/slopinux-initramfs.cpio
 SLOPINIT_INITRAMFS   := $(BUILD)/slopinit-initramfs.cpio
@@ -226,661 +93,206 @@ SLOPINIT_NOLOG_CONFIG := config/slop/services-nolog
 SLOPSH_INITRAMFS     := $(BUILD)/slopsh-initramfs.cpio
 ROOTFS_SLOPSH        := $(BUILD)/rootfs-slopsh
 SLOPSH_CONFIG        := config/slop/services-shell
+SLOPSH_SMOKE         := tests/slopsh/smoke.sl tests/slopsh/posix.sl
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
-LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
-ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 
-.PHONY: all check check-env toolchain-check audit-slophello slophello-test \
-        libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
-        malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
-        slopinit slopctl sloplogd sloplog slopinit-test slopinit-selftest \
-        slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
-        slopsh slopsh-test slopsh-bench \
-        logfwd-test logfwd-test-run \
+.PHONY: all check check-env toolchain-check slophello-test \
+        libc-test-run malloc-debug-run panic-probe-run analyze analyze-test mkcpio-test \
+        slopbox-test slopsh-test slopsh-bench logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
         slopinit-nolog-initramfs slopsh-initramfs \
         slopinit-test-run sloplog-test \
-        initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
-        repro-check run run-slophello run-slopsh run-test run-test-libc run-test-libc-ubsan \
+        initramfs initramfs-test libc-test-initramfs \
+        repro-check run run-slophello run-slopsh run-test run-test-libc \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
         run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-tests \
-        run-qemu-test \
-        math-consts-check clean
+        run-qemu-test math-consts-check clean
 
-all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
-     $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT)
+all: slophello slopinit slopctl sloplogd sloplog slopbox slopsh
 
 # ---------------------------------------------------------------------------
 # sloplibc
 
-$(OBJ)/sloplibc/%.o: sloplibc/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-sloplibc-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -c -o $@ $<
+# $(1): output rlib (its file name must be libsloplibc.rlib: rustc derives it from the
+# crate name, and names it in the dependency file), $(2): log name, $(3): extra flags
+define SLOPLIBC_RULE
+$(1): sloplibc/src/lib.rs
+	@mkdir -p $$(dir $$@) $(DEPS)
+	@$$(BUILD_STEP) $$(LOGS)/rustc-$(2).log \
+	    $$(RUSTC) $$(RUSTFLAGS) $(3) --crate-type rlib --crate-name sloplibc \
+	    --out-dir $$(dir $$@) \
+	    --emit=link,dep-info=$(DEPS)/$(2).d sloplibc/src/lib.rs
+-include $(DEPS)/$(2).d
+endef
 
-$(OBJ)/sloplibc/%.o: sloplibc/%.S
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-sloplibc-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -c -o $@ $<
-
-$(SLOPLIBC_LIB): $(SLOPLIBC_OBJS)
-	@mkdir -p $(dir $@)
-	@rm -f $@
-	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc.log \
-	    $(AR) rcs $@ $(SLOPLIBC_OBJS)
-
-$(SLOPLIBC_DEBUG_STDLIB): sloplibc/src/stdlib.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-stdlib-debug.o.log \
-	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -c -o $@ $<
-
-$(SLOPLIBC_DEBUG_LIB): $(SLOPLIBC_DEBUG_OBJS)
-	@mkdir -p $(dir $@)
-	@rm -f $@
-	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc-debug.log \
-	    $(AR) rcs $@ $(SLOPLIBC_DEBUG_OBJS)
+$(eval $(call SLOPLIBC_RULE,$(SLOPLIBC_RLIB),sloplibc,))
+$(eval $(call SLOPLIBC_RULE,$(SLOPLIBC_DEBUG_RLIB),sloplibc-debug,--cfg slop_malloc_debug))
 
 # ---------------------------------------------------------------------------
-# slophello
+# Programs. Each is one rustc invocation that links against a sloplibc library and
+# writes a linker map; the ELF audit then has to pass before the name counts as built.
 
-$(SLOPHELLO_OBJ): slophello/slophello.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-slophello.o.log \
-	    $(CC) $(CFLAGS) -c -o $@ $<
+# $(1): binary name, $(2): crate root, $(3): sloplibc library, $(4): extra rustc flags
+define RUST_BIN
+$(BIN)/$(1): $(2) $(3)
+	@mkdir -p $$(dir $$@) $(DEPS) $(OBJ)/$(1)
+	@$$(BUILD_STEP) $$(LOGS)/rustc-$(1).log \
+	    $$(RUSTC) $$(RUSTFLAGS) $$(RUSTLINK) $(4) --crate-type bin \
+	    --crate-name $(subst -,_,$(1)) --extern sloplibc=$(3) \
+	    --out-dir $(OBJ)/$(1) \
+	    -C link-arg=-Map=$$@.map --emit=link=$$@,dep-info=$(DEPS)/$(1).d $(2)
 
-$(SLOPHELLO): $(SLOPHELLO_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-slophello.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPHELLO_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+$(BUILD)/.audit-$(1): $(BIN)/$(1) scripts/elf-audit.py
+	@$$(BUILD_STEP) $$(LOGS)/audit-$(1).log $$(AUDIT) --map $(BIN)/$(1).map $(BIN)/$(1)
+	@touch $$@
+	@echo "$(1): audited"
 
-$(SLOPHELLO_AUDIT): $(SLOPHELLO)
-	@$(BUILD_STEP) $(LOGS)/audit-slophello.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPHELLO).map $(SLOPHELLO)
-	@touch $@
-	@echo "slophello: audited"
+.PHONY: $(1)
+$(1): $(BUILD)/.audit-$(1)
+-include $(DEPS)/$(1).d
+endef
 
-audit-slophello: $(SLOPHELLO_AUDIT)
+# Runtime programs (these are what an image contains).
+$(eval $(call RUST_BIN,slophello,slophello/src/main.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,slopinit,slopinit/src/main.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,slopctl,slopinit/src/bin/slopctl.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,sloplogd,sloplog/src/bin/sloplogd.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,sloplog,sloplog/src/bin/sloplog.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,slopbox,slopbox/src/main.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,slopsh,slopsh/src/main.rs,$(SLOPLIBC_RLIB),))
 
-# ---------------------------------------------------------------------------
-# sloplibc startup/syscall test (host and QEMU fixture)
-
-$(OBJ)/tests/sloplibc/%.o: tests/sloplibc/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Isloplibc/src -c -o $@ $<
-
-$(LIBC_TEST): $(LIBC_TEST_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-libc-test.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(LIBC_TEST_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(LIBC_TEST_AUDIT): $(LIBC_TEST)
-	@$(BUILD_STEP) $(LOGS)/audit-libc-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(LIBC_TEST).map $(LIBC_TEST)
-	@touch $@
-	@echo "libc-test: audited"
-
-libc-test-run: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
-               $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
-	@BUILD="$(BUILD)" scripts/tests/libc-test.sh
-
-$(OBJ)/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-debug-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -c -o $@ $<
-
-$(LIBC_TEST_DEBUG): $(LIBC_TEST_DEBUG_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-libc-test-debug.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(LIBC_TEST_DEBUG_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
-
-$(LIBC_TEST_DEBUG_AUDIT): $(LIBC_TEST_DEBUG)
-	@$(BUILD_STEP) $(LOGS)/audit-libc-test-debug.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(LIBC_TEST_DEBUG).map \
-	    $(LIBC_TEST_DEBUG)
-	@touch $@
-	@echo "libc-test-debug: audited"
-
-# UBSan trap build (criterion 5a): sloplibc, the libc test suite and the trap probes.
-
-$(OBJ)/ubsan/sloplibc/%.o: sloplibc/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-ubsan-sloplibc-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -c -o $@ $<
-
-$(OBJ)/ubsan/sloplibc/%.o: sloplibc/%.S
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-ubsan-sloplibc-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -c -o $@ $<
-
-$(SLOPLIBC_UBSAN_LIB): $(SLOPLIBC_UBSAN_OBJS)
-	@mkdir -p $(dir $@)
-	@rm -f $@
-	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc-ubsan.log \
-	    $(AR) rcs $@ $(SLOPLIBC_UBSAN_OBJS)
-
-$(SLOPLIBC_UBSAN_DEBUG_STDLIB): sloplibc/src/stdlib.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-ubsan-stdlib-debug.o.log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -c -o $@ $<
-
-$(SLOPLIBC_UBSAN_DEBUG_LIB): $(SLOPLIBC_UBSAN_DEBUG_OBJS)
-	@mkdir -p $(dir $@)
-	@rm -f $@
-	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc-ubsan-debug.log \
-	    $(AR) rcs $@ $(SLOPLIBC_UBSAN_DEBUG_OBJS)
-
-$(OBJ)/ubsan/tests-debug/sloplibc/%.o: tests/sloplibc/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-ubsan-debug-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -c -o $@ $<
-
-$(LIBC_TEST_UBSAN_DEBUG): $(LIBC_TEST_UBSAN_DEBUG_OBJS) $(SLOPLIBC_UBSAN_START) \
-                          $(SLOPLIBC_UBSAN_DEBUG_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-libc-test-ubsan-debug.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(LIBC_TEST_UBSAN_DEBUG_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_DEBUG_LIB)
-
-$(LIBC_TEST_UBSAN_DEBUG_AUDIT): $(LIBC_TEST_UBSAN_DEBUG)
-	@$(BUILD_STEP) $(LOGS)/audit-libc-test-ubsan-debug.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(LIBC_TEST_UBSAN_DEBUG).map \
-	    $(LIBC_TEST_UBSAN_DEBUG)
-	@touch $@
-	@echo "libc-test-ubsan-debug: audited"
-
-$(MALLOC_DEBUG_UBSAN): $(MALLOC_DEBUG_UBSAN_OBJ) $(SLOPLIBC_UBSAN_START) \
-                       $(SLOPLIBC_UBSAN_DEBUG_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-malloc-debug-ubsan.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(MALLOC_DEBUG_UBSAN_OBJ) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_DEBUG_LIB)
-
-$(MALLOC_DEBUG_UBSAN_AUDIT): $(MALLOC_DEBUG_UBSAN)
-	@$(BUILD_STEP) $(LOGS)/audit-malloc-debug-ubsan.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(MALLOC_DEBUG_UBSAN).map \
-	    $(MALLOC_DEBUG_UBSAN)
-	@touch $@
-	@echo "malloc-debug-ubsan: audited"
-
-$(OBJ)/ubsan/tests/sloplibc/%.o: tests/sloplibc/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-ubsan-$(notdir $@).log \
-	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Isloplibc/src -c -o $@ $<
-
-$(LIBC_TEST_UBSAN): $(LIBC_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-libc-test-ubsan.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(LIBC_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
-
-$(LIBC_TEST_UBSAN_AUDIT): $(LIBC_TEST_UBSAN)
-	@$(BUILD_STEP) $(LOGS)/audit-libc-test-ubsan.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(LIBC_TEST_UBSAN).map \
-	    $(LIBC_TEST_UBSAN)
-	@touch $@
-	@echo "libc-test-ubsan: audited"
-
-$(UBSAN_TRAP): $(UBSAN_TRAP_OBJ) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-ubsan-trap.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(UBSAN_TRAP_OBJ) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
-
-$(UBSAN_TRAP_AUDIT): $(UBSAN_TRAP)
-	@$(BUILD_STEP) $(LOGS)/audit-ubsan-trap.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(UBSAN_TRAP).map $(UBSAN_TRAP)
-	@touch $@
-	@echo "ubsan-trap: audited"
-
-libc-test-ubsan: $(LIBC_TEST_UBSAN_AUDIT)
-
-libc-test-ubsan-debug: $(LIBC_TEST_UBSAN_DEBUG_AUDIT)
-
-malloc-debug-ubsan: $(MALLOC_DEBUG_UBSAN_AUDIT)
-
-ubsan-trap: $(UBSAN_TRAP_AUDIT)
-
-ubsan-trap-run: $(UBSAN_TRAP_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(LIBC_TEST_UBSAN_DEBUG_AUDIT) \
-                $(MALLOC_DEBUG_UBSAN_AUDIT)
-	@BUILD="$(BUILD)" scripts/tests/ubsan-trap-test.sh
-
-# Allocator debug mode (criterion 5b).
-
-$(MALLOC_DEBUG_OBJ): tests/sloplibc/malloc-debug.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-malloc-debug.o.log \
-	    $(CC) $(CFLAGS) -Isloplibc/src -c -o $@ $<
-
-$(MALLOC_DEBUG): $(MALLOC_DEBUG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-malloc-debug.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(MALLOC_DEBUG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
-
-$(MALLOC_DEBUG_AUDIT): $(MALLOC_DEBUG)
-	@$(BUILD_STEP) $(LOGS)/audit-malloc-debug.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(MALLOC_DEBUG).map $(MALLOC_DEBUG)
-	@touch $@
-	@echo "malloc-debug: audited"
-
-malloc-debug-run: $(MALLOC_DEBUG_AUDIT) $(MALLOC_DEBUG_UBSAN_AUDIT)
-	@BUILD="$(BUILD)" scripts/tests/malloc-debug-test.sh
-
-libc-test-debug: $(LIBC_TEST_DEBUG_AUDIT)
-
-malloc-debug: $(MALLOC_DEBUG_AUDIT)
+# Test programs. They are audited like runtime programs but never enter a release image.
+$(eval $(call RUST_BIN,libc-test,tests/sloplibc/libc-test/main.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,libc-test-debug,tests/sloplibc/libc-test/main.rs,$(SLOPLIBC_DEBUG_RLIB),--cfg slop_malloc_debug))
+$(eval $(call RUST_BIN,malloc-debug,tests/sloplibc/malloc-debug.rs,$(SLOPLIBC_DEBUG_RLIB),--cfg slop_malloc_debug))
+$(eval $(call RUST_BIN,panic-probe,tests/sloplibc/panic-probe.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,slopinit-test,tests/slopinit/service-test.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,logfwd-test,tests/slopinit/logfwd-test.rs,$(SLOPLIBC_RLIB),--cfg slop_fault_injection))
+$(eval $(call RUST_BIN,slopinit-selftest,tests/slopinit/selftest.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,slopinit-test-service,tests/slopinit/test-service.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,slopbox-guard-test,tests/slopbox/guard-test.rs,$(SLOPLIBC_RLIB),))
+$(eval $(call RUST_BIN,slopbox-ps-race-test,tests/slopbox/ps-race-test.rs,$(SLOPLIBC_RLIB),))
+# Slopsh itself, built with its fault-injection hooks compiled in (close and dup
+# failures chosen through the environment). Never in an image.
+$(eval $(call RUST_BIN,slopsh-fault-test,slopsh/src/main.rs,$(SLOPLIBC_RLIB),--cfg slop_fault_injection))
 
 # ---------------------------------------------------------------------------
-# Stage 3: slopinit, slopctl and sloplog
+# Toolchain probe (kept as a regression check for the flags, D-009/D-033): a program
+# with its own entry point that uses nothing but core, built with the production flags.
 
-$(OBJ)/slopinit/%.o: slopinit/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-slopinit-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Islopinit -Isloplog -c -o $@ $<
+PROBE := $(BIN)/toolchain-probe
 
-$(OBJ)/sloplog/%.o: sloplog/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-sloplog-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Isloplog -c -o $@ $<
-
-$(SLOPINIT): $(SLOPINIT_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-slopinit.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPINIT_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPINIT_AUDIT): $(SLOPINIT)
-	@$(BUILD_STEP) $(LOGS)/audit-slopinit.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPINIT).map $(SLOPINIT)
-	@touch $@
-	@echo "slopinit: audited"
-
-$(SLOPCTL): $(SLOPCTL_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-slopctl.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPCTL_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPCTL_AUDIT): $(SLOPCTL)
-	@$(BUILD_STEP) $(LOGS)/audit-slopctl.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPCTL).map $(SLOPCTL)
-	@touch $@
-	@echo "slopctl: audited"
-
-$(SLOPLOGD): $(SLOPLOGD_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-sloplogd.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPLOGD_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPLOGD_AUDIT): $(SLOPLOGD)
-	@$(BUILD_STEP) $(LOGS)/audit-sloplogd.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPLOGD).map $(SLOPLOGD)
-	@touch $@
-	@echo "sloplogd: audited"
-
-$(SLOPLOG): $(SLOPLOG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-sloplog.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPLOG_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPLOG_AUDIT): $(SLOPLOG)
-	@$(BUILD_STEP) $(LOGS)/audit-sloplog.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPLOG).map $(SLOPLOG)
-	@touch $@
-	@echo "sloplog: audited"
-
-$(OBJ)/tests/slopinit/%.o: tests/slopinit/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-slopinit-test-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Islopinit -c -o $@ $<
-
-$(SLOPINIT_TEST): $(SLOPINIT_TEST_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-slopinit-test.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPINIT_TEST_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPINIT_TEST_AUDIT): $(SLOPINIT_TEST)
-	@$(BUILD_STEP) $(LOGS)/audit-slopinit-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPINIT_TEST).map $(SLOPINIT_TEST)
-	@touch $@
-	@echo "slopinit-test: audited"
-
-slopinit: $(SLOPINIT_AUDIT)
-
-$(OBJ)/slopbox/%.o: slopbox/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-slopbox-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Islopbox -c -o $@ $<
-
-$(SLOPBOX): $(SLOPBOX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-slopbox.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPBOX_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPBOX_AUDIT): $(SLOPBOX)
-	@$(BUILD_STEP) $(LOGS)/audit-slopbox.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPBOX).map $(SLOPBOX)
-	@touch $@
-	@echo "slopbox: audited"
-
-slopbox: $(SLOPBOX_AUDIT)
-
-$(OBJ)/slopsh/%.o: slopsh/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-slopsh-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -c -o $@ $<
-
-$(SLOPSH): $(SLOPSH_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-slopsh.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPSH_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPSH_AUDIT): $(SLOPSH) scripts/elf-audit.py
-	@$(BUILD_STEP) $(LOGS)/audit-slopsh.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPSH).map $(SLOPSH)
-	@touch $@
-	@echo "slopsh: audited"
-
-slopsh: $(SLOPSH_AUDIT)
-
-$(SLOPSH_FAULT_OBJ): tests/slopsh/fd-faults.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-slopsh-fd-faults.log $(CC) $(CFLAGS) -c -o $@ $<
-
-$(SLOPSH_FAULT_TEST): $(SLOPSH_OBJS) $(SLOPSH_FAULT_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-slopsh-fault-test.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map,--wrap=close,--wrap=sh_dup -o $@ $^
-
-$(SLOPSH_FAULT_AUDIT): $(SLOPSH_FAULT_TEST) scripts/elf-audit.py
-	@$(BUILD_STEP) $(LOGS)/audit-slopsh-fault-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPSH_FAULT_TEST).map $(SLOPSH_FAULT_TEST)
-	@touch $@
-
-$(OBJ)/tests/slopbox/%.o: tests/slopbox/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-slopbox-test-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -Islopbox -c -o $@ $<
-
-$(SLOPBOX_GUARD_TEST): $(SLOPBOX_GUARD_TEST_OBJ) $(OBJ)/slopbox/common.o \
-                        $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-slopbox-guard-test.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPBOX_GUARD_TEST_OBJ) $(OBJ)/slopbox/common.o \
-	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPBOX_GUARD_TEST_AUDIT): $(SLOPBOX_GUARD_TEST)
-	@$(BUILD_STEP) $(LOGS)/audit-slopbox-guard-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPBOX_GUARD_TEST).map \
-	    $(SLOPBOX_GUARD_TEST)
-	@touch $@
-	@echo "slopbox-guard-test: audited"
-
-slopbox-guard-test: $(SLOPBOX_GUARD_TEST_AUDIT)
-
-$(SLOPBOX_PS_RACE_TEST): $(SLOPBOX_PS_RACE_TEST_OBJ) $(OBJ)/slopbox/proc.o \
-                          $(OBJ)/slopbox/common.o $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-slopbox-ps-race-test.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPBOX_PS_RACE_TEST_OBJ) $(OBJ)/slopbox/proc.o $(OBJ)/slopbox/common.o \
-	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPBOX_PS_RACE_TEST_AUDIT): $(SLOPBOX_PS_RACE_TEST)
-	@$(BUILD_STEP) $(LOGS)/audit-slopbox-ps-race-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPBOX_PS_RACE_TEST).map \
-	    $(SLOPBOX_PS_RACE_TEST)
-	@touch $@
-	@echo "slopbox-ps-race-test: audited"
-
-slopbox-ps-race-test: $(SLOPBOX_PS_RACE_TEST_AUDIT)
-slopctl: $(SLOPCTL_AUDIT)
-sloplogd: $(SLOPLOGD_AUDIT)
-sloplog: $(SLOPLOG_AUDIT)
-slopinit-test: $(SLOPINIT_TEST_AUDIT)
-
-$(LOGFWD_TEST_IMPL): slopinit/logfwd.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-logfwd-test-impl.log \
-	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplibc/src -Isloplog -c -o $@ $<
-
-$(LOGFWD_TEST): $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
-                $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-logfwd-test.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(LOGFWD_TEST_OBJ) $(LOGFWD_TEST_IMPL) $(OBJ)/slopinit/util.o \
-	    $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(LOGFWD_TEST_AUDIT): $(LOGFWD_TEST)
-	@$(BUILD_STEP) $(LOGS)/audit-logfwd-test.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(LOGFWD_TEST).map $(LOGFWD_TEST)
-	@touch $@
-	@echo "logfwd-test: audited"
-
-logfwd-test: $(LOGFWD_TEST_AUDIT)
-
-$(SLOPINIT_SELFTEST): $(SLOPINIT_SELFTEST_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-slopinit-selftest.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPINIT_SELFTEST_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPINIT_SELFTEST_AUDIT): $(SLOPINIT_SELFTEST)
-	@$(BUILD_STEP) $(LOGS)/audit-slopinit-selftest.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPINIT_SELFTEST).map $(SLOPINIT_SELFTEST)
-	@touch $@
-	@echo "slopinit-selftest: audited"
-
-$(SLOPINIT_SERVICE): $(SLOPINIT_SERVICE_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-slopinit-test-service.log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
-	    $(SLOPINIT_SERVICE_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
-
-$(SLOPINIT_SERVICE_AUDIT): $(SLOPINIT_SERVICE)
-	@$(BUILD_STEP) $(LOGS)/audit-slopinit-test-service.log \
-	    $(PYTHON) scripts/elf-audit.py --map $(SLOPINIT_SERVICE).map $(SLOPINIT_SERVICE)
-	@touch $@
-	@echo "slopinit-test-service: audited"
-
-slopinit-selftest: $(SLOPINIT_SELFTEST_AUDIT)
-slopinit-test-service: $(SLOPINIT_SERVICE_AUDIT)
-
-# ---------------------------------------------------------------------------
-# Stage 0 toolchain probe (kept as a regression check for the flags)
-
-$(OBJ)/toolchain-probe/%.o: tests/toolchain/%.c
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-probe-$(notdir $@).log \
-	    $(CC) $(CFLAGS) -c -o $@ $<
-
-$(OBJ)/toolchain-probe/start.o: tests/toolchain/start.S
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/compile-probe-start.o.log \
-	    $(CC) $(CFLAGS) -c -o $@ $<
-
-$(PROBE): $(PROBE_OBJS)
-	@mkdir -p $(dir $@)
-	@$(BUILD_STEP) $(LOGS)/link-$(notdir $@).log \
-	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $(PROBE_OBJS)
+$(PROBE): tests/toolchain/probe.rs
+	@mkdir -p $(dir $@) $(DEPS) $(OBJ)/toolchain-probe
+	@$(BUILD_STEP) $(LOGS)/rustc-toolchain-probe.log \
+	    $(RUSTC) $(RUSTFLAGS) $(RUSTLINK) --crate-type bin --crate-name toolchain_probe \
+	    --out-dir $(OBJ)/toolchain-probe \
+	    -C link-arg=-Map=$@.map --emit=link=$@,dep-info=$(DEPS)/toolchain-probe.d $<
 
 toolchain-check: $(PROBE)
-	@$(BUILD_STEP) $(LOGS)/audit-$(notdir $(PROBE)).log \
-	    $(PYTHON) scripts/elf-audit.py --map $(PROBE).map $(PROBE)
+	@$(BUILD_STEP) $(LOGS)/audit-$(notdir $(PROBE)).log $(AUDIT) --map $(PROBE).map $(PROBE)
 	@$(BUILD_STEP) $(LOGS)/run-$(notdir $(PROBE)).log $(PROBE)
 	@echo "toolchain-check: PASS (clean, audited, runs on host)"
+
+-include $(DEPS)/toolchain-probe.d
 
 # ---------------------------------------------------------------------------
 # initramfs and QEMU
 
+SLOPINIT_IMAGE_BINS := $(BUILD)/.audit-slopinit $(BUILD)/.audit-slopctl \
+                       $(BUILD)/.audit-sloplogd $(BUILD)/.audit-sloplog \
+                       $(BUILD)/.audit-slopbox $(BUILD)/.audit-slopsh \
+                       $(BUILD)/.audit-slopinit-selftest \
+                       $(BUILD)/.audit-slopinit-test-service
+SLOPINIT_IMAGE_DEPS := $(SLOPINIT_IMAGE_BINS) $(SLOPSH_SMOKE) \
+                       scripts/make-slopinit-initramfs.sh scripts/mkcpio.py
+
 initramfs: $(INITRAMFS)
 
-$(INITRAMFS): $(SLOPHELLO_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
+$(INITRAMFS): $(BUILD)/.audit-slophello scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-slophello.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    scripts/make-initramfs.sh $(SLOPHELLO) $@ $(ROOTFS)
+	    scripts/make-initramfs.sh $(BIN)/slophello $@ $(ROOTFS)
 
 libc-test-initramfs: $(LIBC_TEST_INITRAMFS)
 
-$(LIBC_TEST_INITRAMFS): $(LIBC_TEST_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
+$(LIBC_TEST_INITRAMFS): $(BUILD)/.audit-libc-test scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    scripts/make-initramfs.sh $(LIBC_TEST) $@ $(ROOTFS_TEST)
+	    scripts/make-initramfs.sh $(BIN)/libc-test $@ $(ROOTFS_TEST)
 
-libc-test-ubsan-initramfs: $(LIBC_TEST_UBSAN_INITRAMFS)
+# $(1): archive, $(2): rootfs directory, $(3): unit configuration, $(4): log name,
+# $(5): environment for the image script (self-test mode and the like)
+define SLOPINIT_IMAGE
+$(1): $(SLOPINIT_IMAGE_DEPS) $$(wildcard $(3)/available/*.conf) \
+      $$(wildcard $(3)/enabled/*.conf)
+	@$$(BUILD_STEP) $$(LOGS)/initramfs-$(4).log \
+	    env SOURCE_DATE_EPOCH=$$(SOURCE_DATE_EPOCH) PYTHON="$$(PYTHON)" $(5) \
+	    scripts/make-slopinit-initramfs.sh $$(BIN) $(3) $$@ $(2)
+endef
+
+$(eval $(call SLOPINIT_IMAGE,$(SLOPINIT_INITRAMFS),$(ROOTFS_SLOPINIT),$(SLOPINIT_CONFIG),slopinit,))
+$(eval $(call SLOPINIT_IMAGE,$(SLOPINIT_REBOOT_INITRAMFS),$(ROOTFS_SLOPINIT_REBOOT),$(SLOPINIT_CONFIG),slopinit-reboot,SLOPINIT_SELFTEST_MODE=reboot))
+$(eval $(call SLOPINIT_IMAGE,$(SLOPINIT_SIGTERM_INITRAMFS),$(ROOTFS_SLOPINIT_SIGTERM),$(SLOPINIT_CONFIG),slopinit-sigterm,SLOPINIT_SELFTEST_MODE=sigterm))
+$(eval $(call SLOPINIT_IMAGE,$(SLOPINIT_SIGINT_INITRAMFS),$(ROOTFS_SLOPINIT_SIGINT),$(SLOPINIT_CONFIG),slopinit-sigint,SLOPINIT_SELFTEST_MODE=sigint))
+$(eval $(call SLOPINIT_IMAGE,$(SLOPINIT_NOLOG_INITRAMFS),$(ROOTFS_SLOPINIT_NOLOG),$(SLOPINIT_NOLOG_CONFIG),slopinit-nolog,SLOPINIT_SELFTEST_MODE=nolog SLOPINIT_NO_SLOPLOGD=1))
+# slopinit with the journal and an interactive Slopsh on the console (make run-slopsh).
+$(eval $(call SLOPINIT_IMAGE,$(SLOPSH_INITRAMFS),$(ROOTFS_SLOPSH),$(SLOPSH_CONFIG),slopsh,))
 
 slopinit-initramfs: $(SLOPINIT_INITRAMFS)
-
-$(SLOPINIT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
-                       $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
-                       $(SLOPINIT_SELFTEST_AUDIT) \
-                       $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
-                       scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
-                       $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
-	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPINIT_CONFIG) $@ $(ROOTFS_SLOPINIT)
-
 slopinit-reboot-initramfs: $(SLOPINIT_REBOOT_INITRAMFS)
-
-$(SLOPINIT_REBOOT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
-                        $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
-                        $(SLOPINIT_SELFTEST_AUDIT) \
-                       $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
-                       scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
-                       $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
-	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit-reboot.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_SELFTEST_MODE=reboot \
-	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPINIT_CONFIG) $@ $(ROOTFS_SLOPINIT_REBOOT)
-
 slopinit-sigterm-initramfs: $(SLOPINIT_SIGTERM_INITRAMFS)
-
-$(SLOPINIT_SIGTERM_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
-                         $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
-                         $(SLOPINIT_SELFTEST_AUDIT) \
-                       $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
-                       scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
-                       $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
-	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit-sigterm.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_SELFTEST_MODE=sigterm \
-	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPINIT_CONFIG) $@ $(ROOTFS_SLOPINIT_SIGTERM)
-
 slopinit-sigint-initramfs: $(SLOPINIT_SIGINT_INITRAMFS)
-
-$(SLOPINIT_SIGINT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
-                        $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
-                        $(SLOPINIT_SELFTEST_AUDIT) \
-                       $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
-                       scripts/mkcpio.py $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
-                       $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
-	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit-sigint.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_SELFTEST_MODE=sigint \
-	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPINIT_CONFIG) $@ $(ROOTFS_SLOPINIT_SIGINT)
-
 slopinit-nolog-initramfs: $(SLOPINIT_NOLOG_INITRAMFS)
-
-$(SLOPINIT_NOLOG_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
-                       $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
-                       $(SLOPINIT_SELFTEST_AUDIT) \
-                       $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
-                       scripts/mkcpio.py $(wildcard $(SLOPINIT_NOLOG_CONFIG)/available/*.conf) \
-                       $(wildcard $(SLOPINIT_NOLOG_CONFIG)/enabled/*.conf)
-	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit-nolog.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    SLOPINIT_SELFTEST_MODE=nolog SLOPINIT_NO_SLOPLOGD=1 \
-	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPINIT_NOLOG_CONFIG) $@ $(ROOTFS_SLOPINIT_NOLOG)
-
-# slopinit with the journal and an interactive Slopsh on the console (make run-slopsh).
 slopsh-initramfs: $(SLOPSH_INITRAMFS)
 
-$(SLOPSH_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
-                     $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
-                     $(SLOPINIT_SELFTEST_AUDIT) \
-                     $(SLOPINIT_SERVICE_AUDIT) scripts/make-slopinit-initramfs.sh \
-                     scripts/mkcpio.py $(wildcard $(SLOPSH_CONFIG)/available/*.conf) \
-                     $(wildcard $(SLOPSH_CONFIG)/enabled/*.conf)
-	@$(BUILD_STEP) $(LOGS)/initramfs-slopsh.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPSH_CONFIG) $@ $(ROOTFS_SLOPSH)
-
-$(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
-	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test-ubsan.log \
-	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
-	    scripts/make-initramfs.sh $(LIBC_TEST_UBSAN) $@ $(ROOTFS_TEST_UBSAN)
+QEMU_ENV = BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)"
+SELFTEST_BANNER := BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
+                   BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL"
 
 run: $(SLOPINIT_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_INITRAMFS)" \
-	    scripts/run-qemu.sh run
+	@$(QEMU_ENV) INITRAMFS="$(SLOPINIT_INITRAMFS)" scripts/run-qemu.sh run
 
 # Boot slopinit with an interactive Slopsh on the console. Quit with `slopctl poweroff`
 # (or Ctrl-A X); a shell that exits is restarted by slopinit.
 run-slopsh: $(SLOPSH_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPSH_INITRAMFS)" \
-	    scripts/run-qemu.sh run
+	@$(QEMU_ENV) INITRAMFS="$(SLOPSH_INITRAMFS)" scripts/run-qemu.sh run
 
 run-slophello: $(INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" \
-	    scripts/run-qemu.sh run
+	@$(QEMU_ENV) INITRAMFS="$(INITRAMFS)" scripts/run-qemu.sh run
 
 run-test: $(INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	@$(QEMU_ENV) INITRAMFS="$(INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
 	    LABEL="QEMU boot (slophello)" scripts/run-qemu.sh test
 
 run-test-libc: $(LIBC_TEST_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test)" BANNER="libc-test: PASS" \
-	    scripts/run-qemu.sh test
+	@$(QEMU_ENV) INITRAMFS="$(LIBC_TEST_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (libc-test)" BANNER="libc-test: PASS" scripts/run-qemu.sh test
 
 run-test-slopinit: $(SLOPINIT_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit)" \
-	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
-	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
-	    scripts/run-qemu.sh test
+	@$(QEMU_ENV) INITRAMFS="$(SLOPINIT_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slopinit)" $(SELFTEST_BANNER) scripts/run-qemu.sh test
 
 run-test-slopinit-reboot: $(SLOPINIT_REBOOT_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_REBOOT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit reboot)" \
-	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
-	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	@$(QEMU_ENV) INITRAMFS="$(SLOPINIT_REBOOT_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slopinit reboot)" $(SELFTEST_BANNER) \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-slopinit-sigterm: $(SLOPINIT_SIGTERM_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_SIGTERM_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit SIGTERM)" \
-	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
-	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	@$(QEMU_ENV) INITRAMFS="$(SLOPINIT_SIGTERM_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slopinit SIGTERM)" $(SELFTEST_BANNER) \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 run-test-slopinit-sigint: $(SLOPINIT_SIGINT_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_SIGINT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit SIGINT)" \
-	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
-	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	@$(QEMU_ENV) INITRAMFS="$(SLOPINIT_SIGINT_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slopinit SIGINT)" $(SELFTEST_BANNER) \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_NOLOG_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit without sloplogd)" \
-	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
-	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	@$(QEMU_ENV) INITRAMFS="$(SLOPINIT_NOLOG_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slopinit without sloplogd)" $(SELFTEST_BANNER) \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 # Types into the run-slopsh image's console: prompt, command, Ctrl-C, poweroff.
@@ -892,16 +304,10 @@ run-test-slopsh: $(SLOPSH_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPSH_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
 	    $(PYTHON) scripts/tests/slopsh-console-test.py
 
-run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_UBSAN_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
-	    scripts/run-qemu.sh test
-
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:
 	@$(MAKE) --no-print-directory run-test
 	@$(MAKE) --no-print-directory run-test-libc
-	@$(MAKE) --no-print-directory run-test-libc-ubsan
 	@$(MAKE) --no-print-directory run-test-slopinit
 	@$(MAKE) --no-print-directory run-test-slopinit-reboot
 	@$(MAKE) --no-print-directory run-test-slopinit-sigterm
@@ -911,93 +317,112 @@ run-tests:
 
 # ---------------------------------------------------------------------------
 # Tests
+#
+# A target that runs Slopinux binaries on the build host is split in two: `X-build`
+# builds and audits what the test needs, and `X` runs the test script. On a build host
+# that is not x86_64 Linux the first half runs in the development container and the
+# second in the test VM (scripts/dev-container, D-033); `make check` does both.
 
-slophello-test: $(SLOPHELLO)
+HOST_TEST_BUILDS := slophello libc-test libc-test-debug malloc-debug panic-probe \
+                    slopinit-test logfwd-test sloplogd sloplog slopbox \
+                    slopbox-guard-test slopbox-ps-race-test slopsh slopsh-fault-test
+
+.PHONY: host-tests-build host-tests
+host-tests-build: $(HOST_TEST_BUILDS)
+
+# Runs every host suite against binaries that are already built. Used directly inside
+# the test VM, which has no compiler.
+host-tests:
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/host-tests.sh
+
+slophello-test: slophello
 	@BUILD="$(BUILD)" scripts/tests/slophello-test.sh
 
-initramfs-test: $(INITRAMFS) $(LIBC_TEST_INITRAMFS) $(LIBC_TEST_UBSAN_INITRAMFS)
+libc-test-run: libc-test libc-test-debug
+	@BUILD="$(BUILD)" scripts/tests/libc-test.sh
+
+malloc-debug-run: malloc-debug
+	@BUILD="$(BUILD)" scripts/tests/malloc-debug-test.sh
+
+panic-probe-run: panic-probe
+	@BUILD="$(BUILD)" scripts/tests/panic-probe-test.sh
+
+slopinit-test-run: slopinit-test
+	@BUILD="$(BUILD)" scripts/tests/slopinit-test.sh
+
+logfwd-test-run: logfwd-test
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/logfwd-test.py
+
+sloplog-test: sloplogd sloplog
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
+
+slopbox-test: slopbox slopbox-guard-test slopbox-ps-race-test
+	@BUILD="$(BUILD)" scripts/tests/slopbox-test.sh
+
+slopsh-test: slopsh slopsh-fault-test slopbox
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/test_slopsh.py
+
+slopsh-bench: slopsh slopbox
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
+
+initramfs-test: $(INITRAMFS) $(LIBC_TEST_INITRAMFS)
 	@BUILD="$(BUILD)" scripts/tests/initramfs-test.sh
+
+slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopinit-initramfs-test.py \
+	    $(SLOPINIT_INITRAMFS) $(BIN)/slopinit $(SLOPINIT_CONFIG)
 
 run-qemu-test:
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" KERNEL_DEFAULT="$(KERNEL)" \
 	    scripts/tests/run-qemu-test.sh
 
+mkcpio-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/mkcpio-test.py
+
 # The generated maths constants must match their generator (D-018).
 math-consts-check:
 	@mkdir -p $(BUILD)/test
 	@$(BUILD_STEP) $(LOGS)/math-consts-check.log \
-	    sh -c '$(PYTHON) -I sloplibc/gen/gen-math-consts.py > $(BUILD)/test/math-consts.c'
-	@if cmp -s $(BUILD)/test/math-consts.c sloplibc/src/math-consts.c; then \
-	    echo "math-consts-check: PASS (sloplibc/src/math-consts.c matches its generator)"; \
+	    sh -c '$(PYTHON) -I sloplibc/gen/gen-math-consts.py > $(BUILD)/test/consts.rs'
+	@if cmp -s $(BUILD)/test/consts.rs sloplibc/src/math/consts.rs; then \
+	    echo "math-consts-check: PASS (sloplibc/src/math/consts.rs matches its generator)"; \
 	else \
-	    echo "math-consts-check: FAIL: sloplibc/src/math-consts.c differs from gen-math-consts.py output" >&2; \
+	    echo "math-consts-check: FAIL: sloplibc/src/math/consts.rs differs from gen-math-consts.py output" >&2; \
 	    exit 1; \
 	fi
 
 repro-check:
 	@BUILD="$(BUILD)" scripts/tests/repro-test.sh
 
+# Static analysis: Clippy over every crate, warnings as errors (TESTING.md).
 analyze:
-	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" scripts/analyze.sh
+	@BUILD="$(BUILD)" CLIPPY="$(CLIPPY)" RUSTFLAGS="$(RUSTFLAGS)" scripts/analyze.sh
 
 analyze-test:
-	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" \
+	@BUILD="$(BUILD)" CLIPPY="$(CLIPPY)" RUSTFLAGS="$(RUSTFLAGS)" \
 	    scripts/tests/analyze-test.sh
 
-mkcpio-test:
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/mkcpio-test.py
+# Everything that does not need to run a Slopinux binary on the build host...
+CHECK_BUILD := check-env all toolchain-check host-tests-build analyze analyze-test \
+               mkcpio-test slopinit-initramfs-test libc-test-initramfs \
+               slopinit-initramfs initramfs-test run-qemu-test math-consts-check \
+               repro-check
 
-slopinit-test-run: $(SLOPINIT_TEST_AUDIT)
-	@BUILD="$(BUILD)" scripts/tests/slopinit-test.sh
+.PHONY: check-build elf-audit-test
+check-build: $(CHECK_BUILD) elf-audit-test
 
-logfwd-test-run: $(LOGFWD_TEST_AUDIT)
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/logfwd-test.py
+elf-audit-test:
+	@BUILD="$(BUILD)" CC="$(CC)" RUSTC="$(RUSTC)" PYTHON="$(PYTHON)" \
+	    scripts/tests/elf-audit-test.sh
 
-slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) $(SLOPBOX_PS_RACE_TEST_AUDIT)
-	@BUILD="$(BUILD)" scripts/tests/slopbox-test.sh
-
-slopsh-test: $(SLOPSH_AUDIT) $(SLOPSH_FAULT_AUDIT) $(SLOPBOX_AUDIT)
-	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/test_slopsh.py
-
-slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
-	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
-
-sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT)
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
-
-slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
-	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopinit-initramfs-test.py \
-	    $(SLOPINIT_INITRAMFS) $(SLOPINIT) $(SLOPINIT_CONFIG)
-
-check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
-       ubsan-trap-run analyze analyze-test mkcpio-test slopinit-test-run \
-       sloplog-test slopbox-test slopsh-test logfwd-test-run slopinit-initramfs-test \
-       libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
-       initramfs-test run-qemu-test math-consts-check repro-check
-	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
+# ...and then the host suites.
+check: check-build
+	@$(MAKE) --no-print-directory host-tests
 	@echo "check: PASS"
 
 check-env:
-	@CC="$(CC)" PYTHON="$(PYTHON)" scripts/check-env.sh
+	@CC="$(CC)" RUSTC="$(RUSTC)" PYTHON="$(PYTHON)" scripts/check-env.sh
 
 clean:
 	rm -rf $(BUILD)
 	find scripts -type d -name __pycache__ -prune -exec rm -rf {} +
-
-# Header dependencies generated by -MMD.
--include $(SLOPLIBC_OBJS:.o=.d) $(SLOPLIBC_DEBUG_STDLIB:.o=.d) \
-         $(SLOPLIBC_START:.o=.d) $(SLOPHELLO_OBJ:.o=.d) \
-         $(LIBC_TEST_OBJS:.o=.d) $(LIBC_TEST_DEBUG_OBJS:.o=.d) \
-         $(MALLOC_DEBUG_OBJ:.o=.d) $(PROBE_OBJS:.o=.d) \
-         $(SLOPLIBC_UBSAN_OBJS:.o=.d) $(SLOPLIBC_UBSAN_START:.o=.d) \
-         $(LIBC_TEST_UBSAN_OBJS:.o=.d) $(UBSAN_TRAP_OBJ:.o=.d) \
-         $(SLOPLIBC_UBSAN_DEBUG_STDLIB:.o=.d) $(LIBC_TEST_UBSAN_DEBUG_OBJS:.o=.d) \
-         $(MALLOC_DEBUG_UBSAN_OBJ:.o=.d)
-
--include $(SLOPINIT_OBJS:.o=.d) $(SLOPCTL_OBJ:.o=.d) \
-         $(SLOPLOGD_OBJ:.o=.d) $(SLOPLOG_OBJ:.o=.d) \
-         $(SLOPINIT_TEST_OBJS:.o=.d) $(SLOPINIT_SELFTEST_OBJ:.o=.d) \
-         $(SLOPINIT_SERVICE_OBJ:.o=.d) $(SLOPBOX_OBJS:.o=.d) \
-         $(SLOPBOX_GUARD_TEST_OBJ:.o=.d) $(SLOPBOX_PS_RACE_TEST_OBJ:.o=.d) \
-         $(SLOPSH_OBJS:.o=.d) $(SLOPSH_FAULT_OBJ:.o=.d) \
-         $(LOGFWD_TEST_OBJ:.o=.d) $(LOGFWD_TEST_IMPL:.o=.d)
