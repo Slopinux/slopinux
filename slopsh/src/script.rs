@@ -1,6 +1,7 @@
 //! The special builtins that change what the shell is running: `set` (options,
 //! operands and the variable listing), `shift`, `eval`, `.` and `times` (XCU 2.15).
 
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
@@ -151,6 +152,7 @@ fn run_text(argv: &[Vec<u8>]) -> Vec<u8> {
 
 /// `. FILE` reads and runs FILE in the current shell; a FILE without a slash is
 /// searched for in PATH. `return` ends it.
+#[inline(never)]
 pub fn dot(shell: &mut Shell, argv: &[Vec<u8>]) -> i32 {
     let mut operands = &argv[1..];
     if operands.first().is_some_and(|first| first == b"--") {
@@ -175,7 +177,7 @@ pub fn dot(shell: &mut Shell, argv: &[Vec<u8>]) -> i32 {
             return 1;
         }
     };
-    let mut input = Input::from_fd(fd, file, false);
+    let mut input = Box::new(Input::from_fd(fd, file, false));
     shell.dot_depth += 1;
     shell.exec_depth += 1;
     let mut status = input::run(&mut input, shell);

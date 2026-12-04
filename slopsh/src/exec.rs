@@ -86,6 +86,7 @@ fn for_values(shell: &mut Shell, has_in: bool, words: &[Word]) -> Option<Vec<Vec
     Some(values)
 }
 
+#[inline(never)]
 fn run_for(shell: &mut Shell, name: &Word, has_in: bool, words: &[Word], body: &List) -> i32 {
     let mut status = 0;
     let Some(values) = for_values(shell, has_in, words) else {
@@ -134,6 +135,7 @@ fn case_match<'c>(shell: &mut Shell, subject: &Word, items: &'c [CaseItem]) -> R
     Ok(None)
 }
 
+#[inline(never)]
 fn run_case(shell: &mut Shell, subject: &Word, items: &[CaseItem]) -> i32 {
     match case_match(shell, subject, items) {
         Err(()) => 1,
@@ -162,20 +164,26 @@ fn run_subshell(shell: &mut Shell, command: &Command) -> i32 {
     with_redirects(shell, &command.redirects, &mut space, true, false, &mut |shell, _| run_body(shell, command))
 }
 
+/// Forks for a subshell and waits for it.
+#[inline(never)]
+fn fork_subshell(shell: &mut Shell, command: &Command) -> i32 {
+    let mut launch = Launch { pgid: 0, foreground: true, background: false, job: true };
+    let Ok(pid) = jobs::fork(shell, &mut launch) else {
+        return 1;
+    };
+    if pid == 0 {
+        let status = run_subshell(shell, command);
+        signals::child_exit(shell, status);
+    }
+    jobs::wait_foreground(shell, &[pid], launch.pgid)
+}
+
 fn execute_inner(shell: &mut Shell, command: &Command, child: bool) -> i32 {
     if let Kind::Subshell(_) = command.kind {
         if child {
             return run_subshell(shell, command);
         }
-        let mut launch = Launch { pgid: 0, foreground: true, background: false, job: true };
-        let Ok(pid) = jobs::fork(shell, &mut launch) else {
-            return 1;
-        };
-        if pid == 0 {
-            let status = run_subshell(shell, command);
-            signals::child_exit(shell, status);
-        }
-        return jobs::wait_foreground(shell, &[pid], launch.pgid);
+        return fork_subshell(shell, command);
     }
     let mut space = ARGUMENT_BYTES;
     with_redirects(shell, &command.redirects, &mut space, child, false, &mut |shell, _| run_body(shell, command))

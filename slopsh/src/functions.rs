@@ -26,6 +26,7 @@ pub fn find(shell: &Shell, name: &[u8]) -> Option<usize> {
     shell.functions.iter().position(|function| function.name == name)
 }
 
+#[inline(never)]
 pub fn define(shell: &mut Shell, name: &Word, body: &Rc<Command>) -> i32 {
     let name = span(&shell.source, name.start, name.start + name.len).to_vec();
     if builtins::kind(&name) == BuiltinKind::Special {
@@ -45,6 +46,7 @@ pub fn define(shell: &mut Shell, name: &Word, body: &Rc<Command>) -> i32 {
 }
 
 /// Calls the function `argv[0]` with the rest as its positional parameters.
+#[inline(never)]
 pub fn call(shell: &mut Shell, argv: &[Vec<u8>]) -> i32 {
     if shell.call_depth == CALL_DEPTH_MAX || shell.exec_depth == EXEC_DEPTH_MAX {
         say!(argv[0], b": function calls nested too deeply");

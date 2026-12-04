@@ -333,9 +333,14 @@ pub fn run_traps(shell: &mut Shell) {
 
 /// Between commands: handles what arrived.
 pub fn check(shell: &mut Shell) {
-    if shell.signals.fd < 0 {
-        return;
+    if shell.signals.fd >= 0 {
+        check_received(shell);
     }
+}
+
+/// Not inlined: [`check`] runs after every command, in frames that nest.
+#[inline(never)]
+fn check_received(shell: &mut Shell) {
     let _ = read(shell);
     if take_interrupt(shell) {
         shell.interrupted = true;

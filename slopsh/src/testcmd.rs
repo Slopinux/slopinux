@@ -236,6 +236,7 @@ fn evaluate(run: &Run, arg: &[Vec<u8>]) -> i32 {
     }
 }
 
+#[inline(never)]
 pub fn test(argv: &[Vec<u8>]) -> i32 {
     let run = Run { name: &argv[0] };
     let mut arguments = &argv[1..];

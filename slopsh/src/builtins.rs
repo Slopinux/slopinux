@@ -239,6 +239,8 @@ fn change_directory(shell: &mut Shell, argv: &[Vec<u8>]) -> i32 {
 }
 
 /// Runs the builtin `argv[0]`: its status, or `None` if there is no such builtin.
+/// Not inlined: function calls nest through its caller.
+#[inline(never)]
 pub fn run(shell: &mut Shell, argv: &[Vec<u8>]) -> Option<i32> {
     let mut status = match argv[0].as_slice() {
         b":" | b"true" => 0,

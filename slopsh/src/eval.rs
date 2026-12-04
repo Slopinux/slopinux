@@ -4,6 +4,7 @@
 //! Each simple command expands its words into its own argument list, bounded by
 //! `ARGUMENT_BYTES` and `ARGS_MAX`.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use sloplibc::process::_exit;
@@ -247,6 +248,7 @@ fn search_path(shell: &Shell, simple: &Simple) -> Vec<u8> {
     variables::get(shell, b"PATH").unwrap_or_else(|| DEFAULT_PATH.to_vec())
 }
 
+#[inline(never)]
 fn replace_shell(shell: &mut Shell, simple: &Simple) -> i32 {
     let _ = flush_stdout();
     let path = search_path(shell, simple);
@@ -420,11 +422,24 @@ fn run_command(shell: &mut Shell, simple: &mut Simple, space: &mut usize, child:
     }
 }
 
+/// The fields of a simple command's words, after its assignments.
+#[inline(never)]
+fn expand_words(shell: &mut Shell, words: &[Word], space: &mut usize, expanded: &mut Vec<Vec<u8>>) -> Result<(), ()> {
+    let source = shell.source.clone();
+    for word in words {
+        expand_fields(shell, space, &source, word, expanded, ARGS_MAX)?;
+    }
+    Ok(())
+}
+
 /// Lookup order (XCU 2.9.1.1): special builtins, functions, regular builtins
-/// (D-029), then PATH.
+/// (D-029), then PATH. Not inlined: compound commands nest through
+/// [`execute_command`], whose frame must stay small.
+#[inline(never)]
 fn execute_simple(shell: &mut Shell, words: &[Word], assignments: usize, redirects: &[Redirect], child: bool) -> i32 {
     let mut space = ARGUMENT_BYTES;
-    let mut simple = Simple {
+    // On the heap: function calls and `eval` nest through this frame.
+    let mut simple = Box::new(Simple {
         words,
         assignments,
         redirects,
@@ -435,19 +450,15 @@ fn execute_simple(shell: &mut Shell, words: &[Word], assignments: usize, redirec
         frame: Vec::new(),
         runner: Runner::Nothing,
         describe: 0,
-    };
+    });
     shell.substitution_ran = false;
-    let source = shell.source.clone();
-    for word in &words[assignments..] {
-        if expand_fields(shell, &mut space, &source, word, &mut simple.expanded, ARGS_MAX).is_err() {
-            return 1;
-        }
+    if expand_words(shell, &words[assignments..], &mut space, &mut simple.expanded).is_err() {
+        return 1;
     }
-    drop(source);
     if check_readonly(shell, words, assignments) != 0 {
         return 1;
     }
-    let simple = &mut simple;
+    let simple = &mut *simple;
     if simple.expanded.is_empty() {
         return with_redirects(shell, redirects, &mut space, child, false, &mut |shell, space| {
             let status = assign(shell, simple, space);

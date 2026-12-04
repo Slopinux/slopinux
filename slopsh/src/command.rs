@@ -17,6 +17,7 @@ const RESERVED_WORDS: [&[u8]; 16] = [
     b"until", b"while",
 ];
 
+#[inline(never)]
 pub fn describe(shell: &mut Shell, names: &[Vec<u8>], verbose: bool, path: Option<&[u8]>) -> i32 {
     let path = match path {
         Some(path) => path.to_vec(),
