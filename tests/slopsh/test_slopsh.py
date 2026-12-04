@@ -1607,6 +1607,13 @@ printf b >&3; printf '|%s|' "$?"; exec >out; printf c; exec >&2 2>/dev/null; cat
         # Through `command`, a redirection error does not end the shell.
         self.command("command exec <missing; printf '%s' \"$?\"", output=b"1",
                      diagnostic=b"redirect fd 0 (missing)")
+        # Regression (PR #31 review): when a later redirection fails, the earlier
+        # ones are undone, so the shell keeps its stdout.
+        self.command("command exec 1>&- 2>/dev/null/review; printf 'after %s' \"$?\"",
+                     output=b"after 1", diagnostic=b"redirect fd 2 (/dev/null/review)")
+        session = self.terminal()
+        session.run(b"exec 1>&- 2>/dev/null/review")
+        self.assertIn(b"still here", session.run(b"printf 'still here'"))
         # A failed exec in a pipeline stage ends only that stage.
         self.command("exec nosuch | cat; printf '%s' \"$?\"", output=b"0",
                      diagnostic=b"nosuch")

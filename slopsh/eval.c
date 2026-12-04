@@ -293,12 +293,21 @@ static int run_exec(struct sh_state *shell, struct simple *simple, int child, in
         simple->argv++;
     if (*simple->argv != NULL)
         return run_temporary(shell, simple, child, special, replace_shell);
-    if (sh_apply_redirects(shell, command->redirects, command->redirect_count,
-                           simple->space) < 0) {
+    /* All or nothing: if one redirection fails, the earlier ones are undone. */
+    struct sh_saved_fd saved[SH_FD_MAX + 1];
+    if (sh_save_fds(command->redirects, command->redirect_count, saved) < 0) {
         if (special && !child && !shell->interactive)
             shell->exiting = 1;
         return 1;
     }
+    if (sh_apply_redirects(shell, command->redirects, command->redirect_count,
+                           simple->space) < 0) {
+        if (sh_restore_fds(saved) == SH_FDS_STANDARD_LOST ||
+            (special && !child && !shell->interactive))
+            shell->exiting = 1;
+        return 1;
+    }
+    sh_discard_fds(saved);
     simple->mode = ASSIGN_SHELL;
     return assign(shell, simple);
 }
