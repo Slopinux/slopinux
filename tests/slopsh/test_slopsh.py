@@ -1594,6 +1594,10 @@ printf b >&3; printf '|%s|' "$?"; exec >out; printf c; exec >&2 2>/dev/null; cat
         self.command("exec printf a | cat; exec; printf b", output=b"ab")
         self.command("exec 3>kept; x=1 exec; printf '%s' \"$x\"; printf c >&3; cat kept",
                      output=b"1c")
+        # Regression (PR #31 review): through `command`, exec is not special, so a
+        # prefix assignment without a program is temporary; the descriptors stay.
+        self.command("""x=old; x=new command exec 3>kept2; printf '%s' "$x"; printf d >&3; cat kept2""",
+                     output=b"oldd")
 
     def test_exec_errors(self):
         (self.work / "plain").write_bytes(b"#!/nonexistent\n")
