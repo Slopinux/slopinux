@@ -212,13 +212,20 @@ static int execute_and_or(struct sh_state *shell, const struct sh_pipeline *firs
 static void execute_background(struct sh_state *shell, const struct sh_pipeline *first,
                                const struct sh_pipeline *last)
 {
+    struct sh_job *job = sh_job_reserve(first->text, last->text_end);
+    if (job == NULL) {
+        shell->status = 1;
+        return;
+    }
     struct sh_launch launch = {0, 0, 1, 1};
     pid_t pid = sh_fork(shell, &launch);
     if (pid < 0) {
+        sh_job_discard(job);
         shell->status = 1;
         return;
     }
     if (pid == 0) {
+        sh_job_discard(job);
         shell->loop_depth = 0;
         if (first == last && first->command_count == 1 && !first->negated &&
             first->connector == SH_THEN)
@@ -226,7 +233,7 @@ static void execute_background(struct sh_state *shell, const struct sh_pipeline 
         shell->status = 0;
         sh_child_exit(shell, execute_and_or(shell, first, last));
     }
-    sh_job_started(shell, pid, launch.pgid, first->text, last->text_end);
+    sh_job_started(shell, job, pid, launch.pgid);
     shell->status = 0;
 }
 

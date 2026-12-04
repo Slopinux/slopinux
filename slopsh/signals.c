@@ -104,6 +104,16 @@ int sh_signals_init(int is_interactive)
         if (sigaction(signum, NULL, &old) == 0 && old.sa_handler == SIG_IGN)
             ignored_on_entry |= bit(signum);
     }
+    /* With SIGCHLD ignored the kernel reaps children itself and waitpid fails, so
+     * the shell could report no exit status at all: restore the default (D-030). */
+    if (ignored_on_entry & bit(SIGCHLD)) {
+        struct sigaction defaults = {SIG_DFL, {0}, 0};
+        if (sigaction(SIGCHLD, &defaults, NULL) < 0) {
+            (void)fprintf(stderr, "slopsh: sigaction: %s\n", strerror(errno));
+            return -1;
+        }
+        ignored_on_entry &= ~bit(SIGCHLD);
+    }
     if (interactive)                   /* an interactive shell may trap them anyway */
         ignored_on_entry = 0;
     /* A script creates the descriptor only when `trap` or `wait` needs it. */
@@ -260,6 +270,12 @@ void sh_signals_run_traps(struct sh_state *shell)
         strcpy(copy, action);
         run_action(shell, copy);
         free(copy);
+        if (signum == SIGCHLD) {
+            /* Children of the action itself raise SIGCHLD again; acting on that
+             * would run the action forever (PR #28 review). */
+            (void)sh_signals_read();
+            pending &= ~bit(SIGCHLD);
+        }
     }
 }
 
@@ -362,7 +378,10 @@ static int set_trap(int signum, const char *action)
     }
     free(actions[signum]);
     actions[signum] = copy;
-    if (signum != 0)
+    /* SIGCHLD keeps its default disposition: SIG_IGN would make the kernel reap
+     * children, and the shell could no longer wait for them (PR #28 review).
+     * `trap '' CHLD` is only recorded. */
+    if (signum != 0 && signum != SIGCHLD)
         set_disposition(signum, action != NULL && action[0] == '\0' ? SIG_IGN : SIG_DFL);
     return 0;
 }

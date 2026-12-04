@@ -1356,6 +1356,63 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         self.assertTrue(termios.tcgetattr(session.primary)[3] & termios.ECHO,
                         "the shell's modes are back after the job ends")
 
+    # Regressions from the PR #28 review.
+
+    def test_trap_chld_ignore_keeps_waiting(self):
+        # SIG_IGN for SIGCHLD would make the kernel reap children: no statuses.
+        self.command("trap '' CHLD; (exit 3); printf %s $?; trap", output=b"3trap -- '' CHLD\n")
+        self.command("(exit 4) & trap '' CHLD; wait $!; printf %s $?", output=b"4")
+        # The same when the shell starts with SIGCHLD ignored.
+        result = subprocess.run(
+            [SHELL, "-c", "(exit 3); printf %s $?; (exit 5) & wait $!; printf %s $?"],
+            capture_output=True, env=self.env, cwd=self.work, timeout=5,
+            preexec_fn=lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"35", b""))
+
+    def test_trap_chld_action_with_a_command_runs_once(self):
+        # The action's own commands (cat, and printf, which is Slopbox here) raise
+        # SIGCHLD; that must not queue the trap again. Each child of the script does.
+        self.command("trap 'cat </dev/null; printf c' CHLD; (exit 0)", output=b"c")
+        self.command("trap 'cat </dev/null; printf c' CHLD; (exit 0); (exit 0); : ",
+                     output=b"cc")
+
+    def test_job_table_limit_and_many_job_operands(self):
+        # Hold every job on a pipe the test closes, so none ends early.
+        read_end, write_end = os.pipe()
+        try:
+            words = " ".join(str(i) for i in range(1, 129))
+            operands = " ".join(f"%{i}" for i in range(1, 71))
+            # Background jobs read /dev/null, so the pipe (stdin) is passed as fd 3.
+            script = (f"{{ for a in 1 2 3 4 5 6 7 8; do for b in {words}; do cat <&3 & "
+                      f"done; done; }} 3<&0; jobs {operands} >list; wc <list; "
+                      "cat & printf '%s ready\\n' $?; wait; printf %s $?")
+            child = subprocess.Popen([SHELL, "-c", script], stdin=read_end,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     env=self.env, cwd=self.work)
+            os.close(read_end)
+            read_end = -1
+            try:
+                lines = b""
+                deadline = time.monotonic() + 60
+                while b"ready" not in lines and time.monotonic() < deadline:
+                    lines += child.stdout.read1(4096)
+                os.close(write_end)
+                write_end = -1
+                output, errors = child.communicate(timeout=60)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+        finally:
+            for fd in (read_end, write_end):
+                if fd >= 0:
+                    os.close(fd)
+        # All 70 operands are listed; the 1,025th job is refused before it starts.
+        self.assertEqual(child.returncode, 0)
+        counts, ready, status = (lines + output).split(b"\n")
+        self.assertEqual((counts.split()[0], ready, status), (b"70", b"1 ready", b"0"))
+        self.assertEqual(errors, b"slopsh: too many unfinished jobs (1024)\n")
+
 if __name__ == "__main__":
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)

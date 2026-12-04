@@ -260,7 +260,12 @@ fi
   background jobs start with no actions (ignored signals stay ignored) and run an
   EXIT trap only if they set one. KILL and STOP cannot be trapped; an unknown
   signal is an error (status 1) and the other operands are still set. A signal
-  ignored when a script started cannot be trapped or reset.
+  ignored when a script started cannot be trapped or reset, except SIGCHLD, which
+  Slopsh always resets so it can wait for its commands; `trap '' CHLD` is recorded
+  but does not ignore SIGCHLD. A CHLD action runs once for each child of the shell,
+  not for the children of the action itself.
+- At most 1,024 unfinished jobs: beyond that `&` prints
+  `slopsh: too many unfinished jobs (1024)`, fails with status 1 and starts nothing.
 - **An interactive shell** ignores SIGTERM and SIGQUIT (and SIGTSTP, SIGTTIN,
   SIGTTOU) unless they are trapped. A trapped SIGINT runs its action and, at the
   prompt, still drops the line being typed; `trap '' INT` makes Ctrl-C do nothing
@@ -488,13 +493,16 @@ gained `sigaction` (SIG_DFL/SIG_IGN only), `getpgrp`, `tcgetpgrp`/`tcsetpgrp`,
 `tcgetattr`/`tcsetattr` and `ENOTTY`. See
 [D-030](DECISIONS.md#d-030--slopsh-signals-traps-and-job-control-without-signal-handlers).
 
-`make slopsh-test` has 79 host tests; the 12 new ones cover background lists
+`make slopsh-test` has 82 host tests; the 15 new ones cover background lists
 (`&&`/`||`/`!` in them, in loops and groups, `$!`, `wait` statuses), `/dev/null`
 input and ignored SIGINT/SIGQUIT for background jobs in scripts, `wait` and `jobs`
 errors and job specs, traps between commands (in loops and functions, `$?` around
 the action, an action resetting itself or calling `exit`), EXIT traps (with `exit`,
 in subshells), ignoring and resetting, listing with quoting, signals ignored on
-entry, `trap` errors, and `wait` interrupted by a trapped signal. On a host
+entry, `trap` errors, and `wait` interrupted by a trapped signal; after the PR
+#28 review also `trap '' CHLD` and a SIGCHLD ignored on entry (statuses and `wait`
+still work), a CHLD action that runs a command (runs once), the 1,024-job limit and
+`jobs` with 70 operands, each failing before its fix. On a host
 pseudo-terminal that is the shell's controlling terminal: Ctrl-C at the prompt and
 at a continuation prompt, Ctrl-C ending a foreground command (the rest of the line
 does not run) and a loop of builtins, an INT trap and `trap '' INT`; `&` and `jobs`,

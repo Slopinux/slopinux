@@ -34,7 +34,7 @@ struct process {
     int status;                        /* waitpid status when STOPPED or DONE */
 };
 
-struct job {
+struct sh_job {
     unsigned id;
     pid_t pgid;                        /* 0 without job control */
     size_t count;
@@ -42,14 +42,15 @@ struct job {
     char *text;
     unsigned long sequence;            /* larger: more recently started, stopped or bg'd */
     int reported;                      /* last state written by a notification */
+    int selected;                      /* named by an operand of `jobs` */
     int has_modes;
     struct termios modes;              /* terminal modes saved when it stopped */
-    struct job *next;
+    struct sh_job *next;
 };
 
 enum { JOBS_MAX = 1024 };
 
-static struct job *jobs;
+static struct sh_job *jobs;
 static unsigned long sequence;
 static int monitor;
 static int tty_fd = -1;
@@ -96,7 +97,7 @@ void sh_jobs_finish(void)
         (void)tcsetpgrp(tty_fd, original_pgid);
 }
 
-static void free_job(struct job *job)
+static void free_job(struct sh_job *job)
 {
     free(job->processes);
     free(job->text);
@@ -106,7 +107,7 @@ static void free_job(struct job *job)
 static void forget_jobs(void)
 {
     while (jobs != NULL) {
-        struct job *next = jobs->next;
+        struct sh_job *next = jobs->next;
         free_job(jobs);
         jobs = next;
     }
@@ -181,7 +182,7 @@ static int exit_status(int status)
     return 1;
 }
 
-static enum process_state job_state(const struct job *job)
+static enum process_state job_state(const struct sh_job *job)
 {
     int stopped = 0;
     for (size_t i = 0; i < job->count; i++) {
@@ -194,12 +195,12 @@ static enum process_state job_state(const struct job *job)
 }
 
 /* The status of a job is that of its last process. */
-static int job_status(const struct job *job)
+static int job_status(const struct sh_job *job)
 {
     return exit_status(job->processes[job->count - 1].status);
 }
 
-static void record(struct job *job, pid_t pid, int status)
+static void record(struct sh_job *job, pid_t pid, int status)
 {
     for (size_t i = 0; i < job->count; i++) {
         if (job->processes[i].pid != pid)
@@ -219,7 +220,7 @@ static void record(struct job *job, pid_t pid, int status)
 /* Collects every status change of the jobs' processes without blocking. */
 static void poll_jobs(void)
 {
-    for (struct job *job = jobs; job != NULL; job = job->next) {
+    for (struct sh_job *job = jobs; job != NULL; job = job->next) {
         for (size_t i = 0; i < job->count; i++) {
             struct process *process = &job->processes[i];
             int status;
@@ -239,9 +240,9 @@ static void poll_jobs(void)
     }
 }
 
-static void remove_job(struct job *target)
+static void remove_job(struct sh_job *target)
 {
-    for (struct job **link = &jobs; *link != NULL; link = &(*link)->next) {
+    for (struct sh_job **link = &jobs; *link != NULL; link = &(*link)->next) {
         if (*link == target) {
             *link = target->next;
             free_job(target);
@@ -251,11 +252,11 @@ static void remove_job(struct job *target)
 }
 
 /* The current job (`%+`) is the most recent; the previous (`%-`) the one before. */
-static struct job *ranked(int rank)
+static struct sh_job *ranked(int rank)
 {
-    struct job *best = NULL;
-    struct job *second = NULL;
-    for (struct job *job = jobs; job != NULL; job = job->next) {
+    struct sh_job *best = NULL;
+    struct sh_job *second = NULL;
+    for (struct sh_job *job = jobs; job != NULL; job = job->next) {
         if (best == NULL || job->sequence > best->sequence) {
             second = best;
             best = job;
@@ -288,7 +289,7 @@ static char *copy_text(const char *text, const char *end)
 static unsigned next_id(void)
 {
     unsigned id = 0;
-    for (struct job *job = jobs; job != NULL; job = job->next) {
+    for (struct sh_job *job = jobs; job != NULL; job = job->next) {
         if (job->id > id)
             id = job->id;
     }
@@ -299,11 +300,11 @@ static unsigned next_id(void)
 static int make_room(void)
 {
     size_t count = 0;
-    for (struct job *job = jobs; job != NULL; job = job->next)
+    for (struct sh_job *job = jobs; job != NULL; job = job->next)
         count++;
     while (count >= JOBS_MAX) {
-        struct job *oldest = NULL;
-        for (struct job *job = jobs; job != NULL; job = job->next) {
+        struct sh_job *oldest = NULL;
+        for (struct sh_job *job = jobs; job != NULL; job = job->next) {
             if (job_state(job) == DONE && (oldest == NULL || job->sequence < oldest->sequence))
                 oldest = job;
         }
@@ -315,10 +316,10 @@ static int make_room(void)
     return 0;
 }
 
-static struct job *new_job(const pid_t *pids, size_t count, pid_t pgid,
+static struct sh_job *new_job(const pid_t *pids, size_t count, pid_t pgid,
                            const char *text, const char *end)
 {
-    struct job *job = calloc(1, sizeof *job);
+    struct sh_job *job = calloc(1, sizeof *job);
     if (job == NULL)
         return NULL;
     job->processes = calloc(count, sizeof *job->processes);
@@ -335,18 +336,18 @@ static struct job *new_job(const pid_t *pids, size_t count, pid_t pgid,
     return job;
 }
 
-static void add_job(struct job *job)
+static void add_job(struct sh_job *job)
 {
     job->id = next_id();
     job->sequence = ++sequence;
-    struct job **link = &jobs;
+    struct sh_job **link = &jobs;
     while (*link != NULL)
         link = &(*link)->next;
     *link = job;
 }
 
 /* "Running", "Stopped (SIGTSTP)", "Done", "Done(3)" or "Terminated (SIGTERM)". */
-static void describe(const struct job *job, char *buffer, size_t size)
+static void describe(const struct sh_job *job, char *buffer, size_t size)
 {
     enum process_state state = job_state(job);
     if (state == RUNNING) {
@@ -374,7 +375,7 @@ static void describe(const struct job *job, char *buffer, size_t size)
 }
 
 /* POSIX `jobs` format: "[%d] %c %s %s\n". */
-static void print_job(FILE *stream, const struct job *job, int with_pid)
+static void print_job(FILE *stream, const struct sh_job *job, int with_pid)
 {
     char state[48];
     char current = job == ranked(0) ? '+' : job == ranked(1) ? '-' : ' ';
@@ -387,7 +388,7 @@ static void print_job(FILE *stream, const struct job *job, int with_pid)
 }
 
 /* Takes the terminal back after a foreground job stopped or ended. */
-static void reclaim_terminal(struct job *job, int stopped)
+static void reclaim_terminal(struct sh_job *job, int stopped)
 {
     (void)tcsetpgrp(tty_fd, shell_pgid);
     if (stopped)
@@ -400,7 +401,7 @@ static void reclaim_terminal(struct job *job, int stopped)
  * Waits for a job that owns the terminal until it ends or stops. A stopped job is
  * kept in the table; an ended one is removed. Returns its status.
  */
-static int wait_owned(struct sh_state *shell, struct job *job, int listed)
+static int wait_owned(struct sh_state *shell, struct sh_job *job, int listed)
 {
     while (job_state(job) == RUNNING) {
         int status;
@@ -455,7 +456,7 @@ int sh_wait_foreground(struct sh_state *shell, const pid_t *pids, size_t count, 
             status = sh_wait(pids[i]);
         return status;
     }
-    struct job *job = new_job(pids, count, pgid, shell->job_text, shell->job_text_end);
+    struct sh_job *job = new_job(pids, count, pgid, shell->job_text, shell->job_text_end);
     if (job == NULL) {
         /* Cannot track a stop: still wait, so nothing is left behind. */
         (void)fprintf(stderr, "slopsh: %s\n", strerror(ENOMEM));
@@ -468,17 +469,35 @@ int sh_wait_foreground(struct sh_state *shell, const pid_t *pids, size_t count, 
     return wait_owned(shell, job, 0);
 }
 
-void sh_job_started(struct sh_state *shell, pid_t pid, pid_t pgid, const char *text,
-                    const char *end)
+/*
+ * The job's record is made before the fork, so a job that cannot be recorded (the
+ * table is full of unfinished jobs, or memory ran out) is never started: a job the
+ * shell does not know about could never be waited for (PR #28 review).
+ */
+struct sh_job *sh_job_reserve(const char *text, const char *end)
+{
+    pid_t none = 0;
+    poll_jobs();
+    if (make_room() < 0) {
+        (void)fprintf(stderr, "slopsh: too many unfinished jobs (%d)\n", JOBS_MAX);
+        return NULL;
+    }
+    struct sh_job *job = new_job(&none, 1, 0, text, end);
+    if (job == NULL)
+        (void)fprintf(stderr, "slopsh: cannot record a job: %s\n", strerror(ENOMEM));
+    return job;
+}
+
+void sh_job_discard(struct sh_job *job)
+{
+    free_job(job);
+}
+
+void sh_job_started(struct sh_state *shell, struct sh_job *job, pid_t pid, pid_t pgid)
 {
     shell->last_background = pid;
-    poll_jobs();
-    struct job *job = make_room() == 0 ? new_job(&pid, 1, pgid, text, end) : NULL;
-    if (job == NULL) {
-        (void)fprintf(stderr, "slopsh: cannot record job %d: %s\n", (int)pid,
-                      strerror(ENOMEM));
-        return;
-    }
+    job->processes[0].pid = pid;
+    job->pgid = pgid;
     add_job(job);
     if (shell->interactive)
         (void)fprintf(stderr, "[%u] %d\n", job->id, (int)pid);
@@ -489,9 +508,9 @@ void sh_jobs_notify(struct sh_state *shell)
 {
     (void)shell;
     poll_jobs();
-    struct job *job = jobs;
+    struct sh_job *job = jobs;
     while (job != NULL) {
-        struct job *next = job->next;
+        struct sh_job *next = job->next;
         int state = job_state(job);
         if (state != job->reported) {
             if (state != RUNNING)
@@ -521,13 +540,13 @@ static long number(const char *text)
 }
 
 /* %N, %%, %+, %-, %PREFIX, %?TEXT; without `%`, a process ID (for `wait`). */
-static struct job *find_job(const char *spec, const char *builtin)
+static struct sh_job *find_job(const char *spec, const char *builtin)
 {
-    struct job *found = NULL;
+    struct sh_job *found = NULL;
     if (spec[0] != '%') {
         long pid = number(spec);
         if (pid > 0) {
-            for (struct job *job = jobs; job != NULL; job = job->next) {
+            for (struct sh_job *job = jobs; job != NULL; job = job->next) {
                 for (size_t i = 0; i < job->count; i++) {
                     if (job->processes[i].pid == (pid_t)pid)
                         return job;
@@ -545,14 +564,14 @@ static struct job *find_job(const char *spec, const char *builtin)
         found = ranked(1);
     } else if (*name >= '0' && *name <= '9') {
         long id = number(name);
-        for (struct job *job = jobs; id > 0 && job != NULL; job = job->next) {
+        for (struct sh_job *job = jobs; id > 0 && job != NULL; job = job->next) {
             if (job->id == (unsigned long)id)
                 found = job;
         }
     } else {
         int contains = *name == '?';
         const char *text = name + contains;
-        for (struct job *job = jobs; job != NULL; job = job->next) {
+        for (struct sh_job *job = jobs; job != NULL; job = job->next) {
             int match = contains ? strstr(job->text, text) != NULL
                                  : strncmp(job->text, text, strlen(text)) == 0;
             if (!match)
@@ -592,21 +611,17 @@ int sh_jobs(struct sh_state *shell, char **argv)
     }
     poll_jobs();
     int status = 0;
-    size_t chosen_count = 0;
-    struct job *chosen[64];
+    for (struct sh_job *job = jobs; job != NULL; job = job->next)
+        job->selected = argv[first] == NULL;
     for (size_t i = first; argv[i] != NULL; i++) {
-        struct job *job = find_job(argv[i], "jobs");
-        if (job == NULL) {
+        struct sh_job *job = find_job(argv[i], "jobs");
+        if (job == NULL)
             status = 1;
-        } else if (chosen_count < sizeof chosen / sizeof chosen[0]) {
-            chosen[chosen_count++] = job;
-        }
+        else
+            job->selected = 1;
     }
-    for (struct job *job = jobs; job != NULL; job = job->next) {
-        int wanted = argv[first] == NULL;
-        for (size_t i = 0; i < chosen_count; i++)
-            wanted |= chosen[i] == job;
-        if (!wanted)
+    for (struct sh_job *job = jobs; job != NULL; job = job->next) {
+        if (!job->selected)
             continue;
         if (pids_only)
             (void)printf("%d\n", (int)(job->pgid != 0 ? job->pgid : job->processes[0].pid));
@@ -615,9 +630,9 @@ int sh_jobs(struct sh_state *shell, char **argv)
         job->reported = job_state(job);
     }
     /* Finished jobs are forgotten once listed. */
-    struct job *job = jobs;
+    struct sh_job *job = jobs;
     while (job != NULL) {
-        struct job *next = job->next;
+        struct sh_job *next = job->next;
         if (job->reported == DONE)
             remove_job(job);
         job = next;
@@ -625,7 +640,7 @@ int sh_jobs(struct sh_state *shell, char **argv)
     return status;
 }
 
-static void continue_job(struct job *job)
+static void continue_job(struct sh_job *job)
 {
     for (size_t i = 0; i < job->count; i++) {
         if (job->processes[i].state == STOPPED)
@@ -636,7 +651,7 @@ static void continue_job(struct job *job)
         (void)fprintf(stderr, "slopsh: continue job %u: %s\n", job->id, strerror(errno));
 }
 
-static struct job *operand_job(char **argv, const char *builtin)
+static struct sh_job *operand_job(char **argv, const char *builtin)
 {
     if (!monitor) {
         (void)fprintf(stderr, "slopsh: %s: no job control\n", builtin);
@@ -653,7 +668,7 @@ static struct job *operand_job(char **argv, const char *builtin)
 /* fg [JOB]: continue a job in the foreground and wait for it. */
 int sh_fg(struct sh_state *shell, char **argv)
 {
-    struct job *job = operand_job(argv, "fg");
+    struct sh_job *job = operand_job(argv, "fg");
     if (job == NULL)
         return 1;
     if (job_state(job) == DONE) {
@@ -680,7 +695,7 @@ int sh_fg(struct sh_state *shell, char **argv)
 int sh_bg(struct sh_state *shell, char **argv)
 {
     (void)shell;
-    struct job *job = operand_job(argv, "bg");
+    struct sh_job *job = operand_job(argv, "bg");
     if (job == NULL)
         return 1;
     if (job_state(job) == DONE) {
@@ -711,7 +726,7 @@ int sh_wait_builtin(struct sh_state *shell, char **argv)
         poll_jobs();
         int remaining = 0;
         if (argv[first] == NULL) {
-            for (struct job *job = jobs; job != NULL; job = job->next)
+            for (struct sh_job *job = jobs; job != NULL; job = job->next)
                 remaining |= job_state(job) != DONE;
             if (!remaining) {
                 forget_jobs();
@@ -721,7 +736,7 @@ int sh_wait_builtin(struct sh_state *shell, char **argv)
             /* Operands are handled in order; each finished one sets the status. */
             while (argv[operand] != NULL) {
                 const char *spec = argv[operand];
-                struct job *job = spec[0] == '%' || (spec[0] >= '0' && spec[0] <= '9')
+                struct sh_job *job = spec[0] == '%' || (spec[0] >= '0' && spec[0] <= '9')
                     ? find_job(spec, "wait") : NULL;
                 if (job == NULL) {
                     if (spec[0] != '%' && !(spec[0] >= '0' && spec[0] <= '9'))

@@ -1054,6 +1054,14 @@ one and mark the old one `Superseded by D-NNN`.
     before any signal reaches it, and stdin is `/dev/null` before its redirections.
     `execve` always gets the startup mask. A subshell or background list runs an
     EXIT trap it set itself.
+  - **SIGCHLD keeps its default disposition** (corrected after the PR #28 review).
+    With `SIG_IGN` the kernel reaps children itself and `waitpid` fails, so the shell
+    could report no status and `wait` hung. `trap '' CHLD` is only recorded, and a
+    SIGCHLD ignored when Slopsh starts is reset to the default (unlike the POSIX rule
+    for other signals ignored on entry; for the deviation table). SIGCHLD that arrives
+    while the CHLD action runs is discarded: the action's own commands would
+    otherwise queue it again forever. Each child of the shell outside the action
+    still runs the action once (an external `printf` in a script is such a child).
   - **`trap '' SIG` uses `SIG_IGN`**, so started commands inherit it, as POSIX
     requires. This needs a real disposition change, so sloplibc gained `sigaction`,
     **limited to `SIG_DFL` and `SIG_IGN`**: a function handler or `sa_flags` is
@@ -1076,7 +1084,10 @@ one and mark the old one `Superseded by D-NNN`.
     stage or command substitution that another part of the shell waits for.
     `LIST &` runs the and-or list in a forked shell (a lone simple command is
     executed by that child directly, so `$!` is the command); the job table is
-    bounded to 1,024 entries by forgetting the oldest finished jobs. Command
+    bounded to 1,024 entries by forgetting the oldest finished jobs. The job's
+    record is allocated before the fork, so when 1,024 jobs are unfinished (or memory
+    runs out) `&` fails with status 1 and starts nothing, rather than leaving a
+    process the shell could never wait for (PR #28 review). Command
     substitutions are not jobs and stay in the shell's process group.
   - **Formats** follow POSIX `jobs`: `[N] C STATE COMMAND` with `+`/`-`/space for
     the current/previous job and states `Running`, `Stopped (SIGTSTP)` (the stopping
