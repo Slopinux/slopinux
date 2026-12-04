@@ -1,5 +1,4 @@
 #include <errno.h>
-#include <fcntl.h>
 #include <stddef.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -43,54 +42,6 @@ int slop_write_all(int fd, const void *buf, size_t len)
         done += (size_t)n;
     }
     return 0;
-}
-
-long slop_read_file(const char *path, char *buf, size_t cap)
-{
-    int fd;
-    size_t used = 0;
-    int read_error = 0;
-
-    if (cap == 0) {
-        errno = EINVAL;
-        return -1;
-    }
-    fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return -1;
-    while (used + 1 < cap) {
-        ssize_t n = read(fd, buf + used, cap - used - 1);
-
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            read_error = errno;
-            break;
-        }
-        if (n == 0)
-            break;
-        used += (size_t)n;
-    }
-    if (read_error == 0 && used + 1 == cap) {
-        char extra;
-        ssize_t n;
-
-        do {
-            n = read(fd, &extra, 1);
-        } while (n < 0 && errno == EINTR);
-        if (n > 0) {
-            read_error = E2BIG;
-        } else if (n < 0) {
-            read_error = errno;
-        }
-    }
-    (void)close(fd);
-    if (read_error != 0) {
-        errno = read_error;
-        return -1;
-    }
-    buf[used] = '\0';
-    return (long)used;
 }
 
 int slop_parse_uint(const char *text, unsigned int *value)

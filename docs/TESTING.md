@@ -62,8 +62,8 @@ dependency order),
   `/etc/shadow` parsers on files under `build/`, never the host's `/etc`) and
   `libc-test-identity.c` (the identity, supplementary-group and terminal helpers).
   #2a and #2b are implemented in 2026-12-04 and run in all four host builds and the
-  default/UBSan builds in QEMU. The userdb fuzz suite (#2c) is implemented in
-  2026-12-04; a shared-config parser fuzz suite and a journal-record fuzz suite follow. The
+  default/UBSan builds in QEMU. The userdb fuzz suite (#2c) and the shared-config parser
+  fuzz suite (#6) are implemented in 2026-12-04; a journal-record fuzz suite follows. The
   PBKDF2/SHA-256/HMAC code from Stage 6 #5a is checked against NIST CAVP SHA-256 vectors
   (the FIPS 180-4 algorithm), RFC 4231 and NIST CAVP PBKDF2-HMAC-SHA256 vectors; #5a is
   implemented in 2026-12-04. `make run-test-stage6-system` is the planned two-boot
@@ -126,6 +126,15 @@ dependency order),
   default builds under a 90-second limit per build, requires at least one parsed file,
   and writes a report. The corpus mixes valid and malformed fields, CRLF, NUL bytes,
   comments, 4 KiB boundaries, 256/257-member groups and random tails (#2c, D-047).
+- `make config-fuzz` (part of `make check`) — generates 10,000 deterministic
+  configuration inputs (seed `0x6C0F`) and parses every file through a host-only
+  `libc-test` mode (`slop-config-fuzz DIR`) in the debug, UBSan-trap and default builds,
+  each under a 90-second limit. The corpus mixes valid `key = value` entries, comments,
+  blanks, CRLF, missing `=`, empty keys, NUL bytes, quoted and inline-`#` values, 4 KiB
+  line boundaries, random bytes and one over-large file. The same `libc-test` suite has
+  the parser's syntax, limit, `file:line`, callback-stop and buffer-mode unit tests;
+  `slopinit-test-run` covers the migration (`file:line` unit diagnostics, CRLF). Report
+  in `build/reports/config-fuzz-*.txt` (#6, D-048).
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,

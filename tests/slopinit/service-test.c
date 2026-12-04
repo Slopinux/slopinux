@@ -51,7 +51,9 @@ static void clear_tree(void)
         AVAILABLE "/bad.conf", AVAILABLE "/cycle-a.conf", AVAILABLE "/cycle-b.conf",
         AVAILABLE "/missing.conf", AVAILABLE "/oneshot-restart.conf",
         AVAILABLE "/simple-timeout.conf", AVAILABLE "/oneshot-console.conf",
-        AVAILABLE "/bad-console.conf", ENABLED "/alpha.conf", ENABLED "/beta.conf", ENABLED "/gamma.conf"
+        AVAILABLE "/bad-console.conf", AVAILABLE "/syntax.conf",
+        AVAILABLE "/duplicate-exec.conf", AVAILABLE "/crlf.conf",
+        ENABLED "/alpha.conf", ENABLED "/beta.conf", ENABLED "/gamma.conf"
     };
     size_t i;
 
@@ -277,6 +279,53 @@ static void test_interactive_console(void)
           "console=interactive is parsed for a simple unit");
 }
 
+static void test_unit_diagnostics(void)
+{
+    struct service_table table;
+    int index;
+
+    /* The shared parser reports syntax errors as file:line. */
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/syntax.conf", "exec = /bin/syntax\nnot a pair\n");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    index = service_find(&table, "syntax");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a line without = marks the unit invalid");
+    check(strstr(table.last_error, "syntax.conf:2: expected key = value") != NULL,
+          "a unit syntax error has file:line");
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/duplicate-exec.conf",
+               "exec = /bin/one\nexec = /bin/two\n");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    index = service_find(&table, "duplicate-exec");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a duplicate exec marks the unit invalid");
+    check(strstr(table.last_error, "duplicate-exec.conf:2: duplicate exec") != NULL,
+          "a semantic unit error carries the line number");
+
+    /* CRLF and surrounding blanks were accepted before the migration; keep them. */
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/crlf.conf",
+               "  # comment\r\n"
+               "description = CRLF\r\n"
+               "exec = /bin/crlf\r\n"
+               "arg = one\r\n");
+    check(service_load(&table, AVAILABLE, ENABLED) == 1,
+          "a CRLF unit loads");
+    index = service_find(&table, "crlf");
+    check(index >= 0 && table.services[index].config_error == 0 &&
+              table.errors == 0,
+          "a CRLF unit is valid");
+    check(index >= 0 && strcmp(table.services[index].description, "CRLF") == 0 &&
+              table.services[index].arg_count == 1 &&
+              strcmp(table.services[index].args[0], "one") == 0,
+          "CRLF values lose the trailing CR");
+}
+
 static void test_missing_directories(void)
 {
     struct service_table table;
@@ -302,6 +351,7 @@ int main(void)
     test_valid_units();
     test_disabled_and_invalid();
     test_interactive_console();
+    test_unit_diagnostics();
     test_missing_directories();
     test_state_names();
     clear_tree();
