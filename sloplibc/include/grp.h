@@ -5,7 +5,8 @@
 
 /*
  * Group database entry (POSIX grp.h). The pointers refer to static storage that the
- * next lookup overwrites; Slopinux is single-threaded (D-045).
+ * next group lookup overwrites; a passwd or shadow lookup does not invalidate them.
+ * Slopinux is single-threaded (D-013).
  */
 struct group {
     char *gr_name;
@@ -17,8 +18,9 @@ struct group {
 /*
  * Look up an entry in /etc/group. Returns a pointer to static storage, or NULL with
  * errno set: ENOENT for no match or a missing file, EINVAL for a malformed entry,
- * EOVERFLOW for an over-long line, E2BIG for an over-large database, or the error
- * from open/read. At most 256 members are accepted per entry.
+ * EOVERFLOW for an over-long line, E2BIG for an over-large database or group list,
+ * ENOMEM, EISDIR for a directory, or the error from open/read/close. At most 256
+ * members are accepted per entry.
  */
 struct group *getgrnam(const char *name);
 struct group *getgrgid(gid_t gid);

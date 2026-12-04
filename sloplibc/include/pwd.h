@@ -5,7 +5,8 @@
 
 /*
  * Password database entry (POSIX pwd.h). The pointers refer to static storage that
- * the next lookup overwrites; Slopinux is single-threaded (D-045).
+ * the next passwd lookup overwrites; a group or shadow lookup does not invalidate
+ * them. Slopinux is single-threaded (D-013).
  */
 struct passwd {
     char *pw_name;
@@ -20,8 +21,8 @@ struct passwd {
 /*
  * Look up an entry in /etc/passwd. Returns a pointer to static storage, or NULL with
  * errno set: ENOENT for no match or a missing file, EINVAL for a malformed entry,
- * EOVERFLOW for an over-long line, E2BIG for an over-large database, or the error
- * from open/read.
+ * EOVERFLOW for an over-long line, E2BIG for an over-large database, ENOMEM,
+ * EISDIR for a directory, or the error from open/read/close.
  */
 struct passwd *getpwnam(const char *name);
 struct passwd *getpwuid(uid_t uid);

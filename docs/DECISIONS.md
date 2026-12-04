@@ -1538,20 +1538,23 @@ one and mark the old one `Superseded by D-NNN`.
   - PBKDF2-HMAC-SHA256 format: `$pbkdf2-sha256$<iterations>$<salt-hex>$<hash-hex>`,
     16-byte salt from `getrandom`, 32-byte derived key, 600,000 iterations, lowercase
     hex, constant-time comparison, and a maximum accepted iteration count of
-    10,000,000 to bound a hostile shadow file. Vectors: FIPS 180-4/NIST CAVP for
-    SHA-256, RFC 4231 for HMAC-SHA256, NIST CAVP for PBKDF2-HMAC-SHA256. A malformed or
-    oversized field fails the login closed.
+    10,000,000 to bound a hostile shadow file. Vectors: NIST CAVP SHA-256 vectors (the
+    FIPS 180-4 algorithm), RFC 4231 for HMAC-SHA256, NIST CAVP for PBKDF2-HMAC-SHA256.
+    A malformed or oversized field fails the login closed.
   - Privilege model: `getty` and `login` run as root from slopinit's console unit and
     exec the user's shell after `setgroups`/`setgid`/`setuid`. `slopuser` is root-only.
     `passwd` is the only setuid-root binary (mode 4755): it uses the real uid, verifies
     the old password for non-root, refuses symlinked/hard-linked or unsafe shadow files,
     writes a temporary file in `/etc`, `fsync`s and renames it, drops privileges and
     never runs an external command. A shadow password field starting with `!` or `*`
-    locks the account; `slopuser lock`/`unlock` set and clear it. This setuid exception
-    is reviewed as part of #5b and its threat model is recorded there.
+    locks the account; `slopuser lock`/`unlock` set and clear it. Login writes failed
+    attempts to PID 1's root-only ingest socket before dropping privileges. This setuid
+    exception is reviewed as part of #5b and its threat model is recorded there.
   - The real root image boots slopinit from ext4 on virtio (not the #1 probe), so `/etc`
     and `/var` persist. The initramfs remains the default development image until #9
-    wires the root image and its tests.
+    wires the root image and its tests. Base accounts baked into the image use fixed test
+    salts so the image stays byte-reproducible; users created at runtime are test state,
+    not build output.
   - Stage 3 follow-ups move into Stage 6 #8: readiness notification, `slopctl reload`
     and `enable --now`. Socket activation, targets and cgroups remain deferred.
   - The D-019 sentence "on-disk persistence waits for a writable disk image (Stage 9)"
@@ -1573,3 +1576,38 @@ one and mark the old one `Superseded by D-NNN`.
   slopcrypto work starts from a tested hash/HMAC/KDF core. The journal stays volatile
   until #7. `passwd` needs a security review and a setuid-mode test before it ships;
   `login` and `slopuser` never become setuid.
+
+## D-047 — Identity database parser limits and lifetime
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #2a). D-046, the persistence
+  decision, lands in the parallel PR #44; the numbers are global and #44 merges first.
+- **Problem:** `/etc/passwd`, `/etc/group` and `/etc/shadow` are external input to a
+  privileged login path. The parser needs explicit bounds, a failure policy and a
+  lifetime contract that callers (#3 `slopuser`, #4 service users, #5b login) can rely
+  on.
+- **Choices:**
+  - One file is at most 1 MiB, one line at most 4 KiB, one group entry at most 256
+    members, and `initgroups` will accept at most 256 groups. Exceeding a bound fails
+    with `E2BIG` (file/groups) or `EOVERFLOW` (line).
+  - Every line must have exactly the expected field count. Names are 1–256 bytes of
+    letters, digits, `.`, `_` or `-`, not starting with `.` or `-` and not `.`/`..`.
+    UIDs/GIDs are 0..4294967294 (the reserved `(uid_t)-1` is rejected). Home and shell
+    fields are empty or absolute, without control bytes or `..` components. Shadow day
+    fields are empty or `-1`, or 0..2147483647.
+  - A malformed entry anywhere in a file fails the whole lookup with `EINVAL`; it is
+    never skipped. A missing file or entry is `ENOENT`. The loader follows a symlink
+    but requires the opened file to be regular, so a FIFO or device cannot block it.
+  - `passwd`, `group` and `shadow` each have their own static buffer: a lookup in one
+    database does not invalidate a result from another. The next lookup in the same
+    database does. The process is single-threaded (D-013). A lookup name may point into
+    any of these buffers; the lookup copies the name before replacing its buffer.
+  - Privileged callers (`slopuser`, `login`, `passwd`) must still check ownership, mode
+    and hard-link count of the opened file; the parser checks type, not trust.
+- **Why:** a bounded, fail-closed parser cannot be turned into an out-of-bounds read or
+  a silent identity change by a malformed database. Separate buffers match the natural
+  `getpwnam` then `getspnam` flow and POSIX expectations, while the documented
+  same-database invalidation keeps the implementation small.
+- **Consequences:** read-only/`ENOSPC` failure paths belong to the writers (#3); the
+  parser is read-only. The identity API is not thread-safe, consistent with the rest of
+  sloplibc. The 1 MiB/4 KiB/256 limits are documented here and in the headers; raising
+  one needs a new entry.

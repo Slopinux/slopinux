@@ -9,8 +9,9 @@
 /*
  * Path-taking variants used by the libc tests. The public getpwnam/getpwuid and
  * getgrnam/getgrgid functions call these with /etc/passwd and /etc/group; getspnam
- * uses /etc/shadow. The returned pointers are static and are invalidated by the next
- * lookup, exactly like the public functions.
+ * uses /etc/shadow. Each database has its own static buffer, so a result is
+ * invalidated by the next lookup in the same database, not by a lookup in another
+ * one. A name may point into any of those buffers; the lookup copies it first.
  */
 struct passwd *slop_getpwnam_file(const char *path, const char *name);
 struct passwd *slop_getpwuid_file(const char *path, uid_t uid);
