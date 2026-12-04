@@ -210,6 +210,24 @@ static void test_mknod(void)
     expect(unlink(FS_NODE) == 0, "unlink removes the device node");
 }
 
+/*
+ * mknod(2) takes a 32-bit device number. One that needs more bits (major above
+ * 4095) must fail with EINVAL before the call, not be cut down to a different
+ * device. This runs unprivileged: the check comes before any permission check.
+ */
+static void test_mknod_wide_device(void)
+{
+    struct stat st;
+
+    (void)unlink(FS_NODE);
+    errno = 0;
+    expect(mknod(FS_NODE, S_IFCHR | 0600, makedev(4096, 3)) == -1,
+           "mknod rejects a device number wider than 32 bits");
+    expect(errno == EINVAL, "mknod reports EINVAL for a wide device number");
+    expect(lstat(FS_NODE, &st) != 0, "mknod creates no node for a wide device number");
+    (void)unlink(FS_NODE);
+}
+
 static void test_directory_listing(void)
 {
     DIR *dir;
@@ -412,6 +430,7 @@ void test_filesystem(void)
     test_umask();
     test_symlinks();
     test_mknod();
+    test_mknod_wide_device();
     test_directory_listing();
     sync();
 }

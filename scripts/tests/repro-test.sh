@@ -41,7 +41,8 @@ if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
-        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs slopsh-ubsan >"$log1" 2>&1; then
+        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs slopsh-ubsan \
+        stage6-disk-image >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
 if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
@@ -49,7 +50,8 @@ if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
-        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs slopsh-ubsan >"$log2" 2>&1; then
+        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs slopsh-ubsan \
+        stage6-disk-image >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
@@ -92,6 +94,8 @@ compare_pair "slopinit-test" "$B1/bin/slopinit-test" "$B2/bin/slopinit-test"
 compare_pair "slopbox" "$B1/bin/slopbox" "$B2/bin/slopbox"
 compare_pair "slopsh" "$B1/bin/slopsh" "$B2/bin/slopsh"
 compare_pair "slopsh-ubsan" "$B1/bin/slopsh-ubsan" "$B2/bin/slopsh-ubsan"
+compare_pair "stage6-disk-test" "$B1/bin/stage6-disk-test" "$B2/bin/stage6-disk-test"
+compare_pair "stage6 disk image" "$B1/stage6-disk.img" "$B2/stage6-disk.img"
 compare_pair "slopsh-fault-test-ubsan" "$B1/bin/slopsh-fault-test-ubsan" "$B2/bin/slopsh-fault-test-ubsan"
 compare_pair "slopinit initramfs" \
     "$B1/slopinit-initramfs.cpio" "$B2/slopinit-initramfs.cpio"
@@ -116,7 +120,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries, slopbox, slopsh and all nine initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries, slopbox, slopsh, stage6-disk-test, the Stage 6 disk image and all nine initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

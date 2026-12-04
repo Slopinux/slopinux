@@ -296,7 +296,7 @@ as the accepted route.
 
 | # | Item | State |
 |---|---|---|
-| 1 | Persistence spike: prove that an ext4 root filesystem on a virtio disk boots and survives a restart with the host kernel, or record why persistence moves to Stage 10 (D-045, D-046) | in progress 2026-12-04 (PR #44) |
+| 1 | Persistence spike: prove that an ext4 root filesystem on a virtio disk boots and survives a restart with the host kernel, or record why persistence moves to Stage 10 (D-045, D-046) | done 2026-12-04 (PR #44) |
 | 2 | User and group database in sloplibc. **2a:** `getpwnam`/`getpwuid`/`getgrnam`/`getgrgid`/`getspnam`, bounded `/etc/passwd`, `/etc/group` and `/etc/shadow` parsers, path-taking test hooks. **2b:** `setuid`/`setgid`/`seteuid`/`setegid`/`setreuid`/`setregid`/`setresuid`/`setresgid`, `getgroups`/`setgroups`/`initgroups`, `ioctl`/`isatty`. Host and QEMU tests plus the generated userdb fuzz suite. Slopsh's existing `~NAME` parser is explicitly not migrated here (Stage 7 cleanup) | done 2026-12-04 (2a, 2b and the #2c userdb fuzz suite) |
 | 3 | `slopuser` tool: add, delete and modify users and groups, lock/unlock an account, and a root-only password-set subcommand; atomic file replacement, `fsync`/`fdatasync`, a lock (`flock` or `F_SETLK`), correct modes and error paths including lock contention, `ENOSPC`, read-only `/etc` and partial writes. The setuid `passwd` session tool is #5b | planned |
 | 4 | Per-service users: `user`/`group` unit keys; `setgroups`/`setgid`/`setuid` before `exec`; `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry; a missing user or a failed privilege drop fails the unit without ending PID 1; QEMU tests | planned |

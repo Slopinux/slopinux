@@ -1577,6 +1577,44 @@ one and mark the old one `Superseded by D-NNN`.
   until #7. `passwd` needs a security review and a setuid-mode test before it ships;
   `login` and `slopuser` never become setuid.
 
+## D-046 — Stage 6 persistence uses an ext4 root on a virtio disk
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #1).
+- **Problem:** Stage 6 needs persistent `/etc` and `/var`, but every image so far is an
+  uncompressed initramfs in RAM. The host kernel's filesystem and block-driver support
+  was not verified, and a fork of the filesystem code would be a large, risky component.
+- **Choices:**
+  - Use the kernel's ext4 driver on a virtio-blk disk. Slopinux does not implement a
+    filesystem; the kernel is the only pre-existing runtime component and already owns
+    that interface.
+  - Build the image at build time with `mke2fs` (e2fsprogs) inside `fakeroot`, so the
+    build does not need root. The image carries a fixed UUID and directory hash seed and
+    is built with `SOURCE_DATE_EPOCH=0`; two builds are byte-identical.
+  - The probe image contains `/init` (the test), an empty `/persist` and a real
+    `/dev/console` node. QEMU boots it with
+    `root=/dev/vda rw rootfstype=ext4 rootwait init=/init console=ttyS0`.
+  - The first boot writes `/persist/marker` and syncs before `reboot(2)`; the second
+    boot verifies the exact bytes. Both boots must print their phase line, power down
+    without a panic, and leave the marker intact.
+- **Why:** the host kernel has `CONFIG_EXT4_FS=y`, `CONFIG_VIRTIO_BLK=y` and
+  `CONFIG_VIRTIO_PCI=y`, so no modules or project kernel are needed. Using the kernel
+  driver keeps Slopinux code small and the on-disk format standard. `mke2fs` and
+  `fakeroot` are build-time tools only; the ELF audit still proves that no host code
+  enters a runtime binary.
+- **Evidence:** `make run-test-stage6-disk KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`
+  PASS 2026-12-04, report
+  `build/reports/stage6-disk-20261204T212955Z-1124686.txt`; phase 1 wrote the marker,
+  phase 2 verified it, both boots powered down with no panic. The reported image SHA-256
+  is `5b76c597b29c32a5efef6d283f42c882d47420704235b7611219134314047f4b`; QEMU 11.1.4 and
+  mke2fs 1.47.4. `repro-check` builds the probe binary and the image twice and compares
+  both byte for byte.
+- **Consequences:** `mke2fs`, `fakeroot`, `truncate`, `awk` and `sha256sum` join
+  `docs/DEPENDENCIES.md` as build-time tools. The probe image is 64 MiB and has no
+  journal; the real root image for users and the journal will be larger and will be
+  built by the same script in a later Stage 6 item. The disk image is part of
+  `repro-check`; the initramfs remains the development/test image until the disk root
+  carries slopinit and the tools.
+
 ## D-047 — Identity database parser limits and lifetime
 
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #2a). D-046, the persistence
