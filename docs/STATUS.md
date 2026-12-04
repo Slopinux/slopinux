@@ -235,6 +235,13 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Known issues
 
+- PR #42 review (2026-12-04, `0f65339`, merged as `0836b8b`): a dangling or
+  unreadable `.slopsh.conf` symbolic link is still ignored silently: `open()`
+  reports `ENOENT` for a broken link and the new `errno` check treats it as
+  missing, while a link to an unreadable file reaches the generic read-error
+  branch. The editor otherwise shows and edits soft-hyphen and Cyrillic
+  combining code points as escapes, and flushes an interrupted UTF-8 keystroke
+  before the next key. Reported in the PR review comment.
 - All Stage 2 work items (#1–#8) are done. On 2026-12-03 the owner accepted the printf
   exclusions (`%n`, wide characters, `L`; D-015) for now and set the maths scope (D-018).
 - The D-018 maths functions favour accuracy and simplicity over speed: about 0.6 µs
