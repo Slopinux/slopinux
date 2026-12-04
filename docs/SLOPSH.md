@@ -1200,3 +1200,13 @@ runs a command with Up, alongside the existing multiline and job-control cases.
 The 2026-12-04 host benchmark (warm median of 60): 162,072-byte ELF, 0.206 ms
 startup, 0.416 ms for one Slopbox command, 2.417 ms for the 1,000-line script,
 12.757 ms for the 4.25 MB `cat | wc` pipeline, and 204 KiB RSS.
+
+### UBSan build and generated lexer/parser inputs (Stage 5 #10, D-041)
+
+`make slopsh-ubsan` builds and audits the UBSan trap shell and its matching
+fault-injection binary. `make slopsh-test-ubsan` ran all 149 host tests against
+them. `make slopsh-fuzz` fed the syntax-only stdin path 12,288 generated inputs
+(12,122 distinct, seed `0x5a10`) in 5.08 seconds on 2026-12-04, including 1,024
+known-valid and 1,024 known-incomplete grammar cases. No crashes, traps or
+timeouts occurred. Both test targets are part of `make check`. See
+[TESTING.md](TESTING.md#running-tests) for the time limits and failure reports.

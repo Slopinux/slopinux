@@ -87,6 +87,17 @@ dependency order),
   command/path completion and the `TERM=dumb` fallback (D-040).
   A separately audited host shell uses linker wrappers to inject script-close,
   backup-close and stderr-restoration failures. It is not in the boot image.
+- `make slopsh-ubsan` — build and audit Slopsh and its fault-injection variant
+  with `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` and
+  instrumented sloplibc. `make slopsh-test-ubsan` reruns the whole host suite
+  against those binaries (part of `make check`).
+- `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
+  to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
+  valid and deliberately incomplete grammar, and truncated and mutated
+  commands exercise the lexer and parser without running the input. The test
+  requires at least 10,000 distinct inputs and enforces 2 seconds per input
+  and 90 seconds overall. The report lists the seed, counts and run time;
+  failures include the case number and literal input bytes (D-041).
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,

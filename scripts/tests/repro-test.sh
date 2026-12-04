@@ -41,7 +41,7 @@ if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
-        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs >"$log1" 2>&1; then
+        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs slopsh-ubsan >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
 if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
@@ -49,7 +49,7 @@ if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
         slopinit-test slopinit-selftest slopinit-test-service \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
-        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs >"$log2" 2>&1; then
+        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs slopsh-ubsan >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
@@ -91,6 +91,8 @@ compare_pair "slopinit-test-service" \
 compare_pair "slopinit-test" "$B1/bin/slopinit-test" "$B2/bin/slopinit-test"
 compare_pair "slopbox" "$B1/bin/slopbox" "$B2/bin/slopbox"
 compare_pair "slopsh" "$B1/bin/slopsh" "$B2/bin/slopsh"
+compare_pair "slopsh-ubsan" "$B1/bin/slopsh-ubsan" "$B2/bin/slopsh-ubsan"
+compare_pair "slopsh-fault-test-ubsan" "$B1/bin/slopsh-fault-test-ubsan" "$B2/bin/slopsh-fault-test-ubsan"
 compare_pair "slopinit initramfs" \
     "$B1/slopinit-initramfs.cpio" "$B2/slopinit-initramfs.cpio"
 compare_pair "slopinit reboot initramfs" \
