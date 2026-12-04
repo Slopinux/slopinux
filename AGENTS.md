@@ -41,15 +41,16 @@ Never rely on memory of earlier sessions or other agents. The repository is the 
 - Forbidden: glibc, musl, newlib, dietlibc, bionic, BusyBox, toybox, coreutils, bash or any
   existing shell, systemd/OpenRC/runit, readline, OpenSSL/any existing crypto library,
   existing package managers, any third-party runtime library or framework.
-- C: compile freestanding and link with `-nostdlib`. **libgcc / compiler-rt are not linked**;
-  helpers the compiler needs (`memcpy`, `memset`, `memmove`, `memcmp`, …) are provided by Slopinux.
-- Rust: `#![no_std]`, `panic = "abort"`. Only the toolchain's `core` (and `alloc`, once
-  Slopinux provides an allocator) may be used. **No crates.io dependencies in runtime code.**
-- **Compiler flags prove nothing on their own.** `-ffreestanding`/`-nostdlib` do not
-  guarantee independence: compilers silently add CRT objects (`crt1.o`, `crti.o`,
-  `crtbegin.o`), libgcc/compiler-rt helpers, stack-protector and PIE defaults, and calls to
-  `memcpy` & co. Startup code (`_start`) is original Slopinux code; link with
-  `-nostdlib -nostartfiles -nodefaultlibs` spelled out explicitly.
+- Rust: `#![no_std]`, `panic = "abort"`. Only the toolchain's `core` and `alloc` (with
+  the `compiler_builtins` they are built on) may be used; Slopinux provides the
+  allocator and the panic handler. **No crates.io dependencies in runtime code.**
+- **libgcc / compiler-rt, `std` and the C library are not linked**; helpers the compiler
+  needs (`memcpy`, `memset`, `memmove`, `memcmp`, …) are provided by Slopinux.
+- **Compiler flags prove nothing on their own.** `no_std`/`-nostdlib` do not
+  guarantee independence: compilers and linker drivers silently add CRT objects
+  (`crt1.o`, `crti.o`, `crtbegin.o`), libgcc/compiler-rt helpers, `std`, PIE defaults and
+  calls to `memcpy` & co. Startup code (`_start`) is original Slopinux code; the linker
+  is called directly with `-static -nostdlib` (D-040).
 - Every runtime binary is a static x86_64 ELF with no `PT_INTERP` and no `DT_NEEDED`, and
   **must pass the automated ELF audit** (`scripts/`, built in Stage 0) or the build fails.
   The audit rejects any unapproved external dependency (see `docs/ARCHITECTURE.md` §4.1).
@@ -70,13 +71,12 @@ an ignored directory).
 
 ## 4. Language choice
 
-- **C is the default** (C17, freestanding).
-- **Rust where it clearly makes more sense**: mainly code that parses untrusted or complex
-  input (package archives, network protocols, crypto, config formats) or has intricate
-  ownership/state. Choosing Rust for a component requires an entry in `docs/DECISIONS.md`
-  saying why.
-- How Rust and C code interoperate (shared sloplibc via FFI vs. separate syscall layer) is
-  decided when the first Rust component is started, and recorded in DECISIONS.md.
+- **Everything is Rust** (edition 2021, `no_std`), since the owner's decision D-040:
+  the runtime, the test programs and every new component. sloplibc is the one crate
+  all of them use; there is no C or assembly source in the tree.
+- Build and test scripts stay in POSIX sh and Python (build-time tools, §3).
+- Adding another language for a component requires an entry in `docs/DECISIONS.md`
+  saying why, and the owner's approval.
 
 ## 5. Honesty and quality
 
@@ -132,15 +132,21 @@ an ignored directory).
 
 - One component per top-level directory (`sloplibc/`, `slopbox/`, `slopinit/`, …).
   Small, focused source files; never one giant file.
-- C: `-std=c17 -Wall -Wextra -Werror`, no implicit declarations, no VLAs.
+- Rust: warnings are errors, Clippy is clean on every crate (`make analyze`), no
+  blanket `allow`. `unsafe` only at the kernel boundary or for raw memory, each block
+  with a `SAFETY` comment; no `static mut` (use `sloplibc::global::Global`).
+  Overflow checks are on in every build: arithmetic on untrusted values is checked,
+  saturating or wrapping on purpose. A panic is a bug, never input handling; PID 1 and
+  daemons must have no panic reachable from input.
   Check every syscall result. Validate all external input (argv, files, network, env).
-- Errors from the syscall layer are returned as negative errno values; components follow
-  the conventions in the SSI section of `docs/ARCHITECTURE.md`.
+- Errors from the syscall layer are returned as `Result<T, Errno>`; paths and strings
+  are byte slices. Components follow the conventions in the SSI section of
+  `docs/ARCHITECTURE.md`.
 - Every component has tests under `tests/` or its own `tests/` subdirectory, run by `make check`.
 - **Keep it simple.** Prefer the smallest design that meets the requirement; no speculative
   abstraction layers, plugin systems or configurability nobody asked for.
 - Builds must be reproducible where reasonably possible: no timestamps, absolute host paths
-  or random values baked into outputs (`-ffile-prefix-map`, fixed cpio mtimes, sorted inputs).
+  or random values baked into outputs (`--remap-path-prefix`, fixed cpio mtimes, sorted inputs).
 
 ## 8a. Security
 
