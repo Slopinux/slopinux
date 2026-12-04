@@ -64,7 +64,7 @@ and honest about what works.
 | sloppkg | Package manager | `.slpkg` format, metadata, versions, dependencies, manifests, repositories, building |
 | slopcrypto | Crypto | SHA-256/HMAC/PBKDF2 for login in Stage 6 #5a; signatures (e.g. Ed25519), kernel randomness (`getrandom`) and package verification in Stage 8 |
 | slopnet | Networking tools | Uses kernel interfaces (netlink, sockets) |
-| slopuser | Users, groups and login | `slopuser`, `getty`, `login`, `passwd`; Stage 6 |
+| slopuser | Users, groups and login | `slopuser` account tool (Stage 6 #3); `getty`, `login`, `passwd` in #5b |
 | Later | slopservice, slopconf, slopinstaller, slopupdate, sloptest | Only after the core is working |
 
 Network package downloads over TLS would need an original TLS implementation; this is a

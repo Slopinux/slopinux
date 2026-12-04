@@ -288,7 +288,9 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
-     $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT)
+     $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+     $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
+     $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT)
 
 # ---------------------------------------------------------------------------
 # sloplibc
