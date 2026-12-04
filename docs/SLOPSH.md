@@ -409,7 +409,8 @@ exec /bin/server            # replace the shell
     status 2.
 - **`exec [--] [COMMAND [ARGUMENT...]]`** (a special builtin). Without a command,
   its redirections stay in effect in the shell (`exec 3>file`, `exec >log`,
-  `exec 3>&-`) and its prefix assignments stay set, like `x=1 :`. With one, the
+  `exec 3>&-`) and its prefix assignments stay set, like `x=1 :`; if one of the
+  redirections fails, the earlier ones are undone (all or nothing). With one, the
   program found through `PATH` (functions and builtins are not looked up)
   replaces the shell: the redirections and the prefix assignments, exported,
   apply to it; EXIT traps do not run; ignored signals stay ignored, and the

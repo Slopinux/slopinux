@@ -307,6 +307,7 @@ int sh_dup(int from, int to);
 int sh_save_fds(const struct sh_redirect *redirects, size_t count,
                 struct sh_saved_fd saved[SH_FD_MAX + 1]);
 enum sh_fd_restore sh_restore_fds(const struct sh_saved_fd saved[SH_FD_MAX + 1]);
+void sh_discard_fds(const struct sh_saved_fd saved[SH_FD_MAX + 1]);
 int sh_apply_redirect(const struct sh_redirect *redirect, const char *operand,
                       size_t length);
 int sh_is_terminal(int fd);
