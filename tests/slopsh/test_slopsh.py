@@ -1833,7 +1833,7 @@ false && true; { false && true; }; for i in 1; do false && true; done; printf ' 
                 self.command(f"set -e; {text}; printf after", status=1, output=b"",
                              diagnostic=b"slopsh: redirect fd")
         # ... but a redirection that fails inside the body, where -e is ignored, does not.
-        self.command("set -e; { true </missing || true; }; printf after", output=b"after",
+        self.command("set -e; { true <missing || true; }; printf after", output=b"after",
                      diagnostic=b"redirect fd 0 (missing)")
         # A background list's status does not count; inside it, -e applies.
         self.command("set -e; { false; printf no; } & wait $!; printf '%s' $?", status=1)
