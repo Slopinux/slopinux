@@ -167,6 +167,18 @@ static void test_pbkdf2(void)
         }
     }
 
+    {
+        unsigned char expected[32];
+
+        if (slop_pbkdf2_sha256((const unsigned char *)"p", 1, NULL, 0, 1, out, 32) != 0 ||
+            from_hex("33ee376e334d942f9cfcd86c697c146e8274e33627c6d015ad283e2fbe04ac37",
+                     expected, sizeof expected) != 32 ||
+            memcmp(out, expected, 32) != 0) {
+            fprintf(stderr, "slopcrypto-test: FAIL: PBKDF2 empty salt\n");
+            failures++;
+        }
+    }
+
     errno = 0;
     if (slop_pbkdf2_sha256((const unsigned char *)"p", 1,
                            (const unsigned char *)"s", 1, 0, out, 32) != -1 ||
