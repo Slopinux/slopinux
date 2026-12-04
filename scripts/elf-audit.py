@@ -53,11 +53,6 @@ RELOCATION_PREFIXES = (".rel.", ".rela.", ".relr.")
 
 FOREIGN_STRINGS = (b"ld-linux", b"ld-musl", b"libc.so")
 
-# GNU ld prints one "LOAD <path>" line per input object or archive, with the path
-# running to the end of the line. These lines are authoritative and unambiguous: unlike
-# section or archive-member lines, a path may contain spaces. Linker scripts, response
-# files and version scripts never get a LOAD line; they are build-time inputs outside
-# this check (ARCHITECTURE.md §4.1). A map without LOAD lines cannot be audited.
 # The Rust language runtime a Slopinux binary may link (D-003, D-033): the toolchain's
 # prebuilt core, alloc and compiler_builtins, and nothing else from its library
 # directory (std, libc, panic_unwind and the rest stay foreign). The directory is
@@ -69,6 +64,11 @@ RUST_RUNTIME_RE = re.compile(r"^lib(core|alloc|compiler_builtins)-[0-9a-f]+\.rli
 # check 7 proves that from the linker map.
 COMPILER_HELPERS = ("memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen")
 
+# GNU ld prints one "LOAD <path>" line per input object or archive, with the path
+# running to the end of the line. These lines are authoritative and unambiguous: unlike
+# section or archive-member lines, a path may contain spaces. Linker scripts, response
+# files and version scripts never get a LOAD line; they are build-time inputs outside
+# this check (ARCHITECTURE.md §4.1). A map without LOAD lines cannot be audited.
 LOAD_LINE_RE = re.compile(r"^\s*LOAD(?:\s+(.*?))?\s*$")
 LOAD_LIKE_RE = re.compile(r"^\s*LOAD\b")
 MAX_FINDINGS_PER_CHECK = 10
@@ -314,28 +314,30 @@ SYMBOL_LIKE_RE = re.compile(r"^\s*\d+:\s")
 
 
 def parse_symbol_line(line):
-    """Parse one `readelf -sW` symbol line into (name, ndx, defined).
+    """Parse one `readelf -sW` symbol line into (name, ndx, defined, value).
 
     Raises RuntimeError when a symbol-like line does not parse, so the audit fails
     closed instead of silently skipping a symbol. readelf prints sizes of 100000 bytes
-    and more in hex, so both decimal and 0x forms are accepted.
+    and more in hex, so both decimal and 0x forms are accepted; the value is always
+    hexadecimal.
     """
     match = SYMBOL_LINE_RE.match(line)
     if not match:
         raise RuntimeError(f"cannot parse readelf symbol line: {line.strip()}")
     try:
+        value = int(match.group(1), 16)
         int(match.group(2), 0)
     except ValueError as exc:
         raise RuntimeError(
-            f"cannot parse symbol size in readelf line: {line.strip()}"
+            f"cannot parse symbol value or size in readelf line: {line.strip()}"
         ) from exc
     ndx = match.group(6)
     name = (match.group(7) or "").strip().split("@", 1)[0]
-    return name, ndx, ndx != "UND"
+    return name, ndx, ndx != "UND", value
 
 
 def read_symbols(ctx):
-    """Return [(name, ndx, defined)] for every symbol in the symbol tables."""
+    """Return [(name, ndx, defined, value)] for every symbol in the symbol tables."""
     if "symbols" in ctx:
         return ctx["symbols"]
     text = run_readelf("-sW", str(ctx["binary"]))
@@ -344,14 +346,13 @@ def read_symbols(ctx):
     for line in text.splitlines():
         if not SYMBOL_LIKE_RE.match(line):
             continue
-        name, ndx, defined = parse_symbol_line(line)
-        if not name:
+        symbol = parse_symbol_line(line)
+        if not symbol[0]:
             continue
-        key = (name, ndx)
-        if key in seen:
+        if symbol in seen:
             continue
-        seen.add(key)
-        symbols.append((name, ndx, defined))
+        seen.add(symbol)
+        symbols.append(symbol)
     ctx["symbols"] = symbols
     return symbols
 
@@ -364,7 +365,7 @@ def check_symbols(ctx):
         return [("E_ELF", str(exc))]
     return [
         ("E_UNDEFINED", f"undefined symbol {name}")
-        for name, _, defined in symbols
+        for name, _, defined, _ in symbols
         if not defined
     ]
 
@@ -384,7 +385,7 @@ def check_foreign(ctx):
         return [("E_ELF", str(exc))]
 
     if not ctx.get("map_ok", False):
-        for name, _, defined in symbols:
+        for name, _, defined, _ in symbols:
             if defined and FOREIGN_SYMBOL_RE.match(name):
                 findings.append((
                     "E_FOREIGN_SYMBOL",
@@ -414,74 +415,101 @@ def check_strings(ctx):
 
 
 MAP_ADDRESS = r"0x[0-9a-fA-F]+"
-# An input section with its address, size and the object it came from. GNU ld puts a
-# long section name on a line of its own and continues on the next line.
+# The memory map part of a GNU ld map lists every input section that went into the
+# output, followed by the symbols of the linker's global table (global, weak and
+# hidden ones; never file-local ones) that the section defines:
+#
+#      .text.memset   0x0000000000401ca0        0xe build/lib/libsloplibc.rlib(a.o)
+#                     0x0000000000401ca0                memset
+#
+# The file runs to the end of the line (it may contain spaces) and has the form
+# `archive(member)` for an archive member. A section name of 14 characters or more
+# stands on a line of its own and the entry continues on the next line (checked
+# against GNU ld 2.47). Wildcard patterns of the linker script (` *(.text .text.*)`)
+# and padding (` *fill*`) start with `*` and are not input sections.
+MAP_SECTION_NAME = r"[^\s*()][^\s()]*"
 MAP_SECTION_RE = re.compile(
-    rf"^ (?:\S+)?\s+{MAP_ADDRESS}\s+{MAP_ADDRESS}\s+(\S.*?)\s*$"
+    rf"^ {MAP_SECTION_NAME}\s+{MAP_ADDRESS}\s+{MAP_ADDRESS}\s+(\S.*?)\s*$"
 )
-# A symbol defined in the input section above: an address and a name, nothing else.
-MAP_SYMBOL_RE = re.compile(rf"^\s+{MAP_ADDRESS}\s+([A-Za-z_.$][\w.$]*)\s*$")
-ARCHIVE_MEMBER_RE = re.compile(r"^(.*)\(([^()]*)\)$")
+MAP_SECTION_NAME_RE = re.compile(rf"^ {MAP_SECTION_NAME}\s*$")
+MAP_SECTION_REST_RE = re.compile(rf"^\s+{MAP_ADDRESS}\s+{MAP_ADDRESS}\s+(\S.*?)\s*$")
+# A symbol defined in the input section above: an address and one name, nothing else.
+MAP_SYMBOL_RE = re.compile(rf"^\s+({MAP_ADDRESS})\s+(\S+)\s*$")
+# Printed between a section line and its symbols when the linker shrank the section.
+MAP_RELAX_RE = re.compile(rf"^\s+{MAP_ADDRESS} \(size before relaxing\)\s*$")
+# A member name never contains a slash; a path that merely ends in parentheses is
+# taken whole, so that it cannot hide where the file really is.
+ARCHIVE_MEMBER_RE = re.compile(r"^(.*)\(([^()/]*)\)$")
+MEMORY_MAP_HEADING = "Linker script and memory map"
 
 
 def read_helper_origins(text):
-    """Return {helper name: [input file, ...]} from the memory map part of a linker map.
+    """Return {helper name: [(address, input file or None), ...]} from a linker map.
 
-    Each defined symbol is listed under the input section that contains it; the
-    section line names the object file, or `archive(member)` for an archive. Only the
-    names in COMPILER_HELPERS are collected.
+    Each symbol is listed directly under the input section that defines it, and the
+    section line names the object file, or `archive(member)` for an archive. A symbol
+    line counts only while it follows such a section line without interruption: any
+    line the parser does not recognise ends the section, so a symbol can never be
+    credited to an earlier section by mistake. A helper listed outside any input
+    section is recorded with the file None. Only the names in COMPILER_HELPERS are
+    collected, and only from the memory map (not from the discarded sections).
     """
     origins = {}
-    current = None
+    current = None      # file of the input section whose symbols are being listed
+    name_line = False   # the previous line was the name line of a two-line entry
     in_memory_map = False
     for line in text.splitlines():
         if not in_memory_map:
-            in_memory_map = line.startswith("Linker script and memory map")
+            in_memory_map = line.startswith(MEMORY_MAP_HEADING)
             continue
+        after_name_line, name_line = name_line, False
         section = MAP_SECTION_RE.match(line)
+        if section is None and after_name_line:
+            section = MAP_SECTION_REST_RE.match(line)
         if section:
             current = section.group(1)
             continue
+        if MAP_SECTION_NAME_RE.match(line):
+            current = None
+            name_line = True
+            continue
+        if current is not None and MAP_RELAX_RE.match(line):
+            continue
         symbol = MAP_SYMBOL_RE.match(line)
-        if symbol and current is not None and symbol.group(1) in COMPILER_HELPERS:
-            origins.setdefault(symbol.group(1), [])
-            if current not in origins[symbol.group(1)]:
-                origins[symbol.group(1)].append(current)
+        if symbol:
+            if symbol.group(2) in COMPILER_HELPERS:
+                entry = (int(symbol.group(1), 16), current)
+                entries = origins.setdefault(symbol.group(2), [])
+                if entry not in entries:
+                    entries.append(entry)
+            continue
+        current = None
     return origins
 
 
-def check_helpers(ctx):
-    """Check 7: the compiler's memory helpers are Slopinux code.
+def helper_findings(definitions, text):
+    """Findings of check 7, given the helper definitions of a binary and its map.
 
-    Every helper the binary defines must be attributed by the linker map to an input
-    under build/. A helper taken from the toolchain's libraries, or one the map does
-    not account for, is a finding.
+    `definitions` holds one (name, address) pair for every symbol of the binary that
+    defines a helper, whatever its binding. Two rules, both needed:
+
+    - every helper the memory map lists must come from an input under build/, whether
+      or not the binary's symbol table still names it;
+    - every helper definition in the symbol table must be listed by the map at the
+      same address. A file-local symbol (which the map never lists) or an absolute
+      one set by the linker script is therefore reported, and so is a second,
+      unlisted copy beside one that the map does attribute to build/.
     """
-    try:
-        symbols = read_symbols(ctx)
-    except RuntimeError as exc:
-        return [("E_ELF", str(exc))]
-    defined = sorted({name for name, _, is_defined in symbols
-                      if is_defined and name in COMPILER_HELPERS})
-    if not defined:
-        return []
-    try:
-        text = ctx["map_path"].read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        # Check 1 has already reported the missing or unreadable map.
-        return [("E_HELPER_UNKNOWN", f"no linker map to attribute {name} to")
-                for name in defined]
     origins = read_helper_origins(text)
     findings = []
-    for name in defined:
-        files = origins.get(name)
-        if not files:
-            findings.append((
-                "E_HELPER_UNKNOWN",
-                f"the linker map does not say where {name} comes from",
-            ))
-            continue
-        for entry in files:
+    for name in sorted(origins):
+        for address, entry in origins[name]:
+            if entry is None:
+                findings.append((
+                    "E_HELPER_UNKNOWN",
+                    f"the linker map lists {name} at {address:#x} outside any input section",
+                ))
+                continue
             member = ARCHIVE_MEMBER_RE.match(entry)
             path = member.group(1) if member else entry
             if not is_build_path(path):
@@ -489,7 +517,36 @@ def check_helpers(ctx):
                     "E_HELPER_FOREIGN",
                     f"{name} comes from outside build/: {entry}",
                 ))
+    for name, address in sorted(set(definitions)):
+        if not any(listed == address for listed, _ in origins.get(name, [])):
+            findings.append((
+                "E_HELPER_UNKNOWN",
+                f"the linker map does not say where {name} at {address:#x} comes from",
+            ))
     return findings
+
+
+def check_helpers(ctx):
+    """Check 7: the compiler's memory helpers are Slopinux code.
+
+    Every helper the binary defines, and every helper its linker map lists, must be
+    attributed by the map to an input under build/ (see helper_findings). A helper
+    taken from the toolchain's libraries, or one the map does not account for, is a
+    finding.
+    """
+    try:
+        symbols = read_symbols(ctx)
+    except RuntimeError as exc:
+        return [("E_ELF", str(exc))]
+    definitions = [(name, value) for name, _, is_defined, value in symbols
+                   if is_defined and name in COMPILER_HELPERS]
+    try:
+        text = ctx["map_path"].read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        # Check 1 has already reported the missing or unreadable map.
+        return [("E_HELPER_UNKNOWN", f"no linker map to attribute {name} to")
+                for name in sorted({name for name, _ in definitions})]
+    return helper_findings(definitions, text)
 
 
 CHECKS = [

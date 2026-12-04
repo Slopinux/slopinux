@@ -202,10 +202,10 @@ $(eval $(call RUST_BIN,slopsh-fault-test,slopsh/src/main.rs,$(SLOPLIBC_RLIB),--c
 # with its own entry point that uses nothing but core, built with the production flags.
 
 PROBE := $(BIN)/toolchain-probe
-# The probe has one configuration name of its own: the audit self-test builds it
-# without its memory helper.
-PROBE_FLAGS := $(RUSTFLAGS) --check-cfg 'cfg(probe_without_helpers)' $(RUSTLINK) \
-               --crate-type bin --crate-name toolchain_probe
+# The probe has configuration names of its own, for variants that only the audit
+# self-test builds (see tests/toolchain/probe.rs).
+PROBE_FLAGS := $(RUSTFLAGS) $(RUSTLINK) --crate-type bin --crate-name toolchain_probe \
+               --check-cfg 'cfg(probe_without_helpers,probe_local_helper,probe_long_section)'
 
 $(PROBE): tests/toolchain/probe.rs
 	@mkdir -p $(dir $@) $(DEPS) $(OBJ)/toolchain-probe
@@ -442,8 +442,11 @@ CHECK_BUILD := check-env all toolchain-check host-tests-build analyze analyze-te
 .PHONY: check-build elf-audit-test
 check-build: $(CHECK_BUILD) elf-audit-test
 
-elf-audit-test:
+# The script builds variants of the probe itself, so it gets the probe's flags (shell
+# quotes removed: it splits them on whitespace) and the sysroot the audit trusts.
+elf-audit-test: $(PROBE) slophello
 	@BUILD="$(BUILD)" CC="$(CC)" RUSTC="$(RUSTC)" PYTHON="$(PYTHON)" \
+	    RUST_SYSROOT="$(RUST_SYSROOT)" PROBE_RUSTFLAGS="$(subst ',,$(PROBE_FLAGS))" \
 	    scripts/tests/elf-audit-test.sh
 
 # ...and then the host suites.

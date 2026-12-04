@@ -1,4 +1,4 @@
-//! Freestanding toolchain probe (ROADMAP Stage 0 #4, D-009, D-033).
+//! Freestanding toolchain probe (ROADMAP Stage 0 #4, D-009, D-040).
 //!
 //! A regression check for the production compiler and linker flags: a program with its
 //! own entry point, its own panic handler and its own memory helper, that uses nothing
@@ -13,6 +13,12 @@
 //!   must fail the audit; `scripts/tests/elf-audit-test.sh` checks that);
 //! - initialised data, zero-initialised data and constants are placed and addressed
 //!   correctly by a static, non-relocatable link.
+//!
+//! Two more configurations exist only for the audit's self-test: with
+//! `--cfg probe_long_section` the helper lives in a section whose name is long enough
+//! for GNU ld to print its map entry on two lines (the audit must still attribute it);
+//! with `--cfg probe_local_helper` the program also contains a file-local symbol named
+//! `strlen`, which the linker map never lists (the audit must reject it).
 //!
 //! This is a build-time test fixture, not a Slopinux runtime component.
 
@@ -43,6 +49,16 @@ global_asm!(
     "hlt",                // unreachable
     ".size _start, . - _start",
     main = sym probe_main,
+);
+
+// A file-local definition of a compiler helper, placed in the entry point's section so
+// that the linker keeps it.
+#[cfg(probe_local_helper)]
+global_asm!(
+    ".section .text._start,\"ax\",@progbits",
+    "strlen:",
+    "xor eax, eax",
+    "ret",
 );
 
 const SYS_WRITE: usize = 1;
@@ -107,6 +123,7 @@ fn sys_exit(status: usize) -> ! {
 /// `src` must be readable and `dest` writable for `n` bytes, and the regions must not
 /// overlap.
 #[cfg(not(probe_without_helpers))]
+#[cfg_attr(probe_long_section, link_section = ".text.slopinux_probe_long_section_memcpy")]
 #[no_mangle]
 pub unsafe extern "C" fn memcpy(
     dest: *mut core::ffi::c_void,
