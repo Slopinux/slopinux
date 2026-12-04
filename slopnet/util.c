@@ -110,12 +110,24 @@ int net_parse_uint(const char *text, unsigned long max, unsigned long *value)
     return 0;
 }
 
-int net_resolve_one(const char *host, struct net_addr *addr)
+socklen_t net_sockaddr(const struct net_addr *addr, unsigned int port,
+                       struct sockaddr_storage *out)
 {
-    if (net_parse_addr(host, addr) == 0)
-        return 0;
-    net_error("%s: not a numeric address", host);
-    return -1;
+    memset(out, 0, sizeof *out);
+    if (addr->family == AF_INET) {
+        struct sockaddr_in *sin = (struct sockaddr_in *)out;
+
+        sin->sin_family = AF_INET;
+        sin->sin_port = htons((uint16_t)port);
+        memcpy(&sin->sin_addr, addr->bytes, 4);
+        return sizeof *sin;
+    }
+    struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)out;
+
+    sin6->sin6_family = AF_INET6;
+    sin6->sin6_port = htons((uint16_t)port);
+    memcpy(&sin6->sin6_addr, addr->bytes, 16);
+    return sizeof *sin6;
 }
 
 unsigned int net_ifindex(const char *name)

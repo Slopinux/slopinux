@@ -3,10 +3,13 @@
 # slopnet QEMU network test (Stage 9 #7, criterion 6). Runs after the `network` unit has
 # applied /etc/slop/slopnet/eth0.conf on QEMU user networking (slirp). The host test
 # runner listens on 127.0.0.1:PORT, which the guest reaches as 10.0.2.2:PORT; PORT
-# comes from slopnet.port=PORT on the kernel command line. No check needs internet.
+# comes from slopnet.port=PORT on the kernel command line. The runner's scripted DNS
+# server (tests/slopnet/dnsserver.py) is 10.0.2.2:DNSPORT from slopnet.dns=DNSPORT.
+# No check needs internet.
 
 failures=0
 port=
+dnsport=
 
 pass() {
     printf 'slopnet-selftest: PASS: %s\n' "$1"
@@ -95,8 +98,17 @@ case $cmdline in
         port=${port%% *}
         ;;
 esac
+case $cmdline in
+    *slopnet.dns=*)
+        dnsport=${cmdline#*slopnet.dns=}
+        dnsport=${dnsport%% *}
+        ;;
+esac
 case $port in
     ''|*[!0-9]*) fail "slopnet.port=PORT on the kernel command line"; port=1 ;;
+esac
+case $dnsport in
+    ''|*[!0-9]*) fail "slopnet.dns=PORT on the kernel command line"; dnsport=1 ;;
 esac
 
 # The boot configuration (network unit, criterion 6).
@@ -125,6 +137,23 @@ if ping_soon fec0::2; then pass "ping the IPv6 gateway fec0::2"; else fail "ping
 has "TCP to the host's test server" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
 expect 1 "TCP to a closed host port fails" slopnet connect -W 5 10.0.2.2 1
 expect 1 "ping of an address nobody has fails" slopnet ping -c 1 -W 1 10.0.2.99
+
+# Names: /etc/hosts, and DNS through the runner's test server (criterion 6).
+printf 'nameserver 10.0.2.2\noptions timeout:2 attempts:2\n' >/tmp/resolv-test.conf
+has "lookup through the test DNS server" "a.test inet 192.0.2.1" \
+    slopnet lookup -c /tmp/resolv-test.conf -p "$dnsport" a.test
+has "lookup of AAAA through the test DNS server" "a.test inet6 2001:db8::1" \
+    slopnet lookup -c /tmp/resolv-test.conf -p "$dnsport" a.test
+has "lookup follows a CNAME" "alias.test cname a.test" \
+    slopnet lookup -c /tmp/resolv-test.conf -p "$dnsport" alias.test
+has "a truncated reply is completed over TCP" "trunc.test inet 192.0.2.32" \
+    slopnet lookup -c /tmp/resolv-test.conf -p "$dnsport" -4 trunc.test
+expect 1 "lookup of a missing name fails" \
+    slopnet lookup -c /tmp/resolv-test.conf -p "$dnsport" nx.test
+has "lookup through /etc/hosts" "hostserver.test inet 10.0.2.2" slopnet lookup hostserver.test
+has "TCP to the host by its /etc/hosts name" "slopnet-host-ok" \
+    slopnet connect hostserver.test "$port"
+expect 0 "ping the host by its /etc/hosts name" slopnet ping -c 1 -W 2 hostserver.test
 
 # Changing routes and addresses.
 expect 0 "delete the IPv4 default route" slopnet route del default via 10.0.2.2 dev eth0

@@ -6,6 +6,7 @@
 #include <netinet/in.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/socket.h>
 
 #define NET_OK    0
 #define NET_FAIL  1
@@ -31,10 +32,14 @@ const char *net_addr_text(const struct net_addr *addr, char *buf);
 /* Decimal parser for counts and timeouts; rejects signs, junk and overflow. */
 int net_parse_uint(const char *text, unsigned long max, unsigned long *value);
 /*
- * Turn a command-line host into one address. Until the resolver exists (Stage 9 #4)
- * only numeric IPv4/IPv6 addresses are accepted. Prints an error and returns -1.
+ * Turn a command-line host into one address: a numeric address, else the first
+ * address from /etc/hosts, else from DNS (IPv4 first; lookup.c). Prints an error and
+ * returns -1 if there is none.
  */
 int net_resolve_one(const char *host, struct net_addr *addr);
+/* A socket address for addr and port; returns its length. */
+socklen_t net_sockaddr(const struct net_addr *addr, unsigned int port,
+                       struct sockaddr_storage *out);
 /* Interface index by name; prints an error and returns 0 if there is none. */
 unsigned int net_ifindex(const char *name);
 /* Copy a kernel-supplied name, replacing anything but printable ASCII with '?'. */
@@ -59,5 +64,6 @@ int cmd_route(int argc, char **argv);
 int cmd_ping(int argc, char **argv);
 int cmd_connect(int argc, char **argv);
 int cmd_up(int argc, char **argv);
+int cmd_lookup(int argc, char **argv);
 
 #endif

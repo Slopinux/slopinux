@@ -63,21 +63,8 @@ static int open_pinger(struct pinger *p, const struct net_addr *dst)
 {
     int proto = dst->family == AF_INET ? IPPROTO_ICMP : IPPROTO_ICMPV6;
 
-    memset(&p->to, 0, sizeof p->to);
     p->family = dst->family;
-    if (dst->family == AF_INET) {
-        struct sockaddr_in *sin = (struct sockaddr_in *)&p->to;
-
-        sin->sin_family = AF_INET;
-        memcpy(&sin->sin_addr, dst->bytes, 4);
-        p->to_len = sizeof *sin;
-    } else {
-        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&p->to;
-
-        sin6->sin6_family = AF_INET6;
-        memcpy(&sin6->sin6_addr, dst->bytes, 16);
-        p->to_len = sizeof *sin6;
-    }
+    p->to_len = net_sockaddr(dst, 0, &p->to);
     p->raw = 0;
     p->fd = socket(dst->family, SOCK_DGRAM | SOCK_CLOEXEC, proto);
     if (p->fd < 0 && (errno == EACCES || errno == EPERM || errno == EPROTONOSUPPORT)) {

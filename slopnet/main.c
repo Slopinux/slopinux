@@ -22,6 +22,7 @@ static const struct command commands[] = {
     { "up", cmd_up, "up [-n] [-d DIR]" },
     { "ping", cmd_ping, "ping [-c COUNT] [-W SECONDS] HOST" },
     { "connect", cmd_connect, "connect [-W SECONDS] HOST PORT" },
+    { "lookup", cmd_lookup, "lookup [-4|-6] [-c RESOLV_CONF] [-H HOSTS] [-p PORT] NAME" },
 };
 
 static int usage(void)

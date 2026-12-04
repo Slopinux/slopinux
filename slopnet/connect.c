@@ -38,28 +38,12 @@ static int open_connection(const struct net_addr *dst, unsigned int port,
                            unsigned long seconds)
 {
     struct sockaddr_storage to;
-    socklen_t to_len;
+    socklen_t to_len = net_sockaddr(dst, port, &to);
     int error = 0;
     socklen_t error_len = sizeof error;
     int fd;
     int ret;
 
-    memset(&to, 0, sizeof to);
-    if (dst->family == AF_INET) {
-        struct sockaddr_in *sin = (struct sockaddr_in *)&to;
-
-        sin->sin_family = AF_INET;
-        sin->sin_port = htons((uint16_t)port);
-        memcpy(&sin->sin_addr, dst->bytes, 4);
-        to_len = sizeof *sin;
-    } else {
-        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&to;
-
-        sin6->sin6_family = AF_INET6;
-        sin6->sin6_port = htons((uint16_t)port);
-        memcpy(&sin6->sin6_addr, dst->bytes, 16);
-        to_len = sizeof *sin6;
-    }
     fd = socket(dst->family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, IPPROTO_TCP);
     if (fd < 0)
         return -errno;

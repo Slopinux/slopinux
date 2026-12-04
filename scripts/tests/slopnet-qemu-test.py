@@ -2,13 +2,15 @@
 """QEMU network test for slopnet (Stage 9 #7, criterion 6).
 
 Starts a TCP server on 127.0.0.1 (an unused port) that answers every connection with
-"slopnet-host-ok", then boots the slopnet test image through scripts/run-qemu.sh with
-a virtio card on QEMU user networking. The guest reaches the server as 10.0.2.2:PORT;
-PORT is passed as slopnet.port=PORT on the kernel command line. QEMU's user network
-has no route to anything but the host in these checks, and nothing needs internet.
+"slopnet-host-ok" and the scripted DNS server of tests/slopnet/dnsserver.py (UDP and
+TCP on another port), then boots the slopnet test image through scripts/run-qemu.sh
+with a virtio card on QEMU user networking. The guest reaches both as 10.0.2.2; the
+ports are passed as slopnet.port=PORT and slopnet.dns=PORT on the kernel command
+line. Nothing needs internet.
 
 Environment: BUILD, KERNEL, PYTHON, INITRAMFS, TIMEOUT as for run-qemu.sh; LABEL.
-Exit status: run-qemu.sh's, or 1 if the guest never reached the server.
+Exit status: run-qemu.sh's, or 1 if the guest never reached the TCP server or did not
+query the DNS server over both UDP and TCP.
 """
 
 from __future__ import annotations
@@ -21,6 +23,9 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests" / "slopnet"))
+import dnsserver  # noqa: E402
+
 REPLY = b"slopnet-host-ok\n"
 MAX_CONNECTIONS = 64
 
@@ -56,10 +61,11 @@ class Server:
 
 def main() -> int:
     server = Server()
+    dns = dnsserver.DnsServer(("127.0.0.1",))
     env = dict(os.environ)
     env.update({
         "QEMU_NET": "-nic user,model=virtio-net-pci",
-        "APPEND_EXTRA": f"slopnet.port={server.port}",
+        "APPEND_EXTRA": f"slopnet.port={server.port} slopnet.dns={dns.port}",
         "BANNER": "slopnet-selftest: PASS",
         "BANNER_PREFIX": "[selftest] ",
         "BANNER_WHOLE": "1",
@@ -70,12 +76,19 @@ def main() -> int:
     status = subprocess.run(["sh", str(ROOT / "scripts" / "run-qemu.sh"), "test"],
                             env=env).returncode
     server.close()
+    dns.close()
+    transports = sorted({q[1] for q in dns.queries()})
     if status == 0 and server.connections == 0:
         print(f"{env['LABEL']}: FAIL: the guest never connected to the host server",
               file=sys.stderr)
         return 1
+    if status == 0 and transports != ["tcp", "udp"]:
+        print(f"{env['LABEL']}: FAIL: the DNS server saw {transports}, not UDP and TCP",
+              file=sys.stderr)
+        return 1
     if status == 0:
-        print(f"{env['LABEL']}: host server accepted {server.connections} connections")
+        print(f"{env['LABEL']}: host server accepted {server.connections} connections; "
+              f"the DNS server answered {len(dns.queries())} queries over UDP and TCP")
     return status
 
 
