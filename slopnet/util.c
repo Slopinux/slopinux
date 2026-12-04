@@ -110,6 +110,14 @@ int net_parse_uint(const char *text, unsigned long max, unsigned long *value)
     return 0;
 }
 
+int net_resolve_one(const char *host, struct net_addr *addr)
+{
+    if (net_parse_addr(host, addr) == 0)
+        return 0;
+    net_error("%s: not a numeric address", host);
+    return -1;
+}
+
 unsigned int net_ifindex(const char *name)
 {
     unsigned int index = if_nametoindex(name);

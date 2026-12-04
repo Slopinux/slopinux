@@ -133,7 +133,8 @@ LOGFWD_TEST_AUDIT := $(BUILD)/.audit-logfwd-test
 # Stage 9: slopnet network configuration and diagnostics.
 SLOPNET_OBJS := $(OBJ)/slopnet/main.o $(OBJ)/slopnet/util.o $(OBJ)/slopnet/cursor.o \
                 $(OBJ)/slopnet/netlink.o $(OBJ)/slopnet/link.o $(OBJ)/slopnet/addr.o \
-                $(OBJ)/slopnet/route.o
+                $(OBJ)/slopnet/route.o $(OBJ)/slopnet/config.o $(OBJ)/slopnet/ping.o \
+                $(OBJ)/slopnet/connect.o
 SLOPNET       := $(BIN)/slopnet
 SLOPNET_AUDIT := $(BUILD)/.audit-slopnet
 

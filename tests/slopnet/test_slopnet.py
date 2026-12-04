@@ -9,8 +9,11 @@ interfaces, addresses and routes is tested in QEMU (run-test-slopnet).
 
 import os
 import re
+import socket
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -156,6 +159,231 @@ def test_route():
                   "route add on a missing interface fails", "no such interface")
 
 
+PING_REPLY = re.compile(r"^reply from (\S+): seq=(\d+) time=\d+\.\d{3} ms$")
+
+
+def can_ping(family):
+    """True if this process may send ICMP echo (ping socket or raw socket)."""
+    proto = socket.IPPROTO_ICMP if family == socket.AF_INET else socket.IPPROTO_ICMPV6
+    for kind in (socket.SOCK_DGRAM, socket.SOCK_RAW):
+        try:
+            socket.socket(family, kind, proto).close()
+            return True
+        except OSError:
+            pass
+    return False
+
+
+def have_ipv6_loopback():
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
+            s.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+
+
+def test_ping():
+    for args, what in [
+        (["ping"], "no host"),
+        (["ping", "-c", "0", "127.0.0.1"], "a count of 0"),
+        (["ping", "-c", "1001", "127.0.0.1"], "a count over 1000"),
+        (["ping", "-c", "x", "127.0.0.1"], "a malformed count"),
+        (["ping", "-W", "0", "127.0.0.1"], "a timeout of 0"),
+        (["ping", "-W", "61", "127.0.0.1"], "a timeout over 60"),
+        (["ping", "-q", "127.0.0.1"], "an unknown option"),
+        (["ping", "-c"], "an option without a value"),
+        (["ping", "127.0.0.1", "127.0.0.2"], "two hosts"),
+    ]:
+        expect_status(args, 2, f"ping rejects {what}")
+    expect_status(["ping", "-c", "1", "not-an-address"], 1,
+                  "ping of an unresolvable host fails", "not-an-address")
+    targets = [(socket.AF_INET, "127.0.0.1")]
+    if have_ipv6_loopback():
+        targets.append((socket.AF_INET6, "::1"))
+    for family, host in targets:
+        if not can_ping(family):
+            log_lines.append(f"{NAME}: SKIP: ping {host} (no ping or raw socket allowed)")
+            print(log_lines[-1])
+            continue
+        start = time.monotonic()
+        code, out, err = run("ping", "-c", "2", "-W", "2", host)
+        took = time.monotonic() - start
+        lines = out.splitlines()
+        replies = [PING_REPLY.match(line) for line in lines[:2]]
+        check(f"ping {host} gets two replies",
+              code == 0 and len(lines) == 3 and all(replies) and
+              [m.group(1) for m in replies] == [host, host] and
+              [m.group(2) for m in replies] == ["1", "2"] and
+              lines[2] == f"{host}: 2 sent, 2 received", f"{code} {out!r} {err!r}")
+        check(f"ping {host} waits about a second between requests", 0.9 <= took < 5,
+              f"{took:.2f} s")
+    if can_ping(socket.AF_INET):
+        # 192.0.2.0/24 is TEST-NET-1 (RFC 5737): nothing answers it.
+        code, out, err = run("ping", "-c", "1", "-W", "1", "192.0.2.1")
+        # With no route the send itself fails, so 0 requests count as sent.
+        check("ping of an address that does not answer exits 1",
+              code == 1 and re.search(r"(^|\n)192\.0\.2\.1: [01] sent, 0 received\n$", out),
+              f"{code} {out!r} {err!r}")
+
+
+class OneShotServer:
+    """A TCP server on loopback that sends PAYLOAD to one client, then closes."""
+
+    def __init__(self, family, host, payload, linger=0.0):
+        self.sock = socket.socket(family, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind((host, 0))
+        self.sock.listen(1)
+        self.sock.settimeout(20)
+        self.port = self.sock.getsockname()[1]
+        self.payload = payload
+        self.linger = linger
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        try:
+            conn, _ = self.sock.accept()
+        except OSError:
+            return
+        with conn:
+            try:
+                conn.sendall(self.payload)
+                time.sleep(self.linger)
+            except OSError:
+                pass
+
+    def close(self):
+        self.sock.close()
+        self.thread.join(timeout=25)
+
+
+def closed_port(family, host):
+    with socket.socket(family, socket.SOCK_STREAM) as s:
+        s.bind((host, 0))
+        return s.getsockname()[1]
+
+
+def test_connect():
+    for args, what in [
+        (["connect"], "no arguments"),
+        (["connect", "127.0.0.1"], "a missing port"),
+        (["connect", "127.0.0.1", "0"], "port 0"),
+        (["connect", "127.0.0.1", "65536"], "a port over 65535"),
+        (["connect", "127.0.0.1", "http"], "a port name"),
+        (["connect", "-W", "0", "127.0.0.1", "80"], "a timeout of 0"),
+        (["connect", "127.0.0.1", "80", "extra"], "an extra argument"),
+    ]:
+        expect_status(args, 2, f"connect rejects {what}")
+    families = [(socket.AF_INET, "127.0.0.1")]
+    if have_ipv6_loopback():
+        families.append((socket.AF_INET6, "::1"))
+    for family, host in families:
+        server = OneShotServer(family, host, b"slopnet-host-ok\n")
+        code, out, err = run("connect", host, str(server.port))
+        server.close()
+        check(f"connect to {host} prints what the server sends",
+              code == 0 and out == "slopnet-host-ok\n" and
+              f"connected to {host} port {server.port}" in err, f"{code} {out!r} {err!r}")
+        port = closed_port(family, host)
+        expect_status(["connect", host, str(port)], 1,
+                      f"connect to a closed port on {host} fails", "Connection refused")
+    server = OneShotServer(socket.AF_INET, "127.0.0.1", bytes(range(256)) * 40)
+    code, out_bytes, _ = run_bytes("connect", "127.0.0.1", str(server.port))
+    server.close()
+    check("connect copies at most 4096 bytes",
+          code == 0 and out_bytes == (bytes(range(256)) * 16), f"{code} {len(out_bytes)}")
+    server = OneShotServer(socket.AF_INET, "127.0.0.1", b"", linger=5)
+    start = time.monotonic()
+    code, out, err = run("connect", "-W", "1", "127.0.0.1", str(server.port))
+    took = time.monotonic() - start
+    server.close()
+    check("connect to a silent server stops after the timeout",
+          code == 0 and out == "" and took < 4, f"{code} {out!r} {took:.2f} s")
+
+
+def run_bytes(*args):
+    result = subprocess.run([str(SLOPNET), *args], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, timeout=20)
+    return result.returncode, result.stdout, result.stderr.decode(errors="replace")
+
+
+def write_conf(directory, name, text, mode=0o644):
+    path = Path(directory) / name
+    path.write_bytes(text if isinstance(text, bytes) else text.encode())
+    path.chmod(mode)
+    return path
+
+
+def test_up_plan():
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err = run("up", "-n", "-d", tmp)
+        check("up -n with no files plans only lo", code == 0 and out == "link lo up\n",
+              f"{code} {out!r} {err!r}")
+        code, out, err = run("up", "-n", "-d", str(Path(tmp) / "missing"))
+        check("up -n with no directory plans only lo", code == 0 and out == "link lo up\n",
+              f"{code} {out!r} {err!r}")
+        write_conf(tmp, "eth1.conf", "method = dhcp\nnameserver = 9.9.9.9\n")
+        write_conf(tmp, "eth0.conf",
+                   "# static test\n  address = 10.0.2.15/24  \n"
+                   "address=fd00:0:0:0::15/64\ngateway = 10.0.2.2\ngateway = fd00::2\r\n"
+                   "\nnameserver = 10.0.2.3\n")
+        write_conf(tmp, "notes.txt", "ignored = yes\n")
+        write_conf(tmp, ".hidden.conf", "ignored = yes\n")
+        code, out, err = run("up", "-n", "-d", tmp)
+        expected = ("link lo up\n"
+                    "link eth0 up\naddr add 10.0.2.15/24 dev eth0\naddr add fd00::15/64 dev eth0\n"
+                    "route add default via 10.0.2.2 dev eth0\n"
+                    "route add default via fd00::2 dev eth0\n"
+                    "link eth1 up\ndhcp eth1\n"
+                    "nameserver 10.0.2.3\nnameserver 9.9.9.9\n")
+        check("up -n prints the plan in file-name order", code == 0 and out == expected,
+              f"{code} {out!r} {err!r}")
+    bad_files = [
+        ("method = bootp\n", "method must be static or dhcp", "an unknown method"),
+        ("address = 10.0.2.15\n", "expected ADDRESS/LENGTH", "an address without a length"),
+        ("address = default\n", "expected ADDRESS/LENGTH", "default as an address"),
+        ("address = 10.0.2.256/24\n", "expected ADDRESS/LENGTH", "a malformed address"),
+        ("gateway = 10.0.2.2\ngateway = 10.0.2.3\n", "a second IPv4 gateway", "two IPv4 gateways"),
+        ("gateway = 10.0.2.0/24\n", "not an address", "a gateway with a length"),
+        ("nameserver = a.b.c.d\n", "not an address", "a malformed nameserver"),
+        ("nameserver = 1.1.1.1\n" * 4, "more than 3 nameservers", "four nameservers"),
+        ("address = 10.0.0.1/8\n" * 9, "more than 8 addresses", "nine addresses"),
+        ("colour = blue\n", "unknown key", "an unknown key"),
+        ("address 10.0.0.1/8\n", "expected key = value", "a line without '='"),
+        ("method = dhcp\naddress = 10.0.0.1/8\n", "takes no address", "dhcp with an address"),
+        ("# " + "x" * 300 + "\n", "longer than 256", "an over-long line"),
+        (b"method = static\x00\n", "NUL byte", "a NUL byte"),
+        ("#" * 9000, "larger than", "an over-large file"),
+    ]
+    for text, message, what in bad_files:
+        with tempfile.TemporaryDirectory() as tmp:
+            write_conf(tmp, "eth0.conf", text)
+            expect_status(["up", "-n", "-d", tmp], 1, f"up rejects {what}", message)
+    with tempfile.TemporaryDirectory() as tmp:
+        target = write_conf(tmp, "real", "method = dhcp\n")
+        (Path(tmp) / "eth0.conf").symlink_to(target)
+        expect_status(["up", "-n", "-d", tmp], 1, "up refuses a symlinked file",
+                      "Too many levels of symbolic links")
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "eth0.conf").mkdir()
+        expect_status(["up", "-n", "-d", tmp], 1, "up refuses a directory named IFACE.conf")
+    with tempfile.TemporaryDirectory() as tmp:
+        for i in range(9):
+            write_conf(tmp, f"eth{i}.conf", "method = dhcp\n")
+        expect_status(["up", "-n", "-d", tmp], 1, "up refuses more than 8 interface files",
+                      "more than 8 interface files")
+    with tempfile.TemporaryDirectory() as tmp:
+        write_conf(tmp, "abcdefghijklmnop.conf", "method = dhcp\n")
+        write_conf(tmp, ".conf", "method = dhcp\n")
+        expect_status(["up", "-n", "-d", tmp], 1, "up refuses an interface name over 15 bytes",
+                      "IFACE.conf")
+    for args, what in [(["up", "-d"], "-d without a directory"), (["up", "-x"], "an unknown option"),
+                       (["up", "eth0"], "an operand")]:
+        expect_status(args, 2, f"up rejects {what}")
+
+
 def test_unprivileged():
     if os.geteuid() == 0:
         log_lines.append(f"{NAME}: SKIP: permission checks (running as root; the host's "
@@ -172,6 +400,9 @@ def test_unprivileged():
                   "route add without privilege fails", "Operation not permitted")
     expect_status(["route", "del", "default"], 1, "route del without privilege fails",
                   "Operation not permitted")
+    with tempfile.TemporaryDirectory() as tmp:
+        expect_status(["up", "-d", tmp], 1, "up without privilege fails",
+                      "Operation not permitted")
 
 
 def main():
@@ -182,6 +413,9 @@ def main():
     test_link()
     test_addr()
     test_route()
+    test_ping()
+    test_connect()
+    test_up_plan()
     test_unprivileged()
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)

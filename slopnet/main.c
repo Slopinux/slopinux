@@ -19,6 +19,9 @@ static const struct command commands[] = {
     { "addr", cmd_addr, "addr [show [IFACE]] | addr add|del ADDR/LEN dev IFACE" },
     { "route", cmd_route,
       "route [show] | route add|del DEST [via GATEWAY] [dev IFACE] [metric N]" },
+    { "up", cmd_up, "up [-n] [-d DIR]" },
+    { "ping", cmd_ping, "ping [-c COUNT] [-W SECONDS] HOST" },
+    { "connect", cmd_connect, "connect [-W SECONDS] HOST PORT" },
 };
 
 static int usage(void)

@@ -3,6 +3,7 @@
 
 /* Shared declarations of the slopnet commands (Stage 9). Exit codes follow SSI. */
 
+#include <netinet/in.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -29,6 +30,11 @@ size_t net_addr_len(int family);
 const char *net_addr_text(const struct net_addr *addr, char *buf);
 /* Decimal parser for counts and timeouts; rejects signs, junk and overflow. */
 int net_parse_uint(const char *text, unsigned long max, unsigned long *value);
+/*
+ * Turn a command-line host into one address. Until the resolver exists (Stage 9 #4)
+ * only numeric IPv4/IPv6 addresses are accepted. Prints an error and returns -1.
+ */
+int net_resolve_one(const char *host, struct net_addr *addr);
 /* Interface index by name; prints an error and returns 0 if there is none. */
 unsigned int net_ifindex(const char *name);
 /* Copy a kernel-supplied name, replacing anything but printable ASCII with '?'. */
@@ -42,8 +48,16 @@ int net_route_change(int add, const struct net_addr *dst, int dst_len,
                      const struct net_addr *gateway, unsigned int index,
                      unsigned int metric, int protocol);
 
+/* Replace /etc/resolv.conf with these nameservers. 0 or a negative errno. */
+int net_write_resolv(const struct net_addr *ns, int count);
+/* The one interface configured with method = dhcp: 1 found, 0 none, -1 error. */
+int net_config_dhcp_iface(char *name, size_t size);
+
 int cmd_link(int argc, char **argv);
 int cmd_addr(int argc, char **argv);
 int cmd_route(int argc, char **argv);
+int cmd_ping(int argc, char **argv);
+int cmd_connect(int argc, char **argv);
+int cmd_up(int argc, char **argv);
 
 #endif
