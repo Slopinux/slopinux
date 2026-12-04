@@ -33,12 +33,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   crate root exists that no Clippy target covers) with its self-test, the cpio and
   initramfs tests, `run-qemu-test`, `math-consts-check` and `repro-check` (two builds
   into separate directories must be bit-identical, both sloplibc libraries included).
-  `make host-tests` (`scripts/tests/host-tests.sh`) then runs the nine suites that
+  `make host-tests` (`scripts/tests/host-tests.sh`) then runs the ten suites that
   execute Slopinux binaries on the build host: `slophello-test`, `libc-test` (the libc
   suite, also against the debug allocator `libc-test-debug`), `malloc-debug-test`
   (canary overwrite including alignment slack, double free, write after free, realloc
   after free), `panic-probe-test`, `slopinit-test`, `logfwd-test`, `sloplog-test`,
-  `slopbox-test` and the Slopsh suite.
+  `slopbox-test`, the Slopsh suite and the Slopsh lexer/parser corpus (`slopsh-fuzz`).
 - On a machine that is not x86_64 Linux, `scripts/dev-container/check.sh` runs
   `make check-build` in the development container, `make host-tests` in the test VM (a
   QEMU guest with a real x86_64 kernel) and `make run-tests` in the container (D-047).
@@ -94,9 +94,27 @@ dependency order),
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
-  ordered fd redirections and descriptor exhaustion during pipeline setup.
+  ordered fd redirections and descriptor exhaustion during pipeline setup. PTY
+  coverage also includes mid-line and multiline editing, terminal mode restoration,
+  history recall, incremental search, persistent history permissions and eviction,
+  command/path completion and the `TERM=dumb` fallback (D-040), along with syntax
+  highlighting, explicit history-suggestion acceptance and editor configuration
+  (including byte-identical script output and status with and without it, D-042).
   A separately audited host shell, built with `--cfg slop_fault_injection`, injects
   script-close, backup-close and stderr-restoration failures. It is not in the boot image.
+- `make slopsh-fuzz` (one of the host suites of `make check`) — feed 12,288
+  seed-generated inputs to the shell's `-n` syntax-only stdin path. Byte and token
+  sequences, valid and deliberately incomplete grammar, and truncated and mutated
+  commands exercise the lexer and parser without running the input. The test
+  requires at least 10,000 distinct inputs and enforces 2 seconds per input
+  and 90 seconds overall (`SLOPSH_FUZZ_SECONDS` overrides the total; only
+  `scripts/dev-container/check.sh` sets it, to 300, because its guest is emulated
+  without KVM and needs 77 to 108 seconds). The report lists the seed, counts and run time;
+  failures include the case number and literal input bytes (D-041). It ran against
+  a UBSan trap build of the C shell; the Rust shell has overflow checks in every
+  build, so it runs against the normal binary and a panic is the failure (D-047). Before
+  it starts, the test disassembles the shell (`objdump`) and requires calls to the
+  overflow panics inside the lexer's and the parser's own functions.
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
@@ -108,12 +126,12 @@ dependency order),
   accepts `EXPECT=poweroff|reboot` and records it in the report.
 - `make run-test-slopinit-nolog` — the slopinit boot without the `sloplogd` binary
   (see above).
-- `make run-test-slopsh` — boots the `make run-slopsh` image and types into its serial
-  console (`scripts/tests/slopsh-console-test.py`): the prompt appears, a typed command
-  runs (its output differs from the echoed input), a multiline command, Ctrl-C at
-  the prompt and during `cat` (the shell keeps running), an INT trap, a background
-  job stopped by terminal input and `fg`, Ctrl-Z and `fg` (D-030), `slopctl status`
-  still answers, and `slopctl poweroff` ends the VM cleanly (D-025).
+- `make run-test-slopsh` — launches `make run` and types into its serial console
+  (`scripts/tests/slopsh-console-test.py`). It checks the prompt, history recall,
+  multiline input, a redirected pipeline, a sorted glob, a function with an
+  expanding here-document, Ctrl-C at the prompt and during `cat`, an INT trap,
+  background jobs with `jobs` and `fg`, Ctrl-Z and `fg`, and `slopctl status`.
+  `slopctl poweroff` must end the VM cleanly without a kernel panic (D-043).
 - `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
   the five slopinit suites, `run-test-slopsh`, and future ones);
   it fails if any suite fails.

@@ -1389,13 +1389,131 @@ one and mark the old one `Superseded by D-NNN`.
   `type`, `pwd`, `echo` as builtins, `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`,
   `-i`, `-s`) stays outside #13; the owner can add any of it later.
 
+## D-040 — Slopsh prompt editor and history
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #8).
+- **Problem:** Edit a command across physical lines, recall and search history,
+  and complete names without an external runtime library or changes to scripts.
+- **Choices:**
+  - Enable noncanonical, no-echo input only while editing on a foreground
+    controlling terminal with an ANSI-capable `TERM`. Keep kernel-generated
+    signals and the existing `signalfd` wait. Restore the saved terminal modes
+    before the evaluator, traps or foreground commands use the terminal.
+  - Keep the whole draft under the existing parser limits. The parser decides
+    when Enter needs a continuation; changing an earlier line does not require
+    a second grammar or a separate multiline parser. Render a single scrollable
+    row to avoid terminal wrapping and scrollback dependencies, with byte escapes
+    for text that could otherwise control the terminal.
+  - Complete literal words by scanning directories and reusing the word lexer
+    for preceding tokens. Never expand or evaluate the draft during completion.
+    Quote inserted syntax bytes and extend ambiguous matches only to the common
+    prefix.
+  - Use a bounded NUL-delimited history snapshot (100 entries, 256 KiB) so
+    multiline commands round-trip. Check ownership, type, link count and mode
+    before reading it; hold a stable private lock while merging and replacing
+    it with a private temporary file and `rename`. This lets simultaneous
+    sessions add entries without truncating each other's history. If the home
+    directory or files cannot be used, editing still has in-memory history.
+
+## D-041 — Slopsh UBSan trap builds and bounded lexer/parser corpus
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #10). The UBSan shells and
+  `slopsh-test-ubsan` are superseded by D-047 (every Rust build has overflow checks);
+  the corpus and its limits stay, run against the normal shell.
+- **Problem:** Exercise the production lexer and parser under undefined-behaviour
+  checks, with repeatable failures and strict time limits.
+- **Choices:**
+  - Rebuild all Slopsh objects and the fault-injection wrappers with the D-017
+    flags, link the UBSan sloplibc archive and run the ELF audit on both binaries.
+    Run the same full host suite against them, and compare both across two
+    clean builds in `repro-check`. These diagnostic binaries are host-only.
+  - Use the regular `slopsh-ubsan -n` stdin path instead of a separate parser
+    harness. This covers the lexer, the parser and the reader that collects
+    multiline commands. A preflight checks that `-n` does not apply a
+    redirection or run an `exit`. Disassembly checks for traps in both lexer
+    and parser objects so traps in sloplibc alone cannot satisfy that check.
+  - Use a fixed seed and a mix of byte sequences, token sequences, and valid,
+    incomplete, truncated and mutated grammar. Each input gets a fresh process
+    with a two-second timeout to isolate a crash or hang to one input; the
+    entire test has a 90-second deadline. Check syntax outcomes on known-valid
+    and known-incomplete cases; for the remaining inputs accept normal syntax
+    success or rejection, with diagnostics only for rejection.
+
+## D-042 — Slopsh editor highlighting, suggestions and configuration
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #9).
+- **Problem:** Improve the interactive prompt without adding a startup
+  scripting interface or changing how scripts run.
+- **Choices:**
+  - Colour quotes, operators and comments during redraw. Use a lightweight
+    lexical pass over the draft to carry quote state across physical lines.
+    The display pass neither runs expansions nor decides whether input is valid.
+    Both typed and suggested bytes still go through the editor's existing
+    terminal-safe rendering, and ANSI codes do not consume cursor columns.
+  - Suggest the newest history suffix that extends the draft's current line.
+    Render it beyond the cursor so it stays out of the parser and the history
+    until explicitly inserted with Right or Ctrl-F. Enter runs the edited text.
+  - Use the SSI `key = value` format for per-user editor preferences at
+    `$HOME/.slopsh.conf`: `highlight` and `suggestions`, each `on` by default.
+    Read at most 4 KiB only when starting the interactive editor, with the
+    same HOME check as history and with ownership, type, link count and
+    write permissions checked on the opened file. Parse to a temporary
+    configuration so a malformed line cannot partially apply a file.
+
+## D-043 — Boot to Slopsh by default and test that boot directly
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #11; D-026).
+- **Problem:** The interactive shell was available via `make run-slopsh`, but
+  `make run` still booted the service self-tests and the serial test did not
+  cover the default target or the full Stage 5 session.
+- **Choice:** Promote the existing interactive image to `make run`. Keep
+  `make run-slopsh` as an alias and the service self-test images under
+  `make run-tests`. The serial test launches `make run` rather than duplicating
+  the QEMU invocation. It drains the console at power-off, and can terminate
+  the entire launcher's private process group if the run times out.
+
+## D-044 — Slopsh editor: UTF-8 letters and review fixes
+
+- **Date:** 2026-12-04 · **Status:** implemented (review follow-up to PRs #38–#41).
+  Supersedes the "byte escapes for text" part of D-040 for narrow letters.
+- **Problem:** Review of the Stage 5 editor found that letters outside ASCII
+  (e.g. Polish ż, ó) were shown as `\xNN` and edited byte by byte; a NUL
+  keystroke, which inserts nothing, made the whole visible command be rejected;
+  the row drawing subtracted the prompt length from the terminal width without
+  a guard, so a prompt as wide as the terminal would overflow a stack buffer
+  (unreachable while prompts are fixed strings, but PS1 would expose it); Right
+  inserted a whole history suggestion, including the part cut off by the
+  screen edge; and an untrusted `.slopsh.conf` was ignored without a message.
+- **Choices:**
+  - Show a UTF-8 sequence as itself only if it is complete, in shortest form, and
+    encodes a code point from a fixed list of one-cell ranges (U+00A0–U+02FF,
+     U+0370–U+052F, U+1E00–U+1EFF, U+20A0–U+20BF, excluding U+00AD and
+     U+0483–U+0489). Everything else stays an
+    escape, so combining marks, wide characters, zero-width and bidirectional
+    controls and C1 controls can neither misalign the cursor nor hide or
+    reorder text. No Unicode width tables: the list covers European scripts
+    and can grow when a use needs it. Valid sequences cannot overlap, so
+    scanning forwards and backwards split a line identically; movement,
+     deletion and the search query step over whole glyphs. An edit that joins
+     a glyph across the cursor moves the cursor past it. Redraw a pending
+     partial sequence when another key interrupts it, before echoing,
+     accepting a suggestion or submitting the draft.
+  - Ignore NUL keystrokes with a bell. Script and pipe input still reject NUL.
+  - Use the plain line reader for a prompt over 200 bytes, and widen the
+    assumed terminal so at least 11 cells remain; a row is at most 239 cells
+    and 717 bytes, inside its 720-byte buffer.
+  - Record how many bytes of a suggestion were drawn and insert only those.
+  - Report every unusable `.slopsh.conf` except a missing one.
+
 ## D-047 — The runtime is rewritten in Rust; sloplibc becomes a Rust library
 
 - **Date:** 2026-12-04 · **Status:** accepted (owner: "rewrite everything in Rust"; the
   owner chose the scope, the runtime and its test programs, and a container for hosts
   that are not x86_64 Linux). Supersedes D-003 and D-009, the C-specific parts of D-005
-  and D-017, and the C interfaces described in D-013 to D-016 and D-018 (their
-  behaviour is kept unless listed under *Deliberate differences* below).
+  and D-017, the UBSan shells of D-041, and the C interfaces described in D-013 to
+  D-016 and D-018 (their behaviour is kept unless listed under *Deliberate differences*
+  below). D-040 to D-043 were implemented in C on `main` while this work was in
+  progress and were added to the Rust shell before the merge.
 - **Problem:** the whole userspace was freestanding C. The owner asked for Rust
   throughout. The rules of AGENTS.md §3 stay: only the kernel pre-exists, no crates.io,
   static binaries that pass the ELF audit.
@@ -1503,7 +1621,16 @@ one and mark the old one `Superseded by D-NNN`.
   - *Out of memory:* where the C code checked `malloc`, the Rust code uses fallible
     allocation and keeps the message and status. Elsewhere an allocation failure is a
     panic (status 134) where C would have dereferenced NULL or reported `ENOMEM`;
-    known remaining cases are `env::get` and `env::vars`.
+    known remaining cases are `env::get` and `env::vars`, a few Slopsh paths (function
+    definitions, the job table, `for`, `set`, `eval`, `.`) and the Slopsh editor and
+    history (the C editor switched itself off or dropped a history entry instead).
+  - *Slopsh editor (D-040, D-042, D-044):* each redraw is one `write` instead of
+    several, with the same bytes; the history lock is `sloplibc::fd::flock`, not a raw
+    system call in the shell.
+  - *Slopsh corpus (D-041):* there is no UBSan shell and no `slopsh-test-ubsan`; the
+    corpus runs against the normal binary after checking that its lexer and parser
+    contain overflow checks, and `SLOPSH_FUZZ_SECONDS` can raise the 90-second limit
+    (used only by `scripts/dev-container/check.sh`, 300 s, for the emulated guest).
 - **Building on a machine that is not x86_64 Linux:** `scripts/dev-container/`
   (Dockerfile, `run.sh`) is the build host of DEPENDENCIES.md as a container image.
   Where the container itself is emulated (an Arm Mac), its user-mode emulation is not
@@ -1515,27 +1642,28 @@ one and mark the old one `Superseded by D-NNN`.
   before.
 - **Who wrote what:** Claude Fable 5.2 wrote the build, the audit changes, the
   development container, the sloplibc core and the documentation, and reviewed and
-  merged the rest; nine Claude Opus 5.5 agents, one per part and each in its own git
+  merged the rest; ten Claude Opus 5.5 agents, one per part and each in its own git
   worktree, wrote formatting, maths, time, the libc tests, the build and audit
-  tests, slopinit, the journal, slopbox and slopsh (the first seven started from
-  unfinished work of Fable 5.2 agents). Each commit's trailer names its authors.
+  tests, slopinit, the journal, slopbox, slopsh and the Slopsh editor of D-040 to
+  D-044 (the first seven started from unfinished work of Fable 5.2 agents). Each commit's trailer names its authors.
 - **Evidence (2026-12-04, development container on an Arm Mac):**
   `scripts/dev-container/check.sh` PASS: `make check-build` in the container (every
   binary audited, Clippy clean on every crate, audit self-test 47 runs, 29 artifacts
-  of two clean builds byte-identical), `make host-tests` in the test VM (nine suites;
+  of two clean builds byte-identical), `make host-tests` in the test VM (ten suites;
   libc suite with both allocators, 21 panic-probe modes, slopinit 47 + 4 checks,
-  journal 74, Slopbox 206, Slopsh 141 tests, all with their scripts unchanged except
-  for added checks and the removed UBSan variants) and `make run-tests` (eight QEMU
+  journal 74, Slopbox 206, Slopsh 159 tests, the Slopsh corpus of 12,288 inputs; the
+  test scripts are those of the C tree apart from added checks, the removed UBSan
+  variants and the corpus changes listed above) and `make run-tests` (eight QEMU
   suites). Side-by-side runs of the C and the Rust programs on the same inputs in the
   test VM found no difference in output or status: slopbox 383 cases as a user and
-  397 as root, the journal 133 response lines, slopsh 218 snippets and scripts,
-  slopctl's command line. The maths test table was regenerated in the test VM and
+  397 as root, the journal 133 response lines, slopsh 218 snippets and scripts (the
+  shell of PR #36, before the editor), slopctl's command line. The maths test table was regenerated in the test VM and
   matched the committed one byte for byte.
 - **Consequences and open points:**
   - Not yet built or tested on the x86_64 Arch build host; the container emulates
     x86_64, and what runs Slopinux code runs in QEMU without KVM (STATUS.md, *Next
     tasks*).
-  - The binaries are larger (slopsh 319,728 bytes against 148,856). The cause was
+  - The binaries are larger (slopsh without the editor 319,728 bytes against 148,856). The cause was
     not analysed (panic paths and `core::fmt` are part of it) and nothing was tuned
     for size.
   - A static with any non-zero byte is stored in the file: sloplogd's 2 MiB ring was,

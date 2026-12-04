@@ -2,10 +2,11 @@
 
 Slopsh is the native shell for Slopinux. `make slopsh` builds and audits
 `build/bin/slopsh`. The slopinit images install it as `/bin/slopsh` and set
-`SHELL` to that path. `make run` still runs the system self-tests; `make run-slopsh`
-boots an image whose `shell` unit puts a Slopsh prompt on the console (D-025), with
+`SHELL` to that path. `make run` (also `make run-slopsh`) boots an image whose
+`shell` unit puts a Slopsh prompt on the console (D-025, D-043), with
 job control: Ctrl-C ends the running command, Ctrl-Z stops it, and the shell keeps
-running (D-030); `slopctl poweroff` ends the VM.
+running (D-030); `slopctl poweroff` ends the VM. The system self-test images run
+through `make run-tests`.
 
 Stage 5 covers Phases 1, 2 and 5 (Unix shell and interactive editing); Phases 3, 4
 and 6 (typed scripting, structured pipelines, Slopbox structured output) are Stage 11
@@ -18,11 +19,97 @@ build/bin/slopsh
 ```
 
 With no arguments, Slopsh reads stdin. It shows `slopsh$ ` on stderr if both
-stdin and stderr are terminals. Terminal line editing in this phase is provided
-by the kernel's canonical mode. There are no startup files. Use `--` before a
+stdin and stderr are terminals. The interactive editor is described below.
+Slopsh does not execute startup scripts. Use `--` before a
 script name beginning with `-`. With a script file, `$0` is that file name and
 the remaining arguments start at `$1`. For `-c COMMAND [NAME [ARG ...]]`,
 `NAME` replaces `$0` and `ARG` starts at `$1`.
+
+## Interactive editing and history
+
+The editor runs on a foreground controlling terminal when `TERM` is set and is
+other than `dumb`. With `TERM=dumb` or `TERM` unset, Slopsh uses the existing
+terminal line discipline and emits no editor escapes. Scripts and pipe input do
+not use the editor, load history or read its configuration.
+
+| Key | Action |
+|---|---|
+| Left / Right, Ctrl-B / Ctrl-F | Move one character; at a line boundary, cross to the adjacent line. Right or Ctrl-F at the end of the draft accepts the visible part of a suggestion. |
+| Home / End, Ctrl-A / Ctrl-E | Move to the start / end of the current physical line. |
+| Backspace / Delete, Ctrl-D | Delete the character before / at the cursor. Ctrl-D on an empty prompt signals EOF. |
+| Ctrl-U / Ctrl-K | Delete to the start / end of the current physical line. |
+| Up / Down | Move between physical lines; at the top / bottom, recall older / newer history. |
+| Ctrl-P / Ctrl-N | Recall older / newer history directly. Down past the newest entry restores the draft and cursor. |
+| Ctrl-R | Search history backwards by substring as you type. Repeat Ctrl-R for an older match; Enter copies the match into the editor; Ctrl-G or Escape cancels the search. |
+| Tab | Complete at the end of a word. Ctrl-V then Tab inserts a literal tab. |
+| Enter | Submit the whole buffer. If the parser needs more input, it appends a newline and opens the `> ` prompt. |
+| Ctrl-C | Discard the whole draft and return to the prompt with status 130. |
+
+Use Up or Left at `> ` to revise an earlier line before the command runs. The
+editor displays the current physical line in a horizontally scrolling row; an
+earlier line is labelled with its number. The editor displays selected UTF-8
+characters as one cell (Latin including Polish, IPA, Greek, Cyrillic and currency
+signs), and movement and deletion step over them whole (D-044).
+Every other byte that is not printable ASCII, including tabs, combining marks,
+wide characters, zero-width and bidirectional controls, C1 controls and
+malformed or overlong UTF-8 and soft hyphens, is shown as `\xNN` and edited one
+byte at a time. If another key interrupts a partial sequence, its bytes are
+shown before that key takes effect. A NUL keystroke (Ctrl-Space, Ctrl-@) rings
+the bell and inserts nothing. Limits are 16 KiB per physical line and 64 KiB
+per command. An oversized submission is discarded. `set -v` prints the edited
+command when it is submitted in full.
+
+Tab searches executable regular files on `PATH` in simple command positions
+(including after `|`), and files or directories for arguments, redirections
+and explicit paths. A unique match can add a space or a directory slash;
+multiple matches extend only to their common prefix. If there is no extension,
+the editor rings the bell. Literal and backslash-escaped prefixes are supported;
+there is no completion inside quotes, expansions or here-documents. Hidden
+names are offered only after a leading dot. Inserted shell metacharacters are
+escaped so a completion stays one word.
+
+On the editing row, quoted text is yellow, operators are cyan, and comments
+are dim. This is lightweight lexical highlighting of the draft; for example,
+it treats the contents of double quotes as quoted text and does not parse
+nested substitutions or here-document bodies separately.
+
+At the end of a new draft, Slopsh looks for the newest history entry with the
+draft as an exact prefix. When that entry can extend the current line, the
+matching suffix appears dimmed after the cursor, up to the available screen
+space. Right or Ctrl-F inserts the part that is visible; on a narrow screen,
+press it again for the next part. Enter submits only what is in the
+buffer, so it never implicitly accepts a suggestion.
+
+History keeps the latest 100 commands in memory. An entire multiline command
+is one entry; empty submissions and consecutive duplicates are skipped.
+`set -o nolog` disables recording while the option is on. At startup Slopsh
+uses the absolute `HOME` path for `$HOME/.slopsh_history` if the directory is
+owned by the current user and is not group- or world-writable. The file is a
+NUL-delimited snapshot of at most 100 entries and 256 KiB. Slopsh reads only
+private, singly linked regular files with mode `0600` and the current user's
+ownership. A private `.slopsh_history.lock` serializes writes from different
+sessions; each save merges with the latest snapshot and evicts the oldest
+entries first. If persistence is unavailable, the session history still works.
+
+### Editor configuration
+
+The editor reads `$HOME/.slopsh.conf` once at startup. Both settings default
+to `on`; to disable them, use:
+
+```ini
+highlight = off
+suggestions = off
+```
+
+The file is data: one `key = on|off` setting per line, with blank lines and `#`
+comments allowed. If a key occurs more than once, the last value wins.
+Slopsh accepts up to 4 KiB from a singly linked regular file owned by the user
+with no group or world write permissions, under the same trusted `HOME` used
+for history. A missing file is silently skipped. An untrusted file (a
+symbolic link, another owner, group- or world-writable, several links, not a
+regular file), one that cannot be opened or read, a syntactically invalid
+file, an embedded NUL or excess size produces a diagnostic and leaves both
+defaults in effect.
 
 ## Syntax and execution
 
@@ -510,7 +597,7 @@ or name is a usage error (status 2; at startup, before anything runs).
 | `-v` | `verbose` | Each input line is written to stderr as it is read. |
 | `-x` | `xtrace` | Before each simple command runs, `PS4` (default `+ `) then its assignments and words are written to stderr, quoted where needed. |
 | — | `ignoreeof` | An interactive shell does not leave on end-of-file (Ctrl-D) and says to use `exit`; the tenth in a row leaves. |
-| — | `nolog` | Accepted; no effect (there is no history yet). |
+| — | `nolog` | Do not record commands in interactive history while this option is on. |
 | — | `pipefail` | A pipeline's status is that of the last stage that failed, or 0. |
 | — | `vi` | Not implemented yet (Stage 5 #8, the line editor): `set -o vi` is a usage error; `set +o vi` is accepted. |
 
@@ -728,8 +815,8 @@ Each is checked by `test_documented_deviations` unless another test is named.
   an error, because Slopsh has no exported-but-unset variables; a readonly mark
   set on a `local` variable or a prefix assignment ends with it.
   `test_readonly`, `test_readonly_errors`.
-- **Shell options** (D-036): `set -o vi` is refused until the line editor
-  (Stage 5 #8); `-h` and `nolog` are accepted without effect; `PS4` is written
+- **Shell options** (D-036, D-040): `set -o vi` is refused (the editor has no
+  vi bindings); `-h` is accepted without effect; `PS4` is written
   without expansion; `set -b` reports at once only while the shell waits at the
   prompt; `ignoreeof` gives up after ten end-of-files in a row; `$-` has no `c`
   or `s`. With `set -u`, an unset parameter in a program's own redirections,
@@ -1141,31 +1228,101 @@ The 2026-12-04 benchmark (host, warm median of 60, two runs): 144,488 bytes of E
 1.260–1.265 ms for the 1,000-line script, 7.9–8.0 ms for the 4.25 MB `cat | wc`,
 180 KiB RSS.
 
+### Phase 5 increment: editing, history and completion (Stage 5 #8, D-040)
+
+`slopsh/src/editor.rs` (drawing in `display.rs`) edits a whole parser-bounded draft at
+the interactive prompt. `slopsh/src/history.rs` stores and merges private history
+snapshots, and `slopsh/src/complete.rs` completes literal command and path prefixes. The
+[editing reference](#interactive-editing-and-history) lists the keys and limits.
+The host suite exercises edits in older physical lines, Ctrl-C and status 130,
+literal tabs, reverse search and cancellation, restoring drafts, history
+permissions, unsafe files, simultaneous writes and eviction, terminal mode
+restoration during traps and at exit, an oversized recalled line, command/path
+completion and the dumb/nonterminal fallback. The QEMU serial test recalls and
+runs a command with Up, alongside the existing multiline and job-control cases.
+
+The 2026-12-04 host benchmark (warm median of 60): 162,072-byte ELF, 0.206 ms
+startup, 0.416 ms for one Slopbox command, 2.417 ms for the 1,000-line script,
+12.757 ms for the 4.25 MB `cat | wc` pipeline, and 204 KiB RSS.
+
+### UBSan build and generated lexer/parser inputs (Stage 5 #10, D-041)
+
+`make slopsh-ubsan` builds and audits the UBSan trap shell and its matching
+fault-injection binary. `make slopsh-test-ubsan` ran all 149 host tests against
+them. `make slopsh-fuzz` fed the syntax-only stdin path 12,288 generated inputs
+(12,122 distinct, seed `0x5a10`) in 5.08 seconds on 2026-12-04, including 1,024
+known-valid and 1,024 known-incomplete grammar cases. No crashes, traps or
+timeouts occurred. Both test targets are part of `make check`. See
+[TESTING.md](TESTING.md#running-tests) for the time limits and failure reports.
+
+### Phase 5 increment: highlighting, suggestions and configuration (Stage 5 #9, D-042)
+
+The interactive editor colours quotes, operators and comments and suggests
+same-line suffixes from history. Its two display settings live in the
+[editor configuration](#editor-configuration). Five new host tests cover
+multiline colouring, explicit suggestion acceptance, both configuration
+switches, invalid and untrusted files, and identical script output and exit
+status with and without configuration. Both the regular and UBSan host
+suites run these tests.
+
+The 2026-12-04 host benchmark (warm median of 60): 166,432-byte ELF, 0.231 ms
+startup, 0.472 ms for one Slopbox command, 2.507 ms for the 1,000-line script,
+12.658 ms for the 4.25 MB `cat | wc` pipeline, and 200 KiB RSS.
+
+### Default boot and serial acceptance (Stage 5 #11, D-043)
+
+`make run` boots the interactive image. `make run-test-slopsh` launches the same
+target and types the Stage 5 acceptance session: a redirected pipeline whose
+output is read back from the file, a sorted glob, a multiline function with an
+expanding here-document, history recall, job control, Ctrl-C and
+`slopctl poweroff`. The test verifies a clean exit and checks the serial log
+for kernel panic. All 49 console checks passed on 2026-12-04.
+
+The closing benchmark (host warm median of 60): 166,432-byte ELF, 0.268 ms
+startup, 0.449 ms for one Slopbox command, 2.327 ms for the 1,000-line script,
+12.171 ms for the 4.25 MB `cat | wc` pipeline, and 204 KiB RSS.
+
 ### Rewrite in Rust (D-047)
 
 On 2026-12-04 the shell was rewritten in Rust on the Rust sloplibc, module for module
 (`slopsh/src/`, no `unsafe` code in the shell itself). The language, the limits, every
-message and every exit status are those of the C shell: `tests/slopsh/test_slopsh.py`
-passes unchanged (141 tests), and a differential run of 218 snippets and scripts
-against the last C build (errors, traps, xtrace, jobs, `getopts`, `read`, arithmetic,
-parameter operators, here-documents, listings, invocation options) found no
-difference in output or status. The fault-injection test shell is now the same
-source built with `--cfg slop_fault_injection` (`slopsh/src/faults.rs`) instead of
-linker wrappers; the normal binary contains none of it.
+message and every exit status are those of the C shell. The first version matched the
+shell of PR #36: `tests/slopsh/test_slopsh.py` passed unchanged (141 tests), and a
+differential run of 218 snippets and scripts against that C build (errors, traps,
+xtrace, jobs, `getopts`, `read`, arithmetic, parameter operators, here-documents,
+listings, invocation options) found no difference in output or status. The editor,
+history, completion, highlighting, suggestions, configuration file and UTF-8 display
+of the four sections above and of D-044 were then added from the C code of PRs
+#38 to #42 (`editor.rs`, `display.rs`, `glyph.rs`, `history.rs`, `complete.rs`,
+`editor_config.rs`, `highlight.rs`), with their tests taken over unchanged.
+
+The fault-injection test shell is the same source built with
+`--cfg slop_fault_injection` (`slopsh/src/faults.rs`) instead of linker wrappers; the
+normal binary contains none of it. There is no UBSan shell: every build has overflow
+checks, the corpus of D-041 runs against the normal binary, and
+`slopsh-test-ubsan` is gone.
 
 What differs: memory exhaustion in a few places (function definitions, the job
-table, `for`, `set`, `eval`, `.`) ends the shell with a panic report and status 134
-where the C shell printed "out of memory"; no test reaches those paths. Each simple
+table, `for`, `set`, `eval`, `.`, the editor and its history) ends the shell with a
+panic report and status 134 where the C shell printed "out of memory", ran without
+an editor or dropped a history entry; no test reaches those paths. Each simple
 command has its own argument list instead of one shared static buffer (same limits).
-Stack use for deep nesting was measured against the C shell under shrinking stack
-limits and is equal or lower (loops and `if`: 384 KiB, function calls: 512 KiB,
-`eval` chains: 640 KiB against 768 KiB), which depends on a few functions staying
-out of line.
+The editor writes each redraw with one `write`. Stack use for deep nesting was
+measured against the C shell of PR #36 under shrinking stack limits and is equal or
+lower (loops and `if`: 384 KiB, function calls: 512 KiB, `eval` chains: 640 KiB
+against 768 KiB), which depends on a few functions staying out of line.
 
-One benchmark run in the test VM (emulated, so only the comparison means anything):
-319,728 bytes of ELF against 148,856 for C, 5.1 against 5.4 ms startup, 9.3 against 9.1 ms
-for one Slopbox command, 25.8 against 24.2 ms for the 1,000-line script, 94.5
-against 93.6 ms for the 4.25 MB `cat | wc`, 292 against 188 KiB RSS.
-`scripts/dev-container/check.sh` passed with it: the host suite in the test VM, the
-criterion-10 script and the other Slopsh checks in all five slopinit QEMU images,
-and the 34 checks of the console session (`run-test-slopsh`).
+One benchmark run of the first version in the test VM (emulated, so only the
+comparison means anything; not repeated with the editor): 319,728 bytes of ELF
+against 148,856 for C, 5.1 against 5.4 ms startup, 9.3 against 9.1 ms for one
+Slopbox command, 25.8 against 24.2 ms for the 1,000-line script, 94.5 against
+93.6 ms for the 4.25 MB `cat | wc`, 292 against 188 KiB RSS. With the editor the
+Rust ELF is 358,808 bytes (C: 166,432 before D-044).
+
+`scripts/dev-container/check.sh` passed with the complete shell on 2026-12-04: the
+host suite (159 tests) and the corpus (12,288 generated inputs, 12,122 distinct, no crash, panic or timeout) in the test VM,
+the criterion-10 script and the other Slopsh checks in all five slopinit QEMU
+images, and the 49 checks of the console session (`run-test-slopsh`). In that
+emulated guest the corpus needs more than its 90 seconds (the C build did too), so
+`check.sh` allows 300; the 90-second limit on a native host is untested for the
+Rust shell.

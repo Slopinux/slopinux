@@ -52,6 +52,7 @@ No C compiler is needed to build Slopinux. GCC is a test-time tool only (below).
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
 | GCC | 16.2.1 20260810 | Linker driver for the known-bad binaries of the audit self-test (`elf-audit-test`); never used for Slopinux code | yes, for `make check` | yes 2026-12-01 |
 | static host C runtime and Rust `std` | `rcrt1.o`, `crti.o`, `libc.a`, `libgcc.a`, `libgcc_eh.a` via `$(CC) -print-file-name=…`; `libstd` in the rustc sysroot | The known-bad binaries of the audit self-test: a dynamic and a static program using Rust `std`, which the audit must reject | yes, for `make check` | yes 2026-12-04 (development container) |
+| binutils (`objdump`) | 2.47 | `slopsh-fuzz` checks that the shell's lexer and parser contain overflow checks (D-041, D-047) | yes, for `make check` | yes 2026-12-04 (development container) |
 | host `/bin/sh` | POSIX shell interface | Build/test scripts; also Slopsh's Phase 1 compatibility reference on the host | yes | yes 2026-12-03 |
 | host devpts and procfs | Linux provided | Slopsh PTY and `/proc/self/fd` inheritance tests; `/proc/PID/smaps_rollup` for the optional RSS benchmark | yes for Slopsh tests | yes 2026-12-03 |
 
@@ -61,7 +62,7 @@ No C compiler is needed to build Slopinux. GCC is a test-time tool only (below).
 |---|---|---|---|
 | gdb | 18.1 | Debugging, including QEMU `-s` | yes 2026-12-01 |
 | host glibc `libm.so.6` (through Python `ctypes`) | glibc 2.44 | Independent cross-check when regenerating the maths tables by hand (D-015, D-016, D-018); never linked into Slopinux, not used by `make` | yes 2026-12-03 |
-| binutils (`nm`, `objdump`) | 2.47 | Inspecting binaries by hand | yes 2026-12-01 |
+| binutils (`nm`) | 2.47 | Inspecting binaries by hand | yes 2026-12-01 |
 | strace | 7.3 | Syscall tracing of host-run test binaries | yes 2026-12-03 |
 
 Missing optional tools do not block the build; `make check-env` reports them.

@@ -198,7 +198,7 @@ Acceptance criteria for this stage:
    regressing the existing slopinit suites.
 6. The binary passes the ELF audit; two clean builds are byte-identical.
 
-## Stage 5 — Slopsh
+## Stage 5 — Slopsh  *(complete 2026-12-04, evidence in STATUS.md)*
 
 The native shell grows in reviewable phases; each phase includes tests and an
 implementation report before the next phase. See [the language and phase report](SLOPSH.md).
@@ -213,8 +213,8 @@ before D-032 renumbered the stages).
    substitution, functions, conditions, loops, here-documents, subshells,
    signals and job control. Add a scripted QEMU terminal session before
    changing the default boot target to a Slopsh prompt. (The scripted session
-   exists since 2026-12-03: `make run-test-slopsh` drives `make run-slopsh`'s
-   image, D-025. `make run` still boots the self-test image.)
+   initially drove `make run-slopsh`'s image, D-025; it now drives `make run`
+   directly, D-043.)
 5. **Interactive improvements:** history/search, completion, highlighting,
    suggestions, multiline editing and minimal configuration. Script semantics
    stay the same without interactive configuration.
@@ -227,16 +227,16 @@ one item and is never reused or renumbered.
 | 1 | Phase 1 minimal shell | done (PR #19) |
 | 2 | Phase 2: text pipes and ordered redirections | done (PR #20, D-024) |
 | 3 | `console = interactive` units, `make run-slopsh` and the scripted QEMU console session | done (PR #21, D-025) |
-| 4 | Phase 2: globbing, command substitution, `&&`/`\|\|`, multiline input (quotes, escapes and compound commands spanning lines) | done 2026-12-03 (D-027) except compound commands spanning lines: those need the compound commands themselves (#5), which will use the same multiline reader |
+| 4 | Phase 2: globbing, command substitution, `&&`/`\|\|`, multiline input (quotes, escapes and compound commands spanning lines) | done 2026-12-03 (D-027; #5 uses the same multiline reader for compound commands, D-028) |
 | 5 | Phase 2: `if`/`while`/`for`/`case`, functions with `return` and `local`, subshells, `cd`, here-documents | done 2026-12-03 (D-028); also `!`, `break`/`continue`, `{ ...; }` |
 | 6 | Phase 2: signals (`trap`, Ctrl-C at the prompt) and job control (`&`, `jobs`, `fg`, `bg`, Ctrl-Z) | done 2026-12-04 (D-030); also `wait` and `$!` |
 | 7 | POSIX subset table and deviations list in SLOPSH.md, each row tied to a test (criterion 4) | done 2026-12-04 (with `"$@"`/`$*`, D-031) |
-| 8 | Phase 5: line editor, history with search, completion, multiline editing | open |
-| 9 | Phase 5: highlighting, suggestions and the minimal configuration file | open |
-| 10 | Bounded generated-input tests of the lexer and parser (the UBSan trap build this item also asked for is replaced by D-047's overflow checks) | open |
-| 11 | `make run` boots to a Slopsh prompt; the QEMU console session covers the criteria below | open |
+| 8 | Phase 5: line editor, history with search, completion, multiline editing | done 2026-12-04 (D-040) |
+| 9 | Phase 5: highlighting, suggestions and the minimal configuration file | done 2026-12-04 (D-042) |
+| 10 | UBSan trap build and bounded generated-input tests of the lexer and parser | done 2026-12-04 (D-041); since D-047 the corpus runs against the one Rust build, whose overflow checks replace the UBSan traps |
+| 11 | `make run` boots to a Slopsh prompt; the QEMU console session covers the criteria below | done 2026-12-04 (D-043) |
 | 12 | `true`, `false` and `test`/`[` as Slopsh builtins (owner decision 2026-12-04, D-029) | done 2026-12-04 |
-| 13 | Missing POSIX shell features found by #7 (owner decision 2026-12-04, D-032): prefix assignments (`x=1 cmd`), the special builtins `set`, `shift`, `eval`, `exec`, `.`, `readonly`, `times`, `${...}` parameter operators, arithmetic `$((...))`, tilde expansion, and the utilities `read`, `command`, `umask`, `getopts` as builtins; every POSIX `set` option (D-033) | implemented and tested 2026-12-04 in six stacked PRs (#31–#35 and the sixth, D-034–D-039); done when merged |
+| 13 | Missing POSIX shell features found by #7 (owner decision 2026-12-04, D-032): prefix assignments (`x=1 cmd`), the special builtins `set`, `shift`, `eval`, `exec`, `.`, `readonly`, `times`, `${...}` parameter operators, arithmetic `$((...))`, tilde expansion, and the utilities `read`, `command`, `umask`, `getopts` as builtins; every POSIX `set` option (D-033) | done (PRs #31–#36, D-034–D-039) |
 
 Acceptance criteria (agreed with the owner 2026-12-03):
 
