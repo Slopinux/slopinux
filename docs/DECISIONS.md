@@ -871,6 +871,9 @@ one and mark the old one `Superseded by D-NNN`.
   fresh shell after one second, so the session recovers. `exit` and Ctrl-D also
   give a fresh prompt; `slopctl poweroff` (or QEMU's Ctrl-A X) ends the VM. The
   shell runs as root, like every unit (per-service users are later work).
+  *Update 2026-12-04 (D-030):* Slopsh now has job control, so Ctrl-C ends only the
+  foreground command and the shell keeps running; the `shell` unit sets
+  `stop_timeout = 1` because an interactive shell ignores SIGTERM.
 
 ## D-026 — Stage 5 covers Slopsh Phases 1, 2 and 5; Phases 3, 4 and 6 move to Stage 10
 
@@ -1021,3 +1024,72 @@ one and mark the old one `Superseded by D-NNN`.
   Integers with leading or trailing blanks are a usage error (POSIX does not require
   accepting them, though many shells do). If a Slopbox version is added later,
   both implementations must give the same results, checked by shared test cases.
+
+## D-030 — Slopsh signals, traps and job control without signal handlers
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #6).
+- **Problem:** `trap`, Ctrl-C at the prompt and job control (`&`, `jobs`, `fg`,
+  `bg`, Ctrl-Z) need the shell to react to signals, and sloplibc deliberately has no
+  asynchronous signal handlers (D-019: components block signals and read them from a
+  `signalfd`). Job control also needs terminal process groups and terminal modes,
+  which sloplibc did not have.
+- **Choices:**
+  - **No handlers: a signalfd read at safe points.** Slopsh blocks every signal it
+    handles and reads them from a `signalfd` after each pipeline, while waiting at the
+    prompt (`poll` on stdin and the descriptor) and inside `wait`. This is exactly when
+    POSIX says traps run: a signal that arrives while a foreground command runs is
+    acted on after it completes, and `wait` returns 128 + the signal, after which the
+    trap runs. Rejected: handlers that set a flag (need a `sigaction` with a restorer
+    trampoline and `EINTR` handling at every blocking call; against D-019).
+    Blocked: SIGCHLD whenever the descriptor exists (so `wait` cannot miss an exit:
+    it creates the descriptor before its first check); each trapped signal; in an
+    interactive shell also SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGTTIN and SIGTTOU,
+    which it ignores unless trapped (POSIX), SIGINT cancelling the input or the
+    running command. A script creates the descriptor only when `trap` or `wait`
+    needs it, so a script without them costs no extra descriptor or system call.
+  - **Children.** `sh_fork` blocks all signals around `fork`; the child drops the trap
+    actions (ignored signals stay ignored), restores the signal mask Slopsh started
+    with, and only then can receive anything. So a background job of a script
+    already ignores SIGINT/SIGQUIT (POSIX: asynchronous lists without job control)
+    before any signal reaches it, and stdin is `/dev/null` before its redirections.
+    `execve` always gets the startup mask. A subshell or background list runs an
+    EXIT trap it set itself.
+  - **`trap '' SIG` uses `SIG_IGN`**, so started commands inherit it, as POSIX
+    requires. This needs a real disposition change, so sloplibc gained `sigaction`,
+    **limited to `SIG_DFL` and `SIG_IGN`**: a function handler or `sa_flags` is
+    refused with `EINVAL`, keeping D-019's rule while still letting programs ignore
+    or restore signals. Signals ignored when a non-interactive shell starts cannot
+    be trapped or reset (POSIX; silently left alone).
+  - **Job control** is on when the shell is interactive and its process group owns
+    the terminal (otherwise it says "no job control" and runs without it). The shell
+    keeps a duplicate of the terminal above fd 9, leads its own process group, and
+    gives each job (a pipeline's stages share one group) its own group; the parent
+    and child both call `setpgid` and, for a foreground job, `tcsetpgrp` (the child
+    has SIGTTOU blocked at that point). The foreground job is waited for with
+    `waitpid(-pgid, WUNTRACED)`; when it stops, the shell takes the terminal back,
+    saves the job's terminal modes and restores its own (`tcgetattr`/`tcsetattr`,
+    added to sloplibc with `tcgetpgrp`/`tcsetpgrp`/`getpgrp`); `fg` reapplies the
+    job's modes. A foreground job killed by SIGINT abandons the rest of the
+    top-level command, as Ctrl-C in the shell itself does.
+  - **Jobs** are tracked per process (running, stopped, done), and Slopsh only ever
+    waits for pids it started, never `waitpid(-1)`, so it cannot reap a pipeline
+    stage or command substitution that another part of the shell waits for.
+    `LIST &` runs the and-or list in a forked shell (a lone simple command is
+    executed by that child directly, so `$!` is the command); the job table is
+    bounded to 1,024 entries by forgetting the oldest finished jobs. Command
+    substitutions are not jobs and stay in the shell's process group.
+  - **Formats** follow POSIX `jobs`: `[N] C STATE COMMAND` with `+`/`-`/space for
+    the current/previous job and states `Running`, `Stopped (SIGTSTP)` (the stopping
+    signal), `Done`, `Done(N)` and `Terminated (SIGNAME)`; `&` in an interactive
+    shell prints `[N] PID`; finished jobs are reported before the next prompt.
+- **Consequences / deviations** (for the POSIX table, Stage 5 #7): no `kill`
+  builtin, so `kill %1` is not available (Slopbox `kill` takes pids; `kill -- -PGID`
+  is not supported either); `jobs` in a subshell or pipeline lists nothing (the
+  table is not inherited); `trap -p` and trap listing inside `$(...)` are not
+  supported; no SIGHUP is sent to jobs when the shell exits (the kernel sends
+  SIGHUP and SIGCONT to stopped jobs whose group becomes orphaned); `wait` does
+  not return for a stopped job. Typing Ctrl-C in the moment between starting a
+  command and handing it the terminal reaches the shell instead (it then abandons
+  the rest of the line once the command ends); every shell has this window. An
+  interactive shell ignores SIGTERM, so the `shell` unit sets `stop_timeout = 1`
+  (D-025 update).

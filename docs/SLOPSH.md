@@ -3,10 +3,9 @@
 Slopsh is the native shell for Slopinux. `make slopsh` builds and audits
 `build/bin/slopsh`. The slopinit images install it as `/bin/slopsh` and set
 `SHELL` to that path. `make run` still runs the system self-tests; `make run-slopsh`
-boots an image whose `shell` unit puts a Slopsh prompt on the console (D-025). There,
-Ctrl-C ends the shell together with the running command (Slopsh has no signal
-handling yet) and slopinit starts a fresh prompt a second later; `slopctl poweroff`
-ends the VM.
+boots an image whose `shell` unit puts a Slopsh prompt on the console (D-025), with
+job control: Ctrl-C ends the running command, Ctrl-Z stops it, and the shell keeps
+running (D-030); `slopctl poweroff` ends the VM.
 
 Stage 5 covers Phases 1, 2 and 5 (Unix shell and interactive editing); Phases 3, 4
 and 6 (typed scripting, structured pipelines, Slopbox structured output) are Stage 10
@@ -98,11 +97,10 @@ the next one runs normally); and each expanded command to 4,096
 arguments and 131,072 bytes including argument terminators. The kernel also
 enforces executable argument and environment limits. Errors give the physical
 line and byte column; UTF-8 bytes in arguments are preserved. NUL is rejected
-in script input. `&` (background jobs), backquotes, `$((...))`, `${...}`
+in script input. Backquotes, `$((...))`, `${...}`
 operators, `"$@"`/`$*` and the reserved words `in` (outside `for`/`case`),
 `function`, `select`, `let`, `const`, `fn`, `try` and `catch` in command
-position produce syntax errors. Tildes are passed literally. Shell-level signal
-handling and job control are still pending.
+position produce syntax errors. Tildes are passed literally.
 
 ## Compound commands, functions, `cd` and here-documents
 
@@ -214,6 +212,61 @@ fi
     symbolic links. A missing file is false, not an error.
   - The same commands may also become Slopbox programs later, for callers
     outside the shell ([D-029](DECISIONS.md#d-029--true-false-and-test-are-slopsh-builtins-first)).
+
+## Background jobs, job control and traps
+
+- **`LIST &`** runs an and-or list asynchronously (like `;`, `&` ends the list, so
+  `a && b &` puts both in the background). Its status is 0 and **`$!`** is the
+  process ID of the job (the command itself for a lone simple command, otherwise
+  the shell process running the list); `$!` is empty before the first `&`. In a
+  script (no job control), the job reads `/dev/null` unless it redirects its
+  input, and ignores SIGINT and SIGQUIT.
+- **`wait [JOB | PID...]`** waits for the given jobs (or all) to end and returns
+  the last one's status: 127 for an unknown or already collected one, 0 with no
+  operands. A trapped signal interrupts it with 128 + the signal number, and the
+  trap runs right after.
+- **`jobs [-l | -p] [JOB...]`** lists jobs as `[N] C STATE COMMAND`: `C` is `+` for
+  the current job, `-` for the previous one; `STATE` is `Running`,
+  `Stopped (SIGTSTP)` (the stopping signal), `Done`, `Done(N)` or
+  `Terminated (SIGNAME)`. `-l` adds the process ID, `-p` prints only the process
+  group (or process) ID. Finished jobs are forgotten once listed.
+- **Job specs:** `%N`, `%%`/`%+`/`%` (current), `%-` (previous), `%TEXT` (a command
+  starting with TEXT) and `%?TEXT` (containing it). An ambiguous or missing job is
+  an error (status 1).
+- **Job control** is on in an interactive shell that owns its terminal (otherwise
+  Slopsh prints `slopsh: no job control: ...` and runs without it). Each job gets
+  its own process group; the foreground one owns the terminal. **Ctrl-C** ends the
+  foreground job and abandons the rest of the typed line (status 130); at the
+  prompt it drops the line being typed; in a loop of builtins it stops the loop.
+  **Ctrl-Z** stops the foreground job (status 128 + 20) and prints
+  `[N] + Stopped (SIGTSTP) COMMAND`. **`fg [JOB]`** continues a job in the
+  foreground (printing its command, restoring its terminal modes) and returns its
+  status; **`bg [JOB]`** continues it in the background and prints `[N] COMMAND &`.
+  A background job that reads the terminal stops with SIGTTIN. Before each prompt,
+  jobs that ended or stopped are reported. Without job control, `fg` and `bg` fail
+  with status 1. The shell restores its own terminal modes after a job stops or
+  ends.
+- **`trap [ACTION CONDITION...]`** (a special builtin) sets the commands to run
+  when a signal arrives: `CONDITION` is `EXIT` (or `0`), a signal name with or
+  without `SIG` (`INT`, `SIGTERM`), or a number. `ACTION` `-` restores the default,
+  `''` ignores the signal (also for the commands the shell starts); if the first
+  operand is a number, every operand is reset. Without operands, `trap` lists the
+  traps as `trap -- 'ACTION' NAME` lines that can be read back. Actions run between
+  commands, never in the middle of one: after the foreground command or pipeline
+  that was running ends, at the prompt, or when `wait` is interrupted. `$?` inside
+  an action is the status before it, and is restored afterwards unless it calls
+  `exit`. The EXIT action runs when the shell exits (end of input or `exit`); the
+  exit status stays unless the action calls `exit N`. Subshells, pipeline stages and
+  background jobs start with no actions (ignored signals stay ignored) and run an
+  EXIT trap only if they set one. KILL and STOP cannot be trapped; an unknown
+  signal is an error (status 1) and the other operands are still set. A signal
+  ignored when a script started cannot be trapped or reset.
+- **An interactive shell** ignores SIGTERM and SIGQUIT (and SIGTSTP, SIGTTIN,
+  SIGTTOU) unless they are trapped. A trapped SIGINT runs its action and, at the
+  prompt, still drops the line being typed; `trap '' INT` makes Ctrl-C do nothing
+  at the prompt, and commands started afterwards ignore it too.
+- **Not supported** (D-030): a `kill` builtin (`kill %1`); job listings in a
+  subshell; `trap -p`; SIGHUP to jobs when the shell exits; waiting for a stopped job.
 
 ## Lists, command substitution, globbing and multiline input
 
@@ -423,3 +476,42 @@ message and status 2. The QEMU self-test runs device, directory and permission
 tests as root (`-r`/`-w` pass and `-x` fails on a mode 0 file). Benchmarks are
 unchanged: the builtins add no work to startup or to scripts that do not use
 them.
+
+### Phase 2 increment: signals, traps and job control (Stage 5 #6)
+
+`slopsh/signals.c` blocks the signals the shell handles and reads them from a
+`signalfd` after each pipeline, at the prompt and in `wait`, and implements `trap`;
+`slopsh/jobs.c` forks every child (`sh_fork`), puts jobs in process groups, hands
+the terminal to the foreground job and back, keeps the job table and implements
+`jobs`, `fg`, `bg` and `wait`. The parser accepts `&`, and `$!` expands. sloplibc
+gained `sigaction` (SIG_DFL/SIG_IGN only), `getpgrp`, `tcgetpgrp`/`tcsetpgrp`,
+`tcgetattr`/`tcsetattr` and `ENOTTY`. See
+[D-030](DECISIONS.md#d-030--slopsh-signals-traps-and-job-control-without-signal-handlers).
+
+`make slopsh-test` has 79 host tests; the 12 new ones cover background lists
+(`&&`/`||`/`!` in them, in loops and groups, `$!`, `wait` statuses), `/dev/null`
+input and ignored SIGINT/SIGQUIT for background jobs in scripts, `wait` and `jobs`
+errors and job specs, traps between commands (in loops and functions, `$?` around
+the action, an action resetting itself or calling `exit`), EXIT traps (with `exit`,
+in subshells), ignoring and resetting, listing with quoting, signals ignored on
+entry, `trap` errors, and `wait` interrupted by a trapped signal. On a host
+pseudo-terminal that is the shell's controlling terminal: Ctrl-C at the prompt and
+at a continuation prompt, Ctrl-C ending a foreground command (the rest of the line
+does not run) and a loop of builtins, an INT trap and `trap '' INT`; `&` and `jobs`,
+Ctrl-Z, `bg`, a background job stopped by terminal input and `fg`, a pipeline as one
+job, job specs and their errors; and terminal modes saved at Ctrl-Z, reapplied by
+`fg` and restored when the job ends. The earlier prompt test still runs on a
+terminal that is not the controlling one, and checks the "no job control" message.
+Each new behaviour was also checked against a deliberately broken build (no mode
+restore, no trap run): the matching tests failed.
+
+`run-test-slopsh` now types into the QEMU console: Ctrl-C at the prompt (status
+130, the line did not run), Ctrl-C ending `cat` while the shell keeps running, an
+INT trap, `cat &` stopped by terminal input, `jobs` and `fg`, and Ctrl-Z with `fg`
+(34 checks).
+
+The 2026-12-04 benchmark (host, warm median of 60): 108,376 bytes of ELF, 0.117 ms
+startup, 0.237 ms for one Slopbox command, 1.132 ms for the 1,000-line script,
+7.725 ms for the 4.25 MB `cat | wc`, 152 KiB RSS. Each fork now changes the
+signal mask twice more in the shell and once in the child; the results are within
+the variation of earlier runs.

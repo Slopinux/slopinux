@@ -64,6 +64,7 @@ static int run_stages(struct sh_state *shell, const struct sh_pipeline *pipeline
     }
     pid_t children[SH_WORDS_MAX];
     size_t started = 0;
+    struct sh_launch launch = {0, 1, 0, 1};   /* every stage joins the first's group */
     int input_fd = -1;
     int failed = 0;
 
@@ -74,7 +75,7 @@ static int run_stages(struct sh_state *shell, const struct sh_pipeline *pipeline
             failed = 1;
             break;
         }
-        pid_t pid = fork();
+        pid_t pid = sh_fork(shell, &launch);
         if (pid == 0) {
             await_start(gate);
             connect_pipeline(input_fd, output);
@@ -82,10 +83,9 @@ static int run_stages(struct sh_state *shell, const struct sh_pipeline *pipeline
              * continue or return into the shell. */
             shell->interactive = 0;
             shell->loop_depth = 0;
-            _exit(sh_execute_command(shell, command, 1));
+            sh_child_exit(shell, sh_execute_command(shell, command, 1));
         }
         if (pid < 0) {
-            (void)fprintf(stderr, "slopsh: fork: %s\n", strerror(errno));
             failed = 1;
         } else {
             children[started++] = pid;
@@ -108,9 +108,7 @@ static int run_stages(struct sh_state *shell, const struct sh_pipeline *pipeline
         failed = 1;
     if (sh_close(gate[0]) < 0)
         failed = 1;
-    int status = 0;
-    for (size_t i = 0; i < started; i++)
-        status = sh_wait(children[i]);
+    int status = sh_wait_foreground(shell, children, started, launch.pgid);
     return failed ? 1 : status;
 }
 

@@ -75,9 +75,10 @@ int sh_substitute(struct sh_state *shell, const char *inner, struct sh_space *sp
         (void)fprintf(stderr, "slopsh: command substitution: pipe: %s\n", strerror(errno));
         return -1;
     }
-    pid_t pid = fork();
+    /* Not a job: it stays in the shell's process group (D-030). */
+    struct sh_launch launch = {0, 0, 0, 0};
+    pid_t pid = sh_fork(shell, &launch);
     if (pid < 0) {
-        (void)fprintf(stderr, "slopsh: command substitution: fork: %s\n", strerror(errno));
         (void)sh_close(output[0]);
         (void)sh_close(output[1]);
         return -1;
@@ -89,7 +90,7 @@ int sh_substitute(struct sh_state *shell, const char *inner, struct sh_space *sp
         }
         if (sh_close(output[0]) < 0 || sh_close(output[1]) < 0)
             _exit(1);
-        _exit(run_body(shell, inner));
+        sh_child_exit(shell, run_body(shell, inner));
     }
 
     char *start = space->next;

@@ -1,6 +1,7 @@
 """Shell language, process, and terminal checks with the real Slopbox."""
 
 import errno
+import fcntl
 import os
 from pathlib import Path
 import random
@@ -10,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import unittest
 
@@ -20,6 +22,55 @@ SHELL = BUILD / "bin" / "slopsh"
 BOX = BUILD / "bin" / "slopbox"
 FAULT_SHELL = BUILD / "bin" / "slopsh-fault-test"
 SH_ARGUMENT_BYTES = 131072
+NO_JOB_CONTROL = b"slopsh: no job control: not the terminal's foreground process group\r\n"
+
+
+class Terminal:
+    """Slopsh on a pseudo-terminal, as its controlling terminal (a session leader)."""
+
+    def __init__(self, test, env, cwd):
+        self.test = test
+        self.primary, secondary = os.openpty()
+
+        def controlling_terminal():
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        self.child = subprocess.Popen([SHELL], stdin=secondary, stdout=secondary,
+                                      stderr=secondary, env=env, cwd=cwd,
+                                      start_new_session=True,
+                                      preexec_fn=controlling_terminal)
+        os.close(secondary)
+        self.output = b""
+
+    def read_until(self, marker, timeout=5):
+        """Returns everything read since the last call, up to and including marker."""
+        deadline = time.monotonic() + timeout
+        while marker not in self.output:
+            remaining = deadline - time.monotonic()
+            ready = remaining > 0 and select.select([self.primary], [], [], remaining)[0]
+            self.test.assertTrue(ready, f"waiting for {marker!r}: {self.output!r}")
+            try:
+                self.output += os.read(self.primary, 4096)
+            except OSError as error:
+                self.test.assertEqual(error.errno, errno.EIO, self.output)
+                self.test.fail(f"terminal closed waiting for {marker!r}: {self.output!r}")
+        end = self.output.index(marker) + len(marker)
+        text, self.output = self.output[:end], self.output[end:]
+        return text
+
+    def run(self, line, marker=b"slopsh$ "):
+        """Types a line and returns the output up to the next prompt."""
+        os.write(self.primary, line + b"\n")
+        return self.read_until(marker)
+
+    def send(self, data):
+        os.write(self.primary, data)
+
+    def close(self):
+        if self.child.poll() is None:
+            self.child.kill()
+        self.child.wait(timeout=5)
+        os.close(self.primary)
 
 
 class SlopshTests(unittest.TestCase):
@@ -160,9 +211,9 @@ printf '<%s>' "${alias}" """)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_syntax_error_prevents_execution_of_that_line(self):
-        for suffix in ("'unclosed", '"unclosed', "escape\\", "|", "|> cat", "& :",
+        for suffix in ("'unclosed", '"unclosed', "escape\\", "|", "|> cat", "x &;",
                        "> result |", "$((1 + 1))", "`printf x`", "${bad:-test}",
-                       "&&", "||", "$(printf x", "$(printf ')'", ") :", "x &",
+                       "&&", "||", "$(printf x", "$(printf ')'", ") :", "x & & :",
                        "ok; if", "ok; A=x printf y", "ok;; :", "ok >",
                        "9>result <<HERE", "10>result"):
             with self.subTest(suffix=suffix):
@@ -358,7 +409,8 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
                                 self.fail(f"PTY closed before prompt: {output!r}")
                         return output
 
-                    self.assertEqual(read_prompt(), b"slopsh$ ")
+                    # The pty is not the shell's controlling terminal (D-030).
+                    self.assertEqual(read_prompt(), NO_JOB_CONTROL + b"slopsh$ ")
                     os.write(master, b"printf ) x\n")
                     self.assertIn(b"unexpected ')'", read_prompt())
                     os.write(master, b"exit bad\n")
@@ -511,7 +563,7 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
         self.command("cat missing && printf no; printf '%s' \"$?\"", output=b"1",
                      diagnostic=b"missing")
         for text in ("&& printf x", "printf a && && printf b", "printf a || ; printf b",
-                     "printf a &", "printf a & printf b", "printf a &&", "printf a ||\n"):
+                     "& printf a", "printf a & ; printf b", "printf a &&", "printf a ||\n"):
             with self.subTest(text=text):
                 self.command(text, status=2, output=b"", diagnostic=b"slopsh: -c:")
 
@@ -1002,6 +1054,307 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         # Output errors do not apply: test writes nothing to stdout.
         result = self.run_shell("-c", "test x >&-; printf %s $?")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"0", b""))
+
+    # Stage 5 #6: signals and job control (D-030).
+
+    def terminal(self):
+        session = Terminal(self, self.env, self.work)
+        self.addCleanup(session.close)
+        session.read_until(b"slopsh$ ")
+        return session
+
+    def fifo(self, name="fifo"):
+        path = self.work / name
+        os.mkfifo(path)
+        return path
+
+    def test_background_lists_and_last_pid(self):
+        self.command("printf '[%s]' \"$!\"", output=b"[]")
+        # The list runs concurrently; `wait` collects it and `$!` names it.
+        self.command("{ printf a; exit 3; } & wait $!; printf '%s' $?", output=b"a3")
+        self.command("(exit 2) & a=$!; (exit 5) & b=$!; wait $a $b; printf %s $?",
+                     output=b"5")
+        self.command("printf x && printf y & wait; printf ' %s' $?", output=b"xy 0")
+        self.command("false || printf z & wait", output=b"z")
+        self.command("! true & wait $!; printf %s $?", output=b"1")
+        # `&` ends an and-or list like `;`, also in compound commands.
+        self.command("for i in 1 2; do printf $i & wait; done; { printf c & }; wait",
+                     output=b"12c")
+        result = self.run_shell("-c", ": & p=$!; wait; printf %s \"$p\"")
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        self.assertTrue(result.stdout.isdigit() and int(result.stdout) > 1, result)
+
+    def test_background_without_job_control(self):
+        # A script's background job reads /dev/null unless redirected ...
+        self.command("cat & wait; cat", data=b"data", output=b"data")
+        self.command("{ cat <&3 & wait; } 3<&0", data=b"kept", output=b"kept")
+        # ... and ignores SIGINT and SIGQUIT, but not SIGTERM.
+        self.fifo()
+        self.command("cat fifo & p=$!; slopbox kill -INT $p; slopbox kill -QUIT $p; "
+                     "slopbox kill -0 $p && printf alive; slopbox kill $p; wait $p; "
+                     "printf ' %s' $?", output=b"alive 143")
+
+    def test_wait_errors(self):
+        self.command("wait 2147483647; printf %s $?", output=b"127")
+        self.command("wait %3; printf %s $?", output=b"127",
+                     diagnostic=b"slopsh: wait: %3: no such job\n")
+        self.command("wait bad; printf %s $?", output=b"127",
+                     diagnostic=b"slopsh: wait: bad: not a job or process ID\n")
+        self.command("wait; printf %s $?", output=b"0")
+        # A finished job is forgotten once waited for.
+        self.command(": & p=$!; wait $p; wait $p; printf %s $?", output=b"127")
+
+    def test_jobs_without_job_control(self):
+        self.fifo()
+        result = self.run_shell("-c", "cat fifo >/dev/null & jobs; jobs -p; jobs -l %1; "
+                                "jobs %cat; jobs %?fifo; slopbox kill $!; wait; jobs")
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        lines = result.stdout.decode().splitlines()
+        self.assertEqual(lines[0], "[1] + Running cat fifo >/dev/null")
+        self.assertTrue(lines[1].isdigit(), lines)
+        self.assertEqual(lines[2], f"[1] + {lines[1]} Running cat fifo >/dev/null")
+        self.assertEqual(lines[3:], ["[1] + Running cat fifo >/dev/null"] * 2)
+        # `wait` forgets the jobs it collected.
+        self.command("(exit 4) & wait; jobs", output=b"")
+        # A finished job is listed once with its result, then forgotten. (Poll until
+        # it has ended; jobs writes to a file, since a pipeline stage has no table.)
+        poll = ("until jobs >list; c=$(cat list); case $c in *Running*) false;; esac; "
+                "do :; done; cat list; jobs")
+        self.command("(exit 4) & " + poll, output=b"[1] + Done(4) (exit 4)\n")
+        self.command("(exit 0) & " + poll, output=b"[1] + Done (exit 0)\n")
+        self.command("cat fifo & slopbox kill $!; " + poll,
+                     output=b"[1] + Terminated (SIGTERM) cat fifo\n")
+        for text, message in (("jobs -x", b"slopsh: usage: jobs [-l | -p] [JOB...]\n"),
+                              ("jobs %1", b"slopsh: jobs: %1: no such job\n"),
+                              ("fg", b"slopsh: fg: no job control\n"),
+                              ("bg %1", b"slopsh: bg: no job control\n")):
+            with self.subTest(text=text):
+                result = self.run_shell("-c", text + "; printf %s $?")
+                self.assertEqual(result.stderr, message)
+                self.assertEqual(result.stdout, b"2" if "-x" in text else b"1")
+
+    def test_trap_runs_between_commands(self):
+        kill = "slopbox kill -USR1 $$"
+        self.command(f"trap 'printf caught' USR1; {kill}; printf ' after'",
+                     output=b"caught after")
+        # The action sees the status before it; that status is kept afterwards.
+        self.command(f"trap 'printf \"[%s]\" $?; false' USR1; (exit 3); {kill} || :; "
+                     f"(exit 4); {kill}; printf ' %s' $?", output=b"[0][0] 0")
+        self.command(f"trap 'printf one' USR1; trap 'printf two' USR1; {kill}",
+                     output=b"two")
+        # Inside a loop and a function, between their commands.
+        self.command(f"trap 'printf T' USR1; f() {{ {kill}; printf f; }}; "
+                     f"for i in 1 2; do f; done", output=b"TfTf")
+        # An action may change the trap, or call exit (which still runs EXIT).
+        self.command(f"trap 'printf a; trap - USR1' USR1; {kill}; trap", output=b"a")
+        self.command(f"trap 'printf bye' EXIT; trap 'exit 7' USR1; {kill}; printf no",
+                     status=7, output=b"bye")
+
+    def test_trap_exit(self):
+        self.command("trap 'printf bye' EXIT; printf 'hi '", output=b"hi bye")
+        self.command("trap 'printf bye' EXIT; exit 3", status=3, output=b"bye")
+        self.command("trap 'printf \"%s\" $?' EXIT; (exit 5)", status=5, output=b"5")
+        self.command("trap 'exit 4' EXIT; exit 2", status=4)
+        self.command("f() { exit 6; }; trap 'printf x' EXIT; f; printf no",
+                     status=6, output=b"x")
+        # A subshell runs only an EXIT trap it set itself.
+        self.command("trap 'printf main' EXIT; (printf 'sub '); "
+                     "(trap 'printf \"sub-exit \"' EXIT; printf 'sub ')",
+                     output=b"sub sub sub-exit main")
+        self.command("trap 'printf x' EXIT; trap - EXIT", output=b"")
+        self.command("trap 'printf x' 0; trap", output=b"trap -- 'printf x' EXIT\nx")
+
+    def test_trap_ignore_reset_and_listing(self):
+        kill = "slopbox kill -USR1 $$"
+        # '' ignores the signal, for the shell and for the commands it starts.
+        self.command(f"trap '' USR1; {kill}; printf a; {SHELL} -c '{kill}; printf b'",
+                     output=b"ab")
+        result = self.run_shell("-c", f"trap '' USR1; trap - USR1; {kill}; printf no")
+        self.assertEqual((result.returncode, result.stdout), (-signal.SIGUSR1, b""))
+        # A number as the first operand resets every operand.
+        result = self.run_shell("-c", f"trap 'printf x' USR1 USR2; trap 12; trap; "
+                                f"trap 1 10; trap; {kill}")
+        self.assertEqual((result.returncode, result.stdout),
+                         (-signal.SIGUSR1, b"trap -- 'printf x' USR1\n"))
+        self.command("trap \"printf 'a b'\" INT; trap '' SIGQUIT; trap -- - 2; trap 'x' 15; "
+                     "trap \"it's\" HUP; trap",
+                     output=b"trap -- 'it'\\''s' HUP\ntrap -- '' QUIT\ntrap -- 'x' TERM\n")
+        # A signal ignored when a script starts cannot be trapped or reset (POSIX).
+        result = subprocess.run(
+            [SHELL, "-c", f"trap 'printf no' USR1; trap - USR1; trap; {kill}; printf alive"],
+            capture_output=True, env=self.env, cwd=self.work, timeout=5,
+            preexec_fn=lambda: signal.signal(signal.SIGUSR1, signal.SIG_IGN))
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, b"alive", b""))
+
+    def test_trap_errors(self):
+        for text, status, message in (
+                ("trap x BOGUS", 1, b"slopsh: trap: BOGUS: invalid signal\n"),
+                ("trap x 32", 1, b"slopsh: trap: 32: invalid signal\n"),
+                ("trap x KILL", 1, b"slopsh: trap: KILL: cannot be trapped\n"),
+                ("trap x SIGSTOP USR1", 1, b"slopsh: trap: SIGSTOP: cannot be trapped\n"),
+                ("trap 99", 1, b"slopsh: trap: 99: invalid signal\n"),
+                ("trap x", 2, b"slopsh: usage: trap [ACTION CONDITION...]\n")):
+            with self.subTest(text=text):
+                result = self.run_shell("-c", f"{text}; printf %s $?")
+                self.assertEqual((result.stdout, result.stderr),
+                                 (str(status).encode(), message))
+        # The valid conditions of a mixed list are still set.
+        self.command("trap x SIGSTOP USR1 2>/dev/null; trap", output=b"trap -- 'x' USR1\n")
+        # A syntax error in an action is reported when it runs.
+        self.command("trap 'printf (' USR1; slopbox kill -USR1 $$; printf ' %s' $?",
+                     output=b" 0", diagnostic=b"slopsh: trap: ")
+        # trap is a special builtin: a function cannot replace it.
+        self.command("trap() { :; }", status=1,
+                     diagnostic=b"trap: a special builtin cannot be redefined")
+
+    def test_wait_is_interrupted_by_a_trapped_signal(self):
+        self.fifo()
+        child = subprocess.Popen(
+            [SHELL, "-c", "trap 'printf T' USR1; cat fifo >/dev/null & printf w; wait $!; "
+             "printf ' %s ' $?; slopbox kill $!; wait $!; printf %s $?"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env, cwd=self.work)
+        try:
+            self.assertEqual(child.stdout.read(1), b"w")
+            time.sleep(0.3)                    # let `wait` block
+            child.send_signal(signal.SIGUSR1)
+            output, errors = child.communicate(timeout=5)
+        finally:
+            if child.poll() is None:
+                child.kill()
+        # POSIX: the trap runs as soon as `wait` returns, before the next command.
+        self.assertEqual((child.returncode, output, errors), (0, b"T 138 143", b""))
+
+    def test_interactive_ctrl_c(self):
+        session = self.terminal()
+        # At the prompt: the line being typed is dropped.
+        session.send(b"printf partial")
+        session.send(b"\x03")
+        session.read_until(b"slopsh$ ")
+        self.assertIn(b"130", session.run(b"printf %s $?"))
+        session.send(b"printf 'unfinished\n")
+        session.read_until(b"> ")
+        session.send(b"\x03")
+        session.read_until(b"slopsh$ ")
+        self.assertNotIn(b"unfinished", session.run(b"printf ok"))
+        # A foreground command ends; the rest of the line is abandoned.
+        session.send(b"cat; printf after\n")
+        session.read_until(b"cat; printf after\r\n")
+        time.sleep(0.2)                        # until cat owns the terminal
+        session.send(b"\x03")
+        output = session.read_until(b"slopsh$ ")
+        self.assertNotIn(b"after", output)
+        self.assertIn(b"130", session.run(b"printf %s $?"))
+        # A loop of builtins in the shell itself stops too.
+        session.send(b"while true; do :; done\n")
+        time.sleep(0.2)
+        session.send(b"\x03")
+        session.read_until(b"slopsh$ ")
+        self.assertIn(b"130", session.run(b"printf %s $?"))
+        # With a trap, Ctrl-C runs it (and still drops the line at the prompt).
+        session.run(b"trap 'printf trapped' INT")
+        session.send(b"\x03")
+        self.assertIn(b"trapped", session.read_until(b"slopsh$ "))
+        # Ignored (''): commands inherit SIG_IGN, so Ctrl-C does not end them.
+        session.run(b"trap '' INT")
+        session.send(b"cat\n")
+        session.read_until(b"cat\r\n")
+        time.sleep(0.2)
+        session.send(b"\x03")
+        time.sleep(0.2)
+        session.send(b"\x04")
+        session.read_until(b"slopsh$ ")
+        self.assertIn(b"\r\n0", session.run(b"printf %s $?"))
+        session.send(b"exit 9\n")
+        self.assertEqual(session.child.wait(timeout=5), 9)
+
+    def test_interactive_job_control(self):
+        self.fifo()
+        session = self.terminal()
+        # `&` prints the job number and pid; jobs lists it.
+        output = session.run(b"cat fifo >/dev/null &")
+        self.assertRegex(output, rb"\[1\] \d+\r\n")
+        self.assertIn(b"[1] + Running cat fifo >/dev/null\r\n", session.run(b"jobs"))
+        with open(self.work / "fifo", "wb"):
+            pass                               # cat reads EOF and ends
+        time.sleep(0.2)
+        self.assertIn(b"[1] + Done cat fifo >/dev/null\r\n", session.run(b""))
+        self.assertNotIn(b"[1]", session.run(b"jobs"))
+
+        # Ctrl-Z stops the foreground job; bg resumes it in the background.
+        session.send(b"cat fifo >/dev/null\n")
+        session.read_until(b"cat fifo >/dev/null\r\n")
+        time.sleep(0.2)
+        session.send(b"\x1a")
+        self.assertIn(b"[1] + Stopped (SIGTSTP) cat fifo >/dev/null\r\n",
+                      session.read_until(b"slopsh$ "))
+        self.assertIn(b"148", session.run(b"printf %s $?"))
+        self.assertIn(b"[1] cat fifo >/dev/null &\r\n", session.run(b"bg"))
+        self.assertIn(b"[1] + Running", session.run(b"jobs"))
+        with open(self.work / "fifo", "wb"):
+            pass
+        time.sleep(0.2)
+        self.assertIn(b"[1] + Done cat fifo >/dev/null\r\n", session.run(b""))
+
+        # A background job reading the terminal stops; fg gives it the terminal.
+        session.run(b"cat &")
+        time.sleep(0.2)
+        self.assertIn(b"[1] + Stopped (SIGTTIN) cat\r\n", session.run(b""))
+        session.send(b"fg %1\n")
+        session.read_until(b"fg %1\r\ncat\r\n")
+        # Slopbox cat writes what it read at end of input (Ctrl-D).
+        session.send(b"typed\n")
+        session.read_until(b"typed\r\n")       # the terminal's echo
+        session.send(b"\x04")
+        self.assertIn(b"typed\r\n", session.read_until(b"slopsh$ "))
+        self.assertIn(b"\r\n0", session.run(b"printf %s $?"))
+
+        # A pipeline is one job: Ctrl-Z stops both stages, Ctrl-C ends both.
+        session.send(b"cat | cat\n")
+        session.read_until(b"cat | cat\r\n")
+        time.sleep(0.2)
+        session.send(b"\x1a")
+        self.assertIn(b"Stopped (SIGTSTP) cat | cat", session.read_until(b"slopsh$ "))
+        session.send(b"fg\n")
+        session.read_until(b"cat | cat\r\n")
+        session.send(b"\x03")
+        session.read_until(b"slopsh$ ")
+        self.assertNotIn(b"[1]", session.run(b"jobs"))
+
+        # Job specs and errors.
+        session.run(b"cat fifo >/dev/null & cat fifo >/dev/null &")
+        listing = session.run(b"jobs")
+        self.assertIn(b"[1] - Running", listing)
+        self.assertIn(b"[2] + Running", listing)
+        self.assertIn(b"ambiguous job", session.run(b"fg %cat"))
+        self.assertIn(b"no such job", session.run(b"fg %7"))
+        self.assertIn(b"usage: fg [JOB]", session.run(b"fg %1 %2"))
+        with open(self.work / "fifo", "wb"):
+            pass
+        session.send(b"exit 0\n")
+        self.assertEqual(session.child.wait(timeout=5), 0)
+
+    def test_job_control_restores_terminal_modes(self):
+        session = self.terminal()
+        session.send(b"cat\n")
+        session.read_until(b"cat\r\n")
+        time.sleep(0.2)
+        modes = termios.tcgetattr(session.primary)
+        modes[3] &= ~termios.ECHO               # the job turns echo off
+        termios.tcsetattr(session.primary, termios.TCSANOW, modes)
+        session.send(b"\x1a")
+        session.read_until(b"slopsh$ ")
+        self.assertTrue(termios.tcgetattr(session.primary)[3] & termios.ECHO,
+                        "the shell's modes are back after Ctrl-Z")
+        session.send(b"fg\n")
+        session.read_until(b"fg\r\ncat\r\n")
+        time.sleep(0.2)
+        self.assertFalse(termios.tcgetattr(session.primary)[3] & termios.ECHO,
+                         "fg restores the job's modes")
+        session.send(b"\x04")
+        session.read_until(b"slopsh$ ")
+        self.assertTrue(termios.tcgetattr(session.primary)[3] & termios.ECHO,
+                        "the shell's modes are back after the job ends")
 
 if __name__ == "__main__":
     reports = BUILD / "reports"

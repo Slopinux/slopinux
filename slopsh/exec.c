@@ -11,7 +11,7 @@
 /* After a loop body: returns 1 if the loop must stop. */
 static int leave_loop(struct sh_state *shell)
 {
-    if (shell->exiting || shell->returning || shell->aborting)
+    if (shell->exiting || shell->returning || shell->aborting || shell->interrupted)
         return 1;
     if (shell->breaking > 0) {
         shell->breaking--;
@@ -184,14 +184,13 @@ static int execute_compound(struct sh_state *shell, const struct sh_command *com
     if (command->kind == SH_SUBSHELL) {
         if (child)
             return run_subshell(shell, command);
-        pid_t pid = fork();
-        if (pid < 0) {
-            (void)fprintf(stderr, "slopsh: fork: %s\n", strerror(errno));
+        struct sh_launch launch = {0, 1, 0, 1};
+        pid_t pid = sh_fork(shell, &launch);
+        if (pid < 0)
             return 1;
-        }
         if (pid == 0)
-            _exit(run_subshell(shell, command));
-        return sh_wait(pid);
+            sh_child_exit(shell, run_subshell(shell, command));
+        return sh_wait_foreground(shell, &pid, 1, launch.pgid);
     }
     struct sh_space space = {sh_arguments(), SH_ARGUMENT_BYTES};
     return sh_with_redirects(shell, command->redirects, command->redirect_count, &space,

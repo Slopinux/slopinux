@@ -2,9 +2,10 @@
 """QEMU test for `make run-slopsh`: an interactive Slopsh on the console.
 
 Boots the slopsh image, waits for the prompt and types into the serial console the way
-a person would: a command whose output differs from its echoed input, `cat` stopped
-with Ctrl-C (SIGINT must reach the shell's session through its controlling terminal,
-and slopinit must start a fresh shell), a PID 1 status query, and `slopctl poweroff`.
+a person would: a command whose output differs from its echoed input, a multiline
+command, Ctrl-C at the prompt, a trap, Ctrl-C ending a foreground `cat` while the shell
+keeps running (job control, D-030), a background job stopped by reading the terminal
+and resumed with `fg`, Ctrl-Z with `fg`, a PID 1 status query and `slopctl poweroff`.
 """
 
 import os
@@ -111,12 +112,69 @@ def run():
               console.wait_for(b"sub-ok\r\nline\r\n"))
         check("the prompt returns after a multiline command", console.wait_for(PROMPT))
 
-        console.type(b"cat\n")
+        # Ctrl-C at the prompt drops the line being typed.
+        console.type(b"printf dropped")
+        console.read(0.5)
+        console.type(b"\x03")
+        check("Ctrl-C at the prompt shows a fresh prompt", console.wait_for(PROMPT))
+        console.type(b"printf 'status=%s\\n' \"$?\"\n")
+        check("the dropped line did not run (status 130)",
+              console.wait_for(b"status=130\r\n") and b"dropped\r" not in console.output)
+        check("the prompt returns after the status", console.wait_for(PROMPT))
+
+        # Ctrl-C ends the foreground job only; the shell keeps running.
+        console.type(b"cat; printf 'not-%s\\n' run\n")
         console.read(1.0)
         console.type(b"\x03")
-        check("Ctrl-C reaches the shell's session (the shell ends)",
-              console.wait_for(b"slopinit: shell exited"))
-        check("slopinit starts a fresh shell", console.wait_for(PROMPT, 15))
+        check("Ctrl-C ends the foreground command", console.wait_for(PROMPT))
+        console.type(b"printf 'after-%s\\n' \"$?\"\n")
+        check("the shell keeps running and reports status 130",
+              console.wait_for(b"after-130\r\n"))
+        check("the rest of the interrupted line did not run",
+              b"not-run" not in console.output)
+        check("the shell did not exit", b"slopinit: shell exited" not in console.output)
+        check("the prompt returns after Ctrl-C", console.wait_for(PROMPT))
+
+        # A trap on INT runs at the prompt.
+        console.type(b"trap 'printf \"trap-%s\\n\" ran' INT\n")
+        check("trap is set", console.wait_for(PROMPT))
+        console.type(b"\x03")
+        check("Ctrl-C runs the INT trap", console.wait_for(b"trap-ran\r\n"))
+        check("the prompt returns after the trap", console.wait_for(PROMPT))
+        console.type(b"trap - INT\n")
+        check("the trap is reset", console.wait_for(PROMPT))
+
+        # A background job that reads the terminal stops; fg resumes it.
+        console.type(b"cat &\n")
+        check("& reports the job number", console.wait_for(b"[1] "))
+        check("the prompt returns after &", console.wait_for(PROMPT))
+        console.read(1.0)
+        console.type(b"jobs\n")
+        check("jobs lists the job stopped by terminal input",
+              console.wait_for(b"[1] + Stopped (SIGTTIN) cat\r\n"))
+        check("the prompt returns after jobs", console.wait_for(PROMPT))
+        console.type(b"fg\n")
+        check("fg names the job", console.wait_for(b"fg\r\ncat\r\n"))
+        console.read(0.5)
+        console.type(b"from-fg\n")
+        console.read(0.5)
+        console.type(b"\x04")
+        check("the job reads the terminal in the foreground",
+              console.wait_for(b"from-fg\r\nfrom-fg\r\n"))
+        check("the prompt returns after the job ends", console.wait_for(PROMPT))
+
+        # Ctrl-Z stops the foreground job; fg continues it; Ctrl-C ends it.
+        console.type(b"cat\n")
+        console.read(1.0)
+        console.type(b"\x1a")
+        check("Ctrl-Z stops the foreground job",
+              console.wait_for(b"[1] + Stopped (SIGTSTP) cat\r\n"))
+        check("the prompt returns after Ctrl-Z", console.wait_for(PROMPT))
+        console.type(b"fg %1\n")
+        check("fg continues the stopped job", console.wait_for(b"cat\r\n"))
+        console.read(1.0)
+        console.type(b"\x03")
+        check("Ctrl-C ends the continued job", console.wait_for(PROMPT))
 
         console.type(b"slopctl status shell\n")
         check("PID 1 still supervises the shell", console.wait_for(b"state=running"))
@@ -148,8 +206,9 @@ def main():
         f"when: {STAMP}\n"
         f"kernel: {KERNEL}\n"
         f"initramfs: {INITRAMFS}\n"
-        "checks: prompt, typed command, Ctrl-C ends the shell through its controlling "
-        "terminal and slopinit restarts it, slopctl status, slopctl poweroff\n"
+        "checks: prompt, typed and multiline commands, Ctrl-C at the prompt and on a "
+        "foreground job, INT trap, background job stopped by terminal input and fg, "
+        "Ctrl-Z and fg, slopctl status, slopctl poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"
         f"log: {LOG}\n")
     if result == 0:
