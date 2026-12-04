@@ -66,9 +66,7 @@ pub struct CStringArray {
 
 impl CStringArray {
     pub fn new() -> Self {
-        let mut pointers = Vec::new();
-        pointers.push(core::ptr::null());
-        CStringArray { strings: Vec::new(), pointers }
+        CStringArray { strings: Vec::new(), pointers: alloc::vec![core::ptr::null()] }
     }
 
     /// Builds an array from `items`. Fails with `EINVAL` if one contains a NUL byte.

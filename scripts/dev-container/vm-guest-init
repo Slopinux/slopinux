@@ -49,7 +49,7 @@ mount -t 9p -o trans=virtio,version=9p2000.L,msize=1048576 repo /mnt/repo \
 mkdir -p "$repo"
 mount -t tmpfs -o size=75% tmpfs "$repo" || finish 125
 tar -C /mnt/repo \
-    --exclude=./.git --exclude=./build/vm --exclude=./.c-reference \
+    --exclude=./.git --exclude=./.claude --exclude=./build/vm --exclude=./.c-reference \
     --exclude=./build/_probe --exclude=./build/obj --exclude=./build/lib \
     --exclude=./build/deps -cf - . | tar -C "$repo" -xf - || finish 125
 if [ "$user" != root ]; then

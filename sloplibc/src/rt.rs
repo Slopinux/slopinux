@@ -47,11 +47,11 @@ static EXIT_HANDLERS: Global<ExitHandlers> = Global::new(ExitHandlers {
     count: 0,
 });
 
-/// Registers `handler` to run at [`exit`]. Fails when the table is full.
-pub fn atexit(handler: fn()) -> core::result::Result<(), ()> {
+/// Registers `handler` to run at [`exit`]. Fails with `ENOMEM` when the table is full.
+pub fn atexit(handler: fn()) -> crate::errno::Result<()> {
     EXIT_HANDLERS.with(|table| {
         if table.count >= ATEXIT_MAX {
-            return Err(());
+            return Err(crate::errno::Errno::ENOMEM);
         }
         table.handlers[table.count] = Some(handler);
         table.count += 1;
@@ -186,7 +186,7 @@ fn panic(info: &PanicInfo<'_>) -> ! {
         if let Some(location) = info.location() {
             let _ = write!(out, " at {}:{}:{}", location.file(), location.line(), location.column());
         }
-        let _ = write!(out, ": {}\n", info.message());
+        let _ = writeln!(out, ": {}", info.message());
         out.flush();
     }
     abort()

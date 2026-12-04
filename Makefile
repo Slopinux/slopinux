@@ -125,6 +125,15 @@ $(1): sloplibc/src/lib.rs
 	    --out-dir $$(dir $$@) \
 	    --emit=link,dep-info=$(DEPS)/$(2).d sloplibc/src/lib.rs
 -include $(DEPS)/$(2).d
+
+.PHONY: clippy-$(2)
+clippy-$(2):
+	@mkdir -p $(BUILD)/test/clippy/$(2)
+	@$$(BUILD_STEP) $$(LOGS)/clippy-$(2).log \
+	    $$(CLIPPY) $$(RUSTFLAGS) $(3) --crate-type rlib --crate-name sloplibc \
+	    --out-dir $(BUILD)/test/clippy/$(2) --emit=metadata sloplibc/src/lib.rs
+	@echo "clippy-$(2): clean"
+CLIPPY_TARGETS += clippy-$(2)
 endef
 
 $(eval $(call SLOPLIBC_RULE,$(SLOPLIBC_RLIB),sloplibc,))
@@ -133,6 +142,7 @@ $(eval $(call SLOPLIBC_RULE,$(SLOPLIBC_DEBUG_RLIB),sloplibc-debug,--cfg slop_mal
 # ---------------------------------------------------------------------------
 # Programs. Each is one rustc invocation that links against a sloplibc library and
 # writes a linker map; the ELF audit then has to pass before the name counts as built.
+# `make clippy-NAME` runs Clippy on one crate (warnings are errors).
 
 # $(1): binary name, $(2): crate root, $(3): sloplibc library, $(4): extra rustc flags
 define RUST_BIN
@@ -149,9 +159,18 @@ $(BUILD)/.audit-$(1): $(BIN)/$(1) scripts/elf-audit.py
 	@touch $$@
 	@echo "$(1): audited"
 
-.PHONY: $(1)
+.PHONY: $(1) clippy-$(1)
 $(1): $(BUILD)/.audit-$(1)
 -include $(DEPS)/$(1).d
+
+clippy-$(1): $(3)
+	@mkdir -p $(BUILD)/test/clippy/$(1)
+	@$$(BUILD_STEP) $$(LOGS)/clippy-$(1).log \
+	    $$(CLIPPY) $$(RUSTFLAGS) $(4) --crate-type bin \
+	    --crate-name $(subst -,_,$(1)) --extern sloplibc=$(3) \
+	    --out-dir $(BUILD)/test/clippy/$(1) --emit=metadata $(2)
+	@echo "clippy-$(1): clean"
+CLIPPY_TARGETS += clippy-$(1)
 endef
 
 # Runtime programs (these are what an image contains).

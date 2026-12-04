@@ -60,7 +60,7 @@ const BLOCK_HEADER: usize = core::mem::size_of::<Block>();
 const _: () = assert!(BLOCK_HEADER == 48, "debug block header must be 48 bytes");
 #[cfg(not(slop_malloc_debug))]
 const _: () = assert!(BLOCK_HEADER == 32, "block header must be 32 bytes");
-const _: () = assert!(ALIGNMENT % core::mem::align_of::<Block>() == 0);
+const _: () = assert!(ALIGNMENT.is_multiple_of(core::mem::align_of::<Block>()));
 
 struct Arena {
     head: *mut Block,
