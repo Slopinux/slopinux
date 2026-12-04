@@ -1157,3 +1157,27 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** the first PR of #13 needs a plan for splitting the features
   into reviewable pieces. A bug that blocks the work at hand is still fixed in that
   work; Stage 7 is for the rest.
+
+## D-033 — Stage 5 #13 is delivered in six PRs; `set` supports every POSIX option
+
+- **Date:** 2026-12-04 · **Status:** decided by the owner.
+- **Problem:** D-032 asked for an agreed split of work item #13 before it starts, and
+  the scope of `set` (criterion 10 needs only `set --`) was open.
+- **Options for `set`:** only `--` and listing; `--`, listing and `-e -u -x -f`; every
+  POSIX option.
+- **Choice (owner):** every POSIX `set` option (`-a -b -C -e -f -h -m -n -u -v -x` and
+  their `-o` names, `+` forms, `set -o`/`set +o` listing, and `$-`). The work is
+  split into PRs, each with docs, success and error-path tests and a STATUS update,
+  in this order:
+  1. prefix assignments (`x=1 cmd`), `readonly`, `exec`, `command` — first, because
+     `readonly` changes every path that sets a variable;
+  2. `set --` and variable listing, `shift`, `eval`, `.`, `times` (with a sloplibc
+     `times` wrapper);
+  3. the `set` options and `$-`;
+  4. `${...}` operators and tilde expansion;
+  5. arithmetic `$((...))`;
+  6. `read`, `umask`, `getopts`, the QEMU self-test script of criterion 10, and the
+     final move of every #13 row from the deviation list into the POSIX table.
+- **Consequences:** until PR 3 lands, `set` with an option is a usage error (status 2),
+  documented as unfinished in SLOPSH.md and STATUS.md. Technical choices inside each
+  PR (such as how `read` splits fields without `IFS`, D-027) get their own entries.

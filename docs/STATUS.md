@@ -34,7 +34,7 @@ Slopsh `-c`, kernel shebang execution and text pipes and redirections (also in t
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| Claude Opus 5.5 | 2026-12-04 | Stage 5 #13, PR 1 of 6 (D-033): prefix assignments, `readonly`, `exec`, `command` |
 
 ## Components
 
@@ -290,8 +290,12 @@ Target list in `docs/ROADMAP.md` Stage 2.
    listed in SLOPSH.md "Deviations from POSIX" under *Not implemented*: prefix
    assignments, `set`, `shift`, `eval`, `exec`, `.`, `readonly`, `times`, `${...}`
    operators, `$((...))`, tilde expansion, and `read`, `command`, `umask`,
-   `getopts` as builtins. Acceptance criterion 10 in ROADMAP.md. Probably several
-   PRs; agree the split and order when starting.
+   `getopts` as builtins, and every POSIX `set` option. Acceptance criterion 10 in
+   ROADMAP.md. Split agreed with the owner 2026-12-04 (D-033), six PRs in order:
+   (1) prefix assignments, `readonly`, `exec`, `command`; (2) `set --`, `shift`,
+   `eval`, `.`, `times` (needs a sloplibc `times` wrapper); (3) `set` options and
+   `$-`; (4) `${...}` operators, tilde expansion; (5) `$((...))`; (6) `read`,
+   `umask`, `getopts`, the criterion-10 QEMU script, POSIX table update.
 2. Remaining Stage 5 items, in order: #10 (UBSan build and generated-input tests of
    the lexer and parser), #8 and #9 (Phase 5 line editor, history, completion,
    highlighting, configuration), #11 (`make run` boots to a Slopsh prompt).
