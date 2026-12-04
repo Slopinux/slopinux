@@ -2107,6 +2107,9 @@ HOME=/elsewhere; printf '[%s]' ~""", env=env)
         entry = next((e for e in pwd.getpwall() if e.pw_dir and "/" in e.pw_dir), None)
         if entry is not None:
             self.command(f"printf '%s' ~{entry.pw_name}/x", output=f"{entry.pw_dir}/x".encode())
+            if len(entry.pw_name) > 1:
+                split = f"~{entry.pw_name[:1]}\\\n{entry.pw_name[1:]}/x"
+                self.command(f"printf '%s' {split}", output=f"{entry.pw_dir}/x".encode())
         # Regression (PR #34 review): only the first '=' of an assignment starts a
         # tilde-prefix; later ones are part of the value.
         result = self.run_shell("-c", "x=a=~/bin; y=a:~/bin; z=~=~; printf '[%s]' \"$x\" \"$y\" \"$z\"",
@@ -2118,6 +2121,9 @@ HOME=/elsewhere; printf '[%s]' ~""", env=env)
         result = self.run_shell("-c", "x=\\\n~/bin; y=a:\\\n~/c; printf '[%s]' \"$x\" \"$y\" \\\n~/w",
                                 env=env)
         self.assertEqual(result.stdout, b"[" + h + b"/bin][a:" + h + b"/c][" + h + b"/w]")
+        # ... nor inside the prefix: it does not quote it (second PR #34 review).
+        result = self.run_shell("-c", "x=~\\\n/bin; printf '[%s]' \"$x\" ~\\\n/w", env=env)
+        self.assertEqual(result.stdout, b"[" + h + b"/bin][" + h + b"/w]")
         # With HOME unset, ~ stays.
         self.command("printf '[%s]' ~ ~/a", output=b"[~][~/a]")
 
