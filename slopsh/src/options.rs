@@ -39,7 +39,7 @@ const DASH_LETTERS: &[u8] = b"abCefhmnuvx";
 /// 0, or 1 for an error, 2 for a usage error, after reporting.
 fn apply(shell: &mut Shell, bit: u32, on: bool, spelling: &[u8]) -> i32 {
     if bit == OPT_VI && on {
-        say!(spelling, b": vi editing is not implemented yet (Stage 5 #8)");
+        say!(spelling, b": vi editing is not implemented yet");
         return 2;
     }
     if bit == OPT_MONITOR {

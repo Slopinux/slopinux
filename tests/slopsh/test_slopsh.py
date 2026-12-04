@@ -100,6 +100,244 @@ class SlopshTests(unittest.TestCase):
             self.assertEqual(result.stderr, b"")
         return result
 
+    def editor_terminal(self, **variables):
+        terminal = Terminal(self, dict(self.env, TERM="xterm", **variables), self.work)
+        self.addCleanup(terminal.close)
+        terminal.read_until(b"slopsh$ ")
+        return terminal
+
+    def test_editor_inline_and_multiline(self):
+        session = self.editor_terminal()
+        # Delete in the middle, insert, append, move to the beginning and restore.
+        result = session.run(b"rintf '<%s>\\n' abXd\x1b[D\x1b[D\x1b[3~c"
+                             b"\x1b[H" b"p" b"\x1b[F" b"e")
+        self.assertIn(b"\r\n<abcde>\r\n", result)
+        # Up at the continuation prompt edits the earlier physical line.
+        session.send(b"printf '<%s>\\n' 'bad\n")
+        session.read_until(b"\r\n> ")
+        session.send(b"\x1b[A\x05\x7f\x7f\x7fgood\x1b[B")
+        result = session.run(b"end'")
+        self.assertIn(b"\r\n<good\r\nend>\r\n", result)
+        # Ctrl-C discards every line of an incomplete command.
+        session.send(b"printf '%s' 'cancelled\n")
+        session.read_until(b"\r\n> ")
+        session.send(b"\x03")
+        session.read_until(b"slopsh$ ")
+        self.assertIn(b"\r\n<130>\r\n", session.run(b"printf '<%s>\\n' \"$?\""))
+        # Literal tabs are still available for <<-.
+        session.send(b"cat <<-EOF\n")
+        session.read_until(b"\r\n> ")
+        session.send(b"\x16\ttext\n")
+        session.read_until(b"\r\n> ")
+        self.assertIn(b"\r\ntext\r\n", session.run(b"\x16\tEOF"))
+
+    def test_editor_history_search_and_persistence(self):
+        session = self.editor_terminal(HOME=str(self.work))
+        for word in (b"old", b"new"):
+            self.assertIn(b"\r\n<" + word + b">\r\n",
+                          session.run(b"printf '<%s>\\n' " + word))
+        # Up/down save and restore the draft (including its insertion point).
+        self.assertIn(b"\r\n<draft>\r\n",
+                      session.run(b"printf '<%s>\\n' drft\x1b[D\x1b[D\x1b[A\x1b[B" b"a"))
+        session.send(b"\x12printf\x12\x12")
+        session.read_until(b"search: printf printf '<%s>\\n' old")
+        session.send(b"\n")  # accept the match for editing, then submit it
+        self.assertIn(b"\r\n<old>\r\n", session.run(b""))
+        session.send(b"printf '<%s>\\n' kept\x12unfindable")
+        session.read_until(b"no match: unfindable")
+        self.assertIn(b"\r\n<kept>\r\n", session.run(b"\x07"))
+        session.send(b"printf '<%s>\\n' 'saved\n")
+        session.read_until(b"\r\n> ")
+        self.assertIn(b"\r\n<saved\r\nentry>\r\n", session.run(b"entry'"))
+        session.run(b"set -o nolog")
+        session.run(b"printf '%s' excluded")
+        session.send(b"exit\n")
+        self.assertEqual(session.child.wait(timeout=5), 0)
+        history = self.work / ".slopsh_history"
+        self.assertEqual(history.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(b"excluded", history.read_bytes())
+        second = self.editor_terminal(HOME=str(self.work))
+        self.assertIn(b"\r\n<saved\r\nentry>\r\n", second.run(b"\x1b[A\x1b[A"))
+
+    def test_editor_history_refuses_unsafe_snapshot(self):
+        history = self.work / ".slopsh_history"
+        target = self.work / "private"
+        target.write_bytes(b"exit 71\0")
+        target.chmod(0o600)
+        history.symlink_to(target)
+        session = self.editor_terminal(HOME=str(self.work))
+        self.assertIn(b"\a", session.run(b"\x1b[A"))
+        self.assertIn(b"\r\n<ok>\r\n", session.run(b"printf '<%s>\\n' ok"))
+        self.assertTrue(history.is_symlink())
+        self.assertEqual(target.read_bytes(), b"exit 71\0")
+
+    def test_editor_history_merges_sessions_and_evicts_old_entries(self):
+        history = self.work / ".slopsh_history"
+        history.write_bytes(b"".join(f"printf '%s' item{i:03}\0".encode() for i in range(100)))
+        history.chmod(0o600)
+        first = self.editor_terminal(HOME=str(self.work))
+        second = self.editor_terminal(HOME=str(self.work))
+        first.send(b"printf '%s' first\n")
+        second.send(b"printf '%s' second\n")
+        first.read_until(b"slopsh$ ")
+        second.read_until(b"slopsh$ ")
+        entries = history.read_bytes().split(b"\0")
+        self.assertEqual(len(entries), 101)
+        self.assertEqual(entries[0], b"printf '%s' item002")
+        self.assertCountEqual(entries[-3:], [b"printf '%s' first", b"printf '%s' second", b""])
+
+    def test_editor_restores_modes_for_trap_read_and_exit(self):
+        session = self.editor_terminal()
+        edit_flags = termios.ICANON | termios.ECHO
+        self.assertEqual(termios.tcgetattr(session.primary)[3] & edit_flags, 0)
+        session.run(b"""trap 'printf "ready-%s\\n" trap; read x; printf "<%s>\\n" "$x"' USR1""")
+        session.send(b"printf '<%s>\\n' draft")
+        session.read_until(b"draft")
+        session.child.send_signal(signal.SIGUSR1)
+        session.read_until(b"\r\nready-trap\r\n")
+        self.assertEqual(termios.tcgetattr(session.primary)[3] & edit_flags, edit_flags)
+        session.send(b"baX\x7fd\n")
+        session.read_until(b"\r\n<bad>\r\n")
+        session.read_until(b"slopsh$ ")
+        self.assertIn(b"\r\n<draft>\r\n", session.run(b""))
+        session.send(b"exit\n")
+        self.assertEqual(session.child.wait(timeout=5), 0)
+        self.assertEqual(termios.tcgetattr(session.primary)[3] & edit_flags, edit_flags)
+
+    def test_editor_rejects_oversized_recalled_line(self):
+        history = self.work / ".slopsh_history"
+        history.write_bytes(b"exit 71 #" + b"x" * 16384 + b"\0")
+        history.chmod(0o600)
+        session = self.editor_terminal(HOME=str(self.work))
+        self.assertIn(b"slopsh: stdin:1:1: line too long\r\n", session.run(b"\x1b[A"))
+        self.assertIn(b"\r\n<2>\r\n", session.run(b"printf '<%s>\\n' \"$?\""))
+
+    def test_editor_completion(self):
+        (self.work / "print-local").touch()  # a non-executable PATH entry is ignored
+        (self.work / "dir").mkdir()
+        (self.work / "dir" / "with space;exit").touch()
+        (self.work / "choice-alpha").touch()
+        (self.work / "choice-beta").touch()
+        session = self.editor_terminal()
+        self.assertIn(b"\r\n<command>\r\n", session.run(b"pri\t'<%s>\\n' command"))
+        self.assertIn(b"\r\n<pipe>\r\n", session.run(b"printf '<%s>\\n' pipe | ca\t"))
+        self.assertIn(b"\r\n<dir/with space;exit>\r\n",
+                      session.run(b"printf '<%s>\\n' di\twi\t"))
+        self.assertIn(b"\r\n<choice-beta>\r\n", session.run(b"printf '<%s>\\n' ch\tb\t"))
+        result = session.run(b"printf '<%s>\\n' nomatch\t")
+        self.assertIn(b"\a", result)
+        self.assertIn(b"\r\n<nomatch>\r\n", result)
+
+    def test_editor_highlights_quotes_operators_and_comments(self):
+        session = self.editor_terminal()
+        result = session.run(b"printf '<%s>\\n' 'a#b' | cat # comment")
+        self.assertIn(b"\x1b[33m'a#b'\x1b[0m", result)
+        self.assertIn(b"\x1b[36m|\x1b[0m", result)
+        self.assertIn(b"\x1b[2m# comment\x1b[0m", result)
+        self.assertIn(b"\r\n<a#b>\r\n", result)
+        session.send(b"printf '<%s>\\n' 'first\n")
+        session.read_until(b"\r\n> ")
+        result = session.run(b"second'")
+        self.assertIn(b"\x1b[33msecond'\x1b[0m", result)
+        self.assertIn(b"\r\n<first\r\nsecond>\r\n", result)
+
+    def test_editor_history_suggestion_requires_acceptance(self):
+        session = self.editor_terminal()
+        prefix = b"printf '<%s>\\n' "
+        for word in (b"old", b"new"):
+            session.run(prefix + word)
+        session.send(prefix)
+        session.read_until(b"\x1b[2mnew\x1b[0m")
+        result = session.run(b"")
+        self.assertIn(b"\r\n<>\r\n", result)
+        self.assertNotIn(b"\r\n<new>\r\n", result)
+        session.send(prefix)
+        session.read_until(b"\x1b[2mnew\x1b[0m")
+        self.assertIn(b"\r\n<new>\r\n", session.run(b"\x1b[C"))
+        # An accepted suffix becomes part of the command recalled from history.
+        self.assertIn(b"\r\n<new>\r\n", session.run(b"\x1b[A"))
+
+    def test_editor_configuration_disables_highlighting_and_suggestions(self):
+        config = self.work / ".slopsh.conf"
+        config.write_bytes(b"# turn off decorations\r\nhighlight = on\r\n"
+                           b"\thighlight = off # last value wins\r\nsuggestions = off")
+        config.chmod(0o644)
+        session = self.editor_terminal(HOME=str(self.work))
+        prefix = b"printf '<%s>\\n'"
+        session.run(prefix + b" old")
+        result = session.run(prefix + b" \x1b[C")
+        self.assertNotIn(b"\x1b[33m", result)
+        self.assertNotIn(b"\x1b[2m", result)
+        self.assertIn(b"\r\n<>\r\n", result)
+
+    def test_editor_ignores_invalid_and_untrusted_configuration(self):
+        config = self.work / ".slopsh.conf"
+        env = dict(self.env, HOME=str(self.work), TERM="xterm")
+        for content, mode, warning in (
+            (b"highlight = off\nunknown = on\n", 0o600, b":2: invalid setting"),
+            (b"highlight = off\0", 0o600, b"too large or contains NUL"),
+            (b"#" * 4097, 0o600, b"too large or contains NUL"),
+            (b"highlight = off\n", 0o666, None),
+        ):
+            with self.subTest(content=content[:40], mode=mode):
+                config.write_bytes(content)
+                config.chmod(mode)
+                terminal = Terminal(self, env, self.work)
+                self.addCleanup(terminal.close)
+                start = terminal.read_until(b"slopsh$ ")
+                if warning:
+                    self.assertIn(warning, start)
+                else:
+                    self.assertEqual(start, b"slopsh$ ")
+                self.assertIn(b"\x1b[33m'quoted'\x1b[0m",
+                              terminal.run(b"printf '%s\\n' 'quoted'"))
+        config.unlink()
+        target = self.work / "other.conf"
+        target.write_bytes(b"highlight = off\n")
+        target.chmod(0o600)
+        config.symlink_to(target)
+        terminal = self.editor_terminal(HOME=str(self.work))
+        self.assertIn(b"\x1b[33m'linked'\x1b[0m",
+                      terminal.run(b"printf '%s\\n' 'linked'"))
+
+    def test_editor_configuration_does_not_change_scripts_or_dumb_terminal(self):
+        config = self.work / ".slopsh.conf"
+        env = dict(self.env, HOME=str(self.work), TERM="xterm")
+        source = b"printf 'script\\n'; printf 'diagnostic\\n' >&2; exit 23\n"
+        script = self.work / "sample"
+        script.write_bytes(source)
+        cases = [(("-c", source), b""), ((script,), b""), ((), source)]
+        for args, data in cases:
+            baseline = self.run_shell(*args, data=data, env=env)
+            self.assertEqual((baseline.stdout, baseline.stderr, baseline.returncode),
+                             (b"script\n", b"diagnostic\n", 23))
+        config.write_bytes(b"highlight = off\nsuggestions = off\n")
+        config.chmod(0o600)
+        for args, data in cases:
+            actual = self.run_shell(*args, data=data, env=env)
+            self.assertEqual((actual.stdout, actual.stderr, actual.returncode),
+                             (b"script\n", b"diagnostic\n", 23))
+        # Shell-looking configuration lines are data, and dumb terminals do
+        # not even load the file or print its syntax diagnostic.
+        config.write_bytes(b"exit 71\n")
+        terminal = Terminal(self, dict(env, TERM="dumb"), self.work)
+        self.addCleanup(terminal.close)
+        self.assertEqual(terminal.read_until(b"slopsh$ "), b"slopsh$ ")
+        self.assertEqual(terminal.run(b"printf '<%s>\\n' dumb"),
+                         b"printf '<%s>\\n' dumb\r\n<dumb>\r\nslopsh$ ")
+
+    def test_editor_dumb_and_nonterminal_have_no_escapes(self):
+        env = dict(self.env, TERM="dumb", HOME=str(self.work))
+        terminal = Terminal(self, env, self.work)
+        self.addCleanup(terminal.close)
+        self.assertEqual(terminal.read_until(b"slopsh$ "), b"slopsh$ ")
+        self.assertEqual(terminal.run(b"printf '<%s>\\n' dumb"),
+                         b"printf '<%s>\\n' dumb\r\n<dumb>\r\nslopsh$ ")
+        result = self.run_shell(data=b"printf '<%s>\\n' pipe\n",
+                                env=dict(env, TERM="xterm"))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"<pipe>\n", b""))
+        self.assertFalse((self.work / ".slopsh_history").exists())
+
     def test_words_quotes_and_utf8(self):
         self.command(r"""printf '<%s>\n' a" b"' c' "" '' d\ e 'żółć' "a\z" \"x\" """,
                      output='<a b c>\n<>\n<>\n<d e>\n<żółć>\n<a\\z>\n<"x">\n'.encode())
