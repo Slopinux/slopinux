@@ -129,6 +129,13 @@ LOGFWD_TEST_OBJ   := $(OBJ)/tests/slopinit/logfwd-test.o
 LOGFWD_TEST_IMPL  := $(OBJ)/tests/slopinit/logfwd-test-impl.o
 LOGFWD_TEST_AUDIT := $(BUILD)/.audit-logfwd-test
 
+# Stage 9: slopnet network configuration and diagnostics.
+SLOPNET_OBJS := $(OBJ)/slopnet/main.o $(OBJ)/slopnet/util.o $(OBJ)/slopnet/cursor.o \
+                $(OBJ)/slopnet/netlink.o $(OBJ)/slopnet/link.o $(OBJ)/slopnet/addr.o \
+                $(OBJ)/slopnet/route.o
+SLOPNET       := $(BIN)/slopnet
+SLOPNET_AUDIT := $(BUILD)/.audit-slopnet
+
 # Stage 4: slopbox multi-call utility.
 SLOPBOX_OBJS := $(OBJ)/slopbox/main.o $(OBJ)/slopbox/common.o \
                 $(OBJ)/slopbox/fs.o $(OBJ)/slopbox/text.o $(OBJ)/slopbox/system.o \
@@ -241,7 +248,7 @@ ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
 ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 
-.PHONY: all check check-env toolchain-check audit-slophello slophello-test \
+.PHONY: all check check-env toolchain-check audit-slophello slophello-test slopnet slopnet-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
@@ -261,7 +268,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
-     $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT)
+     $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPNET_AUDIT)
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -585,6 +592,25 @@ $(SLOPBOX_AUDIT): $(SLOPBOX)
 	@echo "slopbox: audited"
 
 slopbox: $(SLOPBOX_AUDIT)
+
+$(OBJ)/slopnet/%.o: slopnet/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopnet-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -Islopnet -c -o $@ $<
+
+$(SLOPNET): $(SLOPNET_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopnet.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPNET_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(SLOPNET_AUDIT): $(SLOPNET) scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-slopnet.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPNET).map $(SLOPNET)
+	@touch $@
+	@echo "slopnet: audited"
+
+slopnet: $(SLOPNET_AUDIT)
 
 $(OBJ)/slopsh/%.o: slopsh/%.c
 	@mkdir -p $(dir $@)
@@ -1002,6 +1028,9 @@ slopsh-fuzz: slopsh-ubsan
 slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
 
+slopnet-test: $(SLOPNET_AUDIT)
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopnet/test_slopnet.py
+
 sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
 
@@ -1012,6 +1041,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run analyze analyze-test mkcpio-test slopinit-test-run \
        sloplog-test slopbox-test slopsh-test slopsh-test-ubsan slopsh-fuzz \
+       slopnet-test \
        logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        initramfs-test run-qemu-test math-consts-check repro-check
@@ -1043,4 +1073,5 @@ clean:
          $(SLOPINIT_SERVICE_OBJ:.o=.d) $(SLOPBOX_OBJS:.o=.d) \
          $(SLOPBOX_GUARD_TEST_OBJ:.o=.d) $(SLOPBOX_PS_RACE_TEST_OBJ:.o=.d) \
          $(SLOPSH_OBJS:.o=.d) $(SLOPSH_FAULT_OBJ:.o=.d) \
-         $(LOGFWD_TEST_OBJ:.o=.d) $(LOGFWD_TEST_IMPL:.o=.d)
+         $(LOGFWD_TEST_OBJ:.o=.d) $(LOGFWD_TEST_IMPL:.o=.d) \
+         $(SLOPNET_OBJS:.o=.d)
