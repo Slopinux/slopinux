@@ -37,7 +37,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   sloplibc's `abs`, must each end with SIGILL. It also requires traps in both UBSan
   libraries, a UBSan library in every UBSan binary's linker map, and no sanitizer runtime
   symbol. Stage 3 adds `slopinit-test-run` (unit parser including `console = interactive`,
-dependency order),
+  dependency order; Stage 6 #4 adds `user`/`group` parsing, `getpwnam`/`getgrnam`
+  resolution, passwd-derived home and shell, missing/duplicate/malformed account errors
+  and the group-without-user rule),
   `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
   record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
   `/dev/console`) and `mkcpio-test` (the newc writer). Stage 4 adds `slopbox-test`
@@ -66,7 +68,14 @@ dependency order),
   2026-12-04; a shared-config parser fuzz suite and a journal-record fuzz suite follow. The
   PBKDF2/SHA-256/HMAC code from Stage 6 #5a is checked against NIST CAVP SHA-256 vectors
   (the FIPS 180-4 algorithm), RFC 4231 and NIST CAVP PBKDF2-HMAC-SHA256 vectors; #5a is
-  implemented in 2026-12-04. `make run-test-stage6-system` is the planned two-boot
+  implemented in 2026-12-04. Stage 6 #4 adds `user`/`group` host parser tests and, in
+  `run-test-slopinit`, a fixed test account and supplementary group in the initramfs
+  plus a 0600 root-only file: a oneshot reports its uid/gid/groups and
+  `HOME`/`USER`/`LOGNAME`/`SHELL`, proves it cannot read the file or `setuid(0)`, units
+  naming a missing user or group are failed while PID 1 stays up, and a user in 256
+  supplementary groups makes `initgroups` fail with `E2BIG`, failing only that unit
+  before `exec` (D-048).
+  `make run-test-stage6-system` is the planned two-boot
   integration suite (two users, per-user service, persistent journal, `id`/`whoami`);
   it joins `make run-tests` with the #1 disk probe.
 - Generated expected-value tables (`tests/sloplibc/*-cases.h`) hold data produced once
@@ -129,9 +138,10 @@ dependency order),
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
-  orphan, stop-timeout, oneshot start-timeout, busy-output drain and poweroff checks,
-  plus the Slopsh `-c`, kernel shebang and text pipeline tests against real
-  Slopbox commands.
+  orphan, stop-timeout, oneshot start-timeout, busy-output drain, per-service identity
+  (uid/gid/groups, passwd environment, root-only file denied, no root regain, missing
+  user/group units fail) and poweroff checks, plus the Slopsh `-c`, kernel shebang and
+  text pipeline tests against real Slopbox commands.
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
   `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending; `scripts/run-qemu.sh`
   accepts `EXPECT=poweroff|reboot` and records it in the report.
