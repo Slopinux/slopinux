@@ -1,5 +1,5 @@
 #!/bin/sh
-# The whole test run for a machine that is not x86_64 Linux (D-040): the build and the
+# The whole test run for a machine that is not x86_64 Linux (D-045): the build and the
 # build-side checks in the development container, the host suites in the test VM (a
 # real x86_64 kernel), then the QEMU boot tests in the container. Stops at the first
 # failing step. TIMEOUT, KERNEL and SOURCE_DATE_EPOCH are passed through (run.sh).

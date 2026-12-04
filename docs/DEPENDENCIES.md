@@ -19,7 +19,7 @@ Every tool or component Slopinux uses, at build, test or run time.
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
 | Linux kernel | the host's Arch `linux-zen` via `/boot/vmlinuz-linux-zen` (7.3.6-zen1-2-zen on 2026-12-03); each QEMU report records the booted version | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-03 (D-010) |
-| Rust `core`, `alloc`, `compiler_builtins` | the prebuilt libraries of the build's rustc (1.100.1), `lib/rustlib/x86_64-unknown-linux-gnu/lib/lib{core,alloc,compiler_builtins}-<hash>.rlib` | Language runtime of every Slopinux program (D-040). The allocator, the panic handler, `memcpy` & co., `rust_eh_personality` and `_Unwind_Resume` they need are Slopinux code | yes, these three files only; the ELF audit admits nothing else from the toolchain | yes, every binary audited 2026-12-04 |
+| Rust `core`, `alloc`, `compiler_builtins` | the prebuilt libraries of the build's rustc (1.100.1), `lib/rustlib/x86_64-unknown-linux-gnu/lib/lib{core,alloc,compiler_builtins}-<hash>.rlib` | Language runtime of every Slopinux program (D-045). The allocator, the panic handler, `memcpy` & co., `rust_eh_personality` and `_Unwind_Resume` they need are Slopinux code | yes, these three files only; the ELF audit admits nothing else from the toolchain | yes, every binary audited 2026-12-04 |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
@@ -27,9 +27,9 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
 | Name | Version | Purpose | Required | Verified |
 |---|---|---|---|---|
-| rustc | 1.100.1 (Arch `rust` package, sysroot `/usr`). A rustup toolchain earlier in `PATH` is not used unless `RUSTC` names it; the audit takes the sysroot from `$(RUSTC) --print sysroot` | Compiler of all runtime code and test programs (D-040); called directly by `make`, Cargo is not used | yes | yes 2026-12-04 (development container) |
+| rustc | 1.100.1 (Arch `rust` package, sysroot `/usr`). A rustup toolchain earlier in `PATH` is not used unless `RUSTC` names it; the audit takes the sysroot from `$(RUSTC) --print sysroot` | Compiler of all runtime code and test programs (D-045); called directly by `make`, Cargo is not used | yes | yes 2026-12-04 (development container) |
 | clippy-driver | 0.1.100 (same package) | Static analysis, `make analyze` | yes | yes 2026-12-04 (development container) |
-| GNU ld | 2.47 (binutils) | Linker, called by rustc as `ld` (D-040) | yes | yes 2026-12-01 |
+| GNU ld | 2.47 (binutils) | Linker, called by rustc as `ld` (D-045) | yes | yes 2026-12-01 |
 | GNU make | 4.4.1 | Build orchestration | yes | yes 2026-12-01 |
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
 | binutils (`readelf`) | 2.47 | ELF audit | yes | yes 2026-12-01 |
@@ -68,7 +68,7 @@ Missing optional tools do not block the build; `make check-env` reports them.
 
 ## Development container (hosts that are not x86_64 Linux)
 
-Optional; an x86_64 Arch Linux host needs none of this. Added on 2026-12-04 (D-040, owner
+Optional; an x86_64 Arch Linux host needs none of this. Added on 2026-12-04 (D-045, owner
 approved Docker on the development Mac) and used for every result of that date.
 
 | Name | Version | Purpose | Verified |

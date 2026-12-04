@@ -1,4 +1,4 @@
-//! Freestanding toolchain probe (ROADMAP Stage 0 #4, D-009, D-040).
+//! Freestanding toolchain probe (ROADMAP Stage 0 #4, D-009, D-045).
 //!
 //! A regression check for the production compiler and linker flags: a program with its
 //! own entry point, its own panic handler and its own memory helper, that uses nothing

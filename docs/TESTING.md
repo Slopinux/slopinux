@@ -15,8 +15,8 @@ than the real output.
 | **Integration** | Components together (Slopsh running Slopbox, slopinit starting services, sloppkg + slopcrypto) | QEMU | Stage 3 |
 | **System / boot** | Full image boots in QEMU, scripted session over serial console, checks output and exit status | QEMU | Stage 1 |
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
-| **Static analysis** | Compiler warnings as errors; Clippy with warnings as errors on every crate (D-040) | Host | Stage 2 |
-| **Memory safety** | Rust's checks in safe code; overflow checks on in every build, proven by `panic-probe` (D-040); sloplibc allocator debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
+| **Static analysis** | Compiler warnings as errors; Clippy with warnings as errors on every crate (D-045) | Host | Stage 2 |
+| **Memory safety** | Rust's checks in safe code; overflow checks on in every build, proven by `panic-probe` (D-045); sloplibc allocator debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
 | **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), shell parser, config parser, `.slpkg` archives, network replies | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 8 (packages) |
 | **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 8 |
 
@@ -41,8 +41,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopbox-test` and the Slopsh suite.
 - On a machine that is not x86_64 Linux, `scripts/dev-container/check.sh` runs
   `make check-build` in the development container, `make host-tests` in the test VM (a
-  QEMU guest with a real x86_64 kernel) and `make run-tests` in the container (D-040).
-- `panic-probe` (D-040) replaces the UBSan trap build of D-017. Every Slopinux binary
+  QEMU guest with a real x86_64 kernel) and `make run-tests` in the container (D-045).
+- `panic-probe` (D-045) replaces the UBSan trap build of D-017. Every Slopinux binary
   is built with overflow checks; the probe commits one fault per mode (signed and
   unsigned overflow in add, subtract and multiply, negation, both shifts, division and
   remainder by zero, `MIN / -1`, an index and a slice out of bounds, `unwrap` on

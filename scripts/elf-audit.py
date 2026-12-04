@@ -5,7 +5,7 @@ Implements ARCHITECTURE.md §4.1. Every runtime binary must pass all seven check
 the primary one is the linker map allowlist: every input object or archive must
 live under build/, so no host CRT object, libc or libgcc can slip in unnoticed.
 The one exception is the Rust toolchain's own core, alloc and compiler_builtins
-libraries (D-003, D-040), and only when the caller names the toolchain's sysroot.
+libraries (D-003, D-045), and only when the caller names the toolchain's sysroot.
 
 Usage:
     scripts/elf-audit.py [--rust-sysroot SYSROOT] --map BINARY.map BINARY
@@ -53,7 +53,7 @@ RELOCATION_PREFIXES = (".rel.", ".rela.", ".relr.")
 
 FOREIGN_STRINGS = (b"ld-linux", b"ld-musl", b"libc.so")
 
-# The Rust language runtime a Slopinux binary may link (D-003, D-040): the toolchain's
+# The Rust language runtime a Slopinux binary may link (D-003, D-045): the toolchain's
 # prebuilt core, alloc and compiler_builtins, and nothing else from its library
 # directory (std, libc, panic_unwind and the rest stay foreign). The directory is
 # <sysroot>/lib/rustlib/<target>/lib and the file names carry the toolchain's hash.

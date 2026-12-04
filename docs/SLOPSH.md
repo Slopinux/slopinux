@@ -782,7 +782,7 @@ Each is checked by `test_documented_deviations` unless another test is named.
 
 ## Architecture and Slopbox interface
 
-Slopsh is a Rust program on sloplibc (`slopsh/src/`, D-040; it was C until
+Slopsh is a Rust program on sloplibc (`slopsh/src/`, D-045; it was C until
 2026-12-04, D-023). The implementation reports further down were written for the C
 shell: the modules they name exist under the same names in `slopsh/src/` (the
 reports now cite those files), while function names such as `sh_fork` or
@@ -1141,7 +1141,7 @@ The 2026-12-04 benchmark (host, warm median of 60, two runs): 144,488 bytes of E
 1.260–1.265 ms for the 1,000-line script, 7.9–8.0 ms for the 4.25 MB `cat | wc`,
 180 KiB RSS.
 
-### Rewrite in Rust (D-040)
+### Rewrite in Rust (D-045)
 
 On 2026-12-04 the shell was rewritten in Rust on the Rust sloplibc, module for module
 (`slopsh/src/`, no `unsafe` code in the shell itself). The language, the limits, every

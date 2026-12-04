@@ -38,7 +38,7 @@ Requires an x86_64 Linux host with rustc and Clippy, GNU binutils, make, Python 
 (for `analyze-test`), QEMU, and GCC for the audit self-test only; exact versions are in
 [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md). On any other machine with Docker,
 `scripts/dev-container/run.sh make …` runs the same commands in a container that is that
-build host, and `scripts/dev-container/check.sh` runs the whole test set (D-040).
+build host, and `scripts/dev-container/check.sh` runs the whole test set (D-045).
 
 ```
 make check-env   # verify the build host; name every missing required tool
