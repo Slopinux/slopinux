@@ -10,7 +10,7 @@ use sloplibc::fd::{self, O_CLOEXEC, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY};
 use sloplibc::{fs, process};
 
 use crate::diag::emit;
-use crate::err_raw;
+use crate::{err_raw, say};
 use crate::shell::Shell;
 use crate::variables;
 
@@ -105,31 +105,63 @@ fn read_config(fd: fd::Fd, bytes: &mut [u8]) -> Result<usize, Errno> {
     Ok(length)
 }
 
+fn ignore_untrusted() {
+    emit(
+        b"slopsh: .slopsh.conf: ignored: not a singly linked regular file owned by you without group or \
+          world write permission; using defaults\n",
+    );
+}
+
 /// The configuration under `home`: the defaults when there is no trusted HOME or
-/// file. A file that is too large, holds a NUL or has an invalid line is reported
-/// and leaves both defaults in effect.
+/// file. A missing file is the normal case; an untrusted or unreadable file, one
+/// that is too large or holds a NUL, or an invalid line is reported and leaves both
+/// defaults in effect.
 pub fn load(home: Option<&[u8]>) -> Config {
     let defaults = Config::default();
     let Some(path) = home.and_then(|home| home_path(home, b"/.slopsh.conf")) else {
         return defaults;
     };
-    let Ok(fd) = fd::open(&path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY, 0) else {
-        return defaults;
+    let fd = match fd::open(&path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY, 0) {
+        Ok(fd) => fd,
+        Err(Errno::ENOENT) => return defaults,
+        Err(Errno::ELOOP) => {
+            ignore_untrusted();
+            return defaults;
+        }
+        Err(error) => {
+            say!(b".slopsh.conf: ", error, b"; using defaults");
+            return defaults;
+        }
     };
     let mut bytes = vec![0u8; CONFIG_MAX + 1];
     let mut length = Err(Errno::EINVAL);
-    if let Ok(info) = fs::fstat(fd) {
-        if info.is_file() && info.st_nlink == 1 && info.st_uid == process::getuid() && info.st_mode & 0o022 == 0 {
-            length = if info.st_size > CONFIG_MAX as i64 { Ok(CONFIG_MAX + 1) } else { read_config(fd, &mut bytes) };
+    let mut trusted = false;
+    match fs::fstat(fd) {
+        Err(error) => say!(b".slopsh.conf: ", error, b"; using defaults"),
+        Ok(info) => {
+            trusted = info.is_file()
+                && info.st_nlink == 1
+                && info.st_uid == process::getuid()
+                && info.st_mode & 0o022 == 0;
+            if !trusted {
+                ignore_untrusted();
+            } else if info.st_size > CONFIG_MAX as i64 {
+                length = Ok(CONFIG_MAX + 1);
+            } else {
+                length = read_config(fd, &mut bytes);
+            }
         }
     }
-    let Ok(length) = length else {
-        let _ = fd::close(fd);
-        return defaults;
+    let closed = fd::close(fd);
+    let length = match (closed, length) {
+        (Ok(()), Ok(length)) => length,
+        _ => {
+            if trusted {
+                emit(b"slopsh: .slopsh.conf: read error; using defaults\n");
+            }
+            return defaults;
+        }
     };
-    if fd::close(fd).is_err() {
-        return defaults;
-    }
     if length > CONFIG_MAX || bytes[..length].contains(&0) {
         emit(b"slopsh: .slopsh.conf: too large or contains NUL; using defaults\n");
         return defaults;

@@ -13,6 +13,7 @@ use sloplibc::termios::{self, Termios, ECHO, ECHONL, ICANON, IEXTEN, IXON, TCSAN
 use crate::complete::complete;
 use crate::display::{draw, Display, Search, QUERY_MAX};
 use crate::editor_config::{self, Config};
+use crate::glyph::{glyph_before, glyph_length};
 use crate::history::History;
 use crate::input::{poll_prompt, prompt_signal, Line, Poll, Ready};
 use crate::shell::{at, Shell, INPUT_MAX, LINE_MAX, OPT_NOTIFY};
@@ -49,6 +50,11 @@ const DEL: u32 = 127;
 
 /// The bytes a completion may insert at once.
 const COMPLETION_MAX: usize = 512;
+/// The longest prompt the editor draws; longer ones use the plain line reader.
+const PROMPT_MAX: usize = 200;
+/// The fewest cells a row leaves to edit in, and the most columns it uses.
+const MIN_WIDTH: usize = 11;
+const MAX_COLUMNS: usize = 240;
 
 pub struct Editor {
     /// The draft of the command being typed; it never holds a NUL byte.
@@ -185,7 +191,24 @@ impl Editor {
         }
         self.text.splice(self.cursor..self.cursor, bytes.iter().copied());
         self.cursor += bytes.len();
+        self.keep_glyph_boundary();
         Ok(())
+    }
+
+    /// An edit may join previously separate bytes across the cursor. Move past the
+    /// resulting glyph so that the next movement or deletion sees it whole.
+    fn keep_glyph_boundary(&mut self) {
+        for back in 1..=2 {
+            if back > self.cursor {
+                break;
+            }
+            let start = self.cursor - back;
+            let length = glyph_length(&self.text, start);
+            if length > back {
+                self.cursor = start + length;
+                break;
+            }
+        }
     }
 
     /// Appends a parser-requested physical newline; fails at the length bound.
@@ -197,6 +220,7 @@ impl Editor {
     fn erase(&mut self, from: usize, to: usize) {
         self.text.drain(from..to);
         self.cursor = from;
+        self.keep_glyph_boundary();
     }
 
     fn remember_draft(&mut self) {
@@ -242,7 +266,12 @@ impl Editor {
         } else {
             return self.recall(up);
         }
-        self.cursor = if column < end - start { start + column } else { end };
+        let target = if column < end - start { start + column } else { end };
+        // The last glyph boundary at or before the target column.
+        self.cursor = start;
+        while self.cursor < target && self.cursor + glyph_length(&self.text, self.cursor) <= target {
+            self.cursor += glyph_length(&self.text, self.cursor);
+        }
         Ok(())
     }
 
@@ -282,7 +311,10 @@ impl Editor {
                 search.active = false;
             }
             BACKSPACE | DEL => {
-                search.query.pop();
+                if !search.query.is_empty() {
+                    let length = glyph_before(&search.query, search.query.len());
+                    search.query.truncate(length);
+                }
                 self.find_history(search, count);
             }
             32..=255 if search.query.len() < QUERY_MAX => {
@@ -310,14 +342,14 @@ impl Editor {
         match key {
             KEY_LEFT | CTRL_B => {
                 if self.cursor != 0 {
-                    self.cursor -= 1;
+                    self.cursor = glyph_before(&self.text, self.cursor);
                 }
             }
             KEY_RIGHT | CTRL_F => {
                 if self.cursor < self.text.len() {
-                    self.cursor += 1;
+                    self.cursor += glyph_length(&self.text, self.cursor);
                 } else if let Some(suggestion) = suggestion {
-                    return self.insert(suggestion);
+                    return self.insert(suggestion); // only the part on the screen
                 }
             }
             KEY_HOME | CTRL_A => self.cursor = line_start(&self.text, self.cursor),
@@ -326,19 +358,16 @@ impl Editor {
             CTRL_P | CTRL_N => return self.recall(key == CTRL_P),
             DEL | BACKSPACE => {
                 if self.cursor != 0 {
-                    self.erase(self.cursor - 1, self.cursor);
+                    self.erase(glyph_before(&self.text, self.cursor), self.cursor);
                 }
             }
             KEY_DELETE | CTRL_D => {
                 if self.cursor < self.text.len() {
-                    self.erase(self.cursor, self.cursor + 1);
+                    self.erase(self.cursor, self.cursor + glyph_length(&self.text, self.cursor));
                 }
             }
             CTRL_U => self.erase(line_start(&self.text, self.cursor), self.cursor),
-            CTRL_K => {
-                let end = line_end(&self.text, self.cursor);
-                self.text.drain(self.cursor..end);
-            }
+            CTRL_K => self.erase(self.cursor, line_end(&self.text, self.cursor)),
             TAB => return self.complete_at_cursor(shell),
             32..=255 => {
                 let inserted = self.insert(&[key as u8]);
@@ -348,6 +377,27 @@ impl Editor {
             _ => {}
         }
         Ok(())
+    }
+
+    /// The bytes before the cursor are an unfinished UTF-8 sequence (its lead byte
+    /// and fewer continuation bytes than it announces), most likely mid-keystroke.
+    fn utf8_pending(&self) -> bool {
+        let mut continuations = 0;
+        while continuations < 2
+            && continuations < self.cursor
+            && self.text[self.cursor - 1 - continuations] & 0xc0 == 0x80
+        {
+            continuations += 1;
+        }
+        if continuations == self.cursor {
+            return false;
+        }
+        let length = match self.text[self.cursor - 1 - continuations] {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            _ => 0,
+        };
+        continuations + 1 < length
     }
 
     fn finish(&self) -> Line {
@@ -361,6 +411,9 @@ impl Editor {
     /// means the terminal cannot be put into editing mode.
     pub fn read(&mut self, shell: &mut Shell, prompt: &[u8]) -> Line {
         let mut saved = Termios { c_iflag: 0, c_oflag: 0, c_cflag: 0, c_lflag: 0, c_line: 0, c_cc: [0; termios::NCCS] };
+        if prompt.len() > PROMPT_MAX {
+            return Line::NoEditor(Errno::EINVAL);
+        }
         if let Err(error) = set_mode(&mut saved) {
             return Line::NoEditor(error);
         }
@@ -376,11 +429,13 @@ impl Editor {
 
     fn read_keys(&mut self, shell: &mut Shell, prompt: &[u8], saved: &mut Termios, active: &mut bool) -> Line {
         let mut literal = false;
-        let mut invalid = false;
+        let mut redraw_pending = false;
         let mut escape = 0u8;
         let mut parameter = 0u8;
         let mut search = Search { query: Vec::new(), matched: 0, active: false };
-        let columns = terminal_columns().clamp(12, 240);
+        // Clamp so a row always leaves MIN_WIDTH cells to edit in; on a terminal
+        // narrower than that the row wraps.
+        let columns = terminal_columns().min(MAX_COLUMNS).max(prompt.len() + 1 + MIN_WIDTH);
         let mut display =
             Display { prompt, columns, tail_room: columns.saturating_sub(prompt.len() + 1), suggestion: None };
         let fast_echo = !self.config.highlight && !self.config.suggestions;
@@ -401,6 +456,7 @@ impl Editor {
                     if let Err(error) = draw(self, &mut display, &search, true) {
                         return Line::IoError(error);
                     }
+                    redraw_pending = false;
                 }
                 continue;
             }
@@ -415,6 +471,15 @@ impl Editor {
             if key == KEY_NONE {
                 continue;
             }
+            // Finish a multi-byte keystroke without flashing partial escapes. If
+            // another key arrives instead, show the bytes already in the draft before
+            // echoing it, submitting, or consulting a visible suggestion.
+            if redraw_pending && !(0x80..=0xbf).contains(&key) {
+                if let Err(error) = draw(self, &mut display, &search, true) {
+                    return Line::IoError(error);
+                }
+                redraw_pending = false;
+            }
             let changed;
             if search.active || key == CTRL_R {
                 changed = self.search_key(&mut search, key);
@@ -424,7 +489,7 @@ impl Editor {
                         return Line::IoError(error);
                     }
                 }
-                let result = if invalid { Line::Nul } else { self.finish() };
+                let result = self.finish();
                 if let Err(error) = show(b"\n") {
                     return Line::IoError(error);
                 }
@@ -442,11 +507,17 @@ impl Editor {
                 continue;
             } else {
                 literal = false;
-                invalid |= key == 0;
                 let suggestion = display.suggestion.and_then(|shown| {
-                    self.history.entries.get(shown.entry).and_then(|entry| entry.get(shown.offset..)).map(<[u8]>::to_vec)
+                    let end = shown.offset.checked_add(shown.length)?;
+                    self.history.entries.get(shown.entry).and_then(|entry| entry.get(shown.offset..end)).map(<[u8]>::to_vec)
                 });
-                changed = self.edit_key(shell, key, suggestion.as_deref());
+                // Ctrl-Space or Ctrl-@ sends NUL: nothing is inserted, so it must not
+                // cause the visible line to be rejected later either.
+                changed = if key == 0 { Err(()) } else { self.edit_key(shell, key, suggestion.as_deref()) };
+                if changed.is_ok() && (0x80..=0xff).contains(&key) && self.utf8_pending() {
+                    redraw_pending = true;
+                    continue;
+                }
                 if fast_echo && changed.is_ok() && (32..127).contains(&key) && display.tail_room != 0 {
                     if let Err(error) = show(&[key as u8]) {
                         return Line::IoError(error);
@@ -463,6 +534,7 @@ impl Editor {
             if let Err(error) = draw(self, &mut display, &search, true) {
                 return Line::IoError(error);
             }
+            redraw_pending = false;
         }
     }
 }

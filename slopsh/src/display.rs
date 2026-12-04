@@ -1,7 +1,8 @@
 //! Drawing the editor's row (D-040, D-042). The editable buffer can be much larger
 //! than the screen: one physical line is shown at a time in a horizontal window,
 //! and the last cell is reserved to avoid wrapping. Arbitrary bytes (including from
-//! history files) never become terminal controls.
+//! history files) never become terminal controls: only narrow-letter UTF-8 glyphs
+//! are written as they are.
 
 use alloc::vec::Vec;
 
@@ -9,14 +10,17 @@ use sloplibc::errno::Errno;
 use sloplibc::fd;
 
 use crate::editor::{line_end, line_start, Editor};
+use crate::glyph::{glyph, glyph_before};
 use crate::highlight::{highlight, Style};
 use crate::shell::{at, decimal, LINE_MAX};
 
-/// A history suffix offered after the cursor: `history.entries[entry][offset..]`.
+/// A history suffix offered after the cursor: `length` bytes of
+/// `history.entries[entry][offset..]` are on the screen.
 #[derive(Clone, Copy)]
 pub struct Suggestion {
     pub entry: usize,
     pub offset: usize,
+    pub length: usize,
 }
 
 pub struct Display<'p> {
@@ -24,7 +28,7 @@ pub struct Display<'p> {
     pub columns: usize,
     /// Cells left for appending to the visible last line.
     pub tail_room: usize,
-    /// The suggestion actually shown on this row.
+    /// The suggestion shown on this row, and how much of it is visible.
     pub suggestion: Option<Suggestion>,
 }
 
@@ -39,23 +43,34 @@ pub struct Search {
 /// The longest search query.
 pub const QUERY_MAX: usize = 256;
 
-pub fn cell_width(c: u8) -> usize {
-    if (b' '..127).contains(&c) {
-        1
-    } else {
-        4
-    }
+/// The bytes of the row, their styles, and the screen cells they occupy.
+struct Row {
+    bytes: Vec<u8>,
+    styles: Vec<Style>,
+    cells: usize,
 }
 
-/// Appends `c` as the terminal should show it; returns its cells.
-fn render_byte(row: &mut Vec<u8>, c: u8) -> usize {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    if cell_width(c) == 1 {
-        row.push(c);
-        return 1;
+impl Row {
+    /// Plain text whose bytes are cells (labels, the search prompt).
+    fn plain(&mut self, text: &[u8]) {
+        self.bytes.extend_from_slice(text);
+        self.styles.resize(self.bytes.len(), Style::Plain);
+        self.cells += text.len();
     }
-    row.extend_from_slice(&[b'\\', b'x', HEX[usize::from(c >> 4)], HEX[usize::from(c & 15)]]);
-    4
+
+    /// One glyph of `length` bytes at the start of `text`: a UTF-8 letter as it is,
+    /// a single byte as itself or as a `\xNN` escape.
+    fn glyph(&mut self, text: &[u8], length: usize, cells: usize, style: Style) {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let c = at(text, 0);
+        if length > 1 || (b' '..127).contains(&c) {
+            self.bytes.extend_from_slice(text.get(..length).unwrap_or(&[]));
+        } else {
+            self.bytes.extend_from_slice(&[b'\\', b'x', HEX[usize::from(c >> 4)], HEX[usize::from(c & 15)]]);
+        }
+        self.styles.resize(self.bytes.len(), style);
+        self.cells += cells;
+    }
 }
 
 /// The newest history entry that extends the draft's current line, while the cursor
@@ -76,7 +91,7 @@ fn history_suffix(edit: &Editor) -> Option<Suggestion> {
             continue;
         };
         if !suffix.is_empty() && !suffix.contains(&b'\n') && suffix.len() <= LINE_MAX - line.len() {
-            return Some(Suggestion { entry: index, offset: length });
+            return Some(Suggestion { entry: index, offset: length, length: 0 });
         }
     }
     None
@@ -91,10 +106,10 @@ fn mode(style: Style) -> &'static [u8] {
     }
 }
 
-/// Appends `row` with the escape sequences of its styles.
-fn paint(out: &mut Vec<u8>, row: &[u8], styles: &[Style]) {
+/// Appends the row with the escape sequences of its styles.
+fn paint(out: &mut Vec<u8>, row: &Row) {
     let mut style = Style::Plain;
-    for (&c, &wanted) in row.iter().zip(styles) {
+    for (&c, &wanted) in row.bytes.iter().zip(&row.styles) {
         if wanted != style {
             if style != Style::Plain {
                 out.extend_from_slice(mode(Style::Plain));
@@ -121,9 +136,9 @@ fn move_to(out: &mut Vec<u8>, column: usize) {
 /// Redraws the row after the prompt: the search or the current physical line (with
 /// its number when a later line follows), and a suggestion if `show_suggestion`.
 pub fn draw(edit: &Editor, display: &mut Display, search: &Search, show_suggestion: bool) -> Result<(), Errno> {
-    let mut row: Vec<u8> = Vec::with_capacity(256);
+    let mut row = Row { bytes: Vec::with_capacity(256), styles: Vec::with_capacity(256), cells: 0 };
     let prompt = display.prompt.len();
-    let width = display.columns.saturating_sub(prompt + 1);
+    let width = display.columns.saturating_sub(prompt + 1); // read: at least MIN_WIDTH
     let mut suggestion = None;
     display.suggestion = None;
     let text: &[u8];
@@ -133,20 +148,28 @@ pub fn draw(edit: &Editor, display: &mut Display, search: &Search, show_suggesti
         let name: &[u8] = if search.matched == count { b"no match: " } else { b"search: " };
         let limit = width / 2;
         if name.len() <= limit {
-            row.extend_from_slice(name);
+            row.plain(name);
         }
         // Keep the tail of a long query visible, reserving room for the preview.
-        let mut start = search.query.len();
+        let query = &search.query;
+        let mut start = query.len();
         let mut query_cells = 0;
-        while start != 0 && query_cells + cell_width(search.query[start - 1]) < limit - row.len() {
-            start -= 1;
-            query_cells += cell_width(search.query[start]);
+        while start != 0 {
+            let previous = glyph_before(query, start);
+            let (_, cells) = glyph(query, previous);
+            if query_cells + cells >= limit - row.cells {
+                break;
+            }
+            query_cells += cells;
+            start = previous;
         }
-        for &c in &search.query[start..] {
-            render_byte(&mut row, c);
+        while start < query.len() {
+            let (length, cells) = glyph(query, start);
+            row.glyph(&query[start..], length, cells, Style::Plain);
+            start += length;
         }
-        if row.len() < limit {
-            row.push(b' ');
+        if row.cells < limit {
+            row.plain(b" ");
         }
         text = edit.history.entries.get(search.matched).map_or(&[][..], |entry| entry.as_slice());
         cursor = 0;
@@ -160,71 +183,78 @@ pub fn draw(edit: &Editor, display: &mut Display, search: &Search, show_suggesti
             label.extend_from_slice(&decimal(number as i64));
             label.extend_from_slice(b"] ");
             if label.len() < width {
-                row.extend_from_slice(&label);
+                row.plain(&label);
             }
         } else if show_suggestion {
             suggestion = history_suffix(edit);
         }
     }
-    let mut styles: Vec<Style> = Vec::with_capacity(256);
-    styles.resize(row.len(), Style::Plain);
 
-    let count = row.len();
-    let mut input_width = width.saturating_sub(count);
+    let mut input_width = width.saturating_sub(row.cells);
     if suggestion.is_some() && input_width >= 16 {
         input_width -= input_width / 4; // leave a preview visible on long rows
     }
     let mut start = cursor;
     let mut before = 0;
     while start != 0 && text[start - 1] != b'\n' {
-        let cells = cell_width(text[start - 1]);
+        let previous = glyph_before(text, start);
+        let (_, cells) = glyph(text, previous);
         if cells > input_width - before {
             break;
         }
         before += cells;
-        start -= 1;
+        start = previous;
     }
-    let mut position = count + before;
+    let mut position = row.cells + before;
     let mut end = start;
     let mut remaining = input_width;
-    while end < text.len() && text[end] != b'\n' && cell_width(text[end]) <= remaining {
-        remaining -= cell_width(text[end]);
-        end += 1;
+    while end < text.len() && text[end] != b'\n' {
+        let (length, cells) = glyph(text, end);
+        if cells > remaining {
+            break;
+        }
+        remaining -= cells;
+        end += length;
     }
     let mut syntax = Vec::new();
     syntax.resize(end - start, Style::Plain);
     if edit.config.highlight && !search.active {
         highlight(text, start, end, &mut syntax);
     }
-    for (&c, &style) in text[start..end].iter().zip(&syntax) {
-        let cells = render_byte(&mut row, c);
-        styles.resize(styles.len() + cells, style);
+    let mut i = start;
+    while i < end {
+        let (length, cells) = glyph(text, i);
+        row.glyph(&text[i..], length, cells, syntax[i - start]);
+        i += length;
     }
-    if let Some(shown) = suggestion {
+    if let Some(mut shown) = suggestion {
         let bytes = edit.history.entries.get(shown.entry).and_then(|entry| entry.get(shown.offset..)).unwrap_or(&[]);
-        for &c in bytes {
-            if cell_width(c) > width.saturating_sub(row.len()) {
+        while shown.length < bytes.len() {
+            let (length, cells) = glyph(bytes, shown.length);
+            if cells > width.saturating_sub(row.cells) {
                 break;
             }
-            let cells = render_byte(&mut row, c);
-            styles.resize(styles.len() + cells, Style::Dim);
+            row.glyph(&bytes[shown.length..], length, cells, Style::Dim);
+            shown.length += length;
+        }
+        if shown.length != 0 {
             display.suggestion = Some(shown);
         }
     }
 
-    let mut out = Vec::with_capacity(row.len() + 64);
+    let mut out = Vec::with_capacity(row.bytes.len() + 64);
     out.push(b'\r');
     move_to(&mut out, prompt + 1);
     out.extend_from_slice(b"\x1b[K");
-    paint(&mut out, &row, &styles);
+    paint(&mut out, &row);
     if search.active {
-        position = row.len();
+        position = row.cells;
     }
-    if position != row.len() {
+    if position != row.cells {
         move_to(&mut out, prompt + position + 1);
     }
     fd::write_all(fd::STDERR, &out)?;
     display.tail_room =
-        if !search.active && edit.cursor == edit.text.len() { width.saturating_sub(row.len()) } else { 0 };
+        if !search.active && edit.cursor == edit.text.len() { width.saturating_sub(row.cells) } else { 0 };
     Ok(())
 }

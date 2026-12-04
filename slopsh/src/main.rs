@@ -22,6 +22,7 @@ mod exec;
 mod faults;
 mod functions;
 mod glob;
+mod glyph;
 mod highlight;
 mod history;
 mod input;
