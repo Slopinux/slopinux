@@ -409,7 +409,8 @@ exec /bin/server            # replace the shell
     status 2.
 - **`exec [--] [COMMAND [ARGUMENT...]]`** (a special builtin). Without a command,
   its redirections stay in effect in the shell (`exec 3>file`, `exec >log`,
-  `exec 3>&-`) and its prefix assignments stay set, like `x=1 :`. With one, the
+  `exec 3>&-`) and its prefix assignments stay set, like `x=1 :`; if one of the
+  redirections fails, the earlier ones are undone (all or nothing). With one, the
   program found through `PATH` (functions and builtins are not looked up)
   replaces the shell: the redirections and the prefix assignments, exported,
   apply to it; EXIT traps do not run; ignored signals stay ignored, and the
@@ -499,7 +500,7 @@ or name is a usage error (status 2; at startup, before anything runs).
 | `-a` | `allexport` | Every variable that is assigned is exported (including `for` and `local` variables). |
 | `-b` | `notify` | A background job that ends while the shell waits at the prompt is reported at once, and the prompt is shown again. |
 | `-C` | `noclobber` | `>` fails with "File exists" on an existing regular file; `>\|` overwrites anyway. Devices such as `/dev/null` are allowed. |
-| `-e` | `errexit` | A pipeline that fails ends the shell with its status (the EXIT trap runs), except in the condition of `if`, `while` or `until`, after `!`, before `&&`/`\|\|` and inside anything those run (functions included). A compound command other than `( ... )` never ends the shell itself. Background lists apply it in their own process. |
+| `-e` | `errexit` | A pipeline that fails ends the shell with its status (the EXIT trap runs), except in the condition of `if`, `while` or `until`, after `!`, before `&&`/`\|\|` and inside anything those run (functions included). A compound command other than `( ... )` ends the shell only when its own redirection fails (its body did not run). Background lists apply it in their own process. |
 | `-f` | `noglob` | No pathname expansion: `*`, `?`, `[` stay literal. |
 | `-h` | — | Accepted; no effect (Slopsh searches `PATH` on every call). |
 | `-m` | `monitor` | Job control (on by default in an interactive shell on a terminal). `set +m` runs commands in the shell's own process group; `fg`, `bg` and Ctrl-Z then do nothing. `set -m` needs the terminal (status 1 otherwise). |
