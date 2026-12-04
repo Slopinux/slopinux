@@ -1218,3 +1218,35 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** `export NAME` of an unset readonly name is an error (no
   exported-but-unset variables). The `set` options of D-033 PR 3 will add `-a`
   (allexport) on top of `sh_setvar`.
+
+## D-035 — `set` operands, `shift`, `eval`, `.` and `times` in Slopsh
+
+- **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 2 of D-033).
+- **Problem:** `set --` needs storage for positional parameters that outlives the
+  argument buffer; `.` must read a file command by command like a script while a
+  command is running; XCU leaves some error handling to the shell.
+- **Choices:**
+  - *Positional parameters set by `set`* are one allocation (pointers and text)
+    owned by `positional_block`. A function call saves the caller's block and frees
+    its own on return, so `set` inside a function never leaks or changes the
+    caller's parameters. `shift` only moves the pointer.
+  - *`.` reuses the script reader* (moved from `main.c` to `input.c`): the static
+    line and command buffers are safe to share, because each complete command is
+    copied into its own source before it runs. Only the top-level reader prompts or
+    handles Ctrl-C. Nesting is limited to 64 files (each holds a descriptor) and by
+    the existing 1,000-level execution depth.
+  - *A syntax error in `eval` or a `.` file* ends a non-interactive shell with
+    status 2, as at top level and as XCU 2.8.1 requires; an interactive shell
+    reports it and returns 2. Lookup and usage errors (`.` file not found, `shift`
+    past the end) keep the Phase 1 deviation: status 1 or 2 and the script goes on.
+  - *`.` searches `PATH` only* for a name without `/` (no fallback to the current
+    directory, as XCU specifies), for a readable regular file, and takes exactly one
+    operand: `. FILE ARG...` is not POSIX and is a usage error. `return` ends the
+    file, also from inside a function's caller chain only at the file's own level.
+  - *`times`* uses sloplibc's new `times()` and prints POSIX's `%dm%fs` format with
+    integer arithmetic: Linux x86_64 counts 100 ticks a second (`USER_HZ`, a fixed
+    kernel ABI), so the six decimals are exact.
+  - *`set` options* are a usage error naming the option until D-033 PR 3.
+- **Consequences:** `set` lists variables sorted by byte value (C locale) and
+  leaves out inherited names that are not valid shell names, so the listing can
+  always be read back.
