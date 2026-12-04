@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 /*
  * `command -v NAME...` prints how each NAME would be found, in execution order:
@@ -49,7 +50,7 @@ int sh_describe(struct sh_state *shell, char **names, int verbose, const char *p
             kind = "a function";
         else if (builtin == SH_REGULAR_BUILTIN)
             kind = "a shell builtin";
-        else if (name[0] != '\0' && sh_find_program(name, path, file, sizeof file) == 0)
+        else if (name[0] != '\0' && sh_find_file(name, path, X_OK, file, sizeof file) == 0)
             found = file;
         else {
             if (verbose)

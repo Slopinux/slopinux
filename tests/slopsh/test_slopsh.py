@@ -1481,8 +1481,7 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                 ("printf a 10>f", b"slopsh: -c:1:")):
             with self.subTest(text=text):
                 self.command(text, status=2, output=b"", diagnostic=message)
-        for builtin in ("set -- a", "shift", "eval :", "times",
-                        "read x", "umask", "getopts a x", "kill -0 $$"):
+        for builtin in ("read x", "umask", "getopts a x", "kill -0 $$"):
             with self.subTest(builtin=builtin):
                 result = self.run_shell("-c", f"{builtin}; printf %s $?")
                 self.assertEqual(result.stdout, b"127", result)
@@ -1653,6 +1652,144 @@ command : <missing; printf '%s|' "$?" """,
         # Signals are still handled by the shell: Ctrl-C cancels the typed line.
         session.send(b"printf typed\x03")
         session.read_until(b"slopsh$ ")
+        self.assertIn(b"alive", session.run(b"printf alive"))
+        session.send(b"exit 0\n")
+        self.assertEqual(session.child.wait(timeout=5), 0)
+
+    def test_set_operands(self):
+        self.command("""printf '%s|' "$#" "$@"; set -- x 'y z'; printf '%s|' "$#" "$@"
+set a b; printf '%s|' "$@"; set -- -x +y; printf '%s|' "$@"; set --; printf '%s' "$#"
+""", "name", "1", "2", output=b"2|1|2|2|x|y z|a|b|-x|+y|0")
+        # A function's `set` lasts until it returns; the caller's parameters come back.
+        self.command("""f() { set -- in; printf '%s|' "$@"; g; printf '%s|' "$@"; }
+g() { set -- deeper; }
+f 1 2; printf '%s|' "$@"; set -- after; f; printf '%s' "$@" """, "name", "top",
+                     output=b"in|in|top|in|in|after")
+        # The values are copied: later commands cannot change them.
+        self.command("""set -- "$@" "$(printf new)"; for a in 1; do :; done; printf '%s|' "$@" """,
+                     "name", "old", output=b"old|new|")
+
+    def test_set_listing(self):
+        env = dict(self.env, **{"BAD-NAME": "skipped", "QUOTED": "it's"})
+        result = self.run_shell("-c", "b=2 a='x y'; set", env=env)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        self.assertEqual(result.stdout,
+                         b"INHERITED='parent'\nPATH='" + str(self.work).encode() + b"'\n"
+                         b"QUOTED='it'\\''s'\na='x y'\nb='2'\n")
+        # The listing can be read back.
+        (self.work / "listing").write_bytes(result.stdout)
+        again = self.run_shell("-c", ". ./listing; set", env={})
+        self.assertEqual(again.stdout, result.stdout)
+
+    def test_set_errors(self):
+        # Options are D-033 PR 3; until then they are a usage error.
+        for option in ("-x", "+e", "-o"):
+            with self.subTest(option=option):
+                self.command(f"set {option}; printf '%s' \"$?\"", output=b"2",
+                             diagnostic=f"set: {option}: options are not implemented yet".encode())
+        self.command("set() { :; }", status=1, diagnostic=b"special builtin cannot be redefined")
+
+    def test_shift(self):
+        self.command("""shift; printf '%s|' "$@"; shift 0; printf '%s|' "$#"; shift 2; printf '%s|' "$#"
+f() { shift; printf '%s|' "$@"; }; set -- a b; f 1 2 3; printf '%s' "$@" """,
+                     "name", "1", "2", "3", output=b"2|3|2|0|2|3|ab")
+
+    def test_shift_errors(self):
+        self.command("shift 3; printf '%s|%s' \"$?\" \"$#\"", "name", "1", "2", output=b"1|2",
+                     diagnostic=b"shift: 3: there are only 2 positional parameters")
+        for operand in ("x", "-1", "1 2", "''"):
+            with self.subTest(operand=operand):
+                self.command(f"shift {operand}; printf '%s|%s' \"$?\" \"$#\"", "name", "1",
+                             output=b"2|1", diagnostic=b"usage: shift [0..]")
+
+    def test_eval(self):
+        self.command("""eval 'x=1; printf "%s|" "$x"' "\\"\\$x\\""; eval printf '%s\\|' a\\ b c
+eval 'f() { printf function; }'; f; eval; printf '[%s]' "$?"; false; eval ''; printf '[%s]' "$?"
+eval false; printf '[%s]' "$?"; for i in 1 2 3; do eval 'if [ $i = 2 ]; then break; fi'; printf $i; done
+eval 'printf here
+cat <<END
+doc $x
+END' >out; cat out; eval "exit 4"; printf no""",
+                     status=4, output=b"1|1|a|b|c|function[0][0][1]1heredoc 1\n")
+
+    def test_eval_errors(self):
+        for text, message in (("if", b"slopsh: eval: "), ("printf 'a", b"slopsh: eval: unclosed quote"),
+                              ("printf a |", b"slopsh: eval: ")):
+            with self.subTest(text=text):
+                self.command(f"trap 'printf trap' EXIT; eval \"{text}\"; printf no", status=2,
+                             output=b"trap", diagnostic=message)
+
+    def test_dot(self):
+        (self.work / "lib").mkdir()
+        (self.work / "lib" / "funcs.sl").write_bytes(
+            b"# slopsh-version: 1\nlib=loaded\ngreet() { printf 'hi %s|' \"$1\"; }\n"
+            b"printf '%s|' \"$#\" \"$@\"\nfalse\n")
+        (self.work / "ret").write_bytes(b"r=1\nreturn 7\nr=2\n")
+        (self.work / "empty").write_bytes(b"")
+        (self.work / "inner").write_bytes(b"f() { return 3; }\nf\nprintf 'f %s|' \"$?\"\n")
+        (self.work / "nested").write_bytes(b". ./ret\nprintf 'nested %s|' \"$?\"\n")
+        self.command(f""". ./lib/funcs.sl; printf '%s|' "$?" "$lib"; greet you
+. ./ret; printf '%s|%s|' "$?" "$r"; false; . ./empty; printf '%s|' "$?"
+. ./inner; . ./nested; PATH="$PATH:{self.work}/lib" . funcs.sl""", "name", "p",
+                     status=1, output=b"1|p|1|loaded|hi you|7|1|0|f 3|nested 7|1|p|")
+        # `return` in a . file inside a function ends only the file.
+        self.command("""f() { . ./ret; printf 'in f %s|' "$?"; return 2; }; f; printf '%s' "$?" """,
+                     output=b"in f 7|2")
+
+    def test_dot_errors(self):
+        (self.work / "bad").write_bytes(b"printf before\nfi\nprintf no\n")
+        (self.work / "open").write_bytes(b"printf 'a\n")
+        (self.work / "self").write_bytes(b". ./self\n")
+        # Lookup and usage errors return a status and the script goes on; a syntax
+        # error in the file ends a non-interactive shell with status 2.
+        for text, status, output, message in (
+                (". ./missing", 0, b"after 1", b"slopsh: .: ./missing: not found"),
+                (". missing-in-path", 0, b"after 1", b".: missing-in-path: not found"),
+                (". /", 0, b"after 1", b"slopsh: .: /: not found"),
+                (".", 0, b"after 2", b"usage: . FILE"),
+                (". a b", 0, b"after 2", b"usage: . FILE"),
+                (". ./self", 0, b"after 1", b"slopsh: .: nested too deeply"),
+                (". ./bad", 2, b"before", b"slopsh: ./bad:2:1: unexpected reserved word"),
+                (". ./open", 2, b"", b"slopsh: ./open:1:8: unclosed quote")):
+            with self.subTest(text=text):
+                self.command(f"{text}; printf 'after %s' \"$?\"", status=status, output=output,
+                             diagnostic=message)
+        if os.geteuid() != 0:
+            (self.work / "secret").write_bytes(b"printf no\n")
+            (self.work / "secret").chmod(0)
+            self.command(". ./secret; printf '%s' \"$?\"", output=b"1",
+                         diagnostic=b"slopsh: .: ./secret: not found")
+
+    def test_return_outside_function_or_dot_file(self):
+        self.command("return 3; printf '%s' \"$?\"", output=b"1",
+                     diagnostic=b"return: not in a function or . file")
+
+    def test_times(self):
+        result = self.command("times; printf '%s' \"$?\"")
+        self.assertRegex(result.stdout,
+                         rb"\A(\d+m\d+\.\d{6}s \d+m\d+\.\d{6}s\n){2}0\Z")
+        self.command("times x; printf '%s' \"$?\"", output=b"2", diagnostic=b"usage: times")
+
+    def test_eval_and_dot_nesting_with_a_small_stack(self):
+        def small_stack():
+            resource.setrlimit(resource.RLIMIT_STACK, (1 << 20, 1 << 20))
+        (self.work / "self").write_bytes(b". ./self\n")
+        for text, message in (("s='eval \"$s\"'; eval \"$s\"", b"eval: nested too deeply"),
+                              (". ./self", b".: nested too deeply"),
+                              ("f() { . ./self; }; f", b".: nested too deeply")):
+            with self.subTest(text=text):
+                result = subprocess.run([SHELL, "-c", f"{text}; printf 'after %s' \"$?\""],
+                                        cwd=self.work, env=self.env, capture_output=True,
+                                        preexec_fn=small_stack, timeout=20)
+                self.assertEqual((result.returncode, result.stdout), (0, b"after 1"), result)
+                self.assertIn(message, result.stderr)
+
+    def test_interactive_eval_and_dot_syntax_errors_keep_the_shell(self):
+        (self.work / "bad").write_bytes(b"if\n")
+        session = self.terminal()
+        self.assertIn(b"slopsh: eval: ", session.run(b"eval if"))
+        self.assertIn(b"2|", session.run(b"printf '%s|' $?"))
+        self.assertIn(b"./bad:1:3:", session.run(b". ./bad"))
         self.assertIn(b"alive", session.run(b"printf alive"))
         session.send(b"exit 0\n")
         self.assertEqual(session.child.wait(timeout=5), 0)

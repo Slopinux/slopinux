@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /*
  * Shell variables live in `locals`; exported ones live only in the environment.
@@ -236,6 +237,62 @@ int sh_readonly(struct sh_state *shell, char **argv)
         }
     }
     return 0;
+}
+
+struct listed {
+    const char *name;                  /* NAME=VALUE for an exported variable */
+    size_t length;
+    const char *value;
+};
+
+static int before(const struct listed *a, const struct listed *b)
+{
+    size_t shorter = a->length < b->length ? a->length : b->length;
+    int order = memcmp(a->name, b->name, shorter);
+    return order < 0 || (order == 0 && a->length < b->length);
+}
+
+/* Names that are not valid shell names (possible in an inherited environment)
+ * are left out; they cannot be read back. Sorted by byte value (C locale). */
+int sh_list_variables(const struct sh_state *shell)
+{
+    size_t count = 0;
+    for (const struct sh_variable *local = shell->locals; local != NULL; local = local->next)
+        count++;
+    for (char **entry = environ; entry != NULL && *entry != NULL; entry++)
+        count++;
+    struct listed *list = malloc((count + 1) * sizeof *list);
+    if (list == NULL) {
+        (void)fprintf(stderr, "slopsh: set: %s\n", strerror(errno));
+        return 1;
+    }
+    size_t used = 0;
+    for (const struct sh_variable *local = shell->locals; local != NULL; local = local->next)
+        list[used++] = (struct listed){local->name, strlen(local->name), local->value};
+    for (char **entry = environ; entry != NULL && *entry != NULL; entry++) {
+        const char *equals = strchr(*entry, '=');
+        size_t length = equals == NULL ? 0 : (size_t)(equals - *entry);
+        int valid = length != 0 && sh_name_start(**entry);
+        for (size_t i = 1; valid && i < length; i++)
+            valid = sh_name_char((*entry)[i]);
+        if (valid)
+            list[used++] = (struct listed){*entry, length, equals + 1};
+    }
+    for (size_t i = 1; i < used; i++) {   /* insertion sort: a few hundred names */
+        struct listed item = list[i];
+        size_t j = i;
+        for (; j > 0 && before(&item, &list[j - 1]); j--)
+            list[j] = list[j - 1];
+        list[j] = item;
+    }
+    int status = 0;
+    for (size_t i = 0; i < used && status == 0; i++) {
+        if (printf("%.*s=", (int)list[i].length, list[i].name) < 0 ||
+            sh_print_quoted(list[i].value) < 0 || putchar('\n') == EOF)
+            status = 1;
+    }
+    free(list);
+    return status;
 }
 
 void sh_freevars(struct sh_state *shell)

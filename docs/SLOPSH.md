@@ -166,8 +166,9 @@ fi
   executed and replaces an earlier one, even while that one runs. Calling
   `NAME ARG...` sets `$1`, `$2`, ... and `$#` for the body and restores them
   afterwards; `$0` is unchanged. Command lookup order is: special builtins
-  (`:`, `break`, `continue`, `exit`, `exec`, `export`, `readonly`, `return`,
-  `trap`, `unset`, which cannot be redefined), functions, the regular builtins
+  (`.`, `:`, `break`, `continue`, `eval`, `exec`, `exit`, `export`,
+  `readonly`, `return`, `set`, `shift`, `times`, `trap`, `unset`, which cannot
+  be redefined), functions, the regular builtins
   (`cd`, `command`, `local`, `true`, `false`, `test`, `[`, `jobs`, `fg`, `bg`,
   `wait`), then `PATH`. A regular builtin is used even when `PATH` has no
   program of that name (POSIX expects a `PATH` search first).
@@ -432,6 +433,49 @@ exec /bin/server            # replace the shell
   found nowhere gives status 1 and, with `-V`, a "not found" message. An unknown
   option or a missing `NAME` with `-v`/`-V` is a usage error (status 2).
 
+## `set`, `shift`, `eval`, `.` and `times`
+
+Stage 5 #13, second part (D-033, D-035).
+
+```sh
+set -- "$@" extra           # append a positional parameter
+while [ "$#" -gt 0 ]; do printf '%s\n' "$1"; shift; done
+eval "last=\${$#}"          # build a command, then run it
+. ./lib.sl                  # run a file in this shell
+```
+
+- **`set -- ARG...`** replaces the positional parameters (`$1`..., `$#`, `$@`);
+  `set --` removes them all, and `set ARG...` does the same when the first `ARG`
+  does not start with `-` or `+`. Inside a function the change lasts until the
+  function returns; the caller's parameters are then back. **`set`** alone lists
+  every variable (shell and exported) as `NAME='VALUE'`, sorted by byte value, in
+  a form the shell reads back; inherited names that are not valid variable names
+  are left out. *Not implemented yet:* options (`set -e`, `set -x`, `set -o ...`,
+  `$-`) are D-033 PR 3; until then `set -x` and the like are a usage error
+  (status 2) naming the option.
+- **`shift [N]`** removes the first `N` positional parameters (default 1; 0 is
+  allowed). More than `$#` is an error (status 1, nothing removed); a non-number
+  is a usage error (status 2). In a function it changes only the function's own.
+- **`eval [ARG...]`** joins its arguments with single spaces and runs the result
+  as commands in the current shell, so variables, functions, `break`, `return`
+  and `exit` work as if typed there. No arguments or only empty ones give status 0;
+  otherwise the status is the last command's. A syntax error is reported as
+  `slopsh: eval: MESSAGE`; it ends a non-interactive shell with status 2 (the EXIT
+  trap runs) and returns 2 at the prompt.
+- **`. FILE`** reads `FILE` and runs its commands in the current shell, one
+  complete command at a time like a script (the `# slopsh-version: 1` marker may
+  be on its first line). A `FILE` without `/` is searched for in `PATH` (only
+  there) as a readable regular file. The status is the last command's, 0 for a
+  file without commands. **`return [N]`** at the file's own level ends it with
+  that status. `FILE` not found is status 1 and the script continues; `.` without
+  exactly one operand is a usage error (status 2). A syntax error in the file is
+  reported with the file's name, line and column and ends a non-interactive shell
+  with status 2. Files nest at most 64 deep ("nested too deeply", status 1, like
+  the other depth limits).
+- **`times`** prints the user and system CPU time of the shell, then of its
+  finished children, as `0m0.010000s 0m0.000000s` lines (XCU's `%dm%fs`; the
+  clock counts hundredths). An operand is a usage error (status 2).
+
 ## POSIX conformance (XCU chapter 2)
 
 Slopsh claims no full POSIX conformance. The table lists the behaviours of the
@@ -478,8 +522,14 @@ reason.
 | 2.11 | An interactive shell ignores SIGTERM and SIGQUIT; with job control, SIGINT and SIGTSTP reach only the foreground job | `test_interactive_shell_ignores_sigterm_and_sigquit`, `test_interactive_ctrl_c`, `test_interactive_job_control`, *console* |
 | 2.12 | Subshells, pipeline stages and `$(...)` cannot change the shell's variables or directory | `test_subshells_and_groups`, `test_pipeline_streams_and_status` |
 | 2.13 | Pattern matching for globs and `case`: `*`, `?`, brackets, `!`, ranges, classes, backslash escapes | `test_case`, `test_glob_wildcards_brackets_and_order` |
-| 2.14 | Special builtins `:`, `break`, `continue`, `exec`, `exit`, `export`, `readonly`, `return`, `trap`, `unset`; they cannot be redefined as functions | `test_statuses`, `test_while_until_break_continue`, `test_function_definitions_and_scope`, `test_trap_errors`, `test_readonly_errors` |
+| 2.14 | Special builtins `.`, `:`, `break`, `continue`, `eval`, `exec`, `exit`, `export`, `readonly`, `return`, `set`, `shift`, `times`, `trap`, `unset`; they cannot be redefined as functions | `test_statuses`, `test_while_until_break_continue`, `test_function_definitions_and_scope`, `test_trap_errors`, `test_readonly_errors` |
 | 2.14 | `readonly NAME[=VALUE]`, `readonly -p` listing that can be read back; a readonly variable cannot be set or unset | `test_readonly`, `test_readonly_errors` |
+| 2.14 | `set -- ARG...`, `set ARG...` and `set --` replace the positional parameters (restored after a function); `set` lists variables, sorted, in a form read back by the shell | `test_set_operands`, `test_set_listing`, `test_set_errors` |
+| 2.14 | `shift [n]`: `n` from 0 to `$#`; more is an error | `test_shift`, `test_shift_errors` |
+| 2.14 | `eval` joins its arguments with spaces and runs them in the current shell; empty gives 0 | `test_eval`, `test_eval_errors` |
+| 2.14 | `. file` runs a file in the current shell, searching `PATH` for a name without `/`; `return` ends it | `test_dot`, `test_dot_errors` |
+| 2.14 | `times` prints shell and children times in `%dm%fs` format | `test_times` |
+| 2.8.1 | A syntax error in `eval` or a `.` file ends a non-interactive shell; an interactive one continues | `test_eval_errors`, `test_dot_errors`, `test_interactive_eval_and_dot_syntax_errors_keep_the_shell` |
 | 2.14 | `exec` without a command keeps its redirections; with one it replaces the shell (no EXIT trap); 127/126 when it cannot, ending a non-interactive shell | `test_exec`, `test_exec_errors`, `test_interactive_exec_failure_and_readonly_keep_the_shell` |
 | 2.14 | `trap` actions, `''`, `-`, numeric reset, `EXIT`, listing that can be read back | `test_trap_runs_between_commands`, `test_trap_exit`, `test_trap_ignore_reset_and_listing`, `test_trap_errors` |
 | XCU utilities | `cd` (`-`, `HOME`, `OLDPWD`), `test`/`[` (argument-count rules), `true`, `false`, `wait`, `jobs`, `fg`, `bg` and job IDs | `test_cd`, `test_test_argument_counts`, `test_test_strings_and_integers`, `test_test_files`, `test_true_and_false`, `test_wait_errors`, `test_jobs_without_job_control`, `test_interactive_job_control` |
@@ -502,16 +552,17 @@ Each is checked by `test_documented_deviations` unless another test is named.
   tilde expansion (`~` stays);
   `${...}` operators such as `${x:-y}` and `${#x}`; arithmetic `$((...))`;
   backquotes (use `$(...)`); the redirections `>|` and `<>`; descriptors above 9;
-  the special builtins `.`, `eval`, `set`, `shift`, `times`;
+  `set` options and `$-` (planned as D-033 PR 3);
   the utilities usually built in, such as `read`, `umask`, `getopts`,
   `alias`, `kill`, `type`, `pwd` and `echo` (Slopbox provides `echo`, `kill` and
   `printf` as programs); the variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`,
   `PS4`, `ENV` and the parameter `$-`. Each gives a syntax error or "not found"
-  (127) rather than doing something else. Of these, #13 covers the special
-  builtins, `${...}` operators, `$((...))`, tilde expansion, `read`, `umask`,
+  (127) rather than doing something else. Of these, #13 covers the `set`
+  options, `${...}` operators, `$((...))`, tilde expansion, `read`, `umask`,
   `getopts` and `$-` (D-033).
 - **A usage error in a special builtin other than `exit`** (for example
   `export bad-name=1`), or a failure such as `unset` of a readonly variable,
+  `shift` past `$#` or a `.` file that is not found,
   reports status 2 (usage) or 1 and lets a script continue; POSIX says a
   non-interactive shell exits. Kept from Phase 1; a script can check `$?`.
   Assigning a readonly variable does end a non-interactive shell (XCU 2.8.1).
@@ -519,6 +570,8 @@ Each is checked by `test_documented_deviations` unless another test is named.
   an error, because Slopsh has no exported-but-unset variables; a readonly mark
   set on a `local` variable or a prefix assignment ends with it.
   `test_readonly`, `test_readonly_errors`.
+- **`.` takes one operand** (D-035): `. FILE ARG...` is a usage error; POSIX has
+  no arguments for `.`. `test_dot_errors`.
 - **`command -v`** prints a program found through an empty `PATH` component as
   a relative name (POSIX asks for an absolute path name), and `command -p` uses
   `/bin:/usr/bin`, the Slopinux default, as the default `PATH`. `test_command`.
@@ -544,8 +597,9 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `test_job_table_limit_and_many_job_operands`.
 - **Limits**: 256 words and redirections per simple command, 4,096 arguments and
   131,072 bytes per expanded command, 16,384-byte lines, 65,536-byte commands, 100
-  nested compound commands, 256 nested function calls (see "Syntax and execution").
-  `test_limits_and_embedded_nul`, `test_nesting_limits_with_a_small_stack`.
+  nested compound commands, 256 nested function calls, 64 nested `.` files (see
+  "Syntax and execution"). `test_limits_and_embedded_nul`,
+  `test_nesting_limits_with_a_small_stack`, `test_eval_and_dot_nesting_with_a_small_stack`.
 - **Extensions** (not deviations, but not POSIX): `local`, the
   `# slopsh-version: 1` language marker, and the `.sl` script convention.
 
@@ -772,3 +826,28 @@ The 2026-12-04 benchmark (host, warm median of 60): 117,736 bytes of ELF (+9,360
 0.128 ms startup, 0.249 ms for one Slopbox command, 1.157 ms for the 1,000-line
 script, 8.022 ms for the 4.25 MB `cat | wc`, 156 KiB RSS: within the variation
 of earlier runs.
+
+### Stage 5 #13, PR 2: `set --`, `shift`, `eval`, `.` and `times` (D-035)
+
+The command reader moved from `main.c` to `slopsh/input.c` so `.` can run a file
+through it while a command runs; `slopsh/script.c` holds `set`, `shift`, `eval`,
+`.` and `times`. Positional parameters from `set` live in one block that the
+function call owning it frees. sloplibc gained `times()` (`sys/times.h`), tested
+with a child that burns two ticks of CPU time, a null buffer and EFAULT, on the
+host and in QEMU.
+
+`make slopsh-test` has 110 host tests; the 13 new ones cover `set` operands (in
+and out of functions, values copied), the sorted listing read back by `.`, `set`
+options still refused, `shift` and its errors, `eval` (joining and re-parsing,
+functions, `break` and `exit` through it, here-documents, redirections) and its
+syntax errors, `.` (PATH search, `return` also inside a function, nesting, empty
+files) and its errors with file positions, `return` outside both, the `times`
+format, `eval` and `.` recursion under a 1 MiB stack, and recovery from `eval` and
+`.` syntax errors at an interactive prompt. Two deliberately broken builds (`.`
+not ending `return`; `eval` without its depth check) each failed the matching
+tests.
+
+The 2026-12-04 benchmark (host, warm median of 60): 122,240 bytes of ELF (+4,504),
+0.120 ms startup, 0.242 ms for one Slopbox command, 1.131 ms for the 1,000-line
+script, 7.777 ms for the 4.25 MB `cat | wc`, 164 KiB RSS: within the variation of
+earlier runs.
