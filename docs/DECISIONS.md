@@ -1499,3 +1499,57 @@ one and mark the old one `Superseded by D-NNN`.
     and 717 bytes, inside its 720-byte buffer.
   - Record how many bytes of a suggestion were drawn and insert only those.
   - Report every unusable `.slopsh.conf` except a missing one.
+
+## D-050 — Stage 9 (networking) starts before Stages 6–8; its scope includes DHCP
+
+- **Date:** 2026-12-04 · **Status:** decided by the owner.
+- **Note on numbering:** D-045–D-048 are used on unmerged branches (Stage 6 and the
+  Rust experiment), and D-049 is left free for them; Stage 9 starts at D-050.
+- **Problem:** the owner asked for Stage 9 while Stages 6 (system management), 7
+  (stabilisation) and 8 (packages and crypto) are unfinished, and the stage had no
+  acceptance criteria.
+- **Choice (owner):**
+  - Stage 9 starts now. It needs nothing from Stages 6–8: slopnet runs as root, as
+    every service does today, and goes into the initramfs directly.
+  - The criteria in ROADMAP.md Stage 9 are accepted, with a DHCPv4 client added
+    (work item #8, criterion 7). IPv6 addresses and routes are configured
+    statically; there is no DHCPv6 or router-advertisement handling of our own.
+  - This session's machine is an arm64 Mac; the owner chose to build and test in an
+    emulated x86_64 Arch Linux container on it (D-052 records how tests run there).
+- **Consequences:** Stage 6 work that touches the same files (slopinit units,
+  initramfs scripts) merges with Stage 9's; whoever merges second resolves it.
+
+## D-051 — Stage 9 parsers are written in C
+
+- **Date:** 2026-12-04 · **Status:** decided by the owner.
+- **Problem:** D-003 names networking as a place where Rust may fit better. slopnet
+  parses three kinds of untrusted input: netlink replies (from the kernel), DNS
+  replies and DHCP messages (from the network).
+- **Options:** C with generated-input tests and UBSan trap builds, as for the shell
+  parser and TZif files; Rust for the DNS and DHCP parsers, which would be the first
+  Rust component on `main` and need Rust/C linking, a pinned toolchain and audit work.
+- **Choice (owner):** C. Each parser reads through one bounds-checked cursor type
+  that refuses to read past its end, has a generated-input test in `make check`
+  run on a UBSan trap build, and hand-made malformed cases.
+- **Why:** the parsers are small; the existing test discipline covers this class of
+  code; a first Rust component is a larger decision than this stage needs.
+
+## D-052 — Building and testing Stage 9 on an arm64 Mac
+
+- **Date:** 2026-12-05 · **Status:** in use for Stage 9 (owner chose Docker, D-050).
+- **Problem:** the build host of DEPENDENCIES.md is x86_64 Arch Linux; this machine
+  is an arm64 Mac. In an x86_64 container emulated by Docker Desktop (Rosetta), GCC
+  and QEMU work, but Slopinux's static test binaries die with SIGTRAP (exit 133)
+  before `main`, so the host suites cannot run there.
+- **Choice:** reuse the `slopinux-dev` image and test VM made for the Rust experiment
+  (D-047 on the `rust-rewrite` branch, `scripts/dev-container/`): compile and run the
+  build-side checks in the container; run the host suites in a QEMU guest booted from
+  the image (a real x86_64 Linux kernel, TCG, unprivileged user, `lo` up as on a
+  normal host); run `make run-tests` in the container (TCG). The scripts stay on that
+  branch; this session ran local copies adapted to `main`'s targets.
+- **Known limits:** `slopsh-fuzz` has a fixed 90-second budget and runs out of time in
+  the emulated guest after about 10,800 of its 12,288 inputs (no crash, trap or
+  per-input timeout); everything else passes there. A result from this setup names
+  it, so it is not mistaken for a native run.
+- **Follow-up:** porting `scripts/dev-container/` to `main` (with targets that match
+  `main`'s Makefile) would make this setup reproducible for every agent.

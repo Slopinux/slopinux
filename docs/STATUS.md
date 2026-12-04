@@ -53,7 +53,7 @@ Slopsh `-c`, kernel shebang execution and text pipes and redirections (also in t
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | — |
+| Claude (claude-opus-5-5) | 2026-12-04 | Stage 9 — networking (criteria agreed 2026-12-04, D-050; built and tested in the arm64 Mac setup of D-052) |
 
 ## Components
 

@@ -314,6 +314,60 @@ ownership, hashing and signature verification.
 
 slopnet: interfaces, addresses, routes via netlink, DNS resolver, diagnostics.
 
+On 2026-12-04 the owner asked to start this stage before Stages 6–8 are done. Nothing
+in it depends on users, packages or crypto: slopnet runs as root, like every service
+today, and its files go into the initramfs directly.
+
+Acceptance criteria (agreed with the owner 2026-12-04, who added DHCP; D-050). Scope:
+IPv4 and IPv6 addresses and routes, a static configuration or an IPv4 address from
+DHCP; no IPv6 autoconfiguration beyond what the kernel does itself, no firewall, no
+network-listening service in the default image, no TLS.
+
+Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 9 #N`.
+
+| # | Item | State |
+|---|---|---|
+| 1 | sloplibc: IPv4/IPv6/netlink socket families and address structs, `sendto` `recvfrom` `sendmsg` `recvmsg` `setsockopt` `getsockopt` `getsockname`, byte-order helpers, `inet_pton` `inet_ntop` | planned |
+| 2 | Netlink (rtnetlink) message builder and bounds-checked reply parser | planned |
+| 3 | `slopnet link`, `addr`, `route`: list, set up/down, add/delete IPv4 and IPv6 addresses and routes | planned |
+| 4 | Resolver: `/etc/hosts`, `/etc/resolv.conf`, A/AAAA queries over UDP with retry, TCP when truncated; `slopnet lookup` | planned |
+| 5 | Diagnostics: `slopnet ping` (ICMP echo, IPv4 and IPv6) and `slopnet check` (one-line summary of links, addresses, default route and nameservers) | planned |
+| 6 | Boot configuration: a `network` oneshot unit applies `/etc/slopnet.conf` (interface, static address, gateway, nameservers, or `dhcp`) | planned |
+| 8 | DHCPv4 client: `slopnet dhcp IFACE` obtains a lease (RFC 2131/2132), applies address, default route and nameservers, renews, rebinds and removes the address when the lease ends | planned |
+| 7 | QEMU network test image and suite | planned |
+
+Acceptance criteria:
+
+1. `make` builds `build/bin/slopnet`, a static binary that passes the ELF audit; two
+   clean builds are byte-identical.
+2. Every new sloplibc function has success and error-path tests on the host and in
+   QEMU (`inet_pton`/`inet_ntop` against every RFC 4291 §2.2 text form and malformed
+   inputs).
+3. The netlink reply parser, the DNS message parser and the DHCP message parser each
+   reject truncated, oversized,
+   wrongly aligned and self-referencing input: a generated-input (fuzz) test of at least
+   10,000 cases per parser runs in `make check` with no crash, UBSan trap or timeout,
+   and a set of hand-made malformed replies each gives a defined error.
+4. The resolver is tested on the host against a scripted DNS server on loopback:
+   answers, CNAME chains, NXDOMAIN, SERVFAIL, wrong ID or source (ignored),
+   compression loops, timeouts with retry to the next nameserver, and a truncated
+   UDP reply completed over TCP; `/etc/hosts` entries win over DNS.
+5. Every `slopnet` subcommand has success, usage-error (exit 2) and failure (exit 1)
+   tests; output formats are documented.
+6. In QEMU with a virtio network card on QEMU user networking, the `network` unit
+   brings up `lo` and the card from `/etc/slopnet.conf`; the suite then checks the
+   address and default route through `slopnet addr`/`route`, pings the gateway,
+   opens a TCP connection to a server the test runs on the host, resolves a name
+   through a test DNS server and through `/etc/hosts`, deletes and re-adds a route,
+   and powers off with no kernel panic. No test needs internet access.
+7. The DHCP client's lease logic is tested on the host with a simulated clock and
+   server: offer selection, ACK, NAK (restart), no answer (retry with backoff), renewal
+   at T1, rebinding at T2 and expiry removing the address. In QEMU a second boot
+   configures the card with `dhcp` from QEMU's built-in DHCP server and passes the
+   gateway, TCP and DNS checks of criterion 6.
+8. `make check` and `make run-tests` pass, including every earlier suite; the
+   evidence is recorded in STATUS.md.
+
 ## Stage 10 — Complete distribution
 
 Disk image and ISO via `make image` / `make iso` (existing bootloader allowed), installer,
