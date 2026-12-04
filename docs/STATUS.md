@@ -370,11 +370,10 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Stage 6 — system management (D-045): #1 persistence is PR #44; #2a
-   (user/group/shadow lookups) and #2b (identity syscalls and terminal helpers) are
-   done; #2c (generated userdb fuzz suite), #3 (`slopuser`), #4 (service users),
-   #5a/#5b (crypto primitives, then login), #6 (configuration), #7 (journal),
-   #8 (service-management follow-ups) and #9 (integration) follow.
+1. Stage 6 — system management (D-045): #1 persistence is PR #44; #2a (identity
+   database), #2b (identity syscalls), #2c (userdb fuzz), #3 (`slopuser`) and #5a
+   (crypto primitives) are done; #4 (service users), #5b (login), #6 (configuration),
+   #7 (journal), #8 (service-management follow-ups) and #9 (integration) follow.
 2. Record a kernel config once a project-built kernel is approved (D-010).
 3. Stage 7 (bugs and known issues, D-032) collects the Slopbox issues (`wc` options,
    `printf` exit status on write errors, `cat` buffering on a terminal) and the

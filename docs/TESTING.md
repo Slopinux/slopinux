@@ -114,7 +114,7 @@ dependency order),
 - `make userdb-fuzz` (part of `make check`) — generates 10,000 deterministic identity
   database files (seed `0x6A10`) and feeds every file to the passwd, group and shadow
   parsers through a host-only `libc-test` mode. It runs the debug, UBSan-trap and
-  default builds under a 90-second limit per build, requires at least one parsed file,
+  default builds under a 90-second limit per build, requires every generated regular file to be enumerated and the full count reported,
   and writes a report. The corpus mixes valid and malformed fields, CRLF, NUL bytes,
   comments, 4 KiB boundaries, 256/257-member groups and random tails (#2c, D-047).
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
