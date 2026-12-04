@@ -2109,6 +2109,11 @@ HOME=/elsewhere; printf '[%s]' ~""", env=env)
                                 env=env)
         # (In z=~=~ the prefix "~=~" names no user: the word stays.)
         self.assertEqual(result.stdout, b"[a=~/bin][a:" + h + b"/bin][~=~]")
+        # Regression (PR #34 review): a removed backslash-newline does not change
+        # where a tilde-prefix may start.
+        result = self.run_shell("-c", "x=\\\n~/bin; y=a:\\\n~/c; printf '[%s]' \"$x\" \"$y\" \\\n~/w",
+                                env=env)
+        self.assertEqual(result.stdout, b"[" + h + b"/bin][a:" + h + b"/c][" + h + b"/w]")
         # With HOME unset, ~ stays.
         self.command("printf '[%s]' ~ ~/a", output=b"[~][~/a]")
 
