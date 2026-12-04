@@ -1454,3 +1454,15 @@ one and mark the old one `Superseded by D-NNN`.
     same HOME check as history and with ownership, type, link count and
     write permissions checked on the opened file. Parse to a temporary
     configuration so a malformed line cannot partially apply a file.
+
+## D-043 — Boot to Slopsh by default and test that boot directly
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #11; D-026).
+- **Problem:** The interactive shell was available via `make run-slopsh`, but
+  `make run` still booted the service self-tests and the serial test did not
+  cover the default target or the full Stage 5 session.
+- **Choice:** Promote the existing interactive image to `make run`. Keep
+  `make run-slopsh` as an alias and the service self-test images under
+  `make run-tests`. The serial test launches `make run` rather than duplicating
+  the QEMU invocation. It drains the console at power-off, and can terminate
+  the entire launcher's private process group if the run times out.

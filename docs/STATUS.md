@@ -2,13 +2,14 @@
 
 Last updated: 2026-12-04. Only verified facts go here (see AGENTS.md §5).
 
-**Current stage:** 5 — Slopsh. Phase 1 (PR #19) and the first Phase 2 increment (text
+**Latest completed stage:** 5 — Slopsh. Phase 1 (PR #19) and the first Phase 2 increment (text
 pipes and redirections, PR #20) are merged; Stage 5 #4 (globbing, command substitution,
 `&&`/`||`, multiline input) and #5 (compound commands, functions, `local`, `cd`,
 here-documents) are implemented and tested, and so are #12 (`true`, `false`,
 `test`/`[` builtins, D-029) and #6 (signals, `trap`, background jobs and job control,
 D-030); #7 added `"$@"`/`$*` (D-031) and the POSIX table with its deviations
-(SLOPSH.md); `make run-slopsh` boots to a Slopsh prompt with job control (D-025). Stages 3 and 4 met their criteria (PRs #14–#18). Stage 3 follow-ups are listed
+(SLOPSH.md); `make run` boots to a Slopsh prompt with job control (D-025, D-043).
+Stages 3 and 4 met their criteria (PRs #14–#18). Stage 3 follow-ups are listed
 under Next tasks. Stage 5 acceptance criteria were agreed with the owner on 2026-12-03:
 Phases 1, 2 and 5; Phases 3, 4 and 6 move to Stage 11 (D-026, renumbered by D-032).
 On 2026-12-04 the owner added Stage 5 #13 (missing POSIX features) and a new Stage 7 for
@@ -25,6 +26,7 @@ implemented and criterion 10 is met on that branch (QEMU self-test PASS 2026-12-
 editing, history and reverse search, and completion (D-040). Stage 5 #10 adds the
 UBSan trap build and bounded lexer/parser suite (D-041). Stage 5 #9 adds lexical
 highlighting, history suggestions and per-user editor configuration (D-042).
+Stage 5 #11 makes that prompt the default boot and tests it directly (D-043).
 **Builds:** `make check` ok 2026-12-04 (environment, slophello, libc test suite with the
 default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes, maths constants regenerated and compared,
@@ -37,8 +39,9 @@ corpus (12,288 inputs, 12,122 distinct, no crash, trap or timeout)).
 (same 7.3.6-zen1-2-zen kernel; `/boot` is not readable by the test process)
 PASS 2026-12-04 — slophello, the libc test suite, its UBSan trap build, five slopinit
 images (normal poweroff, `slopctl reboot`, SIGTERM poweroff, SIGINT reboot, no journal daemon)
-and the interactive Slopsh image (`run-test-slopsh`, typed over the serial console:
-history recall, Ctrl-C, a trap, `&`, `jobs`, `fg` and Ctrl-Z, 36 checks) each run as
+and the interactive Slopsh image (`run-test-slopsh` drives `make run` over serial:
+redirected pipeline, sorted glob, function with here-document, history recall,
+Ctrl-C, a trap, `&`, `jobs`, `fg` and Ctrl-Z, 49 checks) each run as
 `/init`, print on `ttyS0`, end the VM through `reboot(2)`, with no kernel panic. The
 slopinit suite exercises mounts, console, environment, service ordering, restart,
 stop timeout, `slopctl`, enable/disable, the journal, orphan reaping, Slopbox smoke,
@@ -206,6 +209,29 @@ Target list in `docs/ROADMAP.md` Stage 2.
 - [x] 5. Host suite, QEMU smoke, ELF audit and reproducibility (2026-12-03)
 - [x] 6. Stage 4 #5: `find`, `grep`, `sort`, `ps`, `kill`, `df`, `mount`, `umount`, `dmesg` (2026-12-03).
 
+## Stage 5 checklist (criteria in docs/ROADMAP.md)
+
+- [x] 1. Static x86_64 Slopsh passes the ELF audit; `repro-check` compares byte-identical builds.
+- [x] 2. `SLOPSH.md` documents the implemented Phase 1, 2 and 5 features and links their tests;
+  `make slopsh-test` passes 154 host tests with success and error paths.
+- [x] 3. Host and QEMU cover text pipelines, expansion, compound commands, multiline input,
+  redirections, traps and job control. The host PTYs exercise `jobs`, `bg`, `fg`, Ctrl-Z and Ctrl-C.
+- [x] 4. [POSIX subset and deviations](SLOPSH.md#posix-conformance-xcu-chapter-2) names the
+  corresponding tests and describes the limits.
+- [x] 5. Host PTYs cover editing, history and search, completion, highlighting and suggestions.
+  History mode `0600`, `TERM=dumb` and byte-identical script behaviour with and without editor
+  configuration are checked.
+- [x] 6. UBSan shell and fault-injection variant pass ELF audits and all 154 tests; 12,288
+  lexer/parser inputs (12,122 distinct) produced no crash, trap or timeout.
+- [x] 7. `run-test-slopsh` drives `make run` through 49 serial checks including redirection,
+  globbing, a function with a here-document, history and job control, then `slopctl poweroff`
+  with no kernel panic. The same driver rejects the previous default (`make run` with the
+  service self-test image).
+- [x] 8. `make slopsh-bench` ran on 2026-12-04; results are in the [implementation reports](SLOPSH.md#implementation-reports).
+- [x] 9. `make check` and all nine `make run-tests` QEMU suites passed 2026-12-04.
+- [x] 10. The Stage 5 #13 features are in the host suite and the POSIX table; the
+  criterion-10 script passes in the five slopinit self-test images (D-039).
+
 ## Known issues
 
 - All Stage 2 work items (#1–#8) are done. On 2026-12-03 the owner accepted the printf
@@ -246,7 +272,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
   case patterns treat expansion results literally, and a here-document inside
   `$(...)` must have its body before the `)`; all go into the POSIX deviation
   table (Stage 5 #7).
-- `make run-slopsh` runs the interactive shell as root with no login (Stage 6); its output
+- `make run` runs the interactive shell as root with no login (Stage 6); its output
   is not journaled, and the RAM-only image cannot keep history across boots. An
   interactive shell ignores SIGTERM (POSIX), so the `shell` unit has `stop_timeout = 1`
   and is killed one second into a shutdown.
@@ -303,8 +329,8 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 ## Next tasks (in priority order)
 
-1. Remaining Stage 5 item: #11 (`make run` boots to a Slopsh prompt and the QEMU
-   console session covers the Stage 5 criteria).
+1. Stage 6 — system management: define measurable acceptance criteria in ROADMAP.md
+   for users, groups, permissions, login, logging, configuration and service management.
 2. Stage 3 follow-ups: readiness notification (`READY=1`), `slopctl reload`, and a
    post-start required-unit failure policy.
 3. Record a kernel config once a project-built kernel is approved (D-010).

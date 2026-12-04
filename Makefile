@@ -858,15 +858,13 @@ $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-initramfs.sh $(LIBC_TEST_UBSAN) $@ $(ROOTFS_TEST_UBSAN)
 
-run: $(SLOPINIT_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_INITRAMFS)" \
-	    scripts/run-qemu.sh run
-
 # Boot slopinit with an interactive Slopsh on the console. Quit with `slopctl poweroff`
 # (or Ctrl-A X); a shell that exits is restarted by slopinit.
-run-slopsh: $(SLOPSH_INITRAMFS)
+run: $(SLOPSH_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPSH_INITRAMFS)" \
 	    scripts/run-qemu.sh run
+
+run-slopsh: run
 
 run-slophello: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" \
@@ -916,14 +914,14 @@ run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
-# Types into the run-slopsh image's console: prompt, command, Ctrl-C, poweroff.
+# Drive the actual default boot over its serial console.
 run-test-slopsh: $(SLOPSH_INITRAMFS)
 	@if [ -z "$(KERNEL)" ]; then \
 	    echo "run-test-slopsh: KERNEL is not set (make run-test-slopsh KERNEL=...)" >&2; \
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPSH_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
-	    $(PYTHON) scripts/tests/slopsh-console-test.py
+	    $(PYTHON) scripts/tests/slopsh-console-test.py "$(MAKE_COMMAND)"
 
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(LIBC_TEST_UBSAN_INITRAMFS)" \
