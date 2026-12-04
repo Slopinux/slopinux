@@ -207,6 +207,7 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
             if (used != 0) {           /* the input ended inside a command */
                 report_at(input, first_line, text, &pending);
                 shell->status = input->top_level ? 2 : sh_syntax_error_status(shell);
+                input->set_status = 1;
             }
             break;
         }
@@ -250,6 +251,7 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
                 used = 0;
                 struct sh_source *outer = sh_current_source;
                 sh_current_source = source;
+                input->set_status = 1;
                 /* `set -n` checks syntax only; an interactive shell ignores it. */
                 if (interactive || !sh_option(SH_OPT_NOEXEC))
                     sh_execute(shell, list);
@@ -274,6 +276,7 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
         }
         used = 0;
         shell->status = 2;
+        input->set_status = 1;
         if (!interactive) {
             if (!input->top_level)
                 shell->status = sh_syntax_error_status(shell);

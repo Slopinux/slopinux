@@ -224,10 +224,19 @@ static int substitution(const char **cursor, struct expansion *expansion,
 static int parameter(const char **cursor, struct expansion *expansion,
                      struct sh_syntax_error *error, int quoted)
 {
-    if ((*cursor)[1] == '{')
-        return sh_xp_braced(cursor, expansion, error, quoted);
-    if ((*cursor)[1] == '(' && (*cursor)[2] == '(')
-        return sh_xp_arithmetic(cursor, expansion, error);
+    int braced = (*cursor)[1] == '{';
+    if (braced || ((*cursor)[1] == '(' && (*cursor)[2] == '(')) {
+        /* One budget for nested ${...} and $((...)), checked while parsing, so their
+         * recursion cannot exhaust the stack (PR #34 review). */
+        static unsigned nesting;
+        if (nesting == SH_PARSE_DEPTH_MAX)
+            return sh_syntax_fail(error, *cursor, "expansions nested too deeply", 0);
+        nesting++;
+        int result = braced ? sh_xp_braced(cursor, expansion, error, quoted)
+                            : sh_xp_arithmetic(cursor, expansion, error);
+        nesting--;
+        return result;
+    }
     const char *dollar = (*cursor)++;
     const char *name = *cursor;
     const char *end = name;
@@ -270,13 +279,14 @@ int sh_valid_name(const char *name)
     return 1;
 }
 
-/* Tilde expansion starts a word, a brace word, and in an assignment follows the
- * first '=' and each unquoted ':' (XCU 2.6.1). */
-static int tilde_point(unsigned flags, int at_start, int seen_equals, char previous)
+/* Tilde expansion starts a word, a brace word, and in an assignment the value
+ * (after the first '=' only) and each part after an unquoted ':' (XCU 2.6.1). */
+static int tilde_point(unsigned flags, int at_start, int at_value, int seen_equals,
+                       char previous)
 {
     if (at_start)
         return !(flags & XP_ASSIGNMENT);
-    return (flags & XP_ASSIGNMENT) && seen_equals && (previous == '=' || previous == ':');
+    return (flags & XP_ASSIGNMENT) && seen_equals && (at_value || previous == ':');
 }
 
 int sh_xp_walk(const char **cursor, struct expansion *expansion,
@@ -291,6 +301,7 @@ int sh_xp_walk(const char **cursor, struct expansion *expansion,
     size_t depth = 0;                  /* open '(' in $((...)) */
     int inactive = (flags & XP_INACTIVE) != 0;
     int seen_equals = 0;
+    const char *value = NULL;          /* an assignment's value starts here */
     char previous = '\0';
 
     while (**cursor != '\0' &&
@@ -306,7 +317,7 @@ int sh_xp_walk(const char **cursor, struct expansion *expansion,
         previous = quote == '\0' ? c : '\0';
 
         if (c == '~' && quote == '\0' && !inactive && expansion != NULL &&
-            tilde_point(flags, literal == start, seen_equals, before)) {
+            tilde_point(flags, literal == start, literal == value, seen_equals, before)) {
             *cursor = literal;
             int expanded = sh_xp_tilde(cursor, expansion, flags);
             if (expanded < 0)
@@ -317,7 +328,7 @@ int sh_xp_walk(const char **cursor, struct expansion *expansion,
         }
         if (c == '=' && quote == '\0' && !seen_equals) {
             seen_equals = 1;
-            previous = '=';
+            value = *cursor;
         }
 
         if (c == quote) {

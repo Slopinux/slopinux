@@ -60,6 +60,7 @@ struct sh_state {
     unsigned dot_depth;                /* `.` files being read */
     unsigned errexit_ignored;          /* inside a condition, `!` or a non-final
                                         * and-or member: `set -e` does not apply */
+    int redirect_failed;               /* the last command's own redirection failed */
     int pid;
     pid_t last_background;             /* $!, 0 before the first `&` */
     int status;
@@ -206,6 +207,7 @@ struct sh_input {
     int fd;
     int top_level;                     /* the shell's own input: prompts, Ctrl-C */
     const char *prompt;                /* being shown, for `set -b` reports */
+    int set_status;                    /* a command ran or an error set $? */
     unsigned char buffer[4096];
     size_t position;
     size_t length;
@@ -377,6 +379,7 @@ int sh_dup(int from, int to);
 int sh_save_fds(const struct sh_redirect *redirects, size_t count,
                 struct sh_saved_fd saved[SH_FD_MAX + 1]);
 enum sh_fd_restore sh_restore_fds(const struct sh_saved_fd saved[SH_FD_MAX + 1]);
+void sh_discard_fds(const struct sh_saved_fd saved[SH_FD_MAX + 1]);
 int sh_apply_redirect(const struct sh_redirect *redirect, const char *operand,
                       size_t length);
 int sh_is_terminal(int fd);
