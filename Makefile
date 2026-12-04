@@ -136,7 +136,7 @@ SLOPNET_OBJS := $(OBJ)/slopnet/main.o $(OBJ)/slopnet/util.o $(OBJ)/slopnet/curso
                 $(OBJ)/slopnet/netlink.o $(OBJ)/slopnet/link.o $(OBJ)/slopnet/addr.o \
                 $(OBJ)/slopnet/route.o $(OBJ)/slopnet/config.o $(OBJ)/slopnet/ping.o \
                 $(OBJ)/slopnet/connect.o $(OBJ)/slopnet/dns.o $(OBJ)/slopnet/lines.o \
-                $(OBJ)/slopnet/resolv.o $(OBJ)/slopnet/lookup.o
+                $(OBJ)/slopnet/resolv.o $(OBJ)/slopnet/lookup.o $(OBJ)/slopnet/check.o
 SLOPNET       := $(BIN)/slopnet
 SLOPNET_AUDIT := $(BUILD)/.audit-slopnet
 

@@ -131,6 +131,13 @@ else
     slopnet route
 fi
 has "resolv.conf lists the nameserver" "nameserver 10.0.2.3" cat /etc/resolv.conf
+slopnet check >/tmp/out 2>/tmp/err
+status=$?
+case $(cat /tmp/out) in
+    "links=1/1 addresses="*" default=inet,inet6 nameservers=1 result=ok")
+        if [ "$status" -eq 0 ]; then pass "slopnet check reports ok"; else fail "slopnet check exit status"; fi ;;
+    *) fail "slopnet check reports ok"; cat /tmp/out /tmp/err ;;
+esac
 
 # Diagnostics through the gateway.
 if ping_soon fec0::2; then pass "ping the IPv6 gateway fec0::2"; else fail "ping the IPv6 gateway fec0::2"; cat /tmp/out /tmp/err; fi

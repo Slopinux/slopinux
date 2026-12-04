@@ -65,5 +65,6 @@ int cmd_ping(int argc, char **argv);
 int cmd_connect(int argc, char **argv);
 int cmd_up(int argc, char **argv);
 int cmd_lookup(int argc, char **argv);
+int cmd_check(int argc, char **argv);
 
 #endif

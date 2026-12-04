@@ -546,6 +546,39 @@ def lookup_cases(server):
         check("lookup output for a failure is empty", out == "", repr(out))
 
 
+CHECK_LINE = re.compile(r"^links=(\d+)/(\d+) addresses=(\d+) default=(none|inet|inet6|inet,inet6) "
+                        r"nameservers=(\d) result=(ok|problem( missing=[a-z,-]+)?)$")
+
+
+def test_check():
+    with tempfile.TemporaryDirectory() as tmp:
+        with_ns = write_conf(tmp, "with", "nameserver 127.0.0.1\nnameserver ::1\n")
+        without = write_conf(tmp, "without", "# nothing\n")
+        code, out, err = run("check", "-c", str(with_ns))
+        m = CHECK_LINE.match(out.rstrip("\n"))
+        check("check prints one line in the documented format",
+              m is not None and out.count("\n") == 1, f"{code} {out!r} {err!r}")
+        if m:
+            ok = m.group(6) == "ok"
+            check("check exits 0 exactly when the result is ok", code == (0 if ok else 1),
+                  f"{code} {out!r}")
+            check("check counts the nameservers", m.group(5) == "2", out)
+            links = [line for line in run("link")[1].splitlines()
+                     if "loopback" not in line.split("flags=")[1]]
+            up = [line for line in links if "state=up carrier=yes" in line]
+            check("check counts the links like slopnet link",
+                  (int(m.group(1)), int(m.group(2))) == (len(up), len(links)), out)
+        code, out, err = run("check", "-c", str(without))
+        check("check without nameservers reports them missing",
+              code == 1 and out.rstrip("\n").endswith("nameserver") and "result=problem" in out,
+              f"{code} {out!r}")
+        with open("/dev/full", "wb") as full:
+            code, _, err = run("check", "-c", str(with_ns), stdout=full)
+        check("check exits 1 when its output cannot be written", code == 1, f"{code} {err!r}")
+    expect_status(["check", "extra"], 2, "check rejects an operand")
+    expect_status(["check", "-c"], 2, "check -c without a file is a usage error")
+
+
 def closed_udp_port():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -591,6 +624,7 @@ def main():
     test_connect()
     test_up_plan()
     test_lookup()
+    test_check()
     test_unprivileged()
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)
