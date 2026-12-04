@@ -1,9 +1,11 @@
-//! Process control: `fork`, `execve`, `waitpid`, sessions and process groups, and
-//! process identity (D-019). Thin wrappers over the x86_64 system calls.
+//! Process control: `fork`, `execve`, `waitpid`, sessions and process groups,
+//! process identity (D-019) and process times. Thin wrappers over the x86_64 system
+//! calls.
 
 use crate::arch::{
-    syscall0, syscall2, syscall3, syscall4, SYS_EXECVE, SYS_FORK, SYS_GETGID, SYS_GETPGRP,
-    SYS_GETPID, SYS_GETUID, SYS_KILL, SYS_SETPGID, SYS_SETSID, SYS_WAIT4,
+    syscall0, syscall1, syscall2, syscall3, syscall4, SYS_EXECVE, SYS_FORK, SYS_GETGID,
+    SYS_GETPGRP, SYS_GETPID, SYS_GETUID, SYS_KILL, SYS_SETPGID, SYS_SETSID, SYS_TIMES,
+    SYS_WAIT4,
 };
 use crate::cstr::{with_path, CStringArray};
 use crate::errno::{check, Errno, Result};
@@ -154,4 +156,36 @@ pub fn getgid() -> u32 {
 pub fn kill(pid: Pid, sig: i32) -> Result<()> {
     // SAFETY: kill takes two integers.
     check(unsafe { syscall2(SYS_KILL, pid as usize, sig as usize) }).map(|_| ())
+}
+
+/// Process times in clock ticks (times(2)): the kernel's `struct tms` on x86_64.
+#[repr(C)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
+pub struct Tms {
+    /// User CPU time of the caller.
+    pub tms_utime: i64,
+    /// System CPU time of the caller.
+    pub tms_stime: i64,
+    /// User CPU time of the children that were waited for.
+    pub tms_cutime: i64,
+    /// System CPU time of the children that were waited for.
+    pub tms_cstime: i64,
+}
+
+const _: () = assert!(core::mem::size_of::<Tms>() == 32);
+
+/// Clock ticks per second in [`Tms`] and in the value [`times`] returns: Linux
+/// x86_64 counts 100 (USER_HZ, part of the kernel ABI).
+pub const CLOCK_TICKS: i64 = 100;
+
+/// The CPU times of the caller and of its waited-for children, with the number of
+/// ticks since an arbitrary point in the past.
+///
+/// The tick count is not expected near the top of the unsigned range, where the
+/// kernel's value would look like an error code.
+pub fn times() -> Result<(i64, Tms)> {
+    let mut tms = Tms::default();
+    // SAFETY: the kernel writes one 32-byte struct tms.
+    let ticks = check(unsafe { syscall1(SYS_TIMES, &mut tms as *mut Tms as usize) })?;
+    Ok((ticks as i64, tms))
 }

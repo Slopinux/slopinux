@@ -73,6 +73,7 @@ pub const SYS_READLINK: usize = 89;
 pub const SYS_CHMOD: usize = 90;
 pub const SYS_CHOWN: usize = 92;
 pub const SYS_UMASK: usize = 95;
+pub const SYS_TIMES: usize = 100;
 pub const SYS_GETUID: usize = 102;
 pub const SYS_SYSLOG: usize = 103;
 pub const SYS_GETGID: usize = 104;
