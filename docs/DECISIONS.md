@@ -1293,3 +1293,36 @@ one and mark the old one `Superseded by D-NNN`.
     script, so `#!/bin/slopsh -e` works; `-i` and `-s` are not supported.
 - **Consequences:** `pipefail` (POSIX.1-2024) is included. Each deferred piece is
   listed in SLOPSH.md's deviations.
+
+## D-037 — `${...}` parameter operators and tilde expansion in Slopsh
+
+- **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 4 of D-033).
+- **Problem:** XCU 2.6.2 operators and 2.6.1 tilde expansion must fit Slopsh's
+  existing rules: no field splitting and expansion results that are never
+  patterns (D-027), bytes as characters (D-014), and one scanner that both
+  validates and expands a word.
+- **Choices:**
+  - *One scanner:* the word walker gained modes: a brace word ends at an unquoted
+    `}` and may hold blanks and newlines; inside double quotes (or a
+    here-document) the word of `-`, `=`, `?` and `+` is quoted too and `'` is an
+    ordinary character, while a `%`/`#` pattern keeps its own quoting, as XCU
+    specifies. Only the word that is needed is expanded. The operator code lives
+    in `param.c`, tilde expansion in `tilde.c`, sharing a private header.
+  - *Patterns:* `%`, `%%`, `#`, `##` use the glob matcher on bytes. As everywhere
+    in Slopsh, pattern characters act only where written in the script: `${f#$p}`
+    takes `$p` literally (POSIX would treat its `*` as a pattern). The search is
+    quadratic in the value's length in the worst case; values are bounded by the
+    131,072-byte argument space.
+  - *Errors:* `${x?msg}` and `${1=x}` (only variables can be assigned) are
+    expansion errors that end a non-interactive shell; assigning a readonly
+    variable through `${x=...}` is reported as such. `set -u` does not apply to
+    `-`, `=`, `?`, `+` and does to `#`, `%` and `${#x}`. `${#@}` and `${#*}` give
+    `$#`.
+  - *Tilde expansion* happens at the start of a word, of a brace word, and in real
+    assignments (prefix and assignment-only, not `export NAME=~`) after `=` and
+    each unquoted `:`. `~` is `HOME`; `~NAME` is read from `/etc/passwd` (at most
+    1 MiB, no NSS, as Slopinux has no other account database yet). An unset HOME
+    or unknown user leaves the word as written; a quoted `~` or prefix is never
+    expanded. The result is literal.
+  - Inside double quotes, `"${x:-~/a}"` is not tilde-expanded (the word is
+    quoted), as in dash.
