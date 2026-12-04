@@ -20,6 +20,7 @@ struct display {
     const char *prompt;
     unsigned columns;
     size_t tail_room;                  /* cells left for appending to the visible last line */
+    const char *suggestion;            /* suffix actually shown on this row */
 };
 
 static size_t line_start(const char *text, size_t cursor)
@@ -54,19 +55,70 @@ static size_t render_byte(char *out, unsigned char c)
     return 4;
 }
 
+static const char *history_suffix(const struct sh_editor *edit)
+{
+    if (!edit->config.suggestions || edit->cursor != edit->length || edit->overflow ||
+        edit->history_index != edit->history.count)
+        return NULL;
+    size_t start = line_start(edit->text, edit->cursor);
+    const char *nonblank = edit->text + start;
+    while (*nonblank == ' ' || *nonblank == '\t')
+        nonblank++;
+    if (*nonblank == '\0' || edit->length - start >= SH_LINE_MAX)
+        return NULL;
+    for (size_t i = edit->history.count; i > 0; i--) {
+        const char *entry = edit->history.entries[i - 1];
+        if (strncmp(entry, edit->text, edit->length) != 0)
+            continue;
+        const char *suffix = entry + edit->length;
+        if (*suffix != '\0' && strchr(suffix, '\n') == NULL &&
+            strlen(suffix) <= SH_LINE_MAX - (edit->length - start))
+            return suffix;
+    }
+    return NULL;
+}
+
+static int paint(const char *row, const unsigned char *styles, size_t count)
+{
+    static const char *const modes[] = {
+        [SH_STYLE_PLAIN] = "\033[0m", [SH_STYLE_QUOTE] = "\033[33m",
+        [SH_STYLE_OPERATOR] = "\033[36m", [SH_STYLE_DIM] = "\033[2m"
+    };
+    unsigned char style = SH_STYLE_PLAIN;
+    for (size_t i = 0; i < count;) {
+        if (styles[i] != style) {
+            if (style != SH_STYLE_PLAIN && fputs(modes[SH_STYLE_PLAIN], stderr) == EOF)
+                return -1;
+            style = styles[i];
+            if (style != SH_STYLE_PLAIN && fputs(modes[style], stderr) == EOF)
+                return -1;
+        }
+        size_t end = i + 1;
+        while (end < count && styles[end] == style)
+            end++;
+        if (fwrite(row + i, 1, end - i, stderr) != end - i)
+            return -1;
+        i = end;
+    }
+    return style != SH_STYLE_PLAIN && fputs(modes[SH_STYLE_PLAIN], stderr) == EOF ? -1 : 0;
+}
+
 /* The editable buffer can be much larger than the screen. Display one physical
  * line at a time in a horizontal window; reserve the last cell to avoid wrapping.
  * Arbitrary bytes (including from history files) never become terminal controls. */
 static int draw(const struct sh_editor *edit, struct display *display,
-                const struct search *search)
+                const struct search *search, int show_suggestion)
 {
     char row[256];
+    unsigned char styles[sizeof row] = {0};
     char label[32];
     const char *text = edit->text;
     size_t cursor = edit->cursor;
     size_t prompt = strlen(display->prompt);
     size_t count = 0;
     size_t query_cells = 0;
+    const char *suggestion = NULL;
+    display->suggestion = NULL;
     if (search->active) {
         const char *name = search->match == edit->history.count ? "no match: " : "search: ";
         size_t length = strlen(name);
@@ -97,26 +149,51 @@ static int draw(const struct sh_editor *edit, struct display *display,
             count = (size_t)n;
             memcpy(row, label, count);
         }
+    } else if (show_suggestion) {
+        suggestion = history_suffix(edit);
     }
 
     size_t width = display->columns - prompt - 1;
+    size_t input_width = width - count;
+    if (suggestion != NULL && input_width >= 16)
+        input_width -= input_width / 4;  /* leave a preview visible on long rows */
     size_t start = cursor, before = 0;
     while (start != 0 && text[start - 1] != '\n') {
         size_t cells = cell_width((unsigned char)text[start - 1]);
-        if (cells > width - count - before)
+        if (cells > input_width - before)
             break;
         before += cells;
         start--;
     }
     size_t position = count + before;
-    for (size_t i = start; text[i] != '\0' && text[i] != '\n'; i++) {
+    size_t end = start, remaining = input_width;
+    while (text[end] != '\0' && text[end] != '\n' &&
+           cell_width((unsigned char)text[end]) <= remaining) {
+        remaining -= cell_width((unsigned char)text[end]);
+        end++;
+    }
+    unsigned char syntax[sizeof row] = {0};
+    if (edit->config.highlight && !search->active)
+        sh_edit_highlight(text, start, end, syntax);
+    for (size_t i = start; i < end; i++) {
         unsigned char c = (unsigned char)text[i];
-        if (cell_width(c) > width - count)
-            break;
-        count += render_byte(row + count, c);
+        size_t cells = render_byte(row + count, c);
+        memset(styles + count, syntax[i - start], cells);
+        count += cells;
+    }
+    if (suggestion != NULL) {
+        for (const char *p = suggestion; *p != '\0'; p++) {
+            unsigned char c = (unsigned char)*p;
+            if (cell_width(c) > width - count)
+                break;
+            size_t cells = render_byte(row + count, c);
+            memset(styles + count, SH_STYLE_DIM, cells);
+            count += cells;
+            display->suggestion = suggestion;
+        }
     }
     if (fprintf(stderr, "\r\033[%zuG\033[K", prompt + 1) < 0 ||
-        fwrite(row, 1, count, stderr) != count)
+        paint(row, styles, count) < 0)
         return -1;
     if (search->active)
         position = count;
@@ -319,7 +396,8 @@ static int complete_at_cursor(struct sh_editor *edit, const struct sh_state *she
     return size == 0 ? -1 : insert(edit, addition, size);
 }
 
-static int edit_key(struct sh_editor *edit, const struct sh_state *shell, int key)
+static int edit_key(struct sh_editor *edit, const struct sh_state *shell, int key,
+                    const char *suggestion)
 {
     switch (key) {
     case KEY_LEFT: case 2:
@@ -329,6 +407,8 @@ static int edit_key(struct sh_editor *edit, const struct sh_state *shell, int ke
     case KEY_RIGHT: case 6:
         if (edit->cursor < edit->length)
             edit->cursor++;
+        else if (suggestion != NULL)
+            return insert(edit, suggestion, strlen(suggestion));
         break;
     case KEY_HOME: case 1:
         edit->cursor = line_start(edit->text, edit->cursor);
@@ -430,6 +510,7 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
     if (display.columns < 12)
         display.columns = 12;
     display.tail_room = display.columns - strlen(prompt) - 1;
+    int fast_echo = !edit->config.highlight && !edit->config.suggestions;
 
     enum line_result result = LINE_IO_ERROR;
     if (fputs(prompt, stderr) == EOF)
@@ -443,7 +524,7 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
                     action == SH_INPUT_INTERRUPTED ? LINE_INTERRUPTED : LINE_IO_ERROR;
                 break;
             }
-            if (redraw && draw(edit, &display, &search) < 0)
+            if (redraw && draw(edit, &display, &search, 1) < 0)
                 break;
             continue;
         }
@@ -462,6 +543,8 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
         if (search.active || key == 18) {
             changed = search_key(edit, &search, key);
         } else if (key == '\r' || key == '\n') {
+            if (display.suggestion != NULL && draw(edit, &display, &search, 0) < 0)
+                break;
             result = invalid ? LINE_NUL : finish(edit);
             if (fputc('\n', stderr) == EOF)
                 result = LINE_IO_ERROR;
@@ -479,8 +562,9 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
         } else {
             literal = 0;
             invalid |= key == 0;
-            changed = edit_key(edit, shell, key);
-            if (changed == 0 && key >= ' ' && key < 127 && display.tail_room != 0) {
+            changed = edit_key(edit, shell, key, display.suggestion);
+            if (fast_echo && changed == 0 && key >= ' ' && key < 127 &&
+                display.tail_room != 0) {
                 if (fputc(key, stderr) == EOF)
                     break;
                 display.tail_room--;
@@ -489,7 +573,7 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
         }
         if (changed < 0 && fputc('\a', stderr) == EOF)
             break;
-        if (draw(edit, &display, &search) < 0)
+        if (draw(edit, &display, &search, 1) < 0)
             break;
     }
 done:

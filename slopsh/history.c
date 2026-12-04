@@ -59,12 +59,9 @@ static void remember(struct sh_history *history, const char *text)
     history->entries[history->count++] = copy;
 }
 
-void sh_history_init(struct sh_history *history, const struct sh_state *shell)
+void sh_history_init(struct sh_history *history, const char *home)
 {
-    const char *home = sh_getvar(shell, "HOME");
-    struct stat info;
-    if (home == NULL || home[0] != '/' || stat(home, &info) < 0 ||
-        !S_ISDIR(info.st_mode) || info.st_uid != getuid() || (info.st_mode & 0022) != 0)
+    if (home == NULL)
         return;
     int n = snprintf(history->path, sizeof history->path, "%s/.slopsh_history", home);
     if (n < 0 || (size_t)n >= sizeof history->path) {

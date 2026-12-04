@@ -10,6 +10,15 @@ enum line_result {
 
 enum { SH_HISTORY_MAX = 100 };
 
+enum sh_edit_style {
+    SH_STYLE_PLAIN, SH_STYLE_QUOTE, SH_STYLE_OPERATOR, SH_STYLE_DIM
+};
+
+struct sh_editor_config {
+    int highlight;
+    int suggestions;
+};
+
 struct sh_history {
     char *entries[SH_HISTORY_MAX];
     size_t count;
@@ -22,10 +31,16 @@ struct sh_editor {
     size_t length, cursor;
     size_t draft_cursor, history_index;
     int overflow;
+    struct sh_editor_config config;
     struct sh_history history;
 };
 
-void sh_history_init(struct sh_history *history, const struct sh_state *shell);
+/* A trusted absolute HOME, or NULL when editor files cannot be used. */
+const char *sh_editor_home(const struct sh_state *shell);
+void sh_editor_config_load(struct sh_editor_config *config, const char *home);
+void sh_edit_highlight(const char *text, size_t start, size_t end,
+                       unsigned char *styles);
+void sh_history_init(struct sh_history *history, const char *home);
 void sh_history_add(struct sh_history *history, const char *text);
 void sh_history_free(struct sh_history *history);
 enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,

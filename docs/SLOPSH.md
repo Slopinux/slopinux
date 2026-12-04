@@ -19,7 +19,7 @@ build/bin/slopsh
 
 With no arguments, Slopsh reads stdin. It shows `slopsh$ ` on stderr if both
 stdin and stderr are terminals. The interactive editor is described below.
-There are no startup files. Use `--` before a
+Slopsh does not execute startup scripts. Use `--` before a
 script name beginning with `-`. With a script file, `$0` is that file name and
 the remaining arguments start at `$1`. For `-c COMMAND [NAME [ARG ...]]`,
 `NAME` replaces `$0` and `ARG` starts at `$1`.
@@ -29,11 +29,11 @@ the remaining arguments start at `$1`. For `-c COMMAND [NAME [ARG ...]]`,
 The editor runs on a foreground controlling terminal when `TERM` is set and is
 other than `dumb`. With `TERM=dumb` or `TERM` unset, Slopsh uses the existing
 terminal line discipline and emits no editor escapes. Scripts and pipe input do
-not use the editor or load history.
+not use the editor, load history or read its configuration.
 
 | Key | Action |
 |---|---|
-| Left / Right, Ctrl-B / Ctrl-F | Move one byte; at a line boundary, cross to the adjacent line. |
+| Left / Right, Ctrl-B / Ctrl-F | Move one byte; at a line boundary, cross to the adjacent line. Right or Ctrl-F at the end of the draft accepts a visible suggestion. |
 | Home / End, Ctrl-A / Ctrl-E | Move to the start / end of the current physical line. |
 | Backspace / Delete, Ctrl-D | Delete before / at the cursor. Ctrl-D on an empty prompt signals EOF. |
 | Ctrl-U / Ctrl-K | Delete to the start / end of the current physical line. |
@@ -61,6 +61,17 @@ there is no completion inside quotes, expansions or here-documents. Hidden
 names are offered only after a leading dot. Inserted shell metacharacters are
 escaped so a completion stays one word.
 
+On the editing row, quoted text is yellow, operators are cyan, and comments
+are dim. This is lightweight lexical highlighting of the draft; for example,
+it treats the contents of double quotes as quoted text and does not parse
+nested substitutions or here-document bodies separately.
+
+At the end of a new draft, Slopsh looks for the newest history entry with the
+draft as an exact prefix. When that entry can extend the current line, the
+matching suffix appears dimmed after the cursor, up to the available screen
+space. Right or Ctrl-F inserts the suffix. Enter submits only what is in the
+buffer, so it never implicitly accepts a suggestion.
+
 History keeps the latest 100 commands in memory. An entire multiline command
 is one entry; empty submissions and consecutive duplicates are skipped.
 `set -o nolog` disables recording while the option is on. At startup Slopsh
@@ -71,6 +82,24 @@ private, singly linked regular files with mode `0600` and the current user's
 ownership. A private `.slopsh_history.lock` serializes writes from different
 sessions; each save merges with the latest snapshot and evicts the oldest
 entries first. If persistence is unavailable, the session history still works.
+
+### Editor configuration
+
+The editor reads `$HOME/.slopsh.conf` once at startup. Both settings default
+to `on`; to disable them, use:
+
+```ini
+highlight = off
+suggestions = off
+```
+
+The file is data: one `key = on|off` setting per line, with blank lines and `#`
+comments allowed. If a key occurs more than once, the last value wins.
+Slopsh accepts up to 4 KiB from a singly linked regular file owned by the user
+with no group or world write permissions, under the same trusted `HOME` used
+for history. It ignores missing or untrusted files. A syntactically invalid
+file, embedded NUL or excess size produces a diagnostic and leaves both
+defaults in effect.
 
 ## Syntax and execution
 
@@ -1210,3 +1239,17 @@ them. `make slopsh-fuzz` fed the syntax-only stdin path 12,288 generated inputs
 known-valid and 1,024 known-incomplete grammar cases. No crashes, traps or
 timeouts occurred. Both test targets are part of `make check`. See
 [TESTING.md](TESTING.md#running-tests) for the time limits and failure reports.
+
+### Phase 5 increment: highlighting, suggestions and configuration (Stage 5 #9, D-042)
+
+The interactive editor colours quotes, operators and comments and suggests
+same-line suffixes from history. Its two display settings live in the
+[editor configuration](#editor-configuration). Five new host tests cover
+multiline colouring, explicit suggestion acceptance, both configuration
+switches, invalid and untrusted files, and identical script output and exit
+status with and without configuration. Both the regular and UBSan host
+suites run these tests.
+
+The 2026-12-04 host benchmark (warm median of 60): 166,432-byte ELF, 0.231 ms
+startup, 0.472 ms for one Slopbox command, 2.507 ms for the 1,000-line script,
+12.658 ms for the 4.25 MB `cat | wc` pipeline, and 200 KiB RSS.
