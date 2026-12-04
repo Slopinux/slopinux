@@ -201,12 +201,14 @@ fi
   - Strings: `-n S`, `-z S`, `S1 = S2`, `S1 != S2`, `S1 < S2`, `S1 > S2` (byte
     order; Slopinux has only the C locale; quote `<` and `>`).
   - Integers: `-eq -ne -gt -ge -lt -le` on optionally signed decimal 64-bit
-    integers; anything else, including empty text and overflow, is a usage error.
+    integers; anything else, including empty text, overflow and leading or
+    trailing blanks (`' 1'`, which many other shells accept), is a usage error.
   - Files: `-e` exists, `-f` regular, `-d` directory, `-c`/`-b` character/block
     device, `-p` FIFO, `-S` socket, `-h`/`-L` symbolic link (not followed),
     `-s` larger than zero, `-u`/`-g` set-user/group-ID, `-r`/`-w`/`-x` access
     allowed for the real user (`access(2)`; root passes `-r` and `-w` on any
-    file), `-t FD` a terminal. `F1 -ef F2` same file, `F1 -nt F2`/`F1 -ot F2`
+    file; POSIX asks for the effective user, which differs only in a set-ID
+    program), `-t FD` a terminal. `F1 -ef F2` same file, `F1 -nt F2`/`F1 -ot F2`
     modification time newer/older (to the nanosecond; a missing file counts as
     older than an existing one). Every file operator except `-h`/`-L` follows
     symbolic links. A missing file is false, not an error.

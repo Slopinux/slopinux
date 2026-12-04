@@ -1013,7 +1013,11 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** `test`/`[` follows the POSIX `test` utility specification
   (XCU, argument-count rules); the supported operators and any deviations go into
   SLOPSH.md and the POSIX table of Stage 5 #7. Deviations so far: more than four
-  arguments (`-a`, `-o`, nested parentheses; obsolescent in POSIX) is a usage error,
-  and a regular builtin is used without first searching `PATH`. `-r`/`-w`/`-x` use
-  `access(2)` (real IDs), added to sloplibc for this. If a Slopbox version is added later,
+  arguments (`-a`, `-o`, nested parentheses; obsolescent in POSIX) is a usage error;
+  a regular builtin is used without first searching `PATH`; and `-r`/`-w`/`-x` check
+  the real user and group IDs with `access(2)` (added to sloplibc for this), where
+  POSIX asks for the effective IDs. The results differ only in a set-ID program, and
+  Slopinux has none yet; `faccessat2(AT_EACCESS)` would switch to the effective IDs.
+  Integers with leading or trailing blanks are a usage error (POSIX does not require
+  accepting them, though many shells do). If a Slopbox version is added later,
   both implementations must give the same results, checked by shared test cases.

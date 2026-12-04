@@ -970,6 +970,8 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
             ("test 1 -lt ''", b"slopsh: test: : integer expected\n"),
             ("test 1 -lt 2x", b"slopsh: test: 2x: integer expected\n"),
             ("test - -eq 1", b"slopsh: test: -: integer expected\n"),
+            ("test 1 -eq ' 1'", b"slopsh: test:  1: integer expected\n"),
+            ("test '1 ' -eq 1", b"slopsh: test: 1 : integer expected\n"),
             ("[ 9223372036854775808 -gt 0 ]",
              b"slopsh: [: 9223372036854775808: integer out of range\n"),
             ("[ -9223372036854775809 -lt 0 ]",
