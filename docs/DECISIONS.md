@@ -992,4 +992,25 @@ one and mark the old one `Superseded by D-NNN`.
   out of the shared argument buffer before the body runs. GCC `-fanalyzer`
   cannot follow a `local` save record into the caller's frame list; `save_variable`
   carries a local `-Wanalyzer-malloc-leak` exemption (STATUS.md). Slopbox has no
-  `true`, `false` or `test`, so conditions use other commands until those exist.
+  `true`, `false` or `test`, so conditions use other commands until those exist
+  (resolved by D-029: Slopsh builtins).
+
+## D-029 — `true`, `false` and `test`/`[` are Slopsh builtins first
+
+- **Date:** 2026-12-04 · **Status:** decided by the owner (with the second developer);
+  implementation is Stage 5 #12.
+- **Problem:** Shell conditions (`if`, `while`, `&&`) need `true`, `false` and
+  `test`/`[`. Neither Slopsh nor Slopbox provides them (D-028 consequences).
+- **Options:** Slopbox commands only; Slopsh builtins only; both.
+- **Choice:** Slopsh provides them as regular builtins now. They may also be added to
+  Slopbox later if something outside the shell needs them as programs (for example a
+  unit's `exec` line or a program calling `execve`). The idea of having the same
+  command both in the shell and in the multi-call binary follows the owner's
+  reference to BusyBox's design; no code is taken from BusyBox (AGENTS.md §3).
+- **Why:** Conditions are evaluated constantly in scripts, so a builtin avoids a
+  fork and exec for each one, and Slopsh scripts keep working when Slopbox is
+  absent. Nothing outside the shell needs them yet.
+- **Consequences:** `test`/`[` follows the POSIX `test` utility specification
+  (XCU, argument-count rules); the supported operators and any deviations go into
+  SLOPSH.md and the POSIX table of Stage 5 #7. If a Slopbox version is added later,
+  both implementations must give the same results, checked by shared test cases.
