@@ -1,0 +1,76 @@
+#!/bin/bash
+# PID 1 of the Slopinux test VM (scripts/dev-container/vm-run.sh). Build-time tooling
+# only; it runs inside the Arch Linux guest, never in a Slopinux image.
+#
+# The repository is shared read-write over 9p. Tests do not run on that share: a copy
+# of the tree is made on a tmpfs at the repository's own absolute path, so every test
+# sees real Linux filesystem semantics, and reports and logs are copied back at the end.
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin
+export HOME=/root TERM=dumb LANG=C
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm
+mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+mount -t tmpfs tmpfs /dev/shm
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /run
+ln -sf /proc/self/fd /dev/fd
+ln -sf /proc/self/fd/0 /dev/stdin
+ln -sf /proc/self/fd/1 /dev/stdout
+ln -sf /proc/self/fd/2 /dev/stderr
+ln -sf pts/ptmx /dev/ptmx 2>/dev/null
+
+param() {
+    sed -n "s/.*\\b$1=\\([^ ]*\\).*/\\1/p" /proc/cmdline
+}
+repo=$(param slop_repo)
+job=$(param slop_job)
+user=$(param slop_user)
+
+finish() {
+    # $1: exit status of the job, or a failure of the VM itself.
+    echo "$1" > "/mnt/repo/build/vm/$job/status" 2>/dev/null
+    sync
+    echo "vm: job finished with status $1"
+    poweroff -f
+    sleep 30
+}
+
+modprobe 9pnet_virtio && modprobe 9p || { echo "vm: cannot load 9p modules"; poweroff -f; }
+mkdir -p /mnt/repo
+mount -t 9p -o trans=virtio,version=9p2000.L,msize=1048576 repo /mnt/repo \
+    || { echo "vm: cannot mount the repository share"; poweroff -f; }
+[ -n "$repo" ] && [ -n "$job" ] && [ -f "/mnt/repo/build/vm/$job/command" ] \
+    || finish 125
+
+mkdir -p "$repo"
+mount -t tmpfs -o size=75% tmpfs "$repo" || finish 125
+tar -C /mnt/repo \
+    --exclude=./.git --exclude=./build/vm --exclude=./.c-reference \
+    --exclude=./build/_probe --exclude=./build/obj --exclude=./build/lib \
+    --exclude=./build/deps -cf - . | tar -C "$repo" -xf - || finish 125
+if [ "$user" != root ]; then
+    chown -R "$user": "$repo"
+fi
+
+cd "$repo" || finish 125
+if [ "$user" = root ]; then
+    bash "/mnt/repo/build/vm/$job/command" < /dev/null
+else
+    setpriv --reuid="$user" --regid="$user" --init-groups --reset-env \
+        env PATH="$PATH" HOME="/home/$user" USER="$user" TERM=dumb LANG=C \
+        bash "/mnt/repo/build/vm/$job/command" < /dev/null
+fi
+status=$?
+
+# Reports and logs are the only things a test run leaves behind.
+for dir in reports logs; do
+    if [ -d "$repo/build/$dir" ]; then
+        mkdir -p "/mnt/repo/build/$dir"
+        cp -R "$repo/build/$dir/." "/mnt/repo/build/$dir/" 2>/dev/null
+    fi
+done
+finish "$status"
