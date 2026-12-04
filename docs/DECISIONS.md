@@ -1573,3 +1573,38 @@ one and mark the old one `Superseded by D-NNN`.
   slopcrypto work starts from a tested hash/HMAC/KDF core. The journal stays volatile
   until #7. `passwd` needs a security review and a setuid-mode test before it ships;
   `login` and `slopuser` never become setuid.
+
+## D-047 — Identity database parser limits and lifetime
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #2a). D-046, the persistence
+  decision, lands in the parallel PR #44; the numbers are global and #44 merges first.
+- **Problem:** `/etc/passwd`, `/etc/group` and `/etc/shadow` are external input to a
+  privileged login path. The parser needs explicit bounds, a failure policy and a
+  lifetime contract that callers (#3 `slopuser`, #4 service users, #5b login) can rely
+  on.
+- **Choices:**
+  - One file is at most 1 MiB, one line at most 4 KiB, one group entry at most 256
+    members, and `initgroups` will accept at most 256 groups. Exceeding a bound fails
+    with `E2BIG` (file/groups) or `EOVERFLOW` (line).
+  - Every line must have exactly the expected field count. Names are 1–256 bytes of
+    letters, digits, `.`, `_` or `-`, not starting with `.` or `-` and not `.`/`..`.
+    UIDs/GIDs are 0..4294967294 (the reserved `(uid_t)-1` is rejected). Home and shell
+    fields are empty or absolute, without control bytes or `..` components. Shadow day
+    fields are empty or `-1`, or 0..2147483647.
+  - A malformed entry anywhere in a file fails the whole lookup with `EINVAL`; it is
+    never skipped. A missing file or entry is `ENOENT`. The loader follows a symlink
+    but requires the opened file to be regular, so a FIFO or device cannot block it.
+  - `passwd`, `group` and `shadow` each have their own static buffer: a lookup in one
+    database does not invalidate a result from another. The next lookup in the same
+    database does. The process is single-threaded (D-013). A lookup name may point into
+    any of these buffers; the lookup copies the name before replacing its buffer.
+  - Privileged callers (`slopuser`, `login`, `passwd`) must still check ownership, mode
+    and hard-link count of the opened file; the parser checks type, not trust.
+- **Why:** a bounded, fail-closed parser cannot be turned into an out-of-bounds read or
+  a silent identity change by a malformed database. Separate buffers match the natural
+  `getpwnam` then `getspnam` flow and POSIX expectations, while the documented
+  same-database invalidation keeps the implementation small.
+- **Consequences:** read-only/`ENOSPC` failure paths belong to the writers (#3); the
+  parser is read-only. The identity API is not thread-safe, consistent with the rest of
+  sloplibc. The 1 MiB/4 KiB/256 limits are documented here and in the headers; raising
+  one needs a new entry.

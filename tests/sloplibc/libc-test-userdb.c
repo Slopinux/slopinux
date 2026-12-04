@@ -12,7 +12,9 @@
 #include <pwd.h>
 #include <shadow.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "libc-test.h"
@@ -46,6 +48,32 @@ static int write_bytes(const char *path, const void *data, size_t length)
 static int write_text(const char *path, const char *text)
 {
     return write_bytes(path, text, strlen(text));
+}
+
+static int write_repeated(const char *path, int byte, size_t length)
+{
+    char buffer[4096];
+    size_t done = 0;
+    int fd;
+
+    memset(buffer, byte, sizeof buffer);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return -1;
+    while (done < length) {
+        size_t chunk = length - done;
+        ssize_t written;
+
+        if (chunk > sizeof buffer)
+            chunk = sizeof buffer;
+        written = write(fd, buffer, chunk);
+        if (written <= 0) {
+            (void)close(fd);
+            return -1;
+        }
+        done += (size_t)written;
+    }
+    return close(fd);
 }
 
 static void remove_files(void)
@@ -258,6 +286,181 @@ static void test_shadow(void)
     expect(errno == EINVAL, "userdb: malformed shadow sets EINVAL");
 }
 
+static void test_lifetime_and_alias(void)
+{
+    static const char passwd[] =
+        "alice:x:1000:1001:Alice:/home/alice:/bin/slopsh\n";
+    static const char groups[] = "users:x:100:alice\n";
+    static const char shadow[] = "alice:!:19000::::::\n";
+    struct passwd *pw;
+    struct passwd *pw2;
+    struct group *gr;
+    struct spwd *sp;
+
+    expect(write_text(PASSWD_FILE, passwd) == 0, "userdb: write alias passwd");
+    expect(write_text(GROUP_FILE, groups) == 0, "userdb: write alias group");
+    expect(write_text(SHADOW_FILE, shadow) == 0, "userdb: write alias shadow");
+
+    pw = slop_getpwnam_file(PASSWD_FILE, "alice");
+    expect(pw != NULL, "userdb: alias passwd lookup");
+    if (pw == NULL)
+        return;
+
+    /* The lookup name points into passwd_data; load_file frees passwd_data. */
+    sp = slop_getspnam_file(SHADOW_FILE, pw->pw_name);
+    expect(sp != NULL && strcmp(sp->sp_namp, "alice") == 0,
+           "userdb: a lookup name may alias another database's buffer");
+    expect(strcmp(pw->pw_dir, "/home/alice") == 0,
+           "userdb: a shadow lookup keeps the passwd result valid");
+
+    gr = slop_getgrnam_file(GROUP_FILE, "users");
+    expect(gr != NULL, "userdb: alias group lookup");
+    if (gr != NULL) {
+        expect(strcmp(gr->gr_mem[0], "alice") == 0,
+               "userdb: group member list is complete");
+    }
+    expect(strcmp(pw->pw_dir, "/home/alice") == 0,
+           "userdb: a group lookup keeps the passwd result valid");
+
+    /* A lookup in the same database may free the old buffer, but must copy the name. */
+    pw2 = slop_getpwnam_file(PASSWD_FILE, pw->pw_name);
+    expect(pw2 != NULL && strcmp(pw2->pw_name, "alice") == 0,
+           "userdb: a lookup name may alias its own database's buffer");
+}
+
+static void test_parser_bounds(void)
+{
+    struct passwd *pw;
+    struct group *gr;
+    struct spwd *sp;
+    char members[4096];
+    size_t pos;
+    int i;
+
+    /* A directory is an input error, not a blocking or empty file. */
+    (void)rmdir("slop-userdb-dir");
+    expect(mkdir("slop-userdb-dir", 0700) == 0, "userdb: make a directory");
+    errno = 0;
+    expect(slop_getpwnam_file("slop-userdb-dir", "alice") == NULL,
+           "userdb: a directory path fails");
+    expect(errno == EISDIR, "userdb: a directory path sets EISDIR");
+    expect(rmdir("slop-userdb-dir") == 0, "userdb: remove the directory");
+
+    /* The largest accepted uid/gid is one below the reserved (uid_t)-1. */
+    expect(write_text(PASSWD_FILE,
+                      "max:x:4294967294:4294967294::/home/max:/bin/sh\n") == 0,
+           "userdb: write maximum ids");
+    pw = slop_getpwnam_file(PASSWD_FILE, "max");
+    expect(pw != NULL && pw->pw_uid == (uid_t)4294967294UL &&
+           pw->pw_gid == (gid_t)4294967294UL,
+           "userdb: maximum uid and gid are accepted");
+
+    /* A file above the 1 MiB limit fails before it is read into memory. */
+    expect(write_repeated(PASSWD_FILE, 'a', (1024UL * 1024UL) + 1) == 0,
+           "userdb: write an over-large file");
+    errno = 0;
+    expect(slop_getpwnam_file(PASSWD_FILE, "alice") == NULL,
+           "userdb: an over-large file fails");
+    expect(errno == E2BIG, "userdb: an over-large file sets E2BIG");
+
+    /* 256 group members are accepted; the 257th is rejected. */
+    pos = (size_t)snprintf(members, sizeof members, "many:x:500:");
+    for (i = 0; i < 256; i++)
+        pos += (size_t)snprintf(members + pos, sizeof members - pos, "%su%d",
+                                i == 0 ? "" : ",", i);
+    pos += (size_t)snprintf(members + pos, sizeof members - pos, "\n");
+    expect(write_text(GROUP_FILE, members) == 0, "userdb: write 256 group members");
+    gr = slop_getgrnam_file(GROUP_FILE, "many");
+    expect(gr != NULL, "userdb: 256 group members are accepted");
+    if (gr != NULL) {
+        int count = 0;
+
+        while (gr->gr_mem[count] != NULL)
+            count++;
+        expect(count == 256, "userdb: all 256 group members are returned");
+    }
+
+    pos = (size_t)snprintf(members, sizeof members, "many:x:500:");
+    for (i = 0; i < 257; i++)
+        pos += (size_t)snprintf(members + pos, sizeof members - pos, "%su%d",
+                                i == 0 ? "" : ",", i);
+    pos += (size_t)snprintf(members + pos, sizeof members - pos, "\n");
+    expect(write_text(GROUP_FILE, members) == 0, "userdb: write 257 group members");
+    errno = 0;
+    expect(slop_getgrnam_file(GROUP_FILE, "many") == NULL,
+           "userdb: 257 group members are rejected");
+    expect(errno == EINVAL, "userdb: 257 group members set EINVAL");
+
+    /* Shadow day fields: the maximum and -1 are accepted, overflow and -2 are not. */
+    expect(write_text(SHADOW_FILE,
+                      "max:!:2147483647:-1:2147483647:-1:-1:-1:-1\n") == 0,
+           "userdb: write maximum shadow values");
+    sp = slop_getspnam_file(SHADOW_FILE, "max");
+    expect(sp != NULL && sp->sp_lstchg == 2147483647 &&
+           sp->sp_min == -1 && sp->sp_max == 2147483647,
+           "userdb: shadow maximum and -1 are accepted");
+    expect(write_text(SHADOW_FILE, "bad:!:2147483648::::::\n") == 0,
+           "userdb: write shadow overflow");
+    errno = 0;
+    expect(slop_getspnam_file(SHADOW_FILE, "bad") == NULL,
+           "userdb: shadow overflow is rejected");
+    expect(errno == EINVAL, "userdb: shadow overflow sets EINVAL");
+    expect(write_text(SHADOW_FILE, "bad:!:-2::::::\n") == 0,
+           "userdb: write shadow negative value");
+    errno = 0;
+    expect(slop_getspnam_file(SHADOW_FILE, "bad") == NULL,
+           "userdb: shadow -2 is rejected");
+    expect(errno == EINVAL, "userdb: shadow -2 sets EINVAL");
+
+    /* CRLF, comments and blank lines are accepted in all databases. */
+    expect(write_text(GROUP_FILE,
+                      "# comment\r\n\r\nusers:x:100:alice,bob\r\n") == 0,
+           "userdb: write CRLF group file");
+    gr = slop_getgrnam_file(GROUP_FILE, "users");
+    expect(gr != NULL && strcmp(gr->gr_mem[0], "alice") == 0,
+           "userdb: CRLF group file parses");
+    expect(write_text(SHADOW_FILE,
+                      "# comment\r\n\r\nalice:!:19000::::::\r\n") == 0,
+           "userdb: write CRLF shadow file");
+    sp = slop_getspnam_file(SHADOW_FILE, "alice");
+    expect(sp != NULL && sp->sp_lstchg == 19000,
+           "userdb: CRLF shadow file parses");
+
+    /* A malformed line after the match still fails the whole lookup. */
+    expect(write_text(PASSWD_FILE,
+                      "alice:x:1000:1000::/home/alice:/bin/sh\nmalformed\n") == 0,
+           "userdb: write passwd with a malformed tail");
+    errno = 0;
+    expect(slop_getpwnam_file(PASSWD_FILE, "alice") == NULL,
+           "userdb: a malformed tail fails the passwd lookup");
+    expect(errno == EINVAL, "userdb: a malformed tail sets EINVAL");
+
+    /* Invalid paths and names are rejected. */
+    expect(write_text(PASSWD_FILE,
+                      "alice:x:1000:1000::/home/../root:/bin/sh\n") == 0,
+           "userdb: write a path with ..");
+    errno = 0;
+    expect(slop_getpwnam_file(PASSWD_FILE, "alice") == NULL,
+           "userdb: a path with .. is rejected");
+    expect(errno == EINVAL, "userdb: a path with .. sets EINVAL");
+    expect(write_text(PASSWD_FILE,
+                      "alice:x:1000:1000::/home/\t:/bin/sh\n") == 0,
+           "userdb: write a path with a control byte");
+    errno = 0;
+    expect(slop_getpwnam_file(PASSWD_FILE, "alice") == NULL,
+           "userdb: a path with a control byte is rejected");
+    expect(errno == EINVAL, "userdb: a control byte sets EINVAL");
+
+    errno = 0;
+    expect(slop_getgrnam_file(GROUP_FILE, NULL) == NULL,
+           "userdb: NULL group name returns NULL");
+    expect(errno == EINVAL, "userdb: NULL group name sets EINVAL");
+    errno = 0;
+    expect(slop_getspnam_file(SHADOW_FILE, NULL) == NULL,
+           "userdb: NULL shadow name returns NULL");
+    expect(errno == EINVAL, "userdb: NULL shadow name sets EINVAL");
+}
+
 void test_userdb(void)
 {
     remove_files();
@@ -265,5 +468,7 @@ void test_userdb(void)
     test_passwd_malformed();
     test_group();
     test_shadow();
+    test_lifetime_and_alias();
+    test_parser_bounds();
     remove_files();
 }

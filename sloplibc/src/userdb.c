@@ -1,15 +1,16 @@
 /*
- * User, group and shadow database lookups (Stage 6 #2).
+ * User, group and shadow database lookups (Stage 6 #2a).
  *
- * The parsers read the whole file into a bounded heap buffer and split it in place.
+ * The parsers read a whole file into a bounded heap buffer and split it in place.
  * Every line is checked for length, embedded NUL bytes, the exact number of fields,
  * user/group name syntax, numeric range and absolute home/shell paths. A malformed
- * entry fails the lookup with EINVAL instead of being skipped: a damaged identity
- * database must not silently change who a name or uid maps to.
+ * entry anywhere in the file fails the lookup with EINVAL instead of being skipped:
+ * a damaged identity database must not silently change who a name or uid maps to.
  *
- * The returned pointers refer to static storage shared by all lookups in this file,
- * so the next lookup invalidates the previous result. Slopinux is single-threaded
- * (D-045).
+ * Each database has its own static buffer, so a passwd result stays valid across a
+ * group or shadow lookup; the next lookup in the same database invalidates it. The
+ * process is single-threaded (D-013). A caller may pass a name that points into one of
+ * these buffers: the lookup copies the name before replacing the buffer.
  */
 
 #include <errno.h>
@@ -20,6 +21,7 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -32,25 +34,34 @@
 #define USERDB_SHADOW_MAX 2147483647UL
 #define USERDB_NAME_MAX 256
 
-static char *file_data;
-static size_t file_size;
+static char *passwd_data;
+static size_t passwd_size;
+static char *group_data;
+static size_t group_size;
+static char *shadow_data;
+static size_t shadow_size;
 static struct passwd pw_entry;
 static struct group gr_entry;
 static char *gr_members[USERDB_MAX_MEMBERS + 1];
+static char *gr_found_members[USERDB_MAX_MEMBERS + 1];
 static struct spwd sp_entry;
 
-/* Read the whole file into file_data, NUL-terminated. At most USERDB_MAX_FILE bytes. */
-static int load_file(const char *path)
+/*
+ * Read the whole regular file into *slot, NUL-terminated, replacing the previous
+ * buffer. At most USERDB_MAX_FILE bytes. Non-regular files fail without blocking.
+ */
+static int load_file(const char *path, char **slot, size_t *slot_size)
 {
     int fd;
+    struct stat st;
     char *data = NULL;
     size_t cap = 0;
     size_t size = 0;
     int saved;
 
-    free(file_data);
-    file_data = NULL;
-    file_size = 0;
+    free(*slot);
+    *slot = NULL;
+    *slot_size = 0;
 
     if (path == NULL) {
         errno = EINVAL;
@@ -60,6 +71,17 @@ static int load_file(const char *path)
     fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return -1;
+
+    if (fstat(fd, &st) != 0)
+        goto fail;
+    if (!S_ISREG(st.st_mode)) {
+        errno = S_ISDIR(st.st_mode) ? EISDIR : EINVAL;
+        goto fail;
+    }
+    if (st.st_size > (off_t)USERDB_MAX_FILE) {
+        errno = E2BIG;
+        goto fail;
+    }
 
     for (;;) {
         ssize_t got;
@@ -102,8 +124,8 @@ static int load_file(const char *path)
     }
     fd = -1;
     data[size] = '\0';
-    file_data = data;
-    file_size = size;
+    *slot = data;
+    *slot_size = size;
     return 0;
 
 fail:
@@ -119,22 +141,22 @@ fail:
  * Return 1 with the next line, 0 at end of file, -1 on a malformed or over-long line.
  * The newline and an optional preceding CR are replaced with NUL bytes.
  */
-static int next_line(char **cursor, char **line)
+static int next_line(char **cursor, char **line, const char *base, size_t size)
 {
     char *start = *cursor;
     char *end;
     size_t length;
 
-    if (start == NULL || start >= file_data + file_size)
+    if (start == NULL || start < base || start >= base + size)
         return 0;
 
-    end = memchr(start, '\n', (size_t)(file_data + file_size - start));
+    end = memchr(start, '\n', size - (size_t)(start - base));
     if (end != NULL) {
         length = (size_t)(end - start);
         *cursor = end + 1;
     } else {
-        length = (size_t)(file_data + file_size - start);
-        *cursor = file_data + file_size;
+        length = size - (size_t)(start - base);
+        *cursor = (char *)base + size;
     }
 
     if (length > USERDB_MAX_LINE) {
@@ -176,7 +198,11 @@ static int valid_name(const char *name)
     size_t i;
     size_t length = strlen(name);
 
-    if (length == 0 || length > USERDB_NAME_MAX || name[0] == '-')
+    if (length == 0 || length > USERDB_NAME_MAX)
+        return 0;
+    if (name[0] == '-' || name[0] == '.')
+        return 0;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
         return 0;
     for (i = 0; i < length; i++) {
         unsigned char c = (unsigned char)name[i];
@@ -188,10 +214,27 @@ static int valid_name(const char *name)
     return 1;
 }
 
-/* A home or shell field is empty or absolute. */
+/* A home or shell field is empty or an absolute path without control/.. components. */
 static int valid_path(const char *path)
 {
-    return path[0] == '\0' || path[0] == '/';
+    size_t i;
+    size_t length = strlen(path);
+
+    if (length == 0)
+        return 1;
+    if (path[0] != '/')
+        return 0;
+    for (i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)path[i];
+
+        if (c < 0x20 || c == 0x7f)
+            return 0;
+    }
+    if (strstr(path, "/../") != NULL)
+        return 0;
+    if (length >= 3 && strcmp(path + length - 3, "/..") == 0)
+        return 0;
+    return 1;
 }
 
 /* Parse a non-empty decimal value no greater than `max`. Returns 0 or -1. */
@@ -344,21 +387,44 @@ static int is_ignored_line(const char *line)
     return line[0] == '\0' || line[0] == '#';
 }
 
+/* Copy a lookup name before load_file() can free a buffer it may point into. */
+static int copy_lookup_name(const char *name, char *buffer)
+{
+    size_t length;
+
+    if (name == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    length = strlen(name);
+    if (length == 0 || length > USERDB_NAME_MAX) {
+        errno = EINVAL;
+        return -1;
+    }
+    memcpy(buffer, name, length + 1);
+    return 0;
+}
+
 struct passwd *slop_getpwnam_file(const char *path, const char *name)
 {
+    char lookup[USERDB_NAME_MAX + 1];
     char *cursor;
     char *line;
+    struct passwd found;
+    int have = 0;
 
-    if (name == NULL || name[0] == '\0') {
+    if (copy_lookup_name(name, lookup) != 0)
+        return NULL;
+    if (!valid_name(lookup)) {
         errno = EINVAL;
         return NULL;
     }
-    if (load_file(path) != 0)
+    if (load_file(path, &passwd_data, &passwd_size) != 0)
         return NULL;
 
-    cursor = file_data;
+    cursor = passwd_data;
     for (;;) {
-        int status = next_line(&cursor, &line);
+        int status = next_line(&cursor, &line, passwd_data, passwd_size);
 
         if (status < 0)
             return NULL;
@@ -370,24 +436,32 @@ struct passwd *slop_getpwnam_file(const char *path, const char *name)
             errno = EINVAL;
             return NULL;
         }
-        if (strcmp(pw_entry.pw_name, name) == 0)
-            return &pw_entry;
+        if (!have && strcmp(pw_entry.pw_name, lookup) == 0) {
+            found = pw_entry;
+            have = 1;
+        }
     }
-    errno = ENOENT;
-    return NULL;
+    if (!have) {
+        errno = ENOENT;
+        return NULL;
+    }
+    pw_entry = found;
+    return &pw_entry;
 }
 
 struct passwd *slop_getpwuid_file(const char *path, uid_t uid)
 {
     char *cursor;
     char *line;
+    struct passwd found;
+    int have = 0;
 
-    if (load_file(path) != 0)
+    if (load_file(path, &passwd_data, &passwd_size) != 0)
         return NULL;
 
-    cursor = file_data;
+    cursor = passwd_data;
     for (;;) {
-        int status = next_line(&cursor, &line);
+        int status = next_line(&cursor, &line, passwd_data, passwd_size);
 
         if (status < 0)
             return NULL;
@@ -399,28 +473,39 @@ struct passwd *slop_getpwuid_file(const char *path, uid_t uid)
             errno = EINVAL;
             return NULL;
         }
-        if (pw_entry.pw_uid == uid)
-            return &pw_entry;
+        if (!have && pw_entry.pw_uid == uid) {
+            found = pw_entry;
+            have = 1;
+        }
     }
-    errno = ENOENT;
-    return NULL;
+    if (!have) {
+        errno = ENOENT;
+        return NULL;
+    }
+    pw_entry = found;
+    return &pw_entry;
 }
 
 struct group *slop_getgrnam_file(const char *path, const char *name)
 {
+    char lookup[USERDB_NAME_MAX + 1];
     char *cursor;
     char *line;
+    struct group found;
+    int have = 0;
 
-    if (name == NULL || name[0] == '\0') {
+    if (copy_lookup_name(name, lookup) != 0)
+        return NULL;
+    if (!valid_name(lookup)) {
         errno = EINVAL;
         return NULL;
     }
-    if (load_file(path) != 0)
+    if (load_file(path, &group_data, &group_size) != 0)
         return NULL;
 
-    cursor = file_data;
+    cursor = group_data;
     for (;;) {
-        int status = next_line(&cursor, &line);
+        int status = next_line(&cursor, &line, group_data, group_size);
 
         if (status < 0)
             return NULL;
@@ -432,24 +517,39 @@ struct group *slop_getgrnam_file(const char *path, const char *name)
             errno = EINVAL;
             return NULL;
         }
-        if (strcmp(gr_entry.gr_name, name) == 0)
-            return &gr_entry;
+        if (!have && strcmp(gr_entry.gr_name, lookup) == 0) {
+            size_t i;
+
+            for (i = 0; gr_members[i] != NULL; i++)
+                gr_found_members[i] = gr_members[i];
+            gr_found_members[i] = NULL;
+            found = gr_entry;
+            found.gr_mem = gr_found_members;
+            have = 1;
+        }
     }
-    errno = ENOENT;
-    return NULL;
+    if (!have) {
+        errno = ENOENT;
+        return NULL;
+    }
+    gr_entry = found;
+    gr_entry.gr_mem = gr_found_members;
+    return &gr_entry;
 }
 
 struct group *slop_getgrgid_file(const char *path, gid_t gid)
 {
     char *cursor;
     char *line;
+    struct group found;
+    int have = 0;
 
-    if (load_file(path) != 0)
+    if (load_file(path, &group_data, &group_size) != 0)
         return NULL;
 
-    cursor = file_data;
+    cursor = group_data;
     for (;;) {
-        int status = next_line(&cursor, &line);
+        int status = next_line(&cursor, &line, group_data, group_size);
 
         if (status < 0)
             return NULL;
@@ -461,28 +561,110 @@ struct group *slop_getgrgid_file(const char *path, gid_t gid)
             errno = EINVAL;
             return NULL;
         }
-        if (gr_entry.gr_gid == gid)
-            return &gr_entry;
+        if (!have && gr_entry.gr_gid == gid) {
+            size_t i;
+
+            for (i = 0; gr_members[i] != NULL; i++)
+                gr_found_members[i] = gr_members[i];
+            gr_found_members[i] = NULL;
+            found = gr_entry;
+            found.gr_mem = gr_found_members;
+            have = 1;
+        }
     }
-    errno = ENOENT;
-    return NULL;
+    if (!have) {
+        errno = ENOENT;
+        return NULL;
+    }
+    gr_entry = found;
+    gr_entry.gr_mem = gr_found_members;
+    return &gr_entry;
+}
+
+int slop_getgrouplist_file(const char *path, const char *user, gid_t base,
+                           gid_t *list, int max)
+{
+    char lookup[USERDB_NAME_MAX + 1];
+    char *cursor;
+    char *line;
+    int count = 0;
+
+    if (user == NULL || list == NULL || max <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (copy_lookup_name(user, lookup) != 0)
+        return -1;
+    if (!valid_name(lookup)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (load_file(path, &group_data, &group_size) != 0)
+        return -1;
+
+    list[count++] = base;
+    cursor = group_data;
+    for (;;) {
+        int status = next_line(&cursor, &line, group_data, group_size);
+        size_t i;
+        int found = 0;
+        int duplicate = 0;
+
+        if (status < 0)
+            return -1;
+        if (status == 0)
+            break;
+        if (is_ignored_line(line))
+            continue;
+        if (parse_group_line(line, &gr_entry) != 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        for (i = 0; gr_entry.gr_mem[i] != NULL; i++) {
+            if (strcmp(gr_entry.gr_mem[i], lookup) == 0) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found)
+            continue;
+        for (i = 0; i < (size_t)count; i++) {
+            if (list[i] == gr_entry.gr_gid) {
+                duplicate = 1;
+                break;
+            }
+        }
+        if (duplicate)
+            continue;
+        if (count == max) {
+            errno = E2BIG;
+            return -1;
+        }
+        list[count++] = gr_entry.gr_gid;
+    }
+    return count;
 }
 
 struct spwd *slop_getspnam_file(const char *path, const char *name)
 {
+    char lookup[USERDB_NAME_MAX + 1];
     char *cursor;
     char *line;
+    struct spwd found;
+    int have = 0;
 
-    if (name == NULL || name[0] == '\0') {
+    if (copy_lookup_name(name, lookup) != 0)
+        return NULL;
+    if (!valid_name(lookup)) {
         errno = EINVAL;
         return NULL;
     }
-    if (load_file(path) != 0)
+    if (load_file(path, &shadow_data, &shadow_size) != 0)
         return NULL;
 
-    cursor = file_data;
+    cursor = shadow_data;
     for (;;) {
-        int status = next_line(&cursor, &line);
+        int status = next_line(&cursor, &line, shadow_data, shadow_size);
 
         if (status < 0)
             return NULL;
@@ -494,11 +676,17 @@ struct spwd *slop_getspnam_file(const char *path, const char *name)
             errno = EINVAL;
             return NULL;
         }
-        if (strcmp(sp_entry.sp_namp, name) == 0)
-            return &sp_entry;
+        if (!have && strcmp(sp_entry.sp_namp, lookup) == 0) {
+            found = sp_entry;
+            have = 1;
+        }
     }
-    errno = ENOENT;
-    return NULL;
+    if (!have) {
+        errno = ENOENT;
+        return NULL;
+    }
+    sp_entry = found;
+    return &sp_entry;
 }
 
 struct passwd *getpwnam(const char *name)
