@@ -103,6 +103,29 @@ fi
 if run del root; then
     fail "root deletion was accepted"
 fi
+if run groupdel root; then
+    fail "root group deletion was accepted"
+fi
+
+# A newly added user has no hash; unlocking must not create a passwordless entry.
+if ! run add bob; then
+    fail "add bob"
+fi
+if run unlock bob; then
+    fail "unlock of a passwordless user was accepted"
+fi
+if run del bob; then :; else fail "del bob"; fi
+
+if run add clone 0 0; then
+    fail "duplicate uid/gid were accepted"
+fi
+if run passwd ghost <<EOF
+secret
+secret
+EOF
+then
+    fail "passwd for a missing user was accepted"
+fi
 
 expect_ok test "$(stat -c %a "$ETC/passwd")" = 644
 expect_ok test "$(stat -c %a "$ETC/group")" = 644
@@ -120,10 +143,16 @@ if grep -q '^charlie:' "$ETC/passwd"; then
 fi
 
 # The production binary must refuse a non-root caller without touching /etc.
-if [ "$(id -u)" -ne 0 ]; then
-    if "$PROD" add nobody >/dev/null 2>&1; then
-        fail "production slopuser accepted a non-root caller"
-    fi
+if [ ! -x "$PROD" ]; then
+    fail "production slopuser is missing"
+elif [ "$(id -u)" -ne 0 ]; then
+    output=$("$PROD" add nobody 2>&1) && fail "production slopuser accepted a non-root caller"
+    case "$output" in
+        *"must be run as root"*) ;;
+        *) fail "production slopuser did not report the root check: $output" ;;
+    esac
+else
+    echo "slopuser-test: SKIP production non-root check (running as root)" >>"$log"
 fi
 
 if [ "$failures" -eq 0 ]; then
