@@ -100,7 +100,9 @@ void sh_editor_config_load(struct sh_editor_config *config, const char *home)
     char bytes[CONFIG_MAX + 1];
     ssize_t length = -1;
     int trusted = 0;
-    if (fstat(fd, &info) == 0) {
+    if (fstat(fd, &info) < 0) {
+        (void)fprintf(stderr, "slopsh: .slopsh.conf: %s; using defaults\n", strerror(errno));
+    } else {
         trusted = S_ISREG(info.st_mode) && info.st_nlink == 1 &&
             info.st_uid == getuid() && (info.st_mode & 0022) == 0;
         if (!trusted)

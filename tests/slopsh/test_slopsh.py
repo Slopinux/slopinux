@@ -295,15 +295,45 @@ class SlopshTests(unittest.TestCase):
         self.assertIn("\r\n<ąę>\r\n".encode(),
                       session.run("printf '<%s>\\n' ąćę\x1b[D\x1b[D\x1b[3~".encode()))
         # Invisible or terminal-controlling code points stay escaped: a bidi
-        # override, a zero-width space, the C1 CSI control and an overlong "ż".
+        # override, a zero-width space, the C1 CSI control, an overlong "ż",
+        # a soft hyphen and a Cyrillic combining mark.
         for raw, shown in ((b"\xe2\x80\xae", b"\\xe2\\x80\\xae"),
                            (b"\xe2\x80\x8b", b"\\xe2\\x80\\x8b"),
                            (b"\xc2\x9b", b"\\xc2\\x9b"),
-                           (b"\xe0\x85\xbc", b"\\xe0\\x85\\xbc")):
+                           (b"\xe0\x85\xbc", b"\\xe0\\x85\\xbc"),
+                           (b"\xc2\xad", b"\\xc2\\xad"),
+                           (b"\xd2\x83", b"\\xd2\\x83")):
             with self.subTest(raw=raw):
                 result = session.run(b": " + raw)
                 self.assertIn(shown, result)
                 self.assertNotIn(raw, result)
+
+    def test_editor_refreshes_after_interrupted_utf8_input(self):
+        prefix = b"printf '<%s>\\n' "
+        session = self.editor_terminal()
+        session.run(prefix + b"old")
+        session.send(prefix)
+        session.read_until(b"\x1b[2mold\x1b[0m")
+        # Right must not accept the suggestion drawn for the previous draft.
+        result = session.run(b"\xc5\x1b[C")
+        self.assertIn(b"\\xc5", result)
+        self.assertIn(b"\r\n<\xc5>\r\n", result)
+
+        config = self.work / ".slopsh.conf"
+        config.write_bytes(b"highlight = off\nsuggestions = off\n")
+        config.chmod(0o600)
+        plain = self.editor_terminal(HOME=str(self.work))
+        result = plain.run(prefix + b"\xc5x")
+        self.assertIn(b"\\xc5x\r\n", result)
+        self.assertIn(b"\r\n<\xc5x>\r\n", result)
+
+    def test_editor_joining_utf8_bytes_keeps_cursor_between_glyphs(self):
+        session = self.editor_terminal()
+        # Delete removes the ASCII byte between the two malformed bytes.
+        # Backspace should then remove the complete, newly joined letter.
+        result = session.run(b"printf '<%s>\\n' '\xc5x\xbc'" +
+                             b"\x1b[D" * 3 + b"\x1b[3~\x7f")
+        self.assertIn(b"\r\n<>\r\n", result)
 
     def test_editor_configuration_disables_highlighting_and_suggestions(self):
         config = self.work / ".slopsh.conf"

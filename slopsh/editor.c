@@ -67,6 +67,8 @@ static size_t render_byte(char *out, unsigned char c)
  * and bidirectional controls and C1 controls, stays a visible \xNN escape. */
 static int narrow_letter(unsigned long point)
 {
+    if (point == 0x00ad || (point >= 0x0483 && point <= 0x0489))
+        return 0;                      /* soft hyphen and Cyrillic combining marks */
     return (point >= 0xa0 && point <= 0x2ff) || (point >= 0x370 && point <= 0x52f) ||
         (point >= 0x1e00 && point <= 0x1eff) || (point >= 0x20a0 && point <= 0x20bf);
 }
@@ -115,6 +117,20 @@ static size_t glyph_before(const char *text, size_t end)
             return end - back;
     }
     return end - 1;
+}
+
+/* An edit may join previously separate bytes across the cursor. Move past
+ * the resulting glyph so that the next movement or deletion sees it whole. */
+static void keep_glyph_boundary(struct sh_editor *edit)
+{
+    for (size_t back = 1; back <= 2 && back <= edit->cursor; back++) {
+        size_t start = edit->cursor - back;
+        size_t length = glyph_length(edit->text + start);
+        if (length > back) {
+            edit->cursor = start + length;
+            break;
+        }
+    }
 }
 
 struct row {
@@ -340,6 +356,7 @@ static int insert(struct sh_editor *edit, const char *text, size_t size)
     memcpy(edit->text + edit->cursor, text, size);
     edit->cursor += size;
     edit->length += size;
+    keep_glyph_boundary(edit);
     return 0;
 }
 
@@ -354,6 +371,7 @@ static void erase(struct sh_editor *edit, size_t from, size_t to)
     memmove(edit->text + from, edit->text + to, edit->length - to + 1);
     edit->length -= to - from;
     edit->cursor = from;
+    keep_glyph_boundary(edit);
 }
 
 static void remember_draft(struct sh_editor *edit)
@@ -616,6 +634,7 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
         return LINE_NO_EDITOR;
     int active = 1;
     int literal = 0;
+    int redraw_pending = 0;
     unsigned escape = 0, parameter = 0;
     struct search search = {0};
     struct display display = {.prompt = prompt, .columns = sh_terminal_columns()};
@@ -640,8 +659,11 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
                     action == SH_INPUT_INTERRUPTED ? LINE_INTERRUPTED : LINE_IO_ERROR;
                 break;
             }
-            if (redraw && draw(edit, &display, &search, 1) < 0)
-                break;
+            if (redraw) {
+                if (draw(edit, &display, &search, 1) < 0)
+                    break;
+                redraw_pending = 0;
+            }
             continue;
         }
         unsigned char byte;
@@ -655,6 +677,14 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
         int key = decode(byte, &escape, &parameter);
         if (key == KEY_NONE)
             continue;
+        /* Finish a multi-byte keystroke without flashing partial escapes.
+         * If another key arrives instead, show the bytes already in the draft
+         * before echoing it, submitting, or consulting a visible suggestion. */
+        if (redraw_pending && (key < 0x80 || key > 0xbf)) {
+            if (draw(edit, &display, &search, 1) < 0)
+                break;
+            redraw_pending = 0;
+        }
         int changed = 0;
         if (search.active || key == 18) {
             changed = search_key(edit, &search, key);
@@ -680,8 +710,10 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
             /* Ctrl-Space or Ctrl-@ sends NUL: nothing is inserted, so it must not
              * cause the visible line to be rejected later either. */
             changed = key == 0 ? -1 : edit_key(edit, shell, key, &display);
-            if (changed == 0 && key >= 0x80 && utf8_pending(edit))
+            if (changed == 0 && key >= 0x80 && key <= 255 && utf8_pending(edit)) {
+                redraw_pending = 1;
                 continue;
+            }
             if (fast_echo && changed == 0 && key >= ' ' && key < 127 &&
                 display.tail_room != 0) {
                 if (fputc(key, stderr) == EOF)
@@ -694,6 +726,7 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
             break;
         if (draw(edit, &display, &search, 1) < 0)
             break;
+        redraw_pending = 0;
     }
 done:
     if (active) {

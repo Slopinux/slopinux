@@ -1482,14 +1482,17 @@ one and mark the old one `Superseded by D-NNN`.
 - **Choices:**
   - Show a UTF-8 sequence as itself only if it is complete, in shortest form, and
     encodes a code point from a fixed list of one-cell ranges (U+00A0–U+02FF,
-    U+0370–U+052F, U+1E00–U+1EFF, U+20A0–U+20BF). Everything else stays an
+     U+0370–U+052F, U+1E00–U+1EFF, U+20A0–U+20BF, excluding U+00AD and
+     U+0483–U+0489). Everything else stays an
     escape, so combining marks, wide characters, zero-width and bidirectional
     controls and C1 controls can neither misalign the cursor nor hide or
     reorder text. No Unicode width tables: the list covers European scripts
     and can grow when a use needs it. Valid sequences cannot overlap, so
     scanning forwards and backwards split a line identically; movement,
-    deletion and the search query step over whole glyphs, and a sequence still
-    arriving byte by byte is not drawn until it is complete or broken.
+     deletion and the search query step over whole glyphs. An edit that joins
+     a glyph across the cursor moves the cursor past it. Redraw a pending
+     partial sequence when another key interrupts it, before echoing,
+     accepting a suggestion or submitting the draft.
   - Ignore NUL keystrokes with a bell. Script and pipe input still reject NUL.
   - Use the plain line reader for a prompt over 200 bytes, and widen the
     assumed terminal so at least 11 cells remain; a row is at most 239 cells

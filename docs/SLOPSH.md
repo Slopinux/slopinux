@@ -47,15 +47,16 @@ not use the editor, load history or read its configuration.
 
 Use Up or Left at `> ` to revise an earlier line before the command runs. The
 editor displays the current physical line in a horizontally scrolling row; an
-earlier line is labelled with its number. UTF-8 letters that take one screen
-cell (Latin including Polish, IPA, Greek, Cyrillic, and currency signs, from
-the ranges U+00A0–U+02FF, U+0370–U+052F, U+1E00–U+1EFF and U+20A0–U+20BF) are
-shown as themselves, and movement and deletion step over them whole (D-044).
+earlier line is labelled with its number. The editor displays selected UTF-8
+characters as one cell (Latin including Polish, IPA, Greek, Cyrillic and currency
+signs), and movement and deletion step over them whole (D-044).
 Every other byte that is not printable ASCII, including tabs, combining marks,
 wide characters, zero-width and bidirectional controls, C1 controls and
-malformed or overlong UTF-8, is shown as `\xNN` and edited one byte at a time.
-A NUL keystroke (Ctrl-Space, Ctrl-@) rings the bell and inserts nothing. Limits are 16 KiB per physical line and 64 KiB per
-command. An oversized submission is discarded. `set -v` prints the edited
+malformed or overlong UTF-8 and soft hyphens, is shown as `\xNN` and edited one
+byte at a time. If another key interrupts a partial sequence, its bytes are
+shown before that key takes effect. A NUL keystroke (Ctrl-Space, Ctrl-@) rings
+the bell and inserts nothing. Limits are 16 KiB per physical line and 64 KiB
+per command. An oversized submission is discarded. `set -v` prints the edited
 command when it is submitted in full.
 
 Tab searches executable regular files on `PATH` in simple command positions

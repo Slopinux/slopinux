@@ -34,7 +34,7 @@ generated maths cases, UBSan trap probes, maths constants regenerated and compar
 initramfs and its newc/symlink/device checks, reproducibility, allocator debug mode,
 `-fanalyzer`, ELF audit and its self-tests, the slopinit unit parser, sloplogd/sloplog
 host tests, the logfwd partial-record test, the Slopbox (206 checks) and Slopsh host
-suites (157 tests each on the regular and UBSan builds), and the Slopsh lexer/parser
+suites (159 tests each on the regular and UBSan builds), and the Slopsh lexer/parser
 corpus (12,288 inputs, 12,122 distinct, no crash, trap or timeout)).
 **Boots:** `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`
 (same 7.3.6-zen1-2-zen kernel; `/boot` is not readable by the test process)
@@ -222,7 +222,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
 - [x] 5. Host PTYs cover editing, history and search, completion, highlighting and suggestions.
   History mode `0600`, `TERM=dumb` and byte-identical script behaviour with and without editor
   configuration are checked.
-- [x] 6. UBSan shell and fault-injection variant pass ELF audits and all 157 tests; 12,288
+- [x] 6. UBSan shell and fault-injection variant pass ELF audits and all 159 tests; 12,288
   lexer/parser inputs (12,122 distinct) produced no crash, trap or timeout.
 - [x] 7. `run-test-slopsh` drives `make run` through 49 serial checks including redirection,
   globbing, a function with a here-document, history and job control, then `slopctl poweroff`
