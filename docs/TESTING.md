@@ -79,6 +79,25 @@ never end up in a runtime image, and the ELF audit enforces that.
   hash/lock host tests and the scratch-root `passwd` suite (D-048). `make run-test-stage6-system` is the planned two-boot
   integration suite (two users, per-user service, persistent journal, `id`/`whoami`);
   it joins `make run-tests` with the #1 disk probe.
+- Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
+  `slopinit-test-run` (94 checks on 2026-12-05) parses `type = notify` and
+  `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
+  `console = interactive` on notify, compares definitions field by field and exercises
+  the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
+  changed running → restart, unchanged → untouched, changed stopped → definition only,
+  dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
+  `libc-test-socket` checks `getsockopt(SO_PEERCRED)` on an accepted Unix connection.
+  `run-test-slopinit` and its four variants additionally check: a notify unit that sends
+  `READY=1` reaches running; a notify unit that never sends is killed after
+  `ready_timeout` and failed; the readiness socket is mode 0600 owned by the unit's
+  uid/gid and removed on stop; a readiness message from a process outside the unit's
+  session is rejected; full reload starts/stops/restarts and lists actions while leaving
+  unchanged units with their pid and stopping a removed running unit; `RELOAD NAME`
+  rejects disabled and unknown names;
+  a required unit that fails after starting stops and fails its dependent while PID 1
+  keeps serving; and `slopctl enable --now` (both argument orders) enables and starts
+  while an unknown name fails. The no-journal image keeps its own three-unit config and
+  skips the normal-mode checks.
 - Generated expected-value tables (`tests/sloplibc/*-cases.h`) hold data produced once
   from the host's glibc and cross-checked where a second oracle exists. Only the data is
   committed; each file's header says how it was made. The Stage 2 #8 maths table

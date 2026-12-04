@@ -39,6 +39,7 @@
 #define SLOP_SYS_listen     50L
 #define SLOP_SYS_socketpair 53L
 #define SLOP_SYS_setsockopt 54L
+#define SLOP_SYS_getsockopt 55L
 #define SLOP_SYS_flock      73L
 #define SLOP_SYS_fsync      74L
 #define SLOP_SYS_fdatasync  75L

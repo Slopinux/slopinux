@@ -183,6 +183,16 @@ static void test_named_socket(void)
         accepted = accept4(server, NULL, NULL, SOCK_CLOEXEC);
         expect(accepted >= 0, "accept returns the connection");
         if (accepted >= 0) {
+            struct ucred cred;
+            socklen_t cred_len = sizeof cred;
+
+            memset(&cred, 0, sizeof cred);
+            expect(getsockopt(accepted, SOL_SOCKET, SO_PEERCRED, &cred,
+                              &cred_len) == 0,
+                   "getsockopt reads SO_PEERCRED");
+            expect(cred_len == sizeof cred && cred.pid == getpid() &&
+                       cred.uid == getuid() && cred.gid == getgid(),
+                   "SO_PEERCRED reports the client process credentials");
             expect(send(client, "hi", 2, MSG_NOSIGNAL) == 2, "client sends");
             memset(buf, 0, sizeof buf);
             expect(recv(accepted, buf, sizeof buf, 0) == 2, "server receives");
@@ -190,6 +200,16 @@ static void test_named_socket(void)
             expect(close(accepted) == 0, "close the accepted fd");
         }
         expect(close(client) == 0, "close the client fd");
+    }
+
+    {
+        struct ucred cred;
+        socklen_t cred_len = sizeof cred;
+
+        errno = 0;
+        expect(getsockopt(-1, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) == -1,
+               "getsockopt rejects a bad descriptor");
+        expect(errno == EBADF, "getsockopt on a bad descriptor sets EBADF");
     }
 
     (void)close(server);

@@ -46,8 +46,11 @@ static void init_service(struct service *svc, const char *name)
     svc->restart = RESTART_ON_FAILURE;
     svc->restart_delay_ms = 1000;
     svc->stop_timeout_ms = 5000;
+    svc->start_timeout_ms = 0;
+    svc->ready_timeout_ms = 30000;
     svc->console = 1;
     svc->state = SERVICE_STOPPED;
+    svc->notify_fd = -1;
     svc->out_fd = -1;
     svc->err_fd = -1;
 }
@@ -188,6 +191,7 @@ struct unit_parser {
     int saw_delay;
     int saw_stop;
     int saw_start_timeout;
+    int saw_ready_timeout;
     int saw_workdir;
     int saw_user;
     int saw_group;
@@ -237,9 +241,11 @@ static int parse_unit_line(void *context, const struct slop_config_entry *entry)
             svc->type = SERVICE_SIMPLE;
         else if (strcmp(value, "oneshot") == 0)
             svc->type = SERVICE_ONESHOT;
+        else if (strcmp(value, "notify") == 0)
+            svc->type = SERVICE_NOTIFY;
         else {
-            set_error(table, "%s:%zu: type must be simple or oneshot", path,
-                      line);
+            set_error(table, "%s:%zu: type must be simple, oneshot or notify",
+                      path, line);
             return 1;
         }
     } else if (strcmp(key, "restart") == 0) {
@@ -274,6 +280,12 @@ static int parse_unit_line(void *context, const struct slop_config_entry *entry)
         if (parser->saw_start_timeout++ ||
             parse_seconds(value, &svc->start_timeout_ms) != 0) {
             set_error(table, "%s:%zu: invalid start_timeout", path, line);
+            return 1;
+        }
+    } else if (strcmp(key, "ready_timeout") == 0) {
+        if (parser->saw_ready_timeout++ ||
+            parse_seconds(value, &svc->ready_timeout_ms) != 0) {
+            set_error(table, "%s:%zu: invalid ready_timeout", path, line);
             return 1;
         }
     } else if (strcmp(key, "workdir") == 0) {
@@ -356,8 +368,9 @@ static int parse_unit(struct service *svc, const char *path,
         set_error(table, "%s: exec is required", path);
         return -1;
     }
-    if (svc->type == SERVICE_ONESHOT && svc->console == SERVICE_CONSOLE_INTERACTIVE) {
-        /* Boot waits for a oneshot; an interactive one would hold PID 1 there. */
+    if (svc->type != SERVICE_SIMPLE &&
+        svc->console == SERVICE_CONSOLE_INTERACTIVE) {
+        /* Boot waits for a oneshot/notify unit; an interactive one would hold PID 1. */
         set_error(table, "%s: console = interactive is only valid for simple services",
                   path);
         return -1;
@@ -376,6 +389,15 @@ static int parse_unit(struct service *svc, const char *path,
                   path);
         return -1;
     }
+    if (svc->type != SERVICE_NOTIFY) {
+        if (parser.saw_ready_timeout) {
+            set_error(table, "%s: ready_timeout is only valid for notify services",
+                      path);
+            return -1;
+        }
+    } else if (!parser.saw_ready_timeout) {
+        svc->ready_timeout_ms = 30000;
+    }
     if (svc->has_group && !svc->has_user) {
         set_error(table, "%s: group requires user", path);
         return -1;
@@ -386,7 +408,7 @@ static int parse_unit(struct service *svc, const char *path,
     return 0;
 }
 
-static void build_argv(struct service *svc)
+void service_build_argv(struct service *svc)
 {
     int i;
 
@@ -478,6 +500,11 @@ static void sort_units(struct service_table *table)
     }
 }
 
+void service_sort(struct service_table *table)
+{
+    sort_units(table);
+}
+
 static int load_enabled(struct service_table *table, const char *directory)
 {
     DIR *dir;
@@ -554,7 +581,7 @@ int service_load(struct service_table *table, const char *available,
         result = -1;
     sort_units(table);
     for (i = 0; i < table->count; i++)
-        build_argv(&table->services[i]);
+        service_build_argv(&table->services[i]);
     if (load_enabled(table, enabled) != 0)
         result = -1;
     return result == 0 ? table->count : -1;
@@ -654,6 +681,54 @@ int service_order(struct service_table *table, int *order, int max)
         }
     }
     return count;
+}
+
+int service_is_active(const struct service *svc)
+{
+    if (svc->pid > 0)
+        return 1;
+    return svc->state == SERVICE_RUNNING || svc->state == SERVICE_STARTING ||
+           svc->state == SERVICE_STOPPING || svc->state == SERVICE_RESTARTING;
+}
+
+static int deps_equal(const char a[SLOP_DEP_MAX][SLOP_NAME_MAX], int a_count,
+                      const char b[SLOP_DEP_MAX][SLOP_NAME_MAX], int b_count)
+{
+    int i;
+
+    if (a_count != b_count)
+        return 0;
+    for (i = 0; i < a_count; i++) {
+        if (strcmp(a[i], b[i]) != 0)
+            return 0;
+    }
+    return 1;
+}
+
+int service_definition_equal(const struct service *a, const struct service *b)
+{
+    int i;
+
+    if (strcmp(a->name, b->name) != 0 ||
+        strcmp(a->description, b->description) != 0 ||
+        strcmp(a->exec, b->exec) != 0 ||
+        strcmp(a->workdir, b->workdir) != 0 ||
+        a->type != b->type || a->restart != b->restart ||
+        a->restart_delay_ms != b->restart_delay_ms ||
+        a->stop_timeout_ms != b->stop_timeout_ms ||
+        a->start_timeout_ms != b->start_timeout_ms ||
+        a->ready_timeout_ms != b->ready_timeout_ms ||
+        a->console != b->console ||
+        a->config_error != b->config_error || a->cycle != b->cycle ||
+        a->arg_count != b->arg_count)
+        return 0;
+    for (i = 0; i < a->arg_count; i++) {
+        if (strcmp(a->args[i], b->args[i]) != 0)
+            return 0;
+    }
+    return deps_equal(a->after, a->after_count, b->after, b->after_count) &&
+           deps_equal(a->requires, a->requires_count, b->requires,
+                      b->requires_count);
 }
 
 const char *service_state_name(enum service_state state)

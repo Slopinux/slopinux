@@ -18,6 +18,8 @@
 #define SO_REUSEADDR 2
 /* Deliver SCM_CREDENTIALS on a Unix socket (unix(7)); used by /dev/log (Stage 6 #7). */
 #define SO_PASSCRED 16
+/* Peer credentials of a connected AF_UNIX socket; used by slopctl's check. */
+#define SO_PEERCRED 17
 
 #define SHUT_RD   0
 #define SHUT_WR   1
@@ -58,6 +60,7 @@ struct cmsghdr {
 
 #define SCM_CREDENTIALS 2
 
+/* Linux's struct ucred, returned for SO_PEERCRED on an AF_UNIX connection. */
 struct ucred {
     pid_t pid;
     uid_t uid;
@@ -105,6 +108,7 @@ int shutdown(int sockfd, int how);
 /* send/recv are thin wrappers; MSG_NOSIGNAL avoids SIGPIPE on a closed peer. */
 ssize_t send(int sockfd, const void *buf, size_t len, int flags);
 ssize_t recv(int sockfd, void *buf, size_t len, int flags);
+int getsockopt(int sockfd, int level, int option, void *value, socklen_t *len);
 
 /* setsockopt(2) and recvmsg(2); /dev/log uses SO_PASSCRED and SCM_CREDENTIALS. */
 int setsockopt(int sockfd, int level, int option, const void *value,

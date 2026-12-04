@@ -255,6 +255,8 @@ int main(int argc, char **argv)
     log_load_errors();
 
     control.table = &table;
+    control.order = order;
+    control.order_count = &order_count;
     control.shutdown_request = 0;
     control_socket = control_init();
     if (control_socket < 0)
@@ -264,9 +266,9 @@ int main(int argc, char **argv)
     slop_log("slopinit: boot complete (%d unit(s))\n", table.count);
 
     while (!shutting_down) {
-        struct pollfd fds[2 + SLOP_MAX_SERVICES * 2 + 8];
-        int indexes[2 + SLOP_MAX_SERVICES * 2 + 8];
-        int is_err[2 + SLOP_MAX_SERVICES * 2 + 8];
+        struct pollfd fds[2 + SLOP_MAX_SERVICES * 3 + 8];
+        int indexes[2 + SLOP_MAX_SERVICES * 3 + 8];
+        int is_err[2 + SLOP_MAX_SERVICES * 3 + 8];
         int control_clients[8];
         int client_count;
         int count = 0;
@@ -316,6 +318,14 @@ int main(int argc, char **argv)
                 is_err[count] = 1;
                 count++;
             }
+            if (table.services[i].notify_fd >= 0) {
+                fds[count].fd = table.services[i].notify_fd;
+                fds[count].events = POLLIN;
+                fds[count].revents = 0;
+                indexes[count] = i;
+                is_err[count] = 2;
+                count++;
+            }
         }
         now = slop_now_ms();
         for (i = 0; i < table.count; i++) {
@@ -356,10 +366,16 @@ int main(int argc, char **argv)
                 }
             } else if (indexes[i] < table.count) {
                 struct service *svc = &table.services[indexes[i]];
-                int current = is_err[i] ? svc->err_fd : svc->out_fd;
 
-                if (current == fds[i].fd)
-                    supervise_read(svc);
+                if (is_err[i] == 2) {
+                    if (fds[i].fd == svc->notify_fd)
+                        (void)supervise_notify_event(svc);
+                } else {
+                    int current = is_err[i] ? svc->err_fd : svc->out_fd;
+
+                    if (current == fds[i].fd)
+                        supervise_read(svc);
+                }
             }
         }
         supervise_reap(&table, shutting_down);

@@ -3,9 +3,10 @@
 
 #include "service.h"
 
-/* Start a unit. With wait_oneshot, a oneshot is waited for before returning. */
+/* Start a unit. With wait_ready, a oneshot is waited for and a notify unit is
+ * waited for READY=1 before returning. */
 int supervise_start(struct service_table *table, struct service *svc,
-                    int wait_oneshot);
+                    int wait_ready);
 
 /* Start a unit by index, first starting its required units recursively. */
 int supervise_start_unit(struct service_table *table, int index,
@@ -40,5 +41,13 @@ void supervise_timers(struct service_table *table, int shutting_down);
 
 /* True when the unit completed successfully or is running (for requires). */
 int supervise_satisfies(const struct service *svc);
+
+/* Read a readiness message from a notify unit's socket; sets it RUNNING on READY=1.
+ * Returns 1 when the unit became ready, 0 otherwise. */
+int supervise_notify_event(struct service *svc);
+
+/* Stop every active unit that requires NAME (transitively and deepest first) and
+ * mark it failed. Used when a required unit fails after starting. */
+void supervise_fail_dependents(struct service_table *table, const char *name);
 
 #endif

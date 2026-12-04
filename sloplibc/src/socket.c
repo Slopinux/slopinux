@@ -84,6 +84,13 @@ int setsockopt(int sockfd, int level, int option, const void *value,
                                      (long)option, (long)value, (long)length));
 }
 
+int getsockopt(int sockfd, int level, int option, void *value, socklen_t *len)
+{
+    return (int)result(slop_syscall5(SLOP_SYS_getsockopt, (long)sockfd,
+                                     (long)level, (long)option, (long)value,
+                                     (long)len));
+}
+
 ssize_t recvmsg(int sockfd, struct msghdr *message, int flags)
 {
     return (ssize_t)result(slop_syscall3(SLOP_SYS_recvmsg, (long)sockfd,
