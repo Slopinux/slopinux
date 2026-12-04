@@ -1,6 +1,14 @@
 //! Clocks and sleeping (clock_gettime(2), nanosleep(2); D-016). Calendar time, time
 //! zones and formatting live in the submodules.
 
+mod calendar;
+mod strftime;
+mod tz;
+
+pub use self::calendar::{gmtime, timegm, Tm, ZoneName};
+pub use self::strftime::{strftime, strftime_append};
+pub use self::tz::{daylight, localtime, mktime, timezone, tzname, tzset};
+
 use crate::arch::{syscall2, SYS_CLOCK_GETTIME, SYS_NANOSLEEP};
 use crate::errno::{check, Errno, Result};
 
