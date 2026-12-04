@@ -1605,6 +1605,13 @@ printf b >&3; printf '|%s|' "$?"; exec >out; printf c; exec >&2 2>/dev/null; cat
         # Through `command`, a redirection error does not end the shell.
         self.command("command exec <missing; printf '%s' \"$?\"", output=b"1",
                      diagnostic=b"redirect fd 0 (missing)")
+        # Regression (PR #31 review): when a later redirection fails, the earlier
+        # ones are undone, so the shell keeps its stdout.
+        self.command("command exec 1>&- 2>/dev/null/review; printf 'after %s' \"$?\"",
+                     output=b"after 1", diagnostic=b"redirect fd 2 (/dev/null/review)")
+        session = self.terminal()
+        session.run(b"exec 1>&- 2>/dev/null/review")
+        self.assertIn(b"still here", session.run(b"printf 'still here'"))
         # A failed exec in a pipeline stage ends only that stage.
         self.command("exec nosuch | cat; printf '%s' \"$?\"", output=b"0",
                      diagnostic=b"nosuch")
@@ -1736,6 +1743,10 @@ END' >out; cat out; eval "exit 4"; printf no""",
 . ./ret; printf '%s|%s|' "$?" "$r"; false; . ./empty; printf '%s|' "$?"
 . ./inner; . ./nested; PATH="$PATH:{self.work}/lib" . funcs.sl""", "name", "p",
                      status=1, output=b"1|p|1|loaded|hi you|7|1|0|f 3|nested 7|1|p|")
+        # Regression (PR #32 review): the file's first command sees the caller's $?.
+        (self.work / "status").write_bytes(b"printf '%s|' \"$?\"\n")
+        self.command(". ./status; false; . ./status; false; . ./empty; printf '%s' \"$?\"",
+                     output=b"0|1|0")
         # `return` in a . file inside a function ends only the file.
         self.command("""f() { . ./ret; printf 'in f %s|' "$?"; return 2; }; f; printf '%s' "$?" """,
                      output=b"in f 7|2")
