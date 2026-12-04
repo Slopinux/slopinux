@@ -1354,3 +1354,34 @@ one and mark the old one `Superseded by D-NNN`.
     a command substitution that starts with a subshell needs a space: `$( (cmd) )`.
   - Nesting is limited to 200 levels of parentheses and operators, so a hostile
     expression cannot exhaust the stack.
+
+## D-039 — `read`, `umask` and `getopts` in Slopsh; Stage 5 #13 closes
+
+- **Date:** 2026-12-04 · **Status:** accepted (agent; Stage 5 #13, PR 6 of D-033;
+  the `read` splitting rule was approved by the owner on 2026-12-04).
+- **Problem:** these utilities change the shell itself, so they must be builtins.
+  `read` normally splits with `IFS`, which Slopsh does not have (D-027).
+- **Choices:**
+  - *`read [-r] [-d DELIM] NAME...`* splits at unprotected spaces, tabs and
+    newlines; each NAME but the last gets one field and the last gets the rest of
+    the line without trailing blanks (owner's choice). It reads one byte at a time
+    so a later command still sees the rest of its input, accepts lines up to 1 MiB,
+    drops NUL bytes, and in an interactive shell waits like the prompt, so Ctrl-C
+    cancels it (status 130). Status 1 at end of file, 2 on an error. `-d` is from
+    POSIX.1-2024; `-p` and the other bash options are not provided.
+  - *`umask [-S] [MASK]`* accepts octal masks up to 0777 and chmod-style symbolic
+    modes applied to the complement of the mask (`u=rwx,g=rx,o=`, `g+w`, `o=u`;
+    `s` and `t` have no mask bits); `-S` prints the symbolic form.
+  - *`getopts`* keeps its position inside grouped options (`-abc`) in shell
+    state tied to the OPTIND value it last set; setting OPTIND (to 1 or any other
+    value) starts over at that word. The shell sets `OPTIND=1` at start-up (XCU), so
+    `set` lists it.
+  - *Criterion 10:* `tests/slopsh/posix.sl` is installed as `/bin/slopsh-posix` in
+    the slopinit images; slopinit's self-test runs it through its `#!/bin/slopsh -eu`
+    line and compares one output line that covers `set --`, `shift`, `eval`, a
+    prefix assignment, `${x:-default}`, `$((...))` and the other #13 features. The
+    host suite runs the same script and expects the same line.
+- **Consequences:** every feature of Stage 5 #13 is implemented. What XCU lists and
+  Slopsh still lacks (backquotes, `<>`, descriptors above 9, `alias`, `kill`,
+  `type`, `pwd`, `echo` as builtins, `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`,
+  `-i`, `-s`) stays outside #13; the owner can add any of it later.

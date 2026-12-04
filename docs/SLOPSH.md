@@ -589,6 +589,47 @@ printf '%d MiB\n' $(( bytes >> 20 ))
 - `$((` always starts arithmetic; write `$( (cmd) )` for a command substitution
   that begins with a subshell. A missing `))` asks for more input.
 
+## `read`, `umask` and `getopts`
+
+Stage 5 #13, sixth part (D-033, D-039).
+
+```sh
+while read -r name size rest; do printf '%s is %s\n' "$name" "$size"; done <list
+umask 027
+while getopts vo: option; do
+    case $option in v) verbose=1 ;; o) output=$OPTARG ;; ?) exit 2 ;; esac
+done
+shift $((OPTIND - 1))
+```
+
+- **`read [-r] [-d DELIM] NAME...`** reads one line from standard input (up to
+  `DELIM`, a newline by default; `-d ''` stops at NUL) and assigns it. The line is
+  split at spaces, tabs and newlines (Slopsh has no `IFS`, D-027): each `NAME` but
+  the last gets one field; the last gets the rest of the line, with its own blanks
+  kept and trailing blanks removed; extra `NAME`s become empty. Without `-r`, a
+  backslash protects the next byte (`a\ b` is one field; with `-d :`, `\:` is a
+  plain `:`) and a backslash-newline is removed, joining the lines, also with `-d`.
+  NUL bytes are dropped, escaped or not. Status 0; 1 at end of
+  file (a partial last line is still assigned); 2 for a usage error, a read error,
+  a readonly `NAME` or a line over 1 MiB. `read` takes one byte at a time, so the
+  rest of the input stays for the next command. At the prompt, Ctrl-C cancels it
+  (status 130).
+- **`umask`** prints the file-mode creation mask as four octal digits; **`umask -S`**
+  as `u=rwx,g=rx,o=rx` (the permissions *kept*). **`umask MASK`** sets it from an
+  octal number up to `0777` or a chmod-style symbolic mode applied to the kept
+  permissions (`u=rwx,g=rx,o=`, `g+w`, `a-x`, `o=u`). An invalid mask is status 1,
+  a usage error 2. Children inherit the mask.
+- **`getopts OPTSTRING NAME [ARG...]`** parses options from `ARG...` or the
+  positional parameters, one per call: it sets `NAME` to the option letter and
+  `OPTARG` to its argument (letters followed by `:` in `OPTSTRING` take one, joined
+  `-ofile` or separate `-o file`), and `OPTIND` to the index of the next word.
+  Grouped options (`-ab`) work. At the end (`--`, a word not starting with `-`, or
+  no more words) it returns 1 with `NAME` set to `?`. An unknown option or a
+  missing argument sets `NAME` to `?` and prints a message; with a leading `:` in
+  `OPTSTRING` it prints nothing and sets `OPTARG` to the letter (and `NAME` to `:`
+  for a missing argument). Setting `OPTIND=1` starts over. `OPTIND` is 1 when the
+  shell starts. An invalid `OPTIND` or a usage error is status 2.
+
 ## POSIX conformance (XCU chapter 2)
 
 Slopsh claims no full POSIX conformance. The table lists the behaviours of the
@@ -655,6 +696,8 @@ reason.
 | 2.14 | `trap` actions, `''`, `-`, numeric reset, `EXIT`, listing that can be read back | `test_trap_runs_between_commands`, `test_trap_exit`, `test_trap_ignore_reset_and_listing`, `test_trap_errors` |
 | XCU utilities | `cd` (`-`, `HOME`, `OLDPWD`), `test`/`[` (argument-count rules), `true`, `false`, `wait`, `jobs`, `fg`, `bg` and job IDs | `test_cd`, `test_test_argument_counts`, `test_test_strings_and_integers`, `test_test_files`, `test_true_and_false`, `test_wait_errors`, `test_jobs_without_job_control`, `test_interactive_job_control` |
 | XCU utilities | `command` (skips functions, removes special builtin properties, `-p`, `-v`, `-V`) | `test_command`, `test_command_errors` |
+| XCU utilities | `read` (`-r`, `-d`, backslash escapes and continuation, the last name takes the rest), `umask` (octal, symbolic, `-S`), `getopts` (grouped options, arguments, silent mode, `OPTIND` reset) | `test_read`, `test_read_errors`, `test_umask`, `test_umask_errors`, `test_getopts`, `test_getopts_errors` |
+| — | All of the above together, run through a `#!/bin/slopsh -eu` line on the booted system | `test_posix_script`, *QEMU self-test* (`slopinit-selftest`) |
 
 ### Deviations from POSIX
 
@@ -668,15 +711,13 @@ Each is checked by `test_documented_deviations` unless another test is named.
 - **Expansion results are never patterns** (D-027, D-028, D-037): `$x` holding
   `*` is not globbed, matches literally in `case` and in `${y#$x}`; a word that
   `$@` turns into several arguments is not globbed. Same reason: text from variables and commands is data.
-- **Not implemented yet (planned as Stage 5 #13, D-032; outside the criteria agreed
-  on 2026-12-03):**
+- **Not implemented** (outside Stage 5 #13, which closed with D-039; not planned):
   backquotes (use `$(...)`); the redirection `<>`; descriptors above 9;
-  the utilities usually built in, such as `read`, `umask`, `getopts`,
-  `alias`, `kill`, `type`, `pwd` and `echo` (Slopbox provides `echo`, `kill` and
-  `printf` as programs); the variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`,
-  `ENV`; the invocation options `-i` and `-s`. Each gives a syntax error or
-  "not found" (127) rather than doing something else. Of these, #13 covers
-  `read`, `umask` and `getopts` (D-033).
+  the utilities usually built in, such as `alias`, `kill`, `type`, `pwd` and
+  `echo` (Slopbox provides `echo`, `kill`, `pwd` and `printf` as programs); the
+  variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`; the invocation options
+  `-i` and `-s`. Each gives a syntax error or "not found" (127) rather than doing
+  something else.
 - **A usage error in a special builtin other than `exit`** (for example
   `export bad-name=1`), or a failure such as `unset` of a readonly variable,
   `shift` past `$#` or a `.` file that is not found,
@@ -703,6 +744,8 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `++`, `--` (optional in XCU) and the comma operator are not supported; `$((`
   always starts arithmetic. `test_arithmetic_errors`,
   `test_arithmetic_in_other_contexts`.
+- **`read` without `IFS`** (D-039): fields are split at spaces, tabs and newlines
+  only; no `-p`, `-s`, `-n` or `-t` options. `test_read`.
 - **`.` takes one operand** (D-035): `. FILE ARG...` is a usage error; POSIX has
   no arguments for `.`. `test_dot_errors`.
 - **`command -v`** prints a program found through an empty `PATH` component as
@@ -1066,3 +1109,29 @@ The 2026-12-04 benchmark (host, warm median of 60): 139,992 bytes of ELF
 for the 4.25 MB `cat | wc`, 176–184 KiB RSS. Run back to back against the PR 3
 build, the 1,000-line script takes 1.23–1.28 ms against 1.18–1.19 ms: about 5%
 slower, from the extra per-character checks in the word walker (PR 4 and 5).
+
+### Stage 5 #13, PR 6: `read`, `umask`, `getopts` and the criterion-10 script (D-039)
+
+`slopsh/utilities.c` holds the three builtins. `read` reads byte by byte and, in an
+interactive shell, waits through the prompt's own routine (`sh_await_input`, now
+shared from `input.c`), so traps run and Ctrl-C cancels it. `tests/slopsh/posix.sl`
+is installed as `/bin/slopsh-posix` in the slopinit images and checked by
+`slopinit-selftest`; the host suite runs the same file. With this PR every feature
+of Stage 5 #13 is implemented, the POSIX table lists each with its tests, and the
+deviation list keeps only what lies outside #13.
+
+`make slopsh-test` has 137 host tests; the 7 new ones cover `read` (splitting,
+escapes, continuation, `-r`, `-d`, end of file, byte-by-byte input, NUL bytes,
+redirections and `local`) and its errors (usage, names, readonly, a closed fd,
+Ctrl-C at the prompt), `umask` (octal, symbolic `=`, `+`, `-` and copies, `-S`, the
+mode of a new file) and its errors, `getopts` (grouped options, joined and separate
+arguments, `--`, non-options, `OPTIND` reset, silent mode) and its errors, and the
+criterion-10 script. `make run-tests` runs that script in QEMU in all five slopinit
+images (PASS 2026-12-04). Deliberately broken builds and inputs (`read` ignoring
+backslashes; `getopts` losing its place in `-ab`; one changed word in the
+script) each failed the matching test, the last one in QEMU.
+
+The 2026-12-04 benchmark (host, warm median of 60, two runs): 144,488 bytes of ELF
+(+4,496), 0.119–0.127 ms startup, 0.249–0.256 ms for one Slopbox command,
+1.260–1.265 ms for the 1,000-line script, 7.9–8.0 ms for the 4.25 MB `cat | wc`,
+180 KiB RSS.

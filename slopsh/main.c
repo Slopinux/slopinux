@@ -23,6 +23,9 @@ int main(int argc, char **argv)
     int end_options = 0;
     int monitor = -1;                  /* -m or +m given: applied with job control */
 
+    /* XCU: OPTIND is 1 when the shell starts (before options such as -a apply). */
+    if (sh_setvar(&shell, "OPTIND", "1", 0) < 0)
+        return 1;
     if (argc > 1 && strcmp(argv[1], "--help") == 0) {
         usage(stdout);
         return 0;

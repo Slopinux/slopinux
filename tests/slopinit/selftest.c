@@ -450,6 +450,14 @@ static void test_slopsh(void)
               "[ -b /dev/console ]; printf %s $?; [ a -eq 1 ] 2>/dev/null; printf %s $?",
               output, sizeof output) == 0 && strcmp(output, "ok12") == 0,
           "Slopsh true, false, test and [ on the booted system");
+    /* Stage 5 acceptance criterion 10: set --, shift, eval, a prefix assignment,
+     * ${x:-default} and $((...)), with the other #13 features, via a #! line. */
+    check(run("/bin/slopsh-posix", NULL, NULL, output, sizeof output) == 0 &&
+              strcmp(output, "2:two words|eval:three|GREETING=prefix|default:5|set-once|"
+                             "name.tar.gz:/archive/name|2|/home/slop/bin|command|0027|"
+                             "first+rest of line|a|bvalue|dot-missing|dot|set-eu|\n") == 0,
+          "Slopsh POSIX script: set --, shift, eval, prefix assignment, ${:-}, $((...)), "
+          "readonly, command, umask, read, getopts, ., set -eu from #!");
 }
 
 static void test_nolog(void)

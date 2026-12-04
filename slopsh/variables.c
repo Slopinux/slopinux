@@ -121,6 +121,8 @@ int sh_setvar(struct sh_state *shell, const char *name, const char *value, int e
 {
     if (sh_is_readonly(shell, name))
         return sh_readonly_error(name);
+    if (strcmp(name, "OPTIND") == 0)
+        sh_getopts_reset();
     return set_variable(shell, name, value, exported || sh_option(SH_OPT_ALLEXPORT));
 }
 
@@ -128,6 +130,8 @@ int sh_unsetvar(struct sh_state *shell, const char *name)
 {
     if (sh_is_readonly(shell, name))
         return sh_readonly_error(name);
+    if (strcmp(name, "OPTIND") == 0)
+        sh_getopts_reset();
     return unset_variable(shell, name);
 }
 

@@ -213,6 +213,16 @@ struct sh_input {
     size_t length;
 };
 int sh_run_input(struct sh_input *input, struct sh_state *shell);
+/* An interactive shell waiting for fd 0: runs traps, reports jobs with `set -b`.
+ * 1 when input is ready, 0 if a trap ran `exit`, or SH_INPUT_INTERRUPTED (Ctrl-C). */
+enum { SH_INPUT_INTERRUPTED = -2 };
+int sh_await_input(struct sh_state *shell, const char *prompt);
+
+/* `read`, `umask` and `getopts` (utilities.c) */
+int sh_read(struct sh_state *shell, char **argv);
+int sh_umask(char **argv);
+int sh_getopts(struct sh_state *shell, char **argv);
+void sh_getopts_reset(void);           /* OPTIND was assigned */
 
 /* `set`, `shift`, `eval`, `.` and `times` (script.c) */
 int sh_set(struct sh_state *shell, char **argv);
