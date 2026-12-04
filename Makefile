@@ -464,7 +464,8 @@ check: check-build
 	@echo "check: PASS"
 
 check-env:
-	@CC="$(CC)" RUSTC="$(RUSTC)" PYTHON="$(PYTHON)" scripts/check-env.sh
+	@CC="$(CC)" RUSTC="$(RUSTC)" CLIPPY="$(CLIPPY)" PYTHON="$(PYTHON)" KERNEL="$(KERNEL)" \
+	    scripts/check-env.sh
 
 clean:
 	rm -rf $(BUILD)
