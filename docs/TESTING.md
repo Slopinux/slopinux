@@ -17,7 +17,7 @@ than the real output.
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
 | **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
 | **Memory safety** | Bounds/overflow tests; UBSan/ASan-style builds where possible without host runtimes (e.g. `-fsanitize=undefined -fsanitize-trap`), sloplibc malloc debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
-| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), shell parser, config parser, `.slpkg` archives, network replies | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 7 (packages) |
+| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), shell parser, config parser, `.slpkg` archives, network replies | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 8 (packages) |
 | **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 8 |
 
 Fuzzing and sanitizer harnesses are build-time tools and may use existing software; they must

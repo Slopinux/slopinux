@@ -326,3 +326,13 @@ Moved out of Stage 5 by the owner on 2026-12-03 (D-026, where it is called Stage
 renumbered by D-032). The phase numbers are kept so SLOPSH.md references stay valid.
 Acceptance criteria are written with the owner before this stage starts. It may be
 started before Stage 10 if the owner decides so.
+
+3. **Modern scripting:** local typed values, arrays and maps, functions and
+   control flow, structured errors, argv-based process API and the small native
+   filesystem, process, system and JSON library.
+4. **Structured pipelines:** separate `|>` grammar, compact values, filters,
+   projection, sorting, limits, deduplication, counting and formatting;
+   explicit JSON conversion at the boundary with Unix streams.
+6. **Slopbox interoperability and performance:** opt-in structured output for
+   commands with a documented need, integration tests, and text/structured
+   pipeline benchmarks. Preserve the existing Slopbox command-line interface.
