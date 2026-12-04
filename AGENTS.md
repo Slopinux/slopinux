@@ -1,5 +1,9 @@
 # AGENTS.md — rules for every AI agent working on Slopinux
 
+> **Experimental branch, not approved.** This is the unmerged Rust rewrite of PR #46,
+> kept for reference. D-047 and the Rust rules in this branch's AGENTS.md were never
+> accepted by the owner; `main` is the project. Do not base work on this branch.
+
 Slopinux is a Linux distribution whose entire userspace is written from scratch by AI.
 The Linux kernel is the only pre-existing component allowed in the running system.
 No glibc, no musl, no BusyBox, no GNU coreutils, no existing shell, init or package manager.

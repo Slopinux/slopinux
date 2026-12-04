@@ -4,6 +4,10 @@
 
 # Slopinux
 
+> **Experimental branch, not approved.** This is the unmerged Rust rewrite of PR #46,
+> kept for reference. D-047 and the Rust rules in this branch's AGENTS.md were never
+> accepted by the owner; `main` is the project. Do not base work on this branch.
+
 An experimental Linux distribution whose entire userspace is written from scratch by AI.
 
 The Linux kernel is the only pre-existing piece of the running system. Everything above it —

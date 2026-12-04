@@ -1507,9 +1507,11 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-047 — The runtime is rewritten in Rust; sloplibc becomes a Rust library
 
-- **Date:** 2026-12-04 · **Status:** accepted (owner: "rewrite everything in Rust"; the
-  owner chose the scope, the runtime and its test programs, and a container for hosts
-  that are not x86_64 Linux). Supersedes D-003 and D-009, the C-specific parts of D-005
+- **Date:** 2026-12-04 · **Status:** NOT ACCEPTED. Experimental, kept on the branch
+  `experiments/rust-rewrite` only (PR #46, closed unmerged). The owner did not approve
+  this rewrite: the quote "rewrite everything in Rust" is the title of issue #47, opened
+  by the PR's author. `main` stays C (D-003, AGENTS.md §4). Everything below describes
+  this branch and would supersede D-003 and D-009, the C-specific parts of D-005
   and D-017, the UBSan shells of D-041, and the C interfaces described in D-013 to
   D-016 and D-018 (their behaviour is kept unless listed under *Deliberate differences*
   below). D-040 to D-043 were implemented in C on `main` while this work was in
