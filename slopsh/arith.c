@@ -207,6 +207,20 @@ static int unary(struct arith *a, long *value, int skip)
     if (!is(op, "+") && !is(op, "-") && !is(op, "~") && !is(op, "!"))
         return primary(a, value, skip);
     a->p++;
+    if (*op == '-') {
+        /* -9223372036854775808, as $((x)) prints LONG_MIN and $(($x)) reads it
+         * back: the constant itself is one past LONG_MAX (PR #35 review). */
+        blanks(a);
+        const char *start = a->p;
+        unsigned long total;
+        if (sh_xp_digit(*a->p) &&
+            magnitude(&a->p, (unsigned long)LONG_MAX + 1UL, &total) == 0 &&
+            total == (unsigned long)LONG_MAX + 1UL) {
+            *value = skip ? 0 : LONG_MIN;
+            return 0;
+        }
+        a->p = start;
+    }
     if (++a->depth > ARITH_DEPTH_MAX)
         return fail(a, "expression nested too deeply");
     if (unary(a, value, skip) < 0)
