@@ -87,6 +87,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/stdio.o \
                         $(OBJ)/sloplibc/src/strftime.o \
                         $(OBJ)/sloplibc/src/sysinfo.o \
+                        $(OBJ)/sloplibc/src/termios.o \
                         $(OBJ)/sloplibc/src/string.o \
                         $(OBJ)/sloplibc/src/time.o \
                         $(OBJ)/sloplibc/src/tz.o \

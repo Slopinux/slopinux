@@ -5,8 +5,8 @@
 
 /*
  * Signals and the kernel signal mask (signal(7), sigprocmask(2)). Slopinux components
- * that need events use signalfd(2) and poll(2) instead of asynchronous handlers; this
- * header deliberately has no sigaction().
+ * that need events use signalfd(2) and poll(2) instead of asynchronous handlers, so
+ * sigaction() only sets or reads the dispositions SIG_DFL and SIG_IGN (D-030).
  */
 
 typedef struct {
@@ -61,6 +61,21 @@ int sigismember(const sigset_t *set, int signum);
 
 /* Change the calling process's signal mask. Returns 0, or -1 with errno set. */
 int sigprocmask(int how, const sigset_t *set, sigset_t *oldset);
+
+/*
+ * Signal dispositions (sigaction(2)). Only sa_handler SIG_DFL or SIG_IGN with an empty
+ * sa_flags can be installed; a function handler is refused with EINVAL because
+ * Slopinux has no asynchronous handlers (use signalfd). sa_mask is ignored for
+ * SIG_DFL/SIG_IGN. `act` may be NULL to read the current disposition into `oldact`.
+ * Returns 0, or -1 with errno set (EINVAL also for SIGKILL/SIGSTOP or a bad number).
+ */
+struct sigaction {
+    void (*sa_handler)(int);
+    sigset_t sa_mask;
+    int sa_flags;
+};
+
+int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact);
 
 /* Send `sig` to a process or process group (kill(2)). */
 int kill(pid_t pid, int sig);
