@@ -82,6 +82,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/process.o \
+                        $(OBJ)/sloplibc/src/random.o \
                         $(OBJ)/sloplibc/src/signal.o \
                         $(OBJ)/sloplibc/src/socket.o \
                         $(OBJ)/sloplibc/src/startup.o \

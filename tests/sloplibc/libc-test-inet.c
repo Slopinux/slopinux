@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -536,8 +537,35 @@ out:
         (void)close(sb);
 }
 
+/* getrandom(2): the resolver's query IDs and DHCP transaction IDs come from it. */
+static void test_getrandom(void)
+{
+    unsigned char a[32];
+    unsigned char b[32];
+    unsigned char c[8];
+    ssize_t n;
+
+    memset(a, 0, sizeof a);
+    memset(b, 0, sizeof b);
+    expect(getrandom(a, sizeof a, 0) == (ssize_t)sizeof a, "getrandom fills 32 bytes");
+    expect(getrandom(b, sizeof b, 0) == (ssize_t)sizeof b, "getrandom fills 32 more bytes");
+    expect(memcmp(a, b, sizeof a) != 0, "two getrandom results differ");
+    expect(getrandom(a, 0, 0) == 0, "getrandom of 0 bytes returns 0");
+    errno = 0;
+    n = getrandom(c, sizeof c, GRND_NONBLOCK);
+    expect(n == (ssize_t)sizeof c || (n == -1 && errno == EAGAIN),
+           "getrandom with GRND_NONBLOCK fills the buffer or fails with EAGAIN");
+    errno = 0;
+    expect(getrandom(c, sizeof c, 0x100) == -1 && errno == EINVAL,
+           "getrandom with an unknown flag fails with EINVAL");
+    errno = 0;
+    expect(getrandom(NULL, 4, 0) == -1 && errno == EFAULT,
+           "getrandom into a NULL buffer fails with EFAULT");
+}
+
 void test_inet(void)
 {
+    test_getrandom();
     test_byte_order();
     test_pton4();
     test_pton6();
