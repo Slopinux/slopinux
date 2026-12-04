@@ -59,9 +59,10 @@ dependency order),
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
 - Stage 6 adds `tests/sloplibc/libc-test-userdb.c` (the `/etc/passwd`, `/etc/group` and
-  `/etc/shadow` parsers on files under `build/`, never the host's `/etc`), the identity
-  and privilege syscalls, a generated userdb fuzz suite, a shared-config parser fuzz
-  suite and a journal-record fuzz suite. The PBKDF2/SHA-256/HMAC code from Stage 6 #5a
+  `/etc/shadow` parsers on files under `build/`, never the host's `/etc`); #2a is
+  implemented in 2026-12-04 and runs in all four host builds and in QEMU. The identity
+  and privilege syscalls (#2b), a generated userdb fuzz suite, a shared-config parser
+  fuzz suite and a journal-record fuzz suite follow. The PBKDF2/SHA-256/HMAC code from Stage 6 #5a
   is checked against FIPS 180-4/NIST CAVP, RFC 4231 and NIST CAVP PBKDF2-HMAC-SHA256
   vectors before login uses it. `make run-test-stage6-system` is the planned two-boot
   integration suite (two users, per-user service, persistent journal, `id`/`whoami`);
