@@ -64,6 +64,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/exit.o \
                         $(OBJ)/sloplibc/src/fcntl.o \
                         $(OBJ)/sloplibc/src/fs.o \
+                        $(OBJ)/sloplibc/src/inet.o \
                         $(OBJ)/sloplibc/src/intmath.o \
                         $(OBJ)/sloplibc/src/klog.o \
                         $(OBJ)/sloplibc/src/math.o \
@@ -76,6 +77,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/math-root.o \
                         $(OBJ)/sloplibc/src/math-scale.o \
                         $(OBJ)/sloplibc/src/math-trig.o \
+                        $(OBJ)/sloplibc/src/netif.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/process.o \
@@ -177,7 +179,8 @@ SLOPINIT_SERVICE_AUDIT := $(BUILD)/.audit-slopinit-test-service
 LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
                    tests/sloplibc/libc-test-env.c tests/sloplibc/libc-test-file.c \
                    tests/sloplibc/libc-test-float.c tests/sloplibc/libc-test-fs.c \
-                   tests/sloplibc/libc-test-math.c tests/sloplibc/libc-test-mtrans.c \
+                   tests/sloplibc/libc-test-inet.c tests/sloplibc/libc-test-math.c \
+                   tests/sloplibc/libc-test-mtrans.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \

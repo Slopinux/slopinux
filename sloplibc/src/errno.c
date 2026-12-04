@@ -14,6 +14,7 @@ char *strerror(int error)
     case ESRCH: return "No such process";
     case EINTR: return "Interrupted system call";
     case EIO: return "Input/output error";
+    case ENXIO: return "No such device or address";
     case E2BIG: return "Argument list too long";
     case ENOEXEC: return "Exec format error";
     case EBADF: return "Bad file descriptor";
@@ -39,12 +40,29 @@ char *strerror(int error)
     case ENOSYS: return "Function not implemented";
     case ENOTEMPTY: return "Directory not empty";
     case ELOOP: return "Too many levels of symbolic links";
+    case EPROTO: return "Protocol error";
+    case EBADMSG: return "Bad message";
     case EOVERFLOW: return "Value too large for defined data type";
     case ENOTSOCK: return "Socket operation on non-socket";
+    case EMSGSIZE: return "Message too long";
+    case EPROTOTYPE: return "Protocol wrong type for socket";
+    case ENOPROTOOPT: return "Protocol not available";
+    case EPROTONOSUPPORT: return "Protocol not supported";
+    case EOPNOTSUPP: return "Operation not supported";
     case EAFNOSUPPORT: return "Address family not supported";
     case EADDRINUSE: return "Address already in use";
+    case EADDRNOTAVAIL: return "Cannot assign requested address";
+    case ENETDOWN: return "Network is down";
+    case ENETUNREACH: return "Network is unreachable";
+    case ECONNABORTED: return "Software caused connection abort";
+    case ECONNRESET: return "Connection reset by peer";
+    case ENOBUFS: return "No buffer space available";
+    case EISCONN: return "Transport endpoint is already connected";
+    case ENOTCONN: return "Transport endpoint is not connected";
     case ETIMEDOUT: return "Connection timed out";
     case ECONNREFUSED: return "Connection refused";
+    case EHOSTUNREACH: return "No route to host";
+    case EALREADY: return "Operation already in progress";
     case EINPROGRESS: return "Operation now in progress";
     default:
         {
