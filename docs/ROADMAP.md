@@ -198,7 +198,8 @@ The native shell grows in reviewable phases; each phase includes tests and an
 implementation report before the next phase. See [the language and phase report](SLOPSH.md).
 On 2026-12-03 the owner set the scope of this stage to Phases 1, 2 and 5 below: a
 complete Unix shell with interactive editing. Phases 3, 4 and 6 (typed scripting and
-structured pipelines) move to [Stage 10](#stage-10--structured-slopsh) (D-026).
+structured pipelines) move to [Stage 11](#stage-11--structured-slopsh) (D-026; Stage 10
+before D-032 renumbered the stages).
 
 1. **Minimal shell:** audited executable, prompt, lexer and command-list parser,
    argument quoting and expansion, environment, streams, status and shebangs.
@@ -229,6 +230,7 @@ one item and is never reused or renumbered.
 | 10 | UBSan trap build and bounded generated-input tests of the lexer and parser | open |
 | 11 | `make run` boots to a Slopsh prompt; the QEMU console session covers the criteria below | open |
 | 12 | `true`, `false` and `test`/`[` as Slopsh builtins (owner decision 2026-12-04, D-029) | done 2026-12-04 |
+| 13 | Missing POSIX shell features found by #7 (owner decision 2026-12-04, D-032): prefix assignments (`x=1 cmd`), the special builtins `set`, `shift`, `eval`, `exec`, `.`, `readonly`, `times`, `${...}` parameter operators, arithmetic `$((...))`, tilde expansion, and the utilities `read`, `command`, `umask`, `getopts` as builtins | open; next item |
 
 Acceptance criteria (agreed with the owner 2026-12-03):
 
@@ -272,31 +274,58 @@ Acceptance criteria (agreed with the owner 2026-12-03):
 8. `make slopsh-bench` reports startup, a 1,000-line script and a text pipeline, and each
    phase's implementation report in SLOPSH.md records the results.
 9. `make check` and `make run-tests` pass, and the evidence is recorded in STATUS.md.
+10. (Added by the owner 2026-12-04, D-032.) Every feature of work item 13 is
+    implemented, documented in `docs/SLOPSH.md` with success and error-path tests
+    (criterion 2), moved from the deviation list into the POSIX table (criterion 4),
+    and the QEMU self-test runs a script that uses `set --`, `shift`, `eval`, a
+    prefix assignment, `${x:-default}` and `$((...))`.
 
 ## Stage 6 — System management
 
 Users, groups, permissions, login, logging (sloplog), configuration, service management.
 
-## Stage 7 — sloppkg and slopcrypto
+## Stage 7 — Stabilisation: bugs and known issues
+
+Added by the owner on 2026-12-04 (D-032). A stage for fixing, not for new features:
+bugs and known issues collected in STATUS.md (*Known issues* and review findings),
+in every component built so far, are fixed before packaging and networking build on
+them.
+
+Proposed acceptance criteria (written 2026-12-04; to be confirmed with the owner
+before the stage starts, per the rule at the top of this file):
+
+1. Every entry in STATUS.md *Known issues* at the start of the stage, and every
+   bug recorded during it, is either fixed or kept with a DECISIONS.md entry saying
+   why, which the owner accepts.
+2. Every fixed bug has a regression test that failed before the fix and passes
+   after it, run by `make check` or `make run-tests`.
+3. No new features or commands, except what a fix needs; each such addition is
+   recorded in DECISIONS.md.
+4. `make analyze` has no open findings; the ELF audit, `repro-check`, the UBSan trap
+   builds and the generated-input (fuzz) tests pass.
+5. `make check` and `make run-tests` pass, and the evidence is recorded in STATUS.md.
+
+## Stage 8 — sloppkg and slopcrypto
 
 `.slpkg` format, package builder, install/remove, dependency resolution, manifests and file
 ownership, hashing and signature verification.
 
-## Stage 8 — Networking
+## Stage 9 — Networking
 
 slopnet: interfaces, addresses, routes via netlink, DNS resolver, diagnostics.
 
-## Stage 9 — Complete distribution
+## Stage 10 — Complete distribution
 
 Disk image and ISO via `make image` / `make iso` (existing bootloader allowed), installer,
 release docs, install testing, first stable release. Real x86_64 hardware is a long-term goal
 after this.
 
-## Stage 10 — Structured Slopsh
+## Stage 11 — Structured Slopsh
 
-Moved out of Stage 5 by the owner on 2026-12-03 (D-026). The phase numbers are kept so
-SLOPSH.md references stay valid. Acceptance criteria are written with the owner before
-this stage starts. It may be started before Stage 9 if the owner decides so.
+Moved out of Stage 5 by the owner on 2026-12-03 (D-026, where it is called Stage 10;
+renumbered by D-032). The phase numbers are kept so SLOPSH.md references stay valid.
+Acceptance criteria are written with the owner before this stage starts. It may be
+started before Stage 10 if the owner decides so.
 
 3. **Modern scripting:** local typed values, arrays and maps, functions and
    control flow, structured errors, argv-based process API and the small native

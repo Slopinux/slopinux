@@ -23,9 +23,9 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
 
 ## 2. Boot flow
 
-- **Stages 1–8 (development):** QEMU loads the kernel directly (`-kernel`, `-initrd`),
+- **Stages 1–9 (development):** QEMU loads the kernel directly (`-kernel`, `-initrd`),
   kernel unpacks the initramfs, runs `/init` (slopinit). Serial console on `ttyS0`.
-- **Stage 9:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —
+- **Stage 10:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —
   to be decided), root filesystem on disk, initramfs optional.
 
 Sequence: firmware → bootloader → kernel → `/init` (PID 1, slopinit) → mount `/proc` `/sys`
@@ -187,7 +187,7 @@ Common conventions every component follows. Expanded as components appear.
   request (`LIST`, `STATUS NAME`, `START NAME`, `STOP NAME`, `RESTART NAME`,
   `ENABLE NAME`, `DISABLE NAME`, `POWEROFF`, `REBOOT`); the response is `OK` plus a body
   ending in `END`, or `ERR message`. `slopctl` is the client.
-- **Packages:** defined in Stage 7.
+- **Packages:** defined in Stage 8.
 
 ## 7. Filesystem layout (target)
 
@@ -306,7 +306,7 @@ compares every runtime/test binary and all nine initramfs archives byte for byte
   `/run/slop/logq.sock` are created mode 0600 under `/run/slop` (0755). The enabled-unit
   symlink is validated to point at `../available/<name>.conf`; a wrong target is reported
   and does not enable the unit. Unit files are trusted root-owned input for now; the
-  package manager will own them in Stage 7.
+  package manager will own them in Stage 8.
 - **Packages:** sloppkg refuses unsigned or badly signed packages by default; signature is
   checked before any file is extracted; paths in archives are validated (no `..`, absolute
   paths or symlink escapes).

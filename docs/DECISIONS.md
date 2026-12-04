@@ -1135,3 +1135,25 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** the expansion keeps one contiguous buffer with `'\0'` field
   boundaries, so no extra allocation. The POSIX table in SLOPSH.md lists the
   remaining deviations with their reasons (acceptance criterion 4).
+
+## D-032 — Missing POSIX features join Stage 5; a stabilisation stage before packaging
+
+- **Date:** 2026-12-04 · **Status:** decided by the owner.
+- **Problem:** The POSIX table of Stage 5 #7 showed that Slopsh lacks features
+  ordinary scripts use (prefix assignments, `set`, `shift`, `eval`, `exec`, `.`,
+  `readonly`, `${...}` operators, `$((...))`, tilde expansion, `read`), outside the
+  Stage 5 criteria agreed on 2026-12-03. Bugs and known issues also accumulate in
+  STATUS.md with no stage that is responsible for them.
+- **Choice (owner):**
+  - Stage 5 gains work item **#13** for these features, done next, and acceptance
+    criterion 10 in ROADMAP.md, so Stage 5 is not complete without them.
+  - A new **Stage 7 — Stabilisation** is dedicated to fixing bugs and known issues,
+    between System management and packaging. Its proposed criteria are in
+    ROADMAP.md and are confirmed with the owner before the stage starts.
+  - The later stages move up by one: sloppkg and slopcrypto 7 → 8, Networking
+    8 → 9, Complete distribution 9 → 10, Structured Slopsh 10 → 11. Earlier
+    DECISIONS.md entries keep the numbers they were written with (D-026 says
+    Stage 10 for Structured Slopsh, now Stage 11); current docs use the new ones.
+- **Consequences:** the first PR of #13 needs a plan for splitting the features
+  into reviewable pieces. A bug that blocks the work at hand is still fixed in that
+  work; Stage 7 is for the rest.
