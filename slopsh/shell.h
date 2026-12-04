@@ -217,6 +217,9 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell);
  * 1 when input is ready, 0 if a trap ran `exit`, or SH_INPUT_INTERRUPTED (Ctrl-C). */
 enum { SH_INPUT_INTERRUPTED = -2 };
 int sh_await_input(struct sh_state *shell, const char *prompt);
+enum { SH_PROMPT_SIGNAL = 2 };
+int sh_poll_prompt(void);
+int sh_prompt_signal(struct sh_state *shell, unsigned long received);
 
 /* `read`, `umask` and `getopts` (utilities.c) */
 int sh_read(struct sh_state *shell, char **argv);

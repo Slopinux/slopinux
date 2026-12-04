@@ -18,11 +18,59 @@ build/bin/slopsh
 ```
 
 With no arguments, Slopsh reads stdin. It shows `slopsh$ ` on stderr if both
-stdin and stderr are terminals. Terminal line editing in this phase is provided
-by the kernel's canonical mode. There are no startup files. Use `--` before a
+stdin and stderr are terminals. The interactive editor is described below.
+There are no startup files. Use `--` before a
 script name beginning with `-`. With a script file, `$0` is that file name and
 the remaining arguments start at `$1`. For `-c COMMAND [NAME [ARG ...]]`,
 `NAME` replaces `$0` and `ARG` starts at `$1`.
+
+## Interactive editing and history
+
+The editor runs on a foreground controlling terminal when `TERM` is set and is
+other than `dumb`. With `TERM=dumb` or `TERM` unset, Slopsh uses the existing
+terminal line discipline and emits no editor escapes. Scripts and pipe input do
+not use the editor or load history.
+
+| Key | Action |
+|---|---|
+| Left / Right, Ctrl-B / Ctrl-F | Move one byte; at a line boundary, cross to the adjacent line. |
+| Home / End, Ctrl-A / Ctrl-E | Move to the start / end of the current physical line. |
+| Backspace / Delete, Ctrl-D | Delete before / at the cursor. Ctrl-D on an empty prompt signals EOF. |
+| Ctrl-U / Ctrl-K | Delete to the start / end of the current physical line. |
+| Up / Down | Move between physical lines; at the top / bottom, recall older / newer history. |
+| Ctrl-P / Ctrl-N | Recall older / newer history directly. Down past the newest entry restores the draft and cursor. |
+| Ctrl-R | Search history backwards by substring as you type. Repeat Ctrl-R for an older match; Enter copies the match into the editor; Ctrl-G or Escape cancels the search. |
+| Tab | Complete at the end of a word. Ctrl-V then Tab inserts a literal tab. |
+| Enter | Submit the whole buffer. If the parser needs more input, it appends a newline and opens the `> ` prompt. |
+| Ctrl-C | Discard the whole draft and return to the prompt with status 130. |
+
+Use Up or Left at `> ` to revise an earlier line before the command runs. The
+editor displays the current physical line in a horizontally scrolling row; an
+earlier line is labelled with its number. Editing is byte-oriented: tabs and
+other non-ASCII-printable bytes are shown as `\xNN`, and movement and deletion
+operate on individual bytes. Limits are 16 KiB per physical line and 64 KiB per
+command. An oversized submission is discarded. `set -v` prints the edited
+command when it is submitted in full.
+
+Tab searches executable regular files on `PATH` in simple command positions
+(including after `|`), and files or directories for arguments, redirections
+and explicit paths. A unique match can add a space or a directory slash;
+multiple matches extend only to their common prefix. If there is no extension,
+the editor rings the bell. Literal and backslash-escaped prefixes are supported;
+there is no completion inside quotes, expansions or here-documents. Hidden
+names are offered only after a leading dot. Inserted shell metacharacters are
+escaped so a completion stays one word.
+
+History keeps the latest 100 commands in memory. An entire multiline command
+is one entry; empty submissions and consecutive duplicates are skipped.
+`set -o nolog` disables recording while the option is on. At startup Slopsh
+uses the absolute `HOME` path for `$HOME/.slopsh_history` if the directory is
+owned by the current user and is not group- or world-writable. The file is a
+NUL-delimited snapshot of at most 100 entries and 256 KiB. Slopsh reads only
+private, singly linked regular files with mode `0600` and the current user's
+ownership. A private `.slopsh_history.lock` serializes writes from different
+sessions; each save merges with the latest snapshot and evicts the oldest
+entries first. If persistence is unavailable, the session history still works.
 
 ## Syntax and execution
 
@@ -510,7 +558,7 @@ or name is a usage error (status 2; at startup, before anything runs).
 | `-v` | `verbose` | Each input line is written to stderr as it is read. |
 | `-x` | `xtrace` | Before each simple command runs, `PS4` (default `+ `) then its assignments and words are written to stderr, quoted where needed. |
 | — | `ignoreeof` | An interactive shell does not leave on end-of-file (Ctrl-D) and says to use `exit`; the tenth in a row leaves. |
-| — | `nolog` | Accepted; no effect (there is no history yet). |
+| — | `nolog` | Do not record commands in interactive history while this option is on. |
 | — | `pipefail` | A pipeline's status is that of the last stage that failed, or 0. |
 | — | `vi` | Not implemented yet (Stage 5 #8, the line editor): `set -o vi` is a usage error; `set +o vi` is accepted. |
 
@@ -728,8 +776,8 @@ Each is checked by `test_documented_deviations` unless another test is named.
   an error, because Slopsh has no exported-but-unset variables; a readonly mark
   set on a `local` variable or a prefix assignment ends with it.
   `test_readonly`, `test_readonly_errors`.
-- **Shell options** (D-036): `set -o vi` is refused until the line editor
-  (Stage 5 #8); `-h` and `nolog` are accepted without effect; `PS4` is written
+- **Shell options** (D-036, D-040): `set -o vi` is refused (the editor has no
+  vi bindings); `-h` is accepted without effect; `PS4` is written
   without expansion; `set -b` reports at once only while the shell waits at the
   prompt; `ignoreeof` gives up after ten end-of-files in a row; `$-` has no `c`
   or `s`. With `set -u`, an unset parameter in a program's own redirections,
@@ -1135,3 +1183,20 @@ The 2026-12-04 benchmark (host, warm median of 60, two runs): 144,488 bytes of E
 (+4,496), 0.119–0.127 ms startup, 0.249–0.256 ms for one Slopbox command,
 1.260–1.265 ms for the 1,000-line script, 7.9–8.0 ms for the 4.25 MB `cat | wc`,
 180 KiB RSS.
+
+### Phase 5 increment: editing, history and completion (Stage 5 #8, D-040)
+
+`slopsh/editor.c` edits a whole parser-bounded draft at the interactive prompt.
+`slopsh/history.c` stores and merges private history snapshots, and
+`slopsh/complete.c` completes literal command and path prefixes. The
+[editing reference](#interactive-editing-and-history) lists the keys and limits.
+The host suite exercises edits in older physical lines, Ctrl-C and status 130,
+literal tabs, reverse search and cancellation, restoring drafts, history
+permissions, unsafe files, simultaneous writes and eviction, terminal mode
+restoration during traps and at exit, an oversized recalled line, command/path
+completion and the dumb/nonterminal fallback. The QEMU serial test recalls and
+runs a command with Up, alongside the existing multiline and job-control cases.
+
+The 2026-12-04 host benchmark (warm median of 60): 162,072-byte ELF, 0.206 ms
+startup, 0.416 ms for one Slopbox command, 2.417 ms for the 1,000-line script,
+12.757 ms for the 4.25 MB `cat | wc` pipeline, and 204 KiB RSS.

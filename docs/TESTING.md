@@ -81,7 +81,10 @@ dependency order),
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
-  ordered fd redirections and descriptor exhaustion during pipeline setup.
+  ordered fd redirections and descriptor exhaustion during pipeline setup. PTY
+  coverage also includes mid-line and multiline editing, terminal mode restoration,
+  history recall, incremental search, persistent history permissions and eviction,
+  command/path completion and the `TERM=dumb` fallback (D-040).
   A separately audited host shell uses linker wrappers to inject script-close,
   backup-close and stderr-restoration failures. It is not in the boot image.
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
@@ -97,7 +100,7 @@ dependency order),
   (see above).
 - `make run-test-slopsh` — boots the `make run-slopsh` image and types into its serial
   console (`scripts/tests/slopsh-console-test.py`): the prompt appears, a typed command
-  runs (its output differs from the echoed input), a multiline command, Ctrl-C at
+  runs (its output differs from the echoed input), Up recalls it, a multiline command runs, Ctrl-C at
   the prompt and during `cat` (the shell keeps running), an INT trap, a background
   job stopped by terminal input and `fg`, Ctrl-Z and `fg` (D-030), `slopctl status`
   still answers, and `slopctl poweroff` ends the VM cleanly (D-025).

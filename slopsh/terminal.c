@@ -1,14 +1,23 @@
 #include "shell.h"
 
 #include "slop_syscall.h"
+#include <termios.h>
 
-/* Linux x86_64 ioctl(2) TCGETS ABI (kernel termios, not userspace termios). */
+/* Linux x86_64 ioctl(2) ABI. */
 #define X86_64_SYS_IOCTL 16L
-#define X86_64_TCGETS 0x5401L
+#define X86_64_TIOCGWINSZ 0x5413L
 
 int sh_is_terminal(int fd)
 {
-    unsigned int termios_words[9];     /* TCGETS writes 36 bytes on x86_64 */
+    struct termios modes;
+    return tcgetattr(fd, &modes) == 0;
+}
 
-    return slop_syscall3(X86_64_SYS_IOCTL, fd, X86_64_TCGETS, (long)termios_words) == 0;
+unsigned sh_terminal_columns(void)
+{
+    unsigned short size[4];            /* rows, columns, x pixels, y pixels */
+    if (slop_syscall3(X86_64_SYS_IOCTL, 2, X86_64_TIOCGWINSZ, (long)size) < 0 ||
+        size[1] == 0)
+        return 80;                    /* serial console with no reported size */
+    return size[1];
 }

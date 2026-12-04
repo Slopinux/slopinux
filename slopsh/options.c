@@ -34,8 +34,7 @@ static const char dash_letters[] = "abCefhmnuvx";
 static int apply(struct sh_state *shell, unsigned bit, int on, const char *spelling)
 {
     if (bit == SH_OPT_VI && on) {
-        (void)fprintf(stderr, "slopsh: %s: vi editing is not implemented yet "
-                      "(Stage 5 #8)\n", spelling);
+        (void)fprintf(stderr, "slopsh: %s: vi editing is not implemented yet\n", spelling);
         return 2;
     }
     if (bit == SH_OPT_MONITOR)

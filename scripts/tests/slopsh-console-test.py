@@ -104,6 +104,10 @@ def run():
         check("a typed command runs", console.wait_for(b"console-ok\r\n"))
         check("the prompt returns", console.wait_for(PROMPT))
 
+        console.type(b"\x1b[A\n")
+        check("Up recalls and runs the previous command", console.wait_for(b"console-ok\r\n"))
+        check("the prompt returns after history recall", console.wait_for(PROMPT))
+
         console.type(b"printf '%s-%s\\n' \"$(printf sub)\" ok &&\n")
         check("an unfinished command shows the continuation prompt",
               console.wait_for(b"\r\n> "))
@@ -113,13 +117,13 @@ def run():
         check("the prompt returns after a multiline command", console.wait_for(PROMPT))
 
         # Ctrl-C at the prompt drops the line being typed.
-        console.type(b"printf dropped")
+        console.type(b"printf 'drop-%s\\n' ran")
         console.read(0.5)
         console.type(b"\x03")
         check("Ctrl-C at the prompt shows a fresh prompt", console.wait_for(PROMPT))
         console.type(b"printf 'status=%s\\n' \"$?\"\n")
         check("the dropped line did not run (status 130)",
-              console.wait_for(b"status=130\r\n") and b"dropped\r" not in console.output)
+              console.wait_for(b"status=130\r\n") and b"drop-ran\r\n" not in console.output)
         check("the prompt returns after the status", console.wait_for(PROMPT))
 
         # Ctrl-C ends the foreground job only; the shell keeps running.
@@ -206,7 +210,7 @@ def main():
         f"when: {STAMP}\n"
         f"kernel: {KERNEL}\n"
         f"initramfs: {INITRAMFS}\n"
-        "checks: prompt, typed and multiline commands, Ctrl-C at the prompt and on a "
+        "checks: prompt, typed and multiline commands, history recall, Ctrl-C at the prompt and on a "
         "foreground job, INT trap, background job stopped by terminal input and fg, "
         "Ctrl-Z and fg, slopctl status, slopctl poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"

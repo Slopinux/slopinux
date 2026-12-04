@@ -1,9 +1,11 @@
 #include "shell.h"
+#include "editor.h"
 
 #include <ctype.h>
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -13,17 +15,7 @@
  * is parsed and run before the next line is read.
  */
 
-enum line_result {
-    LINE_OK, LINE_EOF, LINE_IO_ERROR, LINE_TOO_LONG, LINE_NUL, LINE_INTERRUPTED
-};
-
-
-/*
- * At an interactive prompt, waits for input or a signal. Trap actions run while
- * waiting; Ctrl-C (SIGINT) cancels the input. Returns 1 when input is ready, 0 if a
- * trap action ran `exit`, or SH_INPUT_INTERRUPTED.
- */
-int sh_await_input(struct sh_state *shell, const char *prompt)
+int sh_poll_prompt(void)
 {
     int fd = sh_signals_fd();
     if (fd < 0)
@@ -35,23 +27,36 @@ int sh_await_input(struct sh_state *shell, const char *prompt)
                 continue;
             return 1;                  /* let read() report the problem */
         }
-        if (events[1].revents != 0) {
-            unsigned long received = sh_signals_read();
-            if (sh_signals_take_interrupt())
-                return SH_INPUT_INTERRUPTED;
-            sh_signals_run_traps(shell);
-            if (shell->exiting)
-                return 0;
-            if (sh_signals_cancels_input(received))
-                return SH_INPUT_INTERRUPTED;
-            /* `set -b`: report a finished job now, then show the prompt again. */
-            if (sh_option(SH_OPT_NOTIFY) && sh_signals_child_changed(received) &&
-                sh_jobs_notify(shell, "\n") > 0 && prompt != NULL)
-                (void)fputs(prompt, stderr);
-        }
+        if (events[1].revents != 0)
+            return SH_PROMPT_SIGNAL;
         if (events[0].revents != 0)
             return 1;
     }
+}
+
+int sh_prompt_signal(struct sh_state *shell, unsigned long received)
+{
+    if (sh_signals_take_interrupt())
+        return SH_INPUT_INTERRUPTED;
+    sh_signals_run_traps(shell);
+    if (shell->exiting)
+        return 0;
+    return sh_signals_cancels_input(received) ? SH_INPUT_INTERRUPTED : 1;
+}
+
+int sh_await_input(struct sh_state *shell, const char *prompt)
+{
+    while (sh_poll_prompt() == SH_PROMPT_SIGNAL) {
+        unsigned long received = sh_signals_read();
+        int ready = sh_prompt_signal(shell, received);
+        if (ready != 1)
+            return ready;
+        /* `set -b`: report a finished job now, then show the prompt again. */
+        if (sh_option(SH_OPT_NOTIFY) && sh_signals_child_changed(received) &&
+            sh_jobs_notify(shell, "\n") > 0 && prompt != NULL)
+            (void)fputs(prompt, stderr);
+    }
+    return 1;
 }
 
 /* When commands come from fd 0, avoid stdio read-ahead: children share fd 0. */
@@ -170,10 +175,11 @@ static void report_at(const struct sh_input *input, size_t first_line, const cha
  * `.` runs this again inside a command; the static buffers are safe because a
  * command is copied into its own source before it runs.
  */
-int sh_run_input(struct sh_input *input, struct sh_state *shell)
+static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_editor *edit)
 {
-    static char text[SH_INPUT_MAX + 1];
+    static char plain_text[SH_INPUT_MAX + 1];
     static char line[SH_LINE_MAX + 1];
+    char *text = edit == NULL ? plain_text : edit->text;
     int interactive = shell->interactive && input->top_level;
     unsigned ignored_eofs = 0;
     struct sh_syntax_error pending = {0};
@@ -185,26 +191,46 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
         if (interactive && used == 0)
             (void)sh_jobs_notify(shell, NULL);
         input->prompt = used == 0 ? "slopsh$ " : "> ";
-        if (interactive && fputs(input->prompt, stderr) == EOF)
-            return 1;
-        enum line_result result = read_line(input, line);
+        enum line_result result = LINE_NO_EDITOR;
+        if (edit != NULL) {
+            result = sh_edit_read(edit, shell, input->prompt);
+            if (result == LINE_NO_EDITOR) {
+                if (used != 0)
+                    result = LINE_IO_ERROR;
+                else {
+                    edit = NULL;
+                    text = plain_text;
+                }
+            }
+        }
+        if (result == LINE_NO_EDITOR) {
+            if (interactive && fputs(input->prompt, stderr) == EOF)
+                return 1;
+            result = read_line(input, line);
+        }
         if (result == LINE_INTERRUPTED) {  /* Ctrl-C: drop the command being typed */
             (void)fputc('\n', stderr);
+            if (edit != NULL)
+                sh_edit_reset(edit);
             used = 0;
             shell->status = 128 + 2;
             continue;
         }
         /* `set -o ignoreeof`: Ctrl-D at the prompt does not leave the shell; ten in
          * a row do, so a terminal that went away cannot keep it spinning. */
-        if (result == LINE_EOF && interactive && used == 0 &&
+        if (result == LINE_EOF && interactive && !shell->exiting && used == 0 &&
             sh_option(SH_OPT_IGNOREEOF) && ++ignored_eofs < 10) {
+            if (edit != NULL)
+                sh_edit_reset(edit);
             (void)fputs("\nslopsh: use \"exit\" to leave the shell\n", stderr);
             continue;
         }
         if (result != LINE_EOF)
             ignored_eofs = 0;
         if (result == LINE_EOF) {
-            if (used != 0) {           /* the input ended inside a command */
+            if (used != 0 && !shell->exiting) { /* input ended inside a command */
+                if (edit != NULL && (size_t)(pending.where - text) > edit->length)
+                    pending.where = text + edit->length;
                 report_at(input, first_line, text, &pending);
                 shell->status = input->top_level ? 2 : sh_syntax_error_status(shell);
                 input->set_status = 1;
@@ -217,9 +243,16 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
         }
 
         const char *message = NULL;
-        size_t length = strlen(line);
-        if (result == LINE_OK && sh_option(SH_OPT_VERBOSE))   /* `set -v` */
+        size_t length = edit != NULL ? edit->length : strlen(line);
+        if (edit != NULL) {
+            if (used == 0)
+                first_line = number;
+            number = first_line;
+            for (size_t i = 0; i < length; i++)
+                number += text[i] == '\n';
+        } else if (result == LINE_OK && sh_option(SH_OPT_VERBOSE)) {
             (void)fprintf(stderr, "%s\n", line);
+        }
         if (result == LINE_TOO_LONG)
             message = "line too long";
         else if (result == LINE_NUL)
@@ -227,18 +260,22 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
         else if (!interactive && (number == 1 || (number == 2 && shebang)) &&
                  !supported_version(line))
             message = "unsupported Slopsh language version";
-        else if (used + (used != 0) + length > SH_INPUT_MAX)
+        else if (edit == NULL && used + (used != 0) + length > SH_INPUT_MAX)
             message = "command too long";
-        if (number == 1)
+        if (edit == NULL && number == 1)
             shebang = line[0] == '#' && line[1] == '!';
 
         if (message == NULL) {
-            if (used == 0)
-                first_line = number;
-            else
-                text[used++] = '\n';
-            memcpy(text + used, line, length + 1);
-            used += length;
+            if (edit != NULL) {
+                used = length;
+            } else {
+                if (used == 0)
+                    first_line = number;
+                else
+                    text[used++] = '\n';
+                memcpy(text + used, line, length + 1);
+                used += length;
+            }
 
             struct sh_syntax_error error = {0};
             struct sh_pipeline *list;
@@ -248,6 +285,13 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
                 return 1;
             }
             if (sh_parse(source->text, &source->arena, &list, &error) == 0) {
+                if (edit != NULL) {
+                    if (sh_option(SH_OPT_VERBOSE))
+                        (void)fprintf(stderr, "%s\n", text);
+                    if (list != NULL)
+                        sh_history_add(&edit->history, text);
+                    sh_edit_reset(edit);
+                }
                 used = 0;
                 struct sh_source *outer = sh_current_source;
                 sh_current_source = source;
@@ -269,12 +313,22 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
             sh_source_release(source);
             if (error.incomplete) {
                 pending = error;
-                continue;
+                if (edit == NULL || sh_edit_continue(edit) == 0)
+                    continue;
+                report(input, number, 1, "command too long");
+            } else {
+                if (edit != NULL) {
+                    if (sh_option(SH_OPT_VERBOSE))
+                        (void)fprintf(stderr, "%s\n", text);
+                    sh_history_add(&edit->history, text);
+                }
+                report_at(input, first_line, text, &error);
             }
-            report_at(input, first_line, text, &error);
         } else {
             report(input, number, 1, message);
         }
+        if (edit != NULL)
+            sh_edit_reset(edit);
         used = 0;
         shell->status = 2;
         input->set_status = 1;
@@ -287,3 +341,24 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
     return shell->status;
 }
 
+int sh_run_input(struct sh_input *input, struct sh_state *shell)
+{
+    struct sh_editor *edit = NULL;
+    if (shell->interactive && input->top_level) {
+        const char *term = sh_getvar(shell, "TERM");
+        if (term != NULL && *term != '\0' && strcmp(term, "dumb") != 0 &&
+            tcgetpgrp(0) == getpgrp()) {
+            edit = calloc(1, sizeof *edit);
+            if (edit != NULL) {
+                sh_history_init(&edit->history, shell);
+                sh_edit_reset(edit);
+            }
+        }
+    }
+    int status = run_input(input, shell, edit);
+    if (edit != NULL) {
+        sh_history_free(&edit->history);
+        free(edit);
+    }
+    return status;
+}

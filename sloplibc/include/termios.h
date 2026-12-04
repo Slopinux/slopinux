@@ -21,6 +21,15 @@ struct termios {
     cc_t c_cc[NCCS];
 };
 
+/* Input and local flags, and c_cc indices (Linux x86_64). */
+#define IXON    0002000
+#define ICANON  0000002
+#define ECHO    0000010
+#define ECHONL  0000100
+#define IEXTEN  0100000
+#define VTIME   5
+#define VMIN    6
+
 /* tcsetattr() actions. */
 #define TCSANOW   0
 #define TCSADRAIN 1
