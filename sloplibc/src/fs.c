@@ -42,6 +42,16 @@ int rmdir(const char *path)
 
 int mknod(const char *path, mode_t mode, dev_t dev)
 {
+    /*
+     * The kernel takes a 32-bit device number here and would silently drop the
+     * high bits of a wider one (major above 4095), creating a different node.
+     * For narrower numbers the 64-bit encoding of makedev() and the kernel's
+     * 32-bit one are the same bits.
+     */
+    if (dev > 0xffffffffUL) {
+        errno = EINVAL;
+        return -1;
+    }
     return (int)result(slop_syscall3(SLOP_SYS_mknod, (long)path, (long)mode,
                                     (long)dev));
 }
