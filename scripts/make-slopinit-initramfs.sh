@@ -69,6 +69,7 @@ for command in cat chmod chown cp date df dmesg echo env find grep head id kill 
     ln -s slopbox "$rootfs/bin/$command"
 done
 cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"
+cp "$root/config/slop/sloplog.conf" "$rootfs/etc/slop/sloplog.conf"
 
 mode=${SLOPINIT_SELFTEST_MODE:-}
 if [ -n "$mode" ]; then
@@ -82,6 +83,7 @@ chmod 0755 "$rootfs" "$rootfs/bin" "$rootfs/etc" "$rootfs/etc/slop" \
 chmod 1777 "$rootfs/tmp"
 chmod 0755 "$rootfs/bin/"*
 chmod 0644 "$rootfs/etc/slop/services/available/"*.conf
+chmod 0644 "$rootfs/etc/slop/sloplog.conf"
 find "$rootfs" -exec touch -h -d "@${SOURCE_DATE_EPOCH:-0}" {} +
 
 $python "$root/scripts/mkcpio.py" "$rootfs" "$work" \

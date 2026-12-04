@@ -139,11 +139,16 @@ SLOPCTL        := $(BIN)/slopctl
 SLOPCTL_OBJ    := $(OBJ)/slopinit/slopctl.o
 SLOPCTL_AUDIT  := $(BUILD)/.audit-slopctl
 SLOPLOGD       := $(BIN)/sloplogd
-SLOPLOGD_OBJ   := $(OBJ)/sloplog/logd.o
+SLOPLOGD_OBJ   := $(OBJ)/sloplog/logd.o $(OBJ)/sloplog/config.o \
+                  $(OBJ)/sloplog/journal.o
 SLOPLOGD_AUDIT := $(BUILD)/.audit-sloplogd
 SLOPLOG        := $(BIN)/sloplog
 SLOPLOG_OBJ    := $(OBJ)/sloplog/sloplog.o
 SLOPLOG_AUDIT  := $(BUILD)/.audit-sloplog
+JOURNAL_TEST       := $(BIN)/journal-test
+JOURNAL_TEST_OBJ   := $(OBJ)/tests/sloplog/journal-test.o
+JOURNAL_TEST_IMPL  := $(OBJ)/tests/sloplog/journal-test-impl.o
+JOURNAL_TEST_AUDIT := $(BUILD)/.audit-journal-test
 SLOPINIT_TEST  := $(BIN)/slopinit-test
 SLOPINIT_TEST_OBJS := $(OBJ)/tests/slopinit/service-test.o \
                       $(OBJ)/slopinit/service.o $(OBJ)/slopinit/util.o
@@ -269,7 +274,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
-        slopinit slopctl sloplogd sloplog slopinit-test slopinit-selftest \
+        slopinit slopctl sloplogd sloplog journal-test slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
         slopcrypto-test slopcrypto-test-ubsan slopcrypto-test-run \
@@ -288,7 +293,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
-     $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+     $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
+     $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
      $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT)
 
@@ -689,6 +695,31 @@ $(SLOPLOG_AUDIT): $(SLOPLOG)
 	    $(PYTHON) scripts/elf-audit.py --map $(SLOPLOG).map $(SLOPLOG)
 	@touch $@
 	@echo "sloplog: audited"
+
+$(OBJ)/tests/sloplog/%.o: tests/sloplog/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-journal-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+
+$(JOURNAL_TEST_IMPL): sloplog/journal.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-journal-test-impl.log \
+	    $(CC) $(CFLAGS) -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+
+$(JOURNAL_TEST): $(JOURNAL_TEST_OBJ) $(JOURNAL_TEST_IMPL) $(SLOPLIBC_START) \
+                 $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-journal-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(JOURNAL_TEST_OBJ) $(JOURNAL_TEST_IMPL) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(JOURNAL_TEST_AUDIT): $(JOURNAL_TEST)
+	@$(BUILD_STEP) $(LOGS)/audit-journal-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(JOURNAL_TEST).map $(JOURNAL_TEST)
+	@touch $@
+	@echo "journal-test: audited"
+
+journal-test: $(JOURNAL_TEST_AUDIT)
 
 $(OBJ)/tests/slopinit/%.o: tests/slopinit/%.c
 	@mkdir -p $(dir $@)
@@ -1148,7 +1179,7 @@ userdb-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT
 slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
 
-sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT)
+sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
 
 slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
@@ -1186,6 +1217,7 @@ clean:
 
 -include $(SLOPINIT_OBJS:.o=.d) $(SLOPCTL_OBJ:.o=.d) \
          $(SLOPLOGD_OBJ:.o=.d) $(SLOPLOG_OBJ:.o=.d) \
+         $(JOURNAL_TEST_OBJ:.o=.d) $(JOURNAL_TEST_IMPL:.o=.d) \
          $(SLOPINIT_TEST_OBJS:.o=.d) $(SLOPINIT_SELFTEST_OBJ:.o=.d) \
          $(SLOPINIT_SERVICE_OBJ:.o=.d) $(SLOPBOX_OBJS:.o=.d) \
          $(SLOPBOX_GUARD_TEST_OBJ:.o=.d) $(SLOPBOX_PS_RACE_TEST_OBJ:.o=.d) \

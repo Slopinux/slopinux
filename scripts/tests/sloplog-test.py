@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Host tests for sloplogd/sloplog (Stage 3 #5, D-019)."""
+"""Host tests for the persistent sloplogd journal and sloplog (Stage 3 #5, Stage 6 #7)."""
 
 import os
+import resource
 import select
 import shutil
 import signal
@@ -16,8 +17,10 @@ BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
 WORK = None
 LOGD = BUILD / "bin" / "sloplogd"
 LOG = BUILD / "bin" / "sloplog"
+JOURNAL_TEST = BUILD / "bin" / "journal-test"
 failures = 0
 checks = 0
+daemon = None
 
 
 def check(name, condition, detail=""):
@@ -31,23 +34,51 @@ def check(name, condition, detail=""):
               file=sys.stderr)
 
 
-def env():
+def env(journal=None, devlog=None, config=None):
     value = os.environ.copy()
     value["SLOPLOG_SOCKET_DIR"] = str(WORK)
+    value["SLOPLOG_JOURNAL_DIR"] = str(journal or (WORK / "journal"))
+    value["SLOPLOG_DEV_LOG"] = str(devlog or (WORK / "dev.log"))
+    value["SLOPLOG_CONFIG"] = str(config or (WORK / "sloplog.conf"))
     return value
 
 
-def start_logd():
-    process = subprocess.Popen([str(LOGD)], env=env(), stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE)
-    for _ in range(100):
-        if (WORK / "logq.sock").exists() and (WORK / "log.sock").exists():
+def write_config(text):
+    path = WORK / "sloplog.conf"
+    path.write_text(text)
+    return path
+
+
+def stop_logd(process):
+    if process is None or process.poll() is not None:
+        return process
+    process.terminate()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    return process
+
+
+def start_logd(overrides=None, preexec=None):
+    global daemon
+    for name in ("log.sock", "logq.sock", "dev.log"):
+        try:
+            (WORK / name).unlink()
+        except FileNotFoundError:
+            pass
+    process = subprocess.Popen([str(LOGD)], env=overrides or env(),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               preexec_fn=preexec)
+    daemon = process
+    for _ in range(150):
+        if (WORK / "logq.sock").exists() and (WORK / "log.sock").exists() and \
+                (WORK / "dev.log").exists():
             return process
         if process.poll() is not None:
             break
         time.sleep(0.02)
-    if process.poll() is None:
-        process.kill()
     out, err = process.communicate(timeout=2)
     raise RuntimeError(f"sloplogd did not start: {out!r} {err!r}")
 
@@ -58,16 +89,95 @@ def ingest(sock, service, text, pid=42, stream="out"):
     sock.sendall(header + payload)
 
 
+def devlog_send(ident, text, total_size=None):
+    payload = (ident + "\n" + text).encode()
+    if total_size is not None:
+        payload = payload + b"x" * max(0, total_size - len(payload))
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock.connect(str(WORK / "dev.log"))
+    sock.send(payload)
+    sock.close()
+
+
 def query(*args):
     result = subprocess.run([str(LOG), *args], env=env(), capture_output=True,
                             timeout=5)
     return result
 
 
+class Entry:
+    def __init__(self, fields, payload):
+        self.seq = int(fields[1])
+        self.timestamp = int(fields[2])
+        self.pid = int(fields[3])
+        self.uid = int(fields[4])
+        self.gid = int(fields[5])
+        self.origin = int(fields[6])
+        self.service = fields[7].decode()
+        self.ident = fields[8].decode()
+        self.stream = fields[9].decode()
+        self.payload = payload
+
+
+def raw_query(*args):
+    """Run the query protocol directly and return (entries, END counters)."""
+    request = ("QUERY " + " ".join(args) + "\n").encode()
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(str(WORK / "logq.sock"))
+    sock.sendall(request)
+    stream = sock.makefile("rb")
+    entries = []
+    counters = None
+    try:
+        while True:
+            line = stream.readline()
+            if not line:
+                raise RuntimeError("query ended without END")
+            fields = line.split()
+            if not fields:
+                continue
+            if fields[0] == b"END":
+                values = [int(value) for value in fields[1:]]
+                if len(values) != 7:
+                    raise RuntimeError(f"bad END line: {line!r}")
+                counters = {
+                    "next_seq": values[0],
+                    "disk_drops": values[1],
+                    "oversized": values[2],
+                    "rate_limited": values[3],
+                    "spoofed": values[4],
+                    "no_credentials": values[5],
+                    "malformed": values[6],
+                }
+                break
+            if fields[0] != b"ENTRY" or len(fields) != 11:
+                raise RuntimeError(f"bad response line: {line!r}")
+            length = int(fields[10])
+            payload = stream.read(length)
+            if len(payload) != length:
+                raise RuntimeError("truncated entry payload")
+            entries.append(Entry(fields, payload))
+    finally:
+        stream.close()
+        sock.close()
+    return entries, counters
+
+
+def wait_for_query(timeout=3.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            raw_query()
+            return True
+        except (OSError, RuntimeError):
+            time.sleep(0.02)
+    return False
+
+
 def main():
-    global WORK
+    global WORK, daemon
     # Unix socket paths are limited to 108 bytes. Keep the fixture under build/
-    # and pass a short relative path to the daemon/client (Stage 3 #10).
+    # and pass a short relative path to the daemon/client.
     os.chdir(ROOT)
     build_rel = os.path.relpath(BUILD, ROOT)
     WORK = Path(build_rel) / "s"
@@ -77,10 +187,18 @@ def main():
         return 1
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
+    write_config("# sloplogd defaults\n")
+
+    unit = subprocess.run([str(JOURNAL_TEST), str(WORK / "unit")],
+                          capture_output=True, timeout=30)
+    check("journal record/recovery/rotation unit suite passes",
+          unit.returncode == 0,
+          (unit.stdout + unit.stderr).decode(errors="replace")[-1000:])
+
     logd = start_logd()
+    ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    ingest_sock.connect(str(WORK / "log.sock"))
     try:
-        ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        ingest_sock.connect(str(WORK / "log.sock"))
         ingest(ingest_sock, "alpha", "alpha one\n")
         ingest(ingest_sock, "beta", "beta one\n")
         ingest(ingest_sock, "alpha", "alpha two\n")
@@ -101,7 +219,16 @@ def main():
         check("all records", b"alpha one" in result.stdout and
               b"beta one" in result.stdout and b"alpha two" in result.stdout)
 
-        # A malformed record must close only its connection.
+        journal_file = WORK / "journal" / "journal.log"
+        status = journal_file.stat() if journal_file.exists() else None
+        check("the active journal file exists", status is not None)
+        if status is not None:
+            check("the active journal file is mode 0600",
+                  (status.st_mode & 0o777) == 0o600, oct(status.st_mode & 0o777))
+            check("the journal holds records on disk", status.st_size > 0,
+                  str(status.st_size))
+
+        # A malformed managed record must close only its connection.
         bad = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         bad.connect(str(WORK / "log.sock"))
         bad.sendall(b"RECORD bad\n")
@@ -135,34 +262,178 @@ def main():
         except subprocess.TimeoutExpired:
             follower.kill()
 
-        # Ring eviction: 600 records into a 512-entry ring.
+        # The journal is a disk store now: all 600 records must be queryable, and
+        # the tail filter still returns only the last five.
         for i in range(600):
             ingest(ingest_sock, "ring", f"msg-{i}\n")
         time.sleep(0.1)
         result = query("-u", "ring", "-n", "5")
         check("ring tail succeeds", result.returncode == 0, result.stderr.decode())
         for i in range(595, 600):
-            check(f"ring keeps msg-{i}", f"msg-{i}".encode() in result.stdout)
-        check("ring evicted old records", b"msg-0\n" not in result.stdout)
+            check(f"tail keeps msg-{i}", f"msg-{i}".encode() in result.stdout)
+        entries, _ = raw_query("service=ring")
+        check("all 600 disk records are returned", len(entries) == 600,
+              str(len(entries)))
+        check("the oldest disk record is kept", entries[0].payload == b"msg-0\n")
+
+        # /dev/log: kernel credentials, sanitized ident, and no managed-service spoof.
+        devlog_send("sensor", "devlog payload")
+        ingest(ingest_sock, "spoofme", "managed payload\n")
+        time.sleep(0.05)
+        managed, _ = raw_query("service=spoofme")
+        check("the managed record is on disk before the spoof test",
+              len(managed) == 1, str([(e.service, e.payload) for e in managed]))
+        devlog_send("spoofme", "untrusted payload")
+        devlog_send("bad ident\x01", "sanitized payload")
+        time.sleep(0.1)
+        entries, counters = raw_query()
+        sensor = [entry for entry in entries
+                  if entry.origin == 1 and entry.ident == "sensor"]
+        check("/dev/log records are written",
+              len(sensor) == 1 and sensor[0].payload == b"devlog payload",
+              str([(e.ident, e.payload) for e in sensor]))
+        if sensor:
+            check("/dev/log records the kernel uid",
+                  sensor[0].uid == os.getuid(), str(sensor[0].uid))
+            check("/dev/log records the kernel gid",
+                  sensor[0].gid == os.getgid(), str(sensor[0].gid))
+        check("/dev/log ident is sanitized",
+              any(entry.ident == "bad_ident_" for entry in entries))
+        result = query("-i", "sensor")
+        check("sloplog filters by /dev/log ident",
+              result.returncode == 0 and b"devlog payload" in result.stdout,
+              result.stdout.decode())
+        result = query("-u", "sensor")
+        check("a /dev/log ident is not a service filter",
+              result.returncode == 0 and b"devlog payload" not in result.stdout)
+        spoof_entries, _ = raw_query("service=spoofme")
+        check("a /dev/log ident is never a managed service name",
+              len(spoof_entries) == 1 and spoof_entries[0].payload ==
+              b"managed payload\n", str([(e.service, e.payload) for e in spoof_entries]))
+        check("spoofed /dev/log idents are counted",
+              counters is not None and counters["spoofed"] >= 1,
+              str(counters))
+
+        # Oversized datagrams are rejected and counted.
+        devlog_send("big", "x" * 5000)
+        time.sleep(0.05)
+        _, counters = raw_query()
+        check("oversized /dev/log datagrams are counted",
+              counters is not None and counters["oversized"] >= 1,
+              str(counters))
+
+        # Restart: every record written before the restart is still there.
+        ingest_sock.close()
+        logd = stop_logd(logd)
+        out, err = logd.communicate()
+        check("logd stops cleanly", logd.returncode in (0, -signal.SIGTERM),
+              f"returncode={logd.returncode} {err.decode(errors='replace')[-500:]}")
+        # Append garbage after the last record: startup must truncate it and keep
+        # the good records.
+        with journal_file.open("ab") as handle:
+            handle.write(b"SLOPJNL1\x00\x00")
+        logd = start_logd()
+        time.sleep(0.05)
+        ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        ingest_sock.connect(str(WORK / "log.sock"))
+        entries, _ = raw_query("service=alpha")
+        check("records survive a daemon restart",
+              any(entry.payload == b"alpha one\n" for entry in entries))
+        ingest(ingest_sock, "alpha", "after restart\n")
+        time.sleep(0.05)
+        entries, _ = raw_query("service=alpha")
+        check("the journal appends after a truncated tail",
+              any(entry.payload == b"after restart\n" for entry in entries))
+        result = query("-u", "ring", "-n", "2")
+        check("rotated/previous records survive a restart",
+              b"msg-598" in result.stdout and b"msg-599" in result.stdout,
+              result.stdout.decode()[-500:])
+
+        # Configuration values drive rotation: 8 KiB files, two kept files.
+        ingest_sock.close()
+        logd = stop_logd(logd)
+        write_config("max_file_size = 8192\nkeep_files = 2\n")
+        logd = start_logd(overrides=env(journal=WORK / "journal-config"))
+        ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        ingest_sock.connect(str(WORK / "log.sock"))
+        for i in range(10):
+            ingest(ingest_sock, "rotatecfg", f"{i}:" + "z" * 1500 + "\n")
+        time.sleep(0.1)
+        result = query("-u", "rotatecfg", "-n", "1")
+        check("configured rotation keeps new records",
+              result.returncode == 0 and b"9:" in result.stdout,
+              result.stdout.decode()[-300:])
+        check("configured rotation keeps journal.log.1",
+              (WORK / "journal-config" / "journal.log.1").exists())
+        check("configured rotation keeps only keep_files files",
+              not (WORK / "journal-config" / "journal.log.2").exists())
+        ingest_sock.close()
+
+        # Rate limiting: a fresh configuration with a tiny bucket.
+        logd = stop_logd(logd)
+        write_config("rate = 1\nburst = 3\n")
+        logd = start_logd()
+        for _ in range(20):
+            devlog_send("flood", "rate limited")
+        time.sleep(0.05)
+        entries, counters = raw_query()
+        accepted = [entry for entry in entries
+                    if entry.origin == 1 and entry.ident == "flood"]
+        check("rate-limited /dev/log senders are counted",
+              counters is not None and counters["rate_limited"] >= 10,
+              str(counters))
+        check("the rate limiter keeps only the burst",
+              len(accepted) <= 5, str(len(accepted)))
+
+        # A write failure (file-size limit standing in for a full disk) is counted
+        # and the daemon keeps serving. The unit suite injects ENOSPC and EIO too.
+        logd = stop_logd(logd)
+        full_env = env(journal=WORK / "journal-full",
+                       config=WORK / "sloplog.conf")
+
+        def limit_file_size():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536))
+
+        write_config("")
+        logd = start_logd(overrides=full_env, preexec=limit_file_size)
+        full_ingest = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        full_ingest.connect(str(WORK / "log.sock"))
+        for i in range(24):
+            ingest(full_ingest, "fill", f"record-{i}:" + "y" * 4000 + "\n")
+        time.sleep(0.1)
+        _, counters = raw_query()
+        check("journal write failures are counted",
+              counters is not None and counters["disk_drops"] >= 1,
+              str(counters))
+        full_ingest.close()
+        check("the daemon still answers after a write failure",
+              wait_for_query(), "query failed after the write error")
+
+        # A malformed configuration is reported with file:line and ignored.
+        logd = stop_logd(logd)
+        write_config("bogus line\nmax_file_size = 4096\nkeep_files = 2\n")
+        logd = start_logd()
+        logd = stop_logd(logd)
+        out, err = logd.communicate()
+        text = err.decode(errors="replace")
+        check("a malformed config reports file:line",
+              "sloplog.conf:1:" in text, text[-500:])
+        check("an out-of-range config value reports file:line",
+              "sloplog.conf:2:" in text, text[-500:])
+        check("an invalid config does not stop the daemon",
+              logd.returncode in (0, -signal.SIGTERM),
+              f"returncode={logd.returncode}")
 
         # A query with no listener must fail cleanly after the daemon stops.
-        ingest_sock.close()
-        logd.terminate()
-        try:
-            logd.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            logd.kill()
-            logd.wait()
         result = query()
         check("query without logd fails", result.returncode == 1)
         logd = None
     finally:
-        if logd is not None and logd.poll() is None:
-            logd.terminate()
-            try:
-                logd.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                logd.kill()
+        if 'ingest_sock' in locals():
+            ingest_sock.close()
+        if daemon is not None and daemon.poll() is None:
+            stop_logd(daemon)
         shutil.rmtree(WORK, ignore_errors=True)
 
     reports = BUILD / "reports"

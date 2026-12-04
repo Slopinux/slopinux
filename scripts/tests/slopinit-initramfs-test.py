@@ -74,7 +74,7 @@ def main():
         "bin/slopctl", "bin/sloplogd", "bin/sloplog", "bin/slopbox",
         "bin/slopinit-selftest", "bin/slopinit-test-service", "bin/slopsh", "bin/slopsh-smoke",
         "bin/slopsh-posix",
-        "etc/slop", "etc/slop/services",
+        "etc/slop", "etc/slop/services", "etc/slop/sloplog.conf",
         "etc/slop/services/available", "etc/slop/services/enabled",
         "dev/console",
     }
@@ -106,6 +106,10 @@ def main():
           all(e["uid"] == "0" and e["gid"] == "0" for e in entries.values()))
     check("all entries have a fixed mtime",
           all(e["mtime"] == "0" for e in entries.values()))
+
+    check("etc/slop/sloplog.conf is mode 0644",
+          entries.get("etc/slop/sloplog.conf", {}).get("mode") == "100644",
+          str(entries.get("etc/slop/sloplog.conf")))
 
     console = entries.get("dev/console", {})
     check("dev/console is a 5:1 character device",
