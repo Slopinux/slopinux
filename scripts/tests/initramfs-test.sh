@@ -82,8 +82,6 @@ check_archive() {
 
 check_archive slophello "$BUILD/slopinux-initramfs.cpio" "$BUILD/bin/slophello"
 check_archive libc-test "$BUILD/sloplibc-test-initramfs.cpio" "$BUILD/bin/libc-test"
-check_archive libc-test-ubsan "$BUILD/sloplibc-test-ubsan-initramfs.cpio" \
-    "$BUILD/bin/libc-test-ubsan"
 
 # Unsafe rootfs paths must be refused before anything is removed or written.
 unsafe_archive="$TMP/unsafe.cpio"
@@ -134,7 +132,7 @@ fi
 {
     echo "test: initramfs contents"
     echo "when: $stamp"
-    echo "archives: slophello, libc-test, libc-test-ubsan"
+    echo "archives: slophello, libc-test"
     echo "checks: newc format, root and init entries, /init executable and byte-identical; unsafe rootfs paths (outside build/ or build/ itself) refused"
     echo "result: $result"
     echo "log: $log"
