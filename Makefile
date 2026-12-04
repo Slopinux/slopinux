@@ -202,12 +202,15 @@ $(eval $(call RUST_BIN,slopsh-fault-test,slopsh/src/main.rs,$(SLOPLIBC_RLIB),--c
 # with its own entry point that uses nothing but core, built with the production flags.
 
 PROBE := $(BIN)/toolchain-probe
+# The probe has one configuration name of its own: the audit self-test builds it
+# without its memory helper.
+PROBE_FLAGS := $(RUSTFLAGS) --check-cfg 'cfg(probe_without_helpers)' $(RUSTLINK) \
+               --crate-type bin --crate-name toolchain_probe
 
 $(PROBE): tests/toolchain/probe.rs
 	@mkdir -p $(dir $@) $(DEPS) $(OBJ)/toolchain-probe
 	@$(BUILD_STEP) $(LOGS)/rustc-toolchain-probe.log \
-	    $(RUSTC) $(RUSTFLAGS) $(RUSTLINK) --crate-type bin --crate-name toolchain_probe \
-	    --out-dir $(OBJ)/toolchain-probe \
+	    $(RUSTC) $(PROBE_FLAGS) --out-dir $(OBJ)/toolchain-probe \
 	    -C link-arg=-Map=$@.map --emit=link=$@,dep-info=$(DEPS)/toolchain-probe.d $<
 
 toolchain-check: $(PROBE)
@@ -216,6 +219,15 @@ toolchain-check: $(PROBE)
 	@echo "toolchain-check: PASS (clean, audited, runs on host)"
 
 -include $(DEPS)/toolchain-probe.d
+
+.PHONY: clippy-toolchain-probe
+clippy-toolchain-probe:
+	@mkdir -p $(BUILD)/test/clippy/toolchain-probe
+	@$(BUILD_STEP) $(LOGS)/clippy-toolchain-probe.log \
+	    $(CLIPPY) $(PROBE_FLAGS) --out-dir $(BUILD)/test/clippy/toolchain-probe \
+	    --emit=metadata tests/toolchain/probe.rs
+	@echo "clippy-toolchain-probe: clean"
+CLIPPY_TARGETS += clippy-toolchain-probe
 
 # ---------------------------------------------------------------------------
 # initramfs and QEMU
