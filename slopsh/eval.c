@@ -145,7 +145,7 @@ static int assign(struct sh_state *shell, const struct simple *simple)
     if (trace)
         trace_start(shell);
     for (size_t i = 0; i < command->assignment_count; i++) {
-        char *text = sh_expand(&command->words[i], shell, simple->space);
+        char *text = sh_expand_assignment(&command->words[i], shell, simple->space);
         if (text == NULL)
             return 1;
         char *equals = strchr(text, '=');  /* the name is literal: the parser checked */

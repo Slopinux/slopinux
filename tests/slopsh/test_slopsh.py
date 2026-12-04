@@ -212,7 +212,7 @@ printf '<%s>' "${alias}" """)
 
     def test_syntax_error_prevents_execution_of_that_line(self):
         for suffix in ("'unclosed", '"unclosed', "escape\\", "|", "|> cat", "x &;",
-                       "> result |", "$((1 + 1))", "`printf x`", "${bad:-test}",
+                       "> result |", "$((1 + 1))", "`printf x`", "${bad!x}",
                        "&&", "||", "$(printf x", "$(printf ')'", ") :", "x & & :",
                        "ok; if", "ok; printf y <>f", "ok;; :", "ok >",
                        "9>result <<HERE", "10>result"):
@@ -1471,8 +1471,6 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
     def test_documented_deviations(self):
         # Each case pins a deviation listed in SLOPSH.md ("Deviations from POSIX").
         for text, message in (
-                ("printf %s ${x:-y}", b"expected '}' after parameter"),
-                ("printf %s ${#x}", b"expected '}' after parameter"),
                 ("printf %s $((1 + 1))", b"arithmetic expansion is not supported"),
                 ("printf %s `printf x`", b"backquote substitution is not supported"),
                 ("printf a <>f", b"expected redirection operand"),
@@ -1483,7 +1481,8 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
             with self.subTest(builtin=builtin):
                 result = self.run_shell("-c", f"{builtin}; printf %s $?")
                 self.assertEqual(result.stdout, b"127", result)
-        # No tilde expansion, no field splitting, expansions never act as patterns.
+        # No field splitting, expansions never act as patterns; `~` with HOME unset
+        # stays as written.
         self.make_files("g", "a1")
         self.command('x="a b"; y="*"; cd g; printf "[%s]" ~ $x $y', output=b"[~][a b][*]")
         # PPID, LINENO, IFS and PS1 are not set by the shell.
@@ -1943,6 +1942,106 @@ set -vx -- a; set -; printf '%s|%s' "$-" "$@" """, output=b"abCefhu|[]||a", diag
         self.assertIn(b"1|", session.run(b"set -o pipefail; false | true; printf '%s|' $?"))
         session.send(b"set -e; false\n")
         self.assertEqual(session.child.wait(timeout=5), 1)
+
+    def test_parameter_defaults_and_alternatives(self):
+        result = self.run_shell("-c", """e=; s=s; printf '[%s]' "${u:-d}" "${u-d}" "${e:-d}" "${e-d}" "${s:-d}" "${s-d}"
+printf '[%s]' "${u:+a}" "${u+a}" "${e:+a}" "${e+a}" "${s:+a}" "${s+a}"
+printf '[%s]' ${u:-"a b"} "${u:-'q'}" ${u:-'q'} "${u:-\\}}" "${u:-a}b}" "${u:-$s$(printf c)}"
+printf '[%s]' "${3:-three}" "${1:-one}" "${@:-none}" "${*:+all}" "${#:-x}" """, "name", "p1")
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        self.assertEqual(result.stdout, b"[d][d][d][][s][s][][][][a][a][a]"
+                                        b"[a b]['q'][q][}][ab}][sc][three][p1][p1][all][1]")
+        # Only the word that is needed is expanded.
+        self.command("""s=1; printf '%s' "${s:-$(printf no >&2)}" "${u:+$(printf no >&2)}" """,
+                     output=b"1")
+        # A word spans lines and holds spaces and operators.
+        self.command("""printf '[%s]' "${u:-a
+b; c | d}" """, output=b"[a\nb; c | d]")
+
+    def test_parameter_assign_and_error(self):
+        self.command("""printf '[%s]' "${a:=x y}" "$a" "${a:=z}"; e=; printf '[%s]' "${e:=w}" "$e"
+${b:=one} 2>/dev/null; printf '[%s]' "$b"; : "${c=}"; printf '[%s]' "${c-unset}" """,
+                     output=b"[x y][x y][x y][w][w][one][]")
+        self.command("""s=1; printf '[%s]' "${s:?no}" "${s?no}"; e=; printf '[%s]' "${e?no}" """,
+                     output=b"[1][1][]")
+        for text, message in (("${u:?}", b"slopsh: u: parameter null or not set"),
+                              ("${u?}", b"slopsh: u: parameter null or not set"),
+                              ("${e:?custom $s}", b"slopsh: e: custom set"),
+                              ("${5:=x}", b"slopsh: 5: cannot assign in this way"),
+                              ("${!:=x}", b"slopsh: !: cannot assign in this way"),
+                              ("${r:=x}", b"slopsh: r: readonly variable")):
+            with self.subTest(text=text):
+                self.command(f"trap 'printf trap' EXIT; s=set; e=; readonly r; printf %s \"{text}\"; printf no",
+                             status=1, output=b"trap", diagnostic=message)
+        # An interactive shell reports and continues.
+        session = self.terminal()
+        self.assertIn(b"slopsh: u: gone", session.run(b"printf %s \"${u:?gone}\""))
+        self.assertIn(b"alive", session.run(b"printf alive"))
+
+    def test_parameter_length_and_patterns(self):
+        self.command("""x=hello; e=; printf '[%s]' "${#x}" "${#e}" "${#u}" "${#}" "${#1}" "${#@}" "${#*}"
+printf '[%s]' "${#z}"; z=żółć; printf '[%s]' "${#z}" """, "name", "abc", "d",
+                     output=b"[5][0][0][2][3][2][2][0][8]")
+        # Pattern characters act only where written; an expanded value such as $p is
+        # literal, as in globs and `case` (D-027, D-037).
+        self.command("""f=/a/b.tar.gz; p='*.'
+printf '[%s]' "${f%.*}" "${f%%.*}" "${f#*/}" "${f##*/}" "${f%"*"}" "${f#$f}" "${f%x}"
+printf '[%s]' "${f#$p}" "${f#"$p"}" ${f##*[/]} "${f%.[gt]z}" "${f%'.gz'}" "${u%x}" "${f#}"
+printf '[%s]' "${1#?}" "${@%?}" """, "name", "abc", "de",
+                     output=b"[/a/b.tar][/a/b][a/b.tar.gz][b.tar.gz][/a/b.tar.gz][][/a/b.tar.gz]"
+                     b"[/a/b.tar.gz][/a/b.tar.gz][b.tar.gz][/a/b.tar][/a/b.tar][][/a/b.tar.gz]"
+                     b"[bc][abc d]")
+
+    def test_parameter_operators_with_nounset(self):
+        self.command("""set -u; printf '[%s]' "${u:-d}" "${u-d}" "${u+a}" "${u:=v}" "$u" "${1:-p}" """,
+                     output=b"[d][d][][v][v][p]")
+        for text in ("${#n}", "${n%x}", "${n#x}", "${2#x}"):
+            with self.subTest(text=text):
+                self.command(f"set -u; printf %s \"{text}\"; printf no", status=1, output=b"",
+                             diagnostic=b"parameter not set")
+
+    def test_parameter_operator_syntax_errors(self):
+        for text, message, incomplete in (("${x!}", b"expected '}' after parameter", False),
+                                          ("${x:x}", b"expected '}' after parameter", False),
+                                          ("${x:%y}", b"expected '}' after parameter", False),
+                                          ("${=x}", b"unsupported parameter", False),
+                                          ("${#x:-y}", b"expected '}' after parameter", False),
+                                          ("${x:-$(}", b"slopsh: -c:1:", True),
+                                          ("${x:-'a}", b"unclosed quote", True),
+                                          ("${x:-a", b"expected '}' to end ${", True)):
+            with self.subTest(text=text):
+                self.command(f"printf unexpected; printf %s {text}", status=2, output=b"",
+                             diagnostic=message)
+
+    def test_parameter_operators_in_here_documents_and_case(self):
+        self.command("""x=val; cat <<END
+${u:-def} ${x#v} ${#x} ${u:-'q'} "${u:-dq}"
+END
+case abc in ${x%l}*) printf no;; ${u:-a}*) printf match;; esac""",
+                     output=b"def al 3 'q' \"dq\"\nmatch")
+
+    def test_tilde_expansion(self):
+        home = str(self.work / "home")
+        (self.work / "home").mkdir()
+        env = dict(self.env, HOME=home)
+        result = self.run_shell("-c", """printf '[%s]' ~ ~/d "~" \\~ '~' x~ a=~ ~"/q" "${u:-~}" ${u:-~/z}
+v=~/p:~/q:x~; printf '[%s]' "$v"; w=~; printf '[%s]' "$w"; for i in ~; do printf '[%s]' "$i"; done
+case ~ in "$HOME") printf '[case]';; esac; printf x >~/../tilde-file; printf '[%s]' ~nosuchuser*
+HOME=/elsewhere; printf '[%s]' ~""", env=env)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        h = home.encode()
+        self.assertEqual(result.stdout,
+                         b"[" + h + b"][" + h + b"/d][~][~][~][x~][a=~][~/q][~][" + h + b"/z]"
+                         b"[" + h + b"/p:" + h + b"/q:x~][" + h + b"][" + h + b"][case]"
+                         b"[~nosuchuser*][/elsewhere]")
+        self.assertTrue((self.work / "tilde-file").exists())
+        # ~NAME from /etc/passwd (the host's, read the same way Slopinux will).
+        import pwd
+        entry = next((e for e in pwd.getpwall() if e.pw_dir and "/" in e.pw_dir), None)
+        if entry is not None:
+            self.command(f"printf '%s' ~{entry.pw_name}/x", output=f"{entry.pw_dir}/x".encode())
+        # With HOME unset, ~ stays.
+        self.command("printf '[%s]' ~ ~/a", output=b"[~][~/a]")
 
     def test_interactive_shell_ignores_sigterm_and_sigquit(self):
         session = self.terminal()

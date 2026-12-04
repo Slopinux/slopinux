@@ -237,6 +237,8 @@ int sh_syntax_fail(struct sh_syntax_error *error, const char *where,
 int sh_scan_word(const char **cursor, struct sh_word *word, struct sh_syntax_error *error);
 int sh_fd_number(const char *text, size_t length);
 char *sh_expand(const struct sh_word *word, struct sh_state *shell, struct sh_space *space);
+char *sh_expand_assignment(const struct sh_word *word, struct sh_state *shell,
+                           struct sh_space *space);
 char *sh_expand_pattern(const struct sh_word *word, struct sh_state *shell,
                         struct sh_space *space);
 int sh_expand_fields(const struct sh_word *word, struct sh_state *shell,
