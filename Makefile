@@ -275,7 +275,7 @@ $(eval $(call SLOPINIT_IMAGE,$(SLOPINIT_REBOOT_INITRAMFS),$(ROOTFS_SLOPINIT_REBO
 $(eval $(call SLOPINIT_IMAGE,$(SLOPINIT_SIGTERM_INITRAMFS),$(ROOTFS_SLOPINIT_SIGTERM),$(SLOPINIT_CONFIG),slopinit-sigterm,SLOPINIT_SELFTEST_MODE=sigterm))
 $(eval $(call SLOPINIT_IMAGE,$(SLOPINIT_SIGINT_INITRAMFS),$(ROOTFS_SLOPINIT_SIGINT),$(SLOPINIT_CONFIG),slopinit-sigint,SLOPINIT_SELFTEST_MODE=sigint))
 $(eval $(call SLOPINIT_IMAGE,$(SLOPINIT_NOLOG_INITRAMFS),$(ROOTFS_SLOPINIT_NOLOG),$(SLOPINIT_NOLOG_CONFIG),slopinit-nolog,SLOPINIT_SELFTEST_MODE=nolog SLOPINIT_NO_SLOPLOGD=1))
-# slopinit with the journal and an interactive Slopsh on the console (make run-slopsh).
+# slopinit with the journal and an interactive Slopsh on the console (make run).
 $(eval $(call SLOPINIT_IMAGE,$(SLOPSH_INITRAMFS),$(ROOTFS_SLOPSH),$(SLOPSH_CONFIG),slopsh,))
 
 slopinit-initramfs: $(SLOPINIT_INITRAMFS)
@@ -289,13 +289,12 @@ QEMU_ENV = BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)"
 SELFTEST_BANNER := BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
                    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL"
 
-run: $(SLOPINIT_INITRAMFS)
-	@$(QEMU_ENV) INITRAMFS="$(SLOPINIT_INITRAMFS)" scripts/run-qemu.sh run
-
-# Boot slopinit with an interactive Slopsh on the console. Quit with `slopctl poweroff`
-# (or Ctrl-A X); a shell that exits is restarted by slopinit.
-run-slopsh: $(SLOPSH_INITRAMFS)
+# Boot slopinit with an interactive Slopsh on the console (D-043). Quit with
+# `slopctl poweroff` (or Ctrl-A X); a shell that exits is restarted by slopinit.
+run: $(SLOPSH_INITRAMFS)
 	@$(QEMU_ENV) INITRAMFS="$(SLOPSH_INITRAMFS)" scripts/run-qemu.sh run
+
+run-slopsh: run
 
 run-slophello: $(INITRAMFS)
 	@$(QEMU_ENV) INITRAMFS="$(INITRAMFS)" scripts/run-qemu.sh run
@@ -332,14 +331,14 @@ run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
 	    LABEL="QEMU boot (slopinit without sloplogd)" $(SELFTEST_BANNER) \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
-# Types into the run-slopsh image's console: prompt, command, Ctrl-C, poweroff.
+# Drive the actual default boot (`make run`) over its serial console.
 run-test-slopsh: $(SLOPSH_INITRAMFS)
 	@if [ -z "$(KERNEL)" ]; then \
 	    echo "run-test-slopsh: KERNEL is not set (make run-test-slopsh KERNEL=...)" >&2; \
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPSH_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
-	    $(PYTHON) scripts/tests/slopsh-console-test.py
+	    $(PYTHON) scripts/tests/slopsh-console-test.py "$(MAKE_COMMAND)"
 
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:

@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
-"""QEMU test for `make run-slopsh`: an interactive Slopsh on the console.
-
-Boots the slopsh image, waits for the prompt and types into the serial console the way
-a person would: a command whose output differs from its echoed input, a multiline
-command, Ctrl-C at the prompt, a trap, Ctrl-C ending a foreground `cat` while the shell
-keeps running (job control, D-030), a background job stopped by reading the terminal
-and resumed with `fg`, Ctrl-Z with `fg`, a PID 1 status query and `slopctl poweroff`.
-"""
+"""Drive the Stage 5 acceptance session on `make run`'s QEMU serial console."""
 
 import os
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -66,43 +60,51 @@ class Console:
 
     def wait_for(self, needle, seconds=30.0):
         end = min(time.monotonic() + seconds, self.deadline)
+        open_console = True
         while True:
             index = self.output.find(needle, self.seen)
             if index >= 0:
                 self.seen = index + len(needle)
                 return True
-            if time.monotonic() >= end or not self.read(min(0.2, end - time.monotonic())):
-                return self.output.find(needle, self.seen) >= 0
-            if self.process.poll() is not None and not self.read(0.1):
-                return self.output.find(needle, self.seen) >= 0
+            remaining = end - time.monotonic()
+            if not open_console or remaining <= 0:
+                return False
+            open_console = self.read(min(0.2, remaining))
 
     def type(self, text):
         self.process.stdin.write(text)
         self.process.stdin.flush()
 
 
-def run():
+def run(make):
     if not KERNEL or not Path(KERNEL).is_file():
-        print(f"slopsh-console-test: FAIL: kernel not found: '{KERNEL}' "
-              "(set KERNEL=/path/to/bzImage)", file=sys.stderr)
+        check(f"kernel not found: '{KERNEL}' (set KERNEL=/path/to/bzImage)", False)
         return 1
     if not INITRAMFS.is_file():
-        print(f"slopsh-console-test: FAIL: initramfs not found: {INITRAMFS}",
-              file=sys.stderr)
+        check(f"initramfs not found: {INITRAMFS}", False)
         return 1
-    process = subprocess.Popen(
-        ["qemu-system-x86_64", "-kernel", KERNEL, "-initrd", str(INITRAMFS),
-         "-nographic", "-no-reboot", "-m", "256",
-         "-append", "console=ttyS0 panic=1"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        process = subprocess.Popen(
+            [make, "--no-print-directory", "run"], cwd=ROOT, start_new_session=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except OSError as error:
+        check(f"could not start make run: {error}", False)
+        return 1
     console = Console(process, time.monotonic() + TIMEOUT)
     try:
-        check("the interactive prompt appears", console.wait_for(PROMPT, 60))
+        prompt = console.wait_for(PROMPT, 60)
+        check("make run reaches the interactive prompt", prompt)
+        if not prompt:
+            return 1
 
         # The output differs from the echoed input, so a match proves the shell ran it.
         console.type(b'X=con; slopbox echo "${X}sole-ok"\n')
         check("a typed command runs", console.wait_for(b"console-ok\r\n"))
         check("the prompt returns", console.wait_for(PROMPT))
+
+        console.type(b"\x1b[A\n")
+        check("Up recalls and runs the previous command", console.wait_for(b"console-ok\r\n"))
+        check("the prompt returns after history recall", console.wait_for(PROMPT))
 
         console.type(b"printf '%s-%s\\n' \"$(printf sub)\" ok &&\n")
         check("an unfinished command shows the continuation prompt",
@@ -112,14 +114,42 @@ def run():
               console.wait_for(b"sub-ok\r\nline\r\n"))
         check("the prompt returns after a multiline command", console.wait_for(PROMPT))
 
+        before = console.seen
+        console.type(b"printf 'pipe-%s\\n' redirected | cat >/tmp/slopsh-pipe\n")
+        check("the redirected pipeline emits no console output",
+              console.wait_for(PROMPT) and b"\r\npipe-redirected\r\n" not in
+              console.output[before:console.seen])
+        console.type(b"cat /tmp/slopsh-pipe\n")
+        check("the pipeline wrote its output to the redirected file",
+              console.wait_for(b"\r\npipe-redirected\r\n"))
+        check("the prompt returns after reading the file", console.wait_for(PROMPT))
+
+        console.type(b": >/tmp/slopsh-glob-b; : >/tmp/slopsh-glob-a\n")
+        check("the prompt returns after creating the glob fixtures", console.wait_for(PROMPT))
+        console.type(b"printf '<%s>\\n' /tmp/slopsh-glob-?\n")
+        check("the glob expands to both paths in byte order",
+              console.wait_for(b"\r\n</tmp/slopsh-glob-a>\r\n</tmp/slopsh-glob-b>\r\n"))
+        check("the prompt returns after globbing", console.wait_for(PROMPT))
+
+        for line in (b"stage5_emit() {\n", b"cat <<EOF\n", b"function-${1}\n", b"EOF\n"):
+            console.type(line)
+            check(f"continuation prompt after {line.rstrip().decode()!r}",
+                  console.wait_for(b"\r\n> "))
+        console.type(b"}\n")
+        check("the function definition is complete", console.wait_for(PROMPT))
+        console.type(b"stage5_emit ok\n")
+        check("the function expands its argument in the here-document",
+              console.wait_for(b"\r\nfunction-ok\r\n"))
+        check("the prompt returns after the function", console.wait_for(PROMPT))
+
         # Ctrl-C at the prompt drops the line being typed.
-        console.type(b"printf dropped")
+        console.type(b"printf 'drop-%s\\n' ran")
         console.read(0.5)
         console.type(b"\x03")
         check("Ctrl-C at the prompt shows a fresh prompt", console.wait_for(PROMPT))
         console.type(b"printf 'status=%s\\n' \"$?\"\n")
         check("the dropped line did not run (status 130)",
-              console.wait_for(b"status=130\r\n") and b"dropped\r" not in console.output)
+              console.wait_for(b"status=130\r\n") and b"drop-ran\r\n" not in console.output)
         check("the prompt returns after the status", console.wait_for(PROMPT))
 
         # Ctrl-C ends the foreground job only; the shell keeps running.
@@ -183,31 +213,51 @@ def run():
         console.type(b"slopctl poweroff\n")
         check("slopctl poweroff powers the VM down",
               console.wait_for(b"reboot: Power down", 30))
+        console.read(max(0.0, console.deadline - time.monotonic()))
         try:
             status = process.wait(timeout=max(1.0, console.deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             status = None
         check("QEMU exits cleanly", status == 0)
         check("no kernel panic", b"Kernel panic" not in console.output)
+    except OSError as error:
+        check(f"serial console I/O failed: {error}", False)
     finally:
-        if process.poll() is None:
-            process.kill()
+        if process.returncode is None:
+            # make, the runner, QEMU and tee share the test's private process group.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             process.wait()
+        process.stdout.close()
+        try:
+            process.stdin.close()
+        except BrokenPipeError:
+            pass
         LOG.parent.mkdir(parents=True, exist_ok=True)
         LOG.write_bytes(console.output)
     return 0 if failures == 0 else 1
 
 
 def main():
-    result = run()
+    result = run(sys.argv[1] if len(sys.argv) > 1 else "make")
+    try:
+        kernel_version = subprocess.check_output(
+            [sys.executable, "-I", ROOT / "scripts/kernel-version.py", KERNEL],
+            stderr=subprocess.DEVNULL, text=True, timeout=5).strip()
+    except (OSError, subprocess.SubprocessError):
+        kernel_version = "unknown"
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(
-        "test: interactive Slopsh on the QEMU console (make run-slopsh image)\n"
+        "test: interactive Slopsh on the QEMU console (make run)\n"
         f"when: {STAMP}\n"
         f"kernel: {KERNEL}\n"
+        f"kernel version: {kernel_version}\n"
         f"initramfs: {INITRAMFS}\n"
-        "checks: prompt, typed and multiline commands, Ctrl-C at the prompt and on a "
-        "foreground job, INT trap, background job stopped by terminal input and fg, "
+        "checks: prompt, typed and multiline commands, history recall, redirected pipeline, "
+        "glob, function with here-document, Ctrl-C at the prompt and on a foreground job, "
+        "INT trap, background job stopped by terminal input and fg, "
         "Ctrl-Z and fg, slopctl status, slopctl poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"
         f"log: {LOG}\n")
