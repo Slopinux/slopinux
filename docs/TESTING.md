@@ -112,7 +112,7 @@ dependency order),
   `SLOPUSER_TEST_FAIL_WRITE=N` hook fails the Nth database write with `ENOSPC` once,
   so the suite can check that add and delete restore every already-replaced file;
   the production binary must refuse a non-root caller with the exact diagnostic.
-  Report in `build/reports/slopuser-*.txt`, rollback limits in D-048 (#3).
+  Report in `build/reports/slopuser-*.txt`, rollback limits in D-051 (#3).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
   PBKDF2-HMAC-SHA256 vectors (FIPS 180-4/NIST CAVP, RFC 4231, PBKDF2 c=1/2/4096), the
   embedded-NUL and error paths, `getrandom` and constant-time comparison, in the normal

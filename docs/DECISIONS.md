@@ -1613,7 +1613,7 @@ one and mark the old one `Superseded by D-NNN`.
   one needs a new entry. The #2c suite generates 10,000 deterministic files and feeds
   each to all three parsers in the debug, UBSan-trap and default builds.
 
-## D-048 — slopuser multi-file rollback and account-ID uniqueness
+## D-051 — slopuser multi-file rollback and account-ID uniqueness
 
 - **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #3).
 - **Problem:** `slopuser add` and `del` edit `/etc/passwd`, `/etc/shadow` and
