@@ -36,12 +36,12 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
 
 Sequence: firmware → bootloader → kernel → `/init` (PID 1, slopinit) → mount `/proc` `/sys`
 `/dev` `/run` `/tmp` → open `/dev/console` and set the environment → start enabled units in
-`after`/`requires` order → sloplogd receives service output → Slopsh or login. Today
-`make run` (also `make run-slopsh`) boots an image whose `shell`
-unit (`console = interactive`, D-025) gives a Slopsh prompt on the console; login comes
-in Stage 6.
-`slopctl` controls services and shutdown at runtime; `sloplog` queries the volatile
-journal.
+`after`/`requires` order → sloplogd receives service output → Slopsh or login. `make run`
+(also `make run-slopsh`) boots an image whose `shell` unit (`console = interactive`,
+D-025) gives a root Slopsh prompt on the console; `make run-login` boots the Stage 6 #5b
+image whose `getty` unit runs `/bin/getty ttyS0`, `login` authenticates against the
+shadow database and execs the user's shell (D-048). `slopctl` controls services and
+shutdown at runtime; `sloplog` queries the volatile journal.
 
 ## 3. Kernel
 
@@ -161,12 +161,15 @@ Common conventions every component follows. Expanded as components appear.
 - **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
-  timestamp, pid, service name and stream. `sloplog` queries `/run/slop/logq.sock` and
-  supports service filtering, the last N records and follow mode. `sloplogd` is an
-  ordinary service; if it is absent or dies, PID 1 never blocks: it queues up to 64 KiB
-  of records, drops and counts the rest, and still echoes the output of `console = yes`
-  units to the console. The journal is volatile until Stage 6 #7 adds the persistent
-  store on the ext4 root (D-045, D-046); until then it is the in-memory ring.
+  timestamp, pid, service name and stream. `login` writes failed-attempt records to the
+  same root-only socket with the fixed service name `login` (D-048); `sloplogd` accepts a
+  few concurrent ingest connections so neither writer displaces the other. `sloplog`
+  queries `/run/slop/logq.sock` and supports service filtering, the last N records and
+  follow mode. `sloplogd` is an ordinary service; if it is absent or dies, PID 1 never
+  blocks: it queues up to 64 KiB of records, drops and counts the rest, and still echoes
+  the output of `console = yes` units to the console. The journal is volatile until Stage
+  6 #7 adds the persistent store on the ext4 root (D-045, D-046); until then it is the
+  in-memory ring.
 - **Process conventions:** programs never assume fds 0–2 are open (slopinit guarantees them
   for its children; others check). Children inherit only intended fds (`O_CLOEXEC` by
   default). `SIGTERM` means clean shutdown; `SIGHUP` means reload config for daemons.
@@ -263,6 +266,10 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
 | `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the SHA-256/HMAC/PBKDF2 vector suite in normal and UBSan-trap builds; run it | 6 |
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
+| `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
+| `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
+| `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
+| `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
 | `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` | Host tests for the journal forwarder, the newc writer and the QEMU runner (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
 | `make run` / `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
@@ -292,7 +299,9 @@ assembles the test root filesystem; the device node `/dev/console` is written di
 `scripts/mkcpio.py`, so the build does not need root. `scripts/run-qemu.sh` boots an archive and writes
 `build/reports/qemu-test-*.txt`. `make check` runs the host suites (each writes a report),
 builds twice through `scripts/tests/repro-test.sh` with different `BUILD=` directories and
-compares every runtime/test binary and all nine initramfs archives byte for byte.
+compares every runtime/test binary and all ten initramfs archives byte for byte (the
+console-login archive included). Stage 6 #5b adds `getty`, `login`, the setuid `passwd`,
+`passwd-test`, `slopuser-auth-test` and `login-initramfs.cpio` to those comparisons.
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
@@ -310,7 +319,7 @@ compares every runtime/test binary and all nine initramfs archives byte for byte
 - Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
   inputs, and `scripts/mkcpio.py` writing sorted newc entries with fixed inode order,
   mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0. `make check` builds twice into
-  different `BUILD=` directories and requires every compared binary and all nine
+  different `BUILD=` directories and requires every compared binary and all ten
   initramfs archives to be byte-identical.
 
 ## 9. Security model
@@ -327,18 +336,24 @@ compares every runtime/test binary and all nine initramfs archives byte for byte
   `user`/`group` and drops `setgroups`/`setgid`/`setuid` before `exec`; a failed drop
   fails the unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
   before dropping privileges. `slopuser` is root-only. `passwd` is the only setuid-root
-  binary (D-045): it checks the real uid, re-authenticates non-root users, refuses
-  unsafe shadow files, writes atomically with `fsync`, drops privileges and runs no
-  external command. Login and `slopuser` never become setuid.
+  binary (D-045, D-048): it checks the real uid, re-authenticates non-root users, refuses
+  symlinked/hard-linked or group/world-writable shadow files, writes a temporary file in
+  `/etc` with mode 0600, `fsync`s and renames it, drops privileges and runs no external
+  command. The console `getty` unit (`console = interactive`) hands its controlling
+  terminal to `/bin/getty`; `login` constructs the user environment from scratch and
+  never execs the shell while still root. Neither getty nor login is setuid. Login and
+  `slopuser` never become setuid.
 - **Init sockets:** `/run/slop/control.sock`, `/run/slop/log.sock` and
   `/run/slop/logq.sock` are created mode 0600 under `/run/slop` (0755). `/dev/log` is the
   service-facing datagram socket (Stage 6 #7), owned root:root mode 0666: `sloplogd`
   reads `SCM_CREDENTIALS` with `SO_PASSCRED`, records the kernel-supplied uid/gid and a
   sanitized self-declared ident, rejects records over 4 KiB and rate-limits per uid
-  (default 100/s, burst 200). The ident is not a managed service name: only the
-  root-only `/run/slop/log.sock` (PID 1 forwarding and the fixed `login` writer) can
+  (default 100/s, burst 200). The ident is not a managed service name: only a root-only
+  writer on `/run/slop/log.sock` (PID 1 forwarding and the fixed `login` writer) can
   assign one, so a local sender cannot make a record appear to come from `sloplogd` or
-  another unit. The enabled-unit symlink is
+  another unit. `sloplogd` accepts up to four concurrent ingest connections and never
+  drops PID 1's connection to make room for another writer (D-048). The enabled-unit
+  symlink is
   validated to point at `../available/<name>.conf`; a wrong target is reported and does
   not enable the unit. Unit files are trusted root-owned input for now; the package
   manager will own them in Stage 8.

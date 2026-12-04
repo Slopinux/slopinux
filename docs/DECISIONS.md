@@ -1612,3 +1612,94 @@ one and mark the old one `Superseded by D-NNN`.
   sloplibc. The 1 MiB/4 KiB/256 limits are documented here and in the headers; raising
   one needs a new entry. The #2c suite generates 10,000 deterministic files and feeds
   each to all three parsers in the debug, UBSan-trap and default builds.
+
+## D-048 — Console login, password changes and the setuid `passwd` threat model
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #5b). Implements the login
+  direction of D-045; D-047's parser limits apply unchanged.
+- **Problem:** Stage 6 #5a supplied PBKDF2-HMAC-SHA256, but nothing yet asks for a user
+  name and password on the console, keeps a session's identity and environment, or lets
+  an unprivileged user replace their own shadow password. `passwd` is the first and only
+  setuid-root binary, so its caller identity, database trust and privilege drop need an
+  explicit design rather than being a side effect of the tools.
+- **Options considered:**
+  - One combined `login` that does getty's prompt, or getty + login. Chosen: getty prints
+    the prompt, reads the name and execs login with it; login owns authentication and the
+    session. It is the traditional split and keeps the password code out of the prompt
+    loop.
+  - Login as a service that stays alive, or a process slopinit restarts. Chosen: a
+    `console = interactive` getty unit with `restart = always`; the shell replaces
+    login, so a logout is just the process exiting and getty restarting.
+  - Password changes through a privileged daemon/helper, or setuid `passwd`. Chosen:
+    setuid `passwd` with one audited code path, as D-045 already directed.
+  - Journal failures through `/dev/log` or the root-only ingest socket. Chosen:
+    `/run/slop/log.sock` with the fixed service name `login`; `/dev/log` is not
+    credential-checked or persistent yet (#7).
+  - Keep sloplogd's single ingest connection or accept a few root-only writers. Chosen:
+    up to four ingest clients, because PID 1's forwarder and a login failure can be
+    concurrent; a second connection must not displace PID 1's queue.
+- **Choices:**
+  - `getty [TTY]` requires a terminal, prints `Slopinux login (TTY): `, reads a bounded
+    name and `execve`s `/bin/login` with it. `login [USER]` also reads the name itself
+    when none is given. The getty unit passes `ttyS0`.
+  - `login` reads `/etc/passwd` and `/etc/shadow` only after checking that `/etc`, the
+    passwd file and the shadow file are root-owned (except the passwd test build),
+    regular, single-linked and not group/world-writable. A symlink or a malformed
+    database fails closed. The password hash must match
+    `$pbkdf2-sha256$<iterations>$<salt>$<hash>` exactly: 16-byte salt, 32-byte key,
+    lowercase hex, 1..10,000,000 iterations. The comparison is constant-time
+    (`slop_constant_time_equal`). Unknown users, missing entries and locked accounts
+    (empty hash or a leading `!`/`*`) run the same dummy PBKDF2 work and then the same
+    two-second failure delay, so the failure path does not depend on whether the name
+    exists. Failure details go only to the journal; the console always says
+    `Login incorrect`.
+  - A failed attempt writes `RECORD <ns> <pid> login err <len>\n...` to
+    `/run/slop/log.sock` before the process exits. The payload names the user and one
+    fixed reason (unknown user, authentication failure, locked, missing entry, unsafe
+    database, malformed hash). `sloplogd` now polls its ingest listener alongside the
+    existing clients and accepts up to four; it never evicts PID 1's connection to make
+    room for login.
+  - Successful login constructs a fresh environment instead of inheriting root's:
+    `HOME`, `SHELL`, `USER`, `LOGNAME`, `PATH=/bin`, `TERM` (validated, default `linux`)
+    and `PWD`, then calls `setgroups(0, NULL)`, `setgid`, `setuid`, verifies the IDs,
+    `chdir`s to the home directory, sets umask 022 and executes the passwd shell (empty
+    shell -> `/bin/slopsh`; empty home -> `/`). It does not create a new session: the
+    interactive unit already owns the console's controlling terminal. No `su`, PAM,
+    account expiry or password quality policy is added.
+  - `passwd` is installed mode 4755 and is the only setuid-root file in the images.
+    It refuses unless the effective uid is 0. The real uid identifies the caller and the
+    target: a non-root caller must name their own account (or omit the name) and must
+    re-authenticate with the old password; root may change any account without the old
+    password. A locked account refuses a non-root change.
+  - Before trusting a shadow file, `passwd` requires the `/etc` directory and the passwd
+    and shadow files to be root-owned (except the scratch-root test build), regular,
+    with one hard link, no group/world write permission and at most 1 MiB. It takes the
+    same `flock` as `slopuser`, re-reads the target after locking, validates the whole
+    shadow database through the libc parser, writes `shadow.tmp.<pid>` with `O_EXCL`,
+    sets mode 0600 explicitly, `fsync`s, renames, and `fsync`s the directory. No external
+    command is executed. On success it drops to the real uid/gid with
+    `setgroups(0, NULL)`/`setgid`/`setuid` and verifies the result; any failure exits
+    nonzero. Prompts go to stderr so piped stdin works in tests.
+  - The test build (`SLOPPASSWD_TEST`) accepts `--root DIR`, simulated `--uid`/`--euid`
+    values and `--fail-drop setgroups|setgid|setuid`. It relaxes only the root-owner
+    check (the scratch files belong to the test user) and must never enter an image.
+    The production binary has no `--root` and refuses a non-root caller unless the
+    setuid bit made it root.
+  - Slopbox `id` and `whoami` now resolve names through the passwd/group databases;
+    `id` prints `uid=N(name) gid=N(name) groups=...` and keeps `-u`/`-g` numeric. Slopsh
+    gains `logout [STATUS]` as an extension alias for `exit`, so a login session has a
+    conventional way to end; exiting the shell has the same effect.
+- **Why:** the login path must not reveal which part of the identity database failed,
+  must not give a lock prefix or a missing shadow entry a fast path, and must not leave a
+  setuid process alive at user privilege. Checking the whole shadow database and the file
+  metadata keeps a damaged or replaced `/etc` from silently authenticating somebody.
+  A second root-only ingest connection is the smallest way to journal login failures
+  without moving PID 1 or waiting for the volatile journal redesign in #7.
+- **Consequences:** `passwd` is security-sensitive and has not had an independent
+  review; it is exercised by host tests on a scratch root and by the setuid path in the
+  QEMU login image. Login does not journal successful sessions, has no login accounting,
+  no failed-attempt counter beyond the fixed delay, no password history/quality rules and
+  no expiry enforcement. The test image's passwords and salts are public test data in
+  `config/slop/login-overlay`; they are not a deployment recipe and the RAM image loses
+  password changes at poweroff. A persistent root (#1/#9) and an independent review
+  remain required before describing any of this as production-ready.

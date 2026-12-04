@@ -157,7 +157,8 @@ exit "$?"
   `NAME=VALUE` words before a command name are *prefix assignments*; see
   "Prefix assignments, `readonly`, `exec` and `command`" below.
 - `:` succeeds without doing work. `exit [STATUS]` ends the shell with the last
-  status, or a decimal status from 0 to 255. An invalid operand reports usage
+  status, or a decimal status from 0 to 255. `logout [STATUS]` is an extension
+  synonym for `exit` (used by a login session). An invalid operand reports usage
   and terminates a script with status 2. At the prompt it returns status 2
   and leaves the shell running.
 - A command containing `/` is passed directly to `execve`. Other names search
@@ -252,7 +253,7 @@ fi
   executed and replaces an earlier one, even while that one runs. Calling
   `NAME ARG...` sets `$1`, `$2`, ... and `$#` for the body and restores them
   afterwards; `$0` is unchanged. Command lookup order is: special builtins
-  (`.`, `:`, `break`, `continue`, `eval`, `exec`, `exit`, `export`,
+  (`.`, `:`, `break`, `continue`, `eval`, `exec`, `exit`, `logout`, `export`,
   `readonly`, `return`, `set`, `shift`, `times`, `trap`, `unset`, which cannot
   be redefined), functions, the regular builtins
   (`cd`, `command`, `local`, `true`, `false`, `test`, `[`, `jobs`, `fg`, `bg`,
@@ -864,8 +865,9 @@ Each is checked by `test_documented_deviations` unless another test is named.
   64 nested `.` files (see
   "Syntax and execution"). `test_limits_and_embedded_nul`,
   `test_nesting_limits_with_a_small_stack`, `test_eval_and_dot_nesting_with_a_small_stack`.
-- **Extensions** (not deviations, but not POSIX): `local`, the
-  `# slopsh-version: 1` language marker, and the `.sl` script convention.
+- **Extensions** (not deviations, but not POSIX): `local`, `logout` as a synonym for
+  `exit`, the `# slopsh-version: 1` language marker, and the `.sl` script convention.
+  `test_logout_builtin`.
 
 ## Architecture and Slopbox interface
 

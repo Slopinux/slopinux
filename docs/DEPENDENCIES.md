@@ -40,6 +40,7 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
 | GNU grep | 3.12 | Test assertions | yes | yes 2026-12-01 |
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
+| GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
 | qemu-system-x86_64 | 11.1.3 | Kernel/initramfs boot tests | yes, from Stage 1 | yes 2026-12-01 |
 | rustc / cargo | 1.100.1 (`/usr/bin`); a rustup toolchain 1.96.0 in `~/.cargo/bin` comes first in `PATH` (checked 2026-12-03) | Rust components | only once a Rust component exists; pin the toolchain then | yes 2026-12-01 |

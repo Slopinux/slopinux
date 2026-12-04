@@ -40,7 +40,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 dependency order),
   `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
   record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
-  `/dev/console`) and `mkcpio-test` (the newc writer). Stage 4 adds `slopbox-test`
+  `/dev/console`) and `mkcpio-test` (the newc writer). Stage 6 #5b extends
+  `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
   (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
   `slopbox-ps-race-test` (a process that exits between opening and reading
@@ -66,7 +67,8 @@ dependency order),
   2026-12-04; a shared-config parser fuzz suite and a journal-record fuzz suite follow. The
   PBKDF2/SHA-256/HMAC code from Stage 6 #5a is checked against NIST CAVP SHA-256 vectors
   (the FIPS 180-4 algorithm), RFC 4231 and NIST CAVP PBKDF2-HMAC-SHA256 vectors; #5a is
-  implemented in 2026-12-04. `make run-test-stage6-system` is the planned two-boot
+  implemented in 2026-12-04. Stage 6 #5b adds the console-login image and suite, the
+  hash/lock host tests and the scratch-root `passwd` suite (D-048). `make run-test-stage6-system` is the planned two-boot
   integration suite (two users, per-user service, persistent journal, `id`/`whoami`);
   it joins `make run-tests` with the #1 disk probe.
 - Generated expected-value tables (`tests/sloplibc/*-cases.h`) hold data produced once
@@ -108,6 +110,20 @@ dependency order),
   lock/unlock, PBKDF2 password set, duplicate/root/read-only failures, modes and lock
   file on a scratch `/etc` under `build/`; the production binary must refuse a
   non-root caller. Report in `build/reports/slopuser-*.txt` (#3).
+- `make slopuser-auth-test-run` (part of `make check`) — the D-045 hash format against
+  fixed PBKDF2 vectors, malformed iteration/salt/digest fields, the `!`/`*` lock
+  convention, a hash round trip with a maximum-length password and the CR/LF/over-long
+  line reader. Report in `build/reports/slopuser-auth-*.txt` (#5b).
+- `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
+  production binary's setuid refusal, wrong and correct old passwords, old-password
+  revocation after a change, cross-user refusal, root changing another account, a
+  locked account, symlinked/hard-linked/writable/unreadable/corrupt shadow files, mode
+  0600 and no temporary file, and injected `setgroups`/`setgid`/`setuid` failures.
+  Report in `build/reports/passwd-*.txt` (#5b).
+- `make login-initramfs-test` (part of `make check`) — checks the console-login
+  archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
+  symlinks, the test home directory and fixed metadata. Report in
+  `build/reports/login-initramfs-*.txt` (#5b).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
   PBKDF2-HMAC-SHA256 vectors (FIPS 180-4/NIST CAVP, RFC 4231, PBKDF2 c=1/2/4096), the
   embedded-NUL and error paths, `getrandom` and constant-time comparison, in the normal
@@ -143,10 +159,17 @@ dependency order),
   expanding here-document, Ctrl-C at the prompt and during `cat`, an INT trap,
   background jobs with `jobs` and `fg`, Ctrl-Z and `fg`, and `slopctl status`.
   `slopctl poweroff` must end the VM cleanly without a kernel panic (D-043).
+- `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
+  (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
+  failure delay, no password echo, a locked account, the successful session's environment
+  and passwd-backed `id`/`whoami`, `pwd`, terminal, setuid `passwd` with cross-user and
+  wrong-old-password refusals, a password change, logout back to the login prompt,
+  old/new password verification, root login, the `login` failure records in `sloplog`,
+  and a clean poweroff (D-048).
 - `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
-  `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, the Stage 6 disk
-  probe from #1, and the planned `run-test-stage6-system`; future suites join too);
-  it fails if any suite fails.
+  `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, `run-test-login`,
+  the Stage 6 disk probe from #1, and the planned `run-test-stage6-system`; future
+  suites join too); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.
