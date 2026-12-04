@@ -17,8 +17,8 @@ than the real output.
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
 | **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
 | **Memory safety** | Bounds/overflow tests; UBSan/ASan-style builds where possible without host runtimes (e.g. `-fsanitize=undefined -fsanitize-trap`), sloplibc malloc debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
-| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), shell parser, config parser, `.slpkg` archives, network replies | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 8 (packages) |
-| **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 8 |
+| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), user/group/shadow database, shell parser, config parser, journal records, `.slpkg` archives, network replies | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 6 (identity/config/journal), Stage 8 (packages), Stage 9 (network) |
+| **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 6 (login KDF), Stage 8 (package signatures) |
 
 Fuzzing and sanitizer harnesses are build-time tools and may use existing software; they must
 never end up in a runtime image, and the ELF audit enforces that.
@@ -58,6 +58,14 @@ dependency order),
   kills any run that exceeds 60 s. It also runs host-only modes for `exit`/`atexit` and
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
+- Stage 6 adds `tests/sloplibc/libc-test-userdb.c` (the `/etc/passwd`, `/etc/group` and
+  `/etc/shadow` parsers on files under `build/`, never the host's `/etc`), the identity
+  and privilege syscalls, a generated userdb fuzz suite, a shared-config parser fuzz
+  suite and a journal-record fuzz suite. The PBKDF2/SHA-256/HMAC code from Stage 6 #5a
+  is checked against NIST CAVP SHA-256 vectors (the FIPS 180-4 algorithm), RFC 4231
+  and NIST CAVP PBKDF2-HMAC-SHA256 vectors before login uses it. `make run-test-stage6-system` is the planned two-boot
+  integration suite (two users, per-user service, persistent journal, `id`/`whoami`);
+  it joins `make run-tests` with the #1 disk probe.
 - Generated expected-value tables (`tests/sloplibc/*-cases.h`) hold data produced once
   from the host's glibc and cross-checked where a second oracle exists. Only the data is
   committed; each file's header says how it was made. The Stage 2 #8 maths table
@@ -118,7 +126,8 @@ dependency order),
   background jobs with `jobs` and `fg`, Ctrl-Z and `fg`, and `slopctl status`.
   `slopctl poweroff` must end the VM cleanly without a kernel panic (D-043).
 - `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
-  `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, and future ones);
+  `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, the Stage 6 disk
+  probe from #1, and the planned `run-test-stage6-system`; future suites join too);
   it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not

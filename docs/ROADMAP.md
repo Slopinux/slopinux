@@ -282,7 +282,97 @@ Acceptance criteria (agreed with the owner 2026-12-03):
 
 ## Stage 6 — System management
 
-Users, groups, permissions, login, logging (sloplog), configuration, service management.
+A multi-user system with a persistent ext4 root, per-service users, a console login, one
+configuration parser, a persistent journal and the Stage 3 service-management follow-ups.
+The owner accepted the split, order and the password-login direction on 2026-12-04; the
+setuid-`passwd` exception is recorded and reviewed in D-045.
+
+Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 6 #N`; a number names one
+item and is never reused or renumbered. `#2a`/`#2b` and `#5a`/`#5b` are PR-sized parts of
+one work item, not new item numbers. The letters run before the next number where a
+dependency requires it: `#5a` (crypto primitives) must land before `#5b` (login).
+D-046, the persistence evidence, lands with the stacked #1 PR (#44); this plan treats it
+as the accepted route.
+
+| # | Item | State |
+|---|---|---|
+| 1 | Persistence spike: prove that an ext4 root filesystem on a virtio disk boots and survives a restart with the host kernel, or record why persistence moves to Stage 10 (D-045, D-046) | in progress 2026-12-04 (PR #44) |
+| 2 | User and group database in sloplibc. **2a:** `getpwnam`/`getpwuid`/`getgrnam`/`getgrgid`/`getspnam`, bounded `/etc/passwd`, `/etc/group` and `/etc/shadow` parsers, path-taking test hooks. **2b:** `setuid`/`setgid`/`seteuid`/`setegid`/`setreuid`/`setregid`/`setresuid`/`setresgid`, `getgroups`/`setgroups`/`initgroups`, `ioctl`/`isatty`. Host and QEMU tests plus fuzzing. Slopsh's existing `~NAME` parser is explicitly not migrated here (Stage 7 cleanup) | planned |
+| 3 | `slopuser` tool: add, delete and modify users and groups, lock/unlock an account, and a root-only password-set subcommand; atomic file replacement, `fsync`/`fdatasync`, a lock (`flock` or `F_SETLK`), correct modes and error paths including lock contention, `ENOSPC`, read-only `/etc` and partial writes. The setuid `passwd` session tool is #5b | planned |
+| 4 | Per-service users: `user`/`group` unit keys; `setgroups`/`setgid`/`setuid` before `exec`; `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry; a missing user or a failed privilege drop fails the unit without ending PID 1; QEMU tests | planned |
+| 5 | Login and sessions. **5a (prerequisite):** first slopcrypto increment — SHA-256, HMAC, PBKDF2-HMAC-SHA256, `getrandom`, RFC/NIST vector tests and constant-time comparison. **5b:** `getty`/`login`/`passwd` on the console, locked accounts, environment, controlling terminal, logout, failed-login delay and journal record | planned |
+| 6 | One shared `key = value` configuration parser in sloplibc, with `file:line` diagnostics; migrate slopinit's unit parser and use it for `/etc/slop/sloplog.conf`; fuzzing | planned |
+| 7 | Persistent journal: disk-backed records with checksums, `fsync`, truncated-tail recovery, size rotation, root:root 0666 `/dev/log` with peer credentials (new `setsockopt`/`recvmsg` wrappers) and per-uid rate limiting, queries after a reboot, survival of a `sloplogd` restart | planned |
+| 8 | Service-management follow-ups: readiness (`type = notify`, per-unit `NOTIFY_SOCKET`, `READY=1`, timeout), `slopctl reload` (re-read unit files, start new, stop removed, restart changed), a post-start required-unit failure policy and `enable --now`; socket activation, targets and cgroups stay out of scope | planned |
+| 9 | Integration and documentation: two users, login, a service running as a user, passwd-backed Slopbox `id`/`whoami`, and a persistent log across two boots; update the docs and record every gate | planned |
+
+Acceptance criteria (written per the owner's direction, 2026-12-04; D-045):
+
+1. The real Stage 6 root image boots from ext4 on virtio with `/` writable (D-046), so
+   `/etc` and `/var` are persistent. A user created in boot 1 logs in during boot 2, and a
+   journal record written in boot 1 is returned by `sloplog` in boot 2. The #1 probe
+   marker alone does not satisfy this criterion. If #1 cannot prove the disk path, Stage 6
+   stops before #2/#7 and the owner decides between a project kernel and moving persistence
+   (and the affected criteria) to Stage 10; Stage 6 is not declared complete on a volatile
+   image.
+2. `slopuser` creates, modifies and deletes users and groups, locks/unlocks accounts and
+   changes a password as root. `/etc/passwd` and `/etc/group` are mode 0644, `/etc/shadow`
+   is 0600, writes are atomic with `fsync`/`fdatasync`, and duplicate names, UIDs or GIDs,
+   malformed lines and hostile input are rejected with a `file:line` diagnostic. The libc
+   parsers fail closed with `EINVAL`; host tests inject a path under `build/` and never
+   write the host's `/etc`. Tests cover lock contention, `ENOSPC`, a read-only `/etc` and
+   partial writes. A generated fuzz suite feeds at least 10,000 database lines
+   (2 s per case, 90 s overall) with no crash, trap or timeout.
+3. Per-service users: a unit with `user = NAME` (and optional `group =`) runs with that
+   UID/GID and supplementary groups; `HOME`, `USER`, `LOGNAME` and `SHELL` come from the
+   passwd entry; a failed `setgroups`/`setgid`/`setuid`, or a missing user, fails the unit
+   without crashing PID 1; the service cannot read a root-only file or regain root; the
+   control socket and `/run/slop/log.sock` stay root-only.
+4. `login` on `ttyS0` authenticates the correct password with PBKDF2-HMAC-SHA256 after the
+   #5a vector suite passes, then starts Slopsh with the user's UID/GID, `HOME`, `SHELL`,
+   `USER`, `LOGNAME`, `PATH`, `TERM`, `PWD` and a controlling terminal. A wrong password,
+   an unknown user and an account whose shadow password starts with `!` or `*` fail after
+   a 2-second delay and a journal record written through the root-only
+   `/run/slop/log.sock` with the fixed service name `login` before login drops
+   privileges; `logout` returns to the login prompt.
+   `passwd` is the only setuid-root binary (D-045): a user may change only their own
+   password after the old one, root may change any password, and `/etc/shadow` stays 0600.
+   Tests cover wrong old passwords, cross-user attempts, `setgroups`/`setgid`/`setuid`
+   failure paths and unreadable/corrupt shadow files.
+5. `sloplogd` writes checksummed records to `/var/log/slop/` with mode 0600 and `fsync`,
+   survives its own restart, recovers from a truncated or corrupt tail, and rotates at
+   `max_file_size` (default 1 MiB) keeping `keep_files` (default 4). `/dev/log` is a Unix
+   datagram socket owned root:root, mode 0666, with `SO_PASSCRED`/`SCM_CREDENTIALS`: it
+   records the kernel-supplied uid/gid and a sanitized self-declared ident, but never
+   treats that ident as a managed service name. Managed service names come only from
+   the root-only `/run/slop/log.sock` (PID 1 forwarding and the fixed `login` writer).
+   `/dev/log` rejects records over 4 KiB and rate-limits
+   per uid (default 100 records/s, burst 200). `sloplog` returns records written before a
+   reboot, and a dead `sloplogd` never blocks PID 1. Disk-full drops, oversized datagrams,
+   spoofed idents and rate-limited senders are counted and reported; tests cover each.
+6. One documented parser is used by slopinit units and `/etc/slop/sloplog.conf`. Invalid
+   input reports `file:line` and does not crash; the same parser is fuzzed with at least
+   10,000 generated inputs (2 s per input, 90 s overall).
+7. Readiness is implemented as `type = notify` units: PID 1 creates
+   `/run/slop/notify/<name>.sock` mode 0600 owned by the service uid/gid, passes its path
+   as `NOTIFY_SOCKET`, waits up to a 30-second `ready_timeout` for `READY=1`, and fails
+   the unit on timeout. `slopctl reload [NAME]` re-reads the available/enabled unit
+   files, starts new enabled units, stops disabled/removed units and restarts running
+   units whose definition changed; unchanged units are untouched and the response lists
+   the action per unit. `RELOAD [NAME]` is part of the control protocol; `NAME` restricts
+   reconciliation to that unit and an unknown or disabled name is an error. A required unit
+   that fails after starting stops its dependents in reverse order and marks them failed
+   without ending PID 1; `enable --now` is implemented. Each behaviour has a QEMU test.
+8. `make check`, `make run-tests` (including `run-test-stage6-disk` and a new
+   `run-test-stage6-system`), `make analyze`, the ELF audit, `repro-check` (including the
+   disk image), the UBSan trap builds of `libc-test`, `slopcrypto`, `slopinit`,
+   `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`, `slopsh` and `sloplogd`, the
+   userdb/config/journal fuzz suites and `slopsh-fuzz` pass; the evidence and dates are
+   recorded in `docs/STATUS.md`.
+9. The integration image has two users and a service running as one of them. A user created
+   in boot 1 logs in during boot 2, Slopbox `id`/`whoami` resolve that user's name, the
+   service's output is journaled and returned by `sloplog` after the reboot, and no root
+   shell is reachable without credentials. The scenario runs as one scripted QEMU suite.
 
 ## Stage 7 — Stabilisation: bugs and known issues
 
