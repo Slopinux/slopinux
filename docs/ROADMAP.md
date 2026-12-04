@@ -230,7 +230,7 @@ one item and is never reused or renumbered.
 | 10 | UBSan trap build and bounded generated-input tests of the lexer and parser | open |
 | 11 | `make run` boots to a Slopsh prompt; the QEMU console session covers the criteria below | open |
 | 12 | `true`, `false` and `test`/`[` as Slopsh builtins (owner decision 2026-12-04, D-029) | done 2026-12-04 |
-| 13 | Missing POSIX shell features found by #7 (owner decision 2026-12-04, D-032): prefix assignments (`x=1 cmd`), the special builtins `set`, `shift`, `eval`, `exec`, `.`, `readonly`, `times`, `${...}` parameter operators, arithmetic `$((...))`, tilde expansion, and the utilities `read`, `command`, `umask`, `getopts` as builtins; every POSIX `set` option (D-033) | in progress: six PRs in the order of D-033; PR 1 (prefix assignments, `readonly`, `exec`, `command`, D-034) PR 2 (`set --`, `shift`, `eval`, `.`, `times`, D-035) PR 3 (every `set` option, D-036) and PR 4 (`${...}` operators, tilde expansion, D-037) done 2026-12-04 |
+| 13 | Missing POSIX shell features found by #7 (owner decision 2026-12-04, D-032): prefix assignments (`x=1 cmd`), the special builtins `set`, `shift`, `eval`, `exec`, `.`, `readonly`, `times`, `${...}` parameter operators, arithmetic `$((...))`, tilde expansion, and the utilities `read`, `command`, `umask`, `getopts` as builtins; every POSIX `set` option (D-033) | in progress: six PRs in the order of D-033; PR 1 (prefix assignments, `readonly`, `exec`, `command`, D-034) PR 2 (`set --`, `shift`, `eval`, `.`, `times`, D-035) PR 3 (every `set` option, D-036) PR 4 (`${...}` operators, tilde expansion, D-037) and PR 5 (`$((...))`, D-038) done 2026-12-04 |
 
 Acceptance criteria (agreed with the owner 2026-12-03):
 

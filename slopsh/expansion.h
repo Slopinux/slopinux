@@ -31,7 +31,8 @@ enum {
     XP_BRACED = 1,                     /* the word of ${NAME OP word}: ends at '}' */
     XP_INACTIVE = 2,                   /* inside double quotes: nothing is a pattern */
     XP_SQUOTE_LITERAL = 4,             /* ... and ' is an ordinary character */
-    XP_ASSIGNMENT = 8                  /* tilde expansion also after '=' and ':' */
+    XP_ASSIGNMENT = 8,                 /* tilde expansion also after '=' and ':' */
+    XP_ARITH = 16                      /* the text of $((...)): ends at an unmatched ')' */
 };
 
 int sh_xp_walk(const char **cursor, struct expansion *expansion,
@@ -51,6 +52,14 @@ int sh_xp_append_value(struct expansion *expansion, const char *name, size_t len
 /* ${NAME}, ${#NAME} and ${NAME OP word} (param.c); *cursor is at '$'. */
 int sh_xp_braced(const char **cursor, struct expansion *expansion,
                  struct sh_syntax_error *error, int quoted);
+/* Expands `word` on its own (as sh_xp_walk with `flags` reads it) and returns a
+ * malloc'd copy; the current word keeps the text only if `keep`. NULL on error. */
+char *sh_xp_expand_apart(struct expansion *expansion, const char *word, unsigned flags,
+                         int keep);
+/* $((...)) (arith.c); *cursor is at '$'. */
+int sh_xp_arithmetic(const char **cursor, struct expansion *expansion,
+                     struct sh_syntax_error *error);
+
 /* At an unquoted '~' where a tilde-prefix may start (tilde.c): 1 when expanded
  * and *cursor moved past the prefix, 0 to keep '~' literal, -1 on error. */
 int sh_xp_tilde(const char **cursor, struct expansion *expansion, unsigned flags);

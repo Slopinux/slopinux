@@ -106,7 +106,7 @@ the next one runs normally); and each expanded command to 4,096
 arguments and 131,072 bytes including argument terminators. The kernel also
 enforces executable argument and environment limits. Errors give the physical
 line and byte column; UTF-8 bytes in arguments are preserved. NUL is rejected
-in script input. Backquotes, `$((...))` and the reserved words `in` (outside
+in script input. Backquotes and the reserved words `in` (outside
 `for`/`case`), `function`, `select`, `let`, `const`, `fn`, `try` and `catch` in
 command position produce syntax errors.
 
@@ -559,6 +559,36 @@ cd ~/src; ls ~admin
   assignments (`export P=~/bin`) are not assignments: only their leading `~`
   expands.
 
+## Arithmetic expansion `$((...))`
+
+Stage 5 #13, fifth part (D-033, D-038).
+
+```sh
+i=0; while [ "$i" -lt 3 ]; do i=$((i + 1)); done
+printf '%d MiB\n' $(( bytes >> 20 ))
+: $(( total += size ))
+```
+
+- **`$((expression))`** is replaced by the value of `expression`, a C-like
+  integer expression on signed 64-bit numbers. The text is first expanded as in
+  double quotes (`$x`, `${...}`, `$(...)`, nested `$((...))`, quote removal),
+  then evaluated.
+- Numbers: decimal, octal with a leading `0` (`010` is 8), hexadecimal with `0x`.
+  A variable named without `$` (`$((x + 1))`) must hold such a number,
+  optionally signed and surrounded by blanks; unset or empty counts as 0.
+- Operators, from highest to lowest precedence: `( )`; unary `+ - ~ !`; `* / %`;
+  `+ -`; `<< >>`; `< <= > >=`; `== !=`; `&`; `^`; `|`; `&&`; `||`; `?:`; and the
+  assignments `= *= /= %= += -= <<= >>= &= ^= |=` to a variable name, which set
+  the variable and give its new value. Comparisons and `!`, `&&`, `||` give 1 or
+  0. `&&`, `||` and `?:` do not evaluate the side they skip. `$(( ))` is 0.
+- **Errors** end a script with status 1 (the EXIT trap runs) and fail the command
+  at the prompt: overflow, division or remainder by zero, a shift count outside
+  0..63, an invalid number, a variable that is not a number, assigning a readonly
+  variable, a malformed expression, and `++`, `--` or `,`, which Slopsh does not
+  support. With `set -u`, naming an unset variable is an error.
+- `$((` always starts arithmetic; write `$( (cmd) )` for a command substitution
+  that begins with a subshell. A missing `))` asks for more input.
+
 ## POSIX conformance (XCU chapter 2)
 
 Slopsh claims no full POSIX conformance. The table lists the behaviours of the
@@ -584,6 +614,7 @@ reason.
 | 2.6.2 | `$name` and `${name}`; unset names expand to nothing | `test_representative_posix_subset`, `test_assignment_order_and_environment` |
 | 2.6.2 | `${x:-w}`, `${x-w}`, `${x:=w}`, `${x=w}`, `${x:?w}`, `${x?w}`, `${x:+w}`, `${x+w}`; only the needed word is expanded | `test_parameter_defaults_and_alternatives`, `test_parameter_assign_and_error`, `test_parameter_operator_syntax_errors` |
 | 2.6.2 | `${#x}`, `${x%p}`, `${x%%p}`, `${x#p}`, `${x##p}`; also in here-documents and `case` | `test_parameter_length_and_patterns`, `test_parameter_operators_in_here_documents_and_case`, `test_parameter_operators_with_nounset` |
+| 2.6.4 | `$((...))`: expanded as in double quotes, then evaluated with C precedence on signed 64-bit integers; constants in three bases; variables by name; assignment operators; short-circuit `&&`, `\|\|`, `?:` | `test_arithmetic`, `test_arithmetic_variables_and_assignments`, `test_arithmetic_errors`, `test_arithmetic_in_other_contexts` |
 | 2.6.3 | `$(...)` runs in a subshell; trailing newlines are removed; its status is used by an assignment-only command | `test_command_substitution`, `test_command_substitution_statuses` |
 | 2.6.6 | Pathname expansion of unquoted `*`, `?`, `[...]` (ranges, `!`, classes) in sorted order; a leading `.` must be matched explicitly; a word without a match stays as written | `test_glob_wildcards_brackets_and_order`, `test_glob_hidden_names_and_dot_entries`, `test_glob_without_a_match_keeps_the_word` |
 | 2.6.7 | Quote removal | `test_words_quotes_and_utf8` |
@@ -639,14 +670,13 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `$@` turns into several arguments is not globbed. Same reason: text from variables and commands is data.
 - **Not implemented yet (planned as Stage 5 #13, D-032; outside the criteria agreed
   on 2026-12-03):**
-  arithmetic `$((...))`;
   backquotes (use `$(...)`); the redirection `<>`; descriptors above 9;
   the utilities usually built in, such as `read`, `umask`, `getopts`,
   `alias`, `kill`, `type`, `pwd` and `echo` (Slopbox provides `echo`, `kill` and
   `printf` as programs); the variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`,
   `ENV`; the invocation options `-i` and `-s`. Each gives a syntax error or
   "not found" (127) rather than doing something else. Of these, #13 covers
-  `$((...))`, `read`, `umask` and `getopts` (D-033).
+  `read`, `umask` and `getopts` (D-033).
 - **A usage error in a special builtin other than `exit`** (for example
   `export bad-name=1`), or a failure such as `unset` of a readonly variable,
   `shift` past `$#` or a `.` file that is not found,
@@ -669,6 +699,10 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `~NAME` reads only `/etc/passwd`; `"${x:-~}"` is not tilde-expanded, and tilde
   expansion after `=` happens only in real assignments, not in arguments such as
   `export P=~/bin`. `test_parameter_length_and_patterns`, `test_tilde_expansion`.
+- **Arithmetic** (D-038): overflow is an error rather than wrapping around;
+  `++`, `--` (optional in XCU) and the comma operator are not supported; `$((`
+  always starts arithmetic. `test_arithmetic_errors`,
+  `test_arithmetic_in_other_contexts`.
 - **`.` takes one operand** (D-035): `. FILE ARG...` is a usage error; POSIX has
   no arguments for `.`. `test_dot_errors`.
 - **`command -v`** prints a program found through an empty `PATH` component as
@@ -1004,3 +1038,31 @@ ELF (+4,584), 0.136–0.159 ms startup, 0.251–0.287 ms for one Slopbox command
 1.206–1.242 ms for the 1,000-line script (1.127–1.182 ms before this PR; the
 assignment-heavy script now goes through the assignment expansion with its
 tilde checks), 7.911 ms for the 4.25 MB `cat | wc`, 172 KiB RSS.
+
+### Stage 5 #13, PR 5: arithmetic expansion (D-038)
+
+`slopsh/arith.c` evaluates the expression by recursive descent with a precedence
+table for the binary operators; `&&`, `||` and `?:` pass a "skip" flag to the side
+they do not take. The word walker gained a mode that ends at the `)` matching the
+opening parentheses, so the same code validates `$((...))` at parse time and
+expands its text (as in double quotes) before evaluation. Overflow checks use the
+compiler's `__builtin_*_overflow`, which the ELF audit confirms need no runtime
+library.
+
+`make slopsh-test` has 130 host tests; the 4 new ones cover every operator and
+base, the 64-bit limits, variables (signed, blank-padded, empty, unset),
+every assignment operator, expansion before evaluation (parameters, `$(...)`,
+nested `$((...))`, quotes), short-circuiting without side effects, 26 error cases
+(overflow of each operator, division and remainder by zero, shift ranges, invalid
+numbers and variables, malformed expressions, `++`/`--`/`,`, a readonly variable,
+201 nested parentheses), `set -u`, an interactive prompt continuing after an
+error, and `$((...))` in loops, here-documents, `case` and operator words. The
+whole suite also ran once against a Slopsh built with UBSan traps (1,585 trap
+sites; not yet a build target, which is Stage 5 #10) with no trap. A deliberately
+broken build (`&&`/`||` evaluating the skipped side) failed the matching test.
+
+The 2026-12-04 benchmark (host, warm median of 60): 139,992 bytes of ELF
+(+8,568), 0.137–0.152 ms startup, 0.275–0.295 ms for one Slopbox command, 8.1 ms
+for the 4.25 MB `cat | wc`, 176–184 KiB RSS. Run back to back against the PR 3
+build, the 1,000-line script takes 1.23–1.28 ms against 1.18–1.19 ms: about 5%
+slower, from the extra per-character checks in the word walker (PR 4 and 5).
