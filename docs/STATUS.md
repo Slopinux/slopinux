@@ -39,8 +39,9 @@ corpus (12,288 inputs, 12,122 distinct, no crash, trap or timeout)).
 **Boots:** `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz`
 (same 7.3.6-zen1-2-zen kernel; `/boot` is not readable by the test process)
 PASS 2026-12-04 — slophello, the libc test suite, its UBSan trap build, five slopinit
-images (normal poweroff, `slopctl reboot`, SIGTERM poweroff, SIGINT reboot, no journal daemon)
-and the interactive Slopsh image (`run-test-slopsh` drives `make run` over serial:
+images (normal poweroff, `slopctl reboot`, SIGTERM poweroff, SIGINT reboot, no journal
+daemon), the interactive Slopsh image and the Stage 6 ext4 disk probe
+(`run-test-stage6-disk` boots the same image twice). `run-test-slopsh` drives `make run` over serial:
 redirected pipeline, sorted glob, function with here-document, history recall,
 Ctrl-C, a trap, `&`, `jobs`, `fg` and Ctrl-Z, 49 checks) each run as
 `/init`, print on `ttyS0`, end the VM through `reboot(2)`, with no kernel panic. The
