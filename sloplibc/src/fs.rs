@@ -315,12 +315,25 @@ pub fn mount(
     flags: u64,
     data: Option<&[u8]>,
 ) -> Result<()> {
+    mount_with_type(source, target, Some(fstype), flags, data)
+}
+
+/// [`mount`] with an optional filesystem type: `None` passes a null pointer, which
+/// the kernel accepts for operations that ignore the type (`MS_BIND`, `MS_MOVE`,
+/// `MS_REMOUNT`, propagation changes) and rejects with `EINVAL` for a new mount.
+pub fn mount_with_type(
+    source: &[u8],
+    target: &[u8],
+    fstype: Option<&[u8]>,
+    flags: u64,
+    data: Option<&[u8]>,
+) -> Result<()> {
     with_path(source, |src| {
         with_path(target, |tgt| {
-            with_path(fstype, |fst| {
-                let call = |data_ptr: *const u8| {
-                    // SAFETY: all pointers are NUL-terminated strings (or null for
-                    // the data) valid for the call.
+            let call = |fst: *const u8| {
+                let call_data = |data_ptr: *const u8| {
+                    // SAFETY: every pointer is a NUL-terminated string valid for the
+                    // call, or null for the type and the data.
                     check(unsafe {
                         syscall5(
                             SYS_MOUNT,
@@ -334,10 +347,14 @@ pub fn mount(
                     .map(|_| ())
                 };
                 match data {
-                    Some(data) => with_path(data, call),
-                    None => call(core::ptr::null()),
+                    Some(data) => with_path(data, call_data),
+                    None => call_data(core::ptr::null()),
                 }
-            })
+            };
+            match fstype {
+                Some(fstype) => with_path(fstype, call),
+                None => call(core::ptr::null()),
+            }
         })
     })
 }
