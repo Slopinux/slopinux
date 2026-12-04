@@ -15,8 +15,8 @@ than the real output.
 | **Integration** | Components together (Slopsh running Slopbox, slopinit starting services, sloppkg + slopcrypto) | QEMU | Stage 3 |
 | **System / boot** | Full image boots in QEMU, scripted session over serial console, checks output and exit status | QEMU | Stage 1 |
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
-| **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
-| **Memory safety** | Bounds/overflow tests; UBSan/ASan-style builds where possible without host runtimes (e.g. `-fsanitize=undefined -fsanitize-trap`), sloplibc malloc debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
+| **Static analysis** | Compiler warnings as errors; Clippy with warnings as errors on every crate (D-040) | Host | Stage 2 |
+| **Memory safety** | Rust's checks in safe code; overflow checks on in every build, proven by `panic-probe` (D-040); sloplibc allocator debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
 | **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), shell parser, config parser, `.slpkg` archives, network replies | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 8 (packages) |
 | **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 8 |
 
@@ -25,18 +25,32 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Running tests
 
-- `make check` — audit + unit + error-path tests that are safe on the host. It also runs
-  GCC `-fanalyzer` over every C source (`scripts/analyze.sh`), runs the libc test suite a
-  second time against the debug allocator (`libc-test-debug`), and runs the allocator
-  debug-mode probes (`malloc-debug-run`: canary overwrite including alignment slack, double
-  free, write after free, realloc after free). Both the suite and the allocator probes run
-  again with sloplibc and the tests built with
-  `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` (D-017):
-  `libc-test-ubsan`, `libc-test-ubsan-debug` and `malloc-debug-ubsan`. `ubsan-trap-run`
-  proves the traps work: eight kinds of undefined behaviour, plus one overflow inside
-  sloplibc's `abs`, must each end with SIGILL. It also requires traps in both UBSan
-  libraries, a UBSan library in every UBSan binary's linker map, and no sanitizer runtime
-  symbol. Stage 3 adds `slopinit-test-run` (unit parser including `console = interactive`,
+- `make check` — builds everything, then runs the audit, unit and error-path tests that
+  are safe on the host. It has two halves. `make check-build` builds every program and
+  test program (each is audited as it is linked) and runs the checks that execute no
+  Slopinux code: `check-env`, the audit self-test (`elf-audit-test`, with the toolchain
+  probe), Clippy on every crate (`make analyze`, `scripts/analyze.sh`; it fails if a
+  crate root exists that no Clippy target covers) with its self-test, the cpio and
+  initramfs tests, `run-qemu-test`, `math-consts-check` and `repro-check` (two builds
+  into separate directories must be bit-identical, both sloplibc libraries included).
+  `make host-tests` (`scripts/tests/host-tests.sh`) then runs the nine suites that
+  execute Slopinux binaries on the build host: `slophello-test`, `libc-test` (the libc
+  suite, also against the debug allocator `libc-test-debug`), `malloc-debug-test`
+  (canary overwrite including alignment slack, double free, write after free, realloc
+  after free), `panic-probe-test`, `slopinit-test`, `logfwd-test`, `sloplog-test`,
+  `slopbox-test` and the Slopsh suite.
+- On a machine that is not x86_64 Linux, `scripts/dev-container/check.sh` runs
+  `make check-build` in the development container, `make host-tests` in the test VM (a
+  QEMU guest with a real x86_64 kernel) and `make run-tests` in the container (D-040).
+- `panic-probe` (D-040) replaces the UBSan trap build of D-017. Every Slopinux binary
+  is built with overflow checks; the probe commits one fault per mode (signed and
+  unsigned overflow in add, subtract and multiply, negation, both shifts, division and
+  remainder by zero, `MIN / -1`, an index and a slice out of bounds, `unwrap` on
+  `None`, an explicit panic, a failed allocation, a double borrow of process state, a
+  panic inside sloplibc and a panic while a panic is reported). Each must end with
+  SIGABRT (status 134), exactly one report line on standard error naming the marked
+  source line, and no flush of buffered output.
+- Stage 3 adds `slopinit-test-run` (unit parser including `console = interactive`,
 dependency order),
   `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
   record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
@@ -58,17 +72,17 @@ dependency order),
   kills any run that exceeds 60 s. It also runs host-only modes for `exit`/`atexit` and
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
-- Generated expected-value tables (`tests/sloplibc/*-cases.h`) hold data produced once
+- Generated expected-value tables (`tests/sloplibc/libc-test/*_cases.rs`) hold data produced once
   from the host's glibc and cross-checked where a second oracle exists. Only the data is
   committed; each file's header says how it was made. The Stage 2 #8 maths table
-  (`tests/sloplibc/math-trans-cases.h`) is the exception: its generator
+  (`tests/sloplibc/libc-test/mtrans_cases.rs`) is the exception: its generator
   (`tests/sloplibc/gen/gen-math-transcendental.py`, standard-library Python only, fixed
   seed, deterministic) is kept and re-run by hand, because it is our own
   arbitrary-precision oracle (D-018). A result passes when it equals one of the two
   representable neighbours of the exact value (error below 1 ulp).
 - `make math-consts-check` (part of `make check`) — re-runs
   `sloplibc/gen/gen-math-consts.py` and requires the committed
-  `sloplibc/src/math-consts.c` to be identical (D-018).
+  `sloplibc/src/math/consts.rs` to be identical (D-018).
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
   is unit-tested (D-010), and a fake-QEMU log with passing check lines but a final
@@ -77,13 +91,12 @@ dependency order),
   QEMU report records the kernel path and the version read from its header.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
   inside QEMU.
-- `make run-test-libc-ubsan` — the same inside QEMU for the UBSan trap build.
 - `make slopsh-test` (part of `make check`) — command-list syntax, word expansion,
   process and environment behavior, POSIX subset comparisons with the host's
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
   ordered fd redirections and descriptor exhaustion during pipeline setup.
-  A separately audited host shell uses linker wrappers to inject script-close,
-  backup-close and stderr-restoration failures. It is not in the boot image.
+  A separately audited host shell, built with `--cfg slop_fault_injection`, injects
+  script-close, backup-close and stderr-restoration failures. It is not in the boot image.
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
@@ -102,7 +115,7 @@ dependency order),
   job stopped by terminal input and `fg`, Ctrl-Z and `fg` (D-030), `slopctl status`
   still answers, and `slopctl poweroff` ends the VM cleanly (D-025).
 - `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
-  `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, and future ones);
+  the five slopinit suites, `run-test-slopsh`, and future ones);
   it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
@@ -112,7 +125,7 @@ dependency order),
 
 | To reach state | Required evidence |
 |---|---|
-| COMPILED | Builds with `-Werror` and passes the ELF audit |
+| COMPILED | Builds with warnings as errors and passes the ELF audit |
 | UNIT-TESTED | Unit + error-path tests pass; static analysis has no open findings (or each is recorded in STATUS.md) |
 | INTEGRATION-TESTED | Integration tests with its real neighbours pass in QEMU |
 | SYSTEM-TESTED | Exercised in a booted image by the system test suite |

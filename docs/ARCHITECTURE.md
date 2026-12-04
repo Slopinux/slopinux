@@ -10,7 +10,7 @@ verify them in the stage noted and then remove the marker.
  │ Slopinux userspace (all original code)        │
  │  slopinit · sloplog · slopsh · slopbox ·      │
  │  sloppkg · slopnet · slopcrypto · …            │
- │  └── sloplibc (C)  /  Rust no_std components  │
+ │  └── sloplibc (Rust no_std, on core + alloc)  │
  ├──────────────────── syscall ABI ──────────────┤
  │ Linux kernel (stock, only pre-existing part)  │
  ├───────────────────────────────────────────────┤
@@ -52,36 +52,46 @@ fetching it needs owner approval).
 
 ## 4. Toolchain
 
-*Verified in Stage 0 (D-009).* C with GCC, the only compiler the build uses:
+*D-040 (supersedes D-009).* Everything is Rust, compiled by `rustc` and linked by GNU
+ld, both called by `make` (no Cargo, no compiler driver at link time):
 
 ```
-compile: -std=c17 -O2 -ffreestanding -fno-builtin -nostdinc
-         -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables
-         -U_FORTIFY_SOURCE -Wall -Wextra -Werror -ffile-prefix-map=<repo>=.
-link:    -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
-         -Wl,-Map=<binary>.map            (no libgcc)
+compile: --edition 2021 --target x86_64-unknown-linux-gnu -C opt-level=2
+         -C panic=abort -C relocation-model=static -C codegen-units=1
+         -C overflow-checks=on -C debuginfo=0 -C force-unwind-tables=no
+         --remap-path-prefix=<repo>=. -D warnings
+link:    -C linker=ld -C linker-flavor=ld -C link-arg=-static -C link-arg=-nostdlib
+         -C link-arg=--undefined=rust_eh_personality -C link-arg=-Map=<binary>.map
 ```
 
-- `-nostdinc` keeps host headers out; sloplibc provides its own headers, including the
-  freestanding ones (`stddef.h`, `stdint.h`, `stdarg.h` — `stdarg` via compiler builtins).
-- The build host's GCC defaults (PIE, stack protector, CET, unwind tables) and how each is
-  overridden or accepted are recorded in D-009.
-- Stack protector is off at first; it may be enabled later once sloplibc provides
-  `__stack_chk_guard`/`__stack_chk_fail` (from `AT_RANDOM`).
+- Every crate is `#![no_std]`; programs are `#![no_main]` and start at sloplibc's own
+  `_start`. No crates.io code. The only code that is not Slopinux's is the toolchain's
+  prebuilt `core`, `alloc` and `compiler_builtins` (the Rust language runtime, D-040).
+- sloplibc provides what that runtime expects from its environment: the allocator, the
+  panic handler, `memcpy`/`memmove`/`memset`/`memcmp`/`bcmp`/`strlen`, and
+  `rust_eh_personality` and `_Unwind_Resume` (both abort: nothing unwinds).
+- Overflow checks stay on in production builds. A panic prints
+  `sloplibc: panic at FILE:LINE:COL: MESSAGE` on standard error and raises SIGABRT.
 - Static non-PIE first; static-PIE can be considered later (needs self-relocation in `_start`).
-- Stage 0 builds a probe (`tests/toolchain/`) with these exact flags; `make check` proves
-  they still produce an audited, dependency-free binary on the current host.
+- A probe (`tests/toolchain/probe.rs`: its own `_start`, raw `write`/`exit` system calls,
+  no sloplibc) is built with these exact flags; `make check` proves they still produce an
+  audited, dependency-free binary on the current host.
+- The debug allocator and the fault-injection hooks are conditional compilation
+  (`--cfg slop_malloc_debug`, `--cfg slop_fault_injection`), used only by test binaries.
 
 ### 4.1 ELF audit (required for every runtime binary)
 
 *Implemented in Stage 0 (`scripts/elf-audit.py`, D-008); every finding fails the build.*
 The build fails unless every runtime binary passes all of these checks:
 
-1. **Linker map allowlist (primary check):** every binary is linked with `-Wl,-Map=…`.
+1. **Linker map allowlist (primary check):** every binary is linked with `-Map=…`.
    GNU ld prints one `LOAD <path>` line per input object or archive; the rest of the line
    is the path (spaces and any suffix included) and it must resolve inside the Slopinux
    `build/` directory (relative paths are resolved from the repository root, where `make`
-   runs). Any host file (`crt*.o`, `libgcc*.a`, `libc*`, `libclang_rt*`, …) → reject. A
+   runs), with one exception: when the caller passes `--rust-sysroot DIR`, exactly the
+   files `DIR/lib/rustlib/x86_64-unknown-linux-gnu/lib/lib{core,alloc,compiler_builtins}-<hash>.rlib`
+   are admitted (D-040). Any other host file (`crt*.o`, `libgcc*.a`, `libc*`, `libstd-*`,
+   `liblibc-*`, `libpanic_unwind-*`, `libclang_rt*`, …) → reject. A
    map with no `LOAD` lines, an empty `LOAD` line or a malformed `LOAD` line is an error;
    an unreadable map or a path that cannot be resolved (for example one containing NUL)
    is a finding.
@@ -107,34 +117,39 @@ The build fails unless every runtime binary passes all of these checks:
    are rejected.
 6. **Strings sanity:** no embedded paths to host libraries or loaders
    (`ld-linux`, `libc.so`, `ld-musl`).
+7. **Compiler helpers:** every definition of `memcpy`, `memmove`, `memset`, `memcmp`,
+   `bcmp` and `strlen` in the binary must be attributed by the linker map, at the
+   symbol's address, to an input under `build/`. A helper that the map attributes to
+   anything else (for example `compiler_builtins`) or does not list at all is a finding
+   (D-040).
 
 The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
 the map and symbol parsers (dotted paths, repeated slashes, archive members, linker script
-patterns, hex sizes, malformed lines), and `scripts/tests/elf-audit-test.sh` must accept the
-Stage 0 probe while rejecting (a) a normal dynamically linked host binary, (b) a static host
-binary that pulls in CRT objects, libc.a and libgcc, (c) a binary whose map is missing,
+patterns, hex sizes, malformed lines, section lines in every form GNU ld prints, which
+toolchain files count as the Rust runtime), and `scripts/tests/elf-audit-test.sh` must
+accept the toolchain probe and slophello while rejecting (a) a dynamically linked program
+that uses Rust `std`, (b) a static one, which pulls in `libstd`, CRT objects, `libc.a`
+and libgcc, both even with `--rust-sysroot`, (c) a binary whose map is missing,
 unreadable or has no `LOAD` lines, (d) a static `ET_EXEC` carrying relocation sections,
 (e) maps whose foreign inputs use dotted, repeated-slash, unknown-suffix or
 space-containing paths, contain an empty or malformed `LOAD` line or an unresolvable path,
-and (f) a defined host-runtime symbol whose size readelf prints in hex. It must also
-accept a legitimate input path containing a space.
-
-Rust: `#![no_std]`, `#![no_main]`, `panic = "abort"`, target `x86_64-unknown-none` or
-`x86_64-unknown-linux-none`-style custom target — decided with the first Rust component.
+(f) a defined host-runtime symbol whose size readelf prints in hex, and (g) helpers that
+are missing from the map, file-local, duplicated or attributed to a foreign input. It
+must also accept a legitimate input path containing a space.
 
 ## 5. Syscall layer
 
-- Lives in `sloplibc/` (C), `arch/x86_64/` subdirectory for the arch-specific parts.
-- Raw entry `slop_syscall6(number, a1…a6)` in `arch/x86_64/syscall.S`, with inline
-  `slop_syscall0`…`slop_syscall4` wrappers; arguments in `rdi rsi rdx r10 r8 r9`, number
-  in `rax`, `rcx` and `r11` clobbered.
-- Return values in `-4095..-1` are errors, checked with `slop_syscall_failed()`. The raw
-  layer returns them as negative errno; the libc-level functions set `errno` and return
-  `-1` per the usual C conventions.
-- `_start` captures `argc`, `argv` and `envp` from the initial stack and calls
-  `slop_start_main` (C), which sets `environ`, points the internal `slop_auxv` at the auxv
-  array and calls `exit(main(argc, argv, envp))`: `exit` runs the `atexit` handlers, then
-  the `slop_exit_flush` hook if stdio has set it (D-015, D-016), then `_exit`.
+- Lives in `sloplibc/src/arch/x86_64.rs`, the only architecture-specific file.
+- Raw entry `syscall0`…`syscall6` (inline assembly): arguments in `rdi rsi rdx r10 r8 r9`,
+  number in `rax`, `rcx` and `r11` clobbered.
+- Return values in `-4095..-1` are errors. `errno::check` turns the raw value into
+  `Result<usize, Errno>`; every wrapper above it returns `Result`, and there is no global
+  `errno`.
+- `_start` captures `argc`, `argv` and `envp` from the initial stack and calls the Rust
+  start function, which records the arguments, the environment and the auxiliary vector
+  and calls the program's `main` (declared with `sloplibc::entry!`). Returning from
+  `main`, or calling `rt::exit`, runs the `atexit` handlers, flushes the open streams
+  (D-015, D-016) and ends the process.
 - Syscall numbers and kernel structures are defined by Slopinux itself (no UAPI headers),
   in one table per architecture, each with a reference to the kernel documentation.
 
@@ -150,7 +165,7 @@ Common conventions every component follows. Expanded as components appear.
 - **Environment:** `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, `PWD` set by slopinit/login.
 - **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
   `#` comments. Target: one documented parser in sloplibc used by every component. Not
-  built yet; today slopinit parses its own unit files (`slopinit/service.c`).
+  built yet; today slopinit parses its own unit files (`slopinit/src/service.rs`).
 - **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
@@ -223,12 +238,13 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 |---|---|---|
 | `make check-env` | Verify required tools, name missing ones | 0 |
 | `make` / `make all` | Build all components in dependency order (sloplibc first), audit every binary | 0–1 |
-| `make check` | Host-safe tests (TESTING.md) | 0–1 |
-| `make analyze` | GCC `-fanalyzer` over the C sources (part of `make check`) | 2 |
+| `make check` | Host-safe tests (TESTING.md): `make check-build`, then `make host-tests` | 0–1 |
+| `make check-build` / `make host-tests` | The two halves of `make check`: build, audit and the checks that run no Slopinux code / the suites that run Slopinux binaries on the host | 2 |
+| `scripts/dev-container/check.sh` | The whole test run on a machine that is not x86_64 Linux: container, test VM, QEMU (D-040) | 2 |
+| `make analyze` / `make clippy-NAME` | Clippy, warnings as errors, on every crate / on one (part of `make check`) | 2 |
 | `make libc-test-debug` | Build and audit the libc test suite against the debug allocator (run by `make check`) | 2 |
 | `make malloc-debug` / `make malloc-debug-run` | Build and audit / run the allocator debug-mode probes (run by `make check`) | 2 |
-| `make libc-test-ubsan` / `make libc-test-ubsan-debug` / `make malloc-debug-ubsan` | Build and audit the libc test suite (default or debug allocator) and the allocator probes with sloplibc built with UBSan traps, D-017 (run by `make check`) | 2 |
-| `make ubsan-trap` / `make ubsan-trap-run` | Build and audit / run the UBSan trap probes (run by `make check`) | 2 |
+| `make panic-probe` / `make panic-probe-run` | Build and audit / run the panic probes that replace the UBSan trap build, D-040 (run by `make check`) | 2 |
 | `make math-consts-check` | Regenerate the maths constant tables and compare with the committed file, D-018 (run by `make check`) | 2 |
 | `make initramfs` | Assemble the slophello `/init` test image | 1 |
 | `make slopinit-initramfs` | Assemble the Stage 3 image (slopinit, tools, units, `/dev/console`) | 3 |
@@ -245,7 +261,6 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-slophello` | Boot the Stage 1 image interactively | 1 |
 | `make run-test` | Boot the slophello image and check the serial result | 1 |
 | `make run-test-libc` | Boot the sloplibc test suite as `/init` in QEMU | 2 |
-| `make run-test-libc-ubsan` | Boot the UBSan trap build of the test suite as `/init` in QEMU | 2 |
 | `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` / `-nolog` | Boot slopinit and check service, journal, poweroff/reboot, signal and no-journal paths | 3 |
 | `make run-test-slopsh` | Drive the `run-slopsh` image over the serial console: prompt, commands, Ctrl-C, trap, job control, `slopctl poweroff` | 5 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
@@ -253,11 +268,9 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make iso` | Bootable ISO | 9 |
 | `make clean` | Remove `build/` | 0 |
 
-Implemented from Stage 1: `sloplibc/` is archived as `build/lib/libsloplibc.a` and linked
-with an original `_start`; `build/lib/libsloplibc-debug.a` is the same library with the
-allocator built in debug mode (`-DSLOP_MALLOC_DEBUG=1`, D-013), used only by test
-binaries; `build/lib/libsloplibc-ubsan.a` and `build/lib/libsloplibc-ubsan-debug.a` are
-the two allocator variants built with UBSan traps (D-017), also used only by test
+Implemented from Stage 1: `sloplibc/` is compiled to `build/lib/libsloplibc.rlib`, which
+holds the original `_start`; `build/lib/debug/libsloplibc.rlib` is the same crate with the
+allocator in debug mode (`--cfg slop_malloc_debug`, D-013), used only by test
 binaries; `build/bin/slophello` is the first runtime binary; `make initramfs` writes an
 uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/init`.
 Stage 3 adds `slopinit`, `slopctl`, `sloplogd` and `sloplog`; Stage 4 adds the
@@ -268,7 +281,7 @@ assembles the test root filesystem; the device node `/dev/console` is written di
 `scripts/mkcpio.py`, so the build does not need root. `scripts/run-qemu.sh` boots an archive and writes
 `build/reports/qemu-test-*.txt`. `make check` runs the host suites (each writes a report),
 builds twice through `scripts/tests/repro-test.sh` with different `BUILD=` directories and
-compares every runtime/test binary and all nine initramfs archives byte for byte.
+compares every runtime/test binary and all eight initramfs archives byte for byte.
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
@@ -276,14 +289,16 @@ compares every runtime/test binary and all nine initramfs archives byte for byte
   output in `build/logs/` and, on failure, prints the command, the log path and the log
   before stopping the build (`V=1` shows logs of successful steps).
 - `make check-env` is `scripts/check-env.sh`: it names every missing required tool and exits
-  non-zero; optional tools are reported without failing. It honours `CC` and `PYTHON` from
-  make (including command arguments) and also verifies the static host C runtime files
-  (`crt1.o`, `libgcc.a`, `libc.a`) that `make check` needs to build its known-bad audit
-  fixture.
+  non-zero; optional tools are reported without failing. It honours `RUSTC`, `CLIPPY`,
+  `CC` and `PYTHON` from make (including command arguments), checks that the compiler's
+  sysroot holds the `core`, `alloc` and `compiler_builtins` libraries, and also verifies
+  the host files (Rust `std`, the static C runtime) that `make check` needs to build its
+  known-bad audit fixtures.
 - Stage 0 `make` builds the toolchain probe under `build/bin/`; Stage 1 adds slophello, the
   initramfs and the QEMU runners. `BUILD=` may point at `build/` or a subdirectory of it
   (used by the reproducibility test); anything else is rejected.
-- Reproducibility is implemented: `-ffile-prefix-map`, no `__DATE__`/`__TIME__`, sorted
+- Reproducibility is implemented: `--remap-path-prefix`, one codegen unit, no build-time
+  values, sorted
   inputs, and `scripts/mkcpio.py` writing sorted newc entries with fixed inode order,
   mtimes from `SOURCE_DATE_EPOCH` (0) and uid/gid 0. `make check` builds twice into
   different `BUILD=` directories and requires every compared binary and all nine
@@ -324,7 +339,7 @@ Directories are created when first needed (git does not keep empty directories).
 AGENTS.md  README.md  LICENSE  Makefile
 docs/        project documentation
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
-sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
+sloplibc/    runtime library + syscall layer (src/; gen/ holds the table generators)
 slopinit/  slopsh/  slopbox/  sloppkg/  slopcrypto/  slopnet/  sloplog/
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)

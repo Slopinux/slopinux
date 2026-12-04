@@ -21,7 +21,7 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-003 — C by default, Rust where it clearly fits better
 
-- **Date:** 2026-12-01 · **Status:** accepted (owner)
+- **Date:** 2026-12-01 · **Status:** Superseded by D-040 (everything is Rust)
 - **Choice:** C17 freestanding is the default. Rust (`no_std`, `panic = "abort"`, only
   `core`/`alloc`, no crates.io runtime dependencies) for components where it clearly makes
   more sense — typically parsers of untrusted input, crypto, networking, package handling.
@@ -47,7 +47,8 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-005 — No libgcc / compiler-rt in C runtime binaries
 
-- **Date:** 2026-12-01 · **Status:** accepted
+- **Date:** 2026-12-01 · **Status:** accepted; since D-040 the rule holds for the Rust
+  binaries (no libgcc, sloplibc provides the memory functions, audit check 7)
 - **Problem:** `-nostdlib` drops libgcc; some code makes the compiler emit calls into it,
   and the compiler emits `memcpy`/`memset`/`memmove`/`memcmp` calls even when freestanding.
 - **Options:** link libgcc (third-party runtime code in every binary); avoid it and implement
@@ -86,7 +87,8 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-009 — Toolchain flags verified on the build host
 
-- **Date:** 2026-12-01 · **Status:** accepted (verified experimentally)
+- **Date:** 2026-12-01 · **Status:** Superseded by D-040 (the C flags are gone; the
+  probe and the principle that every binary is audited stay)
 - **Problem:** distribution compilers and linkers enable defaults that silently add runtime
   dependencies, and `-ffreestanding -nostdlib` alone proves nothing (D-008).
 - **Host defaults observed** (GCC 16.2.1 20260810, Arch Linux, `gcc -v`,
@@ -518,7 +520,8 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-017 — UBSan trap build of sloplibc and its test suite
 
-- **Date:** 2026-12-03 · **Status:** accepted.
+- **Date:** 2026-12-03 · **Status:** Superseded by D-040 (overflow checks in every
+  build and `panic-probe` replace the UBSan build).
 - **Problem:** Stage 2 criterion 5a asks for the libc test suite to run with undefined-
   behaviour checks, without linking a sanitizer runtime (`libubsan` is a third-party
   runtime library and would fail the ELF audit).
@@ -1385,3 +1388,160 @@ one and mark the old one `Superseded by D-NNN`.
   Slopsh still lacks (backquotes, `<>`, descriptors above 9, `alias`, `kill`,
   `type`, `pwd`, `echo` as builtins, `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`,
   `-i`, `-s`) stays outside #13; the owner can add any of it later.
+
+## D-040 — The runtime is rewritten in Rust; sloplibc becomes a Rust library
+
+- **Date:** 2026-12-04 · **Status:** accepted (owner: "rewrite everything in Rust"; the
+  owner chose the scope, the runtime and its test programs, and a container for hosts
+  that are not x86_64 Linux). Supersedes D-003 and D-009, the C-specific parts of D-005
+  and D-017, and the C interfaces described in D-013 to D-016 and D-018 (their
+  behaviour is kept unless listed under *Deliberate differences* below).
+- **Problem:** the whole userspace was freestanding C. The owner asked for Rust
+  throughout. The rules of AGENTS.md §3 stay: only the kernel pre-exists, no crates.io,
+  static binaries that pass the ELF audit.
+- **Scope:** sloplibc, slopinit, slopctl, sloplogd, sloplog, slopbox, slopsh, slophello
+  and every test program under `tests/` are Rust. No C or assembly source is left. The
+  Makefile, the shell and Python build and test scripts and the table generators stay
+  (build-time tools, D-008).
+- **Language rules:** edition 2021, `#![no_std]`, `#![no_main]`, `panic = "abort"`,
+  warnings are errors, only the toolchain's `core` and `alloc` and the `sloplibc` crate.
+  No `static mut`: process-wide state lives in `sloplibc::global::Global<T>`, a
+  `RefCell` that is `Sync` because Slopinux processes are single-threaded and install
+  no asynchronous signal handlers (signals are taken through `signalfd`, D-019, D-030).
+  `unsafe` only at the kernel boundary and for raw memory, each block with a `SAFETY`
+  comment.
+- **Build:** `make` calls `rustc` directly, without Cargo: one invocation builds
+  `build/lib/libsloplibc.rlib`, one more per program. Flags (`RUSTFLAGS` and `RUSTLINK`
+  in the Makefile):
+  `--edition 2021 --target x86_64-unknown-linux-gnu -C opt-level=2 -C panic=abort
+  -C relocation-model=static -C codegen-units=1 -C overflow-checks=on -C debuginfo=0
+  -C force-unwind-tables=no --remap-path-prefix=<repo>=. -D warnings`, and to link
+  `-C linker=ld -C linker-flavor=ld -C link-arg=-static -C link-arg=-nostdlib
+  -C link-arg=--undefined=rust_eh_personality -C link-arg=-Map=<binary>.map`.
+  - GNU ld is called directly, so no compiler driver can add CRT objects or libraries.
+    The default linker of rustc 1.100 (rust-lld through `cc`) writes a map without
+    `LOAD` lines, which the audit rejects (`E_MAP_EMPTY`).
+  - The target is the host's `x86_64-unknown-linux-gnu` because its `core` and `alloc`
+    are installed with the compiler; `x86_64-unknown-none` would need another
+    download. Nothing of that target's `std` or C library is linked: the audit proves
+    it for every binary.
+  - `-Z build-std` (compiling `core` from source) needs a nightly compiler and is not
+    used. The prebuilt `core`, `alloc` and `compiler_builtins` are therefore accepted
+    as the Rust language runtime (the consequence D-003 foresaw), listed in
+    DEPENDENCIES.md, and admitted by the audit by exact file name only (below).
+- **What the language runtime needs from Slopinux**, all in sloplibc:
+  - `memcpy`, `memmove`, `memset`, `memcmp`, `bcmp`, `strlen` (`mem.rs`, written with
+    the x86 string instructions because the compiler turns a byte loop inside `memcpy`
+    back into a call to `memcpy`);
+  - the allocator behind `alloc` (`heap.rs`, the design of D-013; the debug allocator
+    is the same crate built with `--cfg slop_malloc_debug`);
+  - the panic handler (`rt.rs`): one line `sloplibc: panic at FILE:LINE:COL: MESSAGE`
+    on standard error, then SIGABRT. A panic while that message is formatted prints
+    `sloplibc: panic while panicking at FILE:LINE:COL` and still aborts;
+  - `rust_eh_personality` and `_Unwind_Resume`: the prebuilt `alloc` was compiled for
+    unwinding and refers to both. Nothing unwinds with `panic = "abort"`, so both
+    abort. The linker is told to keep the first (`--undefined`) because sloplibc
+    comes before `alloc` on the link line;
+  - `_start` and the stack set-up (`arch/x86_64.rs`, `rt.rs`), original code as before.
+- **ELF audit** (`scripts/elf-audit.py`, ARCHITECTURE.md §4.1): the six checks are
+  unchanged and still apply to every binary. Two additions:
+  - `--rust-sysroot DIR` admits exactly
+    `DIR/lib/rustlib/x86_64-unknown-linux-gnu/lib/lib{core,alloc,compiler_builtins}-<hash>.rlib`
+    as linker inputs and nothing else outside `build/`: `libstd`, `liblibc`,
+    `libpanic_unwind`, CRT objects, `libc.a` and `libgcc` are still rejected (tested
+    with real std-linked fixtures).
+  - Check 7, compiler helpers: every definition of `memcpy`, `memmove`, `memset`,
+    `memcmp`, `bcmp` and `strlen` must be attributed by the linker map, at the
+    symbol's address, to an input under `build/` (`E_HELPER_FOREIGN`,
+    `E_HELPER_UNKNOWN`), so `compiler_builtins` can never supply them silently.
+- **Checks that replace the C ones:**
+  - Overflow checks are on in production builds, so arithmetic overflow, an
+    out-of-range shift, division by zero, an index out of bounds and a failed
+    infallible allocation end the program with the panic line and SIGABRT. This
+    replaces the UBSan trap build (D-017): there is no second instrumented build, and
+    `panic-probe` (20 fault classes, each checked for status 134, one report line at
+    the marked source line, and no flush of buffered output) replaces `ubsan-trap`.
+    The UBSan checks for alignment, null pointers, float casts and unreachable code
+    have no counterpart: safe Rust cannot express those faults.
+  - Static analysis is Clippy (`clippy-driver`, warnings are errors) on every crate;
+    `scripts/analyze.sh` fails if a crate root exists that no Clippy target covers.
+  - Fault injection for the shell and the log forwarder is conditional compilation
+    (`--cfg slop_fault_injection`) instead of linker `--wrap`.
+- **Interface conventions of the Rust sloplibc:** fallible calls return
+  `Result<T, Errno>`; there is no global `errno`. Paths and strings are byte slices
+  (`&[u8]`), never `str`: file names and input are not UTF-8. A NUL inside a path is
+  `EINVAL`. `sloplibc::entry!(main)` with `fn main() -> i32`; `print!`/`println!`
+  (buffered standard output, flushed at exit) and `eprint!`/`eprintln!` (one write
+  each); `io::Stream` for buffered files; `printf::format` keeps the exact C
+  formatting (D-015) for the callers that need it (`slopbox printf`, the shell).
+- **Panic policy:** a panic is a bug, never input handling: bad input gets the same
+  diagnostic and exit status as before. PID 1 must not panic at all (that is a kernel
+  panic): slopinit allocates nothing after boot, uses fixed tables, checked or
+  saturating arithmetic and `get`-style indexing, and builds its messages without
+  `core::fmt`. sloplogd is built the same way (the ring and buffers are static).
+- **Deliberate differences from the C runtime:**
+  - *API only, no behaviour:* the functions that existed to manage C strings and
+    static buffers are gone (`strcpy`, `strtok`, `gmtime` into a static `tm`, `abs`,
+    `div`, `fread` item counts, `HUGE_VAL`, …); slices, `core` and return values
+    replace them. Tests of NULL arguments, of `errno` being set or preserved and of
+    EFAULT for bad pointers were dropped with them: the API cannot express those
+    calls. Every other C test check has a Rust counterpart.
+  - *printf:* arguments are a typed slice; a missing or mistyped argument is `EINVAL`
+    before any output; `%s` of NULL does not exist; `snprintf` fills the whole buffer
+    and writes no NUL.
+  - *time:* `strftime` returns `None` when the result does not fit (C returned 0 for
+    both "empty" and "too long"); zone abbreviations are cut to 32 bytes in `Tm`;
+    `mktime`/`timegm` return `EOVERFLOW` and leave their argument alone.
+  - *maths:* an x87 pseudo-denormal argument to the logarithm family, `pow`, `hypotl`
+    or `cbrtl` is classified by its exponent field; the C code read past a table for
+    some of these encodings.
+  - *Bugs found by the rewrite and fixed (each has a regression test):* `mknod` cut
+    device numbers wider than 32 bits and so could create a different node (now
+    `EINVAL`); slopinit's restart backoff could wrap for a large `restart_delay`
+    (now 64-bit, same 30 s cap) and its depth limit for required units was never
+    counted; `slopctl` and `sloplog` printed a stale `errno` after a short write.
+  - *Out of memory:* where the C code checked `malloc`, the Rust code uses fallible
+    allocation and keeps the message and status. Elsewhere an allocation failure is a
+    panic (status 134) where C would have dereferenced NULL or reported `ENOMEM`;
+    known remaining cases are `env::get` and `env::vars`.
+- **Building on a machine that is not x86_64 Linux:** `scripts/dev-container/`
+  (Dockerfile, `run.sh`) is the build host of DEPENDENCIES.md as a container image.
+  Where the container itself is emulated (an Arm Mac), its user-mode emulation is not
+  a faithful Linux, so the suites that run Slopinux binaries "on the host" run in a
+  QEMU guest booted from the same image (`vm-run.sh`, user `slop`, the repository
+  copied to a tmpfs at the same path). `scripts/dev-container/check.sh` runs the
+  build and audits in the container, the host suites in that guest, then the QEMU
+  boot suites. On an x86_64 Linux host `make check` and `make run-tests` work as
+  before.
+- **Who wrote what:** Claude Fable 5.2 wrote the build, the audit changes, the
+  development container, the sloplibc core and the documentation, and reviewed and
+  merged the rest; nine Claude Opus 5.5 agents, one per part and each in its own git
+  worktree, wrote formatting, maths, time, the libc tests, the build and audit
+  tests, slopinit, the journal, slopbox and slopsh (the first seven started from
+  unfinished work of Fable 5.2 agents). Each commit's trailer names its authors.
+- **Evidence (2026-12-04, development container on an Arm Mac):**
+  `scripts/dev-container/check.sh` PASS: `make check-build` in the container (every
+  binary audited, Clippy clean on every crate, audit self-test 47 runs, 29 artifacts
+  of two clean builds byte-identical), `make host-tests` in the test VM (nine suites;
+  libc suite with both allocators, 21 panic-probe modes, slopinit 47 + 4 checks,
+  journal 74, Slopbox 206, Slopsh 141 tests, all with their scripts unchanged except
+  for added checks and the removed UBSan variants) and `make run-tests` (eight QEMU
+  suites). Side-by-side runs of the C and the Rust programs on the same inputs in the
+  test VM found no difference in output or status: slopbox 383 cases as a user and
+  397 as root, the journal 133 response lines, slopsh 218 snippets and scripts,
+  slopctl's command line. The maths test table was regenerated in the test VM and
+  matched the committed one byte for byte.
+- **Consequences and open points:**
+  - Not yet built or tested on the x86_64 Arch build host; the container emulates
+    x86_64, and what runs Slopinux code runs in QEMU without KVM (STATUS.md, *Next
+    tasks*).
+  - The binaries are larger (slopsh 319,728 bytes against 148,856). The cause was
+    not analysed (panic paths and `core::fmt` are part of it) and nothing was tuned
+    for size.
+  - A static with any non-zero byte is stored in the file: sloplogd's 2 MiB ring was,
+    until its two non-zero fields were changed (`sloplog-test` now checks the size).
+  - The prebuilt `core` and `alloc` were compiled by the distribution without
+    overflow checks; the checks cover Slopinux's own code.
+  - A toolchain update can change what the prebuilt libraries need from their
+    environment (as `_Unwind_Resume` showed); the link then fails with an undefined
+    symbol, or the audit fails, and the helper is added to sloplibc with a note here.

@@ -4,6 +4,12 @@ Rule: before a stage starts, its acceptance criteria must be written here in mea
 A stage is complete only when every criterion has been checked by an actual test run, with
 the result recorded in `docs/STATUS.md`.
 
+Since 2026-12-04 the runtime is Rust (D-040). The criteria of the completed stages
+below are kept as they were written and met, in C terms. For open and future stages
+read them as follows: a C function is its sloplibc counterpart, `-fanalyzer` is Clippy
+(`make analyze`), and a UBSan trap build is the overflow checks that every build has,
+proven by `panic-probe`.
+
 ## Stage 0 — Project foundation  *(complete 2026-12-01, evidence in STATUS.md)*
 
 Objectives: inspect the build host, set up the repository and docs, choose and verify the
@@ -227,7 +233,7 @@ one item and is never reused or renumbered.
 | 7 | POSIX subset table and deviations list in SLOPSH.md, each row tied to a test (criterion 4) | done 2026-12-04 (with `"$@"`/`$*`, D-031) |
 | 8 | Phase 5: line editor, history with search, completion, multiline editing | open |
 | 9 | Phase 5: highlighting, suggestions and the minimal configuration file | open |
-| 10 | UBSan trap build and bounded generated-input tests of the lexer and parser | open |
+| 10 | Bounded generated-input tests of the lexer and parser (the UBSan trap build this item also asked for is replaced by D-040's overflow checks) | open |
 | 11 | `make run` boots to a Slopsh prompt; the QEMU console session covers the criteria below | open |
 | 12 | `true`, `false` and `test`/`[` as Slopsh builtins (owner decision 2026-12-04, D-029) | done 2026-12-04 |
 | 13 | Missing POSIX shell features found by #7 (owner decision 2026-12-04, D-032): prefix assignments (`x=1 cmd`), the special builtins `set`, `shift`, `eval`, `exec`, `.`, `readonly`, `times`, `${...}` parameter operators, arithmetic `$((...))`, tilde expansion, and the utilities `read`, `command`, `umask`, `getopts` as builtins; every POSIX `set` option (D-033) | implemented and tested 2026-12-04 in six stacked PRs (#31–#35 and the sixth, D-034–D-039); done when merged |
@@ -301,8 +307,8 @@ before the stage starts, per the rule at the top of this file):
    after it, run by `make check` or `make run-tests`.
 3. No new features or commands, except what a fix needs; each such addition is
    recorded in DECISIONS.md.
-4. `make analyze` has no open findings; the ELF audit, `repro-check`, the UBSan trap
-   builds and the generated-input (fuzz) tests pass.
+4. `make analyze` has no open findings; the ELF audit, `repro-check`, `panic-probe`
+   (D-040, in place of the UBSan trap builds) and the generated-input (fuzz) tests pass.
 5. `make check` and `make run-tests` pass, and the evidence is recorded in STATUS.md.
 
 ## Stage 8 — sloppkg and slopcrypto

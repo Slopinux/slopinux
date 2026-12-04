@@ -782,9 +782,15 @@ Each is checked by `test_documented_deviations` unless another test is named.
 
 ## Architecture and Slopbox interface
 
+Slopsh is a Rust program on sloplibc (`slopsh/src/`, D-040; it was C until
+2026-12-04, D-023). The implementation reports further down were written for the C
+shell: the modules they name exist under the same names in `slopsh/src/` (the
+reports now cite those files), while function names such as `sh_fork` or
+`sh_setvar` are those of the C code (`jobs::fork`, `variables::set` today).
+
 The lexer validates words with the same quote scanner used at expansion time.
 The parser builds a syntax tree (lists of pipelines; simple and compound
-commands; word and redirection spans) in an arena owned by a reference-counted
+commands; word and redirection spans as offsets) over a reference-counted
 *source* holding the command text; functions keep their source alive. The
 evaluator expands those spans after parsing and passes argv to the process
 layer. The process layer handles PATH search, `execve` and child waiting. The
@@ -845,9 +851,9 @@ same pipeline AST with a connector (`;`/newline, `&&`, `||`) per pipeline. The
 word scanner validates a `$(...)` body by parsing it as a nested command list,
 so quotes, comments and nested substitutions inside it are handled by the real
 grammar rather than by counting parentheses. Expansion runs the body in a fork
-(`slopsh/subst.c`) and, for command words, builds a parallel glob pattern in
+(`slopsh/src/subst.rs`) and, for command words, builds a parallel glob pattern in
 which every quoted or expanded byte is escaped, so only pattern characters
-written unquoted in the script act (`slopsh/glob.c`). See
+written unquoted in the script act (`slopsh/src/glob.rs`). See
 [D-026](DECISIONS.md#d-026--stage-5-covers-slopsh-phases-1-2-and-5-phases-3-4-and-6-move-to-stage-10)
 for scope and [D-027](DECISIONS.md#d-027--slopsh-command-substitution-globbing-and-multiline-input)
 for the design choices.
@@ -865,12 +871,12 @@ test types a command across two lines at the prompt.
 
 ### Phase 2 increment: compound commands, functions, `cd` and here-documents (Stage 5 #5)
 
-The flat Phase 1 command list became a tree: `slopsh/parse.c` keeps lists,
-pipelines, simple commands and here-document reading, `slopsh/compound.c`
-parses compound commands and function definitions, `slopsh/exec.c` runs
-compound commands, `slopsh/functions.c` holds functions and `local` frames, and
-`slopsh/builtins.c` the builtins. Each complete command is parsed into an arena
-owned by a reference-counted source (`slopsh/arena.c`); a function definition
+The flat Phase 1 command list became a tree: `slopsh/src/parse.rs` keeps lists,
+pipelines, simple commands and here-document reading, `slopsh/src/compound.rs`
+parses compound commands and function definitions, `slopsh/src/exec.rs` runs
+compound commands, `slopsh/src/functions.rs` holds functions and `local` frames, and
+`slopsh/src/builtins.rs` the builtins. Each complete command is parsed into a tree
+over a reference-counted source (an arena in the C shell); a function definition
 holds a reference, so function bodies, including multi-line bodies with
 here-documents, are never re-parsed or copied. See
 [D-028](DECISIONS.md#d-028--slopsh-compound-commands-functions-and-here-documents).
@@ -893,9 +899,9 @@ here-document.
 
 ### Phase 2 increment: `true`, `false`, `test` and `[` (Stage 5 #12)
 
-`slopsh/test.c` implements `test` and `[` from the POSIX `test` description,
+`slopsh/src/testcmd.rs` implements `test` and `[` from the POSIX `test` description,
 dispatching on the argument count; `true` and `false` are two lines in
-`slopsh/builtins.c`. sloplibc gained `access()` for `-r`, `-w` and `-x`. The
+`slopsh/src/builtins.rs`. sloplibc gained `access()` for `-r`, `-w` and `-x`. The
 owner decided these are Slopsh builtins first, with a Slopbox version possible
 later (D-029).
 
@@ -912,9 +918,9 @@ them.
 
 ### Phase 2 increment: signals, traps and job control (Stage 5 #6)
 
-`slopsh/signals.c` blocks the signals the shell handles and reads them from a
+`slopsh/src/signals.rs` blocks the signals the shell handles and reads them from a
 `signalfd` after each pipeline, at the prompt and in `wait`, and implements `trap`;
-`slopsh/jobs.c` forks every child (`sh_fork`), puts jobs in process groups, hands
+`slopsh/src/jobs.rs` forks every child (`sh_fork`), puts jobs in process groups, hands
 the terminal to the foreground job and back, keeps the job table and implements
 `jobs`, `fg`, `bg` and `wait`. The parser accepts `&`, and `$!` expands. sloplibc
 gained `sigaction` (SIG_DFL/SIG_IGN only), `getpgrp`, `tcgetpgrp`/`tcsetpgrp`,
@@ -955,7 +961,7 @@ the variation of earlier runs.
 
 ### Phase 2 increment: `"$@"`, `$*` and the POSIX table (Stage 5 #7)
 
-`slopsh/word.c` expands `$@` and `$*` (and the braced special parameters): while
+`slopsh/src/word.rs` expands `$@` and `$*` (and the braced special parameters): while
 fields are produced, `$@` writes a field boundary after each parameter, and the
 simple-command and `for` expansion turns a word into several arguments; elsewhere
 both join with spaces. The section "POSIX conformance (XCU chapter 2)" above
@@ -977,14 +983,14 @@ unchanged: the new code runs only when a word contains `$@` or `$*`.
 
 The parser counts the leading `NAME=VALUE` words of a simple command
 (`assignment_count`) instead of rejecting a command name after them.
-`slopsh/eval.c` resolves the command first, then performs the assignments where
+`slopsh/src/eval.rs` resolves the command first, then performs the assignments where
 D-034 puts them: in the child for a program, in a saved frame (the code `local`
 already used, now `sh_save_variable`/`sh_restore_variables`) for a function or
-regular builtin, in the shell for a special builtin. `slopsh/variables.c` keeps
+regular builtin, in the shell for a special builtin. `slopsh/src/variables.rs` keeps
 readonly names in their own list; `sh_setvar` and `sh_unsetvar` refuse them, and
 prefix assignments are checked by name before anything runs. `exec` and
-`command` are resolved in `eval.c`; `slopsh/command.c` implements `command
--v`/`-V`, and `sh_find_program` in `process.c` mirrors the `execve` search
+`command` are resolved in `eval.rs`; `slopsh/src/command.rs` implements `command
+-v`/`-V`, and `sh_find_program` in `process.rs` mirrors the `execve` search
 without executing. Trap and readonly listings share one quoting routine.
 
 `make slopsh-test` has 97 host tests; the 9 new ones cover prefix assignments
@@ -1006,10 +1012,10 @@ of earlier runs.
 
 ### Stage 5 #13, PR 2: `set --`, `shift`, `eval`, `.` and `times` (D-035)
 
-The command reader moved from `main.c` to `slopsh/input.c` so `.` can run a file
-through it while a command runs; `slopsh/script.c` holds `set`, `shift`, `eval`,
+The command reader moved from `main.rs` to `slopsh/src/input.rs` so `.` can run a file
+through it while a command runs; `slopsh/src/script.rs` holds `set`, `shift`, `eval`,
 `.` and `times`. Positional parameters from `set` live in one block that the
-function call owning it frees. sloplibc gained `times()` (`sys/times.h`), tested
+function call owning it frees. sloplibc gained `times()` (`process::times` today), tested
 with a child that burns two ticks of CPU time, a null buffer and EFAULT, on the
 host and in QEMU.
 
@@ -1031,13 +1037,13 @@ earlier runs.
 
 ### Stage 5 #13, PR 3: shell options (D-036)
 
-`slopsh/options.c` holds the option table, `set -o`/`+o` listings and `$-`; the
+`slopsh/src/options.rs` holds the option table, `set -o`/`+o` listings and `$-`; the
 options are one process-wide bit set. `set -e` is checked per pipeline in
-`eval.c` with a counter for where it is ignored (`exec.c` raises it for
-conditions); `-x` is written by `assign()`; `-u`, `-f` and `$-` live in `word.c`;
-`-C` and the new `>|` in `parse.c` and `redirect.c`; `-v`, `-n`, `ignoreeof` and
-`-b` in the reader (`input.c`); `-m` and `pipefail` in `jobs.c`, whose job-control
-start-up can now be switched off and on. `main.c` accepts the same options at
+`eval.rs` with a counter for where it is ignored (`exec.rs` raises it for
+conditions); `-x` is written by `assign()`; `-u`, `-f` and `$-` live in `word.rs`;
+`-C` and the new `>|` in `parse.rs` and `redirect.rs`; `-v`, `-n`, `ignoreeof` and
+`-b` in the reader (`input.rs`); `-m` and `pipefail` in `jobs.rs`, whose job-control
+start-up can now be switched off and on. `main.rs` accepts the same options at
 start-up.
 
 `make slopsh-test` has 119 host tests; the 9 new ones cover each option with its
@@ -1058,10 +1064,9 @@ The 2026-12-04 benchmark (host, warm median of 60): 126,840 bytes of ELF (+4,600
 
 ### Stage 5 #13, PR 4: parameter operators and tilde expansion (D-037)
 
-The word walker in `slopsh/word.c` gained modes (a brace word ending at `}`,
+The word walker in `slopsh/src/word.rs` gained modes (a brace word ending at `}`,
 quoted contexts, assignments for tilde expansion) and shares its state with
-`slopsh/param.c` (the operators) and `slopsh/tilde.c` through the private
-`slopsh/expansion.h`. The same walker validates words at parse time, so an
+`slopsh/src/param.rs` (the operators) and `slopsh/src/tilde.rs`. The same walker validates words at parse time, so an
 operator's word with an open quote or a missing `}` asks for more input.
 
 `make slopsh-test` has 126 host tests; the 7 new ones cover each operator with and
@@ -1084,7 +1089,7 @@ tilde checks), 7.911 ms for the 4.25 MB `cat | wc`, 172 KiB RSS.
 
 ### Stage 5 #13, PR 5: arithmetic expansion (D-038)
 
-`slopsh/arith.c` evaluates the expression by recursive descent with a precedence
+`slopsh/src/arith.rs` evaluates the expression by recursive descent with a precedence
 table for the binary operators; `&&`, `||` and `?:` pass a "skip" flag to the side
 they do not take. The word walker gained a mode that ends at the `)` matching the
 opening parentheses, so the same code validates `$((...))` at parse time and
@@ -1112,9 +1117,9 @@ slower, from the extra per-character checks in the word walker (PR 4 and 5).
 
 ### Stage 5 #13, PR 6: `read`, `umask`, `getopts` and the criterion-10 script (D-039)
 
-`slopsh/utilities.c` holds the three builtins. `read` reads byte by byte and, in an
+`slopsh/src/utilities.rs` holds the three builtins. `read` reads byte by byte and, in an
 interactive shell, waits through the prompt's own routine (`sh_await_input`, now
-shared from `input.c`), so traps run and Ctrl-C cancels it. `tests/slopsh/posix.sl`
+shared from `input.rs`), so traps run and Ctrl-C cancels it. `tests/slopsh/posix.sl`
 is installed as `/bin/slopsh-posix` in the slopinit images and checked by
 `slopinit-selftest`; the host suite runs the same file. With this PR every feature
 of Stage 5 #13 is implemented, the POSIX table lists each with its tests, and the
@@ -1135,3 +1140,32 @@ The 2026-12-04 benchmark (host, warm median of 60, two runs): 144,488 bytes of E
 (+4,496), 0.119–0.127 ms startup, 0.249–0.256 ms for one Slopbox command,
 1.260–1.265 ms for the 1,000-line script, 7.9–8.0 ms for the 4.25 MB `cat | wc`,
 180 KiB RSS.
+
+### Rewrite in Rust (D-040)
+
+On 2026-12-04 the shell was rewritten in Rust on the Rust sloplibc, module for module
+(`slopsh/src/`, no `unsafe` code in the shell itself). The language, the limits, every
+message and every exit status are those of the C shell: `tests/slopsh/test_slopsh.py`
+passes unchanged (141 tests), and a differential run of 218 snippets and scripts
+against the last C build (errors, traps, xtrace, jobs, `getopts`, `read`, arithmetic,
+parameter operators, here-documents, listings, invocation options) found no
+difference in output or status. The fault-injection test shell is now the same
+source built with `--cfg slop_fault_injection` (`slopsh/src/faults.rs`) instead of
+linker wrappers; the normal binary contains none of it.
+
+What differs: memory exhaustion in a few places (function definitions, the job
+table, `for`, `set`, `eval`, `.`) ends the shell with a panic report and status 134
+where the C shell printed "out of memory"; no test reaches those paths. Each simple
+command has its own argument list instead of one shared static buffer (same limits).
+Stack use for deep nesting was measured against the C shell under shrinking stack
+limits and is equal or lower (loops and `if`: 384 KiB, function calls: 512 KiB,
+`eval` chains: 640 KiB against 768 KiB), which depends on a few functions staying
+out of line.
+
+One benchmark run in the test VM (emulated, so only the comparison means anything):
+319,728 bytes of ELF against 148,856 for C, 5.1 against 5.4 ms startup, 9.3 against 9.1 ms
+for one Slopbox command, 25.8 against 24.2 ms for the 1,000-line script, 94.5
+against 93.6 ms for the 4.25 MB `cat | wc`, 292 against 188 KiB RSS.
+`scripts/dev-container/check.sh` passed with it: the host suite in the test VM, the
+criterion-10 script and the other Slopsh checks in all five slopinit QEMU images,
+and the 34 checks of the console session (`run-test-slopsh`).

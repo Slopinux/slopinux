@@ -10,7 +10,7 @@ and honest about what works.
 
 **Primary**
 - Boot a Linux kernel into Slopinux's own PID 1 in QEMU.
-- An original C library (sloplibc) sufficient for all Slopinux C components.
+- An original runtime library (sloplibc) sufficient for all Slopinux components.
 - A usable interactive command-line environment: slopinit, Slopsh, slopbox.
 - A build system that produces auditable static binaries and a bootable image from one command.
 

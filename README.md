@@ -7,8 +7,9 @@
 An experimental Linux distribution whose entire userspace is written from scratch by AI.
 
 The Linux kernel is the only pre-existing piece of the running system. Everything above it —
-the C library, init, shell, core utilities, package manager, networking tools — is original
-Slopinux code. No glibc, no musl, no BusyBox, no GNU userland, no systemd.
+the runtime library, init, shell, core utilities, package manager, networking tools — is
+original Slopinux code, written in Rust (`no_std`, no crates). No glibc, no musl, no
+BusyBox, no GNU userland, no systemd.
 
 The project owner directs and reviews; AI agents write all of the code, build scripts, tests
 and documentation.
@@ -33,15 +34,17 @@ boots straight to that prompt. See
 
 ## Building and running
 
-Requires an x86_64 Linux host with GCC, GNU binutils, make, Python 3, cpio (for
-`analyze-test`) and QEMU; exact versions are in
-[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
+Requires an x86_64 Linux host with rustc and Clippy, GNU binutils, make, Python 3, cpio
+(for `analyze-test`), QEMU, and GCC for the audit self-test only; exact versions are in
+[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md). On any other machine with Docker,
+`scripts/dev-container/run.sh make …` runs the same commands in a container that is that
+build host, and `scripts/dev-container/check.sh` runs the whole test set (D-040).
 
 ```
 make check-env   # verify the build host; name every missing required tool
 make             # build and audit every runtime binary
-make check       # host tests (incl. debug allocator, UBSan traps, slopinit units,
-                 # sloplogd, slopbox, slopsh), static analysis, initramfs contents,
+make check       # host tests (incl. debug allocator, panic probes, slopinit units,
+                 # sloplogd, slopbox, slopsh), Clippy, initramfs contents,
                  # audit, reproducibility
 make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
 make run         # boot the Stage 3 self-test image in QEMU (serial console)
@@ -52,7 +55,7 @@ make slopbox-guard-test  # unit test for the rm path guard
 make slopsh-test         # shell syntax, Slopbox integration, and PTY tests
 make slopsh-bench        # shell startup, script and RSS measurements
 make run-test-slopinit   # boot slopinit, test services, journal, utilities and shell
-make run-tests   # every QEMU suite (slophello, libc and its UBSan build, slopinit
+make run-tests   # every QEMU suite (slophello, libc, slopinit
                  # poweroff/reboot/signals/no journal, the Slopsh console session)
 make run-test    # Stage 1 slophello regression boot
 make run-slophello       # interactive Stage 1 image
@@ -67,7 +70,7 @@ version that booted.
 
 | Component | Role |
 |---|---|
-| sloplibc | Original C library and syscall layer |
+| sloplibc | Original runtime library and syscall layer (a Rust `no_std` crate) |
 | slopinit | PID 1: mounts, service supervision, control socket, shutdown |
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |
