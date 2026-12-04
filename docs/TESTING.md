@@ -84,7 +84,9 @@ dependency order),
   ordered fd redirections and descriptor exhaustion during pipeline setup. PTY
   coverage also includes mid-line and multiline editing, terminal mode restoration,
   history recall, incremental search, persistent history permissions and eviction,
-  command/path completion and the `TERM=dumb` fallback (D-040).
+  command/path completion and the `TERM=dumb` fallback (D-040), along with syntax
+  highlighting, explicit history-suggestion acceptance and editor configuration
+  (including byte-identical script output and status with and without it, D-042).
   A separately audited host shell uses linker wrappers to inject script-close,
   backup-close and stderr-restoration failures. It is not in the boot image.
 - `make slopsh-ubsan` — build and audit Slopsh and its fault-injection variant

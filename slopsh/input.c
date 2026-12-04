@@ -350,7 +350,9 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
             tcgetpgrp(0) == getpgrp()) {
             edit = calloc(1, sizeof *edit);
             if (edit != NULL) {
-                sh_history_init(&edit->history, shell);
+                const char *home = sh_editor_home(shell);
+                sh_editor_config_load(&edit->config, home);
+                sh_history_init(&edit->history, home);
                 sh_edit_reset(edit);
             }
         }

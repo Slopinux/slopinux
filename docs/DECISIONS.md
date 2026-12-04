@@ -1433,3 +1433,24 @@ one and mark the old one `Superseded by D-NNN`.
     entire test has a 90-second deadline. Check syntax outcomes on known-valid
     and known-incomplete cases; for the remaining inputs accept normal syntax
     success or rejection, with diagnostics only for rejection.
+
+## D-042 — Slopsh editor highlighting, suggestions and configuration
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #9).
+- **Problem:** Improve the interactive prompt without adding a startup
+  scripting interface or changing how scripts run.
+- **Choices:**
+  - Colour quotes, operators and comments during redraw. Use a lightweight
+    lexical pass over the draft to carry quote state across physical lines.
+    The display pass neither runs expansions nor decides whether input is valid.
+    Both typed and suggested bytes still go through the editor's existing
+    terminal-safe rendering, and ANSI codes do not consume cursor columns.
+  - Suggest the newest history suffix that extends the draft's current line.
+    Render it beyond the cursor so it stays out of the parser and the history
+    until explicitly inserted with Right or Ctrl-F. Enter runs the edited text.
+  - Use the SSI `key = value` format for per-user editor preferences at
+    `$HOME/.slopsh.conf`: `highlight` and `suggestions`, each `on` by default.
+    Read at most 4 KiB only when starting the interactive editor, with the
+    same HOME check as history and with ownership, type, link count and
+    write permissions checked on the opened file. Parse to a temporary
+    configuration so a malformed line cannot partially apply a file.

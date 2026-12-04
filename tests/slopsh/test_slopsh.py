@@ -229,6 +229,104 @@ class SlopshTests(unittest.TestCase):
         self.assertIn(b"\a", result)
         self.assertIn(b"\r\n<nomatch>\r\n", result)
 
+    def test_editor_highlights_quotes_operators_and_comments(self):
+        session = self.editor_terminal()
+        result = session.run(b"printf '<%s>\\n' 'a#b' | cat # comment")
+        self.assertIn(b"\x1b[33m'a#b'\x1b[0m", result)
+        self.assertIn(b"\x1b[36m|\x1b[0m", result)
+        self.assertIn(b"\x1b[2m# comment\x1b[0m", result)
+        self.assertIn(b"\r\n<a#b>\r\n", result)
+        session.send(b"printf '<%s>\\n' 'first\n")
+        session.read_until(b"\r\n> ")
+        result = session.run(b"second'")
+        self.assertIn(b"\x1b[33msecond'\x1b[0m", result)
+        self.assertIn(b"\r\n<first\r\nsecond>\r\n", result)
+
+    def test_editor_history_suggestion_requires_acceptance(self):
+        session = self.editor_terminal()
+        prefix = b"printf '<%s>\\n' "
+        for word in (b"old", b"new"):
+            session.run(prefix + word)
+        session.send(prefix)
+        session.read_until(b"\x1b[2mnew\x1b[0m")
+        result = session.run(b"")
+        self.assertIn(b"\r\n<>\r\n", result)
+        self.assertNotIn(b"\r\n<new>\r\n", result)
+        session.send(prefix)
+        session.read_until(b"\x1b[2mnew\x1b[0m")
+        self.assertIn(b"\r\n<new>\r\n", session.run(b"\x1b[C"))
+        # An accepted suffix becomes part of the command recalled from history.
+        self.assertIn(b"\r\n<new>\r\n", session.run(b"\x1b[A"))
+
+    def test_editor_configuration_disables_highlighting_and_suggestions(self):
+        config = self.work / ".slopsh.conf"
+        config.write_bytes(b"# turn off decorations\r\nhighlight = on\r\n"
+                           b"\thighlight = off # last value wins\r\nsuggestions = off")
+        config.chmod(0o644)
+        session = self.editor_terminal(HOME=str(self.work))
+        prefix = b"printf '<%s>\\n'"
+        session.run(prefix + b" old")
+        result = session.run(prefix + b" \x1b[C")
+        self.assertNotIn(b"\x1b[33m", result)
+        self.assertNotIn(b"\x1b[2m", result)
+        self.assertIn(b"\r\n<>\r\n", result)
+
+    def test_editor_ignores_invalid_and_untrusted_configuration(self):
+        config = self.work / ".slopsh.conf"
+        env = dict(self.env, HOME=str(self.work), TERM="xterm")
+        for content, mode, warning in (
+            (b"highlight = off\nunknown = on\n", 0o600, b":2: invalid setting"),
+            (b"highlight = off\0", 0o600, b"too large or contains NUL"),
+            (b"#" * 4097, 0o600, b"too large or contains NUL"),
+            (b"highlight = off\n", 0o666, None),
+        ):
+            with self.subTest(content=content[:40], mode=mode):
+                config.write_bytes(content)
+                config.chmod(mode)
+                terminal = Terminal(self, env, self.work)
+                self.addCleanup(terminal.close)
+                start = terminal.read_until(b"slopsh$ ")
+                if warning:
+                    self.assertIn(warning, start)
+                else:
+                    self.assertEqual(start, b"slopsh$ ")
+                self.assertIn(b"\x1b[33m'quoted'\x1b[0m",
+                              terminal.run(b"printf '%s\\n' 'quoted'"))
+        config.unlink()
+        target = self.work / "other.conf"
+        target.write_bytes(b"highlight = off\n")
+        target.chmod(0o600)
+        config.symlink_to(target)
+        terminal = self.editor_terminal(HOME=str(self.work))
+        self.assertIn(b"\x1b[33m'linked'\x1b[0m",
+                      terminal.run(b"printf '%s\\n' 'linked'"))
+
+    def test_editor_configuration_does_not_change_scripts_or_dumb_terminal(self):
+        config = self.work / ".slopsh.conf"
+        env = dict(self.env, HOME=str(self.work), TERM="xterm")
+        source = b"printf 'script\\n'; printf 'diagnostic\\n' >&2; exit 23\n"
+        script = self.work / "sample"
+        script.write_bytes(source)
+        cases = [(("-c", source), b""), ((script,), b""), ((), source)]
+        for args, data in cases:
+            baseline = self.run_shell(*args, data=data, env=env)
+            self.assertEqual((baseline.stdout, baseline.stderr, baseline.returncode),
+                             (b"script\n", b"diagnostic\n", 23))
+        config.write_bytes(b"highlight = off\nsuggestions = off\n")
+        config.chmod(0o600)
+        for args, data in cases:
+            actual = self.run_shell(*args, data=data, env=env)
+            self.assertEqual((actual.stdout, actual.stderr, actual.returncode),
+                             (b"script\n", b"diagnostic\n", 23))
+        # Shell-looking configuration lines are data, and dumb terminals do
+        # not even load the file or print its syntax diagnostic.
+        config.write_bytes(b"exit 71\n")
+        terminal = Terminal(self, dict(env, TERM="dumb"), self.work)
+        self.addCleanup(terminal.close)
+        self.assertEqual(terminal.read_until(b"slopsh$ "), b"slopsh$ ")
+        self.assertEqual(terminal.run(b"printf '<%s>\\n' dumb"),
+                         b"printf '<%s>\\n' dumb\r\n<dumb>\r\nslopsh$ ")
+
     def test_editor_dumb_and_nonterminal_have_no_escapes(self):
         env = dict(self.env, TERM="dumb", HOME=str(self.work))
         terminal = Terminal(self, env, self.work)

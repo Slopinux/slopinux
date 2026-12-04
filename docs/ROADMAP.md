@@ -226,7 +226,7 @@ one item and is never reused or renumbered.
 | 6 | Phase 2: signals (`trap`, Ctrl-C at the prompt) and job control (`&`, `jobs`, `fg`, `bg`, Ctrl-Z) | done 2026-12-04 (D-030); also `wait` and `$!` |
 | 7 | POSIX subset table and deviations list in SLOPSH.md, each row tied to a test (criterion 4) | done 2026-12-04 (with `"$@"`/`$*`, D-031) |
 | 8 | Phase 5: line editor, history with search, completion, multiline editing | done 2026-12-04 (D-040) |
-| 9 | Phase 5: highlighting, suggestions and the minimal configuration file | open |
+| 9 | Phase 5: highlighting, suggestions and the minimal configuration file | done 2026-12-04 (D-042) |
 | 10 | UBSan trap build and bounded generated-input tests of the lexer and parser | done 2026-12-04 (D-041) |
 | 11 | `make run` boots to a Slopsh prompt; the QEMU console session covers the criteria below | open |
 | 12 | `true`, `false` and `test`/`[` as Slopsh builtins (owner decision 2026-12-04, D-029) | done 2026-12-04 |

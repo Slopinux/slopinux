@@ -150,7 +150,8 @@ Common conventions every component follows. Expanded as components appear.
 - **Environment:** `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, `PWD` set by slopinit/login.
 - **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
   `#` comments. Target: one documented parser in sloplibc used by every component. Not
-  built yet; today slopinit parses its own unit files (`slopinit/service.c`).
+  built yet; slopinit parses its unit files (`slopinit/service.c`) and Slopsh reads
+  per-user editor preferences from `$HOME/.slopsh.conf` (D-042).
 - **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
