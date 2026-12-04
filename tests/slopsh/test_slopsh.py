@@ -1825,6 +1825,16 @@ false && true; { false && true; }; for i in 1; do false && true; done; printf ' 
             with self.subTest(text=text):
                 self.command(f"trap 'printf trap' EXIT; set -e; {text}; printf no", status=status,
                              output=b"trap", diagnostic=message)
+        # Regression (PR #33 review): a compound command whose own redirection fails
+        # did not run its body, so -e applies to it.
+        for text in ("{ true; } >/dev/null/review", "if true; then :; fi </missing",
+                     "for i in 1; do :; done >/dev/null/review"):
+            with self.subTest(text=text):
+                self.command(f"set -e; {text}; printf after", status=1, output=b"",
+                             diagnostic=b"slopsh: redirect fd")
+        # ... but a redirection that fails inside the body, where -e is ignored, does not.
+        self.command("set -e; { true </missing || true; }; printf after", output=b"after",
+                     diagnostic=b"redirect fd 0 (missing)")
         # A background list's status does not count; inside it, -e applies.
         self.command("set -e; { false; printf no; } & wait $!; printf '%s' $?", status=1)
         self.command("set -e; set +e; false; printf '%s' $?", output=b"1")

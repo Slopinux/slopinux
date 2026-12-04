@@ -57,13 +57,15 @@ int sh_with_redirects(struct sh_state *shell, const struct sh_redirect *redirect
     int restore = !child && count != 0;
     int abort_on_failure = !child && !shell->interactive && special;
 
+    shell->redirect_failed = 1;        /* until `run` has run */
     if (restore && sh_save_fds(redirects, count, saved) < 0) {
         if (abort_on_failure)
             shell->exiting = 1;
         return 1;
     }
     int status = 1;
-    if (sh_apply_redirects(shell, redirects, count, space) == 0)
+    int applied = sh_apply_redirects(shell, redirects, count, space) == 0;
+    if (applied)
         status = run(shell, data);
     else if (abort_on_failure)
         shell->exiting = 1;
@@ -74,6 +76,8 @@ int sh_with_redirects(struct sh_state *shell, const struct sh_redirect *redirect
         if (outcome != SH_FDS_RESTORED)
             return 1;
     }
+    /* Failures inside `run` (a group's body) are not this command's own. */
+    shell->redirect_failed = !applied;
     return status;
 }
 
@@ -357,6 +361,7 @@ static int run_exec(struct sh_state *shell, struct simple *simple, int child, in
         return 1;
     }
     sh_discard_fds(saved);
+    shell->redirect_failed = 0;
     simple->mode = ASSIGN_SHELL;
     return assign(shell, simple);
 }
@@ -462,12 +467,15 @@ static int run_pipeline(struct sh_state *shell, const struct sh_pipeline *pipeli
     shell->job_text = pipeline->text;
     shell->job_text_end = pipeline->text_end;
     shell->errexit_ignored += (unsigned)exempt;
+    shell->redirect_failed = 0;
     int status = sh_execute_pipeline(shell, pipeline);
     shell->errexit_ignored -= (unsigned)exempt;
     shell->status = pipeline->negated ? status == 0 : status;
     const struct sh_command *only = pipeline->first;
+    /* A compound command's body was checked inside; a redirection of its own that
+     * failed (the body did not run) counts like any failed command. */
     int compound = pipeline->command_count == 1 && only->kind != SH_SIMPLE &&
-        only->kind != SH_SUBSHELL;
+        only->kind != SH_SUBSHELL && !shell->redirect_failed;
     if (shell->status != 0 && sh_option(SH_OPT_ERREXIT) && !exempt && !compound &&
         shell->errexit_ignored == 0)
         shell->exiting = 1;

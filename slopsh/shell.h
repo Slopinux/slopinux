@@ -60,6 +60,7 @@ struct sh_state {
     unsigned dot_depth;                /* `.` files being read */
     unsigned errexit_ignored;          /* inside a condition, `!` or a non-final
                                         * and-or member: `set -e` does not apply */
+    int redirect_failed;               /* the last command's own redirection failed */
     int pid;
     pid_t last_background;             /* $!, 0 before the first `&` */
     int status;
