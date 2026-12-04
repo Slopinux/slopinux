@@ -2268,6 +2268,38 @@ f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
         self.assertNotIn(b"after", session.read_until(b"slopsh$ ").split(b"^C")[-1])
         self.assertIn(b"130|", session.run(b"printf '%s|' $?"))
 
+    def test_read_interrupted_after_a_backslash(self):
+        # Regression (PR #36 review): with the terminal sending bytes at once (no
+        # line editing) and signals on, Ctrl-C cancels `read` with status 130 also
+        # while it waits for the byte after a backslash.
+        session = self.terminal()
+
+        def byte_at_a_time():
+            # The modes belong to the shell's side of the pseudo-terminal; job control
+            # puts the shell's own modes back after each foreground program.
+            tty = os.open(os.readlink(f"/proc/{session.child.pid}/fd/0"),
+                          os.O_RDWR | os.O_NOCTTY)
+            try:
+                modes = termios.tcgetattr(tty)
+                modes[3] &= ~termios.ICANON
+                modes[6][termios.VMIN] = 1
+                modes[6][termios.VTIME] = 0
+                termios.tcsetattr(tty, termios.TCSANOW, modes)
+                self.assertFalse(termios.tcgetattr(tty)[3] & termios.ICANON)
+            finally:
+                os.close(tty)
+
+        for typed in (b"a", b"a\\"):
+            with self.subTest(typed=typed):
+                byte_at_a_time()
+                session.send(b"read v; printf after\n")
+                time.sleep(0.2)
+                session.send(typed)
+                time.sleep(0.2)
+                session.send(b"\x03")
+                session.read_until(b"slopsh$ ")
+                self.assertIn(b"[130]", session.run(b"printf '[%s]' $?"))
+
     def test_umask(self):
         self.command("""umask 022; umask; umask -S; umask 027; umask; umask -S; umask u=rwx,g=rx,o=
 umask; umask g+w; umask; umask a-x; umask; umask o=u; umask; umask -- 0; umask; umask =; umask

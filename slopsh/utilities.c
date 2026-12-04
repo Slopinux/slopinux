@@ -131,12 +131,8 @@ int sh_read(struct sh_state *shell, char **argv)
     while (!ended) {
         char c;
         int got = read_byte(shell, &c);
-        if (got == SH_INPUT_INTERRUPTED) {
-            free(line.text);
-            free(line.escaped);
-            shell->interrupted = 1;
-            return 128 + 2;
-        }
+        if (got == SH_INPUT_INTERRUPTED)
+            goto interrupted;
         if (got < 0) {
             (void)fprintf(stderr, "slopsh: read: %s\n", strerror(errno));
             status = 2;
@@ -155,6 +151,8 @@ int sh_read(struct sh_state *shell, char **argv)
         int escaped = 0;
         if (c == '\\' && !raw) {
             got = read_byte(shell, &c);
+            if (got == SH_INPUT_INTERRUPTED)
+                goto interrupted;       /* the same for both reads (PR #36 review) */
             if (got <= 0) {
                 status = got == 0 ? 1 : 2;
                 break;
@@ -210,6 +208,12 @@ int sh_read(struct sh_state *shell, char **argv)
     free(line.text);
     free(line.escaped);
     return status;
+
+interrupted:                           /* Ctrl-C at the prompt: cancel the command line */
+    free(line.text);
+    free(line.escaped);
+    shell->interrupted = 1;
+    return 128 + 2;
 
 usage:
     (void)fputs("slopsh: usage: read [-r] [-d DELIM] NAME ...\n", stderr);
