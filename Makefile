@@ -215,6 +215,9 @@ $(PROBE): tests/toolchain/probe.rs
 	    $(RUSTC) $(PROBE_FLAGS) --out-dir $(OBJ)/toolchain-probe \
 	    -C link-arg=-Map=$@.map --emit=link=$@,dep-info=$(DEPS)/toolchain-probe.d $<
 
+.PHONY: toolchain-probe
+toolchain-probe: $(PROBE)
+
 toolchain-check: $(PROBE)
 	@$(BUILD_STEP) $(LOGS)/audit-$(notdir $(PROBE)).log $(AUDIT) --map $(PROBE).map $(PROBE)
 	@$(BUILD_STEP) $(LOGS)/run-$(notdir $(PROBE)).log $(PROBE)
@@ -426,7 +429,7 @@ math-consts-check:
 	fi
 
 repro-check:
-	@BUILD="$(BUILD)" scripts/tests/repro-test.sh
+	@BUILD="$(BUILD)" MAKE="$(MAKE)" scripts/tests/repro-test.sh
 
 # Static analysis: Clippy over every crate, warnings as errors (TESTING.md). The
 # script runs the clippy-NAME targets (all of them, or those named in ANALYZE_ONLY) and

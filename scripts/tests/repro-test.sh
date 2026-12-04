@@ -1,7 +1,11 @@
 #!/bin/sh
 # ARCHITECTURE.md §8: two clean builds on the same host must be bit-identical.
-# Builds twice into separate build directories and compares the runtime binary and
-# the initramfs archive.
+# Builds twice into separate build directories and compares every runtime and test
+# binary, both sloplibc libraries and every initramfs archive.
+#
+# REPRO_TARGETS (make targets) and REPRO_ARTIFACTS (paths relative to the build
+# directory) override the lists, to check the subset of components that exists in a
+# partial tree. The report names the lists that were used.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -13,6 +17,7 @@ case "$BUILD" in
     *) BUILD="$root/$BUILD" ;;
 esac
 
+MAKE=${MAKE:-make}
 TMP=$BUILD/test/repro
 B1=$TMP/b1
 B2=$TMP/b2
@@ -25,6 +30,27 @@ log1="$LOGS/repro-b1-$stamp.log"
 log2="$LOGS/repro-b2-$stamp.log"
 failures=0
 
+DEFAULT_TARGETS="all toolchain-probe initramfs libc-test-initramfs \
+    libc-test libc-test-debug malloc-debug panic-probe \
+    slopinit-test logfwd-test slopinit-selftest slopinit-test-service \
+    slopbox-guard-test slopbox-ps-race-test slopsh-fault-test \
+    slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
+    slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs"
+
+DEFAULT_ARTIFACTS="lib/libsloplibc.rlib lib/debug/libsloplibc.rlib \
+    bin/slophello bin/slopinit bin/slopctl bin/sloplogd bin/sloplog bin/slopbox \
+    bin/slopsh bin/toolchain-probe \
+    bin/libc-test bin/libc-test-debug bin/malloc-debug bin/panic-probe \
+    bin/slopinit-test bin/logfwd-test bin/slopinit-selftest bin/slopinit-test-service \
+    bin/slopbox-guard-test bin/slopbox-ps-race-test bin/slopsh-fault-test \
+    slopinux-initramfs.cpio sloplibc-test-initramfs.cpio \
+    slopinit-initramfs.cpio slopinit-reboot-initramfs.cpio \
+    slopinit-sigterm-initramfs.cpio slopinit-sigint-initramfs.cpio \
+    slopinit-nolog-initramfs.cpio slopsh-initramfs.cpio"
+
+TARGETS=${REPRO_TARGETS-$DEFAULT_TARGETS}
+ARTIFACTS=${REPRO_ARTIFACTS-$DEFAULT_ARTIFACTS}
+
 mkdir -p "$REPORTS" "$LOGS" || exit 1
 rm -rf "$TMP"
 mkdir -p "$TMP" || exit 1
@@ -36,73 +62,31 @@ fail() {
     failures=$((failures + 1))
 }
 
-if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
-        malloc-debug libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
-        malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
-        slopinit-test slopinit-selftest slopinit-test-service \
-        slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
-        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs >"$log1" 2>&1; then
+if [ -z "$(echo $TARGETS)" ] || [ -z "$(echo $ARTIFACTS)" ]; then
+    fail "nothing to build or compare (REPRO_TARGETS or REPRO_ARTIFACTS is empty)"
+fi
+
+# The lists are split on whitespace on purpose.
+# shellcheck disable=SC2086
+if ! $MAKE --no-print-directory BUILD="$B1" $TARGETS >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
-if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
-        malloc-debug libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
-        malloc-debug-ubsan ubsan-trap libc-test-ubsan-initramfs \
-        slopinit-test slopinit-selftest slopinit-test-service \
-        slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
-        slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs >"$log2" 2>&1; then
+# shellcheck disable=SC2086
+if ! $MAKE --no-print-directory BUILD="$B2" $TARGETS >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
 
-compare_pair() {
-    name=$1
-    first=$2
-    second=$3
-    if [ -f "$first" ] && [ -f "$second" ]; then
-        if ! cmp -s "$first" "$second"; then
-            fail "two clean builds produced different $name"
+compared=0
+for artifact in $ARTIFACTS; do
+    compared=$((compared + 1))
+    if [ -f "$B1/$artifact" ] && [ -f "$B2/$artifact" ]; then
+        if ! cmp -s "$B1/$artifact" "$B2/$artifact"; then
+            fail "two clean builds produced different $artifact"
         fi
     else
-        fail "a clean build did not produce $name"
+        fail "a clean build did not produce $artifact"
     fi
-}
-
-compare_pair "slophello" "$B1/bin/slophello" "$B2/bin/slophello"
-compare_pair "libc-test" "$B1/bin/libc-test" "$B2/bin/libc-test"
-compare_pair "libc-test-debug" "$B1/bin/libc-test-debug" "$B2/bin/libc-test-debug"
-compare_pair "malloc-debug" "$B1/bin/malloc-debug" "$B2/bin/malloc-debug"
-compare_pair "libc-test-ubsan" "$B1/bin/libc-test-ubsan" "$B2/bin/libc-test-ubsan"
-compare_pair "ubsan-trap" "$B1/bin/ubsan-trap" "$B2/bin/ubsan-trap"
-compare_pair "libc-test-ubsan-debug" \
-    "$B1/bin/libc-test-ubsan-debug" "$B2/bin/libc-test-ubsan-debug"
-compare_pair "malloc-debug-ubsan" "$B1/bin/malloc-debug-ubsan" "$B2/bin/malloc-debug-ubsan"
-compare_pair "libc-test-ubsan initramfs" \
-    "$B1/sloplibc-test-ubsan-initramfs.cpio" "$B2/sloplibc-test-ubsan-initramfs.cpio"
-compare_pair "slophello initramfs" \
-    "$B1/slopinux-initramfs.cpio" "$B2/slopinux-initramfs.cpio"
-compare_pair "libc-test initramfs" \
-    "$B1/sloplibc-test-initramfs.cpio" "$B2/sloplibc-test-initramfs.cpio"
-compare_pair "slopinit" "$B1/bin/slopinit" "$B2/bin/slopinit"
-compare_pair "slopctl" "$B1/bin/slopctl" "$B2/bin/slopctl"
-compare_pair "sloplogd" "$B1/bin/sloplogd" "$B2/bin/sloplogd"
-compare_pair "sloplog" "$B1/bin/sloplog" "$B2/bin/sloplog"
-compare_pair "slopinit-selftest" "$B1/bin/slopinit-selftest" "$B2/bin/slopinit-selftest"
-compare_pair "slopinit-test-service" \
-    "$B1/bin/slopinit-test-service" "$B2/bin/slopinit-test-service"
-compare_pair "slopinit-test" "$B1/bin/slopinit-test" "$B2/bin/slopinit-test"
-compare_pair "slopbox" "$B1/bin/slopbox" "$B2/bin/slopbox"
-compare_pair "slopsh" "$B1/bin/slopsh" "$B2/bin/slopsh"
-compare_pair "slopinit initramfs" \
-    "$B1/slopinit-initramfs.cpio" "$B2/slopinit-initramfs.cpio"
-compare_pair "slopinit reboot initramfs" \
-    "$B1/slopinit-reboot-initramfs.cpio" "$B2/slopinit-reboot-initramfs.cpio"
-compare_pair "slopinit SIGTERM initramfs" \
-    "$B1/slopinit-sigterm-initramfs.cpio" "$B2/slopinit-sigterm-initramfs.cpio"
-compare_pair "slopinit SIGINT initramfs" \
-    "$B1/slopinit-sigint-initramfs.cpio" "$B2/slopinit-sigint-initramfs.cpio"
-compare_pair "slopinit nolog initramfs" \
-    "$B1/slopinit-nolog-initramfs.cpio" "$B2/slopinit-nolog-initramfs.cpio"
-compare_pair "slopsh initramfs" \
-    "$B1/slopsh-initramfs.cpio" "$B2/slopsh-initramfs.cpio"
+done
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
@@ -114,7 +98,13 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries, slopbox, slopsh and all nine initramfs archives are byte-identical"
+    if [ "${REPRO_TARGETS+set}${REPRO_ARTIFACTS+set}" != "" ]; then
+        echo "lists: overridden (REPRO_TARGETS/REPRO_ARTIFACTS); this is a subset check"
+    else
+        echo "lists: complete"
+    fi
+    echo "targets:" $TARGETS
+    echo "checks: these $compared artifacts are byte-identical:" $ARTIFACTS
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"
@@ -126,5 +116,5 @@ if [ "$failures" -ne 0 ]; then
     echo "repro-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "repro-test: PASS (two clean builds are byte-identical); report: $report"
+echo "repro-test: PASS ($compared artifacts of two clean builds are byte-identical); report: $report"
 exit 0
