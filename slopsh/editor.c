@@ -16,11 +16,18 @@ struct search {
     int active;
 };
 
+/* The longest prompt the editor draws; longer ones use the plain line reader. */
+enum { PROMPT_MAX = 200, MIN_WIDTH = 11, MAX_COLUMNS = 240 };
+/* At most MAX_COLUMNS - 1 cells, each rendered as at most 3 bytes (a UTF-8
+ * glyph) or as 4 bytes in 4 cells (a \xNN escape). */
+enum { ROW_BYTES = 3 * MAX_COLUMNS };
+
 struct display {
     const char *prompt;
     unsigned columns;
     size_t tail_room;                  /* cells left for appending to the visible last line */
-    const char *suggestion;            /* suffix actually shown on this row */
+    const char *suggestion;            /* suffix shown on this row ... */
+    size_t suggestion_length;          /* ... and how many of its bytes are visible */
 };
 
 static size_t line_start(const char *text, size_t cursor)
@@ -53,6 +60,80 @@ static size_t render_byte(char *out, unsigned char c)
     out[2] = hex[c >> 4];
     out[3] = hex[c & 15];
     return 4;
+}
+
+/* Code points shown as themselves: narrow letters and signs (Latin, IPA, Greek,
+ * Cyrillic, currency). Everything else, including combining marks, zero-width
+ * and bidirectional controls and C1 controls, stays a visible \xNN escape. */
+static int narrow_letter(unsigned long point)
+{
+    return (point >= 0xa0 && point <= 0x2ff) || (point >= 0x370 && point <= 0x52f) ||
+        (point >= 0x1e00 && point <= 0x1eff) || (point >= 0x20a0 && point <= 0x20bf);
+}
+
+/* Bytes in the glyph that starts at text: a complete, shortest-form UTF-8
+ * sequence for a narrow letter, otherwise a single byte. Valid glyphs cannot
+ * overlap (they start with a lead byte and continue with continuation bytes),
+ * so scanning forwards or backwards splits a line the same way. */
+static size_t glyph_length(const char *text)
+{
+    const unsigned char *p = (const unsigned char *)text;
+    size_t length;
+    unsigned long point;
+    if (p[0] >= 0xc2 && p[0] <= 0xdf) {
+        length = 2;
+        point = p[0] & 0x1f;
+    } else if (p[0] >= 0xe0 && p[0] <= 0xef) {
+        length = 3;
+        point = p[0] & 0x0f;
+    } else {
+        return 1;
+    }
+    for (size_t i = 1; i < length; i++) {
+        if ((p[i] & 0xc0) != 0x80)
+            return 1;
+        point = point << 6 | (p[i] & 0x3f);
+    }
+    if (length == 3 && point < 0x800)
+        return 1;                      /* overlong */
+    return narrow_letter(point) ? length : 1;
+}
+
+/* The glyph at text: returns its bytes and stores the cells it occupies. */
+static size_t glyph(const char *text, size_t *cells)
+{
+    size_t length = glyph_length(text);
+    *cells = length > 1 ? 1 : cell_width((unsigned char)*text);
+    return length;
+}
+
+/* Start of the glyph that ends at end (end > 0). */
+static size_t glyph_before(const char *text, size_t end)
+{
+    for (size_t back = 2; back <= 3 && back <= end; back++) {
+        if (glyph_length(text + end - back) == back)
+            return end - back;
+    }
+    return end - 1;
+}
+
+struct row {
+    char bytes[ROW_BYTES];
+    unsigned char styles[ROW_BYTES];
+    size_t count, cells;               /* bytes used, screen cells they occupy */
+};
+
+static void append(struct row *row, const char *text, size_t length, size_t cells,
+                   unsigned char style)
+{
+    size_t bytes = length;
+    if (length > 1)
+        memcpy(row->bytes + row->count, text, length);
+    else
+        bytes = render_byte(row->bytes + row->count, (unsigned char)*text);
+    memset(row->styles + row->count, style, bytes);
+    row->count += bytes;
+    row->cells += cells;
 }
 
 static const char *history_suffix(const struct sh_editor *edit)
@@ -105,39 +186,48 @@ static int paint(const char *row, const unsigned char *styles, size_t count)
 
 /* The editable buffer can be much larger than the screen. Display one physical
  * line at a time in a horizontal window; reserve the last cell to avoid wrapping.
- * Arbitrary bytes (including from history files) never become terminal controls. */
+ * Arbitrary bytes (including from history files) never become terminal controls:
+ * only narrow-letter UTF-8 glyphs are written as they are. */
 static int draw(const struct sh_editor *edit, struct display *display,
                 const struct search *search, int show_suggestion)
 {
-    char row[256];
-    unsigned char styles[sizeof row] = {0};
+    struct row row = {0};
+    unsigned char syntax[ROW_BYTES] = {0};
     char label[32];
     const char *text = edit->text;
     size_t cursor = edit->cursor;
     size_t prompt = strlen(display->prompt);
-    size_t count = 0;
-    size_t query_cells = 0;
+    size_t width = display->columns - prompt - 1;   /* sh_edit_read: >= MIN_WIDTH */
     const char *suggestion = NULL;
     display->suggestion = NULL;
+    display->suggestion_length = 0;
     if (search->active) {
         const char *name = search->match == edit->history.count ? "no match: " : "search: ";
         size_t length = strlen(name);
-        size_t limit = (display->columns - prompt - 1) / 2;
+        size_t limit = width / 2;
         if (length <= limit) {
-            memcpy(row, name, length);
-            count = length;
+            memcpy(row.bytes, name, length);
+            row.count = row.cells = length;
         }
         /* Keep the tail of a long query visible, reserving room for the preview. */
-        size_t start = search->length;
-        while (start != 0 && query_cells + cell_width((unsigned char)search->query[start - 1])
-               < limit - count) {
-            start--;
-            query_cells += cell_width((unsigned char)search->query[start]);
+        size_t start = search->length, query_cells = 0;
+        while (start != 0) {
+            size_t previous = glyph_before(search->query, start), cells;
+            (void)glyph(search->query + previous, &cells);
+            if (query_cells + cells >= limit - row.cells)
+                break;
+            query_cells += cells;
+            start = previous;
         }
-        for (size_t i = start; i < search->length; i++)
-            count += render_byte(row + count, (unsigned char)search->query[i]);
-        if (count < limit)
-            row[count++] = ' ';
+        while (start < search->length) {
+            size_t cells, length = glyph(search->query + start, &cells);
+            append(&row, search->query + start, length, cells, SH_STYLE_PLAIN);
+            start += length;
+        }
+        if (row.cells < limit) {
+            row.bytes[row.count++] = ' ';
+            row.cells++;
+        }
         text = search->match == edit->history.count ? "" : edit->history.entries[search->match];
         cursor = 0;
     } else if (text[line_end(text, cursor)] == '\n') {
@@ -145,61 +235,64 @@ static int draw(const struct sh_editor *edit, struct display *display,
         for (size_t i = 0; i < cursor; i++)
             number += text[i] == '\n';
         int n = snprintf(label, sizeof label, "[%zu] ", number);
-        if (n > 0 && (size_t)n < display->columns - prompt - 1) {
-            count = (size_t)n;
-            memcpy(row, label, count);
+        if (n > 0 && (size_t)n < width) {
+            memcpy(row.bytes, label, (size_t)n);
+            row.count = row.cells = (size_t)n;
         }
     } else if (show_suggestion) {
         suggestion = history_suffix(edit);
     }
 
-    size_t width = display->columns - prompt - 1;
-    size_t input_width = width - count;
+    size_t input_width = width - row.cells;
     if (suggestion != NULL && input_width >= 16)
         input_width -= input_width / 4;  /* leave a preview visible on long rows */
     size_t start = cursor, before = 0;
     while (start != 0 && text[start - 1] != '\n') {
-        size_t cells = cell_width((unsigned char)text[start - 1]);
+        size_t previous = glyph_before(text, start), cells;
+        (void)glyph(text + previous, &cells);
         if (cells > input_width - before)
             break;
         before += cells;
-        start--;
+        start = previous;
     }
-    size_t position = count + before;
+    size_t position = row.cells + before;
     size_t end = start, remaining = input_width;
-    while (text[end] != '\0' && text[end] != '\n' &&
-           cell_width((unsigned char)text[end]) <= remaining) {
-        remaining -= cell_width((unsigned char)text[end]);
-        end++;
+    while (text[end] != '\0' && text[end] != '\n') {
+        size_t cells, length = glyph(text + end, &cells);
+        if (cells > remaining)
+            break;
+        remaining -= cells;
+        end += length;
     }
-    unsigned char syntax[sizeof row] = {0};
     if (edit->config.highlight && !search->active)
         sh_edit_highlight(text, start, end, syntax);
-    for (size_t i = start; i < end; i++) {
-        unsigned char c = (unsigned char)text[i];
-        size_t cells = render_byte(row + count, c);
-        memset(styles + count, syntax[i - start], cells);
-        count += cells;
+    for (size_t i = start; i < end;) {
+        size_t cells, length = glyph(text + i, &cells);
+        append(&row, text + i, length, cells, syntax[i - start]);
+        i += length;
     }
     if (suggestion != NULL) {
-        for (const char *p = suggestion; *p != '\0'; p++) {
-            unsigned char c = (unsigned char)*p;
-            if (cell_width(c) > width - count)
+        size_t shown = 0;
+        while (suggestion[shown] != '\0') {
+            size_t cells, length = glyph(suggestion + shown, &cells);
+            if (cells > width - row.cells)
                 break;
-            size_t cells = render_byte(row + count, c);
-            memset(styles + count, SH_STYLE_DIM, cells);
-            count += cells;
+            append(&row, suggestion + shown, length, cells, SH_STYLE_DIM);
+            shown += length;
+        }
+        if (shown != 0) {
             display->suggestion = suggestion;
+            display->suggestion_length = shown;
         }
     }
     if (fprintf(stderr, "\r\033[%zuG\033[K", prompt + 1) < 0 ||
-        paint(row, styles, count) < 0)
+        paint(row.bytes, row.styles, row.count) < 0)
         return -1;
     if (search->active)
-        position = count;
-    if (position != count && fprintf(stderr, "\033[%zuG", prompt + position + 1) < 0)
+        position = row.cells;
+    if (position != row.cells && fprintf(stderr, "\033[%zuG", prompt + position + 1) < 0)
         return -1;
-    display->tail_room = !search->active && edit->cursor == edit->length ? width - count : 0;
+    display->tail_room = !search->active && edit->cursor == edit->length ? width - row.cells : 0;
     return 0;
 }
 
@@ -304,7 +397,10 @@ static int vertical(struct sh_editor *edit, int up)
     } else {
         return recall(edit, up);
     }
-    edit->cursor = column < end - start ? start + column : end;
+    size_t target = column < end - start ? start + column : end;
+    edit->cursor = start;                 /* the last glyph boundary at or before target */
+    while (edit->cursor < target && edit->cursor + glyph_length(edit->text + edit->cursor) <= target)
+        edit->cursor += glyph_length(edit->text + edit->cursor);
     return 0;
 }
 
@@ -341,8 +437,10 @@ static int search_key(struct sh_editor *edit, struct search *search, int key)
         replace_text(edit, edit->history.entries[search->match]);
         search->active = 0;
     } else if (key == 8 || key == 127) {
-        if (search->length != 0)
-            search->query[--search->length] = '\0';
+        if (search->length != 0) {
+            search->length = glyph_before(search->query, search->length);
+            search->query[search->length] = '\0';
+        }
         find_history(edit, search, edit->history.count);
     } else if (key >= ' ' && key <= 255 && search->length < sizeof search->query - 1) {
         search->query[search->length++] = (char)key;
@@ -397,18 +495,18 @@ static int complete_at_cursor(struct sh_editor *edit, const struct sh_state *she
 }
 
 static int edit_key(struct sh_editor *edit, const struct sh_state *shell, int key,
-                    const char *suggestion)
+                    const struct display *display)
 {
     switch (key) {
     case KEY_LEFT: case 2:
         if (edit->cursor != 0)
-            edit->cursor--;
+            edit->cursor = glyph_before(edit->text, edit->cursor);
         break;
     case KEY_RIGHT: case 6:
         if (edit->cursor < edit->length)
-            edit->cursor++;
-        else if (suggestion != NULL)
-            return insert(edit, suggestion, strlen(suggestion));
+            edit->cursor += glyph_length(edit->text + edit->cursor);
+        else if (display->suggestion != NULL)   /* only the part on the screen */
+            return insert(edit, display->suggestion, display->suggestion_length);
         break;
     case KEY_HOME: case 1:
         edit->cursor = line_start(edit->text, edit->cursor);
@@ -422,11 +520,11 @@ static int edit_key(struct sh_editor *edit, const struct sh_state *shell, int ke
         return recall(edit, key == 16);
     case 127: case 8:
         if (edit->cursor != 0)
-            erase(edit, edit->cursor - 1, edit->cursor);
+            erase(edit, glyph_before(edit->text, edit->cursor), edit->cursor);
         break;
     case KEY_DELETE: case 4:
         if (edit->cursor < edit->length)
-            erase(edit, edit->cursor, edit->cursor + 1);
+            erase(edit, edit->cursor, edit->cursor + glyph_length(edit->text + edit->cursor));
         break;
     case 21:
         erase(edit, line_start(edit->text, edit->cursor), edit->cursor);
@@ -447,6 +545,21 @@ static int edit_key(struct sh_editor *edit, const struct sh_state *shell, int ke
         break;
     }
     return 0;
+}
+
+/* The bytes before the cursor are an unfinished UTF-8 sequence (its lead byte
+ * and fewer continuation bytes than it announces), most likely mid-keystroke. */
+static int utf8_pending(const struct sh_editor *edit)
+{
+    size_t continuations = 0;
+    while (continuations < 2 && continuations < edit->cursor &&
+           ((unsigned char)edit->text[edit->cursor - 1 - continuations] & 0xc0) == 0x80)
+        continuations++;
+    if (continuations == edit->cursor)
+        return 0;
+    unsigned char lead = (unsigned char)edit->text[edit->cursor - 1 - continuations];
+    size_t length = lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : 0;
+    return continuations + 1 < length;
 }
 
 static enum line_result finish(struct sh_editor *edit)
@@ -498,18 +611,21 @@ static int prompt_event(struct sh_state *shell, struct termios *saved, int *acti
 enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, const char *prompt)
 {
     struct termios saved;
-    if (set_mode(&saved) < 0)
+    size_t prompt_length = strlen(prompt);
+    if (prompt_length > PROMPT_MAX || set_mode(&saved) < 0)
         return LINE_NO_EDITOR;
     int active = 1;
-    int literal = 0, invalid = 0;
+    int literal = 0;
     unsigned escape = 0, parameter = 0;
     struct search search = {0};
     struct display display = {.prompt = prompt, .columns = sh_terminal_columns()};
-    if (display.columns > 240)
-        display.columns = 240;
-    if (display.columns < 12)
-        display.columns = 12;
-    display.tail_room = display.columns - strlen(prompt) - 1;
+    /* Clamp so a row fits ROW_BYTES and always leaves MIN_WIDTH cells to edit in;
+     * on a terminal narrower than that the row wraps, but memory stays in bounds. */
+    if (display.columns > MAX_COLUMNS)
+        display.columns = MAX_COLUMNS;
+    if (display.columns < prompt_length + 1 + MIN_WIDTH)
+        display.columns = (unsigned)(prompt_length + 1 + MIN_WIDTH);
+    display.tail_room = display.columns - prompt_length - 1;
     int fast_echo = !edit->config.highlight && !edit->config.suggestions;
 
     enum line_result result = LINE_IO_ERROR;
@@ -545,7 +661,7 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
         } else if (key == '\r' || key == '\n') {
             if (display.suggestion != NULL && draw(edit, &display, &search, 0) < 0)
                 break;
-            result = invalid ? LINE_NUL : finish(edit);
+            result = finish(edit);
             if (fputc('\n', stderr) == EOF)
                 result = LINE_IO_ERROR;
             break;
@@ -561,8 +677,11 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell, co
             continue;
         } else {
             literal = 0;
-            invalid |= key == 0;
-            changed = edit_key(edit, shell, key, display.suggestion);
+            /* Ctrl-Space or Ctrl-@ sends NUL: nothing is inserted, so it must not
+             * cause the visible line to be rejected later either. */
+            changed = key == 0 ? -1 : edit_key(edit, shell, key, &display);
+            if (changed == 0 && key >= 0x80 && utf8_pending(edit))
+                continue;
             if (fast_echo && changed == 0 && key >= ' ' && key < 127 &&
                 display.tail_room != 0) {
                 if (fputc(key, stderr) == EOF)

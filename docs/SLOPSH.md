@@ -34,9 +34,9 @@ not use the editor, load history or read its configuration.
 
 | Key | Action |
 |---|---|
-| Left / Right, Ctrl-B / Ctrl-F | Move one byte; at a line boundary, cross to the adjacent line. Right or Ctrl-F at the end of the draft accepts a visible suggestion. |
+| Left / Right, Ctrl-B / Ctrl-F | Move one character; at a line boundary, cross to the adjacent line. Right or Ctrl-F at the end of the draft accepts the visible part of a suggestion. |
 | Home / End, Ctrl-A / Ctrl-E | Move to the start / end of the current physical line. |
-| Backspace / Delete, Ctrl-D | Delete before / at the cursor. Ctrl-D on an empty prompt signals EOF. |
+| Backspace / Delete, Ctrl-D | Delete the character before / at the cursor. Ctrl-D on an empty prompt signals EOF. |
 | Ctrl-U / Ctrl-K | Delete to the start / end of the current physical line. |
 | Up / Down | Move between physical lines; at the top / bottom, recall older / newer history. |
 | Ctrl-P / Ctrl-N | Recall older / newer history directly. Down past the newest entry restores the draft and cursor. |
@@ -47,9 +47,14 @@ not use the editor, load history or read its configuration.
 
 Use Up or Left at `> ` to revise an earlier line before the command runs. The
 editor displays the current physical line in a horizontally scrolling row; an
-earlier line is labelled with its number. Editing is byte-oriented: tabs and
-other non-ASCII-printable bytes are shown as `\xNN`, and movement and deletion
-operate on individual bytes. Limits are 16 KiB per physical line and 64 KiB per
+earlier line is labelled with its number. UTF-8 letters that take one screen
+cell (Latin including Polish, IPA, Greek, Cyrillic, and currency signs, from
+the ranges U+00A0–U+02FF, U+0370–U+052F, U+1E00–U+1EFF and U+20A0–U+20BF) are
+shown as themselves, and movement and deletion step over them whole (D-044).
+Every other byte that is not printable ASCII, including tabs, combining marks,
+wide characters, zero-width and bidirectional controls, C1 controls and
+malformed or overlong UTF-8, is shown as `\xNN` and edited one byte at a time.
+A NUL keystroke (Ctrl-Space, Ctrl-@) rings the bell and inserts nothing. Limits are 16 KiB per physical line and 64 KiB per
 command. An oversized submission is discarded. `set -v` prints the edited
 command when it is submitted in full.
 
@@ -70,7 +75,8 @@ nested substitutions or here-document bodies separately.
 At the end of a new draft, Slopsh looks for the newest history entry with the
 draft as an exact prefix. When that entry can extend the current line, the
 matching suffix appears dimmed after the cursor, up to the available screen
-space. Right or Ctrl-F inserts the suffix. Enter submits only what is in the
+space. Right or Ctrl-F inserts the part that is visible; on a narrow screen,
+press it again for the next part. Enter submits only what is in the
 buffer, so it never implicitly accepts a suggestion.
 
 History keeps the latest 100 commands in memory. An entire multiline command
@@ -98,8 +104,10 @@ The file is data: one `key = on|off` setting per line, with blank lines and `#`
 comments allowed. If a key occurs more than once, the last value wins.
 Slopsh accepts up to 4 KiB from a singly linked regular file owned by the user
 with no group or world write permissions, under the same trusted `HOME` used
-for history. It ignores missing or untrusted files. A syntactically invalid
-file, embedded NUL or excess size produces a diagnostic and leaves both
+for history. A missing file is silently skipped. An untrusted file (a
+symbolic link, another owner, group- or world-writable, several links, not a
+regular file), one that cannot be opened or read, a syntactically invalid
+file, an embedded NUL or excess size produces a diagnostic and leaves both
 defaults in effect.
 
 ## Syntax and execution
