@@ -244,6 +244,9 @@ static const char *scan_redirect(struct sh_parser *parser, const char *cursor,
     } else if (op == '>' && *cursor == '>') {
         redirect->op = SH_APPEND;
         cursor++;
+    } else if (op == '>' && *cursor == '|') {
+        redirect->op = SH_CLOBBER;     /* `>|`: overwrite even with `set -C` */
+        cursor++;
     } else if (op == '<' && *cursor == '<') {
         redirect->op = SH_HEREDOC;
         cursor++;

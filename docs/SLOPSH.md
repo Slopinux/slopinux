@@ -450,9 +450,7 @@ eval "last=\${$#}"          # build a command, then run it
   function returns; the caller's parameters are then back. **`set`** alone lists
   every variable (shell and exported) as `NAME='VALUE'`, sorted by byte value, in
   a form the shell reads back; inherited names that are not valid variable names
-  are left out. *Not implemented yet:* options (`set -e`, `set -x`, `set -o ...`,
-  `$-`) are D-033 PR 3; until then `set -x` and the like are a usage error
-  (status 2) naming the option.
+  are left out. Options are described in the next section.
 - **`shift [N]`** removes the first `N` positional parameters (default 1; 0 is
   allowed). More than `$#` is an error (status 1, nothing removed); a non-number
   is a usage error (status 2). In a function it changes only the function's own.
@@ -475,6 +473,45 @@ eval "last=\${$#}"          # build a command, then run it
 - **`times`** prints the user and system CPU time of the shell, then of its
   finished children, as `0m0.010000s 0m0.000000s` lines (XCU's `%dm%fs`; the
   clock counts hundredths). An operand is a usage error (status 2).
+
+## Shell options: `set -e`, `-u`, `-x` and the rest
+
+Stage 5 #13, third part (D-033, D-036).
+
+```sh
+#!/bin/slopsh -eu
+set -o pipefail             # a pipeline fails if any stage fails
+set -x                      # trace commands on stderr
+case $- in *e*) printf 'errexit is on\n' ;; esac
+```
+
+`set -L` turns option *L* on and `set +L` off; letters combine (`set -eu`). Each
+also has a name for `set -o NAME`/`set +o NAME`. `set -o` alone lists the options
+as `NAME on|off`; `set +o` alone prints `set -o NAME`/`set +o NAME` lines that
+restore them when read back. `set -` turns `-v` and `-x` off; options may be
+followed by `--` and operands (`set -e -- a b`). **`$-`** expands to the letters
+of the options that are on, in the order `abCefhmnuvx`, then `i` in an
+interactive shell. The shell takes the same options when started (`slopsh -eu
+script`, `slopsh -o pipefail -c '...'`, `#!/bin/slopsh -e`). An unknown option
+or name is a usage error (status 2; at startup, before anything runs).
+
+| Option | Name | Effect |
+|---|---|---|
+| `-a` | `allexport` | Every variable that is assigned is exported (including `for` and `local` variables). |
+| `-b` | `notify` | A background job that ends while the shell waits at the prompt is reported at once, and the prompt is shown again. |
+| `-C` | `noclobber` | `>` fails with "File exists" on an existing regular file; `>\|` overwrites anyway. Devices such as `/dev/null` are allowed. |
+| `-e` | `errexit` | A pipeline that fails ends the shell with its status (the EXIT trap runs), except in the condition of `if`, `while` or `until`, after `!`, before `&&`/`\|\|` and inside anything those run (functions included). A compound command other than `( ... )` never ends the shell itself. Background lists apply it in their own process. |
+| `-f` | `noglob` | No pathname expansion: `*`, `?`, `[` stay literal. |
+| `-h` | — | Accepted; no effect (Slopsh searches `PATH` on every call). |
+| `-m` | `monitor` | Job control (on by default in an interactive shell on a terminal). `set +m` runs commands in the shell's own process group; `fg`, `bg` and Ctrl-Z then do nothing. `set -m` needs the terminal (status 1 otherwise). |
+| `-n` | `noexec` | Commands are read and checked for syntax, not run. Ignored by an interactive shell. |
+| `-u` | `nounset` | Expanding an unset variable, positional parameter or `$!` is an error ("NAME: parameter not set"), which ends a non-interactive shell with status 1. `$@`, `$*` and set but empty variables are fine. |
+| `-v` | `verbose` | Each input line is written to stderr as it is read. |
+| `-x` | `xtrace` | Before each simple command runs, `PS4` (default `+ `) then its assignments and words are written to stderr, quoted where needed. |
+| — | `ignoreeof` | An interactive shell does not leave on end-of-file (Ctrl-D) and says to use `exit`; the tenth in a row leaves. |
+| — | `nolog` | Accepted; no effect (there is no history yet). |
+| — | `pipefail` | A pipeline's status is that of the last stage that failed, or 0. |
+| — | `vi` | Not implemented yet (Stage 5 #8, the line editor): `set -o vi` is a usage error; `set +o vi` is accepted. |
 
 ## POSIX conformance (XCU chapter 2)
 
@@ -501,7 +538,7 @@ reason.
 | 2.6.3 | `$(...)` runs in a subshell; trailing newlines are removed; its status is used by an assignment-only command | `test_command_substitution`, `test_command_substitution_statuses` |
 | 2.6.6 | Pathname expansion of unquoted `*`, `?`, `[...]` (ranges, `!`, classes) in sorted order; a leading `.` must be matched explicitly; a word without a match stays as written | `test_glob_wildcards_brackets_and_order`, `test_glob_hidden_names_and_dot_entries`, `test_glob_without_a_match_keeps_the_word` |
 | 2.6.7 | Quote removal | `test_words_quotes_and_utf8` |
-| 2.7 | Redirections `<`, `>`, `>>`, `n<&m`, `n>&m`, `n>&-`, applied left to right; a failed redirection fails the command | `test_redirect_files_and_pipeline_precedence`, `test_descriptor_redirections_are_applied_in_order` |
+| 2.7 | Redirections `<`, `>`, `>\|`, `>>`, `n<&m`, `n>&m`, `n>&-`, applied left to right; a failed redirection fails the command | `test_redirect_files_and_pipeline_precedence`, `test_descriptor_redirections_are_applied_in_order` |
 | 2.7.4 | Here-documents `<<` and `<<-` (tabs removed); a quoted delimiter disables expansion; several per line in order | `test_here_documents`, `test_here_document_errors` |
 | 2.8.1 | A syntax error runs nothing of that command; a redirection error on a special builtin ends a non-interactive shell; an interactive shell continues | `test_syntax_error_prevents_execution_of_that_line`, `test_bad_redirection_on_special_builtin_stops_noninteractive_input`, `test_prompt_and_recovery_on_a_pty` |
 | 2.8.1 | A variable assignment error (assigning a readonly variable) runs nothing of that command and ends a non-interactive shell; an interactive shell continues | `test_prefix_assignment_errors`, `test_readonly_errors`, `test_interactive_exec_failure_and_readonly_keep_the_shell` |
@@ -529,6 +566,10 @@ reason.
 | 2.14 | `eval` joins its arguments with spaces and runs them in the current shell; empty gives 0 | `test_eval`, `test_eval_errors` |
 | 2.14 | `. file` runs a file in the current shell, searching `PATH` for a name without `/`; `return` ends it | `test_dot`, `test_dot_errors` |
 | 2.14 | `times` prints shell and children times in `%dm%fs` format | `test_times` |
+| 2.14 | `set -e` and its exemptions (conditions, `!`, and-or members, compound commands) | `test_set_errexit`, `test_interactive_options` |
+| 2.14 | `set -u`, `-x` (with `PS4`), `-f`, `-C` and `>\|`, `-a`, `-o pipefail`, `-v`, `-n` | `test_set_nounset`, `test_set_xtrace`, `test_set_noglob_noclobber_allexport_pipefail`, `test_set_verbose_and_noexec` |
+| 2.14 | `set -o`/`set +o` listings (the latter read back), `set -`, `$-`; `-m`, `-b`, `ignoreeof` in an interactive shell | `test_set_option_listing_and_dash`, `test_set_errors`, `test_interactive_options` |
+| XCU sh | Invocation options: the `set` letters and `-o` names before `-c` or a script, also from a `#!` line | `test_invocation_options`, `test_invocation_option_errors` |
 | 2.8.1 | A syntax error in `eval` or a `.` file ends a non-interactive shell; an interactive one continues | `test_eval_errors`, `test_dot_errors`, `test_interactive_eval_and_dot_syntax_errors_keep_the_shell` |
 | 2.14 | `exec` without a command keeps its redirections; with one it replaces the shell (no EXIT trap); 127/126 when it cannot, ending a non-interactive shell | `test_exec`, `test_exec_errors`, `test_interactive_exec_failure_and_readonly_keep_the_shell` |
 | 2.14 | `trap` actions, `''`, `-`, numeric reset, `EXIT`, listing that can be read back | `test_trap_runs_between_commands`, `test_trap_exit`, `test_trap_ignore_reset_and_listing`, `test_trap_errors` |
@@ -551,15 +592,14 @@ Each is checked by `test_documented_deviations` unless another test is named.
   on 2026-12-03):**
   tilde expansion (`~` stays);
   `${...}` operators such as `${x:-y}` and `${#x}`; arithmetic `$((...))`;
-  backquotes (use `$(...)`); the redirections `>|` and `<>`; descriptors above 9;
-  `set` options and `$-` (planned as D-033 PR 3);
+  backquotes (use `$(...)`); the redirection `<>`; descriptors above 9;
   the utilities usually built in, such as `read`, `umask`, `getopts`,
   `alias`, `kill`, `type`, `pwd` and `echo` (Slopbox provides `echo`, `kill` and
   `printf` as programs); the variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`,
-  `PS4`, `ENV` and the parameter `$-`. Each gives a syntax error or "not found"
-  (127) rather than doing something else. Of these, #13 covers the `set`
-  options, `${...}` operators, `$((...))`, tilde expansion, `read`, `umask`,
-  `getopts` and `$-` (D-033).
+  `ENV`; the invocation options `-i` and `-s`. Each gives a syntax error or
+  "not found" (127) rather than doing something else. Of these, #13 covers the
+  `${...}` operators, `$((...))`, tilde expansion, `read`, `umask` and `getopts`
+  (D-033).
 - **A usage error in a special builtin other than `exit`** (for example
   `export bad-name=1`), or a failure such as `unset` of a readonly variable,
   `shift` past `$#` or a `.` file that is not found,
@@ -570,6 +610,14 @@ Each is checked by `test_documented_deviations` unless another test is named.
   an error, because Slopsh has no exported-but-unset variables; a readonly mark
   set on a `local` variable or a prefix assignment ends with it.
   `test_readonly`, `test_readonly_errors`.
+- **Shell options** (D-036): `set -o vi` is refused until the line editor
+  (Stage 5 #8); `-h` and `nolog` are accepted without effect; `PS4` is written
+  without expansion; `set -b` reports at once only while the shell waits at the
+  prompt; `ignoreeof` gives up after ten end-of-files in a row; `$-` has no `c`
+  or `s`. With `set -u`, an unset parameter in a program's own redirections,
+  here-documents or prefix assignments (expanded in its process) fails only that
+  command instead of ending the script. `test_set_errors`, `test_set_nounset`,
+  `test_set_xtrace`, `test_interactive_options`.
 - **`.` takes one operand** (D-035): `. FILE ARG...` is a usage error; POSIX has
   no arguments for `.`. `test_dot_errors`.
 - **`command -v`** prints a program found through an empty `PATH` component as
@@ -851,3 +899,30 @@ The 2026-12-04 benchmark (host, warm median of 60): 122,240 bytes of ELF (+4,504
 0.120 ms startup, 0.242 ms for one Slopbox command, 1.131 ms for the 1,000-line
 script, 7.777 ms for the 4.25 MB `cat | wc`, 164 KiB RSS: within the variation of
 earlier runs.
+
+### Stage 5 #13, PR 3: shell options (D-036)
+
+`slopsh/options.c` holds the option table, `set -o`/`+o` listings and `$-`; the
+options are one process-wide bit set. `set -e` is checked per pipeline in
+`eval.c` with a counter for where it is ignored (`exec.c` raises it for
+conditions); `-x` is written by `assign()`; `-u`, `-f` and `$-` live in `word.c`;
+`-C` and the new `>|` in `parse.c` and `redirect.c`; `-v`, `-n`, `ignoreeof` and
+`-b` in the reader (`input.c`); `-m` and `pipefail` in `jobs.c`, whose job-control
+start-up can now be switched off and on. `main.c` accepts the same options at
+start-up.
+
+`make slopsh-test` has 119 host tests; the 9 new ones cover each option with its
+error paths (the `-e` exemptions and a dozen failing commands, `-u` in every kind
+of word, `-x` format and `PS4`, `-C` with `>|` and `/dev/null`, `-a`, `pipefail`,
+`-v` and `-n` scripts), the listings read back, `$-`, invocation options, a `#!`
+option and their errors, and on a pseudo-terminal `$-` with `m` and `i`, `set
++m`/`-m`, `set -b` reporting a job that ends at the prompt, `ignoreeof`, `-n`,
+`-u` and `-e`. Writing them found two bugs, fixed before commit: `set -oe NAME`
+turned the option on before reporting the malformed group, and `set +o vi`
+(produced by `set +o`) was refused. Two deliberately broken builds (conditions
+not exempt from `-e`; `-C` ignored) each failed the matching tests.
+
+The 2026-12-04 benchmark (host, warm median of 60): 126,840 bytes of ELF (+4,600),
+0.127–0.150 ms startup over three runs, 0.233 ms for one Slopbox command,
+1.127–1.182 ms for the 1,000-line script, 7.912 ms for the 4.25 MB `cat | wc`,
+168 KiB RSS: within the variation of earlier runs.

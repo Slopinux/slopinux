@@ -24,8 +24,9 @@ enum { INPUT_INTERRUPTED = -2 };
  * waiting; Ctrl-C (SIGINT) cancels the input. Returns 1 when input is ready, 0 if a
  * trap action ran `exit`, or INPUT_INTERRUPTED.
  */
-static int await_input(struct sh_state *shell)
+static int await_input(struct sh_input *input)
 {
+    struct sh_state *shell = input->shell;
     int fd = sh_signals_fd();
     if (fd < 0)
         return 1;
@@ -45,6 +46,10 @@ static int await_input(struct sh_state *shell)
                 return 0;
             if (sh_signals_cancels_input(received))
                 return INPUT_INTERRUPTED;
+            /* `set -b`: report a finished job now, then show the prompt again. */
+            if (sh_option(SH_OPT_NOTIFY) && sh_signals_child_changed(received) &&
+                sh_jobs_notify(shell, "\n") > 0 && input->prompt != NULL)
+                (void)fputs(input->prompt, stderr);
         }
         if (events[0].revents != 0)
             return 1;
@@ -63,7 +68,7 @@ static int input_byte(struct sh_input *input, unsigned char *byte)
     ssize_t count;
     if (input->fd == 0) {
         if (input->top_level && input->shell->interactive) {
-            int ready = await_input(input->shell);
+            int ready = await_input(input);
             if (ready != 1)
                 return ready;
         }
@@ -172,6 +177,7 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
     static char text[SH_INPUT_MAX + 1];
     static char line[SH_LINE_MAX + 1];
     int interactive = shell->interactive && input->top_level;
+    unsigned ignored_eofs = 0;
     struct sh_syntax_error pending = {0};
     size_t used = 0;
     size_t first_line = 1;
@@ -179,8 +185,9 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
 
     for (size_t number = 1; !sh_unwinding(shell); number++) {
         if (interactive && used == 0)
-            sh_jobs_notify(shell);
-        if (interactive && fputs(used == 0 ? "slopsh$ " : "> ", stderr) == EOF)
+            (void)sh_jobs_notify(shell, NULL);
+        input->prompt = used == 0 ? "slopsh$ " : "> ";
+        if (interactive && fputs(input->prompt, stderr) == EOF)
             return 1;
         enum line_result result = read_line(input, line);
         if (result == LINE_INTERRUPTED) {  /* Ctrl-C: drop the command being typed */
@@ -189,6 +196,15 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
             shell->status = 128 + 2;
             continue;
         }
+        /* `set -o ignoreeof`: Ctrl-D at the prompt does not leave the shell; ten in
+         * a row do, so a terminal that went away cannot keep it spinning. */
+        if (result == LINE_EOF && interactive && used == 0 &&
+            sh_option(SH_OPT_IGNOREEOF) && ++ignored_eofs < 10) {
+            (void)fputs("\nslopsh: use \"exit\" to leave the shell\n", stderr);
+            continue;
+        }
+        if (result != LINE_EOF)
+            ignored_eofs = 0;
         if (result == LINE_EOF) {
             if (used != 0) {           /* the input ended inside a command */
                 report_at(input, first_line, text, &pending);
@@ -203,6 +219,8 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
 
         const char *message = NULL;
         size_t length = strlen(line);
+        if (result == LINE_OK && sh_option(SH_OPT_VERBOSE))   /* `set -v` */
+            (void)fprintf(stderr, "%s\n", line);
         if (result == LINE_TOO_LONG)
             message = "line too long";
         else if (result == LINE_NUL)
@@ -234,7 +252,9 @@ int sh_run_input(struct sh_input *input, struct sh_state *shell)
                 used = 0;
                 struct sh_source *outer = sh_current_source;
                 sh_current_source = source;
-                sh_execute(shell, list);
+                /* `set -n` checks syntax only; an interactive shell ignores it. */
+                if (interactive || !sh_option(SH_OPT_NOEXEC))
+                    sh_execute(shell, list);
                 sh_current_source = outer;
                 if (input->top_level && shell->interrupted) {
                     shell->interrupted = 0;

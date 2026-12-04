@@ -165,6 +165,11 @@ int sh_signals_fd(void)
     return signal_fd;
 }
 
+int sh_signals_child_changed(unsigned long received)
+{
+    return (received & bit(SIGCHLD)) != 0;
+}
+
 unsigned long sh_signals_read(void)
 {
     unsigned long received = 0;
