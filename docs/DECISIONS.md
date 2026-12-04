@@ -1385,3 +1385,29 @@ one and mark the old one `Superseded by D-NNN`.
   Slopsh still lacks (backquotes, `<>`, descriptors above 9, `alias`, `kill`,
   `type`, `pwd`, `echo` as builtins, `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`,
   `-i`, `-s`) stays outside #13; the owner can add any of it later.
+
+## D-040 — Slopsh prompt editor and history
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #8).
+- **Problem:** Edit a command across physical lines, recall and search history,
+  and complete names without an external runtime library or changes to scripts.
+- **Choices:**
+  - Enable noncanonical, no-echo input only while editing on a foreground
+    controlling terminal with an ANSI-capable `TERM`. Keep kernel-generated
+    signals and the existing `signalfd` wait. Restore the saved terminal modes
+    before the evaluator, traps or foreground commands use the terminal.
+  - Keep the whole draft under the existing parser limits. The parser decides
+    when Enter needs a continuation; changing an earlier line does not require
+    a second grammar or a separate multiline parser. Render a single scrollable
+    row to avoid terminal wrapping and scrollback dependencies, with byte escapes
+    for text that could otherwise control the terminal.
+  - Complete literal words by scanning directories and reusing the word lexer
+    for preceding tokens. Never expand or evaluate the draft during completion.
+    Quote inserted syntax bytes and extend ambiguous matches only to the common
+    prefix.
+  - Use a bounded NUL-delimited history snapshot (100 entries, 256 KiB) so
+    multiline commands round-trip. Check ownership, type, link count and mode
+    before reading it; hold a stable private lock while merging and replacing
+    it with a private temporary file and `rename`. This lets simultaneous
+    sessions add entries without truncating each other's history. If the home
+    directory or files cannot be used, editing still has in-memory history.

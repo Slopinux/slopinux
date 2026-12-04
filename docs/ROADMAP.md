@@ -225,12 +225,12 @@ one item and is never reused or renumbered.
 | 5 | Phase 2: `if`/`while`/`for`/`case`, functions with `return` and `local`, subshells, `cd`, here-documents | done 2026-12-03 (D-028); also `!`, `break`/`continue`, `{ ...; }` |
 | 6 | Phase 2: signals (`trap`, Ctrl-C at the prompt) and job control (`&`, `jobs`, `fg`, `bg`, Ctrl-Z) | done 2026-12-04 (D-030); also `wait` and `$!` |
 | 7 | POSIX subset table and deviations list in SLOPSH.md, each row tied to a test (criterion 4) | done 2026-12-04 (with `"$@"`/`$*`, D-031) |
-| 8 | Phase 5: line editor, history with search, completion, multiline editing | open |
+| 8 | Phase 5: line editor, history with search, completion, multiline editing | done 2026-12-04 (D-040) |
 | 9 | Phase 5: highlighting, suggestions and the minimal configuration file | open |
 | 10 | UBSan trap build and bounded generated-input tests of the lexer and parser | open |
 | 11 | `make run` boots to a Slopsh prompt; the QEMU console session covers the criteria below | open |
 | 12 | `true`, `false` and `test`/`[` as Slopsh builtins (owner decision 2026-12-04, D-029) | done 2026-12-04 |
-| 13 | Missing POSIX shell features found by #7 (owner decision 2026-12-04, D-032): prefix assignments (`x=1 cmd`), the special builtins `set`, `shift`, `eval`, `exec`, `.`, `readonly`, `times`, `${...}` parameter operators, arithmetic `$((...))`, tilde expansion, and the utilities `read`, `command`, `umask`, `getopts` as builtins; every POSIX `set` option (D-033) | implemented and tested 2026-12-04 in six stacked PRs (#31–#35 and the sixth, D-034–D-039); done when merged |
+| 13 | Missing POSIX shell features found by #7 (owner decision 2026-12-04, D-032): prefix assignments (`x=1 cmd`), the special builtins `set`, `shift`, `eval`, `exec`, `.`, `readonly`, `times`, `${...}` parameter operators, arithmetic `$((...))`, tilde expansion, and the utilities `read`, `command`, `umask`, `getopts` as builtins; every POSIX `set` option (D-033) | done (PRs #31–#36, D-034–D-039) |
 
 Acceptance criteria (agreed with the owner 2026-12-03):
 
