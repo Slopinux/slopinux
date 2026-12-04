@@ -200,3 +200,13 @@ fn panic(info: &PanicInfo<'_>) -> ! {
 extern "C" fn rust_eh_personality() -> ! {
     abort()
 }
+
+/// For the same reason, the landing pads of the prebuilt `alloc` (`format!`, for
+/// one) end in a call to the unwinder's `_Unwind_Resume`. A landing pad only runs
+/// while a panic unwinds, which never happens here, so this is never reached either.
+// The name is fixed by the unwinder ABI that the prebuilt code calls.
+#[allow(non_snake_case)]
+#[no_mangle]
+extern "C" fn _Unwind_Resume(_exception: *mut core::ffi::c_void) -> ! {
+    abort()
+}
