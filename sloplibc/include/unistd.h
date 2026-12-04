@@ -35,6 +35,15 @@ ssize_t readlink(const char *path, char *buf, size_t bufsiz);
 mode_t umask(mode_t mask);
 void sync(void);
 
+/* access(2) modes: test for existence, or for read/write/execute permission. */
+#define F_OK 0
+#define X_OK 1
+#define W_OK 2
+#define R_OK 4
+
+/* Check `path` against the real user and group IDs. Returns 0, or -1 with errno set. */
+int access(const char *path, int mode);
+
 /* Process control (D-019). execve does not search PATH; use an absolute path. */
 pid_t fork(void);
 int execve(const char *path, char *const argv[], char *const envp[]);
