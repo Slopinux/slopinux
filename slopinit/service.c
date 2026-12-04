@@ -6,6 +6,8 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <grp.h>
+#include <pwd.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -120,6 +122,76 @@ static int parse_seconds(const char *value, unsigned int *ms)
     return 0;
 }
 
+/* The same conservative account-name syntax as the identity database parser (D-047). */
+static int valid_account_name(const char *name)
+{
+    size_t i;
+    size_t length = strlen(name);
+
+    if (length == 0 || length >= SLOP_ACCOUNT_MAX)
+        return 0;
+    if (name[0] == '-' || name[0] == '.')
+        return 0;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+        return 0;
+    for (i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)name[i];
+
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
+}
+
+/*
+ * Resolve user/group names while the unit is loaded, before PID 1 forks anything.
+ * A missing or malformed database entry is a unit error: the unit is marked failed
+ * and never runs as root by accident. The passwd/group strings are copied because
+ * the libc lookups return static storage that the next lookup may reuse.
+ */
+static int resolve_identity(struct service *svc, const char *path,
+                            struct service_table *table)
+{
+    struct passwd *pw;
+    struct group *gr;
+    size_t home_len;
+    size_t shell_len;
+
+    if (!svc->has_user)
+        return 0;
+    pw = getpwnam(svc->user);
+    if (pw == NULL) {
+        set_error(table, "%s: user '%s' cannot be resolved: %s", path, svc->user,
+                  strerror(errno));
+        svc->state = SERVICE_FAILED;
+        return -1;
+    }
+    home_len = strlen(pw->pw_dir);
+    shell_len = strlen(pw->pw_shell);
+    if (home_len >= sizeof svc->home || shell_len >= sizeof svc->shell) {
+        set_error(table, "%s: user '%s' has an over-long home or shell", path,
+                  svc->user);
+        svc->state = SERVICE_FAILED;
+        return -1;
+    }
+    memcpy(svc->home, pw->pw_dir, home_len + 1);
+    memcpy(svc->shell, pw->pw_shell, shell_len + 1);
+    svc->uid = pw->pw_uid;
+    svc->gid = pw->pw_gid;
+    if (svc->has_group) {
+        gr = getgrnam(svc->group);
+        if (gr == NULL) {
+            set_error(table, "%s: group '%s' cannot be resolved: %s", path,
+                      svc->group, strerror(errno));
+            svc->state = SERVICE_FAILED;
+            return -1;
+        }
+        svc->gid = gr->gr_gid;
+    }
+    return 0;
+}
+
 static int parse_unit(struct service *svc, const char *path,
                       struct service_table *table)
 {
@@ -135,6 +207,8 @@ static int parse_unit(struct service *svc, const char *path,
     int saw_start_timeout = 0;
     int saw_workdir = 0;
     int saw_console = 0;
+    int saw_user = 0;
+    int saw_group = 0;
     long length;
 
     length = slop_read_file(path, buffer, sizeof buffer);
@@ -248,6 +322,28 @@ static int parse_unit(struct service *svc, const char *path,
                 return -1;
             }
             (void)snprintf(svc->workdir, sizeof svc->workdir, "%s", value);
+        } else if (strcmp(key, "user") == 0) {
+            if (saw_user++) {
+                set_error(table, "%s:%d: duplicate user", path, line_number);
+                return -1;
+            }
+            if (!valid_account_name(value)) {
+                set_error(table, "%s:%d: invalid user name", path, line_number);
+                return -1;
+            }
+            (void)snprintf(svc->user, sizeof svc->user, "%s", value);
+            svc->has_user = 1;
+        } else if (strcmp(key, "group") == 0) {
+            if (saw_group++) {
+                set_error(table, "%s:%d: duplicate group", path, line_number);
+                return -1;
+            }
+            if (!valid_account_name(value)) {
+                set_error(table, "%s:%d: invalid group name", path, line_number);
+                return -1;
+            }
+            (void)snprintf(svc->group, sizeof svc->group, "%s", value);
+            svc->has_group = 1;
         } else if (strcmp(key, "console") == 0) {
             if (saw_console++) {
                 set_error(table, "%s:%d: duplicate console", path, line_number);
@@ -304,6 +400,12 @@ static int parse_unit(struct service *svc, const char *path,
                   path);
         return -1;
     }
+    if (svc->has_group && !svc->has_user) {
+        set_error(table, "%s: group requires user", path);
+        return -1;
+    }
+    if (resolve_identity(svc, path, table) != 0)
+        return -1;
 
     return 0;
 }

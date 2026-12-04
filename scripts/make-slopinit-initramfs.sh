@@ -69,6 +69,10 @@ for command in cat chmod chown cp date df dmesg echo env find grep head id kill 
     ln -s slopbox "$rootfs/bin/$command"
 done
 cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"
+# Stage 6 #4 identity fixtures: a root entry and an unprivileged test account with
+# supplementary groups, plus a file only root may read.
+cp tests/slopinit/passwd tests/slopinit/group "$rootfs/etc/"
+cp tests/slopinit/root-only "$rootfs/etc/slop/root-only"
 
 mode=${SLOPINIT_SELFTEST_MODE:-}
 if [ -n "$mode" ]; then
@@ -82,6 +86,8 @@ chmod 0755 "$rootfs" "$rootfs/bin" "$rootfs/etc" "$rootfs/etc/slop" \
 chmod 1777 "$rootfs/tmp"
 chmod 0755 "$rootfs/bin/"*
 chmod 0644 "$rootfs/etc/slop/services/available/"*.conf
+chmod 0644 "$rootfs/etc/passwd" "$rootfs/etc/group"
+chmod 0600 "$rootfs/etc/slop/root-only"
 find "$rootfs" -exec touch -h -d "@${SOURCE_DATE_EPOCH:-0}" {} +
 
 $python "$root/scripts/mkcpio.py" "$rootfs" "$work" \

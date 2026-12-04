@@ -5,6 +5,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
+#include <pwd.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -51,7 +53,13 @@ static void clear_tree(void)
         AVAILABLE "/bad.conf", AVAILABLE "/cycle-a.conf", AVAILABLE "/cycle-b.conf",
         AVAILABLE "/missing.conf", AVAILABLE "/oneshot-restart.conf",
         AVAILABLE "/simple-timeout.conf", AVAILABLE "/oneshot-console.conf",
-        AVAILABLE "/bad-console.conf", ENABLED "/alpha.conf", ENABLED "/beta.conf", ENABLED "/gamma.conf"
+        AVAILABLE "/bad-console.conf", AVAILABLE "/root-user.conf",
+        AVAILABLE "/root-user-only.conf", AVAILABLE "/missing-user.conf",
+        AVAILABLE "/missing-group.conf", AVAILABLE "/group-only.conf",
+        AVAILABLE "/duplicate-user.conf", AVAILABLE "/duplicate-group.conf",
+        AVAILABLE "/bad-user.conf", AVAILABLE "/bad-group.conf",
+        AVAILABLE "/long-user.conf", ENABLED "/alpha.conf", ENABLED "/beta.conf",
+        ENABLED "/gamma.conf"
     };
     size_t i;
 
@@ -259,6 +267,115 @@ static void test_disabled_and_invalid(void)
     }
 }
 
+static void test_service_identity(void)
+{
+    struct service_table table;
+    struct passwd *root;
+    struct group *root_group;
+    char long_text[512];
+    int count;
+    int index;
+
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/root-user.conf",
+               "exec = /bin/true\n"
+               "group = root\n"
+               "user = root\n");
+    write_text(AVAILABLE "/root-user-only.conf",
+               "exec = /bin/true\n"
+               "user = root\n");
+    write_text(AVAILABLE "/missing-user.conf",
+               "exec = /bin/true\n"
+               "user = slopinit-no-such-user\n");
+    write_text(AVAILABLE "/missing-group.conf",
+               "exec = /bin/true\n"
+               "user = root\n"
+               "group = slopinit-no-such-group\n");
+    write_text(AVAILABLE "/group-only.conf",
+               "exec = /bin/true\n"
+               "group = root\n");
+    write_text(AVAILABLE "/duplicate-user.conf",
+               "exec = /bin/true\n"
+               "user = root\n"
+               "user = root\n");
+    write_text(AVAILABLE "/duplicate-group.conf",
+               "exec = /bin/true\n"
+               "user = root\n"
+               "group = root\n"
+               "group = root\n");
+    write_text(AVAILABLE "/bad-user.conf",
+               "exec = /bin/true\n"
+               "user = bad/name\n");
+    write_text(AVAILABLE "/bad-group.conf",
+               "exec = /bin/true\n"
+               "user = root\n"
+               "group = -bad\n");
+    (void)snprintf(long_text, sizeof long_text,
+                   "exec = /bin/true\nuser = %0*d\n", 300, 0);
+    write_text(AVAILABLE "/long-user.conf", long_text);
+
+    count = service_load(&table, AVAILABLE, ENABLED);
+    check(count == 10, "identity units load");
+    check(table.errors == 8, "eight invalid identity units are reported");
+    root = getpwnam("root");
+    root_group = getgrnam("root");
+    check(root != NULL && root_group != NULL,
+          "the host identity databases have root");
+
+    index = service_find(&table, "root-user");
+    check(index >= 0 && table.services[index].config_error == 0 &&
+              table.services[index].has_user == 1 &&
+              table.services[index].has_group == 1,
+          "user and group keys are parsed");
+    if (index >= 0 && root != NULL && root_group != NULL) {
+        struct service *svc = &table.services[index];
+
+        check(strcmp(svc->user, "root") == 0 && strcmp(svc->group, "root") == 0,
+              "user and group names are kept");
+        check(svc->uid == root->pw_uid && svc->gid == root_group->gr_gid,
+              "user and group resolve to numeric ids");
+        check(strcmp(svc->home, root->pw_dir) == 0 &&
+                  strcmp(svc->shell, root->pw_shell) == 0,
+              "home and shell come from the passwd entry");
+    }
+    index = service_find(&table, "root-user-only");
+    check(index >= 0 && table.services[index].config_error == 0 &&
+              table.services[index].has_user == 1 &&
+              table.services[index].has_group == 0,
+          "user without group is valid");
+    if (index >= 0 && root != NULL)
+        check(table.services[index].gid == root->pw_gid,
+              "user without group uses the passwd gid");
+
+    index = service_find(&table, "missing-user");
+    check(index >= 0 && table.services[index].config_error == 1 &&
+              table.services[index].state == SERVICE_FAILED,
+          "a missing user marks the unit failed");
+    index = service_find(&table, "missing-group");
+    check(index >= 0 && table.services[index].config_error == 1 &&
+              table.services[index].state == SERVICE_FAILED,
+          "a missing group marks the unit failed");
+    index = service_find(&table, "group-only");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "group without user is invalid");
+    index = service_find(&table, "duplicate-user");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "duplicate user is invalid");
+    index = service_find(&table, "duplicate-group");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "duplicate group is invalid");
+    index = service_find(&table, "bad-user");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a user name with a slash is invalid");
+    index = service_find(&table, "bad-group");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a group name starting with '-' is invalid");
+    index = service_find(&table, "long-user");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "a user name over 256 bytes is invalid");
+}
+
 static void test_interactive_console(void)
 {
     struct service_table table;
@@ -301,6 +418,7 @@ int main(void)
 {
     test_valid_units();
     test_disabled_and_invalid();
+    test_service_identity();
     test_interactive_console();
     test_missing_directories();
     test_state_names();
