@@ -1614,7 +1614,8 @@ printf b >&3; printf '|%s|' "$?"; exec >out; printf c; exec >&2 2>/dev/null; cat
                      output=b"after 1", diagnostic=b"redirect fd 2 (/dev/null/review)")
         session = self.terminal()
         session.run(b"exec 1>&- 2>/dev/null/review")
-        self.assertIn(b"still here", session.run(b"printf 'still here'"))
+        # The marker is formatted, so the echoed input line cannot match it.
+        self.assertIn(b"still-here", session.run(b"printf '%s-%s' still here"))
         # A failed exec in a pipeline stage ends only that stage.
         self.command("exec nosuch | cat; printf '%s' \"$?\"", output=b"0",
                      diagnostic=b"nosuch")
