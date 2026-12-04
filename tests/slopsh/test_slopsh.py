@@ -2226,6 +2226,12 @@ printf '[%s]' "$i" "$j"; read k; printf '[%s|%s]' "$?" "$k"; read l; printf '[%s
         # Byte by byte: a later command still reads the rest; NUL bytes are dropped.
         self.command("read a; cat; printf '[%s]' \"$a\"", data=b"fi\0rst\nsecond\n",
                      output=b"second\n[first]")
+        # Regression (PR #36 review): after a backslash, a newline is still a
+        # continuation (also with -d) and a NUL is still dropped; an escaped
+        # delimiter is kept.
+        self.command("read -d : v; printf '[%s]' \"$v\"", data=b"a\\\nb:", output=b"[ab]")
+        self.command("read v; printf '[%s]' \"$v\"", data=b"a\\\0b\n", output=b"[ab]")
+        self.command("read -d : v; printf '[%s]' \"$v\"", data=b"a\\:b:", output=b"[a:b]")
         # Regression (PR #36 review): a line that fills the buffer to its last byte
         # still gets its terminator (1 MiB limit, 1,048,575 bytes of text).
         self.command('read -r v; printf "%s|" "${#v}" "$?"', data=b"a" * 1048575 + b"\n",

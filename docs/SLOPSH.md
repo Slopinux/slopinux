@@ -606,8 +606,9 @@ shift $((OPTIND - 1))
   split at spaces, tabs and newlines (Slopsh has no `IFS`, D-027): each `NAME` but
   the last gets one field; the last gets the rest of the line, with its own blanks
   kept and trailing blanks removed; extra `NAME`s become empty. Without `-r`, a
-  backslash protects the next byte (`a\ b` is one field) and a backslash at the
-  end of a line joins the next line. NUL bytes are dropped. Status 0; 1 at end of
+  backslash protects the next byte (`a\ b` is one field; with `-d :`, `\:` is a
+  plain `:`) and a backslash-newline is removed, joining the lines, also with `-d`.
+  NUL bytes are dropped, escaped or not. Status 0; 1 at end of
   file (a partial last line is still assigned); 2 for a usage error, a read error,
   a readonly `NAME` or a line over 1 MiB. `read` takes one byte at a time, so the
   rest of the input stays for the next command. At the prompt, Ctrl-C cancels it

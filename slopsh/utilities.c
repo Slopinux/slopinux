@@ -159,8 +159,10 @@ int sh_read(struct sh_state *shell, char **argv)
                 status = got == 0 ? 1 : 2;
                 break;
             }
-            if (c == delimiter && delimiter == '\n')
-                continue;              /* backslash-newline: the line goes on */
+            /* As outside an escape (PR #36 review): backslash-newline continues the
+             * line whatever the delimiter, and NUL cannot be in a variable. */
+            if (c == '\n' || c == '\0')
+                continue;
             escaped = 1;
         }
         if (line_add(&line, c, escaped) < 0) {
