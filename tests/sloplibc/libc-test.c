@@ -9,6 +9,7 @@
  * "libc-test: PASS" and powers the VM off. Harmless on the host.
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@
 #include "libc-test.h"
 #include "slop_syscall.h"
 #include "startup.h"
+#include "userdb.h"
 
 #define AT_PAGESZ 6UL
 
@@ -70,6 +72,38 @@ static int streq(const char *a, const char *b)
     while (a[i] != '\0' && a[i] == b[i])
         i++;
     return a[i] == b[i];
+}
+
+/* Host-only fuzz harness: parse every generated file in `directory`. */
+static int userdb_fuzz(const char *directory)
+{
+    DIR *dir;
+    struct dirent *entry;
+    char path[4096];
+    unsigned long files = 0;
+
+    dir = opendir(directory);
+    if (dir == NULL)
+        return 1;
+    while ((entry = readdir(dir)) != NULL) {
+        int length;
+
+        if (streq(entry->d_name, ".") || streq(entry->d_name, ".."))
+            continue;
+        length = snprintf(path, sizeof path, "%s/%s", directory, entry->d_name);
+        if (length < 0 || (size_t)length >= sizeof path) {
+            (void)closedir(dir);
+            return 1;
+        }
+        (void)slop_getpwnam_file(path, "alice");
+        (void)slop_getgrnam_file(path, "users");
+        (void)slop_getspnam_file(path, "alice");
+        files++;
+    }
+    if (closedir(dir) != 0 || files == 0)
+        return 1;
+    (void)fprintf(stderr, "userdb-fuzz: parsed %lu files\n", files);
+    return 0;
 }
 
 static void fail(const char *what)
@@ -170,6 +204,8 @@ int main(int argc, char **argv, char **envp)
             return 1;
         return got == 18 && feof(stdin) ? 0 : 1;
     }
+    if (!is_init && argc == 3 && streq(argv[1], "slop-userdb-fuzz"))
+        return userdb_fuzz(argv[2]);
 
     while (argv != NULL && argv[arg_count] != NULL)
         arg_count++;
