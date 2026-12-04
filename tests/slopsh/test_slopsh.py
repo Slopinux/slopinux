@@ -18,9 +18,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
-SHELL = BUILD / "bin" / "slopsh"
+SUFFIX = "-ubsan" if os.environ.get("SLOPSH_UBSAN") == "1" else ""
+SHELL = BUILD / "bin" / f"slopsh{SUFFIX}"
 BOX = BUILD / "bin" / "slopbox"
-FAULT_SHELL = BUILD / "bin" / "slopsh-fault-test"
+FAULT_SHELL = BUILD / "bin" / f"slopsh-fault-test{SUFFIX}"
 SH_ARGUMENT_BYTES = 131072
 NO_JOB_CONTROL = b"slopsh: no job control: not the terminal's foreground process group\r\n"
 
@@ -2519,12 +2520,12 @@ if __name__ == "__main__":
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    report = reports / f"slopsh-{stamp}-{os.getpid()}.txt"
+    report = reports / f"slopsh{SUFFIX}-{stamp}-{os.getpid()}.txt"
     with report.open("w") as stream:
         result = unittest.TextTestRunner(stream=stream, verbosity=2).run(
             unittest.defaultTestLoader.loadTestsFromTestCase(SlopshTests)
         )
-    print(f"slopsh-test: {'PASS' if result.wasSuccessful() else 'FAIL'} "
+    print(f"slopsh-test{SUFFIX}: {'PASS' if result.wasSuccessful() else 'FAIL'} "
           f"({result.testsRun} tests); report: {report}")
     if not result.wasSuccessful():
         print(report.read_text(), end="")

@@ -160,6 +160,11 @@ SLOPSH_SMOKE := tests/slopsh/smoke.sl tests/slopsh/posix.sl
 SLOPSH_FAULT_TEST := $(BIN)/slopsh-fault-test
 SLOPSH_FAULT_OBJ := $(OBJ)/tests/slopsh/fd-faults.o
 SLOPSH_FAULT_AUDIT := $(BUILD)/.audit-slopsh-fault-test
+SLOPSH_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPSH_OBJS))
+SLOPSH_UBSAN_FAULT_OBJ := $(OBJ)/ubsan/tests/slopsh/fd-faults.o
+SLOPSH_UBSAN := $(BIN)/slopsh-ubsan
+SLOPSH_UBSAN_FAULT := $(BIN)/slopsh-fault-test-ubsan
+SLOPSH_UBSAN_AUDITS := $(BUILD)/.audit-slopsh-ubsan $(BUILD)/.audit-slopsh-fault-test-ubsan
 SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
 SLOPINIT_SELFTEST_AUDIT := $(BUILD)/.audit-slopinit-selftest
@@ -238,7 +243,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
         slopinit slopctl sloplogd sloplog slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
-        slopsh slopsh-test slopsh-bench \
+        slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
         logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
@@ -610,6 +615,32 @@ $(SLOPSH_FAULT_AUDIT): $(SLOPSH_FAULT_TEST) scripts/elf-audit.py
 	    $(PYTHON) scripts/elf-audit.py --map $(SLOPSH_FAULT_TEST).map $(SLOPSH_FAULT_TEST)
 	@touch $@
 
+$(OBJ)/ubsan/slopsh/%.o: slopsh/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopsh-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -c -o $@ $<
+
+$(SLOPSH_UBSAN_FAULT_OBJ): tests/slopsh/fd-faults.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopsh-fd-faults.log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -c -o $@ $<
+
+$(SLOPSH_UBSAN_FAULT): wrap_flags := -Wl,--wrap=close,--wrap=sh_dup
+$(SLOPSH_UBSAN_FAULT): $(SLOPSH_UBSAN_FAULT_OBJ)
+
+$(SLOPSH_UBSAN) $(SLOPSH_UBSAN_FAULT): $(SLOPSH_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
+                                      $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-$(notdir $@).log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map $(wrap_flags) -o $@ $^
+
+$(SLOPSH_UBSAN_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-$*.log $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@touch $@
+	@echo "$*: audited"
+
+slopsh-ubsan: $(SLOPSH_UBSAN_AUDITS)
+
 $(OBJ)/tests/slopbox/%.o: tests/slopbox/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopbox-test-$(notdir $@).log \
@@ -960,6 +991,12 @@ slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) $(SLOPBOX_PS_RACE_TES
 slopsh-test: $(SLOPSH_AUDIT) $(SLOPSH_FAULT_AUDIT) $(SLOPBOX_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/test_slopsh.py
 
+slopsh-test-ubsan: slopsh-ubsan $(SLOPBOX_AUDIT)
+	@BUILD="$(BUILD)" SLOPSH_UBSAN=1 $(PYTHON) tests/slopsh/test_slopsh.py
+
+slopsh-fuzz: slopsh-ubsan
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/fuzz_slopsh.py
+
 slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
 
@@ -972,7 +1009,8 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run analyze analyze-test mkcpio-test slopinit-test-run \
-       sloplog-test slopbox-test slopsh-test logfwd-test-run slopinit-initramfs-test \
+       sloplog-test slopbox-test slopsh-test slopsh-test-ubsan slopsh-fuzz \
+       logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        initramfs-test run-qemu-test math-consts-check repro-check
 	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
@@ -994,6 +1032,8 @@ clean:
          $(LIBC_TEST_UBSAN_OBJS:.o=.d) $(UBSAN_TRAP_OBJ:.o=.d) \
          $(SLOPLIBC_UBSAN_DEBUG_STDLIB:.o=.d) $(LIBC_TEST_UBSAN_DEBUG_OBJS:.o=.d) \
          $(MALLOC_DEBUG_UBSAN_OBJ:.o=.d)
+
+-include $(SLOPSH_UBSAN_OBJS:.o=.d) $(SLOPSH_UBSAN_FAULT_OBJ:.o=.d)
 
 -include $(SLOPINIT_OBJS:.o=.d) $(SLOPCTL_OBJ:.o=.d) \
          $(SLOPLOGD_OBJ:.o=.d) $(SLOPLOG_OBJ:.o=.d) \

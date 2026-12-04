@@ -1411,3 +1411,25 @@ one and mark the old one `Superseded by D-NNN`.
     it with a private temporary file and `rename`. This lets simultaneous
     sessions add entries without truncating each other's history. If the home
     directory or files cannot be used, editing still has in-memory history.
+
+## D-041 — Slopsh UBSan trap builds and bounded lexer/parser corpus
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 5 #10).
+- **Problem:** Exercise the production lexer and parser under undefined-behaviour
+  checks, with repeatable failures and strict time limits.
+- **Choices:**
+  - Rebuild all Slopsh objects and the fault-injection wrappers with the D-017
+    flags, link the UBSan sloplibc archive and run the ELF audit on both binaries.
+    Run the same full host suite against them, and compare both across two
+    clean builds in `repro-check`. These diagnostic binaries are host-only.
+  - Use the regular `slopsh-ubsan -n` stdin path instead of a separate parser
+    harness. This covers the lexer, the parser and the reader that collects
+    multiline commands. A preflight checks that `-n` does not apply a
+    redirection or run an `exit`. Disassembly checks for traps in both lexer
+    and parser objects so traps in sloplibc alone cannot satisfy that check.
+  - Use a fixed seed and a mix of byte sequences, token sequences, and valid,
+    incomplete, truncated and mutated grammar. Each input gets a fresh process
+    with a two-second timeout to isolate a crash or hang to one input; the
+    entire test has a 90-second deadline. Check syntax outcomes on known-valid
+    and known-incomplete cases; for the remaining inputs accept normal syntax
+    success or rejection, with diagnostics only for rejection.
