@@ -1669,3 +1669,38 @@ one and mark the old one `Superseded by D-NNN`.
   request argument today.
 - **Consequences:** this is not a full POSIX `ioctl`; a future scalar request needs a
   separate helper or a new decision. The wrapper's third argument is always a pointer.
+
+## D-060 — Stage 8 scope, split, order and language
+
+- **Date:** 2026-12-05 · **Status:** owner direction given 2026-12-05 ("Let's implement
+  stage 8 of the roadmap"; C chosen over Rust; network fetch included); the work items
+  and criteria in ROADMAP.md were written from it.
+- **Numbering:** open Stage 6 and Stage 9 branches already use D-047 to D-058 for
+  different entries. Stage 8 entries start at D-060 so no merge renumbers them.
+- **Problem:** Stage 8 was a one-line goal without criteria. It is the first component
+  that installs files from input that may come from anyone, and it needs signatures,
+  which slopcrypto does not have yet.
+- **Options considered:**
+  - Order: D-045 put Stage 8 after Stage 6 and Stage 7. The owner started it now, so it
+    is built on the unmerged Stage 6 #5a crypto branch (PR #51) and is independent of
+    the rest of Stage 6 and of Stage 7.
+  - Language: Rust (D-003 names package archives as a place where it may fit) or C. The
+    owner chose C, as for Stage 9 (D-051): every parser reads through bounds-checked
+    helpers, has generated-input tests on a UBSan-trap build and hand-made malformed
+    cases. A first Rust component would need a pinned toolchain, Rust/C linking and audit
+    work that this stage does not need.
+  - Sources: single files only; files plus a local repository; or also network fetch.
+    The owner chose network fetch. It depends on the Stage 9 sockets and resolver
+    (PR #67, unmerged), so it is the last item (#6) and lands after or on top of Stage 9.
+- **Choices:**
+  - Stage 8 is delivered as items #1–#7 in ROADMAP.md.
+  - Plain HTTP only. Slopinux has no TLS and VISION.md defers it. Authenticity and
+    integrity come from Ed25519 signatures over the index and each package and from
+    SHA-256 hashes in the index; confidentiality is not provided and that is documented.
+  - Signatures are checked before any manifest field is used; the parser still treats
+    signed input as hostile, because a signing key can leak.
+- **Why:** the split keeps each PR testable; crypto first means the format is built on
+  tested primitives; network fetch last keeps the local package manager independent of
+  the Stage 9 merge.
+- **Consequences:** Stage 8 PRs are stacked on PR #51 until it is merged. On this arm64
+  Mac the build and tests use the Docker and QEMU-guest setup of D-052.

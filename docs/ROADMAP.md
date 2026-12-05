@@ -397,8 +397,83 @@ before the stage starts, per the rule at the top of this file):
 
 ## Stage 8 — sloppkg and slopcrypto
 
-`.slpkg` format, package builder, install/remove, dependency resolution, manifests and file
-ownership, hashing and signature verification.
+`.slpkg` format, package builder, install/remove/upgrade, dependency resolution, manifests
+and file ownership, hashing and signature verification, signed repositories fetched from
+a local directory or over plain HTTP. The owner started this stage on 2026-12-05, before
+Stage 6 is merged and before Stage 7, and chose C for every component and network fetch
+in scope (D-060). The stage builds on the Stage 6 #5a slopcrypto core (PR #51).
+
+Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 8 #N`; a number names
+one item and is never reused or renumbered.
+
+| # | Item | State |
+|---|---|---|
+| 1 | slopcrypto: SHA-512 (FIPS 180-4) and Ed25519 key derivation, signing and strict verification (RFC 8032, D-061); a pure-Python oracle for build-time signing and cross-checks | planned |
+| 2 | sloplibc: the `*at` file calls, `fsync`/`fdatasync`, `flock`, `fchmod`/`fchown` and `ftruncate` that safe extraction and the database need, with libc tests | planned |
+| 3 | `.slpkg` v1 format and manifest (`docs/SLOPPKG.md`), version ordering, `sloppkg keygen`/`build`/`verify`/`info`, the Python reference builder, reproducible packages and a generated fuzz suite | planned |
+| 4 | Local install, remove and upgrade: package database under `/var/lib/slop/pkg`, file ownership, a lock, atomic per-file replacement with `fsync`, config-file preservation, interrupted-transaction recovery, `--root`; `list`/`files`/`owner` queries | planned |
+| 5 | Dependencies and repositories: `depends`/`conflicts` with version constraints, a signed repository index with a serial number (rollback refused), `file://` repositories, `update`, `install NAME`, `upgrade`, dependency-ordered installation and removal that refuses to break dependents | planned |
+| 6 | Network fetch: `http://` repositories over TCP with a bounded HTTP/1.1 client (Content-Length and chunked bodies, size limits, timeouts) on the Stage 9 sockets and resolver; fuzzed response parser. Lands after Stage 9 (PR #67) is merged, or stacked on it | planned |
+| 7 | Integration and documentation: a QEMU suite that installs, upgrades and removes signed packages with dependencies from a `file://` and an `http://` repository and refuses every tampered input; docs and every gate recorded | planned |
+
+Acceptance criteria (written 2026-12-05 from the owner's direction; D-060):
+
+1. SHA-512 passes the FIPS 180-4 example vectors (`abc`, the 448- and 896-bit messages
+   and one million `a`), and Ed25519 passes every RFC 8032 §7.1 vector for key
+   derivation, signing and verification. Verification rejects `S >= L`, a non-canonical
+   or off-curve `A` or `R`, a wrong-length key or signature, and any single flipped bit in
+   message, key or signature. At least 1,000 generated (seed, message) pairs give
+   byte-identical public keys and signatures from the C code and the independent Python
+   oracle. The vector suites pass in the normal and UBSan-trap builds, and no libgcc or
+   compiler-rt helper is linked (ELF audit).
+2. The `.slpkg` v1 format, manifest grammar, limits and version ordering are documented in
+   `docs/SLOPPKG.md`. `sloppkg build` and the Python reference builder produce
+   byte-identical packages from the same input, and building twice gives identical bytes.
+   `sloppkg verify` checks the Ed25519 signature against the trusted keys in
+   `/etc/slop/pkg/keys/` before any manifest field is used and every file's SHA-256 before
+   that file is placed. An unsigned package, an unknown key, a bad signature, a truncated
+   or extended file, a hash mismatch, an oversized field, a duplicate path and a path
+   with `..`, an absolute path, an empty or `.` component or a disallowed byte are each
+   refused with a specific message and a non-zero exit, and leave the target root
+   unchanged. A generated fuzz suite feeds at least 10,000 package and manifest inputs
+   (2 s per input, 90 s overall) to the parser in a UBSan-trap build with no crash, trap
+   or timeout.
+3. `sloppkg install FILE` places files with the manifest's mode and owner and never
+   follows a symlink in the target tree (each component is opened with `O_NOFOLLOW`
+   relative to its parent). A path owned by another package, or an unowned existing
+   file, is refused. Each file is written to a temporary name, `fsync`ed and renamed;
+   the database entry is written last, atomically. `sloppkg remove NAME` removes exactly
+   the package's files and the directories it alone created when empty. `upgrade`
+   replaces a package, removes files the new version dropped, and keeps a locally
+   modified config file (installing the new one as `PATH.slpkgnew`). One `sloppkg` runs
+   at a time (a lock; a second run fails at once with a message). A transaction stopped
+   after any step leaves either the old or the new package state, which the next run
+   reports and completes or rolls back; tests stop it at each step. `list`, `files NAME`
+   and `owner PATH` report the database. Host tests run only with `--root` under `build/`.
+4. Version ordering and the constraints `=`, `<`, `<=`, `>`, `>=` match a documented
+   table of at least 50 cases. `install NAME` from a repository installs the highest
+   version that satisfies every constraint, with its dependencies first; a missing
+   dependency, an unsatisfiable constraint, a conflict or a cycle is refused before
+   anything changes, naming the packages involved. `remove` refuses to remove a package
+   another installed package depends on. The repository index is signed with the same
+   key format and carries a serial; `update` refuses an index with a bad signature or a
+   lower serial than the stored one, and a package whose SHA-256 differs from the index.
+5. With an `http://` repository, `update` and `install` fetch over plain HTTP/1.1
+   (Content-Length or chunked), honour a per-file size limit taken from the index, and
+   time out a stalled server. Authenticity comes only from the signatures and hashes: a
+   tampered index or package served over HTTP is refused exactly as from `file://`.
+   Malformed status lines, headers and chunk sizes are refused; the response parser is
+   fuzzed with at least 10,000 generated inputs (2 s per input, 90 s overall).
+6. A QEMU suite, `make run-test-sloppkg`, boots an image whose trust store holds only the
+   test key, then: installs a package with a dependency from a `file://` repository and
+   from an `http://` repository served by the host over QEMU user networking; runs the
+   installed program; upgrades it, keeping a modified config file; removes it and its
+   dependency; and refuses a tampered package, a tampered index, an older index and an
+   unsigned package, each leaving the installed state unchanged.
+7. `make check`, `make run-tests` (including `run-test-sloppkg`), `make analyze`, the ELF
+   audit, `repro-check` (including `sloppkg`, the test packages and the test repository),
+   the UBSan trap builds of `slopcrypto` and `sloppkg`, and the package, manifest and
+   HTTP fuzz suites pass; the evidence and dates are recorded in `docs/STATUS.md`.
 
 ## Stage 9 — Networking
 
