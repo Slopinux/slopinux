@@ -169,6 +169,17 @@ JOURNAL_TEST       := $(BIN)/journal-test
 JOURNAL_TEST_OBJ   := $(OBJ)/tests/sloplog/journal-test.o
 JOURNAL_TEST_IMPL  := $(OBJ)/tests/sloplog/journal-test-impl.o
 JOURNAL_TEST_AUDIT := $(BUILD)/.audit-journal-test
+JOURNAL_FUZZ       := $(BIN)/journal-fuzz
+JOURNAL_FUZZ_OBJ   := $(OBJ)/tests/sloplog/journal-fuzz.o
+JOURNAL_FUZZ_AUDIT := $(BUILD)/.audit-journal-fuzz
+JOURNAL_FUZZ_DEBUG       := $(BIN)/journal-fuzz-debug
+JOURNAL_FUZZ_DEBUG_OBJ   := $(OBJ)/tests-debug/sloplog/journal-fuzz.o
+JOURNAL_FUZZ_DEBUG_IMPL  := $(OBJ)/tests-debug/sloplog/journal-test-impl.o
+JOURNAL_FUZZ_DEBUG_AUDIT := $(BUILD)/.audit-journal-fuzz-debug
+JOURNAL_FUZZ_UBSAN       := $(BIN)/journal-fuzz-ubsan
+JOURNAL_FUZZ_UBSAN_OBJ   := $(OBJ)/ubsan/tests/sloplog/journal-fuzz.o
+JOURNAL_FUZZ_UBSAN_IMPL  := $(OBJ)/ubsan/tests/sloplog/journal-test-impl.o
+JOURNAL_FUZZ_UBSAN_AUDIT := $(BUILD)/.audit-journal-fuzz-ubsan
 SLOPINIT_TEST  := $(BIN)/slopinit-test
 SLOPINIT_TEST_OBJS := $(OBJ)/tests/slopinit/service-test.o \
                       $(OBJ)/slopinit/service.o $(OBJ)/slopinit/reload.o \
@@ -369,7 +380,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
-        slopinit slopctl sloplogd sloplog journal-test slopinit-test slopinit-selftest \
+        slopinit slopctl sloplogd sloplog journal-test journal-fuzz journal-fuzz-run \
+        slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
         slopcrypto-test slopcrypto-test-ubsan slopcrypto-test-run \
@@ -980,6 +992,72 @@ $(JOURNAL_TEST_AUDIT): $(JOURNAL_TEST)
 	@echo "journal-test: audited"
 
 journal-test: $(JOURNAL_TEST_AUDIT)
+
+# Stage 6 #7/#8: journal record parser fuzz harness in the default, debug and UBSan
+# builds. The corpus is generated deterministically by tests/sloplog/gen.
+$(OBJ)/tests-debug/sloplog/%.o: tests/sloplog/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-debug-journal-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+
+$(OBJ)/tests-debug/sloplog/journal-test-impl.o: sloplog/journal.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-debug-journal-impl.log \
+	    $(CC) $(CFLAGS) -DSLOP_MALLOC_DEBUG=1 -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+
+$(JOURNAL_FUZZ): $(JOURNAL_FUZZ_OBJ) $(JOURNAL_TEST_IMPL) $(SLOPLIBC_START) \
+                 $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-journal-fuzz.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(JOURNAL_FUZZ_DEBUG): $(JOURNAL_FUZZ_DEBUG_OBJ) $(JOURNAL_FUZZ_DEBUG_IMPL) \
+                       $(SLOPLIBC_START) $(SLOPLIBC_DEBUG_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-journal-fuzz-debug.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(OBJ)/ubsan/tests/sloplog/%.o: tests/sloplog/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-journal-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+
+$(OBJ)/ubsan/tests/sloplog/journal-test-impl.o: sloplog/journal.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-journal-impl.log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPLOG_TEST -Isloplog -c -o $@ $<
+
+$(JOURNAL_FUZZ_UBSAN): $(JOURNAL_FUZZ_UBSAN_OBJ) $(JOURNAL_FUZZ_UBSAN_IMPL) \
+                       $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-journal-fuzz-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(JOURNAL_FUZZ_AUDIT): $(JOURNAL_FUZZ)
+	@$(BUILD_STEP) $(LOGS)/audit-journal-fuzz.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(JOURNAL_FUZZ).map $(JOURNAL_FUZZ)
+	@touch $@
+	@echo "journal-fuzz: audited"
+
+$(JOURNAL_FUZZ_DEBUG_AUDIT): $(JOURNAL_FUZZ_DEBUG)
+	@$(BUILD_STEP) $(LOGS)/audit-journal-fuzz-debug.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(JOURNAL_FUZZ_DEBUG).map \
+	    $(JOURNAL_FUZZ_DEBUG)
+	@touch $@
+	@echo "journal-fuzz-debug: audited"
+
+$(JOURNAL_FUZZ_UBSAN_AUDIT): $(JOURNAL_FUZZ_UBSAN)
+	@$(BUILD_STEP) $(LOGS)/audit-journal-fuzz-ubsan.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(JOURNAL_FUZZ_UBSAN).map \
+	    $(JOURNAL_FUZZ_UBSAN)
+	@touch $@
+	@echo "journal-fuzz-ubsan: audited"
+
+journal-fuzz: $(JOURNAL_FUZZ_AUDIT) $(JOURNAL_FUZZ_DEBUG_AUDIT) \
+              $(JOURNAL_FUZZ_UBSAN_AUDIT)
+
+journal-fuzz-run: journal-fuzz
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/journal-fuzz-test.sh
 
 $(OBJ)/tests/slopinit/%.o: tests/slopinit/%.c
 	@mkdir -p $(dir $@)
@@ -1696,9 +1774,9 @@ check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-r
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
        slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
-       config-fuzz slopcrypto-test-run slopuser-test-run slopuser-test-ubsan-run \
-       slopuser-auth-test-run passwd-test-run passwd-test-ubsan-run \
-       logfwd-test-run slopinit-initramfs-test \
+       config-fuzz journal-fuzz-run slopcrypto-test-run slopuser-test-run \
+       slopuser-test-ubsan-run slopuser-auth-test-run passwd-test-run \
+       passwd-test-ubsan-run logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test math-consts-check repro-check
@@ -1735,6 +1813,10 @@ clean:
 
 -include $(SLOPCRYPTO_OBJS:.o=.d) $(SLOPCRYPTO_TEST_OBJ:.o=.d) \
          $(SLOPCRYPTO_UBSAN_OBJS:.o=.d) $(SLOPCRYPTO_TEST_UBSAN_OBJ:.o=.d)
+
+-include $(JOURNAL_FUZZ_OBJ:.o=.d) $(JOURNAL_FUZZ_DEBUG_OBJ:.o=.d) \
+         $(JOURNAL_FUZZ_DEBUG_IMPL:.o=.d) $(JOURNAL_FUZZ_UBSAN_OBJ:.o=.d) \
+         $(JOURNAL_FUZZ_UBSAN_IMPL:.o=.d)
 
 -include $(SLOPUSER_OBJS:.o=.d) $(SLOPUSER_TEST_OBJS:.o=.d) \
          $(GETTY_OBJS:.o=.d) $(LOGIN_OBJS:.o=.d) $(PASSWD_OBJS:.o=.d) \
