@@ -20,10 +20,13 @@ struct passwd {
 };
 
 /*
- * Look up an entry in /etc/passwd. Returns a pointer to static storage, or NULL with
- * errno set: ENOENT for no match or a missing file, EINVAL for a malformed entry,
- * EOVERFLOW for an over-long line, E2BIG for an over-large database, ENOMEM,
- * EISDIR for a directory, or the error from open/read/close.
+ * Look up an entry in /etc/passwd. Returns a pointer to static storage, or NULL.
+ * As POSIX specifies, NULL with errno unchanged means the database was read and has
+ * no such entry; portable callers set errno = 0 first and treat "NULL and errno still
+ * 0" as "not found". A real failure sets errno: ENOENT for a missing file, EINVAL for
+ * a malformed entry or an invalid name, EOVERFLOW for an over-long line, E2BIG for an
+ * over-large database, ENOMEM, EISDIR for a directory, or the error from
+ * open/read/close.
  */
 struct passwd *getpwnam(const char *name);
 struct passwd *getpwuid(uid_t uid);

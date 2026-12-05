@@ -117,14 +117,24 @@ static void test_passwd(void)
         expect(pw->pw_shell[0] == '\0', "userdb: empty shell accepted");
     }
 
+    /* POSIX: a lookup that finds nothing returns NULL and leaves errno alone, so
+     * the portable "errno = 0; p = getpwnam(x); if (!p && errno == 0)" works. */
     errno = 0;
     expect(slop_getpwnam_file(PASSWD_FILE, "nobody") == NULL,
            "userdb: missing name returns NULL");
-    expect(errno == ENOENT, "userdb: missing name sets ENOENT");
+    expect(errno == 0, "userdb: missing name leaves errno 0");
+    errno = EBADF;
+    expect(slop_getpwnam_file(PASSWD_FILE, "nobody") == NULL,
+           "userdb: missing name returns NULL with errno preset");
+    expect(errno == EBADF, "userdb: missing name leaves a preset errno unchanged");
     errno = 0;
     expect(slop_getpwuid_file(PASSWD_FILE, 9999) == NULL,
            "userdb: missing uid returns NULL");
-    expect(errno == ENOENT, "userdb: missing uid sets ENOENT");
+    expect(errno == 0, "userdb: missing uid leaves errno 0");
+    errno = EBADF;
+    expect(slop_getpwuid_file(PASSWD_FILE, 9999) == NULL,
+           "userdb: missing uid returns NULL with errno preset");
+    expect(errno == EBADF, "userdb: missing uid leaves a preset errno unchanged");
 
     errno = 0;
     expect(slop_getpwnam_file(PASSWD_FILE, NULL) == NULL,
@@ -221,11 +231,19 @@ static void test_group(void)
     errno = 0;
     expect(slop_getgrnam_file(GROUP_FILE, "nobody") == NULL,
            "userdb: missing group returns NULL");
-    expect(errno == ENOENT, "userdb: missing group sets ENOENT");
+    expect(errno == 0, "userdb: missing group leaves errno 0");
+    errno = EBADF;
+    expect(slop_getgrnam_file(GROUP_FILE, "nobody") == NULL,
+           "userdb: missing group returns NULL with errno preset");
+    expect(errno == EBADF, "userdb: missing group leaves a preset errno unchanged");
     errno = 0;
     expect(slop_getgrgid_file(GROUP_FILE, 9999) == NULL,
            "userdb: missing gid returns NULL");
-    expect(errno == ENOENT, "userdb: missing gid sets ENOENT");
+    expect(errno == 0, "userdb: missing gid leaves errno 0");
+    errno = 0;
+    expect(slop_getgrnam_file("slop-userdb-missing", "users") == NULL,
+           "userdb: missing group file returns NULL");
+    expect(errno == ENOENT, "userdb: missing group file sets ENOENT");
 
     expect(write_text(GROUP_FILE, "bad:x:not-a-gid:alice\n") == 0,
            "userdb: write malformed group");
@@ -276,7 +294,15 @@ static void test_shadow(void)
     errno = 0;
     expect(slop_getspnam_file(SHADOW_FILE, "nobody") == NULL,
            "userdb: missing shadow entry returns NULL");
-    expect(errno == ENOENT, "userdb: missing shadow entry sets ENOENT");
+    expect(errno == 0, "userdb: missing shadow entry leaves errno 0");
+    errno = EBADF;
+    expect(slop_getspnam_file(SHADOW_FILE, "nobody") == NULL,
+           "userdb: missing shadow entry returns NULL with errno preset");
+    expect(errno == EBADF, "userdb: missing shadow entry leaves a preset errno unchanged");
+    errno = 0;
+    expect(slop_getspnam_file("slop-userdb-missing", "alice") == NULL,
+           "userdb: missing shadow file returns NULL");
+    expect(errno == ENOENT, "userdb: missing shadow file sets ENOENT");
 
     expect(write_text(SHADOW_FILE, "alice:!:x::::::\n") == 0,
            "userdb: write malformed shadow");
@@ -374,7 +400,7 @@ static void test_parser_bounds(void)
     errno = 0;
     expect(slop_getpwnam_file(PASSWD_FILE, "alice") == NULL,
            "userdb: an exactly 1 MiB file is parsed");
-    expect(errno == ENOENT, "userdb: an exactly 1 MiB file has no entries");
+    expect(errno == 0, "userdb: an exactly 1 MiB file has no entries");
 
     /* A 4 KiB line is accepted; 4 KiB + 1 is EOVERFLOW. */
     {

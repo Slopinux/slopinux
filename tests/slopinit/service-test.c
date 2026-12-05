@@ -442,6 +442,28 @@ static void test_unit_diagnostics(void)
     check(strstr(table.last_error, "duplicate-exec.conf:2: duplicate exec") != NULL,
           "a semantic unit error carries the line number");
 
+    /* A missing account is "does not exist", not an errno from the lookup (D-NEW-C3). */
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/missing-user.conf",
+               "exec = /bin/true\n"
+               "user = slopinit-no-such-user\n");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    check(strstr(table.last_error,
+                 "missing-user.conf: user 'slopinit-no-such-user' does not exist") != NULL,
+          "a missing user is reported as not existing");
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/missing-group.conf",
+               "exec = /bin/true\n"
+               "user = root\n"
+               "group = slopinit-no-such-group\n");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    check(strstr(table.last_error,
+                 "missing-group.conf: group 'slopinit-no-such-group' does not exist") !=
+              NULL,
+          "a missing group is reported as not existing");
+
     /* CRLF and surrounding blanks were accepted before the migration; keep them. */
     clear_tree();
     make_tree();
