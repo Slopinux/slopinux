@@ -79,7 +79,14 @@ RUST_AUDIT := $(PYTHON) scripts/elf-audit.py --rust-sysroot "$(RUST_SYSROOT)"
 # stable name Arch's mkinitcpio keeps current across linux-zen upgrades; every QEMU
 # report records the version that actually booted.
 KERNEL  ?= /boot/vmlinuz-linux-zen
+# D-081: QEMU deadlines are 4x the suite's measured TCG duration, rounded up to
+# 30 s, at least 60 s (docs/TESTING.md has the measurements). 60 s is the value for
+# the short single-boot suites; a longer suite passes its own value through
+# qemu_timeout. TIMEOUT=N on the command line or in the environment overrides every
+# suite. The accelerator (KVM when usable, else TCG; QEMU_ACCEL forces it) is chosen
+# by scripts/qemu-accel.sh.
 TIMEOUT ?= 60
+qemu_timeout = $(if $(filter file,$(origin TIMEOUT)),$(1),$(TIMEOUT))
 
 PROBE      := $(BIN)/toolchain-probe
 PROBE_RUST := $(BIN)/toolchain-probe-rust
@@ -206,23 +213,31 @@ SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
 SLOPINIT_OBJS := $(OBJ)/slopinit/main.o $(OBJ)/slopinit/util.o \
                  $(OBJ)/slopinit/service.o $(OBJ)/slopinit/supervise.o \
                  $(OBJ)/slopinit/logfwd.o $(OBJ)/slopinit/control.o \
-                 $(OBJ)/slopinit/reload.o
+                 $(OBJ)/slopinit/reload.o $(OBJ)/slopinit/rescue.o
 SLOPINIT       := $(BIN)/slopinit
 SLOPINIT_AUDIT := $(BUILD)/.audit-slopinit
 SLOPCTL        := $(BIN)/slopctl
-SLOPCTL_OBJ    := $(OBJ)/slopinit/slopctl.o
+SLOPCTL_OBJ    := $(OBJ)/slopinit/slopctl.o $(OBJ)/slopinit/util.o
 SLOPCTL_AUDIT  := $(BUILD)/.audit-slopctl
 SLOPLOGD       := $(BIN)/sloplogd
 SLOPLOGD_OBJ   := $(OBJ)/sloplog/logd.o $(OBJ)/sloplog/config.o \
-                  $(OBJ)/sloplog/journal.o
+                  $(OBJ)/sloplog/journal.o $(OBJ)/sloplog/ratelimit.o
 SLOPLOGD_AUDIT := $(BUILD)/.audit-sloplogd
 SLOPLOG        := $(BIN)/sloplog
-SLOPLOG_OBJ    := $(OBJ)/sloplog/sloplog.o
+SLOPLOG_OBJ    := $(OBJ)/sloplog/sloplog.o $(OBJ)/slopinit/util.o
 SLOPLOG_AUDIT  := $(BUILD)/.audit-sloplog
 JOURNAL_TEST       := $(BIN)/journal-test
 JOURNAL_TEST_OBJ   := $(OBJ)/tests/sloplog/journal-test.o
 JOURNAL_TEST_IMPL  := $(OBJ)/tests/sloplog/journal-test-impl.o
 JOURNAL_TEST_AUDIT := $(BUILD)/.audit-journal-test
+# #69: unit test of the /dev/log rate limiter, regular and UBSan; never installed.
+RATELIMIT_TEST       := $(BIN)/ratelimit-test
+RATELIMIT_TEST_OBJS  := $(OBJ)/tests/sloplog/ratelimit-test.o $(OBJ)/sloplog/ratelimit.o
+RATELIMIT_TEST_AUDIT := $(BUILD)/.audit-ratelimit-test
+RATELIMIT_TEST_UBSAN := $(BIN)/ratelimit-test-ubsan
+RATELIMIT_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/sloplog/ratelimit-test.o \
+                             $(OBJ)/ubsan/sloplog/ratelimit.o
+RATELIMIT_TEST_UBSAN_AUDIT := $(BUILD)/.audit-ratelimit-test-ubsan
 JOURNAL_FUZZ       := $(BIN)/journal-fuzz
 JOURNAL_FUZZ_OBJ   := $(OBJ)/tests/sloplog/journal-fuzz.o
 JOURNAL_FUZZ_AUDIT := $(BUILD)/.audit-journal-fuzz
@@ -237,7 +252,8 @@ JOURNAL_FUZZ_UBSAN_AUDIT := $(BUILD)/.audit-journal-fuzz-ubsan
 SLOPINIT_TEST  := $(BIN)/slopinit-test
 SLOPINIT_TEST_OBJS := $(OBJ)/tests/slopinit/service-test.o \
                       $(OBJ)/slopinit/service.o $(OBJ)/slopinit/reload.o \
-                      $(OBJ)/slopinit/util.o
+                      $(OBJ)/slopinit/util.o $(OBJ)/slopinit/supervise.o \
+                      $(OBJ)/slopinit/logfwd.o
 SLOPINIT_TEST_AUDIT := $(BUILD)/.audit-slopinit-test
 LOGFWD_TEST       := $(BIN)/logfwd-test
 LOGFWD_TEST_OBJ   := $(OBJ)/tests/slopinit/logfwd-test.o
@@ -317,7 +333,7 @@ SLOPSH_UBSAN_AUDITS := $(BUILD)/.audit-slopsh-ubsan $(BUILD)/.audit-slopsh-fault
 SLOPINIT_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPINIT_OBJS))
 SLOPINIT_UBSAN := $(BIN)/slopinit-ubsan
 SLOPINIT_UBSAN_AUDIT := $(BUILD)/.audit-slopinit-ubsan
-SLOPCTL_UBSAN_OBJ := $(OBJ)/ubsan/slopinit/slopctl.o
+SLOPCTL_UBSAN_OBJ := $(OBJ)/ubsan/slopinit/slopctl.o $(OBJ)/ubsan/slopinit/util.o
 SLOPCTL_UBSAN := $(BIN)/slopctl-ubsan
 SLOPCTL_UBSAN_AUDIT := $(BUILD)/.audit-slopctl-ubsan
 SLOPLOGD_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPLOGD_OBJ))
@@ -367,6 +383,9 @@ STAGE6_OVERLAY := config/slop/stage6-overlay
 STAGE6_JOURNAL_RECORD := $(BIN)/stage6-journal-record
 STAGE6_JOURNAL_RECORD_OBJ := $(OBJ)/tests/stage6/journal-record.o
 STAGE6_JOURNAL_RECORD_AUDIT := $(BUILD)/.audit-stage6-journal-record
+STAGE6_CRASH_WRITER := $(BIN)/stage6-crash-writer
+STAGE6_CRASH_WRITER_OBJ := $(OBJ)/tests/stage6/crash-writer.o
+STAGE6_CRASH_WRITER_AUDIT := $(BUILD)/.audit-stage6-crash-writer
 STAGE6_ROOT_IMAGE := $(BUILD)/stage6-root.img
 STAGE6_ROOT_TREE := $(BUILD)/rootfs-stage6
 STAGE6_ROOT_IMAGE_UBSAN := $(BUILD)/stage6-root-ubsan.img
@@ -474,7 +493,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
-        slopinit slopctl sloplogd sloplog journal-test journal-fuzz journal-fuzz-run \
+        slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
+        journal-fuzz-run \
         slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
@@ -499,14 +519,17 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan \
         run-test-slopnet run-test-slopnet-dhcp \
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
-        stage6-journal-record stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
+        stage6-journal-record stage6-crash-writer run-test-stage6-crash \
+        stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
+        run-test-userdb-recovery \
         math-consts-check clean \
         rust-test rust-test-run rust-test-initramfs run-test-rust elf-audit-test \
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
-     $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPNET_AUDIT) \
+     $(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+     $(SLOPNET_AUDIT) \
      $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
@@ -843,10 +866,13 @@ passwd: $(PASSWD_AUDIT)
 passwd-test: $(PASSWD_TEST_AUDIT)
 slopuser-auth-test: $(SLOPUSER_AUTH_TEST_AUDIT)
 
-slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT)
+# The wipe check (D-082) disassembles the tools that handle passwords.
+slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                        $(SLOPUSER_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
+                        $(SLOPUSER_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopuser-auth-test.sh
 
-passwd-test-run: $(PASSWD_TEST_AUDIT)
+passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/passwd-test.sh
 
 # ---------------------------------------------------------------------------
@@ -917,10 +943,27 @@ $(STAGE6_JOURNAL_RECORD_AUDIT): $(STAGE6_JOURNAL_RECORD)
 
 stage6-journal-record: $(STAGE6_JOURNAL_RECORD_AUDIT)
 
+# Test-only writer for the unclean power-off suite (D-080).
+$(STAGE6_CRASH_WRITER): $(STAGE6_CRASH_WRITER_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-stage6-crash-writer.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(STAGE6_CRASH_WRITER_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(STAGE6_CRASH_WRITER_AUDIT): $(STAGE6_CRASH_WRITER)
+	@$(BUILD_STEP) $(LOGS)/audit-stage6-crash-writer.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(STAGE6_CRASH_WRITER).map \
+	    $(STAGE6_CRASH_WRITER)
+	@touch $@
+	@echo "stage6-crash-writer: audited"
+
+stage6-crash-writer: $(STAGE6_CRASH_WRITER_AUDIT)
+
 stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                    $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
                    $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) \
-                   $(STAGE6_JOURNAL_RECORD_AUDIT) scripts/make-stage6-root-image.sh \
+                   $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
+                   scripts/make-stage6-root-image.sh \
                    scripts/make-disk-image.sh \
                    $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
                    $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
@@ -932,7 +975,8 @@ stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 
 $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
                     $(SLOPLOG_AUDIT) $(GETTY_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
-                    $(SLOPINIT_SERVICE_AUDIT) $(STAGE6_JOURNAL_RECORD_AUDIT)
+                    $(SLOPINIT_SERVICE_AUDIT) $(STAGE6_JOURNAL_RECORD_AUDIT) \
+                    $(STAGE6_CRASH_WRITER_AUDIT)
 	@rm -rf $(UBSAN_BIN)
 	@mkdir -p $(UBSAN_BIN)
 	@ln -s $(SLOPINIT_UBSAN) $(UBSAN_BIN)/slopinit
@@ -948,6 +992,7 @@ $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
 	@ln -s $(SLOPINIT_SELFTEST) $(UBSAN_BIN)/slopinit-selftest
 	@ln -s $(SLOPINIT_SERVICE) $(UBSAN_BIN)/slopinit-test-service
 	@ln -s $(STAGE6_JOURNAL_RECORD) $(UBSAN_BIN)/stage6-journal-record
+	@ln -s $(STAGE6_CRASH_WRITER) $(UBSAN_BIN)/stage6-crash-writer
 	@touch $@
 
 stage6-root-image-ubsan: $(UBSAN_BIN_STAMP) scripts/make-stage6-root-image.sh \
@@ -1218,6 +1263,26 @@ $(JOURNAL_TEST_AUDIT): $(JOURNAL_TEST)
 	@echo "journal-test: audited"
 
 journal-test: $(JOURNAL_TEST_AUDIT)
+
+$(RATELIMIT_TEST): $(RATELIMIT_TEST_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-ratelimit-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(RATELIMIT_TEST_UBSAN): $(RATELIMIT_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
+                         $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-ratelimit-test-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT): $(BUILD)/.audit-%: $(BIN)/% \
+                                                       scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-$*.log \
+	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@touch $@
+	@echo "$*: audited"
+
+ratelimit-test: $(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT)
 
 # Stage 6 #7/#8: journal record parser fuzz harness in the default, debug and UBSan
 # builds. The corpus is generated deterministically by tests/sloplog/gen.
@@ -1548,7 +1613,7 @@ slopbox-test-ubsan: $(SLOPBOX_UBSAN_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) \
 	@mkdir -p $(BUILD)/test/ubsan-bin
 	@ln -sf $(SLOPBOX_UBSAN) $(BUILD)/test/ubsan-bin/slopbox
 	@BUILD="$(BUILD)" BOX="$(BUILD)/test/ubsan-bin/slopbox" \
-	    scripts/tests/slopbox-test.sh
+	    SLOPBOX_TEST_WORK="$(BUILD)/test/slopbox-ubsan" scripts/tests/slopbox-test.sh
 
 slopuser-test-ubsan-run: $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" PROD="$(SLOPUSER_UBSAN)" \
@@ -1559,8 +1624,10 @@ passwd-test-ubsan-run: $(PASSWD_UBSAN_AUDIT) $(PASSWD_TEST_UBSAN_AUDIT) \
 	@BUILD="$(BUILD)" PROD="$(PASSWD_UBSAN)" \
 	    PASSWD_TEST_BIN="$(PASSWD_TEST_UBSAN)" scripts/tests/passwd-test.sh
 
-sloplog-test-ubsan: $(SLOPLOGD_UBSAN_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT)
+sloplog-test-ubsan: $(SLOPLOGD_UBSAN_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
+                    $(RATELIMIT_TEST_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" SLOPLOG_LOGD="$(SLOPLOGD_UBSAN)" \
+	    SLOPLOG_RATELIMIT_TEST="$(RATELIMIT_TEST_UBSAN)" \
 	    $(PYTHON) scripts/tests/sloplog-test.py
 
 $(OBJ)/tests/slopbox/%.o: tests/slopbox/%.c
@@ -1918,35 +1985,35 @@ run-test-libc: $(LIBC_TEST_INITRAMFS)
 
 run-test-slopinit: $(SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit)" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-ubsan: $(SLOPINIT_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_UBSAN_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit UBSan)" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit UBSan)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-reboot: $(SLOPINIT_REBOOT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_REBOOT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit reboot)" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit reboot)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-slopinit-sigterm: $(SLOPINIT_SIGTERM_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_SIGTERM_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit SIGTERM)" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit SIGTERM)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 run-test-slopinit-sigint: $(SLOPINIT_SIGINT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_SIGINT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit SIGINT)" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit SIGINT)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=reboot scripts/run-qemu.sh test
@@ -1964,7 +2031,7 @@ run-test-slopsh: $(SLOPSH_INITRAMFS)
 	    echo "run-test-slopsh: KERNEL is not set (make run-test-slopsh KERNEL=...)" >&2; \
 	    exit 1; \
 	fi
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPSH_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPSH_INITRAMFS)" TIMEOUT="$(call qemu_timeout,120)" \
 	    $(PYTHON) scripts/tests/slopsh-console-test.py "$(MAKE_COMMAND)"
 
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
@@ -1980,7 +2047,8 @@ run-test-login: $(LOGIN_INITRAMFS)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LOGIN_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
+	    TIMEOUT="$(call qemu_timeout,360)" $(PYTHON) scripts/tests/login-console-test.py \
+	    "$(MAKE_COMMAND)"
 
 run-test-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	@if [ -z "$(KERNEL)" ]; then \
@@ -1988,7 +2056,9 @@ run-test-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LOGIN_UBSAN_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="UBSan console login on ttyS0 (make run-test-login-ubsan)" \
+	    TIMEOUT="$(call qemu_timeout,540)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),40)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),40)" \
+	    LABEL="UBSan console login on ttyS0 (make run-test-login-ubsan)" \
 	    $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
 
 # QEMU user networking with a virtio card; the runner serves TCP on the host side.
@@ -2012,7 +2082,19 @@ run-test-stage6-system: stage6-root-image
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
-	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/stage6-system-test.py
+	    TIMEOUT="$(call qemu_timeout,150)" $(PYTHON) scripts/tests/stage6-system-test.py
+
+# The account databases on the real root (#61-#63): unsafe files refused by login and a
+# user = unit, a damaged passwd reported as FILE:LINE and repaired from a slop.rescue
+# boot (D-076, D-077). Five boots of a copy of the Stage 6 image; the deadline
+# is per boot (D-081).
+run-test-userdb-recovery: stage6-root-image
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-userdb-recovery: KERNEL is not set (make run-test-userdb-recovery KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
+	    TIMEOUT="$(call qemu_timeout,210)" $(PYTHON) scripts/tests/userdb-recovery-test.py
 
 run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	@if [ -z "$(KERNEL)" ]; then \
@@ -2020,9 +2102,19 @@ run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE_UBSAN)" \
-	    TIMEOUT="$(TIMEOUT)" FAILED_LOGIN_TIMEOUT=60 LOGIN_TIMEOUT=90 \
+	    TIMEOUT="$(call qemu_timeout,150)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),40)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),40)" \
 	    LABEL="Stage 6 #9 two-boot system integration (UBSan binaries)" \
 	    $(PYTHON) scripts/tests/stage6-system-test.py
+
+# Kill the VM mid-write on the journaled root, three times, and boot again (D-080).
+run-test-stage6-crash: stage6-root-image
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-stage6-crash: KERNEL is not set (make run-test-stage6-crash KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
+	    TIMEOUT="$(call qemu_timeout,360)" $(PYTHON) scripts/tests/stage6-crash-test.py
 
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:
@@ -2040,6 +2132,8 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopnet-dhcp
 	@$(MAKE) --no-print-directory run-test-stage6-disk
 	@$(MAKE) --no-print-directory run-test-stage6-system
+	@$(MAKE) --no-print-directory run-test-stage6-crash
+	@$(MAKE) --no-print-directory run-test-userdb-recovery
 	@$(MAKE) --no-print-directory run-test-rust
 	@$(MAKE) --no-print-directory run-test-spam-unit
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
@@ -2135,7 +2229,8 @@ slopnet-unit: $(SLOPNET_PARSER_TEST_AUDIT)
 slopnet-fuzz: $(SLOPNET_PARSER_TEST_AUDIT)
 	@timeout 600 $(SLOPNET_PARSER_TEST) fuzz $(SLOPNET_FUZZ_CASES)
 
-sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT)
+sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
+              $(RATELIMIT_TEST_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
 
 slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
@@ -2190,6 +2285,9 @@ clean:
          $(SLOPBOX_GUARD_TEST_OBJ:.o=.d) $(SLOPBOX_PS_RACE_TEST_OBJ:.o=.d) \
          $(SLOPSH_OBJS:.o=.d) $(SLOPSH_FAULT_OBJ:.o=.d) \
          $(LOGFWD_TEST_OBJ:.o=.d) $(LOGFWD_TEST_IMPL:.o=.d)
+
+-include $(RATELIMIT_TEST_OBJS:.o=.d) $(RATELIMIT_TEST_UBSAN_OBJS:.o=.d) \
+         $(SLOPLOGD_UBSAN_OBJS:.o=.d)
 
 -include $(SLOPCRYPTO_OBJS:.o=.d) $(SLOPCRYPTO_TEST_OBJ:.o=.d) \
          $(SLOPCRYPTO_UBSAN_OBJS:.o=.d) $(SLOPCRYPTO_TEST_UBSAN_OBJ:.o=.d)

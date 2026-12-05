@@ -1,12 +1,14 @@
 /*
  * slopuser: account administration (Stage 6 #3).
  *
- * Root-only commands: add/del users, add/del groups, lock/unlock an account and set a
- * root-chosen password. The test build additionally accepts --root and is not root-only.
+ * Root-only commands: add/del users, add/del groups, lock/unlock an account, set a
+ * root-chosen password, check the databases and repair what an interrupted edit left.
+ * The test build additionally accepts --root and is not root-only.
  */
 
 #include <errno.h>
 #include <fcntl.h>
+#include <slopuserdb.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,8 +17,7 @@
 
 #include "auth.h"
 #include "db.h"
-
-#define MAX_PASSWORD AUTH_PASSWORD_MAX
+#include "slopcrypto.h"
 
 static const char *program = "slopuser";
 
@@ -29,7 +30,107 @@ static void usage(void)
             "       slopuser lock NAME\n"
             "       slopuser unlock NAME\n"
             "       slopuser groupadd NAME [GID]\n"
-            "       slopuser groupdel NAME\n");
+            "       slopuser groupdel NAME\n"
+            "       slopuser check\n"
+            "       slopuser repair\n");
+}
+
+static void print_problem(void *context, const char *path, unsigned long line,
+                          const char *reason)
+{
+    (void)context;
+    if (line > 0)
+        (void)printf("%s:%lu: %s\n", path, line, reason);
+    else
+        (void)printf("%s: %s\n", path, reason);
+}
+
+static void print_leftover(void *context, const char *path, const char *reason)
+{
+    print_problem(context, path, 0, reason);
+}
+
+/* Tell the administrator what taking the lock repaired (D-083). */
+static void report_recovery(const struct db_recovery *recovery, FILE *stream,
+                            const char *prefix)
+{
+    if (recovery->completed)
+        (void)fprintf(stream, "%s: %scompleted an interrupted account change\n",
+                      program, prefix);
+    if (recovery->removed > 0)
+        (void)fprintf(stream, "%s: %sremoved %lu stale temporary file(s)\n", program,
+                      prefix, recovery->removed);
+}
+
+/*
+ * Read passwd, group and shadow exactly as the libc lookups do and print one line per
+ * problem ("FILE:LINE: REASON", or "FILE: REASON" for a file that cannot be used).
+ * Exit status 0 means every lookup can read all three files (D-077) and no edit was
+ * interrupted (D-083). It takes only a shared lock, so it never reports a running
+ * edit, and writes nothing, so it also works on a read-only root.
+ */
+static int command_check(const char *root, int argc)
+{
+    static const struct {
+        const char *name;
+        int kind;
+    } files[] = {
+        { "passwd", SLOP_USERDB_PASSWD },
+        { "group", SLOP_USERDB_GROUP },
+        { "shadow", SLOP_USERDB_SHADOW }
+    };
+    long total = 0;
+    size_t i;
+
+    if (argc != 1) {
+        usage();
+        return 2;
+    }
+    if (db_lock_shared(root) != 0) {
+        fprintf(stderr, "%s: cannot lock the database: %s\n", program,
+                db_strerror(errno));
+        return 1;
+    }
+    for (i = 0; i < sizeof files / sizeof files[0]; i++) {
+        char path[4096];
+        long problems;
+
+        if (db_etc_path(path, sizeof path, root, files[i].name) != 0) {
+            fprintf(stderr, "%s: database path too long\n", program);
+            return 1;
+        }
+        problems = slop_userdb_check_file(files[i].kind, path, print_problem, NULL);
+        if (problems < 0) {
+            fprintf(stderr, "%s: cannot check %s: %s\n", program, path,
+                    strerror(errno));
+            total++;
+            continue;
+        }
+        total += problems;
+    }
+    {
+        long leftovers = db_check_leftovers(root, print_leftover, NULL);
+
+        if (leftovers < 0) {
+            fprintf(stderr, "%s: cannot look for interrupted edits in %s: %s\n",
+                    program, root, strerror(errno));
+            total++;
+        } else {
+            total += leftovers;
+        }
+    }
+    db_unlock();
+    if (fflush(stdout) != 0) {
+        fprintf(stderr, "%s: cannot write the report: %s\n", program,
+                strerror(errno));
+        return 1;
+    }
+    if (total > 0) {
+        fprintf(stderr, "%s: check: %ld problem(s) found\n", program, total);
+        return 1;
+    }
+    printf("%s: check: passwd, group and shadow are valid\n", program);
+    return 0;
 }
 
 static int parse_id(const char *text, unsigned long max, unsigned long *value)
@@ -93,7 +194,7 @@ static int command_add(const char *root, int argc, char **argv)
         return 2;
     }
     if (db_add_user(root, name, uid, gid, name, home, "/bin/slopsh") != 0) {
-        fprintf(stderr, "%s: cannot add %s: %s\n", program, name, strerror(errno));
+        fprintf(stderr, "%s: cannot add %s: %s\n", program, name, db_strerror(errno));
         return 1;
     }
     printf("added %s (uid %lu, gid %lu)\n", name, (unsigned long)uid,
@@ -113,18 +214,20 @@ static int command_del(const char *root, int argc, char **argv)
     }
     if (db_del_user(root, argv[1]) != 0) {
         fprintf(stderr, "%s: cannot delete %s: %s\n", program, argv[1],
-                strerror(errno));
+                db_strerror(errno));
         return 1;
     }
     printf("deleted %s\n", argv[1]);
     return 0;
 }
 
+/* The password is read and hashed before the lock is taken, so an unanswered prompt
+ * never blocks another edit (D-083). */
 static int command_passwd(const char *root, int argc, char **argv)
 {
-    char first[MAX_PASSWORD + 1];
-    char second[MAX_PASSWORD + 1];
-    char hash[256];
+    char hash[AUTH_HASH_MAX];
+    struct db_recovery recovery;
+    int result = 1;
 
     if (argc != 2) {
         usage();
@@ -134,27 +237,39 @@ static int command_passwd(const char *root, int argc, char **argv)
         fprintf(stderr, "%s: user %s does not exist\n", program, argv[1]);
         return 1;
     }
-    if (auth_read_password(0, "New password: ", first, sizeof first) != 0 ||
-        auth_read_password(0, "Retype new password: ", second, sizeof second)
-            != 0) {
-        fprintf(stderr, "%s: cannot read password\n", program);
-        return 1;
-    }
-    if (first[0] == '\0' || strcmp(first, second) != 0) {
+    /* The plaintext never leaves auth_read_new_password(); only the hash is kept, and
+     * it is wiped on the way out (D-082). */
+    switch (auth_read_new_password(0, hash, sizeof hash)) {
+    case AUTH_NEW_OK:
+        if (db_lock(root, &recovery) != 0) {
+            fprintf(stderr, "%s: cannot lock the database: %s\n", program,
+                    db_strerror(errno));
+            break;
+        }
+        report_recovery(&recovery, stderr, "");
+        if (db_set_shadow(root, argv[1], hash) != 0) {
+            fprintf(stderr, "%s: cannot update %s: %s\n", program, argv[1],
+                    db_strerror(errno));
+            db_unlock();
+            break;
+        }
+        db_unlock();
+        printf("password updated for %s\n", argv[1]);
+        result = 0;
+        break;
+    case AUTH_NEW_EMPTY:
+    case AUTH_NEW_MISMATCH:
         fprintf(stderr, "%s: passwords do not match or are empty\n", program);
-        return 1;
-    }
-    if (auth_hash_password(first, hash, sizeof hash) != 0) {
+        break;
+    case AUTH_NEW_UNHASHED:
         fprintf(stderr, "%s: cannot hash password: %s\n", program, strerror(errno));
-        return 1;
+        break;
+    default:
+        fprintf(stderr, "%s: cannot read password\n", program);
+        break;
     }
-    if (db_set_shadow(root, argv[1], hash) != 0) {
-        fprintf(stderr, "%s: cannot update %s: %s\n", program, argv[1],
-                strerror(errno));
-        return 1;
-    }
-    printf("password updated for %s\n", argv[1]);
-    return 0;
+    slop_wipe(hash, sizeof hash);
+    return result;
 }
 
 static int command_lock(const char *root, int argc, char **argv, int lock)
@@ -165,7 +280,7 @@ static int command_lock(const char *root, int argc, char **argv, int lock)
     }
     if ((lock ? db_lock_user(root, argv[1]) : db_unlock_user(root, argv[1])) != 0) {
         fprintf(stderr, "%s: cannot %s %s: %s\n", program,
-                lock ? "lock" : "unlock", argv[1], strerror(errno));
+                lock ? "lock" : "unlock", argv[1], db_strerror(errno));
         return 1;
     }
     printf("%s %s\n", lock ? "locked" : "unlocked", argv[1]);
@@ -194,7 +309,7 @@ static int command_groupadd(const char *root, int argc, char **argv)
     }
     if (db_add_group(root, argv[1], gid) != 0) {
         fprintf(stderr, "%s: cannot add group %s: %s\n", program, argv[1],
-                strerror(errno));
+                db_strerror(errno));
         return 1;
     }
     printf("added group %s (gid %lu)\n", argv[1], (unsigned long)gid);
@@ -209,7 +324,7 @@ static int command_groupdel(const char *root, int argc, char **argv)
     }
     if (db_del_group(root, argv[1]) != 0) {
         fprintf(stderr, "%s: cannot delete group %s: %s\n", program, argv[1],
-                strerror(errno));
+                db_strerror(errno));
         return 1;
     }
     printf("deleted group %s\n", argv[1]);
@@ -220,15 +335,27 @@ int main(int argc, char **argv)
 {
     const char *root = "/etc";
     const char *command;
+    struct db_recovery recovery;
     int index = 1;
     int result;
 
 #ifdef SLOPUSER_TEST
+    /* The scratch databases belong to the test user (D-076). */
+    if (slop_userdb_require_trusted(geteuid()) != 0) {
+        fprintf(stderr, "%s: cannot enable trusted database reads: %s\n", program,
+                strerror(errno));
+        return 1;
+    }
     if (argc >= 3 && strcmp(argv[1], "--root") == 0) {
         root = argv[2];
         index = 3;
     }
 #else
+    if (slop_userdb_require_trusted(0) != 0) {
+        fprintf(stderr, "%s: cannot enable trusted database reads: %s\n", program,
+                strerror(errno));
+        return 1;
+    }
     if (geteuid() != 0) {
         fprintf(stderr, "%s: must be run as root\n", program);
         return 1;
@@ -239,18 +366,33 @@ int main(int argc, char **argv)
         return 2;
     }
     command = argv[index];
-    if (db_lock(root) != 0) {
+    if (strcmp(command, "check") == 0)
+        return command_check(root, argc - index);
+    if (strcmp(command, "passwd") == 0)
+        return command_passwd(root, argc - index, argv + index);
+    if (strcmp(command, "repair") == 0 && argc - index != 1) {
+        usage();
+        return 2;
+    }
+    if (db_lock(root, &recovery) != 0) {
         fprintf(stderr, "%s: cannot lock the database: %s\n", program,
-                strerror(errno));
+                db_strerror(errno));
         return 1;
     }
+    if (strcmp(command, "repair") == 0) {
+        /* Taking the lock did the repair; say what it was. */
+        db_unlock();
+        if (recovery.completed == 0 && recovery.removed == 0)
+            printf("%s: repair: nothing to repair\n", program);
+        report_recovery(&recovery, stdout, "repair: ");
+        return 0;
+    }
+    report_recovery(&recovery, stderr, "");
     if (strcmp(command, "add") == 0) {
         /* Shift the command line so the helpers see the command at argv[0]. */
         result = command_add(root, argc - index, argv + index);
     } else if (strcmp(command, "del") == 0) {
         result = command_del(root, argc - index, argv + index);
-    } else if (strcmp(command, "passwd") == 0) {
-        result = command_passwd(root, argc - index, argv + index);
     } else if (strcmp(command, "lock") == 0) {
         result = command_lock(root, argc - index, argv + index, 1);
     } else if (strcmp(command, "unlock") == 0) {

@@ -7,14 +7,18 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "reload.h"
 #include "service.h"
+#include "supervise.h"
 
 #define AVAILABLE "slopinit-unit-available"
 #define ENABLED "slopinit-unit-enabled"
@@ -438,6 +442,28 @@ static void test_unit_diagnostics(void)
     check(strstr(table.last_error, "duplicate-exec.conf:2: duplicate exec") != NULL,
           "a semantic unit error carries the line number");
 
+    /* A missing account is "does not exist", not an errno from the lookup (D-075). */
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/missing-user.conf",
+               "exec = /bin/true\n"
+               "user = slopinit-no-such-user\n");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    check(strstr(table.last_error,
+                 "missing-user.conf: user 'slopinit-no-such-user' does not exist") != NULL,
+          "a missing user is reported as not existing");
+    clear_tree();
+    make_tree();
+    write_text(AVAILABLE "/missing-group.conf",
+               "exec = /bin/true\n"
+               "user = root\n"
+               "group = slopinit-no-such-group\n");
+    (void)service_load(&table, AVAILABLE, ENABLED);
+    check(strstr(table.last_error,
+                 "missing-group.conf: group 'slopinit-no-such-group' does not exist") !=
+              NULL,
+          "a missing group is reported as not existing");
+
     /* CRLF and surrounding blanks were accepted before the migration; keep them. */
     clear_tree();
     make_tree();
@@ -748,6 +774,306 @@ static void test_reload_planning(void)
           "reload action names are stable");
 }
 
+/*
+ * Required-unit recursion (#59) on a hand-built table. fake_start stands in for
+ * supervise_start so nothing forks: it marks the unit running and records the order.
+ */
+static struct service_table dep_table;
+static int fake_starts;
+static int fake_order[SLOP_MAX_SERVICES];
+
+static int fake_start(struct service_table *table, struct service *svc,
+                      int wait_ready)
+{
+    (void)wait_ready;
+    if (fake_starts < SLOP_MAX_SERVICES)
+        fake_order[fake_starts] = (int)(svc - table->services);
+    fake_starts++;
+    svc->state = SERVICE_RUNNING;
+    return 0;
+}
+
+static void dep_reset(int count)
+{
+    int i;
+
+    memset(&dep_table, 0, sizeof dep_table);
+    dep_table.count = count;
+    for (i = 0; i < count; i++) {
+        struct service *svc = &dep_table.services[i];
+
+        svc->type = SERVICE_SIMPLE;
+        svc->state = SERVICE_STOPPED;
+        svc->notify_fd = -1;
+        svc->out_fd = -1;
+        svc->err_fd = -1;
+        svc->stop_timeout_ms = 1000;
+    }
+    fake_starts = 0;
+}
+
+static void dep_name(int index, const char *name)
+{
+    (void)snprintf(dep_table.services[index].name, SLOP_NAME_MAX, "%s", name);
+}
+
+static void dep_require(int index, const char *name)
+{
+    struct service *svc = &dep_table.services[index];
+
+    (void)snprintf(svc->requires[svc->requires_count], SLOP_NAME_MAX, "%s", name);
+    svc->requires_count++;
+}
+
+static void test_requires_depth(void)
+{
+    char name[SLOP_NAME_MAX];
+    int ordered = 1;
+    int all_running = 1;
+    int i;
+
+    /* loop-head -> loop-a -> loop-b -> loop-a, with the cycle flags left clear as if
+     * cycle detection had not run (a reload that changed requires). */
+    dep_reset(3);
+    dep_name(0, "loop-head");
+    dep_name(1, "loop-a");
+    dep_name(2, "loop-b");
+    dep_require(0, "loop-a");
+    dep_require(1, "loop-b");
+    dep_require(2, "loop-a");
+    check(supervise_start_unit_with(&dep_table, 0, 1, fake_start) == -1,
+          "a requires loop without cycle flags fails the start");
+    check(fake_starts == 0, "no unit of a requires loop is started");
+    check(dep_table.services[0].state == SERVICE_FAILED &&
+              dep_table.services[1].state == SERVICE_FAILED &&
+              dep_table.services[2].state == SERVICE_FAILED,
+          "every unit on the looping requires chain is failed");
+
+    dep_reset(1);
+    dep_name(0, "self");
+    dep_require(0, "self");
+    check(supervise_start_unit_with(&dep_table, 0, 1, fake_start) == -1 &&
+              fake_starts == 0 && dep_table.services[0].state == SERVICE_FAILED,
+          "a unit that requires itself fails without starting");
+
+    /* The longest legitimate chain: SLOP_MAX_SERVICES units, chain-00 requires
+     * chain-01 ... requires chain-63. Starting the head must start all of them,
+     * deepest first. */
+    dep_reset(SLOP_MAX_SERVICES);
+    for (i = 0; i < SLOP_MAX_SERVICES; i++) {
+        (void)snprintf(name, sizeof name, "chain-%02d", i);
+        dep_name(i, name);
+        if (i + 1 < SLOP_MAX_SERVICES) {
+            (void)snprintf(name, sizeof name, "chain-%02d", i + 1);
+            dep_require(i, name);
+        }
+    }
+    check(supervise_start_unit_with(&dep_table, 0, 1, fake_start) == 0,
+          "a chain of SLOP_MAX_SERVICES required units starts");
+    check(fake_starts == SLOP_MAX_SERVICES,
+          "every unit of the longest chain is started once");
+    for (i = 0; i < SLOP_MAX_SERVICES && i < fake_starts; i++) {
+        if (fake_order[i] != SLOP_MAX_SERVICES - 1 - i)
+            ordered = 0;
+    }
+    for (i = 0; i < SLOP_MAX_SERVICES; i++) {
+        if (dep_table.services[i].state != SERVICE_RUNNING)
+            all_running = 0;
+    }
+    check(ordered && all_running,
+          "the longest chain starts deepest first and every unit runs");
+}
+
+/*
+ * slop_write_all under short writes (#60). slopctl and sloplog send their requests
+ * with it. A slow reader child stops and continues this process while it is blocked
+ * in write(): Linux then returns the bytes already copied, a real short write.
+ */
+#define WA_TOTAL (1024 * 1024)
+#define WA_CHUNK 4096
+
+static unsigned char wa_data[WA_TOTAL];
+
+static unsigned char wa_byte(size_t i)
+{
+    return (unsigned char)((i * 131U + (i >> 12)) & 0xffU);
+}
+
+static void wa_pause(void)
+{
+    struct timespec req;
+
+    req.tv_sec = 0;
+    req.tv_nsec = 1000000L;
+    while (nanosleep(&req, &req) != 0 && errno == EINTR)
+        ;
+}
+
+/* Child side: wait until PID shows state T (stopped) in /proc/PID/stat. */
+static int wa_wait_stopped(pid_t pid)
+{
+    char path[64];
+    int tries;
+
+    if (snprintf(path, sizeof path, "/proc/%d/stat", (int)pid) >= (int)sizeof path)
+        return -1;
+    for (tries = 0; tries < 5000; tries++) {
+        char buffer[512];
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        ssize_t n;
+        char *end;
+
+        if (fd < 0)
+            return -1;
+        n = read(fd, buffer, sizeof buffer - 1);
+        (void)close(fd);
+        if (n <= 0)
+            return -1;
+        buffer[n] = '\0';
+        end = strrchr(buffer, ')');
+        if (end != NULL && end[1] == ' ' && (end[2] == 'T' || end[2] == 't'))
+            return 0;
+        wa_pause();
+    }
+    return -1;
+}
+
+/*
+ * Child: read slowly and check every byte. With stop_every != 0, stop and continue
+ * the parent after every stop_every reads. With close_at != 0, exit (closing the
+ * read end) once that many bytes arrived. Exit 0 only for a complete, intact stream.
+ */
+static void wa_reader(int fd, pid_t parent, int stop_every, size_t close_at)
+{
+    unsigned char chunk[WA_CHUNK];
+    size_t total = 0;
+    int reads = 0;
+    int bad = 0;
+
+    for (;;) {
+        ssize_t n = read(fd, chunk, sizeof chunk);
+        ssize_t i;
+
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            _exit(3);
+        if (n == 0)
+            break;
+        for (i = 0; i < n; i++) {
+            if (chunk[i] != wa_byte(total + (size_t)i))
+                bad = 1;
+        }
+        total += (size_t)n;
+        reads++;
+        if (close_at != 0 && total >= close_at)
+            _exit(bad ? 4 : 0);
+        if (stop_every != 0 && reads % stop_every == 0) {
+            int stopped = kill(parent, SIGSTOP) == 0 &&
+                          wa_wait_stopped(parent) == 0;
+
+            /* Always continue the parent, or a failure here would hang the test. */
+            if (kill(parent, SIGCONT) != 0 || !stopped)
+                _exit(5);
+        }
+        wa_pause();
+    }
+    _exit(bad ? 4 : total == WA_TOTAL ? 0 : 6);
+}
+
+/* Fork a reader on a fresh pipe; returns its pid and the write end in *write_fd. */
+static pid_t wa_spawn(int stop_every, size_t close_at, int *write_fd)
+{
+    pid_t parent = getpid();
+    int fds[2];
+    pid_t pid;
+
+    *write_fd = -1;
+    if (pipe2(fds, O_CLOEXEC) != 0)
+        return -1;
+    pid = fork();
+    if (pid == 0) {
+        (void)close(fds[1]);
+        wa_reader(fds[0], parent, stop_every, close_at);
+    }
+    (void)close(fds[0]);
+    if (pid < 0) {
+        (void)close(fds[1]);
+        return -1;
+    }
+    *write_fd = fds[1];
+    return pid;
+}
+
+static int wa_reap(pid_t pid)
+{
+    int status = 0;
+
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR)
+            return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+static void test_write_all(void)
+{
+    struct sigaction ignore;
+    struct sigaction old;
+    ssize_t single;
+    size_t i;
+    pid_t pid;
+    int fd;
+    int ret;
+    int saved;
+
+    for (i = 0; i < WA_TOTAL; i++)
+        wa_data[i] = wa_byte(i);
+
+    /* The failure mode of the old clients: one write() comes back short. */
+    pid = wa_spawn(16, 0, &fd);
+    check(pid > 0, "write test: reader starts");
+    if (pid <= 0)
+        return;
+    single = write(fd, wa_data, WA_TOTAL);
+    (void)close(fd);
+    (void)wa_reap(pid);
+    check(single > 0 && single < WA_TOTAL,
+          "a stopped and continued writer sees a short write()");
+
+    /* slop_write_all finishes the buffer across the short writes. */
+    pid = wa_spawn(16, 0, &fd);
+    if (pid <= 0) {
+        check(0, "write test: second reader starts");
+        return;
+    }
+    ret = slop_write_all(fd, wa_data, WA_TOTAL);
+    (void)close(fd);
+    check(ret == 0, "slop_write_all succeeds across short writes");
+    check(wa_reap(pid) == 0, "the reader receives the whole buffer intact");
+
+    /* The reader goes away part way: the error is the real EPIPE, not a stale errno. */
+    memset(&ignore, 0, sizeof ignore);
+    ignore.sa_handler = SIG_IGN;
+    if (sigaction(SIGPIPE, &ignore, &old) != 0) {
+        check(0, "write test: ignore SIGPIPE");
+        return;
+    }
+    pid = wa_spawn(0, 16 * WA_CHUNK, &fd);
+    if (pid > 0) {
+        errno = ENOTTY;
+        ret = slop_write_all(fd, wa_data, WA_TOTAL);
+        saved = errno;
+        (void)close(fd);
+        (void)wa_reap(pid);
+        check(ret == -1 && saved == EPIPE,
+              "slop_write_all reports EPIPE after a partial write, not a stale errno");
+    } else {
+        check(0, "write test: third reader starts");
+    }
+    (void)sigaction(SIGPIPE, &old, NULL);
+}
+
 int main(void)
 {
     test_valid_units();
@@ -760,6 +1086,8 @@ int main(void)
     test_notify_units();
     test_definition_equality();
     test_reload_planning();
+    test_requires_depth();
+    test_write_all();
     clear_tree();
     if (failures != 0) {
         (void)fprintf(stderr, "slopinit-test: FAIL (%d of %d checks)\n",

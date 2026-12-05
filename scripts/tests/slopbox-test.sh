@@ -11,7 +11,8 @@ case "$BUILD" in
     *) BUILD="$root/$BUILD" ;;
 esac
 BOX=${BOX:-$BUILD/bin/slopbox}
-WORK=$BUILD/test/slopbox
+# slopbox-test-ubsan passes its own directory so make -j can run both suites (#68).
+WORK=${SLOPBOX_TEST_WORK:-$BUILD/test/slopbox}
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$

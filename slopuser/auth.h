@@ -26,17 +26,31 @@ int auth_verify_password(const char *password, const char *hash);
 void auth_waste_time(const char *password);
 
 /* Hash a password with a fresh 16-byte salt and 600,000 iterations. Returns 0 or -1
- * with errno set (E2BIG when the output does not fit, plus getrandom/PBKDF2 errors). */
+ * with errno set (E2BIG when the output does not fit, plus getrandom/PBKDF2 errors);
+ * on failure all `size` bytes of `out` are wiped. */
 int auth_hash_password(const char *password, char *out, size_t size);
 
 /* 1 for an empty hash or one starting with '!' or '*' (D-045 lock convention). */
 int auth_locked(const char *hash);
 
-/* Read one line and a password from `fd`. The prompt is written to stderr so a pipe
- * on stdin still works. Lines longer than the buffer are consumed and fail with
- * E2BIG. Returns 0 or -1. */
+/* Read one line and a password from `fd` with read(2), never through stdio. The
+ * prompt is written to stderr so a pipe on stdin still works. Lines longer than the
+ * buffer are consumed and fail with E2BIG. Returns 0 or -1; on failure all `size`
+ * bytes of `out` are wiped. On success `out` holds the line and the caller wipes it
+ * with slop_wipe() when done (D-082). */
 int auth_read_line(int fd, const char *prompt, char *out, size_t size);
 int auth_read_password(int fd, const char *prompt, char *out, size_t size);
+
+/* Prompt for a new password twice ("New password: ", "Retype new password: "), require
+ * a non-empty match and write its hash to `hash`. Both plaintext copies are wiped
+ * before the function returns, and `hash` is wiped on failure. Returns AUTH_NEW_OK or
+ * the reason it failed (errno is kept for AUTH_NEW_UNHASHED). */
+#define AUTH_NEW_OK 0
+#define AUTH_NEW_UNREADABLE 1
+#define AUTH_NEW_EMPTY 2
+#define AUTH_NEW_MISMATCH 3
+#define AUTH_NEW_UNHASHED 4
+int auth_read_new_password(int fd, char *hash, size_t size);
 
 /* Write a failure record to the root-only journal ingest socket with the fixed
  * service name "login". The caller must still be root. Best effort: returns 0 when

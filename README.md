@@ -65,10 +65,14 @@ make slopnet-test        # slopnet commands against a scripted DNS server on loo
 make run-test-slopnet    # boot with a virtio card: addresses, routes, ping, TCP, DNS
 make run-tests   # every QEMU suite (slophello, libc and its UBSan build, slopinit
                  # poweroff/reboot/signals/no journal, the Slopsh console, console
-                 # login, the #1 disk probe, the two-boot Stage 6 root and slopnet
-                 # with a static configuration and with DHCP)
+                 # login, the two slopnet suites (static configuration and DHCP),
+                 # the #1 disk probe, the two-boot Stage 6 root, the unclean
+                 # power-off suite, account recovery, rust-test, spam-unit and
+                 # the slopinit/login/Stage 6 UBSan images)
 make stage6-root-image    # the real ext4 root image
 make run-test-stage6-system  # two-boot user/journal persistence suite
+make run-test-stage6-crash   # kill the VM mid-write, boot again (ext4 journal replay)
+make run-test-userdb-recovery  # unsafe/damaged account files and the rescue boot
 make run-test    # Stage 1 slophello regression boot
 make run-slophello       # interactive Stage 1 image
 make clean
@@ -77,6 +81,12 @@ make clean
 The kernel image defaults to the build host's `/boot/vmlinuz-linux-zen` (D-010); override
 it with `make run-tests KERNEL=/path/to/vmlinuz`. Each QEMU report records the kernel
 version that booted.
+
+If `/etc/passwd`, `/etc/group` or `/etc/shadow` is damaged or has unsafe permissions,
+nobody can log in. Boot once with `slop.rescue` added to the kernel command line: slopinit
+starts a root shell on the console without a login, `slopuser check` names each problem
+as `FILE:LINE`, and `exit` continues the normal boot after the repair. The procedure and
+its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9.
 
 ## Components
 

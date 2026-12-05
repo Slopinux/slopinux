@@ -16,7 +16,10 @@ esac
 BIN=${PASSWD_TEST_BIN:-$BUILD/bin/passwd-test}
 AUTH=$BUILD/bin/slopuser-auth-test
 PROD=${PROD:-$BUILD/bin/passwd}
-ETC=$BUILD/test/passwd/etc
+# One scratch directory per test binary (passwd-test, passwd-test-ubsan), so make -j
+# can run both variants at once (#68).
+SCRATCH=$BUILD/test/$(basename "$BIN")
+ETC=$SCRATCH/etc
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -30,7 +33,7 @@ LOCKED='$pbkdf2-sha256$600000$202122232425262728292a2b2c2d2e2f$bd6fc9d79e5a9af59
 
 mkdir -p "$REPORTS" "$LOGS" || exit 1
 : >"$log"
-rm -rf "$BUILD/test/passwd" || exit 1
+rm -rf "$SCRATCH" || exit 1
 mkdir -p "$ETC/home/alice" "$ETC/home/locked" || exit 1
 
 fail() {
@@ -71,14 +74,67 @@ run_user() {
     "$BIN" --root "$ETC" --uid 1000 --euid 0 "$@" >>"$log" 2>&1
 }
 
+# A process that holds the slopuser lock until the release file appears (at most 60 s).
+start_holder() {
+    rm -f "$SCRATCH/holder.ready" "$SCRATCH/holder.release"
+    python3 - "$ETC/.slopuser.lock" "$SCRATCH/holder.ready" "$SCRATCH/holder.release" <<'PY' &
+import fcntl
+import os
+import sys
+import time
+
+lock = open(sys.argv[1], "a+")
+fcntl.flock(lock, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+deadline = time.monotonic() + 60
+while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:
+    time.sleep(0.05)
+PY
+    holder=$!
+    tries=0
+    while [ ! -e "$SCRATCH/holder.ready" ] && [ "$tries" -lt 200 ]; do
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+    [ -e "$SCRATCH/holder.ready" ]
+}
+
+stop_holder() {
+    : >"$SCRATCH/holder.release"
+    wait "$holder" 2>/dev/null
+}
+
+# wait_for_text FILE TEXT SECONDS
+wait_for_text() {
+    tries=0
+    while ! grep -qF "$2" "$1" 2>/dev/null; do
+        if [ "$tries" -ge $(($3 * 20)) ]; then
+            return 1
+        fi
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+}
+
 reset_database
-original_owner=$(stat -c %u:%g "$ETC/shadow")
-# Use a group different from the process's egid when a supplementary group exists,
-# so the ownership-preservation assertion fails on the old code.
-alt_group=$(id -G | tr ' ' '\n' | awk -v primary="$(id -g)" '$1 != primary { print; exit }')
-if [ -n "$alt_group" ] && chgrp "$alt_group" "$ETC/shadow" 2>/dev/null; then
-    original_owner=$(stat -c %u:%g "$ETC/shadow")
+# The shadow file gets a group other than the process's egid, so a writer that does
+# not copy the owner (a new file gets the egid) fails the ownership assertion below.
+# A supplementary group serves; root may use any other gid. Without either the check
+# would prove nothing, so it fails instead of passing silently (D-083).
+if [ "$(id -u)" -eq 0 ]; then
+    alt_group=$(awk -v primary="$(id -g)" 'BEGIN { print (primary == 1 ? 2 : 1) }')
+else
+    alt_group=$(id -G | tr ' ' '\n' | awk -v primary="$(id -g)" '$1 != primary { print; exit }')
 fi
+if [ -z "$alt_group" ]; then
+    fail "the ownership check needs the test user in a supplementary group (id -G: $(id -G))"
+elif ! chgrp "$alt_group" "$ETC/shadow"; then
+    fail "cannot give the scratch shadow file the group $alt_group"
+fi
+original_owner=$(stat -c %u:%g "$ETC/shadow")
+case "$original_owner" in
+    *:"$(id -g)") fail "the scratch shadow file still has the primary group" ;;
+esac
 
 # The production binary without its setuid mode must refuse a non-root caller.
 if [ "$(id -u)" -ne 0 ]; then
@@ -181,11 +237,37 @@ if [ "$(id -u)" -ne 0 ]; then
     chmod 0600 "$ETC/shadow"
 fi
 
+# A missing account is "does not exist", never an errno text such as "Success" or
+# "No such file or directory" (POSIX not-found leaves errno alone, D-075).
+reset_database
+if printf 'new\nnew\n' | "$BIN" --root "$ETC" --uid 0 --euid 0 ghost \
+        >"$SCRATCH/ghost.out" 2>&1; then
+    fail "passwd for a missing user was accepted"
+fi
+cat "$SCRATCH/ghost.out" >>"$log"
+if ! grep -q '^passwd: the user ghost does not exist$' "$SCRATCH/ghost.out"; then
+    fail "a missing user was not reported as not existing: $(cat "$SCRATCH/ghost.out")"
+fi
+if "$BIN" --root "$ETC" --uid 4242 --euid 0 </dev/null \
+        >"$SCRATCH/nouid.out" 2>&1; then
+    fail "passwd for a uid without an account was accepted"
+fi
+cat "$SCRATCH/nouid.out" >>"$log"
+if ! grep -q '^passwd: the account for uid 4242 does not exist$' \
+        "$SCRATCH/nouid.out"; then
+    fail "a uid without an account was not reported as such: $(cat "$SCRATCH/nouid.out")"
+fi
+
 # A malformed line anywhere fails the lookup closed.
 reset_database
 printf 'corrupt-line\n' >>"$ETC/shadow"
 if printf 'new\nnew\n' | run_root alice; then
     fail "a corrupt shadow file was accepted"
+fi
+# The diagnostic names the file and line of the damage (D-077).
+if ! grep -qF "passwd: cannot look up the shadow entry for alice: $ETC/shadow:4: expected 9 colon-separated fields" \
+        "$log"; then
+    fail "a corrupt shadow file was not reported as FILE:LINE"
 fi
 reset_database
 
@@ -228,6 +310,161 @@ for closed in 2 1 12; do
 done
 reset_database
 
+# D-083: every password is read before the lock is taken. A passwd left waiting at
+# its first prompt must not hold up another change.
+reset_database
+rm -f "$ETC/.slopuser.lock" "$SCRATCH/stdin.fifo"
+mkfifo "$SCRATCH/stdin.fifo" || exit 1
+# Hold the FIFO open for writing without ever writing, so the reader just waits.
+exec 7<>"$SCRATCH/stdin.fifo"
+: >"$SCRATCH/prompt.err"
+"$BIN" --root "$ETC" --uid 1000 --euid 0 alice <"$SCRATCH/stdin.fifo" \
+    >/dev/null 2>"$SCRATCH/prompt.err" &
+prompting=$!
+if ! wait_for_text "$SCRATCH/prompt.err" 'Current password: ' 10; then
+    fail "passwd did not reach its first prompt"
+fi
+if ! printf 'other\nother\n' |
+        SLOPUSER_TEST_LOCK_WAIT=5 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+            locked >>"$log" 2>&1; then
+    fail "a passwd waiting at its prompt blocked another password change"
+elif [ "$(hash_of locked)" = "!$LOCKED" ]; then
+    fail "the second password change did not write the shadow file"
+fi
+kill "$prompting" 2>/dev/null
+wait "$prompting" 2>/dev/null
+exec 7>&-
+rm -f "$SCRATCH/stdin.fifo"
+
+# A lock that stays held makes passwd give up with a clear message instead of waiting
+# forever, and nothing is written.
+reset_database
+if ! start_holder; then
+    fail "the lock-holder process did not start"
+else
+    before=$(hash_of alice)
+    printf 'rootset\nrootset\n' |
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+            alice >"$SCRATCH/busy.out" 2>&1
+    status=$?
+    stop_holder
+    cat "$SCRATCH/busy.out" >>"$log"
+    if [ "$status" -ne 1 ]; then
+        fail "passwd did not give up on a held lock (status $status)"
+    fi
+    if ! grep -qF 'cannot lock the database: another passwd or slopuser has held the account database lock for 1 seconds' \
+            "$SCRATCH/busy.out"; then
+        fail "a lock timeout was not explained: $(cat "$SCRATCH/busy.out")"
+    fi
+    if [ "$(hash_of alice)" != "$before" ]; then
+        fail "passwd wrote the shadow file without the lock"
+    fi
+fi
+
+# Under the lock the stored hash is read again: if root changed it while this passwd
+# waited, the old-password check no longer applies and nothing is written.
+reset_database
+if ! start_holder; then
+    fail "the lock-holder process did not start"
+else
+    : >"$SCRATCH/race.err"
+    printf 'secret\nraced\nraced\n' |
+        SLOPUSER_TEST_LOCK_WAIT=60 "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+            >>"$log" 2>"$SCRATCH/race.err" &
+    racer=$!
+    if wait_for_text "$SCRATCH/race.err" 'Current password: ' 10; then
+        awk -F: -v hash="$LOCKED" 'BEGIN { OFS=":" } $1 == "alice" { $2 = hash } { print }' \
+            "$ETC/shadow" >"$ETC/shadow.new" && mv "$ETC/shadow.new" "$ETC/shadow"
+        chmod 0600 "$ETC/shadow"
+    else
+        fail "passwd did not prompt while another process held the lock"
+    fi
+    stop_holder
+    wait "$racer"
+    status=$?
+    cat "$SCRATCH/race.err" >>"$log"
+    if [ "$status" -eq 0 ]; then
+        fail "passwd overwrote a password that changed while it waited for the lock"
+    fi
+    if ! grep -qF 'passwd: the password of alice was changed while passwd was running; nothing was written' \
+            "$SCRATCH/race.err"; then
+        fail "a changed stored hash was not reported: $(cat "$SCRATCH/race.err")"
+    fi
+    if [ "$(hash_of alice)" != "$LOCKED" ]; then
+        fail "the hash set while passwd waited was not kept"
+    fi
+fi
+reset_database
+
+# D-083: a wrong old password fails only after the fixed two-second delay, and a
+# hangup during the check does not cut the delay short (the terminal's signals are
+# blocked; in the installed setuid passwd the caller cannot send any other).
+# The PBKDF2 check itself can take seconds under emulation, so the delay is measured
+# against a run that verifies the right old password and then stops at the next prompt.
+reset_database
+started=$(date +%s%N)
+printf 'secret\n' | run_user alice
+right=$((($(date +%s%N) - started) / 1000000))
+started=$(date +%s%N)
+printf 'wrong\n' | run_user alice
+wrong=$((($(date +%s%N) - started) / 1000000))
+echo "old password: right one checked in $right ms, wrong one refused after $wrong ms" >>"$log"
+if [ $((wrong - right)) -lt 1400 ]; then
+    fail "a wrong old password was refused after $wrong ms, a right one checked in $right ms: no 2 s delay"
+fi
+: >"$SCRATCH/delay.err"
+printf 'wrong\n' | "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+    >>"$log" 2>"$SCRATCH/delay.err" &
+guesser=$!
+if ! wait_for_text "$SCRATCH/delay.err" 'Current password: ' 10; then
+    fail "passwd did not prompt for the old password"
+fi
+sleep 0.3
+kill -HUP "$guesser" 2>/dev/null
+wait "$guesser"
+status=$?
+cat "$SCRATCH/delay.err" >>"$log"
+if [ "$status" -ne 1 ] || ! grep -q 'authentication failure' "$SCRATCH/delay.err"; then
+    fail "a hangup ended the wrong-password delay early (status $status)"
+fi
+reset_database
+
+# D-083: a passwd killed between writing and renaming the new shadow file leaves its
+# temporary file; the next change removes it. A SIGTERM at the same point waits until
+# the change is complete and the lock released, so no temporary file is left.
+reset_database
+printf 'secret\nkilled\nkilled\n' |
+    SLOPUSER_TEST_KILL_AT=staged:shadow "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+        >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 137 ]; then
+    fail "the test seam did not kill passwd before the rename (status $status)"
+fi
+if [ "$(find "$ETC" -name 'shadow.tmp.*' | wc -l)" -ne 1 ]; then
+    fail "a passwd killed before the rename did not leave its temporary file"
+fi
+expect_password alice secret
+if ! printf 'secret\nafter\nafter\n' | run_user alice; then
+    fail "the change after a killed passwd failed"
+fi
+expect_password alice after
+if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "the next change did not remove the stale temporary shadow file"
+fi
+reset_database
+printf 'secret\ntermed\ntermed\n' |
+    SLOPUSER_TEST_TERM_AT=staged:shadow "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+        >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 143 ]; then
+    fail "a SIGTERM before the rename did not wait for the change (status $status)"
+fi
+expect_password alice termed
+if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "a SIGTERM during the change left a temporary shadow file"
+fi
+reset_database
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -238,7 +475,7 @@ fi
     echo "test: passwd on a scratch /etc (Stage 6 #5b)"
     echo "when: $stamp"
     echo "root: $ETC"
-    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr"
+    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay not cut short by a hangup, stale temporary file removed by the next change, SIGTERM deferred until the change is complete"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

@@ -26,10 +26,12 @@ KERNEL = os.environ.get("KERNEL", "")
 IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img"))
 if not IMAGE.is_absolute():
     IMAGE = ROOT / IMAGE
-TIMEOUT = float(os.environ.get("TIMEOUT", "180"))
-# The UBSan trap build is much slower at the PBKDF2 work on login, success or failure.
-FAILED_LOGIN_TIMEOUT = float(os.environ.get("FAILED_LOGIN_TIMEOUT", "15"))
-LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT", "30"))
+# Deadlines (D-081): TIMEOUT bounds each boot; LOGIN_TIMEOUT one PBKDF2 step (a
+# password check or set), FAILED_LOGIN_TIMEOUT a refused login with its fixed 2 s
+# delay. The UBSan rule passes longer step deadlines. Empty values mean the default.
+TIMEOUT = float(os.environ.get("TIMEOUT") or "180")
+FAILED_LOGIN_TIMEOUT = float(os.environ.get("FAILED_LOGIN_TIMEOUT") or "25")
+LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT") or "25")
 LABEL = os.environ.get("LABEL", "Stage 6 #9 two-boot system integration")
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
 REPORT = BUILD / "reports" / f"stage6-system-{STAMP}.txt"
@@ -38,9 +40,13 @@ RUN_IMAGE = BUILD / f"stage6-system-{STAMP}.img"
 LOGIN_PROMPT = b"login (ttyS0): "
 SHELL_PROMPT = b"slopsh$ "
 MARKER = b"boot1-persistence-marker"
+# The shipped PBKDF2 cost (D-045): every stored hash must carry it.
+SHIPPED_HASH_PREFIX = b"$pbkdf2-sha256$600000$"
 
 checks = 0
 failures = 0
+# Seconds from sending a password line to the result, per operation (D-081).
+timings = []
 
 
 def check(name, condition):
@@ -110,11 +116,25 @@ class Console:
         self.process.stdin.flush()
 
 
+def choose_accelerator():
+    """scripts/qemu-accel.sh's line, e.g. "tcg (/dev/kvm is absent)", or None."""
+    result = subprocess.run([ROOT / "scripts" / "qemu-accel.sh"], capture_output=True,
+                            text=True, check=False)
+    if result.returncode != 0:
+        print(f"stage6-system-test: {result.stderr.strip()}", file=sys.stderr)
+        return None
+    return result.stdout.strip()
+
+
+ACCEL_LINE = None
+
+
 def start_qemu(image, log_path, boot):
     log = open(log_path, "wb")
     process = subprocess.Popen(
         [
             "qemu-system-x86_64",
+            "-accel", ACCEL_LINE.split()[0],
             "-kernel", KERNEL,
             "-drive", f"file={image},format=raw,if=virtio,cache=writethrough",
             "-nographic",
@@ -157,14 +177,17 @@ def stop_qemu(process, log, console, expect_powerdown=True, label="boot"):
     return ok
 
 
-def login(console, user, password, expect_prompt=True):
+def login(console, user, password, expect_prompt=True, timing=None):
     """Log in; return True on a shell prompt, False on a refused login."""
     console.type(user + b"\n")
     if not console.wait_for(b"Password: ", LOGIN_TIMEOUT):
         return False
     time.sleep(0.1)
+    sent = time.monotonic()
     console.type(password + b"\n")
     found = console.wait_for_any([b"Login incorrect\r\n", SHELL_PROMPT], LOGIN_TIMEOUT)
+    if found is not None and timing is not None:
+        timings.append((timing, time.monotonic() - sent))
     if found == b"Login incorrect\r\n":
         if expect_prompt:
             console.wait_for(LOGIN_PROMPT, 15)
@@ -177,13 +200,28 @@ def run_command(console, command, expected, timeout=30):
     return console.wait_for(expected, timeout)
 
 
+def shadow_hashes(console):
+    """Print /etc/shadow (as root) and return {name: hash field}, or None."""
+    start = len(console.output)
+    console.type(b"cat /etc/shadow; printf '%s-%s\\n' shadow end\n")
+    if not console.wait_for(b"shadow-end\r\n", 15):
+        return None
+    hashes = {}
+    for line in console.output[start:console.seen].split(b"\r\n"):
+        fields = line.split(b":")
+        if len(fields) == 9 and b"pbkdf2" in fields[1]:
+            hashes[fields[0]] = fields[1]
+    return hashes
+
+
 def boot_one(image, log_path):
     process, log, console = start_qemu(image, log_path, 1)
     check("boot 1 reaches the login prompt", console.wait_for(LOGIN_PROMPT, 90))
     check("boot 1 does not give a shell before login",
           SHELL_PROMPT not in console.output)
 
-    check("root can log in on boot 1", login(console, b"root", b"rootpw"))
+    check("root can log in on boot 1",
+          login(console, b"root", b"rootpw", timing="successful login (root, boot 1)"))
     if failures:
         stop_qemu(process, log, console, False, "boot 1")
         return False
@@ -197,11 +235,22 @@ def boot_one(image, log_path):
 
     check("boot 1 creates user bob",
           run_command(console, b"/bin/slopuser add bob\n", b"added bob", 30))
-    check("boot 1 sets bob's password through a pipe",
-          run_command(console,
-                      b"{ echo bobsecret; echo bobsecret; } | "
-                      b"/bin/slopuser passwd bob\n",
-                      b"password updated for bob", 30))
+    sent = time.monotonic()
+    updated = run_command(console,
+                          b"{ echo bobsecret; echo bobsecret; } | "
+                          b"/bin/slopuser passwd bob\n",
+                          b"password updated for bob", LOGIN_TIMEOUT)
+    if updated:
+        timings.append(("slopuser passwd (new hash and write)", time.monotonic() - sent))
+    check("boot 1 sets bob's password through a pipe", updated)
+    check("boot 1 returns to the shell after slopuser passwd",
+          console.wait_for(SHELL_PROMPT, 15))
+    hashes = shadow_hashes(console) or {}
+    check("boot 1 /etc/shadow holds root, alice and bob",
+          set(hashes) == {b"root", b"alice", b"bob"})
+    check("every stored hash uses 600,000 PBKDF2 iterations",
+          bool(hashes) and all(h.lstrip(b"!").startswith(SHIPPED_HASH_PREFIX)
+                               for h in hashes.values()))
     check("boot 1 writes the journal marker",
           run_command(console,
                       b"/bin/stage6-journal-record stage6boot "
@@ -224,18 +273,37 @@ def boot_two(image, log_path):
     check("boot 2 treats a command as a login name",
           console.wait_for(b"Password: ", 15))
     time.sleep(0.2)
+    sent = time.monotonic()
     console.type(b"wrong\n")
-    check("boot 2 refuses a command at the login prompt",
-          console.wait_for(b"Login incorrect\r\n", FAILED_LOGIN_TIMEOUT))
+    refused = console.wait_for(b"Login incorrect\r\n", FAILED_LOGIN_TIMEOUT)
+    if refused:
+        timings.append(("failed login (unknown user 'id')", time.monotonic() - sent))
+    check("boot 2 refuses a command at the login prompt", refused)
     check("boot 2 returns to the login prompt",
           console.wait_for(LOGIN_PROMPT, 15))
 
     check("bob can log in with the boot-1 password",
-          login(console, b"bob", b"bobsecret"))
+          login(console, b"bob", b"bobsecret", timing="successful login (bob, boot 2)"))
     check("id resolves bob through /etc/passwd",
           run_command(console, b"id\n", b"uid=1001(bob)", 15) and
           console.wait_for(b"gid=1001(bob)", 15))
     check("whoami prints bob", run_command(console, b"whoami\n", b"bob\r\n", 15))
+    # The setuid passwd on the persistent root, run by an ordinary user (D-083).
+    console.type(b"passwd\n")
+    check("passwd asks bob for the old password",
+          console.wait_for(b"Current password: ", 15))
+    console.type(b"bobsecret\n")
+    check("passwd asks bob for a new password",
+          console.wait_for(b"New password: ", LOGIN_TIMEOUT))
+    console.type(b"bobsecret2\n")
+    check("passwd asks bob to retype it", console.wait_for(b"Retype new password: ", 15))
+    sent = time.monotonic()
+    console.type(b"bobsecret2\n")
+    updated = console.wait_for(b"password updated for bob", LOGIN_TIMEOUT)
+    if updated:
+        timings.append(("passwd (new hash and write, bob, boot 2)", time.monotonic() - sent))
+    check("bob changes his own password with passwd", updated)
+    check("bob's shell survives passwd", console.wait_for(SHELL_PROMPT, 15))
     check("the per-user service wrote its identity as alice",
           run_command(console, b"cat /home/alice/userdemo-id\n",
                       b"uid=1000(alice)", 15))
@@ -254,6 +322,17 @@ def boot_two(image, log_path):
           console.wait_for(LOGIN_PROMPT, 15))
 
     check("root can log in on boot 2", login(console, b"root", b"rootpw"))
+    start = len(console.output)
+    console.type(b"stat /etc/shadow; ls -a /etc; printf '%s-%s\\n' meta end\n")
+    done = console.wait_for(b"meta-end\r\n", 15)
+    out = console.output[start:console.seen]
+    check("/etc/shadow is root:root after bob's passwd",
+          done and b"Uid: 0 Gid: 0\r\n" in out)
+    check("/etc/shadow has mode 0600 after bob's passwd", done and b"Mode: (0600)" in out)
+    check("/etc/shadow has one link after bob's passwd", done and b"Links: 1\r\n" in out)
+    check("no temporary database file is left in /etc",
+          done and b".tmp." not in out and b".slopuser.intent" not in out)
+    check("the shell survives the metadata check", console.wait_for(SHELL_PROMPT, 15))
     check("sloplog returns the boot-1 journal record",
           run_command(console, b"/bin/sloplog -u stage6boot -n 10\n", MARKER, 20))
     check("sloplog shows the per-user service identity",
@@ -275,6 +354,11 @@ def main():
         return 1
     if shutil.which("qemu-system-x86_64") is None:
         check("qemu-system-x86_64 not found", False)
+        return 1
+    global ACCEL_LINE
+    ACCEL_LINE = choose_accelerator()
+    if ACCEL_LINE is None:
+        check("scripts/qemu-accel.sh chooses an accelerator", False)
         return 1
 
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -303,7 +387,11 @@ def main():
         report.write(f"kernel: {KERNEL}\n")
         report.write(f"image: {IMAGE}\n")
         report.write(f"image sha256: {image_hash}\n")
-        report.write(f"timeout: {TIMEOUT}s per boot\n")
+        report.write(f"timeout: {TIMEOUT:g}s per boot, login step {LOGIN_TIMEOUT:g}s, "
+                     f"failed login {FAILED_LOGIN_TIMEOUT:g}s\n")
+        report.write(f"accelerator: {ACCEL_LINE}\n")
+        for name, seconds in timings:
+            report.write(f"timing {name}: {seconds:.2f}s\n")
         report.write(f"checks: {checks}\n")
         report.write(f"failures: {failures}\n")
         report.write(f"result: {result}\n")
