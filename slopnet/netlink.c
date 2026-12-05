@@ -167,20 +167,22 @@ int nl_open(struct nl *nl)
 {
     struct sockaddr_nl addr;
     socklen_t len = sizeof addr;
+    int fd;
 
-    nl->fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
-    if (nl->fd < 0)
+    nl->fd = -1;
+    fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+    if (fd < 0)
         return -errno;
     memset(&addr, 0, sizeof addr);
     addr.nl_family = AF_NETLINK;
-    if (bind(nl->fd, (struct sockaddr *)&addr, sizeof addr) < 0 ||
-        getsockname(nl->fd, (struct sockaddr *)&addr, &len) < 0) {
+    if (bind(fd, (struct sockaddr *)&addr, sizeof addr) < 0 ||
+        getsockname(fd, (struct sockaddr *)&addr, &len) < 0) {
         int saved = errno;
 
-        (void)close(nl->fd);
-        nl->fd = -1;
+        (void)close(fd);
         return -saved;
     }
+    nl->fd = fd;
     nl->pid = addr.nl_pid;
     nl->seq = 1;
     return 0;

@@ -56,7 +56,7 @@ for src in $sources; do
     checked=$((checked + 1))
     # CFLAGS is intentionally word-split.
     # shellcheck disable=SC2086
-    if $CC $CFLAGS -Isloplibc/src -Islopbox -fanalyzer -c -o "$obj" "$src" >"$log" 2>&1; then
+    if $CC $CFLAGS -Isloplibc/src -Islopbox -Islopnet -fanalyzer -c -o "$obj" "$src" >"$log" 2>&1; then
         echo "analyze: PASS $src"
     else
         echo "analyze: FAIL $src (log: $log)" >&2
