@@ -376,6 +376,9 @@ STAGE6_OVERLAY := config/slop/stage6-overlay
 STAGE6_JOURNAL_RECORD := $(BIN)/stage6-journal-record
 STAGE6_JOURNAL_RECORD_OBJ := $(OBJ)/tests/stage6/journal-record.o
 STAGE6_JOURNAL_RECORD_AUDIT := $(BUILD)/.audit-stage6-journal-record
+STAGE6_CRASH_WRITER := $(BIN)/stage6-crash-writer
+STAGE6_CRASH_WRITER_OBJ := $(OBJ)/tests/stage6/crash-writer.o
+STAGE6_CRASH_WRITER_AUDIT := $(BUILD)/.audit-stage6-crash-writer
 STAGE6_ROOT_IMAGE := $(BUILD)/stage6-root.img
 STAGE6_ROOT_TREE := $(BUILD)/rootfs-stage6
 STAGE6_ROOT_IMAGE_UBSAN := $(BUILD)/stage6-root-ubsan.img
@@ -508,7 +511,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan \
         run-test-slopnet run-test-slopnet-dhcp \
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
-        stage6-journal-record stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
+        stage6-journal-record stage6-crash-writer run-test-stage6-crash \
+        stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
         math-consts-check clean \
         rust-test rust-test-run rust-test-initramfs run-test-rust elf-audit-test \
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit
@@ -926,10 +930,27 @@ $(STAGE6_JOURNAL_RECORD_AUDIT): $(STAGE6_JOURNAL_RECORD)
 
 stage6-journal-record: $(STAGE6_JOURNAL_RECORD_AUDIT)
 
+# Test-only writer for the unclean power-off suite (D-NEW-E1).
+$(STAGE6_CRASH_WRITER): $(STAGE6_CRASH_WRITER_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-stage6-crash-writer.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(STAGE6_CRASH_WRITER_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(STAGE6_CRASH_WRITER_AUDIT): $(STAGE6_CRASH_WRITER)
+	@$(BUILD_STEP) $(LOGS)/audit-stage6-crash-writer.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(STAGE6_CRASH_WRITER).map \
+	    $(STAGE6_CRASH_WRITER)
+	@touch $@
+	@echo "stage6-crash-writer: audited"
+
+stage6-crash-writer: $(STAGE6_CRASH_WRITER_AUDIT)
+
 stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
                    $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
                    $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) \
-                   $(STAGE6_JOURNAL_RECORD_AUDIT) scripts/make-stage6-root-image.sh \
+                   $(STAGE6_JOURNAL_RECORD_AUDIT) $(STAGE6_CRASH_WRITER_AUDIT) \
+                   scripts/make-stage6-root-image.sh \
                    scripts/make-disk-image.sh \
                    $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
                    $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
@@ -941,7 +962,8 @@ stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 
 $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
                     $(SLOPLOG_AUDIT) $(GETTY_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
-                    $(SLOPINIT_SERVICE_AUDIT) $(STAGE6_JOURNAL_RECORD_AUDIT)
+                    $(SLOPINIT_SERVICE_AUDIT) $(STAGE6_JOURNAL_RECORD_AUDIT) \
+                    $(STAGE6_CRASH_WRITER_AUDIT)
 	@rm -rf $(UBSAN_BIN)
 	@mkdir -p $(UBSAN_BIN)
 	@ln -s $(SLOPINIT_UBSAN) $(UBSAN_BIN)/slopinit
@@ -957,6 +979,7 @@ $(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
 	@ln -s $(SLOPINIT_SELFTEST) $(UBSAN_BIN)/slopinit-selftest
 	@ln -s $(SLOPINIT_SERVICE) $(UBSAN_BIN)/slopinit-test-service
 	@ln -s $(STAGE6_JOURNAL_RECORD) $(UBSAN_BIN)/stage6-journal-record
+	@ln -s $(STAGE6_CRASH_WRITER) $(UBSAN_BIN)/stage6-crash-writer
 	@touch $@
 
 stage6-root-image-ubsan: $(UBSAN_BIN_STAMP) scripts/make-stage6-root-image.sh \
@@ -2037,6 +2060,15 @@ run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	    LABEL="Stage 6 #9 two-boot system integration (UBSan binaries)" \
 	    $(PYTHON) scripts/tests/stage6-system-test.py
 
+# Kill the VM mid-write on the journaled root, three times, and boot again (D-NEW-E1).
+run-test-stage6-crash: stage6-root-image
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-stage6-crash: KERNEL is not set (make run-test-stage6-crash KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
+	    TIMEOUT="$(call qemu_timeout,360)" $(PYTHON) scripts/tests/stage6-crash-test.py
+
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:
 	@$(MAKE) --no-print-directory run-test
@@ -2053,6 +2085,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopnet-dhcp
 	@$(MAKE) --no-print-directory run-test-stage6-disk
 	@$(MAKE) --no-print-directory run-test-stage6-system
+	@$(MAKE) --no-print-directory run-test-stage6-crash
 	@$(MAKE) --no-print-directory run-test-rust
 	@$(MAKE) --no-print-directory run-test-spam-unit
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
