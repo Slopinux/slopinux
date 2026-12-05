@@ -107,14 +107,23 @@ int slop_resolv_conf_read(const char *path, struct slop_resolv_conf *conf);
  * Returns a connected, blocking, close-on-exec socket, or a negative errno: the
  * last connect error, -ETIMEDOUT, or for a name that did not resolve -ENOENT (no such
  * name or no address, or no nameservers), -EAGAIN (server failure), -ETIMEDOUT (no
- * reply), -EINVAL (bad name or argument), or the local error. `status`, if not NULL, gets the resolution result.
+ * reply), -EINVAL (bad name or argument), or the local error. `status`, if not NULL,
+ * gets the resolution result.
+ *
+ * `timeout_ms` bounds the connect only. The socket that is returned has no time
+ * limit of its own: a read() or write() on it can wait forever on a peer that stops
+ * answering. A caller that must not hang waits with poll() before each read and
+ * write (and sends with MSG_DONTWAIT, since a blocking write of more than the socket
+ * buffer holds waits for the peer even after poll() reported room), or sets
+ * SO_RCVTIMEO and SO_SNDTIMEO with setsockopt(). SLOPNET.md shows the first way.
  */
 int slop_tcp_connect(const struct slop_resolve_config *config, const char *host,
                      unsigned int port, int timeout_ms,
                      enum slop_resolve_status *status,
                      struct slop_resolve_buffer *buffer);
 
-/* The same for addresses already resolved: tried in order with the same rules. */
+/* The same for addresses already resolved: tried in order with the same rules. The
+ * socket has no I/O time limit either. */
 int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
                            unsigned int port, int timeout_ms);
 
