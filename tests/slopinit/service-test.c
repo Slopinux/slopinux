@@ -7,10 +7,13 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "reload.h"
@@ -859,6 +862,196 @@ static void test_requires_depth(void)
           "the longest chain starts deepest first and every unit runs");
 }
 
+/*
+ * slop_write_all under short writes (#60). slopctl and sloplog send their requests
+ * with it. A slow reader child stops and continues this process while it is blocked
+ * in write(): Linux then returns the bytes already copied, a real short write.
+ */
+#define WA_TOTAL (1024 * 1024)
+#define WA_CHUNK 4096
+
+static unsigned char wa_data[WA_TOTAL];
+
+static unsigned char wa_byte(size_t i)
+{
+    return (unsigned char)((i * 131U + (i >> 12)) & 0xffU);
+}
+
+static void wa_pause(void)
+{
+    struct timespec req;
+
+    req.tv_sec = 0;
+    req.tv_nsec = 1000000L;
+    while (nanosleep(&req, &req) != 0 && errno == EINTR)
+        ;
+}
+
+/* Child side: wait until PID shows state T (stopped) in /proc/PID/stat. */
+static int wa_wait_stopped(pid_t pid)
+{
+    char path[64];
+    int tries;
+
+    if (snprintf(path, sizeof path, "/proc/%d/stat", (int)pid) >= (int)sizeof path)
+        return -1;
+    for (tries = 0; tries < 5000; tries++) {
+        char buffer[512];
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        ssize_t n;
+        char *end;
+
+        if (fd < 0)
+            return -1;
+        n = read(fd, buffer, sizeof buffer - 1);
+        (void)close(fd);
+        if (n <= 0)
+            return -1;
+        buffer[n] = '\0';
+        end = strrchr(buffer, ')');
+        if (end != NULL && end[1] == ' ' && (end[2] == 'T' || end[2] == 't'))
+            return 0;
+        wa_pause();
+    }
+    return -1;
+}
+
+/*
+ * Child: read slowly and check every byte. With stop_every != 0, stop and continue
+ * the parent after every stop_every reads. With close_at != 0, exit (closing the
+ * read end) once that many bytes arrived. Exit 0 only for a complete, intact stream.
+ */
+static void wa_reader(int fd, pid_t parent, int stop_every, size_t close_at)
+{
+    unsigned char chunk[WA_CHUNK];
+    size_t total = 0;
+    int reads = 0;
+    int bad = 0;
+
+    for (;;) {
+        ssize_t n = read(fd, chunk, sizeof chunk);
+        ssize_t i;
+
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            _exit(3);
+        if (n == 0)
+            break;
+        for (i = 0; i < n; i++) {
+            if (chunk[i] != wa_byte(total + (size_t)i))
+                bad = 1;
+        }
+        total += (size_t)n;
+        reads++;
+        if (close_at != 0 && total >= close_at)
+            _exit(bad ? 4 : 0);
+        if (stop_every != 0 && reads % stop_every == 0) {
+            int stopped = kill(parent, SIGSTOP) == 0 &&
+                          wa_wait_stopped(parent) == 0;
+
+            /* Always continue the parent, or a failure here would hang the test. */
+            if (kill(parent, SIGCONT) != 0 || !stopped)
+                _exit(5);
+        }
+        wa_pause();
+    }
+    _exit(bad ? 4 : total == WA_TOTAL ? 0 : 6);
+}
+
+/* Fork a reader on a fresh pipe; returns its pid and the write end in *write_fd. */
+static pid_t wa_spawn(int stop_every, size_t close_at, int *write_fd)
+{
+    pid_t parent = getpid();
+    int fds[2];
+    pid_t pid;
+
+    *write_fd = -1;
+    if (pipe2(fds, O_CLOEXEC) != 0)
+        return -1;
+    pid = fork();
+    if (pid == 0) {
+        (void)close(fds[1]);
+        wa_reader(fds[0], parent, stop_every, close_at);
+    }
+    (void)close(fds[0]);
+    if (pid < 0) {
+        (void)close(fds[1]);
+        return -1;
+    }
+    *write_fd = fds[1];
+    return pid;
+}
+
+static int wa_reap(pid_t pid)
+{
+    int status = 0;
+
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR)
+            return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+static void test_write_all(void)
+{
+    struct sigaction ignore;
+    struct sigaction old;
+    ssize_t single;
+    size_t i;
+    pid_t pid;
+    int fd;
+    int ret;
+    int saved;
+
+    for (i = 0; i < WA_TOTAL; i++)
+        wa_data[i] = wa_byte(i);
+
+    /* The failure mode of the old clients: one write() comes back short. */
+    pid = wa_spawn(16, 0, &fd);
+    check(pid > 0, "write test: reader starts");
+    if (pid <= 0)
+        return;
+    single = write(fd, wa_data, WA_TOTAL);
+    (void)close(fd);
+    (void)wa_reap(pid);
+    check(single > 0 && single < WA_TOTAL,
+          "a stopped and continued writer sees a short write()");
+
+    /* slop_write_all finishes the buffer across the short writes. */
+    pid = wa_spawn(16, 0, &fd);
+    if (pid <= 0) {
+        check(0, "write test: second reader starts");
+        return;
+    }
+    ret = slop_write_all(fd, wa_data, WA_TOTAL);
+    (void)close(fd);
+    check(ret == 0, "slop_write_all succeeds across short writes");
+    check(wa_reap(pid) == 0, "the reader receives the whole buffer intact");
+
+    /* The reader goes away part way: the error is the real EPIPE, not a stale errno. */
+    memset(&ignore, 0, sizeof ignore);
+    ignore.sa_handler = SIG_IGN;
+    if (sigaction(SIGPIPE, &ignore, &old) != 0) {
+        check(0, "write test: ignore SIGPIPE");
+        return;
+    }
+    pid = wa_spawn(0, 16 * WA_CHUNK, &fd);
+    if (pid > 0) {
+        errno = ENOTTY;
+        ret = slop_write_all(fd, wa_data, WA_TOTAL);
+        saved = errno;
+        (void)close(fd);
+        (void)wa_reap(pid);
+        check(ret == -1 && saved == EPIPE,
+              "slop_write_all reports EPIPE after a partial write, not a stale errno");
+    } else {
+        check(0, "write test: third reader starts");
+    }
+    (void)sigaction(SIGPIPE, &old, NULL);
+}
+
 int main(void)
 {
     test_valid_units();
@@ -872,6 +1065,7 @@ int main(void)
     test_definition_equality();
     test_reload_planning();
     test_requires_depth();
+    test_write_all();
     clear_tree();
     if (failures != 0) {
         (void)fprintf(stderr, "slopinit-test: FAIL (%d of %d checks)\n",
