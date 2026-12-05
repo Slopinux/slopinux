@@ -23,6 +23,9 @@ RATELIMIT_TEST = Path(os.environ.get("SLOPLOG_RATELIMIT_TEST",
 failures = 0
 checks = 0
 daemon = None
+# Records reach the journal asynchronously: a check that needs one polls for it, up
+# to this many seconds, instead of sleeping a fixed time a loaded machine overruns.
+POLL_TIMEOUT = 10.0
 
 
 def check(name, condition, detail=""):
@@ -74,13 +77,17 @@ def start_logd(overrides=None, preexec=None):
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                preexec_fn=preexec)
     daemon = process
-    for _ in range(150):
+    deadline = time.monotonic() + POLL_TIMEOUT
+    while process.poll() is None and time.monotonic() < deadline:
         if (WORK / "logq.sock").exists() and (WORK / "log.sock").exists() and \
                 (WORK / "dev.log").exists():
-            return process
-        if process.poll() is not None:
+            # A socket file exists once bound; an answered query shows the daemon
+            # has entered its loop and serves all three sockets.
+            if wait_for_query(max(0.0, deadline - time.monotonic())):
+                return process
             break
         time.sleep(0.02)
+    stop_logd(process)
     out, err = process.communicate(timeout=2)
     raise RuntimeError(f"sloplogd did not start: {out!r} {err!r}")
 
@@ -125,6 +132,8 @@ def raw_query(*args):
     """Run the query protocol directly and return (entries, END counters)."""
     request = ("QUERY " + " ".join(args) + "\n").encode()
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    # A daemon that stops answering fails the check instead of hanging the suite.
+    sock.settimeout(30)
     sock.connect(str(WORK / "logq.sock"))
     sock.sendall(request)
     stream = sock.makefile("rb")
@@ -176,6 +185,40 @@ def wait_for_query(timeout=3.0):
     return False
 
 
+def journal_state(*args):
+    """raw_query(), or ([], None) when the daemon does not answer."""
+    try:
+        return raw_query(*args)
+    except (OSError, RuntimeError):
+        return [], None
+
+
+def has_payload(payload, *args):
+    return any(entry.payload == payload for entry in journal_state(*args)[0])
+
+
+def counter(name):
+    counters = journal_state("service=nonesuch")[1]
+    return counters[name] if counters is not None else -1
+
+
+def daemon_answers():
+    """A query round trip. The daemon serves queries one at a time in accept order,
+    so an answer means every query client that connected earlier has been handled."""
+    return journal_state("service=nonesuch")[1] is not None
+
+
+def wait_until(condition, timeout=POLL_TIMEOUT):
+    """Poll `condition` until it is true or `timeout` seconds pass; return its last
+    value. The check that follows still decides the outcome."""
+    deadline = time.monotonic() + timeout
+    while True:
+        value = condition()
+        if value or time.monotonic() >= deadline:
+            return value
+        time.sleep(0.02)
+
+
 def main():
     global WORK, daemon
     # Unix socket paths are limited to 108 bytes. Keep the fixture under build/
@@ -212,7 +255,8 @@ def main():
         ingest(ingest_sock, "alpha", "alpha one\n")
         ingest(ingest_sock, "beta", "beta one\n")
         ingest(ingest_sock, "alpha", "alpha two\n")
-        time.sleep(0.05)
+        # One stream is ingested in order: the last record implies the others.
+        wait_until(lambda: has_payload(b"alpha two\n", "service=alpha"))
 
         result = query("-u", "alpha")
         check("filter succeeds", result.returncode == 0, result.stderr.decode())
@@ -253,19 +297,19 @@ def main():
             partial.append(quitter.recv(16))
             time.sleep(0.2)  # let the daemon fill the socket buffer and block
             quitter.close()
-        time.sleep(0.3)
+        answered = daemon_answers()
         check("the hung-up clients received the start of an answer",
               all(chunk.startswith(b"ENTRY ") for chunk in partial), repr(partial))
         check("a query client that hangs up mid-answer does not kill sloplogd",
-              logd.poll() is None, f"exit status {logd.returncode}")
+              answered and logd.poll() is None, f"exit status {logd.returncode}")
         for _ in range(3):
             quitter = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             quitter.connect(str(WORK / "logq.sock"))
             quitter.sendall(b"QUERY\n")
             quitter.close()
-        time.sleep(0.3)
+        answered = daemon_answers()
         check("a query client that hangs up before reading does not kill sloplogd",
-              logd.poll() is None, f"exit status {logd.returncode}")
+              answered and logd.poll() is None, f"exit status {logd.returncode}")
         result = query("-u", "alpha")
         check("queries still work after a client hung up",
               result.returncode == 0 and b"alpha two" in result.stdout,
@@ -278,7 +322,8 @@ def main():
               after["disk_drops"] == before["disk_drops"], f"{before} {after}")
         ingest(ingest_sock, "alpha", "after hangup\n")
         devlog_send("hangup", "devlog after hangup")
-        time.sleep(0.1)
+        wait_until(lambda: has_payload(b"after hangup\n", "service=alpha") and
+                   has_payload(b"devlog after hangup", "ident=hangup"))
         entries, _ = raw_query("service=alpha")
         check("ingest still works after a client hung up",
               any(entry.payload == b"after hangup\n" for entry in entries))
@@ -303,7 +348,7 @@ def main():
         time.sleep(0.05)
         bad.close()
         ingest(ingest_sock, "alpha", "after bad\n")
-        time.sleep(0.05)
+        wait_until(lambda: has_payload(b"after bad\n", "service=alpha"))
         result = query("-u", "alpha")
         check("logd survives a malformed record", b"after bad" in result.stdout)
 
@@ -312,7 +357,8 @@ def main():
         second.connect(str(WORK / "log.sock"))
         ingest(second, "login", "login failed\n", pid=77, stream="err")
         ingest(ingest_sock, "alpha", "first still connected\n")
-        time.sleep(0.05)
+        wait_until(lambda: has_payload(b"login failed\n", "service=login") and
+                   has_payload(b"first still connected\n", "service=alpha"))
         second.close()
         result = query()
         check("a second ingest writer is accepted",
@@ -327,7 +373,7 @@ def main():
         time.sleep(0.1)
         ingest(ingest_sock, "gamma", "follow me\n")
         line = b""
-        deadline = time.time() + 3
+        deadline = time.time() + POLL_TIMEOUT
         while time.time() < deadline:
             ready, _, _ = select.select([follower.stdout], [], [],
                                         max(0.0, deadline - time.time()))
@@ -347,7 +393,7 @@ def main():
         # the tail filter still returns only the last five.
         for i in range(600):
             ingest(ingest_sock, "ring", f"msg-{i}\n")
-        time.sleep(0.1)
+        wait_until(lambda: has_payload(b"msg-599\n", "service=ring"))
         result = query("-u", "ring", "-n", "5")
         check("ring tail succeeds", result.returncode == 0, result.stderr.decode())
         for i in range(595, 600):
@@ -360,13 +406,20 @@ def main():
         # /dev/log: kernel credentials, sanitized ident, and no managed-service spoof.
         devlog_send("sensor", "devlog payload")
         ingest(ingest_sock, "spoofme", "managed payload\n")
-        time.sleep(0.05)
+        wait_until(lambda: has_payload(b"managed payload\n", "service=spoofme"))
         managed, _ = raw_query("service=spoofme")
         check("the managed record is on disk before the spoof test",
               len(managed) == 1, str([(e.service, e.payload) for e in managed]))
         devlog_send("spoofme", "untrusted payload")
         devlog_send("bad ident\x01", "sanitized payload")
-        time.sleep(0.1)
+
+        def devlog_done():
+            sensors, _ = journal_state("ident=sensor")
+            sanitized, counters = journal_state("ident=bad_ident_")
+            return (any(e.origin == 1 for e in sensors) and sanitized and
+                    counters is not None and counters["spoofed"] >= 1)
+        # The datagrams are read in order: the last one implies the spoofed one.
+        wait_until(devlog_done)
         entries, counters = raw_query()
         sensor = [entry for entry in entries
                   if entry.origin == 1 and entry.ident == "sensor"]
@@ -397,7 +450,7 @@ def main():
 
         # Oversized datagrams are rejected and counted.
         devlog_send("big", "x" * 5000)
-        time.sleep(0.05)
+        wait_until(lambda: counter("oversized") >= 1)
         _, counters = raw_query()
         check("oversized /dev/log datagrams are counted",
               counters is not None and counters["oversized"] >= 1,
@@ -414,14 +467,13 @@ def main():
         with journal_file.open("ab") as handle:
             handle.write(b"SLOPJNL1\x00\x00")
         logd = start_logd()
-        time.sleep(0.05)
         ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         ingest_sock.connect(str(WORK / "log.sock"))
         entries, _ = raw_query("service=alpha")
         check("records survive a daemon restart",
               any(entry.payload == b"alpha one\n" for entry in entries))
         ingest(ingest_sock, "alpha", "after restart\n")
-        time.sleep(0.05)
+        wait_until(lambda: has_payload(b"after restart\n", "service=alpha"))
         entries, _ = raw_query("service=alpha")
         check("the journal appends after a truncated tail",
               any(entry.payload == b"after restart\n" for entry in entries))
@@ -439,7 +491,8 @@ def main():
         ingest_sock.connect(str(WORK / "log.sock"))
         for i in range(10):
             ingest(ingest_sock, "rotatecfg", f"{i}:" + "z" * 1500 + "\n")
-        time.sleep(0.1)
+        wait_until(lambda: any(entry.payload.startswith(b"9:") for entry in
+                               journal_state("service=rotatecfg")[0]))
         result = query("-u", "rotatecfg", "-n", "1")
         check("configured rotation keeps new records",
               result.returncode == 0 and b"9:" in result.stdout,
@@ -456,7 +509,13 @@ def main():
         logd = start_logd()
         for _ in range(20):
             devlog_send("flood", "rate limited")
-        time.sleep(0.05)
+
+        def flood_done():
+            entries, counters = journal_state("ident=flood")
+            accepted = sum(1 for e in entries if e.origin == 1)
+            return counters is not None and counters["rate_limited"] + accepted >= 20
+        # Every datagram is either written or counted once all 20 have been read.
+        wait_until(flood_done)
         entries, counters = raw_query()
         accepted = [entry for entry in entries
                     if entry.origin == 1 and entry.ident == "flood"]
@@ -482,7 +541,7 @@ def main():
         full_ingest.connect(str(WORK / "log.sock"))
         for i in range(24):
             ingest(full_ingest, "fill", f"record-{i}:" + "y" * 4000 + "\n")
-        time.sleep(0.1)
+        wait_until(lambda: counter("disk_drops") >= 1)
         _, counters = raw_query()
         check("journal write failures are counted",
               counters is not None and counters["disk_drops"] >= 1,
