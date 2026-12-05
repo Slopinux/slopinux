@@ -2146,9 +2146,9 @@ one and mark the old one `Superseded by D-NNN`.
 - **Evidence:** `make check` PASS 2026-12-05 (149 sources, 19 audit runs, `repro-check`
   including both disk images). `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz
   TIMEOUT=180` PASS 2026-12-05: all twelve suites, including `run-test-stage6-system`
-  (33 checks; report `build/reports/stage6-system-20261205T003725Z-2138970.txt`) and the
+  (33 checks; report `build/reports/stage6-system-20261205T005641Z-2215287.txt`) and the
   #1 probe. The base image SHA-256 was
-  `ada88c976a487664989325787667c9715f43cad5aeb5c81431911a52e768b191`; a rebuild produced
+  `e6f1189b11078721d55c020edb27bac0823e247289042ea7c18563c49cc8d4de`; a rebuild produced
   the same hash. `make analyze` PASS in `make check` (149 sources).
 
 ## D-055 — The first ioctl wrapper takes a pointer argument

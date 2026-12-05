@@ -159,7 +159,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   symlinks, the test home directory and fixed metadata. Report in
   `build/reports/login-initramfs-*.txt` (#5b).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
-  PBKDF2-HMAC-SHA256 vectors (FIPS 180-4/NIST CAVP, RFC 4231, PBKDF2 c=1/2/4096), the
+  PBKDF2-HMAC-SHA256 vectors (FIPS 180-4 SHA-256, RFC 4231 HMAC including the official
+  case 4 message, RFC 6070-derived PBKDF2 with c=1/2/4096 and the empty-salt path), the
   embedded-NUL and error paths, `getrandom` and constant-time comparison, in the normal
   and UBSan-trap builds; both binaries pass the ELF audit. Report in
   `build/reports/slopcrypto-*.txt` (D-045).
