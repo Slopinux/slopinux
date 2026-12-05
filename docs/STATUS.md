@@ -1,6 +1,11 @@
 # Status
 
-Last updated: 2026-12-04. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-05. Only verified facts go here (see AGENTS.md §5).
+
+**Stage 8 (sloppkg and slopcrypto, D-060):** items #1–#6 are done and #7 is done for
+`file://` repositories on branch `claude/roadmap-stage-8-737a7c`, stacked on PR #51; the
+`http://` QEMU part of criterion 6 waits for the Stage 9 guest network (D-065). The
+owner started Stage 8 on 2026-12-05 ahead of Stage 6's merge and Stage 7.
 
 **Latest completed stage:** 5 — Slopsh. Phase 1 (PR #19) and the first Phase 2 increment (text
 pipes and redirections, PR #20) are merged; Stage 5 #4 (globbing, command substitution,
@@ -139,12 +144,42 @@ chunk size, a stalled server (given up after 10 s), a host name, a closed port a
 are refused with the root unchanged. `make sloppkg-fuzz` PASS — 22,500 inputs including
 10,000 HTTP responses fed in 1–64-byte pieces, slowest 0.026 s, no trap. `make analyze`
 PASS 2026-12-05 (155 sources).
+**Stage 8 #7 and the gates (2026-12-05, D-052 setup: build and QEMU in the container,
+host suites in the test VM):**
+- `make run-test-sloppkg` PASS — the image boots slopinit, whose `pkgtest` unit runs
+  `tests/sloppkg/qemu-test.sl`: `update`, `install hello` (dependency `hellodata` first),
+  the installed `slophello` binary runs, `list`/`owner`, `update` to a newer index,
+  `upgrade` keeping the edited `/etc/hello.conf` and writing `.slpkgnew`, refusal of an
+  older index, a tampered index, a tampered package, an unsigned package and the removal
+  of a dependency with the installed state unchanged, removal of both packages and
+  their directories, the edited config file kept; clean power-off. The first version
+  ran the test as a oneshot unit and hung on its own `slopctl poweroff` (slopinit answers
+  control commands after a oneshot finishes); it is a simple unit now.
+- `make run-tests`: 10 of 11 suites PASS (slophello, sloppkg, libc-test,
+  libc-test-ubsan, slopinit and its reboot, SIGTERM, SIGINT and no-sloplogd variants,
+  the Slopsh console with 49 checks). `run-test-stage6-disk` was not run: the container
+  has no `fakeroot` (D-052).
+- Host suites in the test VM, each run by its script (the VM copy has no compiler):
+  PASS for slophello, malloc-debug, ubsan-trap (9 probes), slopinit, sloplog, slopbox,
+  slopsh and slopsh-ubsan, slopsh-fuzz (12,288 inputs), userdb-fuzz, slopcrypto,
+  sloppkg (343 and 434 checks), sloppkg-fuzz (22,500 inputs) and logfwd. `libc-test`
+  fails only on the known `identity: a too-small group buffer` check (*Known issues*)
+  and on the 60 s per-run limit in the emulated debug build (D-052).
+- In the container: `make analyze` PASS (155 sources), `elf-audit-test` PASS, the ELF
+  audit of every binary PASS, `analyze-test` PASS (with the main `.git` mounted so
+  `git ls-files` works). `repro-check`: `sloppkg`, `sloppkg-ubsan`, the slopcrypto test
+  binaries and the sloppkg test image (its packages and repositories) are byte-identical
+  across two clean builds; the check as a whole fails only because the Stage 6 disk image
+  needs `fakeroot`. `check-env` fails for the same missing tool.
+- Environment notes: the test VM image's init leaves loopback down; the HTTP host tests
+  were run with `ip link set lo up` as root and the tests as the unprivileged user. The
+  helper scripts for this setup are local copies (D-052), not in the repository.
 
 ## In progress
 
 | Agent / model | Since | Task |
 |---|---|---|
-| Claude Opus 5.5 | 2026-12-05 | Stage 8 (sloppkg and slopcrypto, D-060), branch `claude/roadmap-stage-8-737a7c` stacked on PR #51 |
+| — | — | — |
 
 ## Components
 
@@ -162,7 +197,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | Slopsh | SYSTEM-TESTED (implemented subset) | shared script/prompt parser, quoting and parameters, local/exported variables, command lists, PATH lookup, foreground execution, kernel shebang, language version marker, concurrent text pipes, ordered file and fd redirections, `&&`/`\|\|`, `$(...)` command substitution, pathname expansion (`*` `?` `[...]`, classes), commands spanning lines with a `> ` continuation prompt (Stage 5 #4, D-027), `if`/`while`/`until`/`for`/`case`, `!`, subshells, `{ ...; }`, functions with `return` and `local`, `break`/`continue`, `cd`, here-documents (Stage 5 #5, D-028), `true`, `false`, `test` and `[` (Stage 5 #12, D-029), background lists and `$!`, `wait`, `trap` (EXIT and signals), job control with `jobs`, `fg`, `bg`, Ctrl-C and Ctrl-Z (Stage 5 #6, D-030), `"$@"`/`$*` (Stage 5 #7, D-031); prefix assignments (`x=1 cmd`), `readonly`, `exec` and `command` with `-p`/`-v`/`-V` (Stage 5 #13 PR 1, D-034), `set --` and the variable listing, `shift`, `eval`, `.` and `times` (PR 2, D-035), the `set` options `-abCefhmnuvx`, `-o` names with `ignoreeof`, `nolog`, `pipefail`, `set -o`/`+o` listings, `$-`, `>|` and the same options at invocation (PR 3, D-036), the `${...}` operators `:-` `-` `:=` `=` `:?` `?` `:+` `+` `%` `%%` `#` `##` and `${#x}`, tilde expansion with `~NAME` from `/etc/passwd` (PR 4, D-037), arithmetic `$((...))` on signed 64-bit integers with overflow errors (PR 5, D-038), `read` (`-r`, `-d`), `umask` (octal, symbolic, `-S`), `getopts` and `OPTIND` (PR 6, D-039); POSIX table and deviations in SLOPSH.md | rest of Phase 2 and Phase 5 (Stage 5), Phases 3, 4 and 6 (Stage 11); see [SLOPSH.md](SLOPSH.md) and [ROADMAP.md](ROADMAP.md#stage-5--slopsh) | ok 2026-12-04 (ELF audit, reproducibility) | 141 host tests (with the regression tests for the findings of three rounds of 2026-12-04 reviews of #31–#36; third round: `command exec` keeping prefix assignments temporary, a backslash-newline inside a tilde-prefix, Ctrl-C in `read` after a backslash on a byte-at-a-time terminal; second round: comment-only `.` files, a loop condition's status when it unwinds (also `while return 3`), `set -x` lines written with one write (a stress test of 200 traced pipeline stages), tilde expansion across a backslash-newline, `$(($x))` with the lowest 64-bit value, `read` escapes of newline and NUL; first round: `exec` redirections all or nothing, `$?` at the start of a `.` file, `set -e` on a compound command's own redirection, a 100-level budget for nested `${...}`/`$((...))` that ended a stack overflow, tilde only after the first `=`, the lowest 64-bit value in arithmetic variables, `read`'s terminator, `getopts` resets) including `read` (splitting, escapes, continuation, end of file, byte-by-byte input, Ctrl-C at the prompt), `umask` (octal, symbolic, `-S`, a new file's mode), `getopts` (grouped options, arguments, silent mode, `OPTIND` reset) with their errors, and the criterion-10 script `posix.sl`, which the QEMU self-test also runs through its `#!` line in all five slopinit images; arithmetic (every operator and base, variables, assignment operators, short-circuiting, nested expansions, 26 error cases including overflow, division by zero, shifts and nesting, `set -u`, in loops, here-documents, `case` and operator words; also run once on a UBSan-trap build of Slopsh with no trap); also every `${...}` operator with and without `:` (only the needed word expanded, words with blanks, quotes, newlines and `}`), assignments and errors through them (readonly, positional, interactive recovery), lengths and pattern removal (bytes, quoted and expanded pattern parts), `set -u` with operators, operator syntax errors, operators in here-documents and `case`, tilde expansion (assignments, quoting, `HOME` unset, `~NAME`); also every `set` option (the `-e` exemptions, `-u` errors in each kind of word, `-x` trace format and `PS4`, `-C` with `>|` and devices, `-a`, `pipefail`, `-v` and `-n` scripts), the option listings read back, `$-`, invocation options and their errors, a shebang option, and on a pseudo-terminal `set +m`/`-m`, `set -b`, `ignoreeof`, `-n`, `-u` and `-e`; also `set` operands and the listing read back, `shift`, `eval` (joining, `break` and `exit` through it, syntax errors ending a script), `.` (PATH search, `return`, nesting, syntax errors with file positions, unreadable and missing files), `times` format, `eval`/`.` nesting under a 1 MiB stack and interactive recovery from their syntax errors, prefix assignments for programs, functions, regular and special builtins and with no command name, readonly variables (listing read back, every refusal, assignment errors ending a script, interactive recovery), `exec` with and without a command (126/127, kept descriptors, failed exec restoring descriptors and the signal mask on a pseudo-terminal), `command` and its `-v`/`-V`/`-p` errors, and malformed pipe/redirection input, injected close/restore failures, and success and error paths for globbing, substitution, `&&`/`\|\|`, multiline input, every compound command, functions, `local`, `cd`, here-documents and every `test`/`[` operator and usage error, background lists, `wait`, `jobs`, traps (EXIT, ignore, reset, listing, errors, `trap '' CHLD`, a CHLD action with a command, a job ending during a CHLD action), the 1,024-job limit and, on a pseudo-terminal, Ctrl-C, Ctrl-Z, `fg`, `bg`, job specs and terminal modes, plus nesting limits and deep recursion through nested bodies under a 1 MiB stack; all five slopinit QEMU suites run Slopsh and Slopbox together, including a two-line glob/substitution/`&&` command and a multi-line function with `local`, `cd`, `for`, `case`, a subshell and a here-document, and `test` device, directory and root permission checks; `run-test-slopsh` types into an interactive prompt on the QEMU console, including a two-line command, Ctrl-C at the prompt and on `cat`, an INT trap, `cat &`, `jobs`, `fg` and Ctrl-Z | 256 words and redirections per simple command; user fds 0–9; no backquotes (full list in SLOPSH.md, "Deviations from POSIX"); `set -o vi` waits for the line editor, `-h` and `nolog` have no effect, `PS4` is not expanded, and `set -u` errors in a program's own redirections fail only that command (D-036); `export` of an unset readonly name is an error (D-034); `.` takes one operand (D-035); physical `cd` only; no `kill` builtin or job listing in subshells (D-030); no field splitting (by design, D-027) or structured pipes; `test` takes at most four arguments (no `-a`/`-o`) and checks `-r`/`-w`/`-x` with the real IDs (D-029) | merge the stacked PRs #31–#35 and PR 6; then Stage 5 #10 (UBSan build, generated-input tests) |
 | Slopsh editor (Stage 5 #8/#9) | SYSTEM-TESTED | inline and multiline editing, searchable session history and private bounded snapshots, `PATH` and file completion, `TERM=dumb` fallback (D-040); lexical highlighting, explicit history-suggestion acceptance and `$HOME/.slopsh.conf` (D-042); UTF-8 letters shown and edited whole, NUL keystrokes ignored, only the visible suggestion accepted, unusable config reported (D-044) | — | ok 2026-12-04 (ELF audit, reproducibility) | PTY editor cases in both host suites; new cases cover colours, suggestions and config, including script output/status parity; D-044 regression tests (NUL keystroke, visible suggestion on a 30-column terminal, UTF-8 editing and escapes, untrusted config diagnostics) failed before the fix; serial history recall, multiline and job-control checks in QEMU | only narrow Latin/Greek/Cyrillic/currency UTF-8 is shown as text (others `\xNN`); the prompt-width guard has no test while prompts are fixed; literal-word completion and lexical colouring; see [editing reference](SLOPSH.md#interactive-editing-and-history) | Stage 5 #11 |
 | Slopsh UBSan and lexer/parser suite (Stage 5 #10) | UNIT-TESTED | `slopsh-ubsan`, `slopsh-test-ubsan`, `slopsh-fuzz` (D-041) | — | ok 2026-12-04 (ELF audits) | 149 host tests including instrumented fault injection; 12,288 generated syntax-only inputs (12,122 distinct, seed `0x5a10`) in 5.08 s, plus line/word limits and NUL checks; scratch checks confirmed the runner rejects SIGILL, SIGSEGV and expiry of the per-input timeout | — | keep both test targets in `make check` |
-| sloppkg | UNIT-TESTED | `.slpkg` format 1 reader and builder, `keygen`, `build`, `verify`, `info`, `vercmp` (#3, D-062); `install`, `upgrade`, `remove`, `recover`, `list`, `files`, `owner` with the journalled database (#4, D-063); signed repository indexes, `index`, `update`, `available`, install/upgrade by name with dependency resolution over `file://` repositories (#5, D-064); `http://` repositories with numeric IPv4 hosts (#6, D-065); Python reference builder `scripts/slpkg.py`; see [SLOPPKG.md](SLOPPKG.md) | HTTP host names (wait for the Stage 9 resolver, D-065); not yet in an image (#7) | ok 2026-12-05 (`sloppkg`, `sloppkg-ubsan`, `sloppkg-parse-fuzz-ubsan` audited) | `sloppkg-test` 343 checks (normal) and 434 (UBSan, with every install/upgrade/remove stopped after each step); `sloppkg-fuzz` 22,500 inputs | test key committed (test images only); index freeze attacks not detected (D-064); host tests only, not yet run inside QEMU | Stage 8 #7 |
+| sloppkg | SYSTEM-TESTED | `.slpkg` format 1 reader and builder, `keygen`, `build`, `verify`, `info`, `vercmp` (#3, D-062); `install`, `upgrade`, `remove`, `recover`, `list`, `files`, `owner` with the journalled database (#4, D-063); signed repository indexes, `index`, `update`, `available`, install/upgrade by name with dependency resolution over `file://` repositories (#5, D-064); `http://` repositories with numeric IPv4 hosts (#6, D-065); Python reference builder `scripts/slpkg.py`; see [SLOPPKG.md](SLOPPKG.md) | HTTP host names and the `http://` QEMU test (wait for Stage 9, D-065); symlinks, setuid files and the base system as packages (Stage 10) | ok 2026-12-05 (`sloppkg`, `sloppkg-ubsan`, `sloppkg-parse-fuzz-ubsan` audited) | `sloppkg-test` 343 checks (normal) and 434 (UBSan, with every install/upgrade/remove stopped after each step); `sloppkg-fuzz` 22,500 inputs; `run-test-sloppkg` in QEMU (19 checks inside the booted system) | test key committed (test images only); index freeze attacks not detected (D-064); index freeze attacks not detected; HTTP to numeric IPv4 only | HTTP host names and the QEMU HTTP test after the Stage 9 merge |
 | slopcrypto | UNIT-TESTED | SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, `getrandom`, constant-time comparison (Stage 6 #5a); SHA-512, Ed25519 key derivation, signing and strict verification, streaming SHA-256/SHA-512, `slop_wipe` (Stage 8 #1, D-061); `slopcrypto-test` and its UBSan-trap build pass the ELF audit | Ed25519ph/ctx (not planned) | ok 2026-12-05 (ELF audits, no libgcc) | `slopcrypto-test` vectors: FIPS 180-4 SHA-256 and SHA-512, RFC 4231 HMAC cases 1-4/6, PBKDF2 c=1/2/4096, RFC 8032 §7.1 Ed25519, strict-verification rejections, 1,000 cross-check cases from the Python oracle; normal and UBSan-trap builds; report in `build/reports/slopcrypto-*.txt` | not independently reviewed; PBKDF2 is tuned for correctness, not speed; verification is variable time (public data only) | Stage 6 #5b: use it in login/passwd; Stage 8 #3: package signatures |
 | slopnet | PLANNED | — | everything | — | — | — | Stage 9 |
 | slopuser | PLANNED | — | everything | — | — | — | Stage 6 #3/#5: `slopuser`, `getty`, `login`, `passwd` |
@@ -358,8 +393,11 @@ Target list in `docs/ROADMAP.md` Stage 2.
   2026-12-05 (#5); version table 52 cases.
 - [x] 5. HTTP fetch — `sloppkg-test` and `sloppkg-fuzz` PASS 2026-12-05 (#6), numeric IPv4
   hosts only until the Stage 9 resolver is merged (D-065).
-- [ ] 6. QEMU suite `run-test-sloppkg` (#7).
-- [ ] 7. All gates recorded (#7).
+- [~] 6. QEMU suite `run-test-sloppkg` — PASS 2026-12-05 for `file://` repositories (#7);
+  the `http://` repository over QEMU user networking waits for Stage 9 (D-065).
+- [~] 7. Gates recorded 2026-12-05 above; still open: `run-test-stage6-disk`, the disk
+  image in `repro-check` and `check-env` need `fakeroot` (not in the D-052 container), and
+  a native x86_64 run has not been done.
 
 ## Known issues
 
@@ -480,7 +518,10 @@ Target list in `docs/ROADMAP.md` Stage 2.
    (service users), #5b (login), #6 (configuration), #7 (journal), #8
    (service-management follow-ups) and #9 (integration) follow.
 2. Record a kernel config once a project-built kernel is approved (D-010).
-3. Stage 7 (bugs and known issues, D-032) collects the Slopbox issues (`wc` options,
+3. Stage 8 (D-060): after the Stage 9 merge, resolve HTTP host names with its resolver,
+   replace sloppkg's local IPv4 address struct with `netinet/in.h`, and add the `http://`
+   part of `run-test-sloppkg` (criterion 6); run the gates natively with `fakeroot`.
+4. Stage 7 (bugs and known issues, D-032) collects the Slopbox issues (`wc` options,
    `printf` exit status on write errors, `cat` buffering on a terminal) and the
    other *Known issues*; its proposed criteria need the owner's confirmation before
    it starts. A bug that blocks current work is still fixed in that work.

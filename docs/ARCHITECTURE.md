@@ -264,6 +264,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
 | `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the SHA-256/HMAC/PBKDF2/SHA-512/Ed25519 vector suite in normal and UBSan-trap builds, generate the Ed25519 cross-check cases with `scripts/ed25519.py`; run it | 6, 8 |
+| `make sloppkg-initramfs` / `run-test-sloppkg` | Build the sloppkg test image (test key, repositories and packages made by `scripts/slpkg.py`) and run the in-image test | 8 |
 | `make sloppkg` / `sloppkg-test` / `sloppkg-fuzz` | Build/audit `sloppkg`, its UBSan-trap build and the reader fuzz harness; run the host tests (both builds) and the 10,000-manifest/500-package fuzz corpus | 8 |
 | `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` | Host tests for the journal forwarder, the newc writer and the QEMU runner (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |

@@ -414,7 +414,7 @@ one item and is never reused or renumbered.
 | 4 | Local install, remove and upgrade: package database under `/var/lib/slop/pkg`, file ownership, a lock, atomic per-file replacement with `fsync`, config-file preservation, interrupted-transaction recovery, `--root`; `list`/`files`/`owner` queries | done 2026-12-05 |
 | 5 | Dependencies and repositories: `depends`/`conflicts` with version constraints, a signed repository index with a serial number (rollback refused), `file://` repositories, `update`, `install NAME`, `upgrade`, dependency-ordered installation and removal that refuses to break dependents | done 2026-12-05 |
 | 6 | Network fetch: `http://` repositories over TCP with a bounded HTTP/1.1 client (Content-Length and chunked bodies, size limits, timeouts) on the Stage 9 sockets and resolver; fuzzed response parser. Lands after Stage 9 (PR #67) is merged, or stacked on it | done 2026-12-05 for numeric IPv4 hosts (D-065); host names wait for the Stage 9 resolver |
-| 7 | Integration and documentation: a QEMU suite that installs, upgrades and removes signed packages with dependencies from a `file://` and an `http://` repository and refuses every tampered input; docs and every gate recorded | planned |
+| 7 | Integration and documentation: a QEMU suite that installs, upgrades and removes signed packages with dependencies from a `file://` and an `http://` repository and refuses every tampered input; docs and every gate recorded | `file://` part done 2026-12-05 (`run-test-sloppkg`); the `http://` QEMU part waits for the Stage 9 guest network (D-065) |
 
 Acceptance criteria (written 2026-12-05 from the owner's direction; D-060):
 

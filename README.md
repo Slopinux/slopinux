@@ -71,8 +71,8 @@ version that booted.
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |
 | slopsh | Native shell: prompt, simple scripts, variables, text pipes and redirections |
-| sloppkg | Package manager for `.slpkg` packages |
-| slopcrypto | Hashing, signatures, randomness for package verification |
+| sloppkg | Package manager for signed `.slpkg` packages: build, verify, install, upgrade, remove, dependencies, `file://` and `http://` repositories (Stage 8, [SLOPPKG.md](docs/SLOPPKG.md)) |
+| slopcrypto | SHA-256, SHA-512, HMAC, PBKDF2, Ed25519 and kernel randomness |
 | slopnet | Interface, address, route and DNS tools |
 
 Details: [`docs/VISION.md`](docs/VISION.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
