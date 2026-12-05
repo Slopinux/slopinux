@@ -2892,8 +2892,8 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-085 — Continuous integration on GitHub Actions
 
-- **Date:** 2026-12-05 · **Status:** implemented; passes on a GitHub runner (the fork,
-  see Evidence). (D-075 to D-084 are taken by the open PRs #90 and #91.)
+- **Date:** 2026-12-05 · **Status:** implemented; passes on `Slopinux/slopinux` and
+  on the fork (see Evidence). (D-075 to D-084 are taken by the open PRs #90 and #91.)
 - **Problem:** a full `make check` and `make run-tests` takes 50 to 75 minutes on the
   arm64 Mac (D-070), where every host suite runs in an emulated test VM, and only an
   agent with the right machine can run them at all. PRs were merged on the evidence of
@@ -2952,10 +2952,13 @@ one and mark the old one `Superseded by D-NNN`.
   - The ELF audit, the dependency rule and everything else stay unchanged: CI is a
     build-time tool and nothing from it enters an image.
 - **Evidence (2026-12-05):** run https://github.com/diffiii/slopinux/actions/runs/47577471456
-  on commit `587c721`, from a draft PR inside the fork because Actions does not run on
-  `Slopinux/slopinux` yet. `make check` took 9 min 39 s and `make run-tests` 6 min 3 s
+  on commit `587c721`, from a draft PR inside the fork, because PR #92 got no run on
+  `Slopinux/slopinux`. `make check` took 9 min 39 s and `make run-tests` 6 min 3 s
   (TCG); each job took 11 min 7 s and 7 min 30 s from start to end, and the two run at
   the same time. Uncached provisioning took 45 s plus 6 s for Rust. A PR's caches are
   only visible to that PR, so pushes to `main` seed the shared cache. The second run (commit
   `f69f714`, `TIMEOUT=120`, run 47578626963) restored both caches: provisioning 15 s,
   `make check` 7 min 14 s, `make run-tests` 5 min 28 s, slowest suite about 45 s.
+  First run on `Slopinux/slopinux`: the push of the merge commit `b35cab0`, run
+  https://github.com/Slopinux/slopinux/actions/runs/47579883604, both jobs PASS (jobs
+  8 min 17 s and 9 min 3 s).
