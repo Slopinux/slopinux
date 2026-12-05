@@ -79,51 +79,6 @@ int rescue_requested(void)
     return 0;
 }
 
-/*
- * The console's real tty (for example /dev/ttyS0), the last entry of
- * /sys/class/tty/console/active. /dev/console itself can never become a controlling
- * terminal. The same lookup as the interactive units in supervise.c.
- */
-static int open_console_tty(void)
-{
-    char active[128];
-    char path[160];
-    int fd = open("/sys/class/tty/console/active", O_RDONLY | O_CLOEXEC);
-
-    if (fd >= 0) {
-        ssize_t n = read(fd, active, sizeof active - 1);
-        int closed = close(fd);
-
-        if (n > 0 && closed == 0) {
-            size_t end = (size_t)n;
-            size_t start;
-            int valid = 1;
-
-            while (end > 0 && (active[end - 1] == '\n' || active[end - 1] == ' '))
-                end--;
-            start = end;
-            while (start > 0 && active[start - 1] != ' ')
-                start--;
-            for (size_t i = start; i < end; i++) {
-                char c = active[i];
-
-                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                      (c >= '0' && c <= '9')))
-                    valid = 0;
-            }
-            active[end] = '\0';
-            if (valid && end > start &&
-                snprintf(path, sizeof path, "/dev/%s", active + start) <
-                    (int)sizeof path) {
-                fd = open(path, O_RDWR);
-                if (fd >= 0)
-                    return fd;
-            }
-        }
-    }
-    return open("/dev/console", O_RDWR);
-}
-
 /* -fanalyzer does not model dup2 replacing the standard descriptors. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
@@ -138,7 +93,7 @@ static void child_exec_shell(void)
         goto fail;
     if (sigemptyset(&empty) != 0 || sigprocmask(SIG_SETMASK, &empty, NULL) != 0)
         goto fail;
-    console = open_console_tty();
+    console = slop_open_console_tty();
     if (console < 0)
         goto fail;
     if (dup2(console, 0) != 0 || dup2(console, 1) != 1 || dup2(console, 2) != 2)
