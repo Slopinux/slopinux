@@ -201,7 +201,8 @@ Common conventions every component follows. Expanded as components appear.
   and starts/stops/restarts only what changed; `RELOAD NAME` restricts that to one unit
   and rejects an unknown or disabled name. It is not a blanket `SIGHUP`. `slopctl` is
   the client.
-- **Packages:** defined in Stage 8.
+- **Packages:** `.slpkg` format 1 (D-062), specified in [SLOPPKG.md](SLOPPKG.md); trusted
+  keys in `/etc/slop/pkg/keys/`, the database under `/var/lib/slop/pkg/` (Stage 8 #4).
 
 ## 7. Filesystem layout (target)
 
@@ -262,6 +263,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
 | `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the SHA-256/HMAC/PBKDF2/SHA-512/Ed25519 vector suite in normal and UBSan-trap builds, generate the Ed25519 cross-check cases with `scripts/ed25519.py`; run it | 6, 8 |
+| `make sloppkg` / `sloppkg-test` / `sloppkg-fuzz` | Build/audit `sloppkg`, its UBSan-trap build and the reader fuzz harness; run the host tests (both builds) and the 10,000-manifest/500-package fuzz corpus | 8 |
 | `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` | Host tests for the journal forwarder, the newc writer and the QEMU runner (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
 | `make run` / `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |

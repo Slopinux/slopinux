@@ -1749,3 +1749,45 @@ one and mark the old one `Superseded by D-NNN`.
   caught. A test signature under the identity point (R = B, S = 1) is what makes the
   canonical-key and x = 0 checks observable. No independent review; not described as
   secure.
+
+## D-062 — The `.slpkg` format 1
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 8 #3); specification in
+  `docs/SLOPPKG.md`.
+- **Problem:** packages need a container that a small C reader can check strictly,
+  that signs everything that matters, and that builds reproducibly.
+- **Options considered:** an existing archive format (tar or cpio) with a detached
+  signature — general formats carry features (links, devices, long-name extensions,
+  multiple representations of one tree) that each need a refusal rule; a new minimal
+  format.
+- **Choice:** a new format: a 108-byte header (magic, manifest length, signer key,
+  Ed25519 signature), a text manifest, then the file contents concatenated in manifest
+  order.
+  - The signature covers the magic, the length and the manifest; the manifest holds a
+    SHA-256 per file, so one signature covers the whole package and the payload can be
+    checked while it streams.
+  - The key is checked against the trusted set and the signature is verified before any
+    manifest field is parsed; the parser still treats signed input as hostile.
+  - The manifest has one canonical form (fixed header order, sorted relations, sorted
+    entries, decimal numbers without leading zeros, every parent directory listed),
+    and the reader refuses any other form. One content then has exactly one encoding,
+    so the C builder and the Python reference builder can be compared byte for byte.
+  - Format 1 packages directories and regular files only, without setuid, setgid or
+    sticky bits; uid and gid are recorded but the builder writes 0. Symlinks, devices
+    and setuid files need a later decision (packaging the base system, Stage 10).
+  - Paths are restricted to a safe byte set, with no `.`/`..`/empty components, no
+    `.slpkg` (reserved for sloppkg's own temporary names) and nothing under the package
+    database.
+  - The versions table of SLOPPKG.md §4 is original: token classes ranked
+    `~` < end < `-` < `+` < `.` < letters < digits, digit runs without leading zeros so
+    equal versions are equal strings.
+  - Every path from outside is opened with `O_NONBLOCK` and checked with `fstat`. The
+    host tests found that the builder hung on a FIFO in the staging tree; the same
+    pattern would have hung `verify` on a FIFO package path and the keyring on a FIFO
+    `*.pub`. Five regression checks failed (four by timing out) on the binary built
+    without `O_NONBLOCK` and pass with it.
+- **Why:** a purpose-built format has far fewer cases to refuse than tar, and canonical
+  form turns "the builder and the reader agree" into a byte comparison.
+- **Consequences:** `tests/sloppkg/keys/test.sec` is a committed test key; images that
+  trust it trust anyone with the repository, which is acceptable only for test images.
+  The format is versioned by its magic; a format 2 needs a new entry.

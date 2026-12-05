@@ -410,7 +410,7 @@ one item and is never reused or renumbered.
 |---|---|---|
 | 1 | slopcrypto: SHA-512 (FIPS 180-4) and Ed25519 key derivation, signing and strict verification (RFC 8032, D-061); a pure-Python oracle for build-time signing and cross-checks | done 2026-12-05 |
 | 2 | sloplibc: the `*at` file calls, `fsync`/`fdatasync`, `flock`, `fchmod`/`fchown` and `ftruncate` that safe extraction and the database need, with libc tests | done 2026-12-05 |
-| 3 | `.slpkg` v1 format and manifest (`docs/SLOPPKG.md`), version ordering, `sloppkg keygen`/`build`/`verify`/`info`, the Python reference builder, reproducible packages and a generated fuzz suite | planned |
+| 3 | `.slpkg` v1 format and manifest (`docs/SLOPPKG.md`), version ordering, `sloppkg keygen`/`build`/`verify`/`info`, the Python reference builder, reproducible packages and a generated fuzz suite | done 2026-12-05 |
 | 4 | Local install, remove and upgrade: package database under `/var/lib/slop/pkg`, file ownership, a lock, atomic per-file replacement with `fsync`, config-file preservation, interrupted-transaction recovery, `--root`; `list`/`files`/`owner` queries | planned |
 | 5 | Dependencies and repositories: `depends`/`conflicts` with version constraints, a signed repository index with a serial number (rollback refused), `file://` repositories, `update`, `install NAME`, `upgrade`, dependency-ordered installation and removal that refuses to break dependents | planned |
 | 6 | Network fetch: `http://` repositories over TCP with a bounded HTTP/1.1 client (Content-Length and chunked bodies, size limits, timeouts) on the Stage 9 sockets and resolver; fuzzed response parser. Lands after Stage 9 (PR #67) is merged, or stacked on it | planned |
