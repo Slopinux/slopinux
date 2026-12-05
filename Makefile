@@ -267,6 +267,8 @@ MALLOC_DEBUG_AUDIT := $(BUILD)/.audit-malloc-debug
 
 INITRAMFS            := $(BUILD)/slopinux-initramfs.cpio
 SLOPINIT_INITRAMFS   := $(BUILD)/slopinit-initramfs.cpio
+SLOPPKG_INITRAMFS    := $(BUILD)/sloppkg-initramfs.cpio
+SLOPPKG_IMAGE_WORK   := $(BUILD)/sloppkg-image
 ROOTFS_SLOPINIT      := $(BUILD)/rootfs-slopinit
 SLOPINIT_REBOOT_INITRAMFS := $(BUILD)/slopinit-reboot-initramfs.cpio
 ROOTFS_SLOPINIT_REBOOT    := $(BUILD)/rootfs-slopinit-reboot
@@ -294,6 +296,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
         slopcrypto-test slopcrypto-test-ubsan slopcrypto-test-run sloppkg sloppkg-test sloppkg-fuzz \
+        sloppkg-initramfs run-test-sloppkg \
         userdb-fuzz \
         logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
@@ -1014,6 +1017,17 @@ $(SLOPINIT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPINIT_CONFIG) $@ $(ROOTFS_SLOPINIT)
 
+sloppkg-initramfs: $(SLOPPKG_INITRAMFS)
+
+$(SLOPPKG_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+                      $(SLOPPKG_AUDIT) $(SLOPHELLO_AUDIT) scripts/make-sloppkg-initramfs.sh \
+                      scripts/mkcpio.py scripts/slpkg.py scripts/ed25519.py \
+                      tests/sloppkg/qemu-test.sl tests/sloppkg/keys/test.pub \
+                      tests/sloppkg/keys/test.sec config/slop/services-pkg/available/pkgtest.conf
+	@$(BUILD_STEP) $(LOGS)/initramfs-sloppkg.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-sloppkg-initramfs.sh $(BIN) $@ $(SLOPPKG_IMAGE_WORK)
+
 slopinit-reboot-initramfs: $(SLOPINIT_REBOOT_INITRAMFS)
 
 $(SLOPINIT_REBOOT_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
@@ -1154,6 +1168,13 @@ run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (libc-test-ubsan)" BANNER="libc-test: PASS" \
 	    scripts/run-qemu.sh test
 
+run-test-sloppkg: $(SLOPPKG_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPPKG_INITRAMFS)" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (sloppkg)" \
+	    BANNER="sloppkg-qemu: PASS" BANNER_PREFIX="[pkgtest] " \
+	    BANNER_WHOLE=1 FAIL_PATTERN="sloppkg-qemu: FAIL" \
+	    scripts/run-qemu.sh test
+
 run-test-stage6-disk: stage6-disk-image
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" IMAGE="$(STAGE6_DISK_IMAGE)" \
 	    TIMEOUT="$(TIMEOUT)" scripts/tests/disk-persistence-test.sh
@@ -1161,6 +1182,7 @@ run-test-stage6-disk: stage6-disk-image
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:
 	@$(MAKE) --no-print-directory run-test
+	@$(MAKE) --no-print-directory run-test-sloppkg
 	@$(MAKE) --no-print-directory run-test-libc
 	@$(MAKE) --no-print-directory run-test-libc-ubsan
 	@$(MAKE) --no-print-directory run-test-slopinit
