@@ -168,7 +168,7 @@ panic. The test-only `stage6-journal-record` writer is audited and in `repro-che
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 (ZBager) | 2026-12-05 | review fixes for #66: PBKDF2 precompute + RFC 7914 vectors + key wipe, passwd std-fd guard, notify wait vs. control socket, D-057 review provenance |
 
 ## Components
 
