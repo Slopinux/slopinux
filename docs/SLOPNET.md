@@ -2,7 +2,9 @@
 
 `slopnet` configures and checks the network (Stage 9). It is one static binary,
 `/bin/slopnet`, with subcommands. It talks to the kernel over rtnetlink and uses no
-external library. Sources: `slopnet/`. Decisions: D-067–D-072.
+external library. Sources: `slopnet/`; name resolution and TCP connections come from
+sloplibc (`slopresolv.h`, see [sloplibc API](#sloplibc-api-slopresolvh)). Decisions:
+D-067–D-073.
 
 Every subcommand exits **0** on success, **1** on failure (the reason goes to stderr as
 `slopnet: ...`) and **2** on a usage error (the usage line goes to stderr).
@@ -75,7 +77,8 @@ arrived and 1 if none did.
 
 ### `slopnet connect [-W SECONDS] HOST PORT`
 
-This opens a TCP connection, with a `-W` timeout (default 5 s, at most 60). It writes
+This opens a TCP connection with sloplibc's `slop_tcp_connect`, which tries every
+address of HOST in order within the `-W` timeout (default 5 s, at most 60). It writes
 `slopnet: connected to ADDR port PORT` to stderr. Then it copies what the server sends
 to stdout until end of stream, 4 KiB, or no data for the timeout. It exits 0 if the
 connection was made.
@@ -91,9 +94,11 @@ NAME inet6 ADDR
 A numeric NAME is printed back unchanged. The hosts file is searched first. If it has
 any address for NAME, DNS is not asked. Addresses from DNS are listed IPv4 first. A
 NAME that is not a valid host name is a usage error (exit 2). If nothing is found the
-command exits 1 and gives the reason: no such name, no address of that family, the
-nameservers failed, no reply, a malformed reply, or no nameservers. `ping` and
-`connect` resolve HOST the same way, using the first address.
+command exits 1 and gives the reason, the fixed text of `slop_resolve_text`: `no such
+name`, `no address of that family`, `the nameservers failed to answer` (an error reply
+or a malformed one), `no reply from the nameservers`, `no nameservers configured` or
+`local error: REASON` (for example a refused file). `ping` resolves HOST the same way
+and uses the first address; `connect` tries them all.
 
 ### `slopnet check [-c RESOLV_CONF]`
 
@@ -126,7 +131,9 @@ slopnet dhcp: IFACE: lease of ADDR ended; address removed
 
 ### `/etc/slop/slopnet/IFACE.conf`
 
-There is one file per interface, in the SSI `key = value` format with `#` comments:
+There is one file per interface, in the shared `key = value` format of sloplibc's
+configuration parser (`slopconfig.h`, D-049): whole-line `#` comments, the first `=`
+splits key and value, a `#` after it is part of the value:
 
 | Key | Value | Notes |
 |---|---|---|
@@ -136,9 +143,10 @@ There is one file per interface, in the SSI `key = value` format with `#` commen
 | `nameserver` | `ADDR` | repeatable; at most 3 in all files together |
 
 Every file is read and checked before anything changes, so one bad line changes
-nothing. slopnet refuses a symbolic link, a file that is not a regular file, a file
-larger than 8 KiB and a file containing a NUL byte. Run as root, it also refuses a
-file not owned by root or writable by group or others. Example (the QEMU test
+nothing. The parser's limits apply (a line of at most 4,096 bytes, a file of at most
+65,535, no NUL bytes, no empty key, no line without `=`), with `path:line:` messages.
+slopnet also refuses a symbolic link and a file that is not a regular file. Run as
+root, it refuses a file not owned by root or writable by group or others. Example (the QEMU test
 image):
 
 ```
@@ -151,7 +159,10 @@ nameserver = 10.0.2.3
 
 ### `/etc/resolv.conf`
 
-`nameserver ADDR` (the first 3 are used) and `options timeout:N` (1–30 s, default 5)
+The resolver reads it for every caller, root or not, and refuses it (a local error)
+unless it is a regular file of at most 64 KiB, owned by root or the calling user, and
+not writable by group or others; it never blocks on a FIFO in its place. A missing
+file means no nameservers. `nameserver ADDR` (the first 3 are used) and `options timeout:N` (1–30 s, default 5)
 and `attempts:N` (1–5, default 2) are read. `search`, `domain`, `sortlist` and other
 options are ignored. `slopnet up` and `slopnet dhcp` replace the file with their
 nameservers. They write `/etc/resolv.conf.slopnet` (mode 0644) and rename it into
@@ -160,11 +171,12 @@ place, so a reader never sees a half-written file.
 ### `/etc/hosts`
 
 The format is `ADDR NAME [ALIAS...]` lines with `#` comments. Names match without
-regard to ASCII case or a final dot.
+regard to ASCII case or a final dot. The same file checks as for resolv.conf apply;
+a line over 1,024 bytes is skipped.
 
 ## Behaviour
 
-**Resolver.** Queries go over UDP to each nameserver in turn, for `attempts` rounds.
+**Resolver** (sloplibc `slop_resolve`). Queries go over UDP to each nameserver in turn, for `attempts` rounds.
 Each query has its own connected socket, a random 16-bit ID from `getrandom`, and the
 `timeout` limit. A reply from another address or port is dropped by the kernel. A
 reply is also ignored if its ID or question does not match. A truncated reply (TC)
@@ -175,7 +187,8 @@ is asked again over TCP. Replies are parsed as untrusted data, under these rules
 - CNAME chains are at most 8 long;
 - at most 8 addresses are returned.
 
-There are no search domains, no cache, no EDNS and no DNSSEC.
+There are no search domains, no cache, no EDNS and no DNSSEC. Environment variables
+are not read.
 
 **DHCP client** (RFC 2131/2132). It moves through these states: INIT → SELECTING →
 REQUESTING → BOUND → RENEWING (at T1) → REBINDING (at T2) → INIT when the lease ends.
@@ -196,15 +209,57 @@ Not supported: option overload, relays, INIT-REBOOT, DHCPINFORM, DECLINE (no
 address-conflict probe), more than one router, DHCPv6 and IPv6 autoconfiguration
 beyond the kernel's own.
 
+## sloplibc API (`slopresolv.h`)
+
+The resolver and the TCP connect live in sloplibc so that other programs, first of
+all Stage 8's `spam` (Rust, through FFI), use the same code as `slopnet` (D-073).
+Both are re-entrant: no static or global state, caller-supplied buffers, nothing
+allocated, no environment variables read.
+
+```c
+enum slop_resolve_status slop_resolve(const struct slop_resolve_config *config,
+        const char *name, int family, int timeout_ms, struct slop_addr *addrs,
+        size_t max, struct slop_resolve_result *result,
+        struct slop_resolve_buffer *buffer);
+const char *slop_resolve_text(enum slop_resolve_status status);
+int slop_resolv_conf_read(const char *path, struct slop_resolv_conf *conf);
+int slop_tcp_connect(const struct slop_resolve_config *config, const char *host,
+        unsigned int port, int timeout_ms, enum slop_resolve_status *status,
+        struct slop_resolve_buffer *buffer);
+int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
+        unsigned int port, int timeout_ms);
+```
+
+- `config` (may be NULL) names the hosts file, resolv.conf and DNS port; the
+  defaults are `/etc/hosts`, `/etc/resolv.conf` and 53.
+- `family` is `AF_INET`, `AF_INET6` or `AF_UNSPEC` (both); at most `max` addresses
+  are stored in `addrs`; `result` gets the count, the canonical name after CNAMEs and,
+  for a local error, the errno. `buffer` (64 KiB) holds the largest TCP reply.
+- `timeout_ms` bounds the whole lookup; 0 leaves only resolv.conf's `timeout` and
+  `attempts`.
+- The status is one of `FOUND`, `NO_NAME`, `NO_DATA`, `SERVER_FAILURE`, `NO_REPLY`,
+  `NO_SERVERS`, `BAD_NAME` and `LOCAL_ERROR`, each with a fixed text.
+- `slop_tcp_connect` resolves HOST (both families) and tries each address in order,
+  each with an equal share of the time left, so one silent address cannot use it
+  all. It returns a connected, blocking, close-on-exec socket descriptor that a later
+  TLS layer can wrap, or a negative errno; `status` tells why a name did not resolve.
+
 ## Tests
 
 - `make slopnet-test`: host suite for every subcommand's success, usage-error and
-  failure paths. Lookups run against a scripted DNS server on loopback
-  (`tests/slopnet/dnsserver.py`).
-- `make slopnet-unit`: hand-made DNS, netlink and DHCP cases. These include malformed
-  replies and the DHCP client run against a simulated clock and server.
-- `make slopnet-fuzz`: 12,000 generated inputs per parser. The test binary is built
-  with UBSan traps.
+  failure paths, including the `lookup` command line against the scripted DNS server
+  (`tests/sloplibc/dnsserver.py`).
+- `make slopnet-unit`: hand-made netlink and DHCP cases. These include malformed
+  messages and the DHCP client run against a simulated clock and server.
+- `make slopnet-fuzz`: 12,000 generated inputs per parser (netlink, DHCP). The test
+  binary is built with UBSan traps.
+- `make resolv-unit` / `resolv-fuzz`: sloplibc's DNS parser with hand-made replies
+  and 12,000 generated ones, plus the API's argument handling, built with UBSan traps
+  (`resolv-test`).
+- `make resolv-host-test`: `slop_resolve` and `slop_tcp_connect` against the scripted
+  DNS server and TCP servers on loopback, as an ordinary user (see
+  [TESTING.md](TESTING.md)).
 - `make run-test-slopnet` and `make run-test-slopnet-dhcp`: QEMU boots with a virtio
-  card on QEMU user networking, configured statically or by DHCP. See
+  card on QEMU user networking, configured statically or by DHCP. Lookups and TCP
+  connections run as root and again as the test account `sloptest` (uid 1000). See
   [TESTING.md](TESTING.md).

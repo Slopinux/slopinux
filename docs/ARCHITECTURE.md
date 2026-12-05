@@ -181,6 +181,10 @@ has no Clippy target.
   the `slop_exit_flush` hook if stdio has set it (D-015, D-016), then `_exit`.
 - Syscall numbers and kernel structures are defined by Slopinux itself (no UAPI headers),
   in one table per architecture, each with a reference to the kernel documentation.
+- Besides the POSIX-style headers, sloplibc has Slopinux headers for shared services:
+  `slopconfig.h` (the configuration parser, D-049), `slopresolv.h` (name resolution and
+  TCP connect with a time limit, re-entrant, for C callers and Rust through FFI, D-073)
+  and `slopcursor.h` (the bounds-checked reader the network parsers use).
 
 ## 6. Slopinux System Interface (SSI) — draft conventions
 
@@ -276,7 +280,7 @@ Common conventions every component follows. Expanded as components appear.
 /etc/slop/services/available/  unit definitions
 /etc/slop/services/enabled/    boot set (symlinks into available/)
 /etc/slop/slopnet/IFACE.conf   network configuration per interface (D-071, SLOPNET.md)
-/etc/resolv.conf  nameservers, written by slopnet up/dhcp
+/etc/resolv.conf  nameservers, written by slopnet up/dhcp, read by sloplibc's resolver
 /etc/hosts      static names, read before DNS
 /etc/slop/sloplog.conf         journal limits (Stage 6 #7)
 /etc/localtime  the system time zone (TZif), used when TZ is unset (D-016)
@@ -338,7 +342,8 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
 | `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
-| `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite (scripted DNS server on loopback); build the UBSan trap parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
+| `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
+| `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-073) | 9 |
 | `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` | Host tests for the journal forwarder, the newc writer and the QEMU runner (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
 | `make run` / `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
@@ -451,9 +456,14 @@ they contain the booting kernel's modules and are built only by `make run-tests`
   signed packages by default; signature is checked before any file is extracted; paths in archives are validated (no `..`, absolute
   paths or symlink escapes).
 - **Network:** no listening services by default. Any listener needs a security review entry
-  in DECISIONS.md.
+  in DECISIONS.md. Name lookup and outgoing TCP (sloplibc `slopresolv.h`, D-073) work for
+  ordinary users: the resolver reads `/etc/hosts` and `/etc/resolv.conf` only if they are
+  regular files of at most 64 KiB, owned by root or the caller and not group- or
+  world-writable, never blocks opening them, reads no environment variables and keeps
+  no global state; DNS replies need the random ID, the connected source address and port
+  and the repeated question. Changing interfaces, addresses and routes needs root.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
-  from the kernel (`getrandom`). The first increment (Stage 6 #5a) is SHA-256, HMAC and
+  from the kernel (sloplibc's `getrandom` wrapper, the only one, D-073). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Not independently
   reviewed — documented as such.
 - **Testing:** all development and system testing happens inside QEMU, isolated from the host.

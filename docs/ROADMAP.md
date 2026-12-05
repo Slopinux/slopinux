@@ -492,8 +492,9 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 slopnet: interfaces, addresses, routes via netlink, DNS resolver, diagnostics.
 
 On 2026-12-04 the owner asked to start this stage before Stages 6–8 are done. Nothing
-in it depends on users, packages or crypto: slopnet runs as root, like every service
-today, and its files go into the initramfs directly.
+in it depends on users, packages or crypto. Changing the network needs root; name
+lookup and TCP connections are a sloplibc API that works for any user, because Stage 8's
+`spam` needs it (item 9, D-073).
 
 Acceptance criteria (agreed with the owner 2026-12-04, who added DHCP; D-067). Scope:
 IPv4 and IPv6 addresses and routes, a static configuration or an IPv4 address from
@@ -512,6 +513,7 @@ Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 9 #N`.
 | 6 | Boot configuration: a `network` oneshot unit applies `/etc/slop/slopnet/IFACE.conf` (static addresses, gateways, nameservers, or `dhcp`; first written as `/etc/slopnet.conf`, D-071) | done 2026-12-05 (`slopnet up`) |
 | 8 | DHCPv4 client: `slopnet dhcp IFACE` obtains a lease (RFC 2131/2132), applies address, default route and nameservers, renews, rebinds and removes the address when the lease ends | done 2026-12-05 (D-072) |
 | 7 | QEMU network test image and suite | done 2026-12-05 (virtio card from the kernel's modules, D-070; static and DHCP images) |
+| 9 | For Stage 8 (review of PR #67): the resolver and a TCP connect with a time limit as a re-entrant sloplibc API (`slopresolv.h`) used by `slopnet`; resolv.conf and hosts safe to read as an ordinary user; lookups and TCP also tested as a non-root account in QEMU; one `getrandom`; `slopnet up` on the shared configuration parser | done 2026-12-05 (D-073) |
 
 Acceptance criteria:
 

@@ -2710,7 +2710,9 @@ one and mark the old one `Superseded by D-NNN`.
   `method`, `address`, `gateway` and `nameserver` (format in SLOPNET.md). The file
   name gives the interface. `slopnet up` reads and checks every file before it
   changes anything. Run as root, it refuses files not owned by root or writable by
-  others. `slopnet dhcp` without an argument takes the one interface whose file
+  others. Since D-073 the files are parsed by the shared configuration parser
+  (`slopconfig.h`, D-049) with its syntax and limits; slopnet keeps its own keys,
+  the ownership check and the refusal of symlinks. `slopnet dhcp` without an argument takes the one interface whose file
   says `method = dhcp`.
 - **Also:** `slopbox sleep SECONDS` (whole seconds) was added. The DHCP QEMU test
   waits for the lease with it, because Slopsh has no sleep builtin.
@@ -2736,7 +2738,8 @@ one and mark the old one `Superseded by D-NNN`.
     optional random jitter. There is no ARP probe and no DECLINE. INIT-REBOOT is
     not used, so a restart begins with DISCOVER. These are listed as limits in
     SLOPNET.md.
-  - The resolver reads `/etc/hosts` first; any match there means DNS is not asked.
+  - The resolver (in sloplibc since D-073) reads `/etc/hosts` first; any match there
+    means DNS is not asked.
     Each UDP query uses its own connected socket and a random ID from `getrandom`,
     and the reply must repeat the question. The kernel then drops datagrams from
     other sources, and a spoofed reply must also guess the ID and port. UDP replies
@@ -2744,3 +2747,56 @@ one and mark the old one `Superseded by D-NNN`.
 - **Why:** pure state machines and parsers are what the fuzz and unit tests can
   reach (D-068). What is left out is not needed on QEMU's network or a simple
   home network; it is listed so that it is not mistaken for support.
+
+## D-073 — The resolver and TCP connect become a sloplibc API for SPAM
+
+- **Date:** 2026-12-05 · **Status:** implemented (review of PR #67, for Stage 8).
+- **Problem:** Stage 8 is SPAM (D-064), the first component besides slopnet that uses
+  the network, and its first Rust component calls the C sloplibc through FFI (D-065).
+  The resolver lived inside `slopnet` (`resolv.c`, `dns.c`, `cursor.c`), used static
+  buffers, and only `slopnet` could call it. `spam install` runs as an ordinary user.
+  The review also found two `getrandom` wrappers (sloplibc and slopcrypto) and
+  slopnet's own `key = value` parser next to the shared one (D-049).
+- **Choices:**
+  - `sloplibc/include/slopresolv.h` declares `slop_resolve`, `slop_resolve_text`,
+    `slop_resolv_conf_read`, `slop_tcp_connect` and `slop_tcp_connect_addrs`
+    (SLOPNET.md lists them). The functions are re-entrant: no static or global
+    state, every buffer comes from the caller (a 64 KiB `struct
+    slop_resolve_buffer` holds the largest TCP reply), nothing is allocated. A
+    `timeout_ms` argument bounds a whole lookup. The status tells found, no such
+    name, no data, server failure (an error reply or a malformed one), no reply, no
+    nameservers, bad name and local error (with an errno) apart, each with a fixed
+    text. `slopnet lookup`, `ping`, `connect` and `check` call these functions;
+    there is one resolver.
+  - `slop_tcp_connect` resolves both families and tries each address in the
+    resolver's order (hosts-file order, or IPv4 before IPv6 from DNS). Each attempt
+    gets an equal share of the time that is left, so a silent first address cannot
+    use the whole limit. It returns a plain blocking, close-on-exec socket, or a
+    negative errno, so that a later TLS layer can wrap it; TLS is not part of this.
+  - The DNS parser (`sloplibc/src/dns.c`, internal header) and the bounds-checked
+    cursor move into sloplibc; the cursor becomes public (`slopcursor.h`,
+    `slop_cur_*`) because slopnet's netlink and DHCP parsers still use it. The DNS
+    hand-made cases and fuzzing move from `slopnet-parser-test` to `resolv-test`
+    (`make resolv-unit`, `resolv-fuzz`); the scripted DNS server and its cases move to
+    `tests/sloplibc/` (`make resolv-host-test`), which also tests the time limit, file
+    refusals and TCP connect. All run in `make check`.
+  - **Safe for an ordinary user.** The hosts file and resolv.conf are read only if
+    they are regular files of at most 64 KiB, owned by root or the effective user,
+    and not writable by group or others; otherwise the lookup ends with a local
+    error (EINVAL, EFBIG, EACCES). Opening uses `O_NONBLOCK`, so a FIFO cannot hang
+    the caller. No environment variable (`RES_OPTIONS`, `HOSTALIASES`, ...) is read.
+    The QEMU suites run lookups and TCP connections as root and again as the Stage 6
+    test account `sloptest` (a `usercheck` unit with `user = sloptest`), and check
+    that the account cannot change addresses.
+  - **One `getrandom`.** sloplibc's `getrandom` (sys/random.h) is the only syscall
+    wrapper. slopcrypto's `slop_getrandom` keeps its contract (fill the whole buffer,
+    0 or -1) as a loop over it; libc-test tests the wrapper, slopcrypto-test the loop.
+  - `slopnet up` parses its files with `slop_config_parse_buffer` after reading them
+    with its own ownership and symlink checks (D-071).
+  - `EFBIG` joins sloplibc's errno list (D-062) for the over-large file.
+- **Why:** one resolver with one set of tests; an interface a Rust caller can use
+  through FFI without global state; the checks that matter once the caller is not
+  root.
+- **Consequences:** the resolver keeps its limits (D-072): no search domains, cache,
+  EDNS or DNSSEC. A hosts file over 64 KiB is refused rather than read in part.
+  Addresses from DNS stay IPv4-first; an RFC 6724 ordering is not implemented.
