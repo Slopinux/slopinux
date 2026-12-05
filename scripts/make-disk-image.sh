@@ -12,6 +12,12 @@
 # The device node and ownership are created inside fakeroot, so the build needs no
 # root; mke2fs copies that metadata into the image. UUID, hash seed and mtimes are
 # fixed, so two builds are byte-identical (D-046).
+#
+# The tree image is a real root and gets the ext4 journal, so an unclean power-off is
+# repaired by the kernel's journal replay at mount (Slopinux has no fsck), and
+# errors=remount-ro as its default error behaviour. The probe image powers off cleanly
+# after a sync and keeps no journal (D-NEW-E1). The journal superblock takes the fixed
+# filesystem UUID and E2FSPROGS_FAKE_TIME, so the journaled image stays reproducible.
 set -eu
 
 # A direct invocation must produce the same image as the Makefile target.
@@ -109,6 +115,12 @@ fi
 # Fixed mtimes and modes; ownership is applied inside fakeroot below.
 find "$rootfs" -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
 
+if [ "$mode" = probe ]; then
+    fs_options="-O ^has_journal"
+else
+    fs_options="-O has_journal -e remount-ro"
+fi
+
 rm -f "$image"
 truncate -s "$image_size" "$image"
 
@@ -119,6 +131,7 @@ E2FSPROGS_FAKE_TIME="${SOURCE_DATE_EPOCH}" fakeroot sh -c '
     set -eu
     rootfs=$1
     image=$2
+    fs_options=$3
     mkdir -p "$rootfs/dev"
     if [ ! -e "$rootfs/dev/console" ]; then
         mknod "$rootfs/dev/console" c 5 1
@@ -134,10 +147,11 @@ E2FSPROGS_FAKE_TIME="${SOURCE_DATE_EPOCH}" fakeroot sh -c '
     if [ -e "$rootfs/bin/passwd" ]; then
         chmod 4755 "$rootfs/bin/passwd"
     fi
-    mke2fs -q -F -t ext4 -b 4096 -I 256 -O ^has_journal \
+    # shellcheck disable=SC2086
+    mke2fs -q -F -t ext4 -b 4096 -I 256 $fs_options \
         -U 11111111-2222-3333-4444-555555555555 \
         -E root_owner=0:0,hash_seed=11111111-2222-3333-4444-555555555555 \
         -d "$rootfs" "$image"
-' sh "$rootfs" "$image"
+' sh "$rootfs" "$image" "$fs_options"
 
 echo "make-disk-image: built $image (ext4, virtio, Stage 6, $mode mode)"

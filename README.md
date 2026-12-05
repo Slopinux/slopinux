@@ -59,9 +59,11 @@ make run-test-slopsh     # run the Stage 5 acceptance session against make run
 make run-test-slopinit   # boot slopinit, test services, journal, utilities and shell
 make run-tests   # every QEMU suite (slophello, libc and its UBSan build, slopinit
                  # poweroff/reboot/signals/no journal, the Slopsh console, console
-                 # login, the #1 disk probe and the two-boot Stage 6 root)
+                 # login, the #1 disk probe, the two-boot Stage 6 root and the
+                 # unclean power-off suite)
 make stage6-root-image    # the real ext4 root image
 make run-test-stage6-system  # two-boot user/journal persistence suite
+make run-test-stage6-crash   # kill the VM mid-write, boot again (ext4 journal replay)
 make run-test    # Stage 1 slophello regression boot
 make run-slophello       # interactive Stage 1 image
 make clean

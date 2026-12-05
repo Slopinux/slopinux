@@ -31,7 +31,11 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
   `config/slop/services-stage6` and `config/slop/stage6-overlay`; the #1 probe remains a
   smaller disk-path regression. `make run-test-stage6-system` boots that image twice:
   boot 1 creates a user and a journal record, boot 2 logs the user in and reads the
-  record after the reboot.
+  record after the reboot. The root image has the ext4 journal and
+  `errors=remount-ro` as its default error behaviour; the kernel replays the journal
+  when it mounts `/` after an unclean power-off (Slopinux has no `fsck`), and
+  `make run-test-stage6-crash` kills the VM mid-write three times to check it
+  (D-NEW-E1). The #1 probe image has no journal.
 - **Stages 7–9:** system tests use the Stage 6 disk root; the shell and Stage 1–5
   regression suites keep their initramfs images.
 - **Stage 10:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —
@@ -300,7 +304,8 @@ getty and the alice `userdemo` service), `/etc/slop/sloplog.conf`, `/var/log/slo
 `/var/lib/slop`, `/home/alice` and `/root`. Boot 1 adds bob and his home through
 `slopuser`; the image itself contains only fixed fixture accounts and is reproducible.
 The test-only `/bin/stage6-journal-record` writes a managed record for the two-boot
-suite and is not part of a production layout.
+suite, and the test-only `/bin/stage6-crash-writer` appends fsynced records for the
+unclean power-off suite; neither is part of a production layout.
 
 ## 8. Build system
 
@@ -346,8 +351,10 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
 | `make stage6-disk-test` / `stage6-disk-image` / `run-test-stage6-disk` | Build/audit the ext4 persistence probe, build its image and boot it twice | 6 |
 | `make stage6-journal-record` | Build/audit the test-only managed-record writer used by the two-boot suite | 6 |
-| `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image with fixed UUID/hash seed and mtimes | 6 |
+| `make stage6-crash-writer` | Build/audit the test-only fsync writer/verifier used by the unclean power-off suite | 6 |
+| `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |
+| `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
 | `make image` | Bootable disk image | 10 |
 | `make iso` | Bootable ISO | 10 |
 | `make clean` | Remove `build/` | 0 |
@@ -371,7 +378,8 @@ compares every runtime/test binary, both Stage 6 disk images and all ten initram
 archives byte for byte (the console-login archive included). Stage 6 #5b adds `getty`,
 `login`, the setuid `passwd`, `passwd-test`, `slopuser-auth-test` and
 `login-initramfs.cpio` to those comparisons; #9 adds `stage6-journal-record`,
-`stage6-root.img` and the #1 probe image.
+`stage6-root.img` and the #1 probe image; #64 adds `stage6-crash-writer` (the root
+image now carries the ext4 journal and stays byte-identical).
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.

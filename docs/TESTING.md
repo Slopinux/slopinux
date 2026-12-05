@@ -308,13 +308,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   rebuilt with the UBSan binaries; the same 33 checks must pass across both boots
   (D-056).
 - `make run-test-stage6-disk` (part of `run-tests`) — builds the Stage 6 #1 ext4 image
-  with a fixed UUID and hash seed, boots it twice on virtio with `root=/dev/vda`, and
+  (no journal: it only writes one marker and syncs before a clean power-off) with a
+  fixed UUID and hash seed, boots it twice on virtio with `root=/dev/vda`, and
   requires the marker written in boot 1 to be read back in boot 2 with no kernel panic
   (D-046). `repro-check` compares the image and probe byte for byte.
 - `make stage6-root-image` (built by `run-test-stage6-system` and `repro-check`) — builds
-  the real 256 MiB Stage 6 ext4 root: slopinit, slopuser, getty/login, sloplogd,
+  the real 256 MiB Stage 6 ext4 root, with the ext4 journal and `errors=remount-ro`
+  (D-NEW-E1): slopinit, slopuser, getty/login, sloplogd,
   Slopbox/Slopsh, the root/alice fixtures from `config/slop/stage6-overlay`, the
-  `services-stage6` units and the test-only `stage6-journal-record` writer. It uses a
+  `services-stage6` units and the test-only `stage6-journal-record` and
+  `stage6-crash-writer` programs. It uses a
   fixed UUID/hash seed, mode/ownership fixes inside fakeroot and `SOURCE_DATE_EPOCH=0`;
   two clean builds are byte-identical.
 - `make run-test-stage6-system` (part of `run-tests`) — copies the root image, boots it
@@ -329,20 +332,37 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slopuser passwd bob`: root, alice and bob must all carry `$pbkdf2-sha256$600000$`. It requires QEMU exit 0 and no `Kernel panic`
   on both boots; the report records the base image SHA-256, checks, failures and both
   serial logs (D-054).
+- `make run-test-stage6-crash` (part of `run-tests`) — unclean power-off on the real
+  root (`scripts/tests/stage6-crash-test.py`, D-NEW-E1). It reads the image's ext4
+  superblock (journal present, error behaviour `remount-ro`), copies the image and boots
+  the copy four times. Each boot must reach the login prompt; root logs in and `dmesg`
+  must show `/dev/vda` mounted read-write, after a kill also `recovery complete` (the
+  journal replay), and no ext4 error, "unchecked fs", "fs with errors", read-only
+  remount or root-mount failure line; `/` must be writable, `stage6-crash-writer verify`
+  must accept every earlier cycle's log and state file and find at least the number of
+  records the writer had acknowledged before the kill, and `sloplogd` must accept a
+  record that `sloplog` returns. Boots 1-3 then start `stage6-crash-writer write`
+  (64-byte records, fsync every 16, a temporary state file renamed into place and the
+  directory fsynced, then a `durable N` line) and SIGKILL QEMU at a fixed pattern:
+  after 1, 4 and 12 `durable` lines plus 0, 0.5 and 1.5 s. The writer must still be
+  running at the kill. Boot 4 also logs in as alice and must power off cleanly. The
+  exact cut point varies with timing; what the suite does does not. The same scenario
+  against an image built without the journal is recorded in D-NEW-E1.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (the seventeen above: `run-test`,
+- `make run-tests` — runs every QEMU suite (the eighteen above: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
-  `run-test-login`, `run-test-stage6-disk`, `run-test-stage6-system`, `run-test-rust`
+  `run-test-login`, `run-test-stage6-disk`, `run-test-stage6-system`,
+  `run-test-stage6-crash`, `run-test-rust`
   `run-test-spam-unit` and the three UBSan images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-NEW-E2)
 
 - Every QEMU invocation (`scripts/run-qemu.sh` in run and test mode, and the suites
-  that start QEMU themselves: `disk-persistence-test.sh` and
-  `stage6-system-test.py`) takes its accelerator from `scripts/qemu-accel.sh`: `kvm` when
+  that start QEMU themselves: `disk-persistence-test.sh`, `stage6-system-test.py` and
+  `stage6-crash-test.py`) takes its accelerator from `scripts/qemu-accel.sh`: `kvm` when
   `/dev/kvm` is a character device the current user can read and write, `tcg`
   otherwise, passed as `-accel kvm|tcg`. QEMU is never asked to fall back by itself, so a
   host without KVM gets no KVM warning in the serial log. `QEMU_ACCEL=tcg` forces TCG
@@ -375,7 +395,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `-sigterm` 27, `-sigint` 25, `-ubsan` 27 and `run-test-slopsh` 25 → 120;
   `run-test-login` 84 → 360; `run-test-login-ubsan` 128 → 540;
   `run-test-stage6-system` 66 and `-ubsan` 73 for two boots (about 37 s a boot, the
-  deadline is per boot) → 150. On a KVM host every suite is faster; the deadlines only
+  deadline is per boot) → 150; `run-test-stage6-crash` 351 s for four boots on a busy
+  machine (71-77 s when idle), about 88 s a boot at worst, per boot → 360. On a KVM host every suite is faster; the deadlines only
   bound how long a hang takes to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
   above show the suites run in minutes with it, so no image uses a lower count.
