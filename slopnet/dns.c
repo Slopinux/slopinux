@@ -256,9 +256,9 @@ static int scan_answers(const uint8_t *msg, size_t len, size_t start, unsigned i
     return found_cname;
 }
 
-enum dns_status dns_parse_reply(const uint8_t *msg, size_t len, uint16_t id,
-                                const uint8_t *qname, uint16_t qtype,
-                                struct dns_answer *answer)
+static enum dns_status parse_reply(const uint8_t *msg, size_t len, uint16_t id,
+                                   const uint8_t *qname, uint16_t qtype,
+                                   struct dns_answer *answer)
 {
     static uint8_t name[DNS_MAX_WIRE];
     static uint8_t next[DNS_MAX_WIRE];
@@ -332,4 +332,16 @@ enum dns_status dns_parse_reply(const uint8_t *msg, size_t len, uint16_t id,
         answer->cnames++;
         memcpy(answer->canon, next, wire_len(next));
     }
+}
+
+enum dns_status dns_parse_reply(const uint8_t *msg, size_t len, uint16_t id,
+                                const uint8_t *qname, uint16_t qtype,
+                                struct dns_answer *answer)
+{
+    enum dns_status st = parse_reply(msg, len, id, qname, qtype, answer);
+
+    /* Addresses seen before a reply turned out bad are never handed out. */
+    if (st != DNS_ANSWER)
+        answer->count = 0;
+    return st;
 }

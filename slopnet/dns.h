@@ -64,7 +64,10 @@ size_t dns_build_query(uint8_t *buf, size_t size, uint16_t id, const uint8_t *qn
  */
 int dns_read_name(const uint8_t *msg, size_t len, size_t *pos, uint8_t *out);
 
-/* Check that msg answers the query (id, qname, qtype) and collect its addresses. */
+/*
+ * Check that msg answers the query (id, qname, qtype) and collect its addresses.
+ * answer->count is above 0 exactly when the result is DNS_ANSWER.
+ */
 enum dns_status dns_parse_reply(const uint8_t *msg, size_t len, uint16_t id,
                                 const uint8_t *qname, uint16_t qtype,
                                 struct dns_answer *answer);
