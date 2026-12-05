@@ -437,8 +437,12 @@ not compared: they contain the booting kernel's modules and are built only by
   binary (D-045, D-048): it checks the real uid, re-authenticates non-root users, refuses
   symlinked/hard-linked or group/world-writable shadow files, writes a temporary file in
   `/etc` with mode 0600, `fsync`s and renames it, drops privileges and runs no external
-  command. The console `getty` unit (`console = interactive`) hands its controlling
-  terminal to `/bin/getty`; `login` constructs the user environment from scratch and
+  command. It reads every password before taking `/etc/.slopuser.lock` and re-checks the
+  account and stored hash under it; after the last prompt (and from reading the old
+  password until a wrong one's two-second delay ends) its real and saved uid are 0 and
+  terminal signals are blocked, so the caller cannot stop or kill it (D-NEW-D2). The
+  console `getty` unit (`console = interactive`) hands its controlling terminal to
+  `/bin/getty`; `login` constructs the user environment from scratch and
   never execs the shell while still root. Neither getty nor login is setuid. Login and
   `slopuser` never become setuid. Passwords are read with `read(2)`, never through
   stdio; `login`, `passwd` and `slopuser` wipe every plaintext copy, derived key and its
@@ -464,9 +468,14 @@ not compared: they contain the booting kernel's modules and are built only by
   (`id`, `whoami`) read without it. `slopuser` and `passwd` are the only supported
   writers: every new file is checked with the readers' parser before it is published
   (temporary file in `/etc`, `fsync`, `rename`, `fsync` of `/etc`), so they never publish
-  a file the readers reject. `slopuser check` reports every problem as
-  `FILE:LINE: REASON` (exit status 1), slopinit names the line when a unit's
-  `user`/`group` cannot be resolved, and `login` journals it while the console only says
+  a file the readers reject. An edit waits at most 10 s for the lock and defers
+  SIGINT/SIGTERM and job-control signals while it holds it; it first finishes an
+  interrupted multi-file change (the intent record `/etc/.slopuser.intent`, written
+  after all new files are staged and before the first rename) and removes stale
+  `NAME.tmp.PID.RANDOM` files; `slopuser repair` does only that (D-NEW-D2).
+  `slopuser check` reports every problem as `FILE:LINE: REASON` (exit status 1),
+  including a pending intent record or a leftover temporary file, slopinit names the
+  line when a unit's `user`/`group` cannot be resolved, and `login` journals it while the console only says
   `Login incorrect`.
 - **Recovering a broken account database:** add the word `slop.rescue` to the kernel
   command line (QEMU: `-append "... slop.rescue"`; a boot loader: edit the entry for one

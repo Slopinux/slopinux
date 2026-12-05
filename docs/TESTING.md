@@ -181,21 +181,35 @@ never end up in a runtime image, and the ELF audit enforces that.
   uid/gid 0), root/primary-gid/group-gid-0 deletion refusal, a held-`flock`
   contention case, exact 4 KiB and over-long database lines, and missing-user
   `passwd`/lock/unlock failures on a scratch `/etc` under `build/`. The test build's
-  `SLOPUSER_TEST_FAIL_WRITE=N` hook fails the Nth database write with `ENOSPC` once,
-  so the suite can check that add and delete restore every already-replaced file;
-  the production binary must refuse a non-root caller with the exact diagnostic.
-  Report in `build/reports/slopuser-*.txt`, rollback limits in D-051 (#3).
+  `SLOPUSER_TEST_FAIL_WRITE=N` hook fails the Nth staged write with `ENOSPC` once,
+  so the suite can check that a failed add or delete changes nothing and leaves no
+  file; the production binary must refuse a non-root caller with the exact diagnostic.
+  Since D-NEW-D2 it also checks the 10 s lock wait limit (`SLOPUSER_TEST_LOCK_WAIT`),
+  that `slopuser passwd` prompts before locking, the removal of stale temporary files
+  (exact names, regular files only), SIGTERM deferred until a change is complete, and
+  `add`/`del` killed at every step (`SLOPUSER_TEST_KILL_AT=staged:FILE|renamed:FILE`):
+  the files parse, the account is absent or complete, `check` reports the interrupted
+  edit and the next edit or `slopuser repair` finishes or discards it.
+  Report in `build/reports/slopuser-*.txt` (#3).
 - `make slopuser-auth-test-run` (part of `make check`) — the D-045 hash format against
   fixed PBKDF2 vectors, malformed iteration/salt/digest fields, the `!`/`*` lock
   convention, a hash round trip with a maximum-length password and the CR/LF/over-long
-  line reader. Report in `build/reports/slopuser-auth-*.txt` (#5b).
+  line reader; the output buffers wiped after failed reads and hashes, and an `objdump`
+  check that every function holding a password or derived key in `login`, `passwd`,
+  `slopuser` and their UBSan builds still calls `slop_wipe` (D-NEW-D1). Report in
+  `build/reports/slopuser-auth-*.txt` (#5b).
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
   production binary's setuid refusal, wrong and correct old passwords, old-password
   revocation after a change, cross-user refusal, root changing another account, a
   locked account, symlinked/hard-linked/writable/unreadable/corrupt shadow files, mode
   0600 and no temporary file, injected `setgroups`/`setgid`/`setuid` failures, and a
   change with stdout, stderr or both closed that must not write into the lock file
-  (D-059).
+  (D-059); that no prompt holds the lock, the lock wait limit, the stored hash
+  re-checked under the lock, the two-second delay after a wrong old password (measured
+  against a right one, not cut short by SIGHUP), and stale-temporary-file removal
+  and SIGTERM deferral (D-NEW-D2). The shadow-ownership check needs a group other
+  than the test user's primary one: a supplementary group, or root; without one the
+  suite fails and says so.
   Report in `build/reports/passwd-*.txt` (#5b).
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
