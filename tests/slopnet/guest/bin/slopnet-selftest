@@ -4,8 +4,9 @@
 # applied /etc/slop/slopnet/eth0.conf on QEMU user networking (slirp). The host test
 # runner listens on 127.0.0.1:PORT, which the guest reaches as 10.0.2.2:PORT; PORT
 # comes from slopnet.port=PORT on the kernel command line. The runner's scripted DNS
-# server (tests/slopnet/dnsserver.py) is 10.0.2.2:DNSPORT from slopnet.dns=DNSPORT.
-# No check needs internet.
+# server (tests/sloplibc/dnsserver.py) is 10.0.2.2:DNSPORT from slopnet.dns=DNSPORT.
+# The lookup and TCP checks are repeated as the ordinary user sloptest by the
+# `usercheck` unit (slopnet-usercheck, D-073). No check needs internet.
 
 failures=0
 port=
@@ -186,6 +187,34 @@ has "lookup through /etc/hosts" "hostserver.test inet 10.0.2.2" slopnet lookup h
 has "TCP to the host by its /etc/hosts name" "slopnet-host-ok" \
     slopnet connect hostserver.test "$port"
 expect 0 "ping the host by its /etc/hosts name" slopnet ping -c 1 -W 2 hostserver.test
+
+# The same as the ordinary user sloptest: the `usercheck` unit (slopnet-usercheck)
+# writes /tmp/usercheck.log and then /tmp/usercheck.done. Wait for it before the
+# route and link changes below.
+waited=0
+while [ "$waited" -lt 90 ] && [ ! -e /tmp/usercheck.done ]; do
+    slopbox sleep 1
+    waited=$((waited + 1))
+done
+if [ -e /tmp/usercheck.done ]; then
+    pass "the unprivileged checks finished"
+    while read -r line; do
+        case $line in
+            "PASS: "*) pass "${line#PASS: }" ;;
+            "FAIL: "*) fail "${line#FAIL: }" ;;
+            failures=*) ;;
+            *) printf 'slopnet-usercheck: %s\n' "$line" ;;
+        esac
+    done </tmp/usercheck.log
+    if grep -F -q "PASS: running as uid 1000" /tmp/usercheck.log; then
+        pass "the unprivileged checks ran as uid 1000"
+    else
+        fail "the unprivileged checks ran as uid 1000"
+    fi
+else
+    fail "the unprivileged checks finished within 90 s"
+    cat /tmp/usercheck.log
+fi
 
 # Route, address and link changes (static image only).
 if [ "$mode" = static ]; then

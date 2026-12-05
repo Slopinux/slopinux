@@ -1,0 +1,76 @@
+#!/bin/slopsh
+# slopsh-version: 1
+# The unprivileged half of the slopnet QEMU test (D-073): the `usercheck` unit runs this
+# as the Stage 6 test account sloptest (uid 1000), not root. Name lookup and TCP
+# connections must work for an ordinary user, because Stage 8's `spam install` runs as
+# one; changing the network must not. Results go to /tmp/usercheck.log, then
+# /tmp/usercheck.done is created; slopnet-selftest (root) reads both and reports them.
+
+log=/tmp/usercheck.log
+failures=0
+port=
+dnsport=
+
+pass() {
+    printf 'PASS: %s\n' "$1" >>"$log"
+}
+
+fail() {
+    printf 'FAIL: %s\n' "$1" >>"$log"
+    cat /tmp/usercheck.out /tmp/usercheck.err >>"$log"
+    failures=$((failures + 1))
+}
+
+# has NAME LINE COMMAND...: COMMAND succeeds and prints LINE as a whole line.
+has() {
+    name=$1
+    line=$2
+    shift 2
+    found=no
+    if "$@" >/tmp/usercheck.out 2>/tmp/usercheck.err; then
+        while read -r seen; do
+            if [ "$seen" = "$line" ]; then
+                found=yes
+            fi
+        done </tmp/usercheck.out
+    fi
+    if [ "$found" = yes ]; then pass "$name"; else fail "$name"; fi
+}
+
+: >"$log"
+cmdline=$(cat /proc/cmdline)
+port=${cmdline#*slopnet.port=}
+port=${port%% *}
+dnsport=${cmdline#*slopnet.dns=}
+dnsport=${dnsport%% *}
+
+has "running as uid 1000" "1000" id -u
+# Wait up to 60 s for eth0's address (the DHCP image gets it from a lease).
+waited=0
+while [ "$waited" -lt 60 ]; do
+    if slopnet addr show eth0 2>/dev/null | grep -F -q 'eth0 inet 10.0.2.15/24'; then
+        break
+    fi
+    slopbox sleep 1
+    waited=$((waited + 1))
+done
+# A resolv.conf the user owns, mode 0644 (umask 022): the resolver accepts it.
+printf 'nameserver 10.0.2.2\noptions timeout:2 attempts:2\n' >/tmp/usercheck-resolv.conf
+has "lookup through the test DNS server as sloptest" "a.test inet 192.0.2.1" \
+    slopnet lookup -c /tmp/usercheck-resolv.conf -p "$dnsport" a.test
+has "AAAA lookup as sloptest" "a.test inet6 2001:db8::1" \
+    slopnet lookup -c /tmp/usercheck-resolv.conf -p "$dnsport" a.test
+has "lookup through /etc/hosts as sloptest" "hostserver.test inet 10.0.2.2" \
+    slopnet lookup hostserver.test
+has "TCP to the host server as sloptest" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
+has "TCP to the host by name as sloptest" "slopnet-host-ok" \
+    slopnet connect hostserver.test "$port"
+if slopnet addr add 10.0.2.17/24 dev eth0 >/tmp/usercheck.out 2>/tmp/usercheck.err; then
+    fail "sloptest cannot add an address"
+elif grep -F -q 'Operation not permitted' /tmp/usercheck.err; then
+    pass "sloptest cannot add an address"
+else
+    fail "sloptest cannot add an address (wrong error)"
+fi
+printf 'failures=%s\n' "$failures" >>"$log"
+: >/tmp/usercheck.done
