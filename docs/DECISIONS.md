@@ -1910,7 +1910,8 @@ one and mark the old one `Superseded by D-NNN`.
     reaches `running` only after it sends `READY=1`. PID 1 creates a per-unit Unix stream
     socket at `/run/slop/notify/<name>.sock`, mode 0600, owned by the unit's uid/gid, and
     passes the path as `NOTIFY_SOCKET`. `ready_timeout` defaults to 30 s and `0` disables
-    the deadline (consistent with `start_timeout = 0`). Any other line in the message is
+    the deadline (consistent with `start_timeout = 0`). *(Amended by D-061: `0` is now
+    rejected and a pending SIGTERM/SIGINT ends any start wait.)* Any other line in the message is
     ignored; the unit is ready when a line is exactly `READY=1` (a trailing `\r` is
     accepted).
   - **Socket directory.** `/run/slop/notify` is root-owned mode 0711 rather than 0700.
@@ -2325,6 +2326,9 @@ one and mark the old one `Superseded by D-NNN`.
   reviewer should re-check the same checklist and the setuid image path. The existing
   host suite, its UBSan build, `run-test-login`, `run-test-login-ubsan` and
   `run-test-stage6-system-ubsan` are the behavioural evidence.
+- **Superseded in part by D-059:** the update below names no reviewer, so it does not
+  count as the independent review; D-059 records an attributed review and a defect this
+  one missed.
 - **Update 2026-12-05 — independent review completed: POSITIVE.** An independent
   reviewer examined the setuid path, found two blocking defects (shadow ownership could
   become caller-group-owned; a predictable temp could be left on fatal signals), and the
@@ -2387,3 +2391,81 @@ one and mark the old one `Superseded by D-NNN`.
   `build/reports/journal-fuzz-20261205T022755Z-2467646.txt`; the three binaries pass the
   ELF audit and join `repro-check`, which PASSed with report
   `build/reports/repro-20261205T022856Z-2478131.txt`.
+
+## D-059 — The `passwd` review record: attribution and the standard-descriptor defect
+
+- **Date:** 2026-12-05 · **Status:** accepted; supersedes the "independent review
+  completed: POSITIVE" update of D-057.
+- **Problem:** D-057 is titled "self-review only", and its later update says an
+  independent review found `passwd` POSITIVE. The update names no reviewer and links no
+  review, so it cannot be checked. A review of #66 by a separate agent (Claude Opus 5.5,
+  working for the co-owner ZBager) then found a defect that review missed: `passwd` did
+  not make sure fds 0–2 were open. A caller that closes stdout/stderr before exec makes
+  the lock file `/etc/.slopuser.lock` take fd 1 or 2, and the password prompts and
+  diagnostics are then written into that root-owned file. No route to corrupting the
+  shadow file was found (nothing writes to fd 0–2 while the temporary file is open), but
+  this is the first check a setuid program must make.
+- **Choice:**
+  1. `passwd` fills every closed fd 0–2 with `/dev/null` (`O_RDWR | O_NOFOLLOW`) before
+     anything else and exits 1 if it cannot. `passwd-test` closes stderr, stdout and
+     both; it failed three checks before the fix and passes after it, in the regular and
+     UBSan test builds.
+  2. The unattributed D-057 update does **not** count as the independent review that
+     D-048 and Stage 6 criterion 8 require. A review counts when the reviewer
+     (person or agent/model and session owner) is named and the findings are recorded.
+  3. This entry records an attributed independent review: Claude Opus 5.5 (ZBager's
+     session, 2026-12-05) read `slopuser/passwd.c`, `slopuser/auth.c`, and the
+     `db_write_atomic`/`db_lock` paths of `slopuser/db.c`. Findings: the descriptor
+     defect above (fixed); no other privilege escalation found in the code read. The
+     review did not cover the rest of `db.c`, the libc identity parser or the image
+     installation path. The D-057 residuals stand (lock hold, no delay after a wrong old
+     password, password copies not wiped, SIGKILL temp file).
+- **Why:** a review nobody can identify can't be checked or repeated. Recording who
+  looked at what, and what they did not look at, lets the owners decide whether the gate
+  is met.
+- **Consequences:** whether this partial review closes criterion 8's independent-review
+  item is the owners' decision. Until they accept it, STATUS lists the item as open.
+
+## D-060 — PBKDF2 precomputes the HMAC key state; slopcrypto wipes secrets
+
+- **Date:** 2026-12-05 · **Status:** accepted.
+- **Problem:** `slop_pbkdf2_sha256` called `slop_hmac_sha256(password, …)` for each of
+  the 600,000 rounds, redoing the ipad/opad key setup each time (four SHA-256
+  compressions per round instead of two, and a password over 64 bytes hashed again every
+  round). That makes every login slower for the defender and costs an attacker nothing.
+  The PBKDF2 vectors were not from an official source (AGENTS.md §8a), and key material
+  stayed on the stack.
+- **Choice:** an internal `slop_hmac_sha256_key` holds the SHA-256 states after the key
+  XOR ipad/opad blocks (`slopcrypto/src/hmac.h`); PBKDF2 builds it once and copies it
+  per round. New public `slop_wipe()` zeroes through volatile stores; HMAC and PBKDF2
+  wipe their key blocks, states and intermediates. `slopcrypto-test` adds the RFC 7914
+  §11 PBKDF2-HMAC-SHA256 vectors (`passwd`/`salt` c=1 and `Password`/`NaCl` c=80000,
+  dkLen=64) and a wipe test.
+- **Why:** same output (all vectors unchanged), half the work: 600,000 iterations went
+  from 0.41 s to 0.23 s on the x86_64 host.
+- **Consequences:** the hash format and stored hashes are unchanged.
+
+## D-061 — A shutdown request interrupts a start wait; `ready_timeout` must be at least 1 s
+
+- **Date:** 2026-12-05 · **Status:** accepted; amends D-052 (`ready_timeout = 0`).
+- **Problem:** PID 1 starts `notify` and `oneshot` units synchronously and reads its
+  signalfd only in the main loop. While it waits, it serves neither `slopctl` nor
+  SIGTERM/SIGINT. D-052 let `ready_timeout = 0` mean "no deadline", so a notify unit
+  that never sent `READY=1` blocked poweroff, reboot and `slopctl` forever. With any
+  timeout, a shutdown still waited the timeout out (up to 3600 s).
+- **Choice:**
+  1. Both start waits check `sigpending()` (new in sloplibc). If SIGTERM or SIGINT is
+     pending, the starting unit is killed (SIGKILL to its process group), reaped for up
+     to 2 s, marked failed and not restarted. The wait returns, and the main loop then
+     reads the signal and shuts down.
+  2. `ready_timeout` must be 1–3600 s; `0` is a configuration error.
+     `start_timeout = 0` (oneshot, pre-existing) keeps its meaning. Rule 1 now prevents
+     it from blocking a shutdown.
+- **Why:** a shutdown must always work. A fully asynchronous start would also keep
+  `slopctl` responsive, but it changes the whole start path. This fix is small and
+  closes the unbounded case.
+- **Consequences:** `slopctl` is still not served during a start wait (bounded by the
+  unit's timeout, except `start_timeout = 0`). `slopctl poweroff/reboot` sent during a
+  wait still queues behind it; SIGTERM/SIGINT do not. The SIGTERM QEMU suite now sends
+  SIGTERM while PID 1 waits for `notify-hang` (`ready_timeout = 3600`). It failed before
+  the fix (QEMU did not exit within 150 s) and passes after it.

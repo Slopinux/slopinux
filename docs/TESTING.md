@@ -163,7 +163,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   production binary's setuid refusal, wrong and correct old passwords, old-password
   revocation after a change, cross-user refusal, root changing another account, a
   locked account, symlinked/hard-linked/writable/unreadable/corrupt shadow files, mode
-  0600 and no temporary file, and injected `setgroups`/`setgid`/`setuid` failures.
+  0600 and no temporary file, injected `setgroups`/`setgid`/`setuid` failures, and a
+  change with stdout, stderr or both closed that must not write into the lock file
+  (D-059).
   Report in `build/reports/passwd-*.txt` (#5b).
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
@@ -179,8 +181,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `build/reports/login-initramfs-*.txt` (#5b).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
   PBKDF2-HMAC-SHA256 vectors (FIPS 180-4 SHA-256, RFC 4231 HMAC including the official
-  case 4 message, RFC 6070-derived PBKDF2 with c=1/2/4096 and the empty-salt path), the
-  embedded-NUL and error paths, `getrandom` and constant-time comparison, in the normal
+  case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 c=1 and c=80000 with dkLen=64, hashlib-computed
+  PBKDF2 with c=1/2/4096 and the empty-salt path), the embedded-NUL and error paths,
+  `slop_wipe`, `getrandom` and constant-time comparison, in the normal
   and UBSan-trap builds; both binaries pass the ELF audit. Report in
   `build/reports/slopcrypto-*.txt` (D-045).
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
@@ -221,7 +224,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   user/group units fail) and poweroff checks, plus the Slopsh `-c`, kernel shebang and
   text pipeline tests against real Slopbox commands.
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
-  `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending; `scripts/run-qemu.sh`
+  `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending. In the SIGTERM boot the
+  selftest first leaves PID 1 waiting for `notify-hang` (`ready_timeout = 3600`), so the
+  poweroff must interrupt a start wait (D-061); `scripts/run-qemu.sh`
   accepts `EXPECT=poweroff|reboot` and records it in the report.
 - `make run-test-slopinit-nolog` — the slopinit boot without the `sloplogd` binary
   (see above).
