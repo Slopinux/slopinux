@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """ELF dependency audit for Slopinux binaries.
 
-Implements ARCHITECTURE.md §4.1. Every runtime binary must pass all six checks;
+Implements ARCHITECTURE.md §4.1. Every runtime binary must pass all seven checks;
 the primary one is the linker map allowlist: every input object or archive must
 live under build/, so no host CRT object, libc or libgcc can slip in unnoticed.
+The one exception is the Rust toolchain's own core, alloc and compiler_builtins
+libraries (D-003, D-065), and only when the caller names the toolchain's sysroot.
 
 Usage:
-    scripts/elf-audit.py --map BINARY.map BINARY
+    scripts/elf-audit.py [--rust-sysroot SYSROOT] --map BINARY.map BINARY
 
 Exit status: 0 = PASS, 1 = FAIL, 2 = usage or host-tool error.
 Only the standard library and binutils (readelf) are used; this is a build-time
@@ -51,6 +53,17 @@ RELOCATION_PREFIXES = (".rel.", ".rela.", ".relr.")
 
 FOREIGN_STRINGS = (b"ld-linux", b"ld-musl", b"libc.so")
 
+# The Rust language runtime a Slopinux binary may link (D-003, D-065): the toolchain's
+# prebuilt core, alloc and compiler_builtins, and nothing else from its library
+# directory (std, libc, panic_unwind and the rest stay foreign). The directory is
+# <sysroot>/lib/rustlib/<target>/lib and the file names carry the toolchain's hash.
+RUST_TARGET = "x86_64-unknown-linux-gnu"
+RUST_RUNTIME_RE = re.compile(r"^lib(core|alloc|compiler_builtins)-[0-9a-f]+\.rlib$")
+
+# Functions the compiler emits calls to. Slopinux provides them itself (AGENTS.md §3);
+# check 7 proves that from the linker map.
+COMPILER_HELPERS = ("memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen")
+
 # GNU ld prints one "LOAD <path>" line per input object or archive, with the path
 # running to the end of the line. These lines are authoritative and unambiguous: unlike
 # section or archive-member lines, a path may contain spaces. Linker scripts, response
@@ -72,6 +85,7 @@ class Findings:
         self.binary = binary
         self.map_path = map_path
         self.map_inputs = None
+        self.rust_runtime = None
         self.results = []  # (check name, ok, [(code, message)])
 
     def add(self, check, ok, findings):
@@ -86,6 +100,8 @@ class Findings:
         print(f"  map:   {self.map_path}")
         if self.map_inputs is not None:
             print(f"  inputs: {len(self.map_inputs)} linker input(s)")
+        if self.rust_runtime:
+            print(f"  rust runtime: {', '.join(self.rust_runtime)}")
         for check, ok, findings in self.results:
             print(f"  [{'PASS' if ok else 'FAIL'}] {check}")
             for code, message in findings[:MAX_FINDINGS_PER_CHECK]:
@@ -144,8 +160,37 @@ def read_map_inputs(text):
     return inputs
 
 
+def rust_runtime_dir(sysroot):
+    """Return the resolved directory holding the toolchain's target libraries, or None."""
+    if not sysroot:
+        return None
+    try:
+        return (Path(sysroot) / "lib" / "rustlib" / RUST_TARGET / "lib").resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def rust_runtime_name(resolved, runtime_dir):
+    """Return 'core', 'alloc' or 'compiler_builtins' if `resolved` is that toolchain
+    library, located directly in the toolchain's library directory; otherwise None."""
+    if runtime_dir is None or resolved.parent != runtime_dir:
+        return None
+    match = RUST_RUNTIME_RE.match(resolved.name)
+    return match.group(1) if match else None
+
+
+def is_build_path(entry):
+    """True if a map path (absolute, or relative to the repository root) is in build/."""
+    target = Path(entry) if entry.startswith("/") else REPO_ROOT / entry
+    try:
+        target.resolve().relative_to(BUILD_DIR)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return True
+
+
 def check_map(ctx):
-    """Check 1: every linker input comes from build/."""
+    """Check 1: every linker input comes from build/, or is the Rust language runtime."""
     map_path = ctx["map_path"]
     if not map_path.is_file():
         return [("E_MAP_MISSING", f"linker map not found: {map_path}")]
@@ -167,6 +212,8 @@ def check_map(ctx):
         return [("E_MAP_EMPTY", "linker map lists no LOAD lines")]
 
     findings = []
+    runtime_dir = rust_runtime_dir(ctx.get("rust_sysroot"))
+    runtime = []
     for entry in inputs:
         target = Path(entry) if entry.startswith("/") else REPO_ROOT / entry
         try:
@@ -180,10 +227,16 @@ def check_map(ctx):
         try:
             resolved.relative_to(BUILD_DIR)
         except ValueError:
+            name = rust_runtime_name(resolved, runtime_dir)
+            if name is not None:
+                if name not in runtime:
+                    runtime.append(name)
+                continue
             findings.append((
                 "E_MAP_FOREIGN",
                 f"input outside build/: {entry}",
             ))
+    ctx["rust_runtime"] = runtime
     ctx["map_ok"] = not findings
     return findings
 
@@ -261,28 +314,30 @@ SYMBOL_LIKE_RE = re.compile(r"^\s*\d+:\s")
 
 
 def parse_symbol_line(line):
-    """Parse one `readelf -sW` symbol line into (name, ndx, defined).
+    """Parse one `readelf -sW` symbol line into (name, ndx, defined, value).
 
     Raises RuntimeError when a symbol-like line does not parse, so the audit fails
     closed instead of silently skipping a symbol. readelf prints sizes of 100000 bytes
-    and more in hex, so both decimal and 0x forms are accepted.
+    and more in hex, so both decimal and 0x forms are accepted; the value is always
+    hexadecimal.
     """
     match = SYMBOL_LINE_RE.match(line)
     if not match:
         raise RuntimeError(f"cannot parse readelf symbol line: {line.strip()}")
     try:
+        value = int(match.group(1), 16)
         int(match.group(2), 0)
     except ValueError as exc:
         raise RuntimeError(
-            f"cannot parse symbol size in readelf line: {line.strip()}"
+            f"cannot parse symbol value or size in readelf line: {line.strip()}"
         ) from exc
     ndx = match.group(6)
     name = (match.group(7) or "").strip().split("@", 1)[0]
-    return name, ndx, ndx != "UND"
+    return name, ndx, ndx != "UND", value
 
 
 def read_symbols(ctx):
-    """Return [(name, ndx, defined)] for every symbol in the symbol tables."""
+    """Return [(name, ndx, defined, value)] for every symbol in the symbol tables."""
     if "symbols" in ctx:
         return ctx["symbols"]
     text = run_readelf("-sW", str(ctx["binary"]))
@@ -291,14 +346,13 @@ def read_symbols(ctx):
     for line in text.splitlines():
         if not SYMBOL_LIKE_RE.match(line):
             continue
-        name, ndx, defined = parse_symbol_line(line)
-        if not name:
+        symbol = parse_symbol_line(line)
+        if not symbol[0]:
             continue
-        key = (name, ndx)
-        if key in seen:
+        if symbol in seen:
             continue
-        seen.add(key)
-        symbols.append((name, ndx, defined))
+        seen.add(symbol)
+        symbols.append(symbol)
     ctx["symbols"] = symbols
     return symbols
 
@@ -311,7 +365,7 @@ def check_symbols(ctx):
         return [("E_ELF", str(exc))]
     return [
         ("E_UNDEFINED", f"undefined symbol {name}")
-        for name, _, defined in symbols
+        for name, _, defined, _ in symbols
         if not defined
     ]
 
@@ -331,7 +385,7 @@ def check_foreign(ctx):
         return [("E_ELF", str(exc))]
 
     if not ctx.get("map_ok", False):
-        for name, _, defined in symbols:
+        for name, _, defined, _ in symbols:
             if defined and FOREIGN_SYMBOL_RE.match(name):
                 findings.append((
                     "E_FOREIGN_SYMBOL",
@@ -360,6 +414,141 @@ def check_strings(ctx):
     ]
 
 
+MAP_ADDRESS = r"0x[0-9a-fA-F]+"
+# The memory map part of a GNU ld map lists every input section that went into the
+# output, followed by the symbols of the linker's global table (global, weak and
+# hidden ones; never file-local ones) that the section defines:
+#
+#      .text.memset   0x0000000000401ca0        0xe build/lib/libsloplibc.rlib(a.o)
+#                     0x0000000000401ca0                memset
+#
+# The file runs to the end of the line (it may contain spaces) and has the form
+# `archive(member)` for an archive member. A section name of 14 characters or more
+# stands on a line of its own and the entry continues on the next line (checked
+# against GNU ld 2.47). Wildcard patterns of the linker script (` *(.text .text.*)`)
+# and padding (` *fill*`) start with `*` and are not input sections.
+MAP_SECTION_NAME = r"[^\s*()][^\s()]*"
+MAP_SECTION_RE = re.compile(
+    rf"^ {MAP_SECTION_NAME}\s+{MAP_ADDRESS}\s+{MAP_ADDRESS}\s+(\S.*?)\s*$"
+)
+MAP_SECTION_NAME_RE = re.compile(rf"^ {MAP_SECTION_NAME}\s*$")
+MAP_SECTION_REST_RE = re.compile(rf"^\s+{MAP_ADDRESS}\s+{MAP_ADDRESS}\s+(\S.*?)\s*$")
+# A symbol defined in the input section above: an address and one name, nothing else.
+MAP_SYMBOL_RE = re.compile(rf"^\s+({MAP_ADDRESS})\s+(\S+)\s*$")
+# Printed between a section line and its symbols when the linker shrank the section.
+MAP_RELAX_RE = re.compile(rf"^\s+{MAP_ADDRESS} \(size before relaxing\)\s*$")
+# A member name never contains a slash; a path that merely ends in parentheses is
+# taken whole, so that it cannot hide where the file really is.
+ARCHIVE_MEMBER_RE = re.compile(r"^(.*)\(([^()/]*)\)$")
+MEMORY_MAP_HEADING = "Linker script and memory map"
+
+
+def read_helper_origins(text):
+    """Return {helper name: [(address, input file or None), ...]} from a linker map.
+
+    Each symbol is listed directly under the input section that defines it, and the
+    section line names the object file, or `archive(member)` for an archive. A symbol
+    line counts only while it follows such a section line without interruption: any
+    line the parser does not recognise ends the section, so a symbol can never be
+    credited to an earlier section by mistake. A helper listed outside any input
+    section is recorded with the file None. Only the names in COMPILER_HELPERS are
+    collected, and only from the memory map (not from the discarded sections).
+    """
+    origins = {}
+    current = None      # file of the input section whose symbols are being listed
+    name_line = False   # the previous line was the name line of a two-line entry
+    in_memory_map = False
+    for line in text.splitlines():
+        if not in_memory_map:
+            in_memory_map = line.startswith(MEMORY_MAP_HEADING)
+            continue
+        after_name_line, name_line = name_line, False
+        section = MAP_SECTION_RE.match(line)
+        if section is None and after_name_line:
+            section = MAP_SECTION_REST_RE.match(line)
+        if section:
+            current = section.group(1)
+            continue
+        if MAP_SECTION_NAME_RE.match(line):
+            current = None
+            name_line = True
+            continue
+        if current is not None and MAP_RELAX_RE.match(line):
+            continue
+        symbol = MAP_SYMBOL_RE.match(line)
+        if symbol:
+            if symbol.group(2) in COMPILER_HELPERS:
+                entry = (int(symbol.group(1), 16), current)
+                entries = origins.setdefault(symbol.group(2), [])
+                if entry not in entries:
+                    entries.append(entry)
+            continue
+        current = None
+    return origins
+
+
+def helper_findings(definitions, text):
+    """Findings of check 7, given the helper definitions of a binary and its map.
+
+    `definitions` holds one (name, address) pair for every symbol of the binary that
+    defines a helper, whatever its binding. Two rules, both needed:
+
+    - every helper the memory map lists must come from an input under build/, whether
+      or not the binary's symbol table still names it;
+    - every helper definition in the symbol table must be listed by the map at the
+      same address. A file-local symbol (which the map never lists) or an absolute
+      one set by the linker script is therefore reported, and so is a second,
+      unlisted copy beside one that the map does attribute to build/.
+    """
+    origins = read_helper_origins(text)
+    findings = []
+    for name in sorted(origins):
+        for address, entry in origins[name]:
+            if entry is None:
+                findings.append((
+                    "E_HELPER_UNKNOWN",
+                    f"the linker map lists {name} at {address:#x} outside any input section",
+                ))
+                continue
+            member = ARCHIVE_MEMBER_RE.match(entry)
+            path = member.group(1) if member else entry
+            if not is_build_path(path):
+                findings.append((
+                    "E_HELPER_FOREIGN",
+                    f"{name} comes from outside build/: {entry}",
+                ))
+    for name, address in sorted(set(definitions)):
+        if not any(listed == address for listed, _ in origins.get(name, [])):
+            findings.append((
+                "E_HELPER_UNKNOWN",
+                f"the linker map does not say where {name} at {address:#x} comes from",
+            ))
+    return findings
+
+
+def check_helpers(ctx):
+    """Check 7: the compiler's memory helpers are Slopinux code.
+
+    Every helper the binary defines, and every helper its linker map lists, must be
+    attributed by the map to an input under build/ (see helper_findings). A helper
+    taken from the toolchain's libraries, or one the map does not account for, is a
+    finding.
+    """
+    try:
+        symbols = read_symbols(ctx)
+    except RuntimeError as exc:
+        return [("E_ELF", str(exc))]
+    definitions = [(name, value) for name, _, is_defined, value in symbols
+                   if is_defined and name in COMPILER_HELPERS]
+    try:
+        text = ctx["map_path"].read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        # Check 1 has already reported the missing or unreadable map.
+        return [("E_HELPER_UNKNOWN", f"no linker map to attribute {name} to")
+                for name in sorted({name for name, _ in definitions})]
+    return helper_findings(definitions, text)
+
+
 CHECKS = [
     ("linker map allowlist", check_map),
     ("program headers", check_headers),
@@ -367,6 +556,7 @@ CHECKS = [
     ("symbols", check_symbols),
     ("foreign runtime names", check_foreign),
     ("embedded paths", check_strings),
+    ("compiler helpers", check_helpers),
 ]
 
 
@@ -374,7 +564,13 @@ def main(argv):
     parser = argparse.ArgumentParser(
         description="Audit a Slopinux binary for external runtime dependencies.",
     )
-    parser.add_argument("--map", required=True, help="linker map produced by -Wl,-Map=")
+    parser.add_argument("--map", required=True, help="linker map produced by -Map=")
+    parser.add_argument(
+        "--rust-sysroot",
+        default="",
+        help="the Rust toolchain's sysroot (rustc --print sysroot); its core, alloc "
+             "and compiler_builtins libraries are then accepted as linker inputs",
+    )
     parser.add_argument("binary", help="ELF file to audit")
     args = parser.parse_args(argv)
 
@@ -387,6 +583,7 @@ def main(argv):
     ctx = {
         "binary": binary,
         "map_path": Path(args.map).resolve(),
+        "rust_sysroot": args.rust_sysroot,
     }
 
     for name, check in CHECKS:
@@ -394,6 +591,7 @@ def main(argv):
         report.add(name, not findings, findings)
 
     report.map_inputs = ctx.get("map_inputs")
+    report.rust_runtime = ctx.get("rust_runtime")
     report.print_report()
     return 1 if report.failed else 0
 

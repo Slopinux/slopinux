@@ -3,6 +3,12 @@
 #
 # Compiles every C source without linking and treats analyzer diagnostics as errors
 # (-Werror is part of CFLAGS). Writes a report like the other suites.
+#
+# Rust (D-065): `make analyze` runs Clippy on every crate first (`make clippy`) and
+# passes the crate roots it covered in CLIPPY_ROOTS. This script fails if a Rust crate
+# root (a file with #![no_std]) exists that no Clippy target covers, so a new crate
+# cannot be skipped because nobody added it to the Makefile. The known-bad audit
+# fixtures in tests/toolchain/audit/ use std on purpose and are not crates of Slopinux.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -65,6 +71,26 @@ for src in $sources; do
     fi
 done
 
+# Rust crate roots without Clippy coverage. Skipped for the self-test (ANALYZE_ROOTS).
+rust_crates=0
+if [ -z "${ANALYZE_ROOTS:-}" ]; then
+    rust_roots=$(find . \
+        \( -path ./.git -o -path ./build -o -path ./external -o -path ./images \
+           -o -path ./tests/toolchain/audit \) -prune -o \
+        -type f -name '*.rs' -print 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort)
+    for src in $rust_roots; do
+        grep -q '^#!\[no_std\]' "$src" || continue
+        rust_crates=$((rust_crates + 1))
+        case " ${CLIPPY_ROOTS:-} " in
+            *" $src "*) echo "analyze: PASS $src (Clippy)" ;;
+            *)
+                echo "analyze: FAIL $src is a Rust crate root that no Clippy target covers" >&2
+                failures=$((failures + 1))
+                ;;
+        esac
+    done
+fi
+
 # The debug allocator branches are compiled out of the default build.
 if [ -f sloplibc/src/stdlib.c ]; then
     log="$LOGS/analyze-stdlib-debug-$stamp.log"
@@ -107,6 +133,7 @@ fi
     echo "test: GCC -fanalyzer static analysis"
     echo "when: $stamp"
     echo "sources: $checked"
+    echo "rust crates (Clippy): $rust_crates"
     echo "result: $result"
     echo "logs: $LOGS/analyze-*-$stamp.log"
 } >"$report"
@@ -115,5 +142,5 @@ if [ "$failures" -ne 0 ]; then
     echo "analyze: FAIL ($failures of $checked source(s)); report: $report" >&2
     exit 1
 fi
-echo "analyze: PASS ($checked source(s)); report: $report"
+echo "analyze: PASS ($checked C source(s), $rust_crates Rust crate(s)); report: $report"
 exit 0
