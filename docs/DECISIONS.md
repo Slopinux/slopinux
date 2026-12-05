@@ -2425,6 +2425,8 @@ one and mark the old one `Superseded by D-NNN`.
   is met.
 - **Consequences:** whether this partial review closes criterion 8's independent-review
   item is the owners' decision. Until they accept it, STATUS lists the item as open.
+  *(Corrected by D-063: Stage 6 criterion 8 does not include an independent review; the
+  requirement is D-048's, for calling `passwd` production-ready.)*
 
 ## D-060 — PBKDF2 precomputes the HMAC key state; slopcrypto wipes secrets
 
@@ -2469,3 +2471,41 @@ one and mark the old one `Superseded by D-NNN`.
   wait still queues behind it; SIGTERM/SIGINT do not. The SIGTERM QEMU suite now sends
   SIGTERM while PID 1 waits for `notify-hang` (`ready_timeout = 3600`). It failed before
   the fix (QEMU did not exit within 150 s) and passes after it.
+
+## D-062 — sloplibc `errno` defines the codes its functions report
+
+- **Date:** 2026-12-05 · **Status:** accepted (owner, 2026-12-05).
+- **Problem:** Stage 2 criterion 1 requires a decision record and the owner's acceptance
+  for any function left `partial`. The `errno` row had been `partial (only the constants
+  used so far)` since 2026-12-01, with neither. `sloplibc/include/errno.h` defines 37
+  codes; Linux defines about 130.
+- **Options:** define every Linux code (with a `strerror` message and a test) now, or keep
+  the subset and add codes with the first function that reports them.
+- **Choice:** keep the subset. A function that reports a code adds the constant, its
+  `strerror` text and a test that triggers it, in the same change. Stage 9 networking is
+  expected to add the socket codes.
+- **Why:** no sloplibc function can report a code that is not defined (it would not
+  compile), so the subset loses nothing for Slopinux programs. Defining unused codes
+  adds untested entries.
+- **Consequences:** a program written for a full POSIX `errno.h` may fail to compile
+  until its codes are added. Stage 2 criterion 1 is met.
+
+## D-063 — Stages 2, 3, 4 and 6 declared complete
+
+- **Date:** 2026-12-05 · **Status:** accepted (owner).
+- **Problem:** Stages 2, 3 and 4 had "all criteria met 2026-12-03" in ROADMAP.md but were
+  never declared complete; Stage 6's criteria 1–9 were met on 2026-12-05 (#66). D-059 had
+  said whether Stage 6 could close depended on the owners accepting a partial `passwd`
+  review as "criterion 8's independent-review item".
+- **Choice:** the owner declared Stages 2, 3, 4 and 6 complete on 2026-12-05, after a
+  check of each stage's written criteria against STATUS.md. Stage 2's last open point,
+  the `errno` subset, was accepted in D-062; Stage 4's narrow command subsets were
+  already accepted in D-022.
+- **Correction to D-059:** Stage 6 criterion 8 (ROADMAP.md) lists the test, analysis,
+  audit, reproducibility, UBSan and fuzz gates; it does not include an independent
+  `passwd` review. That requirement comes from D-048, and it applies to calling
+  `passwd` production-ready, not to completing Stage 6. It remains open: D-059 is an
+  attributed partial review, and a full independent review is still required.
+- **Consequences:** the bugs found after these stages were completed (for example the
+  `sloplogd` SIGPIPE crash fixed in #66) and the issues filed as #68–#71 belong to
+  Stage 7, not to the completed stages.
