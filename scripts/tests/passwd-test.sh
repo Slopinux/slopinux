@@ -73,6 +73,12 @@ run_user() {
 
 reset_database
 original_owner=$(stat -c %u:%g "$ETC/shadow")
+# Use a group different from the process's egid when a supplementary group exists,
+# so the ownership-preservation assertion fails on the old code.
+alt_group=$(id -G | tr ' ' '\n' | awk -v primary="$(id -g)" '$1 != primary { print; exit }')
+if [ -n "$alt_group" ] && chgrp "$alt_group" "$ETC/shadow" 2>/dev/null; then
+    original_owner=$(stat -c %u:%g "$ETC/shadow")
+fi
 
 # The production binary without its setuid mode must refuse a non-root caller.
 if [ "$(id -u)" -ne 0 ]; then

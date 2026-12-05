@@ -280,12 +280,19 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
     if (source_fd >= 0) {
         if (fstat(source_fd, &source_stat) != 0 ||
             !S_ISREG(source_stat.st_mode)) {
-            int saved = errno == 0 ? EINVAL : errno;
-
             (void)close(source_fd);
-            errno = saved;
+            errno = EINVAL;
             return -1;
         }
+#if !defined(SLOPUSER_TEST) && !defined(SLOPPASSWD_TEST)
+        if (source_stat.st_uid != 0 ||
+            (source_stat.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
+            source_stat.st_nlink != 1) {
+            (void)close(source_fd);
+            errno = EPERM;
+            return -1;
+        }
+#endif
         owner = source_stat.st_uid;
         group = source_stat.st_gid;
         (void)close(source_fd);
@@ -303,8 +310,7 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
     }
     if (fd < 0)
         return -1;
-    if ((owner != geteuid() || group != getegid()) &&
-        fchown(fd, owner, group) != 0) {
+    if (fchown(fd, owner, group) != 0) {
         int saved = errno;
 
         (void)close(fd);
@@ -431,15 +437,22 @@ int db_lock(const char *root)
     lock_fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lock_fd < 0)
         return -1;
-    if ((fchmod(lock_fd, 0600) != 0 ||
-         ((geteuid() != 0 || getegid() != 0) &&
-          fchown(lock_fd, geteuid(), getegid()) != 0))) {
+    {
+        struct stat lock_stat;
+        if (fstat(lock_fd, &lock_stat) != 0 || !S_ISREG(lock_stat.st_mode) ||
+            lock_stat.st_nlink != 1 ||
+            fchmod(lock_fd, 0600) != 0
+#if !defined(SLOPUSER_TEST) && !defined(SLOPPASSWD_TEST)
+            || fchown(lock_fd, 0, 0) != 0
+#endif
+            ) {
         int saved = errno;
 
         (void)close(lock_fd);
         lock_fd = -1;
         errno = saved;
         return -1;
+    }
     }
     if (flock(lock_fd, LOCK_EX) != 0) {
         int saved = errno;
@@ -1184,7 +1197,7 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
         goto fail;
     written = 3;
 
-#ifndef SLOPUSER_TEST
+#if !defined(SLOPUSER_TEST) && !defined(SLOPPASSWD_TEST)
     {
         struct stat st;
 
