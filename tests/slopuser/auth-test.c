@@ -161,10 +161,10 @@ static void test_line_reader(void)
     }
 }
 
-/* A pipe whose read end returns `text` and then end of file, or -1. */
-static int feed(const char *text)
+/* Write `text` into a new pipe and close its write end, so reading fds[0] returns
+ * `text` and then end of file. 0, or -1 with both ends closed. */
+static int feed(int fds[2], const char *text)
 {
-    int fds[2];
     size_t length = strlen(text);
 
     if (pipe2(fds, O_CLOEXEC) != 0)
@@ -178,7 +178,7 @@ static int feed(const char *text)
         (void)close(fds[0]);
         return -1;
     }
-    return fds[0];
+    return 0;
 }
 
 static int all_zero(const char *buffer, size_t size)
@@ -190,6 +190,37 @@ static int all_zero(const char *buffer, size_t size)
             return 0;
     }
     return 1;
+}
+
+/* 1 when auth_read_line() on a pipe holding `text` fails with `error` and leaves its
+ * output buffer all zero. */
+static int line_fails_wiped(const char *text, int error)
+{
+    char line[16];
+    int fds[2];
+    int ok;
+
+    if (feed(fds, text) != 0)
+        return 0;
+    memset(line, 'X', sizeof line);
+    ok = auth_read_line(fds[0], "", line, sizeof line) == -1 && errno == error &&
+         all_zero(line, sizeof line);
+    (void)close(fds[0]);
+    return ok;
+}
+
+/* auth_read_new_password() on a pipe holding `text`, or -1 without a pipe. */
+static int new_password_from(const char *text, char *hash, size_t size)
+{
+    int fds[2];
+    int result;
+
+    if (feed(fds, text) != 0)
+        return -1;
+    memset(hash, 'X', size);
+    result = auth_read_new_password(fds[0], hash, size);
+    (void)close(fds[0]);
+    return result;
 }
 
 /*
@@ -209,53 +240,30 @@ static void test_wipes(void)
         { "abc\n", AUTH_NEW_UNREADABLE, "a missing retyped password" },
         { "", AUTH_NEW_UNREADABLE, "no input" },
     };
-    char line[16];
     char hash[AUTH_HASH_MAX];
     char small[24];
     size_t i;
-    int fd;
 
-    memset(line, 'X', sizeof line);
-    fd = feed("0123456789abcdefghij\n");
-    check(fd >= 0 && auth_read_line(fd, "", line, sizeof line) == -1 &&
-          errno == E2BIG && all_zero(line, sizeof line),
+    check(line_fails_wiped("0123456789abcdefghij\n", E2BIG),
           "an over-long line is wiped from the output buffer");
-    if (fd >= 0)
-        (void)close(fd);
-
-    memset(line, 'X', sizeof line);
-    fd = feed("");
-    check(fd >= 0 && auth_read_line(fd, "", line, sizeof line) == -1 &&
-          errno == 0 && all_zero(line, sizeof line),
-          "end of input leaves a zeroed output buffer");
-    if (fd >= 0)
-        (void)close(fd);
+    check(line_fails_wiped("", 0), "end of input leaves a zeroed output buffer");
 
     memset(small, 'X', sizeof small);
     check(auth_hash_password("secret", small, sizeof small) == -1 && errno == E2BIG &&
           all_zero(small, sizeof small),
           "a hash that does not fit is wiped, not left truncated");
 
-    fd = feed("correct horse\ncorrect horse\n");
-    memset(hash, 'X', sizeof hash);
-    check(fd >= 0 && auth_read_new_password(fd, hash, sizeof hash) == AUTH_NEW_OK &&
-          auth_verify_password("correct horse", hash) == 1,
+    check(new_password_from("correct horse\ncorrect horse\n", hash, sizeof hash) ==
+              AUTH_NEW_OK && auth_verify_password("correct horse", hash) == 1,
           "a confirmed new password is hashed");
-    if (fd >= 0)
-        (void)close(fd);
 
     for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         char label[96];
 
-        fd = feed(cases[i].input);
-        memset(hash, 'X', sizeof hash);
         (void)snprintf(label, sizeof label, "%s is refused and the hash buffer wiped",
                        cases[i].what);
-        check(fd >= 0 &&
-              auth_read_new_password(fd, hash, sizeof hash) == cases[i].expected &&
-              all_zero(hash, sizeof hash), label);
-        if (fd >= 0)
-            (void)close(fd);
+        check(new_password_from(cases[i].input, hash, sizeof hash) ==
+                  cases[i].expected && all_zero(hash, sizeof hash), label);
     }
 }
 
