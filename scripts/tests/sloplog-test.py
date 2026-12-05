@@ -18,6 +18,8 @@ WORK = None
 LOGD = Path(os.environ.get("SLOPLOG_LOGD", str(BUILD / "bin" / "sloplogd")))
 LOG = BUILD / "bin" / "sloplog"
 JOURNAL_TEST = BUILD / "bin" / "journal-test"
+RATELIMIT_TEST = Path(os.environ.get("SLOPLOG_RATELIMIT_TEST",
+                                     str(BUILD / "bin" / "ratelimit-test")))
 failures = 0
 checks = 0
 daemon = None
@@ -194,6 +196,12 @@ def main():
     check("journal record/recovery/rotation unit suite passes",
           unit.returncode == 0,
           (unit.stdout + unit.stderr).decode(errors="replace")[-1000:])
+    # More than 64 distinct /dev/log uids (#69) need foreign SCM_CREDENTIALS, which this
+    # unprivileged suite cannot send, so the rate limiter is unit-tested with a clock.
+    unit = subprocess.run([str(RATELIMIT_TEST)], capture_output=True, timeout=30)
+    check(f"rate limiter unit suite passes ({RATELIMIT_TEST.name})",
+          unit.returncode == 0,
+          (unit.stdout + unit.stderr).decode(errors="replace")[-2000:])
 
     logd = start_logd()
     ingest_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

@@ -173,8 +173,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopbox-test-ubsan` (part of `make check`) — the 208-check Slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
   dispatcher uses `argv[0]`.
-- `make sloplog-test-ubsan` (part of `make check`) — the 47-check journal host suite
-  against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`).
+- `make sloplog-test-ubsan` (part of `make check`) — the 50-check journal host suite
+  against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`) and
+  the UBSan build of the rate-limiter unit test `ratelimit-test-ubsan`
+  (`SLOPLOG_RATELIMIT_TEST`). `make sloplog-test` runs the regular `ratelimit-test`:
+  more than 64 `/dev/log` uids, slot reclaim and LRU eviction with an explicit clock,
+  because the unprivileged suite cannot send foreign `SCM_CREDENTIALS` (#69).
 - `make login-initramfs-test` (part of `make check`) — checks the console-login
   archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
   symlinks, the test home directory and fixed metadata. Report in
