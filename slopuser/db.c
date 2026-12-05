@@ -11,6 +11,7 @@
  * directory, fsync, rename and an fsync of the directory.
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -31,6 +32,7 @@
 #define DB_LINE_MAX 4096
 #define DB_NAME_MAX 256
 #define DB_LOCK_NAME ".slopuser.lock"
+#define DB_INTENT_NAME ".slopuser.intent"
 /* How long an edit waits for another passwd or slopuser to release the lock. */
 #define DB_LOCK_WAIT_SECONDS 10UL
 
@@ -230,13 +232,77 @@ static int write_all(int fd, const char *data, size_t length)
     return 0;
 }
 
-int db_write_atomic(const char *path, const char *data, size_t length, mode_t mode)
+#if defined(SLOPUSER_TEST) || defined(SLOPPASSWD_TEST)
+/*
+ * Test builds only (D-083): SLOPUSER_TEST_KILL_AT=STEP sends this process SIGKILL,
+ * and SLOPUSER_TEST_TERM_AT=STEP sends it SIGTERM, when an edit reaches STEP:
+ * "staged:FILE" (the new FILE is written and fsynced under its temporary name) or
+ * "renamed:FILE" (FILE was replaced and the directory fsynced). FILE is passwd, shadow,
+ * group or .slopuser.intent. The crash tests stop an edit between any two steps.
+ */
+static void test_step(const char *step, const char *path)
 {
-    char temporary[4096];
+    const char *kill_at = getenv("SLOPUSER_TEST_KILL_AT");
+    const char *term_at = getenv("SLOPUSER_TEST_TERM_AT");
+    const char *base = strrchr(path, '/');
+    char name[64];
+    int length;
+
+    base = base == NULL ? path : base + 1;
+    length = snprintf(name, sizeof name, "%s:%s", step, base);
+    if (length < 0 || (size_t)length >= sizeof name)
+        return;
+    if (kill_at != NULL && strcmp(kill_at, name) == 0)
+        (void)kill(getpid(), SIGKILL);
+    if (term_at != NULL && strcmp(term_at, name) == 0)
+        (void)kill(getpid(), SIGTERM);
+}
+#else
+#define test_step(step, path) ((void)0)
+#endif
+
+/* fsync the directory that contains `path`. */
+static int sync_parent(const char *path)
+{
     char directory[4096];
     const char *slash;
-    int fd;
     int dirfd;
+
+    if (strlen(path) >= sizeof directory) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    strcpy(directory, path);
+    slash = strrchr(directory, '/');
+    if (slash == NULL) {
+        strcpy(directory, ".");
+    } else if (slash == directory) {
+        directory[1] = '\0';
+    } else {
+        directory[(size_t)(slash - directory)] = '\0';
+    }
+    dirfd = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dirfd < 0)
+        return -1;
+    if (fsync(dirfd) != 0) {
+        int saved = errno;
+
+        (void)close(dirfd);
+        errno = saved;
+        return -1;
+    }
+    return close(dirfd);
+}
+
+/*
+ * Write `data` to a new file "PATH.tmp.PID.RANDOM" next to `path`, with the existing
+ * file's owner and group (or the process's for a new file) and `mode`, and fsync it.
+ * Its name is returned in `temporary`. On failure nothing is left behind.
+ */
+static int stage_file(const char *path, const char *data, size_t length, mode_t mode,
+                      char *temporary, size_t size)
+{
+    int fd;
     int length_check;
     uid_t owner;
     gid_t group;
@@ -245,9 +311,8 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
 
 #ifdef SLOPUSER_TEST
     /*
-     * Fault injection for the host suite only: fail the Nth write of this process with
-     * ENOSPC. It fails once, so the rollback writes that follow a simulated write
-     * error still reach the filesystem.
+     * Fault injection for the host suite only: fail the Nth staged write of this
+     * process with ENOSPC.
      */
     {
         static int injection_writes;
@@ -285,11 +350,13 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
             suffix[2 * i + 1] = digits[random[i] & 15];
         }
         suffix[16] = '\0';
-        length_check = snprintf(temporary, sizeof temporary, "%s.tmp.%ld.%s", path,
+        length_check = snprintf(temporary, size, "%s.tmp.%ld.%s", path,
                                 (long)getpid(), suffix);
     }
-    if (length_check < 0 || (size_t)length_check >= sizeof temporary)
+    if (length_check < 0 || (size_t)length_check >= size) {
+        errno = ENAMETOOLONG;
         return -1;
+    }
     /* Read the owner/group from an O_NOFOLLOW descriptor of the existing file. Only
      * ENOENT means a genuinely new database. */
     source_fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -326,16 +393,8 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
     }
     if (fd < 0)
         return -1;
-    if (fchown(fd, owner, group) != 0) {
-        int saved = errno;
-
-        (void)close(fd);
-        (void)unlink(temporary);
-        errno = saved;
-        return -1;
-    }
-    if (fchmod(fd, mode) != 0 || write_all(fd, data, length) != 0 ||
-        fsync(fd) != 0) {
+    if (fchown(fd, owner, group) != 0 || fchmod(fd, mode) != 0 ||
+        write_all(fd, data, length) != 0 || fsync(fd) != 0) {
         int saved = errno;
 
         (void)close(fd);
@@ -350,37 +409,152 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
         errno = saved;
         return -1;
     }
-    if (rename(temporary, path) != 0) {
+    test_step("staged", path);
+    return 0;
+}
+
+/* Rename a staged file over `path` and flush the directory. A failed rename leaves the
+ * staged file for the caller. A failed directory fsync is reported: the new contents
+ * are in place, but the caller must not claim they are durable. */
+static int publish_file(const char *temporary, const char *path)
+{
+    if (rename(temporary, path) != 0)
+        return -1;
+    if (sync_parent(path) != 0)
+        return -1;
+    test_step("renamed", path);
+    return 0;
+}
+
+int db_write_atomic(const char *path, const char *data, size_t length, mode_t mode)
+{
+    char temporary[4096];
+
+    if (stage_file(path, data, length, mode, temporary, sizeof temporary) != 0)
+        return -1;
+    if (publish_file(temporary, path) != 0) {
         int saved = errno;
 
         (void)unlink(temporary);
         errno = saved;
         return -1;
     }
+    return 0;
+}
 
-    /* Flush the rename itself. A failure here is reported: the new contents are in
-     * place, but the caller must not claim they are durable (a multi-file edit rolls
-     * back, D-051). */
-    strcpy(directory, path);
-    slash = strrchr(directory, '/');
-    if (slash == NULL) {
-        strcpy(directory, ".");
-    } else if (slash == directory) {
-        directory[1] = '\0';
-    } else {
-        directory[(size_t)(slash - directory)] = '\0';
+/* 1 when `name` is exactly "BASE.tmp.PID.RANDOM" as stage_file() makes it: 1 to 10
+ * decimal digits and 16 lowercase hexadecimal digits. */
+static int is_temporary_name(const char *name, const char *base)
+{
+    size_t base_length = strlen(base);
+    size_t digits = 0;
+    size_t i;
+
+    if (strncmp(name, base, base_length) != 0 ||
+        strncmp(name + base_length, ".tmp.", 5) != 0)
+        return 0;
+    name += base_length + 5;
+    while (name[digits] >= '0' && name[digits] <= '9')
+        digits++;
+    if (digits == 0 || digits > 10 || name[digits] != '.')
+        return 0;
+    name += digits + 1;
+    for (i = 0; i < 16; i++) {
+        if (!((name[i] >= '0' && name[i] <= '9') || (name[i] >= 'a' && name[i] <= 'f')))
+            return 0;
     }
-    dirfd = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (dirfd < 0)
-        return -1;
-    if (fsync(dirfd) != 0) {
-        int saved = errno;
+    return name[16] == '\0';
+}
 
-        (void)close(dirfd);
+static const char *const temporary_bases[] = {
+    "passwd", "shadow", "group", DB_INTENT_NAME
+};
+
+static int is_leftover(const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof temporary_bases / sizeof temporary_bases[0]; i++) {
+        if (is_temporary_name(name, temporary_bases[i]))
+            return 1;
+    }
+    return 0;
+}
+
+/*
+ * Remove the temporary files a killed edit left in `root` (D-083). Only called with
+ * the exclusive lock held, and after recover_intent(): every writer stages its files
+ * only while holding the lock, so any file with a staging name is stale now. Only names
+ * of exactly that form are touched, only regular files are removed (lstat: a symlink
+ * is never followed), and the directory is fsynced afterwards.
+ */
+static int remove_leftovers(const char *root, unsigned long *removed)
+{
+    DIR *dir;
+    struct dirent *entry;
+    int result = 0;
+    int saved = 0;
+
+    dir = opendir(root);
+    if (dir == NULL)
+        return -1;
+    for (;;) {
+        char path[4096];
+        struct stat st;
+
+        errno = 0;
+        entry = readdir(dir);
+        if (entry == NULL) {
+            if (errno != 0) {
+                saved = errno;
+                result = -1;
+            }
+            break;
+        }
+        if (!is_leftover(entry->d_name))
+            continue;
+        if (db_etc_path(path, sizeof path, root, entry->d_name) != 0) {
+            saved = ENAMETOOLONG;
+            result = -1;
+            break;
+        }
+        if (lstat(path, &st) != 0) {
+            if (errno == ENOENT)
+                continue;
+            saved = errno;
+            result = -1;
+            break;
+        }
+        if (!S_ISREG(st.st_mode))
+            continue;
+        if (unlink(path) != 0) {
+            if (errno == ENOENT)
+                continue;
+            saved = errno;
+            result = -1;
+            break;
+        }
+        (*removed)++;
+    }
+    if (closedir(dir) != 0 && result == 0) {
+        saved = errno;
+        result = -1;
+    }
+    if (result == 0 && *removed > 0) {
+        char marker[4096];
+
+        /* sync_parent() flushes the directory that contains its argument. */
+        if (db_etc_path(marker, sizeof marker, root, DB_LOCK_NAME) != 0) {
+            saved = ENAMETOOLONG;
+            result = -1;
+        } else if (sync_parent(marker) != 0) {
+            saved = errno;
+            result = -1;
+        }
+    }
+    if (result != 0)
         errno = saved;
-        return -1;
-    }
-    return close(dirfd);
+    return result;
 }
 
 /*
@@ -560,7 +734,7 @@ static int wait_for_lock(int fd, int operation)
     }
 }
 
-int db_lock(const char *root)
+int db_lock(const char *root, struct db_recovery *recovery)
 {
     char path[4096];
     sigset_t deferred;
@@ -616,6 +790,27 @@ int db_lock(const char *root)
         return -1;
     }
     lock_blocked_signals = 1;
+    if (recovery != NULL) {
+        recovery->completed = 0;
+        recovery->removed = 0;
+    }
+    {
+        unsigned long removed = 0;
+
+        if (remove_leftovers(root, &removed) != 0) {
+            int saved = errno;
+
+            (void)snprintf(explanation, sizeof explanation,
+                           "cannot remove a stale temporary file in %s: %s", root,
+                           strerror(saved));
+            explained = saved;
+            db_unlock();
+            errno = saved;
+            return -1;
+        }
+        if (recovery != NULL)
+            recovery->removed = removed;
+    }
     return 0;
 }
 
@@ -631,6 +826,77 @@ void db_unlock(void)
         lock_blocked_signals = 0;
         (void)sigprocmask(SIG_SETMASK, &lock_saved_mask, NULL);
     }
+}
+
+int db_lock_shared(const char *root)
+{
+    char path[4096];
+    struct stat st;
+
+    if (db_etc_path(path, sizeof path, root, DB_LOCK_NAME) != 0) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    lock_fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (lock_fd < 0)
+        return errno == ENOENT ? 0 : -1;
+    if (fstat(lock_fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        (void)close(lock_fd);
+        lock_fd = -1;
+        errno = EINVAL;
+        return -1;
+    }
+    if (wait_for_lock(lock_fd, LOCK_SH) != 0) {
+        int saved = errno;
+
+        (void)close(lock_fd);
+        lock_fd = -1;
+        errno = saved;
+        return -1;
+    }
+    return 0;
+}
+
+long db_check_leftovers(const char *root, db_leftover_fn report, void *context)
+{
+    char path[4096];
+    struct stat st;
+    DIR *dir;
+    struct dirent *entry;
+    long problems = 0;
+    int saved = 0;
+
+    dir = opendir(root);
+    if (dir == NULL)
+        return -1;
+    for (;;) {
+        errno = 0;
+        entry = readdir(dir);
+        if (entry == NULL) {
+            saved = errno;
+            break;
+        }
+        if (!is_leftover(entry->d_name))
+            continue;
+        if (db_etc_path(path, sizeof path, root, entry->d_name) != 0)
+            continue;
+        if (lstat(path, &st) != 0)
+            continue;
+        if (S_ISREG(st.st_mode))
+            report(context, path, "temporary file of an interrupted edit; "
+                                  "`slopuser repair` or the next edit removes it");
+        else
+            report(context, path, "not a regular file but named like a temporary "
+                                  "file; remove it by hand");
+        problems++;
+    }
+    if (closedir(dir) != 0 && saved == 0)
+        saved = errno;
+    if (saved != 0) {
+        errno = saved;
+        return -1;
+    }
+    return problems;
 }
 
 /* Return a pointer to the line whose first field is `name`, and its length. */

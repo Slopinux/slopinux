@@ -523,7 +523,7 @@ int main(int argc, char **argv)
     if (new_password_hash(hash, sizeof hash) != 0)
         goto done;
 
-    if (db_lock(root) != 0) {
+    if (db_lock(root, NULL) != 0) {
         (void)fprintf(stderr, "%s: cannot lock the database: %s\n", program,
                       db_strerror(errno));
         goto done;
