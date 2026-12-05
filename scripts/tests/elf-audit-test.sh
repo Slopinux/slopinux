@@ -11,6 +11,21 @@
 #   - a static ET_EXEC carrying relocation sections,
 #   - a binary with a defined host-runtime symbol whose size readelf prints in hex.
 #
+# Rust (Stage 8 #1, D-065): the Rust probe and rust-test must pass with
+# --rust-sysroot. The audit must reject:
+#   - an ordinary Rust program with std, linked dynamically, and the same linked
+#     statically, each foreign input of that link (CRT objects, libc.a, libgcc, std,
+#     libc, panic_unwind, unwind) also on its own,
+#   - the toolchain's core, alloc and compiler_builtins without --rust-sysroot, or
+#     anywhere but directly in <sysroot>/lib/rustlib/x86_64-unknown-linux-gnu/lib
+#     (look-alike names, other targets, `..` paths, symlinks in build/, a fake
+#     sysroot), and every other library of that directory even with --rust-sysroot,
+#   - check 7: a memory helper that the map attributes to a file outside build/
+#     (including compiler_builtins), one the map does not attribute, and a file-local
+#     helper; a probe without its memcpy must not link at all.
+#
+# Environment (set by `make check`): BUILD, CC, PYTHON, RUSTC, RUST_SYSROOT and
+# PROBE_RUSTFLAGS (the probe's production rustc and link flags).
 # All artifacts go under build/test/audit/. Failures print the audit log.
 set -u
 
@@ -25,15 +40,28 @@ esac
 
 CC=${CC-gcc}
 PYTHON=${PYTHON-python3}
+RUSTC=${RUSTC-rustc}
+RUST_SYSROOT=${RUST_SYSROOT-}
+PROBE_RUSTFLAGS=${PROBE_RUSTFLAGS-}
+RUNTIME_DIR=$RUST_SYSROOT/lib/rustlib/x86_64-unknown-linux-gnu/lib
 TMP=$BUILD/test/audit
 LOGS=$BUILD/logs
 REPORTS=$BUILD/reports
 GOOD=$BUILD/bin/toolchain-probe
+RGOOD=$BUILD/bin/toolchain-probe-rust
+RTEST=$BUILD/bin/rust-test
+HELLO=$BUILD/bin/slophello
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 report="$REPORTS/elf-audit-$stamp.txt"
 failures=0
 cases=0
 
+if [ -z "$RUST_SYSROOT" ] || [ -z "$PROBE_RUSTFLAGS" ]; then
+    echo "elf-audit-test: RUST_SYSROOT and PROBE_RUSTFLAGS must be set; run 'make check'" >&2
+    exit 2
+fi
+
+rm -rf "$TMP"
 mkdir -p "$TMP" "$LOGS" "$REPORTS" || exit 1
 
 run_audit() {
@@ -47,17 +75,18 @@ fail() {
     failures=$((failures + 1))
 }
 
-# expect_audit <name> <expected-status> <map> <binary>
+# expect_audit <name> <expected-status> <map> <binary> [audit option...]
 # Runs the audit, stores output in $TMP/<name>.log and checks the exit status.
 expect_audit() {
     name=$1
     expected=$2
     map=$3
     binary=$4
+    shift 4
     log="$TMP/$name.log"
     cases=$((cases + 1))
 
-    run_audit --map "$map" "$binary" >"$log" 2>&1
+    run_audit "$@" --map "$map" "$binary" >"$log" 2>&1
     status=$?
 
     if [ "$status" -eq "$expected" ]; then
@@ -92,7 +121,7 @@ fi
 # 1. The clean probe must pass.
 expect_audit good 0 "$GOOD.map" "$GOOD"
 need_text good "RESULT: PASS"
-need_text good "checks: 6/6 passed"
+need_text good "checks: 7/7 passed"
 need_text good "inputs: 2 linker input(s)"
 
 # 2. A normal dynamically linked host binary must fail.
@@ -278,6 +307,261 @@ if $CC -static -no-pie -nostdlib -nostartfiles -nodefaultlibs -Wl,--emit-relocs 
     need_text relocs ".rela.text"
 else
     fail "could not build the relocation test binary; log $LOGS/audit-case-relocs-build.log"
+fi
+
+# ---------------------------------------------------------------------------
+# Rust (Stage 8 #1, D-065)
+
+# The usual audit of a Rust binary: the toolchain's runtime libraries are allowed.
+expect_sysroot() {
+    expect_audit "$@" --rust-sysroot "$RUST_SYSROOT"
+}
+
+lacks_text() {
+    if grep -qF -- "$2" "$TMP/$1.log"; then
+        fail "$1: audit output mentions '$2'; log $TMP/$1.log"
+    fi
+}
+
+# build_probe <name> <object dir> <binary> <map> [rustc option...]: the Rust probe,
+# built with the production flags plus the given options. Returns rustc's status.
+build_probe() {
+    name=$1
+    objdir=$2
+    binary=$3
+    map=$4
+    shift 4
+    mkdir -p "$objdir" || return 1
+    # PROBE_RUSTFLAGS is a list of options; split it on purpose.
+    # shellcheck disable=SC2086
+    "$RUSTC" $PROBE_RUSTFLAGS "$@" --out-dir "$objdir" \
+        -C link-arg=-Map="$map" --emit=link="$binary" tests/toolchain/probe-rust.rs \
+        >"$LOGS/audit-case-$name-build.log" 2>&1
+}
+
+# build_host <name> <source> [rustc option...]: a deliberately bad Rust program with
+# std, linked by the host compiler driver with GNU ld (whose map the audit reads).
+build_host() {
+    name=$1
+    source=$2
+    shift 2
+    mkdir -p "$TMP/obj-$name" || return 1
+    "$RUSTC" --edition 2021 -C linker="$CC" -C link-arg=-fuse-ld=bfd "$@" \
+        -C link-arg=-Wl,-Map="$TMP/$name.map" --out-dir "$TMP/obj-$name" \
+        -o "$TMP/$name" "$source" >"$LOGS/audit-case-$name-build.log" 2>&1
+}
+
+# with_load <name> <path...>: a copy of the Rust probe's map with extra LOAD lines.
+with_load() {
+    name=$1
+    shift
+    cp "$RGOOD.map" "$TMP/$name.map" || return 1
+    for path in "$@"; do
+        printf 'LOAD %s\n' "$path" >>"$TMP/$name.map"
+    done
+}
+
+# runtime_lib <crate>: the toolchain's rlib of that crate (the first match).
+runtime_lib() {
+    for candidate in "$RUNTIME_DIR"/lib"$1"-*.rlib; do
+        if [ -f "$candidate" ]; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+for binary in "$RGOOD" "$RTEST" "$HELLO"; do
+    if [ ! -x "$binary" ] || [ ! -f "$binary.map" ]; then
+        echo "elf-audit-test: $binary missing; run 'make all toolchain-check' first" >&2
+        exit 1
+    fi
+done
+CORE=$(runtime_lib core) || fail "no libcore rlib in $RUNTIME_DIR"
+ALLOC=$(runtime_lib alloc) || fail "no liballoc rlib in $RUNTIME_DIR"
+STD=$(runtime_lib std) || fail "no libstd rlib in $RUNTIME_DIR"
+LIBC=$(runtime_lib libc) || fail "no liblibc rlib in $RUNTIME_DIR"
+UNWIND=$(runtime_lib panic_unwind) || fail "no libpanic_unwind rlib in $RUNTIME_DIR"
+CORE_NAME=${CORE##*/}
+
+# 20. The Rust probe and rust-test pass; slophello passes check 7 as well.
+expect_sysroot rust-good 0 "$RGOOD.map" "$RGOOD"
+need_text rust-good "checks: 7/7 passed"
+need_text rust-good "inputs: 4 linker input(s)"
+need_text rust-good "rust runtime: core, compiler_builtins"
+need_text rust-good "[PASS] compiler helpers"
+
+expect_sysroot rust-test 0 "$RTEST.map" "$RTEST"
+need_text rust-test "checks: 7/7 passed"
+need_text rust-test "rust runtime: alloc, core, compiler_builtins"
+need_text rust-test "[PASS] compiler helpers"
+
+expect_audit slophello 0 "$HELLO.map" "$HELLO"
+need_text slophello "[PASS] compiler helpers"
+
+# 21. A Rust program with std, linked dynamically by the host compiler driver.
+if build_host rust-dynamic tests/toolchain/audit/dynamic.rs; then
+    expect_sysroot rust-dynamic 1 "$TMP/rust-dynamic.map" "$TMP/rust-dynamic"
+    need_text rust-dynamic "E_INTERP"
+    need_text rust-dynamic "E_DYNAMIC_PHDR"
+    need_text rust-dynamic "E_MAP_FOREIGN"
+    need_text rust-dynamic "E_UNDEFINED"
+else
+    fail "could not build the dynamic Rust test binary; log $LOGS/audit-case-rust-dynamic-build.log"
+fi
+
+# 22. The same linked statically: each foreign input is also audited on its own,
+#     beside the probe's clean inputs (a report shows ten findings per check).
+if build_host rust-static tests/toolchain/audit/static-std.rs -C target-feature=+crt-static; then
+    expect_sysroot rust-static 1 "$TMP/rust-static.map" "$TMP/rust-static"
+    need_text rust-static "E_MAP_FOREIGN"
+    need_text rust-static "E_FOREIGN_SYMBOL"
+    for pattern in 'r\{0,1\}crt1\.o' 'crti\.o' 'libc\.a' 'libgcc\.a' 'libgcc_eh\.a' \
+                   'libstd-[0-9a-f]*\.rlib' 'liblibc-[0-9a-f]*\.rlib' \
+                   'libpanic_unwind-[0-9a-f]*\.rlib' 'libunwind-[0-9a-f]*\.rlib'; do
+        path=$(sed -n "s|^LOAD \(.*/$pattern\)\$|\1|p" "$TMP/rust-static.map" | head -n 1)
+        name=rust-static-$(echo "$pattern" | tr -cd 'a-z_')
+        if [ -z "$path" ]; then
+            fail "the static Rust link has no LOAD line matching $pattern"
+            continue
+        fi
+        with_load "$name" "$path"
+        expect_sysroot "$name" 1 "$TMP/$name.map" "$RGOOD"
+        need_text "$name" "E_MAP_FOREIGN: input outside build/: $path"
+    done
+else
+    fail "could not build the static Rust test binary; log $LOGS/audit-case-rust-static-build.log"
+fi
+
+# 23. The Rust language runtime is core, alloc and compiler_builtins, accepted only
+#     with --rust-sysroot and only directly in the toolchain's target library directory.
+expect_audit no-sysroot 1 "$RGOOD.map" "$RGOOD"
+need_text no-sysroot "E_MAP_FOREIGN: input outside build/: $CORE"
+need_text no-sysroot "E_MAP_FOREIGN: input outside build/: $RUNTIME_DIR/libcompiler_builtins-"
+lacks_text no-sysroot "rust runtime:"
+
+expect_audit empty-sysroot 1 "$RGOOD.map" "$RGOOD" --rust-sysroot ""
+need_text empty-sysroot "E_MAP_FOREIGN: input outside build/: $CORE"
+
+mkdir -p "$TMP/other-sysroot/lib/rustlib/x86_64-unknown-linux-gnu/lib"
+expect_audit other-sysroot 1 "$RGOOD.map" "$RGOOD" --rust-sysroot "$TMP/other-sysroot"
+need_text other-sysroot "E_MAP_FOREIGN: input outside build/: $CORE"
+
+with_load runtime-alloc "$ALLOC"
+expect_sysroot runtime-alloc 0 "$TMP/runtime-alloc.map" "$RGOOD"
+need_text runtime-alloc "rust runtime: core, compiler_builtins, alloc"
+
+for lib in "$STD" "$LIBC" "$UNWIND"; do
+    name=runtime-$(basename "$lib" .rlib | sed 's/-[0-9a-f]*$//')
+    with_load "$name" "$lib"
+    expect_sysroot "$name" 1 "$TMP/$name.map" "$RGOOD"
+    need_text "$name" "E_MAP_FOREIGN: input outside build/: $lib"
+done
+
+# Look-alike names outside the directory, including paths through `..`; none of these
+# files needs to exist.
+with_load runtime-lookalike \
+    "$RUST_SYSROOT/lib/$CORE_NAME" \
+    "$RUST_SYSROOT/lib/rustlib/x86_64-unknown-none/lib/$CORE_NAME" \
+    "$RUNTIME_DIR/self-contained/$CORE_NAME" \
+    "/opt/slopinux-lookalike/lib/rustlib/x86_64-unknown-linux-gnu/lib/$CORE_NAME" \
+    "$RUNTIME_DIR/../../x86_64-unknown-linux-musl/lib/$CORE_NAME" \
+    "$RUNTIME_DIR/../$CORE_NAME"
+expect_sysroot runtime-lookalike 1 "$TMP/runtime-lookalike.map" "$RGOOD"
+need_text runtime-lookalike "$RUST_SYSROOT/lib/$CORE_NAME"
+need_text runtime-lookalike "$RUST_SYSROOT/lib/rustlib/x86_64-unknown-none/lib/$CORE_NAME"
+need_text runtime-lookalike "$RUNTIME_DIR/self-contained/$CORE_NAME"
+need_text runtime-lookalike "/opt/slopinux-lookalike/lib/rustlib/x86_64-unknown-linux-gnu/lib/$CORE_NAME"
+need_text runtime-lookalike "$RUNTIME_DIR/../../x86_64-unknown-linux-musl/lib/$CORE_NAME"
+need_text runtime-lookalike "$RUNTIME_DIR/../$CORE_NAME"
+
+# A `..` that leads back into the directory names the real file and is accepted:
+# the audit judges the resolved path, not the spelling.
+with_load runtime-dotdot-back "$RUNTIME_DIR/../lib/$CORE_NAME"
+expect_sysroot runtime-dotdot-back 0 "$TMP/runtime-dotdot-back.map" "$RGOOD"
+
+# Symlink tricks: a core-like name in build/ that points at std, and a fake sysroot
+# in build/ whose "core" points outside it.
+mkdir -p "$TMP/links" "$TMP/fake-sysroot/lib/rustlib/x86_64-unknown-linux-gnu/lib"
+ln -s "$STD" "$TMP/links/$CORE_NAME"
+with_load runtime-symlink "$TMP/links/$CORE_NAME"
+expect_sysroot runtime-symlink 1 "$TMP/runtime-symlink.map" "$RGOOD"
+need_text runtime-symlink "E_MAP_FOREIGN: input outside build/: $TMP/links/$CORE_NAME"
+
+FAKE_RUNTIME=$TMP/fake-sysroot/lib/rustlib/x86_64-unknown-linux-gnu/lib
+ln -s "$UNWIND" "$FAKE_RUNTIME/$CORE_NAME"
+sed "s|^LOAD $RUNTIME_DIR/|LOAD $FAKE_RUNTIME/|" "$RGOOD.map" >"$TMP/runtime-fake-sysroot.map"
+expect_audit runtime-fake-sysroot 1 "$TMP/runtime-fake-sysroot.map" "$RGOOD" \
+    --rust-sysroot "$TMP/fake-sysroot"
+need_text runtime-fake-sysroot "E_MAP_FOREIGN: input outside build/: $FAKE_RUNTIME/$CORE_NAME"
+
+# 24. Check 7: the compiler's memory helpers must come from build/. A map that
+#     attributes the Rust probe's memcpy, or sloplibc's helpers, to a foreign file.
+foreign_helper() {
+    name=$1
+    binary=$2
+    section=$3
+    origin=$4
+    shift 4
+    sed "s|^\( $section  *0x[0-9a-f]*  *0x[0-9a-f]*\) .*\$|\1 $origin|" \
+        "$binary.map" >"$TMP/$name.map"
+    if ! grep -qF " $origin" "$TMP/$name.map"; then
+        fail "$name: could not rewrite the $section entry of $binary.map"
+    fi
+    expect_audit "$name" 1 "$TMP/$name.map" "$binary" "$@"
+    need_text "$name" "[PASS] linker map allowlist"
+    need_text "$name" "E_HELPER_FOREIGN"
+    need_text "$name" "$origin"
+}
+foreign_helper helper-host-archive "$RGOOD" '\.text\.memcpy' '/usr/lib/libc.a(memcpy.o)' \
+    --rust-sysroot "$RUST_SYSROOT"
+foreign_helper helper-host-object "$RGOOD" '\.text\.memcpy' '/usr/lib/memcpy.o' \
+    --rust-sysroot "$RUST_SYSROOT"
+foreign_helper helper-builtins "$RGOOD" '\.text\.memcpy' \
+    "$RUNTIME_DIR/libcompiler_builtins-0123456789abcdef.rlib(mem.o)" \
+    --rust-sysroot "$RUST_SYSROOT"
+# rust-test takes its helpers from the C sloplibc (libsloplibc.a(string.o), .text).
+foreign_helper helper-sloplibc "$RTEST" '\.text' '/usr/lib/libc.a(memset.o)' \
+    --rust-sysroot "$RUST_SYSROOT"
+
+# A map that does not attribute the helper at all.
+grep -v '^  *0x[0-9a-f]*  *memcpy$' "$RGOOD.map" >"$TMP/helper-unlisted.map"
+expect_sysroot helper-unlisted 1 "$TMP/helper-unlisted.map" "$RGOOD"
+need_text helper-unlisted "E_HELPER_UNKNOWN"
+need_text helper-unlisted "memcpy"
+
+# A file-local helper, which the linker never lists in the map.
+if build_probe local-helper "$TMP/obj-local-helper" "$TMP/local-helper" "$TMP/local-helper.map" \
+        --cfg probe_local_helper; then
+    expect_sysroot local-helper 1 "$TMP/local-helper.map" "$TMP/local-helper"
+    need_text local-helper "E_HELPER_UNKNOWN"
+    need_text local-helper "strlen"
+else
+    fail "could not build the local-helper probe; log $LOGS/audit-case-local-helper-build.log"
+fi
+
+# A helper whose section name puts GNU ld's map entry on two lines.
+if build_probe long-section "$TMP/obj-long-section" "$TMP/long-section" "$TMP/long-section.map" \
+        --cfg probe_long_section; then
+    if ! grep -A1 '^ \.text\.slopinux_probe_long_section_memcpy$' "$TMP/long-section.map" |
+            grep -q '^  *0x[0-9a-f]*  *0x[0-9a-f]*  *.*'; then
+        fail "long-section: the map does not show the two-line entry"
+    fi
+    expect_sysroot long-section 0 "$TMP/long-section.map" "$TMP/long-section"
+    need_text long-section "[PASS] compiler helpers"
+else
+    fail "could not build the long-section probe; log $LOGS/audit-case-long-section-build.log"
+fi
+
+# Without its memcpy the probe must not link: nothing in the toolchain may supply it.
+if build_probe no-helpers "$TMP/obj-no-helpers" "$TMP/no-helpers" "$TMP/no-helpers.map" \
+        --cfg probe_without_helpers; then
+    fail "the probe linked without its memcpy; something in the toolchain supplies it"
+elif grep -q "undefined reference to .memcpy'" "$LOGS/audit-case-no-helpers-build.log"; then
+    echo "elf-audit-test: PASS: no-helpers (link fails: undefined reference to memcpy)"
+else
+    fail "the probe without memcpy failed for another reason; log $LOGS/audit-case-no-helpers-build.log"
 fi
 
 echo

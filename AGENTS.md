@@ -176,6 +176,7 @@ only when a topic outgrows its section, and link it from here.
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/SLOPSH.md` | Slopsh language reference and per-phase implementation reports |
 | `docs/SLOPNET.md` | slopnet commands, output formats, configuration files and limits |
+| `docs/SPAM.md` | SPAM package manager: the owners' specification and the implementation notes |
 
 These files were derived from an original project brief that is no longer kept in the
 repository; everything still relevant from it is captured here and in `docs/`.

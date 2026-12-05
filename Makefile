@@ -9,6 +9,9 @@ CC := gcc
 endif
 AR      ?= ar
 PYTHON  ?= python3
+RUSTC   ?= rustc
+CLIPPY  ?= clippy-driver
+LD      ?= ld
 BUILD_STEP := $(CURDIR)/scripts/build-step.sh
 
 # The build tree must stay inside the repository's build/ directory. This rejects an
@@ -44,6 +47,34 @@ LDFLAGS := -static -no-pie -nostdlib -nostartfiles -nodefaultlibs
 # (Stage 2 criterion 5a, D-017). Used only for test binaries, never for runtime images.
 UBSAN_FLAGS := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
 
+# Rust (D-065). make calls rustc directly: no Cargo, no crates. The target is the
+# toolchain's ordinary x86_64 Linux target used freestanding: every crate is
+# #![no_std], only the prebuilt core, alloc and compiler_builtins are linked, and GNU ld
+# is called directly so that no compiler driver adds CRT objects or libraries.
+# Overflow checks stay on in every build: an overflow is a bug and ends the process.
+# check-env requires the pinned version (RUST_VERSION).
+RUST_VERSION := 1.96.0
+RUST_TARGET  := x86_64-unknown-linux-gnu
+RUST_SYSROOT := $(shell $(RUSTC) --print sysroot 2>/dev/null)
+# Panic locations inside the toolchain's library sources name files under the sysroot
+# (the rust-src component); they are remapped so that no host path is baked in.
+RUSTFLAGS := --edition 2021 --target $(RUST_TARGET) \
+             -C opt-level=2 -C panic=abort -C relocation-model=static \
+             -C codegen-units=1 -C overflow-checks=on -C debuginfo=0 \
+             -C force-unwind-tables=no --remap-path-prefix=$(CURDIR)=. \
+             --remap-path-prefix=$(RUST_SYSROOT)=/rust-sysroot -D warnings
+# Clippy: warnings are errors, and every unsafe block needs a SAFETY comment.
+CLIPPYFLAGS := $(RUSTFLAGS) -D clippy::undocumented_unsafe_blocks
+# --undefined: the prebuilt core and alloc refer to a personality routine that the
+# sloplibc crate defines (sloplibc/rust/rt.rs); they come after it on the link line.
+# --strip-debug drops the debug sections the prebuilt libraries carry.
+RUSTLINK  := -C linker=$(LD) -C linker-flavor=ld -C link-arg=-static \
+             -C link-arg=-nostdlib -C link-arg=--undefined=rust_eh_personality \
+             -C link-arg=--strip-debug
+# The only inputs a binary may take from outside build/ are the toolchain's core,
+# alloc and compiler_builtins (D-003, D-065); the audit is told where they are.
+RUST_AUDIT := $(PYTHON) scripts/elf-audit.py --rust-sysroot "$(RUST_SYSROOT)"
+
 # D-010: the build host's kernel image, overridable with KERNEL=... The default is the
 # stable name Arch's mkinitcpio keeps current across linux-zen upgrades; every QEMU
 # report records the version that actually booted.
@@ -51,6 +82,7 @@ KERNEL  ?= /boot/vmlinuz-linux-zen
 TIMEOUT ?= 60
 
 PROBE      := $(BIN)/toolchain-probe
+PROBE_RUST := $(BIN)/toolchain-probe-rust
 PROBE_OBJS := $(OBJ)/toolchain-probe/start.o $(OBJ)/toolchain-probe/probe.o
 
 SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
@@ -153,6 +185,14 @@ PASSWD_TEST_AUDIT := $(BUILD)/.audit-passwd-test
 SLOPUSER_AUTH_TEST := $(BIN)/slopuser-auth-test
 SLOPUSER_AUTH_TEST_OBJ := $(OBJ)/tests/slopuser/auth-test.o
 SLOPUSER_AUTH_TEST_AUDIT := $(BUILD)/.audit-slopuser-auth-test
+
+# Stage 8 #1 (D-065): the Rust interface to sloplibc and its test program.
+SLOPLIBC_RLIB    := $(LIBDIR)/libsloplibc.rlib
+RUST_DEPS        := $(BUILD)/deps
+RUST_TEST        := $(BIN)/rust-test
+RUST_TEST_AUDIT  := $(BUILD)/.audit-rust-test
+RUST_TEST_INITRAMFS := $(BUILD)/rust-test-initramfs.cpio
+ROOTFS_RUST_TEST := $(BUILD)/rootfs-rust-test
 
 SLOPHELLO       := $(BIN)/slophello
 SLOPHELLO_OBJ   := $(OBJ)/slophello/slophello.o
@@ -456,7 +496,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         run-test-slopnet run-test-slopnet-dhcp \
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
         stage6-journal-record stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
-        math-consts-check clean
+        math-consts-check clean \
+        rust-test rust-test-run rust-test-initramfs run-test-rust elf-audit-test
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -464,7 +505,7 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
-     $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
+     $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT)
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -495,6 +536,90 @@ $(SLOPLIBC_DEBUG_LIB): $(SLOPLIBC_DEBUG_OBJS)
 	@rm -f $@
 	@$(BUILD_STEP) $(LOGS)/archive-libsloplibc-debug.log \
 	    $(AR) rcs $@ $(SLOPLIBC_DEBUG_OBJS)
+
+# ---------------------------------------------------------------------------
+# Rust (Stage 8 #1, D-065). The sloplibc crate is the Rust interface to the C library;
+# every Rust program links it, sloplibc's start.o and libsloplibc.a, and writes a linker
+# map that the audit reads. `make clippy` checks every Rust crate.
+
+$(SLOPLIBC_RLIB): $(wildcard sloplibc/rust/*.rs)
+	@mkdir -p $(dir $@) $(RUST_DEPS)
+	@$(BUILD_STEP) $(LOGS)/rustc-sloplibc.log \
+	    $(RUSTC) $(RUSTFLAGS) --crate-type rlib --crate-name sloplibc \
+	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/sloplibc.d \
+	    sloplibc/rust/lib.rs
+
+# $(1): binary name, $(2): crate root
+define RUST_PROGRAM
+$(BIN)/$(1): $(2) $(SLOPLIBC_RLIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $$(dir $$@) $(RUST_DEPS) $(OBJ)/rust/$(1)
+	@$$(BUILD_STEP) $$(LOGS)/rustc-$(1).log \
+	    $$(RUSTC) $$(RUSTFLAGS) $$(RUSTLINK) --crate-type bin \
+	    --crate-name $(subst -,_,$(1)) --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --out-dir $(OBJ)/rust/$(1) \
+	    -C link-arg=$(SLOPLIBC_START) -C link-arg=$(SLOPLIBC_LIB) \
+	    -C link-arg=-Map=$$@.map \
+	    --emit=link=$$@,dep-info=$(RUST_DEPS)/$(1).d $(2)
+
+$(BUILD)/.audit-$(1): $(BIN)/$(1) scripts/elf-audit.py
+	@$$(BUILD_STEP) $$(LOGS)/audit-$(1).log \
+	    $$(RUST_AUDIT) --map $(BIN)/$(1).map $(BIN)/$(1)
+	@touch $$@
+	@echo "$(1): audited"
+
+.PHONY: clippy-$(1)
+clippy-$(1): $(SLOPLIBC_RLIB)
+	@mkdir -p $(BUILD)/test/clippy/$(1)
+	@$$(BUILD_STEP) $$(LOGS)/clippy-$(1).log \
+	    $$(CLIPPY) $$(CLIPPYFLAGS) --crate-type bin \
+	    --crate-name $(subst -,_,$(1)) --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --out-dir $(BUILD)/test/clippy/$(1) --emit=metadata $(2)
+CLIPPY_TARGETS += clippy-$(1)
+CLIPPY_ROOTS += $(2)
+-include $(RUST_DEPS)/$(1).d
+endef
+
+$(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
+
+.PHONY: clippy-sloplibc clippy-toolchain-probe-rust clippy
+clippy-sloplibc:
+	@mkdir -p $(BUILD)/test/clippy/sloplibc
+	@$(BUILD_STEP) $(LOGS)/clippy-sloplibc.log \
+	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type rlib --crate-name sloplibc \
+	    --out-dir $(BUILD)/test/clippy/sloplibc --emit=metadata sloplibc/rust/lib.rs
+CLIPPY_TARGETS += clippy-sloplibc
+CLIPPY_ROOTS += sloplibc/rust/lib.rs
+
+clippy-toolchain-probe-rust:
+	@mkdir -p $(BUILD)/test/clippy/toolchain-probe-rust
+	@$(BUILD_STEP) $(LOGS)/clippy-toolchain-probe-rust.log \
+	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type bin \
+	    --out-dir $(BUILD)/test/clippy/toolchain-probe-rust --emit=metadata \
+	    tests/toolchain/probe-rust.rs
+CLIPPY_TARGETS += clippy-toolchain-probe-rust
+CLIPPY_ROOTS += tests/toolchain/probe-rust.rs
+
+clippy: $(CLIPPY_TARGETS)
+	@echo "clippy: PASS ($(words $(CLIPPY_TARGETS)) crates)"
+
+-include $(RUST_DEPS)/sloplibc.d
+
+rust-test: $(RUST_TEST_AUDIT)
+
+rust-test-run: $(RUST_TEST_AUDIT)
+	@BUILD="$(BUILD)" RUST_SYSROOT="$(RUST_SYSROOT)" scripts/tests/rust-test.sh
+
+$(RUST_TEST_INITRAMFS): $(RUST_TEST_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
+	@$(BUILD_STEP) $(LOGS)/initramfs-rust-test.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-initramfs.sh $(RUST_TEST) $@ $(ROOTFS_RUST_TEST)
+
+rust-test-initramfs: $(RUST_TEST_INITRAMFS)
+
+run-test-rust: $(RUST_TEST_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUST_TEST_INITRAMFS)" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (rust-test)" BANNER="rust-test: PASS" \
+	    scripts/run-qemu.sh test
 
 # ---------------------------------------------------------------------------
 # slopcrypto (Stage 6 #5a)
@@ -1498,10 +1623,21 @@ $(PROBE): $(PROBE_OBJS)
 	@$(BUILD_STEP) $(LOGS)/link-$(notdir $@).log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $(PROBE_OBJS)
 
-toolchain-check: $(PROBE)
+# The Rust probe uses nothing but core (no sloplibc): it checks the production
+# rustc and linker flags on their own, and the audit's self-test builds variants of it.
+$(PROBE_RUST): tests/toolchain/probe-rust.rs
+	@mkdir -p $(dir $@) $(OBJ)/toolchain-probe-rust
+	@$(BUILD_STEP) $(LOGS)/rustc-toolchain-probe-rust.log \
+	    $(RUSTC) $(RUSTFLAGS) $(RUSTLINK) --out-dir $(OBJ)/toolchain-probe-rust \
+	    -C link-arg=-Map=$@.map --emit=link=$@ $<
+
+toolchain-check: $(PROBE) $(PROBE_RUST)
 	@$(BUILD_STEP) $(LOGS)/audit-$(notdir $(PROBE)).log \
 	    $(PYTHON) scripts/elf-audit.py --map $(PROBE).map $(PROBE)
 	@$(BUILD_STEP) $(LOGS)/run-$(notdir $(PROBE)).log $(PROBE)
+	@$(BUILD_STEP) $(LOGS)/audit-$(notdir $(PROBE_RUST)).log \
+	    $(RUST_AUDIT) --map $(PROBE_RUST).map $(PROBE_RUST)
+	@$(BUILD_STEP) $(LOGS)/run-$(notdir $(PROBE_RUST)).log $(PROBE_RUST)
 	@echo "toolchain-check: PASS (clean, audited, runs on host)"
 
 # ---------------------------------------------------------------------------
@@ -1855,6 +1991,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopnet-dhcp
 	@$(MAKE) --no-print-directory run-test-stage6-disk
 	@$(MAKE) --no-print-directory run-test-stage6-system
+	@$(MAKE) --no-print-directory run-test-rust
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
 	@$(MAKE) --no-print-directory run-test-login-ubsan
 	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
@@ -1887,8 +2024,9 @@ math-consts-check:
 repro-check:
 	@BUILD="$(BUILD)" scripts/tests/repro-test.sh
 
-analyze:
-	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" scripts/analyze.sh
+analyze: clippy
+	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" CLIPPY_ROOTS="$(CLIPPY_ROOTS)" \
+	    scripts/analyze.sh
 
 analyze-test:
 	@BUILD="$(BUILD)" CC="$(CC)" CFLAGS="$(CFLAGS)" \
@@ -1964,12 +2102,18 @@ check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-r
        passwd-test-ubsan-run logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        login-initramfs login-initramfs-test \
-       initramfs-test run-qemu-test math-consts-check repro-check
-	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" scripts/tests/elf-audit-test.sh
+       initramfs-test run-qemu-test math-consts-check repro-check \
+       rust-test-run rust-test-initramfs elf-audit-test
 	@echo "check: PASS"
 
+elf-audit-test: all toolchain-check
+	@BUILD="$(BUILD)" CC="$(CC)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" \
+	    RUST_SYSROOT="$(RUST_SYSROOT)" PROBE_RUSTFLAGS="$(RUSTFLAGS) $(RUSTLINK)" \
+	    scripts/tests/elf-audit-test.sh
+
 check-env:
-	@CC="$(CC)" PYTHON="$(PYTHON)" scripts/check-env.sh
+	@CC="$(CC)" PYTHON="$(PYTHON)" RUSTC="$(RUSTC)" CLIPPY="$(CLIPPY)" LD="$(LD)" \
+	    RUST_VERSION="$(RUST_VERSION)" RUST_TARGET="$(RUST_TARGET)" scripts/check-env.sh
 
 clean:
 	rm -rf $(BUILD)

@@ -87,7 +87,7 @@ version that booted.
 | sloplog | Journal daemon and query client (`sloplogd`, `sloplog`) |
 | slopbox | Multi-call core utilities (filesystem, text, process, disk and kernel-log commands) |
 | slopsh | Native shell: prompt, simple scripts, variables, text pipes and redirections |
-| sloppkg | Package manager for `.slpkg` packages |
+| spam | SPAM (Slop PAcker Manager): packages, repositories, profiles; see docs/SPAM.md |
 | slopcrypto | Hashing, signatures, randomness for package verification |
 | slopnet | Interfaces, addresses, routes, DNS resolver, DHCP client and diagnostics |
 

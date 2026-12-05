@@ -2510,6 +2510,113 @@ one and mark the old one `Superseded by D-NNN`.
   `sloplogd` SIGPIPE crash fixed in #66) and the issues filed as #68–#71 belong to
   Stage 7, not to the completed stages.
 
+## D-064 — Stage 8 is SPAM, the whole specification, before Stage 7
+
+- **Date:** 2026-12-05 · **Status:** accepted (owner, 2026-12-05; the Stage 8
+  acceptance criteria in ROADMAP.md were confirmed the same day).
+- **Problem:** ROADMAP.md had Stage 7 (bugs and known issues, D-032) before Stage 8,
+  and Stage 8 was a one-paragraph `sloppkg` plan. The owners wrote a specification
+  for the package manager, SPAM (Slop PAcker Manager), and want it built next. Parts
+  of it touch Slopinux rules: HTTPS needs an original TLS stack, compression needs an
+  original compressor, and building from source on Slopinux needs a compiler.
+- **Choice:**
+  - Stage 8 starts before Stage 7. Stage 7 follows Stage 8, with the same proposed
+    criteria. A bug that blocks Stage 8 work is still fixed in that work.
+  - Stage 8 implements the whole specification, kept in `docs/SPAM.md` (the owners'
+    text unchanged, plus implementation notes). `sloppkg` is renamed SPAM; the command
+    is `spam`, the directory `spam/`, packages stay `.slpkg`.
+  - Metadata people write (`package.toml`, recipes, configuration) is a documented
+    TOML subset; generated metadata and `--json` output are JSON (RFC 8259).
+  - Packages are compressed with gzip (RFC 1952, DEFLATE RFC 1951), implemented for
+    SPAM. The format records its compression method.
+  - Authenticity comes from Ed25519 signatures over SHA-256 checksums and signed
+    repository metadata, never from the transport. Repositories come in this order:
+    local directory, plain HTTP, then HTTPS as the last item of the stage together
+    with the compiler.
+  - A compiler on Slopinux is in the stage, last. It is an **original Slopinux
+    compiler** (owner, 2026-12-05), not a third-party compiler installed as a package:
+    the dependency rule (AGENTS.md §3) is unchanged. Its scope and criteria are written
+    with the owners before that item starts.
+  - SPAM's network repositories use the resolver and TCP connect that PR #67 (Stage 9
+    networking) is asked to move into sloplibc (review of 2026-12-05).
+- **Why:** the owners want the package manager to set the direction for the rest of
+  the system. Ordering transports by risk lets every earlier item be tested without a
+  TLS stack, while signatures make even plain HTTP safe against tampering.
+- **Consequences:** Stage 8 is much larger than the earlier stages, so it is split into
+  14 work items (ROADMAP.md, SPAM.md). The *Known issues* stay open longer. TLS and the
+  compiler are each large projects of their own inside the stage.
+
+## D-065 — SPAM is the first Rust component; Rust calls the C sloplibc and slopcrypto
+
+- **Date:** 2026-12-05 · **Status:** accepted (owner, 2026-12-05; toolchain choice
+  delegated to the agent).
+- **Problem:** AGENTS.md §4 and D-003 leave three things to the first Rust component:
+  why Rust, how Rust and C code interoperate, and how `core` is built. The unaccepted
+  branch `experiments/rust-rewrite` (its own "D-047", not this repository's D-047)
+  rewrote the whole userspace in Rust; its build and audit work is useful, its rewrite
+  is not adopted.
+- **Why Rust for SPAM:** it parses hostile input everywhere (archives, TOML, JSON,
+  HTTP, repository metadata, version strings) and holds intricate state (dependency
+  graphs, profiles, transactions). This is the case D-003 names.
+- **Options for interoperation:** (a) Rust calls the existing C sloplibc and
+  slopcrypto through FFI; (b) a separate Rust runtime with its own syscalls, allocator
+  and startup, as on the experimental branch.
+- **Choice:** (a). Rust code declares the C functions it uses by hand (`extern "C"`,
+  no binding generator) in one Rust crate that every Rust program links
+  (`sloplibc/rust/`, Stage 8 #1), which also holds the panic handler and a global
+  allocator over sloplibc's `malloc`/`realloc`/`free`. `malloc` guarantees 16-byte
+  alignment; for a larger alignment the allocator takes `size + align` bytes from
+  `malloc` and stores the block's address just before the aligned pointer it returns,
+  so sloplibc needs no `aligned_alloc`. The process starts in sloplibc's `_start`,
+  which calls a Rust `main` exported with the C ABI (`sloplibc::entry!`). Hashing and
+  signatures come from C slopcrypto (D-066).
+- **Toolchain:** the rustup toolchain **rustc 1.96.0** (with its Clippy) is pinned;
+  `check-env` fails on any other version. The Arch package in `/usr/bin` (1.100.1 now)
+  changes with every system update and is not used. Rust is built as on the
+  experimental branch: `make` calls `rustc` directly (no Cargo, no crates), target
+  `x86_64-unknown-linux-gnu` with its prebuilt `core`, `alloc` and
+  `compiler_builtins` (no `-Z build-std`, which needs nightly), `panic = "abort"`,
+  overflow checks on in every build, and GNU `ld` called directly with
+  `-static -nostdlib --strip-debug` so no driver adds CRT objects or libraries (and
+  the debug sections of the prebuilt libraries are dropped). The aborting
+  `rust_eh_personality` and `_Unwind_Resume` that the prebuilt `alloc` refers to are
+  provided by Slopinux. `--remap-path-prefix` maps the repository to `.` and the
+  toolchain's sysroot to `/rust-sysroot`: with the `rust-src` component installed,
+  rustc otherwise writes the absolute path of the library sources (under the user's
+  home) into panic locations, which a regression test in `rust-test-run` now catches.
+- **ELF audit:** every Rust binary passes all existing checks. The audit admits exactly
+  the pinned sysroot's `core`, `alloc` and `compiler_builtins` rlibs as linker inputs
+  and still rejects `std`, `libc`, CRT objects and libgcc. A new check requires every
+  definition of `memcpy`, `memmove`, `memset`, `memcmp`, `bcmp` and `strlen` to come
+  from an input under `build/`, so `compiler_builtins` cannot supply them silently.
+  Admitting these rlibs is the consequence D-003 foresaw, not an allowlisted finding.
+- **Why:** one syscall layer, one allocator, one startup and one crypto library to
+  test and maintain; the experimental branch shows how large a second runtime gets.
+- **Consequences:** Rust code sees C's conventions at the boundary (`-1` and `errno`
+  for the POSIX-style functions, negative errno for the Slopinux ones) and wraps them
+  in `Result`. `unsafe` stays in the FFI crate and at raw memory, each block with a
+  `SAFETY` comment, enforced by Clippy's `undocumented_unsafe_blocks`. Clippy joins
+  `make analyze`; Rust binaries join `repro-check`. A panic prints one line,
+  `sloplibc: panic at FILE:LINE:COL: MESSAGE`, and aborts (SIGABRT).
+  The Rust overflow checks replace a UBSan trap build for Rust code.
+
+## D-066 — SHA-512 and Ed25519 go into C slopcrypto
+
+- **Date:** 2026-12-05 · **Status:** accepted (owner, 2026-12-05).
+- **Problem:** SPAM needs Ed25519 signatures (RFC 8032), which need SHA-512. slopcrypto
+  is C and already has SHA-256, HMAC, PBKDF2 and `getrandom`, used by `login` and
+  `passwd`. D-003 suggests Rust for crypto.
+- **Options:** add them to C slopcrypto; write them in Rust inside SPAM or a Rust
+  crypto crate.
+- **Choice:** C slopcrypto, with the same gates as its existing code: official test
+  vectors (FIPS 180-4 for SHA-512, RFC 8032 §7.1 for Ed25519, including rejection of
+  non-canonical encodings and small-order points), the UBSan trap build, `make analyze`
+  and constant-time handling of secret data in signing.
+- **Why:** one crypto library for every component, C or Rust, with one test suite;
+  SPAM calls it through FFI (D-065).
+- **Consequences:** like the rest of slopcrypto, it has had no independent review and
+  is never described as secure or production-ready (AGENTS.md §8a).
+
 ## D-067 — Stage 9 (networking) starts before Stages 6–8; its scope includes DHCP
 
 - **Date:** 2026-12-04 · **Status:** decided by the owner.

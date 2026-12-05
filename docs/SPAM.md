@@ -1,0 +1,929 @@
+# SPAM — Slop PAcker Manager
+
+SPAM is the Slopinux package manager: the `spam` command, `.slpkg` packages and their
+repositories. It replaces the earlier working name `sloppkg`. Stage 8 implements the
+whole specification below (D-064); it is the first Rust component (D-065).
+
+This file has two parts:
+
+1. **Implementation notes** — how Slopinux implements the specification, what is
+   fixed by decisions, and the Stage 8 work items. Written and kept up to date by agents.
+2. **Specification** — the owners' text, unchanged. Only Markdown headings, code blocks
+   and list markers were added when it was copied into the repository on 2026-12-05.
+
+Where the two disagree, the specification states the goal and the notes record a
+decision that the owners accepted. Change the specification only on the owners' word.
+
+## Implementation notes
+
+**State:** PLANNED. No SPAM code exists yet (see `docs/STATUS.md`).
+
+### Fixed by decisions
+
+- **Language and runtime (D-065):** Rust, `#![no_std]`, `panic = "abort"`, only the
+  toolchain's `core` and `alloc`, no crates. `spam` calls the C sloplibc (syscalls,
+  `malloc`, files, sockets) and C slopcrypto (hashes, signatures) through hand-written
+  `extern "C"` declarations. It is a static binary that passes the ELF audit like
+  every other one. A static binary needs nothing from the host's libraries, so `spam`
+  can also run on other Linux distributions (specification §1).
+- **Crypto (D-066):** SHA-256 (exists), SHA-512 and Ed25519 are added to C slopcrypto
+  and tested against FIPS 180-4 and RFC 8032 vectors. SPAM has no crypto of its own.
+- **Formats (D-064):** `package.toml` and every other file people write use a
+  documented TOML subset; generated metadata (`files.json`, `repository.json`,
+  `packages.json`) and `--json` output use JSON (RFC 8259). Both parsers are written
+  in Rust for SPAM, treat their input as hostile and are fuzzed.
+- **Compression (D-064):** gzip (RFC 1952) over DEFLATE (RFC 1951), implemented in
+  Rust for SPAM, both directions. The `.slpkg` format records its compression so later
+  formats can add others.
+- **Trust (D-064):** a package or repository is trusted because of Ed25519
+  signatures over SHA-256 checksums, never because of the transport. Repositories
+  work over a local directory first, then plain HTTP, and HTTPS comes last in
+  Stage 8. HTTPS adds privacy and availability protection, not authenticity.
+- **Networking:** downloads use the name resolver and TCP connect that PR #67 is asked
+  to move into sloplibc. The HTTP client is part of SPAM, in Rust.
+- **Privileges:** `spam` is never setuid. As an ordinary user it works only in that
+  user's scope; `--system` needs root and fails with a clear message otherwise, and
+  `spam` never escalates privileges itself (specification §15). Slopinux has no
+  `sudo`; the specification's `sudo spam …` examples mean "run as root".
+- **Build scripts** run without root, in a separate mount, user and network namespace
+  with only the declared inputs visible (specification §7, §18).
+
+### Stage 8 work items
+
+ROADMAP.md lists the same items with the stage's acceptance criteria. Each item is
+one or more PRs; the order is the planned order.
+
+| # | Item | Specification |
+|---|---|---|
+| 1 | Rust in the build: `rustc` without Cargo, the ELF audit's Rust rules, Clippy in `make analyze`, Rust in `repro-check`, FFI declarations for sloplibc, the panic handler and the allocator over sloplibc `malloc`; a Rust test program runs in QEMU | — |
+| 2 | slopcrypto: SHA-512 and Ed25519 | §12 |
+| 3 | SPAM foundations: TOML subset, JSON, semantic versions and constraints, each with fuzz tests | §5, §6, §7 |
+| 4 | `.slpkg` format version 1 (documented here): reader, writer, gzip, safe extraction | §6, §12, §13 |
+| 5 | Phase 1 — core: CLI, local install and remove, package database, installation reasons, `owns`, `files`, `verify`, `check` | §3, §13, §15 |
+| 6 | Phase 2 — dependencies: resolver, constraints, virtual packages, conflicts and cycles, `deps`, `rdeps`, `graph`, `autoremove` | §3, §9 |
+| 7 | Phase 3 — versions: versioned store, aliases, `use`, `current`, `versions`, `pin`, `unpin` | §5 |
+| 8 | Phase 4 — scopes and profiles: user and system scope, independent profiles and databases | §4.1, §4.2 |
+| 9 | Phase 5a — repositories on a local directory: repository format, signed metadata with root, targets, snapshot and timestamp roles, key rotation, expiry, rollback protection | §11, §12 |
+| 10 | Phase 5b — HTTP repositories: HTTP/1.1 client, mirrors, download resume, parallel downloads, progress | §11, §14 |
+| 11 | Phase 6 — build system: recipes, source download and checksums, patches, isolated builds, build cache, binary package generation, cross-compilation | §7, §8 |
+| 12 | Phase 7 — advanced: transactions, history and rollback, lockfiles, project environments, export and import, `doctor`, `outdated`, `clean`, groups and metapackages, completion | §4.3, §10, §14 |
+| 13 | HTTPS: an original TLS 1.3 client with certificate validation | §12 |
+| 14 | An original Slopinux compiler, so packages can be built from source on Slopinux itself | §8 |
+
+Database writes are atomic from item 5 on (write a new file, `fsync`, `rename`):
+item 12 adds history and rollback; it does not make an unsafe database safe later.
+
+Items 13 and 14 are the last of the stage. The compiler is original Slopinux code
+(D-064), so the dependency rule (AGENTS.md §3) stays as it is; its scope (language
+subset, assembler, linker) is agreed with the owners before item 14 starts.
+
+## Specification
+
+**SPAM — Slop PAcker Manager**  
+**Project Specification & Development Guidelines**
+
+- Project name: SPAM (Slop PAcker Manager)
+- CLI executable: spam
+- Package extension: .slpkg
+- Target OS: Slopinux (x86_64 initially)
+- Primary goal: Build a modern, powerful, secure, flexible and user-friendly Linux package manager.
+
+### 1. Project Vision
+
+SPAM should be a next-generation package manager designed to provide a significantly better package management experience than traditional package managers such as pacman, apt and dnf.
+
+It should combine the best ideas from Nix, Guix, Homebrew, Conda and traditional Linux package managers while introducing its own features and workflow.
+
+SPAM must prioritize:
+
+- Excellent user experience.
+- Multiple versions of the same package installed simultaneously.
+- Intelligent dependency management.
+- Explicit distinction between user-installed packages and dependencies.
+- Per-user package installation without root privileges.
+- System-wide package installation.
+- Easy package creation and distribution.
+- Binary package installation and local source compilation.
+- Transactional operations and rollback.
+- Secure package distribution and verification.
+- Flexible repository management.
+- Extensibility and portability.
+
+SPAM should not simply be another traditional package manager. Its architecture should make advanced package management features easy and intuitive.
+
+The package manager should eventually be usable on Linux distributions other than Slopinux.
+
+### 2. Naming and Terminology
+
+Use the following terminology consistently:
+
+- SPAM: Slop PAcker Manager.
+- spam: CLI executable.
+- .slpkg: Native package archive format.
+- Package: An installable software component.
+- Repository: A source of package metadata and package archives.
+- Store: A location containing installed package versions.
+- Profile: An isolated package installation scope.
+- Explicit package: A package explicitly requested by the user.
+- Dependency: A package installed to satisfy another package's requirements.
+- Build recipe: Instructions describing how to build a package.
+- Transaction: A collection of package operations executed as one logical operation.
+
+### 3. Package Installation Reasons
+
+One of SPAM's most important features is intelligent package ownership tracking.
+
+Every installed package must have an installation reason.
+
+Supported reasons:
+
+- explicit: The user explicitly requested the package.
+- dependency: The package was installed automatically to satisfy another package.
+- protected: The package must not be automatically removed.
+
+Example:
+
+```sh
+spam install firefox
+```
+
+
+Result:
+
+```text
+firefox    explicit
+gtk4       dependency
+glib2      dependency
+zlib       dependency
+```
+
+
+If the user subsequently executes:
+
+```sh
+spam install gtk4
+```
+
+
+GTK4 must become explicit.
+
+Removing Firefox must never automatically remove GTK4.
+
+Implement:
+
+```sh
+spam install <package>
+spam remove <package>
+spam autoremove
+spam mark-explicit <package>
+spam mark-dependency <package>
+spam protect <package>
+spam unprotect <package>
+```
+
+
+autoremove must only remove packages that:
+
+- Are marked as dependencies.
+- Are not required by any remaining installed package.
+- Are not protected.
+- Are not explicitly installed in the relevant profile.
+
+Installation reasons must be tracked separately for each profile.
+
+Dependency tracking must use a complete dependency graph rather than relying exclusively on installation timestamps or package flags.
+
+### 4. Installation Scopes and Profiles
+
+SPAM must support installing packages without root privileges.
+
+There must be at least two primary installation scopes.
+
+#### 4.1 User scope
+
+Packages installed only for the current user.
+
+Example:
+
+```sh
+spam install neovim
+spam install --user neovim
+```
+
+
+Suggested directories:
+
+```text
+~/.local/share/spam/
+├── store/
+├── profiles/
+├── database/
+├── cache/
+└── repositories/
+```
+
+
+User executables should be accessible through:
+
+```text
+~/.local/bin/
+```
+
+
+User libraries should be stored in appropriate user-specific locations.
+
+Normal user installation must never modify system directories or system package databases.
+
+#### 4.2 System scope
+
+Packages available to all users.
+
+Example:
+
+```sh
+sudo spam install --system firefox
+```
+
+
+Suggested directories:
+
+```text
+/var/lib/spam/
+├── store/
+├── profiles/
+├── database/
+├── cache/
+└── repositories/
+```
+
+
+System-wide executable and library integration must be managed safely.
+
+System installation requires appropriate privileges.
+
+#### 4.3 Project environments
+
+SPAM should eventually support isolated project environments.
+
+Example:
+
+```sh
+spam env create myproject
+spam env install myproject python
+spam env install myproject nodejs
+spam env shell myproject
+spam env remove myproject
+```
+
+
+Different projects must be able to use different versions of the same software without interfering with each other.
+
+Profiles must have independent dependency graphs, installation reasons and active version selections.
+
+### 5. Multiple Versions and Version Aliases
+
+This is a core SPAM feature.
+
+Multiple versions of the same package must be installable simultaneously.
+
+Example:
+
+```sh
+spam install xyz@1.1.0
+spam install xyz@1.2.3
+spam install xyz@2.0.0
+```
+
+
+All three versions must coexist.
+
+Suggested store structure:
+
+```text
+store/
+└── xyz/
+    ├── 1.1.0/
+    ├── 1.2.3/
+    └── 2.0.0/
+```
+
+#### 5.1 Automatic aliases
+
+SPAM must generate aliases pointing to the appropriate installed versions.
+
+Example:
+
+```text
+xyz       -> xyz@1.2.3
+xyz@1     -> xyz@1.2.3
+xyz@1.2   -> xyz@1.2.3
+xyz@1.1   -> xyz@1.1.0
+xyz@2     -> xyz@2.0.0
+```
+
+
+Alias rules:
+
+- xyz points to the default version.
+- xyz@1 points to the newest installed compatible version in major version 1.
+- xyz@1.2 points to the newest installed compatible version in the 1.2 series.
+- xyz@1.1 points to the newest installed compatible version in the 1.1 series.
+- Fully qualified versions identify exact versions.
+
+Version selection must use proper semantic version comparison when packages follow SemVer.
+
+Aliases must be generated and managed automatically.
+
+Aliases must not contain actual package files. They should reference immutable versioned installations.
+
+#### 5.2 Version management commands
+
+Implement:
+
+```sh
+spam list xyz
+spam use xyz@1.1.0
+spam current xyz
+spam versions xyz
+spam pin xyz@1.2.3
+spam unpin xyz
+spam install xyz@1
+spam install xyz@1.2
+```
+
+
+Version selection must be profile-specific.
+
+Different environments must be allowed to select different versions of the same package.
+
+### 6. Package Archive Format (.slpkg)
+
+SPAM must use its own native package archive format: .slpkg.
+
+The format should be documented, versioned and designed for long-term compatibility.
+
+A package must contain:
+
+- Package metadata.
+- Package name.
+- Package version.
+- Architecture.
+- Description.
+- License.
+- Maintainer information.
+- Runtime dependencies.
+- Optional dependencies.
+- Build dependencies.
+- Package files.
+- File permissions.
+- Symbolic link information.
+- Checksums.
+- Package signature.
+- Installation metadata.
+
+Suggested logical structure:
+
+```text
+xyz-1.2.3.slpkg
+├── metadata/
+│   ├── package.toml
+│   ├── files.json
+│   └── checksums.sha256
+├── payload/
+└── signatures/
+    └── package.sig
+```
+
+
+This is a logical structure, not a requirement to use an uncompressed directory archive internally.
+
+The actual archive implementation should be selected with consideration for security, performance, random access and compression.
+
+The archive format must support future format versions and backward compatibility.
+
+### 7. Package Creation and Build System
+
+Creating packages should be easy.
+
+Users must be able to create their own packages without needing to modify SPAM itself.
+
+Suggested package recipe:
+
+```text
+xyz/
+├── package.toml
+├── build.sh
+├── patches/
+├── sources/
+└── checksums
+```
+
+
+Example package.toml:
+
+```toml
+[package]
+name = "xyz"
+version = "1.2.3"
+description = "Example package"
+license = "MIT"
+architecture = ["x86_64"]
+
+[source]
+url = "https://example.com/xyz-1.2.3.tar.gz"
+sha256 = "..."
+
+[dependencies]
+runtime = ["glibc", "zlib"]
+build = ["gcc", "cmake", "ninja"]
+optional = []
+
+[build]
+script = "./build.sh"
+```
+
+
+Example commands:
+
+```sh
+spam build ./xyz
+spam build ./xyz --install
+spam package ./xyz
+spam install ./xyz-1.2.3.slpkg
+```
+
+
+The build system must support:
+
+- Source downloads.
+- Checksum verification.
+- Patches.
+- Build scripts.
+- Runtime dependencies.
+- Build-time dependencies.
+- Optional dependencies.
+- Build configuration options.
+- Cross-compilation.
+- Build caching.
+- Reproducible builds where possible.
+- Custom package recipes.
+- Binary package generation.
+
+Build dependencies must not automatically become runtime dependencies.
+
+Build scripts execute arbitrary code and must therefore be treated as untrusted unless explicitly trusted.
+
+Provide isolated build environments and never silently grant build scripts unrestricted system access.
+
+### 8. Binary and Source Installation
+
+SPAM must support two installation methods.
+
+Binary installation
+
+```sh
+spam install firefox
+```
+
+
+SPAM downloads a prebuilt .slpkg package from a configured repository.
+
+Source installation
+
+```sh
+spam build firefox
+spam install --build firefox
+```
+
+
+SPAM builds the package locally using its build recipe.
+
+Users should be able to select the preferred installation method.
+
+Example:
+
+```sh
+spam install firefox --binary
+spam install firefox --build
+```
+
+
+The package manager should support caching locally built packages.
+
+A locally built package must be distinguishable from an official repository binary in package metadata.
+
+### 9. Dependency Resolver
+
+SPAM must implement a robust dependency resolver.
+
+Requirements:
+
+- Recursive dependency resolution.
+- Version constraints.
+- Multiple versions of dependencies.
+- Runtime and build dependencies.
+- Optional dependencies.
+- Dependency conflict detection.
+- Circular dependency detection.
+- Virtual packages and capabilities.
+- Reverse dependency lookup.
+- Dependency graph visualization.
+
+Example:
+
+```sh
+spam deps firefox
+spam rdeps zlib
+spam graph firefox
+```
+
+
+The resolver must be profile-aware.
+
+It must not silently modify another profile to satisfy a dependency.
+
+It must show the user a clear installation plan before executing potentially destructive operations.
+
+### 10. Transaction System
+
+All package modifications should be transactional.
+
+Example commands:
+
+```sh
+spam upgrade
+spam rollback
+spam history
+spam transaction list
+spam install firefox --dry-run
+```
+
+
+A transaction should:
+
+- Resolve dependencies.
+- Calculate required changes.
+- Download packages.
+- Verify package signatures and checksums.
+- Prepare package installations.
+- Validate file conflicts.
+- Activate the new profile state.
+- Record the transaction.
+
+If an operation fails, the previously active profile must remain usable.
+
+Prefer immutable package installations and atomic profile switching.
+
+Rollback should restore a previous package state without requiring users to reinstall everything manually.
+
+### 11. Repository System
+
+SPAM must support multiple repositories.
+
+Repositories should be independent of any specific hosting provider.
+
+Support static HTTP/HTTPS repository hosting.
+
+GitHub Pages and GitHub Releases should be usable as hosting infrastructure, but SPAM must not depend on GitHub.
+
+Suggested repository structure:
+
+```text
+repository/
+├── repository.json
+├── packages.json
+├── signatures/
+└── metadata/
+```
+
+
+Package archives can be hosted separately from repository metadata.
+
+Repository metadata must include:
+
+- Repository identity.
+- Repository version.
+- Package names.
+- Available package versions.
+- Architecture compatibility.
+- Download URLs.
+- Package checksums.
+- Package signatures.
+- Dependency information.
+
+Example commands:
+
+```sh
+spam repo list
+spam repo add <name> <url>
+spam repo remove <name>
+spam repo update
+spam search firefox
+```
+
+
+Users must be able to create and host their own repositories.
+
+### 12. Security and Cryptography
+
+Security is a fundamental requirement.
+
+Integrate with slopcrypto where appropriate.
+
+Requirements:
+
+- SHA-256 package integrity verification.
+- Ed25519 digital signatures.
+- Trusted public keys.
+- Signed repository metadata.
+- Secure key management.
+- Key rotation.
+- Metadata expiration.
+- Rollback protection.
+- Package authenticity verification.
+- Secure HTTPS downloads.
+- Safe archive extraction.
+- Path traversal protection.
+- Symlink extraction protection.
+- File ownership validation.
+- Protection against malicious package scripts.
+
+Never execute package installation scripts as root without an explicit and carefully designed security policy.
+
+A package must be verified before installation.
+
+Do not trust a package merely because it was downloaded over HTTPS.
+
+Consider implementing The Update Framework (TUF) concepts for repository security, including root, targets, snapshot and timestamp metadata.
+
+Private signing keys must never be stored in public repositories.
+
+### 13. File Management
+
+SPAM must maintain a complete database of files owned by every installed package.
+
+It must support:
+
+- File ownership lookup.
+- File conflict detection.
+- File permission tracking.
+- Symlink tracking.
+- Package verification.
+- Missing file detection.
+- Modified file detection.
+- Safe package removal.
+
+Commands:
+
+```sh
+spam owns /usr/bin/example
+spam files firefox
+spam verify firefox
+spam check
+```
+
+
+Removing one package must never accidentally remove files belonging to another package.
+
+The package manager must distinguish package-managed files from user-generated data.
+
+### 14. Additional Features
+
+SPAM should eventually support:
+
+```sh
+spam info firefox
+spam list
+spam list --explicit
+spam list --dependencies
+spam outdated
+spam upgrade
+spam clean
+spam cache clean
+spam export
+spam import
+spam lock
+spam unlock
+spam doctor
+spam config
+spam completion
+```
+
+
+Additional capabilities:
+
+- Package pinning.
+- Lockfiles.
+- Package export and import.
+- Custom repositories.
+- Package signing.
+- Package verification.
+- Package search.
+- Package recommendations.
+- Package groups and metapackages.
+- Automatic cache management.
+- Update notifications.
+- Configurable mirrors.
+- Download resume.
+- Parallel downloads.
+- Progress indicators.
+- Shell completion.
+- JSON output for scripting.
+- Human-readable error messages.
+
+### 15. CLI Design
+
+The CLI should be intuitive and consistent.
+
+Examples:
+
+```sh
+spam install firefox
+spam remove firefox
+spam search firefox
+spam info firefox
+spam list
+spam update
+spam upgrade
+spam autoremove
+spam build ./my-package
+spam rollback
+spam doctor
+```
+
+
+Support useful flags:
+
+```sh
+--user
+--system
+--profile
+--version
+--binary
+--build
+--dry-run
+--yes
+--verbose
+--json
+```
+
+
+Avoid unnecessary command complexity.
+
+The default behavior should be safe and predictable.
+
+For example, spam install without an explicit scope should install into the current user's scope when running as a normal user.
+
+Do not silently escalate privileges.
+
+### 16. Architecture and Code Quality
+
+The implementation should be modular.
+
+Suggested modules:
+
+```text
+spam/
+├── cli/
+├── core/
+├── resolver/
+├── installer/
+├── remover/
+├── store/
+├── profiles/
+├── versions/
+├── aliases/
+├── builder/
+├── repository/
+├── downloader/
+├── transactions/
+├── database/
+├── security/
+├── archive/
+└── config/
+```
+
+
+Each module should have a clearly defined responsibility.
+
+Separate the CLI from package management logic.
+
+Prefer reusable libraries and well-defined internal APIs.
+
+Use robust error handling.
+
+Avoid unnecessary dependencies.
+
+Document public APIs and package format specifications.
+
+Write automated tests for critical functionality.
+
+### 17. Development Priorities
+
+Do not attempt to implement every feature simultaneously.
+
+Develop SPAM incrementally.
+
+Suggested phases:
+
+##### Phase 1 — Core
+
+- CLI.
+- Package metadata.
+- .slpkg format.
+- Local package installation.
+- Package database.
+- Package removal.
+- Explicit/dependency tracking.
+
+##### Phase 2 — Dependency Management
+
+- Dependency resolver.
+- Version constraints.
+- Reverse dependencies.
+- Autoremove.
+- Conflict detection.
+
+##### Phase 3 — Multi-version Support
+
+- Versioned store.
+- Multiple installed versions.
+- Automatic aliases.
+- Version selection.
+- Version pinning.
+
+##### Phase 4 — User and System Profiles
+
+- Per-user installation.
+- System-wide installation.
+- Independent package databases.
+- Profile management.
+
+##### Phase 5 — Repositories
+
+- Static repository format.
+- Repository metadata.
+- Binary downloads.
+- Signature verification.
+- Repository management.
+
+##### Phase 6 — Build System
+
+- Package recipes.
+- Source downloads.
+- Local compilation.
+- Build dependencies.
+- Build isolation.
+- Binary package generation.
+
+##### Phase 7 — Advanced Features
+
+- Transactional installations.
+- Rollback.
+- Lockfiles.
+- Project environments.
+- Reproducible builds.
+- Advanced repository security.
+
+### 18. Important Design Principles
+
+These principles must guide all development decisions:
+
+- Never sacrifice package database consistency for convenience.
+- Never remove explicitly installed packages through automatic dependency cleanup.
+- Never require root for ordinary per-user package installations.
+- Never assume only one version of a package can exist.
+- Never overwrite another installed package's files without resolving the conflict.
+- Never trust downloaded packages without cryptographic verification.
+- Never execute untrusted build scripts with unrestricted privileges.
+- Never make repository hosting dependent on GitHub.
+- Keep installed package versions separate from version aliases.
+- Make package operations transactional whenever possible.
+- Keep profiles and installation reasons independent.
+- Make errors understandable and actionable.
+- Prefer simple, composable interfaces over complicated command syntax.
+- Preserve backward compatibility of package formats whenever possible.
+- Design for extensibility without overengineering the initial implementation.
+
+### 19. Final Goal
+
+SPAM should become a package manager that makes traditional Linux package management feel unnecessarily restrictive.
+
+Users should be able to:
+
+- Install packages without root.
+- Install packages system-wide when necessary.
+- Keep multiple versions simultaneously.
+- Switch between versions effortlessly.
+- Understand which packages they installed themselves.
+- Remove unused dependencies safely.
+- Build packages locally.
+- Create and distribute their own packages.
+- Manage independent environments.
+- Roll back failed upgrades.
+- Use custom repositories.
+- Trust the integrity and authenticity of their packages.
+
+The user experience should be simple even when the underlying implementation is sophisticated.
+
+The ultimate goal: SPAM should be one of the most flexible, powerful, secure and enjoyable package managers available for Linux.

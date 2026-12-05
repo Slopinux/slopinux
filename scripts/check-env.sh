@@ -16,6 +16,10 @@ set -u
 
 CC=${CC-gcc}
 PYTHON=${PYTHON-python3}
+RUSTC=${RUSTC-rustc}
+CLIPPY=${CLIPPY-clippy-driver}
+RUST_VERSION=${RUST_VERSION-1.96.0}
+RUST_TARGET=${RUST_TARGET-x86_64-unknown-linux-gnu}
 show_optional=1
 for arg in "$@"; do
     case "$arg" in
@@ -77,6 +81,56 @@ check_static_file() {
     return 1
 }
 
+check_rust() {
+    # D-065: exactly the pinned rustc and its Clippy, and the target's prebuilt core,
+    # alloc and compiler_builtins (the only Rust libraries a Slopinux binary may link).
+    if ! command -v "$RUSTC" >/dev/null 2>&1; then
+        printf '  %-22s MISSING (Rust %s; rustup toolchain install %s --component clippy)\n' \
+            "$RUSTC" "$RUST_VERSION" "$RUST_VERSION" >&2
+        missing="$missing $RUSTC"
+        return 1
+    fi
+    version=$("$RUSTC" --version 2>/dev/null)
+    case "$version" in
+        "rustc $RUST_VERSION "*) ;;
+        *)
+            printf '  %-22s WRONG VERSION: %s (need rustc %s, D-065)\n' \
+                "$RUSTC" "$version" "$RUST_VERSION" >&2
+            missing="$missing rustc-$RUST_VERSION"
+            return 1
+            ;;
+    esac
+    printf '  %-22s %s\n' "$RUSTC" "$version"
+    found=$((found + 1))
+    # clippy-driver prints "clippy 0.1.MINOR (...)" for rustc 1.MINOR.PATCH.
+    clippy_minor=${RUST_VERSION#1.}
+    clippy_minor=${clippy_minor%%.*}
+    version=$("$CLIPPY" --version 2>/dev/null)
+    case "$version" in
+        "clippy 0.1.$clippy_minor "*)
+            printf '  %-22s %s\n' "$CLIPPY" "$version"
+            found=$((found + 1))
+            ;;
+        *)
+            printf '  %-22s MISSING or WRONG VERSION: %s (need the Clippy of rustc %s)\n' \
+                "$CLIPPY" "${version:-not found}" "$RUST_VERSION" >&2
+            missing="$missing $CLIPPY"
+            ;;
+    esac
+    libdir="$("$RUSTC" --print sysroot)/lib/rustlib/$RUST_TARGET/lib"
+    for crate in core alloc compiler_builtins; do
+        set -- "$libdir"/lib"$crate"-*.rlib
+        if [ -f "$1" ]; then
+            printf '  %-22s %s\n' "rust $crate" "$1"
+            found=$((found + 1))
+        else
+            printf '  %-22s MISSING in %s (rustup target add %s)\n' \
+                "rust $crate" "$libdir" "$RUST_TARGET" >&2
+            missing="$missing rust-$crate"
+        fi
+    done
+}
+
 check_group() {
     # check_group <label> <utility>...
     label=$1
@@ -115,12 +169,11 @@ check_group "shell utilities" env grep timeout find sort cmp sed tee date cp chm
 check_static_file crt1.o              || true
 check_static_file libgcc.a            || true
 check_static_file libc.a              || true
+check_rust                            || true
 
 if [ "$show_optional" = 1 ]; then
     echo
     echo "Optional (needed from a later stage or for debugging):"
-    report rustc   no "first Rust component"            || true
-    report cargo   no "first Rust component"            || true
     report gdb     no "debugging"                       || true
     report strace  no "debugging"                       || true
     report cppcheck no "static analysis"                || true
