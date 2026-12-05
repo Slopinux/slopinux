@@ -197,8 +197,9 @@ Common conventions every component follows. Expanded as components appear.
   link through PID 1, which validates the target. Keys: `description`, `exec`, repeated
   `arg`, `type = simple|oneshot|notify`, `restart = no|on-failure|always` (`oneshot`
   accepts only `no`), `restart_delay` (seconds), `stop_timeout` (seconds), `start_timeout`
-  (seconds; oneshot only, default 30, `0` disables), `ready_timeout` (seconds; notify
-  only, default 30, `0` disables; the unit receives `/run/slop/notify/<name>.sock` mode
+  (seconds; oneshot only, default 30, `0` disables; a pending SIGTERM/SIGINT ends
+  any start wait, D-061), `ready_timeout` (seconds; notify
+  only, default 30, 1–3600, D-061; the unit receives `/run/slop/notify/<name>.sock` mode
   0600 owned by its uid/gid as `NOTIFY_SOCKET` and becomes running after a `READY=1`
   line; PID 1 also requires the sender's session to be the unit's, D-052), `workdir`
   (absolute path), `user` and `group` (Stage 6 #4; names resolved through the passwd

@@ -92,6 +92,22 @@ int sigprocmask(int how, const sigset_t *set, sigset_t *oldset)
     return 0;
 }
 
+int sigpending(sigset_t *set)
+{
+    long ret;
+
+    if (set == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    ret = slop_syscall2(SLOP_SYS_rt_sigpending, (long)set, (long)SLOP_SIGSET_SIZE);
+    if (slop_syscall_failed(ret)) {
+        errno = (int)-ret;
+        return -1;
+    }
+    return 0;
+}
+
 int signalfd(int fd, const sigset_t *mask, int flags)
 {
     long ret;

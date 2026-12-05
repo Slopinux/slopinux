@@ -16,8 +16,8 @@ and documentation.
 ## Status
 
 **Stages 1–5 are complete and Stage 6 items #1–#9 are implemented and tested; the only
-open Stage 6 gate is criterion 8 (UBSan builds for the remaining system binaries and an
-independent `passwd` review).** sloplibc has startup code, syscall
+open Stage 6 item is the owners' decision on whether the attributed partial `passwd`
+review (D-059) satisfies criterion 8's independent-review requirement.** sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopinit, `slopctl`, the journal

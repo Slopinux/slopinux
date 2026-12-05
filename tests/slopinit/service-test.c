@@ -63,7 +63,8 @@ static void clear_tree(void)
         AVAILABLE "/duplicate-exec.conf", AVAILABLE "/crlf.conf",
         AVAILABLE "/notify.conf", AVAILABLE "/notify-default.conf",
         AVAILABLE "/ready-simple.conf", AVAILABLE "/notify-bad.conf",
-        AVAILABLE "/notify-dup.conf", AVAILABLE "/notify-interactive.conf",
+        AVAILABLE "/notify-dup.conf", AVAILABLE "/notify-zero.conf",
+        AVAILABLE "/notify-interactive.conf",
         AVAILABLE "/notify-start-timeout.conf", AVAILABLE "/type-bad.conf",
         AVAILABLE "/same.conf",
         AVAILABLE "/keep.conf", AVAILABLE "/change.conf", AVAILABLE "/drop.conf",
@@ -504,6 +505,10 @@ static void test_notify_units(void)
                "type = notify\n"
                "ready_timeout = 1\n"
                "ready_timeout = 2\n");
+    write_text(AVAILABLE "/notify-zero.conf",
+               "exec = /bin/notify\n"
+               "type = notify\n"
+               "ready_timeout = 0\n");
     write_text(AVAILABLE "/notify-interactive.conf",
                "exec = /bin/notify\n"
                "type = notify\n"
@@ -518,7 +523,7 @@ static void test_notify_units(void)
     link_unit("notify");
     link_unit("notify-default");
 
-    check(service_load(&table, AVAILABLE, ENABLED) == 8,
+    check(service_load(&table, AVAILABLE, ENABLED) == 9,
           "all notify test units load");
     index = service_find(&table, "notify");
     check(index >= 0 && table.services[index].type == SERVICE_NOTIFY &&
@@ -538,6 +543,9 @@ static void test_notify_units(void)
     index = service_find(&table, "notify-dup");
     check(index >= 0 && table.services[index].config_error == 1,
           "a duplicate ready_timeout is rejected");
+    index = service_find(&table, "notify-zero");
+    check(index >= 0 && table.services[index].config_error == 1,
+          "ready_timeout = 0 (wait forever) is rejected");
     index = service_find(&table, "notify-interactive");
     check(index >= 0 && table.services[index].config_error == 1,
           "console=interactive is rejected on a notify unit");

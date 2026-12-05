@@ -284,7 +284,9 @@ static int parse_unit_line(void *context, const struct slop_config_entry *entry)
         }
     } else if (strcmp(key, "ready_timeout") == 0) {
         if (parser->saw_ready_timeout++ ||
-            parse_seconds(value, &svc->ready_timeout_ms) != 0) {
+            parse_seconds(value, &svc->ready_timeout_ms) != 0 ||
+            svc->ready_timeout_ms == 0) {
+            /* No "wait forever": PID 1 is synchronous while a unit starts. */
             set_error(table, "%s:%zu: invalid ready_timeout", path, line);
             return 1;
         }

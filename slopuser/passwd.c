@@ -72,6 +72,38 @@ static int allow_owner(void)
 }
 #endif
 
+/*
+ * A setuid program inherits its caller's descriptor table. If fd 0, 1 or 2 is closed,
+ * the next open() (the lock file, a database or the temporary shadow file) would take
+ * that number and prompts or diagnostics would be written into it. Occupy every
+ * closed standard descriptor with /dev/null before anything else is opened; fail
+ * closed if that is not possible.
+ */
+static int standard_fd_guard[3] = { -1, -1, -1 };
+
+static int secure_standard_fds(void)
+{
+    int fd;
+
+    for (fd = 0; fd <= 2; fd++) {
+        int opened;
+
+        if (fcntl(fd, F_GETFD) >= 0)
+            continue;
+        if (errno != EBADF)
+            return -1;
+        opened = open("/dev/null", O_RDWR | O_NOFOLLOW);
+        if (opened != fd) {
+            if (opened >= 0)
+                (void)close(opened);
+            return -1;
+        }
+        /* Held for the life of the process: it is the standard descriptor now. */
+        standard_fd_guard[fd] = opened;
+    }
+    return 0;
+}
+
 static void usage(void)
 {
 #ifdef SLOPPASSWD_TEST
@@ -239,6 +271,9 @@ int main(int argc, char **argv)
     int index = 1;
     int result = 1;
     struct sigaction ignore;
+
+    if (secure_standard_fds() != 0)
+        return 1;
 
     /* Make RLIMIT_FSIZE a write error (EFBIG) instead of a fatal SIGXFSZ that would
      * leave the temporary shadow file behind. */

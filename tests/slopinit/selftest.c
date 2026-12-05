@@ -1114,6 +1114,37 @@ static void test_journal(void)
     }
 }
 
+/*
+ * SIGTERM mode: leave PID 1 inside a start wait (a notify unit that never reports
+ * readiness, ready_timeout = 3600) before SIGTERM is sent. The run-test harness then
+ * requires a poweroff within its timeout, so a shutdown that waited out the unit's
+ * ready_timeout would fail the test.
+ */
+static void start_hanging_unit(void)
+{
+    struct stat st;
+    pid_t starter;
+    int waited;
+
+    starter = fork();
+    if (starter == 0) {
+        char *argv[] = { (char *)"/bin/slopctl", (char *)"start",
+                         (char *)"notify-hang", NULL };
+
+        execve(argv[0], argv, environ);
+        _exit(127);
+    }
+    check(starter > 0, "the notify-hang start helper runs");
+    if (starter < 0)
+        return;
+    for (waited = 0; waited < 5000; waited += 100) {
+        if (stat("/run/slop/notify/notify-hang.sock", &st) == 0)
+            break;
+        sleep_ms(100);
+    }
+    check(waited < 5000, "PID 1 is waiting for notify-hang to become ready");
+}
+
 static void read_mode(char *mode, size_t cap)
 {
     int fd;
@@ -1157,6 +1188,8 @@ int main(void)
         test_persistent_journal();
     }
     test_slopsh();
+    if (strcmp(mode, "sigterm") == 0)
+        start_hanging_unit();
     if (failures != 0) {
         (void)printf("slopinit-selftest: FAIL (%d checks)\n", failures);
     } else {
@@ -1166,7 +1199,7 @@ int main(void)
         (void)printf("slopinit-selftest: shutting down with slopctl reboot\n");
         (void)run("/bin/slopctl", "reboot", NULL, output, sizeof output);
     } else if (strcmp(mode, "sigterm") == 0) {
-        (void)printf("slopinit-selftest: sending SIGTERM to PID 1\n");
+        (void)printf("slopinit-selftest: sending SIGTERM to PID 1 during a start wait\n");
         (void)kill(1, SIGTERM);
     } else if (strcmp(mode, "sigint") == 0) {
         (void)printf("slopinit-selftest: sending SIGINT to PID 1\n");

@@ -202,6 +202,32 @@ for stage in setgroups setgid setuid; do
 done
 reset_database
 
+# Closed standard descriptors: a setuid caller can close fd 1/2 so the lock file or a
+# database file takes that number. Prompts and diagnostics must not land in it, and
+# the change must still work.
+for closed in 2 1 12; do
+    reset_database
+    rm -f "$ETC/.slopuser.lock"
+    case "$closed" in
+        2) printf 'secret\nfd-new\nfd-new\n' |
+               "$BIN" --root "$ETC" --uid 1000 --euid 0 alice >>"$log" 2>&- ;;
+        1) printf 'secret\nfd-new\nfd-new\n' |
+               "$BIN" --root "$ETC" --uid 1000 --euid 0 alice >&- 2>>"$log" ;;
+        12) printf 'secret\nfd-new\nfd-new\n' |
+               "$BIN" --root "$ETC" --uid 1000 --euid 0 alice >&- 2>&- ;;
+    esac
+    status=$?
+    if [ -s "$ETC/.slopuser.lock" ]; then
+        fail "with fd $closed closed, output was written into the lock file"
+    fi
+    if [ "$status" -ne 0 ]; then
+        fail "with fd $closed closed, passwd failed (status $status)"
+    else
+        expect_password alice fd-new
+    fi
+done
+reset_database
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -212,7 +238,7 @@ fi
     echo "test: passwd on a scratch /etc (Stage 6 #5b)"
     echo "when: $stamp"
     echo "root: $ETC"
-    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection"
+    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
