@@ -581,6 +581,8 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 1. Stage 8 — SPAM (D-064, [SPAM.md](SPAM.md)), work items #4–#14 in ROADMAP.md (#1–#3
    are done), next #4 (the `.slpkg` format: reader, writer, gzip, safe extraction).
+   Start with [SPAM-HANDOFF.md](SPAM-HANDOFF.md): workflow, gotchas, the design
+   decisions #4 needs, and open items (PR #78's competing C `sloppkg`, PR #67).
    The Stage 8 acceptance criteria were confirmed by the owner on 2026-12-05. #10 (HTTP repositories) needs the sloplibc resolver and TCP connect requested
    in the review of PR #67 (2026-12-05). #14 is an original Slopinux
    compiler (D-064); its scope is agreed with the owners before it starts.
