@@ -80,7 +80,7 @@ Entries follow the header, sorted bytewise by path, every path at most once:
 Paths are relative to the installation root:
 
 - 1–1,024 bytes; components separated by single `/`; no leading or trailing `/`;
-- each component 1–255 bytes of `A–Z a–z 0–9 . _ + @ -`, and neither `.` nor `..`;
+- each component 1–245 bytes (so that `COMPONENT.slpkg-new` fits in 255) of `A–Z a–z 0–9 . _ + @ -`, and neither `.` nor `..`;
 - no component contains `.slpkg` (reserved for sloppkg's temporary and `.slpkgnew` files);
 - not `var/lib/slop/pkg` or anything below it (the package database, §6).
 
@@ -158,6 +158,77 @@ staging tree, sets `UID` and `GID` to 0, sorts everything as §2 requires and si
 result. Symlinks and special files in `DIR` are refused. Building the same input twice
 gives the same bytes: Ed25519 signatures are deterministic and nothing else varies.
 
-## 7. Installation (Stage 8 #4, planned)
+## 7. Installation (Stage 8 #4)
 
-Database, ownership, transactions and config-file handling are specified when #4 lands.
+### Commands
+
+| Command | Effect |
+|---|---|
+| `sloppkg install FILE...` | install packages that are not installed yet, one transaction each, in the order given |
+| `sloppkg upgrade FILE...` | replace installed packages with a newer version |
+| `sloppkg remove NAME...` | remove installed packages |
+| `sloppkg recover` | complete or roll back an interrupted transaction |
+| `sloppkg list` | print `NAME VERSION` for every installed package |
+| `sloppkg files NAME` | print the paths of an installed package (directories end in `/`) |
+| `sloppkg owner PATH` | print the package that owns `PATH`, or fail |
+
+### Database
+
+Below `ROOT/var/lib/slop/pkg/` (directories 0755, files 0644, owned by root or the user
+running sloppkg, never group- or world-writable — checked on every run):
+
+| Path | Contents |
+|---|---|
+| `lock` | `flock`ed exclusively by every writing command; a second writer fails at once |
+| `installed/NAME` | the exact signed manifest of the installed package |
+| `created-dirs` | one path per line, sorted: directories sloppkg created |
+| `journal` | the plan of the transaction in progress; absent otherwise |
+
+### Rules
+
+- **Paths are never followed.** Every path is resolved from the root one component at a
+  time with `O_NOFOLLOW | O_DIRECTORY`; a symlink anywhere on the way refuses the
+  transaction.
+- **Ownership.** A file belongs to exactly one package. `install` refuses a path that
+  another package owns and a path that exists without an owner. Directories may be
+  listed by many packages; an existing directory is shared, never changed.
+- **Dependencies.** `install` and `upgrade` refuse a package whose `depends` are not
+  met by the installed packages, or whose `conflicts` match an installed package (or
+  that an installed package conflicts with). `remove` refuses a package another installed
+  package depends on. Repositories and dependency resolution are §8.
+- **Upgrade.** Only to a newer version (§4). Files of the old version that the new one
+  dropped are removed, directories as below.
+- **Config files.** On upgrade, a config file whose content still matches the old
+  manifest is replaced; one the administrator changed is kept and the new version is
+  written next to it as `PATH.slpkgnew`. On removal a changed config file is kept.
+  sloppkg prints a line for every file it keeps. A `.slpkgnew` file is left for the
+  administrator to merge; sloppkg never owns or removes it.
+- **Directories** are removed when the package being removed or upgraded lists them, no
+  other installed package lists them, sloppkg created them (`created-dirs`), and they
+  are empty.
+- **Ownership and modes.** Files get the manifest's mode. The manifest's uid and gid are
+  applied only when sloppkg runs as root; otherwise files belong to the caller (host
+  tests).
+
+### Transactions
+
+Each install, upgrade or removal is one transaction:
+
+1. The plan is written to `journal` and `fsync`ed: `mkdir`, `put` (write a file),
+   `putnew` (write `PATH.slpkgnew`), `delete`, `rmdir` and `db` lines.
+2. New directories are created. Every new file is written to `NAME.slpkg-new` next to
+   its target, its SHA-256 checked against the manifest, and `fsync`ed. The new
+   database entry and `created-dirs` are staged the same way.
+3. A `commit` line is appended to the journal and `fsync`ed.
+4. The staged files are renamed into place, dropped files and directories are removed,
+   the database entry is renamed into place (or removed), and the journal is deleted.
+
+If sloppkg stops before step 3, the next writing command (or `recover`) rolls the
+transaction back: staged files and new directories are removed and the old state is
+untouched. If it stops after step 3, the next run completes step 4. Every step of the
+roll-forward is idempotent. Read-only commands report a pending journal.
+
+The UBSan test build (`sloppkg-ubsan`) is compiled with a fault-injection hook: with
+`SLOPPKG_FAIL_AT=N` it exits after the N-th step. The production binary has no hook.
+
+## 8. Repositories (Stage 8 #5, planned)

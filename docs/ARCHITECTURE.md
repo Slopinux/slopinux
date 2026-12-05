@@ -218,6 +218,7 @@ Common conventions every component follows. Expanded as components appear.
 /etc/slop/services/available/  unit definitions
 /etc/slop/services/enabled/    boot set (symlinks into available/)
 /etc/slop/sloplog.conf         journal limits (Stage 6 #7)
+/etc/slop/pkg/keys/            trusted package signing keys (Stage 8, SLOPPKG.md §5)
 /etc/localtime  the system time zone (TZif), used when TZ is unset (D-016)
 /usr/share/zoneinfo  TZif zone files, the default TZDIR (D-016)
 /dev            devtmpfs
@@ -230,7 +231,7 @@ Common conventions every component follows. Expanded as components appear.
 /run/slop/notify/       per-unit readiness sockets (0700 root; each socket 0600,
                         owned by the unit's uid/gid)
 /tmp            tmpfs
-/var/lib/slop/  persistent state (package database, …)
+/var/lib/slop/  persistent state; pkg/ is the package database (Stage 8, SLOPPKG.md §7)
 /var/log/slop/  persistent journal files (0600, Stage 6 #7)
 /var/log        logs
 /home  /root    user homes

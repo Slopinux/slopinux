@@ -1791,3 +1791,36 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** `tests/sloppkg/keys/test.sec` is a committed test key; images that
   trust it trust anyone with the repository, which is acceptable only for test images.
   The format is versioned by its magic; a format 2 needs a new entry.
+
+## D-063 — The package database and its transactions
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 8 #4); specification in
+  `docs/SLOPPKG.md` §7.
+- **Problem:** installing, upgrading and removing packages changes many files; a crash or
+  power loss in the middle must not leave a mix of two versions, and a hostile tree
+  (symlinks planted by an unprivileged user) must not redirect a root-owned write.
+- **Options considered:** write files in place (simple, not crash-safe); a copy-on-write
+  snapshot of the whole root (needs filesystem support); a write-ahead journal with
+  staged files and an atomic commit point (chosen).
+- **Choice:**
+  - The database is plain files below `/var/lib/slop/pkg`: the exact signed manifest of
+    each installed package, `created-dirs`, a `flock` lock and the journal. It is
+    trusted only with a safe owner and mode, and parsed strictly like any manifest.
+  - Every transaction is planned completely first, so every refusal (ownership,
+    dependencies, conflicts, symlinks, wrong file types) happens before anything changes.
+  - Write-ahead journal: the plan is fsynced, new files are staged as
+    `NAME.slpkg-new` next to their targets with their hashes checked and fsynced, the
+    database entry is staged the same way, then `commit` is appended and fsynced, then
+    renames and removals run. An uncommitted journal is rolled back, a committed one is
+    finished; the finishing steps are idempotent.
+  - Every path is walked from the root with `O_NOFOLLOW | O_DIRECTORY` per component.
+  - Directories are removed only if sloppkg created them, no other package lists them
+    and they are empty, so a pre-existing `/etc` is never removed with a package.
+  - The path component limit is 245 bytes so the staged name fits in 255 (SLOPPKG.md §2).
+  - Fault injection (`SLOPPKG_FAIL_AT`) is compiled only into the UBSan test build.
+- **Why:** staged files plus one fsynced commit line give a single atomic point without
+  filesystem features; planning first keeps refusals side-effect free.
+- **Consequences:** a file that changes type between versions (file to directory or back)
+  is refused rather than handled. Ownership from the manifest is applied only as root.
+  One transaction per package: `install A B` is two transactions, so a failure in B
+  leaves A installed.
