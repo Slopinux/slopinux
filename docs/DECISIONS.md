@@ -2142,7 +2142,7 @@ one and mark the old one `Superseded by D-NNN`.
 - **Evidence:** `make check` PASS 2026-12-05 (149 sources, 19 audit runs, `repro-check`
   including both disk images). `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz
   TIMEOUT=180` PASS 2026-12-05: all twelve suites, including `run-test-stage6-system`
-  (33 checks; report `build/reports/stage6-system-20261205T001344Z-2038748.txt`) and the
+  (33 checks; report `build/reports/stage6-system-20261205T003725Z-2138970.txt`) and the
   #1 probe. The base image SHA-256 was
-  `a38d18dfcdf57c7d7becd6af4f6cc1256d65c1897e8b61aa00866db87dd3f56d`; a rebuild produced
+  `ada88c976a487664989325787667c9715f43cad5aeb5c81431911a52e768b191`; a rebuild produced
   the same hash. `make analyze` PASS in `make check` (149 sources).

@@ -122,9 +122,9 @@ cascade check now reads the last 20 `slopinit` records so the 4 KiB capture cann
 the message (D-052).
 **Stage 6 #9:** `make run-test-stage6-system KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz
 TIMEOUT=180` PASS 2026-12-05 (33 checks; report
-`build/reports/stage6-system-20261205T001344Z-2038748.txt`). The image is the real
+`build/reports/stage6-system-20261205T003725Z-2138970.txt`). The image is the real
 256 MiB ext4 root on virtio (`build/stage6-root.img`, SHA-256
-`a38d18dfcdf57c7d7becd6af4f6cc1256d65c1897e8b61aa00866db87dd3f56d`), built with a fixed
+`ada88c976a487664989325787667c9715f43cad5aeb5c81431911a52e768b191`), built with a fixed
 UUID and hash seed and `SOURCE_DATE_EPOCH=0`; two clean builds are byte-identical.
 Boot 1 logs in as root, creates bob (uid 1001, gid 1001), sets his password through a
 pipe and writes a managed `stage6boot` record. Boot 2 proves the console is a login
