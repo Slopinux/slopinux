@@ -56,6 +56,13 @@ int memcmp(const void *left, const void *right, size_t count)
     return 0;
 }
 
+/* bcmp: 0 if the regions are equal, nonzero otherwise. Not in current POSIX, but the
+ * Rust compiler emits calls to it for slice and string equality (Stage 8 #3, D-067). */
+int bcmp(const void *left, const void *right, size_t count)
+{
+    return memcmp(left, right, count) != 0;
+}
+
 void *memchr(const void *s, int c, size_t count)
 {
     const unsigned char *p = s;
