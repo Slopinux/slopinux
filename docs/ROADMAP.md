@@ -375,7 +375,7 @@ Acceptance criteria (written per the owner's direction, 2026-12-04; D-045):
    shell is reachable without credentials. The scenario runs as one scripted QEMU suite.
 
 Status 2026-12-05: criteria 1–9 are met with the evidence in STATUS.md (D-046,
-D-048–D-057). Criterion 8 now includes the UBSan trap builds of `libc-test`,
+D-048–D-058). Criterion 8 now includes the UBSan trap builds of `libc-test`,
 `slopcrypto`, `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`,
 Slopsh and `sloplogd` (D-056); they are audited, run by the host suites and exercised by
 `run-test-slopinit-ubsan`, `run-test-login-ubsan` and `run-test-stage6-system-ubsan`.

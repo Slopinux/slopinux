@@ -2144,9 +2144,10 @@ one and mark the old one `Superseded by D-NNN`.
   UBSan trap builds for slopinit/slopctl/slopbox/slopuser/passwd/login/sloplogd and an
   independent `passwd` review are still missing.
 
-  **Update (2026-12-05, D-056/D-057):** the missing UBSan builds now exist, are audited
-  and run in three additional QEMU suites; `run-tests` has fifteen suites. D-057 records
-  a `passwd` self-review only, so the independent review remains missing.
+  **Update (2026-12-05, D-056–D-058):** the missing UBSan builds now exist, are audited
+  and run in three additional QEMU suites, and the journal-record fuzz suite is
+  implemented; `run-tests` has fifteen suites. D-057 records a `passwd` self-review only,
+  so the independent review remains missing.
 - **Evidence:** `make check` PASS 2026-12-05 (149 sources, 19 audit runs, `repro-check`
   including both disk images). `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz
   TIMEOUT=180` PASS 2026-12-05: all twelve suites, including `run-test-stage6-system`
@@ -2236,16 +2237,16 @@ one and mark the old one `Superseded by D-NNN`.
   separate matter (D-057); it is not created by these builds.
 - **Evidence:** `make check` PASS 2026-12-05 (all UBSan builds audited; UBSan host suites
   PASS); `make repro-check` PASS 2026-12-05, report
-  `build/reports/repro-20261205T020326Z-2364258.txt`; `make run-tests
+  `build/reports/repro-20261205T022856Z-2478131.txt`; `make run-tests
   KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz TIMEOUT=180` PASS 2026-12-05 (fifteen
   suites), including `run-test-slopinit-ubsan` (144 selftest checks, log
   `build/logs/qemu-test-20261205T014405Z-2317214.log`), `run-test-login-ubsan` (35
   checks, report `build/reports/login-console-20261205T014426Z-2317487.txt`) and
   `run-test-stage6-system-ubsan` (33 checks, report
   `build/reports/stage6-system-20261205T014533Z-2318360.txt`); no trap, no kernel panic.
-  The UBSan host reports are `slopbox-20261205T020000Z-2334321.txt`,
-  `slopuser-20261205T020028Z-2353928.txt`, `passwd-20261205T020050Z-2354422.txt` and
-  `sloplog-20261205T020000Z-2333934.txt` under `build/reports/`.
+  The UBSan host reports are `slopbox-20261205T022730Z-2444538.txt`,
+  `slopuser-20261205T022812Z-2470576.txt`, `passwd-20261205T022834Z-2474295.txt` and
+  `sloplog-20261205T022730Z-2443802.txt` under `build/reports/`.
 
 ## D-057 — Setuid `passwd` security review (self-review only)
 
@@ -2325,9 +2326,50 @@ one and mark the old one `Superseded by D-NNN`.
   host suite, its UBSan build, `run-test-login`, `run-test-login-ubsan` and
   `run-test-stage6-system-ubsan` are the behavioural evidence.
 - **Evidence:** `make passwd-test-run` and `make passwd-test-ubsan-run` PASS 2026-12-05
-  (reports `build/reports/passwd-20261205T020040Z-2354190.txt` and
-  `passwd-20261205T020050Z-2354422.txt`); `run-test-login` and `run-test-login-ubsan`
+  (reports `build/reports/passwd-20261205T022825Z-2472670.txt` and
+  `passwd-20261205T022834Z-2474295.txt`); `run-test-login` and `run-test-login-ubsan`
   PASS 2026-12-05 (35 checks each, reports
   `login-console-20261205T014159Z-2315360.txt` and
   `login-console-20261205T014426Z-2317487.txt`); `run-test-stage6-system-ubsan` PASS
   2026-12-05 (33 checks, report `stage6-system-20261205T014533Z-2318360.txt`).
+
+## D-058 — A deterministic journal-record fuzz suite
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #7/#8). Complements D-053
+  (the journal format) and D-056 (the UBSan builds).
+- **Problem:** criterion 8 names a journal fuzz suite, but `journal-test` only covered
+  fixed record/recovery/rotation/write-failure cases and `sloplog-test` sent malformed
+  managed records through the live daemon. TESTING.md still said "a journal-record fuzz
+  suite follows"; no generated corpus existed.
+- **Options considered:**
+  - Fuzz the full journal store (`journal_open`/`journal_walk`) with corrupted files, or
+    fuzz `journal_decode`, the parser every store read uses. Chosen: fuzz the decoder and
+    advance by the decoded length so concatenated records and restart points are covered.
+    Recovery, rotation and write-failure cases remain the deterministic `journal-test`
+    suite's job; rebuilding a store for 10,000 files would mostly repeat `journal_open`.
+  - Use random bytes only, or include valid CRC-correct records and mutations. Chosen:
+    both. 1,424 of the 10,000 files decode at least one valid record, so the success path
+    is exercised rather than only rejection.
+- **Choices:**
+  - `tests/sloplog/gen/gen-journal-fuzz.py` generates 10,000 files deterministically
+    from seed `0x6A11`: valid records with correct length and CRC32C, bad magic, length,
+    field ranges and checksums, truncations, random bytes, all-zero/all-`0xff` data and
+    concatenations.
+  - `tests/sloplog/journal-fuzz.c` reads every regular file (bounded to eight maximum
+    records), calls `journal_decode` until the first failure, and reports the file and
+    valid-record counts. It links `journal.c` through the existing `SLOPLOG_TEST` build.
+  - `make journal-fuzz` builds and audits the harness in the default, debug-allocator and
+    UBSan-trap builds; `make journal-fuzz-run` generates the corpus and runs all three
+    under 90 seconds each, requiring 10,000 parsed files and an identical valid-record
+    count. It is part of `make check`; `repro-check` compares all three binaries.
+- **Why:** the on-disk record is attacker-controlled input to the journal daemon and
+  `sloplog`. A deterministic corpus with a success path is reproducible, cheap enough for
+  every `make check`, and exercises the same decoder under UBSan and the debug allocator.
+- **Consequences:** the corpus is about 91 MiB under `build/` and is not committed or
+  shipped; it takes a few seconds per build. It is not exhaustive and does not replace
+  the fixed recovery/rotation tests or `sloplog-test`'s live-daemon cases.
+- **Evidence:** `make journal-fuzz-run` PASS 2026-12-05 (10,000 files, 1,424 valid
+  records decoded, debug/UBSan/default, no crash, trap or timeout), report
+  `build/reports/journal-fuzz-20261205T022755Z-2467646.txt`; the three binaries pass the
+  ELF audit and join `repro-check`, which PASSed with report
+  `build/reports/repro-20261205T022856Z-2478131.txt`.

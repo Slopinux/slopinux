@@ -68,7 +68,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `libc-test-identity.c` (the identity, supplementary-group and terminal helpers).
   #2a and #2b are implemented in 2026-12-04 and run in all four host builds and the
   default/UBSan builds in QEMU. The userdb fuzz suite (#2c) and the shared-config parser
-  fuzz suite (#6) are implemented in 2026-12-04; a journal-record fuzz suite follows. The
+  fuzz suite (#6) are implemented in 2026-12-04; the journal-record fuzz suite (#7/#8) is
+  `make journal-fuzz` (D-058). The
   PBKDF2/SHA-256/HMAC code from Stage 6 #5a is checked against NIST CAVP SHA-256 vectors
   (the FIPS 180-4 algorithm), RFC 4231 and RFC 6070-derived PBKDF2-HMAC-SHA256 reference vectors; #5a is
   implemented in 2026-12-04. Stage 6 #4 adds `user`/`group` host parser tests and, in
@@ -204,6 +205,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   the parser's syntax, limit, `file:line`, callback-stop and buffer-mode unit tests;
   `slopinit-test-run` covers the migration (`file:line` unit diagnostics, CRLF). Report
   in `build/reports/config-fuzz-*.txt` (#6, D-049).
+- `make journal-fuzz` (part of `make check`) — generates 10,000 deterministic journal
+  record files (seed `0x6A11`) with valid CRC-correct records, bad magic/length/field
+  ranges/checksums, truncations, random bytes and concatenations, and feeds every file to
+  `journal_decode` in the debug, UBSan-trap and default builds under a 90-second limit
+  each. The harness advances by the decoded length so multi-record files are scanned like
+  `journal_walk`; it requires every file and at least the same number of valid records in
+  all three builds, and fails on a crash, trap or timeout. Report in
+  `build/reports/journal-fuzz-*.txt` (D-058).
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
