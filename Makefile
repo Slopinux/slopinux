@@ -249,7 +249,8 @@ SLOPNET_OBJS := $(OBJ)/slopnet/main.o $(OBJ)/slopnet/util.o \
                 $(OBJ)/slopnet/netlink.o $(OBJ)/slopnet/link.o $(OBJ)/slopnet/addr.o \
                 $(OBJ)/slopnet/route.o $(OBJ)/slopnet/config.o $(OBJ)/slopnet/ping.o \
                 $(OBJ)/slopnet/connect.o $(OBJ)/slopnet/lookup.o $(OBJ)/slopnet/check.o \
-                $(OBJ)/slopnet/dhcpmsg.o $(OBJ)/slopnet/dhcp.o $(OBJ)/slopnet/dhcp_io.o
+                $(OBJ)/slopnet/dhcpmsg.o $(OBJ)/slopnet/dhcp.o $(OBJ)/slopnet/dhcp_io.o \
+                $(OBJ)/slopnet/resolvfile.o
 SLOPNET       := $(BIN)/slopnet
 SLOPNET_AUDIT := $(BUILD)/.audit-slopnet
 # The netlink and DHCP parsers and the DHCP state machine, with UBSan traps, linked
@@ -257,6 +258,7 @@ SLOPNET_AUDIT := $(BUILD)/.audit-slopnet
 # The DNS parser is in sloplibc and tested by resolv-test.
 SLOPNET_PARSER_TEST_OBJS := $(OBJ)/ubsan/slopnet/netlink.o \
                             $(OBJ)/ubsan/slopnet/dhcpmsg.o $(OBJ)/ubsan/slopnet/dhcp.o \
+                            $(OBJ)/ubsan/slopnet/resolvfile.o $(OBJ)/ubsan/slopnet/util.o \
                             $(OBJ)/ubsan/tests/slopnet/parser-test.o
 SLOPNET_PARSER_TEST       := $(BIN)/slopnet-parser-test
 SLOPNET_PARSER_TEST_AUDIT := $(BUILD)/.audit-slopnet-parser-test
@@ -2118,7 +2120,7 @@ config-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT
 slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
 
-slopnet-test: $(SLOPNET_AUDIT)
+slopnet-test: $(SLOPNET_AUDIT) $(SLOPNET_PARSER_TEST_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopnet/test_slopnet.py
 
 resolv-unit: $(RESOLV_TEST_AUDIT)

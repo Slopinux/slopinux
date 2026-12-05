@@ -52,7 +52,12 @@ int net_route_change(int add, const struct slop_addr *dst, int dst_len,
                      const struct slop_addr *gateway, unsigned int index,
                      unsigned int metric, int protocol);
 
-/* Replace /etc/resolv.conf with these nameservers. 0 or a negative errno. */
+#define NET_RESOLV_CONF "/etc/resolv.conf"
+/* Replace the resolv.conf file `path` with these nameservers: PATH.slopnet is
+ * created with mode 0644 whatever the umask, written, synced and renamed over it, so
+ * a reader never sees a half-written file. 0 or a negative errno (resolvfile.c). */
+int net_write_resolv_file(const char *path, const struct slop_addr *ns, int count);
+/* The same for /etc/resolv.conf. */
 int net_write_resolv(const struct slop_addr *ns, int count);
 /* The one interface configured with method = dhcp: 1 found, 0 none, -1 error. */
 int net_config_dhcp_iface(char *name, size_t size);

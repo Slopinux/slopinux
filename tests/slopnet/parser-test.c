@@ -6,6 +6,10 @@
  *
  *   slopnet-parser-test unit        hand-made inputs and DHCP lease scenarios
  *   slopnet-parser-test fuzz N      N generated inputs for each parser
+ *   slopnet-parser-test write-resolv PATH [ADDR...]
+ *                                   call net_write_resolv_file() on a scratch PATH,
+ *                                   for tests/slopnet/test_slopnet.py (exit 0, or 1
+ *                                   with the error text)
  *
  * The fuzz mode is deterministic (fixed seed): each input is a valid message with
  * bytes flipped, cut, extended, or overwritten with compression pointers and length
@@ -20,6 +24,7 @@
 
 #include "dhcp.h"
 #include "netlink.h"
+#include "slopnet.h"
 
 #define NAME "slopnet-parser-test"
 
@@ -732,8 +737,39 @@ static void fuzz(long count)
                  NAME, count, bad_nl, bad_dhcp);
 }
 
+#define USAGE "usage: %s unit | fuzz COUNT | write-resolv PATH [ADDR...]\n"
+#define WRITE_MAX_ADDRS 16
+
+/* Replace PATH through slopnet's resolv.conf writer; more addresses than slopnet
+ * ever has are allowed so the writer's own size limit can be reached. */
+static int write_resolv(int argc, char **argv)
+{
+    struct slop_addr ns[WRITE_MAX_ADDRS];
+    int count = argc - 3;
+    int ret;
+
+    if (count > WRITE_MAX_ADDRS) {
+        (void)fprintf(stderr, USAGE, argv[0]);
+        return 2;
+    }
+    for (int i = 0; i < count; i++) {
+        if (net_parse_addr(argv[3 + i], &ns[i]) < 0) {
+            (void)fprintf(stderr, "%s: bad address '%s'\n", NAME, argv[3 + i]);
+            return 2;
+        }
+    }
+    ret = net_write_resolv_file(argv[2], ns, count);
+    if (ret < 0) {
+        (void)fprintf(stderr, "%s: write %s: %s\n", NAME, argv[2], strerror(-ret));
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc >= 3 && strcmp(argv[1], "write-resolv") == 0)
+        return write_resolv(argc, argv);
     if (argc == 2 && strcmp(argv[1], "unit") == 0) {
         test_netlink();
         test_dhcp_messages();
@@ -745,12 +781,12 @@ int main(int argc, char **argv)
         for (; *d >= '0' && *d <= '9' && count <= 10000000; d++)
             count = count * 10 + (*d - '0');
         if (*d != '\0' || d == argv[2] || count < 1 || count > 10000000) {
-            (void)fprintf(stderr, "usage: %s unit | fuzz COUNT\n", argv[0]);
+            (void)fprintf(stderr, USAGE, argv[0]);
             return 2;
         }
         fuzz(count);
     } else {
-        (void)fprintf(stderr, "usage: %s unit | fuzz COUNT\n", argv[0]);
+        (void)fprintf(stderr, USAGE, argv[0]);
         return 2;
     }
     if (failures != 0) {

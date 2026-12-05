@@ -314,6 +314,27 @@ if [ "$mode" = static ]; then
         "inet default via=10.0.2.2 dev=eth0 proto=static scope=global" slopnet route
     expect 0 "slopnet up a third time changes nothing and succeeds" slopnet up
     has "TCP to the host after the restart" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
+
+    # /etc/resolv.conf is written root-owned with mode 0644 whatever the umask, and
+    # no temporary file stays behind (issue #86; the host suite tests the writer on a
+    # scratch file, including the mode of the temporary file itself).
+    for mask in 000 077; do
+        expect 0 "remove /etc/resolv.conf before slopnet up under umask $mask" \
+            rm /etc/resolv.conf
+        (umask "$mask"; slopnet up) >/tmp/out 2>/tmp/err
+        status=$?
+        slopbox stat /etc/resolv.conf >/tmp/out 2>>/tmp/err
+        if [ "$status" -eq 0 ] && grep -F -q 'Mode: (0644) -rw-r--r--' /tmp/out && \
+                grep -F -q 'Uid: 0 Gid: 0' /tmp/out && [ ! -e /etc/resolv.conf.slopnet ]; then
+            pass "slopnet up under umask $mask writes resolv.conf root-owned, mode 0644"
+        else
+            fail "slopnet up under umask $mask writes resolv.conf root-owned, mode 0644"
+            cat /tmp/out /tmp/err
+            ls -l /etc
+        fi
+        has "resolv.conf written under umask $mask lists the nameserver" \
+            "nameserver 10.0.2.3" cat /etc/resolv.conf
+    done
 fi
 
 if [ "$failures" -eq 0 ]; then

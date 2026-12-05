@@ -10,7 +10,10 @@ in QEMU (run-test-slopnet).
 
 import os
 import re
+import resource
+import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -26,6 +29,7 @@ import hostcaps  # noqa: E402  (scripts/tests/hostcaps.py)
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
 SLOPNET = BUILD / "bin" / "slopnet"
+PARSER_TEST = BUILD / "bin" / "slopnet-parser-test"
 NAME = "slopnet-test"
 failures = 0
 checks = 0
@@ -511,6 +515,92 @@ def test_dhcp_args():
                       "no interface has method = dhcp")
 
 
+def test_write_resolv():
+    """The resolv.conf writer of `slopnet up` and `slopnet dhcp` (resolvfile.c), run on
+    a scratch file through `slopnet-parser-test write-resolv` (issue #86)."""
+    text = b"# Written by slopnet\nnameserver 192.0.2.1\nnameserver 2001:db8::1\n"
+
+    def write(path, *addrs, umask=0o022, setup=None):
+        def child():
+            os.umask(umask)
+            if setup is not None:
+                setup()
+        result = subprocess.run([str(PARSER_TEST), "write-resolv", str(path), *addrs],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
+                                preexec_fn=child)
+        return result.returncode, result.stderr.decode(errors="replace")
+
+    def mode(path):
+        return stat.S_IMODE(os.lstat(path).st_mode)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "resolv.conf"
+        temp = Path(tmp) / "resolv.conf.slopnet"
+        victim = Path(tmp) / "victim"
+        for umask in (0o000, 0o022, 0o077, 0o777):
+            target.unlink(missing_ok=True)
+            code, err = write(target, "192.0.2.1", "2001:db8::1", umask=umask)
+            check(f"resolv.conf is written with mode 0644 under umask {umask:03o}",
+                  code == 0 and target.read_bytes() == text and mode(target) == 0o644 and
+                  not temp.exists(), f"{code} {err!r} {os.listdir(tmp)}")
+        # A file left by an interrupted run, or planted, is replaced and never followed.
+        target.write_bytes(b"nameserver 198.51.100.9\n")
+        temp.write_bytes(b"stale " * 200)
+        temp.chmod(0o666)
+        code, err = write(target, "192.0.2.1", "2001:db8::1")
+        check("an existing resolv.conf and a stale temporary file are replaced",
+              code == 0 and target.read_bytes() == text and mode(target) == 0o644 and
+              not temp.exists(), f"{code} {err!r}")
+        victim.write_bytes(b"untouched\n")
+        temp.symlink_to(victim)
+        code, err = write(target, "192.0.2.1", "2001:db8::1")
+        check("a symlink in the temporary file's place is removed, not written through",
+              code == 0 and target.read_bytes() == text and not target.is_symlink() and
+              victim.read_bytes() == b"untouched\n" and not temp.is_symlink(),
+              f"{code} {err!r}")
+        code, err = write(target)
+        check("no nameservers gives a file with only the comment line",
+              code == 0 and target.read_bytes() == b"# Written by slopnet\n", f"{code} {err!r}")
+
+        # A file-size limit of 0 with the default action kills the writer at its first
+        # write, so the temporary file stays as it was created: never group- or
+        # world-writable, even under umask 0. (Before #86 it was created 0666 and only
+        # chmod-ed after the last write.) The old resolv.conf is still whole.
+        target.write_bytes(text)
+        code, err = write(target, "198.51.100.1", umask=0o000,
+                          setup=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0)))
+        check("a writer killed in the middle leaves a temporary file of mode 0644",
+              code == -signal.SIGXFSZ and temp.exists() and mode(temp) == 0o644,
+              f"{code} {err!r} {oct(mode(temp)) if temp.exists() else 'no temporary file'}")
+        check("a writer killed in the middle leaves the old resolv.conf whole",
+              target.read_bytes() == text)
+
+        # The same limit with the signal ignored: the write fails, the temporary file
+        # is removed and the old resolv.conf stays.
+        def ignore_limit():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+        code, err = write(target, "198.51.100.1", setup=ignore_limit)
+        check("a failed write is reported, cleans up and keeps the old resolv.conf",
+              code == 1 and "File too large" in err and not temp.exists() and
+              target.read_bytes() == text, f"{code} {err!r} {os.listdir(tmp)}")
+        code, err = write(Path(tmp) / "missing" / "resolv.conf", "192.0.2.1")
+        check("a missing directory is reported", code == 1 and "No such file" in err,
+              f"{code} {err!r}")
+        temp.mkdir()
+        code, err = write(target, "198.51.100.1")
+        check("a directory in the temporary file's place is an error, not removed",
+              code == 1 and temp.is_dir() and target.read_bytes() == text, f"{code} {err!r}")
+        temp.rmdir()
+        code, err = write(Path(tmp) / ("n" * 250), "192.0.2.1")
+        check("a path too long for the temporary name is ENAMETOOLONG",
+              code == 1 and "File name too long" in err, f"{code} {err!r}")
+        code, err = write(target, *["2001:db8:1111:2222:3333:4444:5555:6666"] * 16)
+        check("more text than the writer's buffer holds is refused and changes nothing",
+              code == 1 and "Invalid argument" in err and not temp.exists() and
+              target.read_bytes() == text, f"{code} {err!r}")
+
+
 def test_unprivileged():
     # Every case below would change the host's network if the kernel allowed it, so
     # they run only when it cannot: not root, and no CAP_NET_ADMIN (issue #84).
@@ -536,9 +626,10 @@ def test_unprivileged():
 
 
 def main():
-    if not SLOPNET.exists():
-        print(f"{NAME}: FAIL: missing {SLOPNET}", file=sys.stderr)
-        return 1
+    for binary in (SLOPNET, PARSER_TEST):
+        if not binary.exists():
+            print(f"{NAME}: FAIL: missing {binary}", file=sys.stderr)
+            return 1
     test_dispatch()
     test_link()
     test_addr()
@@ -549,6 +640,7 @@ def main():
     test_lookup()
     test_check()
     test_dhcp_args()
+    test_write_resolv()
     test_unprivileged()
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)
