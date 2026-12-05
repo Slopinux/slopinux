@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <grp.h>
 #include <pwd.h>
+#include <slopuserdb.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -134,6 +135,15 @@ static int valid_account_name(const char *name)
     return 1;
 }
 
+/* The libc's location of a failed lookup ("/etc/passwd:3: REASON", D-NEW-C2), or the
+ * errno text when it has none. */
+static const char *lookup_failure(char *buffer, size_t size, int error)
+{
+    if (slop_userdb_error(buffer, size) != 0)
+        (void)snprintf(buffer, size, "%s", strerror(error));
+    return buffer;
+}
+
 /*
  * Resolve user/group names while the unit is loaded, before PID 1 forks anything.
  * A missing or malformed database entry is a unit error: the unit is marked failed
@@ -149,6 +159,7 @@ static int resolve_identity(struct service *svc, const char *path,
     struct group *gr;
     size_t home_len;
     size_t shell_len;
+    char why[320];
 
     if (!svc->has_user)
         return 0;
@@ -159,7 +170,7 @@ static int resolve_identity(struct service *svc, const char *path,
             set_error(table, "%s: user '%s' does not exist", path, svc->user);
         else
             set_error(table, "%s: user '%s' cannot be resolved: %s", path,
-                      svc->user, strerror(errno));
+                      svc->user, lookup_failure(why, sizeof why, errno));
         svc->state = SERVICE_FAILED;
         return -1;
     }
@@ -183,7 +194,7 @@ static int resolve_identity(struct service *svc, const char *path,
                 set_error(table, "%s: group '%s' does not exist", path, svc->group);
             else
                 set_error(table, "%s: group '%s' cannot be resolved: %s", path,
-                          svc->group, strerror(errno));
+                          svc->group, lookup_failure(why, sizeof why, errno));
             svc->state = SERVICE_FAILED;
             return -1;
         }

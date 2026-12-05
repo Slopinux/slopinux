@@ -1,12 +1,14 @@
 /*
  * slopuser: account administration (Stage 6 #3).
  *
- * Root-only commands: add/del users, add/del groups, lock/unlock an account and set a
- * root-chosen password. The test build additionally accepts --root and is not root-only.
+ * Root-only commands: add/del users, add/del groups, lock/unlock an account, set a
+ * root-chosen password and check the databases. The test build additionally accepts
+ * --root and is not root-only.
  */
 
 #include <errno.h>
 #include <fcntl.h>
+#include <slopuserdb.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +31,71 @@ static void usage(void)
             "       slopuser lock NAME\n"
             "       slopuser unlock NAME\n"
             "       slopuser groupadd NAME [GID]\n"
-            "       slopuser groupdel NAME\n");
+            "       slopuser groupdel NAME\n"
+            "       slopuser check\n");
+}
+
+static void print_problem(void *context, const char *path, unsigned long line,
+                          const char *reason)
+{
+    (void)context;
+    if (line > 0)
+        (void)printf("%s:%lu: %s\n", path, line, reason);
+    else
+        (void)printf("%s: %s\n", path, reason);
+}
+
+/*
+ * Read passwd, group and shadow exactly as the libc lookups do and print one line per
+ * problem ("FILE:LINE: REASON", or "FILE: REASON" for a file that cannot be used).
+ * Exit status 0 means every lookup can read all three files (D-NEW-C2). It takes no
+ * lock and writes nothing, so it also works on a read-only root.
+ */
+static int command_check(const char *root, int argc)
+{
+    static const struct {
+        const char *name;
+        int kind;
+    } files[] = {
+        { "passwd", SLOP_USERDB_PASSWD },
+        { "group", SLOP_USERDB_GROUP },
+        { "shadow", SLOP_USERDB_SHADOW }
+    };
+    long total = 0;
+    size_t i;
+
+    if (argc != 1) {
+        usage();
+        return 2;
+    }
+    for (i = 0; i < sizeof files / sizeof files[0]; i++) {
+        char path[4096];
+        long problems;
+
+        if (db_etc_path(path, sizeof path, root, files[i].name) != 0) {
+            fprintf(stderr, "%s: database path too long\n", program);
+            return 1;
+        }
+        problems = slop_userdb_check_file(files[i].kind, path, print_problem, NULL);
+        if (problems < 0) {
+            fprintf(stderr, "%s: cannot check %s: %s\n", program, path,
+                    strerror(errno));
+            total++;
+            continue;
+        }
+        total += problems;
+    }
+    if (fflush(stdout) != 0) {
+        fprintf(stderr, "%s: cannot write the report: %s\n", program,
+                strerror(errno));
+        return 1;
+    }
+    if (total > 0) {
+        fprintf(stderr, "%s: check: %ld problem(s) found\n", program, total);
+        return 1;
+    }
+    printf("%s: check: passwd, group and shadow are valid\n", program);
+    return 0;
 }
 
 static int parse_id(const char *text, unsigned long max, unsigned long *value)
@@ -93,7 +159,7 @@ static int command_add(const char *root, int argc, char **argv)
         return 2;
     }
     if (db_add_user(root, name, uid, gid, name, home, "/bin/slopsh") != 0) {
-        fprintf(stderr, "%s: cannot add %s: %s\n", program, name, strerror(errno));
+        fprintf(stderr, "%s: cannot add %s: %s\n", program, name, db_strerror(errno));
         return 1;
     }
     printf("added %s (uid %lu, gid %lu)\n", name, (unsigned long)uid,
@@ -113,7 +179,7 @@ static int command_del(const char *root, int argc, char **argv)
     }
     if (db_del_user(root, argv[1]) != 0) {
         fprintf(stderr, "%s: cannot delete %s: %s\n", program, argv[1],
-                strerror(errno));
+                db_strerror(errno));
         return 1;
     }
     printf("deleted %s\n", argv[1]);
@@ -150,7 +216,7 @@ static int command_passwd(const char *root, int argc, char **argv)
     }
     if (db_set_shadow(root, argv[1], hash) != 0) {
         fprintf(stderr, "%s: cannot update %s: %s\n", program, argv[1],
-                strerror(errno));
+                db_strerror(errno));
         return 1;
     }
     printf("password updated for %s\n", argv[1]);
@@ -165,7 +231,7 @@ static int command_lock(const char *root, int argc, char **argv, int lock)
     }
     if ((lock ? db_lock_user(root, argv[1]) : db_unlock_user(root, argv[1])) != 0) {
         fprintf(stderr, "%s: cannot %s %s: %s\n", program,
-                lock ? "lock" : "unlock", argv[1], strerror(errno));
+                lock ? "lock" : "unlock", argv[1], db_strerror(errno));
         return 1;
     }
     printf("%s %s\n", lock ? "locked" : "unlocked", argv[1]);
@@ -194,7 +260,7 @@ static int command_groupadd(const char *root, int argc, char **argv)
     }
     if (db_add_group(root, argv[1], gid) != 0) {
         fprintf(stderr, "%s: cannot add group %s: %s\n", program, argv[1],
-                strerror(errno));
+                db_strerror(errno));
         return 1;
     }
     printf("added group %s (gid %lu)\n", argv[1], (unsigned long)gid);
@@ -209,7 +275,7 @@ static int command_groupdel(const char *root, int argc, char **argv)
     }
     if (db_del_group(root, argv[1]) != 0) {
         fprintf(stderr, "%s: cannot delete group %s: %s\n", program, argv[1],
-                strerror(errno));
+                db_strerror(errno));
         return 1;
     }
     printf("deleted group %s\n", argv[1]);
@@ -239,6 +305,8 @@ int main(int argc, char **argv)
         return 2;
     }
     command = argv[index];
+    if (strcmp(command, "check") == 0)
+        return command_check(root, argc - index);
     if (db_lock(root) != 0) {
         fprintf(stderr, "%s: cannot lock the database: %s\n", program,
                 strerror(errno));

@@ -17,6 +17,7 @@
 #include <pwd.h>
 #include <signal.h>
 #include <shadow.h>
+#include <slopuserdb.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -169,15 +170,20 @@ static int valid_name(const char *name)
 /*
  * Report a failed lookup. A lookup that finds nothing leaves errno alone (POSIX,
  * D-NEW-C3); the callers clear errno first, so 0 here means "no such entry" and
- * anything else is a database that could not be read.
+ * anything else is a database that could not be read; the libc names the file and
+ * line of the problem (D-NEW-C2).
  */
 static void lookup_failed(const char *what, int error)
 {
-    if (error == 0)
+    char where[320];
+
+    if (error == 0) {
         (void)fprintf(stderr, "%s: %s does not exist\n", program, what);
-    else
-        (void)fprintf(stderr, "%s: cannot look up %s: %s\n", program, what,
-                      strerror(error));
+        return;
+    }
+    if (slop_userdb_error(where, sizeof where) != 0)
+        (void)snprintf(where, sizeof where, "%s", strerror(error));
+    (void)fprintf(stderr, "%s: cannot look up %s: %s\n", program, what, where);
 }
 
 /* Copy the name of the account with `uid` to `out`. Returns -1 with errno 0 when no
@@ -479,7 +485,7 @@ int main(int argc, char **argv)
     memset(password, 0, sizeof password);
     if (db_set_shadow(root, names, hash) != 0) {
         (void)fprintf(stderr, "%s: cannot update the password for %s: %s\n",
-                      program, names, strerror(errno));
+                      program, names, db_strerror(errno));
         goto done;
     }
 #ifdef SLOPPASSWD_TEST
