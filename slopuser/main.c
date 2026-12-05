@@ -54,6 +54,9 @@ static void print_leftover(void *context, const char *path, const char *reason)
 static void report_recovery(const struct db_recovery *recovery, FILE *stream,
                             const char *prefix)
 {
+    if (recovery->completed)
+        (void)fprintf(stream, "%s: %scompleted an interrupted account change\n",
+                      program, prefix);
     if (recovery->removed > 0)
         (void)fprintf(stream, "%s: %sremoved %lu stale temporary file(s)\n", program,
                       prefix, recovery->removed);
