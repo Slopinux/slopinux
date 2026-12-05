@@ -1,5 +1,5 @@
 /*
- * Uname and process identity (uname(2), getuid(2), geteuid(2), getgid(2)).
+ * Uname and process identity (uname(2), getuid(2), getgid(2)).
  */
 
 #include <errno.h>
@@ -25,17 +25,6 @@ int uname(struct utsname *buf)
 uid_t getuid(void)
 {
     long ret = slop_syscall0(SLOP_SYS_getuid);
-
-    if (slop_syscall_failed(ret)) {
-        errno = (int)-ret;
-        return (uid_t)-1;
-    }
-    return (uid_t)ret;
-}
-
-uid_t geteuid(void)
-{
-    long ret = slop_syscall0(SLOP_SYS_geteuid);
 
     if (slop_syscall_failed(ret)) {
         errno = (int)-ret;

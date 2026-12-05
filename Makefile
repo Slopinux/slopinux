@@ -64,8 +64,10 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/exit.o \
                         $(OBJ)/sloplibc/src/fcntl.o \
                         $(OBJ)/sloplibc/src/fs.o \
+                        $(OBJ)/sloplibc/src/identity.o \
                         $(OBJ)/sloplibc/src/inet.o \
                         $(OBJ)/sloplibc/src/intmath.o \
+                        $(OBJ)/sloplibc/src/ioctl.o \
                         $(OBJ)/sloplibc/src/klog.o \
                         $(OBJ)/sloplibc/src/math.o \
                         $(OBJ)/sloplibc/src/math-atrig.o \
@@ -95,7 +97,8 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/string.o \
                         $(OBJ)/sloplibc/src/time.o \
                         $(OBJ)/sloplibc/src/tz.o \
-                        $(OBJ)/sloplibc/src/unistd.o
+                        $(OBJ)/sloplibc/src/unistd.o \
+                        $(OBJ)/sloplibc/src/userdb.o
 SLOPLIBC_STDLIB       := $(OBJ)/sloplibc/src/stdlib.o
 SLOPLIBC_OBJS         := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_STDLIB)
 SLOPLIBC_DEBUG_STDLIB := $(OBJ)/sloplibc/src/stdlib-debug.o
@@ -197,6 +200,13 @@ SLOPINIT_SERVICE   := $(BIN)/slopinit-test-service
 SLOPINIT_SERVICE_OBJ := $(OBJ)/tests/slopinit/test-service.o
 SLOPINIT_SERVICE_AUDIT := $(BUILD)/.audit-slopinit-test-service
 
+# Stage 6 #1: proves that an ext4 root on a virtio disk survives a restart.
+STAGE6_DISK_TEST := $(BIN)/stage6-disk-test
+STAGE6_DISK_TEST_OBJ := $(OBJ)/tests/stage6/disk-test.o
+STAGE6_DISK_TEST_AUDIT := $(BUILD)/.audit-stage6-disk-test
+STAGE6_DISK_IMAGE := $(BUILD)/stage6-disk.img
+STAGE6_DISK_ROOTFS := $(BUILD)/rootfs-stage6-disk
+
 # libc-test is one binary built from several test sources (tests/sloplibc/libc-test*.c).
 LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
                    tests/sloplibc/libc-test-env.c tests/sloplibc/libc-test-file.c \
@@ -206,7 +216,8 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \
-                   tests/sloplibc/libc-test-time.c
+                   tests/sloplibc/libc-test-time.c tests/sloplibc/libc-test-userdb.c \
+                   tests/sloplibc/libc-test-identity.c
 LIBC_TEST       := $(BIN)/libc-test
 LIBC_TEST_OBJS  := $(patsubst tests/%.c,$(OBJ)/tests/%.o,$(LIBC_TEST_SRCS))
 LIBC_TEST_AUDIT := $(BUILD)/.audit-libc-test
@@ -283,6 +294,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit slopctl sloplogd sloplog slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
+        userdb-fuzz \
         logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
@@ -294,11 +306,12 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-slopnet \
         run-test-slopnet-dhcp \
         run-tests \
-        run-qemu-test \
+        run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
         math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
-     $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPNET_AUDIT)
+     $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPNET_AUDIT) \
+     $(STAGE6_DISK_TEST_AUDIT)
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -351,6 +364,34 @@ $(SLOPHELLO_AUDIT): $(SLOPHELLO)
 	@echo "slophello: audited"
 
 audit-slophello: $(SLOPHELLO_AUDIT)
+
+# ---------------------------------------------------------------------------
+# Stage 6 #1: ext4 persistence probe (test binary and disk image)
+
+$(OBJ)/tests/stage6/%.o: tests/stage6/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-stage6-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -c -o $@ $<
+
+$(STAGE6_DISK_TEST): $(STAGE6_DISK_TEST_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-stage6-disk-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(STAGE6_DISK_TEST_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(STAGE6_DISK_TEST_AUDIT): $(STAGE6_DISK_TEST)
+	@$(BUILD_STEP) $(LOGS)/audit-stage6-disk-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(STAGE6_DISK_TEST).map $(STAGE6_DISK_TEST)
+	@touch $@
+	@echo "stage6-disk-test: audited"
+
+stage6-disk-test: $(STAGE6_DISK_TEST_AUDIT)
+
+stage6-disk-image: $(STAGE6_DISK_TEST_AUDIT) scripts/make-disk-image.sh
+	@$(BUILD_STEP) $(LOGS)/stage6-disk-image.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    scripts/make-disk-image.sh $(STAGE6_DISK_TEST) $(STAGE6_DISK_IMAGE) \
+	    $(STAGE6_DISK_ROOTFS)
 
 # ---------------------------------------------------------------------------
 # sloplibc startup/syscall test (host and QEMU fixture)
@@ -1062,6 +1103,10 @@ run-test-slopnet-dhcp: $(SLOPNET_DHCP_INITRAMFS)
 	    INITRAMFS="$(SLOPNET_DHCP_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
 	    LABEL="QEMU boot (slopnet DHCP)" $(PYTHON) scripts/tests/slopnet-qemu-test.py
 
+run-test-stage6-disk: stage6-disk-image
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" IMAGE="$(STAGE6_DISK_IMAGE)" \
+	    TIMEOUT="$(TIMEOUT)" scripts/tests/disk-persistence-test.sh
+
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:
 	@$(MAKE) --no-print-directory run-test
@@ -1075,6 +1120,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopsh
 	@$(MAKE) --no-print-directory run-test-slopnet
 	@$(MAKE) --no-print-directory run-test-slopnet-dhcp
+	@$(MAKE) --no-print-directory run-test-stage6-disk
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -1132,6 +1178,10 @@ slopsh-test-ubsan: slopsh-ubsan $(SLOPBOX_AUDIT)
 slopsh-fuzz: slopsh-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/fuzz_slopsh.py
 
+userdb-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
+             tests/sloplibc/gen/gen-userdb-fuzz.py scripts/tests/userdb-fuzz-test.sh
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/userdb-fuzz-test.sh
+
 slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
 
@@ -1154,7 +1204,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run analyze analyze-test mkcpio-test slopinit-test-run \
-       sloplog-test slopbox-test slopsh-test slopsh-test-ubsan slopsh-fuzz \
+       sloplog-test slopbox-test slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
        slopnet-test slopnet-unit slopnet-fuzz \
        logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
@@ -1177,7 +1227,7 @@ clean:
          $(SLOPLIBC_UBSAN_OBJS:.o=.d) $(SLOPLIBC_UBSAN_START:.o=.d) \
          $(LIBC_TEST_UBSAN_OBJS:.o=.d) $(UBSAN_TRAP_OBJ:.o=.d) \
          $(SLOPLIBC_UBSAN_DEBUG_STDLIB:.o=.d) $(LIBC_TEST_UBSAN_DEBUG_OBJS:.o=.d) \
-         $(MALLOC_DEBUG_UBSAN_OBJ:.o=.d)
+         $(MALLOC_DEBUG_UBSAN_OBJ:.o=.d) $(STAGE6_DISK_TEST_OBJ:.o=.d)
 
 -include $(SLOPSH_UBSAN_OBJS:.o=.d) $(SLOPSH_UBSAN_FAULT_OBJ:.o=.d)
 

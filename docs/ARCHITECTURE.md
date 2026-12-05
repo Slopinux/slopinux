@@ -23,8 +23,14 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
 
 ## 2. Boot flow
 
-- **Stages 1–9 (development):** QEMU loads the kernel directly (`-kernel`, `-initrd`),
+- **Stages 1–5 (development):** QEMU loads the kernel directly (`-kernel`, `-initrd`),
   kernel unpacks the initramfs, runs `/init` (slopinit). Serial console on `ttyS0`.
+- **Stage 6:** the identity/journal image boots an ext4 root on a virtio disk
+  (`root=/dev/vda`, D-046) so `/etc` and `/var` persist; the Stage 1–5 regression and
+  shell suites keep their initramfs images. The #1 probe proves the disk path without
+  slopinit; #9 wires the real root image and its two-boot tests.
+- **Stages 7–9:** system tests use the Stage 6 disk root; the shell and Stage 1–5
+  regression suites keep their initramfs images.
 - **Stage 10:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —
   to be decided), root filesystem on disk, initramfs optional.
 
@@ -160,7 +166,8 @@ Common conventions every component follows. Expanded as components appear.
   supports service filtering, the last N records and follow mode. `sloplogd` is an
   ordinary service; if it is absent or dies, PID 1 never blocks: it queues up to 64 KiB
   of records, drops and counts the rest, and still echoes the output of `console = yes`
-  units to the console. The journal is volatile until a disk image exists (D-019).
+  units to the console. The journal is volatile until Stage 6 #7 adds the persistent
+  store on the ext4 root (D-045, D-046); until then it is the in-memory ring.
 - **Process conventions:** programs never assume fds 0–2 are open (slopinit guarantees them
   for its children; others check). Children inherit only intended fds (`O_CLOEXEC` by
   default). `SIGTERM` means clean shutdown; `SIGHUP` means reload config for daemons.
@@ -173,22 +180,28 @@ Common conventions every component follows. Expanded as components appear.
   symlink in `/etc/slop/services/enabled/<name>.conf` pointing at
   `../available/<name>.conf` selects it for boot. `slopctl enable`/`disable` manage that
   link through PID 1, which validates the target. Keys: `description`, `exec`, repeated
-  `arg`, `type = simple|oneshot`, `restart = no|on-failure|always` (`oneshot` accepts
-  only `no`), `restart_delay` (seconds), `stop_timeout` (seconds), `start_timeout`
-  (seconds; oneshot only, default 30, `0` disables), `workdir` (absolute path),
-  `console = yes|no|interactive` (`interactive`: the console's tty is the service's
-  stdin/stdout/stderr and controlling terminal, output is not journaled; simple units
-  only, D-025),
-  `after` and `requires` (space-separated names). `after` orders startup; `requires`
-  also gates it.
+  `arg`, `type = simple|oneshot|notify` (`notify` is Stage 6 #8), `restart =
+  no|on-failure|always` (`oneshot` accepts only `no`), `restart_delay` (seconds),
+  `stop_timeout` (seconds), `start_timeout` (seconds; oneshot only, default 30,
+  `0` disables), `ready_timeout` (seconds; notify only, default 30; the unit receives
+  `/run/slop/notify/<name>.sock` mode 0600 owned by its uid/gid as `NOTIFY_SOCKET`), `workdir`
+  (absolute path), `user` and `group` (Stage 6 #4; names resolved through the passwd
+  database), `console = yes|no|interactive` (`interactive`: the console's tty is the
+  service's stdin/stdout/stderr and controlling terminal, output is not journaled;
+  simple units only, D-025), `after` and `requires` (space-separated names). `after`
+  orders startup; `requires` also gates it.
   PID 1 starts enabled units in topological order, treats a `oneshot` as started when it
   exits 0, restarts according to policy with exponential backoff, and stops a service's
-  process group with SIGTERM then SIGKILL after `stop_timeout`. Readiness notification,
-  socket activation, targets and per-service users are not implemented yet (D-019).
+  process group with SIGTERM then SIGKILL after `stop_timeout`. Readiness, per-service
+  users and reload are Stage 6 #4/#8 (D-045); socket activation, targets and cgroups
+  remain deferred.
 - **Control protocol:** `/run/slop/control.sock`, Unix stream, mode 0600. One line per
   request (`LIST`, `STATUS NAME`, `START NAME`, `STOP NAME`, `RESTART NAME`,
-  `ENABLE NAME`, `DISABLE NAME`, `POWEROFF`, `REBOOT`); the response is `OK` plus a body
-  ending in `END`, or `ERR message`. `slopctl` is the client.
+  `RELOAD [NAME]`, `ENABLE NAME`, `DISABLE NAME`, `POWEROFF`, `REBOOT`); the response is
+  `OK` plus a body ending in `END`, or `ERR message`. `RELOAD` re-reads the unit files
+  and starts/stops/restarts only what changed; `RELOAD NAME` restricts that to one unit
+  and rejects an unknown or disabled name. It is not a blanket `SIGHUP`. `slopctl` is
+  the client.
 - **Packages:** defined in Stage 8.
 
 ## 7. Filesystem layout (target)
@@ -198,22 +211,30 @@ Common conventions every component follows. Expanded as components appear.
                 symlinks to the multi-call slopbox
 /sbin -> bin
 /lib            reserved (static binaries; nothing required here)
+/etc/passwd     user database (0644)
+/etc/group      group database (0644)
+/etc/shadow     password hashes (0600, root)
 /etc/slop/      configuration
 /etc/slop/services/available/  unit definitions
 /etc/slop/services/enabled/    boot set (symlinks into available/)
 /etc/slop/slopnet/IFACE.conf   network configuration per interface (D-054, SLOPNET.md)
 /etc/resolv.conf  nameservers, written by slopnet up/dhcp
 /etc/hosts      static names, read before DNS
+/etc/slop/sloplog.conf         journal limits (Stage 6 #7)
 /etc/localtime  the system time zone (TZif), used when TZ is unset (D-016)
 /usr/share/zoneinfo  TZif zone files, the default TZDIR (D-016)
 /dev            devtmpfs
+/dev/log        service-facing journal datagram socket (credential-checked, Stage 6 #7)
 /proc /sys      kernel filesystems
 /run            tmpfs, runtime state
 /run/slop/control.sock  slopinit control socket (0600)
 /run/slop/log.sock      sloplogd ingest socket (0600)
 /run/slop/logq.sock     sloplogd query socket (0600)
+/run/slop/notify/       per-unit readiness sockets (0700 root; each socket 0600,
+                        owned by the unit's uid/gid)
 /tmp            tmpfs
 /var/lib/slop/  persistent state (package database, …)
+/var/log/slop/  persistent journal files (0600, Stage 6 #7)
 /var/log        logs
 /home  /root    user homes
 ```
@@ -257,8 +278,9 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopnet-initramfs` / `slopnet-dhcp-initramfs` | Assemble the network test images: the slopinit image plus slopnet, the virtio network modules of the booting kernel (D-053) and a static or `method = dhcp` configuration | 9 |
 | `make run-test-slopnet` / `run-test-slopnet-dhcp` | Boot a network image with a virtio card on QEMU user networking; check addresses, routes, ping, TCP to a host server, DNS and `/etc/hosts` (static), or the DHCP lease and the same checks | 9 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
-| `make image` | Bootable disk image | 9 |
-| `make iso` | Bootable ISO | 9 |
+| `make stage6-disk-test` / `stage6-disk-image` / `run-test-stage6-disk` | Build/audit the ext4 persistence probe, build its image and boot it twice | 6 |
+| `make image` | Bootable disk image | 10 |
+| `make iso` | Bootable ISO | 10 |
 | `make clean` | Remove `build/` | 0 |
 
 Implemented from Stage 1: `sloplibc/` is archived as `build/lib/libsloplibc.a` and linked
@@ -308,21 +330,34 @@ booting kernel's modules and are built only by `make run-tests` (D-053).
 - **Out of scope for now:** physical attacks, kernel vulnerabilities, side channels,
   a malicious build host.
 - **Privilege boundaries:** the kernel enforces them; Slopinux must not weaken them.
-  PID 1 runs as root and stays minimal. Services run as root in Stage 3; they move to
-  dedicated users once users exist (Stage 6). No setuid binaries except a login/privilege
-  tool with its own decision record.
+  PID 1 runs as root and stays minimal. Services run as root until Stage 6 #4 adds
+  `user`/`group` and drops `setgroups`/`setgid`/`setuid` before `exec`; a failed drop
+  fails the unit, never falls back to root. `/etc/shadow` is 0600 root; `login` reads it
+  before dropping privileges. `slopuser` is root-only. `passwd` is the only setuid-root
+  binary (D-045): it checks the real uid, re-authenticates non-root users, refuses
+  unsafe shadow files, writes atomically with `fsync`, drops privileges and runs no
+  external command. Login and `slopuser` never become setuid.
 - **Init sockets:** `/run/slop/control.sock`, `/run/slop/log.sock` and
-  `/run/slop/logq.sock` are created mode 0600 under `/run/slop` (0755). The enabled-unit
-  symlink is validated to point at `../available/<name>.conf`; a wrong target is reported
-  and does not enable the unit. Unit files are trusted root-owned input for now; the
-  package manager will own them in Stage 8.
+  `/run/slop/logq.sock` are created mode 0600 under `/run/slop` (0755). `/dev/log` is the
+  service-facing datagram socket (Stage 6 #7), owned root:root mode 0666: `sloplogd`
+  reads `SCM_CREDENTIALS` with `SO_PASSCRED`, records the kernel-supplied uid/gid and a
+  sanitized self-declared ident, rejects records over 4 KiB and rate-limits per uid
+  (default 100/s, burst 200). The ident is not a managed service name: only the
+  root-only `/run/slop/log.sock` (PID 1 forwarding and the fixed `login` writer) can
+  assign one, so a local sender cannot make a record appear to come from `sloplogd` or
+  another unit. The enabled-unit symlink is
+  validated to point at `../available/<name>.conf`; a wrong target is reported and does
+  not enable the unit. Unit files are trusted root-owned input for now; the package
+  manager will own them in Stage 8.
 - **Packages:** sloppkg refuses unsigned or badly signed packages by default; signature is
   checked before any file is extracted; paths in archives are validated (no `..`, absolute
   paths or symlink escapes).
 - **Network:** no listening services by default. Any listener needs a security review entry
   in DECISIONS.md.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
-  from the kernel (`getrandom`). Not independently reviewed — documented as such.
+  from the kernel (`getrandom`). The first increment (Stage 6 #5a) is SHA-256, HMAC and
+  PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Not independently
+  reviewed — documented as such.
 - **Testing:** all development and system testing happens inside QEMU, isolated from the host.
 
 ## 10. Repository layout
@@ -335,6 +370,7 @@ docs/        project documentation
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
 slopinit/  slopsh/  slopbox/  sloppkg/  slopcrypto/  slopnet/  sloplog/
+slopuser/    account tool, getty, login and passwd (Stage 6)
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/

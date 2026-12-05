@@ -1,39 +1,20 @@
 /*
- * ioctl(2) and interface name/index lookup (POSIX <net/if.h>, netdevice(7);
+ * Interface name/index lookup (POSIX <net/if.h>, netdevice(7);
  * Stage 9 #1). The lookups use the SIOCGIFINDEX/SIOCGIFNAME requests on a
  * temporary Unix datagram socket, which every kernel configuration has.
  */
 
 #include <errno.h>
 #include <net/if.h>
-#include <stdarg.h>
 #include <stddef.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include "slop_syscall.h"
 
 _Static_assert(sizeof(struct ifreq) == 40, "struct ifreq size");
 _Static_assert(offsetof(struct ifreq, ifr_ifindex) == 16, "ifr_ifindex offset");
-
-int ioctl(int fd, unsigned long request, ...)
-{
-    va_list ap;
-    void *arg;
-    long ret;
-
-    va_start(ap, request);
-    arg = va_arg(ap, void *);
-    va_end(ap);
-    ret = slop_syscall3(SLOP_SYS_ioctl, (long)fd, (long)request, (long)arg);
-    if (slop_syscall_failed(ret)) {
-        errno = (int)-ret;
-        return -1;
-    }
-    return (int)ret;
-}
 
 static int ifreq_call(unsigned long request, struct ifreq *req)
 {
