@@ -60,6 +60,8 @@
 #define SLOP_SYS_symlink    88L
 #define SLOP_SYS_readlink   89L
 #define SLOP_SYS_chmod      90L
+#define SLOP_SYS_fchmod     91L
+#define SLOP_SYS_fchown     93L
 #define SLOP_SYS_umask      95L
 #define SLOP_SYS_chown      92L
 #define SLOP_SYS_times      100L

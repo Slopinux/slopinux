@@ -25,6 +25,7 @@ int unlink(const char *path);
 int rename(const char *oldpath, const char *newpath);
 int link(const char *oldpath, const char *newpath);
 int chown(const char *path, uid_t owner, gid_t group);
+int fchown(int fd, uid_t owner, gid_t group);
 int chdir(const char *path);
 char *getcwd(char *buf, size_t size);
 uid_t getuid(void);

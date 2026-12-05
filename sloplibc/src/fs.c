@@ -115,6 +115,17 @@ int chown(const char *path, uid_t owner, gid_t group)
                                      (long)group));
 }
 
+int fchown(int fd, uid_t owner, gid_t group)
+{
+    return (int)result(slop_syscall3(SLOP_SYS_fchown, (long)fd, (long)owner,
+                                     (long)group));
+}
+
+int fchmod(int fd, mode_t mode)
+{
+    return (int)result(slop_syscall2(SLOP_SYS_fchmod, (long)fd, (long)mode));
+}
+
 int utimensat(int dirfd, const char *path, const struct timespec times[2],
               int flags)
 {

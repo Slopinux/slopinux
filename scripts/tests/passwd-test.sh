@@ -72,6 +72,7 @@ run_user() {
 }
 
 reset_database
+original_owner=$(stat -c %u:%g "$ETC/shadow")
 
 # The production binary without its setuid mode must refuse a non-root caller.
 if [ "$(id -u)" -ne 0 ]; then
@@ -102,7 +103,7 @@ expect_password alice newsecret
 if [ "$(stat -c %a "$ETC/shadow")" != 600 ]; then
     fail "shadow is not mode 0600 after the write"
 fi
-if [ "$(stat -c %u:%g "$ETC/shadow")" != "$(id -u):$(id -g)" ]; then
+if [ "$(stat -c %u:%g "$ETC/shadow")" != "$original_owner" ]; then
     fail "shadow ownership changed after the write: $(stat -c %u:%g "$ETC/shadow")"
 fi
 if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then

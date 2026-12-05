@@ -222,6 +222,10 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
     int fd;
     int dirfd;
     int length_check;
+    uid_t owner;
+    gid_t group;
+    struct stat source_stat;
+    int source_fd;
 
 #ifdef SLOPUSER_TEST
     /*
@@ -270,22 +274,45 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
     }
     if (length_check < 0 || (size_t)length_check >= sizeof temporary)
         return -1;
+    /* Read the owner/group from an O_NOFOLLOW descriptor of the existing file. Only
+     * ENOENT means a genuinely new database. */
+    source_fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (source_fd >= 0) {
+        if (fstat(source_fd, &source_stat) != 0 ||
+            !S_ISREG(source_stat.st_mode)) {
+            int saved = errno == 0 ? EINVAL : errno;
+
+            (void)close(source_fd);
+            errno = saved;
+            return -1;
+        }
+        owner = source_stat.st_uid;
+        group = source_stat.st_gid;
+        (void)close(source_fd);
+    } else if (errno == ENOENT) {
+        owner = geteuid();
+        group = getegid();
+    } else {
+        return -1;
+    }
     {
         mode_t old_mask = umask(0);
-        struct stat original;
 
         fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
         (void)umask(old_mask);
-        if (fd >= 0) {
-            if (stat(path, &original) == 0)
-                (void)chown(temporary, original.st_uid, original.st_gid);
-            else
-                (void)chown(temporary, geteuid(), getegid());
-        }
     }
     if (fd < 0)
         return -1;
-    if (chmod(temporary, mode) != 0 || write_all(fd, data, length) != 0 ||
+    if ((owner != geteuid() || group != getegid()) &&
+        fchown(fd, owner, group) != 0) {
+        int saved = errno;
+
+        (void)close(fd);
+        (void)unlink(temporary);
+        errno = saved;
+        return -1;
+    }
+    if (fchmod(fd, mode) != 0 || write_all(fd, data, length) != 0 ||
         fsync(fd) != 0) {
         int saved = errno;
 
@@ -401,9 +428,19 @@ int db_lock(const char *root)
         errno = ENAMETOOLONG;
         return -1;
     }
-    lock_fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    lock_fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lock_fd < 0)
         return -1;
+    if ((fchmod(lock_fd, 0600) != 0 ||
+         ((geteuid() != 0 || getegid() != 0) &&
+          fchown(lock_fd, geteuid(), getegid()) != 0))) {
+        int saved = errno;
+
+        (void)close(lock_fd);
+        lock_fd = -1;
+        errno = saved;
+        return -1;
+    }
     if (flock(lock_fd, LOCK_EX) != 0) {
         int saved = errno;
 
