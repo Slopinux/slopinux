@@ -15,7 +15,7 @@ struct rate_slot {
     int used;
     uid_t uid;
     unsigned long long tokens;
-    unsigned long long last_ns;
+    unsigned long long refill_ns; /* refill has been credited up to this time */
     unsigned long long seen; /* table tick of this uid's last datagram */
 };
 
