@@ -227,24 +227,63 @@ def main():
         check("all records", b"alpha one" in result.stdout and
               b"beta one" in result.stdout and b"alpha two" in result.stdout)
 
-        # A query client that disconnects before reading its answer must not kill
-        # the daemon with SIGPIPE (it did: slopinit then logged "logger exited
-        # (status 13)" and the /dev/log selftest checks failed in QEMU).
-        for number in range(400):
-            ingest(ingest_sock, "bulk", f"bulk {number:04d} " + "x" * 900 + "\n")
-        time.sleep(0.2)
-        for _ in range(5):
+        # #58: a query client that disconnects before reading its whole answer must
+        # not kill the daemon with SIGPIPE (it did: slopinit then logged "logger
+        # exited (status 13)" and the /dev/log selftest checks failed in QEMU). The
+        # answer is about 1 MiB, far more than a Unix socket buffer holds (about
+        # 100 KB), so the daemon is blocked in write() when a client that read only a
+        # few bytes closes. Linux then fails that write with ECONNRESET (unread data),
+        # which raises no signal. A client that closes before the daemon's first write
+        # makes it fail with EPIPE and SIGPIPE; the second loop covers that path.
+        for number in range(1000):
+            ingest(ingest_sock, "bulk", f"bulk {number:04d} " + "x" * 1000 + "\n")
+        ingest(ingest_sock, "bulkdone", "done\n")
+        deadline = time.time() + 30
+        while time.time() < deadline and not raw_query("service=bulkdone")[0]:
+            time.sleep(0.1)
+        _, before = raw_query("service=nonesuch")
+        partial = []
+        for _ in range(3):
+            quitter = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            quitter.settimeout(10)
+            quitter.connect(str(WORK / "logq.sock"))
+            quitter.sendall(b"QUERY\n")
+            partial.append(quitter.recv(16))
+            time.sleep(0.2)  # let the daemon fill the socket buffer and block
+            quitter.close()
+        time.sleep(0.3)
+        check("the hung-up clients received the start of an answer",
+              all(chunk.startswith(b"ENTRY ") for chunk in partial), repr(partial))
+        check("a query client that hangs up mid-answer does not kill sloplogd",
+              logd.poll() is None, f"exit status {logd.returncode}")
+        for _ in range(3):
             quitter = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             quitter.connect(str(WORK / "logq.sock"))
             quitter.sendall(b"QUERY\n")
             quitter.close()
         time.sleep(0.3)
-        check("a query client that hangs up does not kill sloplogd",
+        check("a query client that hangs up before reading does not kill sloplogd",
               logd.poll() is None, f"exit status {logd.returncode}")
         result = query("-u", "alpha")
         check("queries still work after a client hung up",
               result.returncode == 0 and b"alpha two" in result.stdout,
               result.stderr.decode())
+        entries, after = raw_query("service=bulk")
+        check("a later query still gets the whole answer", len(entries) == 1000,
+              str(len(entries)))
+        check("a hung-up client is not counted as a journal failure",
+              before is not None and after is not None and
+              after["disk_drops"] == before["disk_drops"], f"{before} {after}")
+        ingest(ingest_sock, "alpha", "after hangup\n")
+        devlog_send("hangup", "devlog after hangup")
+        time.sleep(0.1)
+        entries, _ = raw_query("service=alpha")
+        check("ingest still works after a client hung up",
+              any(entry.payload == b"after hangup\n" for entry in entries))
+        entries, _ = raw_query("ident=hangup")
+        check("/dev/log still works after a client hung up",
+              len(entries) == 1 and entries[0].payload == b"devlog after hangup",
+              str([(e.ident, e.payload) for e in entries]))
 
         journal_file = WORK / "journal" / "journal.log"
         status = journal_file.stat() if journal_file.exists() else None
