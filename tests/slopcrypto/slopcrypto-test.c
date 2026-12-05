@@ -7,6 +7,7 @@
  * P="passwd"/S="salt"/c=1 and P="Password"/S="NaCl"/c=80000, dkLen=64), plus further
  * vectors computed with Python hashlib for c=2, c=4096, dkLen=40, embedded NUL bytes
  * and an empty salt.
+ * SHA-512 and Ed25519 (Stage 8 #2): slopcrypto-test-ed25519.c.
  */
 
 #include <errno.h>
@@ -17,9 +18,10 @@
 #include <unistd.h>
 
 #include "slopcrypto.h"
+#include "slopcrypto-test.h"
 
-static int failures;
-static unsigned char million_a[1000000];
+int failures;
+unsigned char million_a[1000000];
 
 static int hex_value(char c)
 {
@@ -32,7 +34,7 @@ static int hex_value(char c)
     return -1;
 }
 
-static size_t from_hex(const char *hex, unsigned char *out, size_t capacity)
+size_t from_hex(const char *hex, unsigned char *out, size_t capacity)
 {
     size_t length = strlen(hex);
     size_t i;
@@ -288,6 +290,8 @@ int main(void)
     test_pbkdf2();
     test_wipe();
     test_random_and_compare();
+    test_sha512();
+    test_ed25519();
     if (failures != 0) {
         fprintf(stderr, "slopcrypto-test: FAIL (%d problem(s))\n", failures);
         return 1;

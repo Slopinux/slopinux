@@ -139,15 +139,19 @@ SLOPLIBC_DEBUG_LIB    := $(LIBDIR)/libsloplibc-debug.a
 # Stage 6 #5a: the first slopcrypto increment (SHA-256, HMAC, PBKDF2, getrandom).
 SLOPCRYPTO_OBJS := $(OBJ)/slopcrypto/src/constant.o $(OBJ)/slopcrypto/src/hmac.o \
                    $(OBJ)/slopcrypto/src/pbkdf2.o $(OBJ)/slopcrypto/src/random.o \
-                   $(OBJ)/slopcrypto/src/sha256.o
+                   $(OBJ)/slopcrypto/src/sha256.o $(OBJ)/slopcrypto/src/sha512.o \
+                   $(OBJ)/slopcrypto/src/fe25519.o $(OBJ)/slopcrypto/src/ge25519.o \
+                   $(OBJ)/slopcrypto/src/sc25519.o $(OBJ)/slopcrypto/src/ed25519.o
 SLOPCRYPTO_LIB := $(LIBDIR)/libslopcrypto.a
 SLOPCRYPTO_TEST := $(BIN)/slopcrypto-test
-SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o
+SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-ed25519.o
 SLOPCRYPTO_TEST_AUDIT := $(BUILD)/.audit-slopcrypto-test
 SLOPCRYPTO_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCRYPTO_OBJS))
 SLOPCRYPTO_UBSAN_LIB := $(LIBDIR)/libslopcrypto-ubsan.a
 SLOPCRYPTO_TEST_UBSAN := $(BIN)/slopcrypto-test-ubsan
-SLOPCRYPTO_TEST_UBSAN_OBJ := $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test.o
+SLOPCRYPTO_TEST_UBSAN_OBJ := $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-ed25519.o
 SLOPCRYPTO_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopcrypto-test-ubsan
 
 # Stage 6 #3/#5b: account administration, console login and the setuid passwd tool.

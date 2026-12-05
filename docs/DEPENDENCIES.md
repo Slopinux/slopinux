@@ -66,6 +66,8 @@ Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-0
 | host glibc `libm.so.6` (through Python `ctypes`) | glibc 2.44 | Independent cross-check when regenerating the maths tables by hand (D-015, D-016, D-018); never linked into Slopinux, not used by `make` | yes 2026-12-03 |
 | GCC `-fanalyzer` | 16.2.1 | Static analysis from Stage 2 | yes (part of GCC) |
 | strace | 7.3 | Syscall tracing of host-run test binaries | yes 2026-12-03 |
+| Python `cryptography` (OpenSSL underneath) | 50.0.2, OpenSSL 4.1.0 | Independent Ed25519 cross-check vectors when regenerating `tests/slopcrypto/ed25519-cases.h` by hand (Stage 8 #2, D-066); never linked into Slopinux, not used by `make` | yes 2026-12-05 |
+| RFC 8032 text (`rfc8032.txt` from rfc-editor.org) | — | Input of `tests/slopcrypto/gen/extract-rfc8032.py` when regenerating `ed25519-rfc8032.h` by hand; not kept in the repository | yes 2026-12-05 |
 | cppcheck | — | Static analysis from Stage 2 | **not installed** |
 
 Missing optional tools do not block the build; `make check-env` reports them.

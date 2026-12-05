@@ -198,7 +198,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   PBKDF2 with c=1/2/4096 and the empty-salt path), the embedded-NUL and error paths,
   `slop_wipe`, `getrandom` and constant-time comparison, in the normal
   and UBSan-trap builds; both binaries pass the ELF audit. Report in
-  `build/reports/slopcrypto-*.txt` (D-045).
+  `build/reports/slopcrypto-*.txt` (D-045). Stage 8 #2 (D-066) adds SHA-512 (the FIPS
+  180-4 examples and nine padding-boundary lengths computed with hashlib) and Ed25519:
+  the five RFC 8032 §7.1 vectors (extracted from the RFC text by
+  `tests/slopcrypto/gen/extract-rfc8032.py`), 64 keys and signatures made by OpenSSL
+  (`gen-ed25519-cases.py`, both generated headers committed), changed messages,
+  signatures and keys, S + L, S = L and S = 2^256 - 1, non-canonical, off-curve and
+  small-order public keys and R values, a forgery under the identity key, a NULL empty
+  message and 16 random round trips. Disabling the S range check and the small-order
+  key check makes the suite fail (checked 2026-12-05).
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated

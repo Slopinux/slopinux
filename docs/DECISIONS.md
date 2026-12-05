@@ -2614,5 +2614,45 @@ one and mark the old one `Superseded by D-NNN`.
   and constant-time handling of secret data in signing.
 - **Why:** one crypto library for every component, C or Rust, with one test suite;
   SPAM calls it through FFI (D-065).
+- **Implementation (Stage 8 #2, 2026-12-05):** `sha512.c`, `fe25519.c` (five 51-bit
+  limbs, products in `unsigned __int128`, which GCC compiles to `mul` with no helper),
+  `ge25519.c` (RFC 8032 §5.1.4 extended-coordinate formulas, §5.1.2/§5.1.3 encoding
+  and decoding), `sc25519.c` (bit-serial reduction mod L with masked subtraction) and
+  `ed25519.c`. Constants are computed, not typed: the SHA-512 round constants and
+  initial values from the prime roots with exact integers, L's bytes from its decimal
+  value, and `d`, `2d`, `sqrt(-1)` and the base point B as 51-bit limbs with exact
+  integers (B's x checked against the decimal value in RFC 8032 §5.1). They are
+  `const` data; `slopcrypto-test` recomputes each from its definition and decodes B's
+  encoding (review of #76: the first version computed them at run time into a lazy
+  cache and fell back to the identity if B failed to decode).
+  - API: `slop_ed25519_public_key(seed, pk)`, `slop_ed25519_sign(seed, msg, len, sig)`
+    and `slop_ed25519_verify(pk, msg, len, sig)` returning 1 or 0. Signing derives the
+    public key itself instead of taking it from the caller, because signing with a
+    mismatched public key reveals the private key.
+  - Verification is cofactorless ([S]B = R + [k]A, compared as encodings) and strict:
+    S must be below L (RFC 8032), and the public key and R must be canonical, on the
+    curve and not of small order. Without the small-order check a signature with
+    R = B and S = 1 verifies for every message under the identity key; the test
+    suite has that forgery as a case. A key of mixed order (small-order component
+    plus a prime-order one) is not rejected: key generation never produces one, and
+    signing under such a key still needs the discrete logarithm of its prime-order
+    part, so accepting it gives nobody more than the key's owner already has.
+  - Secret data (the clamped scalar, the nonce, intermediate points) never decides a
+    branch or a memory index: the scalar multiplication always doubles and adds and
+    keeps the sum through a mask, and the reduction mod L always subtracts and keeps
+    the result through a mask. This is by construction; timing has not been measured.
+    `slopcrypto-test.sh` checks the compiled code: the field select has no
+    conditional branch and the scalar multiplication exactly one (its loop), so a
+    compiler turning the mask back into a branch fails the test. What counts as secret
+    is listed in `ed25519-internal.h`; secrets and the intermediate points of a scalar
+    multiplication are wiped with `slop_wipe` after use.
+  - Review of #76 also made `sc25519_reduce` abort on an input over 68 bytes (it used
+    to reduce a prefix silently) and made signing safe when the signature buffer
+    overlaps the message (it is built locally and copied out at the end); both have
+    regression tests that failed before the change.
+  - Vectors: the RFC 8032 §7.1 set is extracted from the RFC text by a script, and 64
+    more keys and signatures come from OpenSSL (through Python `cryptography`), an
+    independent implementation; both generated headers are committed and `make check`
+    needs neither tool.
 - **Consequences:** like the rest of slopcrypto, it has had no independent review and
   is never described as secure or production-ready (AGENTS.md §8a).

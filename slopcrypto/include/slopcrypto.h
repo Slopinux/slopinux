@@ -32,6 +32,38 @@ int slop_pbkdf2_sha256(const unsigned char *password, size_t password_length,
                        unsigned long iterations, unsigned char *out,
                        size_t out_length);
 
+/*
+ * SHA-512 (FIPS 180-4) and Ed25519 (RFC 8032), Stage 8 #2 (D-066). Verified against the
+ * FIPS 180-4 and RFC 8032 section 7.1 vectors; not independently reviewed.
+ */
+#define SLOP_SHA512_DIGEST_SIZE 64
+#define SLOP_SHA512_BLOCK_SIZE 128
+#define SLOP_ED25519_SEED_SIZE 32
+#define SLOP_ED25519_PUBLIC_KEY_SIZE 32
+#define SLOP_ED25519_SIGNATURE_SIZE 64
+
+void slop_sha512(const void *data, size_t length,
+                 unsigned char out[SLOP_SHA512_DIGEST_SIZE]);
+
+/* The public key of a 32-byte private key ("seed", RFC 8032 5.1.5). Make a seed with
+ * slop_getrandom. */
+void slop_ed25519_public_key(const unsigned char seed[SLOP_ED25519_SEED_SIZE],
+                             unsigned char public_key[SLOP_ED25519_PUBLIC_KEY_SIZE]);
+
+/* Sign `length` bytes of `message` (RFC 8032 5.1.6). Deterministic; the public key is
+ * derived from the seed. `message` may be NULL when `length` is 0, and may overlap
+ * `signature` (the signature is written only at the end). */
+void slop_ed25519_sign(const unsigned char seed[SLOP_ED25519_SEED_SIZE],
+                       const void *message, size_t length,
+                       unsigned char signature[SLOP_ED25519_SIGNATURE_SIZE]);
+
+/* 1 if `signature` is a valid signature of the message under `public_key`, 0 otherwise
+ * (RFC 8032 5.1.7, cofactorless). Also 0 for S >= L, a non-canonical public key or R,
+ * and a public key or R of small order. */
+int slop_ed25519_verify(const unsigned char public_key[SLOP_ED25519_PUBLIC_KEY_SIZE],
+                        const void *message, size_t length,
+                        const unsigned char signature[SLOP_ED25519_SIGNATURE_SIZE]);
+
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);
 

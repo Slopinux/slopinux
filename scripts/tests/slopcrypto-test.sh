@@ -42,6 +42,26 @@ for bin in "$BUILD/bin/slopcrypto-test" "$BUILD/bin/slopcrypto-test-ubsan"; do
     fi
 done
 
+# Constant time (review of #76): in the production objects, the field select has no
+# conditional branch at all, and the scalar multiplication has exactly one (its loop
+# over the 256 scalar bits). A compiler that turned the masked select back into a
+# branch, or a change that branches on a scalar bit, fails here.
+obj=$BUILD/obj/slopcrypto/src
+for check in "fe25519.o fe25519_cmov 0" "ge25519.o ge25519_scalarmult 1"; do
+    set -- $check
+    if [ ! -f "$obj/$1" ]; then
+        fail "missing object $obj/$1"
+        continue
+    fi
+    count=$(objdump -d --no-show-raw-insn "$obj/$1" 2>>"$log" |
+        awk -v f="<$2>:" '$2 == f { inside = 1; next } inside && /^$/ { exit } inside' |
+        grep -E '[[:space:]]j[a-z]+[[:space:]]' | grep -vc '[[:space:]]jmp[[:space:]]')
+    echo "$2: $count conditional branch(es)" >>"$log"
+    if [ "$count" -ne "$3" ]; then
+        fail "$2 has $count conditional branch(es), expected $3"
+    fi
+done
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -49,7 +69,7 @@ else
 fi
 
 {
-    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256)"
+    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519) and branch checks"
     echo "when: $stamp"
     echo "binaries: slopcrypto-test, slopcrypto-test-ubsan"
     echo "result: $result"
