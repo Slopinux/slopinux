@@ -7,9 +7,9 @@ including the real ext4 root image and the two-boot integration suite, and accep
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
 `libc-test`, `slopcrypto`, `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`,
 Slopsh and `sloplogd`; they pass the ELF audit, the host suites and the UBSan QEMU images
-(D-056). `passwd` has had a rigorous self-review, not an independent security review
-(D-057); an independent review remains a known gap before describing it as
-production-ready. Stages 1–5 remain complete (see the Stage 3–5 checklists and
+(D-056). `passwd` has now had an independent security review: **POSITIVE** after the
+ownership/temp fixes (D-057 update); only non-blocking residuals remain, so it is not
+claimed production-ready without them. Stages 1–5 remain complete (see the Stage 3–5 checklists and
 [SLOPSH.md](SLOPSH.md)).
 **Builds:** `make check` PASS 2026-12-05 (environment, slophello, the libc test suite with
 the default and debug allocator, each with and without UBSan traps, including 16,962
@@ -95,7 +95,7 @@ regular and UBSan-trap builds, Slopbox 208 checks (regular and UBSan), Slopsh 16
 `sloplog-test` 47 checks (regular and UBSan, including a second ingest writer, `/dev/log`
 credentials, rate limiting and persistence), the 55-check login archive, and `repro-check`
 comparing ten initramfs archives, the UBSan binaries and both Stage 6 disk images.
-`passwd` has a rigorous self-review only (D-057); an independent security review has not
+`passwd` has an independent security review (D-057 update: POSITIVE, residuals); it has not
 been performed. `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` PASS
 2026-12-05: all fifteen QEMU suites, including the 35-check console-login suite (also in
 the UBSan image; unknown/wrong/locked logins, 2-second delay, no password echo, environment,
@@ -192,7 +192,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | slopnet | PLANNED | — | everything | — | — | — | Stage 9 |
 | slopuser | SYSTEM-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set; atomic `fsync`+rename writes under `flock`; snapshots and best-effort rollback of multi-file edits; duplicate UID/GID and primary-group protections; test binary with `--root` and write-fault injection | a real disk-full run | ok 2026-12-05 (ELF audits) | `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` rollback for add and delete, missing-user `passwd`/lock/unlock, exact production non-root diagnostic; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/` | rollback cannot repair a kill or power loss between renames or a failed restore write, and a created home directory is not removed (D-051); `ENOSPC` is injected, not a full disk; test build only for `--root` | Stage 7 for the real disk-full case |
 | getty/login | SYSTEM-TESTED (RAM initramfs and ext4 root) | `getty` ttyS0 prompt, `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD`, `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048); the ext4 root image boots the same getty/login and requires credentials before any shell | successful-session journal records, login accounting/expiry, independent review | ok 2026-12-05 (ELF audits) | `slopuser-auth-test` 31 file/hash checks; `run-test-login` 35 QEMU checks (unknown/wrong/locked, timing, no echo, environment, passwd-backed `id`/`whoami`, `pwd`, `/dev/ttyS0`, setuid `passwd`, password change, logout, root login, `sloplog -u login`, clean poweroff), and `run-test-login-ubsan` repeats all 35 with the UBSan login/passwd/shell; `run-test-stage6-system` 33 checks on ext4: login prompt before any shell, a typed command is refused, bob (created in boot 1) and alice both log in, `id`/`whoami`, and root-only journal queries after reboot | test accounts/salts are public test data; no `su`, PAM or session accounting | Stage 7; independent review |
-| passwd | SYSTEM-TESTED (RAM initramfs) | only setuid-root binary, mode 4755; real-uid target selection, old-password re-authentication for non-root, root any-account changes, locked refusal, safe `/etc`/passwd/shadow metadata checks, whole-database validation, `flock`, mode-0600 `O_EXCL` temp, `fsync`+rename+directory `fsync`, privilege drop and ID verification, no external commands (D-048); installed 4755 in the Stage 6 #9 ext4 image | independent security review (D-057 is a self-review only); no password-quality/length policy | ok 2026-12-05 (ELF audit) | `passwd-test` scratch-root suite (regular and UBSan-trap test builds): setuid refusal, wrong/correct old password, cross-user refusal, root change, locked account, symlink/hard-link/writable/unreadable/corrupt shadow, mode 0600/no temp file, injected `setgroups`/`setgid`/`setuid` failures; `run-test-login` and `run-test-login-ubsan` exercise the real 4755 path and password change; `run-test-stage6-system-ubsan` changes bob's password as root | test build relaxes the root-owner checks for its scratch files (D-051 integration note); production successful drop is checked by `auth_check_privileges` but not by an independent review | Stage 7; independent review |
+| passwd | SYSTEM-TESTED (RAM initramfs and ext4 root) | only setuid-root binary, mode 4755; real-uid target selection, old-password re-authentication for non-root, root any-account changes, locked refusal, safe `/etc`/passwd/shadow metadata checks, whole-database validation, `flock`, random-suffix temp with checked `fchown`/`fchmod`, `fsync`+rename+directory `fsync`, privilege drop and ID verification, no external commands (D-048, D-057); installed 4755 in the Stage 6 #9 ext4 image | non-blocking residuals from the independent review (conditional supplementary-group test, no QEMU `%u:%g` assertion, SIGKILL temp); no password-quality/length policy | ok 2026-12-05 (ELF audit) | `passwd-test` scratch-root suite (regular and UBSan-trap test builds): setuid refusal, wrong/correct old password, cross-user refusal, root change, locked account, symlink/hard-link/writable/unreadable/corrupt shadow, mode 0600/no temp file, injected `setgroups`/`setgid`/`setuid` failures; `run-test-login` and `run-test-login-ubsan` exercise the real 4755 path and password change; `run-test-stage6-system-ubsan` changes bob's password as root | test build relaxes the root-owner checks for its scratch files (D-051 integration note); production successful drop is checked by `auth_check_privileges`; independent security review POSITIVE 2026-12-05 with residuals | Stage 7 for the residuals |
 
 "Builds" and "Tests" give the result of the last real run with its date, e.g.
 `ok 2026-12-03` or `FAIL 2026-12-03 (see build/reports/…)`, never a guess.
@@ -552,6 +552,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
    `passwd` residuals recorded in D-057 and the other *Known issues*; its proposed
    criteria need the owner's confirmation before it starts. A bug that blocks current
    work is still fixed in that work.
-2. Arrange an independent security review of the setuid `passwd` (D-045, D-048, D-057)
-   before describing it as production-ready. D-057 is a self-review only.
+2. Harden the non-blocking `passwd` residuals from the independent review (D-057 update):
+   SIGKILL temp cleanup, unconditional ownership regression, QEMU `root:root` assertion,
+   lock-hold/echo/dir-fsync limits. An independent review is complete (POSITIVE).
 3. Record a kernel config once a project-built kernel is approved (D-010).

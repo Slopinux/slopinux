@@ -81,14 +81,29 @@ int slop_config_parse_buffer(const char *path, const char *buffer, size_t size,
             errno = EINVAL;
             return -1;
         }
-        if (length > SLOP_CONFIG_MAX_LINE) {
-            format_error(error, error_size, "%s:%zu: line longer than %lu bytes",
-                         path, line_number, (unsigned long)SLOP_CONFIG_MAX_LINE);
-            errno = EOVERFLOW;
-            return -1;
+        {
+            const char *first = start;
+            const char *last = start + length;
+
+            while (first < last && (*first == ' ' || *first == '\t' || *first == '\r'))
+                first++;
+            while (last > first && (last[-1] == ' ' || last[-1] == '\t' ||
+                                    last[-1] == '\r'))
+                last--;
+            if (first == last || *first == '#') {
+                offset += length + (newline == NULL ? 0 : 1);
+                continue;
+            }
+            if ((size_t)(last - first) > SLOP_CONFIG_MAX_LINE) {
+                format_error(error, error_size,
+                             "%s:%zu: line longer than %lu bytes", path,
+                             line_number, (unsigned long)SLOP_CONFIG_MAX_LINE);
+                errno = EOVERFLOW;
+                return -1;
+            }
+            memcpy(line, first, (size_t)(last - first));
+            line[last - first] = '\0';
         }
-        memcpy(line, start, length);
-        line[length] = '\0';
 
         text = trim(line);
         if (*text == '\0' || *text == '#') {

@@ -2325,6 +2325,20 @@ one and mark the old one `Superseded by D-NNN`.
   reviewer should re-check the same checklist and the setuid image path. The existing
   host suite, its UBSan build, `run-test-login`, `run-test-login-ubsan` and
   `run-test-stage6-system-ubsan` are the behavioural evidence.
+- **Update 2026-12-05 — independent review completed: POSITIVE.** An independent
+  reviewer examined the setuid path, found two blocking defects (shadow ownership could
+  become caller-group-owned; a predictable temp could be left on fatal signals), and the
+  fixes were re-reviewed. `db_write_atomic` now takes ownership from an `O_NOFOLLOW`
+  source fd with the production trust checks, applies checked `fchown`/`fchmod` on the
+  temp fd, aborts before `rename` on failure, and uses a random suffix; `SIGXFSZ` is
+  ignored so a write failure unlinks; the lock fd is checked and normalized. The
+  regression test uses a supplementary group so the old code fails. The reviewer's final
+  verdict is POSITIVE with only non-blocking residuals: the ownership test is conditional
+  when no supplementary group exists, QEMU does not assert the final shadow `%u:%g`,
+  SIGTERM/SIGKILL can still leave a random temp, and the previously recorded lock-hold,
+  echo-restore, directory-fsync and `db_set_shadow` limits remain. `passwd` is now
+  independently reviewed, but still not claimed production-ready without the residual
+  hardening.
 - **Evidence:** `make passwd-test-run` and `make passwd-test-ubsan-run` PASS 2026-12-05
   (reports `build/reports/passwd-20261205T022825Z-2472670.txt` and
   `passwd-20261205T022834Z-2474295.txt`); `run-test-login` and `run-test-login-ubsan`
