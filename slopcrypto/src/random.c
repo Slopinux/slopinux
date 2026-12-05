@@ -8,7 +8,6 @@
 #include "../include/slopcrypto.h"
 #include "slop_syscall.h"
 
-#define SLOP_SYS_getrandom 318L
 
 int slop_getrandom(void *buffer, size_t length)
 {

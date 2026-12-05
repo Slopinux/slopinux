@@ -21,9 +21,11 @@ void slop_hmac_sha256(const void *key, size_t key_length,
                      unsigned char out[SLOP_SHA256_DIGEST_SIZE]);
 
 /*
- * PBKDF2-HMAC-SHA256 (RFC 8018). Returns 0, or -1 with errno set (EINVAL for a zero
- * iteration count or an output longer than the PBKDF2 limit, EIO if getrandom or the
- * kernel fails). The output length may be any positive size up to 2^32-1 blocks.
+ * PBKDF2-HMAC-SHA256 (RFC 8018). Returns 0, or -1 with errno set to EINVAL for a
+ * zero iteration count, a zero output length, NULL pointers with non-zero lengths, a
+ * salt longer than 124 bytes, or an output longer than 2^32-1 blocks. The salt limit
+ * keeps the internal concatenation buffer bounded; login uses 16 bytes. The caller
+ * bounds the iteration count (login accepts at most 10,000,000).
  */
 int slop_pbkdf2_sha256(const unsigned char *password, size_t password_length,
                        const unsigned char *salt, size_t salt_length,
