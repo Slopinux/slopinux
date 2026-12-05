@@ -2562,21 +2562,28 @@ one and mark the old one `Superseded by D-NNN`.
   slopcrypto through FFI; (b) a separate Rust runtime with its own syscalls, allocator
   and startup, as on the experimental branch.
 - **Choice:** (a). Rust code declares the C functions it uses by hand (`extern "C"`,
-  no binding generator) in one Rust crate that every Rust program links, which also
-  holds the panic handler and a global allocator over sloplibc's `malloc`/`free`
-  (sloplibc gains `aligned_alloc` for alignments above what `malloc` guarantees). The
-  process starts in sloplibc's `_start`, which calls a Rust `main` exported with the C
-  ABI. Hashing and signatures come from C slopcrypto (D-066).
+  no binding generator) in one Rust crate that every Rust program links
+  (`sloplibc/rust/`, Stage 8 #1), which also holds the panic handler and a global
+  allocator over sloplibc's `malloc`/`realloc`/`free`. `malloc` guarantees 16-byte
+  alignment; for a larger alignment the allocator takes `size + align` bytes from
+  `malloc` and stores the block's address just before the aligned pointer it returns,
+  so sloplibc needs no `aligned_alloc`. The process starts in sloplibc's `_start`,
+  which calls a Rust `main` exported with the C ABI (`sloplibc::entry!`). Hashing and
+  signatures come from C slopcrypto (D-066).
 - **Toolchain:** the rustup toolchain **rustc 1.96.0** (with its Clippy) is pinned;
   `check-env` fails on any other version. The Arch package in `/usr/bin` (1.100.1 now)
   changes with every system update and is not used. Rust is built as on the
   experimental branch: `make` calls `rustc` directly (no Cargo, no crates), target
   `x86_64-unknown-linux-gnu` with its prebuilt `core`, `alloc` and
   `compiler_builtins` (no `-Z build-std`, which needs nightly), `panic = "abort"`,
-  overflow checks on in every build, `--remap-path-prefix` for reproducibility, and
-  GNU `ld` called directly with `-static -nostdlib` so no driver adds CRT objects or
-  libraries. The aborting `rust_eh_personality` and `_Unwind_Resume` that the prebuilt
-  `alloc` refers to are provided by Slopinux.
+  overflow checks on in every build, and GNU `ld` called directly with
+  `-static -nostdlib --strip-debug` so no driver adds CRT objects or libraries (and
+  the debug sections of the prebuilt libraries are dropped). The aborting
+  `rust_eh_personality` and `_Unwind_Resume` that the prebuilt `alloc` refers to are
+  provided by Slopinux. `--remap-path-prefix` maps the repository to `.` and the
+  toolchain's sysroot to `/rust-sysroot`: with the `rust-src` component installed,
+  rustc otherwise writes the absolute path of the library sources (under the user's
+  home) into panic locations, which a regression test in `rust-test-run` now catches.
 - **ELF audit:** every Rust binary passes all existing checks. The audit admits exactly
   the pinned sysroot's `core`, `alloc` and `compiler_builtins` rlibs as linker inputs
   and still rejects `std`, `libc`, CRT objects and libgcc. A new check requires every
@@ -2588,7 +2595,9 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** Rust code sees C's conventions at the boundary (`-1` and `errno`
   for the POSIX-style functions, negative errno for the Slopinux ones) and wraps them
   in `Result`. `unsafe` stays in the FFI crate and at raw memory, each block with a
-  `SAFETY` comment. Clippy joins `make analyze`; Rust binaries join `repro-check`.
+  `SAFETY` comment, enforced by Clippy's `undocumented_unsafe_blocks`. Clippy joins
+  `make analyze`; Rust binaries join `repro-check`. A panic prints one line,
+  `sloplibc: panic at FILE:LINE:COL: MESSAGE`, and aborts (SIGABRT).
   The Rust overflow checks replace a UBSan trap build for Rust code.
 
 ## D-066 — SHA-512 and Ed25519 go into C slopcrypto
