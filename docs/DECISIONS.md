@@ -1704,3 +1704,48 @@ one and mark the old one `Superseded by D-NNN`.
   the Stage 9 merge.
 - **Consequences:** Stage 8 PRs are stacked on PR #51 until it is merged. On this arm64
   Mac the build and tests use the Docker and QEMU-guest setup of D-052.
+
+## D-061 — Ed25519 for package signatures
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 8 #1).
+- **Problem:** sloppkg needs a public-key signature to authenticate packages and the
+  repository index. VISION.md names Ed25519 as an example; nothing was decided.
+- **Options considered:** RSA-PSS (big-integer arithmetic of 2048+ bits, large keys,
+  padding pitfalls); ECDSA P-256 (needs a fresh secret nonce per signature, so a weak
+  random source leaks the key, and builds would not be reproducible); Ed25519
+  (RFC 8032: 32-byte keys, 64-byte signatures, deterministic signing).
+- **Choice:** Ed25519 as specified in RFC 8032 §5.1, written from the RFC text.
+  - Field arithmetic mod 2^255-19 with five 51-bit limbs and GCC's `unsigned __int128`
+    for products. Only multiplication, addition, subtraction and shifts are used on
+    128-bit values, so GCC emits `mul`/`shld`/`shrd` and no libgcc helper; the ELF
+    audit confirms it on every build.
+  - Constants (d, sqrt(-1), the base point) are derived from their definitions at the
+    start of each call, not copied as tables.
+  - Strict verification: S must be below L, A and R must decode canonically (y < p, a
+    square root must exist, x = 0 with the sign bit set is refused), and the
+    cofactorless equation [S]B = R + [k]A must hold, checked by encoding
+    [S]B - [k]A and comparing it byte for byte with R. RFC 8032 allows the cofactored
+    equation too; the cofactorless form is the stricter of the two.
+  - Signing takes only the 32-byte seed and derives the public key itself, so a caller
+    cannot sign with a mismatched public key (which would leak the secret scalar).
+    Key derivation and signing use a double-and-add-always ladder with conditional
+    moves and a masked bit-serial reduction mod L; secrets are wiped with `slop_wipe`.
+    Verification is variable time; it handles public data only.
+  - SHA-512 (FIPS 180-4) is added for Ed25519; its constants are computed with exact
+    integer roots rather than copied.
+  - `scripts/ed25519.py` is a second, independent implementation in Python (projective
+    coordinates, unified addition, a different square-root method). It signs test
+    packages at build time and generates the 1,000 cross-check cases that the C test
+    compares byte for byte. It is build-time only and never handles a real secret.
+- **Why:** Ed25519 is small enough to implement and review from the RFC, has
+  deterministic signatures (reproducible signed packages, no random nonce), and has
+  official test vectors.
+- **Consequences:** the RFC 8032 §7.1 vectors are committed in
+  `tests/slopcrypto/ed25519-rfc8032.txt`, extracted from the RFC text downloaded with
+  the owner's approval on 2026-12-05. Ed25519ph/ctx variants are not implemented.
+  Deliberately broken builds (mutants) were used to check that the rejection tests
+  can fail: a removed canonical-y check, a removed final reduction, an `S >= L` check
+  that accepts large S, a removed x = 0 sign check and a wrong ladder bit were each
+  caught. A test signature under the identity point (R = B, S = 1) is what makes the
+  canonical-key and x = 0 checks observable. No independent review; not described as
+  secure.

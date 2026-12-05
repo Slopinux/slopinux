@@ -71,6 +71,17 @@ PBKDF2-HMAC-SHA256 (RFC 6070-derived SHA-256 vectors, c=1/2/4096, 40-byte output
 `getrandom` and the constant-time comparison, in the normal and UBSan-trap builds
 (`slopcrypto-test` and `slopcrypto-test-ubsan` pass the ELF audit). `make analyze`
 PASS 2026-12-04 (133 sources).
+**Stage 8 #1:** `make slopcrypto-test-run` PASS 2026-12-05 in the D-052 test VM —
+SHA-512 (FIPS 180-4 empty, `abc`, 448- and 896-bit, one million `a`, and the same
+million bytes streamed in uneven pieces), Ed25519 RFC 8032 §7.1 TEST 1, 2, 3, 1024 and
+SHA(abc) (key, signature, verification, and every flipped signature, key and message
+bit rejected), strict-verification rejections (`S + L`, `S = L`, all-ones `S`, a
+non-canonical and an off-curve key and R, x = 0 with the sign bit set, a valid
+signature under the non-canonical identity key) and 1,000 cross-check cases from
+`scripts/ed25519.py` compared byte for byte, in the normal and UBSan-trap builds;
+both binaries pass the ELF audit. The Python oracle's own selftest passes the five RFC
+vectors. Six deliberately broken builds were run against the suite; every one that
+changes behaviour fails it (D-061). `make analyze` PASS 2026-12-05 (136 sources).
 
 ## In progress
 
@@ -95,7 +106,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | Slopsh editor (Stage 5 #8/#9) | SYSTEM-TESTED | inline and multiline editing, searchable session history and private bounded snapshots, `PATH` and file completion, `TERM=dumb` fallback (D-040); lexical highlighting, explicit history-suggestion acceptance and `$HOME/.slopsh.conf` (D-042); UTF-8 letters shown and edited whole, NUL keystrokes ignored, only the visible suggestion accepted, unusable config reported (D-044) | — | ok 2026-12-04 (ELF audit, reproducibility) | PTY editor cases in both host suites; new cases cover colours, suggestions and config, including script output/status parity; D-044 regression tests (NUL keystroke, visible suggestion on a 30-column terminal, UTF-8 editing and escapes, untrusted config diagnostics) failed before the fix; serial history recall, multiline and job-control checks in QEMU | only narrow Latin/Greek/Cyrillic/currency UTF-8 is shown as text (others `\xNN`); the prompt-width guard has no test while prompts are fixed; literal-word completion and lexical colouring; see [editing reference](SLOPSH.md#interactive-editing-and-history) | Stage 5 #11 |
 | Slopsh UBSan and lexer/parser suite (Stage 5 #10) | UNIT-TESTED | `slopsh-ubsan`, `slopsh-test-ubsan`, `slopsh-fuzz` (D-041) | — | ok 2026-12-04 (ELF audits) | 149 host tests including instrumented fault injection; 12,288 generated syntax-only inputs (12,122 distinct, seed `0x5a10`) in 5.08 s, plus line/word limits and NUL checks; scratch checks confirmed the runner rejects SIGILL, SIGSEGV and expiry of the per-input timeout | — | keep both test targets in `make check` |
 | sloppkg | PLANNED | — | everything | — | — | — | Stage 8 #2–#7 (D-060) |
-| slopcrypto | UNIT-TESTED | SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, `getrandom`, constant-time comparison (Stage 6 #5a); `slopcrypto-test` and its UBSan-trap build pass the ELF audit | Ed25519, package signatures and the rest of the Stage 8 crypto | ok 2026-12-04 (ELF audits) | `slopcrypto-test` vectors: FIPS 180-4 SHA-256 (empty, abc, two-block, one-million-a), RFC 4231 HMAC cases 1-4/6, PBKDF2 c=1/2/4096, 40-byte and embedded-NUL outputs, error paths, getrandom and constant-time compare; normal and UBSan-trap builds; report in `build/reports/slopcrypto-*.txt` | not independently reviewed; PBKDF2 is tuned for correctness, not speed | Stage 6 #5b: use it in login/passwd; Stage 8: signatures |
+| slopcrypto | UNIT-TESTED | SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, `getrandom`, constant-time comparison (Stage 6 #5a); SHA-512, Ed25519 key derivation, signing and strict verification, streaming SHA-256/SHA-512, `slop_wipe` (Stage 8 #1, D-061); `slopcrypto-test` and its UBSan-trap build pass the ELF audit | Ed25519ph/ctx (not planned) | ok 2026-12-05 (ELF audits, no libgcc) | `slopcrypto-test` vectors: FIPS 180-4 SHA-256 and SHA-512, RFC 4231 HMAC cases 1-4/6, PBKDF2 c=1/2/4096, RFC 8032 §7.1 Ed25519, strict-verification rejections, 1,000 cross-check cases from the Python oracle; normal and UBSan-trap builds; report in `build/reports/slopcrypto-*.txt` | not independently reviewed; PBKDF2 is tuned for correctness, not speed; verification is variable time (public data only) | Stage 6 #5b: use it in login/passwd; Stage 8 #3: package signatures |
 | slopnet | PLANNED | — | everything | — | — | — | Stage 9 |
 | slopuser | PLANNED | — | everything | — | — | — | Stage 6 #3/#5: `slopuser`, `getty`, `login`, `passwd` |
 
@@ -277,6 +288,17 @@ Target list in `docs/ROADMAP.md` Stage 2.
 - [ ] 8. The named gates in criterion 8 pass and the evidence is recorded here
 - [ ] 9. Two-user integration boot: boot-1 user logs in on boot 2, per-user service,
   persistent journal record and passwd-backed `id`/`whoami`
+
+## Stage 8 checklist (criteria in docs/ROADMAP.md)
+
+- [x] 1. SHA-512 and Ed25519 vectors, strict rejections and 1,000 C/Python cross-check
+  cases pass in the normal and UBSan-trap builds; ELF audit clean — 2026-12-05 (#1).
+- [ ] 2. `.slpkg` format, builder and verifier (#3).
+- [ ] 3. Install, remove, upgrade and recovery (#4).
+- [ ] 4. Versions, dependencies and signed repository index (#5).
+- [ ] 5. HTTP fetch (#6).
+- [ ] 6. QEMU suite `run-test-sloppkg` (#7).
+- [ ] 7. All gates recorded (#7).
 
 ## Known issues
 
