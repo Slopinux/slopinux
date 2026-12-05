@@ -100,7 +100,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   the validator and the file check; `slopuser-test` covers `slopuser check` and refused
   writes of a damaged database.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
-  `slopinit-test-run` (118 checks on 2026-12-05) parses `type = notify` and
+  `slopinit-test-run` (132 checks on 2026-12-05) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
   `console = interactive` on notify, compares definitions field by field and exercises
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
@@ -113,7 +113,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `slop_write_all`, which slopctl and sloplog use to send requests: a reader child
   stops and continues the writer mid-`write()` (a real short write, shown first with a
   single `write()`), and the helper still delivers 1 MiB intact; a reader that exits
-  part way yields `EPIPE`, not a stale `errno` (130 checks).
+  part way yields `EPIPE`, not a stale `errno`.
   `libc-test-socket` checks `getsockopt(SO_PEERCRED)` on an accepted Unix connection.
   `run-test-slopinit` and its four variants additionally check: a notify unit that sends
   `READY=1` reaches running; a notify unit that never sends is killed after
@@ -221,7 +221,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   ending with SIGABRT and one report line at the exact source position, exit 1 when
   standard output is closed, a usage error, and no host path (repository or Rust
   sysroot) inside the binary. Report in `build/reports/rust-test-*.txt`.
-- `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 543 hand-made
+- `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 578 hand-made
   checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
   (including the specification's `package.toml`), every malformed case with its exact
   error kind, line and column, depth limits at the limit, one past it and 100,000 deep,
@@ -328,7 +328,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   slower, so both UBSan console suites get 40 s per PBKDF2 step instead of 25 s (see
   "QEMU accelerator and deadlines").
 - `make run-test-stage6-system-ubsan` (part of `run-tests`) — the two-boot ext4 root
-  rebuilt with the UBSan binaries; the same 33 checks must pass across both boots
+  rebuilt with the UBSan binaries; the same 36 checks must pass across both boots
   (D-056).
 - `make run-test-stage6-disk` (part of `run-tests`) — builds the Stage 6 #1 ext4 image
   (no journal: it only writes one marker and syncs before a clean power-off) with a
@@ -374,10 +374,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (the eighteen above: `run-test`,
+- `make run-tests` — runs every QEMU suite (the nineteen above: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-login`, `run-test-stage6-disk`, `run-test-stage6-system`,
-  `run-test-stage6-crash`, `run-test-rust`
+  `run-test-stage6-crash`, `run-test-userdb-recovery`, `run-test-rust`,
   `run-test-spam-unit` and the three UBSan images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
