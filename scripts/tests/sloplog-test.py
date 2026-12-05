@@ -182,7 +182,9 @@ def main():
     # and pass a short relative path to the daemon/client.
     os.chdir(ROOT)
     build_rel = os.path.relpath(BUILD, ROOT)
-    WORK = Path(build_rel) / "s"
+    # One fixture per daemon binary, so make -j can run sloplog-test and
+    # sloplog-test-ubsan at once (#68).
+    WORK = Path(build_rel) / ("s" if LOGD.name == "sloplogd" else "s-" + LOGD.name)
     if len(str(WORK / "log.sock")) >= 108:
         print(f"sloplog-test: FAIL: socket path too long: {WORK}", file=sys.stderr)
         shutil.rmtree(WORK, ignore_errors=True)

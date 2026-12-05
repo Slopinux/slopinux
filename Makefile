@@ -815,7 +815,7 @@ slopuser-auth-test: $(SLOPUSER_AUTH_TEST_AUDIT)
 slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopuser-auth-test.sh
 
-passwd-test-run: $(PASSWD_TEST_AUDIT)
+passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/passwd-test.sh
 
 # ---------------------------------------------------------------------------
@@ -1500,7 +1500,7 @@ slopbox-test-ubsan: $(SLOPBOX_UBSAN_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) \
 	@mkdir -p $(BUILD)/test/ubsan-bin
 	@ln -sf $(SLOPBOX_UBSAN) $(BUILD)/test/ubsan-bin/slopbox
 	@BUILD="$(BUILD)" BOX="$(BUILD)/test/ubsan-bin/slopbox" \
-	    scripts/tests/slopbox-test.sh
+	    SLOPBOX_TEST_WORK="$(BUILD)/test/slopbox-ubsan" scripts/tests/slopbox-test.sh
 
 slopuser-test-ubsan-run: $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" PROD="$(SLOPUSER_UBSAN)" \
