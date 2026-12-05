@@ -39,7 +39,7 @@ const char *sp_path_problem(const char *path, size_t len)
             if (clen == 0)
                 return "empty path component";
             if (clen > SP_COMPONENT_MAX)
-                return "path component longer than 255 bytes";
+                return "path component longer than 245 bytes";
             if (clen == 1 && c[0] == '.')
                 return "'.' path component";
             if (clen == 2 && c[0] == '.' && c[1] == '.')

@@ -19,7 +19,14 @@ static void usage(void)
           "  build -k SECRET -o OUT SPEC DIR\n"
           "  verify FILE...\n"
           "  info FILE\n"
-          "  vercmp VERSION VERSION\n",
+          "  vercmp VERSION VERSION\n"
+          "  install FILE...\n"
+          "  upgrade FILE...\n"
+          "  remove NAME...\n"
+          "  recover\n"
+          "  list\n"
+          "  files NAME\n"
+          "  owner PATH\n",
           stderr);
 }
 
@@ -134,6 +141,113 @@ static int cmd_build(int argc, char **argv)
     return 0;
 }
 
+static int cmd_change(const char *cmd, int argc, char **argv)
+{
+    struct sp_keyring ring;
+    struct sp_db db;
+    char err[SP_ERR_SIZE];
+    int i, status = 0;
+    int remove = strcmp(cmd, "remove") == 0;
+    int recover = strcmp(cmd, "recover") == 0;
+
+    if (recover ? argc != 0 : argc < 1) {
+        usage();
+        return 2;
+    }
+    if (!remove && !recover && load_keys(&ring, err) != 0)
+        return fail(err);
+    if (sp_db_open(root, SP_DB_WRITE, &db, err) != 0)
+        return fail(err);
+    for (i = 0; i < argc; i++) {
+        int rc = remove ? sp_remove(&db, argv[i], err)
+                        : sp_install(&db, argv[i], &ring, strcmp(cmd, "upgrade") == 0, err);
+
+        if (rc != 0) {
+            status = fail(err);
+            break;
+        }
+        /* Reload so the next package sees this one. */
+        sp_db_close(&db);
+        if (i + 1 < argc && sp_db_open(root, SP_DB_WRITE, &db, err) != 0)
+            return fail(err);
+    }
+    if (status != 0 || argc == 0)
+        sp_db_close(&db);
+    return status;
+}
+
+static int open_read(struct sp_db *db, char *err)
+{
+    if (sp_db_open(root, SP_DB_READ, db, err) != 0)
+        return -1;
+    if (sp_db_journal_pending(db))
+        fputs("sloppkg: an interrupted transaction is pending; the next install, upgrade,"
+              " remove or recover completes or rolls it back\n",
+              stderr);
+    return 0;
+}
+
+static int cmd_query(const char *cmd, int argc, char **argv)
+{
+    struct sp_db db;
+    char err[SP_ERR_SIZE];
+    size_t i;
+    int status = 0;
+
+    if (strcmp(cmd, "list") == 0 ? argc != 0 : argc != 1) {
+        usage();
+        return 2;
+    }
+    if (open_read(&db, err) != 0)
+        return fail(err);
+    if (strcmp(cmd, "list") == 0) {
+        for (i = 0; i < db.npkgs; i++)
+            printf("%s %s\n", db.pkgs[i].manifest.name, db.pkgs[i].manifest.version);
+    } else if (strcmp(cmd, "files") == 0) {
+        const struct sp_installed *pkg = sp_db_find(&db, argv[0]);
+
+        if (pkg == NULL) {
+            fprintf(stderr, "sloppkg: %s is not installed\n", argv[0]);
+            status = 1;
+        } else {
+            for (i = 0; i < pkg->manifest.nentries; i++)
+                printf("/%s%s\n", pkg->manifest.entries[i].path,
+                       pkg->manifest.entries[i].type == SP_ENTRY_DIR ? "/" : "");
+        }
+    } else {
+        const char *path = argv[0];
+        char clean[SP_PATH_MAX + 1];
+        size_t len, found = 0;
+
+        while (*path == '/')
+            path++;
+        len = strlen(path);
+        while (len > 0 && path[len - 1] == '/')
+            len--;
+        if (len > SP_PATH_MAX || sp_path_problem(path, len) != NULL) {
+            fprintf(stderr, "sloppkg: %s: not a valid package path\n", argv[0]);
+            sp_db_close(&db);
+            return 1;
+        }
+        memcpy(clean, path, len);
+        clean[len] = '\0';
+        for (i = 0; i < db.npkgs; i++) {
+            if (sp_manifest_find(&db.pkgs[i].manifest, clean, len) >= 0) {
+                printf("%s%s", found == 0 ? "" : " ", db.pkgs[i].manifest.name);
+                found++;
+            }
+        }
+        if (found == 0) {
+            fprintf(stderr, "sloppkg: /%s is not owned by any package\n", clean);
+            status = 1;
+        } else {
+            putchar('\n');
+        }
+    }
+    sp_db_close(&db);
+    return status;
+}
+
 int main(int argc, char **argv)
 {
     char err[SP_ERR_SIZE];
@@ -166,6 +280,12 @@ int main(int argc, char **argv)
         return cmd_verify(argc - i - 1, argv + i + 1);
     if (strcmp(argv[i], "info") == 0)
         return cmd_info(argc - i - 1, argv + i + 1);
+    if (strcmp(argv[i], "install") == 0 || strcmp(argv[i], "upgrade") == 0 ||
+        strcmp(argv[i], "remove") == 0 || strcmp(argv[i], "recover") == 0)
+        return cmd_change(argv[i], argc - i - 1, argv + i + 1);
+    if (strcmp(argv[i], "list") == 0 || strcmp(argv[i], "files") == 0 ||
+        strcmp(argv[i], "owner") == 0)
+        return cmd_query(argv[i], argc - i - 1, argv + i + 1);
     if (strcmp(argv[i], "vercmp") == 0) {
         int c;
 

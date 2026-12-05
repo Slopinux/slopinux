@@ -24,7 +24,7 @@
 #define SP_RELATIONS_MAX 256
 #define SP_ENTRIES_MAX 65536UL
 #define SP_PATH_MAX 1024
-#define SP_COMPONENT_MAX 255
+#define SP_COMPONENT_MAX 245         /* 255 minus ".slpkg-new" (temporary names) */
 #define SP_FILE_SIZE_MAX (256UL * 1024UL * 1024UL)
 #define SP_PAYLOAD_MAX (1024UL * 1024UL * 1024UL)
 #define SP_ID_MAX 65535UL
@@ -148,5 +148,97 @@ void sp_package_close(struct sp_package *pkg);
 
 int sp_build(const char *secret_path, const char *out_path, const char *spec_path,
              const char *staging, char *err);
+
+/* ---- tree.c: safe paths below the installation root ------------------------------ */
+
+#include <sys/stat.h>
+
+/*
+ * Open the directory that holds `path` (a validated package path, relative to the
+ * root directory `rootfd`), walking every component with O_NOFOLLOW | O_DIRECTORY.
+ * Returns the directory fd and points *base at the last component, or -1 with errno
+ * (ELOOP or ENOTDIR when a component is a symlink or not a directory).
+ */
+int sp_tree_parent(int rootfd, const char *path, const char **base);
+/* lstat of a package path without following any symlink on the way. */
+int sp_tree_lstat(int rootfd, const char *path, struct stat *st);
+/* SHA-256 of a regular file at a package path; -1 if it is missing or not regular. */
+int sp_tree_hash(int rootfd, const char *path, unsigned char out[32]);
+/* Open (creating with mode 0755 when `create`) a fixed relative directory path. */
+int sp_tree_open_dir(int dirfd, const char *relpath, int create, char *err);
+
+/* ---- db.c: the package database (docs/SLOPPKG.md §7) ----------------------------- */
+
+struct sp_installed {
+    struct sp_manifest manifest;
+};
+
+struct sp_db {
+    int rootfd;
+    int dbfd;                   /* var/lib/slop/pkg, or -1 when it does not exist */
+    int installedfd;
+    int lockfd;
+    struct sp_installed *pkgs;  /* sorted by name */
+    size_t npkgs;
+    char **created;             /* created-dirs, sorted */
+    size_t ncreated;
+};
+
+#define SP_DB_READ 0
+#define SP_DB_WRITE 1
+
+/* Open the root and database; for SP_DB_WRITE create it, lock it and recover. */
+int sp_db_open(const char *root, int mode, struct sp_db *db, char *err);
+void sp_db_close(struct sp_db *db);
+const struct sp_installed *sp_db_find(const struct sp_db *db, const char *name);
+/* The package (other than `skip`) that lists `path`, as a file when files_only. */
+const struct sp_installed *sp_db_owner(const struct sp_db *db, const char *path,
+                                       const char *skip, int files_only);
+int sp_db_created(const struct sp_db *db, const char *path);
+/* 1 when a journal is pending. */
+int sp_db_journal_pending(const struct sp_db *db);
+/* Read a database file in `dirfd` with owner, mode and size checks (ENOENT: -1, no message). */
+int sp_db_read_file(int dirfd, const char *name, size_t max, struct sp_buf *out, char *err);
+
+/* ---- txn.c: journalled transactions ---------------------------------------------- */
+
+enum sp_jop { SP_J_MKDIR, SP_J_PUT, SP_J_PUTNEW, SP_J_DELETE, SP_J_RMDIR, SP_J_DBPUT,
+              SP_J_DBDELETE };
+
+struct sp_jline {
+    enum sp_jop op;
+    char *arg;
+    unsigned int mode;          /* SP_J_MKDIR: the directory mode */
+    unsigned long uid, gid;     /* SP_J_MKDIR */
+};
+
+struct sp_txn {
+    char kind[16];              /* install, upgrade or remove */
+    char name[SP_NAME_MAX + 1];
+    struct sp_jline *lines;
+    size_t n, cap;
+};
+
+int sp_txn_add(struct sp_txn *t, enum sp_jop op, const char *arg);
+void sp_txn_free(struct sp_txn *t);
+int sp_txn_begin(struct sp_db *db, const struct sp_txn *t, char *err);
+int sp_txn_commit(struct sp_db *db, char *err);
+int sp_txn_finish(struct sp_db *db, const struct sp_txn *t, char *err);
+int sp_txn_rollback(struct sp_db *db, const struct sp_txn *t, char *err);
+/* Complete or roll back a pending journal; *what is set to a message or NULL. */
+int sp_txn_recover(struct sp_db *db, const char **what, char *err);
+/* Stage a database file (installed/NAME or created-dirs) as NAME.slpkg-new. */
+int sp_db_stage(struct sp_db *db, int dirfd, const char *name, const void *data,
+                size_t len, char *err);
+int sp_db_stage_created(struct sp_db *db, char **paths, size_t n, char *err);
+/* Test builds only (SLOPPKG_FAULT_INJECTION): exit when SLOPPKG_FAIL_AT is reached. */
+void sp_fault_point(void);
+int sp_fsync_dir(int dirfd);
+
+/* ---- ops.c: install, upgrade, remove ------------------------------------------------ */
+
+int sp_install(struct sp_db *db, const char *path, const struct sp_keyring *ring,
+               int upgrade, char *err);
+int sp_remove(struct sp_db *db, const char *name, char *err);
 
 #endif

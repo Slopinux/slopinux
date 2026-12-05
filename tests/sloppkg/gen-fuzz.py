@@ -27,7 +27,7 @@ import ed25519  # noqa: E402
 HOSTILE_PATHS = [
     "../etc/passwd", "/etc/passwd", "a//b", "a/./b", "a/../b", ".", "..", "a/", "",
     "a b", "a\\b", "a$b", "a/.slpkgnew", "x.slpkg-tmp", "var/lib/slop/pkg",
-    "var/lib/slop/pkg/db", "a" * 256, "/".join(["d"] * 600), "é".encode().decode("latin-1"),
+    "var/lib/slop/pkg/db", "a" * 245, "a" * 246, "/".join(["d"] * 600), "é".encode().decode("latin-1"),
 ]
 HOSTILE_NUMBERS = ["", "-1", "00", "01", "65536", "65535", "268435456", "268435457",
                    "18446744073709551616", "99999999999999999999999", "0x10", "1e3", " 1"]

@@ -29,7 +29,10 @@ for bin in "$BUILD/bin/sloppkg" "$BUILD/bin/sloppkg-ubsan"; do
         continue
     fi
     echo "== $(basename "$bin")" >>"$log"
-    if (ulimit -c 0; timeout 900 $PYTHON -I tests/sloppkg/test_sloppkg.py "$BUILD" "$bin") \
+    mode=""
+    case "$bin" in *-ubsan) mode=fault-injection ;; esac
+    if (ulimit -c 0; timeout 1800 $PYTHON -I tests/sloppkg/test_sloppkg.py "$BUILD" "$bin" \
+            $mode) \
         >>"$log" 2>&1; then
         tail -n 1 "$log"
     else
@@ -41,7 +44,7 @@ done
 
 if [ "$failures" -eq 0 ]; then result=PASS; else result=FAIL; fi
 {
-    echo "test: sloppkg host tests (format, builders, reader refusals, keys, versions)"
+    echo "test: sloppkg host tests (format, builders, reader refusals, keys, versions, install/upgrade/remove, interrupted transactions in the UBSan build)"
     echo "when: $stamp"
     echo "binaries: sloppkg, sloppkg-ubsan"
     echo "result: $result"

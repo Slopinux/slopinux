@@ -26,7 +26,7 @@ PAYLOAD_MAX = 1024 * 1024 * 1024
 ENTRIES_MAX = 65536
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9+._-]{0,63}\Z")
 VERSION_RE = re.compile(r"[0-9][0-9A-Za-z.+~-]{0,63}\Z")
-COMPONENT_RE = re.compile(r"[A-Za-z0-9._+@-]{1,255}\Z")
+COMPONENT_RE = re.compile(r"[A-Za-z0-9._+@-]{1,245}\Z")
 RELATION_RE = re.compile(r"([a-z0-9][a-z0-9+._-]{0,63})( (=|<|<=|>|>=) (\S+))?\Z")
 
 

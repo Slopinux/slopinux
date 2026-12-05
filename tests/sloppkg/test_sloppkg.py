@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Host tests for sloppkg (Stage 8, docs/SLOPPKG.md). Run by scripts/tests/sloppkg-test.sh.
 
-Usage: test_sloppkg.py BUILD-DIR SLOPPKG-BINARY
+Usage: test_sloppkg.py BUILD-DIR SLOPPKG-BINARY [fault-injection]
+
+With fault-injection (the UBSan build, which has the SLOPPKG_FAIL_AT hook) every
+install, upgrade and removal is also stopped after each of its steps.
 
 Every test works below BUILD-DIR/test/sloppkg and passes --root there; nothing outside
 build/ is read or written (AGENTS.md §7). Packages with hostile manifests are signed
@@ -308,7 +311,7 @@ def test_reader_refusals(env, good_path, good):
         (signed(["dir 0755 0 0 var", "dir 0755 0 0 var/lib", "dir 0755 0 0 var/lib/slop",
                  "dir 0755 0 0 var/lib/slop/pkg"], b""), "the package database path",
          "package database"),
-        (signed([file_line("a" * 256, b"A")]), "a 256-byte component", "longer than 255"),
+        (signed([file_line("a" * 246, b"A")]), "a 246-byte component", "longer than 245"),
         (signed(["dir 0755 0 0 " + "/".join(["d"] * i) for i in range(1, 514)], b""),
          "a path over 1024 bytes", "longer than 1024"),
         (signed([file_line("bin/a", b"A")]), "a missing parent directory", "parent directory"),
@@ -444,16 +447,353 @@ def test_versions(env):
         check(rc == 1, "vercmp refuses the invalid version %r" % bad)
 
 
+# ---- Stage 8 #4: install, upgrade, remove ------------------------------------------
+
+def snapshot(top):
+    """Every path below `top` with its type, mode and content, except the lock file."""
+    state = {}
+    for dirpath, dirnames, filenames in os.walk(top):
+        for name in dirnames + filenames:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, top)
+            if rel == "var/lib/slop/pkg/lock":
+                continue
+            st = os.lstat(full)
+            if stat.S_ISLNK(st.st_mode):
+                state[rel] = ("link", os.readlink(full))
+            elif stat.S_ISDIR(st.st_mode):
+                state[rel] = ("dir", stat.S_IMODE(st.st_mode))
+            else:
+                with open(full, "rb") as handle:
+                    state[rel] = ("file", stat.S_IMODE(st.st_mode),
+                                  hashlib.sha256(handle.read()).hexdigest())
+    return state
+
+
+class Packages:
+    def __init__(self, env):
+        self.env = env
+        self.count = 0
+
+    def build(self, name, version, files, dirs=(), depends=(), conflicts=(), config=()):
+        self.count += 1
+        stage = staging_tree(self.env, "pkgstage-%d" % self.count, files, dirs)
+        spec = self.env.path("pkg-%d.spec" % self.count)
+        lines = ["name = " + name, "version = " + version, "arch = x86_64",
+                 "summary = Test package " + name]
+        lines += ["depends = " + d for d in depends] + ["conflicts = " + c for c in conflicts]
+        lines += ["config = " + c for c in config]
+        write(spec, ("\n".join(lines) + "\n").encode())
+        out = self.env.path("%s-%s.slpkg" % (name, version))
+        rc, _o, err = self.env.run("build", "-k", self.env.secret, "-o", out, spec, stage,
+                                   root=False)
+        if rc != 0:
+            raise RuntimeError("cannot build %s %s: %s" % (name, version, err))
+        return out
+
+
+def fresh_root(env, name):
+    root = env.path(name)
+    keys = os.path.join(root, "etc/slop/pkg/keys")
+    os.makedirs(keys)
+    for rel in ("", "etc", "etc/slop", "etc/slop/pkg", "etc/slop/pkg/keys"):
+        os.chmod(os.path.join(root, rel), 0o755)
+    shutil.copy(os.path.join(HERE, "keys", "test.pub"), keys)
+    os.chmod(os.path.join(keys, "test.pub"), 0o644)
+    return root
+
+
+def run_at(env, root, *args, fail_at=None):
+    argv = [env.binary, "--root", root] + list(args)
+    envp = dict(os.environ)
+    if fail_at is not None:
+        envp["SLOPPKG_FAIL_AT"] = str(fail_at)
+    try:
+        proc = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=60, env=envp)
+    except subprocess.TimeoutExpired:
+        return 124, "", "timed out after 60 s"
+    return proc.returncode, proc.stdout.decode("latin-1"), proc.stderr.decode("latin-1")
+
+
+def test_install(env, pk):
+    hello1 = pk.build("hello", "1.0", {
+        "bin/hello": (b"hello v1\n", 0o755), "bin/oldtool": (b"old\n", 0o700),
+        "etc/hello.conf": (b"greeting = v1\n", 0o644),
+        "share/hello/readme": (b"read me\n", 0o644)}, config=["etc/hello.conf"])
+    hello2 = pk.build("hello", "2.0", {
+        "bin/hello": (b"hello v2\n", 0o755), "etc/hello.conf": (b"greeting = v2\n", 0o640),
+        "share/hello/readme": (b"read me 2\n", 0o644), "share/hello/new": (b"n\n", 0o600)},
+        config=["etc/hello.conf"])
+    root = fresh_root(env, "inst")
+    os.makedirs(os.path.join(root, "etc/existing"))
+    rc, out, err = run_at(env, root, "install", hello1)
+    check(rc == 0 and out == "installed hello 1.0\n", "install: hello 1.0 (%s)" % err.strip())
+    st = os.stat(os.path.join(root, "bin/oldtool"))
+    check(stat.S_IMODE(st.st_mode) == 0o700, "install: the manifest mode is applied")
+    check(open(os.path.join(root, "bin/hello"), "rb").read() == b"hello v1\n",
+          "install: file contents")
+    check(run_at(env, root, "list")[1] == "hello 1.0\n", "list after install")
+    rc, out, _e = run_at(env, root, "files", "hello")
+    check(out == "/bin/\n/bin/hello\n/bin/oldtool\n/etc/\n/etc/hello.conf\n/share/\n"
+                 "/share/hello/\n/share/hello/readme\n", "files lists the package paths")
+    check(run_at(env, root, "owner", "/bin/hello")[1] == "hello\n", "owner of a file")
+    rc, _o, err = run_at(env, root, "owner", "/bin/none")
+    check(rc == 1 and "not owned" in err, "owner of an unowned path fails")
+    rc, _o, err = run_at(env, root, "owner", "../etc")
+    check(rc == 1 and "not a valid package path" in err, "owner refuses a hostile path")
+    created = open(os.path.join(root, "var/lib/slop/pkg/created-dirs")).read()
+    check(created == "bin\nshare\nshare/hello\n", "created-dirs lists only the new directories "
+          "(%r)" % created)
+    check(not os.path.exists(os.path.join(root, "var/lib/slop/pkg/journal")),
+          "no journal is left after a transaction")
+    rc, _o, err = run_at(env, root, "install", hello1)
+    check(rc == 1 and "use upgrade" in err, "install refuses an installed package")
+    rc, _o, err = run_at(env, root, "upgrade", hello1)
+    check(rc == 1 and "not newer" in err, "upgrade refuses the same version")
+
+    # Upgrade: unmodified config replaced; modified config kept with .slpkgnew.
+    unmodified = env.path("inst-unmodified")
+    shutil.copytree(root, unmodified, symlinks=True)
+    rc, out, err = run_at(env, unmodified, "upgrade", hello2)
+    check(rc == 0 and out == "upgraded hello 1.0 -> 2.0\n", "upgrade: hello 2.0")
+    check(open(os.path.join(unmodified, "etc/hello.conf"), "rb").read() == b"greeting = v2\n"
+          and stat.S_IMODE(os.stat(os.path.join(unmodified, "etc/hello.conf")).st_mode) == 0o640,
+          "upgrade replaces an unmodified config file")
+    check(not os.path.exists(os.path.join(unmodified, "bin/oldtool")),
+          "upgrade removes a file the new version dropped")
+    check(os.path.exists(os.path.join(unmodified, "share/hello/new")), "upgrade adds new files")
+    write(os.path.join(root, "etc/hello.conf"), b"greeting = local\n")
+    rc, out, err = run_at(env, root, "upgrade", hello2)
+    check(rc == 0 and "kept modified config file etc/hello.conf" in err,
+          "upgrade reports the kept config file")
+    check(open(os.path.join(root, "etc/hello.conf"), "rb").read() == b"greeting = local\n",
+          "upgrade keeps a modified config file")
+    check(open(os.path.join(root, "etc/hello.conf.slpkgnew"), "rb").read() ==
+          b"greeting = v2\n", "upgrade writes the new config as .slpkgnew")
+
+    # Remove: everything of the package, sloppkg-created directories, nothing else.
+    rc, out, err = run_at(env, unmodified, "remove", "hello")
+    check(rc == 0 and out == "removed hello 2.0\n", "remove hello")
+    left = sorted(snapshot(unmodified))
+    check(left == ["etc", "etc/existing", "etc/slop", "etc/slop/pkg", "etc/slop/pkg/keys",
+                   "etc/slop/pkg/keys/test.pub", "var", "var/lib", "var/lib/slop",
+                   "var/lib/slop/pkg", "var/lib/slop/pkg/created-dirs",
+                   "var/lib/slop/pkg/installed"],
+          "remove leaves exactly the pre-existing tree and the database (%r)" % left)
+    rc, _o, err = run_at(env, root, "remove", "hello")
+    check(rc == 0 and "kept modified config file etc/hello.conf" in err and
+          os.path.exists(os.path.join(root, "etc/hello.conf")),
+          "remove keeps a modified config file")
+    rc, _o, err = run_at(env, root, "remove", "hello")
+    check(rc == 1 and "not installed" in err, "remove refuses a package that is not installed")
+
+
+def test_install_refusals(env, pk):
+    a = pk.build("alpha", "1.0", {"share/common/a": (b"a", 0o644), "bin/a": (b"a", 0o755)})
+    b = pk.build("beta", "1.0", {"share/common/b": (b"b", 0o644), "bin/a": (b"b", 0o755)})
+    c = pk.build("gamma", "1.0", {"share/common/c": (b"c", 0o644)})
+    needs = pk.build("needy", "1.0", {"share/needy": (b"n", 0o644)},
+                     depends=["alpha < 2", "gamma"])
+    needs_new = pk.build("needy2", "1.0", {"share/needy2": (b"n", 0o644)},
+                         depends=["alpha >= 2"])
+    hater = pk.build("hater", "1.0", {"share/hater": (b"h", 0o644)}, conflicts=["alpha"])
+    hated = pk.build("hated", "1.0", {"share/hated": (b"h", 0o644)})
+    hater2 = pk.build("hater2", "1.0", {"share/hater2": (b"h", 0o644)}, conflicts=["hated < 2"])
+    alpha2 = pk.build("alpha", "2.0", {"share/common/a": (b"a2", 0o644)})
+    root = fresh_root(env, "refuse")
+    check(run_at(env, root, "install", a)[0] == 0, "install alpha")
+
+    def refused(args, what, needle):
+        before = snapshot(root)
+        rc, out, err = run_at(env, root, *args)
+        check(rc == 1 and needle in err,
+              "%s is refused (wanted %r, got %r)" % (what, needle, err.strip()))
+        check(snapshot(root) == before, "%s leaves the root unchanged" % what)
+
+    refused(["install", b], "a file owned by another package", "belongs to the installed package alpha")
+    write(os.path.join(root, "share/common/c"), b"stray")
+    refused(["install", c], "an unowned existing file", "exists and is not owned")
+    os.unlink(os.path.join(root, "share/common/c"))
+    refused(["install", needs], "a missing dependency", "depends on 'gamma', which is not installed")
+    refused(["install", needs_new], "an unsatisfied version", "but alpha 1.0 is installed")
+    refused(["install", hater], "a package that conflicts with an installed one",
+            "conflicts with the installed alpha")
+    check(run_at(env, root, "install", c)[0] == 0 and run_at(env, root, "install", needs)[0] == 0,
+          "install gamma and the package that depends on alpha and gamma")
+    refused(["remove", "alpha"], "removing a dependency", "the installed needy depends on alpha")
+    check(run_at(env, root, "install", hater2)[0] == 0, "install hater2")
+    refused(["install", hated], "a package an installed one conflicts with",
+            "the installed hater2 conflicts with hated")
+    refused(["upgrade", alpha2], "an upgrade that breaks a dependent",
+            "would break the installed needy")
+    refused(["upgrade", env.path("missing.slpkg")], "a missing package file", "missing.slpkg")
+    refused(["upgrade", pk.build("zeta", "1.0", {"z": (b"z", 0o644)})],
+            "upgrading a package that is not installed", "not installed; use install")
+
+    # A tampered second file: the first one was already staged when the hash failed.
+    good = pk.build("delta", "1.0", {"d/one": (b"1" * 1000, 0o644), "d/two": (b"2" * 1000, 0o644)})
+    data = bytearray(open(good, "rb").read())
+    data[-1] ^= 1
+    bad = env.path("delta-bad.slpkg")
+    write(bad, bytes(data))
+    refused(["install", bad], "a package whose second file is damaged", "SHA-256 mismatch")
+    check(not os.path.exists(os.path.join(root, "var/lib/slop/pkg/journal")),
+          "a refused install leaves no journal")
+
+    # Symlinks in the target tree are never followed.
+    outside = env.path("outside")
+    os.makedirs(outside)
+    os.symlink(outside, os.path.join(root, "linkdir"))
+    evil = pk.build("evil", "1.0", {"linkdir/x": (b"x", 0o644)})
+    refused(["install", evil], "a symlinked directory in the target", "not a directory")
+    check(os.listdir(outside) == [], "nothing was written through the symlink")
+    os.unlink(os.path.join(root, "linkdir"))
+    os.makedirs(os.path.join(root, "real"))
+    os.symlink(outside, os.path.join(root, "real/sub"))
+    evil2 = pk.build("evil2", "1.0", {"real/sub/x": (b"x", 0o644)})
+    refused(["install", evil2], "a symlink deeper in the path", "not a directory")
+    evil3 = pk.build("evil3", "1.0", {"real/x": (b"x", 0o644)})
+    os.symlink(outside, os.path.join(root, "real2"))
+    write(os.path.join(outside, "y"), b"outside file")
+    refused(["install", pk.build("evil4", "1.0", {"real2/y": (b"y", 0o644)})],
+            "a file below a symlinked directory", "not a directory")
+    check(open(os.path.join(outside, "y"), "rb").read() == b"outside file",
+          "the file behind the symlink is untouched")
+    os.unlink(os.path.join(outside, "y"))
+    check(run_at(env, root, "install", evil3)[0] == 0,
+          "a package next to the symlink, in a real directory, installs")
+    check(os.listdir(outside) == [], "nothing was written through the deeper symlink")
+    write(os.path.join(root, "notadir"), b"file")
+    refused(["install", pk.build("nd", "1.0", {"notadir/x": (b"x", 0o644)})],
+            "a file where a directory is needed", "exists and is not a directory")
+
+    # A second sloppkg fails at once while the lock is held.
+    import fcntl
+    with open(os.path.join(root, "var/lib/slop/pkg/lock"), "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        refused(["remove", "gamma"], "a second writer", "another sloppkg is running")
+        rc, _o, err = run_at(env, root, "list")
+        check(rc == 1 and "another sloppkg is running" in err, "list while a writer runs")
+
+    # The database is trusted only with a safe mode.
+    inst = os.path.join(root, "var/lib/slop/pkg/installed/alpha")
+    os.chmod(inst, 0o666)
+    rc, _o, err = run_at(env, root, "list")
+    check(rc == 1 and "safe owner" in err, "a world-writable database file is refused")
+    os.chmod(inst, 0o644)
+    with open(inst, "ab") as handle:
+        handle.write(b"garbage\n")
+    rc, _o, err = run_at(env, root, "list")
+    check(rc == 1 and "installed/alpha" in err, "a damaged database entry is refused")
+
+
+def test_shared_dirs(env, pk):
+    root = fresh_root(env, "shared")
+    one = pk.build("one", "1.0", {"opt/shared/one": (b"1", 0o644)})
+    two = pk.build("two", "1.0", {"opt/shared/two": (b"2", 0o644)})
+    check(run_at(env, root, "install", one, two)[0] == 0, "install two packages sharing a directory")
+    check(run_at(env, root, "owner", "opt/shared")[1] == "one two\n",
+          "owner lists every package of a shared directory")
+    run_at(env, root, "remove", "one")
+    check(os.path.isdir(os.path.join(root, "opt/shared")),
+          "a directory another package lists is kept")
+    run_at(env, root, "remove", "two")
+    check(not os.path.exists(os.path.join(root, "opt")),
+          "the shared directory goes with its last package")
+
+
+def test_interrupted(env, pk):
+    """Stop each transaction after every step; the result must be the old or new state."""
+    v1 = pk.build("crash", "1.0", {"bin/crash": (b"one\n", 0o755), "etc/crash.conf":
+                                   (b"c1\n", 0o644), "lib/crash/a": (b"a" * 3000, 0o644),
+                                   "lib/crash/gone": (b"g\n", 0o644)},
+                  config=["etc/crash.conf"])
+    v2 = pk.build("crash", "2.0", {"bin/crash": (b"two\n", 0o755), "etc/crash.conf":
+                                   (b"c2\n", 0o644), "lib/crash/a": (b"b" * 3000, 0o644),
+                                   "lib/crash/new/x": (b"x\n", 0o600)},
+                  config=["etc/crash.conf"])
+    base = fresh_root(env, "crash-base")
+    # The empty database is created by the first writing command, outside any
+    # transaction; create it first so the "old" state includes it.
+    check(run_at(env, base, "recover")[0] == 0 and
+          os.path.isdir(os.path.join(base, "var/lib/slop/pkg/installed")),
+          "recover on a fresh root creates the empty database")
+    scenarios = []
+    after_install = env.path("crash-after-install")
+    shutil.copytree(base, after_install, symlinks=True)
+    run_at(env, after_install, "install", v1)
+    write(os.path.join(after_install, "etc/crash.conf"), b"local\n")
+    after_upgrade = env.path("crash-after-upgrade")
+    shutil.copytree(after_install, after_upgrade, symlinks=True)
+    run_at(env, after_upgrade, "upgrade", v2)
+    after_remove = env.path("crash-after-remove")
+    shutil.copytree(after_upgrade, after_remove, symlinks=True)
+    run_at(env, after_remove, "remove", "crash")
+    scenarios = [("install", base, ["install", v1], after_install),
+                 ("upgrade", after_install, ["upgrade", v2], after_upgrade),
+                 ("remove", after_upgrade, ["remove", "crash"], after_remove)]
+    for name, start, args, end in scenarios:
+        old_state, new_state = snapshot(start), snapshot(end)
+        if name == "install":
+            # The install scenario's end state has the local config edit made afterwards.
+            new_state["etc/crash.conf"] = ("file", 0o644, hashlib.sha256(b"c1\n").hexdigest())
+        outcomes = {"old": 0, "new": 0}
+        step = 0
+        while True:
+            step += 1
+            work = env.path("crash-work")
+            if os.path.exists(work):
+                shutil.rmtree(work)
+            shutil.copytree(start, work, symlinks=True)
+            rc, _o, err = run_at(env, work, *args, fail_at=step)
+            if rc == 0:
+                break
+            if rc != 99 or step > 200:
+                check(False, "%s stopped at step %d exited %d (%s)" % (name, step, rc, err))
+                break
+            rc, _o, err = run_at(env, work, "list")
+            check(rc == 0 and "interrupted transaction is pending" in err,
+                  "%s step %d: list reports the pending transaction" % (name, step))
+            rc, _o, err = run_at(env, work, "recover")
+            state = snapshot(work)
+            if state == old_state:
+                outcomes["old"] += 1
+                check(rc == 0 and "rolled back" in err,
+                      "%s step %d: recover rolls back (%s)" % (name, step, err.strip()))
+            elif state == new_state:
+                outcomes["new"] += 1
+                check(rc == 0 and "completed" in err,
+                      "%s step %d: recover completes (%s)" % (name, step, err.strip()))
+            else:
+                diff = sorted(set(state.items()) ^ set(old_state.items()))[:4]
+                check(False, "%s stopped at step %d is neither the old nor the new state: %r"
+                      % (name, step, diff))
+        check(snapshot(work) == new_state, "%s run to the end gives the new state" % name)
+        check(outcomes["old"] > 0 and outcomes["new"] > 0,
+              "%s: stops before and after the commit were both tested (%r, %d steps)"
+              % (name, outcomes, step - 1))
+        print("sloppkg-test: %s stopped at each of %d steps: %d rolled back, %d completed"
+              % (name, step - 1, outcomes["old"], outcomes["new"]))
+
+
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) not in (3, 4):
         print(__doc__, file=sys.stderr)
         return 2
     env = Env(argv[1], argv[2])
+    fault = len(argv) == 4 and argv[3] == "fault-injection"
     good_path, good = test_builders(env)
     test_builder_refusals(env)
     test_reader_refusals(env, good_path, good)
     test_keys(env, good_path)
     test_versions(env)
+    pk = Packages(env)
+    test_install(env, pk)
+    test_install_refusals(env, pk)
+    test_shared_dirs(env, pk)
+    if fault:
+        test_interrupted(env, pk)
     if FAILURES:
         print("sloppkg-test: FAIL (%d of %d checks)" % (len(FAILURES), CHECKS))
         return 1
