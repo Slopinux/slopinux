@@ -174,8 +174,8 @@ adds history and rollback, it does not make an unsafe database safe later.
   - #88: an overlong comment line in `slopresolv.h`.
 - **Follow-up issues from the re-reviews of #76 and #77** (all non-blocking, filed
   2026-12-05; small, good warm-ups before #4):
-  - #79: `slop_ed25519_sign` leaves its local `result` (public R and S) unwiped. Wipe
-    it, or comment why not.
+  - #79 (resolved): `slop_ed25519_sign` left its local `result` (public R and S)
+    unwiped; it is now wiped with the other locals.
   - #80: `2024.01.15-1` is rejected as `BadSemver` with a message about the
     pre-release part, when the cause is the leading zero. Give a specific message,
     add the example to SPAM.md and a `spam-unit` case.
