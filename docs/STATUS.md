@@ -39,9 +39,10 @@ results come from the emulated setup of D-070; see the Stage 9 checklist.
 every PR and push to `main` in an Arch container pinned to the Arch Linux Archive
 snapshot 2026/12/05. First GitHub runner result, 2026-12-05, commit `587c721`, run
 https://github.com/diffiii/slopinux/actions/runs/47577471456 (on the PR author's fork;
-PR #92 itself got no run on `Slopinux/slopinux`, cause not established): `make check`
-PASS in 9 min 39 s
-(the job 11 min 7 s, with 45 s of uncached package install), including `slopsh-fuzz`
+PR #92 itself got no run on `Slopinux/slopinux`, cause not established; pull requests
+from forks pushed after the workflow reached `main` do get runs here, e.g. #91's runs
+47580298124 and 47581240349, both PASS): `make check` PASS in 9 min 39 s (the job
+11 min 7 s, with 45 s of uncached package install), including `slopsh-fuzz`
 with all 12,288 inputs, `analyze` over 184 C sources and 6 crates, and the 51-run ELF
 audit self-test; `make run-tests TIMEOUT=300` PASS in 6 min 3 s (job 7 min 30 s), all
 nineteen QEMU suites on kernel 7.3.6-zen1-2-zen, TCG (the runner offers `/dev/kvm`,
@@ -532,12 +533,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
     `run-test-stage6-system` and its UBSan variant) were not run.
 
 ## Known issues
-
-- **No CI run on PR #92 (2026-12-05, D-085):** Actions is enabled on
-  `Slopinux/slopinux` and runs on pushes to `main` (run 47579883604 above), but PR #92,
-  opened from a fork, got no workflow run or check suite. The cause is not established;
-  check that the next pull request from a fork gets a run before relying on CI as a
-  merge check.
 
 - **#66 review follow-ups (2026-12-05, D-059–D-061):** fixed: PBKDF2 key-state reuse,
   RFC 7914 vectors and `slop_wipe` (D-060); `passwd` closed-fd guard (D-059); shutdown
