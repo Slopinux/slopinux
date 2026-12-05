@@ -102,6 +102,9 @@ expect_password alice newsecret
 if [ "$(stat -c %a "$ETC/shadow")" != 600 ]; then
     fail "shadow is not mode 0600 after the write"
 fi
+if [ "$(stat -c %u:%g "$ETC/shadow")" != "$(id -u):$(id -g)" ]; then
+    fail "shadow ownership changed after the write: $(stat -c %u:%g "$ETC/shadow")"
+fi
 if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
     fail "a temporary shadow file was left behind"
 fi

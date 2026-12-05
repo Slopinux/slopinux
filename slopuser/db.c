@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "db.h"
+#include "slopcrypto.h"
 
 #define DB_MAX_FILE (1024UL * 1024UL)
 #define DB_LINE_MAX 4096
@@ -251,15 +252,36 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
     }
 #endif
 
-    length_check = snprintf(temporary, sizeof temporary, "%s.tmp.%ld", path,
-                            (long)getpid());
+    {
+        unsigned char random[8];
+        char suffix[17];
+        static const char digits[] = "0123456789abcdef";
+        size_t i;
+
+        if (slop_getrandom(random, sizeof random) != 0)
+            return -1;
+        for (i = 0; i < sizeof random; i++) {
+            suffix[2 * i] = digits[random[i] >> 4];
+            suffix[2 * i + 1] = digits[random[i] & 15];
+        }
+        suffix[16] = '\0';
+        length_check = snprintf(temporary, sizeof temporary, "%s.tmp.%ld.%s", path,
+                                (long)getpid(), suffix);
+    }
     if (length_check < 0 || (size_t)length_check >= sizeof temporary)
         return -1;
     {
         mode_t old_mask = umask(0);
+        struct stat original;
 
         fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
         (void)umask(old_mask);
+        if (fd >= 0) {
+            if (stat(path, &original) == 0)
+                (void)chown(temporary, original.st_uid, original.st_gid);
+            else
+                (void)chown(temporary, geteuid(), getegid());
+        }
     }
     if (fd < 0)
         return -1;

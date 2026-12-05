@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pwd.h>
+#include <signal.h>
 #include <shadow.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -237,6 +238,13 @@ int main(int argc, char **argv)
     uid_t uid;
     int index = 1;
     int result = 1;
+    struct sigaction ignore;
+
+    /* Make RLIMIT_FSIZE a write error (EFBIG) instead of a fatal SIGXFSZ that would
+     * leave the temporary shadow file behind. */
+    memset(&ignore, 0, sizeof ignore);
+    ignore.sa_handler = SIG_IGN;
+    (void)sigaction(SIGXFSZ, &ignore, NULL);
 
     for (; index < argc; index++) {
         const char *option = argv[index];
