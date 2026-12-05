@@ -128,6 +128,24 @@ static void test_one_burst_per_eviction(void)
     check(over == 0, "a cycling uid gets at most one burst per eviction cycle");
 }
 
+static void test_steady_sender(void)
+{
+    unsigned long long now;
+    unsigned int allowed = 0;
+    char text[96];
+
+    /* Defaults (100/s, burst 200), one datagram every 5 ms for 10 s: the burst plus
+     * 100 tokens per second, not only the burst. Time between two datagrams is
+     * shorter than one token, so the refill must keep the fractional remainder. */
+    rate_init(&table, 100, 200);
+    for (now = 1 * SECOND; now <= 11 * SECOND; now += 5 * MS)
+        allowed += offer(9, now, 1);
+    (void)snprintf(text, sizeof text,
+                   "a steady sender faster than the rate gets burst + rate * time (%u)",
+                   allowed);
+    check(allowed >= 1199 && allowed <= 1201, text);
+}
+
 int main(void)
 {
     test_single_uid();
@@ -135,6 +153,7 @@ int main(void)
     test_noisy_uid_under_churn();
     test_reclaim_before_evict();
     test_one_burst_per_eviction();
+    test_steady_sender();
     if (failures != 0) {
         (void)printf("ratelimit-test: FAIL (%d checks)\n", failures);
         return 1;

@@ -26,7 +26,6 @@
 #include "ratelimit.h"
 
 #define NS_PER_SECOND 1000000000ULL
-#define MAX_ELAPSED_NS 1000000000000ULL
 
 void rate_init(struct rate_table *table, unsigned int rate, unsigned int burst)
 {
@@ -35,19 +34,50 @@ void rate_init(struct rate_table *table, unsigned int rate, unsigned int burst)
     table->burst = burst != 0 ? burst : 1;
 }
 
-/* Tokens the slot holds at `now`, capped at the burst. Does not change the slot. */
-static unsigned long long current_tokens(const struct rate_table *table,
-                                         const struct rate_slot *slot,
-                                         unsigned long long now)
+/* Nanoseconds after refill_ns at which the slot holds a full burst again. */
+static unsigned long long ns_to_full(const struct rate_table *table,
+                                     const struct rate_slot *slot)
 {
-    unsigned long long elapsed = now > slot->last_ns ? now - slot->last_ns : 0;
-    unsigned long long tokens;
+    unsigned long long missing =
+        slot->tokens < table->burst ? table->burst - slot->tokens : 0;
 
-    /* rate <= 1,000,000 (config.c), so elapsed * rate stays below 2^64. */
-    if (elapsed > MAX_ELAPSED_NS)
-        elapsed = MAX_ELAPSED_NS;
-    tokens = slot->tokens + elapsed * (unsigned long long)table->rate / NS_PER_SECOND;
-    return tokens > table->burst ? table->burst : tokens;
+    /* burst <= 1,000,000 (config.c), so missing * 10^9 stays far below 2^64. */
+    return (missing * NS_PER_SECOND + table->rate - 1) / table->rate;
+}
+
+static unsigned long long elapsed_ns(const struct rate_slot *slot,
+                                     unsigned long long now)
+{
+    return now > slot->refill_ns ? now - slot->refill_ns : 0;
+}
+
+static int refilled_at(const struct rate_table *table, const struct rate_slot *slot,
+                       unsigned long long now)
+{
+    return elapsed_ns(slot, now) >= ns_to_full(table, slot);
+}
+
+/*
+ * Adds the whole tokens earned since refill_ns and advances refill_ns only by the
+ * time those tokens cost, so a sender that arrives more often than one token per
+ * interval still earns `rate` tokens per second.
+ */
+static void refill(const struct rate_table *table, struct rate_slot *slot,
+                   unsigned long long now)
+{
+    unsigned long long elapsed = elapsed_ns(slot, now);
+    unsigned long long added;
+
+    if (elapsed >= ns_to_full(table, slot)) {
+        slot->tokens = table->burst;
+        slot->refill_ns = now;
+        return;
+    }
+    /* elapsed < ns_to_full, so elapsed * rate < (missing + 1) * 10^9: no overflow. */
+    added = elapsed * (unsigned long long)table->rate / NS_PER_SECOND;
+    slot->tokens += added;
+    /* Rounded up, so never more than elapsed: the remainder carries over. */
+    slot->refill_ns += (added * NS_PER_SECOND + table->rate - 1) / table->rate;
 }
 
 static struct rate_slot *find_slot(struct rate_table *table, uid_t uid,
@@ -68,7 +98,7 @@ static struct rate_slot *find_slot(struct rate_table *table, uid_t uid,
         }
         if (slot->uid == uid)
             return slot;
-        if (current_tokens(table, slot, now) == table->burst &&
+        if (refilled_at(table, slot, now) &&
             (refilled == NULL || slot->seen < refilled->seen))
             refilled = slot;
         if (slot->seen < oldest->seen)
@@ -78,7 +108,7 @@ static struct rate_slot *find_slot(struct rate_table *table, uid_t uid,
     slot->used = 1;
     slot->uid = uid;
     slot->tokens = table->burst;
-    slot->last_ns = now;
+    slot->refill_ns = now;
     return slot;
 }
 
@@ -88,8 +118,7 @@ int rate_allow(struct rate_table *table, uid_t uid, unsigned long long now)
 
     table->tick++;
     slot->seen = table->tick;
-    slot->tokens = current_tokens(table, slot, now);
-    slot->last_ns = now;
+    refill(table, slot, now);
     if (slot->tokens == 0)
         return 0;
     slot->tokens--;
