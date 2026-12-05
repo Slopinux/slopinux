@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "slop_syscall.h"
@@ -43,6 +44,37 @@ DIR *opendir(const char *path)
     dir->pos = 0;
     dir->len = 0;
     return dir;
+}
+
+DIR *fdopendir(int fd)
+{
+    struct stat st;
+    DIR *dir;
+
+    if (fstat(fd, &st) != 0)
+        return NULL;
+    if (!S_ISDIR(st.st_mode)) {
+        errno = ENOTDIR;
+        return NULL;
+    }
+    dir = malloc(sizeof *dir);
+    if (dir == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    dir->fd = fd;
+    dir->pos = 0;
+    dir->len = 0;
+    return dir;
+}
+
+int dirfd(DIR *dir)
+{
+    if (dir == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    return dir->fd;
 }
 
 struct dirent *readdir(DIR *dir)

@@ -4,6 +4,7 @@
  * directory (a scratch directory under build/ on the host, / in QEMU).
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stddef.h>
@@ -100,6 +101,34 @@ static void test_openat_family(void)
                "fsat: unlinkat AT_REMOVEDIR refuses a file with ENOTDIR");
         expect(unlinkat(sub, "moved", 0) == 0, "fsat: unlinkat removes a file");
         (void)close(sub);
+    }
+    {
+        int copy = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        DIR *listing = copy >= 0 ? fdopendir(copy) : NULL;
+        struct dirent *entry;
+        int seen_sub = 0, seen_link = 0;
+
+        expect(listing != NULL, "fsat: fdopendir takes an open directory descriptor");
+        if (listing != NULL) {
+            expect(dirfd(listing) == copy, "fsat: dirfd returns that descriptor");
+            while ((entry = readdir(listing)) != NULL) {
+                if (strcmp(entry->d_name, "sub") == 0)
+                    seen_sub = 1;
+                if (strcmp(entry->d_name, "link") == 0)
+                    seen_link = 1;
+            }
+            expect(seen_sub && seen_link, "fsat: fdopendir lists the directory");
+            expect(closedir(listing) == 0, "fsat: closedir closes the fdopendir stream");
+        } else if (copy >= 0) {
+            (void)close(copy);
+        }
+        fd = openat(dir, "plain", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        errno = 0;
+        expect(fd >= 0 && fdopendir(fd) == NULL && errno == ENOTDIR,
+               "fsat: fdopendir refuses a regular file with ENOTDIR");
+        if (fd >= 0)
+            (void)close(fd);
+        (void)unlinkat(dir, "plain", 0);
     }
     expect(unlinkat(dir, "link", 0) == 0, "fsat: unlinkat removes the symlink");
     expect(unlinkat(dir, "sub", AT_REMOVEDIR) == 0, "fsat: unlinkat removes the directory");

@@ -28,6 +28,9 @@ struct dirent {
 typedef struct slop_dir DIR;
 
 DIR *opendir(const char *path);
+/* Take over an open directory descriptor; closedir closes it (Stage 8 #3). */
+DIR *fdopendir(int fd);
+int dirfd(DIR *dir);
 struct dirent *readdir(DIR *dir);
 int closedir(DIR *dir);
 
