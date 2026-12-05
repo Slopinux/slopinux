@@ -7,10 +7,10 @@ including the real ext4 root image and the two-boot integration suite, and accep
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
 `libc-test`, `slopcrypto`, `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`,
 Slopsh and `sloplogd`; they pass the ELF audit, the host suites and the UBSan QEMU images
-(D-056). The D-057 "independent review: POSITIVE" update names no reviewer and does not
-count (D-059). An attributed review of #66 (Claude Opus 5.5, D-059) found and fixed a
-`passwd` standard-descriptor defect; whether that partial review closes criterion 8's
-independent-review item is **open, pending the owners' decision**. Stages 1–5 remain complete (see the Stage 3–5 checklists and
+(D-056). The owner declared Stages 2, 3, 4 and 6 complete on 2026-12-05 (D-063).
+`passwd` has an attributed partial independent review (D-059); D-048 still requires a
+full independent review before `passwd` is called production-ready, which is not a
+Stage 6 criterion. Stages 1–5 remain complete (see the Stage 3–5 checklists and
 [SLOPSH.md](SLOPSH.md)).
 **Builds:** `make check` PASS 2026-12-05 (environment, slophello, the libc test suite with
 the default and debug allocator, each with and without UBSan traps, including 16,962
@@ -96,8 +96,8 @@ regular and UBSan-trap builds, Slopbox 208 checks (regular and UBSan), Slopsh 16
 `sloplog-test` 49 checks (regular and UBSan, including a second ingest writer, `/dev/log`
 credentials, rate limiting and persistence), the 55-check login archive, and `repro-check`
 comparing ten initramfs archives, the UBSan binaries and both Stage 6 disk images.
-`passwd`'s independent review: see D-059 (attributed partial review; owner decision
-pending). `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` PASS
+`passwd` has an attributed partial independent review (D-059); a full one is still
+required before calling it production-ready (D-048). `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` PASS
 2026-12-05: all fifteen QEMU suites, including the 35-check console-login suite (also in
 the UBSan image; unknown/wrong/locked logins, 2-second delay, no password echo, environment,
 passwd-backed `id`/`whoami`, `pwd`, terminal, setuid `passwd` cross-user and
@@ -193,7 +193,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | slopnet | PLANNED | — | everything | — | — | — | Stage 9 |
 | slopuser | SYSTEM-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set; atomic `fsync`+rename writes under `flock`; snapshots and best-effort rollback of multi-file edits; duplicate UID/GID and primary-group protections; test binary with `--root` and write-fault injection | a real disk-full run | ok 2026-12-05 (ELF audits) | `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` rollback for add and delete, missing-user `passwd`/lock/unlock, exact production non-root diagnostic; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/` | rollback cannot repair a kill or power loss between renames or a failed restore write, and a created home directory is not removed (D-051); `ENOSPC` is injected, not a full disk; test build only for `--root` | Stage 7 for the real disk-full case |
 | getty/login | SYSTEM-TESTED (RAM initramfs and ext4 root) | `getty` ttyS0 prompt, `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD`, `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048); the ext4 root image boots the same getty/login and requires credentials before any shell | successful-session journal records, login accounting/expiry, independent review | ok 2026-12-05 (ELF audits) | `slopuser-auth-test` 31 file/hash checks; `run-test-login` 35 QEMU checks (unknown/wrong/locked, timing, no echo, environment, passwd-backed `id`/`whoami`, `pwd`, `/dev/ttyS0`, setuid `passwd`, password change, logout, root login, `sloplog -u login`, clean poweroff), and `run-test-login-ubsan` repeats all 35 with the UBSan login/passwd/shell; `run-test-stage6-system` 33 checks on ext4: login prompt before any shell, a typed command is refused, bob (created in boot 1) and alice both log in, `id`/`whoami`, and root-only journal queries after reboot | test accounts/salts are public test data; no `su`, PAM or session accounting | Stage 7; independent review |
-| passwd | SYSTEM-TESTED (RAM initramfs and ext4 root) | only setuid-root binary, mode 4755; real-uid target selection, old-password re-authentication for non-root, root any-account changes, locked refusal, safe `/etc`/passwd/shadow metadata checks, whole-database validation, `flock`, random-suffix temp with checked `fchown`/`fchmod`, `fsync`+rename+directory `fsync`, privilege drop and ID verification, no external commands (D-048, D-057); installed 4755 in the Stage 6 #9 ext4 image | non-blocking residuals from the independent review (conditional supplementary-group test, no QEMU `%u:%g` assertion, SIGKILL temp); no password-quality/length policy | ok 2026-12-05 (ELF audit) | `passwd-test` scratch-root suite (regular and UBSan-trap test builds): setuid refusal, wrong/correct old password, cross-user refusal, root change, locked account, symlink/hard-link/writable/unreadable/corrupt shadow, mode 0600/no temp file, injected `setgroups`/`setgid`/`setuid` failures; `run-test-login` and `run-test-login-ubsan` exercise the real 4755 path and password change; `run-test-stage6-system-ubsan` changes bob's password as root | test build relaxes the root-owner checks for its scratch files (D-051 integration note); production successful drop is checked by `auth_check_privileges`; closed fds 0–2 are filled with `/dev/null` first (D-059); independent review: attributed partial review D-059, owner decision pending | Stage 7 for the residuals |
+| passwd | SYSTEM-TESTED (RAM initramfs and ext4 root) | only setuid-root binary, mode 4755; real-uid target selection, old-password re-authentication for non-root, root any-account changes, locked refusal, safe `/etc`/passwd/shadow metadata checks, whole-database validation, `flock`, random-suffix temp with checked `fchown`/`fchmod`, `fsync`+rename+directory `fsync`, privilege drop and ID verification, no external commands (D-048, D-057); installed 4755 in the Stage 6 #9 ext4 image | non-blocking residuals from the independent review (conditional supplementary-group test, no QEMU `%u:%g` assertion, SIGKILL temp); no password-quality/length policy | ok 2026-12-05 (ELF audit) | `passwd-test` scratch-root suite (regular and UBSan-trap test builds): setuid refusal, wrong/correct old password, cross-user refusal, root change, locked account, symlink/hard-link/writable/unreadable/corrupt shadow, mode 0600/no temp file, injected `setgroups`/`setgid`/`setuid` failures; `run-test-login` and `run-test-login-ubsan` exercise the real 4755 path and password change; `run-test-stage6-system-ubsan` changes bob's password as root | test build relaxes the root-owner checks for its scratch files (D-051 integration note); production successful drop is checked by `auth_check_privileges`; closed fds 0–2 are filled with `/dev/null` first (D-059); attributed partial independent review D-059; a full review is required before calling it production-ready (D-048) | Stage 7 for the residuals |
 
 "Builds" and "Tests" give the result of the last real run with its date, e.g.
 `ok 2026-12-03` or `FAIL 2026-12-03 (see build/reports/…)`, never a guess.
@@ -245,7 +245,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | `fgetc` `getc` `getchar` `fputc` `putc` `putchar` `fputs` `puts` `feof` `ferror` `clearerr` | implemented | `libc-test-stdio.c` (0xff vs EOF, sticky EOF, indicators) and the host script (stdin to EOF, stdout byte-for-byte) |
 | standard streams and exit flush | implemented | host script: stdout line buffered, stdin read flushes the prompt, stdout flushed after `main`, stderr unbuffered |
 | `printf` `fprintf` `sprintf` `snprintf` `vprintf` `vfprintf` `vsprintf` `vsnprintf` | implemented (`%n`, wide characters and `L` deliberately rejected with EINVAL, D-015) | `libc-test-printf.c`: >100 integer/string cases (all lengths, flags, width/precision incl. `*`, INT_MIN/LLONG_MIN, `#` rules, truncation, size 0, `%.Ns` against a guard page), EINVAL for unsupported/malformed formats with nothing written, EOVERFLOW for widths/precisions/results above INT_MAX; `libc-test-float.c`: 10,561 generated `f F e E g G a A` cases (edge values, ties, subnormals, DBL_MAX, precisions to 1100, every flag/width/precision) plus `*`, `l`, streams and EOVERFLOW before writing; streams via `libc-test-stdio.c` |
-| `errno` (storage and the values the functions above report) | partial (only the constants used so far) | `libc-test` |
+| `errno` (storage and the values the functions above report) | partial, accepted by the owner (D-062): defines the codes sloplibc functions report (37 on 2026-12-05); more are added with the first function that reports them | `libc-test` |
 | `getenv` `setenv` `unsetenv` | implemented | `libc-test-env.c`: whole-name matching, overwrite flag, empty and `=` values, growth to 200 variables, 1000 replacements under the debug allocator, an assigned `environ` with duplicates, EINVAL cases, ENOMEM (limited run), host and QEMU |
 | `exit` `atexit` (32 handlers) | implemented | host modes checked by the script: reverse order, a handler registered during exit, the 33rd `atexit` failing, stdio flushed after handlers, return from `main` |
 | `abort` | implemented | host modes: status 134 with SIGABRT normal, blocked and inherited-ignored; stdio not flushed |
@@ -293,7 +293,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 - [x] 1. Every listed function and interface is `implemented` in the table above, each
   row naming its tests; exclusions are recorded and accepted by the owner (D-015 printf,
-  2026-12-03; D-018 maths scope, 2026-12-03)
+  2026-12-03; D-018 maths scope, 2026-12-03; D-062 `errno` subset, 2026-12-05)
 - [x] 2. Unit and error-path tests pass on the host (`make check`) and in QEMU
   (`make run-tests`), 2026-12-03
 - [x] 3. `make analyze` has no open findings (the three recorded fd exemptions excepted),
@@ -392,9 +392,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
   `libc-test`, `slopcrypto`, `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`,
   `login`, Slopsh and `sloplogd` PASS 2026-12-05 (D-056). The UBSan binaries are
   exercised by the host suites and by `run-test-slopinit-ubsan`, `run-test-login-ubsan`
-  and `run-test-stage6-system-ubsan`; `repro-check` compares all of them. `passwd` has a
-  self-review (D-057), not an independent review; that remains a known issue, not a
-  criterion-8 gate.
+  and `run-test-stage6-system-ubsan`; `repro-check` compares all of them. `passwd` has an
+  attributed partial independent review (D-059); a full review is a D-048
+  production-readiness requirement, not a criterion-8 gate.
 - [x] 9. Two-user integration boot PASS 2026-12-05 (33 checks): boot-1 bob logs in on
   boot 2, a service runs as alice, the boot-1 journal record is returned by `sloplog`,
   `id`/`whoami` resolve both users, and no root shell is reachable without credentials.
@@ -570,6 +570,6 @@ Target list in `docs/ROADMAP.md` Stage 2.
    work is still fixed in that work.
 2. Harden the non-blocking `passwd` residuals (D-057, D-059): SIGKILL temp cleanup,
    unconditional ownership regression, QEMU `root:root` assertion, lock-hold/echo/
-   dir-fsync limits. The owners decide whether D-059's attributed partial review
-   closes the independent-review item of criterion 8.
+   dir-fsync limits, and a full independent review before `passwd` is called
+   production-ready (D-048, D-059).
 3. Record a kernel config once a project-built kernel is approved (D-010).

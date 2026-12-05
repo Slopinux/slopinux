@@ -43,7 +43,7 @@ Acceptance criteria:
    log contains no `Kernel panic`.
 5. Each test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
-## Stage 2 — sloplibc foundation  *(all criteria met 2026-12-03, evidence in STATUS.md)*
+## Stage 2 — sloplibc foundation  *(complete 2026-12-05: criteria met 2026-12-03, `errno` subset accepted D-062; evidence in STATUS.md)*
 
 Original startup code (`_start`, argv/envp/auxv parsing), syscall layer, and these
 functions, each with unit and error-path tests run on the host and inside QEMU:
@@ -104,7 +104,7 @@ Follow-up from the Stage 1 review (PR #2), Stage 2 #7 (resolved 2026-12-03: defa
   pinned one, record the choice in D-010, and make the "kernel not found" message name
   `KERNEL=`.
 
-## Stage 3 — slopinit  *(all criteria met 2026-12-03, evidence in STATUS.md)*
+## Stage 3 — slopinit  *(complete 2026-12-05: criteria met 2026-12-03, D-063; evidence in STATUS.md)*
 
 Later follow-ups are listed in STATUS.md under Next tasks.
 
@@ -161,7 +161,7 @@ Acceptance criteria:
    Every runtime and test binary passes the ELF audit; `make check` and `make run-tests`
    pass and report evidence in STATUS.md.
 
-## Stage 4 — slopbox  *(all criteria met 2026-12-03, evidence in STATUS.md)*
+## Stage 4 — slopbox  *(complete 2026-12-05: criteria met 2026-12-03, D-063; evidence in STATUS.md)*
 
 A multi-call binary providing the filesystem, text and system-information commands from
 docs/VISION.md. Commands are ordinary Slopinux programs: no shell, no third-party code,
@@ -280,7 +280,7 @@ Acceptance criteria (agreed with the owner 2026-12-03):
     and the QEMU self-test runs a script that uses `set --`, `shift`, `eval`, a
     prefix assignment, `${x:-default}` and `$((...))`.
 
-## Stage 6 — System management
+## Stage 6 — System management  *(complete 2026-12-05, D-063; evidence in STATUS.md)*
 
 A multi-user system with a persistent ext4 root, per-service users, a console login, one
 configuration parser, a persistent journal and the Stage 3 service-management follow-ups.
@@ -380,8 +380,9 @@ D-048–D-058). Criterion 8 now includes the UBSan trap builds of `libc-test`,
 Slopsh and `sloplogd` (D-056); they are audited, run by the host suites and exercised by
 `run-test-slopinit-ubsan`, `run-test-login-ubsan` and `run-test-stage6-system-ubsan`.
 The D-057 "independent review: POSITIVE" update is unattributed and does not count;
-D-059 records an attributed partial review (one defect found and fixed). Whether that
-satisfies the independent-review requirement is the owners' decision.
+D-059 records an attributed partial review (one defect found and fixed). A full
+independent review is a D-048 condition for calling `passwd` production-ready, not a
+Stage 6 criterion. The owner declared Stage 6 complete on 2026-12-05 (D-063).
 
 ## Stage 7 — Stabilisation: bugs and known issues
 
