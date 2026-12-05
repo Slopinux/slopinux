@@ -8,7 +8,9 @@
  * contents are validated with the libc lookups' own parser, so the only supported
  * writer can never publish a file the readers reject (D-NEW-C2). Every edited file is
  * written with a fixed mode (0644/0644/0600) through a temporary file in the same
- * directory, fsync, rename and an fsync of the directory.
+ * directory, fsync, rename and an fsync of the directory. A change to several files is
+ * committed with an intent record and finished by the next locked edit if it is
+ * interrupted (D-NEW-D2).
  */
 
 #include <dirent.h>
@@ -33,6 +35,7 @@
 #define DB_NAME_MAX 256
 #define DB_LOCK_NAME ".slopuser.lock"
 #define DB_INTENT_NAME ".slopuser.intent"
+#define DB_INTENT_HEADER "slopuser-intent 1\n"
 /* How long an edit waits for another passwd or slopuser to release the lock. */
 #define DB_LOCK_WAIT_SECONDS 10UL
 
@@ -593,8 +596,8 @@ static int db_write_database(const char *path, int kind, const char *data,
     return db_write_atomic(path, data, length, mode);
 }
 
-/* Check all three new files before the first rename, so a refusal never needs a
- * rollback. Each write checks its file again. */
+/* Check all three new files before anything is written, so a refusal leaves no
+ * trace. */
 static int check_three(const char *passwd_path, const struct text_file *passwd,
                        const char *shadow_path, const struct text_file *shadow,
                        const char *group_path, const struct text_file *group)
@@ -625,61 +628,254 @@ static void file_free(struct text_file *file)
     file->exists = 0;
 }
 
-static int file_clone(struct text_file *destination, const struct text_file *source)
+/* One file of a multi-file change. */
+struct staged_file {
+    const char *name;                 /* "passwd", "shadow" or "group" */
+    const struct text_file *contents;
+    mode_t mode;
+    char target[4096];
+    char temporary[4096];
+};
+
+static int kind_of(const char *name)
 {
-    destination->data = NULL;
-    destination->length = source->length;
-    destination->capacity = 0;
-    destination->mode = source->mode;
-    destination->exists = source->exists;
-    if (source->length == 0)
-        return 0;
-    destination->data = malloc(source->length + 1);
-    if (destination->data == NULL) {
-        destination->length = 0;
-        destination->exists = 0;
-        return -1;
-    }
-    memcpy(destination->data, source->data, source->length + 1);
-    destination->capacity = source->length + 1;
+    if (strcmp(name, "passwd") == 0)
+        return SLOP_USERDB_PASSWD;
+    if (strcmp(name, "shadow") == 0)
+        return SLOP_USERDB_SHADOW;
+    if (strcmp(name, "group") == 0)
+        return SLOP_USERDB_GROUP;
     return 0;
 }
 
-/*
- * Best-effort rollback of a multi-file edit. The contents and original mode of a file
- * that was already replaced are written back, or a file that did not exist is removed.
- *
- * Limits: a process kill or power loss between the replacements is not repaired, and a
- * rollback write can itself fail (for example when the directory became read-only or
- * the disk is full). The caller still reports the original write error; the database
- * may then contain a subset of the requested change. This is the same window that any
- * multiple-file account update has without a journal (D-051). The snapshot is written
- * back byte for byte without validation: it is exactly what the readers had before.
- */
-static int restore_file(const char *path, const struct text_file *snapshot)
+static const char *basename_of(const char *path)
 {
-    if (!snapshot->exists) {
-        if (unlink(path) == 0 || errno == ENOENT)
-            return 0;
-        return -1;
-    }
-    return db_write_atomic(path, snapshot->data != NULL ? snapshot->data : "",
-                           snapshot->length, snapshot->mode);
+    const char *slash = strrchr(path, '/');
+
+    return slash == NULL ? path : slash + 1;
 }
 
-static void rollback_three(const char *passwd_path,
-                           const struct text_file *passwd,
-                           const char *shadow_path,
-                           const struct text_file *shadow,
-                           const char *group_path,
-                           const struct text_file *group, int written)
+/*
+ * Replace several database files as one change (D-NEW-D2). The new files are written
+ * and fsynced under their temporary names first. Then the intent record
+ * ".slopuser.intent", which names every staged file and its target in the order they
+ * are published, is published atomically: that is the commit point. The staged files
+ * are renamed into place in array order and the record is removed. A crash before the
+ * commit leaves only temporary files, which the next locked edit removes; a crash after
+ * it is finished by the next locked edit, which publishes whatever is still staged
+ * (recover_intent). Nothing is ever rolled back. `*committed` tells the caller which
+ * side of the commit point a failure happened on.
+ */
+static int commit_files(const char *root, struct staged_file *files, size_t count,
+                        int *committed)
 {
-    if (written >= 3)
-        (void)restore_file(group_path, group);
-    if (written >= 2)
-        (void)restore_file(shadow_path, shadow);
-    if (written >= 1)
-        (void)restore_file(passwd_path, passwd);
+    char intent_path[4096];
+    char record[512];
+    size_t used;
+    size_t staged = 0;
+    size_t i;
+
+    *committed = 0;
+    if (db_etc_path(intent_path, sizeof intent_path, root, DB_INTENT_NAME) != 0) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        const struct text_file *contents = files[i].contents;
+
+        if (db_etc_path(files[i].target, sizeof files[i].target, root,
+                        files[i].name) != 0) {
+            errno = ENAMETOOLONG;
+            goto unstage;
+        }
+        if (stage_file(files[i].target, contents->data != NULL ? contents->data : "",
+                       contents->length, files[i].mode, files[i].temporary,
+                       sizeof files[i].temporary) != 0)
+            goto unstage;
+        staged++;
+    }
+    used = (size_t)snprintf(record, sizeof record, "%s", DB_INTENT_HEADER);
+    for (i = 0; i < count; i++) {
+        int length = snprintf(record + used, sizeof record - used, "%s %s\n",
+                              files[i].name, basename_of(files[i].temporary));
+
+        if (length < 0 || (size_t)length >= sizeof record - used) {
+            errno = E2BIG;
+            goto unstage;
+        }
+        used += (size_t)length;
+    }
+    if (db_write_atomic(intent_path, record, used, 0600) != 0)
+        goto unstage;
+    *committed = 1;
+    for (i = 0; i < count; i++) {
+        if (publish_file(files[i].temporary, files[i].target) != 0) {
+            int saved = errno;
+
+            (void)snprintf(explanation, sizeof explanation,
+                           "the change is committed but %s could not be replaced "
+                           "(%s); `slopuser repair` or the next edit completes it",
+                           files[i].target, strerror(saved));
+            explained = saved;
+            errno = saved;
+            return -1;
+        }
+    }
+    if (unlink(intent_path) != 0 || sync_parent(intent_path) != 0) {
+        int saved = errno;
+
+        (void)snprintf(explanation, sizeof explanation,
+                       "the change is complete but %s could not be removed (%s); "
+                       "`slopuser repair` or the next edit removes it", intent_path,
+                       strerror(saved));
+        explained = saved;
+        errno = saved;
+        return -1;
+    }
+    return 0;
+
+unstage:
+    {
+        int saved = errno;
+
+        for (i = 0; i < staged; i++)
+            (void)unlink(files[i].temporary);
+        errno = saved;
+    }
+    return -1;
+}
+
+static int bad_intent(const char *path, const char *reason)
+{
+    (void)snprintf(explanation, sizeof explanation,
+                   "%s: %s; an interrupted change cannot be finished automatically, "
+                   "inspect the record and the files it names by hand", path, reason);
+    explained = EINVAL;
+    errno = EINVAL;
+    return -1;
+}
+
+/*
+ * Finish an interrupted multi-file change (D-NEW-D2): with the exclusive lock held,
+ * publish, in the recorded order, every staged file the intent record names that still
+ * exists, then remove the record. A file that no longer exists was already published.
+ * The record and each staged file must pass the same checks as the database files
+ * (regular, not a symlink; owned by root and not group/world-writable in the installed
+ * tools) and each staged file is validated with the readers' parser before it is
+ * renamed. Anything unexpected fails closed: no edit runs until it is repaired by hand.
+ */
+static int recover_intent(const char *root, int *completed)
+{
+    char intent_path[4096];
+    struct text_file record;
+    char names[3][8];
+    char temporaries[3][64];
+    size_t count = 0;
+    const char *line;
+    size_t i;
+
+    *completed = 0;
+    if (db_etc_path(intent_path, sizeof intent_path, root, DB_INTENT_NAME) != 0) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    if (db_read(intent_path, &record) != 0) {
+        int saved = errno;
+
+        (void)snprintf(explanation, sizeof explanation, "cannot read %s: %s",
+                       intent_path, strerror(saved));
+        explained = saved;
+        errno = saved;
+        return -1;
+    }
+    if (!record.exists)
+        return 0;
+    if (record.length < sizeof DB_INTENT_HEADER - 1 ||
+        memcmp(record.data, DB_INTENT_HEADER, sizeof DB_INTENT_HEADER - 1) != 0) {
+        file_free(&record);
+        return bad_intent(intent_path, "not an intent record");
+    }
+    line = record.data + sizeof DB_INTENT_HEADER - 1;
+    while (*line != '\0') {
+        const char *end = strchr(line, '\n');
+        const char *space = end == NULL ? NULL : memchr(line, ' ', (size_t)(end - line));
+        size_t name_length;
+        size_t temporary_length;
+        size_t j;
+
+        if (space == NULL || count == 3) {
+            file_free(&record);
+            return bad_intent(intent_path, "malformed line");
+        }
+        name_length = (size_t)(space - line);
+        temporary_length = (size_t)(end - space - 1);
+        if (name_length >= sizeof names[0] ||
+            temporary_length >= sizeof temporaries[0]) {
+            file_free(&record);
+            return bad_intent(intent_path, "malformed line");
+        }
+        memcpy(names[count], line, name_length);
+        names[count][name_length] = '\0';
+        memcpy(temporaries[count], space + 1, temporary_length);
+        temporaries[count][temporary_length] = '\0';
+        if (kind_of(names[count]) == 0 ||
+            !is_temporary_name(temporaries[count], names[count])) {
+            file_free(&record);
+            return bad_intent(intent_path, "unexpected file name");
+        }
+        for (j = 0; j < count; j++) {
+            if (strcmp(names[j], names[count]) == 0) {
+                file_free(&record);
+                return bad_intent(intent_path, "a file is named twice");
+            }
+        }
+        count++;
+        line = end + 1;
+    }
+    file_free(&record);
+    if (count == 0)
+        return bad_intent(intent_path, "no files");
+
+    for (i = 0; i < count; i++) {
+        char staged[4096];
+        char target[4096];
+        struct stat st;
+        struct text_file contents;
+
+        if (db_etc_path(staged, sizeof staged, root, temporaries[i]) != 0 ||
+            db_etc_path(target, sizeof target, root, names[i]) != 0) {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        if (lstat(staged, &st) != 0) {
+            if (errno == ENOENT)
+                continue;
+            return -1;
+        }
+        if (!S_ISREG(st.st_mode))
+            return bad_intent(staged, "not a regular file");
+        if (db_read(staged, &contents) != 0) {
+            int saved = errno;
+
+            (void)snprintf(explanation, sizeof explanation, "cannot read %s: %s",
+                           staged, strerror(saved));
+            explained = saved;
+            errno = saved;
+            return -1;
+        }
+        if (check_contents(target, kind_of(names[i]), contents.data, contents.length)
+            != 0) {
+            file_free(&contents);
+            return -1;
+        }
+        file_free(&contents);
+        if (publish_file(staged, target) != 0)
+            return -1;
+    }
+    if (unlink(intent_path) != 0 || sync_parent(intent_path) != 0)
+        return -1;
+    *completed = 1;
+    return 0;
 }
 
 static unsigned long lock_wait_seconds(void)
@@ -796,7 +992,18 @@ int db_lock(const char *root, struct db_recovery *recovery)
     }
     {
         unsigned long removed = 0;
+        int completed = 0;
 
+        /* First finish a committed change: its staged files look like leftovers. */
+        if (recover_intent(root, &completed) != 0) {
+            int saved = errno;
+
+            db_unlock();
+            errno = saved;
+            return -1;
+        }
+        if (recovery != NULL)
+            recovery->completed = completed;
         if (remove_leftovers(root, &removed) != 0) {
             int saved = errno;
 
@@ -866,6 +1073,17 @@ long db_check_leftovers(const char *root, db_leftover_fn report, void *context)
     long problems = 0;
     int saved = 0;
 
+    if (db_etc_path(path, sizeof path, root, DB_INTENT_NAME) != 0) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    if (lstat(path, &st) == 0) {
+        report(context, path, "an interrupted account change is pending; "
+                              "`slopuser repair` or the next edit completes it");
+        problems++;
+    } else if (errno != ENOENT) {
+        return -1;
+    }
     dir = opendir(root);
     if (dir == NULL)
         return -1;
@@ -884,7 +1102,7 @@ long db_check_leftovers(const char *root, db_leftover_fn report, void *context)
             continue;
         if (S_ISREG(st.st_mode))
             report(context, path, "temporary file of an interrupted edit; "
-                                  "`slopuser repair` or the next edit removes it");
+                                  "`slopuser repair` or the next edit applies or removes it");
         else
             report(context, path, "not a regular file but named like a temporary "
                                   "file; remove it by hand");
@@ -1535,15 +1753,64 @@ static int remove_group_members(struct text_file *file, const char *user)
     return 0;
 }
 
+/* What prepare_home() changed, so a failed add can undo it. */
+struct home_change {
+    int created;
+    int chowned;
+    uid_t old_uid;
+    gid_t old_gid;
+};
+
+/*
+ * Create the home directory (or adopt an existing one that is not a symlink) and give
+ * it to the new account, before the account is committed: after the commit point
+ * nothing can fail except publishing (D-NEW-D2). The test builds cannot chown.
+ */
+static int prepare_home(const char *home, uid_t uid, gid_t gid,
+                        struct home_change *change)
+{
+    struct stat st;
+
+    change->created = 0;
+    change->chowned = 0;
+    if (lstat(home, &st) != 0) {
+        if (errno != ENOENT || mkdir(home, 0755) != 0)
+            return -1;
+        change->created = 1;
+    } else if (S_ISLNK(st.st_mode)) {
+        errno = ELOOP;
+        return -1;
+    } else {
+        change->old_uid = st.st_uid;
+        change->old_gid = st.st_gid;
+    }
+#if !defined(SLOPUSER_TEST) && !defined(SLOPPASSWD_TEST)
+    if (chown(home, uid, gid) != 0)
+        return -1;
+    change->chowned = 1;
+#else
+    (void)uid;
+    (void)gid;
+#endif
+    return 0;
+}
+
+static void undo_home(const char *home, const struct home_change *change)
+{
+    if (change->created)
+        (void)rmdir(home);
+    else if (change->chowned)
+        (void)chown(home, change->old_uid, change->old_gid);
+}
+
 int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
                 const char *gecos, const char *home, const char *shell)
 {
     struct text_file passwd = {0};
     struct text_file shadow = {0};
     struct text_file group = {0};
-    struct text_file passwd_snapshot = {0};
-    struct text_file shadow_snapshot = {0};
-    struct text_file group_snapshot = {0};
+    struct staged_file files[3];
+    struct home_change home_change;
     char passwd_path[4096];
     char shadow_path[4096];
     char group_path[4096];
@@ -1551,7 +1818,7 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
     char *old;
     size_t length;
     int have_group = 0;
-    int written = 0;
+    int committed = 0;
     int result = -1;
 
     if (!valid_name(name) || user_line(passwd_path, sizeof passwd_path, root) != 0 ||
@@ -1565,12 +1832,6 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
     if (db_read(shadow_path, &shadow) != 0)
         goto fail;
     if (db_read(group_path, &group) != 0)
-        goto fail;
-    if (file_clone(&passwd_snapshot, &passwd) != 0)
-        goto fail;
-    if (file_clone(&shadow_snapshot, &shadow) != 0)
-        goto fail;
-    if (file_clone(&group_snapshot, &group) != 0)
         goto fail;
 
     old = find_line(&passwd, name, &length);
@@ -1614,49 +1875,31 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
 
     if (check_three(passwd_path, &passwd, shadow_path, &shadow, group_path, &group) != 0)
         goto fail;
-    if (db_write_database(passwd_path, SLOP_USERDB_PASSWD, passwd.data, passwd.length,
-                          0644) != 0)
+    if (prepare_home(home, uid, gid, &home_change) != 0)
         goto fail;
-    written = 1;
-    if (db_write_database(shadow_path, SLOP_USERDB_SHADOW, shadow.data, shadow.length,
-                          0600) != 0)
-        goto fail;
-    written = 2;
-    if (db_write_database(group_path, SLOP_USERDB_GROUP, group.data, group.length,
-                          0644) != 0)
-        goto fail;
-    written = 3;
+    /* The group and the locked shadow entry are published before the passwd line, so
+     * until the change is complete the account does not exist (D-NEW-D2). */
+    files[0].name = "group";
+    files[0].contents = &group;
+    files[0].mode = 0644;
+    files[1].name = "shadow";
+    files[1].contents = &shadow;
+    files[1].mode = 0600;
+    files[2].name = "passwd";
+    files[2].contents = &passwd;
+    files[2].mode = 0644;
+    if (commit_files(root, files, 3, &committed) != 0) {
+        if (!committed) {
+            int saved = errno;
 
-#if !defined(SLOPUSER_TEST) && !defined(SLOPPASSWD_TEST)
-    {
-        struct stat st;
-
-        if (lstat(home, &st) != 0) {
-            if (errno != ENOENT || mkdir(home, 0755) != 0)
-                goto fail;
-        } else if (S_ISLNK(st.st_mode)) {
-            errno = ELOOP;
-            goto fail;
+            undo_home(home, &home_change);
+            errno = saved;
         }
-        if (chown(home, uid, gid) != 0)
-            goto fail;
+        goto fail;
     }
-#else
-    (void)mkdir(home, 0755);
-#endif
     result = 0;
 
 fail:
-    if (result != 0 && written > 0) {
-        int saved = errno;
-
-        rollback_three(passwd_path, &passwd_snapshot, shadow_path,
-                       &shadow_snapshot, group_path, &group_snapshot, written);
-        errno = saved;
-    }
-    file_free(&group_snapshot);
-    file_free(&shadow_snapshot);
-    file_free(&passwd_snapshot);
     file_free(&group);
     file_free(&shadow);
     file_free(&passwd);
@@ -1668,15 +1911,13 @@ int db_del_user(const char *root, const char *name)
     struct text_file passwd = {0};
     struct text_file shadow = {0};
     struct text_file group = {0};
-    struct text_file passwd_snapshot = {0};
-    struct text_file shadow_snapshot = {0};
-    struct text_file group_snapshot = {0};
+    struct staged_file files[3];
     char passwd_path[4096];
     char shadow_path[4096];
     char group_path[4096];
     char *line;
     size_t length;
-    int written = 0;
+    int committed = 0;
     int result = -1;
 
     if (!valid_name(name) || user_line(passwd_path, sizeof passwd_path, root) != 0 ||
@@ -1688,12 +1929,6 @@ int db_del_user(const char *root, const char *name)
     if (db_read(shadow_path, &shadow) != 0)
         goto fail;
     if (db_read(group_path, &group) != 0)
-        goto fail;
-    if (file_clone(&passwd_snapshot, &passwd) != 0)
-        goto fail;
-    if (file_clone(&shadow_snapshot, &shadow) != 0)
-        goto fail;
-    if (file_clone(&group_snapshot, &group) != 0)
         goto fail;
 
     line = find_line(&passwd, name, &length);
@@ -1711,31 +1946,22 @@ int db_del_user(const char *root, const char *name)
 
     if (check_three(passwd_path, &passwd, shadow_path, &shadow, group_path, &group) != 0)
         goto fail;
-    if (db_write_database(passwd_path, SLOP_USERDB_PASSWD, passwd.data, passwd.length,
-                          0644) != 0)
+    /* The passwd line goes first, so the account stops existing at the first rename
+     * (D-NEW-D2). */
+    files[0].name = "passwd";
+    files[0].contents = &passwd;
+    files[0].mode = 0644;
+    files[1].name = "shadow";
+    files[1].contents = &shadow;
+    files[1].mode = 0600;
+    files[2].name = "group";
+    files[2].contents = &group;
+    files[2].mode = 0644;
+    if (commit_files(root, files, 3, &committed) != 0)
         goto fail;
-    written = 1;
-    if (db_write_database(shadow_path, SLOP_USERDB_SHADOW, shadow.data, shadow.length,
-                          0600) != 0)
-        goto fail;
-    written = 2;
-    if (db_write_database(group_path, SLOP_USERDB_GROUP, group.data, group.length,
-                          0644) != 0)
-        goto fail;
-    written = 3;
     result = 0;
 
 fail:
-    if (result != 0 && written > 0) {
-        int saved = errno;
-
-        rollback_three(passwd_path, &passwd_snapshot, shadow_path,
-                       &shadow_snapshot, group_path, &group_snapshot, written);
-        errno = saved;
-    }
-    file_free(&group_snapshot);
-    file_free(&shadow_snapshot);
-    file_free(&passwd_snapshot);
     file_free(&group);
     file_free(&shadow);
     file_free(&passwd);

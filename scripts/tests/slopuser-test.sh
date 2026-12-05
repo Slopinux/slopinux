@@ -114,6 +114,17 @@ db_unchanged() {
         cmp -s "$SNAP/group" "$ETC/group"
 }
 
+# Temporary files and the intent record an interrupted edit can leave (D-NEW-D2).
+leftovers() {
+    find "$ETC" -maxdepth 1 \( -name '*.tmp.*' -o -name '.slopuser.intent' \) | sort |
+        tr '\n' ' '
+}
+
+# has_line FILE NAME: FILE has a line for NAME.
+has_line() {
+    grep -q "^$2:" "$ETC/$1"
+}
+
 # Write a valid shadow line of exactly $2 bytes (excluding the newline).
 write_long_shadow() {
     path=$1
@@ -291,8 +302,9 @@ else
 fi
 
 # An injected write failure must restore every file already replaced.
+# Writes 1-3 stage the three files, write 4 the intent record (D-NEW-D2).
 snapshot_db
-for fail_at in 1 2 3; do
+for fail_at in 1 2 3 4; do
     if run_injected "$fail_at" add rollback 3400 3400; then
         fail "add with injected write $fail_at failure was accepted"
     fi
@@ -302,17 +314,23 @@ for fail_at in 1 2 3; do
     if [ -e "$ETC/home/rollback" ]; then
         fail "a failed add created the home directory"
     fi
+    if [ -n "$(leftovers)" ]; then
+        fail "add with injected write $fail_at failure left $(leftovers)"
+    fi
 done
 if ! run add rollback 3400 3400; then
     fail "add rollback"
 fi
 snapshot_db
-for fail_at in 1 2 3; do
+for fail_at in 1 2 3 4; do
     if run_injected "$fail_at" del rollback; then
         fail "del with injected write $fail_at failure was accepted"
     fi
     if ! db_unchanged; then
         fail "del with injected write $fail_at failure was not rolled back"
+    fi
+    if [ -n "$(leftovers)" ]; then
+        fail "del with injected write $fail_at failure left $(leftovers)"
     fi
 done
 if run del rollback; then :; else fail "del rollback"; fi
@@ -546,6 +564,151 @@ fi
 if ! "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1 ||
         ! grep -qF 'slopuser: repair: nothing to repair' "$WRITE_OUT"; then
     fail "repair on a clean database did not report nothing to repair: $(cat "$WRITE_OUT")"
+fi
+
+# D-NEW-D2: kill `add` and `del` at every step of the change. Each time the three files
+# must parse, the account must be absent or complete (passwd line only together with a
+# locked shadow entry and its group), `check` must report only the interrupted edit,
+# and the next edit must finish a committed change or discard an uncommitted one.
+crash_check() {
+    label=$1
+    "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1
+    status=$?
+    cat "$CHECK_OUT" >>"$log"
+    if grep -q "^$ETC/[a-z]*:[0-9]" "$CHECK_OUT"; then
+        fail "$label: a database file does not parse: $(cat "$CHECK_OUT")"
+    fi
+    if [ "$status" -ne 1 ] || ! grep -q 'interrupted' "$CHECK_OUT"; then
+        fail "$label: check did not report the interrupted edit (status $status): $(cat "$CHECK_OUT")"
+    fi
+    if has_line passwd crash; then
+        if ! grep -q '^crash:!:' "$ETC/shadow" || ! has_line group crash; then
+            fail "$label: the account exists but is not complete and locked"
+        fi
+    fi
+}
+
+crash_next_edit() {
+    label=$1
+    if ! run groupadd crashprobe 5300; then
+        fail "$label: the next edit failed"
+    fi
+    if [ -n "$(leftovers)" ]; then
+        fail "$label: the next edit left $(leftovers)"
+    fi
+    if ! run groupdel crashprobe; then
+        fail "$label: groupdel crashprobe"
+    fi
+    if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+        fail "$label: check still fails after the next edit: $(cat "$CHECK_OUT")"
+    fi
+}
+
+snapshot_db
+cp "$SNAP/passwd" "$SNAP/passwd.before" && cp "$SNAP/shadow" "$SNAP/shadow.before" &&
+    cp "$SNAP/group" "$SNAP/group.before" || exit 1
+for step in staged:group staged:shadow staged:passwd staged:.slopuser.intent \
+        renamed:.slopuser.intent renamed:group renamed:shadow renamed:passwd; do
+    label="add killed at $step"
+    SLOPUSER_TEST_KILL_AT=$step "$BIN" --root "$ETC" add crash 3700 3700 >>"$log" 2>&1
+    status=$?
+    if [ "$status" -ne 137 ]; then
+        fail "$label: the test seam did not kill slopuser (status $status)"
+        continue
+    fi
+    crash_check "$label"
+    case "$step" in
+        staged:*)
+            if ! db_unchanged; then
+                fail "$label: an uncommitted add changed the database"
+            fi
+            crash_next_edit "$label"
+            if ! db_unchanged; then
+                fail "$label: the next edit did not discard the uncommitted add"
+            fi
+            ;;
+        *)
+            crash_next_edit "$label"
+            if ! has_line passwd crash || ! grep -q '^crash:!:' "$ETC/shadow" ||
+                    ! grep -q '^crash:x:3700:$' "$ETC/group"; then
+                fail "$label: the next edit did not complete the committed add"
+            fi
+            # Back to the state before the add (the home directory stays).
+            if ! run del crash || ! run groupdel crash; then
+                fail "$label: cannot undo the add"
+            fi
+            if ! db_unchanged; then
+                fail "$label: the database differs after del/groupdel"
+            fi
+            ;;
+    esac
+done
+
+if ! run add crash 3700 3700; then
+    fail "add crash"
+fi
+snapshot_db
+for step in staged:passwd staged:shadow staged:group staged:.slopuser.intent \
+        renamed:.slopuser.intent renamed:passwd renamed:shadow renamed:group; do
+    label="del killed at $step"
+    SLOPUSER_TEST_KILL_AT=$step "$BIN" --root "$ETC" del crash >>"$log" 2>&1
+    status=$?
+    if [ "$status" -ne 137 ]; then
+        fail "$label: the test seam did not kill slopuser (status $status)"
+        continue
+    fi
+    crash_check "$label"
+    case "$step" in
+        staged:*)
+            if ! db_unchanged; then
+                fail "$label: an uncommitted del changed the database"
+            fi
+            crash_next_edit "$label"
+            if ! db_unchanged; then
+                fail "$label: the next edit did not discard the uncommitted del"
+            fi
+            ;;
+        *)
+            crash_next_edit "$label"
+            if has_line passwd crash || has_line shadow crash; then
+                fail "$label: the next edit did not complete the committed del"
+            fi
+            if ! run add crash 3700 3700; then
+                fail "$label: cannot add crash again"
+            fi
+            ;;
+    esac
+done
+
+# `slopuser repair` finishes a committed change without another edit.
+SLOPUSER_TEST_KILL_AT=renamed:group "$BIN" --root "$ETC" del crash >>"$log" 2>&1
+if "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1; then :; else
+    fail "repair failed: $(cat "$WRITE_OUT")"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF 'slopuser: repair: completed an interrupted account change' "$WRITE_OUT"; then
+    fail "repair did not report the completed change: $(cat "$WRITE_OUT")"
+fi
+if has_line passwd crash || [ -n "$(leftovers)" ]; then
+    fail "repair did not complete the interrupted del"
+fi
+if ! run groupdel crash; then
+    fail "groupdel crash"
+fi
+
+# A damaged intent record stops every edit until it is repaired by hand.
+printf 'slopuser-intent 1\npasswd ../../escape\n' >"$ETC/.slopuser.intent"
+chmod 0600 "$ETC/.slopuser.intent"
+if "$BIN" --root "$ETC" groupadd badintent 5400 >"$WRITE_OUT" 2>&1; then
+    fail "an edit ran with a damaged intent record"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF "$ETC/.slopuser.intent: unexpected file name" "$WRITE_OUT"; then
+    fail "a damaged intent record was not explained: $(cat "$WRITE_OUT")"
+fi
+rm -f "$ETC/.slopuser.intent"
+if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+    fail "check fails after the crash tests: $(cat "$CHECK_OUT")"
 fi
 
 # A read-only /etc must fail without leaving a partial entry.

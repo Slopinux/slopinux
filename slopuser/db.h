@@ -22,15 +22,16 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
  * explained as "refusing to write an invalid database: FILE:LINE: REASON" and the
  * ETIMEDOUT of a lock that stayed busy names the lock. */
 const char *db_strerror(int error);
-/* What db_lock() repaired before returning. */
+/* What db_lock() repaired before returning (D-NEW-D2). */
 struct db_recovery {
     int completed;          /* an interrupted multi-file change was finished */
     unsigned long removed;  /* stale temporary files removed */
 };
 
 /* Take the exclusive slopuser lock in `root`, waiting at most 10 seconds (ETIMEDOUT),
- * defer the blockable termination and job-control signals until db_unlock(), and
- * remove the temporary files an edit killed earlier left behind (D-NEW-D2).
+ * defer the blockable termination and job-control signals until db_unlock(), finish
+ * an interrupted multi-file change and remove the temporary files an edit killed
+ * earlier left behind (D-NEW-D2).
  * `recovery` may be NULL. */
 int db_lock(const char *root, struct db_recovery *recovery);
 /* A shared lock for a read-only check, so a running edit is not reported as an
