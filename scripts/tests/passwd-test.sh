@@ -16,7 +16,10 @@ esac
 BIN=${PASSWD_TEST_BIN:-$BUILD/bin/passwd-test}
 AUTH=$BUILD/bin/slopuser-auth-test
 PROD=${PROD:-$BUILD/bin/passwd}
-ETC=$BUILD/test/passwd/etc
+# One scratch directory per test binary (passwd-test, passwd-test-ubsan), so make -j
+# can run both variants at once (#68).
+SCRATCH=$BUILD/test/$(basename "$BIN")
+ETC=$SCRATCH/etc
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -30,7 +33,7 @@ LOCKED='$pbkdf2-sha256$600000$202122232425262728292a2b2c2d2e2f$bd6fc9d79e5a9af59
 
 mkdir -p "$REPORTS" "$LOGS" || exit 1
 : >"$log"
-rm -rf "$BUILD/test/passwd" || exit 1
+rm -rf "$SCRATCH" || exit 1
 mkdir -p "$ETC/home/alice" "$ETC/home/locked" || exit 1
 
 fail() {
