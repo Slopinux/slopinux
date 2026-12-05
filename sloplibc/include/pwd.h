@@ -24,7 +24,8 @@ struct passwd {
  * As POSIX specifies, NULL with errno unchanged means the database was read and has
  * no such entry; portable callers set errno = 0 first and treat "NULL and errno still
  * 0" as "not found". A real failure sets errno: ENOENT for a missing file, EINVAL for
- * a malformed entry or an invalid name, EOVERFLOW for an over-long line, E2BIG for an
+ * a malformed entry or an invalid name, EPERM for a file refused by the trust check
+ * (effective uid 0, see <slopuserdb.h>), EOVERFLOW for an over-long line, E2BIG for an
  * over-large database, ENOMEM, EISDIR for a directory, or the error from
  * open/read/close.
  */

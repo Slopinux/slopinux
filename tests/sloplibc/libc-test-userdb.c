@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "libc-test.h"
@@ -809,6 +810,159 @@ static void test_diagnostics(void)
            "userdb: a missing file is one problem without a line");
 }
 
+/*
+ * D-NEW-C1, as root (run-test-libc in QEMU): every lookup is trusted, so root-owned
+ * scratch files with unsafe permissions, links or ownership are refused with EPERM.
+ */
+static void test_trust_as_root(void)
+{
+    static const char root_line[] = "root:x:0:0:root:/root:/bin/sh\n";
+
+    if (geteuid() != 0)
+        return;
+    expect(write_text(PASSWD_FILE, root_line) == 0 && chmod(PASSWD_FILE, 0644) == 0,
+           "userdb: write a root-owned 0644 passwd");
+    expect(slop_getpwnam_file(PASSWD_FILE, "root") != NULL,
+           "userdb: root reads a root-owned 0644 passwd");
+    expect(chmod(PASSWD_FILE, 0664) == 0, "userdb: make passwd group-writable");
+    errno = 0;
+    expect(slop_getpwnam_file(PASSWD_FILE, "root") == NULL && errno == EPERM,
+           "userdb: root refuses a group-writable passwd with EPERM");
+    expect(error_is(PASSWD_FILE ": untrusted file: writable by group or others"),
+           "userdb: a group-writable passwd is reported as untrusted");
+    expect(chmod(PASSWD_FILE, 0646) == 0, "userdb: make passwd world-writable");
+    errno = 0;
+    expect(slop_getpwuid_file(PASSWD_FILE, 0) == NULL && errno == EPERM,
+           "userdb: root refuses a world-writable passwd");
+    expect(chmod(PASSWD_FILE, 0644) == 0, "userdb: restore passwd mode");
+    (void)unlink("slop-userdb-hardlink");
+    expect(link(PASSWD_FILE, "slop-userdb-hardlink") == 0,
+           "userdb: give passwd a second hard link");
+    errno = 0;
+    expect(slop_getpwnam_file(PASSWD_FILE, "root") == NULL && errno == EPERM,
+           "userdb: root refuses a hard-linked passwd");
+    expect(error_is(PASSWD_FILE ": untrusted file: more than one hard link"),
+           "userdb: a hard-linked passwd is reported");
+    expect(unlink("slop-userdb-hardlink") == 0, "userdb: remove the second link");
+    expect(chown(PASSWD_FILE, 1000, 0) == 0, "userdb: give passwd to uid 1000");
+    errno = 0;
+    expect(slop_getpwnam_file(PASSWD_FILE, "root") == NULL && errno == EPERM,
+           "userdb: root refuses a passwd not owned by root");
+    expect(error_is(PASSWD_FILE ": untrusted file: not owned by root"),
+           "userdb: a non-root-owned passwd is reported");
+    expect(slop_userdb_check_file(SLOP_USERDB_PASSWD, PASSWD_FILE, NULL, NULL) == 1,
+           "userdb: the file check counts an untrusted file as one problem");
+    expect(chown(PASSWD_FILE, 0, 0) == 0, "userdb: give passwd back to root");
+    expect(slop_getpwnam_file(PASSWD_FILE, "root") != NULL,
+           "userdb: the restored passwd is read again");
+
+    expect(write_text(GROUP_FILE, "root:x:0:\n") == 0 && chmod(GROUP_FILE, 0666) == 0,
+           "userdb: write a world-writable group");
+    errno = 0;
+    expect(slop_getgrnam_file(GROUP_FILE, "root") == NULL && errno == EPERM,
+           "userdb: root refuses a world-writable group");
+
+    expect(write_text(SHADOW_FILE, "root:!:19000::::::\n") == 0 &&
+               chmod(SHADOW_FILE, 0600) == 0,
+           "userdb: write a 0600 shadow");
+    expect(slop_getspnam_file(SHADOW_FILE, "root") != NULL,
+           "userdb: root reads a 0600 shadow");
+    expect(chmod(SHADOW_FILE, 0640) == 0, "userdb: make shadow group-readable");
+    errno = 0;
+    expect(slop_getspnam_file(SHADOW_FILE, "root") == NULL && errno == EPERM,
+           "userdb: root refuses a group-readable shadow");
+    expect(error_is(SHADOW_FILE ": untrusted file: shadow is accessible by group or others"),
+           "userdb: a group-readable shadow is reported");
+    expect(chmod(SHADOW_FILE, 0604) == 0, "userdb: make shadow world-readable");
+    errno = 0;
+    expect(slop_getspnam_file(SHADOW_FILE, "root") == NULL && errno == EPERM,
+           "userdb: root refuses a world-readable shadow");
+    expect(chmod(SHADOW_FILE, 0400) == 0, "userdb: make shadow 0400");
+    expect(slop_getspnam_file(SHADOW_FILE, "root") != NULL,
+           "userdb: root reads a 0400 shadow");
+    expect(chmod(SHADOW_FILE, 0600) == 0, "userdb: restore shadow mode");
+}
+
+
+/*
+ * The explicit switch: an unprivileged process reads without the check until it opts
+ * in; then the same rules apply with its own uid as the owner. Run in a child because
+ * the switch is process-wide and cannot be turned off. Root can never relax the owner.
+ */
+static void test_trust_switch(void)
+{
+    pid_t pid;
+    int status = 0;
+
+    if (geteuid() == 0) {
+        errno = 0;
+        expect(slop_userdb_require_trusted(1000) == -1 && errno == EPERM,
+               "userdb: root cannot relax the trusted owner");
+        expect(write_text(PASSWD_FILE, "root:x:0:0:root:/root:/bin/sh\n") == 0 &&
+                   chown(PASSWD_FILE, 1000, 0) == 0,
+               "userdb: write a passwd owned by uid 1000");
+        errno = 0;
+        expect(slop_getpwnam_file(PASSWD_FILE, "root") == NULL && errno == EPERM,
+               "userdb: a refused relaxation keeps root as the owner");
+        expect(chown(PASSWD_FILE, 0, 0) == 0, "userdb: give passwd back to root");
+        return;
+    }
+    expect(write_text(PASSWD_FILE, "root:x:0:0:root:/root:/bin/sh\n") == 0 &&
+               chmod(PASSWD_FILE, 0664) == 0,
+           "userdb: write a group-writable passwd as a user");
+    expect(slop_getpwnam_file(PASSWD_FILE, "root") != NULL,
+           "userdb: an unprivileged reader does not check trust by default");
+    pid = fork();
+    expect(pid >= 0, "userdb: fork for the trust switch");
+    if (pid == 0) {
+        if (slop_userdb_require_trusted(geteuid()) != 0)
+            _exit(1);
+        errno = 0;
+        if (slop_getpwnam_file(PASSWD_FILE, "root") != NULL || errno != EPERM)
+            _exit(2);
+        if (!error_is(PASSWD_FILE ": untrusted file: writable by group or others"))
+            _exit(3);
+        if (chmod(PASSWD_FILE, 0644) != 0 ||
+            slop_getpwnam_file(PASSWD_FILE, "root") == NULL)
+            _exit(4);
+        (void)unlink("slop-userdb-hardlink");
+        if (link(PASSWD_FILE, "slop-userdb-hardlink") != 0)
+            _exit(5);
+        errno = 0;
+        if (slop_getpwuid_file(PASSWD_FILE, 0) != NULL || errno != EPERM)
+            _exit(6);
+        if (unlink("slop-userdb-hardlink") != 0)
+            _exit(7);
+        if (write_text(SHADOW_FILE, "root:!:19000::::::\n") != 0 ||
+            chmod(SHADOW_FILE, 0640) != 0)
+            _exit(8);
+        errno = 0;
+        if (slop_getspnam_file(SHADOW_FILE, "root") != NULL || errno != EPERM)
+            _exit(9);
+        if (chmod(SHADOW_FILE, 0600) != 0 ||
+            slop_getspnam_file(SHADOW_FILE, "root") == NULL)
+            _exit(10);
+        if (slop_userdb_check_file(SLOP_USERDB_SHADOW, SHADOW_FILE, NULL, NULL) != 0)
+            _exit(11);
+        if (slop_userdb_require_trusted(geteuid() + 1) != 0)
+            _exit(12);
+        errno = 0;
+        if (slop_getpwnam_file(PASSWD_FILE, "root") != NULL || errno != EPERM)
+            _exit(13);
+        if (!error_is(PASSWD_FILE ": untrusted file: not owned by the trusted owner"))
+            _exit(14);
+        _exit(0);
+    }
+    if (pid > 0) {
+        if (waitpid(pid, &status, 0) != pid)
+            status = -1;
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+            (void)fprintf(stderr, "userdb: trust switch child status %d\n", status);
+        expect(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+               "userdb: the trust switch applies the owner, mode and link rules");
+    }
+}
+
 void test_userdb(void)
 {
     remove_files();
@@ -820,5 +974,7 @@ void test_userdb(void)
     test_parser_bounds();
     test_grouplist();
     test_diagnostics();
+    test_trust_as_root();
+    test_trust_switch();
     remove_files();
 }

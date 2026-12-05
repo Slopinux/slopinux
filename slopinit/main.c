@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <slopuserdb.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -227,6 +228,10 @@ int main(int argc, char **argv)
     (void)argv;
     logfwd_init();
     (void)umask(022);
+    /* PID 1 resolves unit users and groups only from root-owned, safe databases
+     * (D-NEW-C1); as root this is the library's default, stated here explicitly. */
+    if (slop_userdb_require_trusted(0) != 0)
+        slop_log("slopinit: cannot enable trusted database reads: errno %d\n", errno);
     slop_log("slopinit: boot (pid %d)\n", (int)getpid());
     ensure_dir("/proc", 0755);
     ensure_dir("/sys", 0755);

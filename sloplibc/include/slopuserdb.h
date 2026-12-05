@@ -18,6 +18,19 @@
 #define SLOP_USERDB_SHADOW 3
 
 /*
+ * Trusted mode (D-NEW-C1). A process whose effective uid is 0 always reads passwd,
+ * group and shadow in trusted mode: the opened file must be a regular file owned by
+ * root, not writable by group or others, with one hard link, and shadow must grant
+ * group and others no access at all. A refused file fails with EPERM. An unprivileged
+ * process reads without these checks unless it calls this function once; `owner` is
+ * then the uid the files must belong to. Privileged programs pass 0; test builds that
+ * run unprivileged on scratch files they own pass geteuid(). With effective uid 0 any
+ * other owner is refused (-1, EPERM) and root stays the owner, so a relaxed owner can
+ * never apply to a privileged process. Trusted mode cannot be turned off. Returns 0.
+ */
+int slop_userdb_require_trusted(uid_t owner);
+
+/*
  * Describe the last failed lookup, validation or check in this process as
  * "PATH:LINE: REASON" for a malformed line (LINE is 1-based) or "PATH: REASON" for a
  * file that could not be used at all. Returns 0 and a NUL-terminated (possibly
@@ -42,8 +55,8 @@ long slop_userdb_validate(int kind, const char *path, const char *data, size_t l
                           slop_userdb_report_fn report, void *context);
 
 /*
- * Read `path` exactly as the lookups do (same size limit, regular-file and trust
- * checks) and validate it. A file that cannot be read or is refused counts as one
+ * Read `path` exactly as the lookups do (same size limit, regular-file check and, in
+ * trusted mode, the trust check) and validate it. A file that cannot be read or is refused counts as one
  * problem with line 0. Returns the number of problems, or -1 with errno set for a bad
  * argument or ENOMEM.
  */
