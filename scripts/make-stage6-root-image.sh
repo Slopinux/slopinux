@@ -1,0 +1,129 @@
+#!/bin/sh
+# Build the real Stage 6 root tree and its ext4 image (Stage 6 #9).
+#
+# Usage: make-stage6-root-image.sh <bin-dir> <config-dir> <overlay> <image> <rootfs>
+#
+# The tree carries slopinit as /init, the full userspace, the login/persistent-journal
+# units, the fixed test accounts from the overlay and a per-user service. The journal
+# test writer is test-only. make-disk-image.sh --tree turns the tree into a
+# reproducible ext4 image with a fixed UUID and hash seed.
+set -eu
+
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
+export SOURCE_DATE_EPOCH
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root" || exit 1
+
+if [ $# -ne 5 ]; then
+    echo "usage: $0 BIN_DIR CONFIG_DIR OVERLAY IMAGE ROOTFS" >&2
+    exit 2
+fi
+
+bin=$1
+config=$2
+overlay=$3
+image=$4
+rootfs=$5
+
+case "$rootfs" in
+    ""|"/"|"."|"..")
+        echo "make-stage6-root-image: refusing unsafe rootfs path: '$rootfs'" >&2
+        exit 2
+        ;;
+esac
+
+build_dir=$(realpath -m "$root/build")
+rootfs_abs=$(realpath -m "$rootfs")
+image_abs=$(realpath -m "$image")
+overlay_abs=$(realpath -m "$overlay")
+case "$rootfs_abs" in
+    "$build_dir"/?*) ;;
+    *)
+        echo "make-stage6-root-image: rootfs must be under $build_dir: '$rootfs'" >&2
+        exit 2
+        ;;
+esac
+case "$image_abs" in
+    "$build_dir"/?*) ;;
+    *)
+        echo "make-stage6-root-image: image must be under $build_dir: '$image'" >&2
+        exit 2
+        ;;
+esac
+case "$overlay_abs" in
+    "$root"/?*) ;;
+    *)
+        echo "make-stage6-root-image: overlay must be inside $root: '$overlay'" >&2
+        exit 2
+        ;;
+esac
+rootfs=$rootfs_abs
+image=$image_abs
+overlay=$overlay_abs
+
+for file in slopinit slopctl sloplogd sloplog slopbox slopsh getty login passwd \
+            slopuser stage6-journal-record; do
+    if [ ! -f "$bin/$file" ]; then
+        echo "make-stage6-root-image: missing binary: $bin/$file" >&2
+        exit 2
+    fi
+done
+if [ ! -d "$config/available" ] || [ ! -d "$config/enabled" ]; then
+    echo "make-stage6-root-image: missing unit directories under $config" >&2
+    exit 2
+fi
+if [ ! -d "$overlay/etc" ]; then
+    echo "make-stage6-root-image: missing overlay /etc: $overlay" >&2
+    exit 2
+fi
+
+rm -rf "$rootfs"
+mkdir -p "$rootfs/bin" "$rootfs/etc/slop/services" "$rootfs/proc" \
+    "$rootfs/sys" "$rootfs/dev" "$rootfs/run" "$rootfs/tmp" "$rootfs/root" \
+    "$rootfs/var/log/slop" "$rootfs/var/lib/slop" "$rootfs/home"
+
+cp "$bin/slopinit" "$rootfs/init"
+for file in slopctl sloplogd sloplog slopbox slopsh getty login passwd slopuser \
+            stage6-journal-record; do
+    cp "$bin/$file" "$rootfs/bin/$file"
+done
+for command in cat chmod chown cp date df dmesg echo env find grep head id kill ln ls \
+               mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch \
+               umount uname wc whoami; do
+    ln -s slopbox "$rootfs/bin/$command"
+done
+
+cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"
+cp "$root/config/slop/sloplog.conf" "$rootfs/etc/slop/sloplog.conf"
+cp -a "$overlay"/. "$rootfs"/
+
+chmod 0755 "$rootfs" "$rootfs/init" "$rootfs/bin" "$rootfs/etc" "$rootfs/etc/slop" \
+    "$rootfs/etc/slop/services" "$rootfs/proc" "$rootfs/sys" "$rootfs/dev" \
+    "$rootfs/run" "$rootfs/root" "$rootfs/var" "$rootfs/var/log" \
+    "$rootfs/var/log/slop" "$rootfs/var/lib" "$rootfs/var/lib/slop" \
+    "$rootfs/home"
+chmod 1777 "$rootfs/tmp"
+chmod 0700 "$rootfs/var/log/slop" "$rootfs/var/lib/slop"
+chmod 0755 "$rootfs/bin/"*
+chmod 4755 "$rootfs/bin/passwd"
+chmod 0644 "$rootfs/etc/passwd" "$rootfs/etc/group" "$rootfs/etc/slop/sloplog.conf"
+chmod 0600 "$rootfs/etc/shadow"
+if [ -d "$rootfs/home/alice" ]; then
+    chmod 0755 "$rootfs/home/alice"
+    chmod 0644 "$rootfs/home/alice/.profile" 2>/dev/null || true
+    if ! command -v mkfifo >/dev/null 2>&1; then
+        echo "make-stage6-root-image: missing tool: mkfifo" >&2
+        exit 2
+    fi
+    mkfifo "$rootfs/home/alice/userdemo.fifo"
+    chmod 0600 "$rootfs/home/alice/userdemo.fifo"
+fi
+chmod 0644 "$rootfs/etc/slop/services/available/"*.conf
+
+find "$rootfs" -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
+IMAGE_SIZE=${IMAGE_SIZE:-256M} scripts/make-disk-image.sh --tree "$rootfs" "$image" \
+    "$rootfs.image-work"
+rm -rf "$rootfs.image-work"
+
+echo "make-stage6-root-image: built $image (real Stage 6 root, ext4, virtio)"

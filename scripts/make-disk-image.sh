@@ -1,11 +1,17 @@
 #!/bin/sh
-# Build a small ext4 root image for the Stage 6 persistence probe.
+# Build an ext4 root image for Stage 6.
 #
-# Usage: make-disk-image.sh <disk-test-binary> <image> <rootfs-workdir>
+# Usage:
+#   make-disk-image.sh [--probe] <probe-binary> <image> <rootfs-workdir>
+#   make-disk-image.sh --tree <prepared-tree> <image> <rootfs-workdir>
 #
-# The image contains /init (the probe), an empty /persist and a real /dev/console
-# character device (5:1). The device node and the root-owned files are created inside
-# fakeroot, so the build does not need root; mke2fs copies that metadata into the image.
+# Probe mode is the Stage 6 #1 persistence test: the image contains /init (the probe),
+# an empty /persist and a real /dev/console (5:1). Tree mode copies a prepared root
+# tree (the real Stage 6 system image) and fixes ownership and modes: root owns the
+# filesystem, the test user home directories keep their UIDs/GIDs, and passwd is 4755.
+# The device node and ownership are created inside fakeroot, so the build needs no
+# root; mke2fs copies that metadata into the image. UUID, hash seed and mtimes are
+# fixed, so two builds are byte-identical (D-046).
 set -eu
 
 # A direct invocation must produce the same image as the Makefile target.
@@ -15,14 +21,24 @@ export SOURCE_DATE_EPOCH
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root" || exit 1
 
+mode=probe
+if [ "${1:-}" = "--tree" ]; then
+    mode=tree
+    shift
+fi
+if [ "${1:-}" = "--probe" ]; then
+    shift
+fi
 if [ $# -ne 3 ]; then
-    echo "usage: $0 BINARY IMAGE ROOTFS" >&2
+    echo "usage: $0 [--probe] BINARY IMAGE ROOTFS" >&2
+    echo "       $0 --tree TREE IMAGE ROOTFS" >&2
     exit 2
 fi
 
-binary=$1
+source_path=$1
 image=$2
 rootfs=$3
+image_size=${IMAGE_SIZE:-64M}
 
 case "$rootfs" in
     ""|"/"|"."|"..")
@@ -34,6 +50,7 @@ esac
 build_dir=$(realpath -m "$root/build")
 image_abs=$(realpath -m "$image")
 rootfs_abs=$(realpath -m "$rootfs")
+source_abs=$(realpath -m "$source_path")
 case "$image_abs" in
     "$build_dir"/?*) ;;
     *)
@@ -50,10 +67,18 @@ case "$rootfs_abs" in
 esac
 image=$image_abs
 rootfs=$rootfs_abs
+source_path=$source_abs
 
-if [ ! -f "$binary" ]; then
-    echo "make-disk-image: missing binary: $binary" >&2
-    exit 2
+if [ "$mode" = probe ]; then
+    if [ ! -f "$source_path" ]; then
+        echo "make-disk-image: missing binary: $source_path" >&2
+        exit 2
+    fi
+else
+    if [ ! -d "$source_path" ] || [ ! -f "$source_path/init" ]; then
+        echo "make-disk-image: tree needs an /init: $source_path" >&2
+        exit 2
+    fi
 fi
 
 for tool in mke2fs fakeroot truncate; do
@@ -64,26 +89,55 @@ for tool in mke2fs fakeroot truncate; do
 done
 
 rm -rf "$rootfs"
-mkdir -p "$rootfs/dev" "$rootfs/persist"
-cp "$binary" "$rootfs/init"
-chmod 0755 "$rootfs" "$rootfs/dev" "$rootfs/persist" "$rootfs/init"
-chmod 1777 "$rootfs/persist"
+mkdir -p "$rootfs"
+if [ "$mode" = probe ]; then
+    mkdir -p "$rootfs/dev" "$rootfs/persist"
+    cp "$source_path" "$rootfs/init"
+    chmod 0755 "$rootfs" "$rootfs/dev" "$rootfs/persist" "$rootfs/init"
+    chmod 1777 "$rootfs/persist"
+else
+    cp -a "$source_path"/. "$rootfs"/
+    chmod 0755 "$rootfs" "$rootfs/init"
+    if [ -e "$rootfs/bin/passwd" ]; then
+        chmod 4755 "$rootfs/bin/passwd"
+    fi
+    if [ -e "$rootfs/etc/shadow" ]; then
+        chmod 0600 "$rootfs/etc/shadow"
+    fi
+fi
+
+# Fixed mtimes and modes; ownership is applied inside fakeroot below.
+find "$rootfs" -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
 
 rm -f "$image"
-truncate -s 64M "$image"
+truncate -s "$image_size" "$image"
 
-# mke2fs must see a real character device at /dev/console and root-owned files.
-# fakeroot supplies that view without root privileges.
-E2FSPROGS_FAKE_TIME="${SOURCE_DATE_EPOCH:-0}" fakeroot sh -c '
+# mke2fs must see a real /dev/console and root-owned files. fakeroot supplies that
+# view without root privileges. The test overlay uses fixed UIDs 1000 (alice) and
+# 1001 (locked); a user created at boot gets its own home later.
+E2FSPROGS_FAKE_TIME="${SOURCE_DATE_EPOCH}" fakeroot sh -c '
     set -eu
     rootfs=$1
     image=$2
-    mknod "$rootfs/dev/console" c 5 1
+    mkdir -p "$rootfs/dev"
+    if [ ! -e "$rootfs/dev/console" ]; then
+        mknod "$rootfs/dev/console" c 5 1
+    fi
     chmod 600 "$rootfs/dev/console"
+    chown -R 0:0 "$rootfs"
+    if [ -d "$rootfs/home/alice" ]; then
+        chown -R 1000:1000 "$rootfs/home/alice"
+    fi
+    if [ -d "$rootfs/home/locked" ]; then
+        chown -R 1001:1001 "$rootfs/home/locked"
+    fi
+    if [ -e "$rootfs/bin/passwd" ]; then
+        chmod 4755 "$rootfs/bin/passwd"
+    fi
     mke2fs -q -F -t ext4 -b 4096 -I 256 -O ^has_journal \
         -U 11111111-2222-3333-4444-555555555555 \
         -E root_owner=0:0,hash_seed=11111111-2222-3333-4444-555555555555 \
         -d "$rootfs" "$image"
 ' sh "$rootfs" "$image"
 
-echo "make-disk-image: built $image (ext4, virtio, Stage 6 #1)"
+echo "make-disk-image: built $image (ext4, virtio, Stage 6, $mode mode)"

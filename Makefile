@@ -232,6 +232,15 @@ STAGE6_DISK_TEST_AUDIT := $(BUILD)/.audit-stage6-disk-test
 STAGE6_DISK_IMAGE := $(BUILD)/stage6-disk.img
 STAGE6_DISK_ROOTFS := $(BUILD)/rootfs-stage6-disk
 
+# Stage 6 #9: the real ext4 root image (login, two users, per-user service, journal).
+STAGE6_CONFIG := config/slop/services-stage6
+STAGE6_OVERLAY := config/slop/stage6-overlay
+STAGE6_JOURNAL_RECORD := $(BIN)/stage6-journal-record
+STAGE6_JOURNAL_RECORD_OBJ := $(OBJ)/tests/stage6/journal-record.o
+STAGE6_JOURNAL_RECORD_AUDIT := $(BUILD)/.audit-stage6-journal-record
+STAGE6_ROOT_IMAGE := $(BUILD)/stage6-root.img
+STAGE6_ROOT_TREE := $(BUILD)/rootfs-stage6
+
 # libc-test is one binary built from several test sources (tests/sloplibc/libc-test*.c).
 LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c \
                    tests/sloplibc/libc-test-ctype.c tests/sloplibc/libc-test-env.c \
@@ -327,6 +336,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
         run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-login run-tests \
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
+        stage6-journal-record stage6-root-image run-test-stage6-system \
         math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
@@ -593,6 +603,37 @@ stage6-disk-image: $(STAGE6_DISK_TEST_AUDIT) scripts/make-disk-image.sh
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
 	    scripts/make-disk-image.sh $(STAGE6_DISK_TEST) $(STAGE6_DISK_IMAGE) \
 	    $(STAGE6_DISK_ROOTFS)
+
+# ---------------------------------------------------------------------------
+# Stage 6 #9: real ext4 root image and two-boot system integration
+
+$(STAGE6_JOURNAL_RECORD): $(STAGE6_JOURNAL_RECORD_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-stage6-journal-record.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(STAGE6_JOURNAL_RECORD_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(STAGE6_JOURNAL_RECORD_AUDIT): $(STAGE6_JOURNAL_RECORD)
+	@$(BUILD_STEP) $(LOGS)/audit-stage6-journal-record.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(STAGE6_JOURNAL_RECORD).map \
+	    $(STAGE6_JOURNAL_RECORD)
+	@touch $@
+	@echo "stage6-journal-record: audited"
+
+stage6-journal-record: $(STAGE6_JOURNAL_RECORD_AUDIT)
+
+stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                   $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+                   $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUDIT) \
+                   $(STAGE6_JOURNAL_RECORD_AUDIT) scripts/make-stage6-root-image.sh \
+                   scripts/make-disk-image.sh \
+                   $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
+                   $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
+                   $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/stage6-root-image.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    scripts/make-stage6-root-image.sh $(BIN) $(STAGE6_CONFIG) \
+	    $(STAGE6_OVERLAY) $(STAGE6_ROOT_IMAGE) $(STAGE6_ROOT_TREE)
 
 # ---------------------------------------------------------------------------
 # sloplibc startup/syscall test (host and QEMU fixture)
@@ -1286,6 +1327,14 @@ run-test-stage6-disk: stage6-disk-image
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" IMAGE="$(STAGE6_DISK_IMAGE)" \
 	    TIMEOUT="$(TIMEOUT)" scripts/tests/disk-persistence-test.sh
 
+run-test-stage6-system: stage6-root-image
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-stage6-system: KERNEL is not set (make run-test-stage6-system KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
+	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/stage6-system-test.py
+
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:
 	@$(MAKE) --no-print-directory run-test
@@ -1299,6 +1348,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopsh
 	@$(MAKE) --no-print-directory run-test-login
 	@$(MAKE) --no-print-directory run-test-stage6-disk
+	@$(MAKE) --no-print-directory run-test-stage6-system
 
 # ---------------------------------------------------------------------------
 # Tests
