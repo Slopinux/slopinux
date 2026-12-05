@@ -156,8 +156,12 @@ by `,` that must all hold:
 
 A pre-release matches only a constraint that names a pre-release of the same release
 (`>=1.0.0-rc.1` matches `1.0.0-rc.2` but not `1.1.0-rc.1`; `>=2.0~rc1` matches
-`2.0~rc2`), so `spam install xyz` never picks a pre-release by accident. A constraint
-has at most 16 comparators and 128 characters.
+`2.0~rc2`), so `spam install xyz` never picks a pre-release by accident. A
+pre-release constraint should use the same style (SemVer `-` or generic `~`) as the
+package's versions: across styles the single order above decides, where a SemVer
+pre-release identifier that is not a number sorts above generic text, so
+`>=2.0.0-rc.1` does not match `2.0.0~rc2`. A constraint has at most 16 comparators and
+128 characters.
 
 ## Specification
 

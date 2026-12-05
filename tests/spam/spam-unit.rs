@@ -403,6 +403,7 @@ fn version_cases(c: &mut Checks) {
     }
     c.check(v("1.0.0+build.1").precedence(&v("1.0.0+build.2")) == Ordering::Equal, "version: build metadata ignored");
     c.check(v("1.0.0+a") < v("1.0.0+b"), "version: different spellings ordered by text");
+    c.check(v("2.0.0~rc2") < v("2.0.0-rc.1"), "version: SemVer pre-release text above generic text (#82)");
     c.check(v("1.0.0+a") != v("1.0.0"), "version: equality is by text");
     c.check(v("1.01").precedence(&v("1.1")) == Ordering::Equal, "version: generic leading zeros");
     c.check(v("1.2.3").is_semver() && !v("1.2").is_semver() && !v("01.2.3").is_semver(), "version: SemVer detection");
@@ -520,6 +521,11 @@ fn req_cases(c: &mut Checks) {
         (">=9.6p1", &["9.6p1", "9.6p2", "9.7"], &["9.6"]),
         ("2024", &["2024.1", "2024.10.2"], &["2023.12", "2025.1"]),
         ("1.2", &["1.2.3.4"], &["1.3.0.0"]),
+        // A pre-release constraint works in the style of the package's versions; across
+        // styles the single order decides, where SemVer pre-release text ranks above
+        // generic text, so 2.0.0~rc2 < 2.0.0-rc.1 (#82, D-067).
+        (">=2.0.0-rc.1", &["2.0.0-rc.2", "2.0.0"], &["2.0.0~rc2"]),
+        (">=2.0.0~rc1", &["2.0.0~rc2", "2.0.0-rc.1", "2.0.0"], &["2.0.0~beta1"]),
     ];
     for (text, yes, no) in cases {
         let Some(r) = req(text) else {
