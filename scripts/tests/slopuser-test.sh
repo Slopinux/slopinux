@@ -318,7 +318,7 @@ expect_ok test "$(stat -c %a "$ETC/.slopuser.lock")" = 600
 
 # slopuser check: one line per problem as FILE:LINE: REASON, status 0 only when every
 # lookup can read all three files (D-NEW-C2).
-CHECK_OUT=$BUILD/test/slopuser/check.out
+CHECK_OUT=$SCRATCH/check.out
 if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
     fail "check rejected a valid database: $(cat "$CHECK_OUT")"
 fi
@@ -355,7 +355,7 @@ fi
 if ! grep -q '^slopuser: check: 2 problem(s) found$' "$CHECK_OUT"; then
     fail "check did not summarise the problems: $(cat "$CHECK_OUT")"
 fi
-WRITE_OUT=$BUILD/test/slopuser/write.out
+WRITE_OUT=$SCRATCH/write.out
 if "$BIN" --root "$ETC" add newbie 4100 4100 >"$WRITE_OUT" 2>&1; then
     fail "add wrote a database with a malformed passwd line"
 fi

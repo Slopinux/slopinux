@@ -188,21 +188,21 @@ fi
 # "No such file or directory" (POSIX not-found leaves errno alone, D-NEW-C3).
 reset_database
 if printf 'new\nnew\n' | "$BIN" --root "$ETC" --uid 0 --euid 0 ghost \
-        >"$BUILD/test/passwd/ghost.out" 2>&1; then
+        >"$SCRATCH/ghost.out" 2>&1; then
     fail "passwd for a missing user was accepted"
 fi
-cat "$BUILD/test/passwd/ghost.out" >>"$log"
-if ! grep -q '^passwd: the user ghost does not exist$' "$BUILD/test/passwd/ghost.out"; then
-    fail "a missing user was not reported as not existing: $(cat "$BUILD/test/passwd/ghost.out")"
+cat "$SCRATCH/ghost.out" >>"$log"
+if ! grep -q '^passwd: the user ghost does not exist$' "$SCRATCH/ghost.out"; then
+    fail "a missing user was not reported as not existing: $(cat "$SCRATCH/ghost.out")"
 fi
 if "$BIN" --root "$ETC" --uid 4242 --euid 0 </dev/null \
-        >"$BUILD/test/passwd/nouid.out" 2>&1; then
+        >"$SCRATCH/nouid.out" 2>&1; then
     fail "passwd for a uid without an account was accepted"
 fi
-cat "$BUILD/test/passwd/nouid.out" >>"$log"
+cat "$SCRATCH/nouid.out" >>"$log"
 if ! grep -q '^passwd: the account for uid 4242 does not exist$' \
-        "$BUILD/test/passwd/nouid.out"; then
-    fail "a uid without an account was not reported as such: $(cat "$BUILD/test/passwd/nouid.out")"
+        "$SCRATCH/nouid.out"; then
+    fail "a uid without an account was not reported as such: $(cat "$SCRATCH/nouid.out")"
 fi
 
 # A malformed line anywhere fails the lookup closed.
