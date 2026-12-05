@@ -16,7 +16,12 @@ if not BUILD.is_absolute():
     BUILD = ROOT / BUILD
 KERNEL = os.environ.get("KERNEL", "")
 INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "login-initramfs.cpio"))
-TIMEOUT = float(os.environ.get("TIMEOUT", "180"))
+# Deadlines (D-NEW-E2): TIMEOUT bounds the whole boot; LOGIN_TIMEOUT bounds one PBKDF2
+# step (a password check or change), FAILED_LOGIN_TIMEOUT a refused login including
+# its fixed 2 s delay. Empty values mean the default.
+TIMEOUT = float(os.environ.get("TIMEOUT") or "180")
+LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT") or "25")
+FAILED_LOGIN_TIMEOUT = float(os.environ.get("FAILED_LOGIN_TIMEOUT") or "25")
 LABEL = os.environ.get("LABEL", "console login on ttyS0 (make run-login)")
 PROMPT = b"login (ttyS0): "
 SHELL_PROMPT = b"slopsh$ "
@@ -26,6 +31,12 @@ LOG = BUILD / "logs" / f"login-console-{STAMP}.log"
 
 checks = 0
 failures = 0
+# Seconds from sending a password line to the result, per operation (D-NEW-E2).
+timings = []
+console_output = b""
+# The shipped PBKDF2 cost (D-045): every stored hash must carry it.
+SHIPPED_HASH_PREFIX = b"$pbkdf2-sha256$600000$"
+ALICE_FIXTURE_SALT = b"101112131415161718191a1b1c1d1e1f"
 
 
 def check(name, condition):
@@ -95,15 +106,21 @@ class Console:
         self.process.stdin.flush()
 
 
-def login(console, user, password):
-    """Type a login and return (failure, elapsed) or (None, elapsed) on success."""
+def login(console, user, password, timing=None):
+    """Type a login and return (failure, elapsed) or (None, elapsed) on success.
+
+    With `timing`, the time from sending the password to the result is recorded."""
     start = time.monotonic()
     console.type(user + b"\n")
     if not console.wait_for(b"Password: ", 20):
         return False, time.monotonic() - start
     time.sleep(0.1)
+    sent = time.monotonic()
     console.type(password + b"\n")
-    found = console.wait_for_any([b"Login incorrect\r\n", SHELL_PROMPT], 30)
+    found = console.wait_for_any([b"Login incorrect\r\n", SHELL_PROMPT],
+                                 max(LOGIN_TIMEOUT, FAILED_LOGIN_TIMEOUT))
+    if found is not None and timing is not None:
+        timings.append((timing, time.monotonic() - sent))
     if found == b"Login incorrect\r\n":
         if not console.wait_for(PROMPT, 15):
             return False, time.monotonic() - start
@@ -111,6 +128,31 @@ def login(console, user, password):
     if found == SHELL_PROMPT:
         return None, time.monotonic() - start
     return False, time.monotonic() - start
+
+
+def shadow_hashes(console):
+    """Print /etc/shadow (as root) and return {name: hash field}, or None."""
+    start = len(console.output)
+    console.type(b"cat /etc/shadow; printf '%s-%s\\n' shadow end\n")
+    if not console.wait_for(b"shadow-end\r\n", 15):
+        return None
+    hashes = {}
+    for line in console.output[start:console.seen].split(b"\r\n"):
+        fields = line.split(b":")
+        if len(fields) == 9 and b"pbkdf2" in fields[1]:
+            hashes[fields[0]] = fields[1]
+    return hashes
+
+
+def accelerator(output):
+    """The accelerator line run-qemu.sh printed before starting QEMU."""
+    marker = b"run: accelerator: "
+    index = output.find(marker)
+    if index < 0:
+        return "unknown (no accelerator line from run-qemu.sh)"
+    end = output.find(b"\n", index)
+    line = output[index + len(marker):end if end >= 0 else len(output)]
+    return line.decode("ascii", "replace").strip()
 
 
 def run(make):
@@ -135,14 +177,16 @@ def run(make):
             return 1
 
         # Unknown user: failure message, no echo, two-second delay, prompt returns.
-        failed, elapsed = login(console, b"nosuchuser", b"not-a-password")
+        failed, elapsed = login(console, b"nosuchuser", b"not-a-password",
+                                "failed login (unknown user)")
         check("an unknown user is refused", failed is True)
         check("an unknown user takes at least two seconds to fail", elapsed >= 1.8)
         check("the password is not echoed",
               b"not-a-password" not in console.output)
 
         # Wrong password for a real account.
-        failed, elapsed = login(console, b"alice", b"wrong-password")
+        failed, elapsed = login(console, b"alice", b"wrong-password",
+                                "failed login (wrong password)")
         check("a wrong password is refused", failed is True)
         check("a wrong password takes at least two seconds to fail", elapsed >= 1.8)
 
@@ -151,7 +195,7 @@ def run(make):
         check("a locked account is refused", failed is True)
 
         # Successful login: uid/gid, passwd-backed names, environment and tty.
-        failed, _ = login(console, b"alice", b"secret")
+        failed, _ = login(console, b"alice", b"secret", "successful login")
         check("the correct password starts the user's shell", failed is None)
         if failed is not None:
             return 1
@@ -181,23 +225,32 @@ def run(make):
         console.type(b"passwd\n")
         check("passwd asks for the old password",
               console.wait_for(b"Current password: "))
+        sent = time.monotonic()
         console.type(b"wrong-old\n")
-        check("a wrong old password is refused",
-              console.wait_for(b"authentication failure"))
+        refused = console.wait_for(b"authentication failure", FAILED_LOGIN_TIMEOUT)
+        if refused:
+            timings.append(("passwd wrong old password", time.monotonic() - sent))
+        check("a wrong old password is refused", refused)
         check("the shell survives the wrong old password",
               console.wait_for(SHELL_PROMPT))
         console.type(b"passwd\n")
         check("passwd asks again for the old password",
               console.wait_for(b"Current password: "))
+        sent = time.monotonic()
         console.type(b"secret\n")
-        check("passwd asks for the new password",
-              console.wait_for(b"New password: "))
+        asked = console.wait_for(b"New password: ", LOGIN_TIMEOUT)
+        if asked:
+            timings.append(("passwd old password check", time.monotonic() - sent))
+        check("passwd asks for the new password", asked)
         console.type(b"newsecret\n")
         check("passwd asks to retype the new password",
               console.wait_for(b"Retype new password: "))
+        sent = time.monotonic()
         console.type(b"newsecret\n")
-        check("passwd updates the password",
-              console.wait_for(b"password updated for alice"))
+        updated = console.wait_for(b"password updated for alice", LOGIN_TIMEOUT)
+        if updated:
+            timings.append(("passwd new hash and write", time.monotonic() - sent))
+        check("passwd updates the password", updated)
         check("the shell survives passwd", console.wait_for(SHELL_PROMPT))
 
         # logout ends the shell; getty restarts and the login prompt returns.
@@ -219,6 +272,16 @@ def run(make):
         check("root can log in", failed is None)
         if failed is not None:
             return 1
+        # The shipped iteration count: the fixtures and the hash passwd just wrote.
+        hashes = shadow_hashes(console) or {}
+        check("root can read /etc/shadow with root, alice and locked hashes",
+              set(hashes) == {b"root", b"alice", b"locked"})
+        check("every stored hash uses 600,000 PBKDF2 iterations",
+              bool(hashes) and all(h.lstrip(b"!").startswith(SHIPPED_HASH_PREFIX)
+                                   for h in hashes.values()))
+        check("alice's hash is the one passwd wrote, not the fixture",
+              ALICE_FIXTURE_SALT not in hashes.get(b"alice", ALICE_FIXTURE_SALT))
+        check("the shell survives reading /etc/shadow", console.wait_for(SHELL_PROMPT))
         console.type(b"sloplog -u login -n 20\n")
         check("the journal records the unknown user",
               console.wait_for(b"unknown user for 'nosuchuser'", 10))
@@ -255,6 +318,8 @@ def run(make):
             pass
         LOG.parent.mkdir(parents=True, exist_ok=True)
         LOG.write_bytes(console.output)
+        global console_output
+        console_output = console.output
     return 0 if failures == 0 else 1
 
 
@@ -273,10 +338,15 @@ def main():
         f"kernel: {KERNEL}\n"
         f"kernel version: {kernel_version}\n"
         f"initramfs: {INITRAMFS}\n"
+        f"accelerator: {accelerator(console_output)}\n"
+        f"timeouts: boot {TIMEOUT:g}s, login step {LOGIN_TIMEOUT:g}s, "
+        f"failed login {FAILED_LOGIN_TIMEOUT:g}s\n"
+        + "".join(f"timing {name}: {seconds:.2f}s\n" for name, seconds in timings) +
         "checks: login prompt, unknown user, wrong password and two-second delay, "
         "locked account, correct login environment and passwd-backed id/whoami, "
         "terminal, setuid passwd and cross-user refusal, password change, logout, "
-        "old/new password, root login, failure journal, poweroff\n"
+        "old/new password, root login, 600,000-iteration hashes in /etc/shadow, "
+        "failure journal, poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"
         f"log: {LOG}\n")
     if result == 0:

@@ -16,7 +16,8 @@ if not BUILD.is_absolute():
     BUILD = ROOT / BUILD
 KERNEL = os.environ.get("KERNEL", "")
 INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "slopsh-initramfs.cpio"))
-TIMEOUT = float(os.environ.get("TIMEOUT", "120"))
+# The whole boot's deadline; an empty value means the default (D-NEW-E2).
+TIMEOUT = float(os.environ.get("TIMEOUT") or "120")
 PROMPT = b"slopsh$ "
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
 REPORT = BUILD / "reports" / f"slopsh-console-{STAMP}.txt"
@@ -24,6 +25,7 @@ LOG = BUILD / "logs" / f"slopsh-console-{STAMP}.log"
 
 checks = 0
 failures = 0
+console_output = b""
 
 
 def check(name, condition):
@@ -237,7 +239,20 @@ def run(make):
             pass
         LOG.parent.mkdir(parents=True, exist_ok=True)
         LOG.write_bytes(console.output)
+        global console_output
+        console_output = console.output
     return 0 if failures == 0 else 1
+
+
+def accelerator(output):
+    """The accelerator line run-qemu.sh printed before starting QEMU."""
+    marker = b"run: accelerator: "
+    index = output.find(marker)
+    if index < 0:
+        return "unknown (no accelerator line from run-qemu.sh)"
+    end = output.find(b"\n", index)
+    line = output[index + len(marker):end if end >= 0 else len(output)]
+    return line.decode("ascii", "replace").strip()
 
 
 def main():
@@ -255,6 +270,8 @@ def main():
         f"kernel: {KERNEL}\n"
         f"kernel version: {kernel_version}\n"
         f"initramfs: {INITRAMFS}\n"
+        f"accelerator: {accelerator(console_output)}\n"
+        f"timeout: {TIMEOUT:g}s\n"
         "checks: prompt, typed and multiline commands, history recall, redirected pipeline, "
         "glob, function with here-document, Ctrl-C at the prompt and on a foreground job, "
         "INT trap, background job stopped by terminal input and fg, "
