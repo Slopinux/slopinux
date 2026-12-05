@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -55,12 +56,12 @@ static int child_status(pid_t pid)
 
 static void test_current_identity(void)
 {
-    uid_t ruid;
-    uid_t euid;
-    uid_t suid;
-    gid_t rgid;
-    gid_t egid;
-    gid_t sgid;
+    uid_t ruid = (uid_t)-1;
+    uid_t euid = (uid_t)-1;
+    uid_t suid = (uid_t)-1;
+    gid_t rgid = (gid_t)-1;
+    gid_t egid = (gid_t)-1;
+    gid_t sgid = (gid_t)-1;
 
     expect(geteuid() == getuid(), "identity: effective uid starts as real uid");
     expect(getegid() == getgid(), "identity: effective gid starts as real gid");
@@ -92,20 +93,20 @@ static void test_current_identity(void)
 
 static void test_groups(void)
 {
-    gid_t groups[64];
+    gid_t groups[256];
     int count;
 
     count = getgroups(0, NULL);
     expect(count >= 0, "identity: getgroups size query succeeds");
     if (count > 0) {
-        expect(count <= (int)(sizeof groups / sizeof groups[0]),
-               "identity: group count fits the test buffer");
-        expect(getgroups((int)(sizeof groups / sizeof groups[0]), groups) == count,
-               "identity: getgroups returns the same count");
-        errno = 0;
-        expect(getgroups(count - 1, groups) == -1,
-               "identity: a too-small group buffer fails");
-        expect(errno == EINVAL, "identity: a too-small group buffer sets EINVAL");
+        if (count <= (int)(sizeof groups / sizeof groups[0])) {
+            expect(getgroups((int)(sizeof groups / sizeof groups[0]), groups) == count,
+                   "identity: getgroups returns the same count");
+            errno = 0;
+            expect(getgroups(count - 1, groups) == -1,
+                   "identity: a too-small group buffer fails");
+            expect(errno == EINVAL, "identity: a too-small group buffer sets EINVAL");
+        }
     }
 }
 
@@ -131,7 +132,8 @@ static void test_credential_children(void)
             _exit(4);
         _exit(0);
     }
-    expect(child_status(pid) == 0, "identity: setuid child follows the privilege rules");
+    if (pid > 0)
+        expect(child_status(pid) == 0, "identity: setuid child follows the privilege rules");
 
     pid = fork();
     expect(pid >= 0, "identity: fork for setgroups test");
@@ -153,7 +155,7 @@ static void test_credential_children(void)
         }
         _exit(0);
     }
-    {
+    if (pid > 0) {
         int rc = child_status(pid);
         if (rc != 0)
             fprintf(stderr, "identity: setgroups child exit %d\n", rc);
@@ -161,20 +163,146 @@ static void test_credential_children(void)
     }
 
     pid = fork();
-    expect(pid >= 0, "identity: fork for initgroups test");
+    expect(pid >= 0, "identity: fork for setgid family test");
     if (pid == 0) {
-        errno = 0;
         if (geteuid() == 0) {
-            if (initgroups("root", 0) != 0)
-                _exit(21);
-            if (getgroups(0, NULL) < 1)
-                _exit(22);
-        } else if (initgroups("root", 0) != -1 || errno != EPERM) {
-            _exit(3);
+            if (setgid(65534) != 0 || getgid() != 65534 || getegid() != 65534)
+                _exit(1);
+            if (setgid(0) != 0 || getgid() != 0 || getegid() != 0)
+                _exit(2);
+            if (setresgid(65534, 65534, 65534) != 0)
+                _exit(3);
+            {
+                gid_t r, e, s;
+
+                if (getresgid(&r, &e, &s) != 0 ||
+                    r != 65534 || e != 65534 || s != 65534)
+                    _exit(4);
+            }
+            if (setresgid(0, 0, 0) != 0 ||
+                getgid() != 0 || getegid() != 0)
+                _exit(5);
+        } else {
+            errno = 0;
+            if (setgid(0) != -1 || errno != EPERM)
+                _exit(6);
+            errno = 0;
+            if (setresgid(0, 0, 0) != -1 || errno != EPERM)
+                _exit(7);
         }
         _exit(0);
     }
-    {
+    if (pid > 0) {
+        int rc = child_status(pid);
+        if (rc != 0)
+            fprintf(stderr, "identity: setgid family child exit %d\n", rc);
+        expect(rc == 0, "identity: setgid family follows the privilege rules");
+    }
+
+    pid = fork();
+    expect(pid >= 0, "identity: fork for seteuid/setreuid test");
+    if (pid == 0) {
+        if (geteuid() == 0) {
+            if (seteuid(65534) != 0 || geteuid() != 65534)
+                _exit(1);
+            if (seteuid(0) != 0 || geteuid() != 0)
+                _exit(2);
+            if (setreuid(65534, 65534) != 0 ||
+                getuid() != 65534 || geteuid() != 65534)
+                _exit(3);
+            errno = 0;
+            if (setreuid(0, 0) != -1 || errno != EPERM)
+                _exit(4);
+            if (setresuid(65534, 65534, 65534) != 0)
+                _exit(5);
+            {
+                uid_t r, e, s;
+
+                if (getresuid(&r, &e, &s) != 0 ||
+                    r != 65534 || e != 65534 || s != 65534)
+                    _exit(6);
+            }
+            errno = 0;
+            if (setresuid(0, 0, 0) != -1 || errno != EPERM)
+                _exit(7);
+        } else {
+            errno = 0;
+            if (seteuid(0) != -1 || errno != EPERM)
+                _exit(8);
+            errno = 0;
+            if (setreuid(0, 0) != -1 || errno != EPERM)
+                _exit(9);
+            errno = 0;
+            if (setresuid(0, 0, 0) != -1 || errno != EPERM)
+                _exit(10);
+        }
+        _exit(0);
+    }
+    if (pid > 0) {
+        int rc = child_status(pid);
+        if (rc != 0)
+            fprintf(stderr, "identity: uid family child exit %d\n", rc);
+        expect(rc == 0, "identity: uid family follows the privilege rules");
+    }
+
+    pid = fork();
+    expect(pid >= 0, "identity: fork for initgroups test");
+    if (pid == 0) {
+        gid_t list[8];
+        int count;
+
+        errno = 0;
+        if (geteuid() == 0) {
+            if (access("/etc/group", F_OK) == 0) {
+                if (initgroups("root", 0) != 0)
+                    _exit(21);
+                if (getgroups(0, NULL) < 1)
+                    _exit(22);
+            } else if (initgroups("root", 0) != -1 || errno != ENOENT) {
+                _exit(23);
+            }
+        } else if (initgroups("root", 0) != -1 || errno != EPERM) {
+            _exit(24);
+        }
+
+        /* The path-taking variant is checked and does not depend on /etc/group. */
+        if (write_text(GROUP_FILE,
+                       "users:x:100:alice\nbase:x:200:\n") != 0)
+            _exit(31);
+        if (geteuid() == 0) {
+            count = slop_getgrouplist_checked_file(GROUP_FILE, "alice", 1000, list, 8);
+            if (count != 2)
+                _exit(32);
+            if (slop_initgroups_file(GROUP_FILE, "alice", 1000) != 0)
+                _exit(33);
+            if (getgroups(0, NULL) != 2)
+                _exit(34);
+        } else {
+            errno = 0;
+            if (slop_getgrouplist_checked_file(GROUP_FILE, "alice", 1000, list, 8) != -1 ||
+                errno != EPERM)
+                _exit(35);
+        }
+        errno = 0;
+        if (slop_initgroups_file("slop-identity-missing", "alice", 1000) != -1 ||
+            errno != ENOENT)
+            _exit(36);
+        (void)chmod(GROUP_FILE, 0666);
+        errno = 0;
+        if (slop_initgroups_file(GROUP_FILE, "alice", 1000) != -1 || errno != EPERM)
+            _exit(37);
+        (void)chmod(GROUP_FILE, 0600);
+        (void)unlink("slop-identity-link");
+        if (link(GROUP_FILE, "slop-identity-link") != 0)
+            _exit(38);
+        errno = 0;
+        if (slop_initgroups_file(GROUP_FILE, "alice", 1000) != -1 || errno != EPERM)
+            _exit(39);
+        (void)unlink("slop-identity-link");
+        (void)unlink(GROUP_FILE);
+        _exit(0);
+    }
+    if (pid > 0) {
         int rc = child_status(pid);
         if (rc != 0)
             fprintf(stderr, "identity: initgroups child exit %d\n", rc);
@@ -278,7 +406,10 @@ static void test_grouplist_limit(void)
 static void test_terminal_helpers(void)
 {
     struct winsize ws;
+    pid_t pid;
     int pipefd[2];
+
+    memset(&ws, 0, sizeof ws);
 
     {
         int rc = pipe(pipefd);
@@ -303,6 +434,53 @@ static void test_terminal_helpers(void)
 
     expect(close(pipefd[0]) == 0, "identity: close the read end");
     expect(close(pipefd[1]) == 0, "identity: close the write end");
+
+    /* A real PTY exercises isatty, TIOCGWINSZ and TIOCSCTTY. The QEMU initramfs has
+     * no devpts, so this is host-only. */
+    if (!libc_test_is_init) {
+        int master;
+        int unlock = 0;
+        unsigned int number = 0;
+
+        master = open("/dev/ptmx", O_RDWR | O_NOCTTY | O_CLOEXEC);
+        if (master >= 0) {
+            if (ioctl(master, TIOCSPTLCK, &unlock) == 0 &&
+                ioctl(master, TIOCGPTN, &number) == 0) {
+                char path[64];
+                int slave;
+
+                snprintf(path, sizeof path, "/dev/pts/%u", number);
+                slave = open(path, O_RDWR | O_NOCTTY | O_CLOEXEC);
+                if (slave >= 0) {
+                    struct winsize size;
+
+                    memset(&size, 0, sizeof size);
+                    expect(isatty(slave) == 1, "identity: a PTY is a terminal");
+                    expect(ioctl(slave, TIOCGWINSZ, &size) == 0,
+                           "identity: TIOCGWINSZ succeeds on a PTY");
+                    size.ws_row = 24;
+                    size.ws_col = 80;
+                    expect(ioctl(slave, TIOCSWINSZ, &size) == 0,
+                           "identity: TIOCSWINSZ succeeds on a PTY");
+
+                    pid = fork();
+                    expect(pid >= 0, "identity: fork for TIOCSCTTY");
+                    if (pid == 0) {
+                        if (setsid() < 0)
+                            _exit(1);
+                        if (ioctl(slave, TIOCSCTTY, NULL) != 0)
+                            _exit(2);
+                        _exit(0);
+                    }
+                    if (pid > 0)
+                        expect(child_status(pid) == 0,
+                               "identity: TIOCSCTTY succeeds after setsid");
+                    expect(close(slave) == 0, "identity: close the PTY slave");
+                }
+            }
+            expect(close(master) == 0, "identity: close the PTY master");
+        }
+    }
 }
 
 void test_identity(void)

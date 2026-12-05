@@ -1630,22 +1630,26 @@ one and mark the old one `Superseded by D-NNN`.
   on.
 - **Choices:**
   - One file is at most 1 MiB, one line at most 4 KiB, one group entry at most 256
-    members, and `initgroups` will accept at most 256 groups. Exceeding a bound fails
-    with `E2BIG` (file/groups) or `EOVERFLOW` (line).
+    members, and `initgroups` will accept at most 256 groups. A file over 1 MiB or a
+    group list over its capacity fails with `E2BIG`; a line over 4 KiB fails with
+    `EOVERFLOW`; a 257th member is a malformed entry and fails with `EINVAL`.
   - Every line must have exactly the expected field count. Names are 1–256 bytes of
     letters, digits, `.`, `_` or `-`, not starting with `.` or `-` and not `.`/`..`.
     UIDs/GIDs are 0..4294967294 (the reserved `(uid_t)-1` is rejected). Home and shell
     fields are empty or absolute, without control bytes or `..` components. Shadow day
     fields are empty or `-1`, or 0..2147483647.
   - A malformed entry anywhere in a file fails the whole lookup with `EINVAL`; it is
-    never skipped. A missing file or entry is `ENOENT`. The loader follows a symlink
-    but requires the opened file to be regular, so a FIFO or device cannot block it.
+    never skipped. A missing file or entry is `ENOENT`. The loader opens with
+    `O_NONBLOCK`, follows a symlink, and requires the opened file to be regular, so a
+    FIFO or device cannot block it.
   - `passwd`, `group` and `shadow` each have their own static buffer: a lookup in one
     database does not invalidate a result from another. The next lookup in the same
     database does. The process is single-threaded (D-013). A lookup name may point into
     any of these buffers; the lookup copies the name before replacing its buffer.
-  - Privileged callers (`slopuser`, `login`, `passwd`) must still check ownership, mode
-    and hard-link count of the opened file; the parser checks type, not trust.
+  - Privileged callers (`slopuser`, `login`, `passwd`, `initgroups`) must still check
+    ownership, mode and hard-link count of the opened file; the parser checks type, not
+    trust. `initgroups` opens `/etc/group` with that check and propagates a missing or
+    untrusted database as ENOENT/EPERM instead of falling back to the base gid.
 - **Why:** a bounded, fail-closed parser cannot be turned into an out-of-bounds read or
   a silent identity change by a malformed database. Separate buffers match the natural
   `getpwnam` then `getspnam` flow and POSIX expectations, while the documented
@@ -2146,3 +2150,22 @@ one and mark the old one `Superseded by D-NNN`.
   #1 probe. The base image SHA-256 was
   `ada88c976a487664989325787667c9715f43cad5aeb5c81431911a52e768b191`; a rebuild produced
   the same hash. `make analyze` PASS in `make check` (149 sources).
+
+## D-055 — The first ioctl wrapper takes a pointer argument
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #2b).
+- **Problem:** login needs `TIOCSCTTY` and the shell needs `TIOCGWINSZ`; sloplibc had no
+  general `ioctl` wrapper. POSIX `ioctl` is variadic and accepts either a pointer or a
+  scalar in its third argument.
+- **Choice:** declare `int ioctl(int fd, unsigned long request, void *arg)`. Every caller
+  passes a pointer, `NULL` for `TIOCSCTTY` (whose value is not needed), or a cast for
+  `TIOCSWINSZ`. Constants and `struct winsize` are defined in `sys/ioctl.h`.
+- **Why:** a fixed pointer parameter is type-checked and avoids reading a variadic
+  argument as the wrong width. Slopinux has no caller that needs a non-zero scalar
+  request argument today.
+- **Consequences:** this is not a full POSIX `ioctl`; a future scalar request needs a
+  separate helper or a new decision. The wrapper's third argument is always a pointer.
+
+  **Integration note (2026-12-05, #9):** this entry was originally written as D-048 on
+  the #2b branch; it is D-055 here because D-048 is the console-login decision. The text
+  is unchanged.

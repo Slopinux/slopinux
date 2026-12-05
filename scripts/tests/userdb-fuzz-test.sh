@@ -1,6 +1,7 @@
 #!/bin/sh
 # Stage 6 #2c: feed a generated identity-database corpus to the libc parsers in the
-# UBSan-trap and debug-allocator builds. A crash, trap or timeout fails.
+# default, UBSan-trap and debug-allocator builds. A crash, trap, timeout or a run that
+# does not parse every file fails.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -24,7 +25,7 @@ report="$REPORTS/userdb-fuzz-$stamp.txt"
 log="$LOGS/userdb-fuzz-$stamp.log"
 failures=0
 
-mkdir -p "$REPORTS" "$LOGS" || exit 1
+mkdir -p "$REPORTS" "$LOGS" "$BUILD/test" || exit 1
 : >"$log"
 
 fail() {
@@ -34,25 +35,37 @@ fail() {
 }
 
 rm -rf "$CORPUS" || exit 1
-if ! "$PYTHON" -I tests/sloplibc/gen/gen-userdb-fuzz.py "$CORPUS" "$COUNT" "$SEED" \
+# shellcheck disable=SC2086
+if ! $PYTHON -I tests/sloplibc/gen/gen-userdb-fuzz.py "$CORPUS" "$COUNT" "$SEED" \
         >>"$log" 2>&1; then
     fail "corpus generation failed; log: $log"
 fi
 
 for bin in "$BUILD/bin/libc-test-debug" "$BUILD/bin/libc-test-ubsan" \
            "$BUILD/bin/libc-test"; do
+    tag=$(basename "$bin")
+    run_log="$LOGS/userdb-fuzz-$tag-$stamp.log"
     if [ ! -x "$bin" ]; then
         fail "missing binary: $bin"
         continue
     fi
     start=$(date +%s)
-    if timeout "$TIMEOUT" "$bin" slop-userdb-fuzz "$CORPUS" >/dev/null 2>>"$log"; then
+    # Disable core dumps and use build/ as the working directory so a crash cannot leave
+    # a core file in the repository root.
+    if (ulimit -c 0; cd "$BUILD/test" &&
+        timeout "$TIMEOUT" "$bin" slop-userdb-fuzz "$CORPUS" >/dev/null 2>"$run_log")
+    then
         elapsed=$(( $(date +%s) - start ))
-        echo "userdb-fuzz: PASS $(basename "$bin") ($COUNT cases, ${elapsed}s)" >>"$log"
+        if ! grep -q "userdb-fuzz: parsed $COUNT files" "$run_log"; then
+            fail "$tag did not report $COUNT parsed files; log: $run_log"
+        else
+            echo "userdb-fuzz: PASS $tag ($COUNT cases, ${elapsed}s)" >>"$log"
+        fi
     else
         status=$?
-        fail "$(basename "$bin") exited $status (timeout ${TIMEOUT}s); log: $log"
+        fail "$tag exited $status (timeout ${TIMEOUT}s); log: $run_log"
     fi
+    cat "$run_log" >>"$log" 2>/dev/null || true
 done
 
 if [ "$failures" -eq 0 ]; then

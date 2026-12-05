@@ -48,7 +48,7 @@ int getresgid(gid_t *rgid, gid_t *egid, gid_t *sgid);
 int getgroups(int size, gid_t list[]);
 int setgroups(size_t size, const gid_t list[]);
 
-/* 1 if fd is a terminal, 0 with errno ENOTTY otherwise. */
+/* 1 if fd is a terminal, 0 otherwise with errno from the terminal query. */
 int isatty(int fd);
 int rmdir(const char *path);
 int symlink(const char *target, const char *linkpath);
