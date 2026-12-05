@@ -1855,3 +1855,28 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** a freeze attack (withholding newer indexes) is not detected. One
   repository cannot override another's package of the same name and version; the
   first repository in `repos.conf` wins.
+
+## D-065 — HTTP repositories before the Stage 9 merge
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 8 #6).
+- **Problem:** the owner put network fetch in Stage 8 (D-060). Host names need the
+  Stage 9 DNS resolver and the IPv4 socket helpers, which are on the unmerged Stage 9
+  branch (PR #67). Merging that branch into this one would put two large unreviewed
+  stages in one PR.
+- **Options considered:** wait for the Stage 9 merge; merge the Stage 9 branch here;
+  implement HTTP now for numeric IPv4 hosts with the sockets this branch already has.
+- **Choice:** numeric IPv4 hosts now. The client uses `socket`, `connect`, `send`,
+  `recv` and `poll` from sloplibc and defines the 16-byte IPv4 socket address locally as
+  byte arrays (no byte-order helpers needed). A non-blocking connect is completed by a
+  second `connect` (0 or `EISCONN`), since `getsockopt(SO_ERROR)` arrives with Stage 9;
+  `EISCONN` was added to sloplibc. Host names are refused with a message naming this
+  decision.
+- **Security:** plain HTTP is acceptable only because every byte is authenticated
+  afterwards (index signature, package size and SHA-256, the package signature, and the
+  manifest matching the index; D-064). The client is outbound only; no listener is
+  added. The response parser is strict, bounded (16 KiB of headers, body limited by
+  the index, 10 s idle timeout) and fuzzed on its own.
+- **Consequences:** when Stage 9 is merged, host names should go through its resolver
+  and the local address struct should be replaced by Stage 9's `netinet/in.h`; the QEMU
+  test of an `http://` repository (criterion 6) needs the guest network that Stage 9
+  brings up, so that part of #7 waits for the merge as well.

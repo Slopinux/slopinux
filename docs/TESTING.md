@@ -122,7 +122,8 @@ dependency order),
   form, key-file modes, FIFOs) is checked with its message; plus the version table.
   Report in `build/reports/sloppkg-*.txt`.
 - `make sloppkg-fuzz` (part of `make check`) — `tests/sloppkg/gen-fuzz.py` makes 10,000
-  mutated manifests, 2,000 repository index texts and 500 whole packages (seed `0x5108`; packages signed with the test
+  mutated manifests, 2,000 repository index texts, 10,000 HTTP responses (fed to the
+  response parser in 1–64-byte pieces) and 500 whole packages (seed `0x5108`; packages signed with the test
   key so the parser behind the signature is reached), fed to the UBSan-trap reader
   harness with 2 s per input and 90 s overall. Report in `build/reports/sloppkg-fuzz-*.txt`.
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs

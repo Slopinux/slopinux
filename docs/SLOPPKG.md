@@ -314,4 +314,24 @@ and replay protection). Stored indexes are kept in `/var/lib/slop/pkg/repos/NAME
    A failure in one stops the run; the packages before it stay installed, each in a
    consistent state.
 
-## 9. HTTP (Stage 8 #6, planned)
+## 9. HTTP (Stage 8 #6)
+
+`http://HOST[:PORT]/PATH` repositories are fetched with `GET PATH/NAME HTTP/1.1`,
+`Host`, `Connection: close` and `Accept-Encoding: identity`. Plain HTTP gives no secrecy
+and no authenticity: everything fetched is checked by the index signature and the size
+and SHA-256 from the index (§8), so a tampered response is refused exactly as from
+`file://`.
+
+- `HOST` is a numeric IPv4 address until the Stage 9 resolver is merged (D-065); `PORT`
+  is 1–65535 (default 80).
+- The response must be `HTTP/1.0` or `HTTP/1.1` with status 200. The status line and
+  headers together are at most 16 KiB and 100 headers; header names are tokens and
+  values have no control bytes.
+- The body is delimited by `Content-Length` (one, decimal), by `Transfer-Encoding:
+  chunked` (the only transfer coding accepted; chunk sizes at most 15 hex digits,
+  extensions ignored, trailers bounded), or by the connection closing. A response with
+  both `Content-Length` and chunked is refused.
+- The body may not exceed the limit the caller gives: the size from the index for a
+  package, 8 MiB plus the header for an index. A body that ends early is refused.
+- A server that sends nothing for 10 s, while connecting, sending or receiving, is given
+  up.
