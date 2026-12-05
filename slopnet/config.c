@@ -6,6 +6,8 @@
  *   address = ADDR/LEN          (static, repeatable, IPv4 or IPv6)
  *   gateway = ADDR              (static, at most one per address family)
  *   nameserver = ADDR           (repeatable; at most 3 in all files)
+ * The syntax and limits are those of sloplibc's shared parser (slopconfig.h, D-049);
+ * slopnet adds the keys above, the root-ownership check and a refusal of symlinks.
  * `lo` is always brought up. Every file is read and checked before anything changes.
  * Nameservers, if any, replace /etc/resolv.conf. `-n` prints the plan instead.
  */
@@ -14,6 +16,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <net/if.h>
+#include <slopconfig.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,8 +32,7 @@
 #define MAX_IFACES 8
 #define MAX_ADDRS 8
 #define MAX_NAMESERVERS 3
-#define MAX_LINE 256
-#define MAX_FILE 8192
+#define MAX_FILE SLOP_CONFIG_MAX_FILE
 
 struct iface_conf {
     char name[IF_NAMESIZE];
@@ -51,56 +53,42 @@ struct net_conf {
     struct slop_addr ns[MAX_NAMESERVERS];
 };
 
-static char *trim(char *s)
-{
-    char *end;
+struct parse_state {
+    struct net_conf *conf;
+    struct iface_conf *ifc;
+};
 
-    while (*s == ' ' || *s == '\t')
-        s++;
-    end = s + strlen(s);
-    while (end > s && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r'))
-        *--end = '\0';
-    return s;
-}
-
-static int parse_line(struct net_conf *conf, struct iface_conf *ifc, const char *path,
-                      int lineno, char *line)
+/* slop_config callback for one `key = value` entry: 0 to go on, 1 after an error. */
+static int parse_entry(void *context, const struct slop_config_entry *entry)
 {
-    char *eq;
-    char *key;
-    char *value;
+    struct parse_state *state = context;
+    struct net_conf *conf = state->conf;
+    struct iface_conf *ifc = state->ifc;
+    const char *path = entry->path;
+    size_t lineno = entry->line;
+    const char *key = entry->key;
+    const char *value = entry->value;
     struct slop_addr addr;
     int prefix;
 
-    line = trim(line);
-    if (*line == '\0' || *line == '#')
-        return 0;
-    eq = strchr(line, '=');
-    if (eq == NULL) {
-        net_error("%s:%d: expected key = value", path, lineno);
-        return -1;
-    }
-    *eq = '\0';
-    key = trim(line);
-    value = trim(eq + 1);
     if (strcmp(key, "method") == 0) {
         if (strcmp(value, "static") == 0) {
             ifc->dhcp = 0;
         } else if (strcmp(value, "dhcp") == 0) {
             ifc->dhcp = 1;
         } else {
-            net_error("%s:%d: method must be static or dhcp", path, lineno);
-            return -1;
+            net_error("%s:%zu: method must be static or dhcp", path, lineno);
+            return 1;
         }
     } else if (strcmp(key, "address") == 0) {
         if (net_parse_prefix(value, &addr, &prefix) < 0 || prefix < 0 ||
             strcmp(value, "default") == 0) {
-            net_error("%s:%d: %s: expected ADDRESS/LENGTH", path, lineno, value);
-            return -1;
+            net_error("%s:%zu: %s: expected ADDRESS/LENGTH", path, lineno, value);
+            return 1;
         }
         if (ifc->naddrs == MAX_ADDRS) {
-            net_error("%s:%d: more than %d addresses", path, lineno, MAX_ADDRS);
-            return -1;
+            net_error("%s:%zu: more than %d addresses", path, lineno, MAX_ADDRS);
+            return 1;
         }
         ifc->addr[ifc->naddrs] = addr;
         ifc->prefix[ifc->naddrs++] = prefix;
@@ -108,14 +96,14 @@ static int parse_line(struct net_conf *conf, struct iface_conf *ifc, const char 
         int *have;
 
         if (net_parse_addr(value, &addr) < 0) {
-            net_error("%s:%d: %s: not an address", path, lineno, value);
-            return -1;
+            net_error("%s:%zu: %s: not an address", path, lineno, value);
+            return 1;
         }
         have = addr.family == AF_INET ? &ifc->have_gw4 : &ifc->have_gw6;
         if (*have) {
-            net_error("%s:%d: a second %s gateway", path, lineno,
+            net_error("%s:%zu: a second %s gateway", path, lineno,
                       addr.family == AF_INET ? "IPv4" : "IPv6");
-            return -1;
+            return 1;
         }
         *have = 1;
         if (addr.family == AF_INET)
@@ -124,22 +112,23 @@ static int parse_line(struct net_conf *conf, struct iface_conf *ifc, const char 
             ifc->gw6 = addr;
     } else if (strcmp(key, "nameserver") == 0) {
         if (net_parse_addr(value, &addr) < 0) {
-            net_error("%s:%d: %s: not an address", path, lineno, value);
-            return -1;
+            net_error("%s:%zu: %s: not an address", path, lineno, value);
+            return 1;
         }
         if (conf->nns == MAX_NAMESERVERS) {
-            net_error("%s:%d: more than %d nameservers", path, lineno, MAX_NAMESERVERS);
-            return -1;
+            net_error("%s:%zu: more than %d nameservers", path, lineno, MAX_NAMESERVERS);
+            return 1;
         }
         conf->ns[conf->nns++] = addr;
     } else {
-        net_error("%s:%d: unknown key '%s'", path, lineno, key);
-        return -1;
+        net_error("%s:%zu: unknown key '%s'", path, lineno, key);
+        return 1;
     }
     return 0;
 }
 
-/* Read a whole small file, refusing an untrusted one when running as root. */
+/* Read a whole file of at most size - 1 bytes, refusing an untrusted one when
+ * running as root: its length or -1. NUL bytes are left to the parser. */
 static int read_file(const char *path, char *buf, size_t size)
 {
     struct stat st;
@@ -180,23 +169,17 @@ static int read_file(const char *path, char *buf, size_t size)
         }
     }
     (void)close(fd);
-    if (memchr(buf, '\0', len) != NULL) {
-        net_error("%s: contains a NUL byte", path);
-        return -1;
-    }
-    buf[len] = '\0';
-    return 0;
+    return (int)len;
 }
 
 static int load_file(struct net_conf *conf, const char *dir, const char *file)
 {
-    static char data[MAX_FILE];
+    static char data[MAX_FILE + 1];
     char path[512];
-    struct iface_conf *ifc;
+    char error[600];
+    struct parse_state state;
     size_t stem = strlen(file) - 5; /* without ".conf" */
-    char *line;
-    char *next;
-    int lineno = 0;
+    int ret;
 
     if (stem == 0 || stem >= IF_NAMESIZE) {
         net_error("%s/%s: the file name must be IFACE.conf", dir, file);
@@ -210,24 +193,21 @@ static int load_file(struct net_conf *conf, const char *dir, const char *file)
         net_error("%s/%s: path too long", dir, file);
         return -1;
     }
-    if (read_file(path, data, sizeof data) < 0)
+    ret = read_file(path, data, sizeof data);
+    if (ret < 0)
         return -1;
-    ifc = &conf->iface[conf->nifaces++];
-    memset(ifc, 0, sizeof *ifc);
-    memcpy(ifc->name, file, stem);
-    for (line = data; line != NULL; line = next) {
-        next = strchr(line, '\n');
-        if (next != NULL)
-            *next++ = '\0';
-        lineno++;
-        if (strlen(line) > MAX_LINE) {
-            net_error("%s:%d: line longer than %d bytes", path, lineno, MAX_LINE);
-            return -1;
-        }
-        if (parse_line(conf, ifc, path, lineno, line) < 0)
-            return -1;
-    }
-    if (ifc->dhcp && (ifc->naddrs > 0 || ifc->have_gw4 || ifc->have_gw6)) {
+    state.conf = conf;
+    state.ifc = &conf->iface[conf->nifaces++];
+    memset(state.ifc, 0, sizeof *state.ifc);
+    memcpy(state.ifc->name, file, stem);
+    ret = slop_config_parse_buffer(path, data, (size_t)ret, parse_entry, &state, error,
+                                   sizeof error);
+    if (ret < 0)
+        net_error("%s", error);
+    if (ret != 0)
+        return -1;
+    if (state.ifc->dhcp && (state.ifc->naddrs > 0 || state.ifc->have_gw4 ||
+                            state.ifc->have_gw6)) {
         net_error("%s: method = dhcp takes no address or gateway", path);
         return -1;
     }

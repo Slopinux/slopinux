@@ -356,9 +356,10 @@ def test_up_plan():
         ("colour = blue\n", "unknown key", "an unknown key"),
         ("address 10.0.0.1/8\n", "expected key = value", "a line without '='"),
         ("method = dhcp\naddress = 10.0.0.1/8\n", "takes no address", "dhcp with an address"),
-        ("# " + "x" * 300 + "\n", "longer than 256", "an over-long line"),
+        ("method = " + "x" * 4100 + "\n", "longer than 4096", "a line over the shared limit"),
         (b"method = static\x00\n", "NUL byte", "a NUL byte"),
-        ("#" * 9000, "larger than", "an over-large file"),
+        ("# filler\n" * 7300, "larger than", "a file over the shared 65,535-byte limit"),
+        ("= dhcp\n", "empty key", "an empty key"),
     ]
     for text, message, what in bad_files:
         with tempfile.TemporaryDirectory() as tmp:
