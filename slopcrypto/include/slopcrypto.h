@@ -38,4 +38,8 @@ int slop_getrandom(void *buffer, size_t length);
 /* Constant-time comparison: 1 if equal, 0 otherwise. */
 int slop_constant_time_equal(const void *left, const void *right, size_t length);
 
+/* Overwrite `length` bytes with zeros through volatile stores, so a wipe of a dead
+ * secret (password, key, derived hash) is not removed by the optimiser. */
+void slop_wipe(void *buffer, size_t length);
+
 #endif

@@ -3,7 +3,10 @@
  *
  * SHA-256: FIPS 180-4 / NIST CAVP vectors.
  * HMAC-SHA256: RFC 4231 cases 1-4 and 6.
- * PBKDF2-HMAC-SHA256: NIST CAVP-style vectors (cross-checked with Python hashlib).
+ * PBKDF2-HMAC-SHA256: RFC 7914 section 11 (the official PBKDF2-HMAC-SHA256 vectors:
+ * P="passwd"/S="salt"/c=1 and P="Password"/S="NaCl"/c=80000, dkLen=64), plus further
+ * vectors computed with Python hashlib for c=2, c=4096, dkLen=40, embedded NUL bytes
+ * and an empty salt.
  */
 
 #include <errno.h>
@@ -120,10 +123,62 @@ static void test_hmac(void)
                  "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
 }
 
+static void check_bytes(const char *what, const unsigned char *got, size_t length,
+                        const char *expected_hex)
+{
+    unsigned char expected[64];
+
+    if (length > sizeof expected ||
+        from_hex(expected_hex, expected, sizeof expected) != length ||
+        memcmp(got, expected, length) != 0) {
+        fprintf(stderr, "slopcrypto-test: FAIL: %s\n", what);
+        failures++;
+    }
+}
+
+static void test_pbkdf2_rfc7914(void)
+{
+    unsigned char out[64];
+
+    if (slop_pbkdf2_sha256((const unsigned char *)"passwd", 6,
+                           (const unsigned char *)"salt", 4, 1, out, sizeof out) != 0)
+        memset(out, 0, sizeof out);
+    check_bytes("PBKDF2 RFC 7914 passwd/salt c=1", out, sizeof out,
+                "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+                "49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783");
+
+    if (slop_pbkdf2_sha256((const unsigned char *)"Password", 8,
+                           (const unsigned char *)"NaCl", 4, 80000, out,
+                           sizeof out) != 0)
+        memset(out, 0, sizeof out);
+    check_bytes("PBKDF2 RFC 7914 Password/NaCl c=80000", out, sizeof out,
+                "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56"
+                "a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d");
+}
+
+static void test_wipe(void)
+{
+    unsigned char secret[48];
+    size_t i;
+
+    memset(secret, 0xa5, sizeof secret);
+    slop_wipe(secret, sizeof secret);
+    for (i = 0; i < sizeof secret; i++) {
+        if (secret[i] != 0) {
+            fprintf(stderr, "slopcrypto-test: FAIL: wipe left byte %zu\n", i);
+            failures++;
+            break;
+        }
+    }
+    slop_wipe(NULL, 16);
+}
+
 static void test_pbkdf2(void)
 {
     unsigned char out[40];
     unsigned char salt[125];
+
+    test_pbkdf2_rfc7914();
 
     slop_pbkdf2_sha256((const unsigned char *)"password", 8,
                        (const unsigned char *)"salt", 4, 1, out, 32);
@@ -231,6 +286,7 @@ int main(void)
     test_sha256();
     test_hmac();
     test_pbkdf2();
+    test_wipe();
     test_random_and_compare();
     if (failures != 0) {
         fprintf(stderr, "slopcrypto-test: FAIL (%d problem(s))\n", failures);

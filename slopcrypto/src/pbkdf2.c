@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "../include/slopcrypto.h"
+#include "hmac.h"
 
 #define SHA256_SIZE 32U
 
@@ -18,6 +19,7 @@ int slop_pbkdf2_sha256(const unsigned char *password, size_t password_length,
     unsigned char u[SHA256_SIZE];
     unsigned char t[SHA256_SIZE];
     unsigned char block[128];
+    slop_hmac_sha256_key key;
     unsigned long block_index;
     size_t produced = 0;
 
@@ -33,6 +35,8 @@ int slop_pbkdf2_sha256(const unsigned char *password, size_t password_length,
         return -1;
     }
 
+    /* PRF = HMAC(password, .): the key schedule is the same for every round. */
+    slop_hmac_sha256_setkey(&key, password, password_length);
     for (block_index = 1; produced < out_length; block_index++) {
         unsigned long round;
         size_t take;
@@ -44,12 +48,12 @@ int slop_pbkdf2_sha256(const unsigned char *password, size_t password_length,
         block[salt_length + 2] = (unsigned char)(block_index >> 8);
         block[salt_length + 3] = (unsigned char)block_index;
 
-        slop_hmac_sha256(password, password_length, block, salt_length + 4U, u);
+        slop_hmac_sha256_mac(&key, block, salt_length + 4U, u);
         memcpy(t, u, sizeof t);
         for (round = 1; round < iterations; round++) {
             size_t i;
 
-            slop_hmac_sha256(password, password_length, u, sizeof u, u);
+            slop_hmac_sha256_mac(&key, u, sizeof u, u);
             for (i = 0; i < sizeof t; i++)
                 t[i] ^= u[i];
         }
@@ -60,5 +64,9 @@ int slop_pbkdf2_sha256(const unsigned char *password, size_t password_length,
         memcpy(out + produced, t, take);
         produced += take;
     }
+    slop_wipe(&key, sizeof key);
+    slop_wipe(u, sizeof u);
+    slop_wipe(t, sizeof t);
+    slop_wipe(block, sizeof block);
     return 0;
 }
