@@ -2512,7 +2512,8 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-064 — Stage 8 is SPAM, the whole specification, before Stage 7
 
-- **Date:** 2026-12-05 · **Status:** accepted (owner, 2026-12-05).
+- **Date:** 2026-12-05 · **Status:** accepted (owner, 2026-12-05; the Stage 8
+  acceptance criteria in ROADMAP.md were confirmed the same day).
 - **Problem:** ROADMAP.md had Stage 7 (bugs and known issues, D-032) before Stage 8,
   and Stage 8 was a one-paragraph `sloppkg` plan. The owners wrote a specification
   for the package manager, SPAM (Slop PAcker Manager), and want it built next. Parts
@@ -2532,10 +2533,10 @@ one and mark the old one `Superseded by D-NNN`.
     repository metadata, never from the transport. Repositories come in this order:
     local directory, plain HTTP, then HTTPS as the last item of the stage together
     with the compiler.
-  - A compiler on Slopinux is in the stage, last. Before that item starts the owners
-    decide between an original Slopinux compiler and a recorded exception to the
-    dependency rule for a third-party compiler installed as a package (VISION.md now
-    says self-hosting is not a goal).
+  - A compiler on Slopinux is in the stage, last. It is an **original Slopinux
+    compiler** (owner, 2026-12-05), not a third-party compiler installed as a package:
+    the dependency rule (AGENTS.md §3) is unchanged. Its scope and criteria are written
+    with the owners before that item starts.
   - SPAM's network repositories use the resolver and TCP connect that PR #67 (Stage 9
     networking) is asked to move into sloplibc (review of 2026-12-05).
 - **Why:** the owners want the package manager to set the direction for the rest of

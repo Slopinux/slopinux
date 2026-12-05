@@ -436,10 +436,9 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | planned |
 | 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | planned |
 | 13 | HTTPS: original TLS 1.3 client with certificate validation | planned |
-| 14 | A compiler on Slopinux (owners' decision on how, before it starts; D-064) | planned |
+| 14 | An original Slopinux compiler, so packages build from source on Slopinux (D-064) | planned |
 
-Proposed acceptance criteria (written 2026-12-05; to be confirmed with the owners
-before work item 1 is merged, per the rule at the top of this file):
+Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 
 1. `make` builds `build/bin/spam`, a static binary that passes the ELF audit with the
    Rust rules of D-065; two clean builds are byte-identical; `make analyze` (including
@@ -482,7 +481,9 @@ before work item 1 is merged, per the rule at the top of this file):
     vectors of each primitive it uses, connects to a test server on the host with a
     test certificate authority, and rejects a wrong host name, an expired or
     untrusted certificate and a downgrade.
-12. The compiler item's criteria are written when the owners decide how it is done.
+12. The compiler is original Slopinux code (D-064). Its measurable criteria (language
+    subset, assembler and linker, what it must compile) are written with the owners
+    before work item 14 starts.
 13. `make check` and `make run-tests` pass, including every earlier suite, and the
     evidence is recorded in STATUS.md.
 

@@ -68,15 +68,14 @@ one or more PRs; the order is the planned order.
 | 11 | Phase 6 — build system: recipes, source download and checksums, patches, isolated builds, build cache, binary package generation, cross-compilation | §7, §8 |
 | 12 | Phase 7 — advanced: transactions, history and rollback, lockfiles, project environments, export and import, `doctor`, `outdated`, `clean`, groups and metapackages, completion | §4.3, §10, §14 |
 | 13 | HTTPS: an original TLS 1.3 client with certificate validation | §12 |
-| 14 | A compiler on Slopinux, so packages can be built from source on Slopinux itself | §8 |
+| 14 | An original Slopinux compiler, so packages can be built from source on Slopinux itself | §8 |
 
 Database writes are atomic from item 5 on (write a new file, `fsync`, `rename`):
 item 12 adds history and rollback; it does not make an unsafe database safe later.
 
-Items 13 and 14 are the last of the stage. Item 14 needs an owners' decision before it
-starts: Slopinux's dependency rule (AGENTS.md §3, VISION.md) forbids third-party
-runtime software in the image, so the choice is between an original Slopinux compiler
-and a recorded exception for a third-party compiler installed as a package.
+Items 13 and 14 are the last of the stage. The compiler is original Slopinux code
+(D-064), so the dependency rule (AGENTS.md §3) stays as it is; its scope (language
+subset, assembler, linker) is agreed with the owners before item 14 starts.
 
 ## Specification
 

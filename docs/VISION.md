@@ -22,9 +22,9 @@ and honest about what works.
 
 **Long-term**
 - Bootable ISO and an installer; running on real x86_64 hardware.
-- A compiler on Slopinux, so packages can be built from source on Slopinux itself, is
-  the last item of Stage 8 (D-064); how it is done is still the owners' decision.
-  Until then the compiler is a build-time tool.
+- An original Slopinux compiler, so packages can be built from source on Slopinux
+  itself, is the last item of Stage 8 (D-064). Until then the compiler is a build-time
+  tool.
 
 ## Non-negotiable requirements
 

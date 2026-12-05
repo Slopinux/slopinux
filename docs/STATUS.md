@@ -565,10 +565,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
 
 1. Stage 8 — SPAM (D-064, [SPAM.md](SPAM.md)), work items #1–#14 in ROADMAP.md, starting
    with #1 (Rust in the build, D-065) and #2 (SHA-512 and Ed25519 in slopcrypto, D-066).
-   The proposed Stage 8 acceptance criteria need the owners' confirmation before #1 is
-   merged. #10 (HTTP repositories) needs the sloplibc resolver and TCP connect requested
-   in the review of PR #67 (2026-12-05). #14 needs the owners' decision on how a
-   compiler comes to Slopinux.
+   The Stage 8 acceptance criteria were confirmed by the owner on 2026-12-05. #10 (HTTP repositories) needs the sloplibc resolver and TCP connect requested
+   in the review of PR #67 (2026-12-05). #14 is an original Slopinux
+   compiler (D-064); its scope is agreed with the owners before it starts.
 2. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
    collects the Slopbox issues (`wc` options,
    `printf` exit status on write errors, `cat` buffering on a terminal), the low-severity
