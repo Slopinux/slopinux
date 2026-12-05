@@ -35,6 +35,13 @@ After the PR #67 review (D-074), name resolution and a TCP connect with a time l
 a re-entrant sloplibc API (`slopresolv.h`) that `slopnet` and Stage 8's `spam` share, and
 they are tested as an ordinary user. The owners declare a stage complete (D-063); these
 results come from the emulated setup of D-070; see the Stage 9 checklist.
+**CI (D-085):** `.github/workflows/ci.yml` runs `make check` and `make run-tests` on
+every PR and push to `main` in an Arch container pinned to the Arch Linux Archive
+snapshot 2026/12/05. Its provisioning steps were dry-run on 2026-12-05 in that image
+under Docker emulation on the arm64 Mac: every package at the DEPENDENCIES.md version,
+rustc and Clippy 1.96.0, `make -j6 all` (every binary audited) and `make check-env` OK.
+**Not yet run on a GitHub runner:** no `make check` or `make run-tests` result from CI
+exists yet; the first run's URL and result go here.
 **Builds:** `make check` PASS 2026-12-05 (environment, slophello, the libc test suite with
 the default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes now scanning every `*-ubsan` binary,
@@ -717,6 +724,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    dir-fsync limits, and a full independent review before `passwd` is called
    production-ready (D-048, D-059).
 4. Record a kernel config once a project-built kernel is approved (D-010).
-5. Stage 9 follow-ups: confirm `make check` and `make run-tests` on a native x86_64
+5. CI (D-085): record the first GitHub runner results; then the owners can make the
+   `make check` and `make run-tests` jobs required checks for merging (a repository
+   setting only they can change).
+6. Stage 9 follow-ups: confirm `make check` and `make run-tests` on a native x86_64
    host (D-070); port `scripts/dev-container/` to `main` so the emulated setup is
    reproducible; consider a network card for `make run`.

@@ -1,0 +1,120 @@
+# Continuous integration (D-085): `make check` and `make run-tests` on every pull request
+# and every push to main, on GitHub's x86_64 Linux runners.
+#
+# The build host is the one docs/DEPENDENCIES.md describes: an Arch Linux container
+# whose packages come from one fixed Arch Linux Archive snapshot, so a CI result names
+# exact tool versions and does not change when Arch updates. The tests run as an
+# ordinary user, as on a developer host; suites that need root or extra capabilities
+# report SKIP, exactly as they do locally.
+#
+# Changing a tool version means changing ARCH_SNAPSHOT (and RUST_VERSION in the
+# Makefile), then updating docs/DEPENDENCIES.md with the versions the new run prints.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Arch Linux Archive date: GCC 16.2.1, binutils 2.47, Python 3.14.10, QEMU 11.1.4,
+  # linux-zen 7.3.6-zen1-2 (docs/DEPENDENCIES.md).
+  ARCH_SNAPSHOT: "2026/12/05"
+  RUST_VERSION: "1.96.0"
+  LANG: C.UTF-8
+
+jobs:
+  test:
+    name: make ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [check, run-tests]
+    container:
+      image: archlinux:base-20261129.0.632636
+      # --init: a real PID 1 that reaps the orphans some suites create on purpose.
+      # /dev/kvm: QEMU uses it when the runner offers it (scripts/qemu-accel.sh).
+      options: --init --device /dev/kvm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Restore the package cache
+        uses: actions/cache@v6
+        with:
+          path: /var/cache/pacman/pkg
+          key: pacman-${{ env.ARCH_SNAPSHOT }}-v1
+
+      - name: Install the build host tools
+        run: |
+          set -euo pipefail
+          echo "Server = https://archive.archlinux.org/repos/${ARCH_SNAPSHOT}/\$repo/os/\$arch" \
+              > /etc/pacman.d/mirrorlist
+          # The image ships without a local signing key; the keyring hook needs one.
+          pacman-key --init
+          # -uu also downgrades: every package ends up at the snapshot's version.
+          pacman -Syy --noconfirm --needed archlinux-keyring
+          pacman -Suu --noconfirm --needed \
+              gcc binutils make python git cpio diffutils grep sed gawk findutils \
+              coreutils e2fsprogs fakeroot qemu-system-x86 qemu-system-x86-firmware \
+              linux-zen rustup
+          # linux-zen's mkinitcpio hook installs D-010's default kernel path.
+          test -f /boot/vmlinuz-linux-zen
+          pacman -Q gcc binutils python qemu-system-x86 linux-zen fakeroot rustup
+
+      - name: Restore the Rust toolchain
+        uses: actions/cache@v6
+        with:
+          path: /opt/rustup
+          key: rustup-${{ env.RUST_VERSION }}-v1
+
+      - name: Install Rust
+        run: |
+          set -euo pipefail
+          export RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
+          # make calls rustc and clippy-driver directly (D-065), not through rustup.
+          echo "/opt/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin" \
+              >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Create the test user
+        run: |
+          set -euo pipefail
+          useradd -m -U slop
+          chown -R slop:slop "$GITHUB_WORKSPACE"
+          if [ -c /dev/kvm ]; then chmod 666 /dev/kvm; echo "KVM available"; fi
+
+      - name: Build
+        run: runuser -u slop -- env HOME=/home/slop PATH="$PATH" make -j"$(nproc)" all
+
+      - name: make ${{ matrix.target }}
+        run: |
+          timeout=
+          if [ "${{ matrix.target }}" = run-tests ]; then timeout=TIMEOUT=300; fi
+          runuser -u slop -- env HOME=/home/slop PATH="$PATH" make ${{ matrix.target }} $timeout
+
+      - name: Upload reports and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}-reports
+          path: |
+            build/reports/
+            build/logs/
+          if-no-files-found: ignore
+          retention-days: 14
