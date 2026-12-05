@@ -466,6 +466,88 @@ if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
     fail "check still fails after the repair: $(cat "$CHECK_OUT")"
 fi
 
+# D-NEW-D2: the next locked edit removes exactly the temporary files an edit killed
+# earlier can leave (NAME.tmp.PID.16-hex-digits, regular files only); other names,
+# symlinks and directories stay. `check` reports them first.
+STALE="shadow.tmp.4242.0123456789abcdef passwd.tmp.1.fedcba9876543210 .slopuser.intent.tmp.77.00112233445566aa"
+KEPT="shadow.tmp.4242.0123456789ABCDEF shadow.tmp.x.0123456789abcdef group.tmp.12.0123456789abcdef0 group.tmp.5.0123456789abcdef passwd.tmp.6.0123456789abcdef"
+for name in $STALE shadow.tmp.4242.0123456789ABCDEF shadow.tmp.x.0123456789abcdef \
+        group.tmp.12.0123456789abcdef0; do
+    : >"$ETC/$name"
+done
+ln -s /nonexistent "$ETC/group.tmp.5.0123456789abcdef"
+mkdir "$ETC/passwd.tmp.6.0123456789abcdef"
+if "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+    fail "check passed with temporary files of an interrupted edit present"
+fi
+cat "$CHECK_OUT" >>"$log"
+for name in $STALE; do
+    if ! grep -qF "$ETC/$name: temporary file of an interrupted edit" "$CHECK_OUT"; then
+        fail "check did not report $name: $(cat "$CHECK_OUT")"
+    fi
+done
+if "$BIN" --root "$ETC" groupadd tempprobe 5200 >"$WRITE_OUT" 2>&1; then :; else
+    fail "an edit with stale temporary files present failed: $(cat "$WRITE_OUT")"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF 'slopuser: removed 3 stale temporary file(s)' "$WRITE_OUT"; then
+    fail "the edit did not report the removed files: $(cat "$WRITE_OUT")"
+fi
+for name in $STALE; do
+    if [ -e "$ETC/$name" ]; then
+        fail "the stale temporary file $name was not removed"
+    fi
+done
+for name in $KEPT; do
+    if [ ! -e "$ETC/$name" ] && [ ! -L "$ETC/$name" ]; then
+        fail "$name, which is not a stale temporary file, was removed"
+    fi
+done
+rm -f "$ETC/shadow.tmp.4242.0123456789ABCDEF" "$ETC/shadow.tmp.x.0123456789abcdef" \
+    "$ETC/group.tmp.12.0123456789abcdef0" "$ETC/group.tmp.5.0123456789abcdef"
+rmdir "$ETC/passwd.tmp.6.0123456789abcdef"
+if run groupdel tempprobe; then :; else fail "groupdel tempprobe"; fi
+
+# A SIGTERM between writing and renaming the new shadow file waits until the change is
+# complete; SIGKILL there leaves a temporary file that `slopuser repair` removes.
+snapshot_db
+printf 'termed\ntermed\n' |
+    SLOPUSER_TEST_TERM_AT=staged:shadow "$BIN" --root "$ETC" passwd root >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 143 ]; then
+    fail "a SIGTERM before the rename did not wait for the change (status $status)"
+fi
+if cmp -s "$SNAP/shadow" "$ETC/shadow"; then
+    fail "the change interrupted by SIGTERM was not completed"
+fi
+if find "$ETC" -name '*.tmp.*' | grep -q .; then
+    fail "a SIGTERM during the change left a temporary file"
+fi
+snapshot_db
+printf 'killed\nkilled\n' |
+    SLOPUSER_TEST_KILL_AT=staged:shadow "$BIN" --root "$ETC" passwd root >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 137 ]; then
+    fail "the test seam did not kill slopuser before the rename (status $status)"
+fi
+if ! db_unchanged; then
+    fail "a slopuser killed before the rename changed the database"
+fi
+if "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1; then :; else
+    fail "repair failed: $(cat "$WRITE_OUT")"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF 'slopuser: repair: removed 1 stale temporary file(s)' "$WRITE_OUT"; then
+    fail "repair did not report the removed file: $(cat "$WRITE_OUT")"
+fi
+if find "$ETC" -name '*.tmp.*' | grep -q .; then
+    fail "repair left a stale temporary file"
+fi
+if ! "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1 ||
+        ! grep -qF 'slopuser: repair: nothing to repair' "$WRITE_OUT"; then
+    fail "repair on a clean database did not report nothing to repair: $(cat "$WRITE_OUT")"
+fi
+
 # A read-only /etc must fail without leaving a partial entry.
 chmod 0555 "$ETC"
 if run add charlie; then

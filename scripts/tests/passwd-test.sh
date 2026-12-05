@@ -418,6 +418,42 @@ if [ "$status" -ne 1 ] || ! grep -q 'authentication failure' "$SCRATCH/delay.err
 fi
 reset_database
 
+# D-NEW-D2: a passwd killed between writing and renaming the new shadow file leaves its
+# temporary file; the next change removes it. A SIGTERM at the same point waits until
+# the change is complete and the lock released, so no temporary file is left.
+reset_database
+printf 'secret\nkilled\nkilled\n' |
+    SLOPUSER_TEST_KILL_AT=staged:shadow "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+        >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 137 ]; then
+    fail "the test seam did not kill passwd before the rename (status $status)"
+fi
+if [ "$(find "$ETC" -name 'shadow.tmp.*' | wc -l)" -ne 1 ]; then
+    fail "a passwd killed before the rename did not leave its temporary file"
+fi
+expect_password alice secret
+if ! printf 'secret\nafter\nafter\n' | run_user alice; then
+    fail "the change after a killed passwd failed"
+fi
+expect_password alice after
+if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "the next change did not remove the stale temporary shadow file"
+fi
+reset_database
+printf 'secret\ntermed\ntermed\n' |
+    SLOPUSER_TEST_TERM_AT=staged:shadow "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+        >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 143 ]; then
+    fail "a SIGTERM before the rename did not wait for the change (status $status)"
+fi
+expect_password alice termed
+if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "a SIGTERM during the change left a temporary shadow file"
+fi
+reset_database
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -428,7 +464,7 @@ fi
     echo "test: passwd on a scratch /etc (Stage 6 #5b)"
     echo "when: $stamp"
     echo "root: $ETC"
-    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay not cut short by a hangup"
+    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay not cut short by a hangup, stale temporary file removed by the next change, SIGTERM deferred until the change is complete"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

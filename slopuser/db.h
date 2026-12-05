@@ -22,10 +22,25 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
  * explained as "refusing to write an invalid database: FILE:LINE: REASON" and the
  * ETIMEDOUT of a lock that stayed busy names the lock. */
 const char *db_strerror(int error);
+/* What db_lock() repaired before returning. */
+struct db_recovery {
+    int completed;          /* an interrupted multi-file change was finished */
+    unsigned long removed;  /* stale temporary files removed */
+};
+
 /* Take the exclusive slopuser lock in `root`, waiting at most 10 seconds (ETIMEDOUT),
- * and defer the blockable termination and job-control signals until db_unlock(). */
-int db_lock(const char *root);
+ * defer the blockable termination and job-control signals until db_unlock(), and
+ * remove the temporary files an edit killed earlier left behind (D-NEW-D2).
+ * `recovery` may be NULL. */
+int db_lock(const char *root, struct db_recovery *recovery);
+/* A shared lock for a read-only check, so a running edit is not reported as an
+ * interrupted one. No lock file means no edit ever ran: 0 without a lock. */
+int db_lock_shared(const char *root);
 void db_unlock(void);
+/* Report the files an interrupted edit left in `root` (call with a lock held). Returns
+ * the number reported, or -1. */
+typedef void (*db_leftover_fn)(void *context, const char *path, const char *reason);
+long db_check_leftovers(const char *root, db_leftover_fn report, void *context);
 int db_etc_path(char *out, size_t size, const char *root, const char *name);
 
 int db_user_exists(const char *root, const char *name);

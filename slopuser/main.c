@@ -2,8 +2,8 @@
  * slopuser: account administration (Stage 6 #3).
  *
  * Root-only commands: add/del users, add/del groups, lock/unlock an account, set a
- * root-chosen password and check the databases. The test build additionally accepts
- * --root and is not root-only.
+ * root-chosen password, check the databases and repair what an interrupted edit left.
+ * The test build additionally accepts --root and is not root-only.
  */
 
 #include <errno.h>
@@ -31,7 +31,8 @@ static void usage(void)
             "       slopuser unlock NAME\n"
             "       slopuser groupadd NAME [GID]\n"
             "       slopuser groupdel NAME\n"
-            "       slopuser check\n");
+            "       slopuser check\n"
+            "       slopuser repair\n");
 }
 
 static void print_problem(void *context, const char *path, unsigned long line,
@@ -44,11 +45,26 @@ static void print_problem(void *context, const char *path, unsigned long line,
         (void)printf("%s: %s\n", path, reason);
 }
 
+static void print_leftover(void *context, const char *path, const char *reason)
+{
+    print_problem(context, path, 0, reason);
+}
+
+/* Tell the administrator what taking the lock repaired (D-NEW-D2). */
+static void report_recovery(const struct db_recovery *recovery, FILE *stream,
+                            const char *prefix)
+{
+    if (recovery->removed > 0)
+        (void)fprintf(stream, "%s: %sremoved %lu stale temporary file(s)\n", program,
+                      prefix, recovery->removed);
+}
+
 /*
  * Read passwd, group and shadow exactly as the libc lookups do and print one line per
  * problem ("FILE:LINE: REASON", or "FILE: REASON" for a file that cannot be used).
- * Exit status 0 means every lookup can read all three files (D-NEW-C2). It takes no
- * lock and writes nothing, so it also works on a read-only root.
+ * Exit status 0 means every lookup can read all three files (D-NEW-C2) and no edit was
+ * interrupted (D-NEW-D2). It takes only a shared lock, so it never reports a running
+ * edit, and writes nothing, so it also works on a read-only root.
  */
 static int command_check(const char *root, int argc)
 {
@@ -67,6 +83,11 @@ static int command_check(const char *root, int argc)
         usage();
         return 2;
     }
+    if (db_lock_shared(root) != 0) {
+        fprintf(stderr, "%s: cannot lock the database: %s\n", program,
+                db_strerror(errno));
+        return 1;
+    }
     for (i = 0; i < sizeof files / sizeof files[0]; i++) {
         char path[4096];
         long problems;
@@ -84,6 +105,18 @@ static int command_check(const char *root, int argc)
         }
         total += problems;
     }
+    {
+        long leftovers = db_check_leftovers(root, print_leftover, NULL);
+
+        if (leftovers < 0) {
+            fprintf(stderr, "%s: cannot look for interrupted edits in %s: %s\n",
+                    program, root, strerror(errno));
+            total++;
+        } else {
+            total += leftovers;
+        }
+    }
+    db_unlock();
     if (fflush(stdout) != 0) {
         fprintf(stderr, "%s: cannot write the report: %s\n", program,
                 strerror(errno));
@@ -190,6 +223,7 @@ static int command_del(const char *root, int argc, char **argv)
 static int command_passwd(const char *root, int argc, char **argv)
 {
     char hash[AUTH_HASH_MAX];
+    struct db_recovery recovery;
     int result = 1;
 
     if (argc != 2) {
@@ -204,11 +238,12 @@ static int command_passwd(const char *root, int argc, char **argv)
      * it is wiped on the way out (D-NEW-D1). */
     switch (auth_read_new_password(0, hash, sizeof hash)) {
     case AUTH_NEW_OK:
-        if (db_lock(root) != 0) {
+        if (db_lock(root, &recovery) != 0) {
             fprintf(stderr, "%s: cannot lock the database: %s\n", program,
                     db_strerror(errno));
             break;
         }
+        report_recovery(&recovery, stderr, "");
         if (db_set_shadow(root, argv[1], hash) != 0) {
             fprintf(stderr, "%s: cannot update %s: %s\n", program, argv[1],
                     db_strerror(errno));
@@ -297,6 +332,7 @@ int main(int argc, char **argv)
 {
     const char *root = "/etc";
     const char *command;
+    struct db_recovery recovery;
     int index = 1;
     int result;
 
@@ -331,11 +367,24 @@ int main(int argc, char **argv)
         return command_check(root, argc - index);
     if (strcmp(command, "passwd") == 0)
         return command_passwd(root, argc - index, argv + index);
-    if (db_lock(root) != 0) {
+    if (strcmp(command, "repair") == 0 && argc - index != 1) {
+        usage();
+        return 2;
+    }
+    if (db_lock(root, &recovery) != 0) {
         fprintf(stderr, "%s: cannot lock the database: %s\n", program,
                 db_strerror(errno));
         return 1;
     }
+    if (strcmp(command, "repair") == 0) {
+        /* Taking the lock did the repair; say what it was. */
+        db_unlock();
+        if (recovery.completed == 0 && recovery.removed == 0)
+            printf("%s: repair: nothing to repair\n", program);
+        report_recovery(&recovery, stdout, "repair: ");
+        return 0;
+    }
+    report_recovery(&recovery, stderr, "");
     if (strcmp(command, "add") == 0) {
         /* Shift the command line so the helpers see the command at argv[0]. */
         result = command_add(root, argc - index, argv + index);
