@@ -385,6 +385,39 @@ else
 fi
 reset_database
 
+# D-NEW-D2: a wrong old password fails only after the fixed two-second delay, and a
+# hangup during the check does not cut the delay short (the terminal's signals are
+# blocked; in the installed setuid passwd the caller cannot send any other).
+# The PBKDF2 check itself can take seconds under emulation, so the delay is measured
+# against a run that verifies the right old password and then stops at the next prompt.
+reset_database
+started=$(date +%s%N)
+printf 'secret\n' | run_user alice
+right=$((($(date +%s%N) - started) / 1000000))
+started=$(date +%s%N)
+printf 'wrong\n' | run_user alice
+wrong=$((($(date +%s%N) - started) / 1000000))
+echo "old password: right one checked in $right ms, wrong one refused after $wrong ms" >>"$log"
+if [ $((wrong - right)) -lt 1400 ]; then
+    fail "a wrong old password was refused after $wrong ms, a right one checked in $right ms: no 2 s delay"
+fi
+: >"$SCRATCH/delay.err"
+printf 'wrong\n' | "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+    >>"$log" 2>"$SCRATCH/delay.err" &
+guesser=$!
+if ! wait_for_text "$SCRATCH/delay.err" 'Current password: ' 10; then
+    fail "passwd did not prompt for the old password"
+fi
+sleep 0.3
+kill -HUP "$guesser" 2>/dev/null
+wait "$guesser"
+status=$?
+cat "$SCRATCH/delay.err" >>"$log"
+if [ "$status" -ne 1 ] || ! grep -q 'authentication failure' "$SCRATCH/delay.err"; then
+    fail "a hangup ended the wrong-password delay early (status $status)"
+fi
+reset_database
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -395,7 +428,7 @@ fi
     echo "test: passwd on a scratch /etc (Stage 6 #5b)"
     echo "when: $stamp"
     echo "root: $ETC"
-    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock"
+    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay not cut short by a hangup"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

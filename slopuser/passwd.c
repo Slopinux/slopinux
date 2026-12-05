@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "auth.h"
@@ -34,6 +35,9 @@
 #endif
 
 static const char *program = "passwd";
+
+/* Seconds to wait after a wrong old password before reporting it (D-NEW-D2). */
+#define WRONG_PASSWORD_DELAY 2
 
 #ifdef SLOPPASSWD_TEST
 static const char *root = "/etc";
@@ -147,6 +151,36 @@ static int shield(void)
     }
     shielded = 1;
     return 0;
+}
+
+/* Back to the state the setuid exec created: real uid the caller's, effective and
+ * saved uid 0, the caller's signal mask. Used before prompting again. */
+static int unshield(uid_t caller)
+{
+    if (!shielded)
+        return 0;
+#ifdef SLOPPASSWD_TEST
+    if (geteuid() == 0 && setresuid(caller, 0, 0) != 0)
+        return -1;
+#else
+    if (setresuid(caller, 0, 0) != 0)
+        return -1;
+#endif
+    if (sigprocmask(SIG_SETMASK, &unshielded_mask, NULL) != 0)
+        return -1;
+    shielded = 0;
+    return 0;
+}
+
+/* The fixed delay after a wrong old password, as login's after a failed login. */
+static void wrong_password_delay(void)
+{
+    struct timespec remaining;
+
+    remaining.tv_sec = WRONG_PASSWORD_DELAY;
+    remaining.tv_nsec = 0;
+    while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR)
+        ;
 }
 
 static void usage(void)
@@ -318,7 +352,7 @@ static int read_shadow_hash(const char *shadow_path, const char *name,
     return 0;
 }
 
-static int verify_old_password(const char *hash, const char *name)
+static int verify_old_password(const char *hash, const char *name, uid_t caller)
 {
     char password[AUTH_PASSWORD_MAX + 1];
     int status;
@@ -328,16 +362,34 @@ static int verify_old_password(const char *hash, const char *name)
         return -1;
     }
     status = auth_read_password(0, "Current password: ", password, sizeof password);
+    /*
+     * The shield goes up before the result is known and stays up through the delay,
+     * so the caller can neither end a wrong guess early to skip the delay nor stop
+     * this process (D-NEW-D2).
+     */
+    if (status == 0 && shield() != 0)
+        status = -2;
     if (status == 0)
         status = auth_verify_password(password, hash) == 1 ? 0 : 1;
     /* The old password ends here on every path (D-NEW-D1). */
     slop_wipe(password, sizeof password);
+    if (status == -2) {
+        (void)fprintf(stderr, "%s: cannot protect the password check: %s\n", program,
+                      strerror(errno));
+        return -1;
+    }
     if (status < 0) {
         (void)fprintf(stderr, "%s: cannot read the current password\n", program);
         return -1;
     }
     if (status > 0) {
+        wrong_password_delay();
         (void)fprintf(stderr, "%s: authentication failure\n", program);
+        return -1;
+    }
+    if (unshield(caller) != 0) {
+        (void)fprintf(stderr, "%s: cannot restore the caller's identity: %s\n",
+                      program, strerror(errno));
         return -1;
     }
     return 0;
@@ -538,7 +590,7 @@ int main(int argc, char **argv)
     if (check_account(passwd_path, names, uid) != 0 ||
         read_shadow_hash(shadow_path, names, stored, sizeof stored) != 0)
         goto done;
-    if (uid != 0 && verify_old_password(stored, names) != 0)
+    if (uid != 0 && verify_old_password(stored, names, caller_uid) != 0)
         goto done;
     if (new_password_hash(hash, sizeof hash) != 0)
         goto done;
