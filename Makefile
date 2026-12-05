@@ -203,7 +203,7 @@ SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
 SLOPINIT_OBJS := $(OBJ)/slopinit/main.o $(OBJ)/slopinit/util.o \
                  $(OBJ)/slopinit/service.o $(OBJ)/slopinit/supervise.o \
                  $(OBJ)/slopinit/logfwd.o $(OBJ)/slopinit/control.o \
-                 $(OBJ)/slopinit/reload.o
+                 $(OBJ)/slopinit/reload.o $(OBJ)/slopinit/rescue.o
 SLOPINIT       := $(BIN)/slopinit
 SLOPINIT_AUDIT := $(BUILD)/.audit-slopinit
 SLOPCTL        := $(BIN)/slopctl
@@ -469,6 +469,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
         stage6-journal-record stage6-crash-writer run-test-stage6-crash \
         stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
+        run-test-userdb-recovery \
         math-consts-check clean \
         rust-test rust-test-run rust-test-initramfs run-test-rust elf-audit-test \
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit
@@ -1918,6 +1919,17 @@ run-test-stage6-system: stage6-root-image
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    TIMEOUT="$(call qemu_timeout,150)" $(PYTHON) scripts/tests/stage6-system-test.py
 
+# The account databases on the real root (#61-#63): unsafe files refused by login and a
+# user = unit, a damaged passwd reported as FILE:LINE and repaired from a slop.rescue
+# boot (D-NEW-C1, D-NEW-C2). Five boots of a copy of the Stage 6 image.
+run-test-userdb-recovery: stage6-root-image
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-userdb-recovery: KERNEL is not set (make run-test-userdb-recovery KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
+	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/userdb-recovery-test.py
+
 run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	@if [ -z "$(KERNEL)" ]; then \
 	    echo "run-test-stage6-system-ubsan: KERNEL is not set (make run-test-stage6-system-ubsan KERNEL=...)" >&2; \
@@ -1953,6 +1965,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-stage6-disk
 	@$(MAKE) --no-print-directory run-test-stage6-system
 	@$(MAKE) --no-print-directory run-test-stage6-crash
+	@$(MAKE) --no-print-directory run-test-userdb-recovery
 	@$(MAKE) --no-print-directory run-test-rust
 	@$(MAKE) --no-print-directory run-test-spam-unit
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
