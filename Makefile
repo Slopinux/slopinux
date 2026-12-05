@@ -869,7 +869,10 @@ passwd: $(PASSWD_AUDIT)
 passwd-test: $(PASSWD_TEST_AUDIT)
 slopuser-auth-test: $(SLOPUSER_AUTH_TEST_AUDIT)
 
-slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT)
+# The wipe check (D-082) disassembles the tools that handle passwords.
+slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                        $(SLOPUSER_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
+                        $(SLOPUSER_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopuser-auth-test.sh
 
 passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)

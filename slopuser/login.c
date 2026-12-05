@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "auth.h"
+#include "slopcrypto.h"
 
 #define PASSWD_FILE "/etc/passwd"
 #define SHADOW_FILE "/etc/shadow"
@@ -218,7 +219,7 @@ int main(int argc, char **argv)
     const char *reason = NULL;
     struct passwd account;
     char name[AUTH_NAME_MAX + 1];
-    char password[AUTH_PASSWORD_MAX + 1];
+    int authenticated = 0;
     char home[4096];
     char shell[4096];
     char home_env[4200];
@@ -252,12 +253,23 @@ int main(int argc, char **argv)
             return 1;
         user = name;
     }
-    if (auth_read_password(0, "Password: ", password, sizeof password) != 0) {
-        (void)fputs("Login incorrect\n", stderr);
-        return 1;
+    {
+        char password[AUTH_PASSWORD_MAX + 1];
+        int read_status;
+
+        read_status = auth_read_password(0, "Password: ", password, sizeof password);
+        if (read_status == 0)
+            authenticated = authenticate(user, password, &account, &reason);
+        /* The plaintext ends here on every path: before the journal record, the
+         * failure delay and the shell (D-082). */
+        slop_wipe(password, sizeof password);
+        if (read_status != 0) {
+            (void)fputs("Login incorrect\n", stderr);
+            return 1;
+        }
     }
 
-    if (authenticate(user, password, &account, &reason) != 1) {
+    if (authenticated != 1) {
         (void)auth_journal_failure(valid_name(user) ? user : "(invalid)", reason);
         (void)fputs("Login incorrect\n", stderr);
         failure_delay();

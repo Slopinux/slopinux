@@ -17,8 +17,7 @@
 
 #include "auth.h"
 #include "db.h"
-
-#define MAX_PASSWORD AUTH_PASSWORD_MAX
+#include "slopcrypto.h"
 
 static const char *program = "slopuser";
 
@@ -188,9 +187,8 @@ static int command_del(const char *root, int argc, char **argv)
 
 static int command_passwd(const char *root, int argc, char **argv)
 {
-    char first[MAX_PASSWORD + 1];
-    char second[MAX_PASSWORD + 1];
-    char hash[256];
+    char hash[AUTH_HASH_MAX];
+    int result = 1;
 
     if (argc != 2) {
         usage();
@@ -200,27 +198,31 @@ static int command_passwd(const char *root, int argc, char **argv)
         fprintf(stderr, "%s: user %s does not exist\n", program, argv[1]);
         return 1;
     }
-    if (auth_read_password(0, "New password: ", first, sizeof first) != 0 ||
-        auth_read_password(0, "Retype new password: ", second, sizeof second)
-            != 0) {
-        fprintf(stderr, "%s: cannot read password\n", program);
-        return 1;
-    }
-    if (first[0] == '\0' || strcmp(first, second) != 0) {
+    /* The plaintext never leaves auth_read_new_password(); only the hash is kept, and
+     * it is wiped on the way out (D-082). */
+    switch (auth_read_new_password(0, hash, sizeof hash)) {
+    case AUTH_NEW_OK:
+        if (db_set_shadow(root, argv[1], hash) != 0) {
+            fprintf(stderr, "%s: cannot update %s: %s\n", program, argv[1],
+                    db_strerror(errno));
+            break;
+        }
+        printf("password updated for %s\n", argv[1]);
+        result = 0;
+        break;
+    case AUTH_NEW_EMPTY:
+    case AUTH_NEW_MISMATCH:
         fprintf(stderr, "%s: passwords do not match or are empty\n", program);
-        return 1;
-    }
-    if (auth_hash_password(first, hash, sizeof hash) != 0) {
+        break;
+    case AUTH_NEW_UNHASHED:
         fprintf(stderr, "%s: cannot hash password: %s\n", program, strerror(errno));
-        return 1;
+        break;
+    default:
+        fprintf(stderr, "%s: cannot read password\n", program);
+        break;
     }
-    if (db_set_shadow(root, argv[1], hash) != 0) {
-        fprintf(stderr, "%s: cannot update %s: %s\n", program, argv[1],
-                db_strerror(errno));
-        return 1;
-    }
-    printf("password updated for %s\n", argv[1]);
-    return 0;
+    slop_wipe(hash, sizeof hash);
+    return result;
 }
 
 static int command_lock(const char *root, int argc, char **argv, int lock)

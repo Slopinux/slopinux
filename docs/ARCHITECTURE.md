@@ -443,7 +443,10 @@ not compared: they contain the booting kernel's modules and are built only by
   command. The console `getty` unit (`console = interactive`) hands its controlling
   terminal to `/bin/getty`; `login` constructs the user environment from scratch and
   never execs the shell while still root. Neither getty nor login is setuid. Login and
-  `slopuser` never become setuid.
+  `slopuser` never become setuid. Passwords are read with `read(2)`, never through
+  stdio; `login`, `passwd` and `slopuser` wipe every plaintext copy, derived key and its
+  hex encoding with `slop_wipe` on every path, before a failure delay, a journal record
+  or the shell (D-082). The buffers are not `mlock`ed (images have no swap).
 - **Persistent root:** the Stage 6 #9 image keeps `/etc` and `/var` on ext4. The console
   runs `getty`/`login`; a command typed at the login prompt is treated as a user name and
   cannot reach a shell. Boot 1 is driven through a root login with the fixed test

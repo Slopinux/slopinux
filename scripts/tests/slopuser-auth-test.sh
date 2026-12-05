@@ -43,6 +43,62 @@ else
     fi
 fi
 
+# D-082: every function that holds a password, a derived key or its encoding must
+# still call slop_wipe in the linked binaries, regular and UBSan. A refactor that drops
+# the wipe from one of them fails here. "a|b" means: in a, or in b when the compiler
+# inlined a (a static helper) into b. The number is the minimum count of calls (or
+# tail-call jumps) to slop_wipe in that function.
+wipe_calls() {
+    awk -v f="<$2>:" '
+        $2 == f { inside = 1; found = 1; next }
+        inside && /^$/ { inside = 0 }
+        inside && /[[:space:]](call|jmp)[[:space:]].*<slop_wipe>/ { n++ }
+        END { if (!found) print "missing"; else print n + 0 }' "$1"
+}
+
+check_wipes() {
+    binary=$1
+    shift
+    dump=$BUILD/test/slopuser-auth/$(basename "$binary").objdump
+    if [ ! -x "$binary" ]; then
+        fail "missing $binary"
+        return
+    fi
+    if ! objdump -d --no-show-raw-insn "$binary" >"$dump" 2>>"$log"; then
+        fail "objdump cannot disassemble $binary"
+        return
+    fi
+    for spec in "$@"; do
+        names=${spec%:*}
+        minimum=${spec##*:}
+        count=missing
+        used=
+        for name in $(echo "$names" | tr '|' ' '); do
+            count=$(wipe_calls "$dump" "$name")
+            used=$name
+            [ "$count" != missing ] && break
+        done
+        echo "$(basename "$binary"): $used: $count slop_wipe call(s), need $minimum" >>"$log"
+        if [ "$count" = missing ]; then
+            fail "$(basename "$binary"): none of $names is in the binary"
+        elif [ "$count" -lt "$minimum" ]; then
+            fail "$(basename "$binary"): $used calls slop_wipe $count time(s), expected at least $minimum"
+        fi
+    done
+}
+
+mkdir -p "$BUILD/test/slopuser-auth" || exit 1
+AUTH_WIPES="auth_verify_password:3 auth_waste_time:1 auth_hash_password:5 auth_read_line:2 auth_read_new_password:3"
+for suffix in "" -ubsan; do
+    # shellcheck disable=SC2086
+    check_wipes "$BUILD/bin/login$suffix" $AUTH_WIPES "main:1"
+    # shellcheck disable=SC2086
+    check_wipes "$BUILD/bin/passwd$suffix" $AUTH_WIPES "verify_old_password|main:1" \
+        "main:1"
+    # shellcheck disable=SC2086
+    check_wipes "$BUILD/bin/slopuser$suffix" $AUTH_WIPES "command_passwd|main:1"
+done
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -53,7 +109,7 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, slop_wipe calls in login/passwd/slopuser (regular and UBSan)"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
