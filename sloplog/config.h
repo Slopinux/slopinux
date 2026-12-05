@@ -4,14 +4,15 @@
 #include <stddef.h>
 
 /*
- * /etc/slop/sloplog.conf (Stage 6 #7, D-048). This is a small temporary parser for
- * the journal daemon, not the shared Stage 6 #6 parser. Format: one `key = value`
- * per line, blank lines and lines whose first non-space byte is `#` ignored. Values
- * are decimal bytes/counts.
+ * /etc/slop/sloplog.conf (Stage 6 #7, D-053). The syntax and bounds come from the
+ * shared Stage 6 #6 parser (slopconfig.h, D-049): one `key = value` per line, blank
+ * lines and lines whose first non-space byte is `#` ignored, values are decimal
+ * bytes/counts. A missing file keeps the defaults. A malformed line or value is
+ * reported as file:line; an invalid value is ignored and a syntax error stops the
+ * file at that line after keeping the values parsed before it.
  *
  * Keys: max_file_size (8192..64 MiB), keep_files (1..64), rate (1..1000000
- * records/s per uid), burst (1..1000000). A missing file keeps the defaults. A
- * malformed line or value is reported as file:line and ignored.
+ * records/s per uid), burst (1..1000000).
  */
 
 #define SLOPLOG_DEFAULT_MAX_FILE_SIZE 1048576ULL

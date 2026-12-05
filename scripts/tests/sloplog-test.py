@@ -425,14 +425,14 @@ def main():
 
         # A malformed configuration is reported with file:line and ignored.
         logd = stop_logd(logd)
-        write_config("bogus line\nmax_file_size = 4096\nkeep_files = 2\n")
+        write_config("max_file_size = 4096\nbogus line\n")
         logd = start_logd()
         logd = stop_logd(logd)
         out, err = logd.communicate()
         text = err.decode(errors="replace")
-        check("a malformed config reports file:line",
-              "sloplog.conf:1:" in text, text[-500:])
         check("an out-of-range config value reports file:line",
+              "sloplog.conf:1:" in text, text[-500:])
+        check("a malformed config reports file:line",
               "sloplog.conf:2:" in text, text[-500:])
         check("an invalid config does not stop the daemon",
               logd.returncode in (0, -signal.SIGTERM),
