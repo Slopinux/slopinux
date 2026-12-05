@@ -1,7 +1,8 @@
 /*
  * slopinit: PID 1 (D-019). Mounts the kernel filesystems, opens the console, supervises
  * enabled service units, forwards their output to sloplogd and serves the control
- * socket. It never exits: shutdown ends in reboot(2).
+ * socket. It never exits: shutdown ends in reboot(2). With `slop.rescue` on the kernel
+ * command line it first runs a root shell on the console (rescue.c, D-077).
  */
 
 #include <errno.h>
@@ -23,6 +24,7 @@
 
 #include "control.h"
 #include "logfwd.h"
+#include "rescue.h"
 #include "service.h"
 #include "supervise.h"
 #include "util.h"
@@ -251,6 +253,17 @@ int main(int argc, char **argv)
         slop_log("slopinit: chdir / failed: errno %d\n", errno);
     setup_signals();
     logfwd_flush();
+
+    /* slop.rescue: a root shell before any unit or account database is read, to
+     * repair a broken /etc/passwd, /etc/group or /etc/shadow (D-077). A SIGTERM or
+     * SIGINT sent to PID 1 from that shell powers off or reboots without units. */
+    if (rescue_requested()) {
+        rescue_run();
+        handle_signals(&shutdown_request);
+        if (shutdown_request != 0)
+            shutdown_system(shutdown_request);
+        logfwd_flush();
+    }
 
     (void)service_load(&table, SERVICES_AVAILABLE, SERVICES_ENABLED);
     log_load_errors();
