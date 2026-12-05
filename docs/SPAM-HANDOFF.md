@@ -150,9 +150,9 @@ adds history and rollback, it does not make an unsafe database safe later.
   2026-12-05; small, good warm-ups before #4):
   - #79 (resolved): `slop_ed25519_sign` left its local `result` (public R and S)
     unwiped; it is now wiped with the other locals.
-  - #80: `2024.01.15-1` is rejected as `BadSemver` with a message about the
-    pre-release part, when the cause is the leading zero. Give a specific message,
-    add the example to SPAM.md and a `spam-unit` case.
+  - #80 (resolved): `2024.01.15-1` was rejected as `BadSemver` with a message about
+    the pre-release part, when the cause is the leading zero. `BadSemver` now carries
+    a `SemverFault` naming the cause; the example is in SPAM.md and in `spam-unit`.
   - #81: `2.4.1-1` (a Debian/RPM-style revision) is valid SemVer, so it is a
     pre-release that `spam install` never selects. Either document "no `-N`
     revisions" or add a revision field. **The second option changes the

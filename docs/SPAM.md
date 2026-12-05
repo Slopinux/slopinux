@@ -131,7 +131,12 @@ versions of a package can be compared and sorted consistently. A *pre-release* i
 SemVer version with a `-` part or a generic version with `~`. Text that starts like
 SemVer with a pre-release or build part (`1.0.0-...`, `1.0.0+...`) must be valid
 SemVer: `1.0.0-rc_1` or `1.0.0-01` is an error, never a generic version (which would
-sort after `1.0.0`). Versions with equal
+sort after `1.0.0`). This includes zero-padded calendar versions with a suffix:
+`2024.01.15` is a generic version, but `2024.01.15-1` is an error (leading zero in a
+SemVer number); write `2024.1.15-1`, or use a fourth part such as `2024.01.15.1`. The
+error names the cause: a leading zero in one of the three numbers, a leading zero in a
+numeric pre-release identifier, a number beyond 64 bits, or a pre-release or build
+identifier with a character other than a letter, digit or `-`. Versions with equal
 precedence but different text (`1.0.0+a`, `1.0.0+b`; `1.01`, `1.1`) are different
 versions, ordered by their text.
 
