@@ -321,12 +321,24 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   removing the address. `run-test-slopnet-dhcp` (19 guest checks) gets
   `10.0.2.15/24 via 10.0.2.2 lease 86400` from QEMU's DHCP server and passes the
   gateway, TCP and DNS checks.
-- [x] 8. `make check` passed: build-side checks and `check-env` in the container, host
-  suites in the guest. The guest's GCC cannot link, so `check-env`, `analyze`,
-  `analyze-test` and `repro-check` fail there and were taken from the container run.
-  `make run-tests` passed all 11 suites: slophello, libc, libc UBSan, five slopinit
-  images, the Slopsh console session (49 checks), slopnet static and slopnet DHCP.
-  A native x86_64 run is still to be done (*Known issues*).
+- [x] 8. Before merging `main`'s Stage 6 work (2026-12-05): `make check` passed, with the
+  build-side checks and `check-env` in the container and the host suites in the guest.
+  The guest's GCC cannot link, so `check-env`, `analyze`, `analyze-test` and
+  `repro-check` fail there and were taken from the container run. `make run-tests`
+  passed all 11 suites: slophello, libc, libc UBSan, five slopinit images, the Slopsh
+  console session (49 checks), slopnet static and slopnet DHCP.
+
+  After the merge (same day), every suite passed again except the parts that need
+  `fakeroot`, which the dev image lacks: `check-env`, the Stage 6 disk image in
+  `repro-check` (every other compared binary and archive was byte-identical) and
+  `run-test-stage6-disk`. The 11 other QEMU suites passed. In the emulated guest,
+  `libc-test-debug` takes about 82 s, over the libc script's 60-second per-run limit.
+  The suite passed in all four builds with that limit raised to 300 s, run from a
+  scratch copy of the script. The merge also exposed a test bug from `main`: the
+  too-small `getgroups` buffer check failed for a user with exactly one group,
+  because a size of 0 is a size query. That is fixed. Only the one-group path was
+  exercised; the guest user has one group. A native x86_64 run is still to be done
+  (*Known issues*).
 
 ## Known issues
 
@@ -434,9 +446,12 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   arm64 Mac, host suites in a QEMU guest), not on a native x86_64 host. There,
   `slopsh-fuzz` is close to its fixed 90-second budget: one run on 2026-12-05 stopped
   after about 10,800 of its 12,288 inputs (no crash, trap or per-input timeout), the
-  final run finished all of them in 67.45 s. The guest's GCC cannot link, so
-  `check-env`, `analyze`, `analyze-test` and `repro-check` run in the container
-  instead (D-052). A native run should confirm `make check` and `make run-tests`.
+  final run finished all of them in 67.45 s. `libc-test-debug` needs about 82 s
+  there, over the libc script's 60-second per-run limit. The guest's GCC cannot link,
+  so `check-env`, `analyze`, `analyze-test` and `repro-check` run in the container
+  instead (D-052). The dev image has no `fakeroot`, so the Stage 6 disk image and
+  `run-test-stage6-disk` were not run on this branch. A native run should confirm
+  `make check` and `make run-tests`.
 - The slopnet network images contain the booting kernel's `virtio_net`, `failover`
   and `net_failover` modules (D-053), so they are built only by `make run-tests`, not
   by `make check`, and are reproducible only for one kernel. There is no module
