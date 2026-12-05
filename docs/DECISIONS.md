@@ -1615,6 +1615,11 @@ one and mark the old one `Superseded by D-NNN`.
   `repro-check`; the initramfs remains the development/test image until the disk root
   carries slopinit and the tools.
 
+  **Integration note (2026-12-05, #9):** the real root image now exists and carries
+  slopinit and the tools; it is built by `scripts/make-stage6-root-image.sh` with the
+  same fixed UUID/hash-seed and fakeroot approach. See D-054 for the layout and the
+  two-boot evidence.
+
 ## D-047 — Identity database parser limits and lifetime
 
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #2a). D-046, the persistence
@@ -1794,6 +1799,12 @@ one and mark the old one `Superseded by D-NNN`.
   parses them in the debug, UBSan-trap and default builds under a 90-second limit per
   build, wired into `make check` as `config-fuzz`.
 
+  **Integration note (2026-12-05, #9):** `sloplogd`'s temporary local parser was replaced
+  by this parser. `sloplog/config.c` keeps the trusted-file check and reports invalid
+  values per line; a syntax error stops the file at that line after keeping earlier
+  values, which is documented in D-053. The host suite checks both a value error and a
+  syntax error with `file:line`.
+
 ## D-050 — Per-service users in slopinit units
 
 - **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #4).
@@ -1875,6 +1886,12 @@ one and mark the old one `Superseded by D-NNN`.
   read-only `/etc`, duplicate IDs, root/primary-group deletion and exact 4 KiB lines.
   A real disk-full run and a QEMU system test remain with #5b/#9. The rollback limits
   are part of the component contract, not a claim of crash consistency.
+
+  **Integration note (2026-12-05, #9):** the `SLOPPASSWD_TEST` build of the shared reader
+  now also skips the root-owner/mode check, as `SLOPUSER_TEST` already did. The #5b
+  scratch-root suite owns its files and `passwd` performs its own metadata checks before
+  writing; the production path still enforces root ownership. The #9 boot-1 root session
+  creates bob and sets his password on the ext4 root through `slopuser`.
 
 ## D-052 — Service readiness, reload reconciliation and required-unit failure policy
 
@@ -2037,3 +2054,95 @@ one and mark the old one `Superseded by D-NNN`.
   slopinit image checks `/dev/log` mode/ownership, the 0600 journal file, a `/dev/log`
   record with uid/gid, and its survival across a sloplogd restart. Reports are under
   `build/reports/` and `build/logs/`.
+
+  **Integration note (2026-12-05, #9):** this decision is numbered D-053 because D-048
+  was already the console-login decision. The local config parser described above was
+  replaced by the shared D-049 parser in #9; the trusted-file check, defaults and decimal
+  value rules stay in `sloplog/config.c`. `sloplogd` keeps the four root-only ingest
+  clients added in #5b while using this persistent store. `run-test-stage6-system`
+  PASS 2026-12-05 returns a boot-1 managed record in boot 2, closing the post-reboot
+  criterion; the journal file and directory are 0600/0700 root-owned on the ext4 image.
+
+## D-054 — The real Stage 6 root image and the two-boot integration suite
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #9). Builds on D-045, D-046,
+  D-049, D-050, D-051, D-052 and D-053; completes criteria 1 and 9 and records what
+  remains of criterion 8.
+- **Problem:** Stage 6 had each feature tested in a RAM initramfs, plus the #1 marker
+  probe. Criterion 1 requires the real image: `/etc` and `/var` must persist so a user
+  created in boot 1 can log in during boot 2 and a boot-1 journal record can be queried
+  after the reboot. Criterion 9 requires two users, a service running as one of them,
+  passwd-backed `id`/`whoami`, no root shell without credentials, and one scripted QEMU
+  suite. The independently developed branches also had to be merged without dropping a
+  feature: #4 and #8 both changed the unit parser, #6 replaced it, #7 reworked `sloplogd`
+  and #5b had already added a second ingest connection, and #3 hardened the database
+  reader that #5b's `passwd` test build uses.
+- **Options considered:**
+  - Keep the probe and add a data disk for `/var`, or boot the real userland from ext4.
+    Chosen: the real root, because the criterion is about `/etc` and `/var` together and a
+    data-disk shortcut would not prove a real system image.
+  - Bake both users and their passwords into the image, or create the second user in
+    boot 1. Chosen: bake root and alice with fixed test hashes, create bob in boot 1 with
+    `slopuser` and set his password through a pipe. This exercises the account writer on a
+    real disk and still makes the image itself reproducible; runtime changes are not build
+    output.
+  - Add an automatic boot-1 setup unit that powers off, or drive boot 1 over the login
+    console. Chosen: drive it, because a oneshot cannot call `slopctl poweroff` while PID 1
+    waits for it, and a root login with the fixed test password is the simpler honest path.
+  - Write the boot-1 journal marker through a test helper, a failed login, or a service's
+    stdout. Chosen: a test-only `stage6-journal-record` helper writing a managed record to
+    the root-only ingest socket. It gives an exact payload and is audited; the helper is
+    installed only in the test image.
+  - Run two independent QEMU commands or one script. Chosen: one Python driver
+    (`scripts/tests/stage6-system-test.py`) that copies the built image, boots it twice
+    with the same disk and checks both serial logs, so the state transition is a single
+    test result.
+- **Choices:**
+  - `scripts/make-disk-image.sh` gained `--tree`: it copies a prepared root, applies
+    root ownership, the alice/locked fixed home UIDs, mode 4755 `passwd` and a real
+    `/dev/console` inside fakeroot, then writes ext4 with
+    `-U 11111111-… -E hash_seed=…,root_owner=0:0`, `E2FSPROGS_FAKE_TIME` and fixed
+    mtimes. The probe mode is unchanged.
+  - `scripts/make-stage6-root-image.sh` assembles the 256 MiB root from
+    `config/slop/services-stage6` (logger, getty, `userdemo`), `config/slop/stage6-overlay`
+    (root/alice passwd, group and shadow, alice's home) and the audited binaries. The
+    image is under `build/`, has a fixed UUID, and two builds are byte-identical.
+  - `userdemo` runs as alice with `group = alice`, writes `id` to
+    `/home/alice/userdemo-id` and then blocks reading a FIFO in her home, so it stays
+    running without a `sleep` command. Its stdout is journaled as `userdemo`.
+  - `run-test-stage6-system` copies `build/stage6-root.img` to a per-run image, so a rerun
+    always starts from the reproducible build and never from a modified disk. Boot 1 logs
+    in as root (`rootpw`), runs `slopuser add bob`, sets his password through a pipe,
+    records `stage6boot` / `boot1-persistence-marker`, and powers off through
+    `slopctl`. Boot 2 proves the console is a login prompt (typing `id` is a user name and
+    fails), logs in as bob (uid/gid 1001, created in boot 1) and alice (uid 1000), checks
+    `id`/`whoami` and alice's service identity, then logs in as root and returns
+    `sloplog -u stage6boot` and `sloplog -u userdemo` before powering off.
+  - Merge resolutions: the journal decision was renumbered to D-053 because D-048 was
+    already the login decision; the merged unit parser keeps #6's shared parser while
+    adding #4's `user`/`group` resolution and #8's `notify`/`ready_timeout`; `sloplogd`
+    keeps #5b's four ingest clients on top of #7's persistent store; the local sloplog
+    config parser was replaced by the shared one; and `db_read` relaxes its root-owner
+    check for `SLOPPASSWD_TEST` as it already did for `SLOPUSER_TEST`, because #5b's test
+    build owns its scratch files and `passwd` performs its own metadata checks.
+- **Why:** the real root is the smallest honest way to satisfy criterion 1, and driving
+  boot 1 through a credential-checked console exercises the same login path that a user
+  sees. A fixed-fixture plus runtime-created second user keeps the image reproducible
+  while proving `slopuser` writes to the disk. A test-only managed-record writer avoids
+  relying on a login-failure side effect for the persistence marker. Copying the image per
+  run keeps the suite repeatable without weakening the reproducibility check.
+- **Consequences:** the root image and the test-only writer join the ELF audit and
+  `repro-check`. The public fixture passwords/salts in `config/slop/stage6-overlay` are
+  test data, not a deployment recipe. The image is 256 MiB and its build needs `mke2fs`,
+  `fakeroot`, `truncate` and `mkfifo` (all build-time only). The per-user service blocks
+  on a FIFO, so it deliberately has no output after its initial `id`. `stage6-journal-record`
+  is test-only and must not enter a normal image target. Criterion 8 remains open: the
+  UBSan trap builds for slopinit/slopctl/slopbox/slopuser/passwd/login/sloplogd and an
+  independent `passwd` review are still missing.
+- **Evidence:** `make check` PASS 2026-12-05 (149 sources, 19 audit runs, `repro-check`
+  including both disk images). `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz
+  TIMEOUT=180` PASS 2026-12-05: all eleven suites, including `run-test-stage6-system`
+  (33 checks; report `build/reports/stage6-system-20261205T001344Z-2038748.txt`) and the
+  #1 probe. The base image SHA-256 was
+  `a38d18dfcdf57c7d7becd6af4f6cc1256d65c1897e8b61aa00866db87dd3f56d`; a rebuild produced
+  the same hash. `make analyze` PASS in `make check` (149 sources).

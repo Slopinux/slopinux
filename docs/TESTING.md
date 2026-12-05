@@ -76,9 +76,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   naming a missing user or group are failed while PID 1 stays up, and a user in 256
   supplementary groups makes `initgroups` fail with `E2BIG`, failing only that unit
   before `exec` (D-050). Stage 6 #5b adds the console-login image and suite, the
-  hash/lock host tests and the scratch-root `passwd` suite (D-048). `make run-test-stage6-system` is the planned two-boot
-  integration suite (two users, per-user service, persistent journal, `id`/`whoami`);
-  it joins `make run-tests` with the #1 disk probe.
+  hash/lock host tests and the scratch-root `passwd` suite (D-048). Stage 6 #9 adds
+  `run-test-stage6-system`, a two-boot suite on the real ext4 root (two users, a
+  per-user service, passwd-backed `id`/`whoami`, a persistent journal record, and a
+  login prompt with no shell before credentials); it joins `make run-tests` with the #1
+  disk probe.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
   `slopinit-test-run` (94 checks on 2026-12-05) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
@@ -212,10 +214,27 @@ never end up in a runtime image, and the ELF audit enforces that.
   with a fixed UUID and hash seed, boots it twice on virtio with `root=/dev/vda`, and
   requires the marker written in boot 1 to be read back in boot 2 with no kernel panic
   (D-046). `repro-check` compares the image and probe byte for byte.
-- `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
-  `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, `run-test-login`,
-  the Stage 6 disk probe from #1, and the planned `run-test-stage6-system`; future
-  suites join too); it fails if any suite fails.
+- `make stage6-root-image` (built by `run-test-stage6-system` and `repro-check`) — builds
+  the real 256 MiB Stage 6 ext4 root: slopinit, slopuser, getty/login, sloplogd,
+  Slopbox/Slopsh, the root/alice fixtures from `config/slop/stage6-overlay`, the
+  `services-stage6` units and the test-only `stage6-journal-record` writer. It uses a
+  fixed UUID/hash seed, mode/ownership fixes inside fakeroot and `SOURCE_DATE_EPOCH=0`;
+  two clean builds are byte-identical.
+- `make run-test-stage6-system` (part of `run-tests`) — copies the root image, boots it
+  twice on virtio (`root=/dev/vda`) and drives the serial console
+  (`scripts/tests/stage6-system-test.py`). Boot 1 logs in as root, creates bob with
+  `slopuser`, sets his password through a pipe and writes a managed `stage6boot` record.
+  Boot 2 checks that the console is a login prompt (a typed command is a user name and
+  fails), logs in as bob (created in boot 1) and alice (baked in) with passwd-backed
+  `id`/`whoami`, reads the per-user service's alice identity, logs in as root, returns
+  the boot-1 record with `sloplog -u stage6boot` and the service record with
+  `sloplog -u userdemo`, and powers off. It requires QEMU exit 0 and no `Kernel panic`
+  on both boots; the report records the base image SHA-256, checks, failures and both
+  serial logs (D-054).
+- `make run-tests` — runs every QEMU suite (the eleven above: `run-test`,
+  `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
+  `run-test-login`, `run-test-stage6-disk` and `run-test-stage6-system`); it fails if any
+  suite fails. The 2026-12-05 run passed all eleven.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.

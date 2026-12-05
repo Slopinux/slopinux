@@ -70,7 +70,8 @@ def main():
         "bin/slopinit-selftest", "bin/slopinit-test-service",
         "bin/slopsh-smoke", "bin/slopsh-posix",
         "etc/passwd", "etc/group", "etc/shadow", "dev/console",
-        "etc/slop", "etc/slop/services",
+        "etc/slop", "etc/slop/services", "etc/slop/root-only",
+        "etc/slop/sloplog.conf",
         "etc/slop/services/available", "etc/slop/services/enabled",
     }
     commands = {

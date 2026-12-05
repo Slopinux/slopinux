@@ -15,16 +15,21 @@ and documentation.
 
 ## Status
 
-**Stages 1–5 are implemented and tested.** sloplibc has startup code, syscall
+**Stages 1–5 are complete and Stage 6 items #1–#9 are implemented and tested; the only
+open Stage 6 gate is criterion 8 (UBSan builds for the remaining system binaries and an
+independent `passwd` review).** sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopinit, `slopctl`, the journal
 (`sloplogd`, `sloplog`), `slopbox` and `slopsh`. `make run` boots slopinit as PID 1 in
 QEMU and opens the Slopsh prompt on the serial console. slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
-`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot` and a
+`slopctl list/status/start/stop/restart/reload/enable/disable/poweroff/reboot` and a
 disk-backed journal queried with `sloplog [-u NAME] [-i IDENT] [-n N] [-f]`
 (`/var/log/slop/`, checksummed and rotated; `/dev/log` carries kernel credentials).
+The Stage 6 root image boots from a writable ext4 disk on virtio with `getty`/`login`,
+Slopbox/Slopsh, two users and a per-user service; `make run-test-stage6-system` proves
+that a user and a journal record created in boot 1 survive into boot 2.
 `slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
 uname date env id whoami find grep sort ps kill df mount umount dmesg`) in one audited
@@ -54,7 +59,10 @@ make slopsh-bench        # shell startup, script and RSS measurements
 make run-test-slopsh     # run the Stage 5 acceptance session against make run
 make run-test-slopinit   # boot slopinit, test services, journal, utilities and shell
 make run-tests   # every QEMU suite (slophello, libc and its UBSan build, slopinit
-                 # poweroff/reboot/signals/no journal, the Slopsh console session)
+                 # poweroff/reboot/signals/no journal, the Slopsh console, console
+                 # login, the #1 disk probe and the two-boot Stage 6 root)
+make stage6-root-image    # the real ext4 root image
+make run-test-stage6-system  # two-boot user/journal persistence suite
 make run-test    # Stage 1 slophello regression boot
 make run-slophello       # interactive Stage 1 image
 make clean
