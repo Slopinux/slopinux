@@ -64,7 +64,9 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/exit.o \
                         $(OBJ)/sloplibc/src/fcntl.o \
                         $(OBJ)/sloplibc/src/fs.o \
+                        $(OBJ)/sloplibc/src/identity.o \
                         $(OBJ)/sloplibc/src/intmath.o \
+                        $(OBJ)/sloplibc/src/ioctl.o \
                         $(OBJ)/sloplibc/src/klog.o \
                         $(OBJ)/sloplibc/src/math.o \
                         $(OBJ)/sloplibc/src/math-atrig.o \
@@ -91,7 +93,8 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/string.o \
                         $(OBJ)/sloplibc/src/time.o \
                         $(OBJ)/sloplibc/src/tz.o \
-                        $(OBJ)/sloplibc/src/unistd.o
+                        $(OBJ)/sloplibc/src/unistd.o \
+                        $(OBJ)/sloplibc/src/userdb.o
 SLOPLIBC_STDLIB       := $(OBJ)/sloplibc/src/stdlib.o
 SLOPLIBC_OBJS         := $(SLOPLIBC_COMMON_OBJS) $(SLOPLIBC_STDLIB)
 SLOPLIBC_DEBUG_STDLIB := $(OBJ)/sloplibc/src/stdlib-debug.o
@@ -188,7 +191,8 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-ctype.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \
-                   tests/sloplibc/libc-test-time.c
+                   tests/sloplibc/libc-test-time.c tests/sloplibc/libc-test-userdb.c \
+                   tests/sloplibc/libc-test-identity.c
 LIBC_TEST       := $(BIN)/libc-test
 LIBC_TEST_OBJS  := $(patsubst tests/%.c,$(OBJ)/tests/%.o,$(LIBC_TEST_SRCS))
 LIBC_TEST_AUDIT := $(BUILD)/.audit-libc-test
@@ -252,6 +256,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit slopctl sloplogd sloplog slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
+        userdb-fuzz \
         logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
@@ -1037,6 +1042,10 @@ slopsh-test-ubsan: slopsh-ubsan $(SLOPBOX_AUDIT)
 slopsh-fuzz: slopsh-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/fuzz_slopsh.py
 
+userdb-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
+             tests/sloplibc/gen/gen-userdb-fuzz.py scripts/tests/userdb-fuzz-test.sh
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/userdb-fuzz-test.sh
+
 slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
 
@@ -1049,7 +1058,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run analyze analyze-test mkcpio-test slopinit-test-run \
-       sloplog-test slopbox-test slopsh-test slopsh-test-ubsan slopsh-fuzz \
+       sloplog-test slopbox-test slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
        logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        initramfs-test run-qemu-test math-consts-check repro-check

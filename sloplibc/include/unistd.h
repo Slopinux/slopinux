@@ -29,6 +29,27 @@ int chdir(const char *path);
 char *getcwd(char *buf, size_t size);
 uid_t getuid(void);
 gid_t getgid(void);
+uid_t geteuid(void);
+gid_t getegid(void);
+
+/* Identity changes (Stage 6 #2b). Each returns 0, or -1 with errno set. */
+int setuid(uid_t uid);
+int setgid(gid_t gid);
+int seteuid(uid_t uid);
+int setegid(gid_t gid);
+int setreuid(uid_t ruid, uid_t euid);
+int setregid(gid_t rgid, gid_t egid);
+int setresuid(uid_t ruid, uid_t euid, uid_t suid);
+int setresgid(gid_t rgid, gid_t egid, gid_t sgid);
+int getresuid(uid_t *ruid, uid_t *euid, uid_t *suid);
+int getresgid(gid_t *rgid, gid_t *egid, gid_t *sgid);
+
+/* Supplementary groups. getgroups returns the count or -1. */
+int getgroups(int size, gid_t list[]);
+int setgroups(size_t size, const gid_t list[]);
+
+/* 1 if fd is a terminal, 0 otherwise with errno from the terminal query. */
+int isatty(int fd);
 int rmdir(const char *path);
 int symlink(const char *target, const char *linkpath);
 ssize_t readlink(const char *path, char *buf, size_t bufsiz);

@@ -9,17 +9,20 @@
  * "libc-test: PASS" and powers the VM off. Harmless on the host.
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/reboot.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "libc-test.h"
 #include "slop_syscall.h"
 #include "startup.h"
+#include "userdb.h"
 
 #define AT_PAGESZ 6UL
 
@@ -70,6 +73,50 @@ static int streq(const char *a, const char *b)
     while (a[i] != '\0' && a[i] == b[i])
         i++;
     return a[i] == b[i];
+}
+
+/* Host-only fuzz harness: parse every generated file in `directory`. */
+static int userdb_fuzz(const char *directory)
+{
+    DIR *dir;
+    struct dirent *entry;
+    char path[4096];
+    unsigned long files = 0;
+
+    dir = opendir(directory);
+    if (dir == NULL)
+        return 1;
+    for (;;) {
+        int length;
+        struct stat st;
+
+        errno = 0;
+        entry = readdir(dir);
+        if (entry == NULL) {
+            if (errno != 0) {
+                (void)closedir(dir);
+                return 1;
+            }
+            break;
+        }
+        if (streq(entry->d_name, ".") || streq(entry->d_name, ".."))
+            continue;
+        length = snprintf(path, sizeof path, "%s/%s", directory, entry->d_name);
+        if (length < 0 || (size_t)length >= sizeof path) {
+            (void)closedir(dir);
+            return 1;
+        }
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+            continue;
+        (void)slop_getpwnam_file(path, "alice");
+        (void)slop_getgrnam_file(path, "users");
+        (void)slop_getspnam_file(path, "alice");
+        files++;
+    }
+    if (closedir(dir) != 0 || files == 0)
+        return 1;
+    (void)fprintf(stderr, "userdb-fuzz: parsed %lu files\n", files);
+    return 0;
 }
 
 static void fail(const char *what)
@@ -170,6 +217,8 @@ int main(int argc, char **argv, char **envp)
             return 1;
         return got == 18 && feof(stdin) ? 0 : 1;
     }
+    if (!is_init && argc == 3 && streq(argv[1], "slop-userdb-fuzz"))
+        return userdb_fuzz(argv[2]);
 
     while (argv != NULL && argv[arg_count] != NULL)
         arg_count++;
@@ -459,6 +508,8 @@ int main(int argc, char **argv, char **envp)
     test_signals();
     test_sockets();
     test_filesystem();
+    test_userdb();
+    test_identity();
     test_math();
     test_mtrans();
     test_time();
