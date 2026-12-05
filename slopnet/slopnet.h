@@ -48,6 +48,8 @@ void net_clean_name(const uint8_t *in, size_t len, char *out, size_t size);
 /* Operations shared by the commands, the boot configuration and DHCP. Each returns
  * 0 or a negative errno and prints nothing. */
 int net_link_set_up(unsigned int index, int up);
+/* The link-layer address of an interface: its length, or a negative errno. */
+int net_link_mac(unsigned int index, uint8_t *mac, size_t size);
 int net_addr_change(int add, const struct net_addr *addr, int prefix, unsigned int index);
 int net_route_change(int add, const struct net_addr *dst, int dst_len,
                      const struct net_addr *gateway, unsigned int index,
@@ -66,5 +68,6 @@ int cmd_connect(int argc, char **argv);
 int cmd_up(int argc, char **argv);
 int cmd_lookup(int argc, char **argv);
 int cmd_check(int argc, char **argv);
+int cmd_dhcp(int argc, char **argv);
 
 #endif

@@ -23,6 +23,7 @@ static const struct command commands[] = {
     { "ping", cmd_ping, "ping [-c COUNT] [-W SECONDS] HOST" },
     { "connect", cmd_connect, "connect [-W SECONDS] HOST PORT" },
     { "check", cmd_check, "check [-c RESOLV_CONF]" },
+    { "dhcp", cmd_dhcp, "dhcp [IFACE]" },
     { "lookup", cmd_lookup, "lookup [-4|-6] [-c RESOLV_CONF] [-H HOSTS] [-p PORT] NAME" },
 };
 

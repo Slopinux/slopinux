@@ -120,6 +120,58 @@ static int link_show(const char *only)
     return NET_OK;
 }
 
+struct link_mac {
+    int32_t index;
+    uint8_t *mac;
+    size_t size;
+    size_t len;
+};
+
+static int find_mac(const struct nlmsg *msg, void *ctx)
+{
+    struct link_mac *want = ctx;
+    struct cursor body = msg->body;
+    struct ifinfomsg info;
+    struct nlattr attr;
+    int ret;
+
+    if (msg->type != RTM_NEWLINK)
+        return 0;
+    cur_bytes(&body, &info, sizeof info);
+    if (body.failed)
+        return -EBADMSG;
+    if (info.ifi_index != want->index)
+        return 0;
+    while ((ret = nl_attr_next(&body, &attr)) == 1) {
+        if (attr.type == IFLA_ADDRESS && attr.value.len <= want->size) {
+            want->len = attr.value.len;
+            cur_bytes(&attr.value, want->mac, want->len);
+        }
+    }
+    return ret < 0 ? -EBADMSG : 0;
+}
+
+int net_link_mac(unsigned int index, uint8_t *mac, size_t size)
+{
+    struct link_mac want = { (int32_t)index, mac, size, 0 };
+    struct nl nl;
+    struct nlreq req;
+    struct ifinfomsg info;
+    int ret = nl_open(&nl);
+
+    if (ret < 0)
+        return ret;
+    memset(&info, 0, sizeof info);
+    info.ifi_family = AF_UNSPEC;
+    nlreq_init(&req, RTM_GETLINK, NLM_F_DUMP);
+    nlreq_put(&req, &info, sizeof info);
+    ret = nl_talk(&nl, &req, find_mac, &want);
+    nl_close(&nl);
+    if (ret < 0)
+        return ret;
+    return want.len == 0 ? -ENODEV : (int)want.len;
+}
+
 int net_link_set_up(unsigned int index, int up)
 {
     struct nl nl;

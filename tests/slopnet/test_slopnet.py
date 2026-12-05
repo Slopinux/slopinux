@@ -591,6 +591,18 @@ def run_timed(args):
     return code, out, err, time.monotonic() - start
 
 
+def test_dhcp_args():
+    # Only argument and lookup errors: a DHCP client never runs on the host (§7).
+    expect_status(["dhcp", "-x"], 2, "dhcp rejects an option")
+    expect_status(["dhcp", "eth0", "eth1"], 2, "dhcp rejects two interfaces")
+    expect_status(["dhcp", "slop-none0"], 1, "dhcp on a missing interface fails",
+                  "no such interface")
+    expect_status(["dhcp", "x" * 40], 1, "dhcp on an over-long name fails", "no such interface")
+    if not Path("/etc/slop/slopnet").exists():
+        expect_status(["dhcp"], 1, "dhcp without a configured interface fails",
+                      "no interface has method = dhcp")
+
+
 def test_unprivileged():
     if os.geteuid() == 0:
         log_lines.append(f"{NAME}: SKIP: permission checks (running as root; the host's "
@@ -625,6 +637,7 @@ def main():
     test_up_plan()
     test_lookup()
     test_check()
+    test_dhcp_args()
     test_unprivileged()
     reports = BUILD / "reports"
     reports.mkdir(parents=True, exist_ok=True)

@@ -7,8 +7,9 @@
 #
 # Optional, for the slopnet network image (Stage 9 #7):
 #   SLOPINIT_EXTRA_BINS  space-separated names of further binaries in <bin-dir> for /bin
-#   SLOPINIT_OVERLAY     a directory whose files are copied over the root (modes: 0755
-#                        for executable files, 0644 for the rest, 0755 directories)
+#   SLOPINIT_OVERLAY     space-separated directories whose files are copied over the
+#                        root, in order (modes: 0755 for executable files, 0644 for
+#                        the rest, 0755 directories)
 #   SLOPINIT_KMODS       a directory from scripts/kernel-module.py: its *.ko files and
 #                        load-order go to /lib/modules (D-053)
 set -eu
@@ -64,11 +65,13 @@ for file in $extra_bins; do
         exit 2
     fi
 done
-overlay=${SLOPINIT_OVERLAY:-}
-if [ -n "$overlay" ] && [ ! -d "$overlay" ]; then
-    echo "make-slopinit-initramfs: missing overlay directory: $overlay" >&2
-    exit 2
-fi
+overlays=${SLOPINIT_OVERLAY:-}
+for overlay in $overlays; do
+    if [ ! -d "$overlay" ]; then
+        echo "make-slopinit-initramfs: missing overlay directory: $overlay" >&2
+        exit 2
+    fi
+done
 kmods=${SLOPINIT_KMODS:-}
 if [ -n "$kmods" ] && [ ! -f "$kmods/load-order" ]; then
     echo "make-slopinit-initramfs: missing $kmods/load-order" >&2
@@ -102,7 +105,7 @@ for command in cat chmod chown cp date df dmesg echo env find grep head id kill 
     ln -s slopbox "$rootfs/bin/$command"
 done
 cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"
-if [ -n "$overlay" ]; then
+for overlay in $overlays; do
     # Directories first, then files; links and special files are not allowed.
     (cd "$overlay" && find . -type d) | while IFS= read -r dir; do
         mkdir -p "$rootfs/$dir"
@@ -120,7 +123,7 @@ if [ -n "$overlay" ]; then
             chmod 0644 "$rootfs/$file"
         fi
     done
-fi
+done
 if [ -n "$kmods" ]; then
     mkdir -p "$rootfs/lib/modules"
     chmod 0755 "$rootfs/lib" "$rootfs/lib/modules"

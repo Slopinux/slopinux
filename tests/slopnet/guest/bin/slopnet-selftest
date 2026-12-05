@@ -111,9 +111,27 @@ case $dnsport in
     ''|*[!0-9]*) fail "slopnet.dns=PORT on the kernel command line"; dnsport=1 ;;
 esac
 
-# The boot configuration (network unit, criterion 6).
+# The image configures eth0 statically or by DHCP (criteria 6 and 7).
+mode=static
+if grep -F -q "method = dhcp" /etc/slop/slopnet/eth0.conf; then
+    mode=dhcp
+fi
+printf 'slopnet-selftest: mode %s\n' "$mode"
+
+# The boot configuration (network and dhcp units).
 expect 0 "the card's driver is loaded and eth0 exists" slopnet link show eth0
 has "lo is up" "lo inet 127.0.0.1/8 scope=host" slopnet addr show lo
+if [ "$mode" = dhcp ]; then
+    # slopnet dhcp runs as its own service; wait up to 60 s for the lease.
+    waited=0
+    while [ "$waited" -lt 60 ]; do
+        if slopnet addr show eth0 >/tmp/out 2>/tmp/err && out_has_line "eth0 inet 10.0.2.15/24 scope=global"; then
+            break
+        fi
+        slopbox sleep 1
+        waited=$((waited + 1))
+    done
+fi
 if ping_soon 10.0.2.2; then pass "ping the gateway 10.0.2.2"; else fail "ping the gateway 10.0.2.2"; cat /tmp/out /tmp/err; fi
 if slopnet link show eth0 | grep -F -q 'state=up carrier=yes'; then
     pass "eth0 is up with carrier"
@@ -121,26 +139,33 @@ else
     fail "eth0 is up with carrier"
 fi
 has "eth0 has 10.0.2.15/24" "eth0 inet 10.0.2.15/24 scope=global" slopnet addr show eth0
-has "eth0 has fec0::15/64" "eth0 inet6 fec0::15/64 scope=site" slopnet addr show eth0
-has "the IPv4 default route is via 10.0.2.2" \
-    "inet default via=10.0.2.2 dev=eth0 proto=static scope=global" slopnet route
-if slopnet route | grep -F -q 'inet6 default via=fec0::2 dev=eth0 proto=static '; then
-    pass "the IPv6 default route is via fec0::2"
+if [ "$mode" = static ]; then
+    has "eth0 has fec0::15/64" "eth0 inet6 fec0::15/64 scope=site" slopnet addr show eth0
+    has "the IPv4 default route is via 10.0.2.2" \
+        "inet default via=10.0.2.2 dev=eth0 proto=static scope=global" slopnet route
+    if slopnet route | grep -F -q 'inet6 default via=fec0::2 dev=eth0 proto=static '; then
+        pass "the IPv6 default route is via fec0::2"
+    else
+        fail "the IPv6 default route is via fec0::2"
+        slopnet route
+    fi
 else
-    fail "the IPv6 default route is via fec0::2"
-    slopnet route
+    has "the DHCP default route is via 10.0.2.2" \
+        "inet default via=10.0.2.2 dev=eth0 proto=dhcp scope=global" slopnet route
 fi
 has "resolv.conf lists the nameserver" "nameserver 10.0.2.3" cat /etc/resolv.conf
 slopnet check >/tmp/out 2>/tmp/err
 status=$?
 case $(cat /tmp/out) in
-    "links=1/1 addresses="*" default=inet,inet6 nameservers=1 result=ok")
+    "links=1/1 addresses="*" default=inet"*" nameservers=1 result=ok")
         if [ "$status" -eq 0 ]; then pass "slopnet check reports ok"; else fail "slopnet check exit status"; fi ;;
     *) fail "slopnet check reports ok"; cat /tmp/out /tmp/err ;;
 esac
 
 # Diagnostics through the gateway.
-if ping_soon fec0::2; then pass "ping the IPv6 gateway fec0::2"; else fail "ping the IPv6 gateway fec0::2"; cat /tmp/out /tmp/err; fi
+if [ "$mode" = static ]; then
+    if ping_soon fec0::2; then pass "ping the IPv6 gateway fec0::2"; else fail "ping the IPv6 gateway fec0::2"; cat /tmp/out /tmp/err; fi
+fi
 has "TCP to the host's test server" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
 expect 1 "TCP to a closed host port fails" slopnet connect -W 5 10.0.2.2 1
 expect 1 "ping of an address nobody has fails" slopnet ping -c 1 -W 1 10.0.2.99
@@ -162,41 +187,44 @@ has "TCP to the host by its /etc/hosts name" "slopnet-host-ok" \
     slopnet connect hostserver.test "$port"
 expect 0 "ping the host by its /etc/hosts name" slopnet ping -c 1 -W 2 hostserver.test
 
-# Changing routes and addresses.
-expect 0 "delete the IPv4 default route" slopnet route del default via 10.0.2.2 dev eth0
-lacks "the IPv4 default route is gone" "inet default" slopnet route
-expect 0 "ping the on-link gateway without a default route" slopnet ping -c 1 -W 2 10.0.2.2
-expect 0 "re-add the IPv4 default route" slopnet route add default via 10.0.2.2 dev eth0
-has "the re-added default route is listed" \
-    "inet default via=10.0.2.2 dev=eth0 proto=static scope=global" slopnet route
-has "TCP through the re-added route" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
-expect 0 "add a route to 192.0.2.0/24" slopnet route add 192.0.2.0/24 via 10.0.2.2 metric 7
-has "the added route is listed" \
-    "inet 192.0.2.0/24 via=10.0.2.2 dev=eth0 proto=static scope=global metric=7" slopnet route
-expect 1 "adding the same route again fails" slopnet route add 192.0.2.0/24 via 10.0.2.2 metric 7
-expect 0 "delete the added route" slopnet route del 192.0.2.0/24 via 10.0.2.2 metric 7
-lacks "the deleted route is gone" "192.0.2.0/24" slopnet route
-expect 1 "deleting it again fails" slopnet route del 192.0.2.0/24 via 10.0.2.2 metric 7
-expect 0 "add a second address" slopnet addr add 10.0.2.16/24 dev eth0
-has "the second address is listed" "eth0 inet 10.0.2.16/24 scope=global" slopnet addr show eth0
-expect 0 "delete the second address" slopnet addr del 10.0.2.16/24 dev eth0
-lacks "the second address is gone" "10.0.2.16" slopnet addr show eth0
-expect 0 "add an IPv6 route" slopnet route add fd00:9::/48 via fec0::2
-has "the IPv6 route is listed" \
-    "inet6 fd00:9::/48 via=fec0::2 dev=eth0 proto=static scope=global metric=1024" slopnet route
-expect 0 "delete the IPv6 route" slopnet route del fd00:9::/48 via fec0::2
-lacks "the IPv6 route is gone" "fd00:9::" slopnet route
+# Route, address and link changes (static image only).
+if [ "$mode" = static ]; then
+    # Changing routes and addresses.
+    expect 0 "delete the IPv4 default route" slopnet route del default via 10.0.2.2 dev eth0
+    lacks "the IPv4 default route is gone" "inet default" slopnet route
+    expect 0 "ping the on-link gateway without a default route" slopnet ping -c 1 -W 2 10.0.2.2
+    expect 0 "re-add the IPv4 default route" slopnet route add default via 10.0.2.2 dev eth0
+    has "the re-added default route is listed" \
+        "inet default via=10.0.2.2 dev=eth0 proto=static scope=global" slopnet route
+    has "TCP through the re-added route" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
+    expect 0 "add a route to 192.0.2.0/24" slopnet route add 192.0.2.0/24 via 10.0.2.2 metric 7
+    has "the added route is listed" \
+        "inet 192.0.2.0/24 via=10.0.2.2 dev=eth0 proto=static scope=global metric=7" slopnet route
+    expect 1 "adding the same route again fails" slopnet route add 192.0.2.0/24 via 10.0.2.2 metric 7
+    expect 0 "delete the added route" slopnet route del 192.0.2.0/24 via 10.0.2.2 metric 7
+    lacks "the deleted route is gone" "192.0.2.0/24" slopnet route
+    expect 1 "deleting it again fails" slopnet route del 192.0.2.0/24 via 10.0.2.2 metric 7
+    expect 0 "add a second address" slopnet addr add 10.0.2.16/24 dev eth0
+    has "the second address is listed" "eth0 inet 10.0.2.16/24 scope=global" slopnet addr show eth0
+    expect 0 "delete the second address" slopnet addr del 10.0.2.16/24 dev eth0
+    lacks "the second address is gone" "10.0.2.16" slopnet addr show eth0
+    expect 0 "add an IPv6 route" slopnet route add fd00:9::/48 via fec0::2
+    has "the IPv6 route is listed" \
+        "inet6 fd00:9::/48 via=fec0::2 dev=eth0 proto=static scope=global metric=1024" slopnet route
+    expect 0 "delete the IPv6 route" slopnet route del fd00:9::/48 via fec0::2
+    lacks "the IPv6 route is gone" "fd00:9::" slopnet route
 
-# Link down and up, then `slopnet up` again restores what the kernel removed.
-expect 0 "set eth0 down" slopnet link set eth0 down
-if slopnet link show eth0 | grep -F -q 'state=down'; then pass "eth0 is down"; else fail "eth0 is down"; fi
-expect 1 "no ping while eth0 is down" slopnet ping -c 1 -W 1 10.0.2.2
-expect 0 "slopnet up again succeeds" slopnet up
-if ping_soon 10.0.2.2; then pass "ping the gateway after slopnet up"; else fail "ping the gateway after slopnet up"; fi
-has "the default route is back" \
-    "inet default via=10.0.2.2 dev=eth0 proto=static scope=global" slopnet route
-expect 0 "slopnet up a third time changes nothing and succeeds" slopnet up
-has "TCP to the host after the restart" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
+    # Link down and up, then `slopnet up` again restores what the kernel removed.
+    expect 0 "set eth0 down" slopnet link set eth0 down
+    if slopnet link show eth0 | grep -F -q 'state=down'; then pass "eth0 is down"; else fail "eth0 is down"; fi
+    expect 1 "no ping while eth0 is down" slopnet ping -c 1 -W 1 10.0.2.2
+    expect 0 "slopnet up again succeeds" slopnet up
+    if ping_soon 10.0.2.2; then pass "ping the gateway after slopnet up"; else fail "ping the gateway after slopnet up"; fi
+    has "the default route is back" \
+        "inet default via=10.0.2.2 dev=eth0 proto=static scope=global" slopnet route
+    expect 0 "slopnet up a third time changes nothing and succeeds" slopnet up
+    has "TCP to the host after the restart" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
+fi
 
 if [ "$failures" -eq 0 ]; then
     printf 'slopnet-selftest: PASS\n'
