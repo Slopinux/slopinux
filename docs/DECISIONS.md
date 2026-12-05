@@ -2212,7 +2212,7 @@ one and mark the old one `Superseded by D-NNN`.
     `SLOPUSER_TEST_BIN`/`PROD` in `slopuser-test.sh`,
     `PASSWD_TEST_BIN`/`PROD` in `passwd-test.sh`, and `SLOPLOG_LOGD` in
     `sloplog-test.py`. `make check` runs the Slopbox 208-check, slopuser, scratch-root
-    passwd and 47-check journal suites against the UBSan builds; Slopsh already runs its
+    passwd and 49-check journal suites against the UBSan builds; Slopsh already runs its
     160-test host suite against `slopsh-ubsan`.
   - A `$(BUILD)/bin-ubsan` directory of symlinks gives the image scripts the expected
     names. It is used for `slopinit-ubsan-initramfs`, `login-ubsan-initramfs` and

@@ -219,6 +219,25 @@ def main():
         check("all records", b"alpha one" in result.stdout and
               b"beta one" in result.stdout and b"alpha two" in result.stdout)
 
+        # A query client that disconnects before reading its answer must not kill
+        # the daemon with SIGPIPE (it did: slopinit then logged "logger exited
+        # (status 13)" and the /dev/log selftest checks failed in QEMU).
+        for number in range(400):
+            ingest(ingest_sock, "bulk", f"bulk {number:04d} " + "x" * 900 + "\n")
+        time.sleep(0.2)
+        for _ in range(5):
+            quitter = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            quitter.connect(str(WORK / "logq.sock"))
+            quitter.sendall(b"QUERY\n")
+            quitter.close()
+        time.sleep(0.3)
+        check("a query client that hangs up does not kill sloplogd",
+              logd.poll() is None, f"exit status {logd.returncode}")
+        result = query("-u", "alpha")
+        check("queries still work after a client hung up",
+              result.returncode == 0 and b"alpha two" in result.stdout,
+              result.stderr.decode())
+
         journal_file = WORK / "journal" / "journal.log"
         status = journal_file.stat() if journal_file.exists() else None
         check("the active journal file exists", status is not None)

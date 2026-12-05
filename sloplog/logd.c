@@ -750,6 +750,19 @@ int main(void)
     int devlog_listener;
     int i;
 
+    /* A query client may hang up before its answer is written. Without this the
+     * write raises SIGPIPE and kills the daemon; with it, write fails with EPIPE and
+     * only that client is dropped. */
+    {
+        struct sigaction ignore;
+
+        memset(&ignore, 0, sizeof ignore);
+        ignore.sa_handler = SIG_IGN;
+        if (sigaction(SIGPIPE, &ignore, NULL) != 0) {
+            (void)fprintf(stderr, "sloplogd: cannot ignore SIGPIPE: errno %d\n", errno);
+            return 1;
+        }
+    }
     for (i = 0; i < SLOPLOG_INGEST_CLIENTS; i++) {
         ingest_clients[i].fd = -1;
         ingest_clients[i].len = 0;
