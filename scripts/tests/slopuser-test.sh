@@ -43,6 +43,48 @@ printf 'root:!:19000:0:99999:7:::\n' >"$ETC/shadow"
 chmod 0644 "$ETC/passwd" "$ETC/group"
 chmod 0600 "$ETC/shadow"
 
+# A process that holds the slopuser lock until the release file appears (at most 60 s).
+start_holder() {
+    rm -f "$SCRATCH/holder.ready" "$SCRATCH/holder.release"
+    python3 - "$ETC/.slopuser.lock" "$SCRATCH/holder.ready" "$SCRATCH/holder.release" <<'PY' &
+import fcntl
+import os
+import sys
+import time
+
+lock = open(sys.argv[1], "a+")
+fcntl.flock(lock, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+deadline = time.monotonic() + 60
+while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:
+    time.sleep(0.05)
+PY
+    holder=$!
+    tries=0
+    while [ ! -e "$SCRATCH/holder.ready" ] && [ "$tries" -lt 200 ]; do
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+    [ -e "$SCRATCH/holder.ready" ]
+}
+
+stop_holder() {
+    : >"$SCRATCH/holder.release"
+    wait "$holder" 2>/dev/null
+}
+
+# wait_for_text FILE TEXT SECONDS
+wait_for_text() {
+    tries=0
+    while ! grep -qF "$2" "$1" 2>/dev/null; do
+        if [ "$tries" -ge $(($3 * 20)) ]; then
+            return 1
+        fi
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+}
+
 run() {
     "$BIN" --root "$ETC" "$@" >>"$log" 2>&1
 }
@@ -216,6 +258,36 @@ else
         fail "groupadd after the lock was released"
     fi
     if run groupdel lockprobe; then :; else fail "groupdel lockprobe"; fi
+fi
+
+# D-083: a lock that stays held makes an edit fail after the wait limit with a clear
+# message instead of blocking forever, and slopuser passwd prompts before it locks.
+if ! start_holder; then
+    fail "the lock-holder process did not start"
+else
+    SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" groupadd busyprobe 710 \
+        >"$SCRATCH/busy.out" 2>&1
+    status=$?
+    cat "$SCRATCH/busy.out" >>"$log"
+    if [ "$status" -ne 1 ]; then
+        fail "groupadd did not give up on a held lock (status $status)"
+    fi
+    if ! grep -qF 'slopuser: cannot lock the database: another passwd or slopuser has held the account database lock for 1 seconds' \
+            "$SCRATCH/busy.out"; then
+        fail "a lock timeout was not explained: $(cat "$SCRATCH/busy.out")"
+    fi
+    if grep -q '^busyprobe:' "$ETC/group"; then
+        fail "groupadd wrote the group file without the lock"
+    fi
+    printf 'secret\nsecret\n' |
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" passwd alice \
+            >"$SCRATCH/busy.out" 2>&1
+    status=$?
+    cat "$SCRATCH/busy.out" >>"$log"
+    if [ "$status" -ne 1 ] || ! grep -qF 'Retype new password: ' "$SCRATCH/busy.out"; then
+        fail "slopuser passwd did not read the password before waiting for the lock (status $status)"
+    fi
+    stop_holder
 fi
 
 # An injected write failure must restore every file already replaced.

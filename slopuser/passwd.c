@@ -5,8 +5,10 @@
  * password and must first authenticate with the old one; root may change any account
  * without the old password. The shadow file is checked before it is trusted (not a
  * symlink, regular, one hard link, owner root, not writable by group or other), edited
- * under the slopuser lock and replaced atomically with fsync. No external command is
- * ever run, and privileges are dropped before the program exits.
+ * under the slopuser lock and replaced atomically with fsync. Every password is read
+ * before the lock is taken; under the lock the account and the stored hash are read
+ * again and must be unchanged (D-083). No external command is ever run, and
+ * privileges are dropped before the program exits.
  *
  * The test build (SLOPPASSWD_TEST) accepts --root DIR on a scratch database and can
  * simulate the real/effective IDs. It is never installed in an image.
@@ -217,6 +219,35 @@ static int target_name_for(uid_t uid, char *out, size_t size)
     return 0;
 }
 
+/* The account must exist and, for a non-root caller, still belong to the caller. */
+static int check_account(const char *passwd_path, const char *name, uid_t uid)
+{
+    struct passwd *entry;
+
+    errno = 0;
+#ifdef SLOPPASSWD_TEST
+    entry = slop_getpwnam_file(passwd_path, name);
+#else
+    (void)passwd_path;
+    entry = getpwnam(name);
+#endif
+    if (entry == NULL) {
+        int error = errno;
+        char what[AUTH_NAME_MAX + 16];
+
+        (void)snprintf(what, sizeof what, "the user %s", name);
+        lookup_failed(what, error);
+        return -1;
+    }
+    if (uid != 0 && entry->pw_uid != uid) {
+        (void)fprintf(stderr,
+                      "%s: only root may change another user's password\n",
+                      program);
+        return -1;
+    }
+    return 0;
+}
+
 static int read_shadow_hash(const char *shadow_path, const char *name,
                             char *hash, size_t size)
 {
@@ -299,10 +330,12 @@ int main(int argc, char **argv)
     char names[AUTH_NAME_MAX + 1];
     char shadow_path[4096];
     char passwd_path[4096];
+    char stored[AUTH_HASH_MAX];
     char hash[AUTH_HASH_MAX];
     const char *argument = NULL;
-    struct passwd *entry;
     uid_t uid;
+    uid_t caller_uid = getuid();
+    gid_t caller_gid = getgid();
     int index = 1;
     int result = 1;
     struct sigaction ignore;
@@ -456,46 +489,58 @@ int main(int argc, char **argv)
                       strerror(errno));
         return 1;
     }
-    if (db_lock(root) != 0) {
-        (void)fprintf(stderr, "%s: cannot lock the database: %s\n", program,
-                      strerror(errno));
-        return 1;
-    }
-    errno = 0;
-#ifdef SLOPPASSWD_TEST
-    entry = slop_getpwnam_file(passwd_path, names);
-#else
-    entry = getpwnam(names);
-#endif
-    if (entry == NULL) {
-        int error = errno;
-        char what[AUTH_NAME_MAX + 16];
-
-        (void)snprintf(what, sizeof what, "the user %s", names);
-        lookup_failed(what, error);
+    /*
+     * Everything the caller types is read and checked before the lock is taken, so a
+     * prompt left open (or a stopped passwd) never holds up another passwd or slopuser
+     * (D-083).
+     */
+    if (check_account(passwd_path, names, uid) != 0 ||
+        read_shadow_hash(shadow_path, names, stored, sizeof stored) != 0)
         goto done;
-    }
-    if (uid != 0 && entry->pw_uid != uid) {
-        (void)fprintf(stderr,
-                      "%s: only root may change another user's password\n",
-                      program);
-        goto done;
-    }
-    if (read_shadow_hash(shadow_path, names, hash, sizeof hash) != 0)
-        goto done;
-    if (uid != 0 && verify_old_password(hash, names) != 0)
+    if (uid != 0 && verify_old_password(stored, names) != 0)
         goto done;
     if (new_password_hash(hash, sizeof hash) != 0)
         goto done;
+
+    if (db_lock(root) != 0) {
+        (void)fprintf(stderr, "%s: cannot lock the database: %s\n", program,
+                      db_strerror(errno));
+        goto done;
+    }
+    /*
+     * Under the lock the files may differ from what was read before. The account must
+     * still be the caller's, and the stored hash must be byte for byte the one the old
+     * password was verified against: verification is a function of the password and
+     * that string alone, so the earlier check then holds for what is in the file now.
+     * A changed hash (root reset it, or it was locked) refuses the change.
+     */
+    if (check_account(passwd_path, names, uid) != 0)
+        goto done;
+    if (uid != 0) {
+        char current[AUTH_HASH_MAX];
+        int status = read_shadow_hash(shadow_path, names, current, sizeof current);
+        int unchanged = status == 0 && strcmp(current, stored) == 0;
+
+        slop_wipe(current, sizeof current);
+        if (status != 0)
+            goto done;
+        if (!unchanged) {
+            (void)fprintf(stderr,
+                          "%s: the password of %s was changed while passwd was "
+                          "running; nothing was written\n", program, names);
+            goto done;
+        }
+    }
     if (db_set_shadow(root, names, hash) != 0) {
         (void)fprintf(stderr, "%s: cannot update the password for %s: %s\n",
                       program, names, db_strerror(errno));
         goto done;
     }
+    db_unlock();
 #ifdef SLOPPASSWD_TEST
     auth_test_fail_drop(fail_drop);
 #endif
-    if (auth_drop_privileges(getuid(), getgid()) != 0) {
+    if (auth_drop_privileges(caller_uid, caller_gid) != 0) {
         (void)fprintf(stderr, "%s: cannot drop privileges: %s\n", program,
                       strerror(errno));
         goto done;
@@ -506,5 +551,6 @@ int main(int argc, char **argv)
 done:
     db_unlock();
     slop_wipe(hash, sizeof hash);
+    slop_wipe(stored, sizeof stored);
     return result;
 }

@@ -13,6 +13,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <slopuserdb.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "db.h"
@@ -29,11 +31,17 @@
 #define DB_LINE_MAX 4096
 #define DB_NAME_MAX 256
 #define DB_LOCK_NAME ".slopuser.lock"
+/* How long an edit waits for another passwd or slopuser to release the lock. */
+#define DB_LOCK_WAIT_SECONDS 10UL
 
 static int lock_fd = -1;
+static int lock_blocked_signals;
+static sigset_t lock_saved_mask;
 
-/* Why the last database write was refused, for db_strerror(). */
-static char refusal[512];
+/* Why the last operation failed, for db_strerror(): `explanation` describes the errno
+ * value `explained`. */
+static char explanation[512];
+static int explained;
 
 static int valid_name(const char *name)
 {
@@ -385,7 +393,7 @@ static int check_contents(const char *path, int kind, const char *data, size_t l
 {
     long problems;
 
-    refusal[0] = '\0';
+    explanation[0] = '\0';
     problems = slop_userdb_validate(kind, path, data, length, NULL, NULL);
     if (problems < 0)
         return -1;
@@ -394,8 +402,9 @@ static int check_contents(const char *path, int kind, const char *data, size_t l
 
         if (slop_userdb_error(detail, sizeof detail) != 0)
             (void)snprintf(detail, sizeof detail, "%s: invalid contents", path);
-        (void)snprintf(refusal, sizeof refusal,
+        (void)snprintf(explanation, sizeof explanation,
                        "refusing to write an invalid database: %s", detail);
+        explained = EINVAL;
         errno = EINVAL;
         return -1;
     }
@@ -427,8 +436,8 @@ static int check_three(const char *passwd_path, const struct text_file *passwd,
 
 const char *db_strerror(int error)
 {
-    if (error == EINVAL && refusal[0] != '\0')
-        return refusal;
+    if (error == explained && explanation[0] != '\0')
+        return explanation;
     return strerror(error);
 }
 
@@ -499,9 +508,62 @@ static void rollback_three(const char *passwd_path,
         (void)restore_file(passwd_path, passwd);
 }
 
+static unsigned long lock_wait_seconds(void)
+{
+#if defined(SLOPUSER_TEST) || defined(SLOPPASSWD_TEST)
+    /* Test builds only: a shorter wait keeps the lock-timeout tests fast. */
+    const char *value = getenv("SLOPUSER_TEST_LOCK_WAIT");
+    unsigned long number;
+
+    if (value != NULL && parse_uint(value, 600, &number) == 0)
+        return number;
+#endif
+    return DB_LOCK_WAIT_SECONDS;
+}
+
+/*
+ * Take the flock without blocking forever: retry every 50 ms and give up with ETIMEDOUT
+ * after lock_wait_seconds(). A holder that is stopped or hung can then delay an edit,
+ * but never block one indefinitely (D-083).
+ */
+static int wait_for_lock(int fd, int operation)
+{
+    struct timespec start;
+    unsigned long limit = lock_wait_seconds();
+
+    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0)
+        return -1;
+    for (;;) {
+        struct timespec now;
+        struct timespec pause;
+        unsigned long long waited;
+
+        if (flock(fd, operation | LOCK_NB) == 0)
+            return 0;
+        if (errno != EWOULDBLOCK && errno != EINTR)
+            return -1;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+            return -1;
+        waited = (unsigned long long)(now.tv_sec - start.tv_sec) * 1000ULL +
+                 (unsigned long long)((now.tv_nsec - start.tv_nsec) / 1000000L);
+        if (waited >= (unsigned long long)limit * 1000ULL) {
+            (void)snprintf(explanation, sizeof explanation,
+                           "another passwd or slopuser has held the account database "
+                           "lock for %lu seconds; try again later", limit);
+            explained = ETIMEDOUT;
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        pause.tv_sec = 0;
+        pause.tv_nsec = 50000000L;
+        (void)nanosleep(&pause, NULL);
+    }
+}
+
 int db_lock(const char *root)
 {
     char path[4096];
+    sigset_t deferred;
 
     if (db_etc_path(path, sizeof path, root, DB_LOCK_NAME) != 0) {
         errno = ENAMETOOLONG;
@@ -527,7 +589,7 @@ int db_lock(const char *root)
         return -1;
     }
     }
-    if (flock(lock_fd, LOCK_EX) != 0) {
+    if (wait_for_lock(lock_fd, LOCK_EX) != 0) {
         int saved = errno;
 
         (void)close(lock_fd);
@@ -535,6 +597,25 @@ int db_lock(const char *root)
         errno = saved;
         return -1;
     }
+    /*
+     * The edit under the lock is never interrupted by a signal that can be blocked: a
+     * terminal's SIGINT/SIGQUIT/SIGHUP/SIGTSTP/SIGTTIN/SIGTTOU or a SIGTERM waits until
+     * db_unlock(), so it can neither stop the holder nor leave a temporary file behind
+     * (D-083). SIGKILL and SIGSTOP cannot be blocked.
+     */
+    if (sigemptyset(&deferred) != 0 || sigaddset(&deferred, SIGINT) != 0 ||
+        sigaddset(&deferred, SIGQUIT) != 0 || sigaddset(&deferred, SIGHUP) != 0 ||
+        sigaddset(&deferred, SIGTERM) != 0 || sigaddset(&deferred, SIGTSTP) != 0 ||
+        sigaddset(&deferred, SIGTTIN) != 0 || sigaddset(&deferred, SIGTTOU) != 0 ||
+        sigprocmask(SIG_BLOCK, &deferred, &lock_saved_mask) != 0) {
+        int saved = errno;
+
+        (void)close(lock_fd);
+        lock_fd = -1;
+        errno = saved;
+        return -1;
+    }
+    lock_blocked_signals = 1;
     return 0;
 }
 
@@ -544,6 +625,11 @@ void db_unlock(void)
         (void)flock(lock_fd, LOCK_UN);
         (void)close(lock_fd);
         lock_fd = -1;
+    }
+    if (lock_blocked_signals) {
+        /* A deferred signal is delivered here, after the edit is complete. */
+        lock_blocked_signals = 0;
+        (void)sigprocmask(SIG_SETMASK, &lock_saved_mask, NULL);
     }
 }
 

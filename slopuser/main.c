@@ -185,6 +185,8 @@ static int command_del(const char *root, int argc, char **argv)
     return 0;
 }
 
+/* The password is read and hashed before the lock is taken, so an unanswered prompt
+ * never blocks another edit (D-083). */
 static int command_passwd(const char *root, int argc, char **argv)
 {
     char hash[AUTH_HASH_MAX];
@@ -202,11 +204,18 @@ static int command_passwd(const char *root, int argc, char **argv)
      * it is wiped on the way out (D-082). */
     switch (auth_read_new_password(0, hash, sizeof hash)) {
     case AUTH_NEW_OK:
-        if (db_set_shadow(root, argv[1], hash) != 0) {
-            fprintf(stderr, "%s: cannot update %s: %s\n", program, argv[1],
+        if (db_lock(root) != 0) {
+            fprintf(stderr, "%s: cannot lock the database: %s\n", program,
                     db_strerror(errno));
             break;
         }
+        if (db_set_shadow(root, argv[1], hash) != 0) {
+            fprintf(stderr, "%s: cannot update %s: %s\n", program, argv[1],
+                    db_strerror(errno));
+            db_unlock();
+            break;
+        }
+        db_unlock();
         printf("password updated for %s\n", argv[1]);
         result = 0;
         break;
@@ -320,9 +329,11 @@ int main(int argc, char **argv)
     command = argv[index];
     if (strcmp(command, "check") == 0)
         return command_check(root, argc - index);
+    if (strcmp(command, "passwd") == 0)
+        return command_passwd(root, argc - index, argv + index);
     if (db_lock(root) != 0) {
         fprintf(stderr, "%s: cannot lock the database: %s\n", program,
-                strerror(errno));
+                db_strerror(errno));
         return 1;
     }
     if (strcmp(command, "add") == 0) {
@@ -330,8 +341,6 @@ int main(int argc, char **argv)
         result = command_add(root, argc - index, argv + index);
     } else if (strcmp(command, "del") == 0) {
         result = command_del(root, argc - index, argv + index);
-    } else if (strcmp(command, "passwd") == 0) {
-        result = command_passwd(root, argc - index, argv + index);
     } else if (strcmp(command, "lock") == 0) {
         result = command_lock(root, argc - index, argv + index, 1);
     } else if (strcmp(command, "unlock") == 0) {
