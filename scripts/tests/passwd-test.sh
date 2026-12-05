@@ -74,6 +74,48 @@ run_user() {
     "$BIN" --root "$ETC" --uid 1000 --euid 0 "$@" >>"$log" 2>&1
 }
 
+# A process that holds the slopuser lock until the release file appears (at most 60 s).
+start_holder() {
+    rm -f "$SCRATCH/holder.ready" "$SCRATCH/holder.release"
+    python3 - "$ETC/.slopuser.lock" "$SCRATCH/holder.ready" "$SCRATCH/holder.release" <<'PY' &
+import fcntl
+import os
+import sys
+import time
+
+lock = open(sys.argv[1], "a+")
+fcntl.flock(lock, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+deadline = time.monotonic() + 60
+while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:
+    time.sleep(0.05)
+PY
+    holder=$!
+    tries=0
+    while [ ! -e "$SCRATCH/holder.ready" ] && [ "$tries" -lt 200 ]; do
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+    [ -e "$SCRATCH/holder.ready" ]
+}
+
+stop_holder() {
+    : >"$SCRATCH/holder.release"
+    wait "$holder" 2>/dev/null
+}
+
+# wait_for_text FILE TEXT SECONDS
+wait_for_text() {
+    tries=0
+    while ! grep -qF "$2" "$1" 2>/dev/null; do
+        if [ "$tries" -ge $(($3 * 20)) ]; then
+            return 1
+        fi
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+}
+
 reset_database
 original_owner=$(stat -c %u:%g "$ETC/shadow")
 # Use a group different from the process's egid when a supplementary group exists,
@@ -257,6 +299,92 @@ for closed in 2 1 12; do
 done
 reset_database
 
+# D-NEW-D2: every password is read before the lock is taken. A passwd left waiting at
+# its first prompt must not hold up another change.
+reset_database
+rm -f "$ETC/.slopuser.lock" "$SCRATCH/stdin.fifo"
+mkfifo "$SCRATCH/stdin.fifo" || exit 1
+# Hold the FIFO open for writing without ever writing, so the reader just waits.
+exec 7<>"$SCRATCH/stdin.fifo"
+: >"$SCRATCH/prompt.err"
+"$BIN" --root "$ETC" --uid 1000 --euid 0 alice <"$SCRATCH/stdin.fifo" \
+    >/dev/null 2>"$SCRATCH/prompt.err" &
+prompting=$!
+if ! wait_for_text "$SCRATCH/prompt.err" 'Current password: ' 10; then
+    fail "passwd did not reach its first prompt"
+fi
+if ! printf 'other\nother\n' |
+        SLOPUSER_TEST_LOCK_WAIT=5 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+            locked >>"$log" 2>&1; then
+    fail "a passwd waiting at its prompt blocked another password change"
+elif [ "$(hash_of locked)" = "!$LOCKED" ]; then
+    fail "the second password change did not write the shadow file"
+fi
+kill "$prompting" 2>/dev/null
+wait "$prompting" 2>/dev/null
+exec 7>&-
+rm -f "$SCRATCH/stdin.fifo"
+
+# A lock that stays held makes passwd give up with a clear message instead of waiting
+# forever, and nothing is written.
+reset_database
+if ! start_holder; then
+    fail "the lock-holder process did not start"
+else
+    before=$(hash_of alice)
+    printf 'rootset\nrootset\n' |
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+            alice >"$SCRATCH/busy.out" 2>&1
+    status=$?
+    stop_holder
+    cat "$SCRATCH/busy.out" >>"$log"
+    if [ "$status" -ne 1 ]; then
+        fail "passwd did not give up on a held lock (status $status)"
+    fi
+    if ! grep -qF 'cannot lock the database: another passwd or slopuser has held the account database lock for 1 seconds' \
+            "$SCRATCH/busy.out"; then
+        fail "a lock timeout was not explained: $(cat "$SCRATCH/busy.out")"
+    fi
+    if [ "$(hash_of alice)" != "$before" ]; then
+        fail "passwd wrote the shadow file without the lock"
+    fi
+fi
+
+# Under the lock the stored hash is read again: if root changed it while this passwd
+# waited, the old-password check no longer applies and nothing is written.
+reset_database
+if ! start_holder; then
+    fail "the lock-holder process did not start"
+else
+    : >"$SCRATCH/race.err"
+    printf 'secret\nraced\nraced\n' |
+        SLOPUSER_TEST_LOCK_WAIT=60 "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+            >>"$log" 2>"$SCRATCH/race.err" &
+    racer=$!
+    if wait_for_text "$SCRATCH/race.err" 'Current password: ' 10; then
+        awk -F: -v hash="$LOCKED" 'BEGIN { OFS=":" } $1 == "alice" { $2 = hash } { print }' \
+            "$ETC/shadow" >"$ETC/shadow.new" && mv "$ETC/shadow.new" "$ETC/shadow"
+        chmod 0600 "$ETC/shadow"
+    else
+        fail "passwd did not prompt while another process held the lock"
+    fi
+    stop_holder
+    wait "$racer"
+    status=$?
+    cat "$SCRATCH/race.err" >>"$log"
+    if [ "$status" -eq 0 ]; then
+        fail "passwd overwrote a password that changed while it waited for the lock"
+    fi
+    if ! grep -qF 'passwd: the password of alice was changed while passwd was running; nothing was written' \
+            "$SCRATCH/race.err"; then
+        fail "a changed stored hash was not reported: $(cat "$SCRATCH/race.err")"
+    fi
+    if [ "$(hash_of alice)" != "$LOCKED" ]; then
+        fail "the hash set while passwd waited was not kept"
+    fi
+fi
+reset_database
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -267,7 +395,7 @@ fi
     echo "test: passwd on a scratch /etc (Stage 6 #5b)"
     echo "when: $stamp"
     echo "root: $ETC"
-    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr"
+    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

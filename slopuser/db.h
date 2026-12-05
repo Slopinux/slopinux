@@ -19,8 +19,11 @@ int db_read(const char *path, struct text_file *file);
  * and only a rollback restores a snapshot through it directly. */
 int db_write_atomic(const char *path, const char *data, size_t length, mode_t mode);
 /* strerror(), except that the EINVAL of a refused (invalid) database write is
- * explained as "refusing to write an invalid database: FILE:LINE: REASON". */
+ * explained as "refusing to write an invalid database: FILE:LINE: REASON" and the
+ * ETIMEDOUT of a lock that stayed busy names the lock. */
 const char *db_strerror(int error);
+/* Take the exclusive slopuser lock in `root`, waiting at most 10 seconds (ETIMEDOUT),
+ * and defer the blockable termination and job-control signals until db_unlock(). */
 int db_lock(const char *root);
 void db_unlock(void);
 int db_etc_path(char *out, size_t size, const char *root, const char *name);
