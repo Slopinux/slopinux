@@ -15,6 +15,7 @@
 
 #include "reload.h"
 #include "service.h"
+#include "supervise.h"
 
 #define AVAILABLE "slopinit-unit-available"
 #define ENABLED "slopinit-unit-enabled"
@@ -748,6 +749,116 @@ static void test_reload_planning(void)
           "reload action names are stable");
 }
 
+/*
+ * Required-unit recursion (#59) on a hand-built table. fake_start stands in for
+ * supervise_start so nothing forks: it marks the unit running and records the order.
+ */
+static struct service_table dep_table;
+static int fake_starts;
+static int fake_order[SLOP_MAX_SERVICES];
+
+static int fake_start(struct service_table *table, struct service *svc,
+                      int wait_ready)
+{
+    (void)wait_ready;
+    if (fake_starts < SLOP_MAX_SERVICES)
+        fake_order[fake_starts] = (int)(svc - table->services);
+    fake_starts++;
+    svc->state = SERVICE_RUNNING;
+    return 0;
+}
+
+static void dep_reset(int count)
+{
+    int i;
+
+    memset(&dep_table, 0, sizeof dep_table);
+    dep_table.count = count;
+    for (i = 0; i < count; i++) {
+        struct service *svc = &dep_table.services[i];
+
+        svc->type = SERVICE_SIMPLE;
+        svc->state = SERVICE_STOPPED;
+        svc->notify_fd = -1;
+        svc->out_fd = -1;
+        svc->err_fd = -1;
+        svc->stop_timeout_ms = 1000;
+    }
+    fake_starts = 0;
+}
+
+static void dep_name(int index, const char *name)
+{
+    (void)snprintf(dep_table.services[index].name, SLOP_NAME_MAX, "%s", name);
+}
+
+static void dep_require(int index, const char *name)
+{
+    struct service *svc = &dep_table.services[index];
+
+    (void)snprintf(svc->requires[svc->requires_count], SLOP_NAME_MAX, "%s", name);
+    svc->requires_count++;
+}
+
+static void test_requires_depth(void)
+{
+    char name[SLOP_NAME_MAX];
+    int ordered = 1;
+    int all_running = 1;
+    int i;
+
+    /* loop-head -> loop-a -> loop-b -> loop-a, with the cycle flags left clear as if
+     * cycle detection had not run (a reload that changed requires). */
+    dep_reset(3);
+    dep_name(0, "loop-head");
+    dep_name(1, "loop-a");
+    dep_name(2, "loop-b");
+    dep_require(0, "loop-a");
+    dep_require(1, "loop-b");
+    dep_require(2, "loop-a");
+    check(supervise_start_unit_with(&dep_table, 0, 1, fake_start) == -1,
+          "a requires loop without cycle flags fails the start");
+    check(fake_starts == 0, "no unit of a requires loop is started");
+    check(dep_table.services[0].state == SERVICE_FAILED &&
+              dep_table.services[1].state == SERVICE_FAILED &&
+              dep_table.services[2].state == SERVICE_FAILED,
+          "every unit on the looping requires chain is failed");
+
+    dep_reset(1);
+    dep_name(0, "self");
+    dep_require(0, "self");
+    check(supervise_start_unit_with(&dep_table, 0, 1, fake_start) == -1 &&
+              fake_starts == 0 && dep_table.services[0].state == SERVICE_FAILED,
+          "a unit that requires itself fails without starting");
+
+    /* The longest legitimate chain: SLOP_MAX_SERVICES units, chain-00 requires
+     * chain-01 ... requires chain-63. Starting the head must start all of them,
+     * deepest first. */
+    dep_reset(SLOP_MAX_SERVICES);
+    for (i = 0; i < SLOP_MAX_SERVICES; i++) {
+        (void)snprintf(name, sizeof name, "chain-%02d", i);
+        dep_name(i, name);
+        if (i + 1 < SLOP_MAX_SERVICES) {
+            (void)snprintf(name, sizeof name, "chain-%02d", i + 1);
+            dep_require(i, name);
+        }
+    }
+    check(supervise_start_unit_with(&dep_table, 0, 1, fake_start) == 0,
+          "a chain of SLOP_MAX_SERVICES required units starts");
+    check(fake_starts == SLOP_MAX_SERVICES,
+          "every unit of the longest chain is started once");
+    for (i = 0; i < SLOP_MAX_SERVICES && i < fake_starts; i++) {
+        if (fake_order[i] != SLOP_MAX_SERVICES - 1 - i)
+            ordered = 0;
+    }
+    for (i = 0; i < SLOP_MAX_SERVICES; i++) {
+        if (dep_table.services[i].state != SERVICE_RUNNING)
+            all_running = 0;
+    }
+    check(ordered && all_running,
+          "the longest chain starts deepest first and every unit runs");
+}
+
 int main(void)
 {
     test_valid_units();
@@ -760,6 +871,7 @@ int main(void)
     test_notify_units();
     test_definition_equality();
     test_reload_planning();
+    test_requires_depth();
     clear_tree();
     if (failures != 0) {
         (void)fprintf(stderr, "slopinit-test: FAIL (%d of %d checks)\n",

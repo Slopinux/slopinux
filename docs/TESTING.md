@@ -91,6 +91,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
   changed running → restart, unchanged → untouched, changed stopped → definition only,
   dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
+  Since #59 it also drives the required-unit recursion of `supervise_start_unit_with`
+  through a fake start function (nothing forks): a `requires` loop whose cycle flags
+  are clear and a self-requiring unit fail without starting anything, and a chain of
+  64 required units (the table limit) starts deepest first (125 checks).
   `libc-test-socket` checks `getsockopt(SO_PEERCRED)` on an accepted Unix connection.
   `run-test-slopinit` and its four variants additionally check: a notify unit that sends
   `READY=1` reaches running; a notify unit that never sends is killed after
