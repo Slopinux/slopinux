@@ -17,7 +17,7 @@ than the real output.
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
 | **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
 | **Memory safety** | Bounds/overflow tests; UBSan/ASan-style builds where possible without host runtimes (e.g. `-fsanitize=undefined -fsanitize-trap`), sloplibc malloc debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
-| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), user/group/shadow database, shell parser, config parser, journal records, `.slpkg` archives, network replies | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 6 (identity/config/journal), Stage 8 (packages), Stage 9 (network) |
+| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), user/group/shadow database, shell parser, config parser, journal records, `.slpkg` archives, network replies (netlink, DNS, DHCP since Stage 9) | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 6 (identity/config/journal), Stage 8 (packages), Stage 9 (network) |
 | **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 6 (login KDF), Stage 8 (package signatures) |
 
 Fuzzing and sanitizer harnesses are build-time tools and may use existing software; they must
@@ -237,6 +237,35 @@ never end up in a runtime image, and the ELF audit enforces that.
   default builds under a 90-second limit per build, requires every generated regular file to be enumerated and the full count reported,
   and writes a report. The corpus mixes valid and malformed fields, CRLF, NUL bytes,
   comments, 4 KiB boundaries, 256/257-member groups and random tails (#2c, D-047).
+- `make slopnet-test` (part of `make check`) — every `slopnet` subcommand's success,
+  usage-error (exit 2) and failure (exit 1) paths on the host. Read-only commands run
+  against the host's interfaces; commands that would change the network run only as
+  a non-root user, where the kernel refuses them (AGENTS.md §7). The `lookup` command
+  line runs against the scripted DNS server (`tests/sloplibc/dnsserver.py`); `up -n`
+  covers the shared parser's limits and diagnostics.
+- `make slopnet-unit` (part of `make check`) — `slopnet-parser-test unit`, built with
+  UBSan traps: hand-made netlink and DHCP messages, including malformed ones, and the
+  DHCP client driven by a simulated clock and server through backoff, offer selection,
+  NAK, renewal, rebinding and expiry.
+- `make slopnet-fuzz` (part of `make check`) — the same binary feeds 12,000
+  seed-generated inputs to each of the netlink and DHCP parsers (the DHCP ones also to
+  the client): mutated valid messages, random bytes, odd-aligned buffers and oversize
+  inputs. Any trap or a 600-second timeout fails it.
+- `make resolv-unit` / `resolv-fuzz` (part of `make check`) — `resolv-test`, built
+  with UBSan traps against the UBSan sloplibc: hand-made DNS names, queries and
+  replies (malformed ones included), the `slopresolv.h` argument checks and status
+  texts, then 12,000 generated DNS replies the same way as `slopnet-fuzz` (D-074).
+- `make resolv-host-test` (part of `make check`) — `tests/sloplibc/resolv_test.py`
+  drives `resolv-test lookup` and `resolv-test connect`, which call `slop_resolve` and
+  `slop_tcp_connect`, against the scripted DNS server on 127.0.0.1 and 127.0.0.2 and
+  TCP servers on loopback, as an ordinary user: answers, CNAME chains, NXDOMAIN,
+  SERVFAIL, wrong ID, source or question (ignored), compression loops, timeouts with
+  retry to the next server, TC completed over TCP, `/etc/hosts` first, the overall
+  time limit, refused group- or world-writable, FIFO, directory and over-64 KiB files
+  (a foreign owner only when run as root), and TCP connections by address, hosts
+  name and DNS name, falling through to the next address, refused, timed out, and a
+  silent first address limited to its share of the time. Report in
+  `build/reports/resolv-host-test-*.txt`.
 - `make config-fuzz` (part of `make check`) — generates 10,000 deterministic
   configuration inputs (seed `0x6C0F`) and parses every file through a host-only
   `libc-test` mode (`slop-config-fuzz DIR`) in the debug, UBSan-trap and default builds,
@@ -274,6 +303,20 @@ never end up in a runtime image, and the ELF audit enforces that.
   expanding here-document, Ctrl-C at the prompt and during `cat`, an INT trap,
   background jobs with `jobs` and `fg`, Ctrl-Z and `fg`, and `slopctl status`.
   `slopctl poweroff` must end the VM cleanly without a kernel panic (D-043).
+- `make run-test-slopnet` — boots the slopinit image with slopnet, a virtio card on
+  QEMU user networking and a static configuration
+  (`scripts/tests/slopnet-qemu-test.py`). The host side runs a TCP server and the
+  scripted DNS server on 127.0.0.1, which the guest reaches as 10.0.2.2. The guest
+  checks addresses and default routes (IPv4 and IPv6), `check`, ping to the gateway,
+  a TCP connection to the host server, DNS over UDP and TCP, `/etc/hosts`, and
+  deleting and re-adding a route, address and link state. A `usercheck` unit with
+  `user = sloptest` repeats the DNS, `/etc/hosts` and TCP checks as uid 1000 and checks
+  that the account cannot add an address (D-074). The host side checks that the guest
+  really reached both servers. Needs the booting kernel's module tree (D-071).
+- `make run-test-slopnet-dhcp` — the same image configured with `method = dhcp`:
+  `slopnet dhcp` gets a lease from QEMU's built-in DHCP server; the guest checks the
+  address, the `proto=dhcp` default route, the nameserver and the same gateway, TCP
+  and DNS checks, as root and as `sloptest`.
 - `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
   (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
   failure delay, no password echo, a locked account, the successful session's environment
@@ -317,10 +360,11 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (the seventeen above: `run-test`,
+- `make run-tests` — runs every QEMU suite (the nineteen above: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
-  `run-test-login`, `run-test-stage6-disk`, `run-test-stage6-system`, `run-test-rust`
-  `run-test-spam-unit` and the three UBSan images); it fails if any suite fails.
+  `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
+  `run-test-stage6-system`, `run-test-rust`, `run-test-spam-unit` and the three UBSan
+  images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.

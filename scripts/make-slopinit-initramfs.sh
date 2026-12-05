@@ -4,6 +4,14 @@
 # the build host).
 #
 # Usage: make-slopinit-initramfs.sh <bin-dir> <config-dir> <archive> <rootfs-workdir>
+#
+# Optional, for the slopnet network image (Stage 9 #7):
+#   SLOPINIT_EXTRA_BINS  space-separated names of further binaries in <bin-dir> for /bin
+#   SLOPINIT_OVERLAY     space-separated directories whose files are copied over the
+#                        root, in order (modes: 0755 for executable files, 0644 for
+#                        the rest, 0755 directories)
+#   SLOPINIT_KMODS       a directory from scripts/kernel-module.py: its *.ko files and
+#                        load-order go to /lib/modules (D-071)
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -45,6 +53,39 @@ for file in slopinit slopctl sloplogd sloplog slopbox slopsh getty login passwd 
         exit 2
     fi
 done
+extra_bins=${SLOPINIT_EXTRA_BINS:-}
+for file in $extra_bins; do
+    case "$file" in
+        */*|.*)
+            echo "make-slopinit-initramfs: bad extra binary name: $file" >&2
+            exit 2
+            ;;
+    esac
+    if [ ! -f "$bin/$file" ]; then
+        echo "make-slopinit-initramfs: missing binary: $bin/$file" >&2
+        exit 2
+    fi
+done
+overlays=${SLOPINIT_OVERLAY:-}
+for overlay in $overlays; do
+    overlay_abs=$(realpath -m "$overlay")
+    case "$overlay_abs" in
+        "$root"/?*) ;;
+        *)
+            echo "make-slopinit-initramfs: overlay must be inside $root: '$overlay'" >&2
+            exit 2
+            ;;
+    esac
+    if [ ! -d "$overlay" ]; then
+        echo "make-slopinit-initramfs: missing overlay directory: $overlay" >&2
+        exit 2
+    fi
+done
+kmods=${SLOPINIT_KMODS:-}
+if [ -n "$kmods" ] && [ ! -f "$kmods/load-order" ]; then
+    echo "make-slopinit-initramfs: missing $kmods/load-order" >&2
+    exit 2
+fi
 if [ ! -d "$config/available" ] || [ ! -d "$config/enabled" ]; then
     echo "make-slopinit-initramfs: missing unit directories under $config" >&2
     exit 2
@@ -65,6 +106,9 @@ for file in slopctl sloplogd sloplog slopbox slopsh getty login passwd \
     fi
     cp "$bin/$file" "$rootfs/bin/$file"
 done
+for file in $extra_bins; do
+    cp "$bin/$file" "$rootfs/bin/$file"
+done
 cp tests/slopsh/smoke.sl "$rootfs/bin/slopsh-smoke"
 cp tests/slopsh/posix.sl "$rootfs/bin/slopsh-posix"
 for command in cat chmod chown cp date df dmesg echo env find grep head id kill ln ls mkdir mount mv printf ps pwd readlink rm rmdir sort stat tail touch umount uname wc whoami; do
@@ -77,22 +121,50 @@ cp tests/slopinit/passwd tests/slopinit/group "$rootfs/etc/"
 cp tests/slopinit/root-only "$rootfs/etc/slop/root-only"
 # Stage 6 #7 journal limits, shared with the Stage 6 #6 parser.
 cp "$root/config/slop/sloplog.conf" "$rootfs/etc/slop/sloplog.conf"
-# An optional overlay supplies the login image's /etc databases and home directories.
-# It must stay inside the repository and is copied without following its own root.
-if [ -n "${SLOPINIT_OVERLAY:-}" ]; then
-    overlay_abs=$(realpath -m "$SLOPINIT_OVERLAY")
-    case "$overlay_abs" in
-        "$root"/?*) ;;
-        *)
-            echo "make-slopinit-initramfs: overlay must be inside $root: '$SLOPINIT_OVERLAY'" >&2
+# Optional overlays (space-separated directories inside the repository) supply extra
+# /etc files and home directories; later ones win. Only directories and
+# regular files are copied, with normalised modes; links and special files are refused.
+for overlay in $overlays; do
+    # Directories first, then files; links and special files are not allowed.
+    (cd "$overlay" && find . -type d) | while IFS= read -r dir; do
+        mkdir -p "$rootfs/$dir"
+        chmod 0755 "$rootfs/$dir"
+    done
+    (cd "$overlay" && find . ! -type d) | while IFS= read -r file; do
+        if [ ! -f "$overlay/$file" ] || [ -L "$overlay/$file" ]; then
+            echo "make-slopinit-initramfs: overlay entry is not a regular file: $file" >&2
             exit 2
-            ;;
-    esac
-    if [ ! -d "$overlay_abs" ]; then
-        echo "make-slopinit-initramfs: missing overlay directory: $SLOPINIT_OVERLAY" >&2
-        exit 2
-    fi
-    cp -a "$overlay_abs"/. "$rootfs"/
+        fi
+        cp "$overlay/$file" "$rootfs/$file"
+        if [ -x "$overlay/$file" ]; then
+            chmod 0755 "$rootfs/$file"
+        else
+            chmod 0644 "$rootfs/$file"
+        fi
+    done
+done
+if [ -n "$kmods" ]; then
+    mkdir -p "$rootfs/lib/modules"
+    chmod 0755 "$rootfs/lib" "$rootfs/lib/modules"
+    while IFS= read -r module; do
+        case "$module" in
+            *.ko) ;;
+            *)
+                echo "make-slopinit-initramfs: bad load-order entry: $module" >&2
+                exit 2
+                ;;
+        esac
+        case "$module" in
+            */*|.*)
+                echo "make-slopinit-initramfs: bad load-order entry: $module" >&2
+                exit 2
+                ;;
+        esac
+        cp "$kmods/$module" "$rootfs/lib/modules/$module"
+        chmod 0644 "$rootfs/lib/modules/$module"
+    done <"$kmods/load-order"
+    cp "$kmods/load-order" "$rootfs/lib/modules/load-order"
+    chmod 0644 "$rootfs/lib/modules/load-order"
 fi
 
 mode=${SLOPINIT_SELFTEST_MODE:-}

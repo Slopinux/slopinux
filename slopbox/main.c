@@ -14,6 +14,7 @@ int cmd_df(int argc, char **argv);
 int cmd_dmesg(int argc, char **argv);
 int cmd_echo(int argc, char **argv);
 int cmd_head(int argc, char **argv);
+int cmd_insmod(int argc, char **argv);
 int cmd_ln(int argc, char **argv);
 int cmd_ls(int argc, char **argv);
 int cmd_mkdir(int argc, char **argv);
@@ -25,6 +26,7 @@ int cmd_ps(int argc, char **argv);
 int cmd_readlink(int argc, char **argv);
 int cmd_rm(int argc, char **argv);
 int cmd_rmdir(int argc, char **argv);
+int cmd_sleep(int argc, char **argv);
 int cmd_sort(int argc, char **argv);
 int cmd_stat(int argc, char **argv);
 int cmd_tail(int argc, char **argv);
@@ -62,6 +64,7 @@ static const struct command commands[] = {
     { "grep",     cmd_grep,     "[-c] [-F] [-i] [-l] [-n] [-q] [-v] PATTERN [FILE...]" },
     { "head",     cmd_head,     "[-n COUNT] [FILE...]" },
     { "id",       cmd_id,       "" },
+    { "insmod",   cmd_insmod,   "FILE [PARAM...]" },
     { "kill",     cmd_kill,     "[-SIGNAL] PID..." },
     { "ln",       cmd_ln,       "[-s] [-f] TARGET LINK" },
     { "ls",       cmd_ls,       "[-a] [-1] [-d] [-l] [PATH...]" },
@@ -74,6 +77,7 @@ static const struct command commands[] = {
     { "readlink", cmd_readlink, "PATH" },
     { "rm",       cmd_rm,       "[-f] [-r] PATH..." },
     { "rmdir",    cmd_rmdir,    "DIR..." },
+    { "sleep",    cmd_sleep,    "SECONDS" },
     { "sort",     cmd_sort,     "[-n] [-r] [-u] [FILE...]" },
     { "stat",     cmd_stat,     "PATH..." },
     { "tail",     cmd_tail,     "[-n COUNT] [FILE...]" },

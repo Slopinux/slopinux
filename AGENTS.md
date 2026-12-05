@@ -175,6 +175,7 @@ only when a topic outgrows its section, and link it from here.
 | `docs/DECISIONS.md` | Numbered decision records (date, problem, options, choice, why) |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/SLOPSH.md` | Slopsh language reference and per-phase implementation reports |
+| `docs/SLOPNET.md` | slopnet commands, output formats, configuration files and limits |
 | `docs/SPAM.md` | SPAM package manager: the owners' specification and the implementation notes |
 | `docs/SPAM-HANDOFF.md` | Temporary: handoff for the next SPAM session (state, workflow, next steps, open items); folded into SPAM.md/STATUS.md and deleted once out of date |
 

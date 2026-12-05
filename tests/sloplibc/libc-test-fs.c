@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <sys/klog.h>
+#include <sys/module.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/utsname.h>
@@ -330,6 +331,8 @@ static void test_uname_and_ids(void)
     int fd;
 
     expect(uid != (uid_t)-1, "getuid returns an id");
+    /* No test binary is setuid, so the effective id is the real one. */
+    expect(geteuid() == uid, "geteuid equals getuid in a non-setuid process");
     expect(gid != (gid_t)-1, "getgid returns an id");
     expect(uname(&u) == 0, "uname succeeds");
     expect(strcmp(u.sysname, "Linux") == 0, "uname reports Linux");
@@ -417,6 +420,42 @@ static void test_access(void)
     expect(unlink(FS_FILE) == 0, "access: remove the file");
 }
 
+/*
+ * finit_module (D-071). Unprivileged, the kernel refuses before reading the file. As
+ * /init in QEMU (root) only files that are not modules are offered, which the kernel
+ * rejects; the slopnet QEMU suite loads a real driver through slopbox insmod.
+ */
+static void test_module(void)
+{
+    const char *path = "slop-not-a-module.ko";
+    int fd;
+
+    (void)unlink(path);
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    expect(fd >= 0 && write(fd, "not a module\n", 13) == 13 && close(fd) == 0,
+           "create a file that is not a module");
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    expect(fd >= 0, "open the non-module file");
+    if (!libc_test_is_init && geteuid() != 0) {
+        errno = 0;
+        expect(finit_module(fd, "", 0) == -1 && errno == EPERM,
+               "finit_module without CAP_SYS_MODULE fails with EPERM");
+    } else if (libc_test_is_init) {
+        errno = 0;
+        expect(finit_module(-1, "", 0) == -1 && errno == EBADF,
+               "finit_module of fd -1 fails with EBADF");
+        errno = 0;
+        expect(finit_module(fd, "", 0x40000000) == -1 && errno == EINVAL,
+               "finit_module with an unknown flag fails with EINVAL");
+        errno = 0;
+        expect(finit_module(fd, "", 0) == -1 && errno == ENOEXEC,
+               "finit_module of a text file fails with ENOEXEC");
+    }
+    if (fd >= 0)
+        (void)close(fd);
+    expect(unlink(path) == 0, "remove the non-module file");
+}
+
 void test_filesystem(void)
 {
     test_access();
@@ -424,6 +463,7 @@ void test_filesystem(void)
     test_getcwd();
     test_rename_link();
     test_uname_and_ids();
+    test_module();
     test_utimensat();
     test_statfs();
     test_klog();

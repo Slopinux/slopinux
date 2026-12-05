@@ -549,6 +549,40 @@ check_status "umount unknown option" 2 "$BOX" umount -x /
 check_status "dmesg extra argument" 2 "$BOX" dmesg extra
 check_status "dmesg unknown option" 2 "$BOX" dmesg -x
 
+# insmod: usage and file errors everywhere; the permission check only when not root,
+# so the host kernel is never asked to load anything (D-071). QEMU loads a real module.
+check_status "insmod without a file" 2 "$BOX" insmod
+check_status "insmod of a missing file" 1 "$BOX" insmod "$WORK/no-such-module.ko"
+long_param=$(printf '%01100d' 0)
+check_status "insmod with over-long parameters" 2 "$BOX" insmod /dev/null "$long_param"
+if [ "$(id -u)" -ne 0 ]; then
+    printf 'not a module\n' > "$WORK/fake.ko"
+    check_status "insmod without privilege" 1 "$BOX" insmod "$WORK/fake.ko"
+    if "$BOX" insmod "$WORK/fake.ko" 2>&1 | grep -q "Operation not permitted"; then
+        pass
+    else
+        fail "insmod without privilege reports EPERM"
+    fi
+fi
+
+# sleep: whole seconds only.
+check_status "sleep 0" 0 "$BOX" sleep 0
+start=$(date +%s)
+check_status "sleep 1" 0 "$BOX" sleep 1
+end=$(date +%s)
+if [ $((end - start)) -ge 1 ] && [ $((end - start)) -le 3 ]; then
+    pass
+else
+    fail "sleep 1 took $((end - start)) s"
+fi
+check_status "sleep without an operand" 2 "$BOX" sleep
+check_status "sleep with two operands" 2 "$BOX" sleep 1 2
+check_status "sleep with a fraction" 2 "$BOX" sleep 0.5
+check_status "sleep with a sign" 2 "$BOX" sleep -1
+check_status "sleep with a suffix" 2 "$BOX" sleep 1s
+check_status "sleep over the limit" 2 "$BOX" sleep 100000001
+check_status "sleep with a huge number" 2 "$BOX" sleep 99999999999999999999
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
