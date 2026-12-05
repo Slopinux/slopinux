@@ -9,6 +9,11 @@
  * Every function that can see secret data runs in time independent of it: no branch
  * and no memory index depends on a secret. Decoding, encoding comparisons and the
  * checks on public input may branch.
+ *
+ * Secret: the private key (seed), its SHA-512 expansion, the clamped scalar, the nonce
+ * prefix and nonce, and every intermediate point of a scalar multiplication by them.
+ * They are wiped after use. Public: the public key, R, S, the challenge k, messages
+ * and the results of verification; they are not wiped.
  */
 
 /* A field element: five limbs of 51 bits, value = sum v[i] * 2^(51 i). Every function
@@ -31,8 +36,9 @@ void fe25519_square(fe25519 *h, const fe25519 *f);
 void fe25519_invert(fe25519 *h, const fe25519 *f);
 /* f^((p-5)/8), the exponent of the square root in RFC 8032 section 5.1.3. */
 void fe25519_pow_p58(fe25519 *h, const fe25519 *f);
-/* 2^((p-1)/4), a square root of -1. */
+/* 2^((p-1)/4), a square root of -1, computed (slow; for tests), and as a constant. */
 void fe25519_sqrt_m1(fe25519 *h);
+extern const fe25519 fe25519_sqrt_m1_value;
 /* h = g if flag is 1, unchanged if flag is 0; flag must be 0 or 1. */
 void fe25519_cmov(fe25519 *h, const fe25519 *g, unsigned int flag);
 int fe25519_is_zero(const fe25519 *f);
@@ -44,6 +50,11 @@ int fe25519_equal(const fe25519 *f, const fe25519 *g);
 typedef struct {
     fe25519 X, Y, Z, T;
 } ge25519;
+
+/* d, 2d and the base point B as constants (ge25519.c). */
+extern const fe25519 ge25519_d;
+extern const fe25519 ge25519_d2;
+extern const ge25519 ge25519_base_point;
 
 void ge25519_identity(ge25519 *r);
 /* The base point B. */
@@ -62,7 +73,8 @@ int ge25519_from_bytes(ge25519 *r, const unsigned char s[32]);
 int ge25519_is_small_order(const ge25519 *p);
 
 /* Scalars modulo L = 2^252 + 27742317777372353535851937790883648493, little-endian. */
-/* out = in mod L for an input of at most 68 bytes, in constant time. */
+/* out = in mod L for an input of at most 68 bytes, in constant time; a longer input is
+ * a programming error and aborts. */
 void sc25519_reduce(unsigned char out[32], const unsigned char *in, unsigned int length);
 /* out = (a * b + c) mod L, in constant time. */
 void sc25519_muladd(unsigned char out[32], const unsigned char a[32],

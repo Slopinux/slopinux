@@ -2619,8 +2619,12 @@ one and mark the old one `Superseded by D-NNN`.
   `ge25519.c` (RFC 8032 §5.1.4 extended-coordinate formulas, §5.1.2/§5.1.3 encoding
   and decoding), `sc25519.c` (bit-serial reduction mod L with masked subtraction) and
   `ed25519.c`. Constants are computed, not typed: the SHA-512 round constants and
-  initial values from the prime roots with exact integers, `d` and `sqrt(-1)` at run
-  time from their definitions, L's bytes from its decimal value.
+  initial values from the prime roots with exact integers, L's bytes from its decimal
+  value, and `d`, `2d`, `sqrt(-1)` and the base point B as 51-bit limbs with exact
+  integers (B's x checked against the decimal value in RFC 8032 §5.1). They are
+  `const` data; `slopcrypto-test` recomputes each from its definition and decodes B's
+  encoding (review of #76: the first version computed them at run time into a lazy
+  cache and fell back to the identity if B failed to decode).
   - API: `slop_ed25519_public_key(seed, pk)`, `slop_ed25519_sign(seed, msg, len, sig)`
     and `slop_ed25519_verify(pk, msg, len, sig)` returning 1 or 0. Signing derives the
     public key itself instead of taking it from the caller, because signing with a
@@ -2637,7 +2641,15 @@ one and mark the old one `Superseded by D-NNN`.
     branch or a memory index: the scalar multiplication always doubles and adds and
     keeps the sum through a mask, and the reduction mod L always subtracts and keeps
     the result through a mask. This is by construction; timing has not been measured.
-    Secrets are wiped with `slop_wipe` after use.
+    `slopcrypto-test.sh` checks the compiled code: the field select has no
+    conditional branch and the scalar multiplication exactly one (its loop), so a
+    compiler turning the mask back into a branch fails the test. What counts as secret
+    is listed in `ed25519-internal.h`; secrets and the intermediate points of a scalar
+    multiplication are wiped with `slop_wipe` after use.
+  - Review of #76 also made `sc25519_reduce` abort on an input over 68 bytes (it used
+    to reduce a prefix silently) and made signing safe when the signature buffer
+    overlaps the message (it is built locally and copied out at the end); both have
+    regression tests that failed before the change.
   - Vectors: the RFC 8032 §7.1 set is extracted from the RFC text by a script, and 64
     more keys and signatures come from OpenSSL (through Python `cryptography`), an
     independent implementation; both generated headers are committed and `make check`
