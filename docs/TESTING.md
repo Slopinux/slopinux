@@ -187,6 +187,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   ending with SIGABRT and one report line at the exact source position, exit 1 when
   standard output is closed, a usage error, and no host path (repository or Rust
   sysroot) inside the binary. Report in `build/reports/rust-test-*.txt`.
+- `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 543 hand-made
+  checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
+  (including the specification's `package.toml`), every malformed case with its exact
+  error kind, line and column, depth limits at the limit, one past it and 100,000 deep,
+  the writer's exact compact and pretty output and round trips, version order over
+  SemVer, generic and mixed sequences, and constraints with matching and non-matching
+  versions. `make run-test-spam-unit` (part of `run-tests`) runs the same program as
+  `/init` in QEMU.
+- `make spam-fuzz-run` (part of `make check`) — Stage 8 criterion 3 for these parsers:
+  12,000 generated inputs each for JSON, TOML, versions and constraints (seed `0x5a3`,
+  half grammar-built, half mutated), failing on a crash, panic or timeout, a JSON
+  value whose compact or pretty output does not parse back to it, a non-deterministic
+  TOML parse, a version order that is not antisymmetric, transitive or consistent with
+  equality, `>=`/`<` constraints that disagree with the order, and a pre-release
+  (SemVer `-pre` or generic `~`) that matches `*`. On 2026-12-05 it
+  also ran 20 seeds x 200,000 inputs per parser with no failure, and a deliberately
+  broken JSON writer made it fail.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
@@ -198,7 +215,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   PBKDF2 with c=1/2/4096 and the empty-salt path), the embedded-NUL and error paths,
   `slop_wipe`, `getrandom` and constant-time comparison, in the normal
   and UBSan-trap builds; both binaries pass the ELF audit. Report in
-  `build/reports/slopcrypto-*.txt` (D-045).
+  `build/reports/slopcrypto-*.txt` (D-045). Stage 8 #2 (D-066) adds SHA-512 (the FIPS
+  180-4 examples and nine padding-boundary lengths computed with hashlib) and Ed25519:
+  the five RFC 8032 §7.1 vectors (extracted from the RFC text by
+  `tests/slopcrypto/gen/extract-rfc8032.py`), 64 keys and signatures made by OpenSSL
+  (`gen-ed25519-cases.py`, both generated headers committed), changed messages,
+  signatures and keys, S + L, S = L and S = 2^256 - 1, non-canonical, off-curve and
+  small-order public keys and R values, a forgery under the identity key, a NULL empty
+  message and 16 random round trips. Disabling the S range check and the small-order
+  key check makes the suite fail (checked 2026-12-05).
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated
@@ -229,7 +254,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make resolv-unit` / `resolv-fuzz` (part of `make check`) — `resolv-test`, built
   with UBSan traps against the UBSan sloplibc: hand-made DNS names, queries and
   replies (malformed ones included), the `slopresolv.h` argument checks and status
-  texts, then 12,000 generated DNS replies the same way as `slopnet-fuzz` (D-073).
+  texts, then 12,000 generated DNS replies the same way as `slopnet-fuzz` (D-074).
 - `make resolv-host-test` (part of `make check`) — `tests/sloplibc/resolv_test.py`
   drives `resolv-test lookup` and `resolv-test connect`, which call `slop_resolve` and
   `slop_tcp_connect`, against the scripted DNS server on 127.0.0.1 and 127.0.0.2 and
@@ -286,8 +311,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   a TCP connection to the host server, DNS over UDP and TCP, `/etc/hosts`, and
   deleting and re-adding a route, address and link state. A `usercheck` unit with
   `user = sloptest` repeats the DNS, `/etc/hosts` and TCP checks as uid 1000 and checks
-  that the account cannot add an address (D-073). The host side checks that the guest
-  really reached both servers. Needs the booting kernel's module tree (D-070).
+  that the account cannot add an address (D-074). The host side checks that the guest
+  really reached both servers. Needs the booting kernel's module tree (D-071).
 - `make run-test-slopnet-dhcp` — the same image configured with `method = dhcp`:
   `slopnet dhcp` gets a lease from QEMU's built-in DHCP server; the guest checks the
   address, the `proto=dhcp` default route, the nameserver and the same gateway, TCP
@@ -335,11 +360,11 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (the eighteen above: `run-test`,
+- `make run-tests` — runs every QEMU suite (the nineteen above: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
-  `run-test-stage6-system`, `run-test-rust` and the three UBSan images); it fails if any
-  suite fails.
+  `run-test-stage6-system`, `run-test-rust`, `run-test-spam-unit` and the three UBSan
+  images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.

@@ -4,7 +4,7 @@
 `/bin/slopnet`, with subcommands. It talks to the kernel over rtnetlink and uses no
 external library. Sources: `slopnet/`; name resolution and TCP connections come from
 sloplibc (`slopresolv.h`, see [sloplibc API](#sloplibc-api-slopresolvh)). Decisions:
-D-067–D-073.
+D-068–D-074.
 
 Every subcommand exits **0** on success, **1** on failure (the reason goes to stderr as
 `slopnet: ...`) and **2** on a usage error (the usage line goes to stderr).
@@ -212,7 +212,7 @@ beyond the kernel's own.
 ## sloplibc API (`slopresolv.h`)
 
 The resolver and the TCP connect live in sloplibc so that other programs, first of
-all Stage 8's `spam` (Rust, through FFI), use the same code as `slopnet` (D-073).
+all Stage 8's `spam` (Rust, through FFI), use the same code as `slopnet` (D-074).
 Both are re-entrant: no static or global state, caller-supplied buffers, nothing
 allocated, no environment variables read.
 

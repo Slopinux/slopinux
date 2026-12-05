@@ -1,6 +1,6 @@
 /*
  * slopnet connect: open a TCP connection and copy what the server sends to stdout
- * (Stage 9 #5). The connection comes from sloplibc's slop_tcp_connect() (D-073),
+ * (Stage 9 #5). The connection comes from sloplibc's slop_tcp_connect() (D-074),
  * which tries every address of HOST in order within the timeout. Reading stops at end
  * of stream, after 4 KiB, or when nothing arrives for the timeout. Exit 0 if the
  * connection was made, 1 if not, 2 on usage errors.

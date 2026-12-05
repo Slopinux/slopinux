@@ -1,5 +1,5 @@
 /*
- * TCP connect with a time limit (slopresolv.h; D-073): a non-blocking connect, a poll
+ * TCP connect with a time limit (slopresolv.h; D-074): a non-blocking connect, a poll
  * for writability and the SO_ERROR check, over every resolved address in order. The
  * descriptor handed back is an ordinary blocking socket, so a later TLS layer or any
  * other caller can wrap it.

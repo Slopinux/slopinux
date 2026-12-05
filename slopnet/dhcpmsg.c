@@ -1,4 +1,4 @@
-/* DHCPv4 message building and parsing (RFC 2131 §2-3, RFC 2132; D-068). */
+/* DHCPv4 message building and parsing (RFC 2131 §2-3, RFC 2132; D-069). */
 
 #include <string.h>
 

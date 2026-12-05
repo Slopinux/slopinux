@@ -1,7 +1,7 @@
 /*
  * slopnet netlink and DHCP parser and DHCP state-machine tests (Stage 9 criteria 3
- * and 7; D-068). The DNS parser moved to sloplibc with the resolver and is tested by
- * tests/sloplibc/resolv-test.c (D-073).
+ * and 7; D-069). The DNS parser moved to sloplibc with the resolver and is tested by
+ * tests/sloplibc/resolv-test.c (D-074).
  * Built with UBSan traps, so undefined behaviour stops the program.
  *
  *   slopnet-parser-test unit        hand-made inputs and DHCP lease scenarios

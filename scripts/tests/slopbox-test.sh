@@ -550,7 +550,7 @@ check_status "dmesg extra argument" 2 "$BOX" dmesg extra
 check_status "dmesg unknown option" 2 "$BOX" dmesg -x
 
 # insmod: usage and file errors everywhere; the permission check only when not root,
-# so the host kernel is never asked to load anything (D-070). QEMU loads a real module.
+# so the host kernel is never asked to load anything (D-071). QEMU loads a real module.
 check_status "insmod without a file" 2 "$BOX" insmod
 check_status "insmod of a missing file" 1 "$BOX" insmod "$WORK/no-such-module.ko"
 long_param=$(printf '%01100d' 0)

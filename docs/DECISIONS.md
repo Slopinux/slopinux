@@ -2614,15 +2614,104 @@ one and mark the old one `Superseded by D-NNN`.
   and constant-time handling of secret data in signing.
 - **Why:** one crypto library for every component, C or Rust, with one test suite;
   SPAM calls it through FFI (D-065).
+- **Implementation (Stage 8 #2, 2026-12-05):** `sha512.c`, `fe25519.c` (five 51-bit
+  limbs, products in `unsigned __int128`, which GCC compiles to `mul` with no helper),
+  `ge25519.c` (RFC 8032 §5.1.4 extended-coordinate formulas, §5.1.2/§5.1.3 encoding
+  and decoding), `sc25519.c` (bit-serial reduction mod L with masked subtraction) and
+  `ed25519.c`. Constants are computed, not typed: the SHA-512 round constants and
+  initial values from the prime roots with exact integers, L's bytes from its decimal
+  value, and `d`, `2d`, `sqrt(-1)` and the base point B as 51-bit limbs with exact
+  integers (B's x checked against the decimal value in RFC 8032 §5.1). They are
+  `const` data; `slopcrypto-test` recomputes each from its definition and decodes B's
+  encoding (review of #76: the first version computed them at run time into a lazy
+  cache and fell back to the identity if B failed to decode).
+  - API: `slop_ed25519_public_key(seed, pk)`, `slop_ed25519_sign(seed, msg, len, sig)`
+    and `slop_ed25519_verify(pk, msg, len, sig)` returning 1 or 0. Signing derives the
+    public key itself instead of taking it from the caller, because signing with a
+    mismatched public key reveals the private key.
+  - Verification is cofactorless ([S]B = R + [k]A, compared as encodings) and strict:
+    S must be below L (RFC 8032), and the public key and R must be canonical, on the
+    curve and not of small order. Without the small-order check a signature with
+    R = B and S = 1 verifies for every message under the identity key; the test
+    suite has that forgery as a case. A key of mixed order (small-order component
+    plus a prime-order one) is not rejected: key generation never produces one, and
+    signing under such a key still needs the discrete logarithm of its prime-order
+    part, so accepting it gives nobody more than the key's owner already has.
+  - Secret data (the clamped scalar, the nonce, intermediate points) never decides a
+    branch or a memory index: the scalar multiplication always doubles and adds and
+    keeps the sum through a mask, and the reduction mod L always subtracts and keeps
+    the result through a mask. This is by construction; timing has not been measured.
+    `slopcrypto-test.sh` checks the compiled code: the field select has no
+    conditional branch and the scalar multiplication exactly one (its loop), so a
+    compiler turning the mask back into a branch fails the test. What counts as secret
+    is listed in `ed25519-internal.h`; secrets and the intermediate points of a scalar
+    multiplication are wiped with `slop_wipe` after use.
+  - Review of #76 also made `sc25519_reduce` abort on an input over 68 bytes (it used
+    to reduce a prefix silently) and made signing safe when the signature buffer
+    overlaps the message (it is built locally and copied out at the end); both have
+    regression tests that failed before the change.
+  - Vectors: the RFC 8032 §7.1 set is extracted from the RFC text by a script, and 64
+    more keys and signatures come from OpenSSL (through Python `cryptography`), an
+    independent implementation; both generated headers are committed and `make check`
+    needs neither tool.
 - **Consequences:** like the rest of slopcrypto, it has had no independent review and
   is never described as secure or production-ready (AGENTS.md §8a).
 
-## D-067 — Stage 9 (networking) starts before Stages 6–8; its scope includes DHCP
+## D-067 — SPAM's formats, version order and constraints; `bcmp` in sloplibc
+
+- **Date:** 2026-12-05 · **Status:** accepted (agent, within D-064; open to the owners'
+  review in the Stage 8 #3 PR).
+- **Problem:** D-064 chose a TOML subset and JSON and the specification asks for
+  SemVer comparison "when packages follow SemVer", but neither says which subset,
+  how non-SemVer versions order, or what `xyz@1.2` and dependency constraints mean.
+  Separately, the first Rust code that compares slices failed to link: rustc emits
+  calls to `bcmp`, which sloplibc did not have.
+- **Choices** (full rules in SPAM.md, "Formats and versions"):
+  - TOML subset: strings, 64-bit integers, booleans, arrays, inline tables, tables,
+    arrays of tables, dotted keys. Floats, dates and times, multi-line strings and
+    non-decimal integers are rejected as unsupported: nothing SPAM reads needs them,
+    and an error is better than a guess. Every redefinition is an error.
+  - JSON: RFC 8259 with duplicate keys rejected (two readers could otherwise see
+    different values), numbers kept as text (sizes are 64-bit integers; no rounding
+    through floating point), and sorted keys on output so the same metadata always
+    gives the same bytes to sign.
+  - Versions: SemVer 2.0.0 precedence for SemVer versions; the Debian/RPM convention
+    for the rest (letters after a number sort later, `~` starts a pre-release), with
+    both kinds placed in one element order so the order stays total and transitive
+    across them. The first draft let letters sort before the end of a version, which
+    put `9.6p1` before `9.6` and was inconsistent with SemVer's pre-release rule; the
+    unit and fuzz tests now check sequences of both kinds.
+  - Constraints: a bare version is a prefix (`1.2` = the 1.2 series, what the
+    specification's `xyz@1.2` needs); `=` is exact; `>`, `>=`, `<`, `<=`; `^` and `~`
+    for SemVer as in common package managers. Pre-releases match only constraints that
+    name a pre-release of the same MAJOR.MINOR.PATCH.
+  - Limits on hostile input: JSON depth 64, TOML depth and key parts 32, versions and
+    constraints 128 characters, 16 comparators.
+  - `bcmp` is added to C sloplibc (`string.c`) with a libc-test case. It is a compiler
+    helper like `memcpy`: the audit's check 7 already requires it to come from
+    `build/`, and `compiler_builtins` must not supply it.
+- **Review of #77 (2026-12-05):** three version bugs fixed, each with regression
+  cases that the old code failed (checked with a probe against the old library):
+  pre-releases were excluded from constraints only in SemVer form, so `*` and
+  `>=1.0` matched `2.0~rc1` (now any `~` version is a pre-release); malformed SemVer
+  such as `1.0.0-rc_1` fell back to a generic version that sorts after `1.0.0` (now
+  an error, `BadSemver`); `=1.2` matched no SemVer version (now a short SemVer bound
+  is filled with zeros for `=`, so `=1.2` is `=1.2.0`; an error was considered but
+  would make exact pins of generic versions such as `=9.6` impossible, and series
+  semantics would duplicate the prefix form). Also: JSON numbers are a validated
+  type, so the writer cannot emit invalid JSON; JSON error columns count characters
+  like TOML's; signatures cover written bytes only; `bcmp` relies on `-fno-builtin`.
+- **Consequences:** a recipe that needs a float or a date cannot be written in
+  `package.toml` until the subset grows (a new decision). `^` and `~` match only
+  SemVer versions (three-part), as bound and as candidate.
+
+
+## D-068 — Stage 9 (networking) starts before Stages 6–8; its scope includes DHCP
 
 - **Date:** 2026-12-04 · **Status:** decided by the owner.
 - **Note on numbering:** the Stage 9 records were first written as D-050–D-055 on
-  their branch; they were renumbered D-067–D-072 when `main` (up to D-063) was merged
-  in, because D-064–D-066 are taken by the Stage 8 plan (#74).
+  their branch. They are D-068–D-073 because `main` had reached D-067 (Stage 8) when
+  the branch was last merged with it; D-074 records the PR #67 review.
 - **Problem:** the owner asked for Stage 9 while Stages 6 (system management), 7
   (stabilisation) and 8 (packages and crypto) are unfinished, and the stage had no
   acceptance criteria.
@@ -2633,11 +2722,11 @@ one and mark the old one `Superseded by D-NNN`.
     (work item #8, criterion 7). IPv6 addresses and routes are configured
     statically; there is no DHCPv6 or router-advertisement handling of our own.
   - This session's machine is an arm64 Mac; the owner chose to build and test in an
-    emulated x86_64 Arch Linux container on it (D-069 records how tests run there).
+    emulated x86_64 Arch Linux container on it (D-070 records how tests run there).
 - **Consequences:** Stage 6 work that touches the same files (slopinit units,
   initramfs scripts) merges with Stage 9's; whoever merges second resolves it.
 
-## D-068 — Stage 9 parsers are written in C
+## D-069 — Stage 9 parsers are written in C
 
 - **Date:** 2026-12-04 · **Status:** decided by the owner.
 - **Problem:** D-003 names networking as a place where Rust may fit better. slopnet
@@ -2652,9 +2741,9 @@ one and mark the old one `Superseded by D-NNN`.
 - **Why:** the parsers are small; the existing test discipline covers this class of
   code; a first Rust component is a larger decision than this stage needs.
 
-## D-069 — Building and testing Stage 9 on an arm64 Mac
+## D-070 — Building and testing Stage 9 on an arm64 Mac
 
-- **Date:** 2026-12-05 · **Status:** in use for Stage 9 (owner chose Docker, D-067).
+- **Date:** 2026-12-05 · **Status:** in use for Stage 9 (owner chose Docker, D-068).
 - **Problem:** the build host of DEPENDENCIES.md is x86_64 Arch Linux; this machine
   is an arm64 Mac. In an x86_64 container emulated by Docker Desktop (Rosetta), GCC
   and QEMU work, but Slopinux's static test binaries die with SIGTRAP (exit 133)
@@ -2672,7 +2761,7 @@ one and mark the old one `Superseded by D-NNN`.
 - **Follow-up:** porting `scripts/dev-container/` to `main` (with targets that match
   `main`'s Makefile) would make this setup reproducible for every agent.
 
-## D-070 — Network card drivers in test images come from the kernel's own modules
+## D-071 — Network card drivers in test images come from the kernel's own modules
 
 - **Date:** 2026-12-05 · **Status:** in use for the Stage 9 QEMU network test.
 - **Problem:** the Stage 9 QEMU suite needs a network card. The Arch kernel used for
@@ -2698,7 +2787,7 @@ one and mark the old one `Superseded by D-NNN`.
   `make run-tests` does. No module autoloading (no udev, no `modprobe`): an image
   lists the modules it needs.
 
-## D-071 — slopnet configuration: one file per interface under /etc/slop/slopnet
+## D-072 — slopnet configuration: one file per interface under /etc/slop/slopnet
 
 - **Date:** 2026-12-05 · **Status:** implemented (Stage 9 #6). Changes the file
   named in ROADMAP.md Stage 9 item 6 and criterion 6.
@@ -2710,14 +2799,14 @@ one and mark the old one `Superseded by D-NNN`.
   `method`, `address`, `gateway` and `nameserver` (format in SLOPNET.md). The file
   name gives the interface. `slopnet up` reads and checks every file before it
   changes anything. Run as root, it refuses files not owned by root or writable by
-  others. Since D-073 the files are parsed by the shared configuration parser
+  others. Since D-074 the files are parsed by the shared configuration parser
   (`slopconfig.h`, D-049) with its syntax and limits; slopnet keeps its own keys,
   the ownership check and the refusal of symlinks. `slopnet dhcp` without an argument takes the one interface whose file
   says `method = dhcp`.
 - **Also:** `slopbox sleep SECONDS` (whole seconds) was added. The DHCP QEMU test
   waits for the lease with it, because Slopsh has no sleep builtin.
 
-## D-072 — DHCP client and resolver design
+## D-073 — DHCP client and resolver design
 
 - **Date:** 2026-12-05 · **Status:** implemented (Stage 9 #4 and #8).
 - **Problem:** make a DHCPv4 client and a DNS resolver whose logic can be tested
@@ -2738,17 +2827,17 @@ one and mark the old one `Superseded by D-NNN`.
     optional random jitter. There is no ARP probe and no DECLINE. INIT-REBOOT is
     not used, so a restart begins with DISCOVER. These are listed as limits in
     SLOPNET.md.
-  - The resolver (in sloplibc since D-073) reads `/etc/hosts` first; any match there
+  - The resolver (in sloplibc since D-074) reads `/etc/hosts` first; any match there
     means DNS is not asked.
     Each UDP query uses its own connected socket and a random ID from `getrandom`,
     and the reply must repeat the question. The kernel then drops datagrams from
     other sources, and a spoofed reply must also guess the ID and port. UDP replies
     are at most 512 bytes (no EDNS); a truncated reply is repeated over TCP.
 - **Why:** pure state machines and parsers are what the fuzz and unit tests can
-  reach (D-068). What is left out is not needed on QEMU's network or a simple
+  reach (D-069). What is left out is not needed on QEMU's network or a simple
   home network; it is listed so that it is not mistaken for support.
 
-## D-073 — The resolver and TCP connect become a sloplibc API for SPAM
+## D-074 — The resolver and TCP connect become a sloplibc API for SPAM
 
 - **Date:** 2026-12-05 · **Status:** implemented (review of PR #67, for Stage 8).
 - **Problem:** Stage 8 is SPAM (D-064), the first component besides slopnet that uses
@@ -2792,11 +2881,11 @@ one and mark the old one `Superseded by D-NNN`.
     wrapper. slopcrypto's `slop_getrandom` keeps its contract (fill the whole buffer,
     0 or -1) as a loop over it; libc-test tests the wrapper, slopcrypto-test the loop.
   - `slopnet up` parses its files with `slop_config_parse_buffer` after reading them
-    with its own ownership and symlink checks (D-071).
+    with its own ownership and symlink checks (D-072).
   - `EFBIG` joins sloplibc's errno list (D-062) for the over-large file.
 - **Why:** one resolver with one set of tests; an interface a Rust caller can use
   through FFI without global state; the checks that matter once the caller is not
   root.
-- **Consequences:** the resolver keeps its limits (D-072): no search domains, cache,
+- **Consequences:** the resolver keeps its limits (D-073): no search domains, cache,
   EDNS or DNSSEC. A hosts file over 64 KiB is refused rather than read in part.
   Addresses from DNS stay IPv4-first; an RFC 6724 ordering is not implemented.

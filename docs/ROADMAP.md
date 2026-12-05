@@ -424,8 +424,8 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | # | Item | State |
 |---|---|---|
 | 1 | Rust in the build (D-065): `rustc` without Cargo, audit Rust rules, Clippy, `repro-check`, FFI crate, panic handler, allocator; a Rust test program in QEMU | done 2026-12-05 (`sloplibc/rust/`, `rust-test`) |
-| 2 | slopcrypto: SHA-512, Ed25519 | planned |
-| 3 | SPAM foundations: TOML subset, JSON, semantic versions and constraints | planned |
+| 2 | slopcrypto: SHA-512, Ed25519 | done 2026-12-05 (D-066) |
+| 3 | SPAM foundations: TOML subset, JSON, semantic versions and constraints | done 2026-12-05 (D-067, rules in SPAM.md) |
 | 4 | `.slpkg` format version 1: reader, writer, gzip, safe extraction | planned |
 | 5 | Phase 1 — core: CLI, local install/remove, database, installation reasons, file ownership and verification | planned |
 | 6 | Phase 2 — dependency resolver, virtual packages, conflicts, `deps`/`rdeps`/`graph`, `autoremove` | planned |
@@ -494,9 +494,9 @@ slopnet: interfaces, addresses, routes via netlink, DNS resolver, diagnostics.
 On 2026-12-04 the owner asked to start this stage before Stages 6–8 are done. Nothing
 in it depends on users, packages or crypto. Changing the network needs root; name
 lookup and TCP connections are a sloplibc API that works for any user, because Stage 8's
-`spam` needs it (item 9, D-073).
+`spam` needs it (item 9, D-074).
 
-Acceptance criteria (agreed with the owner 2026-12-04, who added DHCP; D-067). Scope:
+Acceptance criteria (agreed with the owner 2026-12-04, who added DHCP; D-068). Scope:
 IPv4 and IPv6 addresses and routes, a static configuration or an IPv4 address from
 DHCP; no IPv6 autoconfiguration beyond what the kernel does itself, no firewall, no
 network-listening service in the default image, no TLS.
@@ -506,14 +506,14 @@ Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 9 #N`.
 | # | Item | State |
 |---|---|---|
 | 1 | sloplibc: IPv4/IPv6/netlink socket families and address structs, `sendto` `recvfrom` `sendmsg` `recvmsg` `setsockopt` `getsockopt` `getsockname`, byte-order helpers, `inet_pton` `inet_ntop` | done 2026-12-05 (also `getpeername`, `if_nametoindex`, `if_indextoname`, `getrandom`, `finit_module`) |
-| 2 | Netlink (rtnetlink) message builder and bounds-checked reply parser | done 2026-12-05 (D-068) |
+| 2 | Netlink (rtnetlink) message builder and bounds-checked reply parser | done 2026-12-05 (D-069) |
 | 3 | `slopnet link`, `addr`, `route`: list, set up/down, add/delete IPv4 and IPv6 addresses and routes | done 2026-12-05 |
-| 4 | Resolver: `/etc/hosts`, `/etc/resolv.conf`, A/AAAA queries over UDP with retry, TCP when truncated; `slopnet lookup` | done 2026-12-05 (D-072) |
+| 4 | Resolver: `/etc/hosts`, `/etc/resolv.conf`, A/AAAA queries over UDP with retry, TCP when truncated; `slopnet lookup` | done 2026-12-05 (D-073) |
 | 5 | Diagnostics: `slopnet ping` (ICMP echo, IPv4 and IPv6) and `slopnet check` (one-line summary of links, addresses, default route and nameservers) | done 2026-12-05 (also `slopnet connect` for the TCP check) |
-| 6 | Boot configuration: a `network` oneshot unit applies `/etc/slop/slopnet/IFACE.conf` (static addresses, gateways, nameservers, or `dhcp`; first written as `/etc/slopnet.conf`, D-071) | done 2026-12-05 (`slopnet up`) |
-| 8 | DHCPv4 client: `slopnet dhcp IFACE` obtains a lease (RFC 2131/2132), applies address, default route and nameservers, renews, rebinds and removes the address when the lease ends | done 2026-12-05 (D-072) |
-| 7 | QEMU network test image and suite | done 2026-12-05 (virtio card from the kernel's modules, D-070; static and DHCP images) |
-| 9 | For Stage 8 (review of PR #67): the resolver and a TCP connect with a time limit as a re-entrant sloplibc API (`slopresolv.h`) used by `slopnet`; resolv.conf and hosts safe to read as an ordinary user; lookups and TCP also tested as a non-root account in QEMU; one `getrandom`; `slopnet up` on the shared configuration parser | done 2026-12-05 (D-073) |
+| 6 | Boot configuration: a `network` oneshot unit applies `/etc/slop/slopnet/IFACE.conf` (static addresses, gateways, nameservers, or `dhcp`; first written as `/etc/slopnet.conf`, D-072) | done 2026-12-05 (`slopnet up`) |
+| 8 | DHCPv4 client: `slopnet dhcp IFACE` obtains a lease (RFC 2131/2132), applies address, default route and nameservers, renews, rebinds and removes the address when the lease ends | done 2026-12-05 (D-073) |
+| 7 | QEMU network test image and suite | done 2026-12-05 (virtio card from the kernel's modules, D-071; static and DHCP images) |
+| 9 | For Stage 8 (review of PR #67): the resolver and a TCP connect with a time limit as a re-entrant sloplibc API (`slopresolv.h`) used by `slopnet`; resolv.conf and hosts safe to read as an ordinary user; lookups and TCP also tested as a non-root account in QEMU; one `getrandom`; `slopnet up` on the shared configuration parser | done 2026-12-05 (D-074) |
 
 Acceptance criteria:
 
@@ -534,7 +534,7 @@ Acceptance criteria:
 5. Every `slopnet` subcommand has success, usage-error (exit 2) and failure (exit 1)
    tests; output formats are documented.
 6. In QEMU with a virtio network card on QEMU user networking, the `network` unit
-   brings up `lo` and the card from `/etc/slop/slopnet/` (D-071); the suite then checks the
+   brings up `lo` and the card from `/etc/slop/slopnet/` (D-072); the suite then checks the
    address and default route through `slopnet addr`/`route`, pings the gateway,
    opens a TCP connection to a server the test runs on the host, resolves a name
    through a test DNS server and through `/etc/hosts`, deletes and re-adds a route,

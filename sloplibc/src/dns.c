@@ -1,4 +1,4 @@
-/* DNS query building and reply parsing (RFC 1035 §3-4, RFC 3596; D-068). */
+/* DNS query building and reply parsing (RFC 1035 §3-4, RFC 3596; D-069). */
 
 #include <string.h>
 #include <sys/socket.h>

@@ -19,7 +19,7 @@ Every tool or component Slopinux uses, at build, test or run time.
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
 | Linux kernel | the host's Arch `linux-zen` via `/boot/vmlinuz-linux-zen` (7.3.6-zen1-2-zen on 2026-12-03); each QEMU report records the booted version | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-03 (D-010) |
-| Linux kernel modules `virtio_net`, `failover`, `net_failover` | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-070) | Network card driver in the Stage 9 network test images only | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
+| Linux kernel modules `virtio_net`, `failover`, `net_failover` | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | Network card driver in the Stage 9 network test images only | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
 | Rust `core` / `alloc` / `compiler_builtins` | the pinned toolchain's prebuilt rlibs (1.96.0) | Language runtime for Rust components only (D-003, D-065) | yes, Rust components only | yes 2026-12-05 (`check-env`, ELF audit of `rust-test`) |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
@@ -49,7 +49,7 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
 
-### Stage 9 build host: Docker on an arm64 Mac (D-069)
+### Stage 9 build host: Docker on an arm64 Mac (D-070)
 
 Stage 9 was built and tested on an arm64 Mac, not on the host above.
 
@@ -68,7 +68,7 @@ not on `main`.
 | qemu-system-x86_64 | 11.1.4 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
 | Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network images | yes 2026-12-05 |
-| kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of the network card modules (D-070) | for `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
+| kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of the network card modules (D-071) | for `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
 | QEMU user networking (slirp) and `virtio-net-pci` | built into qemu-system-x86_64 | Network for the QEMU network tests: guest 10.0.2.15, gateway 10.0.2.2 (the host's 127.0.0.1), DNS 10.0.2.3, built-in DHCP server; no internet needed | for the network tests | yes 2026-12-05 (QEMU 11.1.4) |
 | static host C runtime | `crt1.o`, `libgcc.a`, `libc.a` via `$(CC) -static -print-file-name=…` | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
 | host `/bin/sh` | POSIX shell interface | Build/test scripts; also Slopsh's Phase 1 compatibility reference on the host | yes | yes 2026-12-03 |
@@ -82,6 +82,8 @@ not on `main`.
 | host glibc `libm.so.6` (through Python `ctypes`) | glibc 2.44 | Independent cross-check when regenerating the maths tables by hand (D-015, D-016, D-018); never linked into Slopinux, not used by `make` | yes 2026-12-03 |
 | GCC `-fanalyzer` | 16.2.1 | Static analysis from Stage 2 | yes (part of GCC) |
 | strace | 7.3 | Syscall tracing of host-run test binaries | yes 2026-12-03 |
+| Python `cryptography` (OpenSSL underneath) | 50.0.2, OpenSSL 4.1.0 | Independent Ed25519 cross-check vectors when regenerating `tests/slopcrypto/ed25519-cases.h` by hand (Stage 8 #2, D-066); never linked into Slopinux, not used by `make` | yes 2026-12-05 |
+| RFC 8032 text (`rfc8032.txt` from rfc-editor.org) | — | Input of `tests/slopcrypto/gen/extract-rfc8032.py` when regenerating `ed25519-rfc8032.h` by hand; not kept in the repository | yes 2026-12-05 |
 | cppcheck | — | Static analysis from Stage 2 | **not installed** |
 
 Missing optional tools do not block the build; `make check-env` reports them.

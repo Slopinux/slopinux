@@ -1,5 +1,5 @@
 /*
- * Tests of sloplibc's resolver (slopresolv.h; Stage 9 criteria 3 and 4, D-073), built
+ * Tests of sloplibc's resolver (slopresolv.h; Stage 9 criteria 3 and 4, D-074), built
  * with UBSan traps so undefined behaviour stops the program.
  *
  *   resolv-test unit      hand-made DNS messages and the API's argument handling

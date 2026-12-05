@@ -1,6 +1,6 @@
 #!/bin/slopsh
 # slopsh-version: 1
-# The unprivileged half of the slopnet QEMU test (D-073): the `usercheck` unit runs this
+# The unprivileged half of the slopnet QEMU test (D-074): the `usercheck` unit runs this
 # as the Stage 6 test account sloptest (uid 1000), not root. Name lookup and TCP
 # connections must work for an ordinary user, because Stage 8's `spam install` runs as
 # one; changing the network must not. Results go to /tmp/usercheck.log, then

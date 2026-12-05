@@ -2,7 +2,7 @@
 #define SLOP_RESOLV_H
 
 /*
- * Host name resolution and TCP connections with a time limit (Stage 9, D-073).
+ * Host name resolution and TCP connections with a time limit (Stage 9, D-074).
  *
  * slop_resolve() looks a name up in the hosts file first; if that file has any
  * address of the requested family for the name, DNS is not asked. Otherwise it asks

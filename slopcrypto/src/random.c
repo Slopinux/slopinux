@@ -1,6 +1,6 @@
 /*
  * Kernel randomness for slopcrypto: fills the whole buffer through sloplibc's
- * getrandom(2) wrapper (sys/random.h), the only one in Slopinux (D-073).
+ * getrandom(2) wrapper (sys/random.h), the only one in Slopinux (D-074).
  */
 
 #include <errno.h>

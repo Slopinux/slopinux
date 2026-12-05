@@ -6,7 +6,7 @@
 # comes from slopnet.port=PORT on the kernel command line. The runner's scripted DNS
 # server (tests/sloplibc/dnsserver.py) is 10.0.2.2:DNSPORT from slopnet.dns=DNSPORT.
 # The lookup and TCP checks are repeated as the ordinary user sloptest by the
-# `usercheck` unit (slopnet-usercheck, D-073). No check needs internet.
+# `usercheck` unit (slopnet-usercheck, D-074). No check needs internet.
 
 failures=0
 port=

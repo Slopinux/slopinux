@@ -5,7 +5,7 @@
  * DNS messages (RFC 1035 §4, RFC 3596 for AAAA; Stage 9 #4), internal to sloplibc's
  * resolver (slopresolv.h) and its tests. Building queries and
  * parsing replies are pure functions over byte buffers, so they are tested and fuzzed
- * without a network (D-068). Replies are untrusted: every read goes through a cursor,
+ * without a network (D-069). Replies are untrusted: every read goes through a cursor,
  * compression pointers must point strictly backwards and a name is at most 255 bytes,
  * so reading a name always ends; CNAME chains are at most DNS_MAX_CNAMES long.
  */

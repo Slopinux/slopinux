@@ -1,4 +1,4 @@
-"""Scripted DNS server for the sloplibc resolver tests (Stage 9 criterion 4, D-073).
+"""Scripted DNS server for the sloplibc resolver tests (Stage 9 criterion 4, D-074).
 
 Test tooling only: it runs on the build host, bound to loopback, while a test runs.
 It answers over UDP and TCP on one port of each given address. What it answers is

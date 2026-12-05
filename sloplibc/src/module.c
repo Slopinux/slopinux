@@ -1,4 +1,4 @@
-/* Kernel module loading (finit_module(2)) for slopbox insmod (D-070). */
+/* Kernel module loading (finit_module(2)) for slopbox insmod (D-071). */
 
 #include <errno.h>
 #include <sys/module.h>

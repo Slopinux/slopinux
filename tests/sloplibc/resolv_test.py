@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host tests for sloplibc's resolver and TCP connect (slopresolv.h; Stage 9, D-073).
+"""Host tests for sloplibc's resolver and TCP connect (slopresolv.h; Stage 9, D-074).
 
 `resolv-test lookup` and `resolv-test connect` call slop_resolve() and
 slop_tcp_connect() directly. They run against a scripted DNS server
@@ -223,7 +223,7 @@ def lookup_cases(server, tmp):
 
 
 def file_cases(server, tmp):
-    """Hosts and resolv.conf files a caller must not trust are refused (D-073)."""
+    """Hosts and resolv.conf files a caller must not trust are refused (D-074)."""
     port = str(server.port)
     good = write_conf(tmp, "good.conf", "nameserver 127.0.0.1\noptions timeout:1\n")
     empty = write_conf(tmp, "empty-hosts", "")

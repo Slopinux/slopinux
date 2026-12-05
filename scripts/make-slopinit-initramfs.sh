@@ -11,7 +11,7 @@
 #                        root, in order (modes: 0755 for executable files, 0644 for
 #                        the rest, 0755 directories)
 #   SLOPINIT_KMODS       a directory from scripts/kernel-module.py: its *.ko files and
-#                        load-order go to /lib/modules (D-070)
+#                        load-order go to /lib/modules (D-071)
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

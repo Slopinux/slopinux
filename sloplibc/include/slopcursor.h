@@ -2,7 +2,7 @@
 #define SLOP_CURSOR_H
 
 /*
- * Bounds-checked reader over untrusted bytes (D-068). The DNS parser in sloplibc and
+ * Bounds-checked reader over untrusted bytes (D-069). The DNS parser in sloplibc and
  * the netlink and DHCP parsers in slopnet read through a cursor; a read past the end
  * sets `failed` and returns zeros, so a parser checks the flag once after a group of
  * reads instead of before each one.

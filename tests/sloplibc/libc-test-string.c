@@ -338,6 +338,18 @@ static void test_strdup(void)
     }
 }
 
+static void test_bcmp(void)
+{
+    const unsigned char a[4] = {0x01, 0x80, 0xff, 0x00};
+    const unsigned char b[4] = {0x01, 0x80, 0xff, 0x01};
+
+    expect(bcmp(a, a, sizeof a) == 0, "bcmp of equal regions is 0");
+    expect(bcmp(a, b, sizeof a) != 0, "bcmp sees a difference in the last byte");
+    expect(bcmp(a, b, 3) == 0, "bcmp respects the count");
+    expect(bcmp(a, b + 1, 1) != 0, "bcmp sees a difference in the first byte");
+    expect(bcmp(a, b, 0) == 0, "bcmp with count 0 is 0");
+}
+
 void test_strings(void)
 {
     errno = ERRNO_SENTINEL;
@@ -345,6 +357,7 @@ void test_strings(void)
     test_strtok_r();
     test_strdup();
     test_memchr();
+    test_bcmp();
     test_strlen();
     test_strcpy();
     test_strncpy();

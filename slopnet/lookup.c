@@ -1,6 +1,6 @@
 /*
  * slopnet lookup and the name resolution used by every command (Stage 9 #4). The
- * resolver itself is sloplibc's slop_resolve() (slopresolv.h, D-073).
+ * resolver itself is sloplibc's slop_resolve() (slopresolv.h, D-074).
  *
  *   slopnet lookup [-4|-6] [-c RESOLV_CONF] [-H HOSTS] [-p PORT] NAME
  *

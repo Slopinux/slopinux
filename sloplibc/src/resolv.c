@@ -1,5 +1,5 @@
 /*
- * Host name resolution (slopresolv.h; Stage 9 #4, D-072, D-073): the hosts file and
+ * Host name resolution (slopresolv.h; Stage 9 #4, D-073, D-074): the hosts file and
  * resolv.conf, DNS over UDP with retries across the nameservers, and TCP when a UDP
  * reply is truncated (RFC 1035 §4.2, RFC 7766). Each UDP query uses a connected
  * socket, so the kernel drops datagrams from any other address or port; the reply

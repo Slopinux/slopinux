@@ -1,6 +1,6 @@
 /*
  * rtnetlink requests and reply parsing (Stage 9 #2). The kernel is the peer, but
- * replies are still parsed through bounds-checked cursors (D-068): every length
+ * replies are still parsed through bounds-checked cursors (D-069): every length
  * field is checked against the bytes actually received.
  */
 
