@@ -425,7 +425,7 @@ def main():
         report.write(f"kernel: {KERNEL}\n")
         report.write(f"image: {IMAGE}\n")
         report.write(f"image sha256: {image_hash}\n")
-        report.write(f"timeout: {TIMEOUT}s per boot\n")
+        report.write(f"timeout: {TIMEOUT}s per boot (boot 1: 5x, boots 3 and 4: 2x)\n")
         report.write(f"elapsed: {elapsed:.0f}s\n")
         report.write(f"checks: {checks}\n")
         report.write(f"failures: {failures}\n")
