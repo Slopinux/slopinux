@@ -510,6 +510,7 @@ int main(int argc, char **argv, char **envp)
     test_filesystem();
     test_userdb();
     test_identity();
+    test_fsat();
     test_math();
     test_mtrans();
     test_time();

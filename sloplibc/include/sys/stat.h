@@ -78,6 +78,10 @@ struct stat {
 int stat(const char *path, struct stat *buf);
 int fstat(int fd, struct stat *buf);
 int lstat(const char *path, struct stat *buf);
+/* Directory-relative calls (Stage 8 #2); flags may hold AT_SYMLINK_NOFOLLOW. */
+int fstatat(int dirfd, const char *path, struct stat *buf, int flags);
+int mkdirat(int dirfd, const char *path, mode_t mode);
+int fchmod(int fd, mode_t mode);
 
 int mkdir(const char *path, mode_t mode);
 int mknod(const char *path, mode_t mode, dev_t dev);
