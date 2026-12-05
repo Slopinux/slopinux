@@ -1824,3 +1824,34 @@ one and mark the old one `Superseded by D-NNN`.
   is refused rather than handled. Ownership from the manifest is applied only as root.
   One transaction per package: `install A B` is two transactions, so a failure in B
   leaves A installed.
+
+## D-064 — Repositories, indexes and dependency resolution
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 8 #5); specification in
+  `docs/SLOPPKG.md` §8.
+- **Problem:** installing by name needs a list of available packages that can be trusted
+  even when it comes over an unauthenticated transport (plain HTTP, D-060), and a
+  resolver for `depends` and `conflicts`.
+- **Choices:**
+  - The index is signed exactly like a package (own magic `SLPIDX1\n`) and lists, per
+    package, the file name, size and SHA-256 plus `depends` and `conflicts`. A fetched
+    package must match the index size and hash before it is opened, and its signed
+    manifest must repeat the index's name, version and relations; a mismatch is refused.
+  - The index carries a `serial`. `update` refuses a lower serial than the stored one
+    and the same serial with different contents, so an attacker who can only replay
+    old signed indexes cannot roll a system back to known-vulnerable versions. There is
+    no expiry time: a stale but valid index (freeze attack) is not detected; recorded as
+    a known limit.
+  - The resolver is greedy without backtracking: highest satisfying version per name,
+    installed dependencies kept when they satisfy every relation, and a final check of
+    the whole set. Missing packages, unsatisfiable relations, conflicts and cycles are
+    refused before anything is fetched. A SAT-style solver was rejected as more code
+    than a small distribution needs; a request it cannot satisfy greedily is refused
+    with the relations named, never solved wrongly.
+  - Packages are installed in dependency order, one transaction each (D-063).
+  - `scripts/slpkg.py index` builds byte-identical indexes for build-time repositories.
+- **Why:** reusing the package signature format keeps one verification path; the serial
+  gives rollback protection without a clock.
+- **Consequences:** a freeze attack (withholding newer indexes) is not detected. One
+  repository cannot override another's package of the same name and version; the
+  first repository in `repos.conf` wins.

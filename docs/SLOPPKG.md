@@ -183,6 +183,8 @@ running sloppkg, never group- or world-writable — checked on every run):
 | `installed/NAME` | the exact signed manifest of the installed package |
 | `created-dirs` | one path per line, sorted: directories sloppkg created |
 | `journal` | the plan of the transaction in progress; absent otherwise |
+| `cache/` | package files being downloaded (§8); emptied after each run |
+| `repos/NAME` | the stored signed index of each repository (§8) |
 
 ### Rules
 
@@ -231,4 +233,85 @@ roll-forward is idempotent. Read-only commands report a pending journal.
 The UBSan test build (`sloppkg-ubsan`) is compiled with a fault-injection hook: with
 `SLOPPKG_FAIL_AT=N` it exits after the N-th step. The production binary has no hook.
 
-## 8. Repositories (Stage 8 #5, planned)
+## 8. Repositories (Stage 8 #5)
+
+### Index file
+
+A repository is a directory (local or served over HTTP, §9) holding `index.slpidx` and
+the package files it lists. `index.slpidx` has the layout of §1 with the magic
+`SLPIDX1\n`, a text length of 1 to 8,388,608 bytes, the signer's key and the signature
+over `magic ‖ length ‖ text`. The text is canonical, like a manifest:
+
+```
+format = 1
+serial = 7
+package = hello 2.0
+file = hello-2.0.slpkg 18640 9f2c…(64 hex)
+depends = slopbase >= 1.0
+package = slopbase 1.0
+file = slopbase-1.0.slpkg 9012 47ab…(64 hex)
+conflicts = oldbase
+```
+
+- `serial` is a decimal without leading zeros, at most 2^63-1.
+- Each `package = NAME VERSION` is followed by exactly one `file = FILENAME SIZE SHA256`
+  and then its `depends` and `conflicts` lines (each sorted bytewise, no repeats), which
+  must equal the package's own manifest.
+- Packages are sorted by name (bytewise), then by version (§4); a name and version pair
+  appears once. At most 65,536 packages.
+- `FILENAME` is 1–245 bytes of `A–Z a–z 0–9 . _ + -`, ends in `.slpkg` and is not `.`
+  or `..`; `SIZE` is at most 1 GiB plus 1,048,684 (the largest possible package).
+
+`sloppkg index -k SECRET -s SERIAL -o OUT DIR` builds the index from the `*.slpkg` files
+in `DIR` (each must carry a valid signature by its own embedded key);
+`scripts/slpkg.py index` is the reference implementation, byte-identical.
+
+### Configuration
+
+`/etc/slop/pkg/repos.conf` (owner and mode checked like the keys) has one repository
+per line, in priority order; blank lines and lines starting with `#` are ignored:
+
+```
+repo = main file:///srv/repo
+repo = net http://10.0.2.2:8080/repo
+```
+
+`NAME` is 1–32 bytes of `a–z 0–9 -`. A `file://` URL names an absolute directory; an
+`http://` URL is described in §9. Any other line is refused with `repos.conf:LINE`.
+
+### Commands
+
+| Command | Effect |
+|---|---|
+| `sloppkg update` | fetch, verify and store every repository's index |
+| `sloppkg available` | print `NAME VERSION REPO` for every package in the stored indexes |
+| `sloppkg install NAME...` | resolve and install packages by name |
+| `sloppkg upgrade` | upgrade every installed package that has a newer version |
+| `sloppkg upgrade NAME...` | upgrade the named packages |
+
+An argument that contains `/` or ends in `.slpkg` is a package file (§7); anything else
+is a package name.
+
+`update` refuses an index with a bad or untrusted signature, an invalid text, or a
+`serial` lower than the stored one, and the same serial with a different text (rollback
+and replay protection). Stored indexes are kept in `/var/lib/slop/pkg/repos/NAME`.
+
+### Resolution
+
+1. The requested names and, recursively, their `depends` are resolved against the stored
+   indexes (the first repository listing a name and version wins). For each name the
+   highest version satisfying every relation that names it is chosen. An installed
+   package that satisfies all of them is kept; one that does not is refused (upgrade it
+   first). There is no backtracking: if a later relation excludes a version already
+   chosen, the request is refused naming both relations.
+2. Missing packages, unsatisfiable relations, conflicts (between the chosen packages, or
+   with installed ones in either direction) and dependency cycles among the packages to
+   install are refused before anything is fetched or changed.
+3. Every package file is fetched into `/var/lib/slop/pkg/cache/`, and its size and
+   SHA-256 are checked against the index. Then its signature is verified, and its name,
+   version, `depends` and `conflicts` must equal the index entry.
+4. Packages are installed (or upgraded) in dependency order, one transaction each (§7).
+   A failure in one stops the run; the packages before it stay installed, each in a
+   consistent state.
+
+## 9. HTTP (Stage 8 #6, planned)
