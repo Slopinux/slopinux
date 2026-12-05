@@ -9,7 +9,7 @@ verify them in the stage noted and then remove the marker.
  ┌──────────────────────────────────────────────┐
  │ Slopinux userspace (all original code)        │
  │  slopinit · sloplog · slopsh · slopbox ·      │
- │  sloppkg · slopnet · slopcrypto · …            │
+ │  spam · slopnet · slopcrypto · …               │
  │  └── sloplibc (C)  /  Rust no_std components  │
  ├──────────────────── syscall ABI ──────────────┤
  │ Linux kernel (stock, only pre-existing part)  │
@@ -130,8 +130,13 @@ space-containing paths, contain an empty or malformed `LOAD` line or an unresolv
 and (f) a defined host-runtime symbol whose size readelf prints in hex. It must also
 accept a legitimate input path containing a space.
 
-Rust: `#![no_std]`, `#![no_main]`, `panic = "abort"`, target `x86_64-unknown-none` or
-`x86_64-unknown-linux-none`-style custom target — decided with the first Rust component.
+Rust (D-065, first used by SPAM): `#![no_std]`, `#![no_main]`, `panic = "abort"`,
+overflow checks on, pinned `rustc` 1.96.0 called by `make` without Cargo, target
+`x86_64-unknown-linux-gnu` with the toolchain's prebuilt `core`/`alloc`/
+`compiler_builtins` only, linked by GNU `ld -static -nostdlib`. Rust programs start in
+sloplibc's `_start` and call the C sloplibc and slopcrypto through hand-written
+`extern "C"` declarations. The audit admits exactly those three rlibs of the pinned
+sysroot and requires `memcpy` & co. to come from `build/` (D-065).
 
 ## 5. Syscall layer
 
@@ -406,8 +411,8 @@ archives byte for byte (the console-login archive included). Stage 6 #5b adds `g
   validated to point at `../available/<name>.conf`; a wrong target is reported and does
   not enable the unit. Unit files are trusted root-owned input for now; the package
   manager will own them in Stage 8.
-- **Packages:** sloppkg refuses unsigned or badly signed packages by default; signature is
-  checked before any file is extracted; paths in archives are validated (no `..`, absolute
+- **Packages:** SPAM (`spam`, D-064, [SPAM.md](SPAM.md)) refuses unsigned or badly
+  signed packages by default; signature is checked before any file is extracted; paths in archives are validated (no `..`, absolute
   paths or symlink escapes).
 - **Network:** no listening services by default. Any listener needs a security review entry
   in DECISIONS.md.
@@ -426,7 +431,7 @@ AGENTS.md  README.md  LICENSE  Makefile
 docs/        project documentation
 scripts/     build helpers: environment check, ELF audit, initramfs, QEMU runner
 sloplibc/    C library + syscall layer (include/, src/, arch/x86_64/)
-slopinit/  slopsh/  slopbox/  sloppkg/  slopcrypto/  slopnet/  sloplog/
+slopinit/  slopsh/  slopbox/  spam/  slopcrypto/  slopnet/  sloplog/
 slopuser/    account tool, getty, login and passwd (Stage 6)
 tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)

@@ -386,6 +386,9 @@ Stage 6 criterion. The owner declared Stage 6 complete on 2026-12-05 (D-063).
 
 ## Stage 7 — Stabilisation: bugs and known issues
 
+**Deferred until after Stage 8** (owner, 2026-12-05, D-064). A bug that blocks Stage 8
+work is still fixed in that work.
+
 Added by the owner on 2026-12-04 (D-032). A stage for fixing, not for new features:
 bugs and known issues collected in STATUS.md (*Known issues* and review findings),
 in every component built so far, are fixed before packaging and networking build on
@@ -405,10 +408,83 @@ before the stage starts, per the rule at the top of this file):
    builds and the generated-input (fuzz) tests pass.
 5. `make check` and `make run-tests` pass, and the evidence is recorded in STATUS.md.
 
-## Stage 8 — sloppkg and slopcrypto
+## Stage 8 — SPAM (Slop PAcker Manager) and slopcrypto
 
-`.slpkg` format, package builder, install/remove, dependency resolution, manifests and file
-ownership, hashing and signature verification.
+Started before Stage 7 (D-064). Stage 8 implements the whole SPAM specification in
+[SPAM.md](SPAM.md): the `spam` command, `.slpkg` packages, repositories, profiles,
+multiple versions, the build system and transactions. `sloppkg` was its working name.
+SPAM is the first Rust component and calls the C sloplibc and slopcrypto (D-065);
+SHA-512 and Ed25519 are added to C slopcrypto (D-066). Packages are gzip-compressed;
+trust comes from Ed25519 signatures, and repositories work over a local directory,
+then HTTP, then HTTPS (D-064).
+
+Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
+`Stage 8 #N`; SPAM.md maps each to the specification.
+
+| # | Item | State |
+|---|---|---|
+| 1 | Rust in the build (D-065): `rustc` without Cargo, audit Rust rules, Clippy, `repro-check`, FFI crate, panic handler, allocator; a Rust test program in QEMU | planned |
+| 2 | slopcrypto: SHA-512, Ed25519 | planned |
+| 3 | SPAM foundations: TOML subset, JSON, semantic versions and constraints | planned |
+| 4 | `.slpkg` format version 1: reader, writer, gzip, safe extraction | planned |
+| 5 | Phase 1 — core: CLI, local install/remove, database, installation reasons, file ownership and verification | planned |
+| 6 | Phase 2 — dependency resolver, virtual packages, conflicts, `deps`/`rdeps`/`graph`, `autoremove` | planned |
+| 7 | Phase 3 — versioned store, aliases, version selection and pinning | planned |
+| 8 | Phase 4 — user and system scopes, profiles | planned |
+| 9 | Phase 5a — signed repositories on a local directory (root/targets/snapshot/timestamp metadata, key rotation, expiry, rollback protection) | planned |
+| 10 | Phase 5b — HTTP repositories: downloads, mirrors, resume, parallel downloads (needs the sloplibc resolver and connect requested in PR #67) | planned |
+| 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | planned |
+| 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | planned |
+| 13 | HTTPS: original TLS 1.3 client with certificate validation | planned |
+| 14 | A compiler on Slopinux (owners' decision on how, before it starts; D-064) | planned |
+
+Proposed acceptance criteria (written 2026-12-05; to be confirmed with the owners
+before work item 1 is merged, per the rule at the top of this file):
+
+1. `make` builds `build/bin/spam`, a static binary that passes the ELF audit with the
+   Rust rules of D-065; two clean builds are byte-identical; `make analyze` (including
+   Clippy) has no findings; `check-env` accepts only the pinned `rustc`.
+2. SHA-512 passes the FIPS 180-4 vectors and Ed25519 the RFC 8032 §7.1 vectors, and
+   non-canonical signatures, non-canonical points and small-order keys are rejected,
+   in the normal and UBSan trap builds.
+3. Every parser of external input — TOML subset, JSON, version constraints, `.slpkg`,
+   gzip/DEFLATE, repository metadata, HTTP responses, and later TLS records and X.509
+   certificates — has a generated-input (fuzz) test of at least 10,000 cases in
+   `make check` with no crash, panic or timeout, plus hand-made malformed inputs that
+   each give a defined error.
+4. The `.slpkg` version 1 format is documented in SPAM.md. Safe extraction is tested:
+   absolute paths, `..`, symlink escapes, hard links, device nodes, set-ID bits,
+   duplicate and oversized entries are rejected; a package is verified before any file
+   is written; changing any byte of a signed package makes installation fail with no
+   change on disk.
+5. Every command and flag in the specification (§3, §4, §5.2, §7–§11, §13–§15) is
+   implemented with success, usage-error and failure tests. A part the owners decide
+   to leave out or postpone has a DECISIONS.md entry they accepted.
+6. The rules of the specification are tested directly: installation reasons and
+   `autoremove` (§3), alias selection over several installed versions (§5.1),
+   independent profiles (§4), and file ownership: removing a package never removes
+   another package's or the user's files (§13, §18).
+7. In QEMU, as an ordinary user with no root, `spam` installs from a signed local
+   repository and from an HTTP repository served by the test host (no internet), runs
+   the installed program, keeps two versions side by side, switches between them and
+   removes them; nothing outside that user's directories changes. As root, `--system`
+   installs for every user; as a user, `--system` is refused.
+8. A failure injected at every step of a transaction, and a process kill between
+   steps, leaves the previous profile usable and the database consistent; `rollback`
+   restores the previous state.
+9. Repository security is tested: a tampered package, tampered or expired metadata, an
+   older snapshot (rollback), an unknown or revoked key and a key rotation each give
+   the defined result.
+10. `spam build` builds a test recipe in isolation: the build script cannot write
+    outside its build directory, reach the network or gain root, and two builds of
+    the recipe give byte-identical packages.
+11. HTTPS: the TLS 1.3 client passes the RFC 8448 example handshakes and the official
+    vectors of each primitive it uses, connects to a test server on the host with a
+    test certificate authority, and rejects a wrong host name, an expired or
+    untrusted certificate and a downgrade.
+12. The compiler item's criteria are written when the owners decide how it is done.
+13. `make check` and `make run-tests` pass, including every earlier suite, and the
+    evidence is recorded in STATUS.md.
 
 ## Stage 9 — Networking
 

@@ -16,12 +16,15 @@ and honest about what works.
 
 **Secondary**
 - Users, groups, permissions, logging, configuration and service management.
-- A package manager (sloppkg) with signed, verified `.slpkg` packages.
+- A package manager, SPAM (`spam`, [SPAM.md](SPAM.md)), with signed, verified `.slpkg`
+  packages, per-user and system installs, multiple versions and repositories.
 - Networking: interface and address configuration, routes, DNS, diagnostics.
 
 **Long-term**
 - Bootable ISO and an installer; running on real x86_64 hardware.
-- Self-hosting is *not* a goal for now (the compiler is a build-time tool).
+- A compiler on Slopinux, so packages can be built from source on Slopinux itself, is
+  the last item of Stage 8 (D-064); how it is done is still the owners' decision.
+  Until then the compiler is a build-time tool.
 
 ## Non-negotiable requirements
 
@@ -47,8 +50,9 @@ and honest about what works.
   multi-call `slopbox` binary.
 - **System management:** slopinit supervises services described in plain config files;
   sloplog collects logs; users and groups are managed by Slopinux tools.
-- **Packages:** sloppkg installs, removes and upgrades `.slpkg` packages with dependency
-  resolution, file ownership tracking and signature verification via slopcrypto.
+- **Packages:** SPAM installs, removes and upgrades `.slpkg` packages with dependency
+  resolution, file ownership tracking and signature verification via slopcrypto, for
+  one user or the whole system, with several versions side by side.
 - **Networking:** slopnet configures interfaces, addresses and routes through kernel
   netlink, resolves DNS, and offers basic diagnostics.
 
@@ -61,21 +65,21 @@ and honest about what works.
 | sloplog | Journal | `sloplogd` persistent checksummed files under `/var/log/slop/`, rotating with `keep_files`, plus the `sloplog` query client and credential-checked `/dev/log` (D-048) |
 | slopbox | Core utilities | Implemented: ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc uname date env id whoami find grep sort ps kill df mount umount dmesg. Narrow command subsets are recorded in D-022. |
 | [Slopsh](SLOPSH.md) | Shell | Unix and structured pipelines, redirection, environment, jobs, builtins, history, signals, scripts |
-| sloppkg | Package manager | `.slpkg` format, metadata, versions, dependencies, manifests, repositories, building |
+| [SPAM](SPAM.md) (`spam`) | Package manager | `.slpkg` format, metadata, versions, dependencies, profiles, repositories, building, transactions; Rust (D-065) |
 | slopcrypto | Crypto | SHA-256/HMAC/PBKDF2 for login in Stage 6 #5a; signatures (e.g. Ed25519), kernel randomness (`getrandom`) and package verification in Stage 8 |
 | slopnet | Networking tools | Uses kernel interfaces (netlink, sockets) |
 | slopuser | Users, groups and login | `slopuser` account tool (Stage 6 #3); `getty`, `login`, `passwd` in #5b |
 | Later | slopservice, slopconf, slopinstaller, slopupdate, sloptest | Only after the core is working |
 
-Network package downloads over TLS would need an original TLS implementation; this is a
-far-future item, not part of the secondary goals. Repositories initially work over local or
-plain transports with signature verification.
+Package downloads work over a local directory, then plain HTTP, then HTTPS with an
+original TLS implementation, all inside Stage 8 (D-064). Authenticity always comes from
+signatures, never from the transport.
 
 ## Measurable success criteria
 
 1. `make run` boots to a Slopsh prompt in QEMU, with every binary in the image passing
    the ELF audit (static, no interpreter, no dynamic dependencies).
 2. All slopbox commands listed above pass their test suites inside the booted system.
-3. sloppkg installs and removes a signed package inside the booted system, and refuses a
+3. SPAM installs and removes a signed package inside the booted system, and refuses a
    tampered one.
 4. The system reaches a working network configuration in QEMU using only slopnet.
