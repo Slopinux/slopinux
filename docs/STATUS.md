@@ -82,6 +82,16 @@ signature under the non-canonical identity key) and 1,000 cross-check cases from
 both binaries pass the ELF audit. The Python oracle's own selftest passes the five RFC
 vectors. Six deliberately broken builds were run against the suite; every one that
 changes behaviour fails it (D-061). `make analyze` PASS 2026-12-05 (136 sources).
+**Stage 8 #2:** `openat`, `mkdirat`, `fstatat`, `unlinkat`, `renameat`, `fchmod`,
+`fchown`, `ftruncate` (`sloplibc/src/fsat.c`) and `fsync`, `fdatasync`, `flock`
+(`sloplibc/src/sync.c`, byte-identical to the Stage 6 #3 branch so the merge is clean).
+`libc-test` and `libc-test-ubsan` run in the D-052 test VM on 2026-12-05: every new
+`fsat:`/`flock:` check passes (symlink refusal with `O_NOFOLLOW`/`ELOOP`, `renameat`
+between directory descriptors, `AT_REMOVEDIR` `ENOTEMPTY`/`ENOTDIR`, lock contention
+`EWOULDBLOCK`, `EBADF` paths). The only failing check is the existing
+`identity: a too-small group buffer` test, which fails for a user with exactly one group
+(the VM's test user); see *Known issues*. `make libc-test-run` itself times out in the
+emulated VM (60 s per run, D-052).
 
 ## In progress
 
@@ -301,6 +311,11 @@ Target list in `docs/ROADMAP.md` Stage 2.
 - [ ] 7. All gates recorded (#7).
 
 ## Known issues
+
+- **libc-test `identity: a too-small group buffer` (found 2026-12-05, Stage 8 #2):** the
+  check calls `getgroups(0, …)`, which is a size query, so it fails for a user with
+  exactly one group. Pre-existing on `main`; the Stage 9 PR (#67) fixes the test in its
+  own commit. Not fixed here to avoid a second, conflicting fix.
 
 - PR #42 review (2026-12-04, `0f65339`, merged as `0836b8b`): a dangling or
   unreadable `.slopsh.conf` symbolic link is still ignored silently: `open()`
