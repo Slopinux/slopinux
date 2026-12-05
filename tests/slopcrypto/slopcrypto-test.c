@@ -250,10 +250,17 @@ static void test_pbkdf2(void)
     }
 }
 
+/*
+ * slop_getrandom is a fill-the-buffer loop over sloplibc's getrandom (D-073); the
+ * syscall wrapper's own tests (flags, EAGAIN, EINVAL, EFAULT) are in libc-test. These
+ * check the loop: whole buffers, including one larger than a single call may return.
+ */
 static void test_random_and_compare(void)
 {
+    static unsigned char big[4096];
     unsigned char a[64];
     unsigned char b[64];
+    size_t zeros = 0;
 
     if (slop_getrandom(a, sizeof a) != 0) {
         fprintf(stderr, "slopcrypto-test: FAIL: getrandom\n");
@@ -272,6 +279,18 @@ static void test_random_and_compare(void)
     if (!slop_constant_time_equal(a, a, sizeof a) ||
         slop_constant_time_equal(a, b, sizeof a)) {
         fprintf(stderr, "slopcrypto-test: FAIL: constant-time comparison\n");
+        failures++;
+    }
+    if (slop_getrandom(big, sizeof big) != 0) {
+        fprintf(stderr, "slopcrypto-test: FAIL: getrandom of 4096 bytes\n");
+        failures++;
+    }
+    for (size_t i = 0; i < sizeof big; i++)
+        zeros += big[i] == 0;
+    /* About 16 zero bytes are expected; a short fill would leave thousands. */
+    if (zeros > 200) {
+        fprintf(stderr, "slopcrypto-test: FAIL: 4096-byte buffer not filled (%zu zeros)\n",
+                zeros);
         failures++;
     }
     errno = 0;

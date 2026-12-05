@@ -1,13 +1,13 @@
 /*
- * Kernel randomness via getrandom(2). Linux x86_64 syscall 318.
+ * Kernel randomness for slopcrypto: fills the whole buffer through sloplibc's
+ * getrandom(2) wrapper (sys/random.h), the only one in Slopinux (D-073).
  */
 
 #include <errno.h>
 #include <stddef.h>
+#include <sys/random.h>
 
 #include "../include/slopcrypto.h"
-#include "slop_syscall.h"
-
 
 int slop_getrandom(void *buffer, size_t length)
 {
@@ -17,13 +17,13 @@ int slop_getrandom(void *buffer, size_t length)
         errno = EFAULT;
         return -1;
     }
+    /* getrandom may return fewer bytes than asked (above 256, or on a signal). */
     while (length > 0) {
-        long ret = slop_syscall3(SLOP_SYS_getrandom, (long)out, (long)length, 0);
+        ssize_t ret = getrandom(out, length, 0);
 
-        if (slop_syscall_failed(ret)) {
-            if (ret == -EINTR)
+        if (ret < 0) {
+            if (errno == EINTR)
                 continue;
-            errno = (int)-ret;
             return -1;
         }
         if (ret == 0) {
