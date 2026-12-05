@@ -2690,7 +2690,18 @@ one and mark the old one `Superseded by D-NNN`.
   - `bcmp` is added to C sloplibc (`string.c`) with a libc-test case. It is a compiler
     helper like `memcpy`: the audit's check 7 already requires it to come from
     `build/`, and `compiler_builtins` must not supply it.
+- **Review of #77 (2026-12-05):** three version bugs fixed, each with regression
+  cases that the old code failed (checked with a probe against the old library):
+  pre-releases were excluded from constraints only in SemVer form, so `*` and
+  `>=1.0` matched `2.0~rc1` (now any `~` version is a pre-release); malformed SemVer
+  such as `1.0.0-rc_1` fell back to a generic version that sorts after `1.0.0` (now
+  an error, `BadSemver`); `=1.2` matched no SemVer version (now a short SemVer bound
+  is filled with zeros for `=`, so `=1.2` is `=1.2.0`; an error was considered but
+  would make exact pins of generic versions such as `=9.6` impossible, and series
+  semantics would duplicate the prefix form). Also: JSON numbers are a validated
+  type, so the writer cannot emit invalid JSON; JSON error columns count characters
+  like TOML's; signatures cover written bytes only; `bcmp` relies on `-fno-builtin`.
 - **Consequences:** a recipe that needs a float or a date cannot be written in
-  `package.toml` until the subset grows (a new decision). Generic versions do not
-  take `^` or `~`.
+  `package.toml` until the subset grows (a new decision). `^` and `~` match only
+  SemVer versions (three-part), as bound and as candidate.
 

@@ -187,7 +187,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   ending with SIGABRT and one report line at the exact source position, exit 1 when
   standard output is closed, a usage error, and no host path (repository or Rust
   sysroot) inside the binary. Report in `build/reports/rust-test-*.txt`.
-- `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 508 hand-made
+- `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 543 hand-made
   checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
   (including the specification's `package.toml`), every malformed case with its exact
   error kind, line and column, depth limits at the limit, one past it and 100,000 deep,
@@ -200,7 +200,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   half grammar-built, half mutated), failing on a crash, panic or timeout, a JSON
   value whose compact or pretty output does not parse back to it, a non-deterministic
   TOML parse, a version order that is not antisymmetric, transitive or consistent with
-  equality, and `>=`/`<` constraints that disagree with the order. On 2026-12-05 it
+  equality, `>=`/`<` constraints that disagree with the order, and a pre-release
+  (SemVer `-pre` or generic `~`) that matches `*`. On 2026-12-05 it
   also ran 20 seeds x 200,000 inputs per parser with no failure, and a deliberately
   broken JSON writer made it fail.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as

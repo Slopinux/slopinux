@@ -112,9 +112,12 @@ most 32 parts. Errors give the line and the column (in characters).
 **JSON** (generated metadata and `--json` output) follows RFC 8259, with these rules:
 the input must be UTF-8; nesting is at most 64 deep; duplicate object keys are an
 error; `\u` escapes must be scalar values (surrogates only as pairs); numbers keep
-their exact text and convert to 64-bit integers without rounding. Output is
+their exact text (always valid number syntax) and convert to 64-bit integers without
+rounding. Errors give the line and the column in characters, as for TOML. Output is
 deterministic: object keys are sorted, compact output has no whitespace, pretty
-output indents by two spaces and ends with a newline.
+output indents by two spaces and ends with a newline. Signatures always cover the
+written bytes, never a value re-parsed from other text (`1`, `1.0` and `1e0` are
+different numbers).
 
 **Versions.** A version is at most 128 characters of ASCII letters, digits and
 `. - + _ ~`, starts with a letter or digit and has no empty part. A version that is
@@ -124,7 +127,11 @@ Any other version is *generic* and orders by the Debian/RPM convention: it is sp
 letters bytewise, and `~` starts a pre-release, so
 `1.0~rc1 < 1.0 < 1.0a < 1.0.1` and `9.6 < 9.6p1 < 9.7`. Both kinds are placed in one
 order (a SemVer pre-release counts as `~` plus its identifiers), so SemVer and generic
-versions of a package can be compared and sorted consistently. Versions with equal
+versions of a package can be compared and sorted consistently. A *pre-release* is a
+SemVer version with a `-` part or a generic version with `~`. Text that starts like
+SemVer with a pre-release or build part (`1.0.0-...`, `1.0.0+...`) must be valid
+SemVer: `1.0.0-rc_1` or `1.0.0-01` is an error, never a generic version (which would
+sort after `1.0.0`). Versions with equal
 precedence but different text (`1.0.0+a`, `1.0.0+b`; `1.01`, `1.1`) are different
 versions, ordered by their text.
 
@@ -134,15 +141,18 @@ by `,` that must all hold:
 | Form | Meaning |
 |---|---|
 | `1`, `1.2`, `1.2.3`, `9.6` | prefix: versions whose leading parts are these (`1.2` is the 1.2 series; for a generic version, its leading segments) |
-| `=V` (or `==V`) | exactly V (by precedence; build metadata ignored) |
-| `>V`, `>=V`, `<V`, `<=V` | by the order above; a SemVer prefix compares only the parts it gives (`>1.2` means after the whole 1.2 series) |
-| `^V` | SemVer only: `>=V` and below the next breaking version (`^1.2.3` < 2.0.0, `^0.2.3` < 0.3.0, `^0.0.3` < 0.0.4) |
-| `~V` | SemVer only: `>=V` and below the next minor (`~1.2.3` < 1.3.0) or, for `~1`, the next major |
+| `=V` (or `==V`) | exactly V (by precedence; build metadata ignored). Against a SemVer version a short V is filled with zeros: `=1.2` is `=1.2.0`, never 1.2.5 (for the series, write `1.2`); against a generic version V is taken as written (`=9.6` is not `9.6p1`) |
+| `>V`, `>=V`, `<V`, `<=V` | by the order above; a SemVer prefix compares only the parts it gives (`>1.2` means after the whole 1.2 series, and `<1.0` does not include `1.0~rc1` or `1.0.0-rc.1`, which belong to the 1.0 series) |
+| `^V` | SemVer only, bound and candidate: `>=V` and below the next breaking version (`^1.2.3` < 2.0.0, `^0.2.3` < 0.3.0, `^0.0.3` < 0.0.4) |
+| `~V` | SemVer only, bound and candidate: `>=V` and below the next minor (`~1.2.3` < 1.3.0) or, for `~1`, the next major |
 
-A SemVer pre-release matches only a constraint that names a pre-release of the same
-MAJOR.MINOR.PATCH (`>=1.0.0-rc.1` matches `1.0.0-rc.2` but not `1.1.0-rc.1`), so
-`spam install xyz` never picks a pre-release by accident. A constraint has at most 16
-comparators and 128 characters.
+`^` and `~` never match a generic version, and a version with fewer than three parts
+(`1.2`, `2024`) is generic: for such packages use a prefix (`1.2`) or `>=`/`<`.
+
+A pre-release matches only a constraint that names a pre-release of the same release
+(`>=1.0.0-rc.1` matches `1.0.0-rc.2` but not `1.1.0-rc.1`; `>=2.0~rc1` matches
+`2.0~rc2`), so `spam install xyz` never picks a pre-release by accident. A constraint
+has at most 16 comparators and 128 characters.
 
 ## Specification
 
