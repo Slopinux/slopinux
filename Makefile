@@ -1921,14 +1921,15 @@ run-test-stage6-system: stage6-root-image
 
 # The account databases on the real root (#61-#63): unsafe files refused by login and a
 # user = unit, a damaged passwd reported as FILE:LINE and repaired from a slop.rescue
-# boot (D-NEW-C1, D-NEW-C2). Five boots of a copy of the Stage 6 image.
+# boot (D-NEW-C1, D-NEW-C2). Five boots of a copy of the Stage 6 image; the deadline
+# is per boot (D-NEW-E2).
 run-test-userdb-recovery: stage6-root-image
 	@if [ -z "$(KERNEL)" ]; then \
 	    echo "run-test-userdb-recovery: KERNEL is not set (make run-test-userdb-recovery KERNEL=...)" >&2; \
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
-	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/userdb-recovery-test.py
+	    TIMEOUT="$(call qemu_timeout,210)" $(PYTHON) scripts/tests/userdb-recovery-test.py
 
 run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	@if [ -z "$(KERNEL)" ]; then \

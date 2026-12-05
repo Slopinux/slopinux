@@ -8,7 +8,8 @@ with a clear diagnostic. Then /etc/passwd gets one truncated line; `slopuser che
 reports it as FILE:LINE and an edit through slopuser is refused.
 Boot 2 (normal, damaged passwd): slopinit reports the unit's FILE:LINE on the console,
 and root cannot log in (generic message). Nobody can log in, so the test cuts the
-power, as an administrator would have to.
+power, as an administrator would have to: an unclean end of the journaled ext4 root
+(D-NEW-E1), so the kernel replays the ext4 journal when boot 3 mounts it.
 Boot 3 (slop.rescue): a root shell without login; the file is repaired with grep, chmod
 and mv from the image, `slopuser check` passes, the shell exits and the boot continues
 to the login prompt; root logs in, the journal holds login's FILE:LINE record.
@@ -36,9 +37,12 @@ KERNEL = os.environ.get("KERNEL", "")
 IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img"))
 if not IMAGE.is_absolute():
     IMAGE = ROOT / IMAGE
-TIMEOUT = float(os.environ.get("TIMEOUT", "300"))
-FAILED_LOGIN_TIMEOUT = float(os.environ.get("FAILED_LOGIN_TIMEOUT", "30"))
-LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT", "60"))
+# Deadlines (D-NEW-E2): TIMEOUT bounds each boot; LOGIN_TIMEOUT one PBKDF2 step (a
+# password check), FAILED_LOGIN_TIMEOUT a refused login with its fixed 2 s delay.
+# Empty values mean the default.
+TIMEOUT = float(os.environ.get("TIMEOUT") or "210")
+FAILED_LOGIN_TIMEOUT = float(os.environ.get("FAILED_LOGIN_TIMEOUT") or "25")
+LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT") or "25")
 LABEL = os.environ.get("LABEL", "user database trust, diagnostics and recovery")
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
 REPORT = BUILD / "reports" / f"userdb-recovery-{STAMP}.txt"
@@ -51,6 +55,9 @@ BAD_LINE = b"/etc/passwd:3: expected 7 colon-separated fields"
 
 checks = 0
 failures = 0
+# Seconds per boot and per PBKDF2 step (from sending the password line to the
+# result), for the report (D-NEW-E2).
+timings = []
 
 
 def check(name, condition):
@@ -127,15 +134,30 @@ class Console:
         self.process.stdin.flush()
 
 
-def start_qemu(image, extra_append="", budget=1):
-    """Start a boot; it may take `budget` times TIMEOUT before it is cut off."""
+def choose_accelerator():
+    """scripts/qemu-accel.sh's line, e.g. "tcg (/dev/kvm is absent)", or None."""
+    result = subprocess.run([ROOT / "scripts" / "qemu-accel.sh"], capture_output=True,
+                            text=True, check=False)
+    if result.returncode != 0:
+        print(f"userdb-recovery-test: {result.stderr.strip()}", file=sys.stderr)
+        return None
+    return result.stdout.strip()
+
+
+ACCEL_LINE = None
+
+
+def start_qemu(image, extra_append=""):
+    """Start a boot; it is cut off after TIMEOUT seconds."""
     append = ("root=/dev/vda rw rootfstype=ext4 rootwait init=/init "
               "console=ttyS0 panic=1")
     if extra_append:
         append += " " + extra_append
+    started = time.monotonic()
     process = subprocess.Popen(
         [
             "qemu-system-x86_64",
+            "-accel", ACCEL_LINE.split()[0],
             "-kernel", KERNEL,
             "-drive", f"file={image},format=raw,if=virtio,cache=writethrough",
             "-nographic",
@@ -148,7 +170,9 @@ def start_qemu(image, extra_append="", budget=1):
         stderr=subprocess.STDOUT,
         start_new_session=True,
     )
-    return process, Console(process, time.monotonic() + TIMEOUT * budget)
+    console = Console(process, started + TIMEOUT)
+    console.started = started
+    return process, console
 
 
 def kill_qemu(process):
@@ -172,6 +196,7 @@ def finish(process, console, log_path, label, expect_powerdown=True):
         check(f"{label} QEMU exits 0", status == 0)
     else:
         kill_qemu(process)
+    timings.append((f"{label} (start to QEMU exit)", time.monotonic() - console.started))
     console.read(0.5)
     with open(log_path, "wb") as log:
         log.write(console.output)
@@ -179,14 +204,17 @@ def finish(process, console, log_path, label, expect_powerdown=True):
     check(f"{label} has no restart", b"reboot: Restarting system" not in console.output)
 
 
-def login(console, user, password):
+def login(console, user, password, timing=None):
     """Log in at the getty prompt; True on a shell prompt, False when refused."""
     console.type(user + b"\n")
     if not console.wait_for(b"Password: ", LOGIN_TIMEOUT):
         return False
     time.sleep(0.2)
+    sent = time.monotonic()
     console.type(password + b"\n")
     found = console.wait_for_any([INCORRECT, SHELL_PROMPT], LOGIN_TIMEOUT)
+    if found is not None and timing is not None:
+        timings.append((timing, time.monotonic() - sent))
     return found == SHELL_PROMPT
 
 
@@ -213,8 +241,11 @@ def run_status(console, command, tag, timeout=30):
 
 def shell_login_refused(console, label, journal_reason):
     """login from the root shell (as getty runs it) must refuse root."""
+    sent = time.monotonic()
     status, out = run_status(console, b"echo rootpw | /bin/login root", b"login",
                              FAILED_LOGIN_TIMEOUT)
+    if status is not None:
+        timings.append((f"refused login ({label})", time.monotonic() - sent))
     check(f"login refuses root when {label}",
           status == 1 and b"Login incorrect" in out)
     check(f"login's console message stays generic when {label}",
@@ -241,9 +272,10 @@ def unit_restored(console, label):
 
 
 def boot_one(image, log_path):
-    process, console = start_qemu(image, budget=5)
+    process, console = start_qemu(image)
     check("boot 1 reaches the login prompt", console.wait_for(LOGIN_PROMPT, 120))
-    if not check("root logs in on boot 1", login(console, b"root", b"rootpw")):
+    if not check("root logs in on boot 1",
+                 login(console, b"root", b"rootpw", "successful login (root, boot 1)")):
         finish(process, console, log_path, "boot 1", False)
         return False
 
@@ -312,7 +344,8 @@ def boot_two(image, log_path):
           b"user 'alice' cannot be resolved: " + BAD_LINE in console.output)
     mark = len(console.output)
     check("root cannot log in with the damaged passwd",
-          not login(console, b"root", b"rootpw"))
+          not login(console, b"root", b"rootpw",
+                    "refused login (root, damaged passwd, boot 2)"))
     check("the console only says Login incorrect",
           INCORRECT in console.since(mark) and BAD_LINE not in console.since(mark))
     # The journal record is fsynced before login returns; give sloplogd time to write
@@ -323,12 +356,16 @@ def boot_two(image, log_path):
 
 
 def boot_three(image, log_path):
-    process, console = start_qemu(image, "slop.rescue", budget=2)
+    process, console = start_qemu(image, "slop.rescue")
     check("rescue mode is announced", console.wait_for(b"slopinit: rescue mode", 120))
     check("rescue mode gives a shell without login",
           console.wait_for(SHELL_PROMPT, 60) and LOGIN_PROMPT not in console.output)
     ok, out = run(console, b"id -u", b"\r\n0\r\n", 15)
     check("the rescue shell runs as root", ok)
+    # Boot 2 ended in a power cut; the console runs at a quiet log level, so the
+    # kernel's replay line is read from the ring buffer.
+    ok, out = run(console, b"dmesg | grep EXT4-fs", b"recovery complete", 15)
+    check("boot 3 replays the ext4 journal after the power cut", ok)
     status, out = run_status(console, b"/bin/slopuser check", b"check", 30)
     check("slopuser check reports the damage in rescue mode",
           status == 1 and BAD_LINE in out)
@@ -353,7 +390,7 @@ def boot_three(image, log_path):
 
 
 def boot_four(image, log_path):
-    process, console = start_qemu(image, budget=2)
+    process, console = start_qemu(image)
     check("boot 4 reaches the login prompt", console.wait_for(LOGIN_PROMPT, 120))
     check("boot 4 has no unit configuration error",
           b"configuration error" not in console.output)
@@ -398,6 +435,11 @@ def main():
     if shutil.which("qemu-system-x86_64") is None:
         check("qemu-system-x86_64 not found", False)
         return 1
+    global ACCEL_LINE
+    ACCEL_LINE = choose_accelerator()
+    if ACCEL_LINE is None:
+        check("scripts/qemu-accel.sh chooses an accelerator", False)
+        return 1
 
     (BUILD / "logs").mkdir(parents=True, exist_ok=True)
     (BUILD / "reports").mkdir(parents=True, exist_ok=True)
@@ -425,7 +467,11 @@ def main():
         report.write(f"kernel: {KERNEL}\n")
         report.write(f"image: {IMAGE}\n")
         report.write(f"image sha256: {image_hash}\n")
-        report.write(f"timeout: {TIMEOUT}s per boot (boot 1: 5x, boots 3 and 4: 2x)\n")
+        report.write(f"timeout: {TIMEOUT:g}s per boot, login step {LOGIN_TIMEOUT:g}s, "
+                     f"failed login {FAILED_LOGIN_TIMEOUT:g}s\n")
+        report.write(f"accelerator: {ACCEL_LINE}\n")
+        for name, seconds in timings:
+            report.write(f"timing {name}: {seconds:.2f}s\n")
         report.write(f"elapsed: {elapsed:.0f}s\n")
         report.write(f"checks: {checks}\n")
         report.write(f"failures: {failures}\n")
