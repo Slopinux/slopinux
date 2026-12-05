@@ -219,6 +219,8 @@ int main(int argc, char **argv, char **envp)
     }
     if (!is_init && argc == 3 && streq(argv[1], "slop-userdb-fuzz"))
         return userdb_fuzz(argv[2]);
+    if (!is_init && argc == 3 && streq(argv[1], "slop-config-fuzz"))
+        return libc_test_config_fuzz(argv[2]);
 
     while (argv != NULL && argv[arg_count] != NULL)
         arg_count++;
@@ -510,6 +512,7 @@ int main(int argc, char **argv, char **envp)
     test_filesystem();
     test_userdb();
     test_identity();
+    test_config();
     test_math();
     test_mtrans();
     test_time();

@@ -15,15 +15,22 @@ and documentation.
 
 ## Status
 
-**Stages 1–5 are implemented and tested.** sloplibc has startup code, syscall
+**Stages 1–5 are complete and Stage 6 items #1–#9 are implemented and tested; the only
+open Stage 6 item is the owners' decision on whether the attributed partial `passwd`
+review (D-059) satisfies criterion 8's independent-review requirement.** sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopinit, `slopctl`, the journal
 (`sloplogd`, `sloplog`), `slopbox` and `slopsh`. `make run` boots slopinit as PID 1 in
 QEMU and opens the Slopsh prompt on the serial console. slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
-`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot` and
-`sloplog [-u NAME] [-n N] [-f]`. `slopbox` provides the core utilities
+`slopctl list/status/start/stop/restart/reload/enable/disable/poweroff/reboot` and a
+disk-backed journal queried with `sloplog [-u NAME] [-i IDENT] [-n N] [-f]`
+(`/var/log/slop/`, checksummed and rotated; `/dev/log` carries kernel credentials).
+The Stage 6 root image boots from a writable ext4 disk on virtio with `getty`/`login`,
+Slopbox/Slopsh, two users and a per-user service; `make run-test-stage6-system` proves
+that a user and a journal record created in boot 1 survive into boot 2.
+`slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
 uname date env id whoami find grep sort ps kill df mount umount dmesg`) in one audited
 multi-call binary. [Slopsh](docs/SLOPSH.md) runs scripts, text pipelines and ordered
@@ -40,8 +47,8 @@ Requires an x86_64 Linux host with GCC, GNU binutils, make, Python 3, cpio (for
 make check-env   # verify the build host; name every missing required tool
 make             # build and audit every runtime binary
 make check       # host tests (incl. debug allocator, UBSan traps, slopinit units,
-                 # sloplogd, slopbox, slopsh), static analysis, initramfs contents,
-                 # audit, reproducibility
+                 # sloplogd/journal-test, slopbox, slopsh), static analysis, initramfs
+                 # contents, audit, reproducibility
 make slopinit-initramfs  # build/slopinit-initramfs.cpio with slopinit as /init
 make run         # boot to the Slopsh prompt in QEMU; quit with `slopctl poweroff` or Ctrl-A X
 make run-slopsh  # alias for make run
@@ -52,7 +59,10 @@ make slopsh-bench        # shell startup, script and RSS measurements
 make run-test-slopsh     # run the Stage 5 acceptance session against make run
 make run-test-slopinit   # boot slopinit, test services, journal, utilities and shell
 make run-tests   # every QEMU suite (slophello, libc and its UBSan build, slopinit
-                 # poweroff/reboot/signals/no journal, the Slopsh console session)
+                 # poweroff/reboot/signals/no journal, the Slopsh console, console
+                 # login, the #1 disk probe and the two-boot Stage 6 root)
+make stage6-root-image    # the real ext4 root image
+make run-test-stage6-system  # two-boot user/journal persistence suite
 make run-test    # Stage 1 slophello regression boot
 make run-slophello       # interactive Stage 1 image
 make clean

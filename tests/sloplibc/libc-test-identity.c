@@ -360,6 +360,49 @@ static void test_grouplist_parser(void)
     (void)unlink(GROUP_FILE);
 }
 
+static void test_grouplist_limit(void)
+{
+    char groups[8192];
+    gid_t list[257];
+    size_t position;
+    int i;
+    int count;
+
+    /* 255 matching groups plus the base gid fill the 256-entry initgroups limit. */
+    position = 0;
+    for (i = 0; i < 255; i++)
+        position += (size_t)snprintf(groups + position, sizeof groups - position,
+                                     "g%d:x:%d:alice\n", i, 1000 + i);
+    expect(write_text(GROUP_FILE, groups) == 0, "identity: write 255 groups");
+    count = slop_getgrouplist_file(GROUP_FILE, "alice", 5000, list, 256);
+    expect(count == 256, "identity: 255 groups and the base gid fill the limit");
+
+    position = 0;
+    for (i = 0; i < 256; i++)
+        position += (size_t)snprintf(groups + position, sizeof groups - position,
+                                     "g%d:x:%d:alice\n", i, 1000 + i);
+    expect(write_text(GROUP_FILE, groups) == 0, "identity: write 256 groups");
+    errno = 0;
+    expect(slop_getgrouplist_file(GROUP_FILE, "alice", 5000, list, 256) == -1,
+           "identity: 256 groups plus the base gid exceed the limit");
+    expect(errno == E2BIG, "identity: the group-list limit sets E2BIG");
+
+    count = slop_getgrouplist_file(GROUP_FILE, "alice", 5000, list, 257);
+    expect(count == 257, "identity: 256 groups plus the base gid fit 257 entries");
+
+    position = 0;
+    for (i = 0; i < 257; i++)
+        position += (size_t)snprintf(groups + position, sizeof groups - position,
+                                     "g%d:x:%d:alice\n", i, 1000 + i);
+    expect(write_text(GROUP_FILE, groups) == 0, "identity: write 257 groups");
+    errno = 0;
+    expect(slop_getgrouplist_file(GROUP_FILE, "alice", 5000, list, 257) == -1,
+           "identity: 257 groups plus the base gid exceed 257 entries");
+    expect(errno == E2BIG, "identity: the 257-group limit sets E2BIG");
+
+    (void)unlink(GROUP_FILE);
+}
+
 static void test_terminal_helpers(void)
 {
     struct winsize ws;
@@ -446,5 +489,6 @@ void test_identity(void)
     test_groups();
     test_credential_children();
     test_grouplist_parser();
+    test_grouplist_limit();
     test_terminal_helpers();
 }

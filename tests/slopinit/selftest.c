@@ -12,7 +12,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -274,6 +276,38 @@ static void test_mounts_and_environment(void)
           "sleeper is running");
 }
 
+static void test_service_users(void)
+{
+    char output[4096];
+    struct stat st;
+
+    check(stat("/etc/slop/root-only", &st) == 0 &&
+              (st.st_mode & 0777) == 0600,
+          "the root-only service-user file is mode 0600");
+    check(run("/bin/slopctl", "status", "baduser", output, sizeof output) == 0 &&
+              contains(output, "state=failed"),
+          "a unit with a missing user is failed at load");
+    check(run("/bin/slopctl", "start", "baduser", output, sizeof output) != 0,
+          "a unit with a missing user cannot be started");
+    check(run("/bin/slopctl", "status", "badgroup", output, sizeof output) == 0 &&
+              contains(output, "state=failed"),
+          "a unit with a missing group is failed at load");
+    check(run("/bin/slopctl", "start", "badgroup", output, sizeof output) != 0,
+          "a unit with a missing group cannot be started");
+    check(run("/bin/slopctl", "status", "badpriv", output, sizeof output) == 0 &&
+              contains(output, "state=failed"),
+          "a failed initgroups drop fails only its unit");
+    check(run("/bin/slopctl", "status", "selftest", output, sizeof output) == 0 &&
+              contains(output, "state=running"),
+          "PID 1 still runs after the missing identity and failed-drop units");
+    check(stat("/run/slop/control.sock", &st) == 0 &&
+              (st.st_mode & 0777) == 0600,
+          "the control socket stays root-only");
+    check(stat("/run/slop/log.sock", &st) == 0 &&
+              (st.st_mode & 0777) == 0600,
+          "the journal ingest socket stays root-only");
+}
+
 static void test_slopbox(void)
 {
     char output[4096];
@@ -473,6 +507,9 @@ static void test_nolog(void)
     check(stat("/run/slop/log.sock", &st) != 0 && errno == ENOENT,
           "without sloplogd: no journal socket exists");
     errno = 0;
+    check(stat("/dev/log", &st) != 0 && errno == ENOENT,
+          "without sloplogd: no /dev/log socket exists");
+    errno = 0;
     check(stat("/bin/sloplogd", &st) != 0 && errno == ENOENT,
           "without sloplogd: the daemon binary is absent");
     check(run("/bin/slopctl", "status", "selftest", output, sizeof output) == 0 &&
@@ -510,6 +547,317 @@ static void test_nolog(void)
     check(run("/bin/slopbox", "echo", "fallback", output, sizeof output) == 0 &&
               contains(output, "fallback\n"),
           "without sloplogd: slopbox still runs");
+}
+
+static void write_text(const char *path, const char *text)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+
+    if (fd < 0) {
+        (void)printf("slopinit-selftest: cannot create %s: errno %d\n", path,
+                     errno);
+        return;
+    }
+    if (write(fd, text, strlen(text)) != (ssize_t)strlen(text))
+        (void)printf("slopinit-selftest: cannot write %s\n", path);
+    (void)close(fd);
+}
+
+static int status_field_int(const char *text, const char *key)
+{
+    const char *p = strstr(text, key);
+    int value = 0;
+
+    if (p == NULL)
+        return -1;
+    p += strlen(key);
+    if (*p < '0' || *p > '9')
+        return -1;
+    while (*p >= '0' && *p <= '9') {
+        value = value * 10 + (*p - '0');
+        p++;
+    }
+    return value;
+}
+
+static void test_notify(void)
+{
+    char output[4096];
+    struct stat st;
+    int fds[2];
+    pid_t starter;
+    pid_t spoof;
+    int status;
+    unsigned long long started;
+    unsigned long long elapsed;
+
+    check(run("/bin/slopctl", "status", "notify-ok", output, sizeof output) == 0 &&
+              contains(output, "state=running"),
+          "a notify unit that sends READY=1 is running after boot");
+    check(run("/bin/slopctl", "status", "notify-timeout", output,
+              sizeof output) == 0 &&
+              contains(output, "state=failed"),
+          "a notify unit that misses ready_timeout is failed");
+    check(run("/bin/sloplog", "-u", "slopinit", output, sizeof output) == 0 &&
+              contains(output, "notify-timeout: readiness timed out"),
+          "PID 1 reports the readiness timeout");
+    check(run("/bin/sloplog", "-u", "notify-ok", output, sizeof output) == 0 &&
+              contains(output, "notify-ok: ready sent"),
+          "the notify unit ran after reporting readiness");
+
+    if (pipe2(fds, O_CLOEXEC) != 0) {
+        check(0, "notify readiness isolation test starts");
+        return;
+    }
+    started = now_ms();
+    starter = fork();
+    if (starter == 0) {
+        (void)dup2(fds[1], 1);
+        (void)dup2(fds[1], 2);
+        (void)close(fds[0]);
+        if (fds[1] > 2)
+            (void)close(fds[1]);
+        {
+            char *argv[] = { (char *)"/bin/slopctl", (char *)"start",
+                             (char *)"notify-slow", NULL };
+            execve(argv[0], argv, environ);
+        }
+        _exit(127);
+    }
+    (void)close(fds[1]);
+    if (starter < 0) {
+        (void)close(fds[0]);
+        check(0, "the notify start helper runs");
+        return;
+    }
+    sleep_ms(400);
+    check(stat("/run/slop/notify/notify-slow.sock", &st) == 0 &&
+              S_ISSOCK(st.st_mode) && (st.st_mode & 0777) == 0600 &&
+              st.st_uid == getuid() && st.st_gid == getgid(),
+          "the readiness socket is a 0600 socket owned by the unit's uid/gid");
+    {
+        char *argv[] = { (char *)"/bin/slopinit-test-service",
+                         (char *)"notify-spoof",
+                         (char *)"/run/slop/notify/notify-slow.sock", NULL };
+        char spoof_output[512];
+
+        check(run_capture(argv[0], argv, spoof_output, sizeof spoof_output) == 0 &&
+                  contains(spoof_output, "notify-spoof: sent"),
+              "a process outside the unit can reach the socket path");
+    }
+    do {
+        spoof = waitpid(starter, &status, 0);
+    } while (spoof < 0 && errno == EINTR);
+    elapsed = now_ms() - started;
+    {
+        size_t used = 0;
+        ssize_t n;
+
+        while (used + 1 < sizeof output &&
+               (n = read(fds[0], output + used, sizeof output - 1 - used)) > 0)
+            used += (size_t)n;
+        output[used] = '\0';
+    }
+    (void)close(fds[0]);
+    check(spoof == starter && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "the notify start request completes");
+    check(elapsed >= 1500,
+          "a readiness message from another unit's session is rejected");
+    check(run("/bin/slopctl", "status", "notify-slow", output,
+              sizeof output) == 0 &&
+              contains(output, "state=running"),
+          "the notify unit becomes ready only after its own READY=1");
+    check(run("/bin/slopctl", "stop", "notify-slow", output,
+              sizeof output) == 0,
+          "the slow notify unit stops");
+    errno = 0;
+    check(stat("/run/slop/notify/notify-slow.sock", &st) != 0 && errno == ENOENT,
+          "the readiness socket is removed when the unit stops");
+}
+
+static void test_required_failure(void)
+{
+    char output[4096];
+    int settled = 0;
+    int logged = 0;
+    int i;
+
+    for (i = 0; i < 30 && !settled; i++) {
+        char base[1024];
+        char dependent[1024];
+
+        if (run("/bin/slopctl", "status", "req-base", base, sizeof base) == 0 &&
+            run("/bin/slopctl", "status", "req-dependent", dependent,
+                sizeof dependent) == 0 &&
+            contains(base, "state=failed") &&
+            contains(base, "exit=256\n") &&
+            contains(dependent, "state=failed") &&
+            contains(dependent, "pid=0\n"))
+            settled = 1;
+        else
+            sleep_ms(250);
+    }
+    check(settled,
+          "a failed required unit stops and fails its dependent after starting");
+    for (i = 0, logged = 0; i < 20 && !logged; i++) {
+        errno = 0;
+        static char *const log_argv[] = {"/bin/sloplog", "-u", "slopinit",
+                                         "-n", "20", NULL};
+
+        if (run_capture("/bin/sloplog", log_argv, output, sizeof output) == 0 &&
+            contains(output, "required unit 'req-base' is down, stopping"))
+            logged = 1;
+        else
+            sleep_ms(100);
+    }
+    check(logged,
+          "PID 1 logs the required-unit failure cascade");
+    check(run("/bin/slopctl", "list", NULL, output, sizeof output) == 0 &&
+              contains(output, "selftest"),
+          "PID 1 survives the required-unit failure");
+}
+
+static void test_reload(void)
+{
+    char output[8192];
+    int first_pid;
+
+    (void)unlink("/etc/slop/services/enabled/reload-a.conf");
+    (void)unlink("/etc/slop/services/available/reload-a.conf");
+    (void)unlink("/etc/slop/services/available/reload-b.conf");
+    write_text("/etc/slop/services/available/reload-a.conf",
+               "description = Reload test service\n"
+               "exec = /bin/slopinit-test-service\n"
+               "arg = sleeper\n"
+               "type = simple\n"
+               "restart = no\n"
+               "stop_timeout = 1\n"
+               "console = no\n");
+    check(symlink("../available/reload-a.conf",
+                  "/etc/slop/services/enabled/reload-a.conf") == 0,
+          "the reload test writes its enabled link");
+    write_text("/etc/slop/services/available/reload-b.conf",
+               "description = Disabled reload test service\n"
+               "exec = /bin/slopinit-test-service\n"
+               "arg = sleeper\n"
+               "type = simple\n"
+               "restart = no\n"
+               "stop_timeout = 1\n"
+               "console = no\n");
+
+    check(run("/bin/slopctl", "reload", NULL, output, sizeof output) == 0 &&
+              contains(output, "reload-a\tstarted"),
+          "RELOAD starts a newly enabled unit and lists the action");
+    check(run("/bin/slopctl", "status", "reload-a", output, sizeof output) == 0 &&
+              contains(output, "state=running"),
+          "the reloaded unit is running");
+    first_pid = status_field_int(output, "pid=");
+    check(first_pid > 0, "the reloaded unit has a pid");
+
+    check(run("/bin/slopctl", "reload", NULL, output, sizeof output) == 0 &&
+              contains(output, "reload-a\tunchanged"),
+          "RELOAD leaves an unchanged unit alone");
+    check(run("/bin/slopctl", "status", "reload-a", output, sizeof output) == 0 &&
+              status_field_int(output, "pid=") == first_pid,
+          "an unchanged unit keeps its pid");
+
+    write_text("/etc/slop/services/available/reload-a.conf",
+               "description = Reload test service\n"
+               "exec = /bin/slopinit-test-service\n"
+               "arg = sleeper\n"
+               "arg = extra\n"
+               "type = simple\n"
+               "restart = no\n"
+               "stop_timeout = 1\n"
+               "console = no\n");
+    check(run("/bin/slopctl", "reload", "reload-a", output, sizeof output) == 0 &&
+              contains(output, "reload-a\trestarted"),
+          "RELOAD NAME restarts a running unit whose definition changed");
+    check(run("/bin/slopctl", "status", "reload-a", output, sizeof output) == 0 &&
+              contains(output, "state=running") &&
+              status_field_int(output, "pid=") != first_pid,
+          "the restarted unit has a new pid");
+
+    check(run("/bin/slopctl", "reload", "reload-b", output, sizeof output) != 0 &&
+              contains(output, "disabled"),
+          "RELOAD NAME rejects a disabled unit");
+    check(run("/bin/slopctl", "reload", "no-such-unit", output,
+              sizeof output) != 0 &&
+              contains(output, "unknown service"),
+          "RELOAD NAME rejects an unknown unit");
+
+    check(unlink("/etc/slop/services/enabled/reload-a.conf") == 0,
+          "the reload test removes the enabled link");
+    check(run("/bin/slopctl", "reload", NULL, output, sizeof output) == 0 &&
+              contains(output, "reload-a\tstopped"),
+          "RELOAD stops a newly disabled unit and lists the action");
+    check(run("/bin/slopctl", "status", "reload-a", output, sizeof output) == 0 &&
+              contains(output, "state=stopped"),
+          "the disabled unit is stopped");
+
+    write_text("/etc/slop/services/available/reload-c.conf",
+               "description = Removed reload test service\n"
+               "exec = /bin/slopinit-test-service\n"
+               "arg = sleeper\n"
+               "type = simple\n"
+               "restart = no\n"
+               "stop_timeout = 1\n"
+               "console = no\n");
+    check(symlink("../available/reload-c.conf",
+                  "/etc/slop/services/enabled/reload-c.conf") == 0,
+          "the reload test writes the removed unit's link");
+    check(run("/bin/slopctl", "reload", NULL, output, sizeof output) == 0 &&
+              contains(output, "reload-c\tstarted"),
+          "RELOAD starts the unit that will be removed");
+    check(unlink("/etc/slop/services/enabled/reload-c.conf") == 0 &&
+              unlink("/etc/slop/services/available/reload-c.conf") == 0,
+          "the reload test removes the unit's files");
+    check(run("/bin/slopctl", "reload", NULL, output, sizeof output) == 0 &&
+              contains(output, "reload-c\tstopped"),
+          "RELOAD stops a removed running unit and lists the action");
+    check(run("/bin/slopctl", "list", NULL, output, sizeof output) == 0 &&
+              !contains(output, "reload-c\t"),
+          "a removed unit disappears from the service list");
+    (void)unlink("/etc/slop/services/available/reload-a.conf");
+    (void)unlink("/etc/slop/services/available/reload-b.conf");
+}
+
+static void test_enable_now(void)
+{
+    char output[4096];
+    {
+        char *argv[] = { (char *)"/bin/slopctl", (char *)"enable",
+                         (char *)"--now", (char *)"now-unit", NULL };
+
+        check(run_capture(argv[0], argv, output, sizeof output) == 0,
+              "slopctl enable --now succeeds");
+    }
+    check(run("/bin/slopctl", "status", "now-unit", output, sizeof output) == 0 &&
+              contains(output, "enabled=yes") && contains(output, "state=running"),
+          "enable --now enables and starts the unit");
+    check(run("/bin/slopctl", "disable", "now-unit", output, sizeof output) == 0,
+          "slopctl disable succeeds after enable --now");
+    check(run("/bin/slopctl", "stop", "now-unit", output, sizeof output) == 0,
+          "the enable --now unit can be stopped");
+    {
+        char *argv[] = { (char *)"/bin/slopctl", (char *)"enable",
+                         (char *)"now-unit", (char *)"--now", NULL };
+
+        check(run_capture(argv[0], argv, output, sizeof output) == 0,
+              "slopctl accepts --now after the name");
+    }
+    check(run("/bin/slopctl", "disable", "now-unit", output, sizeof output) == 0,
+          "the second enable --now unit disables");
+    check(run("/bin/slopctl", "stop", "now-unit", output, sizeof output) == 0,
+          "the second enable --now unit stops");
+    {
+        char *argv[] = { (char *)"/bin/slopctl", (char *)"enable",
+                         (char *)"--now", (char *)"no-such-unit", NULL };
+
+        check(run_capture(argv[0], argv, output, sizeof output) != 0 &&
+                  contains(output, "unknown service"),
+              "enable --now rejects an unknown unit");
+    }
 }
 
 static void test_service_lifecycle(void)
@@ -556,6 +904,102 @@ static void test_service_lifecycle(void)
           "spare is disabled");
 }
 
+static int devlog_send(const char *ident, const char *text)
+{
+    struct sockaddr_un addr;
+    char datagram[512];
+    socklen_t len;
+    int fd;
+    int n;
+
+    n = snprintf(datagram, sizeof datagram, "%s\n%s", ident, text);
+    if (n <= 0 || (size_t)n >= sizeof datagram)
+        return -1;
+    fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return -1;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    (void)strcpy(addr.sun_path, "/dev/log");
+    len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) +
+                      strlen(addr.sun_path) + 1);
+    if (connect(fd, (struct sockaddr *)&addr, len) != 0 ||
+        send(fd, datagram, (size_t)n, MSG_NOSIGNAL) != n) {
+        (void)close(fd);
+        return -1;
+    }
+    (void)close(fd);
+    return 0;
+}
+
+static int status_pid(const char *output)
+{
+    const char *p = strstr(output, "pid=");
+    int value = 0;
+
+    if (p == NULL)
+        return -1;
+    p += 4;
+    if (*p < '0' || *p > '9')
+        return -1;
+    while (*p >= '0' && *p <= '9') {
+        value = value * 10 + (*p - '0');
+        p++;
+    }
+    return value;
+}
+
+static void test_persistent_journal(void)
+{
+    char output[16384];
+    struct stat st;
+    int attempts;
+    int survived = 0;
+    int logger_pid;
+
+    check(stat("/dev/log", &st) == 0 && S_ISSOCK(st.st_mode),
+          "/dev/log is a Unix socket");
+    check((st.st_mode & 0777) == 0666, "/dev/log is mode 0666");
+    check(st.st_uid == 0 && st.st_gid == 0, "/dev/log is owned root:root");
+    check(stat("/var/log/slop/journal.log", &st) == 0 && S_ISREG(st.st_mode) &&
+              (st.st_mode & 0777) == 0600,
+          "the journal file is a mode 0600 regular file");
+
+    check(devlog_send("selftest-devlog", "devlog record before restart\n") == 0,
+          "/dev/log accepts a datagram");
+    sleep_ms(200);
+    check(run("/bin/sloplog", "-i", "selftest-devlog", output,
+              sizeof output) == 0 &&
+              contains(output, "devlog record before restart") &&
+              contains(output, "uid=0 gid=0"),
+          "/dev/log records the kernel uid/gid and the ident");
+    check(run("/bin/sloplog", "-u", "selftest-devlog", output,
+              sizeof output) == 0 &&
+              !contains(output, "devlog record before restart"),
+          "a /dev/log ident is not a managed service filter");
+
+    check(run("/bin/slopctl", "status", "logger", output, sizeof output) == 0,
+          "slopctl reports the journal daemon");
+    logger_pid = status_pid(output);
+    check(logger_pid > 1 && kill(logger_pid, SIGTERM) == 0,
+          "the journal daemon can be terminated");
+    for (attempts = 0; attempts < 100 && !survived; attempts++) {
+        if (run("/bin/sloplog", "-i", "selftest-devlog", output,
+                sizeof output) == 0 &&
+            contains(output, "devlog record before restart"))
+            survived = 1;
+        else
+            sleep_ms(50);
+    }
+    check(survived, "a /dev/log record survives a sloplogd restart");
+    check(run("/bin/sloplog", "-u", "hello", output, sizeof output) == 0 &&
+              contains(output, "hello: service output"),
+          "a managed record survives a sloplogd restart");
+    check(stat("/var/log/slop/journal.log", &st) == 0 &&
+              (st.st_mode & 0777) == 0600,
+          "the journal file keeps mode 0600 after a restart");
+}
+
 static void test_journal(void)
 {
     char output[16384];
@@ -566,6 +1010,27 @@ static void test_journal(void)
           "sloplog queries hello");
     check(contains(output, "hello: service output"),
           "the journal contains the oneshot output");
+    {
+        int status = run("/bin/sloplog", "-u", "serviceuser", output,
+                         sizeof output);
+
+        check(status == 0 &&
+                  contains(output, "user: uid=1000 euid=1000 gid=1002 "
+                                    "egid=1002 groups=1001,1002"),
+              "the service runs with the passwd uid and override/supplementary gids");
+        check(status == 0 &&
+                  contains(output, " HOME=/home/sloptest USER=sloptest "
+                                    "LOGNAME=sloptest SHELL=/bin/slopsh"),
+              "HOME, USER, LOGNAME and SHELL come from the passwd entry");
+        check(status == 0 && contains(output, "rootfile=denied"),
+              "the service cannot read a root-only file");
+        check(status == 0 && contains(output, "root=denied group=denied"),
+              "the service cannot regain root or its old group");
+    }
+    check(run("/bin/sloplog", "-u", "badpriv", output, sizeof output) == 0 &&
+              contains(output, "initgroups failed: errno 7") &&
+              !contains(output, "hello: service output"),
+          "a failed initgroups aborts the child before exec");
     check(run("/bin/sloplog", "-u", "oneshot", output, sizeof output) == 0 &&
               contains(output, "oneshot: done"),
           "the journal contains the second oneshot output");
@@ -649,6 +1114,37 @@ static void test_journal(void)
     }
 }
 
+/*
+ * SIGTERM mode: leave PID 1 inside a start wait (a notify unit that never reports
+ * readiness, ready_timeout = 3600) before SIGTERM is sent. The run-test harness then
+ * requires a poweroff within its timeout, so a shutdown that waited out the unit's
+ * ready_timeout would fail the test.
+ */
+static void start_hanging_unit(void)
+{
+    struct stat st;
+    pid_t starter;
+    int waited;
+
+    starter = fork();
+    if (starter == 0) {
+        char *argv[] = { (char *)"/bin/slopctl", (char *)"start",
+                         (char *)"notify-hang", NULL };
+
+        execve(argv[0], argv, environ);
+        _exit(127);
+    }
+    check(starter > 0, "the notify-hang start helper runs");
+    if (starter < 0)
+        return;
+    for (waited = 0; waited < 5000; waited += 100) {
+        if (stat("/run/slop/notify/notify-hang.sock", &st) == 0)
+            break;
+        sleep_ms(100);
+    }
+    check(waited < 5000, "PID 1 is waiting for notify-hang to become ready");
+}
+
 static void read_mode(char *mode, size_t cap)
 {
     int fd;
@@ -680,12 +1176,20 @@ int main(void)
         test_nolog();
     } else {
         test_mounts_and_environment();
+        test_service_users();
         test_slopbox();
         test_slopbox_tools();
+        test_notify();
+        test_required_failure();
+        test_reload();
+        test_enable_now();
         test_service_lifecycle();
         test_journal();
+        test_persistent_journal();
     }
     test_slopsh();
+    if (strcmp(mode, "sigterm") == 0)
+        start_hanging_unit();
     if (failures != 0) {
         (void)printf("slopinit-selftest: FAIL (%d checks)\n", failures);
     } else {
@@ -695,7 +1199,7 @@ int main(void)
         (void)printf("slopinit-selftest: shutting down with slopctl reboot\n");
         (void)run("/bin/slopctl", "reboot", NULL, output, sizeof output);
     } else if (strcmp(mode, "sigterm") == 0) {
-        (void)printf("slopinit-selftest: sending SIGTERM to PID 1\n");
+        (void)printf("slopinit-selftest: sending SIGTERM to PID 1 during a start wait\n");
         (void)kill(1, SIGTERM);
     } else if (strcmp(mode, "sigint") == 0) {
         (void)printf("slopinit-selftest: sending SIGINT to PID 1\n");

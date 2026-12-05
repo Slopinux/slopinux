@@ -6,6 +6,8 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <grp.h>
+#include <pwd.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -13,9 +15,8 @@
 #include <unistd.h>
 
 #include "service.h"
+#include "slopconfig.h"
 #include "util.h"
-
-#define UNIT_CAP 65536
 
 static void set_error(struct service_table *table, const char *format, ...)
 {
@@ -45,22 +46,13 @@ static void init_service(struct service *svc, const char *name)
     svc->restart = RESTART_ON_FAILURE;
     svc->restart_delay_ms = 1000;
     svc->stop_timeout_ms = 5000;
+    svc->start_timeout_ms = 0;
+    svc->ready_timeout_ms = 30000;
     svc->console = 1;
     svc->state = SERVICE_STOPPED;
+    svc->notify_fd = -1;
     svc->out_fd = -1;
     svc->err_fd = -1;
-}
-
-static char *trim(char *text)
-{
-    char *end;
-
-    while (*text == ' ' || *text == '\t' || *text == '\r')
-        text++;
-    end = text + strlen(text);
-    while (end > text && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r'))
-        *--end = '\0';
-    return text;
 }
 
 static int parse_bool(const char *value, int *result)
@@ -120,195 +112,305 @@ static int parse_seconds(const char *value, unsigned int *ms)
     return 0;
 }
 
+/* The same conservative account-name syntax as the identity database parser (D-047). */
+static int valid_account_name(const char *name)
+{
+    size_t i;
+    size_t length = strlen(name);
+
+    if (length == 0 || length >= SLOP_ACCOUNT_MAX)
+        return 0;
+    if (name[0] == '-' || name[0] == '.')
+        return 0;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+        return 0;
+    for (i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)name[i];
+
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
+}
+
+/*
+ * Resolve user/group names while the unit is loaded, before PID 1 forks anything.
+ * A missing or malformed database entry is a unit error: the unit is marked failed
+ * and never runs as root by accident. The passwd/group strings are copied because
+ * the libc lookups return static storage that the next lookup may reuse.
+ */
+static int resolve_identity(struct service *svc, const char *path,
+                            struct service_table *table)
+{
+    struct passwd *pw;
+    struct group *gr;
+    size_t home_len;
+    size_t shell_len;
+
+    if (!svc->has_user)
+        return 0;
+    pw = getpwnam(svc->user);
+    if (pw == NULL) {
+        set_error(table, "%s: user '%s' cannot be resolved: %s", path, svc->user,
+                  strerror(errno));
+        svc->state = SERVICE_FAILED;
+        return -1;
+    }
+    home_len = strlen(pw->pw_dir);
+    shell_len = strlen(pw->pw_shell);
+    if (home_len >= sizeof svc->home || shell_len >= sizeof svc->shell) {
+        set_error(table, "%s: user '%s' has an over-long home or shell", path,
+                  svc->user);
+        svc->state = SERVICE_FAILED;
+        return -1;
+    }
+    memcpy(svc->home, pw->pw_dir, home_len + 1);
+    memcpy(svc->shell, pw->pw_shell, shell_len + 1);
+    svc->uid = pw->pw_uid;
+    svc->gid = pw->pw_gid;
+    if (svc->has_group) {
+        gr = getgrnam(svc->group);
+        if (gr == NULL) {
+            set_error(table, "%s: group '%s' cannot be resolved: %s", path,
+                      svc->group, strerror(errno));
+            svc->state = SERVICE_FAILED;
+            return -1;
+        }
+        svc->gid = gr->gr_gid;
+    }
+    return 0;
+}
+
+struct unit_parser {
+    struct service *svc;
+    struct service_table *table;
+    int saw_exec;
+    int saw_type;
+    int saw_restart;
+    int saw_delay;
+    int saw_stop;
+    int saw_start_timeout;
+    int saw_ready_timeout;
+    int saw_workdir;
+    int saw_user;
+    int saw_group;
+    int saw_console;
+};
+
+static int parse_unit_line(void *context, const struct slop_config_entry *entry)
+{
+    struct unit_parser *parser = context;
+    struct service *svc = parser->svc;
+    struct service_table *table = parser->table;
+    const char *path = entry->path;
+    size_t line = entry->line;
+    const char *key = entry->key;
+    char *value = entry->value;
+
+    if (strcmp(key, "description") == 0) {
+        (void)snprintf(svc->description, sizeof svc->description, "%s", value);
+    } else if (strcmp(key, "exec") == 0) {
+        if (parser->saw_exec++) {
+            set_error(table, "%s:%zu: duplicate exec", path, line);
+            return 1;
+        }
+        if (value[0] != '/' || strlen(value) >= sizeof svc->exec) {
+            set_error(table, "%s:%zu: exec must be an absolute path", path, line);
+            return 1;
+        }
+        (void)snprintf(svc->exec, sizeof svc->exec, "%s", value);
+    } else if (strcmp(key, "arg") == 0) {
+        if (svc->arg_count >= SLOP_ARG_MAX) {
+            set_error(table, "%s:%zu: too many args", path, line);
+            return 1;
+        }
+        if (strlen(value) >= sizeof svc->args[0]) {
+            set_error(table, "%s:%zu: arg too long", path, line);
+            return 1;
+        }
+        (void)snprintf(svc->args[svc->arg_count], sizeof svc->args[0], "%s",
+                       value);
+        svc->arg_count++;
+    } else if (strcmp(key, "type") == 0) {
+        if (parser->saw_type++) {
+            set_error(table, "%s:%zu: duplicate type", path, line);
+            return 1;
+        }
+        if (strcmp(value, "simple") == 0)
+            svc->type = SERVICE_SIMPLE;
+        else if (strcmp(value, "oneshot") == 0)
+            svc->type = SERVICE_ONESHOT;
+        else if (strcmp(value, "notify") == 0)
+            svc->type = SERVICE_NOTIFY;
+        else {
+            set_error(table, "%s:%zu: type must be simple, oneshot or notify",
+                      path, line);
+            return 1;
+        }
+    } else if (strcmp(key, "restart") == 0) {
+        if (parser->saw_restart++) {
+            set_error(table, "%s:%zu: duplicate restart", path, line);
+            return 1;
+        }
+        if (strcmp(value, "no") == 0)
+            svc->restart = RESTART_NO;
+        else if (strcmp(value, "on-failure") == 0)
+            svc->restart = RESTART_ON_FAILURE;
+        else if (strcmp(value, "always") == 0)
+            svc->restart = RESTART_ALWAYS;
+        else {
+            set_error(table, "%s:%zu: restart must be no, on-failure or always",
+                      path, line);
+            return 1;
+        }
+    } else if (strcmp(key, "restart_delay") == 0) {
+        if (parser->saw_delay++ ||
+            parse_seconds(value, &svc->restart_delay_ms) != 0) {
+            set_error(table, "%s:%zu: invalid restart_delay", path, line);
+            return 1;
+        }
+    } else if (strcmp(key, "stop_timeout") == 0) {
+        if (parser->saw_stop++ ||
+            parse_seconds(value, &svc->stop_timeout_ms) != 0) {
+            set_error(table, "%s:%zu: invalid stop_timeout", path, line);
+            return 1;
+        }
+    } else if (strcmp(key, "start_timeout") == 0) {
+        if (parser->saw_start_timeout++ ||
+            parse_seconds(value, &svc->start_timeout_ms) != 0) {
+            set_error(table, "%s:%zu: invalid start_timeout", path, line);
+            return 1;
+        }
+    } else if (strcmp(key, "ready_timeout") == 0) {
+        if (parser->saw_ready_timeout++ ||
+            parse_seconds(value, &svc->ready_timeout_ms) != 0 ||
+            svc->ready_timeout_ms == 0) {
+            /* No "wait forever": PID 1 is synchronous while a unit starts. */
+            set_error(table, "%s:%zu: invalid ready_timeout", path, line);
+            return 1;
+        }
+    } else if (strcmp(key, "workdir") == 0) {
+        if (parser->saw_workdir++ || value[0] != '/' ||
+            strlen(value) >= sizeof svc->workdir) {
+            set_error(table, "%s:%zu: workdir must be an absolute path", path,
+                      line);
+            return 1;
+        }
+        (void)snprintf(svc->workdir, sizeof svc->workdir, "%s", value);
+    } else if (strcmp(key, "user") == 0) {
+        if (parser->saw_user++) {
+            set_error(table, "%s:%zu: duplicate user", path, line);
+            return 1;
+        }
+        if (!valid_account_name(value)) {
+            set_error(table, "%s:%zu: invalid user name", path, line);
+            return 1;
+        }
+        (void)snprintf(svc->user, sizeof svc->user, "%s", value);
+        svc->has_user = 1;
+    } else if (strcmp(key, "group") == 0) {
+        if (parser->saw_group++) {
+            set_error(table, "%s:%zu: duplicate group", path, line);
+            return 1;
+        }
+        if (!valid_account_name(value)) {
+            set_error(table, "%s:%zu: invalid group name", path, line);
+            return 1;
+        }
+        (void)snprintf(svc->group, sizeof svc->group, "%s", value);
+        svc->has_group = 1;
+    } else if (strcmp(key, "console") == 0) {
+        if (parser->saw_console++) {
+            set_error(table, "%s:%zu: duplicate console", path, line);
+            return 1;
+        }
+        if (strcmp(value, "interactive") == 0) {
+            svc->console = SERVICE_CONSOLE_INTERACTIVE;
+        } else if (parse_bool(value, &svc->console) != 0) {
+            set_error(table, "%s:%zu: console must be yes, no or interactive",
+                      path, line);
+            return 1;
+        }
+    } else if (strcmp(key, "after") == 0) {
+        if (parse_deps(svc->after, &svc->after_count, value) != 0) {
+            set_error(table, "%s:%zu: invalid after list", path, line);
+            return 1;
+        }
+    } else if (strcmp(key, "requires") == 0) {
+        if (parse_deps(svc->requires, &svc->requires_count, value) != 0) {
+            set_error(table, "%s:%zu: invalid requires list", path, line);
+            return 1;
+        }
+    } else {
+        set_error(table, "%s:%zu: unknown key '%s'", path, line, key);
+        return 1;
+    }
+    return 0;
+}
+
 static int parse_unit(struct service *svc, const char *path,
                       struct service_table *table)
 {
-    char buffer[UNIT_CAP];
-    char *line;
-    char *next;
-    int line_number = 0;
-    int saw_exec = 0;
-    int saw_type = 0;
-    int saw_restart = 0;
-    int saw_delay = 0;
-    int saw_stop = 0;
-    int saw_start_timeout = 0;
-    int saw_workdir = 0;
-    int saw_console = 0;
-    long length;
+    struct unit_parser parser = {.svc = svc, .table = table};
+    char error[SLOP_PATH_MAX + 128];
+    int result;
 
-    length = slop_read_file(path, buffer, sizeof buffer);
-    if (length < 0) {
-        set_error(table, "%s: cannot read: errno %d", path, errno);
+    error[0] = '\0';
+    result = slop_config_parse_file(path, parse_unit_line, &parser, error,
+                                    sizeof error);
+    if (result < 0) {
+        set_error(table, "%s", error);
         return -1;
     }
+    if (result > 0)
+        return -1;
 
-    line = buffer;
-    while (*line != '\0') {
-        char *key;
-        char *value;
-        char *equals;
-
-        line_number++;
-        next = strchr(line, '\n');
-        if (next != NULL)
-            *next = '\0';
-        line = trim(line);
-        if (*line == '\0' || *line == '#') {
-            if (next == NULL)
-                break;
-            line = next + 1;
-            continue;
-        }
-        equals = strchr(line, '=');
-        if (equals == NULL) {
-            set_error(table, "%s:%d: expected key = value", path, line_number);
-            return -1;
-        }
-        *equals = '\0';
-        key = trim(line);
-        value = trim(equals + 1);
-
-        if (strcmp(key, "description") == 0) {
-            (void)snprintf(svc->description, sizeof svc->description, "%s", value);
-        } else if (strcmp(key, "exec") == 0) {
-            if (saw_exec++) {
-                set_error(table, "%s:%d: duplicate exec", path, line_number);
-                return -1;
-            }
-            if (value[0] != '/' || strlen(value) >= sizeof svc->exec) {
-                set_error(table, "%s:%d: exec must be an absolute path",
-                          path, line_number);
-                return -1;
-            }
-            (void)snprintf(svc->exec, sizeof svc->exec, "%s", value);
-        } else if (strcmp(key, "arg") == 0) {
-            if (svc->arg_count >= SLOP_ARG_MAX) {
-                set_error(table, "%s:%d: too many args", path, line_number);
-                return -1;
-            }
-            if (strlen(value) >= sizeof svc->args[0]) {
-                set_error(table, "%s:%d: arg too long", path, line_number);
-                return -1;
-            }
-            (void)snprintf(svc->args[svc->arg_count], sizeof svc->args[0],
-                           "%s", value);
-            svc->arg_count++;
-        } else if (strcmp(key, "type") == 0) {
-            if (saw_type++) {
-                set_error(table, "%s:%d: duplicate type", path, line_number);
-                return -1;
-            }
-            if (strcmp(value, "simple") == 0)
-                svc->type = SERVICE_SIMPLE;
-            else if (strcmp(value, "oneshot") == 0)
-                svc->type = SERVICE_ONESHOT;
-            else {
-                set_error(table, "%s:%d: type must be simple or oneshot",
-                          path, line_number);
-                return -1;
-            }
-        } else if (strcmp(key, "restart") == 0) {
-            if (saw_restart++) {
-                set_error(table, "%s:%d: duplicate restart", path, line_number);
-                return -1;
-            }
-            if (strcmp(value, "no") == 0)
-                svc->restart = RESTART_NO;
-            else if (strcmp(value, "on-failure") == 0)
-                svc->restart = RESTART_ON_FAILURE;
-            else if (strcmp(value, "always") == 0)
-                svc->restart = RESTART_ALWAYS;
-            else {
-                set_error(table, "%s:%d: restart must be no, on-failure or always",
-                          path, line_number);
-                return -1;
-            }
-        } else if (strcmp(key, "restart_delay") == 0) {
-            if (saw_delay++ || parse_seconds(value, &svc->restart_delay_ms) != 0) {
-                set_error(table, "%s:%d: invalid restart_delay", path, line_number);
-                return -1;
-            }
-        } else if (strcmp(key, "stop_timeout") == 0) {
-            if (saw_stop++ || parse_seconds(value, &svc->stop_timeout_ms) != 0) {
-                set_error(table, "%s:%d: invalid stop_timeout", path, line_number);
-                return -1;
-            }
-        } else if (strcmp(key, "start_timeout") == 0) {
-            if (saw_start_timeout++ ||
-                parse_seconds(value, &svc->start_timeout_ms) != 0) {
-                set_error(table, "%s:%d: invalid start_timeout", path, line_number);
-                return -1;
-            }
-        } else if (strcmp(key, "workdir") == 0) {
-            if (saw_workdir++ || value[0] != '/' ||
-                strlen(value) >= sizeof svc->workdir) {
-                set_error(table, "%s:%d: workdir must be an absolute path",
-                          path, line_number);
-                return -1;
-            }
-            (void)snprintf(svc->workdir, sizeof svc->workdir, "%s", value);
-        } else if (strcmp(key, "console") == 0) {
-            if (saw_console++) {
-                set_error(table, "%s:%d: duplicate console", path, line_number);
-                return -1;
-            }
-            if (strcmp(value, "interactive") == 0) {
-                svc->console = SERVICE_CONSOLE_INTERACTIVE;
-            } else if (parse_bool(value, &svc->console) != 0) {
-                set_error(table, "%s:%d: console must be yes, no or interactive",
-                          path, line_number);
-                return -1;
-            }
-        } else if (strcmp(key, "after") == 0) {
-            if (parse_deps(svc->after, &svc->after_count, value) != 0) {
-                set_error(table, "%s:%d: invalid after list", path, line_number);
-                return -1;
-            }
-        } else if (strcmp(key, "requires") == 0) {
-            if (parse_deps(svc->requires, &svc->requires_count, value) != 0) {
-                set_error(table, "%s:%d: invalid requires list", path, line_number);
-                return -1;
-            }
-        } else {
-            set_error(table, "%s:%d: unknown key '%s'", path, line_number, key);
-            return -1;
-        }
-
-        if (next == NULL)
-            break;
-        line = next + 1;
-    }
-
-    if (!saw_exec) {
+    if (!parser.saw_exec) {
         set_error(table, "%s: exec is required", path);
         return -1;
     }
-    if (svc->type == SERVICE_ONESHOT && svc->console == SERVICE_CONSOLE_INTERACTIVE) {
-        /* Boot waits for a oneshot; an interactive one would hold PID 1 there. */
+    if (svc->type != SERVICE_SIMPLE &&
+        svc->console == SERVICE_CONSOLE_INTERACTIVE) {
+        /* Boot waits for a oneshot/notify unit; an interactive one would hold PID 1. */
         set_error(table, "%s: console = interactive is only valid for simple services",
                   path);
         return -1;
     }
     if (svc->type == SERVICE_ONESHOT) {
-        if (saw_restart && svc->restart != RESTART_NO) {
+        if (parser.saw_restart && svc->restart != RESTART_NO) {
             set_error(table, "%s: oneshot services cannot use restart other than no",
                       path);
             return -1;
         }
         svc->restart = RESTART_NO;
-        if (!saw_start_timeout)
+        if (!parser.saw_start_timeout)
             svc->start_timeout_ms = 30000;
-    } else if (saw_start_timeout) {
+    } else if (parser.saw_start_timeout) {
         set_error(table, "%s: start_timeout is only valid for oneshot services",
                   path);
         return -1;
     }
+    if (svc->type != SERVICE_NOTIFY) {
+        if (parser.saw_ready_timeout) {
+            set_error(table, "%s: ready_timeout is only valid for notify services",
+                      path);
+            return -1;
+        }
+    } else if (!parser.saw_ready_timeout) {
+        svc->ready_timeout_ms = 30000;
+    }
+    if (svc->has_group && !svc->has_user) {
+        set_error(table, "%s: group requires user", path);
+        return -1;
+    }
+    if (resolve_identity(svc, path, table) != 0)
+        return -1;
 
     return 0;
 }
 
-static void build_argv(struct service *svc)
+void service_build_argv(struct service *svc)
 {
     int i;
 
@@ -400,6 +502,11 @@ static void sort_units(struct service_table *table)
     }
 }
 
+void service_sort(struct service_table *table)
+{
+    sort_units(table);
+}
+
 static int load_enabled(struct service_table *table, const char *directory)
 {
     DIR *dir;
@@ -476,7 +583,7 @@ int service_load(struct service_table *table, const char *available,
         result = -1;
     sort_units(table);
     for (i = 0; i < table->count; i++)
-        build_argv(&table->services[i]);
+        service_build_argv(&table->services[i]);
     if (load_enabled(table, enabled) != 0)
         result = -1;
     return result == 0 ? table->count : -1;
@@ -576,6 +683,54 @@ int service_order(struct service_table *table, int *order, int max)
         }
     }
     return count;
+}
+
+int service_is_active(const struct service *svc)
+{
+    if (svc->pid > 0)
+        return 1;
+    return svc->state == SERVICE_RUNNING || svc->state == SERVICE_STARTING ||
+           svc->state == SERVICE_STOPPING || svc->state == SERVICE_RESTARTING;
+}
+
+static int deps_equal(const char a[SLOP_DEP_MAX][SLOP_NAME_MAX], int a_count,
+                      const char b[SLOP_DEP_MAX][SLOP_NAME_MAX], int b_count)
+{
+    int i;
+
+    if (a_count != b_count)
+        return 0;
+    for (i = 0; i < a_count; i++) {
+        if (strcmp(a[i], b[i]) != 0)
+            return 0;
+    }
+    return 1;
+}
+
+int service_definition_equal(const struct service *a, const struct service *b)
+{
+    int i;
+
+    if (strcmp(a->name, b->name) != 0 ||
+        strcmp(a->description, b->description) != 0 ||
+        strcmp(a->exec, b->exec) != 0 ||
+        strcmp(a->workdir, b->workdir) != 0 ||
+        a->type != b->type || a->restart != b->restart ||
+        a->restart_delay_ms != b->restart_delay_ms ||
+        a->stop_timeout_ms != b->stop_timeout_ms ||
+        a->start_timeout_ms != b->start_timeout_ms ||
+        a->ready_timeout_ms != b->ready_timeout_ms ||
+        a->console != b->console ||
+        a->config_error != b->config_error || a->cycle != b->cycle ||
+        a->arg_count != b->arg_count)
+        return 0;
+    for (i = 0; i < a->arg_count; i++) {
+        if (strcmp(a->args[i], b->args[i]) != 0)
+            return 0;
+    }
+    return deps_equal(a->after, a->after_count, b->after, b->after_count) &&
+           deps_equal(a->requires, a->requires_count, b->requires,
+                      b->requires_count);
 }
 
 const char *service_state_name(enum service_state state)

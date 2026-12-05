@@ -62,7 +62,17 @@ static void test_signalfd(void)
                "an idle signalfd read fails");
         expect(errno == EAGAIN, "an idle non-blocking signalfd sets EAGAIN");
 
-        expect(kill(getpid(), SIGUSR1) == 0, "kill queues SIGUSR1");
+        {
+            sigset_t pending;
+
+            expect(sigpending(&pending) == 0, "sigpending succeeds");
+            expect(sigismember(&pending, SIGUSR1) == 0,
+                   "sigpending: SIGUSR1 is not pending yet");
+            expect(kill(getpid(), SIGUSR1) == 0, "kill queues SIGUSR1");
+            expect(sigpending(&pending) == 0, "sigpending succeeds again");
+            expect(sigismember(&pending, SIGUSR1) == 1,
+                   "sigpending reports the blocked SIGUSR1");
+        }
         pfd.fd = fd;
         pfd.events = POLLIN;
         pfd.revents = 0;
@@ -82,6 +92,10 @@ static void test_signalfd(void)
     errno = 0;
     expect(sigprocmask(99, &set, NULL) == -1, "sigprocmask rejects a bad how");
     expect(errno == EINVAL, "sigprocmask with a bad how sets EINVAL");
+
+    errno = 0;
+    expect(sigpending(NULL) == -1 && errno == EINVAL,
+           "sigpending rejects a NULL set");
 
     errno = 0;
     expect(signalfd(-1, NULL, 0) == -1, "signalfd rejects a NULL mask");

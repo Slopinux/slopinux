@@ -15,7 +15,7 @@
 static void usage(void)
 {
     (void)printf("usage: slopctl list|status NAME|start NAME|stop NAME|restart NAME|"
-                 "enable NAME|disable NAME|poweroff|reboot\n");
+                 "reload [NAME]|enable [--now] NAME|disable NAME|poweroff|reboot\n");
 }
 
 static int upper_command(const char *command, char *out, size_t cap)
@@ -65,6 +65,8 @@ int main(int argc, char **argv)
     char command[32];
     char request[CONTROL_LINE_MAX];
     char response[65536];
+    const char *name = NULL;
+    int now = 0;
     size_t response_len = 0;
     int fd;
     int n;
@@ -73,7 +75,7 @@ int main(int argc, char **argv)
         usage();
         return 0;
     }
-    if (argc < 2 || argc > 3) {
+    if (argc < 2 || argc > 4) {
         usage();
         return 2;
     }
@@ -81,8 +83,48 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
-    if (argc == 3)
-        n = snprintf(request, sizeof request, "%s %s\n", command, argv[2]);
+    if (strcmp(command, "LIST") == 0 || strcmp(command, "POWEROFF") == 0 ||
+        strcmp(command, "REBOOT") == 0) {
+        if (argc != 2) {
+            usage();
+            return 2;
+        }
+    } else if (strcmp(command, "RELOAD") == 0) {
+        if (argc == 3)
+            name = argv[2];
+        else if (argc != 2) {
+            usage();
+            return 2;
+        }
+    } else if (strcmp(command, "ENABLE") == 0) {
+        if (argc == 3) {
+            name = argv[2];
+        } else if (argc == 4) {
+            if (strcmp(argv[2], "--now") == 0) {
+                now = 1;
+                name = argv[3];
+            } else if (strcmp(argv[3], "--now") == 0) {
+                now = 1;
+                name = argv[2];
+            } else {
+                usage();
+                return 2;
+            }
+        } else {
+            usage();
+            return 2;
+        }
+    } else {
+        if (argc != 3) {
+            usage();
+            return 2;
+        }
+        name = argv[2];
+    }
+    if (strcmp(command, "ENABLE") == 0 && now)
+        n = snprintf(request, sizeof request, "%s %s NOW\n", command, name);
+    else if (name != NULL)
+        n = snprintf(request, sizeof request, "%s %s\n", command, name);
     else
         n = snprintf(request, sizeof request, "%s\n", command);
     if (n <= 0 || (size_t)n >= sizeof request) {

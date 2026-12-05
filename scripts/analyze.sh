@@ -56,7 +56,7 @@ for src in $sources; do
     checked=$((checked + 1))
     # CFLAGS is intentionally word-split.
     # shellcheck disable=SC2086
-    if $CC $CFLAGS -Isloplibc/src -Islopbox -fanalyzer -c -o "$obj" "$src" >"$log" 2>&1; then
+    if $CC $CFLAGS -Isloplibc/src -Islopcrypto/include -Islopbox -Islopuser -fanalyzer -c -o "$obj" "$src" >"$log" 2>&1; then
         echo "analyze: PASS $src"
     else
         echo "analyze: FAIL $src (log: $log)" >&2
@@ -71,7 +71,7 @@ if [ -f sloplibc/src/stdlib.c ]; then
     obj="$OUT/stdlib-debug.o"
     checked=$((checked + 1))
     # shellcheck disable=SC2086
-    if $CC $CFLAGS -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -fanalyzer \
+    if $CC $CFLAGS -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -Islopcrypto/include -Islopuser -fanalyzer \
             -c -o "$obj" sloplibc/src/stdlib.c >"$log" 2>&1; then
         echo "analyze: PASS sloplibc/src/stdlib.c (debug mode)"
     else
@@ -87,7 +87,7 @@ if [ -f tests/sloplibc/libc-test.c ]; then
     obj="$OUT/libc-test-debug.o"
     checked=$((checked + 1))
     # shellcheck disable=SC2086
-    if $CC $CFLAGS -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -fanalyzer \
+    if $CC $CFLAGS -DSLOP_MALLOC_DEBUG=1 -Isloplibc/src -Islopcrypto/include -Islopuser -fanalyzer \
             -c -o "$obj" tests/sloplibc/libc-test.c >"$log" 2>&1; then
         echo "analyze: PASS tests/sloplibc/libc-test.c (debug mode)"
     else

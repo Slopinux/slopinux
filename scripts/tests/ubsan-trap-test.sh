@@ -22,6 +22,7 @@ SUITE_DEBUG=$BUILD/bin/libc-test-ubsan-debug
 MALLOC=$BUILD/bin/malloc-debug-ubsan
 LIB=$BUILD/lib/libsloplibc-ubsan.a
 LIB_DEBUG=$BUILD/lib/libsloplibc-ubsan-debug.a
+CRYPTO_LIB=$BUILD/lib/libslopcrypto-ubsan.a
 TMP=$BUILD/test/ubsan-trap
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
@@ -84,11 +85,15 @@ count_traps() {
 
 # -fsanitize-trap=all must leave no call into a sanitizer runtime. The ELF audit already
 # rejects unresolved and foreign symbols; this names the specific failure. nm's own
-# status is checked, so an nm failure cannot pass as "no symbols".
-for b in "$BIN" "$SUITE" "$SUITE_DEBUG" "$MALLOC"; do
+# status is checked, so an nm failure cannot pass as "no symbols". Every binary this build
+# produces with a -ubsan name is checked (Stage 6 criterion 8 adds the runtime
+# components), plus the two probes whose names do not end in -ubsan.
+check_binary() {
+    b=$1
+
     if [ ! -f "$b" ]; then
         fail "$b is missing"
-        continue
+        return
     fi
     if ! nm "$b" >"$TMP/nm.txt" 2>>"$log"; then
         fail "nm cannot read $b"
@@ -100,14 +105,34 @@ for b in "$BIN" "$SUITE" "$SUITE_DEBUG" "$MALLOC"; do
     if count_traps "$b" && [ "$TRAPS" -eq 0 ]; then
         fail "$b contains no trap instructions; is it instrumented?"
     fi
+    if [ ! -f "$b.map" ]; then
+        fail "$b has no linker map"
+    else
+        if ! grep -qE '^LOAD .*/libsloplibc-ubsan(-debug)?\.a$' "$b.map" \
+                >>"$log" 2>&1; then
+            fail "$b was not linked against a UBSan sloplibc"
+        fi
+        if grep -qE '^LOAD .*/libsloplibc(-debug)?\.a$' "$b.map" >>"$log" 2>&1; then
+            fail "$b was linked against an uninstrumented sloplibc"
+        fi
+        if grep -qE '^LOAD .*/libslopcrypto\.a$' "$b.map" >>"$log" 2>&1; then
+            fail "$b was linked against an uninstrumented slopcrypto"
+        fi
+    fi
+}
+
+for b in "$BUILD"/bin/*-ubsan; do
+    check_binary "$b"
 done
+check_binary "$SUITE_DEBUG"
+check_binary "$BIN"
 
 # The libraries themselves must be instrumented, independent of the test objects.
-for l in "$LIB" "$LIB_DEBUG"; do
+for l in "$LIB" "$LIB_DEBUG" "$CRYPTO_LIB"; do
     if [ ! -f "$l" ]; then
         fail "$l is missing"
     elif count_traps "$l" && [ "$TRAPS" -eq 0 ]; then
-        fail "$l contains no trap instructions; sloplibc is not instrumented"
+        fail "$l contains no trap instructions; the library is not instrumented"
     fi
 done
 
@@ -135,8 +160,8 @@ fi
 {
     echo "test: UBSan trap build"
     echo "when: $stamp"
-    echo "binaries: $BIN, $SUITE, $SUITE_DEBUG, $MALLOC; libraries: $LIB, $LIB_DEBUG"
-    echo "checks: probe 'none' passes; $MODES each end with SIGILL (132); no sanitizer runtime symbols (nm status checked); every UBSan binary and library contains ud2 traps; every UBSan binary links a UBSan sloplibc"
+    echo "binaries: every $BUILD/bin/*-ubsan, $SUITE_DEBUG and $BIN; libraries: $LIB, $LIB_DEBUG, $CRYPTO_LIB"
+    echo "checks: probe 'none' passes; $MODES each end with SIGILL (132); no sanitizer runtime symbols (nm status checked); every UBSan binary and library contains ud2 traps; every UBSan binary links a UBSan sloplibc and no plain sloplibc/slopcrypto"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

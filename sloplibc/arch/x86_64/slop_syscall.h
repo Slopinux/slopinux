@@ -23,6 +23,7 @@
 #define SLOP_SYS_brk        12L
 #define SLOP_SYS_rt_sigaction   13L
 #define SLOP_SYS_rt_sigprocmask 14L
+#define SLOP_SYS_rt_sigpending  127L
 #define SLOP_SYS_ioctl      16L
 #define SLOP_SYS_access     21L
 #define SLOP_SYS_dup2       33L
@@ -33,10 +34,17 @@
 #define SLOP_SYS_accept     43L
 #define SLOP_SYS_sendto     44L
 #define SLOP_SYS_recvfrom   45L
+#define SLOP_SYS_recvmsg    47L
 #define SLOP_SYS_shutdown   48L
 #define SLOP_SYS_bind       49L
 #define SLOP_SYS_listen     50L
 #define SLOP_SYS_socketpair 53L
+#define SLOP_SYS_setsockopt 54L
+#define SLOP_SYS_getsockopt 55L
+#define SLOP_SYS_flock      73L
+#define SLOP_SYS_fsync      74L
+#define SLOP_SYS_fdatasync  75L
+#define SLOP_SYS_ftruncate  77L
 #define SLOP_SYS_fork       57L
 #define SLOP_SYS_execve     59L
 #define SLOP_SYS_wait4      61L
@@ -53,6 +61,8 @@
 #define SLOP_SYS_symlink    88L
 #define SLOP_SYS_readlink   89L
 #define SLOP_SYS_chmod      90L
+#define SLOP_SYS_fchmod     91L
+#define SLOP_SYS_fchown     93L
 #define SLOP_SYS_umask      95L
 #define SLOP_SYS_chown      92L
 #define SLOP_SYS_times      100L
@@ -90,6 +100,7 @@
 #define SLOP_SYS_signalfd4  289L
 #define SLOP_SYS_utimensat  280L
 #define SLOP_SYS_pipe2      293L
+#define SLOP_SYS_getrandom  318L
 
 /* The kernel returns results in -4095..-1 on error (ARCHITECTURE.md §5). */
 #define SLOP_SYSCALL_ERR_MAX 4095L

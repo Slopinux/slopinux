@@ -1539,7 +1539,7 @@ one and mark the old one `Superseded by D-NNN`.
     16-byte salt from `getrandom`, 32-byte derived key, 600,000 iterations, lowercase
     hex, constant-time comparison, and a maximum accepted iteration count of
     10,000,000 to bound a hostile shadow file. Vectors: NIST CAVP SHA-256 vectors (the
-    FIPS 180-4 algorithm), RFC 4231 for HMAC-SHA256, NIST CAVP for PBKDF2-HMAC-SHA256.
+    FIPS 180-4 algorithm), RFC 4231 for HMAC-SHA256, RFC 6070-derived PBKDF2-HMAC-SHA256 reference vectors.
     A malformed or oversized field fails the login closed.
   - Privilege model: `getty` and `login` run as root from slopinit's console unit and
     exec the user's shell after `setgroups`/`setgid`/`setuid`. `slopuser` is root-only.
@@ -1615,6 +1615,11 @@ one and mark the old one `Superseded by D-NNN`.
   `repro-check`; the initramfs remains the development/test image until the disk root
   carries slopinit and the tools.
 
+  **Integration note (2026-12-05, #9):** the real root image now exists and carries
+  slopinit and the tools; it is built by `scripts/make-stage6-root-image.sh` with the
+  same fixed UUID/hash-seed and fakeroot approach. See D-054 for the layout and the
+  two-boot evidence.
+
 ## D-047 — Identity database parser limits and lifetime
 
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #2a). D-046, the persistence
@@ -1651,11 +1656,508 @@ one and mark the old one `Superseded by D-NNN`.
   same-database invalidation keeps the implementation small.
 - **Consequences:** read-only/`ENOSPC` failure paths belong to the writers (#3); the
   parser is read-only. The identity API is not thread-safe, consistent with the rest of
-  sloplibc. The 1 MiB/4 KiB/256 limits are documented here and in the headers where
-  they apply; raising one needs a new entry. The #2c suite generates 10,000 deterministic
-  files and feeds each to all three parsers in the debug, UBSan-trap and default builds.
+  sloplibc. The 1 MiB/4 KiB/256 limits are documented here and in the headers; raising
+  one needs a new entry. The #2c suite generates 10,000 deterministic files and feeds
+  each to all three parsers in the debug, UBSan-trap and default builds.
 
-## D-048 — The first ioctl wrapper takes a pointer argument
+## D-048 — Console login, password changes and the setuid `passwd` threat model
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #5b). Implements the login
+  direction of D-045; D-047's parser limits apply unchanged.
+- **Problem:** Stage 6 #5a supplied PBKDF2-HMAC-SHA256, but nothing yet asks for a user
+  name and password on the console, keeps a session's identity and environment, or lets
+  an unprivileged user replace their own shadow password. `passwd` is the first and only
+  setuid-root binary, so its caller identity, database trust and privilege drop need an
+  explicit design rather than being a side effect of the tools.
+- **Options considered:**
+  - One combined `login` that does getty's prompt, or getty + login. Chosen: getty prints
+    the prompt, reads the name and execs login with it; login owns authentication and the
+    session. It is the traditional split and keeps the password code out of the prompt
+    loop.
+  - Login as a service that stays alive, or a process slopinit restarts. Chosen: a
+    `console = interactive` getty unit with `restart = always`; the shell replaces
+    login, so a logout is just the process exiting and getty restarting.
+  - Password changes through a privileged daemon/helper, or setuid `passwd`. Chosen:
+    setuid `passwd` with one audited code path, as D-045 already directed.
+  - Journal failures through `/dev/log` or the root-only ingest socket. Chosen:
+    `/run/slop/log.sock` with the fixed service name `login`; `/dev/log` is not
+    credential-checked or persistent yet (#7).
+  - Keep sloplogd's single ingest connection or accept a few root-only writers. Chosen:
+    up to four ingest clients, because PID 1's forwarder and a login failure can be
+    concurrent; a second connection must not displace PID 1's queue.
+- **Choices:**
+  - `getty [TTY]` requires a terminal, prints `Slopinux login (TTY): `, reads a bounded
+    name and `execve`s `/bin/login` with it. `login [USER]` also reads the name itself
+    when none is given. The getty unit passes `ttyS0`.
+  - `login` reads `/etc/passwd` and `/etc/shadow` only after checking that `/etc`, the
+    passwd file and the shadow file are root-owned (except the passwd test build),
+    regular, single-linked and not group/world-writable. A symlink or a malformed
+    database fails closed. The password hash must match
+    `$pbkdf2-sha256$<iterations>$<salt>$<hash>` exactly: 16-byte salt, 32-byte key,
+    lowercase hex, 1..10,000,000 iterations. The comparison is constant-time
+    (`slop_constant_time_equal`). Unknown users, missing entries and locked accounts
+    (empty hash or a leading `!`/`*`) run the same dummy PBKDF2 work and then the same
+    two-second failure delay, so the failure path does not depend on whether the name
+    exists. Failure details go only to the journal; the console always says
+    `Login incorrect`.
+  - A failed attempt writes `RECORD <ns> <pid> login err <len>\n...` to
+    `/run/slop/log.sock` before the process exits. The payload names the user and one
+    fixed reason (unknown user, authentication failure, locked, missing entry, unsafe
+    database, malformed hash). `sloplogd` now polls its ingest listener alongside the
+    existing clients and accepts up to four; it never evicts PID 1's connection to make
+    room for login.
+  - Successful login constructs a fresh environment instead of inheriting root's:
+    `HOME`, `SHELL`, `USER`, `LOGNAME`, `PATH=/bin`, `TERM` (validated, default `linux`)
+    and `PWD`, then calls `setgroups(0, NULL)`, `setgid`, `setuid`, verifies the IDs,
+    `chdir`s to the home directory, sets umask 022 and executes the passwd shell (empty
+    shell -> `/bin/slopsh`; empty home -> `/`). It does not create a new session: the
+    interactive unit already owns the console's controlling terminal. No `su`, PAM,
+    account expiry or password quality policy is added.
+  - `passwd` is installed mode 4755 and is the only setuid-root file in the images.
+    It refuses unless the effective uid is 0. The real uid identifies the caller and the
+    target: a non-root caller must name their own account (or omit the name) and must
+    re-authenticate with the old password; root may change any account without the old
+    password. A locked account refuses a non-root change.
+  - Before trusting a shadow file, `passwd` requires the `/etc` directory and the passwd
+    and shadow files to be root-owned (except the scratch-root test build), regular,
+    with one hard link, no group/world write permission and at most 1 MiB. It takes the
+    same `flock` as `slopuser`, re-reads the target after locking, validates the whole
+    shadow database through the libc parser, writes `shadow.tmp.<pid>` with `O_EXCL`,
+    sets mode 0600 explicitly, `fsync`s, renames, and `fsync`s the directory. No external
+    command is executed. On success it drops to the real uid/gid with
+    `setgroups(0, NULL)`/`setgid`/`setuid` and verifies the result; any failure exits
+    nonzero. Prompts go to stderr so piped stdin works in tests.
+  - The test build (`SLOPPASSWD_TEST`) accepts `--root DIR`, simulated `--uid`/`--euid`
+    values and `--fail-drop setgroups|setgid|setuid`. It relaxes only the root-owner
+    check (the scratch files belong to the test user) and must never enter an image.
+    The production binary has no `--root` and refuses a non-root caller unless the
+    setuid bit made it root.
+  - Slopbox `id` and `whoami` now resolve names through the passwd/group databases;
+    `id` prints `uid=N(name) gid=N(name) groups=...` and keeps `-u`/`-g` numeric. Slopsh
+    gains `logout [STATUS]` as an extension alias for `exit`, so a login session has a
+    conventional way to end; exiting the shell has the same effect.
+- **Why:** the login path must not reveal which part of the identity database failed,
+  must not give a lock prefix or a missing shadow entry a fast path, and must not leave a
+  setuid process alive at user privilege. Checking the whole shadow database and the file
+  metadata keeps a damaged or replaced `/etc` from silently authenticating somebody.
+  A second root-only ingest connection is the smallest way to journal login failures
+  without moving PID 1 or waiting for the volatile journal redesign in #7.
+- **Consequences:** `passwd` is security-sensitive and has not had an independent
+  review; it is exercised by host tests on a scratch root and by the setuid path in the
+  QEMU login image. Login does not journal successful sessions, has no login accounting,
+  no failed-attempt counter beyond the fixed delay, no password history/quality rules and
+  no expiry enforcement. The test image's passwords and salts are public test data in
+  `config/slop/login-overlay`; they are not a deployment recipe and the RAM image loses
+  password changes at poweroff. A persistent root (#1/#9) and an independent review
+  remain required before describing any of this as production-ready.
+
+## D-049 — Shared configuration parser syntax and limits
+
+- **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #6).
+- **Problem:** slopinit parses `key = value` unit files and Stage 6 #7 adds
+  `/etc/slop/sloplog.conf`. Two hand-written parsers would drift in whitespace,
+  comments, limits and diagnostics, and a config file is external input to PID 1.
+  The parser needs one documented syntax, bounds that cannot be exhausted by a hostile
+  file, and a duplicate-key policy that keeps slopinit's repeated keys working.
+- **Choices:**
+  - One parser in sloplibc: `slop_config_parse_file` (bounded whole-file read) and
+    `slop_config_parse_buffer` (same syntax over memory), both in `slopconfig.h` with a
+    line callback. There is no static state.
+  - Syntax: `key = value`, split at the first `=`; spaces, tabs and a trailing CR around
+    the key and value are trimmed. A line whose first non-blank character is `#` is a
+    comment, as is a blank line. An inline `#`, a `=` inside the value and quotes are
+    ordinary value bytes: there are no escape sequences, quoted strings or environment
+    expansion.
+  - Bounds: a file is at most 65,535 bytes (`SLOP_CONFIG_MAX_FILE`, the 64 KiB unit
+    buffer minus its terminating NUL) and a line is at most 4,096 bytes without its
+    newline (`SLOP_CONFIG_MAX_LINE`). Over-long files fail with `E2BIG`, over-long lines
+    with `EOVERFLOW`. Embedded NUL bytes, empty keys and lines without `=` fail with
+    `EINVAL`. A missing/unreadable file reports the open/read error.
+  - The file must be a regular file after `fstat`. Symlinks are followed (unit files may
+    be linked), while a FIFO, device or directory fails without blocking; the old
+    slopinit reader could block on a FIFO. This is a stricter failure for input that was
+    never a valid unit.
+  - Errors are `path:line: message`; read errors name the path. The callback receives
+    `path`, the 1-based line, and NUL-terminated key/value pointers that are valid during
+    the call. It returns 0 to continue or non-zero to stop (parser returns 1, with the
+    caller's diagnostic untouched). A parser error returns -1 with `errno` set.
+  - Duplicate policy: the parser delivers repeated keys in file order and never merges
+    or rejects them; the consumer owns the policy. slopinit keeps its exact rules:
+    `arg`, `after`, `requires` and `description` may repeat (`description` last wins),
+    every other key may appear once and a duplicate is an error at its line. The
+    `sloplog.conf` reader in #7 records the same policy for its keys.
+  - Slopsh's per-user `.slopsh.conf` parser is not migrated: it accepts inline `#`
+    comments and only `on`/`off`, so forcing it through this grammar would silently
+    change accepted user configuration. It is a candidate for the Stage 7 cleanup.
+- **Why:** one small grammar and one bounded reader remove a duplicated attack surface
+  and give every component consistent diagnostics. Keeping repeated keys visible to the
+  consumer preserves the existing unit files and lets one-shot keys reject duplicates
+  with an exact line. A 4 KiB line bound is far above every valid unit line (the largest
+  is a 16-name `after`/`requires` list) and the 64 KiB file bound matches the historical
+  unit limit.
+- **Consequences:** slopinit's unit syntax and accepted values are unchanged; only
+  inputs that were never valid (embedded NUL, non-regular files) now fail explicitly.
+  `/etc/slop/sloplog.conf` (#7) and later components use the same parser unless a
+  DECISIONS.md entry records a different syntax. Raising either limit needs a new
+  entry. The generated fuzz suite writes 10,000 deterministic inputs (seed `0x6C0F`) and
+  parses them in the debug, UBSan-trap and default builds under a 90-second limit per
+  build, wired into `make check` as `config-fuzz`.
+
+  **Integration note (2026-12-05, #9):** `sloplogd`'s temporary local parser was replaced
+  by this parser. `sloplog/config.c` keeps the trusted-file check and reports invalid
+  values per line; a syntax error stops the file at that line after keeping earlier
+  values, which is documented in D-053. The host suite checks both a value error and a
+  syntax error with `file:line`.
+
+## D-050 — Per-service users in slopinit units
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #4).
+- **Problem:** a unit must be able to run as an unprivileged account without weakening
+  PID 1 or silently falling back to root when the account database is missing or
+  malformed. The unit parser, the child setup and the environment all need a defined
+  contract, and the host parser tests must not depend on a writable `/etc`.
+- **Choices:**
+  - Add `user = NAME` and optional `group = NAME` keys. Names use the same syntax as the
+    identity database parser (D-047): 1–256 bytes of letters, digits, `.`, `_` or `-`,
+    not starting with `.` or `-`, not `.`/`..`. `group` without `user` is rejected;
+    `user = root` is allowed only when written explicitly.
+  - Resolve both names with `getpwnam`/`getgrnam` while the unit is loaded, before PID 1
+    forks anything. Missing or malformed entries mark the unit `config_error` and
+    `failed`; the diagnostic names the file, key and errno. The resolved UID, GID, home
+    and shell are copied into the unit because the libc lookups return static storage.
+    Without `group`, the GID is the passwd entry's primary GID. A database change while
+    PID 1 runs needs the Stage 6 #8 reload; this version fixes the IDs at load.
+  - In the forked child, just before `execve`, set `HOME`, `USER`, `LOGNAME` and `SHELL`
+    from the passwd entry, then call `initgroups(user, gid)` (which calls `setgroups`),
+    `setgid(gid)` and `setuid(uid)`. Any failure writes a diagnostic to stderr and exits
+    127; the parent sees the failure and marks only that unit failed. There is no root
+    fallback. `PATH`, `TERM` and `PWD` stay as PID 1 set them unless the unit overrides
+    them through the environment it inherits.
+  - The normal self-test image carries a fixed test `/etc/passwd` and `/etc/group`
+    (uid/gid 1000 plus a supplementary group) and a mode-0600 root-only file. A oneshot
+    reports its IDs, groups, environment and the denied reads; a second account is in
+    256 supplementary groups so `initgroups` fails with `E2BIG`, and the selftest checks
+    that it exits before `exec` while only its unit fails. Units naming a missing user or
+    group are also failed while PID 1 keeps serving the control socket. These are test
+    fixtures, not the Stage 6 #9 account database.
+  - Services without `user` keep the previous root behaviour; this item does not make
+    root implicit for a unit that names an account.
+- **Why:** resolving at load keeps all privileged database access in PID 1's
+  single-threaded startup path, makes a missing account a visible configuration failure
+  instead of a runtime fork storm, and lets the host parser tests exercise the same code
+  on the host's read-only `/etc`. Dropping in the child preserves fork/exec semantics:
+  PID 1 never changes its own identity, and a failed drop cannot leave a service running
+  as root.
+- **Consequences:** a user or group edited after boot is not re-read until `slopctl
+  reload` exists (#8). Home and shell longer than 511 bytes fail the unit instead of being
+  truncated. The self-test image's test accounts are fixed for reproducibility; the real
+  persistent database arrives with #9. Setuid capability checks are performed by the
+  kernel; the service test proves the resulting process cannot `setuid(0)` or read a
+  root-only file.
+## D-051 — slopuser multi-file rollback and account-ID uniqueness
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #3).
+- **Problem:** `slopuser add` and `del` edit `/etc/passwd`, `/etc/shadow` and
+  `/etc/group`. Each file is replaced atomically, but the three replacements are not:
+  a failure after the first rename can leave a user without a shadow entry or group.
+  Separately, duplicate UIDs/GIDs and deleting a group that is a user's primary GID
+  break the identity invariants the rest of Stage 6 relies on.
+- **Choices:**
+  - Under the existing `flock`, read all three files and clone their contents, modes
+    and whether they existed before making any edit. Write passwd, shadow, then group.
+    If a write or the later home-directory setup fails, restore every file that was
+    already replaced, in reverse order, from its snapshot; a file that did not exist
+    is unlinked. The original write error is preserved and reported.
+  - Rollback is best effort and has documented limits: a process kill or power loss
+    between the renames is not repaired, a rollback write can itself fail (read-only
+    directory, full disk), and a home directory created before a later failure is not
+    removed. There is no journal or transaction marker; #5b/#9 may revisit this.
+  - A new user or group must not use uid/gid 0. `db_add_user` rejects any UID or GID
+    already present in passwd and any GID already present in group under another name;
+    an existing same-name group must have the requested GID. `db_add_group` rejects an
+    existing name or GID and GID 0.
+  - `groupdel` refuses `root`, any group with gid 0, and any group whose GID is a
+    primary GID in passwd (`EBUSY`).
+  - The test build honours `SLOPUSER_TEST_FAIL_WRITE=N`: the Nth `db_write_atomic`
+    call fails once with `ENOSPC`, letting the host suite exercise every rollback
+    position for add and delete. Production builds compile the hook out.
+- **Why:** cloning the three files is small, bounded by the existing 1 MiB/4 KiB parser
+  limits, and removes a partial account after the ordinary failure cases without
+  introducing a journal or a second on-disk format. Fail-closed uniqueness and
+  primary-group protection keep passwd/group consistent; refusing GID 0 also covers a
+  malformed database that has no `root` group line.
+- **Consequences:** the host suite covers lock contention, injected `ENOSPC`,
+  read-only `/etc`, duplicate IDs, root/primary-group deletion and exact 4 KiB lines.
+  A real disk-full run and a QEMU system test remain with #5b/#9. The rollback limits
+  are part of the component contract, not a claim of crash consistency.
+
+  **Integration note (2026-12-05, #9):** the `SLOPPASSWD_TEST` build of the shared reader
+  now also skips the root-owner/mode check, as `SLOPUSER_TEST` already did. The #5b
+  scratch-root suite owns its files and `passwd` performs its own metadata checks before
+  writing; the production path still enforces root ownership. The #9 boot-1 root session
+  creates bob and sets his password on the ext4 root through `slopuser`.
+
+## D-052 — Service readiness, reload reconciliation and required-unit failure policy
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #8).
+- **Problem:** Stage 3 deferred readiness notification, reload and `enable --now`; it also
+  left a required unit that fails after boot with its dependents still running. A unit has
+  to be able to declare itself ready without a sleep, `slopctl` has to reconcile changed
+  unit files without rebooting, and a failed requirement must not leave orphaned
+  dependents or take PID 1 down.
+- **Choices:**
+  - **Notify units.** `type = notify` is a long-running service (like `simple`) that
+    reaches `running` only after it sends `READY=1`. PID 1 creates a per-unit Unix stream
+    socket at `/run/slop/notify/<name>.sock`, mode 0600, owned by the unit's uid/gid, and
+    passes the path as `NOTIFY_SOCKET`. `ready_timeout` defaults to 30 s and `0` disables
+    the deadline (consistent with `start_timeout = 0`). *(Amended by D-061: `0` is now
+    rejected and a pending SIGTERM/SIGINT ends any start wait.)* Any other line in the message is
+    ignored; the unit is ready when a line is exactly `READY=1` (a trailing `\r` is
+    accepted).
+  - **Socket directory.** `/run/slop/notify` is root-owned mode 0711 rather than 0700.
+    A non-root service must be able to traverse the directory to reach its own
+    service-owned socket; 0711 keeps the directory unlistable. This supersedes the 0700
+    note in the first draft of ARCHITECTURE.md §7.
+  - **Peer check.** The socket's 0600 mode and ownership separate unprivileged units.
+    Root-run units share uid 0, so PID 1 also checks `SO_PEERCRED` and the peer's session
+    ID from `/proc/<pid>/stat`: it must equal the unit's session leader pid (the service
+    is started with `setsid`). A process in another unit's session is rejected and logged.
+    This is what stops one notify unit from reporting readiness for another before Stage 6
+    #4 gives units their own users.
+  - **Timeout.** A missed deadline kills the unit's process group, marks the unit failed
+    and does not apply its restart policy; its running dependents are stopped and failed.
+    A notify unit that exits before `READY=1` follows its normal restart policy.
+  - **Reload.** `RELOAD` re-reads `available/` and `enabled/` and reconciles by unit name:
+    a new or newly enabled unit is started; a removed or newly disabled unit is stopped;
+    a running unit whose definition changed is restarted; an unchanged unit keeps its pid,
+    pipes, timers and readiness socket. A changed definition of a stopped unit only
+    updates the table. Comparing definitions covers description, exec/args, type,
+    restart/delay/deadlines, workdir, console, after/requires and parse/cycle validity;
+    it ignores enabled/state/pid.
+  - **Dependent cascade.** When a running required unit is stopped or restarted by reload,
+    its active dependents (transitively, via `requires`) are stopped and restarted too, in
+    reverse dependency order; if the requirement was disabled or removed they are stopped
+    and left stopped. Reload never starts a disabled required unit implicitly; an enabled
+    unit whose requirement is unavailable is marked `failed`.
+  - **`RELOAD NAME`.** Restricts reconciliation to that one unit and rejects an unknown or
+    disabled name. It does not cascade to dependents: the named unit alone is stopped and
+    restarted, so an operator can restart one service without a wider outage.
+  - **Response.** The body lists one line per unit, `name<TAB>started|stopped|restarted|
+    unchanged|failed`, including removed units when they had to be stopped.
+  - **Required-unit failure after start.** When a unit ends in `failed` (non-zero or
+    killed), or a `simple` unit exits cleanly with `restart = no`, PID 1 stops every
+    active transitive dependent (`requires`) deepest first, marks each `failed` and does
+    not restart it. A unit that is restarting, stopping on purpose or stopping because of
+    shutdown does not trigger the cascade. PID 1 keeps running and serving control.
+    Oneshot failure propagates the same way if a dependent had already been started.
+  - **`enable --now`.** `slopctl enable --now NAME` (also accepted after the name) enables
+    the symlink and immediately starts the unit through the control protocol
+    (`ENABLE NAME NOW`). A start failure leaves the unit enabled and reports an error.
+- **Why:** stream sockets give PID 1 a trustworthy peer identity, which is needed while
+  all services still run as root; the session check is cheap and testable. Reconciling by
+  name with an explicit per-unit action list is simpler than a generation counter and lets
+  the QEMU test assert exactly what happened. Restarting dependents of a restarted
+  requirement preserves the `requires` invariant; `RELOAD NAME` stays a narrow operator
+  action. The failure cascade keeps the "required means required" promise from boot time
+  after boot.
+- **Consequences:** `/run/slop/notify` joins the runtime layout; `slopinit-test` covers
+  parsing, definition equality and the pure reconciliation plan; the QEMU suite covers
+  readiness, timeout, cross-unit rejection, full and named reload, required-unit failure
+  and `enable --now`. Notify timeouts are final until an operator acts; a service that is
+  slow to start should raise `ready_timeout`. Reload is best-effort: a failed start is
+  reported as `failed` and is not retried automatically. Socket activation, targets and
+  cgroups remain out of scope (D-045).
+
+## D-053 — Persistent journal format, `/dev/log` credentials and rate limiting
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #7). Supersedes the
+  in-memory-ring journal sentence of D-019. Reboot-persistence evidence waits for the
+  ext4 root from #1/#9 (D-045, D-046); this branch verifies daemon restart and on-disk
+  recovery.
+- **Problem:** Stage 3's journal was a 512-entry in-memory ring. Stage 6 #7 requires
+  checksummed records on disk with `fsync`, recovery from a truncated or corrupt tail,
+  size rotation, a credential-checked `/dev/log`, per-uid rate limiting, and queries for
+  records written before a restart. Stage 6 #6's shared configuration parser does not
+  exist yet, so the journal limits need a temporary documented parser.
+- **Options:**
+  - Storage: one append-only file per journal generation with rotation, a sqlite-like
+    file, or an external log library. Chosen: append-only files with an original fixed
+    record format; no external library is permitted.
+  - Checksum: SHA-256 from the new slopcrypto library, CRC32C, or a hand-written sum.
+    Chosen: CRC32C (Castagnoli), because it detects torn or corrupted records cheaply and
+    sloplogd does not need the crypto library. It is an integrity check, not
+    authentication; the journal directory is root-only.
+  - `/dev/log` ident: trust the self-declared ident as a service name, drop it, or keep it
+    separate from managed names. Chosen: keep it only as an untrusted ident with
+    kernel-supplied uid/gid; a `service=` query never matches a `/dev/log` record.
+  - Rate limit: drop all `/dev/log` traffic, use a fixed window, or a token bucket.
+    Chosen: token bucket per uid (default 100/s, burst 200) with a bounded table.
+  - Configuration: wait for #6, or add a temporary local parser. Chosen: a small local
+    `key = value` parser, documented as temporary; #6 must replace it.
+- **Choices:**
+  - Files live in `/var/log/slop/` (directory created if needed) as `journal.log` plus
+    `journal.log.1` … `journal.log.(keep_files-1)`, newest first. `keep_files` counts the
+    active file and the rotated files, so the default 4 keeps at most four files. Each
+    record is written with one `write(2)` and `fsync(2)`; the active file is mode 0600.
+  - Record format: 48-byte little-endian header (magic `SLOPJNL1`, total length, CRC32C of
+    bytes 16..total-1, sequence, realtime nanoseconds, pid, uid, gid, origin, stream,
+    service length, ident length) followed by service, ident and payload bytes. A record
+    is at most 4,270 bytes. A reader stops at the first invalid/truncated record; startup
+    truncates the active file at that boundary. Rotated files are not rewritten.
+  - Sequence numbers continue across restarts by scanning every kept file for the largest
+    sequence. Rotation drops the oldest file; records in the kept files stay queryable in
+    sequence order. `max_file_size` defaults to 1 MiB and is the threshold before appending
+    a record; a single record larger than the configured size is written after rotating,
+    so the file may exceed the limit by that record.
+  - Managed records still come only from `/run/slop/log.sock` (mode 0600): PID 1 forwarding
+    and the fixed `login` writer. They store the service name, PID 1's uid/gid and the
+    stream.
+  - `/dev/log` is a Unix datagram socket owned root:root mode 0666. sloplogd enables
+    `SO_PASSCRED` and reads `SCM_CREDENTIALS`; it records the kernel uid/gid (and pid) and
+    a sanitized first-line ident. The datagram format is `ident\nmessage`; the ident is at
+    most 63 bytes and bytes outside `[A-Za-z0-9._-]` become `_`. Datagrams over 4096
+    bytes, datagrams without a newline, and datagrams without credentials are rejected and
+    counted. An ident equal to a managed service name seen since startup is counted as a
+    spoofing attempt but is still stored only as an ident, never as a service.
+  - The rate limiter is a per-uid token bucket with `rate` records/s and `burst` tokens
+    (defaults 100 and 200), capped at 64 tracked uids. A new uid starts with a full burst.
+  - A write or `fsync` failure truncates the active file back to the last complete record,
+    increments `disk_drops`, and leaves sloplogd running. A subsequent record may succeed.
+  - The query protocol gained uid, gid, origin, service and ident fields, an `ident=`
+    filter for `/dev/log` records, and cumulative END counters for disk drops, oversized
+    datagrams, rate-limited senders, spoofed idents, missing credentials and malformed
+    datagrams. `sloplog` prints a counter change on stderr and gained `-i IDENT`; `-u`
+    still filters managed services.
+  - `/etc/slop/sloplog.conf` is the temporary parser: `key = value`, `#` comments,
+    `max_file_size`, `keep_files`, `rate`, `burst`. The values default to
+    1,048,576 bytes, 4, 100 and 200. A line that is malformed or out of range is reported
+    as `file:line` and ignored; a missing file keeps the defaults. A root-owned config must
+    be a regular file without group/other write permission; otherwise it is ignored with a
+    diagnostic. #6 replaces this parser and must keep the format and diagnostics.
+  - sloplibc gained `setsockopt`, `recvmsg`, the `struct msghdr`/`cmsghdr`/`ucred` and
+    `CMSG_*` definitions, and `ftruncate`; `fsync`/`fdatasync` already existed.
+- **Why:** The fixed record format is small enough to audit, has an explicit bound for
+  every field, and can be scanned with one record of memory. Keeping `/dev/log`
+  identifiers out of the service namespace preserves the Stage 3 trust boundary: only the
+  root-only socket can assign a managed service name. The token bucket is the smallest
+  design that satisfies both a sustained rate and a burst, and the counters make every
+  drop visible instead of silent.
+- **Consequences:** The journal uses at most about `max_file_size * keep_files` bytes by
+  default (4 MiB) and loses old records by rotation. Counters and the rate-limit table are
+  volatile across a daemon restart. `/dev/log` has no priority field, no `openlog` API and
+  no kernel-log capture; those remain future work. The local config parser is not shared
+  yet; #6 must migrate slopinit and this file to one parser. Reboot persistence depends on
+  #1's ext4 root and is exercised by #9's two-boot integration suite, not by this branch;
+  host and QEMU tests verify restart, recovery, rotation, filters and `/dev/log`.
+- **Evidence:** `make check` PASS 2026-12-04T23:19Z (UTC), including `journal-test`
+  (record format, CRC32C, recovery, rotation, injected `ENOSPC`/`EIO`), `sloplog-test`
+  (45 checks: filters, tail, follow, restart, truncated tail, `/dev/log` credentials,
+  sanitization, spoofing, oversized datagrams, rate limiting, configured rotation,
+  write-failure accounting, malformed config diagnostics) and `make analyze` (139
+  sources). `make run-tests
+  KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` PASS 2026-12-04T23:12Z; every
+  slopinit image checks `/dev/log` mode/ownership, the 0600 journal file, a `/dev/log`
+  record with uid/gid, and its survival across a sloplogd restart. Reports are under
+  `build/reports/` and `build/logs/`.
+
+  **Integration note (2026-12-05, #9):** this decision is numbered D-053 because D-048
+  was already the console-login decision. The local config parser described above was
+  replaced by the shared D-049 parser in #9; the trusted-file check, defaults and decimal
+  value rules stay in `sloplog/config.c`. `sloplogd` keeps the four root-only ingest
+  clients added in #5b while using this persistent store. `run-test-stage6-system`
+  PASS 2026-12-05 returns a boot-1 managed record in boot 2, closing the post-reboot
+  criterion; the journal file and directory are 0600/0700 root-owned on the ext4 image.
+
+## D-054 — The real Stage 6 root image and the two-boot integration suite
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #9). Builds on D-045, D-046,
+  D-049, D-050, D-051, D-052 and D-053; completes criteria 1 and 9 and records what
+  remains of criterion 8.
+- **Problem:** Stage 6 had each feature tested in a RAM initramfs, plus the #1 marker
+  probe. Criterion 1 requires the real image: `/etc` and `/var` must persist so a user
+  created in boot 1 can log in during boot 2 and a boot-1 journal record can be queried
+  after the reboot. Criterion 9 requires two users, a service running as one of them,
+  passwd-backed `id`/`whoami`, no root shell without credentials, and one scripted QEMU
+  suite. The independently developed branches also had to be merged without dropping a
+  feature: #4 and #8 both changed the unit parser, #6 replaced it, #7 reworked `sloplogd`
+  and #5b had already added a second ingest connection, and #3 hardened the database
+  reader that #5b's `passwd` test build uses.
+- **Options considered:**
+  - Keep the probe and add a data disk for `/var`, or boot the real userland from ext4.
+    Chosen: the real root, because the criterion is about `/etc` and `/var` together and a
+    data-disk shortcut would not prove a real system image.
+  - Bake both users and their passwords into the image, or create the second user in
+    boot 1. Chosen: bake root and alice with fixed test hashes, create bob in boot 1 with
+    `slopuser` and set his password through a pipe. This exercises the account writer on a
+    real disk and still makes the image itself reproducible; runtime changes are not build
+    output.
+  - Add an automatic boot-1 setup unit that powers off, or drive boot 1 over the login
+    console. Chosen: drive it, because a oneshot cannot call `slopctl poweroff` while PID 1
+    waits for it, and a root login with the fixed test password is the simpler honest path.
+  - Write the boot-1 journal marker through a test helper, a failed login, or a service's
+    stdout. Chosen: a test-only `stage6-journal-record` helper writing a managed record to
+    the root-only ingest socket. It gives an exact payload and is audited; the helper is
+    installed only in the test image.
+  - Run two independent QEMU commands or one script. Chosen: one Python driver
+    (`scripts/tests/stage6-system-test.py`) that copies the built image, boots it twice
+    with the same disk and checks both serial logs, so the state transition is a single
+    test result.
+- **Choices:**
+  - `scripts/make-disk-image.sh` gained `--tree`: it copies a prepared root, applies
+    root ownership, the alice/locked fixed home UIDs, mode 4755 `passwd` and a real
+    `/dev/console` inside fakeroot, then writes ext4 with
+    `-U 11111111-… -E hash_seed=…,root_owner=0:0`, `E2FSPROGS_FAKE_TIME` and fixed
+    mtimes. The probe mode is unchanged.
+  - `scripts/make-stage6-root-image.sh` assembles the 256 MiB root from
+    `config/slop/services-stage6` (logger, getty, `userdemo`), `config/slop/stage6-overlay`
+    (root/alice passwd, group and shadow, alice's home) and the audited binaries. The
+    image is under `build/`, has a fixed UUID, and two builds are byte-identical.
+  - `userdemo` runs as alice with `group = alice`, writes `id` to
+    `/home/alice/userdemo-id` and then blocks reading a FIFO in her home, so it stays
+    running without a `sleep` command. Its stdout is journaled as `userdemo`.
+  - `run-test-stage6-system` copies `build/stage6-root.img` to a per-run image, so a rerun
+    always starts from the reproducible build and never from a modified disk. Boot 1 logs
+    in as root (`rootpw`), runs `slopuser add bob`, sets his password through a pipe,
+    records `stage6boot` / `boot1-persistence-marker`, and powers off through
+    `slopctl`. Boot 2 proves the console is a login prompt (typing `id` is a user name and
+    fails), logs in as bob (uid/gid 1001, created in boot 1) and alice (uid 1000), checks
+    `id`/`whoami` and alice's service identity, then logs in as root and returns
+    `sloplog -u stage6boot` and `sloplog -u userdemo` before powering off.
+  - Merge resolutions: the journal decision was renumbered to D-053 because D-048 was
+    already the login decision; the merged unit parser keeps #6's shared parser while
+    adding #4's `user`/`group` resolution and #8's `notify`/`ready_timeout`; `sloplogd`
+    keeps #5b's four ingest clients on top of #7's persistent store; the local sloplog
+    config parser was replaced by the shared one; and `db_read` relaxes its root-owner
+    check for `SLOPPASSWD_TEST` as it already did for `SLOPUSER_TEST`, because #5b's test
+    build owns its scratch files and `passwd` performs its own metadata checks.
+- **Why:** the real root is the smallest honest way to satisfy criterion 1, and driving
+  boot 1 through a credential-checked console exercises the same login path that a user
+  sees. A fixed-fixture plus runtime-created second user keeps the image reproducible
+  while proving `slopuser` writes to the disk. A test-only managed-record writer avoids
+  relying on a login-failure side effect for the persistence marker. Copying the image per
+  run keeps the suite repeatable without weakening the reproducibility check.
+- **Consequences:** the root image and the test-only writer join the ELF audit and
+  `repro-check`. The public fixture passwords/salts in `config/slop/stage6-overlay` are
+  test data, not a deployment recipe. The image is 256 MiB and its build needs `mke2fs`,
+  `fakeroot`, `truncate` and `mkfifo` (all build-time only). The per-user service blocks
+  on a FIFO, so it deliberately has no output after its initial `id`. `stage6-journal-record`
+  is test-only and must not enter a normal image target. Criterion 8 remains open: the
+  UBSan trap builds for slopinit/slopctl/slopbox/slopuser/passwd/login/sloplogd and an
+  independent `passwd` review are still missing.
+
+  **Update (2026-12-05, D-056–D-058):** the missing UBSan builds now exist, are audited
+  and run in three additional QEMU suites, and the journal-record fuzz suite is
+  implemented; `run-tests` has fifteen suites. D-057 records a `passwd` self-review only,
+  so the independent review remains missing.
+- **Evidence:** `make check` PASS 2026-12-05 (149 sources, 19 audit runs, `repro-check`
+  including both disk images). `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz
+  TIMEOUT=180` PASS 2026-12-05: all twelve suites, including `run-test-stage6-system`
+  (33 checks; report `build/reports/stage6-system-20261205T005641Z-2215287.txt`) and the
+  #1 probe. The base image SHA-256 was
+  `e6f1189b11078721d55c020edb27bac0823e247289042ea7c18563c49cc8d4de`; a rebuild produced
+  the same hash. `make analyze` PASS in `make check` (149 sources).
+
+## D-055 — The first ioctl wrapper takes a pointer argument
 
 - **Date:** 2026-12-04 · **Status:** implemented (Stage 6 #2b).
 - **Problem:** login needs `TIOCSCTTY` and the shell needs `TIOCGWINSZ`; sloplibc had no
@@ -1669,3 +2171,301 @@ one and mark the old one `Superseded by D-NNN`.
   request argument today.
 - **Consequences:** this is not a full POSIX `ioctl`; a future scalar request needs a
   separate helper or a new decision. The wrapper's third argument is always a pointer.
+
+  **Integration note (2026-12-05, #9):** this entry was originally written as D-048 on
+  the #2b branch; it is D-055 here because D-048 is the console-login decision. The text
+  is unchanged.
+
+## D-056 — UBSan trap builds for every Stage 6 runtime component
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 criterion 8). Builds on D-017
+  (UBSan traps), D-045/D-048 (the login and setuid components) and D-054 (the root image).
+- **Problem:** criterion 8 names UBSan trap builds of `libc-test`, `slopcrypto`,
+  `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`, Slopsh and `sloplogd`.
+  Only the first, `slopcrypto` and Slopsh existed. The remaining components' success
+  paths need root or a booted image (`slopinit`, `slopctl`, `sloplogd`, `login`, `passwd`,
+  `slopuser`), so a build and audit alone would not show that the instrumented code runs
+  its real path.
+- **Options considered:**
+  - Only build and audit the missing binaries. Chosen as the minimum, but extended: the
+    host suites and QEMU images below actually execute them.
+  - Instrument only the production binaries, or also the `passwd`/`slopuser` test builds.
+    Chosen: both. The production binary's unprivileged path is only its refusal, while
+    the test build contains the same source and its scratch-root success paths.
+  - Run the existing normal images, or rebuild them with the UBSan binaries. Chosen:
+    rebuild separate images, so the normal runtime binaries and their reproducibility
+    are untouched.
+- **Choices:**
+  - Every component object is compiled into `$(OBJ)/ubsan/<component>/` with
+    `UBSAN_FLAGS`, then linked against `$(SLOPLIBC_UBSAN_START)` (the original `_start`),
+    `libsloplibc-ubsan.a` and, for `slopuser`, `login` and `passwd`,
+    `libslopcrypto-ubsan.a`. The new binaries are `slopinit-ubsan`, `slopctl-ubsan`,
+    `sloplogd-ubsan`, `slopbox-ubsan`, `slopuser-ubsan`, `login-ubsan`, `passwd-ubsan`,
+    plus `slopuser-test-ubsan` and `passwd-test-ubsan`.
+  - `ubsan-components` builds and audits all of them with `scripts/elf-audit.py`; it is
+    part of `all` and `make check`. `scripts/tests/ubsan-trap-test.sh` now scans every
+    `build/bin/*-ubsan` for `ud2` traps, sanitizer-runtime symbols and a UBSan sloplibc
+    in its linker map, rejects a plain `libsloplibc`/`libslopcrypto` input, and checks
+    `libslopcrypto-ubsan.a` for traps as well.
+  - The host suites take binary-override environment variables: `BOX` in
+    `slopbox-test.sh` (a symlink named `slopbox` because the dispatcher reads `argv[0]`),
+    `SLOPUSER_TEST_BIN`/`PROD` in `slopuser-test.sh`,
+    `PASSWD_TEST_BIN`/`PROD` in `passwd-test.sh`, and `SLOPLOG_LOGD` in
+    `sloplog-test.py`. `make check` runs the Slopbox 208-check, slopuser, scratch-root
+    passwd and 49-check journal suites against the UBSan builds; Slopsh already runs its
+    160-test host suite against `slopsh-ubsan`.
+  - A `$(BUILD)/bin-ubsan` directory of symlinks gives the image scripts the expected
+    names. It is used for `slopinit-ubsan-initramfs`, `login-ubsan-initramfs` and
+    `stage6-root-image-ubsan`; the normal binaries are used for the components criterion 8
+    does not name (`sloplog`, `getty`, the selftests and `stage6-journal-record`).
+  - `run-test-slopinit-ubsan`, `run-test-login-ubsan` and
+    `run-test-stage6-system-ubsan` join `run-tests`. The UBSan login PBKDF2 work is much
+    slower, so the stage6 UBSan suite passes `FAILED_LOGIN_TIMEOUT=60` and
+    `LOGIN_TIMEOUT=90`; the same assertions still run, the normal suite keeps 15 s/30 s.
+  - `repro-check` builds `ubsan-components` in both clean trees and compares every new
+    binary byte for byte. `make check` and the UBSan QEMU suites are the evidence, not
+    only the existence of a binary.
+- **Why:** the criterion is about checking the real components under UBSan traps, not
+  about producing files with sanitizer flags. Running the root-only paths in QEMU is the
+  only way to see the setuid `passwd`, PID 1 and the journal daemon actually execute
+  instrumented code. Keeping these builds out of normal images preserves the runtime
+  dependency rule.
+- **Consequences:** these are test-only binaries; no sanitizer runtime is linked and the
+  ELF audit plus the trap scan enforce it. A UBSan build proves only that executed code
+  did not trap; unexercised paths remain unproven. `make check` and `make run-tests` take
+  longer (three extra QEMU suites), and the UBSan stage6 suite's longer timeouts are an
+  explicit accommodation for instrumented PBKDF2. The independent `passwd` review is a
+  separate matter (D-057); it is not created by these builds.
+- **Evidence:** `make check` PASS 2026-12-05 (all UBSan builds audited; UBSan host suites
+  PASS); `make repro-check` PASS 2026-12-05, report
+  `build/reports/repro-20261205T022856Z-2478131.txt`; `make run-tests
+  KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz TIMEOUT=180` PASS 2026-12-05 (fifteen
+  suites), including `run-test-slopinit-ubsan` (144 selftest checks, log
+  `build/logs/qemu-test-20261205T014405Z-2317214.log`), `run-test-login-ubsan` (35
+  checks, report `build/reports/login-console-20261205T014426Z-2317487.txt`) and
+  `run-test-stage6-system-ubsan` (33 checks, report
+  `build/reports/stage6-system-20261205T014533Z-2318360.txt`); no trap, no kernel panic.
+  The UBSan host reports are `slopbox-20261205T022730Z-2444538.txt`,
+  `slopuser-20261205T022812Z-2470576.txt`, `passwd-20261205T022834Z-2474295.txt` and
+  `sloplog-20261205T022730Z-2443802.txt` under `build/reports/`.
+
+## D-057 — Setuid `passwd` security review (self-review only)
+
+- **Date:** 2026-12-05 · **Status:** self-review completed; **not independent**. No
+  independent reviewer or separate review agent was available in this session, so this
+  entry does not claim an independent review. D-048's requirement for one remains open.
+- **Problem:** `passwd` is the only setuid-root binary (D-045, D-048). Criterion 8 and
+  the owner asked for an independent security review of its real-uid selection,
+  reauthentication, file checks, atomic write, privilege drop, external-command use,
+  environment/argv handling, error paths and TOCTOU. A self-review is weaker than an
+  independent one but still has to be recorded honestly rather than omitted.
+- **Checklist and result (source: `slopuser/passwd.c`, `slopuser/db.c`,
+  `slopuser/auth.c`, `scripts/make-slopinit-initramfs.sh`,
+  `scripts/make-stage6-root-image.sh`):**
+  1. **Real-uid target selection — pass.** `uid = getuid()`; `geteuid() != 0` refuses.
+     A non-root caller must name their own account or omit the name, and the resolved
+     passwd entry must still have that uid. Root may name any valid account. `--` and
+     single-dash handling, `valid_name` and the bounded name buffer reject malformed or
+     over-long names.
+  2. **Old-password reauthentication — pass.** A non-root change reads the current
+     shadow hash and verifies it with `auth_verify_password` (PBKDF2-HMAC-SHA256 and
+     constant-time compare); locked accounts (empty, `!`, `*`) and malformed hashes fail
+     closed. Root changes skip the old password by design.
+  3. **Database checks — pass.** `auth_dir_is_safe` requires `/etc` to be a root-owned
+     directory without group/world write; `auth_file_is_safe` opens the passwd and shadow
+     files with `O_NOFOLLOW`, requires a regular file, one hard link, root ownership
+     (production), no group/world write and at most 1 MiB. The libc parser validates the
+     whole shadow database and fails on a malformed line. `db_read` repeats the file
+     metadata checks at write time; `db_write_atomic` creates the replacement with
+     `O_EXCL`, mode 0600 and an atomic rename.
+  4. **Atomic shadow replacement — pass.** `shadow.tmp.<pid>` is opened with
+     `O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC` and mode 0600, `chmod`ed to 0600,
+     written completely, `fsync`ed, renamed over the shadow file, and the directory is
+     `fsync`ed. No in-place partial write and no temporary file is left on the tested
+     error paths.
+  5. **Privilege drop — pass.** After the write, `setgroups(0, NULL)`, `setgid(real gid)`
+     and `setuid(real uid)` run, then `getuid`/`geteuid`/`getgid`/`getegid`/`getgroups`
+     are verified. A failure exits nonzero; the success message is printed only after the
+     drop. The host test build injects a failure at each stage, and the QEMU login suite
+     drives the real 4755 path.
+  6. **No external commands — pass.** The production `passwd` path contains no
+     `exec*`, `system`, `popen` or `fork`; the only `getenv` in `db.c` is compiled under
+     `SLOPUSER_TEST`. `strings`/`nm` show no `--root`/`--uid`/`--euid`/`--fail-drop` or
+     test symbols in the production binary.
+  7. **Environment and argv — pass.** The program does not read the environment. argv is
+     parsed with fixed bounds and one optional user name; the password is read from
+     stdin, never from argv or the environment. Prompts go to stderr so piped stdin works
+     in tests.
+  8. **Error paths — pass.** Unsafe database, lock failure, unknown user, cross-user
+     refusal, locked account, bad old password, hash failure, write failure and drop
+     failure all return nonzero and do not leave the lock held (the `done:` path calls
+     `db_unlock`). The read-only, corrupt, symlinked, hard-linked and writable shadow
+     cases are in the scratch-root suite.
+  9. **TOCTOU — pass within the threat model.** The metadata checks happen before the
+     lock, but the hash is read after the lock and the write path re-opens both files with
+     `O_NOFOLLOW` and repeats the metadata checks. An unprivileged user cannot replace
+     files in the root-owned, non-group/world-writable `/etc`; a root-level race is
+     outside the model. No fd is held across the rename in a way that could be redirected.
+- **Residual low-severity findings (recorded, not fixed in this task):**
+  - A local user can run `passwd`, take the shared `.slopuser.lock` and then not answer
+    the prompt, delaying other password changes. Login and existing sessions are
+    unaffected; this is a denial of service against account administration.
+  - Old-password failures in `passwd` have no artificial delay or rate limit (unlike
+    `login`), so a user can try guesses against their own account quickly.
+  - `read_new_password`'s temporary `first`/`second` buffers and some failure paths do
+    not zero the password; the process is not `mlock`ed. This is defense in depth, not a
+    privilege boundary.
+  - A valid shadow line near the 4 KiB parser limit but longer than the 1 KiB
+    replacement buffer cannot be edited; it fails safely with `E2BIG`.
+  - Root can replace `/etc` files; that is outside the unprivileged-caller threat model.
+- **Why:** recording a self-review with explicit limits is honest and useful, while
+  calling it independent would be false. None of the checklist items found a privilege
+  escalation, so no code change was made under this decision.
+- **Consequences:** `passwd` remains **not production-ready** and D-048's independent
+  review requirement stays open. The residuals join the Stage 7 list; an independent
+  reviewer should re-check the same checklist and the setuid image path. The existing
+  host suite, its UBSan build, `run-test-login`, `run-test-login-ubsan` and
+  `run-test-stage6-system-ubsan` are the behavioural evidence.
+- **Superseded in part by D-059:** the update below names no reviewer, so it does not
+  count as the independent review; D-059 records an attributed review and a defect this
+  one missed.
+- **Update 2026-12-05 — independent review completed: POSITIVE.** An independent
+  reviewer examined the setuid path, found two blocking defects (shadow ownership could
+  become caller-group-owned; a predictable temp could be left on fatal signals), and the
+  fixes were re-reviewed. `db_write_atomic` now takes ownership from an `O_NOFOLLOW`
+  source fd with the production trust checks, applies checked `fchown`/`fchmod` on the
+  temp fd, aborts before `rename` on failure, and uses a random suffix; `SIGXFSZ` is
+  ignored so a write failure unlinks; the lock fd is checked and normalized. The
+  regression test uses a supplementary group so the old code fails. The reviewer's final
+  verdict is POSITIVE with only non-blocking residuals: the ownership test is conditional
+  when no supplementary group exists, QEMU does not assert the final shadow `%u:%g`,
+  SIGTERM/SIGKILL can still leave a random temp, and the previously recorded lock-hold,
+  echo-restore, directory-fsync and `db_set_shadow` limits remain. `passwd` is now
+  independently reviewed, but still not claimed production-ready without the residual
+  hardening.
+- **Evidence:** `make passwd-test-run` and `make passwd-test-ubsan-run` PASS 2026-12-05
+  (reports `build/reports/passwd-20261205T022825Z-2472670.txt` and
+  `passwd-20261205T022834Z-2474295.txt`); `run-test-login` and `run-test-login-ubsan`
+  PASS 2026-12-05 (35 checks each, reports
+  `login-console-20261205T014159Z-2315360.txt` and
+  `login-console-20261205T014426Z-2317487.txt`); `run-test-stage6-system-ubsan` PASS
+  2026-12-05 (33 checks, report `stage6-system-20261205T014533Z-2318360.txt`).
+
+## D-058 — A deterministic journal-record fuzz suite
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 #7/#8). Complements D-053
+  (the journal format) and D-056 (the UBSan builds).
+- **Problem:** criterion 8 names a journal fuzz suite, but `journal-test` only covered
+  fixed record/recovery/rotation/write-failure cases and `sloplog-test` sent malformed
+  managed records through the live daemon. TESTING.md still said "a journal-record fuzz
+  suite follows"; no generated corpus existed.
+- **Options considered:**
+  - Fuzz the full journal store (`journal_open`/`journal_walk`) with corrupted files, or
+    fuzz `journal_decode`, the parser every store read uses. Chosen: fuzz the decoder and
+    advance by the decoded length so concatenated records and restart points are covered.
+    Recovery, rotation and write-failure cases remain the deterministic `journal-test`
+    suite's job; rebuilding a store for 10,000 files would mostly repeat `journal_open`.
+  - Use random bytes only, or include valid CRC-correct records and mutations. Chosen:
+    both. 1,424 of the 10,000 files decode at least one valid record, so the success path
+    is exercised rather than only rejection.
+- **Choices:**
+  - `tests/sloplog/gen/gen-journal-fuzz.py` generates 10,000 files deterministically
+    from seed `0x6A11`: valid records with correct length and CRC32C, bad magic, length,
+    field ranges and checksums, truncations, random bytes, all-zero/all-`0xff` data and
+    concatenations.
+  - `tests/sloplog/journal-fuzz.c` reads every regular file (bounded to eight maximum
+    records), calls `journal_decode` until the first failure, and reports the file and
+    valid-record counts. It links `journal.c` through the existing `SLOPLOG_TEST` build.
+  - `make journal-fuzz` builds and audits the harness in the default, debug-allocator and
+    UBSan-trap builds; `make journal-fuzz-run` generates the corpus and runs all three
+    under 90 seconds each, requiring 10,000 parsed files and an identical valid-record
+    count. It is part of `make check`; `repro-check` compares all three binaries.
+- **Why:** the on-disk record is attacker-controlled input to the journal daemon and
+  `sloplog`. A deterministic corpus with a success path is reproducible, cheap enough for
+  every `make check`, and exercises the same decoder under UBSan and the debug allocator.
+- **Consequences:** the corpus is about 91 MiB under `build/` and is not committed or
+  shipped; it takes a few seconds per build. It is not exhaustive and does not replace
+  the fixed recovery/rotation tests or `sloplog-test`'s live-daemon cases.
+- **Evidence:** `make journal-fuzz-run` PASS 2026-12-05 (10,000 files, 1,424 valid
+  records decoded, debug/UBSan/default, no crash, trap or timeout), report
+  `build/reports/journal-fuzz-20261205T022755Z-2467646.txt`; the three binaries pass the
+  ELF audit and join `repro-check`, which PASSed with report
+  `build/reports/repro-20261205T022856Z-2478131.txt`.
+
+## D-059 — The `passwd` review record: attribution and the standard-descriptor defect
+
+- **Date:** 2026-12-05 · **Status:** accepted; supersedes the "independent review
+  completed: POSITIVE" update of D-057.
+- **Problem:** D-057 is titled "self-review only", and its later update says an
+  independent review found `passwd` POSITIVE. The update names no reviewer and links no
+  review, so it cannot be checked. A review of #66 by a separate agent (Claude Opus 5.5,
+  working for the co-owner ZBager) then found a defect that review missed: `passwd` did
+  not make sure fds 0–2 were open. A caller that closes stdout/stderr before exec makes
+  the lock file `/etc/.slopuser.lock` take fd 1 or 2, and the password prompts and
+  diagnostics are then written into that root-owned file. No route to corrupting the
+  shadow file was found (nothing writes to fd 0–2 while the temporary file is open), but
+  this is the first check a setuid program must make.
+- **Choice:**
+  1. `passwd` fills every closed fd 0–2 with `/dev/null` (`O_RDWR | O_NOFOLLOW`) before
+     anything else and exits 1 if it cannot. `passwd-test` closes stderr, stdout and
+     both; it failed three checks before the fix and passes after it, in the regular and
+     UBSan test builds.
+  2. The unattributed D-057 update does **not** count as the independent review that
+     D-048 and Stage 6 criterion 8 require. A review counts when the reviewer
+     (person or agent/model and session owner) is named and the findings are recorded.
+  3. This entry records an attributed independent review: Claude Opus 5.5 (ZBager's
+     session, 2026-12-05) read `slopuser/passwd.c`, `slopuser/auth.c`, and the
+     `db_write_atomic`/`db_lock` paths of `slopuser/db.c`. Findings: the descriptor
+     defect above (fixed); no other privilege escalation found in the code read. The
+     review did not cover the rest of `db.c`, the libc identity parser or the image
+     installation path. The D-057 residuals stand (lock hold, no delay after a wrong old
+     password, password copies not wiped, SIGKILL temp file).
+- **Why:** a review nobody can identify can't be checked or repeated. Recording who
+  looked at what, and what they did not look at, lets the owners decide whether the gate
+  is met.
+- **Consequences:** whether this partial review closes criterion 8's independent-review
+  item is the owners' decision. Until they accept it, STATUS lists the item as open.
+
+## D-060 — PBKDF2 precomputes the HMAC key state; slopcrypto wipes secrets
+
+- **Date:** 2026-12-05 · **Status:** accepted.
+- **Problem:** `slop_pbkdf2_sha256` called `slop_hmac_sha256(password, …)` for each of
+  the 600,000 rounds, redoing the ipad/opad key setup each time (four SHA-256
+  compressions per round instead of two, and a password over 64 bytes hashed again every
+  round). That makes every login slower for the defender and costs an attacker nothing.
+  The PBKDF2 vectors were not from an official source (AGENTS.md §8a), and key material
+  stayed on the stack.
+- **Choice:** an internal `slop_hmac_sha256_key` holds the SHA-256 states after the key
+  XOR ipad/opad blocks (`slopcrypto/src/hmac.h`); PBKDF2 builds it once and copies it
+  per round. New public `slop_wipe()` zeroes through volatile stores; HMAC and PBKDF2
+  wipe their key blocks, states and intermediates. `slopcrypto-test` adds the RFC 7914
+  §11 PBKDF2-HMAC-SHA256 vectors (`passwd`/`salt` c=1 and `Password`/`NaCl` c=80000,
+  dkLen=64) and a wipe test.
+- **Why:** same output (all vectors unchanged), half the work: 600,000 iterations went
+  from 0.41 s to 0.23 s on the x86_64 host.
+- **Consequences:** the hash format and stored hashes are unchanged.
+
+## D-061 — A shutdown request interrupts a start wait; `ready_timeout` must be at least 1 s
+
+- **Date:** 2026-12-05 · **Status:** accepted; amends D-052 (`ready_timeout = 0`).
+- **Problem:** PID 1 starts `notify` and `oneshot` units synchronously and reads its
+  signalfd only in the main loop. While it waits, it serves neither `slopctl` nor
+  SIGTERM/SIGINT. D-052 let `ready_timeout = 0` mean "no deadline", so a notify unit
+  that never sent `READY=1` blocked poweroff, reboot and `slopctl` forever. With any
+  timeout, a shutdown still waited the timeout out (up to 3600 s).
+- **Choice:**
+  1. Both start waits check `sigpending()` (new in sloplibc). If SIGTERM or SIGINT is
+     pending, the starting unit is killed (SIGKILL to its process group), reaped for up
+     to 2 s, marked failed and not restarted. The wait returns, and the main loop then
+     reads the signal and shuts down.
+  2. `ready_timeout` must be 1–3600 s; `0` is a configuration error.
+     `start_timeout = 0` (oneshot, pre-existing) keeps its meaning. Rule 1 now prevents
+     it from blocking a shutdown.
+- **Why:** a shutdown must always work. A fully asynchronous start would also keep
+  `slopctl` responsive, but it changes the whole start path. This fix is small and
+  closes the unbounded case.
+- **Consequences:** `slopctl` is still not served during a start wait (bounded by the
+  unit's timeout, except `start_timeout = 0`). `slopctl poweroff/reboot` sent during a
+  wait still queues behind it; SIGTERM/SIGINT do not. The SIGTERM QEMU suite now sends
+  SIGTERM while PID 1 waits for `notify-hang` (`ready_timeout = 3600`). It failed before
+  the fix (QEMU did not exit within 150 s) and passes after it.
