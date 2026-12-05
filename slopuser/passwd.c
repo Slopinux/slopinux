@@ -79,6 +79,8 @@ static int allow_owner(void)
  * closed standard descriptor with /dev/null before anything else is opened; fail
  * closed if that is not possible.
  */
+static int standard_fd_guard[3] = { -1, -1, -1 };
+
 static int secure_standard_fds(void)
 {
     int fd;
@@ -96,6 +98,8 @@ static int secure_standard_fds(void)
                 (void)close(opened);
             return -1;
         }
+        /* Held for the life of the process: it is the standard descriptor now. */
+        standard_fd_guard[fd] = opened;
     }
     return 0;
 }
