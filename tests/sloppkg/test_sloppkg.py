@@ -578,8 +578,8 @@ def test_install(env, pk):
     left = sorted(snapshot(unmodified))
     check(left == ["etc", "etc/existing", "etc/slop", "etc/slop/pkg", "etc/slop/pkg/keys",
                    "etc/slop/pkg/keys/test.pub", "var", "var/lib", "var/lib/slop",
-                   "var/lib/slop/pkg", "var/lib/slop/pkg/created-dirs",
-                   "var/lib/slop/pkg/installed"],
+                   "var/lib/slop/pkg", "var/lib/slop/pkg/cache",
+                   "var/lib/slop/pkg/created-dirs", "var/lib/slop/pkg/installed"],
           "remove leaves exactly the pre-existing tree and the database (%r)" % left)
     rc, _o, err = run_at(env, root, "remove", "hello")
     check(rc == 0 and "kept modified config file etc/hello.conf" in err and
@@ -777,6 +777,192 @@ def test_interrupted(env, pk):
               % (name, step - 1, outcomes["old"], outcomes["new"]))
 
 
+# ---- Stage 8 #5: repositories and dependency resolution ------------------------------
+
+def make_index(text, seed=TEST_SEED):
+    prefix = b"SLPIDX1\n" + struct.pack("<I", len(text))
+    return prefix + ed25519.public_key(seed) + ed25519.sign(seed, prefix + text) + text
+
+
+def write_repos_conf(root, text):
+    path = os.path.join(root, "etc/slop/pkg/repos.conf")
+    write(path, text.encode(), 0o644)
+
+
+def test_repositories(env, pk):
+    repo = env.path("repo")
+    os.makedirs(repo)
+    built = [
+        pk.build("base", "1.0", {"lib/base/v": (b"1\n", 0o644)}),
+        pk.build("base", "2.0", {"lib/base/v": (b"2\n", 0o644)}),
+        pk.build("lib", "1.0", {"lib/lib/v": (b"lib\n", 0o644)}, depends=["base >= 1.0"]),
+        pk.build("app", "1.0", {"bin/app": (b"app1\n", 0o755)}, depends=["lib"]),
+        pk.build("app", "2.0", {"bin/app": (b"app2\n", 0o755)},
+                 depends=["base >= 2", "lib"]),
+        pk.build("cyca", "1.0", {"share/cyca": (b"a", 0o644)}, depends=["cycb"]),
+        pk.build("cycb", "1.0", {"share/cycb": (b"b", 0o644)}, depends=["cyca"]),
+        pk.build("loner", "1.0", {"share/loner": (b"l", 0o644)}, depends=["nothere"]),
+        pk.build("greedy", "1.0", {"share/greedy": (b"g", 0o644)}, depends=["base > 5"]),
+        pk.build("rival", "1.0", {"share/rival": (b"r", 0o644)}, conflicts=["base"]),
+        pk.build("old", "1.0", {"share/old": (b"o", 0o644)}, depends=["base < 2"]),
+        pk.build("pair", "1.0", {"share/pair": (b"p", 0o644)}, depends=["base < 2", "lib"]),
+    ]
+    for path in built:
+        shutil.copy(path, repo)
+    c_index, py_index = env.path("index-c.slpidx"), env.path("index-py.slpidx")
+    rc, _o, err = env.run("index", "-k", env.secret, "-s", "5", "-o", c_index, repo, root=False)
+    check(rc == 0, "index: sloppkg index builds (%s)" % err.strip())
+    proc = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts/slpkg.py"),
+                           "index", "-k", env.secret, "-s", "5", "-o", py_index, repo],
+                          stderr=subprocess.PIPE)
+    check(proc.returncode == 0 and os.path.exists(c_index) and
+          open(c_index, "rb").read() == open(py_index, "rb").read(),
+          "index: C and Python indexes are byte-identical (%s)" % proc.stderr.decode().strip())
+    index_bytes = open(c_index, "rb").read()
+    text = index_bytes[108:].decode()
+    check(text.startswith("format = 1\nserial = 5\npackage = app 1.0\nfile = app-1.0.slpkg "),
+          "index: canonical order (name, then version)")
+    check("package = base 1.0\n" in text and text.index("package = base 1.0") <
+          text.index("package = base 2.0"), "index: versions in ascending order")
+    shutil.copy(c_index, os.path.join(repo, "index.slpidx"))
+
+    root = fresh_root(env, "reporoot")
+    write_repos_conf(root, "# test repository\n\nrepo = main file://%s\n" % repo)
+    rc, out, err = run_at(env, root, "update")
+    check(rc == 0 and out == "main: serial 5, 12 packages\n", "update stores the index (%s%s)"
+          % (out, err))
+    stored = os.path.join(root, "var/lib/slop/pkg/repos/main")
+    check(os.path.exists(stored) and open(stored, "rb").read() == index_bytes,
+          "update keeps the signed index")
+    rc, out, _e = run_at(env, root, "available")
+    check(rc == 0 and "app 2.0 main\n" in out and out.count("\n") == 12, "available lists packages")
+
+    def refused(args, what, needle):
+        before = snapshot(root)
+        rc, out, err = run_at(env, root, *args)
+        check(rc == 1 and needle in err,
+              "%s is refused (wanted %r, got %r)" % (what, needle, err.strip()))
+        check(snapshot(root) == before, "%s leaves the root unchanged" % what)
+
+    refused(["install", "cyca"], "a dependency cycle", "dependency cycle: cyca -> cycb -> cyca")
+    refused(["install", "loner"], "a missing dependency", "no package nothere")
+    refused(["install", "greedy"], "an unsatisfiable relation",
+            "no version of base satisfies 'base > 5' (from greedy)")
+    refused(["install", "nosuch"], "an unknown package", "no package nosuch")
+    refused(["install", "pair", "app"], "relations no version can meet together",
+            "no version of base satisfies 'base < 2' (from pair), 'base >= 2' (from app)")
+
+    rc, out, err = run_at(env, root, "install", "app")
+    check(rc == 0 and out == "installed base 2.0\ninstalled lib 1.0\ninstalled app 2.0\n",
+          "install by name resolves the highest versions, dependencies first (%r %r)"
+          % (out, err))
+    check(run_at(env, root, "list")[1] == "app 2.0\nbase 2.0\nlib 1.0\n", "list after resolution")
+    check(not os.listdir(os.path.join(root, "var/lib/slop/pkg/cache")),
+          "the download cache is emptied")
+    refused(["install", "rival"], "a conflict with an installed package",
+            "rival 1.0 conflicts with base 2.0")
+    refused(["install", "old"], "a relation an installed package cannot meet",
+            "the installed base 2.0 does not satisfy 'base < 2' (from old)")
+    refused(["install", "app"], "installing an installed package by name", "use upgrade")
+    rc, out, _e = run_at(env, root, "upgrade")
+    check(rc == 0 and out == "everything is up to date\n", "upgrade with nothing newer")
+
+    # Upgrades by name and of everything.
+    root2 = fresh_root(env, "reporoot2")
+    write_repos_conf(root2, "repo = main file://%s\n" % repo)
+    run_at(env, root2, "update")
+    rc, out, err = run_at(env, root2, "install", built[0])
+    check(rc == 0, "install base 1.0 from a file (%s)" % err.strip())
+    rc, out, err = run_at(env, root2, "install", "lib")
+    check(rc == 0 and out == "installed lib 1.0\n", "an installed dependency is kept")
+    rc, out, err = run_at(env, root2, "upgrade", "base")
+    check(rc == 0 and out == "upgraded base 1.0 -> 2.0\n", "upgrade by name (%s)" % err.strip())
+    rc, out, err = run_at(env, root2, "upgrade", "base")
+    check(rc == 1 and "no newer version of base" in err, "upgrade by name with nothing newer")
+
+    # Index rollback, replay and tampering are refused; the stored index is kept.
+    def refused_update(index, what, needle):
+        shutil.copy(index if isinstance(index, str) else c_index, os.path.join(repo, "index.slpidx"))
+        if not isinstance(index, str):
+            write(os.path.join(repo, "index.slpidx"), index)
+        before = open(stored, "rb").read()
+        rc, _o, err = run_at(env, root, "update")
+        check(rc == 1 and needle in err, "update refuses %s (wanted %r, got %r)"
+              % (what, needle, err.strip()))
+        check(open(stored, "rb").read() == before, "update keeps the stored index after %s" % what)
+
+    older = env.path("index-4.slpidx")
+    env.run("index", "-k", env.secret, "-s", "4", "-o", older, repo, root=False)
+    refused_update(older, "an older serial", "older than the stored 5 (rollback refused)")
+    replay = make_index(index_bytes[108:].replace(b"serial = 5", b"serial = 5", 1) +
+                        b"package = zzz 1.0\nfile = zzz-1.0.slpkg 1 " + b"0" * 64 + b"\n")
+    refused_update(replay, "the same serial with other contents", "unchanged but its contents differ")
+    damaged = bytearray(index_bytes)
+    damaged[200] ^= 1
+    refused_update(bytes(damaged), "a damaged index", "bad index signature")
+    refused_update(make_index(index_bytes[108:], OTHER_SEED), "an index signed by an unknown key",
+                   "unknown key")
+    refused_update(make_index(b"format = 1\nserial = 9\npackage = a 1\n"), "a malformed index",
+                   "expected 'file = NAME SIZE SHA256'")
+    refused_update(make_index(b"format = 1\nserial = 9\npackage = b 1\nfile = b.slpkg 1 " +
+                              b"0" * 64 + b"\npackage = a 1\nfile = a.slpkg 1 " + b"0" * 64 + b"\n"),
+                   "an unsorted index", "not sorted or repeat")
+    refused_update(make_index(b"format = 1\nserial = 9\npackage = a 1\nfile = ../a.slpkg 1 " +
+                              b"0" * 64 + b"\n"), "a hostile file name", "bad file name")
+    newer = env.path("index-6.slpidx")
+    env.run("index", "-k", env.secret, "-s", "6", "-o", newer, repo, root=False)
+    shutil.copy(newer, os.path.join(repo, "index.slpidx"))
+    rc, out, _e = run_at(env, root, "update")
+    check(rc == 0 and out == "main: serial 6, 12 packages\n", "update accepts a newer serial")
+    rc, out, _e = run_at(env, root, "update")
+    check(rc == 0 and "(unchanged)" in out, "update accepts the same index again")
+
+    # A package file that differs from the index, or whose manifest differs from it.
+    root3 = fresh_root(env, "reporoot3")
+    write_repos_conf(root3, "repo = main file://%s\n" % repo)
+    run_at(env, root3, "update")
+    good_base = open(os.path.join(repo, "base-2.0.slpkg"), "rb").read()
+    impostor = pk.build("base", "2.0", {"lib/base/v": (b"3\n", 0o644)})
+    check(len(open(impostor, "rb").read()) == len(good_base), "the impostor has the same size")
+    shutil.copy(impostor, os.path.join(repo, "base-2.0.slpkg"))
+    before = snapshot(root3)
+    rc, _o, err = run_at(env, root3, "install", "base")
+    check(rc == 1 and "differs from the index" in err and snapshot(root3) == before,
+          "install refuses a package whose hash differs from the index (%s)" % err.strip())
+    bigger = pk.build("base", "2.0", {"lib/base/v": (b"much longer\n", 0o644)})
+    shutil.copy(bigger, os.path.join(repo, "base-2.0.slpkg"))
+    rc, _o, err = run_at(env, root3, "install", "base")
+    check(rc == 1 and "larger than" in err and snapshot(root3) == before,
+          "install refuses a package larger than the index says (%s)" % err.strip())
+    write(os.path.join(repo, "base-2.0.slpkg"), good_base)
+    lying = index_bytes[108:].replace(b"package = lib 1.0\nfile = lib-1.0.slpkg", b"package = lib 1.0\nfile = lib-1.0.slpkg", 1)
+    lines = lying.decode().split("\n")
+    lines = [l for l in lines if l != "depends = base >= 1.0"]
+    lines[1] = "serial = 100"
+    lying_index = os.path.join(root3, "lying.slpidx")
+    write(os.path.join(repo, "index.slpidx"), make_index(("\n".join(lines)).encode()))
+    rc, _o, err = run_at(env, root3, "update")
+    rc, _o, err = run_at(env, root3, "install", "lib")
+    check(rc == 1 and "does not match its index entry" in err,
+          "install refuses a package whose depends differ from the index (%s)" % err.strip())
+    shutil.copy(newer, os.path.join(repo, "index.slpidx"))
+
+    # repos.conf is checked.
+    for text, what, needle in [
+            ("repo = main\n", "a line without URL", "repos.conf:1"),
+            ("repo = Main file:///x\n", "a bad repository name", "repos.conf:1: bad repository name"),
+            ("# x\nrepo = a ftp://host/x\n", "an unknown URL scheme", "repos.conf:2: bad URL"),
+            ("repo = a file://relative\n", "a relative file URL", "bad URL"),
+            ("repo = a file:///x\nrepo = a file:///y\n", "a repeated name", "repeats"),
+            ("repository = a file:///x\n", "an unknown key", "expected 'repo = NAME URL'")]:
+        write_repos_conf(root3, text)
+        rc, _o, err = run_at(env, root3, "update")
+        check(rc == 1 and needle in err, "repos.conf: %s is refused (%r)" % (what, err.strip()))
+    os.chmod(os.path.join(root3, "etc/slop/pkg/repos.conf"), 0o666)
+    rc, _o, err = run_at(env, root3, "update")
+    check(rc == 1 and "safe owner and mode" in err, "a world-writable repos.conf is refused")
+
+
 def main(argv):
     if len(argv) not in (3, 4):
         print(__doc__, file=sys.stderr)
@@ -792,6 +978,7 @@ def main(argv):
     test_install(env, pk)
     test_install_refusals(env, pk)
     test_shared_dirs(env, pk)
+    test_repositories(env, pk)
     if fault:
         test_interrupted(env, pk)
     if FAILURES:

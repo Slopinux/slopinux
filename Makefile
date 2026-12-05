@@ -126,7 +126,8 @@ ED25519_CASE_COUNT := 1000
 # Stage 8 #3: sloppkg (D-060, D-062) and its UBSan-trap build for the host tests.
 SLOPPKG_SRCS := sloppkg/main.c sloppkg/util.c sloppkg/version.c sloppkg/manifest.c \
                 sloppkg/keys.c sloppkg/package.c sloppkg/build.c sloppkg/tree.c \
-                sloppkg/db.c sloppkg/txn.c sloppkg/ops.c
+                sloppkg/db.c sloppkg/txn.c sloppkg/ops.c sloppkg/repo.c sloppkg/fetch.c \
+                sloppkg/resolve.c
 SLOPPKG_OBJS := $(patsubst %.c,$(OBJ)/%.o,$(SLOPPKG_SRCS))
 SLOPPKG := $(BIN)/sloppkg
 SLOPPKG_AUDIT := $(BUILD)/.audit-sloppkg

@@ -7,6 +7,7 @@ both must produce byte-identical packages from the same spec, staging tree and k
 
 Usage:
   slpkg.py build -k SECRET -o OUT SPEC DIR
+  slpkg.py index -k SECRET -s SERIAL -o OUT DIR
   slpkg.py public SECRET            print the public key file contents
 """
 
@@ -194,10 +195,108 @@ def build(secret_path, out_path, spec_path, staging):
     os.replace(out_path + ".tmp", out_path)
 
 
+def version_key_tokens(version):
+    """Tokens of a version for docs/SLOPPKG.md section 4."""
+    return re.findall(r"[0-9]+|[A-Za-z]+|[.+~-]", version)
+
+
+_RANK = {"~": 0, "-": 2, "+": 3, ".": 4}
+
+
+def _rank(token):
+    if token is None:
+        return 1
+    if token in _RANK:
+        return _RANK[token]
+    return 5 if token[0].isalpha() else 6
+
+
+def version_compare(a, b):
+    ta, tb = version_key_tokens(a), version_key_tokens(b)
+    for i in range(max(len(ta), len(tb))):
+        x = ta[i] if i < len(ta) else None
+        y = tb[i] if i < len(tb) else None
+        rx, ry = _rank(x), _rank(y)
+        if rx != ry:
+            return -1 if rx < ry else 1
+        if rx == 6:
+            if len(x) != len(y):
+                return -1 if len(x) < len(y) else 1
+            if x != y:
+                return -1 if x < y else 1
+        elif rx == 5 and x != y:
+            return -1 if x.encode() < y.encode() else 1
+    return 0
+
+
+def read_package_header(path):
+    """Return (manifest text, verified) for a package signed by its own embedded key."""
+    with open(path, "rb") as handle:
+        header = handle.read(108)
+        if len(header) != 108 or header[:8] != MAGIC:
+            raise BuildError("%s: not a .slpkg file" % path)
+        length = struct.unpack("<I", header[8:12])[0]
+        manifest = handle.read(length)
+    if len(manifest) != length or not ed25519.verify(header[12:44], header[:12] + manifest,
+                                                     header[44:108]):
+        raise BuildError("%s: bad signature" % path)
+    return manifest.decode("ascii")
+
+
+def build_index(secret_path, serial, out_path, directory):
+    import functools
+    seed = read_key(secret_path)
+    entries = []
+    for name in os.listdir(directory):
+        if not name.endswith(".slpkg") or len(name) < 7:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9._+-]{1,245}", name):
+            raise BuildError("%s: not a valid repository file name" % name)
+        path = os.path.join(directory, name)
+        manifest = read_package_header(path)
+        fields = {"depends": [], "conflicts": []}
+        for line in manifest.split("\n"):
+            for key in ("name", "version", "depends", "conflicts"):
+                if line.startswith(key + " = "):
+                    value = line[len(key) + 3:]
+                    if key in ("depends", "conflicts"):
+                        fields[key].append(value)
+                    else:
+                        fields[key] = value
+        with open(path, "rb") as handle:
+            data = handle.read()
+        entries.append((fields, name, len(data), hashlib.sha256(data).hexdigest()))
+
+    def order(x, y):
+        if x[0]["name"] != y[0]["name"]:
+            return -1 if x[0]["name"].encode() < y[0]["name"].encode() else 1
+        return version_compare(x[0]["version"], y[0]["version"])
+
+    entries.sort(key=functools.cmp_to_key(order))
+    lines = ["format = 1", "serial = %d" % serial]
+    for i, (fields, name, size, digest) in enumerate(entries):
+        if i and order(entries[i - 1], entries[i]) == 0:
+            raise BuildError("%s %s is in the directory twice" % (fields["name"],
+                                                                   fields["version"]))
+        lines.append("package = %s %s" % (fields["name"], fields["version"]))
+        lines.append("file = %s %d %s" % (name, size, digest))
+        lines += ["depends = " + d for d in fields["depends"]]
+        lines += ["conflicts = " + c for c in fields["conflicts"]]
+    text = ("\n".join(lines) + "\n").encode("ascii")
+    prefix = b"SLPIDX1\n" + struct.pack("<I", len(text))
+    with open(out_path + ".tmp", "wb") as out:
+        out.write(prefix + ed25519.public_key(seed) + ed25519.sign(seed, prefix + text) + text)
+    os.replace(out_path + ".tmp", out_path)
+
+
 def main(argv):
     try:
         if len(argv) == 8 and argv[1] == "build" and argv[2] == "-k" and argv[4] == "-o":
             build(argv[3], argv[5], argv[6], argv[7])
+            return 0
+        if (len(argv) == 9 and argv[1] == "index" and argv[2] == "-k" and argv[4] == "-s"
+                and argv[6] == "-o"):
+            build_index(argv[3], int(argv[5]), argv[7], argv[8])
             return 0
         if len(argv) == 3 and argv[1] == "public":
             print(ed25519.public_key(read_key(argv[2])).hex())

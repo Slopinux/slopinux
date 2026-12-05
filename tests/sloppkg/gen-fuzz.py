@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Generate the .slpkg reader fuzz corpus (Stage 8 #3, criterion 2).
 
-Usage: gen-fuzz.py OUT-DIR MANIFESTS PACKAGES SEED
+Usage: gen-fuzz.py OUT-DIR MANIFESTS PACKAGES INDEXES SEED
+
+INDEXES repository index texts (index-NNNNN, Stage 8 #5) are generated the same way.
 
 Writes OUT-DIR/keys/test.pub (the trusted test key), MANIFESTS raw manifests named
 manifest-NNNNN and PACKAGES whole packages named package-NNNNN.slpkg. The corpus is
@@ -97,6 +99,31 @@ def valid_package(rng):
     return ("\n".join(lines) + "\n").encode(), payload
 
 
+def valid_index(rng):
+    """A random valid repository index text (docs/SLOPPKG.md section 8)."""
+    lines = ["format = 1", "serial = %d" % rng.choice([0, 1, 7, 2 ** 63 - 1, 123456])]
+    packages = set()
+    for _ in range(rng.randrange(0, 8)):
+        packages.add((rand_name(rng), "%d.%d" % (rng.randrange(0, 20), rng.randrange(0, 20))))
+    import functools
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import slpkg
+
+    def order(x, y):
+        if x[0] != y[0]:
+            return -1 if x[0] < y[0] else 1
+        return slpkg.version_compare(x[1], y[1])
+
+    for name, version in sorted(packages, key=functools.cmp_to_key(order)):
+        lines.append("package = %s %s" % (name, version))
+        lines.append("file = %s-%s.slpkg %d %s" % (name, version, rng.randrange(0, 100000),
+                                                  hashlib.sha256(name.encode()).hexdigest()))
+        for key in ("depends", "conflicts"):
+            lines += ["%s = %s" % (key, v) for v in sorted({rand_relation(rng)
+                                                          for _ in range(rng.randrange(0, 3))})]
+    return ("\n".join(lines) + "\n").encode()
+
+
 def mutate(rng, data):
     data = bytearray(data)
     lines = data.split(b"\n")
@@ -183,10 +210,11 @@ def package_bytes(seed, manifest, payload, rng=None):
 
 
 def main(argv):
-    if len(argv) != 5:
+    if len(argv) != 6:
         print(__doc__, file=sys.stderr)
         return 2
-    out, manifests, packages, seed_value = argv[1], int(argv[2]), int(argv[3]), int(argv[4], 0)
+    out, manifests, packages, indexes = argv[1], int(argv[2]), int(argv[3]), int(argv[4])
+    seed_value = int(argv[5], 0)
     rng = random.Random(seed_value)
     os.makedirs(os.path.join(out, "keys"), exist_ok=True)
     os.chmod(out, 0o755)
@@ -219,8 +247,15 @@ def main(argv):
             data = package_bytes(key_seed, manifest, payload, rng)
         with open(os.path.join(out, "package-%05d.slpkg" % n), "wb") as handle:
             handle.write(data)
-    print("gen-fuzz: %d manifests (%d left valid), %d packages, seed %s" %
-          (manifests, valid, packages, argv[4]))
+    for n in range(indexes):
+        index = valid_index(rng)
+        if rng.random() < 0.67:
+            for _ in range(rng.randrange(1, 4)):
+                index = mutate(rng, index)
+        with open(os.path.join(out, "index-%05d" % n), "wb") as handle:
+            handle.write(index)
+    print("gen-fuzz: %d manifests (%d left valid), %d packages, %d indexes, seed %s" %
+          (manifests, valid, packages, indexes, argv[5]))
     return 0
 
 

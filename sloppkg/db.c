@@ -136,11 +136,21 @@ fail:
     return -1;
 }
 
+static void free_list(char **list, size_t n)
+{
+    size_t i;
+
+    for (i = 0; i < n; i++)
+        free(list[i]);
+    free(list);
+}
+
 static int load_created(struct sp_db *db, char *err)
 {
     struct sp_buf data = {0};
+    char **list;
     char *p;
-    size_t lines = 0;
+    size_t lines = 0, n = 0;
 
     if (sp_db_read_file(db->dbfd, "created-dirs", SP_MANIFEST_MAX * 8UL, &data, err) != 0) {
         if (errno == ENOENT)
@@ -155,38 +165,44 @@ static int load_created(struct sp_db *db, char *err)
     for (p = data.data; *p != '\0'; p++)
         if (*p == '\n')
             lines++;
-    db->created = calloc(lines + 1, sizeof *db->created);
-    if (db->created == NULL) {
+    list = calloc(lines + 1, sizeof *list);
+    if (list == NULL) {
         sp_buf_free(&data);
         sp_err(err, "out of memory");
         return -1;
     }
     p = data.data;
-    while (*p != '\0') {
+    while (*p != '\0' && n < lines) {
         char *nl = strchr(p, '\n');
-        size_t len = (size_t)(nl - p);
+        size_t len;
+        char *copy;
 
+        if (nl == NULL) /* cannot happen: the final newline was checked above */
+            break;
+        len = (size_t)(nl - p);
         *nl = '\0';
-        if (sp_path_problem(p, len) != NULL ||
-            (db->ncreated > 0 && strcmp(db->created[db->ncreated - 1], p) >= 0)) {
+        if (sp_path_problem(p, len) != NULL || (n > 0 && strcmp(list[n - 1], p) >= 0)) {
             sp_err(err, "database: created-dirs line %lu is invalid or out of order",
-                   (unsigned long)(db->ncreated + 1));
-            sp_buf_free(&data);
-            return -1;
+                   (unsigned long)(n + 1));
+            goto fail;
         }
-        db->created[db->ncreated] = malloc(len + 1);
-        if (db->created[db->ncreated] == NULL) {
-            sp_buf_free(&data);
+        copy = malloc(len + 1);
+        if (copy == NULL) {
             sp_err(err, "out of memory");
-            return -1;
+            goto fail;
         }
-        memcpy(db->created[db->ncreated], p, len);
-        db->created[db->ncreated][len] = '\0';
-        db->ncreated++;
+        memcpy(copy, p, len + 1);
+        list[n++] = copy;
         p = nl + 1;
     }
     sp_buf_free(&data);
+    db->created = list;
+    db->ncreated = n;
     return 0;
+fail:
+    sp_buf_free(&data);
+    free_list(list, n);
+    return -1;
 }
 
 static int check_dir(int fd, const char *what, char *err)
@@ -203,6 +219,7 @@ static int check_dir(int fd, const char *what, char *err)
 int sp_db_open(const char *root, int mode, struct sp_db *db, char *err)
 {
     memset(db, 0, sizeof *db);
+    db->root = root;
     db->dbfd = db->installedfd = db->lockfd = -1;
     db->rootfd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (db->rootfd < 0) {
@@ -231,6 +248,11 @@ int sp_db_open(const char *root, int mode, struct sp_db *db, char *err)
 
     if (mode == SP_DB_WRITE) {
         const char *what = NULL;
+        int cache = sp_tree_open_dir(db->dbfd, "cache", 1, err);
+
+        if (cache < 0)
+            goto fail;
+        (void)close(cache);
 
         db->lockfd = openat(db->dbfd, "lock",
                             O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
@@ -282,6 +304,23 @@ void sp_db_close(struct sp_db *db)
         (void)close(db->rootfd);
     memset(db, 0, sizeof *db);
     db->rootfd = db->dbfd = db->installedfd = db->lockfd = -1;
+}
+
+int sp_db_reload(struct sp_db *db, char *err)
+{
+    size_t i;
+
+    for (i = 0; i < db->npkgs; i++)
+        sp_manifest_free(&db->pkgs[i].manifest);
+    free(db->pkgs);
+    for (i = 0; i < db->ncreated; i++)
+        free(db->created[i]);
+    free(db->created);
+    db->pkgs = NULL;
+    db->npkgs = 0;
+    db->created = NULL;
+    db->ncreated = 0;
+    return load_installed(db, err) == 0 && load_created(db, err) == 0 ? 0 : -1;
 }
 
 const struct sp_installed *sp_db_find(const struct sp_db *db, const char *name)

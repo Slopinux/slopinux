@@ -1,6 +1,6 @@
 #!/bin/sh
-# Stage 8 #3, criterion 2: feed a generated corpus of manifests and whole packages to
-# the .slpkg reader in a UBSan-trap build (2 s per input, SLOPPKG_FUZZ_TIMEOUT overall).
+# Stage 8 #3 and #5: feed a generated corpus of manifests, whole packages and repository
+# indexes to the readers in a UBSan-trap build (2 s per input, SLOPPKG_FUZZ_TIMEOUT overall).
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -15,6 +15,7 @@ PYTHON=${PYTHON-python3}
 CORPUS=$BUILD/test/sloppkg-fuzz
 MANIFESTS=${SLOPPKG_FUZZ_MANIFESTS:-10000}
 PACKAGES=${SLOPPKG_FUZZ_PACKAGES:-500}
+INDEXES=${SLOPPKG_FUZZ_INDEXES:-2000}
 SEED=${SLOPPKG_FUZZ_SEED:-0x5108}
 TIMEOUT=${SLOPPKG_FUZZ_TIMEOUT:-90}
 REPORTS=$BUILD/reports
@@ -29,10 +30,10 @@ mkdir -p "$REPORTS" "$LOGS" "$BUILD/test" || exit 1
 : >"$log"
 
 # The corpus is generated once per seed and size (signing is slow in Python).
-stampfile="$CORPUS/.generated-$SEED-$MANIFESTS-$PACKAGES"
+stampfile="$CORPUS/.generated-$SEED-$MANIFESTS-$PACKAGES-$INDEXES"
 if [ ! -f "$stampfile" ]; then
     rm -rf "$CORPUS"
-    if ! $PYTHON -I tests/sloppkg/gen-fuzz.py "$CORPUS" "$MANIFESTS" "$PACKAGES" "$SEED" \
+    if ! $PYTHON -I tests/sloppkg/gen-fuzz.py "$CORPUS" "$MANIFESTS" "$PACKAGES" "$INDEXES" "$SEED" \
             >>"$log" 2>&1; then
         echo "sloppkg-fuzz: FAIL: corpus generation; log: $log" >&2
         result=FAIL
@@ -44,9 +45,9 @@ fi
 if [ "$result" = PASS ]; then
     start=$(date +%s)
     if (ulimit -c 0; cd "$BUILD/test" &&
-        timeout "$TIMEOUT" "$bin" "$CORPUS" "$MANIFESTS" "$PACKAGES") >>"$log" 2>&1; then
+        timeout "$TIMEOUT" "$bin" "$CORPUS" "$MANIFESTS" "$PACKAGES" "$INDEXES") >>"$log" 2>&1; then
         elapsed=$(( $(date +%s) - start ))
-        if ! grep -q "parsed $((MANIFESTS + PACKAGES)) inputs" "$log"; then
+        if ! grep -q "parsed $((MANIFESTS + PACKAGES + INDEXES)) inputs" "$log"; then
             echo "sloppkg-fuzz: FAIL: not every input was parsed; log: $log" >&2
             result=FAIL
         fi
@@ -61,7 +62,7 @@ fi
     echo "test: .slpkg reader fuzz (manifests and whole packages, UBSan-trap build)"
     echo "when: $stamp"
     echo "seed: $SEED"
-    echo "inputs: $MANIFESTS manifests, $PACKAGES packages"
+    echo "inputs: $MANIFESTS manifests, $PACKAGES packages, $INDEXES indexes"
     echo "limits: 2 s per input, ${TIMEOUT} s overall"
     grep 'sloppkg-parse-fuzz:' "$log" | sed 's/^/summary: /'
     echo "result: $result"

@@ -20,8 +20,11 @@ static void usage(void)
           "  verify FILE...\n"
           "  info FILE\n"
           "  vercmp VERSION VERSION\n"
-          "  install FILE...\n"
-          "  upgrade FILE...\n"
+          "  index -k SECRET -s SERIAL -o OUT DIR\n"
+          "  update\n"
+          "  available\n"
+          "  install FILE...|NAME...\n"
+          "  upgrade [FILE...|NAME...]\n"
           "  remove NAME...\n"
           "  recover\n"
           "  list\n"
@@ -139,6 +142,67 @@ static int cmd_build(int argc, char **argv)
     if (sp_build(secret, out, argv[i], argv[i + 1], err) != 0)
         return fail(err);
     return 0;
+}
+
+static int is_file_arg(const char *arg)
+{
+    size_t len = strlen(arg);
+
+    return strchr(arg, '/') != NULL || (len >= 6 && strcmp(arg + len - 6, ".slpkg") == 0);
+}
+
+static int load_repos(struct sp_repos *repos, char *err)
+{
+    char conf[SP_PATH_MAX + 64];
+
+    if (root_path(conf, sizeof conf, "/etc/slop/pkg/repos.conf") != 0) {
+        sp_err(err, "--root path too long");
+        return -1;
+    }
+    return sp_repos_load(conf, repos, err);
+}
+
+static int cmd_repo(const char *cmd, int argc, char **argv)
+{
+    static struct sp_repos repos;
+    struct sp_keyring ring;
+    struct sp_db db;
+    char err[SP_ERR_SIZE];
+    int i, files = 0, rc;
+    int upgrade = strcmp(cmd, "upgrade") == 0;
+
+    for (i = 0; i < argc; i++)
+        files += is_file_arg(argv[i]);
+    if (files != 0 && files != argc) {
+        fputs("sloppkg: give either package files or package names, not both\n", stderr);
+        return 2;
+    }
+    if (load_keys(&ring, err) != 0 || load_repos(&repos, err) != 0)
+        return fail(err);
+    if (sp_db_open(root, strcmp(cmd, "available") == 0 ? SP_DB_READ : SP_DB_WRITE, &db,
+                   err) != 0) {
+        sp_repos_free(&repos);
+        return fail(err);
+    }
+    if (strcmp(cmd, "update") == 0) {
+        rc = repos.count == 0 ? (sp_err(err, "no repositories in repos.conf"), -1)
+                              : sp_update(&db, &repos, &ring, err);
+    } else if (sp_repos_load_indexes(&db, &repos, &ring, err) != 0) {
+        rc = -1;
+    } else if (strcmp(cmd, "available") == 0) {
+        size_t a, k;
+
+        for (a = 0; a < repos.count; a++)
+            for (k = 0; k < repos.repos[a].index.npkgs; k++)
+                printf("%s %s %s\n", repos.repos[a].index.pkgs[k].name,
+                       repos.repos[a].index.pkgs[k].version, repos.repos[a].name);
+        rc = 0;
+    } else {
+        rc = sp_install_names(&db, &repos, &ring, argv, (size_t)argc, upgrade, err);
+    }
+    sp_db_close(&db);
+    sp_repos_free(&repos);
+    return rc == 0 ? 0 : fail(err);
 }
 
 static int cmd_change(const char *cmd, int argc, char **argv)
@@ -280,6 +344,30 @@ int main(int argc, char **argv)
         return cmd_verify(argc - i - 1, argv + i + 1);
     if (strcmp(argv[i], "info") == 0)
         return cmd_info(argc - i - 1, argv + i + 1);
+    if (strcmp(argv[i], "update") == 0 || strcmp(argv[i], "available") == 0) {
+        if (argc - i != 1) {
+            usage();
+            return 2;
+        }
+        return cmd_repo(argv[i], 0, argv + i + 1);
+    }
+    if ((strcmp(argv[i], "install") == 0 || strcmp(argv[i], "upgrade") == 0) &&
+        (argc - i == 1 ? strcmp(argv[i], "upgrade") == 0 : !is_file_arg(argv[i + 1])))
+        return cmd_repo(argv[i], argc - i - 1, argv + i + 1);
+    if (strcmp(argv[i], "index") == 0) {
+        unsigned long serial;
+
+        if (argc - i != 8 || strcmp(argv[i + 1], "-k") != 0 || strcmp(argv[i + 3], "-s") != 0 ||
+            strcmp(argv[i + 5], "-o") != 0 ||
+            sp_parse_decimal(argv[i + 4], strlen(argv[i + 4]), 9223372036854775807UL,
+                             &serial) != 0) {
+            usage();
+            return 2;
+        }
+        if (sp_index_build(argv[i + 2], serial, argv[i + 6], argv[i + 7], err) != 0)
+            return fail(err);
+        return 0;
+    }
     if (strcmp(argv[i], "install") == 0 || strcmp(argv[i], "upgrade") == 0 ||
         strcmp(argv[i], "remove") == 0 || strcmp(argv[i], "recover") == 0)
         return cmd_change(argv[i], argc - i - 1, argv + i + 1);

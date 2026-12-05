@@ -174,6 +174,7 @@ struct sp_installed {
 };
 
 struct sp_db {
+    const char *root;           /* the --root path, for paths handed to open() */
     int rootfd;
     int dbfd;                   /* var/lib/slop/pkg, or -1 when it does not exist */
     int installedfd;
@@ -190,6 +191,8 @@ struct sp_db {
 /* Open the root and database; for SP_DB_WRITE create it, lock it and recover. */
 int sp_db_open(const char *root, int mode, struct sp_db *db, char *err);
 void sp_db_close(struct sp_db *db);
+/* Re-read the installed packages and created-dirs, keeping the lock. */
+int sp_db_reload(struct sp_db *db, char *err);
 const struct sp_installed *sp_db_find(const struct sp_db *db, const char *name);
 /* The package (other than `skip`) that lists `path`, as a file when files_only. */
 const struct sp_installed *sp_db_owner(const struct sp_db *db, const char *path,
@@ -240,5 +243,74 @@ int sp_fsync_dir(int dirfd);
 int sp_install(struct sp_db *db, const char *path, const struct sp_keyring *ring,
                int upgrade, char *err);
 int sp_remove(struct sp_db *db, const char *name, char *err);
+
+/* ---- repo.c: repository indexes and repos.conf (docs/SLOPPKG.md §8) ---------------- */
+
+#define SP_INDEX_MAGIC "SLPIDX1\n"
+#define SP_INDEX_MAX (8UL * 1024UL * 1024UL)
+#define SP_INDEX_PACKAGES_MAX 65536UL
+#define SP_PACKAGE_FILE_MAX (SP_PAYLOAD_MAX + SP_MANIFEST_MAX + SP_HEADER_SIZE)
+#define SP_REPOS_MAX 32
+#define SP_REPO_NAME_MAX 32
+#define SP_URL_MAX 1024
+
+struct sp_index_pkg {
+    const char *name;
+    const char *version;
+    const char *filename;
+    unsigned long size;
+    unsigned char sha256[SLOP_SHA256_DIGEST_SIZE];
+    struct sp_relation *depends;
+    size_t ndepends;
+    struct sp_relation *conflicts;
+    size_t nconflicts;
+    size_t repo;                /* index into the repository list */
+};
+
+struct sp_index {
+    char *text;                 /* owned working copy, split by NULs */
+    unsigned long serial;
+    struct sp_index_pkg *pkgs;
+    size_t npkgs;
+    struct sp_relation *relations; /* storage for every package's relations */
+};
+
+struct sp_repo {
+    char name[SP_REPO_NAME_MAX + 1];
+    char url[SP_URL_MAX + 1];
+    struct sp_index index;
+    int loaded;
+};
+
+struct sp_repos {
+    struct sp_repo repos[SP_REPOS_MAX];
+    size_t count;
+};
+
+int sp_index_parse(const char *text, size_t len, struct sp_index *idx, char *err);
+void sp_index_free(struct sp_index *idx);
+/* Check the header, the trusted key and the signature of a signed index file image. */
+int sp_index_verify(const unsigned char *data, size_t len, const struct sp_keyring *ring,
+                    const char **text, size_t *text_len, char *err);
+int sp_index_build(const char *secret_path, unsigned long serial, const char *out_path,
+                   const char *dir, char *err);
+int sp_repos_load(const char *conf_path, struct sp_repos *repos, char *err);
+/* Load the stored index of every configured repository (missing ones stay unloaded). */
+int sp_repos_load_indexes(struct sp_db *db, struct sp_repos *repos,
+                          const struct sp_keyring *ring, char *err);
+void sp_repos_free(struct sp_repos *repos);
+int sp_update(struct sp_db *db, struct sp_repos *repos, const struct sp_keyring *ring,
+              char *err);
+
+/* ---- fetch.c: getting repository files --------------------------------------------- */
+
+/* Copy BASE-URL/NAME into `out`, at most `max` bytes. Returns the size or -1. */
+long sp_fetch(const char *base_url, const char *name, int out, unsigned long max,
+              char *err);
+
+/* ---- resolve.c: install and upgrade by name ------------------------------------------ */
+
+int sp_install_names(struct sp_db *db, struct sp_repos *repos, const struct sp_keyring *ring,
+                     char **names, size_t count, int upgrade, char *err);
 
 #endif
