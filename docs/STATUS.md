@@ -578,6 +578,15 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
     issues*); with the limits raised to 300 s in the guest's scratch copy both PASS
     (all four libc builds; 12,288 fuzz inputs). `analyze-test` needs `git`, and the
     guest's copy of the tree has no `.git`; it PASS in the container.
+  - Native x86_64 (GitHub runner, the CI workflow of D-085 started by hand on the
+    fork for commit `75c74c4`, this branch merged with `main`), run
+    https://github.com/diffiii/slopinux/actions/runs/47580304151: `make check` PASS
+    with no target failing, as an ordinary user, including `hostcaps-test` 164,
+    `slopnet-test` 155 (the six permission cases ran and got `EPERM`; the writer
+    cases PASS), `slopbox-test` 223, `resolv-host-test` 72, `libc-test` in all four
+    builds, `slopsh-fuzz` with all 12,288 inputs, `analyze` (185 C sources),
+    `analyze-test` and `repro-check`; `make run-tests` PASS, all nineteen QEMU
+    suites, both slopnet suites included.
 
 ## Known issues
 
