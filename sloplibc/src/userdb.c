@@ -423,6 +423,7 @@ struct passwd *slop_getpwnam_file(const char *path, const char *name)
     char *line;
     struct passwd found;
     int have = 0;
+    int saved_errno = errno;
 
     if (copy_lookup_name(name, lookup) != 0)
         return NULL;
@@ -453,7 +454,8 @@ struct passwd *slop_getpwnam_file(const char *path, const char *name)
         }
     }
     if (!have) {
-        errno = ENOENT;
+        /* POSIX: no entry is not an error; errno keeps the caller's value. */
+        errno = saved_errno;
         return NULL;
     }
     pw_entry = found;
@@ -466,6 +468,7 @@ struct passwd *slop_getpwuid_file(const char *path, uid_t uid)
     char *line;
     struct passwd found;
     int have = 0;
+    int saved_errno = errno;
 
     if (load_file(path, &passwd_data, &passwd_size, 0) != 0)
         return NULL;
@@ -490,7 +493,8 @@ struct passwd *slop_getpwuid_file(const char *path, uid_t uid)
         }
     }
     if (!have) {
-        errno = ENOENT;
+        /* POSIX: no entry is not an error; errno keeps the caller's value. */
+        errno = saved_errno;
         return NULL;
     }
     pw_entry = found;
@@ -504,6 +508,7 @@ struct group *slop_getgrnam_file(const char *path, const char *name)
     char *line;
     struct group found;
     int have = 0;
+    int saved_errno = errno;
 
     if (copy_lookup_name(name, lookup) != 0)
         return NULL;
@@ -540,7 +545,8 @@ struct group *slop_getgrnam_file(const char *path, const char *name)
         }
     }
     if (!have) {
-        errno = ENOENT;
+        /* POSIX: no entry is not an error; errno keeps the caller's value. */
+        errno = saved_errno;
         return NULL;
     }
     gr_entry = found;
@@ -554,6 +560,7 @@ struct group *slop_getgrgid_file(const char *path, gid_t gid)
     char *line;
     struct group found;
     int have = 0;
+    int saved_errno = errno;
 
     if (load_file(path, &group_data, &group_size, 0) != 0)
         return NULL;
@@ -584,7 +591,8 @@ struct group *slop_getgrgid_file(const char *path, gid_t gid)
         }
     }
     if (!have) {
-        errno = ENOENT;
+        /* POSIX: no entry is not an error; errno keeps the caller's value. */
+        errno = saved_errno;
         return NULL;
     }
     gr_entry = found;
@@ -675,6 +683,7 @@ struct spwd *slop_getspnam_file(const char *path, const char *name)
     char *line;
     struct spwd found;
     int have = 0;
+    int saved_errno = errno;
 
     if (copy_lookup_name(name, lookup) != 0)
         return NULL;
@@ -705,7 +714,8 @@ struct spwd *slop_getspnam_file(const char *path, const char *name)
         }
     }
     if (!have) {
-        errno = ENOENT;
+        /* POSIX: no entry is not an error; errno keeps the caller's value. */
+        errno = saved_errno;
         return NULL;
     }
     sp_entry = found;

@@ -12,6 +12,7 @@
  * uses /etc/shadow. Each database has its own static buffer, so a result is
  * invalidated by the next lookup in the same database, not by a lookup in another
  * one. A name may point into any of those buffers; the lookup copies it first.
+ * Not found is NULL with errno unchanged, as for the public lookups (D-NEW-C3).
  */
 struct passwd *slop_getpwnam_file(const char *path, const char *name);
 struct passwd *slop_getpwuid_file(const char *path, uid_t uid);
@@ -22,6 +23,7 @@ struct spwd *slop_getspnam_file(const char *path, const char *name);
 /*
  * Build the supplementary group list for `user` from `path`, always including
  * `base`. Returns the count, or -1 with errno set (ENOENT if the file is missing).
+ * A user in no group is not an error: the list is just `base`.
  * The list is bounded by `max`; exceeding it fails with E2BIG.
  */
 int slop_getgrouplist_file(const char *path, const char *user, gid_t base,

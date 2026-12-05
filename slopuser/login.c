@@ -90,14 +90,28 @@ static int read_user_name(char *name, size_t size)
     }
 }
 
+static char database_reason[200];
+
+/* A journal reason for a database that could not be read, as opposed to an account
+ * that does not exist. The console never sees it (D-048). */
+static const char *database_failure(const char *path, int error)
+{
+    (void)snprintf(database_reason, sizeof database_reason,
+                   "identity database error: %s: %s", path, strerror(error));
+    return database_reason;
+}
+
 /* Return 1 on success with the passwd entry copied to `account`, 0 on failure with a
- * journal reason in *reason, -1 when the identity database itself is unsafe. */
+ * journal reason in *reason, -1 when the identity database itself is unsafe or cannot
+ * be read. Every failure does the same dummy PBKDF2 work or a real verification, and
+ * the caller prints the same message after the same delay. */
 static int authenticate(const char *user, const char *password,
                         struct passwd *account, const char **reason)
 {
     struct passwd *pw;
     struct spwd *sp;
     int verified;
+    int error;
 
     if (!valid_name(user)) {
         auth_waste_time(password);
@@ -111,15 +125,29 @@ static int authenticate(const char *user, const char *password,
         *reason = "unsafe identity database";
         return -1;
     }
+    /* Not found leaves errno alone (POSIX, D-NEW-C3): clear it to tell an unknown
+     * user from an unreadable or malformed database. */
+    errno = 0;
     pw = getpwnam(user);
     if (pw == NULL) {
+        error = errno;
         auth_waste_time(password);
+        if (error != 0) {
+            *reason = database_failure(PASSWD_FILE, error);
+            return -1;
+        }
         *reason = "unknown user";
         return 0;
     }
+    errno = 0;
     sp = getspnam(user);
     if (sp == NULL) {
+        error = errno;
         auth_waste_time(password);
+        if (error != 0) {
+            *reason = database_failure(SHADOW_FILE, error);
+            return -1;
+        }
         *reason = "missing shadow entry";
         return 0;
     }
