@@ -146,7 +146,7 @@ int db_read(const char *path, struct text_file *file)
             close(fd);
             return -1;
         }
-#ifndef SLOPUSER_TEST
+#if !defined(SLOPUSER_TEST) && !defined(SLOPPASSWD_TEST)
         if (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
             st.st_nlink != 1) {
             errno = EPERM;
