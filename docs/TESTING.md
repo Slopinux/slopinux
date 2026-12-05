@@ -387,6 +387,25 @@ never end up in a runtime image, and the ELF audit enforces that.
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` (D-085) runs `make check` and `make run-tests` as two
+parallel jobs on every pull request and every push to `main`, on GitHub's x86_64
+Linux runners, in an Arch Linux container pinned to one Arch Linux Archive snapshot
+(the versions in DEPENDENCIES.md). The suites run as an ordinary user (a root job is
+proposed in #93), and `make run-tests` uses `TIMEOUT=120` until CI's QEMU uses KVM.
+Each run uploads
+`build/reports/` and `build/logs/` as an artifact named `check-reports` or
+`run-tests-reports`.
+
+- A green run is evidence for the commit it ran on, like a local run, and STATUS.md may
+  cite it by its run URL. Read the reports for SKIP lines before claiming a test ran.
+- A red run is a failing test (AGENTS.md §5): find the cause, do not re-run until it
+  passes. A failure that only happens in CI is still a failure; record it in STATUS.md
+  if it is not fixed in the same PR.
+- CI does not replace running the tests you touched before pushing (AGENTS.md §2); it
+  catches what you did not run and the merged result.
+
 ## Quality gates
 
 | To reach state | Required evidence |

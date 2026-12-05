@@ -61,6 +61,16 @@ Stage 9 was built and tested on an arm64 Mac, not on the host above.
 The image is defined by `scripts/dev-container/` on the `rust-rewrite` branch (D-047),
 not on `main`.
 
+### Continuous integration: GitHub Actions (D-085)
+
+| Name | Version | Purpose | Verified |
+|---|---|---|---|
+| GitHub-hosted runner | `ubuntu-24.04`, x86_64 | Runs the CI container; `/dev/kvm` is passed in | yes 2026-12-05 (run 47577471456, `/dev/kvm` present) |
+| `archlinux` container image | `base-20261129.0.632636` (Docker Hub) | Base of the CI build host | yes 2026-12-05 |
+| Arch Linux Archive | snapshot 2026/12/05 | The only package source in CI: the versions in the build-host table above, plus `linux-zen` 7.3.6-zen1-2 and `rustup` 1.29.3 | yes 2026-12-05 (snapshot databases, and `pacman -Q` in run 47577471456) |
+| rustup toolchain | 1.96.0, profile `minimal`, `clippy` | Rust in CI (D-065) | yes 2026-12-05 (`check-env` in run 47577471456) |
+| `actions/checkout`, `actions/cache`, `actions/upload-artifact` | v7, v6, v7 | Checkout, package and toolchain cache, report upload | yes 2026-12-05 |
+
 ## Test time
 
 | Name | Version | Purpose | Required | Verified |

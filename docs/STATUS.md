@@ -41,6 +41,23 @@ the user is root or holds the capability; the system's `/etc/resolv.conf` and
 `/etc/hosts` may belong to a service account; `slopnet` writes `resolv.conf` with an
 explicit mode and `fsync`; `slopresolv.h` documents the missing I/O time limit. Evidence
 is in the Stage 9 checklist.
+**CI (D-085):** `.github/workflows/ci.yml` runs `make check` and `make run-tests` on
+every PR and push to `main` in an Arch container pinned to the Arch Linux Archive
+snapshot 2026/12/05. First GitHub runner result, 2026-12-05, commit `587c721`, run
+https://github.com/diffiii/slopinux/actions/runs/47577471456 (on the fork: Actions
+does not run on `Slopinux/slopinux` yet, see Known issues): `make check` PASS in 9 min 39 s
+(the job 11 min 7 s, with 45 s of uncached package install), including `slopsh-fuzz`
+with all 12,288 inputs, `analyze` over 184 C sources and 6 crates, and the 51-run ELF
+audit self-test; `make run-tests TIMEOUT=300` PASS in 6 min 3 s (job 7 min 30 s), all
+nineteen QEMU suites on kernel 7.3.6-zen1-2-zen, TCG (the runner offers `/dev/kvm`,
+which `main`'s QEMU scripts do not use yet), no kernel panic. The only SKIPs are the
+ones an ordinary user gets locally: the `resolv-host-test` foreign-owner case (needs
+root) and the PID 1 pseudo-terminal checks inside `libc-test` in QEMU. Second run,
+commit `f69f714` (`TIMEOUT=120`, cached packages), run
+https://github.com/diffiii/slopinux/actions/runs/47578626963: both jobs PASS, `make
+check` 7 min 14 s (job 8 min 2 s), `make run-tests` 5 min 28 s (job 6 min 25 s), the
+slowest suite (UBSan console login) about 45 s from its start including the image
+build, so every boot stays well inside 120 s.
 **Builds:** `make check` PASS 2026-12-05 (environment, slophello, the libc test suite with
 the default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes now scanning every `*-ubsan` binary,
@@ -564,6 +581,12 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Known issues
 
+- **CI does not run upstream (2026-12-05, D-085):** GitHub Actions does not run on
+  `Slopinux/slopinux`: PR #92 got no workflow run and
+  no check suite at all, which happens when Actions is disabled for the repository or
+  organisation (the contributor account cannot read that setting). The workflow was
+  run on the fork instead (CI above). Only the owners can enable it.
+
 - **#66 review follow-ups (2026-12-05, D-059–D-061):** fixed: PBKDF2 key-state reuse,
   RFC 7914 vectors and `slop_wipe` (D-060); `passwd` closed-fd guard (D-059); shutdown
   during a start wait and `ready_timeout = 0` (D-061). Evidence: `make check` PASS,
@@ -774,6 +797,12 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    dir-fsync limits, and a full independent review before `passwd` is called
    production-ready (D-048, D-059).
 4. Record a kernel config once a project-built kernel is approved (D-010).
-5. Stage 9 follow-ups: confirm `make check` and `make run-tests` on a native x86_64
+5. CI (D-085): the owners enable GitHub Actions on `Slopinux/slopinux` (and approve
+   fork PR runs if asked), then can make the `make check` and `make run-tests` jobs
+   required checks for merging; both are repository settings only they can change.
+   Once #90's `scripts/qemu-accel.sh` is on `main` and a CI run shows `kvm`, remove
+   the `TIMEOUT=120` override from `ci.yml` so CI uses the 60 s default. A root
+   `make check` job: #93.
+6. Stage 9 follow-ups: confirm `make check` and `make run-tests` on a native x86_64
    host (D-070); port `scripts/dev-container/` to `main` so the emulated setup is
    reproducible; consider a network card for `make run`.

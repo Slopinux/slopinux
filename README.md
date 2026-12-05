@@ -78,6 +78,9 @@ The kernel image defaults to the build host's `/boot/vmlinuz-linux-zen` (D-010);
 it with `make run-tests KERNEL=/path/to/vmlinuz`. Each QEMU report records the kernel
 version that booted.
 
+Every pull request and every push to `main` runs `make check` and `make run-tests` on
+GitHub Actions (`.github/workflows/ci.yml`, D-085).
+
 ## Components
 
 | Component | Role |

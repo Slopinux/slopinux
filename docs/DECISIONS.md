@@ -2953,3 +2953,73 @@ one and mark the old one `Superseded by D-NNN`.
   The window between creating and renaming the temporary file cannot be observed
   from a QEMU guest script; the host suite covers it by killing the writer at its
   first write (file-size limit 0) and checking the mode of the file it leaves.
+
+## D-085 — Continuous integration on GitHub Actions
+
+- **Date:** 2026-12-05 · **Status:** implemented; passes on a GitHub runner (the fork,
+  see Evidence). (D-075 to D-084 are taken by the open PRs #90 and #91.)
+- **Problem:** a full `make check` and `make run-tests` takes 50 to 75 minutes on the
+  arm64 Mac (D-070), where every host suite runs in an emulated test VM, and only an
+  agent with the right machine can run them at all. PRs were merged on the evidence of
+  whoever ran the tests last, and nothing re-ran them on the merged result.
+- **Options considered:**
+  - Run on the Ubuntu runner directly (apt packages). Rejected: Ubuntu 24.04 has an
+    older GCC (warnings and `-fanalyzer` findings differ under `-Werror`), no
+    `linux-zen` kernel or modules, and a kernel image only root can read.
+  - An `archlinux:latest` container. Rejected: a rolling distribution makes the
+    toolchain change under the tests, so a CI failure could come from Arch, not the
+    change.
+  - Build and publish our own CI image. Rejected for now: it needs a registry, write
+    permissions and a rebuild process, for a saving of about two minutes per run.
+  - An Arch Linux container pinned to one Arch Linux Archive snapshot. Chosen.
+- **Choices:**
+  - `.github/workflows/ci.yml` runs on every pull request, every push to `main` and on
+    demand. Two parallel jobs on `ubuntu-24.04` (x86_64): `make check` and `make
+    run-tests`, each after `make -j all`. A newer push to the same PR cancels the older
+    run.
+  - The container is `archlinux:base` with a fixed image tag; pacman's only server is
+    the Arch Linux Archive snapshot `ARCH_SNAPSHOT` (2026/12/05), and `pacman -Suu`
+    brings every package to that snapshot's version: GCC 16.2.1, binutils 2.47, Python
+    3.14.10, QEMU 11.1.4 and `linux-zen` 7.3.6-zen1-2, the versions in DEPENDENCIES.md.
+    The downloaded packages are cached per snapshot, so the archive is only used when
+    the snapshot changes. Rust is rustup's toolchain at the Makefile's `RUST_VERSION`
+    (1.96.0, the version `make check-env` requires) with Clippy (D-065), read from the
+    Makefile so the two cannot drift apart, and called through its toolchain
+    directory, not the rustup proxy.
+  - `/boot/vmlinuz-linux-zen` (D-010's default) is installed by the kernel package's
+    mkinitcpio hook, so the commands are the ones in the docs, with no `KERNEL=`.
+  - The suites run as an ordinary user (`slop`), as on a developer host, so the
+    non-root checks run and root-only checks report SKIP as they do locally. A
+    separate job as root is proposed in #93.
+  - `make run-tests` gets `TIMEOUT=120` (local default 60 s) while QEMU runs under
+    TCG: some leeway for the software emulator without letting a suite get several
+    times slower unnoticed. The override is removed once KVM is used.
+  - `/dev/kvm` is passed into the container and made usable by that user; QEMU uses it
+    once PR #90's `scripts/qemu-accel.sh` (its D-081) is on `main`, and TCG until then.
+    The device is required: on a runner without it the container does not start
+    (GitHub's standard Linux runners have it).
+  - `build/reports/` and `build/logs/` are uploaded as an artifact of every run, kept
+    14 days, so a failure can be read without re-running it.
+  - The token is read-only and `actions/checkout` keeps no credentials.
+- **Why:** native x86_64 runs every host suite directly, with no test VM; GitHub's
+  runners cost nothing for a public repository; a pinned snapshot keeps results
+  comparable with DEPENDENCIES.md; and every PR gets the same evidence, produced the
+  same way, before an owner merges it.
+- **Consequences:**
+  - A CI pass is evidence for AGENTS.md §5 only for the commit it ran on, and only
+    for what it ran: SKIP lines in its reports stay SKIPs.
+  - Changing a tool version is a change to `ARCH_SNAPSHOT` (or the Makefile's
+    `RUST_VERSION`) plus DEPENDENCIES.md, made in its own PR, so a toolchain change is
+    tested by itself.
+  - Making the two jobs required checks for merging is a repository setting only the
+    owners can change; until they do, CI informs and does not block.
+  - The ELF audit, the dependency rule and everything else stay unchanged: CI is a
+    build-time tool and nothing from it enters an image.
+- **Evidence (2026-12-05):** run https://github.com/diffiii/slopinux/actions/runs/47577471456
+  on commit `587c721`, from a draft PR inside the fork because Actions does not run on
+  `Slopinux/slopinux` yet. `make check` took 9 min 39 s and `make run-tests` 6 min 3 s
+  (TCG); each job took 11 min 7 s and 7 min 30 s from start to end, and the two run at
+  the same time. Uncached provisioning took 45 s plus 6 s for Rust. A PR's caches are
+  only visible to that PR, so pushes to `main` seed the shared cache. The second run (commit
+  `f69f714`, `TIMEOUT=120`, run 47578626963) restored both caches: provisioning 15 s,
+  `make check` 7 min 14 s, `make run-tests` 5 min 28 s, slowest suite about 45 s.
