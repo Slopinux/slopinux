@@ -23,7 +23,7 @@ builds), the slopuser/account, hash/lock and scratch-root `passwd` suites, the 5
 login initramfs check, and the Slopsh lexer/parser corpus (12,288 inputs, 12,122
 distinct, no crash, trap or timeout)). Reports are under `build/reports/`.
 **Boots:** `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz TIMEOUT=180`
-PASS 2026-12-05 — all eleven QEMU suites: slophello, libc-test, libc-test-ubsan, the
+PASS 2026-12-05 — all twelve QEMU suites: slophello, libc-test, libc-test-ubsan, the
 five slopinit images (normal poweroff, `slopctl reboot`, SIGTERM poweroff, SIGINT
 reboot, no journal daemon), the interactive Slopsh image (49 checks), the console-login
 image (35 checks), the Stage 6 #1 ext4 disk probe, and the new Stage 6 #9 two-boot root
@@ -70,7 +70,7 @@ removed (D-051).
 and duplicate accounts, invalid names and the group-without-user rule); `make
 slopinit-initramfs-test` PASS 2026-12-05 (104 checks include mode 0644 `/etc/passwd` and
 `/etc/group`, the fixed test accounts and the mode 0600 root-only fixture); `make
-run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` PASS 2026-12-05 — all eleven
+run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` PASS 2026-12-05 — all twelve
 suites, including `run-test-slopinit`, whose service runs as uid 1000 with gid 1002 and
 supplementary group 1001, gets `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry,
 cannot read the root-only file or regain root, and whose missing-user, missing-group and
@@ -89,7 +89,7 @@ Slopbox 208 checks, Slopsh 160 tests, `sloplog-test` 47 checks (including a seco
 ingest writer, `/dev/log` credentials, rate limiting and persistence), the 55-check
 login archive, and `repro-check` comparing ten initramfs archives plus both Stage 6 disk
 images. `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz` PASS
-2026-12-05: all eleven QEMU suites, including the 35-check console-login suite
+2026-12-05: all twelve QEMU suites, including the 35-check console-login suite
 (unknown/wrong/locked logins, 2-second delay, no password echo, environment,
 passwd-backed `id`/`whoami`, `pwd`, terminal, setuid `passwd` cross-user and
 old-password refusals, password change, logout, root login, failure journal and clean

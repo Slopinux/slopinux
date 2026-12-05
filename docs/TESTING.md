@@ -231,10 +231,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `sloplog -u userdemo`, and powers off. It requires QEMU exit 0 and no `Kernel panic`
   on both boots; the report records the base image SHA-256, checks, failures and both
   serial logs (D-054).
-- `make run-tests` — runs every QEMU suite (the eleven above: `run-test`,
+- `make run-tests` — runs every QEMU suite (the twelve above: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-login`, `run-test-stage6-disk` and `run-test-stage6-system`); it fails if any
-  suite fails. The 2026-12-05 run passed all eleven.
+  suite fails. The 2026-12-05 run passed all twelve.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.
