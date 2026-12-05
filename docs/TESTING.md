@@ -65,7 +65,7 @@ dependency order),
   default/UBSan builds in QEMU. The userdb fuzz suite (#2c) is implemented in
   2026-12-04; a shared-config parser fuzz suite and a journal-record fuzz suite follow. The
   PBKDF2/SHA-256/HMAC code from Stage 6 #5a is checked against NIST CAVP SHA-256 vectors
-  (the FIPS 180-4 algorithm), RFC 4231 and NIST CAVP PBKDF2-HMAC-SHA256 vectors before
+  (the FIPS 180-4 algorithm), RFC 4231 and RFC 6070-derived PBKDF2-HMAC-SHA256 reference vectors (#5a implemented 2026-12-04) before
   login uses it. `make run-test-stage6-disk` (#1) is implemented 2026-12-04 and runs in
   `make run-tests`; `make run-test-stage6-system` is the planned two-boot integration
   suite (two users, per-user service, persistent journal, `id`/`whoami`) and joins
@@ -105,6 +105,11 @@ dependency order),
   with `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` and
   instrumented sloplibc. `make slopsh-test-ubsan` reruns the whole host suite
   against those binaries (part of `make check`).
+- `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
+  PBKDF2-HMAC-SHA256 vectors (FIPS 180-4/NIST CAVP, RFC 4231, PBKDF2 c=1/2/4096), the
+  embedded-NUL and error paths, `getrandom` and constant-time comparison, in the normal
+  and UBSan-trap builds; both binaries pass the ELF audit. Report in
+  `build/reports/slopcrypto-*.txt` (D-045).
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated
