@@ -2644,3 +2644,41 @@ one and mark the old one `Superseded by D-NNN`.
     needs neither tool.
 - **Consequences:** like the rest of slopcrypto, it has had no independent review and
   is never described as secure or production-ready (AGENTS.md §8a).
+
+## D-067 — SPAM's formats, version order and constraints; `bcmp` in sloplibc
+
+- **Date:** 2026-12-05 · **Status:** accepted (agent, within D-064; open to the owners'
+  review in the Stage 8 #3 PR).
+- **Problem:** D-064 chose a TOML subset and JSON and the specification asks for
+  SemVer comparison "when packages follow SemVer", but neither says which subset,
+  how non-SemVer versions order, or what `xyz@1.2` and dependency constraints mean.
+  Separately, the first Rust code that compares slices failed to link: rustc emits
+  calls to `bcmp`, which sloplibc did not have.
+- **Choices** (full rules in SPAM.md, "Formats and versions"):
+  - TOML subset: strings, 64-bit integers, booleans, arrays, inline tables, tables,
+    arrays of tables, dotted keys. Floats, dates and times, multi-line strings and
+    non-decimal integers are rejected as unsupported: nothing SPAM reads needs them,
+    and an error is better than a guess. Every redefinition is an error.
+  - JSON: RFC 8259 with duplicate keys rejected (two readers could otherwise see
+    different values), numbers kept as text (sizes are 64-bit integers; no rounding
+    through floating point), and sorted keys on output so the same metadata always
+    gives the same bytes to sign.
+  - Versions: SemVer 2.0.0 precedence for SemVer versions; the Debian/RPM convention
+    for the rest (letters after a number sort later, `~` starts a pre-release), with
+    both kinds placed in one element order so the order stays total and transitive
+    across them. The first draft let letters sort before the end of a version, which
+    put `9.6p1` before `9.6` and was inconsistent with SemVer's pre-release rule; the
+    unit and fuzz tests now check sequences of both kinds.
+  - Constraints: a bare version is a prefix (`1.2` = the 1.2 series, what the
+    specification's `xyz@1.2` needs); `=` is exact; `>`, `>=`, `<`, `<=`; `^` and `~`
+    for SemVer as in common package managers. Pre-releases match only constraints that
+    name a pre-release of the same MAJOR.MINOR.PATCH.
+  - Limits on hostile input: JSON depth 64, TOML depth and key parts 32, versions and
+    constraints 128 characters, 16 comparators.
+  - `bcmp` is added to C sloplibc (`string.c`) with a libc-test case. It is a compiler
+    helper like `memcpy`: the audit's check 7 already requires it to come from
+    `build/`, and `compiler_builtins` must not supply it.
+- **Consequences:** a recipe that needs a float or a date cannot be written in
+  `package.toml` until the subset grows (a new decision). Generic versions do not
+  take `^` or `~`.
+

@@ -16,7 +16,8 @@ decision that the owners accepted. Change the specification only on the owners' 
 
 ## Implementation notes
 
-**State:** PLANNED. No SPAM code exists yet (see `docs/STATUS.md`).
+**State:** work items #1–#3 done: the Rust build, SHA-512 and Ed25519, and the parsers
+(`spam/src/`); no `spam` command yet (see `docs/STATUS.md`).
 
 ### Fixed by decisions
 
@@ -76,6 +77,72 @@ item 12 adds history and rollback; it does not make an unsafe database safe late
 Items 13 and 14 are the last of the stage. The compiler is original Slopinux code
 (D-064), so the dependency rule (AGENTS.md §3) stays as it is; its scope (language
 subset, assembler, linker) is agreed with the owners before item 14 starts.
+
+
+### Formats and versions (Stage 8 #3)
+
+Implemented in `spam/src/` (`toml.rs`, `json.rs`, `version.rs`) and tested by
+`spam-unit` (hand-made cases) and `spam-fuzz` (generated inputs). D-067 records the
+choices below.
+
+**TOML subset** (for `package.toml`, recipes and configuration). A document is UTF-8
+text with LF or CRLF line endings. Supported:
+
+- comments (`#` to the end of the line), blank lines;
+- `key = value`, one per line; keys are bare (`A-Z a-z 0-9 _ -`), basic-quoted or
+  literal-quoted, and may be dotted (`a.b = 1`, spaces allowed around the dots);
+- `[table]` and `[[array.of.tables]]` headers, including sub-tables of the last
+  element of an array of tables;
+- basic strings (`"..."`, escapes `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`,
+  Unicode scalar values only) and literal strings (`'...'`), each on one line;
+- decimal integers in 64 bits: optional sign, no leading zero, `_` only between digits;
+- `true` and `false`;
+- arrays (`[1, 2]`, over several lines, comments inside, trailing comma allowed);
+- inline tables on one line (`{ a = 1, b = "x" }`) with simple keys, no trailing
+  comma.
+
+Reported as unsupported, never guessed: floating-point numbers (including `inf` and
+`nan`), dates and times, multi-line strings, hexadecimal, octal and binary integers,
+dotted keys inside inline tables. Every redefinition is an error: a key twice, a table
+header twice, a header for a table made by dotted keys or inline, an array of tables
+after a table of the same name or the reverse, and dotted keys reaching into a table
+defined by a header. Arrays and inline tables nest at most 32 deep and a key has at
+most 32 parts. Errors give the line and the column (in characters).
+
+**JSON** (generated metadata and `--json` output) follows RFC 8259, with these rules:
+the input must be UTF-8; nesting is at most 64 deep; duplicate object keys are an
+error; `\u` escapes must be scalar values (surrogates only as pairs); numbers keep
+their exact text and convert to 64-bit integers without rounding. Output is
+deterministic: object keys are sorted, compact output has no whitespace, pretty
+output indents by two spaces and ends with a newline.
+
+**Versions.** A version is at most 128 characters of ASCII letters, digits and
+`. - + _ ~`, starts with a letter or digit and has no empty part. A version that is
+valid Semantic Versioning 2.0.0 orders by SemVer precedence (build metadata ignored).
+Any other version is *generic* and orders by the Debian/RPM convention: it is split at
+`.`, `-`, `+` and `_` and between digits and letters; numbers compare numerically,
+letters bytewise, and `~` starts a pre-release, so
+`1.0~rc1 < 1.0 < 1.0a < 1.0.1` and `9.6 < 9.6p1 < 9.7`. Both kinds are placed in one
+order (a SemVer pre-release counts as `~` plus its identifiers), so SemVer and generic
+versions of a package can be compared and sorted consistently. Versions with equal
+precedence but different text (`1.0.0+a`, `1.0.0+b`; `1.01`, `1.1`) are different
+versions, ordered by their text.
+
+**Constraints** (`spam install xyz@1.2`, dependencies): `*`, or comparators joined
+by `,` that must all hold:
+
+| Form | Meaning |
+|---|---|
+| `1`, `1.2`, `1.2.3`, `9.6` | prefix: versions whose leading parts are these (`1.2` is the 1.2 series; for a generic version, its leading segments) |
+| `=V` (or `==V`) | exactly V (by precedence; build metadata ignored) |
+| `>V`, `>=V`, `<V`, `<=V` | by the order above; a SemVer prefix compares only the parts it gives (`>1.2` means after the whole 1.2 series) |
+| `^V` | SemVer only: `>=V` and below the next breaking version (`^1.2.3` < 2.0.0, `^0.2.3` < 0.3.0, `^0.0.3` < 0.0.4) |
+| `~V` | SemVer only: `>=V` and below the next minor (`~1.2.3` < 1.3.0) or, for `~1`, the next major |
+
+A SemVer pre-release matches only a constraint that names a pre-release of the same
+MAJOR.MINOR.PATCH (`>=1.0.0-rc.1` matches `1.0.0-rc.2` but not `1.1.0-rc.1`), so
+`spam install xyz` never picks a pre-release by accident. A constraint has at most 16
+comparators and 128 characters.
 
 ## Specification
 
