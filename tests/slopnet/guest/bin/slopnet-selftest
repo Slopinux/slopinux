@@ -216,6 +216,67 @@ else
     cat /tmp/usercheck.log
 fi
 
+# A resolv.conf that another account owns (issue #85, D-084). On other distributions
+# root points /etc/resolv.conf at a file a resolver service writes under its own
+# account; here slopfail (uid 1001) stands for that account. The system's file is
+# read whoever owns it, a file named with -c only if root or the caller owns it, and
+# neither if group or others can write it. The `stubcheck` unit (slopnet-stubcheck)
+# repeats the lookups as sloptest.
+printf 'nameserver 10.0.2.2\noptions timeout:2 attempts:2\n' >/tmp/stub-resolv.conf
+expect 0 "give the stub resolv.conf to another account" chown 1001:1100 /tmp/stub-resolv.conf
+expect 1 "root is refused a named resolv.conf owned by another account" \
+    slopnet lookup -c /tmp/stub-resolv.conf -p "$dnsport" a.test
+if grep -F -q 'Permission denied' /tmp/err; then
+    pass "the refusal is EACCES"
+else
+    fail "the refusal is EACCES"
+    cat /tmp/err
+fi
+expect 0 "set /etc/resolv.conf aside" mv /etc/resolv.conf /etc/resolv.conf.saved
+expect 0 "point /etc/resolv.conf at the stub" ln -s /tmp/stub-resolv.conf /etc/resolv.conf
+has "root resolves through a system resolv.conf owned by another account" \
+    "a.test inet 192.0.2.1" slopnet lookup -p "$dnsport" a.test
+slopnet check >/tmp/out 2>/tmp/err
+case $(cat /tmp/out) in
+    *" nameservers=1 result=ok") pass "slopnet check reads the system resolv.conf" ;;
+    *) fail "slopnet check reads the system resolv.conf"; cat /tmp/out /tmp/err ;;
+esac
+expect 0 "start the owner check as sloptest" slopctl enable --now stubcheck
+waited=0
+while [ "$waited" -lt 60 ] && [ ! -e /tmp/stubcheck.done ]; do
+    slopbox sleep 1
+    waited=$((waited + 1))
+done
+if [ -e /tmp/stubcheck.done ]; then
+    while read -r line; do
+        case $line in
+            "PASS: "*) pass "${line#PASS: }" ;;
+            "FAIL: "*) fail "${line#FAIL: }" ;;
+            failures=*) ;;
+            *) printf 'slopnet-stubcheck: %s\n' "$line" ;;
+        esac
+    done </tmp/stubcheck.log
+    if grep -F -q "PASS: the owner check runs as uid 1000" /tmp/stubcheck.log; then
+        pass "the owner check ran as uid 1000"
+    else
+        fail "the owner check ran as uid 1000"
+    fi
+else
+    fail "the owner check as sloptest finished within 60 s"
+    cat /tmp/stubcheck.log
+fi
+expect 0 "make the stub group-writable" chmod 664 /tmp/stub-resolv.conf
+expect 1 "a group-writable system resolv.conf is refused" slopnet lookup -p "$dnsport" a.test
+if grep -F -q 'Permission denied' /tmp/err; then
+    pass "that refusal is EACCES too"
+else
+    fail "that refusal is EACCES too"
+    cat /tmp/err
+fi
+expect 0 "remove the link to the stub" rm /etc/resolv.conf
+expect 0 "put /etc/resolv.conf back" mv /etc/resolv.conf.saved /etc/resolv.conf
+has "resolv.conf lists the nameserver again" "nameserver 10.0.2.3" cat /etc/resolv.conf
+
 # Route, address and link changes (static image only).
 if [ "$mode" = static ]; then
     # Changing routes and addresses.
@@ -253,6 +314,27 @@ if [ "$mode" = static ]; then
         "inet default via=10.0.2.2 dev=eth0 proto=static scope=global" slopnet route
     expect 0 "slopnet up a third time changes nothing and succeeds" slopnet up
     has "TCP to the host after the restart" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
+
+    # /etc/resolv.conf is written root-owned with mode 0644 whatever the umask, and
+    # no temporary file stays behind (issue #86; the host suite tests the writer on a
+    # scratch file, including the mode of the temporary file itself).
+    for mask in 000 077; do
+        expect 0 "remove /etc/resolv.conf before slopnet up under umask $mask" \
+            rm /etc/resolv.conf
+        (umask "$mask"; slopnet up) >/tmp/out 2>/tmp/err
+        status=$?
+        slopbox stat /etc/resolv.conf >/tmp/out 2>>/tmp/err
+        if [ "$status" -eq 0 ] && grep -F -q 'Mode: (0644) -rw-r--r--' /tmp/out && \
+                grep -F -q 'Uid: 0 Gid: 0' /tmp/out && [ ! -e /etc/resolv.conf.slopnet ]; then
+            pass "slopnet up under umask $mask writes resolv.conf root-owned, mode 0644"
+        else
+            fail "slopnet up under umask $mask writes resolv.conf root-owned, mode 0644"
+            cat /tmp/out /tmp/err
+            ls -l /etc
+        fi
+        has "resolv.conf written under umask $mask lists the nameserver" \
+            "nameserver 10.0.2.3" cat /etc/resolv.conf
+    done
 fi
 
 if [ "$failures" -eq 0 ]; then

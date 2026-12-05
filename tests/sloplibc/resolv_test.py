@@ -223,7 +223,9 @@ def lookup_cases(server, tmp):
 
 
 def file_cases(server, tmp):
-    """Hosts and resolv.conf files a caller must not trust are refused (D-074)."""
+    """Hosts and resolv.conf files a caller must not trust are refused (D-074). Every
+    file here is named by the caller; the system's own /etc files, which may have any
+    owner (D-084), are tested in QEMU, where the suite may replace them."""
     port = str(server.port)
     good = write_conf(tmp, "good.conf", "nameserver 127.0.0.1\noptions timeout:1\n")
     empty = write_conf(tmp, "empty-hosts", "")
@@ -266,11 +268,11 @@ def file_cases(server, tmp):
         foreign = write_conf(tmp, "foreign.conf", "nameserver 127.0.0.1\n")
         os.chown(foreign, 65534, 65534)
         code, out, err, _ = lookup(empty, foreign)
-        check("running as root, a resolv.conf owned by another user is refused",
+        check("running as root, a named resolv.conf owned by another user is refused",
               code == 1 and "Permission denied" in err, f"{code} {err!r}")
     else:
-        skip("the foreign-owner check needs root to create the file (the QEMU suite runs "
-             "lookups as root and as an ordinary user)")
+        skip("the foreign-owner check needs root to create the file (the QEMU suite "
+             "checks named and system files of another owner, as root and as a user)")
 
 
 class OneShotServer:

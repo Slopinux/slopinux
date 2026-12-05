@@ -11,6 +11,7 @@ case "$BUILD" in
     *) BUILD="$root/$BUILD" ;;
 esac
 BOX=${BOX:-$BUILD/bin/slopbox}
+PYTHON=${PYTHON:-python3}
 WORK=$BUILD/test/slopbox
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
@@ -549,13 +550,15 @@ check_status "umount unknown option" 2 "$BOX" umount -x /
 check_status "dmesg extra argument" 2 "$BOX" dmesg extra
 check_status "dmesg unknown option" 2 "$BOX" dmesg -x
 
-# insmod: usage and file errors everywhere; the permission check only when not root,
-# so the host kernel is never asked to load anything (D-071). QEMU loads a real module.
+# insmod: usage and file errors everywhere; the permission check only where the kernel
+# refuses it (not root and no CAP_SYS_MODULE, scripts/tests/hostcaps.py), so the host
+# kernel is never asked to load anything (D-071, issue #84). QEMU loads a real module.
 check_status "insmod without a file" 2 "$BOX" insmod
 check_status "insmod of a missing file" 1 "$BOX" insmod "$WORK/no-such-module.ko"
 long_param=$(printf '%01100d' 0)
 check_status "insmod with over-long parameters" 2 "$BOX" insmod /dev/null "$long_param"
-if [ "$(id -u)" -ne 0 ]; then
+# Any status but 0 (privileged, or the guard itself could not run) skips the case.
+if privilege=$("$PYTHON" "$root/scripts/tests/hostcaps.py" sys_module 2>>"$log"); then
     printf 'not a module\n' > "$WORK/fake.ko"
     check_status "insmod without privilege" 1 "$BOX" insmod "$WORK/fake.ko"
     if "$BOX" insmod "$WORK/fake.ko" 2>&1 | grep -q "Operation not permitted"; then
@@ -563,6 +566,10 @@ if [ "$(id -u)" -ne 0 ]; then
     else
         fail "insmod without privilege reports EPERM"
     fi
+else
+    skipped="insmod without privilege (${privilege:-the privilege check did not run})"
+    echo "slopbox-test: SKIP: $skipped; the host kernel is never asked to load a module"
+    echo "SKIP: $skipped" >>"$log"
 fi
 
 # sleep: whole seconds only.

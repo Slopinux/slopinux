@@ -6,8 +6,8 @@
  * sloplibc), with a fixed buffer. A line longer than LINES_MAX bytes is skipped whole
  * (and counted), so a hostile or broken file cannot make the reader allocate or
  * overrun. The file must be safe to trust for any caller, root or not: a regular file
- * of at most LINES_FILE_MAX bytes, owned by root or the effective user and not
- * writable by group or others (slopresolv.h).
+ * of at most LINES_FILE_MAX bytes, not writable by group or others, and with an owner
+ * the caller can trust (slopresolv.h, D-084).
  */
 
 #include <stddef.h>
@@ -25,10 +25,19 @@ struct lines {
     char buf[LINES_MAX + 1];
 };
 
+/* Whose file slop_lines_open() accepts. */
+enum lines_owner {
+    /* A file the caller named: root or the effective user must own it. */
+    LINES_OWNER_CALLER,
+    /* The system's own file under /etc: only root can put a file or a symlink there,
+     * so root has chosen its owner, e.g. the account of a resolver service. */
+    LINES_OWNER_SYSTEM,
+};
+
 /* 0 or a negative errno: -ENOENT for a missing file, -EINVAL if it is not a regular
  * file, -EFBIG if it is too large, -EACCES for a wrong owner or mode. The file is
  * opened read-only, close-on-exec and without blocking. */
-int slop_lines_open(struct lines *l, const char *path);
+int slop_lines_open(struct lines *l, const char *path, enum lines_owner owner);
 /* The next line without its newline, NUL-terminated in l->buf: 1, 0 at the end, or a
  * negative errno. The line stays valid until the next call. A NUL byte ends a line. */
 int slop_lines_next(struct lines *l, char **line);

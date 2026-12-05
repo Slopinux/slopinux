@@ -28,7 +28,7 @@
 
 #define UP_USAGE "up [-n] [-d DIR]"
 #define CONFIG_DIR "/etc/slop/slopnet"
-#define RESOLV_CONF "/etc/resolv.conf"
+#define RESOLV_CONF NET_RESOLV_CONF
 #define MAX_IFACES 8
 #define MAX_ADDRS 8
 #define MAX_NAMESERVERS 3
@@ -289,31 +289,6 @@ static void print_plan(const struct net_conf *conf)
     }
     for (int i = 0; i < conf->nns; i++)
         (void)printf("nameserver %s\n", net_addr_text(&conf->ns[i], text));
-}
-
-int net_write_resolv(const struct slop_addr *ns, int count)
-{
-    char tmp[] = RESOLV_CONF ".slopnet";
-    char text[INET6_ADDRSTRLEN];
-    FILE *f;
-    int ok = 1;
-
-    (void)unlink(tmp);
-    f = fopen(tmp, "wx");
-    if (f == NULL)
-        return -errno;
-    ok &= fputs("# Written by slopnet\n", f) >= 0;
-    for (int i = 0; i < count; i++)
-        ok &= fprintf(f, "nameserver %s\n", net_addr_text(&ns[i], text)) > 0;
-    if (fclose(f) != 0)
-        ok = 0;
-    if (!ok || chmod(tmp, 0644) < 0 || rename(tmp, RESOLV_CONF) < 0) {
-        int saved = errno != 0 ? errno : EIO;
-
-        (void)unlink(tmp);
-        return -saved;
-    }
-    return 0;
 }
 
 static int step_failed(int ret, const char *what, const char *name)

@@ -14,10 +14,14 @@
  * is supplied by the caller, and nothing is allocated. They do not read environment
  * variables, so a caller running with privileges cannot be steered through them.
  *
- * The hosts and resolv.conf files must be regular files no larger than 64 KiB, owned
- * by root or by the effective user, and not writable by group or others; anything
- * else is refused with a local error (EINVAL, EFBIG or EACCES). A missing file means
- * no entries. Opening never blocks, so a FIFO in its place cannot hang the caller.
+ * The hosts and resolv.conf files must be regular files no larger than 64 KiB and not
+ * writable by group or others. A file the caller names in the configuration must
+ * also be owned by root or by the effective user. The defaults, /etc/hosts and
+ * /etc/resolv.conf, may have any owner: only root can put a file or a symlink there,
+ * and on some systems root points resolv.conf at a file that a resolver service
+ * writes under its own account (D-084). Anything else is refused with a local error
+ * (EINVAL, EFBIG or EACCES). A missing file means no entries. Opening never blocks,
+ * so a FIFO in its place cannot hang the caller.
  */
 
 #include <stddef.h>
@@ -40,7 +44,8 @@ enum slop_resolve_status {
     SLOP_RESOLVE_LOCAL_ERROR,     /* a local failure; `error` in the result says which */
 };
 
-/* Where to look; NULL fields and a zero port take the defaults. */
+/* Where to look; NULL fields and a zero port take the defaults. A path given here,
+ * even one that spells a default, is a file the caller names (see above). */
 struct slop_resolve_config {
     const char *hosts_path;   /* default /etc/hosts */
     const char *resolv_path;  /* default /etc/resolv.conf */
@@ -89,8 +94,8 @@ struct slop_resolv_conf {
     int attempts;    /* rounds over all servers */
 };
 
-/* Read `path` (NULL: /etc/resolv.conf). 0 (a missing file gives no servers) or a
- * negative errno. */
+/* Read `path` (NULL: /etc/resolv.conf, which may have any owner; see above). 0 (a
+ * missing file gives no servers) or a negative errno. */
 int slop_resolv_conf_read(const char *path, struct slop_resolv_conf *conf);
 
 /*
@@ -102,14 +107,23 @@ int slop_resolv_conf_read(const char *path, struct slop_resolv_conf *conf);
  * Returns a connected, blocking, close-on-exec socket, or a negative errno: the
  * last connect error, -ETIMEDOUT, or for a name that did not resolve -ENOENT (no such
  * name or no address, or no nameservers), -EAGAIN (server failure), -ETIMEDOUT (no
- * reply), -EINVAL (bad name or argument), or the local error. `status`, if not NULL, gets the resolution result.
+ * reply), -EINVAL (bad name or argument), or the local error. `status`, if not NULL,
+ * gets the resolution result.
+ *
+ * `timeout_ms` bounds the connect only. The socket that is returned has no time
+ * limit of its own: a read() or write() on it can wait forever on a peer that stops
+ * answering. A caller that must not hang waits with poll() before each read and
+ * write (and sends with MSG_DONTWAIT, since a blocking write of more than the socket
+ * buffer holds waits for the peer even after poll() reported room), or sets
+ * SO_RCVTIMEO and SO_SNDTIMEO with setsockopt(). SLOPNET.md shows the first way.
  */
 int slop_tcp_connect(const struct slop_resolve_config *config, const char *host,
                      unsigned int port, int timeout_ms,
                      enum slop_resolve_status *status,
                      struct slop_resolve_buffer *buffer);
 
-/* The same for addresses already resolved: tried in order with the same rules. */
+/* The same for addresses already resolved: tried in order with the same rules. The
+ * socket has no I/O time limit either. */
 int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
                            unsigned int port, int timeout_ms);
 
