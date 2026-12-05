@@ -752,9 +752,44 @@ static int notify_timeout(struct service_table *table, struct service *svc, int 
 }
 
 /*
+ * PID 1 handles SIGTERM (poweroff) and SIGINT (reboot) through its signalfd, which is
+ * only read from the main loop. A start wait checks for them without consuming them,
+ * so a unit that is slow to become ready cannot hold off a shutdown request.
+ */
+static int shutdown_pending(void)
+{
+    sigset_t pending;
+
+    if (sigpending(&pending) != 0)
+        return 0;
+    return sigismember(&pending, SIGTERM) == 1 || sigismember(&pending, SIGINT) == 1;
+}
+
+/* Kill a unit whose start wait was cut short by a shutdown request and reap it. */
+static int abandon_start(struct service_table *table, struct service *svc)
+{
+    slop_u64 kill_deadline = slop_now_ms() + 2000U;
+
+    slop_log("slopinit: %s: shutdown requested while starting, killing\n",
+             svc->name);
+    svc->manual_stop = 1;
+    svc->restart_at_ms = 0;
+    notify_close(svc);
+    if (kill(-svc->pid, SIGKILL) != 0)
+        (void)kill(svc->pid, SIGKILL);
+    while (svc->pid > 0 && slop_now_ms() < kill_deadline) {
+        drain_all_outputs(table, 50);
+        supervise_reap(table, 0);
+        logfwd_flush();
+    }
+    svc->state = SERVICE_FAILED;
+    return -1;
+}
+
+/*
  * Wait for READY=1 on a notify unit. Output from every service is drained while
- * waiting, so a chatty neighbour cannot stall PID 1. A zero ready_timeout disables
- * the deadline (the parser only accepts it on notify units).
+ * waiting, so a chatty neighbour cannot stall PID 1. ready_timeout is always at least
+ * one second (the parser rejects 0), and a pending SIGTERM/SIGINT ends the wait.
  */
 static int wait_notify_ready(struct service_table *table, struct service *svc)
 {
@@ -768,6 +803,8 @@ static int wait_notify_ready(struct service_table *table, struct service *svc)
 
         if (deadline != 0 && now >= deadline)
             return notify_timeout(table, svc, 1);
+        if (shutdown_pending())
+            return abandon_start(table, svc);
         if (deadline != 0 && deadline - now < (slop_u64)wait)
             wait = (int)(deadline - now);
         if (svc->notify_fd >= 0) {
@@ -799,6 +836,8 @@ static int wait_oneshot_child(struct service_table *table, struct service *svc)
     while (svc->pid > 0) {
         slop_u64 now = slop_now_ms();
 
+        if (shutdown_pending())
+            return abandon_start(table, svc);
         if (deadline != 0 && now >= deadline) {
             slop_u64 kill_deadline = now + 2000U;
 
