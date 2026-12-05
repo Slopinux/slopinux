@@ -473,7 +473,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
-        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
+        malloc-debug malloc-debug-run analyze analyze-test mkcpio-test hostcaps-test \
         slopinit slopctl sloplogd sloplog journal-test journal-fuzz journal-fuzz-run \
         slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
@@ -1547,7 +1547,7 @@ slopbox-test-ubsan: $(SLOPBOX_UBSAN_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) \
                     $(SLOPBOX_PS_RACE_TEST_AUDIT)
 	@mkdir -p $(BUILD)/test/ubsan-bin
 	@ln -sf $(SLOPBOX_UBSAN) $(BUILD)/test/ubsan-bin/slopbox
-	@BUILD="$(BUILD)" BOX="$(BUILD)/test/ubsan-bin/slopbox" \
+	@BUILD="$(BUILD)" BOX="$(BUILD)/test/ubsan-bin/slopbox" PYTHON="$(PYTHON)" \
 	    scripts/tests/slopbox-test.sh
 
 slopuser-test-ubsan-run: $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT)
@@ -2085,6 +2085,10 @@ analyze-test:
 mkcpio-test:
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/mkcpio-test.py
 
+# The guard that keeps "refused without privilege" cases off a privileged host (#84).
+hostcaps-test:
+	@$(PYTHON) scripts/tests/hostcaps-test.py
+
 slopinit-test-run: $(SLOPINIT_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopinit-test.sh
 
@@ -2092,7 +2096,7 @@ logfwd-test-run: $(LOGFWD_TEST_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/logfwd-test.py
 
 slopbox-test: $(SLOPBOX_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) $(SLOPBOX_PS_RACE_TEST_AUDIT)
-	@BUILD="$(BUILD)" scripts/tests/slopbox-test.sh
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/slopbox-test.sh
 
 slopsh-test: $(SLOPSH_AUDIT) $(SLOPSH_FAULT_AUDIT) $(SLOPBOX_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/test_slopsh.py
@@ -2143,7 +2147,8 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 	    $(SLOPINIT_INITRAMFS) $(SLOPINIT) $(SLOPINIT_CONFIG)
 
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
-       ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test slopinit-test-run \
+       ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test hostcaps-test \
+       slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
        slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
        slopnet-test slopnet-unit slopnet-fuzz resolv-unit resolv-fuzz resolv-host-test \

@@ -2,9 +2,10 @@
 """Host tests for slopnet (Stage 9).
 
 Read-only commands run against the host's own interfaces. Commands that would change
-the network are tried only when not running as root, where the kernel refuses them
-(AGENTS.md §7: the host's network configuration is never changed). Changing
-interfaces, addresses and routes is tested in QEMU (run-test-slopnet).
+the network are tried only where the kernel refuses them: not as root and not with
+CAP_NET_ADMIN (scripts/tests/hostcaps.py; AGENTS.md §7: the host's network
+configuration is never changed). Changing interfaces, addresses and routes is tested
+in QEMU (run-test-slopnet).
 """
 
 import os
@@ -18,7 +19,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sloplibc"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "tests"))
 import dnsserver  # noqa: E402  (tests/sloplibc/dnsserver.py)
+import hostcaps  # noqa: E402  (scripts/tests/hostcaps.py)
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
@@ -509,8 +512,11 @@ def test_dhcp_args():
 
 
 def test_unprivileged():
-    if os.geteuid() == 0:
-        log_lines.append(f"{NAME}: SKIP: permission checks (running as root; the host's "
+    # Every case below would change the host's network if the kernel allowed it, so
+    # they run only when it cannot: not root, and no CAP_NET_ADMIN (issue #84).
+    reason = hostcaps.privilege(["net_admin"])
+    if reason is not None:
+        log_lines.append(f"{NAME}: SKIP: permission checks ({reason}; the host's "
                          "network is never changed)")
         print(log_lines[-1])
         return
