@@ -19,6 +19,7 @@ Every tool or component Slopinux uses, at build, test or run time.
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
 | Linux kernel | the host's Arch `linux-zen` via `/boot/vmlinuz-linux-zen` (7.3.6-zen1-2-zen on 2026-12-03); each QEMU report records the booted version | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-03 (D-010) |
+| Linux kernel modules `virtio_net`, `failover`, `net_failover` | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-053) | Network card driver in the Stage 9 network test images only | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
 | Rust `core` / `compiler_builtins` | toolchain's | Language runtime for Rust components only (D-003) | yes, Rust components only | no |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
@@ -44,12 +45,27 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
 
+### Stage 9 build host: Docker on an arm64 Mac (D-052)
+
+Stage 9 was built and tested on an arm64 Mac, not on the host above.
+
+| Name | Version | Purpose | Verified |
+|---|---|---|---|
+| Docker Desktop | 29.10.1 (Rosetta x86_64 emulation) | Runs the x86_64 `slopinux-dev` container | yes 2026-12-05 |
+| `slopinux-dev` image (Arch Linux x86_64) | GCC 16.2.1 20260810, GNU make 4.4.1, Python 3.14.10, QEMU 11.1.4, kernel package 7.3.6-zen1-2-zen | Compiling, build-side checks and `make run-tests`; a QEMU guest booted from it runs the host suites | yes 2026-12-05 |
+
+The image is defined by `scripts/dev-container/` on the `rust-rewrite` branch (D-047),
+not on `main`.
+
 ## Test time
 
 | Name | Version | Purpose | Required | Verified |
 |---|---|---|---|---|
 | qemu-system-x86_64 | 11.1.3 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
+| Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network images | yes 2026-12-05 |
+| kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of the network card modules (D-053) | for `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
+| QEMU user networking (slirp) and `virtio-net-pci` | built into qemu-system-x86_64 | Network for the QEMU network tests: guest 10.0.2.15, gateway 10.0.2.2 (the host's 127.0.0.1), DNS 10.0.2.3, built-in DHCP server; no internet needed | for the network tests | yes 2026-12-05 (QEMU 11.1.4) |
 | static host C runtime | `crt1.o`, `libgcc.a`, `libc.a` via `$(CC) -static -print-file-name=…` | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
 | host `/bin/sh` | POSIX shell interface | Build/test scripts; also Slopsh's Phase 1 compatibility reference on the host | yes | yes 2026-12-03 |
 | host devpts and procfs | Linux provided | Slopsh PTY and `/proc/self/fd` inheritance tests; `/proc/PID/smaps_rollup` for the optional RSS benchmark | yes for Slopsh tests | yes 2026-12-03 |

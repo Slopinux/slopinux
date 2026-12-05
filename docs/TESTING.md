@@ -17,7 +17,7 @@ than the real output.
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
 | **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
 | **Memory safety** | Bounds/overflow tests; UBSan/ASan-style builds where possible without host runtimes (e.g. `-fsanitize=undefined -fsanitize-trap`), sloplibc malloc debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
-| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), shell parser, config parser, `.slpkg` archives, network replies | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 8 (packages) |
+| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), shell parser, config parser, `.slpkg` archives, network replies (netlink, DNS, DHCP since Stage 9) | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 8 (packages) |
 | **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 8 |
 
 Fuzzing and sanitizer harnesses are build-time tools and may use existing software; they must
@@ -100,6 +100,21 @@ dependency order),
   requires at least 10,000 distinct inputs and enforces 2 seconds per input
   and 90 seconds overall. The report lists the seed, counts and run time;
   failures include the case number and literal input bytes (D-041).
+- `make slopnet-test` (part of `make check`) — every `slopnet` subcommand's success,
+  usage-error (exit 2) and failure (exit 1) paths on the host. Read-only commands run
+  against the host's interfaces; commands that would change the network run only as
+  a non-root user, where the kernel refuses them (AGENTS.md §7). `lookup` runs against
+  a scripted DNS server on loopback (`tests/slopnet/dnsserver.py`): answers, CNAME
+  chains, NXDOMAIN, SERVFAIL, wrong ID or question (ignored), compression loops,
+  timeouts with retry to the next server, TC completed over TCP, `/etc/hosts` first.
+- `make slopnet-unit` (part of `make check`) — `slopnet-parser-test unit`, built with
+  UBSan traps: hand-made DNS, netlink and DHCP messages, including malformed ones,
+  and the DHCP client driven by a simulated clock and server through backoff, offer
+  selection, NAK, renewal, rebinding and expiry.
+- `make slopnet-fuzz` (part of `make check`) — the same binary feeds 12,000
+  seed-generated inputs to each of the netlink, DNS and DHCP parsers (the DHCP ones
+  also to the client): mutated valid messages, random bytes, odd-aligned buffers and
+  oversize inputs. Any trap or a 600-second timeout fails it.
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
@@ -117,8 +132,22 @@ dependency order),
   expanding here-document, Ctrl-C at the prompt and during `cat`, an INT trap,
   background jobs with `jobs` and `fg`, Ctrl-Z and `fg`, and `slopctl status`.
   `slopctl poweroff` must end the VM cleanly without a kernel panic (D-043).
+- `make run-test-slopnet` — boots the slopinit image with slopnet, a virtio card on
+  QEMU user networking and a static configuration
+  (`scripts/tests/slopnet-qemu-test.py`). The host side runs a TCP server and the
+  scripted DNS server on 127.0.0.1, which the guest reaches as 10.0.2.2. The guest
+  checks addresses and default routes (IPv4 and IPv6), `check`, ping to the gateway,
+  a TCP connection to the host server, DNS over UDP and TCP, `/etc/hosts`, and
+  deleting and re-adding a route, address and link state. The host side checks that
+  the guest really reached both servers. Needs the booting kernel's module tree
+  (D-053).
+- `make run-test-slopnet-dhcp` — the same image configured with `method = dhcp`:
+  `slopnet dhcp` gets a lease from QEMU's built-in DHCP server; the guest checks the
+  address, the `proto=dhcp` default route, the nameserver and the same gateway, TCP
+  and DNS checks.
 - `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
-  `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, and future ones);
+  `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, the two slopnet
+  suites, and future ones);
   it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not

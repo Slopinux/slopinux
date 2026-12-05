@@ -150,8 +150,9 @@ Common conventions every component follows. Expanded as components appear.
 - **Environment:** `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, `PWD` set by slopinit/login.
 - **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
   `#` comments. Target: one documented parser in sloplibc used by every component. Not
-  built yet; slopinit parses its unit files (`slopinit/service.c`) and Slopsh reads
-  per-user editor preferences from `$HOME/.slopsh.conf` (D-042).
+  built yet; slopinit parses its unit files (`slopinit/service.c`), Slopsh reads
+  per-user editor preferences from `$HOME/.slopsh.conf` (D-042) and slopnet reads
+  `/etc/slop/slopnet/IFACE.conf` (D-054).
 - **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
@@ -200,6 +201,9 @@ Common conventions every component follows. Expanded as components appear.
 /etc/slop/      configuration
 /etc/slop/services/available/  unit definitions
 /etc/slop/services/enabled/    boot set (symlinks into available/)
+/etc/slop/slopnet/IFACE.conf   network configuration per interface (D-054, SLOPNET.md)
+/etc/resolv.conf  nameservers, written by slopnet up/dhcp
+/etc/hosts      static names, read before DNS
 /etc/localtime  the system time zone (TZif), used when TZ is unset (D-016)
 /usr/share/zoneinfo  TZif zone files, the default TZDIR (D-016)
 /dev            devtmpfs
@@ -240,6 +244,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
+| `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite (scripted DNS server on loopback); build the UBSan trap parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
 | `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` | Host tests for the journal forwarder, the newc writer and the QEMU runner (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
 | `make run` / `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
@@ -249,6 +254,8 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-test-libc-ubsan` | Boot the UBSan trap build of the test suite as `/init` in QEMU | 2 |
 | `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` / `-nolog` | Boot slopinit and check service, journal, poweroff/reboot, signal and no-journal paths | 3 |
 | `make run-test-slopsh` | Drive the `run-slopsh` image over the serial console: prompt, commands, Ctrl-C, trap, job control, `slopctl poweroff` | 5 |
+| `make slopnet-initramfs` / `slopnet-dhcp-initramfs` | Assemble the network test images: the slopinit image plus slopnet, the virtio network modules of the booting kernel (D-053) and a static or `method = dhcp` configuration | 9 |
+| `make run-test-slopnet` / `run-test-slopnet-dhcp` | Boot a network image with a virtio card on QEMU user networking; check addresses, routes, ping, TCP to a host server, DNS and `/etc/hosts` (static), or the DHCP lease and the same checks | 9 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
 | `make image` | Bootable disk image | 9 |
 | `make iso` | Bootable ISO | 9 |
@@ -264,12 +271,13 @@ uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/in
 Stage 3 adds `slopinit`, `slopctl`, `sloplogd` and `sloplog`; Stage 4 adds the
 multi-call `slopbox` (filesystem, text, system, process, disk and kernel-log commands)
 and command symlinks in `/bin`; Stage 5 adds `slopsh` and the interactive
-`slopsh-initramfs.cpio` image. `scripts/make-slopinit-initramfs.sh`
+`slopsh-initramfs.cpio` image; Stage 9 adds `slopnet` and the two network test images. `scripts/make-slopinit-initramfs.sh`
 assembles the test root filesystem; the device node `/dev/console` is written directly by
 `scripts/mkcpio.py`, so the build does not need root. `scripts/run-qemu.sh` boots an archive and writes
 `build/reports/qemu-test-*.txt`. `make check` runs the host suites (each writes a report),
 builds twice through `scripts/tests/repro-test.sh` with different `BUILD=` directories and
-compares every runtime/test binary and all nine initramfs archives byte for byte.
+compares every runtime/test binary and all nine initramfs archives byte for byte. The network images are not compared: they contain the
+booting kernel's modules and are built only by `make run-tests` (D-053).
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
@@ -331,7 +339,8 @@ tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/
              for the self-test images, services-nolog/ without sloplogd,
-              services-shell/ for make run)
+             services-shell/ for make run, services-net/ and services-net-dhcp/
+             for the network test images)
 assets/      project artwork (logo SVGs and the avatar PNG); never part of an image
 build/       all build output (ignored)
 ```

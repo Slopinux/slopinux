@@ -175,6 +175,7 @@ only when a topic outgrows its section, and link it from here.
 | `docs/DECISIONS.md` | Numbered decision records (date, problem, options, choice, why) |
 | `docs/DEPENDENCIES.md` | Every build/test/runtime dependency and whether it is permitted |
 | `docs/SLOPSH.md` | Slopsh language reference and per-phase implementation reports |
+| `docs/SLOPNET.md` | slopnet commands, output formats, configuration files and limits |
 
 These files were derived from an original project brief that is no longer kept in the
 repository; everything still relevant from it is captured here and in `docs/`.

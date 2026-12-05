@@ -1579,3 +1579,50 @@ one and mark the old one `Superseded by D-NNN`.
   kernel. `make check` does not build it (it needs the kernel's module tree);
   `make run-tests` does. No module autoloading (no udev, no `modprobe`): an image
   lists the modules it needs.
+
+## D-054 — slopnet configuration: one file per interface under /etc/slop/slopnet
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 9 #6). Changes the file
+  named in ROADMAP.md Stage 9 item 6 and criterion 6.
+- **Problem:** the roadmap named one file, `/etc/slopnet.conf`. The SSI conventions
+  (ARCHITECTURE.md §6) put configuration under `/etc/slop/<component>/` in
+  `key = value` lines. One flat file would also need sections to hold several
+  interfaces, and `key = value` has no sections.
+- **Choice:** one file per interface, `/etc/slop/slopnet/IFACE.conf`, with the keys
+  `method`, `address`, `gateway` and `nameserver` (format in SLOPNET.md). The file
+  name gives the interface. `slopnet up` reads and checks every file before it
+  changes anything. Run as root, it refuses files not owned by root or writable by
+  others. `slopnet dhcp` without an argument takes the one interface whose file
+  says `method = dhcp`.
+- **Also:** `slopbox sleep SECONDS` (whole seconds) was added. The DHCP QEMU test
+  waits for the lease with it, because Slopsh has no sleep builtin.
+
+## D-055 — DHCP client and resolver design
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 9 #4 and #8).
+- **Problem:** make a DHCPv4 client and a DNS resolver whose logic can be tested
+  without a network, with the fewest moving parts.
+- **Choices:**
+  - The DHCP state machine (`slopnet/dhcp.c`) is pure. It gets the time in
+    milliseconds and each received datagram. It returns what to send, apply or
+    remove. The host test drives it with a simulated clock and server through
+    every state change: backoff, offer selection, NAK, renewal, rebinding and
+    expiry. `dhcp_io.c` alone touches sockets and netlink.
+  - Messages go over an ordinary UDP socket on port 68, bound to the interface with
+    `SO_BINDTODEVICE` and allowed to broadcast. Before an address exists, the kernel
+    sends from 0.0.0.0. The client sets the broadcast flag, so the server's reply
+    reaches the socket without a packet socket. A packet socket would mean building
+    IP and UDP headers by hand. The cost: a server that ignores the broadcast flag
+    is not supported.
+  - Retransmission follows RFC 2131 §4.1 (4 s doubling to 64 s) without the
+    optional random jitter. There is no ARP probe and no DECLINE. INIT-REBOOT is
+    not used, so a restart begins with DISCOVER. These are listed as limits in
+    SLOPNET.md.
+  - The resolver reads `/etc/hosts` first; any match there means DNS is not asked.
+    Each UDP query uses its own connected socket and a random ID from `getrandom`,
+    and the reply must repeat the question. The kernel then drops datagrams from
+    other sources, and a spoofed reply must also guess the ID and port. UDP replies
+    are at most 512 bytes (no EDNS); a truncated reply is repeated over TCP.
+- **Why:** pure state machines and parsers are what the fuzz and unit tests can
+  reach (D-051). What is left out is not needed on QEMU's network or a simple
+  home network; it is listed so that it is not mistaken for support.

@@ -15,19 +15,23 @@ and documentation.
 
 ## Status
 
-**Stages 1–5 are implemented and tested.** sloplibc has startup code, syscall
+**Stages 1–5 and 9 (networking) are implemented and tested.** sloplibc has startup code, syscall
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopinit, `slopctl`, the journal
-(`sloplogd`, `sloplog`), `slopbox` and `slopsh`. `make run` boots slopinit as PID 1 in
+(`sloplogd`, `sloplog`), `slopbox`, `slopsh` and `slopnet`. `make run` boots slopinit as PID 1 in
 QEMU and opens the Slopsh prompt on the serial console. slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
 `slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot` and
 `sloplog [-u NAME] [-n N] [-f]`. `slopbox` provides the core utilities
 (`ls cat echo printf cp mv rm mkdir rmdir pwd touch chmod chown ln readlink stat head tail wc
-uname date env id whoami find grep sort ps kill df mount umount dmesg`) in one audited
+uname date env id whoami find grep sort ps kill df mount umount dmesg insmod sleep`) in one audited
 multi-call binary. [Slopsh](docs/SLOPSH.md) runs scripts, text pipelines and ordered
-redirections, with job control and an editor with history and completion. See
+redirections, with job control and an editor with history and completion.
+[slopnet](docs/SLOPNET.md) configures interfaces, addresses and routes over netlink,
+resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `ping`,
+`connect` and `check`; `make run-tests` boots it with a virtio card on QEMU user
+networking. See
 [`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
 
 ## Building and running
@@ -51,8 +55,11 @@ make slopsh-test         # shell syntax, Slopbox integration, and PTY tests
 make slopsh-bench        # shell startup, script and RSS measurements
 make run-test-slopsh     # run the Stage 5 acceptance session against make run
 make run-test-slopinit   # boot slopinit, test services, journal, utilities and shell
+make slopnet-test        # slopnet commands against a scripted DNS server on loopback
+make run-test-slopnet    # boot with a virtio card: addresses, routes, ping, TCP, DNS
 make run-tests   # every QEMU suite (slophello, libc and its UBSan build, slopinit
-                 # poweroff/reboot/signals/no journal, the Slopsh console session)
+                 # poweroff/reboot/signals/no journal, the Slopsh console session,
+                 # slopnet with a static configuration and with DHCP)
 make run-test    # Stage 1 slophello regression boot
 make run-slophello       # interactive Stage 1 image
 make clean
@@ -73,7 +80,7 @@ version that booted.
 | slopsh | Native shell: prompt, simple scripts, variables, text pipes and redirections |
 | sloppkg | Package manager for `.slpkg` packages |
 | slopcrypto | Hashing, signatures, randomness for package verification |
-| slopnet | Interface, address, route and DNS tools |
+| slopnet | Interfaces, addresses, routes, DNS resolver, DHCP client and diagnostics |
 
 Details: [`docs/VISION.md`](docs/VISION.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
