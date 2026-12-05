@@ -1,0 +1,52 @@
+#!/bin/sh
+# Stage 8 #3: run SPAM's hand-made parser cases (spam-unit) on the host.
+# Harmless on the host: the program only writes to standard output and error.
+set -u
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+cd "$root" || exit 1
+
+BUILD=${BUILD:-build}
+case "$BUILD" in
+    /*) ;;
+    *) BUILD="$root/$BUILD" ;;
+esac
+
+BIN=$BUILD/bin/spam-unit
+REPORTS=$BUILD/reports
+LOGS=$BUILD/logs
+stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
+report="$REPORTS/spam-unit-$stamp.txt"
+log="$LOGS/spam-unit-$stamp.log"
+mkdir -p "$REPORTS" "$LOGS" || exit 1
+
+result=FAIL
+if [ ! -x "$BIN" ]; then
+    echo "spam-unit: FAIL: $BIN is missing; run 'make spam-unit-run'" >"$log"
+else
+    ( (ulimit -c 0; timeout 60 "$BIN") </dev/null >"$log" 2>&1
+      inner=$?
+      exit "$inner" ) 2>>"$log"
+    status=$?
+    echo "exit status: $status" >>"$log"
+    if [ "$status" -eq 0 ] && grep -q '^spam-unit: PASS (' "$log" && ! grep -q 'FAIL' "$log"; then
+        result=PASS
+    fi
+fi
+
+summary=$(grep '^spam-unit: \(PASS\|FAIL\) (' "$log" | tail -n 1)
+{
+    echo "test: spam-unit (Stage 8 #3: JSON, TOML subset, versions, constraints)"
+    echo "when: $stamp"
+    echo "result: $result"
+    echo "summary: ${summary:-none}"
+    echo "log: $log"
+} >"$report"
+
+if [ "$result" != PASS ]; then
+    grep -v ': PASS' "$log" | sed 's/^/    /' >&2
+    echo "spam-unit: FAIL; report: $report" >&2
+    exit 1
+fi
+echo "$summary; report: $report"
+exit 0

@@ -1,0 +1,427 @@
+//! Stage 8 #3: generated-input (fuzz) test of SPAM's JSON, TOML-subset, version and
+//! constraint parsers (Stage 8 criterion 3).
+//!
+//! Usage: spam-fuzz SEED COUNT. Each parser gets COUNT inputs from a deterministic
+//! generator seeded with SEED: half built from the grammar (valid and invalid), half
+//! mutations of those (flipped, inserted, deleted and duplicated bytes, truncation).
+//! A panic ends the program with SIGABRT, which the runner reports. Besides "no
+//! panic", it checks:
+//!
+//! - JSON: a value that parses writes out (compact and pretty) to text that parses
+//!   back to the same value.
+//! - TOML: parsing is deterministic.
+//! - Versions: a version that parses displays as its input; the order is
+//!   antisymmetric, agrees with equality and is transitive (sampled triples), and a
+//!   sorted batch is ordered pairwise.
+//! - Constraints: `>=V` and `<V` agree with the version order for SemVer versions, and
+//!   matching never panics.
+//!
+//! Prints `spam-fuzz: PASS (...)` or the first failing input in hex; exit 0 or 1.
+
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+
+use sloplibc::{errln, outln};
+use spam::json::{self, Json};
+use spam::toml;
+use spam::version::{Version, VersionReq};
+
+sloplibc::entry!(spam_fuzz);
+
+/// xorshift64*: fast, deterministic, good enough to drive generators.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    /// A value in 0..n (n > 0).
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+
+    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.below(items.len())]
+    }
+}
+
+fn parse_number(arg: &[u8]) -> Option<u64> {
+    let text = core::str::from_utf8(arg).ok()?;
+    match text.strip_prefix("0x") {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => text.parse().ok(),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for b in bytes {
+        out.push_str(&format!("{:02x}", b));
+    }
+    out
+}
+
+fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
+    let _ = args.next();
+    let (Some(seed), Some(count)) = (
+        args.next().and_then(parse_number),
+        args.next().and_then(parse_number),
+    ) else {
+        let _ = errln!("usage: spam-fuzz SEED COUNT");
+        return 2;
+    };
+    let mut rng = Rng(seed | 1);
+    let mut stats = [0usize; 4];
+    let result = fuzz_json(&mut rng, count, &mut stats[0])
+        .and_then(|()| fuzz_toml(&mut rng, count, &mut stats[1]))
+        .and_then(|()| fuzz_versions(&mut rng, count, &mut stats[2]))
+        .and_then(|()| fuzz_reqs(&mut rng, count, &mut stats[3]));
+    match result {
+        Ok(()) => {
+            let printed = outln!(
+                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {})",
+                seed, count, stats[0], stats[1], stats[2], stats[3]
+            );
+            i32::from(printed.is_err())
+        }
+        Err(message) => {
+            let _ = outln!("spam-fuzz: FAIL: {}", message);
+            1
+        }
+    }
+}
+
+/// Changes `input` in 1 to 4 random ways.
+fn mutate(rng: &mut Rng, input: &mut Vec<u8>) {
+    const INTERESTING: &[u8] = b"\0\t\n\r \"#',-.0123456789:=[\\]_eEu{}~+\xc3\xa9\xff\x80";
+    for _ in 0..1 + rng.below(4) {
+        let len = input.len();
+        match rng.below(6) {
+            0 if len > 0 => input[rng.below(len)] ^= 1 << rng.below(8),
+            1 => {
+                let at = rng.below(len + 1);
+                input.insert(at, *rng.pick(INTERESTING));
+            }
+            2 if len > 0 => {
+                input.remove(rng.below(len));
+            }
+            3 if len > 0 => input.truncate(rng.below(len)),
+            4 if len > 1 => {
+                let start = rng.below(len);
+                let end = (start + 1 + rng.below(16)).min(len);
+                let chunk: Vec<u8> = input[start..end].to_vec();
+                let at = rng.below(input.len() + 1);
+                for (i, b) in chunk.into_iter().enumerate() {
+                    input.insert(at + i, b);
+                }
+            }
+            _ => input.push(*rng.pick(INTERESTING)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------- JSON
+
+fn gen_json_string(rng: &mut Rng, out: &mut String) {
+    const PIECES: &[&str] = &[
+        "a", "xyz", " ", "\\\"", "\\\\", "\\/", "\\n", "\\t", "\\u00e9", "\\ud83d\\ude00",
+        "\u{e9}", "\u{1f600}", "\\u0000", "\\ud800", "\\x", "\t", "\\u001f", "\\u0010",
+        "\\u007f", "\\b", "\\f", "\\r", "\\u2028", "\\uDBFF\\uDFFF",
+    ];
+    out.push('"');
+    for _ in 0..rng.below(6) {
+        out.push_str(rng.pick(PIECES));
+    }
+    out.push('"');
+}
+
+fn gen_json(rng: &mut Rng, depth: usize, out: &mut String) {
+    const NUMBERS: &[&str] = &[
+        "0", "-0", "7", "-42", "1.5", "1e10", "-2.5E-3", "18446744073709551615",
+        "18446744073709551616", "01", "1.", "-", "1e", ".5",
+    ];
+    let choice = if depth > 70 { rng.below(4) } else { rng.below(7) };
+    match choice {
+        0 => out.push_str(rng.pick(&["null", "true", "false", "nul"])),
+        1 => out.push_str(rng.pick(NUMBERS)),
+        2 | 3 => gen_json_string(rng, out),
+        4 | 5 => {
+            out.push('[');
+            for i in 0..rng.below(4) {
+                if i > 0 {
+                    out.push_str(rng.pick(&[",", ", ", " ,\n"]));
+                }
+                gen_json(rng, depth + 1, out);
+            }
+            out.push(']');
+        }
+        _ => {
+            out.push('{');
+            for i in 0..rng.below(4) {
+                if i > 0 {
+                    out.push(',');
+                }
+                gen_json_string(rng, out);
+                out.push_str(rng.pick(&[":", " : "]));
+                gen_json(rng, depth + 1, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn fuzz_json(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    for i in 0..count {
+        let mut text = String::new();
+        if rng.chance(3) {
+            // Deep nesting around the limit.
+            let depth = json::MAX_DEPTH - 2 + rng.below(6);
+            for _ in 0..depth {
+                text.push('[');
+            }
+            for _ in 0..depth {
+                text.push(']');
+            }
+        } else {
+            gen_json(rng, 0, &mut text);
+        }
+        let mut input = text.into_bytes();
+        if i % 2 == 1 {
+            mutate(rng, &mut input);
+        }
+        if let Ok(value) = json::parse(&input) {
+            *accepted += 1;
+            check_json_round_trip(&value, &input)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_json_round_trip(value: &Json, input: &[u8]) -> Result<(), String> {
+    for written in [json::to_string(value), json::to_string_pretty(value)] {
+        match json::parse(written.as_bytes()) {
+            Ok(again) if again == *value => {}
+            _ => return Err(format!("json round trip of {} gave {:?}", hex(input), written)),
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------- TOML
+
+fn gen_toml_value(rng: &mut Rng, depth: usize, out: &mut String) {
+    const SCALARS: &[&str] = &[
+        "\"text\"", "'literal'", "\"esc \\t \\u00e9 \\U0001F600\"", "1", "-17", "+1_000",
+        "9223372036854775807", "9223372036854775808", "true", "false", "1.5", "0x10",
+        "1979-05-27", "\"\"\"m\"\"\"", "\"\\uD800\"", "01", "inf",
+    ];
+    if depth > 34 || rng.chance(60) {
+        out.push_str(rng.pick(SCALARS));
+    } else if rng.chance(60) {
+        out.push('[');
+        for i in 0..rng.below(4) {
+            if i > 0 {
+                out.push_str(rng.pick(&[",", ", ", ",\n  ", ", # c\n"]));
+            }
+            gen_toml_value(rng, depth + 1, out);
+        }
+        if rng.chance(20) {
+            out.push(',');
+        }
+        out.push(']');
+    } else {
+        out.push('{');
+        for i in 0..rng.below(3) {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(rng.pick(&["a", "b", "\"q k\"", "c.d"]));
+            out.push_str(" = ");
+            gen_toml_value(rng, depth + 1, out);
+        }
+        out.push('}');
+    }
+}
+
+fn gen_toml(rng: &mut Rng) -> String {
+    const KEYS: &[&str] = &["name", "version", "a", "a.b", "a.c", "\"quoted.key\"", "x-y_z", "'lit'"];
+    const HEADERS: &[&str] = &[
+        "[package]", "[source]", "[a]", "[a.b]", "[[fruit]]", "[fruit.colour]", "[[a.b]]",
+        "[ deep . er ]",
+    ];
+    let mut out = String::new();
+    for _ in 0..1 + rng.below(8) {
+        match rng.below(6) {
+            0 => out.push_str(rng.pick(HEADERS)),
+            1 => out.push_str("# a comment"),
+            2 => {}
+            _ => {
+                out.push_str(rng.pick(KEYS));
+                out.push_str(rng.pick(&[" = ", "=", " =  "]));
+                gen_toml_value(rng, 0, &mut out);
+                if rng.chance(20) {
+                    out.push_str(" # trailing");
+                }
+            }
+        }
+        out.push_str(rng.pick(&["\n", "\n", "\r\n", "\n\n"]));
+    }
+    out
+}
+
+fn fuzz_toml(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    for i in 0..count {
+        let mut input = gen_toml(rng).into_bytes();
+        if i % 2 == 1 {
+            mutate(rng, &mut input);
+        }
+        let first = toml::parse(&input);
+        if first != toml::parse(&input) {
+            return Err(format!("toml parse is not deterministic for {}", hex(&input)));
+        }
+        if first.is_ok() {
+            *accepted += 1;
+        }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------------ versions
+
+fn gen_version(rng: &mut Rng) -> String {
+    const PARTS: &[&str] = &[
+        "0", "1", "2", "9", "10", "01", "18446744073709551615", "18446744073709551616",
+        "rc", "alpha", "beta", "p", "a", "x-y",
+    ];
+    const SEPARATORS: &[&str] = &[".", ".", ".", "-", "+", "_", "~", ""];
+    let mut out = String::new();
+    if rng.chance(50) {
+        // Mostly well-formed SemVer.
+        out.push_str(&format!("{}.{}.{}", rng.below(3), rng.below(3), rng.below(3)));
+        if rng.chance(40) {
+            out.push('-');
+            out.push_str(rng.pick(&["rc.1", "alpha", "alpha.1", "beta.2", "1", "0.a", "rc.11"]));
+        }
+        if rng.chance(20) {
+            out.push('+');
+            out.push_str(rng.pick(&["build", "b.7", "001"]));
+        }
+    } else {
+        out.push_str(rng.pick(PARTS));
+        for _ in 0..rng.below(5) {
+            out.push_str(rng.pick(SEPARATORS));
+            out.push_str(rng.pick(PARTS));
+        }
+    }
+    out
+}
+
+fn fuzz_versions(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    let mut batch: Vec<Version> = Vec::new();
+    for i in 0..count {
+        let mut input = gen_version(rng).into_bytes();
+        if i % 2 == 1 {
+            mutate(rng, &mut input);
+        }
+        let Ok(text) = core::str::from_utf8(&input) else { continue };
+        let Ok(version) = Version::parse(text) else { continue };
+        *accepted += 1;
+        if version.as_str() != text {
+            return Err(format!("version {:?} displays as {:?}", text, version.as_str()));
+        }
+        batch.push(version);
+        if batch.len() == 64 {
+            check_order(rng, &mut batch)?;
+            batch.clear();
+        }
+    }
+    check_order(rng, &mut batch)
+}
+
+fn check_order(rng: &mut Rng, batch: &mut [Version]) -> Result<(), String> {
+    let n = batch.len();
+    for a in batch.iter() {
+        for b in batch.iter() {
+            let ab = a.cmp(b);
+            if ab != b.cmp(a).reverse() {
+                return Err(format!("order not antisymmetric: {} {}", a, b));
+            }
+            if (ab == Ordering::Equal) != (a == b) {
+                return Err(format!("order disagrees with equality: {} {}", a, b));
+            }
+        }
+    }
+    for _ in 0..n * 4 {
+        if n == 0 {
+            break;
+        }
+        let (a, b, c) = (&batch[rng.below(n)], &batch[rng.below(n)], &batch[rng.below(n)]);
+        if a <= b && b <= c && a > c {
+            return Err(format!("order not transitive: {} {} {}", a, b, c));
+        }
+    }
+    batch.sort();
+    for pair in batch.windows(2) {
+        if pair[0] > pair[1] {
+            return Err(format!("sorted batch out of order: {} {}", pair[0], pair[1]));
+        }
+    }
+    Ok(())
+}
+
+fn fuzz_reqs(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    const OPS: &[&str] = &["", "=", "==", ">", ">=", "<", "<=", "^", "~", "!", " "];
+    for i in 0..count {
+        let mut text = String::new();
+        if rng.chance(5) {
+            text.push('*');
+        } else {
+            for j in 0..1 + rng.below(3) {
+                if j > 0 {
+                    text.push_str(rng.pick(&[",", ", ", " ,"]));
+                }
+                text.push_str(rng.pick(OPS));
+                text.push_str(&gen_version(rng));
+            }
+        }
+        let mut input = text.into_bytes();
+        if i % 2 == 1 {
+            mutate(rng, &mut input);
+        }
+        let Ok(text) = core::str::from_utf8(&input) else { continue };
+        let probe = Version::parse(&gen_version(rng));
+        let Ok(req) = VersionReq::parse(text) else { continue };
+        *accepted += 1;
+        if let Ok(v) = &probe {
+            let _ = req.matches(v);
+        }
+        // `>=V` and `<V` agree with the order for SemVer releases.
+        let (Ok(bound), Ok(v)) = (Version::parse(&gen_version(rng)), probe) else { continue };
+        if bound.is_semver() && v.is_semver() && !bound.is_prerelease() && !v.is_prerelease() {
+            let ge = VersionReq::parse(&format!(">={}", bound));
+            let lt = VersionReq::parse(&format!("<{}", bound));
+            if let (Ok(ge), Ok(lt)) = (ge, lt) {
+                let expected = v.precedence(&bound) != Ordering::Less;
+                if ge.matches(&v) != expected || lt.matches(&v) == expected {
+                    return Err(format!(">=/< disagree with the order: {} vs {}", v, bound));
+                }
+            }
+        }
+    }
+    Ok(())
+}
