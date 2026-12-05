@@ -187,6 +187,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   ending with SIGABRT and one report line at the exact source position, exit 1 when
   standard output is closed, a usage error, and no host path (repository or Rust
   sysroot) inside the binary. Report in `build/reports/rust-test-*.txt`.
+- `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 543 hand-made
+  checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
+  (including the specification's `package.toml`), every malformed case with its exact
+  error kind, line and column, depth limits at the limit, one past it and 100,000 deep,
+  the writer's exact compact and pretty output and round trips, version order over
+  SemVer, generic and mixed sequences, and constraints with matching and non-matching
+  versions. `make run-test-spam-unit` (part of `run-tests`) runs the same program as
+  `/init` in QEMU.
+- `make spam-fuzz-run` (part of `make check`) — Stage 8 criterion 3 for these parsers:
+  12,000 generated inputs each for JSON, TOML, versions and constraints (seed `0x5a3`,
+  half grammar-built, half mutated), failing on a crash, panic or timeout, a JSON
+  value whose compact or pretty output does not parse back to it, a non-deterministic
+  TOML parse, a version order that is not antisymmetric, transitive or consistent with
+  equality, `>=`/`<` constraints that disagree with the order, and a pre-release
+  (SemVer `-pre` or generic `~`) that matches `*`. On 2026-12-05 it
+  also ran 20 seeds x 200,000 inputs per parser with no failure, and a deliberately
+  broken JSON writer made it fail.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
@@ -300,11 +317,10 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (the sixteen above: `run-test`,
+- `make run-tests` — runs every QEMU suite (the seventeen above: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-login`, `run-test-stage6-disk`, `run-test-stage6-system`, `run-test-rust`
-  and the three UBSan images); it fails if any suite fails. The 2026-12-05 run (Stage 8
-  #1) passed all sixteen.
+  `run-test-spam-unit` and the three UBSan images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.

@@ -8,6 +8,8 @@ void *memcpy(void *dest, const void *src, size_t count);
 void *memmove(void *dest, const void *src, size_t count);
 void *memset(void *dest, int value, size_t count);
 int memcmp(const void *left, const void *right, size_t count);
+/* 0 if equal, nonzero otherwise; a compiler helper for Rust code (D-067). */
+int bcmp(const void *left, const void *right, size_t count);
 void *memchr(const void *s, int c, size_t count);
 
 /* String functions. strtok keeps static state: not thread-safe or reentrant. */
