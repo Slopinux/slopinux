@@ -24,26 +24,45 @@ pre-release constraints (#80, #82); `slop_ed25519_sign` wipes its local signatur
 change and passes after it; the decision records give the failing and passing runs,
 and say where a test could not be shown failing. All results come from the emulated
 setup of D-070 on an arm64 Mac (x86_64 container under Rosetta for builds and for
-QEMU under TCG, host suites in a TCG guest), not from the x86_64 build host. On the
-final tree (after merging `main` with Stage 9): a clean `make all` with every ELF
-audit passes. On the tree before the last merge steps: `analyze` (160 C sources, 6
-Rust crates), `analyze-test`, `repro-check` (two clean builds byte-identical, with
-the journaled root image), `run-qemu-test`, the initramfs checks, `slopinit-test`,
-`sloplog-test` and `sloplog-test-ubsan` (56 checks each), `slopnet-test`, the resolver
-suites, `slopbox-test`, `slopcrypto-test`, `spam-unit` (578 checks), and the QEMU
-suites `run-test-slopnet`, `run-test-slopnet-dhcp`, `run-test-libc`,
-`run-test-slopinit`, `run-test-slopinit-ubsan`, `run-test-stage6-crash` (93 checks)
-and `run-test-userdb-recovery` (80 checks) PASS; the #70/#71 work passed
-`slopuser-test`, `passwd-test` (both builds), `slopuser-auth-test` (39 checks),
-`run-test-login` and its UBSan build (50 checks) and `run-test-stage6-system` and its
-UBSan build (46 checks) in its own tree. The full `make check` and `make run-tests`
-on the final tree were still running when this was written; their results are in the
-pull request and are added here when they finish. Known limits of this setup, also
-seen on unmodified `main`: the debug-allocator variants of `libc-test-run` exceed the
-script's 60 s per-run limit and `slopsh-fuzz` its 90 s budget under emulation, and
-`analyze-test` needs a git checkout, which the test guest's copy is not. The KVM
-branch of D-081 has never run (no `/dev/kvm` here), and the QEMU deadlines were
-measured on this host only.
+QEMU under TCG, host suites in a TCG guest), not from the x86_64 build host.
+`make run-tests` PASS 2026-12-05 on the final tree, with the shipped deadlines (no
+`TIMEOUT` override, accelerator `tcg`), all twenty-one suites in 12 min 57 s:
+slophello, libc-test, libc-test-ubsan, the five slopinit images, slopsh (49 checks),
+login (50), slopnet and slopnet-dhcp, the #1 disk probe, the two-boot root (46),
+`run-test-stage6-crash` (93), `run-test-userdb-recovery` (80), rust-test, spam-unit,
+and the UBSan images of slopinit, login (50) and the two-boot root (46). The root
+image SHA-256 is now
+`06db0e2ceb629cf59a0326f1f68b19342adb1cfdb246b68a9c21a4ea31919359` (ext4 journal,
+`errors=remount-ro`, `stage6-crash-writer`).
+`make check` on the final tree did **not** print `check: PASS` in one uninterrupted
+run; every target passed, but four of them not in that run:
+- In the run (`make -k check` in the test guest, 1 h 13 min): `check-env`,
+  `toolchain-check`, `slophello-test`, `malloc-debug-run`, `ubsan-trap-run`, Clippy
+  (6 crates), `analyze` (188 C sources, 6 Rust crates), `mkcpio-test`, `slopinit-test`
+  (132 checks), `sloplog-test` and `sloplog-test-ubsan` (56 each), `slopbox-test` and
+  its UBSan build (223 each), `slopsh-test` and its UBSan build (160 each),
+  `userdb-fuzz`, `config-fuzz` and `journal-fuzz` (10,000 cases, three builds each),
+  `slopnet-test` (136), the slopnet parser unit and fuzz tests (85 and 24,000), the
+  resolver unit, fuzz and host tests (115, 12,000 and 72), `slopcrypto-test`,
+  `slopuser-test` and `passwd-test` in both builds, `slopuser-auth-test`,
+  `logfwd-test`, `slopinit-initramfs-test` (104), `login-initramfs-test` (55),
+  `initramfs-test`, `run-qemu-test` (27 cases), `math-consts-check`, `repro-check`
+  (two clean builds byte-identical), `rust-test` (8), `spam-unit` (578) and
+  `spam-fuzz` PASS.
+- `libc-test-run`: the default and UBSan builds passed; all eight runs of the
+  debug-allocator builds exceeded the script's 60 s per-run limit under emulation
+  (exit 124). With the limit raised to 1500 s in a temporary copy, all four builds
+  PASS (this includes the user-database tests of D-075–D-077).
+- `slopsh-fuzz`: its 90 s budget ran out (D-070 records the same on `main`). With
+  1200 s in a temporary copy: PASS, all 12,288 inputs.
+- `analyze-test`: needs `git ls-files`, and the guest's copy of the tree has no
+  `.git`. In the container: PASS.
+- `elf-audit-test`, the last target: the guest was killed by the host (exit 137, out
+  of memory while another session's guest was running) part-way through it. Rerun on
+  its own: PASS (51 audit runs).
+The debug-allocator and `slopsh-fuzz` limits and the `analyze-test` case fail the
+same way on unmodified `main` in this setup. The KVM branch of D-081 has never run
+(no `/dev/kvm` here), and the QEMU deadlines were measured on this host only.
 **Stage 8 (SPAM, D-064):** work item #1 (Rust in the build, D-065) is done:
 `make check` PASS 2026-12-05 (with Clippy on 3 crates, `rust-test-run` 8 cases, the
 ELF audit self-test now 51 runs with the Rust cases and check 7, and `repro-check`
@@ -220,7 +239,9 @@ prompt, while the normal suite keeps 15 s/30 s.
 TIMEOUT=180` PASS 2026-12-05 (33 checks; report
 `build/reports/stage6-system-20261205T005641Z-2215287.txt`). The image is the real
 256 MiB ext4 root on virtio (`build/stage6-root.img`, SHA-256
-`e6f1189b11078721d55c020edb27bac0823e247289042ea7c18563c49cc8d4de`), built with a fixed
+`e6f1189b11078721d55c020edb27bac0823e247289042ea7c18563c49cc8d4de` at that time; the
+image has since gained the ext4 journal and a new hash, see the open-issue paragraph at
+the top), built with a fixed
 UUID and hash seed and `SOURCE_DATE_EPOCH=0`; two clean builds are byte-identical.
 Boot 1 logs in as root, creates bob (uid 1001, gid 1001), sets his password through a
 pipe and writes a managed `stage6boot` record. Boot 2 proves the console is a login
