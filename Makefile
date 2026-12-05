@@ -276,7 +276,7 @@ LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
 ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 
 .PHONY: all check check-env toolchain-check audit-slophello slophello-test slopnet slopnet-test \
-        slopnet-unit slopnet-fuzz \
+        slopnet-parser-test slopnet-unit slopnet-fuzz \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
@@ -663,6 +663,8 @@ $(SLOPNET_PARSER_TEST_AUDIT): $(SLOPNET_PARSER_TEST) scripts/elf-audit.py
 	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
 	@touch $@
 	@echo "slopnet-parser-test: audited"
+
+slopnet-parser-test: $(SLOPNET_PARSER_TEST_AUDIT)
 
 $(OBJ)/slopsh/%.o: slopsh/%.c
 	@mkdir -p $(dir $@)
