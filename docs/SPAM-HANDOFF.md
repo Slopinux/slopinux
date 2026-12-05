@@ -157,9 +157,9 @@ adds history and rollback, it does not make an unsafe database safe later.
     pre-release that `spam install` never selects. Either document "no `-N`
     revisions" or add a revision field. **The second option changes the
     specification and is the owners' call.**
-  - #82: `>=2.0.0-rc.1` does not match `2.0.0~rc2`. This is working as intended under
-    D-067's single order; a one-line SPAM.md note or closing the issue is all it
-    needs.
+  - #82 (resolved): `>=2.0.0-rc.1` does not match `2.0.0~rc2`. This is working as
+    intended under D-067's single order; SPAM.md "Constraints" now says so and
+    `spam-unit` pins it.
 - **D-067** was accepted by the agent within D-064's scope. The owners can still
   change its choices; the review of #77 already changed three of them.
 - **Stage 7** (known issues) is deferred until after Stage 8. A bug that blocks SPAM
