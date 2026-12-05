@@ -8,6 +8,7 @@
  * value. It is slow but small, and Ed25519 reduces only three numbers per signature.
  */
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "ed25519-internal.h"
@@ -42,7 +43,7 @@ void sc25519_reduce(unsigned char out[32], const unsigned char *in, unsigned int
     int bit, i;
 
     if (length > 68)
-        length = 68;
+        abort();    /* a programming error: silently reducing a prefix would be wrong */
     load_l(l);
     for (bit = (int)length * 8 - 1; bit >= 0; bit--) {
         unsigned int carry = (in[bit >> 3] >> (bit & 7)) & 1U;

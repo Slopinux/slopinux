@@ -105,8 +105,9 @@ void fe25519_add(fe25519 *h, const fe25519 *f, const fe25519 *g)
 
 void fe25519_sub(fe25519 *h, const fe25519 *f, const fe25519 *g)
 {
-    /* f + 4p - g: the limbs of 4p exceed every limb of g (below 2^54), so no limb
-     * goes negative. */
+    /* f + 4p - g. The limbs of 4p are just below 2^53, and every element a function
+     * here returns has limbs below 2^52, so no limb goes negative. Precondition: the
+     * limbs of g are below 2^53 - 76 (true for any returned element). */
     static const unsigned long four_p[5] = {
         4UL * (MASK51 - 18UL), 4UL * MASK51, 4UL * MASK51, 4UL * MASK51, 4UL * MASK51
     };
@@ -179,7 +180,8 @@ static void power(fe25519 *h, const fe25519 *f, const unsigned char e[32])
     *h = r;
 }
 
-/* p - 2, (p - 5) / 8 and (p - 1) / 4, little-endian (computed from p = 2^255 - 19). */
+/* p - 2 and (p - 5) / 8, little-endian (computed from p = 2^255 - 19), and
+ * (p - 1) / 4, used only by fe25519_sqrt_m1 to recompute the constant below in tests. */
 static const unsigned char P_MINUS_2[32] = {
     0xeb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -206,6 +208,13 @@ void fe25519_pow_p58(fe25519 *h, const fe25519 *f)
     power(h, f, P_MINUS_5_DIV_8);
 }
 
+/* 2^((p-1)/4), as limbs computed with exact integers; slopcrypto-test checks it
+ * against fe25519_sqrt_m1. */
+const fe25519 fe25519_sqrt_m1_value = {{
+    0x61b274a0ea0b0UL, 0x0d5a5fc8f189dUL, 0x7ef5e9cbd0c60UL, 0x78595a6804c9eUL,
+    0x2b8324804fc1dUL
+}};
+
 void fe25519_sqrt_m1(fe25519 *h)
 {
     fe25519 two;
@@ -216,11 +225,15 @@ void fe25519_sqrt_m1(fe25519 *h)
 
 void fe25519_cmov(fe25519 *h, const fe25519 *g, unsigned int flag)
 {
+    /* Written out without a loop, so the compiled function has no conditional branch
+     * at all; slopcrypto-test.sh checks that in the disassembly. */
     unsigned long mask = 0UL - (unsigned long)flag;
-    int i;
 
-    for (i = 0; i < 5; i++)
-        h->v[i] ^= mask & (h->v[i] ^ g->v[i]);
+    h->v[0] ^= mask & (h->v[0] ^ g->v[0]);
+    h->v[1] ^= mask & (h->v[1] ^ g->v[1]);
+    h->v[2] ^= mask & (h->v[2] ^ g->v[2]);
+    h->v[3] ^= mask & (h->v[3] ^ g->v[3]);
+    h->v[4] ^= mask & (h->v[4] ^ g->v[4]);
 }
 
 int fe25519_is_zero(const fe25519 *f)

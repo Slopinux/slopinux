@@ -78,8 +78,11 @@ void slop_ed25519_sign(const unsigned char seed[SLOP_ED25519_SEED_SIZE],
     unsigned char nonce[32];
     unsigned char k[32];
     unsigned char h[64];
+    unsigned char result[64];
     slop_sha512_ctx ctx;
 
+    /* The signature is built in `result` and copied out at the end, so a `signature`
+     * buffer that overlaps the message does not change what is hashed. */
     expand_seed(seed, scalar, prefix);
     /* The public key is derived here, never taken from the caller: signing with a
      * mismatched public key would reveal the private key. */
@@ -91,11 +94,12 @@ void slop_ed25519_sign(const unsigned char seed[SLOP_ED25519_SEED_SIZE],
     slop_sha512_update(&ctx, message, length);
     slop_sha512_final(&ctx, h);
     sc25519_reduce(nonce, h, sizeof h);
-    base_mult_encode(signature, nonce);
+    base_mult_encode(result, nonce);
 
     /* S = (r + k a) mod L */
-    challenge(k, signature, public_key, message, length);
-    sc25519_muladd(signature + 32, k, scalar, nonce);
+    challenge(k, result, public_key, message, length);
+    sc25519_muladd(result + 32, k, scalar, nonce);
+    memcpy(signature, result, sizeof result);
 
     slop_wipe(scalar, sizeof scalar);
     slop_wipe(prefix, sizeof prefix);

@@ -51,7 +51,8 @@ void slop_ed25519_public_key(const unsigned char seed[SLOP_ED25519_SEED_SIZE],
                              unsigned char public_key[SLOP_ED25519_PUBLIC_KEY_SIZE]);
 
 /* Sign `length` bytes of `message` (RFC 8032 5.1.6). Deterministic; the public key is
- * derived from the seed. `message` may be NULL when `length` is 0. */
+ * derived from the seed. `message` may be NULL when `length` is 0, and may overlap
+ * `signature` (the signature is written only at the end). */
 void slop_ed25519_sign(const unsigned char seed[SLOP_ED25519_SEED_SIZE],
                        const void *message, size_t length,
                        unsigned char signature[SLOP_ED25519_SIGNATURE_SIZE]);

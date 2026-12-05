@@ -11,12 +11,19 @@
  * and changed messages, keys and signatures.
  */
 
+#include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "slopcrypto.h"
 #include "slopcrypto-test.h"
+
+/* White-box checks of constants and internal functions (review of #76). */
+#include "../../slopcrypto/src/ed25519-internal.h"
+#include "../../slopcrypto/src/sha512.h"
 
 #include "ed25519-rfc8032.h"
 #include "ed25519-cases.h"
@@ -99,6 +106,48 @@ void test_sha512(void)
     for (i = 0; i < COUNT(boundary); i++) {
         snprintf(name, sizeof name, "%zu bytes", boundary[i].length);
         check_sha512(name, pattern, boundary[i].length, boundary[i].digest);
+    }
+
+    /* The streaming interface in odd chunk sizes: the block carry in update is what
+     * one-shot hashing does not exercise. */
+    {
+        static const size_t chunks[] = {1, 63, 127, 129, 1000};
+        unsigned char digest[SLOP_SHA512_DIGEST_SIZE];
+        size_t c;
+
+        for (c = 0; c < COUNT(chunks); c++) {
+            slop_sha512_ctx ctx;
+            size_t done = 0;
+
+            slop_sha512_init(&ctx);
+            while (done < sizeof million_a) {
+                size_t take = sizeof million_a - done < chunks[c] ? sizeof million_a - done
+                                                                  : chunks[c];
+
+                slop_sha512_update(&ctx, million_a + done, take);
+                done += take;
+            }
+            slop_sha512_final(&ctx, digest);
+            snprintf(name, sizeof name, "one million a in %zu-byte chunks", chunks[c]);
+            check_hex("SHA-512 streaming", name, digest, sizeof digest,
+                      "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973eb"
+                      "de0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b");
+            for (i = 0; i < COUNT(boundary); i++) {
+                size_t length = boundary[i].length;
+
+                done = 0;
+                slop_sha512_init(&ctx);
+                while (done < length) {
+                    size_t take = length - done < chunks[c] ? length - done : chunks[c];
+
+                    slop_sha512_update(&ctx, pattern + done, take);
+                    done += take;
+                }
+                slop_sha512_final(&ctx, digest);
+                snprintf(name, sizeof name, "%zu bytes in %zu-byte chunks", length, chunks[c]);
+                check_hex("SHA-512 streaming", name, digest, sizeof digest, boundary[i].digest);
+            }
+        }
     }
 }
 
@@ -281,6 +330,98 @@ static void check_round_trips(void)
     }
 }
 
+/* The constants of fe25519.c and ge25519.c against their definitions. */
+static void check_constants(void)
+{
+    static const unsigned char base_encoding[32] = {
+        0x58, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+        0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+        0x66, 0x66, 0x66, 0x66, 0x66, 0x66
+    };
+    fe25519 d, d2, num, den, root, minus_one, t;
+    ge25519 decoded;
+    unsigned char a[32], b[32];
+
+    fe25519_from_int(&num, 121665);
+    fe25519_neg(&num, &num);
+    fe25519_from_int(&den, 121666);
+    fe25519_invert(&den, &den);
+    fe25519_mul(&d, &num, &den);
+    if (!fe25519_equal(&d, &ge25519_d))
+        fail("Ed25519 constant d", "differs from -121665/121666");
+    fe25519_add(&d2, &d, &d);
+    if (!fe25519_equal(&d2, &ge25519_d2))
+        fail("Ed25519 constant 2d", "");
+    fe25519_sqrt_m1(&root);
+    if (!fe25519_equal(&root, &fe25519_sqrt_m1_value))
+        fail("Ed25519 constant sqrt(-1)", "differs from 2^((p-1)/4)");
+    fe25519_square(&t, &fe25519_sqrt_m1_value);
+    fe25519_from_int(&minus_one, 1);
+    fe25519_neg(&minus_one, &minus_one);
+    if (!fe25519_equal(&t, &minus_one))
+        fail("Ed25519 constant sqrt(-1)", "its square is not -1");
+    if (ge25519_from_bytes(&decoded, base_encoding) != 0) {
+        fail("Ed25519 base point", "its encoding does not decode");
+        return;
+    }
+    ge25519_to_bytes(a, &decoded);
+    ge25519_to_bytes(b, &ge25519_base_point);
+    if (memcmp(a, base_encoding, 32) != 0 || memcmp(b, base_encoding, 32) != 0 ||
+        !fe25519_equal(&decoded.X, &ge25519_base_point.X) ||
+        !fe25519_equal(&decoded.Y, &ge25519_base_point.Y))
+        fail("Ed25519 base point", "the constant differs from the decoded encoding");
+    fe25519_mul(&t, &ge25519_base_point.X, &ge25519_base_point.Y);
+    if (!fe25519_equal(&t, &ge25519_base_point.T))
+        fail("Ed25519 base point", "T is not X*Y");
+}
+
+/* A signature buffer that overlaps the message gives the signature of the original
+ * message: compared with signing an untouched copy into a separate buffer. */
+static void check_overlap(const struct known *k)
+{
+    static const size_t offsets[] = {0, 32};
+    unsigned char buffer[128];
+    unsigned char copy[128];
+    unsigned char expected[64];
+    size_t o, i;
+
+    for (o = 0; o < COUNT(offsets); o++) {
+        size_t length = sizeof buffer - offsets[o];
+
+        for (i = 0; i < sizeof buffer; i++)
+            buffer[i] = (unsigned char)(i * 13U + 1U);
+        memcpy(copy, buffer, sizeof copy);
+        slop_ed25519_sign(k->seed, copy + offsets[o], length, expected);
+        /* The signature's first 64 bytes overlap the message. */
+        slop_ed25519_sign(k->seed, buffer + offsets[o], length, buffer);
+        if (memcmp(buffer, expected, 64) != 0)
+            fail("Ed25519 signing into a buffer that overlaps the message",
+                 offsets[o] == 0 ? "same start" : "message starts 32 bytes in");
+    }
+}
+
+/* sc25519_reduce must abort on an input longer than 68 bytes, not reduce a prefix. */
+static void check_reduce_limit(void)
+{
+    unsigned char input[69] = {0};
+    unsigned char out[32];
+    int status = 0;
+    pid_t child = fork();
+
+    if (child < 0) {
+        fail("sc25519_reduce limit", "fork failed");
+        return;
+    }
+    if (child == 0) {
+        sc25519_reduce(out, input, sizeof input);
+        _exit(0);
+    }
+    if (waitpid(child, &status, 0) != child || !WIFSIGNALED(status) ||
+        WTERMSIG(status) != SIGABRT)
+        fail("sc25519_reduce accepts more than 68 bytes", "");
+    sc25519_reduce(out, input, 68);
+}
+
 void test_ed25519(void)
 {
     struct known first;
@@ -320,4 +461,7 @@ void test_ed25519(void)
     check_scalar_range(&first);
     check_bad_points(&first);
     check_round_trips();
+    check_constants();
+    check_overlap(&first);
+    check_reduce_limit();
 }
