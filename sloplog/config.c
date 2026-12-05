@@ -167,13 +167,27 @@ void sloplog_config_load(const char *path, struct sloplog_config *config)
     if (used == SLOP_CONFIG_MAX_FILE) {
         char extra;
 
-        if (read(fd, &extra, 1) > 0) {
-            (void)fprintf(stderr,
-                          "sloplogd: %s: file is too large; using defaults\n",
-                          path);
-            (void)close(fd);
-            free(buffer);
-            return;
+        for (;;) {
+            ssize_t n = read(fd, &extra, 1);
+
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n < 0) {
+                (void)fprintf(stderr, "sloplogd: %s: read error: errno %d\n",
+                              path, errno);
+                (void)close(fd);
+                free(buffer);
+                return;
+            }
+            if (n > 0) {
+                (void)fprintf(stderr,
+                              "sloplogd: %s: file is too large; using defaults\n",
+                              path);
+                (void)close(fd);
+                free(buffer);
+                return;
+            }
+            break;
         }
     }
     (void)close(fd);
