@@ -161,6 +161,104 @@ static void test_line_reader(void)
     }
 }
 
+/* A pipe whose read end returns `text` and then end of file, or -1. */
+static int feed(const char *text)
+{
+    int fds[2];
+    size_t length = strlen(text);
+
+    if (pipe2(fds, O_CLOEXEC) != 0)
+        return -1;
+    if (length > 0 && write(fds[1], text, length) != (ssize_t)length) {
+        (void)close(fds[0]);
+        (void)close(fds[1]);
+        return -1;
+    }
+    if (close(fds[1]) != 0) {
+        (void)close(fds[0]);
+        return -1;
+    }
+    return fds[0];
+}
+
+static int all_zero(const char *buffer, size_t size)
+{
+    size_t i;
+
+    for (i = 0; i < size; i++) {
+        if (buffer[i] != 0)
+            return 0;
+    }
+    return 1;
+}
+
+/*
+ * D-NEW-D1: the documented output buffers hold nothing of a password or hash after a
+ * failed call. (The stack scratch buffers inside the functions cannot be inspected
+ * from here; slopuser-auth-test.sh checks that every function calls slop_wipe.)
+ */
+static void test_wipes(void)
+{
+    static const struct {
+        const char *input;
+        int expected;
+        const char *what;
+    } cases[] = {
+        { "abc\nabd\n", AUTH_NEW_MISMATCH, "mismatched new passwords" },
+        { "\n\n", AUTH_NEW_EMPTY, "an empty new password" },
+        { "abc\n", AUTH_NEW_UNREADABLE, "a missing retyped password" },
+        { "", AUTH_NEW_UNREADABLE, "no input" },
+    };
+    char line[16];
+    char hash[AUTH_HASH_MAX];
+    char small[24];
+    size_t i;
+    int fd;
+
+    memset(line, 'X', sizeof line);
+    fd = feed("0123456789abcdefghij\n");
+    check(fd >= 0 && auth_read_line(fd, "", line, sizeof line) == -1 &&
+          errno == E2BIG && all_zero(line, sizeof line),
+          "an over-long line is wiped from the output buffer");
+    if (fd >= 0)
+        (void)close(fd);
+
+    memset(line, 'X', sizeof line);
+    fd = feed("");
+    check(fd >= 0 && auth_read_line(fd, "", line, sizeof line) == -1 &&
+          errno == 0 && all_zero(line, sizeof line),
+          "end of input leaves a zeroed output buffer");
+    if (fd >= 0)
+        (void)close(fd);
+
+    memset(small, 'X', sizeof small);
+    check(auth_hash_password("secret", small, sizeof small) == -1 && errno == E2BIG &&
+          all_zero(small, sizeof small),
+          "a hash that does not fit is wiped, not left truncated");
+
+    fd = feed("correct horse\ncorrect horse\n");
+    memset(hash, 'X', sizeof hash);
+    check(fd >= 0 && auth_read_new_password(fd, hash, sizeof hash) == AUTH_NEW_OK &&
+          auth_verify_password("correct horse", hash) == 1,
+          "a confirmed new password is hashed");
+    if (fd >= 0)
+        (void)close(fd);
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        char label[96];
+
+        fd = feed(cases[i].input);
+        memset(hash, 'X', sizeof hash);
+        (void)snprintf(label, sizeof label, "%s is refused and the hash buffer wiped",
+                       cases[i].what);
+        check(fd >= 0 &&
+              auth_read_new_password(fd, hash, sizeof hash) == cases[i].expected &&
+              all_zero(hash, sizeof hash), label);
+        if (fd >= 0)
+            (void)close(fd);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && strcmp(argv[1], "verify") == 0) {
@@ -180,6 +278,7 @@ int main(int argc, char **argv)
     test_locked();
     test_roundtrip();
     test_line_reader();
+    test_wipes();
     if (failures != 0) {
         (void)fprintf(stderr, "slopuser-auth-test: FAIL (%d of %d checks)\n",
                       failures, checks);

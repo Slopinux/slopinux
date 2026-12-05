@@ -26,6 +26,7 @@
 
 #include "auth.h"
 #include "db.h"
+#include "slopcrypto.h"
 #ifdef SLOPPASSWD_TEST
 #include "userdb.h"
 #endif
@@ -248,53 +249,54 @@ static int read_shadow_hash(const char *shadow_path, const char *name,
 static int verify_old_password(const char *hash, const char *name)
 {
     char password[AUTH_PASSWORD_MAX + 1];
+    int status;
 
     if (auth_locked(hash)) {
         (void)fprintf(stderr, "%s: the account %s is locked\n", program, name);
         return -1;
     }
-    if (auth_read_password(0, "Current password: ", password, sizeof password)
-        != 0) {
+    status = auth_read_password(0, "Current password: ", password, sizeof password);
+    if (status == 0)
+        status = auth_verify_password(password, hash) == 1 ? 0 : 1;
+    /* The old password ends here on every path (D-NEW-D1). */
+    slop_wipe(password, sizeof password);
+    if (status < 0) {
         (void)fprintf(stderr, "%s: cannot read the current password\n", program);
         return -1;
     }
-    if (auth_verify_password(password, hash) != 1) {
+    if (status > 0) {
         (void)fprintf(stderr, "%s: authentication failure\n", program);
         return -1;
     }
     return 0;
 }
 
-static int read_new_password(char *out, size_t size)
+/* Read the new password twice and hash it into `hash`; the plaintext never leaves
+ * auth_read_new_password(). */
+static int new_password_hash(char *hash, size_t size)
 {
-    char first[AUTH_PASSWORD_MAX + 1];
-    char second[AUTH_PASSWORD_MAX + 1];
-
-    if (auth_read_password(0, "New password: ", first, sizeof first) != 0 ||
-        auth_read_password(0, "Retype new password: ", second, sizeof second)
-            != 0) {
+    switch (auth_read_new_password(0, hash, size)) {
+    case AUTH_NEW_OK:
+        return 0;
+    case AUTH_NEW_EMPTY:
+        (void)fprintf(stderr, "%s: the password may not be empty\n", program);
+        return -1;
+    case AUTH_NEW_MISMATCH:
+        (void)fprintf(stderr, "%s: the passwords do not match\n", program);
+        return -1;
+    case AUTH_NEW_UNHASHED:
+        (void)fprintf(stderr, "%s: cannot hash the password: %s\n", program,
+                      strerror(errno));
+        return -1;
+    default:
         (void)fprintf(stderr, "%s: cannot read the new password\n", program);
         return -1;
     }
-    if (first[0] == '\0') {
-        (void)fprintf(stderr, "%s: the password may not be empty\n", program);
-        return -1;
-    }
-    if (strcmp(first, second) != 0) {
-        (void)fprintf(stderr, "%s: the passwords do not match\n", program);
-        return -1;
-    }
-    if (snprintf(out, size, "%s", first) < 0 || strlen(first) >= size) {
-        (void)fprintf(stderr, "%s: the password is too long\n", program);
-        return -1;
-    }
-    return 0;
 }
 
 int main(int argc, char **argv)
 {
     char names[AUTH_NAME_MAX + 1];
-    char password[AUTH_PASSWORD_MAX + 1];
     char shadow_path[4096];
     char passwd_path[4096];
     char hash[AUTH_HASH_MAX];
@@ -483,15 +485,8 @@ int main(int argc, char **argv)
         goto done;
     if (uid != 0 && verify_old_password(hash, names) != 0)
         goto done;
-    if (read_new_password(password, sizeof password) != 0)
+    if (new_password_hash(hash, sizeof hash) != 0)
         goto done;
-    if (auth_hash_password(password, hash, sizeof hash) != 0) {
-        (void)fprintf(stderr, "%s: cannot hash the password: %s\n", program,
-                      strerror(errno));
-        goto done;
-    }
-    /* Keep only the encoded hash from this point on. */
-    memset(password, 0, sizeof password);
     if (db_set_shadow(root, names, hash) != 0) {
         (void)fprintf(stderr, "%s: cannot update the password for %s: %s\n",
                       program, names, db_strerror(errno));
@@ -510,5 +505,6 @@ int main(int argc, char **argv)
 
 done:
     db_unlock();
+    slop_wipe(hash, sizeof hash);
     return result;
 }
