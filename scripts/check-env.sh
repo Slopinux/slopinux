@@ -177,6 +177,12 @@ if [ "$show_optional" = 1 ]; then
     report gdb     no "debugging"                       || true
     report strace  no "debugging"                       || true
     report cppcheck no "static analysis"                || true
+    # Informational only: QEMU suites use KVM when it is usable, TCG otherwise.
+    if accel=$("$(dirname -- "$0")/qemu-accel.sh" 2>&1); then
+        printf '  %-22s %s\n' "QEMU accelerator" "$accel"
+    else
+        printf '  %-22s %s\n' "QEMU accelerator" "not chosen: $accel"
+    fi
 fi
 
 echo

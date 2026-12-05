@@ -117,7 +117,14 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-qemu-test` (part of `make check`, no boot) — the QEMU runner refuses a
   missing or unset `KERNEL` with a message naming `KERNEL=`, the bzImage version reader
   is unit-tested (D-010), and a fake-QEMU log with passing check lines but a final
-  selftest FAIL must fail the run.
+  selftest FAIL must fail the run. A fake `qemu-system-x86_64` that records its
+  arguments checks the accelerator choice with `QEMU_KVM_DEVICE` pointed at stand-ins
+  (`/dev/null` as a usable device; a missing path, a regular file and, where the host
+  has one, a character device without access as unusable): `-accel kvm` or
+  `-accel tcg` as expected, `QEMU_ACCEL=tcg|kvm` forcing, a refused `QEMU_ACCEL=kvm`
+  without a usable device and a refused unknown value (QEMU not started), the choice
+  in the report and in run mode's output, no `-cpu`, and otherwise identical QEMU
+  arguments for both accelerators (D-NEW-E2).
 - `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
   QEMU report records the kernel path and the version read from its header.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
@@ -283,17 +290,20 @@ never end up in a runtime image, and the ELF audit enforces that.
   failure delay, no password echo, a locked account, the successful session's environment
   and passwd-backed `id`/`whoami`, `pwd`, terminal, setuid `passwd` with cross-user and
   wrong-old-password refusals, a password change, logout back to the login prompt,
-  old/new password verification, root login, the `login` failure records in `sloplog`,
-  and a clean poweroff (D-048).
+  old/new password verification, root login, `/etc/shadow` read as root (every hash,
+  the fixtures and the one `passwd` just wrote, carries `$pbkdf2-sha256$600000$`; the
+  shipped count, D-045), the `login` failure records in `sloplog`, and a clean poweroff
+  (D-048). The report records the accelerator, the deadlines and the time of each
+  PBKDF2 step (D-NEW-E2).
 - `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
   rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
   `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
   power off and show no kernel panic or UBSan trap (D-056).
 - `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
-  `sloplogd-ubsan`; all 35 login/passwd checks must pass. The UBSan PBKDF2 work is slower,
-  so the stage6 UBSan suite uses 60 s for a failed login and 90 s for a login prompt; the
-  normal suite keeps 15 s/30 s.
+  `sloplogd-ubsan`; all 39 login/passwd checks must pass. The UBSan PBKDF2 steps are
+  slower, so both UBSan console suites get 40 s per PBKDF2 step instead of 25 s (see
+  "QEMU accelerator and deadlines").
 - `make run-test-stage6-system-ubsan` (part of `run-tests`) — the two-boot ext4 root
   rebuilt with the UBSan binaries; the same 33 checks must pass across both boots
   (D-056).
@@ -315,7 +325,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   fails), logs in as bob (created in boot 1) and alice (baked in) with passwd-backed
   `id`/`whoami`, reads the per-user service's alice identity, logs in as root, returns
   the boot-1 record with `sloplog -u stage6boot` and the service record with
-  `sloplog -u userdemo`, and powers off. It requires QEMU exit 0 and no `Kernel panic`
+  `sloplog -u userdemo`, and powers off. Boot 1 also reads `/etc/shadow` after
+  `slopuser passwd bob`: root, alice and bob must all carry `$pbkdf2-sha256$600000$`. It requires QEMU exit 0 and no `Kernel panic`
   on both boots; the report records the base image SHA-256, checks, failures and both
   serial logs (D-054).
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
@@ -326,6 +337,48 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-login`, `run-test-stage6-disk`, `run-test-stage6-system`, `run-test-rust`
   `run-test-spam-unit` and the three UBSan images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
+
+### QEMU accelerator and deadlines (D-NEW-E2)
+
+- Every QEMU invocation (`scripts/run-qemu.sh` in run and test mode, and the suites
+  that start QEMU themselves: `disk-persistence-test.sh` and
+  `stage6-system-test.py`) takes its accelerator from `scripts/qemu-accel.sh`: `kvm` when
+  `/dev/kvm` is a character device the current user can read and write, `tcg`
+  otherwise, passed as `-accel kvm|tcg`. QEMU is never asked to fall back by itself, so a
+  host without KVM gets no KVM warning in the serial log. `QEMU_ACCEL=tcg` forces TCG
+  (to reproduce the slow path on a KVM host); `QEMU_ACCEL=kvm` forces KVM and fails the
+  run if the device is not usable. Every report has an `accelerator:` line (the console
+  suites read it from run mode's `run: accelerator:` line); `make check-env` prints the
+  choice for information. No suite passes `-cpu`: QEMU's default x86_64 model is the
+  same under both accelerators, and the images are built for the x86-64 baseline, so no
+  test depends on a CPU feature. The KVM branch is tested only with the fake QEMU of
+  `run-qemu-test`; the build host used so far has no KVM.
+- Deadlines are failure detectors, so they are set from measurements, not guessed:
+  **a deadline is 4x the slowest measured TCG time of what it bounds, rounded up**
+  (to 30 s and at least 60 s for a whole run or boot, to 5 s for one PBKDF2 step).
+  `TIMEOUT=N` (command line or environment) overrides every suite's run/boot deadline;
+  without it each suite uses its own value from the Makefile (`qemu_timeout`).
+  `LOGIN_TIMEOUT` and `FAILED_LOGIN_TIMEOUT` override the per-step deadlines of the
+  console suites, also in the UBSan rules.
+- Measurements, 2026-12-05, TCG on an arm64 Mac (QEMU 11.1.4 in an x86_64 container
+  under Rosetta, a shared machine with another VM running): an upper bound for the slow
+  path, not the x86_64 build host's numbers. PBKDF2 steps, seconds from sending the
+  password line to the result, range over two runs of each normal suite and three of
+  each UBSan suite (normal / UBSan): successful login 4.2-5.2 / 4.2-6.6; failed login,
+  including the fixed 2 s delay, 4.4-6.1 / 4.4-9.6; `passwd` wrong old password
+  2.4-3.0 / 2.4-3.6; `passwd` old-password check 2.4-2.8 / 2.4-3.4; `passwd` new hash
+  and write 3.2 / 3.0-4.0; `slopuser passwd` in the root image 2.6-3.0 / 5.2-5.8. The
+  slowest steps, 6.1 s and 9.6 s, give the step deadlines: 25 s normal, 40 s UBSan. Whole runs (seconds measured → deadline): `run-test` 11,
+  `run-test-libc` 12, `run-test-libc-ubsan` 14, `run-test-slopinit-nolog` 13,
+  `run-test-rust` 9, `run-test-spam-unit` 10 and `run-test-stage6-disk` 20 for two
+  boots → 60 (the Makefile's default `TIMEOUT`); `run-test-slopinit` 28, `-reboot` 29,
+  `-sigterm` 27, `-sigint` 25, `-ubsan` 27 and `run-test-slopsh` 25 → 120;
+  `run-test-login` 84 → 360; `run-test-login-ubsan` 128 → 540;
+  `run-test-stage6-system` 66 and `-ubsan` 73 for two boots (about 37 s a boot, the
+  deadline is per boot) → 150. On a KVM host every suite is faster; the deadlines only
+  bound how long a hang takes to be reported.
+- PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
+  above show the suites run in minutes with it, so no image uses a lower count.
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.
 

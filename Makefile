@@ -79,7 +79,14 @@ RUST_AUDIT := $(PYTHON) scripts/elf-audit.py --rust-sysroot "$(RUST_SYSROOT)"
 # stable name Arch's mkinitcpio keeps current across linux-zen upgrades; every QEMU
 # report records the version that actually booted.
 KERNEL  ?= /boot/vmlinuz-linux-zen
+# D-NEW-E2: QEMU deadlines are 4x the suite's measured TCG duration, rounded up to
+# 30 s, at least 60 s (docs/TESTING.md has the measurements). 60 s is the value for
+# the short single-boot suites; a longer suite passes its own value through
+# qemu_timeout. TIMEOUT=N on the command line or in the environment overrides every
+# suite. The accelerator (KVM when usable, else TCG; QEMU_ACCEL forces it) is chosen
+# by scripts/qemu-accel.sh.
 TIMEOUT ?= 60
+qemu_timeout = $(if $(filter file,$(origin TIMEOUT)),$(1),$(TIMEOUT))
 
 PROBE      := $(BIN)/toolchain-probe
 PROBE_RUST := $(BIN)/toolchain-probe-rust
@@ -1799,35 +1806,35 @@ run-test-libc: $(LIBC_TEST_INITRAMFS)
 
 run-test-slopinit: $(SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit)" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-ubsan: $(SLOPINIT_UBSAN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_UBSAN_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit UBSan)" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit UBSan)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    scripts/run-qemu.sh test
 
 run-test-slopinit-reboot: $(SLOPINIT_REBOOT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_REBOOT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit reboot)" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit reboot)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=reboot scripts/run-qemu.sh test
 
 run-test-slopinit-sigterm: $(SLOPINIT_SIGTERM_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_SIGTERM_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit SIGTERM)" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit SIGTERM)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 run-test-slopinit-sigint: $(SLOPINIT_SIGINT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_SIGINT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit SIGINT)" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (slopinit SIGINT)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    EXPECT=reboot scripts/run-qemu.sh test
@@ -1845,7 +1852,7 @@ run-test-slopsh: $(SLOPSH_INITRAMFS)
 	    echo "run-test-slopsh: KERNEL is not set (make run-test-slopsh KERNEL=...)" >&2; \
 	    exit 1; \
 	fi
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPSH_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPSH_INITRAMFS)" TIMEOUT="$(call qemu_timeout,120)" \
 	    $(PYTHON) scripts/tests/slopsh-console-test.py "$(MAKE_COMMAND)"
 
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
@@ -1861,7 +1868,8 @@ run-test-login: $(LOGIN_INITRAMFS)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LOGIN_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
+	    TIMEOUT="$(call qemu_timeout,360)" $(PYTHON) scripts/tests/login-console-test.py \
+	    "$(MAKE_COMMAND)"
 
 run-test-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	@if [ -z "$(KERNEL)" ]; then \
@@ -1869,7 +1877,9 @@ run-test-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LOGIN_UBSAN_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="UBSan console login on ttyS0 (make run-test-login-ubsan)" \
+	    TIMEOUT="$(call qemu_timeout,540)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),40)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),40)" \
+	    LABEL="UBSan console login on ttyS0 (make run-test-login-ubsan)" \
 	    $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
 
 run-test-stage6-disk: stage6-disk-image
@@ -1882,7 +1892,7 @@ run-test-stage6-system: stage6-root-image
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
-	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/stage6-system-test.py
+	    TIMEOUT="$(call qemu_timeout,150)" $(PYTHON) scripts/tests/stage6-system-test.py
 
 run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	@if [ -z "$(KERNEL)" ]; then \
@@ -1890,7 +1900,8 @@ run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE_UBSAN)" \
-	    TIMEOUT="$(TIMEOUT)" FAILED_LOGIN_TIMEOUT=60 LOGIN_TIMEOUT=90 \
+	    TIMEOUT="$(call qemu_timeout,150)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),40)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),40)" \
 	    LABEL="Stage 6 #9 two-boot system integration (UBSan binaries)" \
 	    $(PYTHON) scripts/tests/stage6-system-test.py
 
