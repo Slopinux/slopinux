@@ -43,6 +43,7 @@ char *strerror(int error)
     case ENOTSOCK: return "Socket operation on non-socket";
     case EAFNOSUPPORT: return "Address family not supported";
     case EADDRINUSE: return "Address already in use";
+    case EISCONN: return "Transport endpoint is already connected";
     case ETIMEDOUT: return "Connection timed out";
     case ECONNREFUSED: return "Connection refused";
     case EINPROGRESS: return "Operation now in progress";

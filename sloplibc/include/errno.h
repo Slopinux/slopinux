@@ -44,6 +44,7 @@ extern int errno;
 #define ENOTSOCK     88
 #define EAFNOSUPPORT 97
 #define EADDRINUSE   98
+#define EISCONN      106
 #define ETIMEDOUT    110
 #define ECONNREFUSED 111
 #define EINPROGRESS  115

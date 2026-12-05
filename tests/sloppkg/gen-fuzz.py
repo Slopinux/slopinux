@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Generate the .slpkg reader fuzz corpus (Stage 8 #3, criterion 2).
 
-Usage: gen-fuzz.py OUT-DIR MANIFESTS PACKAGES INDEXES SEED
+Usage: gen-fuzz.py OUT-DIR MANIFESTS PACKAGES INDEXES HTTP SEED
 
-INDEXES repository index texts (index-NNNNN, Stage 8 #5) are generated the same way.
+INDEXES repository index texts (index-NNNNN, Stage 8 #5) are generated the same way,
+and HTTP responses (http-NNNNN, Stage 8 #6): Content-Length, chunked (with extensions
+and trailers) and close-delimited bodies, valid or with hostile mutations.
 
 Writes OUT-DIR/keys/test.pub (the trusted test key), MANIFESTS raw manifests named
 manifest-NNNNN and PACKAGES whole packages named package-NNNNN.slpkg. The corpus is
@@ -124,6 +126,30 @@ def valid_index(rng):
     return ("\n".join(lines) + "\n").encode()
 
 
+def valid_http(rng):
+    body = bytes(rng.randrange(256) for _ in range(rng.randrange(0, 600)))
+    status = b"HTTP/1.%d 200 %s\r\n" % (rng.randrange(2), rng.choice([b"OK", b"", b"Fine x"]))
+    headers = [b"Server: x", b"X-A:\tb ", b"Date: today"][:rng.randrange(4)]
+    kind = rng.randrange(3)
+    if kind == 0:
+        headers.append(b"Content-Length: %d" % len(body))
+        rest = body
+    elif kind == 1:
+        headers.append(rng.choice([b"Transfer-Encoding: chunked", b"transfer-encoding: CHUNKED"]))
+        rest, i = b"", 0
+        while i < len(body):
+            n = rng.randrange(1, 200)
+            piece = body[i:i + n]
+            ext = rng.choice([b"", b";a=b", b";x"])
+            rest += (b"%x" % len(piece)).upper() + ext + b"\r\n" + piece + b"\r\n"
+            i += n
+        rest += b"0\r\n" + rng.choice([b"", b"T: v\r\n"]) + b"\r\n"
+    else:
+        rest = body
+    rng.shuffle(headers)
+    return status + b"".join(h + b"\r\n" for h in headers) + b"\r\n" + rest
+
+
 def mutate(rng, data):
     data = bytearray(data)
     lines = data.split(b"\n")
@@ -210,11 +236,12 @@ def package_bytes(seed, manifest, payload, rng=None):
 
 
 def main(argv):
-    if len(argv) != 6:
+    if len(argv) != 7:
         print(__doc__, file=sys.stderr)
         return 2
     out, manifests, packages, indexes = argv[1], int(argv[2]), int(argv[3]), int(argv[4])
-    seed_value = int(argv[5], 0)
+    responses = int(argv[5])
+    seed_value = int(argv[6], 0)
     rng = random.Random(seed_value)
     os.makedirs(os.path.join(out, "keys"), exist_ok=True)
     os.chmod(out, 0o755)
@@ -254,8 +281,15 @@ def main(argv):
                 index = mutate(rng, index)
         with open(os.path.join(out, "index-%05d" % n), "wb") as handle:
             handle.write(index)
-    print("gen-fuzz: %d manifests (%d left valid), %d packages, %d indexes, seed %s" %
-          (manifests, valid, packages, indexes, argv[5]))
+    for n in range(responses):
+        response = valid_http(rng)
+        if rng.random() < 0.67:
+            for _ in range(rng.randrange(1, 4)):
+                response = mutate(rng, response)
+        with open(os.path.join(out, "http-%05d" % n), "wb") as handle:
+            handle.write(response)
+    print("gen-fuzz: %d manifests (%d left valid), %d packages, %d indexes, %d HTTP "
+          "responses, seed %s" % (manifests, valid, packages, indexes, responses, argv[6]))
     return 0
 
 

@@ -70,6 +70,8 @@ long sp_fetch(const char *base_url, const char *name, int out, unsigned long max
 {
     if (strncmp(base_url, "file://", 7) == 0)
         return fetch_file(base_url + 7, name, out, max, err);
-    sp_err(err, "%s: HTTP repositories are not supported yet (Stage 8 #6)", base_url);
+    if (strncmp(base_url, "http://", 7) == 0)
+        return sp_http_get(base_url, name, out, max, err);
+    sp_err(err, "%s: unsupported URL scheme", base_url);
     return -1;
 }

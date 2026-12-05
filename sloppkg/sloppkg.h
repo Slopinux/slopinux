@@ -302,6 +302,30 @@ void sp_repos_free(struct sp_repos *repos);
 int sp_update(struct sp_db *db, struct sp_repos *repos, const struct sp_keyring *ring,
               char *err);
 
+/* ---- http.c: a bounded HTTP/1.1 client (docs/SLOPPKG.md §9, D-065) ------------------ */
+
+/* Streaming response parser state; also driven directly by the fuzz harness. */
+struct sp_http {
+    int state;
+    int status;
+    int out;                    /* body destination, or -1 to discard */
+    unsigned long max;          /* largest body accepted */
+    unsigned long body;         /* body bytes so far */
+    unsigned long left;         /* bytes left in a Content-Length body or a chunk */
+    unsigned long trailer_bytes;
+    size_t head_len;
+    char head[16384];
+    size_t line_len;
+    char line[256];
+    char *err;
+};
+
+void sp_http_init(struct sp_http *h, int out, unsigned long max, char *err);
+int sp_http_feed(struct sp_http *h, const unsigned char *data, size_t n);
+int sp_http_finish(struct sp_http *h);
+long sp_http_get(const char *base_url, const char *name, int out, unsigned long max,
+                 char *err);
+
 /* ---- fetch.c: getting repository files --------------------------------------------- */
 
 /* Copy BASE-URL/NAME into `out`, at most `max` bytes. Returns the size or -1. */

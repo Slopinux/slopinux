@@ -963,6 +963,164 @@ def test_repositories(env, pk):
     check(rc == 1 and "safe owner and mode" in err, "a world-writable repos.conf is refused")
 
 
+# ---- Stage 8 #6: HTTP repositories -----------------------------------------------------
+
+class RepoServer:
+    """A loopback HTTP server for the repository directory, with misbehaving modes."""
+
+    def __init__(self, directory):
+        import socket
+        import threading
+        self.directory = directory
+        self.mode = "length"
+        self.tamper = None          # file name whose body gets one flipped byte
+        self.requests = []
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(16)
+        self.port = self.sock.getsockname()[1]
+        self.stop = False
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        import threading
+        while not self.stop:
+            try:
+                conn, _addr = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+
+    def handle(self, conn):
+        import time
+        try:
+            conn.settimeout(30)
+            data = b""
+            while b"\r\n\r\n" not in data and len(data) < 65536:
+                piece = conn.recv(4096)
+                if not piece:
+                    return
+                data += piece
+            head = data.split(b"\r\n\r\n")[0].decode("latin-1")
+            self.requests.append(head)
+            path = head.split(" ")[1]
+            name = path.rsplit("/", 1)[-1]
+            mode = self.mode
+            if mode == "stall":
+                time.sleep(15)
+                return
+            full = os.path.join(self.directory, name)
+            if mode == "404" or not path.startswith("/repo/") or not os.path.isfile(full):
+                conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                return
+            body = open(full, "rb").read()
+            if self.tamper == name:
+                body = bytearray(body)
+                body[-1] ^= 1
+                body = bytes(body)
+            if mode == "length":
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nServer: test\r\n\r\n"
+                             % len(body) + body)
+            elif mode == "chunked":
+                out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                for i in range(0, len(body), 97):
+                    piece = body[i:i + 97]
+                    out += b"%x;ext=1\r\n" % len(piece) + piece + b"\r\n"
+                conn.sendall(out + b"0\r\nX-Trailer: yes\r\n\r\n")
+            elif mode == "close":
+                conn.sendall(b"HTTP/1.0 200 OK\r\n\r\n")
+                for i in range(0, len(body), 50):
+                    conn.sendall(body[i:i + 50])
+            elif mode == "huge-length":
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n" + body)
+            elif mode == "both":
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n"
+                             b"Transfer-Encoding: chunked\r\n\r\n" % len(body) + body)
+            elif mode == "short":
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n"
+                             % len(body) + body[:-10])
+            elif mode == "bad-chunk":
+                conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n")
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    def close(self):
+        self.stop = True
+        self.sock.close()
+
+
+def test_http(env, pk):
+    import socket
+    repo = env.path("repo")             # built by test_repositories
+    server = RepoServer(repo)
+    try:
+        url = "http://127.0.0.1:%d/repo" % server.port
+        for mode in ("length", "chunked", "close"):
+            server.mode = mode
+            root = fresh_root(env, "http-" + mode)
+            write_repos_conf(root, "repo = net %s\n" % url)
+            rc, out, err = run_at(env, root, "update")
+            check(rc == 0 and out.startswith("net: serial 6, "),
+                  "http %s: update (%r %r)" % (mode, out, err))
+            rc, out, err = run_at(env, root, "install", "app")
+            check(rc == 0 and out == "installed base 2.0\ninstalled lib 1.0\ninstalled app 2.0\n",
+                  "http %s: install by name over HTTP (%r %r)" % (mode, out, err))
+            app = os.path.join(root, "bin/app")
+            check(os.path.exists(app) and open(app, "rb").read() == b"app2\n",
+                  "http %s: the installed file" % mode)
+        check(any(r.startswith("GET /repo/index.slpidx HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
+                               % server.port) for r in server.requests),
+              "http: the request line and Host header")
+
+        server.mode = "length"
+        root = fresh_root(env, "http-bad")
+        write_repos_conf(root, "repo = net %s\n" % url)
+        check(run_at(env, root, "update")[0] == 0, "http: update before the refusals")
+
+        def refused(args, what, needle):
+            before = snapshot(root)
+            rc, out, err = run_at(env, root, *args)
+            check(rc == 1 and needle in err,
+                  "http: %s is refused (wanted %r, got %r)" % (what, needle, err.strip()))
+            check(snapshot(root) == before, "http: %s leaves the root unchanged" % what)
+
+        server.tamper = "index.slpidx"
+        refused(["update"], "a tampered index", "bad index signature")
+        server.tamper = "base-2.0.slpkg"
+        refused(["install", "base"], "a tampered package", "differs from the index")
+        server.tamper = None
+        for mode, what, needle in [
+                ("404", "a 404", "the server answered 404"),
+                ("huge-length", "a Content-Length over the limit", "larger than allowed"),
+                ("both", "Content-Length with chunked", "both Content-Length and chunked"),
+                ("short", "a body shorter than Content-Length", "closed before the body ended"),
+                ("bad-chunk", "a malformed chunk size", "bad chunk size")]:
+            server.mode = mode
+            refused(["install", "base"], what, needle)
+        server.mode = "stall"
+        start = __import__("time").time()
+        refused(["update"], "a stalled server", "did not answer within 10 s")
+        check(__import__("time").time() - start < 30, "http: the stall is given up in time")
+        server.mode = "length"
+
+        write_repos_conf(root, "repo = net http://localhost:%d/repo\n" % server.port)
+        refused(["update"], "a host name", "only numeric IPv4 hosts")
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        closed_port = probe.getsockname()[1]
+        probe.close()
+        write_repos_conf(root, "repo = net http://127.0.0.1:%d/repo\n" % closed_port)
+        refused(["update"], "a closed port", "Connection refused")
+        write_repos_conf(root, "repo = net http://127.0.0.1:0/repo\n")
+        refused(["update"], "port 0", "bad port")
+    finally:
+        server.close()
+
+
 def main(argv):
     if len(argv) not in (3, 4):
         print(__doc__, file=sys.stderr)
@@ -979,6 +1137,7 @@ def main(argv):
     test_install_refusals(env, pk)
     test_shared_dirs(env, pk)
     test_repositories(env, pk)
+    test_http(env, pk)
     if fault:
         test_interrupted(env, pk)
     if FAILURES:

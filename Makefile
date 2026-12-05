@@ -127,7 +127,7 @@ ED25519_CASE_COUNT := 1000
 SLOPPKG_SRCS := sloppkg/main.c sloppkg/util.c sloppkg/version.c sloppkg/manifest.c \
                 sloppkg/keys.c sloppkg/package.c sloppkg/build.c sloppkg/tree.c \
                 sloppkg/db.c sloppkg/txn.c sloppkg/ops.c sloppkg/repo.c sloppkg/fetch.c \
-                sloppkg/resolve.c
+                sloppkg/resolve.c sloppkg/http.c
 SLOPPKG_OBJS := $(patsubst %.c,$(OBJ)/%.o,$(SLOPPKG_SRCS))
 SLOPPKG := $(BIN)/sloppkg
 SLOPPKG_AUDIT := $(BUILD)/.audit-sloppkg
