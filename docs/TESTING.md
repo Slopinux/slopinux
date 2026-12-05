@@ -179,6 +179,19 @@ never end up in a runtime image, and the ELF audit enforces that.
   archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
   symlinks, the test home directory and fixed metadata. Report in
   `build/reports/login-initramfs-*.txt` (#5b).
+- `make rust-test-run` (part of `make check`) — Stage 8 #1 (D-065): runs the Rust test
+  program `rust-test` (sloplibc's Rust interface over the C sloplibc) on the host: its
+  eight checks (vector growth, formatting, boxes, 64- and 4096-byte aligned allocation
+  and growth, a failed `try_reserve`, `errno` from a failed write, 128-bit arithmetic),
+  arguments as raw bytes, a panic, an arithmetic overflow and a failed allocation each
+  ending with SIGABRT and one report line at the exact source position, exit 1 when
+  standard output is closed, a usage error, and no host path (repository or Rust
+  sysroot) inside the binary. Report in `build/reports/rust-test-*.txt`.
+- `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
+  errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
+  (`#![no_std]`) exists that no Clippy target covers.
+- `make elf-audit-test` (part of `make check`) — the audit's self-tests, including the
+  Rust cases and check 7 (ARCHITECTURE.md §4.1).
 - `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
   PBKDF2-HMAC-SHA256 vectors (FIPS 180-4 SHA-256, RFC 4231 HMAC including the official
   case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 c=1 and c=80000 with dkLen=64, hashlib-computed
@@ -276,10 +289,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   `sloplog -u userdemo`, and powers off. It requires QEMU exit 0 and no `Kernel panic`
   on both boots; the report records the base image SHA-256, checks, failures and both
   serial logs (D-054).
-- `make run-tests` — runs every QEMU suite (the fifteen above: `run-test`,
+- `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
+  eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
+  through `slop_reboot`.
+- `make run-tests` — runs every QEMU suite (the sixteen above: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
-  `run-test-login`, `run-test-stage6-disk`, `run-test-stage6-system` and the three UBSan
-  images); it fails if any suite fails. The 2026-12-05 run passed all fifteen.
+  `run-test-login`, `run-test-stage6-disk`, `run-test-stage6-system`, `run-test-rust`
+  and the three UBSan images); it fails if any suite fails. The 2026-12-05 run (Stage 8
+  #1) passed all sixteen.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.

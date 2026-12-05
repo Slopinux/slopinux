@@ -118,6 +118,16 @@ The build fails unless every runtime binary passes all of these checks:
    are rejected.
 6. **Strings sanity:** no embedded paths to host libraries or loaders
    (`ld-linux`, `libc.so`, `ld-musl`).
+7. **Compiler helpers** (D-065): every definition of `memcpy`, `memmove`, `memset`,
+   `memcmp`, `bcmp` and `strlen` in the binary must be attributed by the linker map's
+   memory map, at the symbol's address, to an input under `build/` (`E_HELPER_FOREIGN`,
+   `E_HELPER_UNKNOWN`), so neither the Rust `compiler_builtins` nor a host library can
+   supply them silently. A file-local or unlisted helper is a finding.
+
+With `--rust-sysroot DIR` (every Rust binary), check 1 also admits exactly
+`DIR/lib/rustlib/x86_64-unknown-linux-gnu/lib/lib{core,alloc,compiler_builtins}-<hash>.rlib`,
+judged by resolved path; `std`, `libc`, `panic_unwind`, `unwind` and every other file
+stay foreign, and the report names the Rust runtime libraries it accepted.
 
 The audit is itself tested by `make check`: `scripts/tests/map-parser-test.py` unit-tests
 the map and symbol parsers (dotted paths, repeated slashes, archive members, linker script
@@ -128,7 +138,12 @@ unreadable or has no `LOAD` lines, (d) a static `ET_EXEC` carrying relocation se
 (e) maps whose foreign inputs use dotted, repeated-slash, unknown-suffix or
 space-containing paths, contain an empty or malformed `LOAD` line or an unresolvable path,
 and (f) a defined host-runtime symbol whose size readelf prints in hex. It must also
-accept a legitimate input path containing a space.
+accept a legitimate input path containing a space. Its Rust cases (Stage 8 #1) accept the
+Rust probe and `rust-test`, and reject a Rust program with `std` linked dynamically and
+statically (each foreign input also on its own), the runtime rlibs without or with a
+wrong `--rust-sysroot`, look-alike, `..`, symlinked and fake-sysroot paths, a helper the
+map attributes to a host file or to `compiler_builtins`, an unlisted or file-local
+helper, and a probe without its `memcpy` (which must not link).
 
 Rust (D-065, first used by SPAM): `#![no_std]`, `#![no_main]`, `panic = "abort"`,
 overflow checks on, pinned `rustc` 1.96.0 called by `make` without Cargo, target
@@ -137,6 +152,19 @@ overflow checks on, pinned `rustc` 1.96.0 called by `make` without Cargo, target
 sloplibc's `_start` and call the C sloplibc and slopcrypto through hand-written
 `extern "C"` declarations. The audit admits exactly those three rlibs of the pinned
 sysroot and requires `memcpy` & co. to come from `build/` (D-065).
+
+The Rust interface to sloplibc is the crate `sloplibc/rust/` (crate name `sloplibc`,
+built as `build/lib/libsloplibc.rlib`): `ffi` (the C declarations, kept identical to
+`sloplibc/include/`), `heap` (the global allocator), `rt` (panic handler, aborting
+`rust_eh_personality`/`_Unwind_Resume`), `io` (`write_all`, `outln!`/`errln!`, which
+return `Result<(), Errno>`), `args` and `entry!`. A program is one `rustc` invocation
+(`RUST_PROGRAM` in the Makefile) that links the crate, sloplibc's `start.o` and
+`libsloplibc.a` with `ld -static -nostdlib --strip-debug`, writes a map and is audited.
+`--remap-path-prefix` maps the repository to `.` and the toolchain's sysroot to
+`/rust-sysroot`, so no host path is baked in. Clippy (`make clippy`, part of
+`make analyze`) runs on every crate with warnings as errors and
+`clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a `#![no_std]` crate root
+has no Clippy target.
 
 ## 5. Syscall layer
 

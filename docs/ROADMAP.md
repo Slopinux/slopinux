@@ -423,7 +423,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 
 | # | Item | State |
 |---|---|---|
-| 1 | Rust in the build (D-065): `rustc` without Cargo, audit Rust rules, Clippy, `repro-check`, FFI crate, panic handler, allocator; a Rust test program in QEMU | planned |
+| 1 | Rust in the build (D-065): `rustc` without Cargo, audit Rust rules, Clippy, `repro-check`, FFI crate, panic handler, allocator; a Rust test program in QEMU | done 2026-12-05 (`sloplibc/rust/`, `rust-test`) |
 | 2 | slopcrypto: SHA-512, Ed25519 | planned |
 | 3 | SPAM foundations: TOML subset, JSON, semantic versions and constraints | planned |
 | 4 | `.slpkg` format version 1: reader, writer, gzip, safe extraction | planned |
