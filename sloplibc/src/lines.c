@@ -8,8 +8,10 @@
 
 #include "lines.h"
 
-/* A file anyone but root or the caller can change would let them redirect lookups. */
-static int check_file(int fd)
+/* A file that someone the caller does not trust can change would let them redirect
+ * lookups. Nobody but the owner may write it; who the owner may be depends on who
+ * chose the file (lines.h). */
+static int check_file(int fd, enum lines_owner owner)
 {
     struct stat st;
 
@@ -19,12 +21,14 @@ static int check_file(int fd)
         return -EINVAL;
     if (st.st_size > LINES_FILE_MAX)
         return -EFBIG;
-    if ((st.st_uid != 0 && st.st_uid != geteuid()) || (st.st_mode & 022) != 0)
+    if ((st.st_mode & 022) != 0)
+        return -EACCES;
+    if (owner == LINES_OWNER_CALLER && st.st_uid != 0 && st.st_uid != geteuid())
         return -EACCES;
     return 0;
 }
 
-int slop_lines_open(struct lines *l, const char *path)
+int slop_lines_open(struct lines *l, const char *path, enum lines_owner owner)
 {
     int ret;
 
@@ -37,7 +41,7 @@ int slop_lines_open(struct lines *l, const char *path)
     l->fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
     if (l->fd < 0)
         return -errno;
-    ret = check_file(l->fd);
+    ret = check_file(l->fd, owner);
     if (ret < 0) {
         (void)close(l->fd);
         l->fd = -1;

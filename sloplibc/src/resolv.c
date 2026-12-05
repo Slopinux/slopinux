@@ -78,7 +78,8 @@ int slop_resolv_conf_read(const char *path, struct slop_resolv_conf *conf)
     memset(conf, 0, sizeof *conf);
     conf->timeout_ms = DEFAULT_TIMEOUT_MS;
     conf->attempts = DEFAULT_ATTEMPTS;
-    ret = slop_lines_open(&l, path != NULL ? path : DEFAULT_RESOLV);
+    ret = slop_lines_open(&l, path != NULL ? path : DEFAULT_RESOLV,
+                          path != NULL ? LINES_OWNER_CALLER : LINES_OWNER_SYSTEM);
     if (ret == -ENOENT)
         return 0;
     if (ret < 0)
@@ -138,15 +139,16 @@ static int name_matches(const char *entry, const char *name)
     return 1;
 }
 
-/* Addresses for name in a hosts file, in file order: the number found (at most
- * max), 0 if none or the file is missing, or a negative errno. */
+/* Addresses for name in a hosts file (NULL: the system's), in file order: the number
+ * found (at most max), 0 if none or the file is missing, or a negative errno. */
 static int hosts_find(const char *path, const char *name, int family,
                       struct slop_addr *out, size_t max)
 {
     struct lines l;
     char *line;
     size_t found = 0;
-    int ret = slop_lines_open(&l, path);
+    int ret = slop_lines_open(&l, path != NULL ? path : DEFAULT_HOSTS,
+                              path != NULL ? LINES_OWNER_CALLER : LINES_OWNER_SYSTEM);
 
     if (ret == -ENOENT)
         return 0;
@@ -424,8 +426,7 @@ enum slop_resolve_status slop_resolve(const struct slop_resolve_config *config,
         return SLOP_RESOLVE_BAD_NAME;
     if (max == 0)
         return local_error(result, EINVAL);
-    ret = hosts_find(config->hosts_path != NULL ? config->hosts_path : DEFAULT_HOSTS, name,
-                     family, addrs, max);
+    ret = hosts_find(config->hosts_path, name, family, addrs, max);
     if (ret < 0)
         return local_error(result, -ret);
     if (ret > 0) {

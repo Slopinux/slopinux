@@ -14,10 +14,14 @@
  * is supplied by the caller, and nothing is allocated. They do not read environment
  * variables, so a caller running with privileges cannot be steered through them.
  *
- * The hosts and resolv.conf files must be regular files no larger than 64 KiB, owned
- * by root or by the effective user, and not writable by group or others; anything
- * else is refused with a local error (EINVAL, EFBIG or EACCES). A missing file means
- * no entries. Opening never blocks, so a FIFO in its place cannot hang the caller.
+ * The hosts and resolv.conf files must be regular files no larger than 64 KiB and not
+ * writable by group or others. A file the caller names in the configuration must
+ * also be owned by root or by the effective user. The defaults, /etc/hosts and
+ * /etc/resolv.conf, may have any owner: only root can put a file or a symlink there,
+ * and on some systems root points resolv.conf at a file that a resolver service
+ * writes under its own account (D-084). Anything else is refused with a local error
+ * (EINVAL, EFBIG or EACCES). A missing file means no entries. Opening never blocks,
+ * so a FIFO in its place cannot hang the caller.
  */
 
 #include <stddef.h>
@@ -40,7 +44,8 @@ enum slop_resolve_status {
     SLOP_RESOLVE_LOCAL_ERROR,     /* a local failure; `error` in the result says which */
 };
 
-/* Where to look; NULL fields and a zero port take the defaults. */
+/* Where to look; NULL fields and a zero port take the defaults. A path given here,
+ * even one that spells a default, is a file the caller names (see above). */
 struct slop_resolve_config {
     const char *hosts_path;   /* default /etc/hosts */
     const char *resolv_path;  /* default /etc/resolv.conf */
@@ -89,8 +94,8 @@ struct slop_resolv_conf {
     int attempts;    /* rounds over all servers */
 };
 
-/* Read `path` (NULL: /etc/resolv.conf). 0 (a missing file gives no servers) or a
- * negative errno. */
+/* Read `path` (NULL: /etc/resolv.conf, which may have any owner; see above). 0 (a
+ * missing file gives no servers) or a negative errno. */
 int slop_resolv_conf_read(const char *path, struct slop_resolv_conf *conf);
 
 /*

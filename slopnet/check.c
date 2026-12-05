@@ -3,6 +3,9 @@
  *
  *   slopnet check [-c RESOLV_CONF]
  *
+ * Without -c the system's /etc/resolv.conf is read, under the resolver's rules for it
+ * (slopresolv.h); a file named with -c must be owned by root or the caller.
+ *
  * Output:
  *   links=UP/ALL addresses=N default=FAMILIES nameservers=N result=ok|problem
  *       [missing=WHAT,...]
@@ -119,7 +122,7 @@ int cmd_check(int argc, char **argv)
     struct summary s;
     struct slop_resolv_conf r;
     struct nl nl;
-    const char *resolv = "/etc/resolv.conf";
+    const char *resolv = NULL; /* the system's file, with the resolver's own rules */
     const char *sep = "";
     int ret;
 
@@ -142,7 +145,8 @@ int cmd_check(int argc, char **argv)
     }
     ret = slop_resolv_conf_read(resolv, &r);
     if (ret < 0) {
-        net_error("%s: %s", resolv, strerror(-ret));
+        net_error("%s: %s", resolv != NULL ? resolv : "/etc/resolv.conf",
+                  strerror(-ret));
         return NET_FAIL;
     }
     (void)printf("links=%d/%d addresses=%d default=%s nameservers=%d", s.links_up, s.links,
