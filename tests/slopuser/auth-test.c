@@ -224,7 +224,7 @@ static int new_password_from(const char *text, char *hash, size_t size)
 }
 
 /*
- * D-NEW-D1: the documented output buffers hold nothing of a password or hash after a
+ * D-082: the documented output buffers hold nothing of a password or hash after a
  * failed call. (The stack scratch buffers inside the functions cannot be inspected
  * from here; slopuser-auth-test.sh checks that every function calls slop_wipe.)
  */

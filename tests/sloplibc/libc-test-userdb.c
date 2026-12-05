@@ -663,7 +663,7 @@ static int error_is(const char *expected)
     return slop_userdb_error(text, sizeof text) == 0 && strcmp(text, expected) == 0;
 }
 
-/* D-NEW-C2: the location of the first problem, the validator and the file check. */
+/* D-077: the location of the first problem, the validator and the file check. */
 static void test_diagnostics(void)
 {
     static const char two_bad[] =
@@ -811,7 +811,7 @@ static void test_diagnostics(void)
 }
 
 /*
- * D-NEW-C1, as root (run-test-libc in QEMU): every lookup is trusted, so root-owned
+ * D-076, as root (run-test-libc in QEMU): every lookup is trusted, so root-owned
  * scratch files with unsafe permissions, links or ownership are refused with EPERM.
  */
 static void test_trust_as_root(void)

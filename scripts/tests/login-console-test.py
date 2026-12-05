@@ -16,7 +16,7 @@ if not BUILD.is_absolute():
     BUILD = ROOT / BUILD
 KERNEL = os.environ.get("KERNEL", "")
 INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "login-initramfs.cpio"))
-# Deadlines (D-NEW-E2): TIMEOUT bounds the whole boot; LOGIN_TIMEOUT bounds one PBKDF2
+# Deadlines (D-081): TIMEOUT bounds the whole boot; LOGIN_TIMEOUT bounds one PBKDF2
 # step (a password check or change), FAILED_LOGIN_TIMEOUT a refused login including
 # its fixed 2 s delay. Empty values mean the default.
 TIMEOUT = float(os.environ.get("TIMEOUT") or "180")
@@ -31,7 +31,7 @@ LOG = BUILD / "logs" / f"login-console-{STAMP}.log"
 
 checks = 0
 failures = 0
-# Seconds from sending a password line to the result, per operation (D-NEW-E2).
+# Seconds from sending a password line to the result, per operation (D-081).
 timings = []
 console_output = b""
 # The shipped PBKDF2 cost (D-045): every stored hash must carry it.
@@ -246,13 +246,13 @@ def run(make):
         if refused:
             timings.append(("passwd wrong old password", elapsed))
         check("a wrong old password is refused", refused)
-        check("a wrong old password takes at least two seconds to fail (D-NEW-D2)",
+        check("a wrong old password takes at least two seconds to fail (D-083)",
               refused and elapsed >= 1.8)
         check("the shell survives the wrong old password",
               console.wait_for(SHELL_PROMPT))
 
         # While passwd checks the old password and waits out the delay, its real uid is
-        # 0: the caller cannot stop or kill it to skip the delay (D-NEW-D2).
+        # 0: the caller cannot stop or kill it to skip the delay (D-083).
         console.type(b"printf 'wrong-old\\n' > /tmp/passwd-oldpw\n")
         check("the shell survives writing the input file", console.wait_for(SHELL_PROMPT))
         console.type(b"passwd < /tmp/passwd-oldpw &\n")
@@ -317,7 +317,7 @@ def run(make):
         check("alice's hash is the one passwd wrote, not the fixture",
               ALICE_FIXTURE_SALT not in hashes.get(b"alice", ALICE_FIXTURE_SALT))
         check("the shell survives reading /etc/shadow", console.wait_for(SHELL_PROMPT))
-        # The shadow file the setuid passwd replaced (D-057 residual, D-NEW-D2).
+        # The shadow file the setuid passwd replaced (D-057 residual, D-083).
         check_shadow_metadata(console, "after alice's passwd")
         console.type(b"sloplog -u login -n 20\n")
         check("the journal records the unknown user",

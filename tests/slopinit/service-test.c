@@ -442,7 +442,7 @@ static void test_unit_diagnostics(void)
     check(strstr(table.last_error, "duplicate-exec.conf:2: duplicate exec") != NULL,
           "a semantic unit error carries the line number");
 
-    /* A missing account is "does not exist", not an errno from the lookup (D-NEW-C3). */
+    /* A missing account is "does not exist", not an errno from the lookup (D-075). */
     clear_tree();
     make_tree();
     write_text(AVAILABLE "/missing-user.conf",

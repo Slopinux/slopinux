@@ -120,7 +120,7 @@ reset_database
 # The shadow file gets a group other than the process's egid, so a writer that does
 # not copy the owner (a new file gets the egid) fails the ownership assertion below.
 # A supplementary group serves; root may use any other gid. Without either the check
-# would prove nothing, so it fails instead of passing silently (D-NEW-D2).
+# would prove nothing, so it fails instead of passing silently (D-083).
 if [ "$(id -u)" -eq 0 ]; then
     alt_group=$(awk -v primary="$(id -g)" 'BEGIN { print (primary == 1 ? 2 : 1) }')
 else
@@ -238,7 +238,7 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # A missing account is "does not exist", never an errno text such as "Success" or
-# "No such file or directory" (POSIX not-found leaves errno alone, D-NEW-C3).
+# "No such file or directory" (POSIX not-found leaves errno alone, D-075).
 reset_database
 if printf 'new\nnew\n' | "$BIN" --root "$ETC" --uid 0 --euid 0 ghost \
         >"$SCRATCH/ghost.out" 2>&1; then
@@ -264,7 +264,7 @@ printf 'corrupt-line\n' >>"$ETC/shadow"
 if printf 'new\nnew\n' | run_root alice; then
     fail "a corrupt shadow file was accepted"
 fi
-# The diagnostic names the file and line of the damage (D-NEW-C2).
+# The diagnostic names the file and line of the damage (D-077).
 if ! grep -qF "passwd: cannot look up the shadow entry for alice: $ETC/shadow:4: expected 9 colon-separated fields" \
         "$log"; then
     fail "a corrupt shadow file was not reported as FILE:LINE"
@@ -310,7 +310,7 @@ for closed in 2 1 12; do
 done
 reset_database
 
-# D-NEW-D2: every password is read before the lock is taken. A passwd left waiting at
+# D-083: every password is read before the lock is taken. A passwd left waiting at
 # its first prompt must not hold up another change.
 reset_database
 rm -f "$ETC/.slopuser.lock" "$SCRATCH/stdin.fifo"
@@ -396,7 +396,7 @@ else
 fi
 reset_database
 
-# D-NEW-D2: a wrong old password fails only after the fixed two-second delay, and a
+# D-083: a wrong old password fails only after the fixed two-second delay, and a
 # hangup during the check does not cut the delay short (the terminal's signals are
 # blocked; in the installed setuid passwd the caller cannot send any other).
 # The PBKDF2 check itself can take seconds under emulation, so the delay is measured
@@ -429,7 +429,7 @@ if [ "$status" -ne 1 ] || ! grep -q 'authentication failure' "$SCRATCH/delay.err
 fi
 reset_database
 
-# D-NEW-D2: a passwd killed between writing and renaming the new shadow file leaves its
+# D-083: a passwd killed between writing and renaming the new shadow file leaves its
 # temporary file; the next change removes it. A SIGTERM at the same point waits until
 # the change is complete and the lock released, so no temporary file is left.
 reset_database

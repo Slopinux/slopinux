@@ -16,7 +16,7 @@ if not BUILD.is_absolute():
     BUILD = ROOT / BUILD
 KERNEL = os.environ.get("KERNEL", "")
 INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "slopsh-initramfs.cpio"))
-# The whole boot's deadline; an empty value means the default (D-NEW-E2).
+# The whole boot's deadline; an empty value means the default (D-081).
 TIMEOUT = float(os.environ.get("TIMEOUT") or "120")
 PROMPT = b"slopsh$ "
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"

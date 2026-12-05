@@ -16,7 +16,7 @@
 # The tree image is a real root and gets the ext4 journal, so an unclean power-off is
 # repaired by the kernel's journal replay at mount (Slopinux has no fsck), and
 # errors=remount-ro as its default error behaviour. The probe image powers off cleanly
-# after a sync and keeps no journal (D-NEW-E1). The journal superblock takes the fixed
+# after a sync and keeps no journal (D-080). The journal superblock takes the fixed
 # filesystem UUID and E2FSPROGS_FAKE_TIME, so the journaled image stays reproducible.
 set -eu
 

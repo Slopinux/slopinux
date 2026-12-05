@@ -5,7 +5,7 @@
 #include <sys/types.h>
 
 /*
- * Slopinux extensions to pwd.h, grp.h and shadow.h (D-NEW-C2).
+ * Slopinux extensions to pwd.h, grp.h and shadow.h (D-077).
  *
  * The lookups never print. A program that wants to tell an administrator why a lookup
  * failed asks for the location of the failure after the lookup returned NULL with
@@ -18,7 +18,7 @@
 #define SLOP_USERDB_SHADOW 3
 
 /*
- * Trusted mode (D-NEW-C1). A process whose effective uid is 0 always reads passwd,
+ * Trusted mode (D-076). A process whose effective uid is 0 always reads passwd,
  * group and shadow in trusted mode: the opened file must be a regular file owned by
  * root, not writable by group or others, with one hard link, and shadow must grant
  * group and others no access at all. A refused file fails with EPERM. An unprivileged

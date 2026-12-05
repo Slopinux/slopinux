@@ -50,7 +50,7 @@ static void print_leftover(void *context, const char *path, const char *reason)
     print_problem(context, path, 0, reason);
 }
 
-/* Tell the administrator what taking the lock repaired (D-NEW-D2). */
+/* Tell the administrator what taking the lock repaired (D-083). */
 static void report_recovery(const struct db_recovery *recovery, FILE *stream,
                             const char *prefix)
 {
@@ -65,8 +65,8 @@ static void report_recovery(const struct db_recovery *recovery, FILE *stream,
 /*
  * Read passwd, group and shadow exactly as the libc lookups do and print one line per
  * problem ("FILE:LINE: REASON", or "FILE: REASON" for a file that cannot be used).
- * Exit status 0 means every lookup can read all three files (D-NEW-C2) and no edit was
- * interrupted (D-NEW-D2). It takes only a shared lock, so it never reports a running
+ * Exit status 0 means every lookup can read all three files (D-077) and no edit was
+ * interrupted (D-083). It takes only a shared lock, so it never reports a running
  * edit, and writes nothing, so it also works on a read-only root.
  */
 static int command_check(const char *root, int argc)
@@ -222,7 +222,7 @@ static int command_del(const char *root, int argc, char **argv)
 }
 
 /* The password is read and hashed before the lock is taken, so an unanswered prompt
- * never blocks another edit (D-NEW-D2). */
+ * never blocks another edit (D-083). */
 static int command_passwd(const char *root, int argc, char **argv)
 {
     char hash[AUTH_HASH_MAX];
@@ -238,7 +238,7 @@ static int command_passwd(const char *root, int argc, char **argv)
         return 1;
     }
     /* The plaintext never leaves auth_read_new_password(); only the hash is kept, and
-     * it is wiped on the way out (D-NEW-D1). */
+     * it is wiped on the way out (D-082). */
     switch (auth_read_new_password(0, hash, sizeof hash)) {
     case AUTH_NEW_OK:
         if (db_lock(root, &recovery) != 0) {
@@ -340,7 +340,7 @@ int main(int argc, char **argv)
     int result;
 
 #ifdef SLOPUSER_TEST
-    /* The scratch databases belong to the test user (D-NEW-C1). */
+    /* The scratch databases belong to the test user (D-076). */
     if (slop_userdb_require_trusted(geteuid()) != 0) {
         fprintf(stderr, "%s: cannot enable trusted database reads: %s\n", program,
                 strerror(errno));

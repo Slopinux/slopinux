@@ -1,5 +1,5 @@
 #!/bin/sh
-# Choose the QEMU accelerator for every boot test (D-NEW-E2).
+# Choose the QEMU accelerator for every boot test (D-081).
 #
 # Prints one line, "<accel> (<reason>)", where <accel> is kvm or tcg; callers pass
 # "-accel <accel>" to qemu-system-x86_64 and record the whole line in their report.

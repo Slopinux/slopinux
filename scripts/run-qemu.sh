@@ -8,7 +8,7 @@
 # BUILD, KERNEL, INITRAMFS, TIMEOUT and PYTHON come from the Makefile. KERNEL has no
 # default here: the Makefile holds the only one (D-010). The accelerator comes from
 # scripts/qemu-accel.sh (KVM when usable, TCG otherwise, QEMU_ACCEL forces it;
-# D-NEW-E2) and is printed in run mode and recorded in the test-mode report.
+# D-081) and is printed in run mode and recorded in the test-mode report.
 set -u
 
 mode=${1:-test}

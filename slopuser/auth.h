@@ -37,7 +37,7 @@ int auth_locked(const char *hash);
  * prompt is written to stderr so a pipe on stdin still works. Lines longer than the
  * buffer are consumed and fail with E2BIG. Returns 0 or -1; on failure all `size`
  * bytes of `out` are wiped. On success `out` holds the line and the caller wipes it
- * with slop_wipe() when done (D-NEW-D1). */
+ * with slop_wipe() when done (D-082). */
 int auth_read_line(int fd, const char *prompt, char *out, size_t size);
 int auth_read_password(int fd, const char *prompt, char *out, size_t size);
 

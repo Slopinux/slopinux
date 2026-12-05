@@ -9,7 +9,7 @@ reports it as FILE:LINE and an edit through slopuser is refused.
 Boot 2 (normal, damaged passwd): slopinit reports the unit's FILE:LINE on the console,
 and root cannot log in (generic message). Nobody can log in, so the test cuts the
 power, as an administrator would have to: an unclean end of the journaled ext4 root
-(D-NEW-E1), so the kernel replays the ext4 journal when boot 3 mounts it.
+(D-080), so the kernel replays the ext4 journal when boot 3 mounts it.
 Boot 3 (slop.rescue): a root shell without login; the file is repaired with grep, chmod
 and mv from the image, `slopuser check` passes, the shell exits and the boot continues
 to the login prompt; root logs in, the journal holds login's FILE:LINE record.
@@ -37,7 +37,7 @@ KERNEL = os.environ.get("KERNEL", "")
 IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img"))
 if not IMAGE.is_absolute():
     IMAGE = ROOT / IMAGE
-# Deadlines (D-NEW-E2): TIMEOUT bounds each boot; LOGIN_TIMEOUT one PBKDF2 step (a
+# Deadlines (D-081): TIMEOUT bounds each boot; LOGIN_TIMEOUT one PBKDF2 step (a
 # password check), FAILED_LOGIN_TIMEOUT a refused login with its fixed 2 s delay.
 # Empty values mean the default.
 TIMEOUT = float(os.environ.get("TIMEOUT") or "210")
@@ -56,7 +56,7 @@ BAD_LINE = b"/etc/passwd:3: expected 7 colon-separated fields"
 checks = 0
 failures = 0
 # Seconds per boot and per PBKDF2 step (from sending the password line to the
-# result), for the report (D-NEW-E2).
+# result), for the report (D-081).
 timings = []
 
 

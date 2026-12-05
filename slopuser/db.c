@@ -6,11 +6,11 @@
  * deliberately small: they split the same colon-separated formats the libc parser
  * accepts. Before a new passwd, group or shadow file is published, the complete new
  * contents are validated with the libc lookups' own parser, so the only supported
- * writer can never publish a file the readers reject (D-NEW-C2). Every edited file is
+ * writer can never publish a file the readers reject (D-077). Every edited file is
  * written with a fixed mode (0644/0644/0600) through a temporary file in the same
  * directory, fsync, rename and an fsync of the directory. A change to several files is
  * committed with an intent record and finished by the next locked edit if it is
- * interrupted (D-NEW-D2).
+ * interrupted (D-083).
  */
 
 #include <dirent.h>
@@ -237,7 +237,7 @@ static int write_all(int fd, const char *data, size_t length)
 
 #if defined(SLOPUSER_TEST) || defined(SLOPPASSWD_TEST)
 /*
- * Test builds only (D-NEW-D2): SLOPUSER_TEST_KILL_AT=STEP sends this process SIGKILL,
+ * Test builds only (D-083): SLOPUSER_TEST_KILL_AT=STEP sends this process SIGKILL,
  * and SLOPUSER_TEST_TERM_AT=STEP sends it SIGTERM, when an edit reaches STEP:
  * "staged:FILE" (the new FILE is written and fsynced under its temporary name) or
  * "renamed:FILE" (FILE was replaced and the directory fsynced). FILE is passwd, shadow,
@@ -485,7 +485,7 @@ static int is_leftover(const char *name)
 }
 
 /*
- * Remove the temporary files a killed edit left in `root` (D-NEW-D2). Only called with
+ * Remove the temporary files a killed edit left in `root` (D-083). Only called with
  * the exclusive lock held, and after recover_intent(): every writer stages its files
  * only while holding the lock, so any file with a staging name is stale now. Only names
  * of exactly that form are touched, only regular files are removed (lstat: a symlink
@@ -656,7 +656,7 @@ static const char *basename_of(const char *path)
 }
 
 /*
- * Replace several database files as one change (D-NEW-D2). The new files are written
+ * Replace several database files as one change (D-083). The new files are written
  * and fsynced under their temporary names first. Then the intent record
  * ".slopuser.intent", which names every staged file and its target in the order they
  * are published, is published atomically: that is the commit point. The staged files
@@ -756,7 +756,7 @@ static int bad_intent(const char *path, const char *reason)
 }
 
 /*
- * Finish an interrupted multi-file change (D-NEW-D2): with the exclusive lock held,
+ * Finish an interrupted multi-file change (D-083): with the exclusive lock held,
  * publish, in the recorded order, every staged file the intent record names that still
  * exists, then remove the record. A file that no longer exists was already published.
  * The record and each staged file must pass the same checks as the database files
@@ -894,7 +894,7 @@ static unsigned long lock_wait_seconds(void)
 /*
  * Take the flock without blocking forever: retry every 50 ms and give up with ETIMEDOUT
  * after lock_wait_seconds(). A holder that is stopped or hung can then delay an edit,
- * but never block one indefinitely (D-NEW-D2).
+ * but never block one indefinitely (D-083).
  */
 static int wait_for_lock(int fd, int operation)
 {
@@ -971,7 +971,7 @@ int db_lock(const char *root, struct db_recovery *recovery)
      * The edit under the lock is never interrupted by a signal that can be blocked: a
      * terminal's SIGINT/SIGQUIT/SIGHUP/SIGTSTP/SIGTTIN/SIGTTOU or a SIGTERM waits until
      * db_unlock(), so it can neither stop the holder nor leave a temporary file behind
-     * (D-NEW-D2). SIGKILL and SIGSTOP cannot be blocked.
+     * (D-083). SIGKILL and SIGSTOP cannot be blocked.
      */
     if (sigemptyset(&deferred) != 0 || sigaddset(&deferred, SIGINT) != 0 ||
         sigaddset(&deferred, SIGQUIT) != 0 || sigaddset(&deferred, SIGHUP) != 0 ||
@@ -1764,7 +1764,7 @@ struct home_change {
 /*
  * Create the home directory (or adopt an existing one that is not a symlink) and give
  * it to the new account, before the account is committed: after the commit point
- * nothing can fail except publishing (D-NEW-D2). The test builds cannot chown.
+ * nothing can fail except publishing (D-083). The test builds cannot chown.
  */
 static int prepare_home(const char *home, uid_t uid, gid_t gid,
                         struct home_change *change)
@@ -1878,7 +1878,7 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
     if (prepare_home(home, uid, gid, &home_change) != 0)
         goto fail;
     /* The group and the locked shadow entry are published before the passwd line, so
-     * until the change is complete the account does not exist (D-NEW-D2). */
+     * until the change is complete the account does not exist (D-083). */
     files[0].name = "group";
     files[0].contents = &group;
     files[0].mode = 0644;
@@ -1947,7 +1947,7 @@ int db_del_user(const char *root, const char *name)
     if (check_three(passwd_path, &passwd, shadow_path, &shadow, group_path, &group) != 0)
         goto fail;
     /* The passwd line goes first, so the account stops existing at the first rename
-     * (D-NEW-D2). */
+     * (D-083). */
     files[0].name = "passwd";
     files[0].contents = &passwd;
     files[0].mode = 0644;

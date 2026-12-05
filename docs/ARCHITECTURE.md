@@ -35,7 +35,7 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
   `errors=remount-ro` as its default error behaviour; the kernel replays the journal
   when it mounts `/` after an unclean power-off (Slopinux has no `fsck`), and
   `make run-test-stage6-crash` kills the VM mid-write three times to check it
-  (D-NEW-E1). The #1 probe image has no journal.
+  (D-080). The #1 probe image has no journal.
 - **Stages 7–9:** system tests use the Stage 6 disk root; the shell and Stage 1–5
   regression suites keep their initramfs images.
 - **Stage 10:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —
@@ -53,7 +53,7 @@ credentials. `slopctl` controls services and shutdown at runtime; `sloplog` quer
 persistent journal under `/var/log/slop/` (D-053). The kernel command-line word
 `slop.rescue` makes slopinit start a root Slopsh on the console after the mounts and
 before any unit or account file is read, to repair a broken account database; exiting
-it continues the normal boot (D-NEW-C2, procedure in §9).
+it continues the normal boot (D-077, procedure in §9).
 
 ## 3. Kernel
 
@@ -440,14 +440,14 @@ not compared: they contain the booting kernel's modules and are built only by
   command. It reads every password before taking `/etc/.slopuser.lock` and re-checks the
   account and stored hash under it; after the last prompt (and from reading the old
   password until a wrong one's two-second delay ends) its real and saved uid are 0 and
-  terminal signals are blocked, so the caller cannot stop or kill it (D-NEW-D2). The
+  terminal signals are blocked, so the caller cannot stop or kill it (D-083). The
   console `getty` unit (`console = interactive`) hands its controlling terminal to
   `/bin/getty`; `login` constructs the user environment from scratch and
   never execs the shell while still root. Neither getty nor login is setuid. Login and
   `slopuser` never become setuid. Passwords are read with `read(2)`, never through
   stdio; `login`, `passwd` and `slopuser` wipe every plaintext copy, derived key and its
   hex encoding with `slop_wipe` on every path, before a failure delay, a journal record
-  or the shell (D-NEW-D1). The buffers are not `mlock`ed (images have no swap).
+  or the shell (D-082). The buffers are not `mlock`ed (images have no swap).
 - **Persistent root:** the Stage 6 #9 image keeps `/etc` and `/var` on ext4. The console
   runs `getty`/`login`; a command typed at the login prompt is treated as a user name and
   cannot reach a shell. Boot 1 is driven through a root login with the fixed test
@@ -455,7 +455,7 @@ not compared: they contain the booting kernel's modules and are built only by
   salts are public test data and not a deployment recipe (D-054). The test-only
   `/bin/stage6-journal-record` uses the root-only ingest socket and is not installed by a
   normal image target.
-- **Account databases (D-047, D-NEW-C1, D-NEW-C2, D-NEW-C3):** a malformed line anywhere
+- **Account databases (D-047, D-076, D-077, D-075):** a malformed line anywhere
   in `/etc/passwd`, `/etc/group` or `/etc/shadow` fails every lookup in that file
   (`EINVAL`); it is never skipped. A lookup that finds nothing returns NULL and leaves
   `errno` alone (POSIX). A process whose effective uid is 0 (PID 1, `login`, the setuid
@@ -472,7 +472,7 @@ not compared: they contain the booting kernel's modules and are built only by
   SIGINT/SIGTERM and job-control signals while it holds it; it first finishes an
   interrupted multi-file change (the intent record `/etc/.slopuser.intent`, written
   after all new files are staged and before the first rename) and removes stale
-  `NAME.tmp.PID.RANDOM` files; `slopuser repair` does only that (D-NEW-D2).
+  `NAME.tmp.PID.RANDOM` files; `slopuser repair` does only that (D-083).
   `slopuser check` reports every problem as `FILE:LINE: REASON` (exit status 1),
   including a pending intent record or a leftover temporary file, slopinit names the
   line when a unit's `user`/`group` cannot be resolved, and `login` journals it while the console only says
@@ -502,7 +502,7 @@ not compared: they contain the booting kernel's modules and are built only by
   sanitized self-declared ident, rejects records over 4 KiB and rate-limits per uid
   (default 100/s, burst 200). The 64-slot rate table never refuses a uid because it
   is full: a new uid takes a free slot, else a slot whose bucket has refilled, else
-  the least recently used one (D-NEW-A1). The ident is not a managed service name: only a root-only
+  the least recently used one (D-078). The ident is not a managed service name: only a root-only
   writer on `/run/slop/log.sock` (PID 1 forwarding and the fixed `login` writer) can
   assign one, so a local sender cannot make a record appear to come from `sloplogd` or
   another unit. `sloplogd` accepts up to four concurrent ingest connections and never

@@ -2,7 +2,7 @@
  * /dev/log rate limiter: one token bucket per sender uid (D-053), `rate` tokens per
  * second up to `burst`, in a table of RATE_SLOTS slots.
  *
- * Slot choice for a uid that has no slot (D-NEW-A1, #69):
+ * Slot choice for a uid that has no slot (D-078, #69):
  *   1. a free slot;
  *   2. else a slot whose bucket has refilled to `burst`. Dropping it loses no state:
  *      if that uid comes back it starts with a full burst, which it already had;

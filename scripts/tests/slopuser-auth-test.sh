@@ -43,7 +43,7 @@ else
     fi
 fi
 
-# D-NEW-D1: every function that holds a password, a derived key or its encoding must
+# D-082: every function that holds a password, a derived key or its encoding must
 # still call slop_wipe in the linked binaries, regular and UBSan. A refactor that drops
 # the wipe from one of them fails here. "a|b" means: in a, or in b when the compiler
 # inlined a (a static helper) into b. The number is the minimum count of calls (or

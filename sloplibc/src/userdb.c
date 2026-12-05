@@ -7,12 +7,12 @@
  * entry anywhere in the file fails the lookup with EINVAL instead of being skipped:
  * a damaged identity database must not silently change who a name or uid maps to.
  * The location and reason of the first problem are kept for slop_userdb_error();
- * the library itself never prints (D-NEW-C2).
+ * the library itself never prints (D-077).
  *
  * A lookup that finds nothing returns NULL and leaves errno unchanged (POSIX,
- * D-NEW-C3); only a real failure sets errno.
+ * D-075); only a real failure sets errno.
  *
- * Trusted mode (D-NEW-C1): a process whose effective uid is 0, or one that called
+ * Trusted mode (D-076): a process whose effective uid is 0, or one that called
  * slop_userdb_require_trusted(), reads a database only if the opened file (fstat on
  * the descriptor, not the path) is owned by the trusted owner (root), is not
  * writable by group or others, has exactly one hard link and, for shadow, grants no

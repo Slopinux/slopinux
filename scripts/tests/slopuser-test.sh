@@ -114,7 +114,7 @@ db_unchanged() {
         cmp -s "$SNAP/group" "$ETC/group"
 }
 
-# Temporary files and the intent record an interrupted edit can leave (D-NEW-D2).
+# Temporary files and the intent record an interrupted edit can leave (D-083).
 leftovers() {
     find "$ETC" -maxdepth 1 \( -name '*.tmp.*' -o -name '.slopuser.intent' \) | sort |
         tr '\n' ' '
@@ -271,7 +271,7 @@ else
     if run groupdel lockprobe; then :; else fail "groupdel lockprobe"; fi
 fi
 
-# D-NEW-D2: a lock that stays held makes an edit fail after the wait limit with a clear
+# D-083: a lock that stays held makes an edit fail after the wait limit with a clear
 # message instead of blocking forever, and slopuser passwd prompts before it locks.
 if ! start_holder; then
     fail "the lock-holder process did not start"
@@ -302,7 +302,7 @@ else
 fi
 
 # An injected write failure must restore every file already replaced.
-# Writes 1-3 stage the three files, write 4 the intent record (D-NEW-D2).
+# Writes 1-3 stage the three files, write 4 the intent record (D-083).
 snapshot_db
 for fail_at in 1 2 3 4; do
     if run_injected "$fail_at" add rollback 3400 3400; then
@@ -407,7 +407,7 @@ expect_ok test "$(stat -c %a "$ETC/shadow")" = 600
 expect_ok test "$(stat -c %a "$ETC/.slopuser.lock")" = 600
 
 # slopuser check: one line per problem as FILE:LINE: REASON, status 0 only when every
-# lookup can read all three files (D-NEW-C2).
+# lookup can read all three files (D-077).
 CHECK_OUT=$SCRATCH/check.out
 if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
     fail "check rejected a valid database: $(cat "$CHECK_OUT")"
@@ -484,7 +484,7 @@ if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
     fail "check still fails after the repair: $(cat "$CHECK_OUT")"
 fi
 
-# D-NEW-D2: the next locked edit removes exactly the temporary files an edit killed
+# D-083: the next locked edit removes exactly the temporary files an edit killed
 # earlier can leave (NAME.tmp.PID.16-hex-digits, regular files only); other names,
 # symlinks and directories stay. `check` reports them first.
 STALE="shadow.tmp.4242.0123456789abcdef passwd.tmp.1.fedcba9876543210 .slopuser.intent.tmp.77.00112233445566aa"
@@ -566,7 +566,7 @@ if ! "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1 ||
     fail "repair on a clean database did not report nothing to repair: $(cat "$WRITE_OUT")"
 fi
 
-# D-NEW-D2: kill `add` and `del` at every step of the change. Each time the three files
+# D-083: kill `add` and `del` at every step of the change. Each time the three files
 # must parse, the account must be absent or complete (passwd line only together with a
 # locked shadow entry and its group), `check` must report only the interrupted edit,
 # and the next edit must finish a committed change or discard an uncommitted one.

@@ -384,7 +384,7 @@ static void handle_reload(struct control_context *context, const char *name,
     }
     (void)service_order(&fresh_table, fresh_order, SLOP_MAX_SERVICES);
     /* As at boot, configuration errors go to the console and journal: a unit whose
-     * user or group cannot be resolved names the reason, e.g. FILE:LINE (D-NEW-C2). */
+     * user or group cannot be resolved names the reason, e.g. FILE:LINE (D-077). */
     if (fresh_table.errors != 0)
         slop_log("slopinit: reload: %d service configuration error(s); last: %s\n",
                  fresh_table.errors, fresh_table.last_error);

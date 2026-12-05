@@ -5,7 +5,7 @@
 
 /*
  * Per-uid token bucket for /dev/log (D-053). The table has a fixed number of slots;
- * when it is full a slot is reclaimed or evicted (D-NEW-A1, see ratelimit.c), so a
+ * when it is full a slot is reclaimed or evicted (D-078, see ratelimit.c), so a
  * uid is never refused only because the table is full.
  */
 

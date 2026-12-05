@@ -132,7 +132,7 @@ int auth_verify_password(const char *password, const char *hash)
     digest = salt_end + 1;
     if (strchr(digest, '$') != NULL)
         return -1;
-    /* From here on the buffers may hold key material: one exit wipes them (D-NEW-D1). */
+    /* From here on the buffers may hold key material: one exit wipes them (D-082). */
     if (hex_decode_exact(salt, (size_t)(salt_end - salt), salt_bytes,
                          sizeof salt_bytes) != 0)
         goto done;
@@ -274,7 +274,7 @@ int auth_read_line(int fd, const char *prompt, char *out, size_t size)
         result = 0;
 done:
     /* The line may be a password: a failed read leaves nothing of it behind, and the
-     * one-byte read buffer is cleared on every path (D-NEW-D1). */
+     * one-byte read buffer is cleared on every path (D-082). */
     slop_wipe(&c, sizeof c);
     if (result != 0) {
         slop_wipe(out, size);
@@ -329,7 +329,7 @@ int auth_read_new_password(int fd, char *hash, size_t size)
     {
         int saved = errno;
 
-        /* Both plaintext copies end here, on every path (D-NEW-D1). */
+        /* Both plaintext copies end here, on every path (D-082). */
         slop_wipe(first, sizeof first);
         slop_wipe(second, sizeof second);
         if (result != AUTH_NEW_OK)

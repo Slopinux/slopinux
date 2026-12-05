@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 6 (#64, D-NEW-E1): kill the VM mid-write on the real ext4 root, boot again.
+"""Stage 6 (#64, D-080): kill the VM mid-write on the real ext4 root, boot again.
 
 The suite boots a scratch copy of the real root image several times. Each boot waits
 for the login prompt and checks the kernel's mount lines (root mounted read-write; after
@@ -16,7 +16,7 @@ What it proves: after an unclean power-off at these moments the next boot mounts
 read-write, reaches the login prompt, root and alice can log in (passwd and shadow are
 intact), every record acknowledged as durable is present and correct, and the journal
 daemon works. It does not prove that every possible cut point is safe, and an image
-without the journal may survive the same kills (see D-NEW-E1).
+without the journal may survive the same kills (see D-080).
 """
 
 import hashlib
@@ -40,7 +40,7 @@ KERNEL = os.environ.get("KERNEL", "")
 IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img"))
 if not IMAGE.is_absolute():
     IMAGE = ROOT / IMAGE
-# Deadlines (D-NEW-E2); empty values mean the default.
+# Deadlines (D-081); empty values mean the default.
 TIMEOUT = float(os.environ.get("TIMEOUT") or "180")
 LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT") or "25")
 WRITE_TIMEOUT = float(os.environ.get("WRITE_TIMEOUT") or "60")

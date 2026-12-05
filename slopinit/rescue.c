@@ -1,5 +1,5 @@
 /*
- * Boot-time rescue shell (D-NEW-C2).
+ * Boot-time rescue shell (D-077).
  *
  * With the word `slop.rescue` on the kernel command line, PID 1 starts a root Slopsh
  * on the console after it has mounted /dev, /proc, /sys, /run and /tmp and before it

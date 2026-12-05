@@ -135,7 +135,7 @@ static int valid_account_name(const char *name)
     return 1;
 }
 
-/* The libc's location of a failed lookup ("/etc/passwd:3: REASON", D-NEW-C2), or the
+/* The libc's location of a failed lookup ("/etc/passwd:3: REASON", D-077), or the
  * errno text when it has none. */
 static const char *lookup_failure(char *buffer, size_t size, int error)
 {
@@ -149,7 +149,7 @@ static const char *lookup_failure(char *buffer, size_t size, int error)
  * A missing or malformed database entry is a unit error: the unit is marked failed
  * and never runs as root by accident. The passwd/group strings are copied because
  * the libc lookups return static storage that the next lookup may reuse. A lookup
- * that finds nothing leaves errno alone (POSIX, D-NEW-C3), so errno is cleared first
+ * that finds nothing leaves errno alone (POSIX, D-075), so errno is cleared first
  * to tell "no such account" from a database that cannot be read.
  */
 static int resolve_identity(struct service *svc, const char *path,

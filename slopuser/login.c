@@ -95,7 +95,7 @@ static int read_user_name(char *name, size_t size)
 static char database_reason[200];
 
 /* A journal reason for a database that could not be read, as opposed to an account
- * that does not exist: "identity database error: /etc/passwd:3: REASON" (D-NEW-C2).
+ * that does not exist: "identity database error: /etc/passwd:3: REASON" (D-077).
  * The console never sees it (D-048). */
 static const char *database_failure(const char *path, int error)
 {
@@ -137,7 +137,7 @@ static int authenticate(const char *user, const char *password,
         auth_waste_time(password);
         return -1;
     }
-    /* Not found leaves errno alone (POSIX, D-NEW-C3): clear it to tell an unknown
+    /* Not found leaves errno alone (POSIX, D-075): clear it to tell an unknown
      * user from an unreadable or malformed database. */
     errno = 0;
     pw = getpwnam(user);
@@ -163,7 +163,7 @@ static int authenticate(const char *user, const char *password,
         *reason = "missing shadow entry";
         return 0;
     }
-    /* The lookups checked the opened files (D-NEW-C1); these path checks also refuse a
+    /* The lookups checked the opened files (D-076); these path checks also refuse a
      * symlinked database (D-048). */
     if (auth_file_is_safe(PASSWD_FILE, 0) != 0) {
         *reason = unsafe_database(PASSWD_FILE, errno);
@@ -241,7 +241,7 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
-    /* login runs as root and reads only root-owned, safe databases (D-NEW-C1). */
+    /* login runs as root and reads only root-owned, safe databases (D-076). */
     if (slop_userdb_require_trusted(0) != 0) {
         (void)fputs("login: cannot enable trusted database reads\n", stderr);
         return 1;
@@ -261,7 +261,7 @@ int main(int argc, char **argv)
         if (read_status == 0)
             authenticated = authenticate(user, password, &account, &reason);
         /* The plaintext ends here on every path: before the journal record, the
-         * failure delay and the shell (D-NEW-D1). */
+         * failure delay and the shell (D-082). */
         slop_wipe(password, sizeof password);
         if (read_status != 0) {
             (void)fputs("Login incorrect\n", stderr);

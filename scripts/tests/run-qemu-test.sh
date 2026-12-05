@@ -7,7 +7,7 @@
 # - If the default kernel is a readable bzImage, its version can be read. A kernel that
 #   is unreadable (root-only /boot/vmlinuz-*) or not a bzImage (ELF vmlinux) is skipped,
 #   because make check must not need it.
-# - D-NEW-E2: the accelerator choice (scripts/qemu-accel.sh) with a fake KVM device
+# - D-081: the accelerator choice (scripts/qemu-accel.sh) with a fake KVM device
 #   path: KVM for a readable and writable character device, TCG for a missing device,
 #   a regular file or a device without access, QEMU_ACCEL=tcg|kvm forcing, a refused
 #   QEMU_ACCEL=kvm without a usable device or an unknown value, the choice in the
@@ -219,7 +219,7 @@ run_fake_qemu() {
 run_fake_qemu fail "$fake_fail" 1
 run_fake_qemu pass "$fake_pass" 0
 
-# Accelerator selection (D-NEW-E2). This host may have no KVM, so QEMU_KVM_DEVICE
+# Accelerator selection (D-081). This host may have no KVM, so QEMU_KVM_DEVICE
 # points the selection at stand-ins: /dev/null is a character device everyone may
 # read and write (usable), a missing path and a regular file are not.
 fake_kvm_file=$TMP/kvm-regular-file

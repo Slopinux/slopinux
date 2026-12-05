@@ -7,7 +7,7 @@
  * symlink, regular, one hard link, owner root, not writable by group or other), edited
  * under the slopuser lock and replaced atomically with fsync. Every password is read
  * before the lock is taken; under the lock the account and the stored hash are read
- * again and must be unchanged (D-NEW-D2). No external command is ever run, and
+ * again and must be unchanged (D-083). No external command is ever run, and
  * privileges are dropped before the program exits.
  *
  * The test build (SLOPPASSWD_TEST) accepts --root DIR on a scratch database and can
@@ -36,7 +36,7 @@
 
 static const char *program = "passwd";
 
-/* Seconds to wait after a wrong old password before reporting it (D-NEW-D2). */
+/* Seconds to wait after a wrong old password before reporting it (D-083). */
 #define WRONG_PASSWORD_DELAY 2
 
 #ifdef SLOPPASSWD_TEST
@@ -113,7 +113,7 @@ static int secure_standard_fds(void)
 }
 
 /*
- * The shield (D-NEW-D2). kill(2) lets a process signal another only when its real or
+ * The shield (D-083). kill(2) lets a process signal another only when its real or
  * effective uid equals the target's real or saved uid, so once all three uids are 0 the
  * invoking user can no longer stop, kill or terminate this process; the signals a
  * terminal sends without that check (SIGINT, SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU, SIGHUP)
@@ -247,9 +247,9 @@ static int valid_name(const char *name)
 
 /*
  * Report a failed lookup. A lookup that finds nothing leaves errno alone (POSIX,
- * D-NEW-C3); the callers clear errno first, so 0 here means "no such entry" and
+ * D-075); the callers clear errno first, so 0 here means "no such entry" and
  * anything else is a database that could not be read; the libc names the file and
- * line of the problem (D-NEW-C2).
+ * line of the problem (D-077).
  */
 static void lookup_failed(const char *what, int error)
 {
@@ -365,13 +365,13 @@ static int verify_old_password(const char *hash, const char *name, uid_t caller)
     /*
      * The shield goes up before the result is known and stays up through the delay,
      * so the caller can neither end a wrong guess early to skip the delay nor stop
-     * this process (D-NEW-D2).
+     * this process (D-083).
      */
     if (status == 0 && shield() != 0)
         status = -2;
     if (status == 0)
         status = auth_verify_password(password, hash) == 1 ? 0 : 1;
-    /* The old password ends here on every path (D-NEW-D1). */
+    /* The old password ends here on every path (D-082). */
     slop_wipe(password, sizeof password);
     if (status == -2) {
         (void)fprintf(stderr, "%s: cannot protect the password check: %s\n", program,
@@ -585,7 +585,7 @@ int main(int argc, char **argv)
     /*
      * Everything the caller types is read and checked before the lock is taken, so a
      * prompt left open (or a stopped passwd) never holds up another passwd or slopuser
-     * (D-NEW-D2).
+     * (D-083).
      */
     if (check_account(passwd_path, names, uid) != 0 ||
         read_shadow_hash(shadow_path, names, stored, sizeof stored) != 0)

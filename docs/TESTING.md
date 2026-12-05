@@ -147,7 +147,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `-accel tcg` as expected, `QEMU_ACCEL=tcg|kvm` forcing, a refused `QEMU_ACCEL=kvm`
   without a usable device and a refused unknown value (QEMU not started), the choice
   in the report and in run mode's output, no `-cpu`, and otherwise identical QEMU
-  arguments for both accelerators (D-NEW-E2).
+  arguments for both accelerators (D-081).
 - `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
   QEMU report records the kernel path and the version read from its header.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
@@ -184,7 +184,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `SLOPUSER_TEST_FAIL_WRITE=N` hook fails the Nth staged write with `ENOSPC` once,
   so the suite can check that a failed add or delete changes nothing and leaves no
   file; the production binary must refuse a non-root caller with the exact diagnostic.
-  Since D-NEW-D2 it also checks the 10 s lock wait limit (`SLOPUSER_TEST_LOCK_WAIT`),
+  Since D-083 it also checks the 10 s lock wait limit (`SLOPUSER_TEST_LOCK_WAIT`),
   that `slopuser passwd` prompts before locking, the removal of stale temporary files
   (exact names, regular files only), SIGTERM deferred until a change is complete, and
   `add`/`del` killed at every step (`SLOPUSER_TEST_KILL_AT=staged:FILE|renamed:FILE`):
@@ -196,7 +196,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   convention, a hash round trip with a maximum-length password and the CR/LF/over-long
   line reader; the output buffers wiped after failed reads and hashes, and an `objdump`
   check that every function holding a password or derived key in `login`, `passwd`,
-  `slopuser` and their UBSan builds still calls `slop_wipe` (D-NEW-D1). Report in
+  `slopuser` and their UBSan builds still calls `slop_wipe` (D-082). Report in
   `build/reports/slopuser-auth-*.txt` (#5b).
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
   production binary's setuid refusal, wrong and correct old passwords, old-password
@@ -207,7 +207,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   (D-059); that no prompt holds the lock, the lock wait limit, the stored hash
   re-checked under the lock, the two-second delay after a wrong old password (measured
   against a right one, not cut short by SIGHUP), and stale-temporary-file removal
-  and SIGTERM deferral (D-NEW-D2). The shadow-ownership check needs a group other
+  and SIGTERM deferral (D-083). The shadow-ownership check needs a group other
   than the test user's primary one: a supplementary group, or root; without one the
   suite fails and says so.
   Report in `build/reports/passwd-*.txt` (#5b).
@@ -374,18 +374,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   the fixtures and the one `passwd` just wrote, carries `$pbkdf2-sha256$600000$`; the
   shipped count, D-045), the `login` failure records in `sloplog`, and a clean poweroff
   (D-048). The report records the accelerator, the deadlines and the time of each
-  PBKDF2 step (D-NEW-E2).
+  PBKDF2 step (D-081).
 - `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
   rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
   `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
   power off and show no kernel panic or UBSan trap (D-056).
 - `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
-  `sloplogd-ubsan`; all 39 login/passwd checks must pass. The UBSan PBKDF2 steps are
+  `sloplogd-ubsan`; all 50 login/passwd checks must pass. The UBSan PBKDF2 steps are
   slower, so both UBSan console suites get 40 s per PBKDF2 step instead of 25 s (see
   "QEMU accelerator and deadlines").
 - `make run-test-stage6-system-ubsan` (part of `run-tests`) — the two-boot ext4 root
-  rebuilt with the UBSan binaries; the same 36 checks must pass across both boots
+  rebuilt with the UBSan binaries; the same 46 checks must pass across both boots
   (D-056).
 - `make run-test-stage6-disk` (part of `run-tests`) — builds the Stage 6 #1 ext4 image
   (no journal: it only writes one marker and syncs before a clean power-off) with a
@@ -394,7 +394,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   (D-046). `repro-check` compares the image and probe byte for byte.
 - `make stage6-root-image` (built by `run-test-stage6-system` and `repro-check`) — builds
   the real 256 MiB Stage 6 ext4 root, with the ext4 journal and `errors=remount-ro`
-  (D-NEW-E1): slopinit, slopuser, getty/login, sloplogd,
+  (D-080): slopinit, slopuser, getty/login, sloplogd,
   Slopbox/Slopsh, the root/alice fixtures from `config/slop/stage6-overlay`, the
   `services-stage6` units and the test-only `stage6-journal-record` and
   `stage6-crash-writer` programs. It uses a
@@ -413,7 +413,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   on both boots; the report records the base image SHA-256, checks, failures and both
   serial logs (D-054).
 - `make run-test-stage6-crash` (part of `run-tests`) — unclean power-off on the real
-  root (`scripts/tests/stage6-crash-test.py`, D-NEW-E1). It reads the image's ext4
+  root (`scripts/tests/stage6-crash-test.py`, D-080). It reads the image's ext4
   superblock (journal present, error behaviour `remount-ro`), copies the image and boots
   the copy four times. Each boot must reach the login prompt; root logs in and `dmesg`
   must show `/dev/vda` mounted read-write, after a kill also `recovery complete` (the
@@ -427,11 +427,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   after 1, 4 and 12 `durable` lines plus 0, 0.5 and 1.5 s. The writer must still be
   running at the kill. Boot 4 also logs in as alice and must power off cleanly. The
   exact cut point varies with timing; what the suite does does not. The same scenario
-  against an image built without the journal is recorded in D-NEW-E1.
+  against an image built without the journal is recorded in D-080.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (the nineteen above: `run-test`,
+- `make run-tests` — runs every QEMU suite (the twenty-one above: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
@@ -439,7 +439,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
-### QEMU accelerator and deadlines (D-NEW-E2)
+### QEMU accelerator and deadlines (D-081)
 
 - Every QEMU invocation (`scripts/run-qemu.sh` in run and test mode, and the suites
   that start QEMU themselves: `disk-persistence-test.sh`, `stage6-system-test.py`,
