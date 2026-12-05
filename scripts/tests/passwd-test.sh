@@ -211,6 +211,11 @@ printf 'corrupt-line\n' >>"$ETC/shadow"
 if printf 'new\nnew\n' | run_root alice; then
     fail "a corrupt shadow file was accepted"
 fi
+# The diagnostic names the file and line of the damage (D-077).
+if ! grep -qF "passwd: cannot look up the shadow entry for alice: $ETC/shadow:4: expected 9 colon-separated fields" \
+        "$log"; then
+    fail "a corrupt shadow file was not reported as FILE:LINE"
+fi
 reset_database
 
 # Every privilege-drop stage is checked; the test build injects the failure.

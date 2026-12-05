@@ -316,6 +316,84 @@ expect_ok test "$(stat -c %a "$ETC/group")" = 644
 expect_ok test "$(stat -c %a "$ETC/shadow")" = 600
 expect_ok test "$(stat -c %a "$ETC/.slopuser.lock")" = 600
 
+# slopuser check: one line per problem as FILE:LINE: REASON, status 0 only when every
+# lookup can read all three files (D-077).
+CHECK_OUT=$BUILD/test/slopuser/check.out
+if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+    fail "check rejected a valid database: $(cat "$CHECK_OUT")"
+fi
+cat "$CHECK_OUT" >>"$log"
+if ! grep -q '^slopuser: check: passwd, group and shadow are valid$' "$CHECK_OUT"; then
+    fail "check did not report a valid database: $(cat "$CHECK_OUT")"
+fi
+if "$BIN" --root "$ETC" check extra >>"$log" 2>&1; then
+    fail "check accepted an extra argument"
+fi
+
+# A malformed line (a truncated entry, as a crash mid-edit would leave) is reported
+# with its line number, and every edit that would publish the damaged file is refused
+# without touching any of the three files.
+snapshot_db
+printf 'mallory:x:1001\n' >>"$ETC/passwd"
+bad_line=$(wc -l <"$ETC/passwd" | tr -d ' ')
+printf 'ghost:!:x::::::\n' >>"$ETC/shadow"
+bad_shadow=$(wc -l <"$ETC/shadow" | tr -d ' ')
+cp "$ETC/passwd" "$SNAP/passwd" && cp "$ETC/shadow" "$SNAP/shadow" || exit 1
+if "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+    fail "check accepted a malformed passwd line"
+fi
+cat "$CHECK_OUT" >>"$log"
+if ! grep -qx "$ETC/passwd:$bad_line: expected 7 colon-separated fields" "$CHECK_OUT"; then
+    fail "check did not report the passwd line as FILE:LINE: $(cat "$CHECK_OUT")"
+fi
+if ! grep -qx "$ETC/shadow:$bad_shadow: invalid last-change day" "$CHECK_OUT"; then
+    fail "check did not report the shadow line as FILE:LINE: $(cat "$CHECK_OUT")"
+fi
+if [ "$(grep -c "^$ETC/" "$CHECK_OUT")" -ne 2 ]; then
+    fail "check did not print exactly one line per problem: $(cat "$CHECK_OUT")"
+fi
+if ! grep -q '^slopuser: check: 2 problem(s) found$' "$CHECK_OUT"; then
+    fail "check did not summarise the problems: $(cat "$CHECK_OUT")"
+fi
+WRITE_OUT=$BUILD/test/slopuser/write.out
+if "$BIN" --root "$ETC" add newbie 4100 4100 >"$WRITE_OUT" 2>&1; then
+    fail "add wrote a database with a malformed passwd line"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -q "refusing to write an invalid database: $ETC/passwd:$bad_line: expected 7 colon-separated fields" \
+        "$WRITE_OUT"; then
+    fail "the refused add did not name the bad line: $(cat "$WRITE_OUT")"
+fi
+if ! db_unchanged; then
+    fail "a refused add changed the database"
+fi
+if [ -e "$ETC/home/newbie" ]; then
+    fail "a refused add created the home directory"
+fi
+if "$BIN" --root "$ETC" groupadd refused 4200 >>"$log" 2>&1; then :; else
+    fail "groupadd on an intact group file was refused"
+fi
+if run groupdel refused; then :; else fail "groupdel refused"; fi
+snapshot_db
+if printf 'secret\nsecret\n' | "$BIN" --root "$ETC" passwd root >"$WRITE_OUT" 2>&1; then
+    fail "passwd wrote a shadow file with a malformed line"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -q "refusing to write an invalid database: $ETC/shadow:$bad_shadow: invalid last-change day" \
+        "$WRITE_OUT"; then
+    fail "the refused passwd did not name the bad line: $(cat "$WRITE_OUT")"
+fi
+if ! db_unchanged; then
+    fail "a refused shadow edit changed the database"
+fi
+grep -v '^mallory:' "$ETC/passwd" >"$ETC/passwd.new" && mv "$ETC/passwd.new" "$ETC/passwd"
+grep -v '^ghost:' "$ETC/shadow" >"$ETC/shadow.new" && mv "$ETC/shadow.new" "$ETC/shadow"
+chmod 0644 "$ETC/passwd"
+chmod 0600 "$ETC/shadow"
+if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+    fail "check still fails after the repair: $(cat "$CHECK_OUT")"
+fi
+
 # A read-only /etc must fail without leaving a partial entry.
 chmod 0555 "$ETC"
 if run add charlie; then

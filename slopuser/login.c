@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <pwd.h>
 #include <shadow.h>
+#include <slopuserdb.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,11 +94,16 @@ static int read_user_name(char *name, size_t size)
 static char database_reason[200];
 
 /* A journal reason for a database that could not be read, as opposed to an account
- * that does not exist. The console never sees it (D-048). */
+ * that does not exist: "identity database error: /etc/passwd:3: REASON" (D-077).
+ * The console never sees it (D-048). */
 static const char *database_failure(const char *path, int error)
 {
+    char where[160];
+
+    if (slop_userdb_error(where, sizeof where) != 0)
+        (void)snprintf(where, sizeof where, "%s: %s", path, strerror(error));
     (void)snprintf(database_reason, sizeof database_reason,
-                   "identity database error: %s: %s", path, strerror(error));
+                   "identity database error: %s", where);
     return database_reason;
 }
 

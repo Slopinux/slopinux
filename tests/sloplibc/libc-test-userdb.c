@@ -11,6 +11,7 @@
 #include <grp.h>
 #include <pwd.h>
 #include <shadow.h>
+#include <slopuserdb.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -634,6 +635,180 @@ static void test_grouplist(void)
     expect(errno == EINVAL, "userdb: grouplist invalid name sets EINVAL");
 }
 
+struct problem_log {
+    int count;
+    unsigned long lines[4];
+    char reasons[4][64];
+    char path[64];
+};
+
+static void log_problem(void *context, const char *path, unsigned long line,
+                        const char *reason)
+{
+    struct problem_log *log = context;
+
+    if (log->count < 4) {
+        log->lines[log->count] = line;
+        (void)snprintf(log->reasons[log->count], sizeof log->reasons[0], "%s", reason);
+    }
+    (void)snprintf(log->path, sizeof log->path, "%s", path);
+    log->count++;
+}
+
+static int error_is(const char *expected)
+{
+    char text[512];
+
+    return slop_userdb_error(text, sizeof text) == 0 && strcmp(text, expected) == 0;
+}
+
+/* D-077: the location of the first problem, the validator and the file check. */
+static void test_diagnostics(void)
+{
+    static const char two_bad[] =
+        "root:x:0:0:root:/root:/bin/sh\n"
+        "mallory:x:1001\n"
+        "# a comment keeps its line number\n"
+        "bob:x:abc:1::/:/bin/sh\n";
+    char text[512];
+    struct problem_log log;
+    struct passwd *pw;
+    struct group *gr;
+
+    expect(write_text(PASSWD_FILE,
+                      "root:x:0:0:root:/root:/bin/sh\n\nmallory:x:1001\n") == 0,
+           "userdb: write passwd with a truncated third line");
+    errno = 0;
+    expect(slop_getpwnam_file(PASSWD_FILE, "root") == NULL && errno == EINVAL,
+           "userdb: a truncated line fails the lookup with EINVAL");
+    expect(error_is(PASSWD_FILE ":3: expected 7 colon-separated fields"),
+           "userdb: the failure names FILE:LINE and the reason");
+
+    expect(write_text(PASSWD_FILE, "root:x:0:0:root:/root:/bin/sh\n") == 0,
+           "userdb: write a valid passwd");
+    expect(slop_getpwnam_file(PASSWD_FILE, "root") != NULL,
+           "userdb: a valid passwd is read");
+    text[0] = 'x';
+    expect(slop_userdb_error(text, sizeof text) == -1 && text[0] == '\0',
+           "userdb: a successful lookup clears the failure record");
+    expect(write_text(PASSWD_FILE, "mallory:x:1001\n") == 0,
+           "userdb: write a malformed passwd again");
+    (void)slop_getpwnam_file(PASSWD_FILE, "root");
+    expect(write_text(PASSWD_FILE, "root:x:0:0:root:/root:/bin/sh\n") == 0,
+           "userdb: write a valid passwd again");
+    expect(slop_getpwnam_file(PASSWD_FILE, "nobody") == NULL,
+           "userdb: a missing entry is not found");
+    expect(slop_userdb_error(text, sizeof text) == -1,
+           "userdb: not found is not a failure and clears the record");
+
+    expect(slop_getpwnam_file("slop-userdb-missing", "root") == NULL,
+           "userdb: a missing file fails");
+    expect(error_is("slop-userdb-missing: No such file or directory"),
+           "userdb: a missing file is reported without a line");
+
+    {
+        char long_line[4099];
+
+        memset(long_line, 'a', sizeof long_line - 2);
+        long_line[sizeof long_line - 2] = '\n';
+        long_line[sizeof long_line - 1] = '\0';
+        expect(write_text(SHADOW_FILE, long_line) == 0, "userdb: write a long shadow line");
+        expect(slop_getspnam_file(SHADOW_FILE, "alice") == NULL,
+               "userdb: an over-long shadow line fails");
+        expect(error_is(SHADOW_FILE ":1: line longer than 4096 bytes"),
+               "userdb: an over-long line is reported with its line");
+    }
+    expect(write_text(GROUP_FILE, "root:x:0:\nusers:x:100:alice,,bob\n") == 0,
+           "userdb: write a group with an empty member");
+    expect(slop_getgrgid_file(GROUP_FILE, 0) == NULL,
+           "userdb: an empty member fails the gid lookup");
+    expect(error_is(GROUP_FILE ":2: invalid member name"),
+           "userdb: a bad member is reported with its line");
+    expect(write_text(SHADOW_FILE, "alice:!:19000:0:x::::\n") == 0,
+           "userdb: write a shadow line with a bad maximum");
+    expect(slop_getspnam_file(SHADOW_FILE, "alice") == NULL,
+           "userdb: a bad shadow field fails");
+    expect(error_is(SHADOW_FILE ":1: invalid maximum age"),
+           "userdb: the shadow field is named");
+    errno = 0;
+    expect(slop_getpwnam_file(PASSWD_FILE, "bad/name") == NULL && errno == EINVAL,
+           "userdb: an invalid lookup name is EINVAL");
+    expect(error_is(PASSWD_FILE ": invalid lookup name"),
+           "userdb: an invalid lookup name is reported against the file");
+
+    /* The validator checks every line and reports each problem. */
+    memset(&log, 0, sizeof log);
+    expect(slop_userdb_validate(SLOP_USERDB_PASSWD, "/etc/passwd", two_bad,
+                                sizeof two_bad - 1, log_problem, &log) == 2,
+           "userdb: the validator counts two problems");
+    expect(log.count == 2 && log.lines[0] == 2 && log.lines[1] == 4,
+           "userdb: the validator reports both line numbers");
+    expect(strcmp(log.reasons[0], "expected 7 colon-separated fields") == 0 &&
+               strcmp(log.reasons[1], "invalid uid") == 0,
+           "userdb: the validator reports both reasons");
+    expect(strcmp(log.path, "/etc/passwd") == 0,
+           "userdb: the validator reports the given file name");
+    expect(error_is("/etc/passwd:2: expected 7 colon-separated fields"),
+           "userdb: the validator records the first problem");
+    expect(slop_userdb_validate(SLOP_USERDB_PASSWD, "/etc/passwd", two_bad, 30, NULL,
+                                NULL) == 0,
+           "userdb: the valid first line alone validates");
+    expect(slop_userdb_validate(SLOP_USERDB_GROUP, "/etc/group", NULL, 0, NULL,
+                                NULL) == 0,
+           "userdb: an empty file validates");
+    expect(slop_userdb_validate(SLOP_USERDB_SHADOW, "/etc/shadow",
+                                "a:b:1:2:3:4:5:6:7\nb:c\n", 20, NULL, NULL) == 1,
+           "userdb: a short shadow line fails validation");
+    errno = 0;
+    expect(slop_userdb_validate(0, "/etc/passwd", "", 0, NULL, NULL) == -1 &&
+               errno == EINVAL,
+           "userdb: an unknown kind is EINVAL");
+    {
+        static const char nul_line[] = "a:x:1:1::/:/\0\nb:x:2:2::/:/\n";
+
+        memset(&log, 0, sizeof log);
+        expect(slop_userdb_validate(SLOP_USERDB_PASSWD, "p", nul_line,
+                                    sizeof nul_line - 1, log_problem, &log) == 1 &&
+                   log.lines[0] == 1 && strcmp(log.reasons[0], "NUL byte in line") == 0,
+               "userdb: the validator reports an embedded NUL and goes on");
+    }
+
+    /* Validation must not disturb earlier lookup results. */
+    expect(write_text(PASSWD_FILE, "alice:x:1000:1000::/home/alice:/bin/sh\n") == 0,
+           "userdb: write passwd for the lifetime check");
+    expect(write_text(GROUP_FILE, "users:x:100:alice,bob\n") == 0,
+           "userdb: write group for the lifetime check");
+    pw = slop_getpwnam_file(PASSWD_FILE, "alice");
+    gr = slop_getgrnam_file(GROUP_FILE, "users");
+    expect(pw != NULL && gr != NULL, "userdb: lifetime lookups succeed");
+    (void)slop_userdb_validate(SLOP_USERDB_GROUP, "g", "x:x:1:carol,dave\n", 17, NULL,
+                               NULL);
+    (void)slop_userdb_validate(SLOP_USERDB_PASSWD, "p", "zed:x:9:9::/z:/z\n", 17, NULL,
+                               NULL);
+    expect(pw != NULL && strcmp(pw->pw_name, "alice") == 0 &&
+               strcmp(pw->pw_dir, "/home/alice") == 0,
+           "userdb: validation keeps the passwd result");
+    expect(gr != NULL && strcmp(gr->gr_mem[0], "alice") == 0 &&
+               strcmp(gr->gr_mem[1], "bob") == 0 && gr->gr_mem[2] == NULL,
+           "userdb: validation keeps the group member list");
+
+    /* The file check reads like a lookup and reports like the validator. */
+    expect(slop_userdb_check_file(SLOP_USERDB_PASSWD, PASSWD_FILE, NULL, NULL) == 0,
+           "userdb: a valid file checks clean");
+    expect(write_text(PASSWD_FILE, two_bad) == 0, "userdb: write two bad lines");
+    memset(&log, 0, sizeof log);
+    expect(slop_userdb_check_file(SLOP_USERDB_PASSWD, PASSWD_FILE, log_problem,
+                                  &log) == 2 &&
+               log.lines[0] == 2 && log.lines[1] == 4,
+           "userdb: the file check reports every bad line");
+    memset(&log, 0, sizeof log);
+    expect(slop_userdb_check_file(SLOP_USERDB_SHADOW, "slop-userdb-missing",
+                                  log_problem, &log) == 1 &&
+               log.lines[0] == 0 &&
+               strcmp(log.reasons[0], "No such file or directory") == 0,
+           "userdb: a missing file is one problem without a line");
+}
+
 void test_userdb(void)
 {
     remove_files();
@@ -644,5 +819,6 @@ void test_userdb(void)
     test_lifetime_and_alias();
     test_parser_bounds();
     test_grouplist();
+    test_diagnostics();
     remove_files();
 }

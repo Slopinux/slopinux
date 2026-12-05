@@ -13,7 +13,14 @@ struct text_file {
 };
 
 int db_read(const char *path, struct text_file *file);
+/* Replace `path` with `data`: a temporary file in the same directory, full write,
+ * fsync, rename, fsync of the directory. No content check; the edit functions below
+ * validate every new passwd/group/shadow file with the libc parser before calling it,
+ * and only a rollback restores a snapshot through it directly. */
 int db_write_atomic(const char *path, const char *data, size_t length, mode_t mode);
+/* strerror(), except that the EINVAL of a refused (invalid) database write is
+ * explained as "refusing to write an invalid database: FILE:LINE: REASON". */
+const char *db_strerror(int error);
 int db_lock(const char *root);
 void db_unlock(void);
 int db_etc_path(char *out, size_t size, const char *root, const char *name);

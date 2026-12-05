@@ -1,14 +1,19 @@
 /*
- * Identity database writer for slopuser (Stage 6 #3).
+ * Identity database writer for slopuser and passwd (Stage 6 #3, #5b).
  *
  * Reads /etc/passwd, /etc/group and /etc/shadow into bounded buffers, edits them and
- * replaces each file atomically under an flock. The parser here is deliberately small:
- * it splits the same colon-separated formats the libc parser accepts and writes every
- * edited file with fixed modes (0644/0644/0600).
+ * replaces each file atomically under an flock. The editing helpers here are
+ * deliberately small: they split the same colon-separated formats the libc parser
+ * accepts. Before a new passwd, group or shadow file is published, the complete new
+ * contents are validated with the libc lookups' own parser, so the only supported
+ * writer can never publish a file the readers reject (D-077). Every edited file is
+ * written with a fixed mode (0644/0644/0600) through a temporary file in the same
+ * directory, fsync, rename and an fsync of the directory.
  */
 
 #include <errno.h>
 #include <fcntl.h>
+#include <slopuserdb.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +31,9 @@
 #define DB_LOCK_NAME ".slopuser.lock"
 
 static int lock_fd = -1;
+
+/* Why the last database write was refused, for db_strerror(). */
+static char refusal[512];
 
 static int valid_name(const char *name)
 {
@@ -342,7 +350,9 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
         return -1;
     }
 
-    /* Flush the rename itself. */
+    /* Flush the rename itself. A failure here is reported: the new contents are in
+     * place, but the caller must not claim they are durable (a multi-file edit rolls
+     * back, D-051). */
     strcpy(directory, path);
     slash = strrchr(directory, '/');
     if (slash == NULL) {
@@ -353,11 +363,73 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
         directory[(size_t)(slash - directory)] = '\0';
     }
     dirfd = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (dirfd >= 0) {
-        (void)fsync(dirfd);
+    if (dirfd < 0)
+        return -1;
+    if (fsync(dirfd) != 0) {
+        int saved = errno;
+
         (void)close(dirfd);
+        errno = saved;
+        return -1;
+    }
+    return close(dirfd);
+}
+
+/*
+ * Publish a new passwd, group or shadow file. The complete new contents are checked
+ * with the libc lookups' own parser first; a file any reader would reject is refused
+ * with EINVAL and the old file is left untouched. db_strerror() then names the
+ * first problem as file:line.
+ */
+static int check_contents(const char *path, int kind, const char *data, size_t length)
+{
+    long problems;
+
+    refusal[0] = '\0';
+    problems = slop_userdb_validate(kind, path, data, length, NULL, NULL);
+    if (problems < 0)
+        return -1;
+    if (problems > 0) {
+        char detail[384];
+
+        if (slop_userdb_error(detail, sizeof detail) != 0)
+            (void)snprintf(detail, sizeof detail, "%s: invalid contents", path);
+        (void)snprintf(refusal, sizeof refusal,
+                       "refusing to write an invalid database: %s", detail);
+        errno = EINVAL;
+        return -1;
     }
     return 0;
+}
+
+static int db_write_database(const char *path, int kind, const char *data,
+                             size_t length, mode_t mode)
+{
+    if (check_contents(path, kind, data, length) != 0)
+        return -1;
+    return db_write_atomic(path, data, length, mode);
+}
+
+/* Check all three new files before the first rename, so a refusal never needs a
+ * rollback. Each write checks its file again. */
+static int check_three(const char *passwd_path, const struct text_file *passwd,
+                       const char *shadow_path, const struct text_file *shadow,
+                       const char *group_path, const struct text_file *group)
+{
+    if (check_contents(passwd_path, SLOP_USERDB_PASSWD, passwd->data,
+                       passwd->length) != 0)
+        return -1;
+    if (check_contents(shadow_path, SLOP_USERDB_SHADOW, shadow->data,
+                       shadow->length) != 0)
+        return -1;
+    return check_contents(group_path, SLOP_USERDB_GROUP, group->data, group->length);
+}
+
+const char *db_strerror(int error)
+{
+    if (error == EINVAL && refusal[0] != '\0')
+        return refusal;
+    return strerror(error);
 }
 
 static void file_free(struct text_file *file)
@@ -398,7 +470,8 @@ static int file_clone(struct text_file *destination, const struct text_file *sou
  * rollback write can itself fail (for example when the directory became read-only or
  * the disk is full). The caller still reports the original write error; the database
  * may then contain a subset of the requested change. This is the same window that any
- * multiple-file account update has without a journal (D-051).
+ * multiple-file account update has without a journal (D-051). The snapshot is written
+ * back byte for byte without validation: it is exactly what the readers had before.
  */
 static int restore_file(const char *path, const struct text_file *snapshot)
 {
@@ -790,7 +863,7 @@ int db_set_shadow(const char *root, const char *name, const char *hash)
         if (replace_line(&file, line, length, replacement) != 0)
             goto fail;
     }
-    if (db_write_atomic(path, file.data, file.length, 0600) != 0)
+    if (db_write_database(path, SLOP_USERDB_SHADOW, file.data, file.length, 0600) != 0)
         goto fail;
     free(file.data);
     return 0;
@@ -855,7 +928,7 @@ int db_lock_user(const char *root, const char *name)
         if (replace_line(&file, line, length, rebuilt) != 0)
             goto fail;
     }
-    if (db_write_atomic(path, file.data, file.length, 0600) != 0)
+    if (db_write_database(path, SLOP_USERDB_SHADOW, file.data, file.length, 0600) != 0)
         goto fail;
     free(file.data);
     return 0;
@@ -919,7 +992,7 @@ int db_unlock_user(const char *root, const char *name)
         if (replace_line(&file, line, length, rebuilt) != 0)
             goto fail;
     }
-    if (db_write_atomic(path, file.data, file.length, 0600) != 0)
+    if (db_write_database(path, SLOP_USERDB_SHADOW, file.data, file.length, 0600) != 0)
         goto fail;
     free(file.data);
     return 0;
@@ -956,7 +1029,7 @@ int db_add_group(const char *root, const char *name, gid_t gid)
         goto fail;
     if (append_line(&file, line) != 0)
         goto fail;
-    if (db_write_atomic(path, file.data, file.length, 0644) != 0)
+    if (db_write_database(path, SLOP_USERDB_GROUP, file.data, file.length, 0644) != 0)
         goto fail;
     free(file.data);
     return 0;
@@ -1036,7 +1109,7 @@ int db_del_group(const char *root, const char *name)
     }
     if (remove_line(&file, line, length) != 0)
         goto fail;
-    if (db_write_atomic(path, file.data, file.length, 0644) != 0)
+    if (db_write_database(path, SLOP_USERDB_GROUP, file.data, file.length, 0644) != 0)
         goto fail;
     free(file.data);
     return 0;
@@ -1187,13 +1260,18 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
             goto fail;
     }
 
-    if (db_write_atomic(passwd_path, passwd.data, passwd.length, 0644) != 0)
+    if (check_three(passwd_path, &passwd, shadow_path, &shadow, group_path, &group) != 0)
+        goto fail;
+    if (db_write_database(passwd_path, SLOP_USERDB_PASSWD, passwd.data, passwd.length,
+                          0644) != 0)
         goto fail;
     written = 1;
-    if (db_write_atomic(shadow_path, shadow.data, shadow.length, 0600) != 0)
+    if (db_write_database(shadow_path, SLOP_USERDB_SHADOW, shadow.data, shadow.length,
+                          0600) != 0)
         goto fail;
     written = 2;
-    if (db_write_atomic(group_path, group.data, group.length, 0644) != 0)
+    if (db_write_database(group_path, SLOP_USERDB_GROUP, group.data, group.length,
+                          0644) != 0)
         goto fail;
     written = 3;
 
@@ -1279,13 +1357,18 @@ int db_del_user(const char *root, const char *name)
     if (remove_group_members(&group, name) != 0)
         goto fail;
 
-    if (db_write_atomic(passwd_path, passwd.data, passwd.length, 0644) != 0)
+    if (check_three(passwd_path, &passwd, shadow_path, &shadow, group_path, &group) != 0)
+        goto fail;
+    if (db_write_database(passwd_path, SLOP_USERDB_PASSWD, passwd.data, passwd.length,
+                          0644) != 0)
         goto fail;
     written = 1;
-    if (db_write_atomic(shadow_path, shadow.data, shadow.length, 0600) != 0)
+    if (db_write_database(shadow_path, SLOP_USERDB_SHADOW, shadow.data, shadow.length,
+                          0600) != 0)
         goto fail;
     written = 2;
-    if (db_write_atomic(group_path, group.data, group.length, 0644) != 0)
+    if (db_write_database(group_path, SLOP_USERDB_GROUP, group.data, group.length,
+                          0644) != 0)
         goto fail;
     written = 3;
     result = 0;
