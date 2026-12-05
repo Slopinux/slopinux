@@ -57,7 +57,9 @@ int memcmp(const void *left, const void *right, size_t count)
 }
 
 /* bcmp: 0 if the regions are equal, nonzero otherwise. Not in current POSIX, but the
- * Rust compiler emits calls to it for slice and string equality (Stage 8 #3, D-067). */
+ * Rust compiler emits calls to it for slice and string equality (Stage 8 #3, D-067).
+ * This file must be built with -fno-builtin (CFLAGS): otherwise the compiler may turn
+ * `memcmp(...) != 0` back into a call to bcmp, and bcmp would call itself. */
 int bcmp(const void *left, const void *right, size_t count)
 {
     return memcmp(left, right, count) != 0;

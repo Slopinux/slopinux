@@ -82,7 +82,10 @@ fn json_cases(c: &mut Checks) {
         c.check(v.get("neg").and_then(Json::as_i64) == Some(-42), "json: negative integer");
         c.check(v.get("neg").and_then(Json::as_u64).is_none(), "json: negative is not u64");
         c.check(v.get("f").and_then(Json::as_u64).is_none(), "json: float is not an integer");
-        c.check(v.get("f") == Some(&Json::Number(String::from("1.5e10"))), "json: number text kept");
+        c.check(
+            matches!(v.get("f"), Some(Json::Number(n)) if n.as_str() == "1.5e10"),
+            "json: number text kept",
+        );
         c.check(v.get("ok").and_then(Json::as_bool) == Some(true), "json: true");
         c.check(v.get("none") == Some(&Json::Null), "json: null");
         c.check(v.get("list").and_then(Json::as_array).map(<[Json]>::len) == Some(4), "json: array");
@@ -128,6 +131,8 @@ fn json_cases(c: &mut Checks) {
         (b"NaN", K::UnexpectedByte(b'N'), 1, 1, "NaN"),
         (b"[\"\xff\"]", K::NotUtf8, 1, 3, "invalid UTF-8"),
         (b"\xef\xbb\xbf1", K::UnexpectedByte(0xef), 1, 1, "byte order mark"),
+        // Columns count characters, as in TOML (review of #77): x is the 7th character.
+        ("[\"\u{e9}\", x]".as_bytes(), K::UnexpectedByte(b'x'), 1, 7, "column after a non-ASCII character"),
     ];
     for (input, kind, line, column, what) in cases {
         let got = json_err(input);
@@ -162,6 +167,14 @@ fn json_cases(c: &mut Checks) {
         c.check(false, "json: writer test document parses");
     }
     c.check(json::to_string(&Json::from_u64(7)) == "7", "json: from_u64");
+    // Numbers can only hold valid number text, so the writer cannot emit invalid JSON.
+    for (text, valid) in [("1.5", true), ("-0", true), ("1e-7", true), ("1.", false), ("abc", false),
+                          ("1 ", false), ("", false), ("01", false), ("--1", false)] {
+        c.check(
+            json::Number::parse(text).is_some() == valid,
+            &format!("json: Number::parse({:?}) valid = {}", text, valid),
+        );
+    }
     c.check(json::to_string(&Json::from_i64(-7)) == "-7", "json: from_i64");
 }
 
@@ -393,7 +406,9 @@ fn version_cases(c: &mut Checks) {
     c.check(v("1.0.0+a") != v("1.0.0"), "version: equality is by text");
     c.check(v("1.01").precedence(&v("1.1")) == Ordering::Equal, "version: generic leading zeros");
     c.check(v("1.2.3").is_semver() && !v("1.2").is_semver() && !v("01.2.3").is_semver(), "version: SemVer detection");
-    c.check(v("1.0.0-rc.1").is_prerelease() && !v("1.0~rc1").is_prerelease(), "version: pre-release detection");
+    c.check(v("1.0.0-rc.1").is_prerelease() && v("1.0~rc1").is_prerelease(), "version: pre-release detection");
+    c.check(!v("1.0.0").is_prerelease() && !v("9.6p1").is_prerelease(), "version: releases are not pre-releases");
+    c.check(!v("1.2.3.4-rc").is_semver() && Version::parse("1.2.3.4-rc").is_ok(), "version: four parts stay generic");
     c.check(v("18446744073709551616.0.0") > v("18446744073709551615.0.0"), "version: numbers beyond 64 bits");
     c.check(format!("{}", v("1.2.3-rc.1+b")) == "1.2.3-rc.1+b", "version: display is the text");
 
@@ -407,6 +422,12 @@ fn version_cases(c: &mut Checks) {
         ("1..2", VersionError::EmptySegment),
         ("1.", VersionError::EmptySegment),
         ("1.0-", VersionError::EmptySegment),
+        // Starts like SemVer but is not: never reread as a generic post-release.
+        ("1.0.0-rc_1", VersionError::BadSemver),
+        ("1.0.0-01", VersionError::BadSemver),
+        ("1.02.3-rc", VersionError::BadSemver),
+        ("1.0.0+b_1", VersionError::BadSemver),
+        ("1.0.0-rc..1", VersionError::EmptySegment),
     ];
     for (text, error) in bad {
         let got = Version::parse(text).err();
@@ -423,7 +444,9 @@ fn req(text: &str) -> Option<VersionReq> {
 fn req_cases(c: &mut Checks) {
     // (constraint, versions that match, versions that do not)
     let cases: &[(&str, &[&str], &[&str])] = &[
-        ("*", &["0.0.1", "1.0.0", "2024.1"], &["1.0.0-rc.1"]),
+        ("*", &["0.0.1", "1.0.0", "2024.1"], &["1.0.0-rc.1", "2.0~rc1"]),
+        (">=1.0", &["1.9", "2.0"], &["2.0~rc1"]),
+        (">=2.0~rc1", &["2.0~rc1", "2.0~rc2", "2.0", "2.1"], &["2.1~rc1", "1.9"]),
         ("1", &["1.0.0", "1.9.9", "1.0.0+b"], &["0.9.9", "2.0.0", "1.0.0-rc.1"]),
         ("1.2", &["1.2.0", "1.2.99"], &["1.3.0", "1.1.9"]),
         ("1.2.3", &["1.2.3", "1.2.3+b"], &["1.2.4", "1.2.3-rc.1"]),
@@ -446,7 +469,8 @@ fn req_cases(c: &mut Checks) {
         ("^18446744073709551615", &["18446744073709551615.0.0"], &["1.0.0"]),
         ("9.6", &["9.6", "9.6p1"], &["9.7", "9.5"]),
         ("=9.6", &["9.6"], &["9.6p1"]),
-        ("=1.2", &[], &["1.2.0", "1.2.5"]),
+        ("=1.2", &["1.2.0", "1.2"], &["1.2.5", "1.2.0-rc.1", "1.2.1"]),
+        ("=1", &["1.0.0"], &["1.0.1", "1.1.0"]),
         ("=1.2.3+build", &["1.2.3", "1.2.3+other"], &["1.2.4"]),
         (">=9.6p1", &["9.6p1", "9.6p2", "9.7"], &["9.6"]),
         ("2024", &["2024.1", "2024.10.2"], &["2023.12", "2025.1"]),
@@ -471,6 +495,8 @@ fn req_cases(c: &mut Checks) {
         (">=", ReqError::BadVersion(VersionError::Empty)),
         ("> 1.2 x", ReqError::BadVersion(VersionError::BadCharacter(' '))),
         ("^9.6p1", ReqError::NeedsSemver),
+        ("^1.0.0-rc_1", ReqError::BadVersion(VersionError::BadSemver)),
+        ("=1.0.0-01", ReqError::BadVersion(VersionError::BadSemver)),
         ("~2024.1.1.1", ReqError::NeedsSemver),
         ("!1", ReqError::BadVersion(VersionError::BadCharacter('!'))),
         ("1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1", ReqError::TooManyComparators),

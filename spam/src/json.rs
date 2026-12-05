@@ -2,11 +2,14 @@
 //!
 //! Input is hostile: the parser takes bytes, requires UTF-8, limits nesting depth,
 //! rejects duplicate object keys and lone surrogates, and reports the line and column
-//! of the first error. Numbers keep their exact text (validated against the RFC's
-//! grammar); `as_u64` and `as_i64` convert integers without rounding.
+//! (in characters) of the first error. Numbers keep their exact text, always valid
+//! RFC 8259 number syntax (`Number` cannot hold anything else); `as_u64` and `as_i64`
+//! convert integers without rounding.
 //!
 //! Output is deterministic: object keys are sorted (they live in a `BTreeMap`), and
-//! the same value always gives the same bytes, so metadata can be signed.
+//! the same value always gives the same bytes. Signatures cover those written bytes,
+//! never a value re-parsed from other text: `1`, `1.0` and `1e0` are different
+//! numbers here.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -16,12 +19,38 @@ use core::fmt;
 /// Nesting deeper than this is an error, so hostile input cannot exhaust the stack.
 pub const MAX_DEPTH: usize = 64;
 
+/// A JSON number: its exact text, which is always valid RFC 8259 number syntax.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Number(String);
+
+impl Number {
+    /// The number for `text`, if it is valid RFC 8259 number syntax (and nothing else).
+    pub fn parse(text: &str) -> Option<Number> {
+        let mut parser = Parser { input: text.as_bytes(), pos: 0 };
+        match parser.number() {
+            Ok(Json::Number(n)) if parser.pos == text.len() => Some(n),
+            _ => None,
+        }
+    }
+
+    pub fn from_u64(value: u64) -> Number {
+        Number(alloc::format!("{}", value))
+    }
+
+    pub fn from_i64(value: i64) -> Number {
+        Number(alloc::format!("{}", value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Json {
     Null,
     Bool(bool),
-    /// The number's text, exactly as written (valid RFC 8259 number syntax).
-    Number(String),
+    Number(Number),
     String(String),
     Array(Vec<Json>),
     Object(BTreeMap<String, Json>),
@@ -30,18 +59,18 @@ pub enum Json {
 impl Json {
     /// A number from an unsigned integer.
     pub fn from_u64(value: u64) -> Json {
-        Json::Number(alloc::format!("{}", value))
+        Json::Number(Number::from_u64(value))
     }
 
     /// A number from a signed integer.
     pub fn from_i64(value: i64) -> Json {
-        Json::Number(alloc::format!("{}", value))
+        Json::Number(Number::from_i64(value))
     }
 
     /// The value as a `u64`, if it is a number without fraction or exponent that fits.
     pub fn as_u64(&self) -> Option<u64> {
         match self {
-            Json::Number(text) if is_integer_text(text) => text.parse().ok(),
+            Json::Number(n) if is_integer_text(&n.0) => n.0.parse().ok(),
             _ => None,
         }
     }
@@ -49,7 +78,7 @@ impl Json {
     /// The value as an `i64`, if it is a number without fraction or exponent that fits.
     pub fn as_i64(&self) -> Option<i64> {
         match self {
-            Json::Number(text) if is_integer_text(text) => text.parse().ok(),
+            Json::Number(n) if is_integer_text(&n.0) => n.0.parse().ok(),
             _ => None,
         }
     }
@@ -106,7 +135,8 @@ pub enum ErrorKind {
     TooDeep,
 }
 
-/// A parse error at a line and column (both counted from 1; the column in bytes).
+/// A parse error at a line and column (both counted from 1; the column in characters,
+/// as in the TOML parser).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Error {
     pub kind: ErrorKind,
@@ -166,10 +196,13 @@ impl Parser<'_> {
         let before = &self.input[..self.pos.min(self.input.len())];
         let line = before.iter().filter(|b| **b == b'\n').count() + 1;
         let start = before.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        // Every error position is at the start of a character of valid UTF-8 (a NotUtf8
+        // error is placed at the end of the valid prefix), so this counts characters.
+        let column = core::str::from_utf8(&before[start..]).map_or(before.len() - start, |s| s.chars().count());
         Error {
             kind,
             line: u32::try_from(line).unwrap_or(u32::MAX),
-            column: u32::try_from(before.len() - start + 1).unwrap_or(u32::MAX),
+            column: u32::try_from(column + 1).unwrap_or(u32::MAX),
         }
     }
 
@@ -324,7 +357,7 @@ impl Parser<'_> {
         }
         // The bytes are ASCII digits and signs, so this is valid UTF-8.
         let text = core::str::from_utf8(&self.input[start..self.pos]).unwrap_or("");
-        Ok(Json::Number(String::from(text)))
+        Ok(Json::Number(Number(String::from(text))))
     }
 
     fn hex4(&mut self) -> Result<u32, Error> {
@@ -437,7 +470,7 @@ fn write_value(out: &mut String, value: &Json, indent: Option<usize>, level: usi
         Json::Null => out.push_str("null"),
         Json::Bool(true) => out.push_str("true"),
         Json::Bool(false) => out.push_str("false"),
-        Json::Number(text) => out.push_str(text),
+        Json::Number(n) => out.push_str(&n.0),
         Json::String(text) => write_string(out, text),
         Json::Array(items) => {
             out.push('[');

@@ -13,8 +13,8 @@
 //! - Versions: a version that parses displays as its input; the order is
 //!   antisymmetric, agrees with equality and is transitive (sampled triples), and a
 //!   sorted batch is ordered pairwise.
-//! - Constraints: `>=V` and `<V` agree with the version order for SemVer versions, and
-//!   matching never panics.
+//! - Constraints: `>=V` and `<V` agree with the version order for SemVer versions, no
+//!   pre-release (SemVer `-pre` or generic `~`) matches `*`, and matching never panics.
 //!
 //! Prints `spam-fuzz: PASS (...)` or the first failing input in hex; exit 0 or 1.
 
@@ -409,6 +409,9 @@ fn fuzz_reqs(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), Stri
         *accepted += 1;
         if let Ok(v) = &probe {
             let _ = req.matches(v);
+            if v.is_prerelease() && VersionReq::parse("*").is_ok_and(|any| any.matches(v)) {
+                return Err(format!("pre-release {} matches *", v));
+            }
         }
         // `>=V` and `<V` agree with the order for SemVer releases.
         let (Ok(bound), Ok(v)) = (Version::parse(&gen_version(rng)), probe) else { continue };

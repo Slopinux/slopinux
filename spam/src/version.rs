@@ -17,7 +17,10 @@
 //!
 //! A constraint is `*` or comparators joined by `,`, all of which must hold:
 //! `1.2` (prefix: the 1.2 series), `=1.2.3` (exactly that version), `>V`, `>=V`,
-//! `<V`, `<=V`, `^V`, `~V`.
+//! `<V`, `<=V`, `^V`, `~V` (the last two only for SemVer versions).
+//!
+//! Text that starts like SemVer with a pre-release or build part (`1.0.0-...`) must
+//! be valid SemVer; it is never reinterpreted as a generic version.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -39,6 +42,10 @@ pub enum VersionError {
     BadStart,
     /// Empty segment: two separators in a row, or one at the end.
     EmptySegment,
+    /// Starts like SemVer (`N.N.N-` or `N.N.N+`) but is not valid SemVer: rejected
+    /// rather than read as a generic version, where `1.0.0-rc_1` would sort after
+    /// `1.0.0` (review of #77).
+    BadSemver,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +72,9 @@ impl fmt::Display for VersionError {
             }
             VersionError::BadStart => f.write_str("a version starts with a letter or digit"),
             VersionError::EmptySegment => f.write_str("empty part in a version"),
+            VersionError::BadSemver => f.write_str(
+                "looks like a semantic version but is not one (check the pre-release and build parts)",
+            ),
         }
     }
 }
@@ -153,6 +163,12 @@ fn segment_cmp(a: Option<&Segment>, b: Option<&Segment>) -> Ordering {
         | (Some(Segment::PreText(x)), Some(Segment::PreText(y))) => x.as_bytes().cmp(y.as_bytes()),
         _ => rank(a).cmp(&rank(b)),
     }
+}
+
+/// The segments before the first `~`.
+fn release_part(segments: &[Segment]) -> &[Segment] {
+    let end = segments.iter().position(|s| *s == Segment::Tilde).unwrap_or(segments.len());
+    &segments[..end]
 }
 
 /// Compares the first `limit` elements (all, with `None`) of two segment lists.
@@ -285,6 +301,14 @@ fn parse_semver(text: &str, partial: bool) -> Option<Semver> {
     Some(Semver { numbers, parts, pre })
 }
 
+/// True for text that starts like a SemVer version with a pre-release or build part:
+/// three dot-separated runs of digits, then `-` or `+`.
+fn looks_like_semver(text: &str) -> bool {
+    let Some(end) = text.find(['-', '+']) else { return false };
+    let core: Vec<&str> = text[..end].split('.').collect();
+    core.len() == 3 && core.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// SemVer precedence of `a` against the first `b.parts` numbers of `b`; pre-releases
 /// count only when `b` is complete.
 fn semver_cmp(a: &Semver, b: &Semver) -> Ordering {
@@ -319,6 +343,9 @@ impl Version {
     pub fn parse(text: &str) -> Result<Version, VersionError> {
         check_text(text)?;
         let semver = parse_semver(text, false);
+        if semver.is_none() && looks_like_semver(text) {
+            return Err(VersionError::BadSemver);
+        }
         let segments = match &semver {
             Some(s) => semver_segments(s),
             None => segments(text),
@@ -335,9 +362,15 @@ impl Version {
         self.semver.is_some()
     }
 
-    /// True for a SemVer pre-release (`1.0.0-rc.1`).
+    /// True for a pre-release: a SemVer pre-release (`1.0.0-rc.1`) or a generic version
+    /// with `~` (`2.0~rc1`); both sort before the release they lead up to.
     pub fn is_prerelease(&self) -> bool {
-        self.semver.as_ref().is_some_and(|s| !s.pre.is_empty())
+        self.segments.contains(&Segment::Tilde)
+    }
+
+    /// The segments before the pre-release part (all of them for a release).
+    fn release_part(&self) -> &[Segment] {
+        release_part(&self.segments)
     }
 
     /// The order of precedence: SemVer precedence between two SemVer versions (build
@@ -403,15 +436,20 @@ struct Comparator {
 
 impl Comparator {
     /// How `v` compares with the bound. `=` compares whole versions (by precedence,
-    /// so build metadata is ignored). Otherwise a SemVer prefix (`1.2`) compares only
-    /// the numbers it gives and a generic bound only as many segments as it has.
+    /// so build metadata is ignored); against a SemVer version a short bound is filled
+    /// with zeros (`=1.2` is `=1.2.0`), against a generic one it is taken as written.
+    /// Otherwise a SemVer prefix (`1.2`) compares only the numbers it gives and a
+    /// generic bound only as many segments as it has.
     fn compare(&self, v: &Version) -> Ordering {
         if self.op == Op::Exact {
-            let bound = match &self.bound {
-                Bound::Semver(b) => semver_segments(b),
-                Bound::Generic(b) => b.clone(),
+            return match (&self.bound, &v.semver) {
+                (Bound::Semver(b), Some(a)) => {
+                    let full = Semver { numbers: b.numbers, parts: 3, pre: b.pre.clone() };
+                    semver_cmp(a, &full)
+                }
+                (Bound::Semver(b), None) => segments_cmp(&v.segments, &semver_segments(b), None),
+                (Bound::Generic(b), _) => segments_cmp(&v.segments, b, None),
             };
-            return segments_cmp(&v.segments, &bound, None);
         }
         match (&self.bound, &v.semver) {
             (Bound::Semver(b), Some(a)) => semver_cmp(a, b),
@@ -441,12 +479,14 @@ impl Comparator {
         }
     }
 
-    /// The SemVer bound's numbers, if it names a pre-release.
-    fn prerelease_core(&self) -> Option<[u64; 3]> {
-        match &self.bound {
-            Bound::Semver(b) if !b.pre.is_empty() => Some(b.numbers),
-            _ => None,
-        }
+    /// The release part of the bound (segments before `~`), if it names a pre-release.
+    fn prerelease_core(&self) -> Option<Vec<Segment>> {
+        let segments = match &self.bound {
+            Bound::Semver(b) if !b.pre.is_empty() => semver_segments(b),
+            Bound::Generic(b) if b.contains(&Segment::Tilde) => b.clone(),
+            _ => return None,
+        };
+        Some(release_part(&segments).to_vec())
     }
 }
 
@@ -511,12 +551,13 @@ impl VersionReq {
         Ok(VersionReq { text: String::from(trimmed), comparators })
     }
 
-    /// True if `v` satisfies every comparator. A pre-release satisfies a constraint
-    /// only if one of its comparators names a pre-release of the same MAJOR.MINOR.PATCH.
+    /// True if `v` satisfies every comparator. A pre-release (SemVer `-pre` or generic
+    /// `~`) satisfies a constraint only if one of its comparators names a pre-release of
+    /// the same release (`>=1.0.0-rc.1` for `1.0.0-rc.2`, `>=2.0~rc1` for `2.0~rc2`).
     pub fn matches(&self, v: &Version) -> bool {
         if v.is_prerelease() {
-            let core = v.semver.as_ref().map(|s| s.numbers);
-            if !self.comparators.iter().any(|c| c.prerelease_core().is_some() && c.prerelease_core() == core) {
+            let core = v.release_part();
+            if !self.comparators.iter().any(|c| c.prerelease_core().as_deref() == Some(core)) {
                 return false;
             }
         }
@@ -553,7 +594,11 @@ fn parse_comparator(text: &str) -> Result<Comparator, ReqError> {
     .unwrap_or((Op::Prefix, text));
     let rest = rest.trim_start_matches(' ');
     check_text(rest).map_err(ReqError::BadVersion)?;
-    let bound = match parse_semver(rest, true) {
+    let semver = parse_semver(rest, true);
+    if semver.is_none() && looks_like_semver(rest) {
+        return Err(ReqError::BadVersion(VersionError::BadSemver));
+    }
+    let bound = match semver {
         Some(semver) => Bound::Semver(semver),
         None if matches!(op, Op::Caret | Op::Tilde) => return Err(ReqError::NeedsSemver),
         None => Bound::Generic(segments(rest)),
