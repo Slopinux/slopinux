@@ -86,6 +86,21 @@ never end up in a runtime image, and the ELF audit enforces that.
   per-user service, passwd-backed `id`/`whoami`, a persistent journal record, and a
   login prompt with no shell before credentials); it joins `make run-tests` with the #1
   disk probe.
+- The account-database issues #61 and #62 add `run-test-userdb-recovery` (part of
+  `run-tests`), five boots of a copy of the Stage 6 root image: root-owned files that
+  are group-writable, hard-linked or not owned by root (passwd) or group-readable or
+  hard-linked (shadow) are refused by `login` and by a reload of the `user = alice` unit,
+  each with its reason in the journal or on the console, and by `slopuser check`; a
+  truncated `/etc/passwd` line is reported as `FILE:LINE` by `slopuser check`, refused by
+  `slopuser add`, named by slopinit at the next boot where root cannot log in; a
+  `slop.rescue` boot gives a root shell, the file is repaired with `grep -v`/`chmod`/`mv`,
+  the boot continues to a working login and the journal holds login's `FILE:LINE`
+  record; a final normal boot logs in root and alice, and `kill -TERM 1` in a rescue
+  shell powers off without starting units. On the host the libc suite covers POSIX
+  not-found `errno`, the trust rules (in a child that opts in with
+  `slop_userdb_require_trusted`, and as root in `run-test-libc`), `slop_userdb_error`,
+  the validator and the file check; `slopuser-test` covers `slopuser check` and refused
+  writes of a damaged database.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
   `slopinit-test-run` (137 checks on 2026-12-06) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
