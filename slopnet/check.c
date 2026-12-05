@@ -17,12 +17,12 @@
 
 #include <errno.h>
 #include <net/if.h>
+#include <slopresolv.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 
 #include "netlink.h"
-#include "resolv.h"
 #include "slopnet.h"
 
 #define CHECK_USAGE "check [-c RESOLV_CONF]"
@@ -39,12 +39,12 @@ struct summary {
 static int count_link(const struct nlmsg *msg, void *ctx)
 {
     struct summary *s = ctx;
-    struct cursor body = msg->body;
+    struct slop_cursor body = msg->body;
     struct ifinfomsg info;
 
     if (msg->type != RTM_NEWLINK)
         return 0;
-    cur_bytes(&body, &info, sizeof info);
+    slop_cur_bytes(&body, &info, sizeof info);
     if (body.failed)
         return -EBADMSG;
     if (info.ifi_flags & IFF_LOOPBACK)
@@ -58,12 +58,12 @@ static int count_link(const struct nlmsg *msg, void *ctx)
 static int count_addr(const struct nlmsg *msg, void *ctx)
 {
     struct summary *s = ctx;
-    struct cursor body = msg->body;
+    struct slop_cursor body = msg->body;
     struct ifaddrmsg ifa;
 
     if (msg->type != RTM_NEWADDR)
         return 0;
-    cur_bytes(&body, &ifa, sizeof ifa);
+    slop_cur_bytes(&body, &ifa, sizeof ifa);
     if (body.failed)
         return -EBADMSG;
     if (ifa.ifa_scope == RT_SCOPE_UNIVERSE || ifa.ifa_scope == RT_SCOPE_SITE)
@@ -74,7 +74,7 @@ static int count_addr(const struct nlmsg *msg, void *ctx)
 static int count_route(const struct nlmsg *msg, void *ctx)
 {
     struct summary *s = ctx;
-    struct cursor body = msg->body;
+    struct slop_cursor body = msg->body;
     struct rtmsg rt;
     struct nlattr attr;
     uint32_t table;
@@ -82,13 +82,13 @@ static int count_route(const struct nlmsg *msg, void *ctx)
 
     if (msg->type != RTM_NEWROUTE)
         return 0;
-    cur_bytes(&body, &rt, sizeof rt);
+    slop_cur_bytes(&body, &rt, sizeof rt);
     if (body.failed)
         return -EBADMSG;
     table = rt.rtm_table;
     while ((ret = nl_attr_next(&body, &attr)) == 1) {
         if (attr.type == RTA_TABLE && attr.value.len == 4)
-            table = cur_ne32(&attr.value);
+            table = slop_cur_ne32(&attr.value);
     }
     if (ret < 0)
         return -EBADMSG;
@@ -117,9 +117,9 @@ static int dump(struct nl *nl, uint16_t type, size_t header, nl_msg_fn fn, void 
 int cmd_check(int argc, char **argv)
 {
     struct summary s;
-    struct resolver r;
+    struct slop_resolv_conf r;
     struct nl nl;
-    const char *resolv = RESOLV_CONF_PATH;
+    const char *resolv = "/etc/resolv.conf";
     const char *sep = "";
     int ret;
 
@@ -140,7 +140,7 @@ int cmd_check(int argc, char **argv)
         net_error("netlink: %s", strerror(-ret));
         return NET_FAIL;
     }
-    ret = resolver_load(&r, resolv);
+    ret = slop_resolv_conf_read(resolv, &r);
     if (ret < 0) {
         net_error("%s: %s", resolv, strerror(-ret));
         return NET_FAIL;

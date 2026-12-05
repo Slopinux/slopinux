@@ -59,7 +59,9 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/calendar.o \
                         $(OBJ)/sloplibc/src/config.o \
                         $(OBJ)/sloplibc/src/ctype.o \
+                        $(OBJ)/sloplibc/src/cursor.o \
                         $(OBJ)/sloplibc/src/dirent.o \
+                        $(OBJ)/sloplibc/src/dns.o \
                         $(OBJ)/sloplibc/src/env.o \
                         $(OBJ)/sloplibc/src/errno.o \
                         $(OBJ)/sloplibc/src/exit.o \
@@ -70,6 +72,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/intmath.o \
                         $(OBJ)/sloplibc/src/ioctl.o \
                         $(OBJ)/sloplibc/src/klog.o \
+                        $(OBJ)/sloplibc/src/lines.o \
                         $(OBJ)/sloplibc/src/math.o \
                         $(OBJ)/sloplibc/src/math-atrig.o \
                         $(OBJ)/sloplibc/src/math-consts.o \
@@ -82,10 +85,12 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/math-trig.o \
                         $(OBJ)/sloplibc/src/module.o \
                         $(OBJ)/sloplibc/src/netif.o \
+                        $(OBJ)/sloplibc/src/netutil.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/process.o \
                         $(OBJ)/sloplibc/src/random.o \
+                        $(OBJ)/sloplibc/src/resolv.o \
                         $(OBJ)/sloplibc/src/signal.o \
                         $(OBJ)/sloplibc/src/socket.o \
                         $(OBJ)/sloplibc/src/startup.o \
@@ -97,6 +102,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/termios.o \
                         $(OBJ)/sloplibc/src/string.o \
                         $(OBJ)/sloplibc/src/sync.o \
+                        $(OBJ)/sloplibc/src/tcpconnect.o \
                         $(OBJ)/sloplibc/src/time.o \
                         $(OBJ)/sloplibc/src/tz.o \
                         $(OBJ)/sloplibc/src/unistd.o \
@@ -195,23 +201,28 @@ LOGFWD_TEST_IMPL  := $(OBJ)/tests/slopinit/logfwd-test-impl.o
 LOGFWD_TEST_AUDIT := $(BUILD)/.audit-logfwd-test
 
 # Stage 9: slopnet network configuration and diagnostics.
-SLOPNET_OBJS := $(OBJ)/slopnet/main.o $(OBJ)/slopnet/util.o $(OBJ)/slopnet/cursor.o \
+SLOPNET_OBJS := $(OBJ)/slopnet/main.o $(OBJ)/slopnet/util.o \
                 $(OBJ)/slopnet/netlink.o $(OBJ)/slopnet/link.o $(OBJ)/slopnet/addr.o \
                 $(OBJ)/slopnet/route.o $(OBJ)/slopnet/config.o $(OBJ)/slopnet/ping.o \
-                $(OBJ)/slopnet/connect.o $(OBJ)/slopnet/dns.o $(OBJ)/slopnet/lines.o \
-                $(OBJ)/slopnet/resolv.o $(OBJ)/slopnet/lookup.o $(OBJ)/slopnet/check.o \
+                $(OBJ)/slopnet/connect.o $(OBJ)/slopnet/lookup.o $(OBJ)/slopnet/check.o \
                 $(OBJ)/slopnet/dhcpmsg.o $(OBJ)/slopnet/dhcp.o $(OBJ)/slopnet/dhcp_io.o
 SLOPNET       := $(BIN)/slopnet
 SLOPNET_AUDIT := $(BUILD)/.audit-slopnet
-# The untrusted-input parsers and the DHCP state machine, with UBSan traps, linked
+# The netlink and DHCP parsers and the DHCP state machine, with UBSan traps, linked
 # into one test program: hand-made cases (`unit`) and generated inputs (`fuzz`; D-068).
-SLOPNET_PARSER_TEST_OBJS := $(OBJ)/ubsan/slopnet/cursor.o $(OBJ)/ubsan/slopnet/netlink.o \
-                            $(OBJ)/ubsan/slopnet/dns.o $(OBJ)/ubsan/slopnet/dhcpmsg.o \
-                            $(OBJ)/ubsan/slopnet/dhcp.o \
+# The DNS parser is in sloplibc and tested by resolv-test.
+SLOPNET_PARSER_TEST_OBJS := $(OBJ)/ubsan/slopnet/netlink.o \
+                            $(OBJ)/ubsan/slopnet/dhcpmsg.o $(OBJ)/ubsan/slopnet/dhcp.o \
                             $(OBJ)/ubsan/tests/slopnet/parser-test.o
 SLOPNET_PARSER_TEST       := $(BIN)/slopnet-parser-test
 SLOPNET_PARSER_TEST_AUDIT := $(BUILD)/.audit-slopnet-parser-test
 SLOPNET_FUZZ_CASES        := 12000
+# sloplibc's resolver (slopresolv.h, D-073) with UBSan traps: the DNS parser's
+# hand-made cases and generated inputs, and a `lookup`/`connect` driver for the
+# scripted-DNS-server host suite (tests/sloplibc/resolv_test.py).
+RESOLV_TEST       := $(BIN)/resolv-test
+RESOLV_TEST_OBJ   := $(OBJ)/ubsan/tests/sloplibc/resolv-test.o
+RESOLV_TEST_AUDIT := $(BUILD)/.audit-resolv-test
 
 # Stage 4: slopbox multi-call utility.
 SLOPBOX_OBJS := $(OBJ)/slopbox/main.o $(OBJ)/slopbox/common.o \
@@ -414,7 +425,8 @@ LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
 ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 
 .PHONY: all check check-env toolchain-check audit-slophello slophello-test slopnet slopnet-test \
-        slopnet-parser-test slopnet-unit slopnet-fuzz \
+        slopnet-parser-test slopnet-unit slopnet-fuzz resolv-test resolv-unit resolv-fuzz \
+        resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
@@ -1180,6 +1192,19 @@ $(SLOPNET_PARSER_TEST_AUDIT): $(SLOPNET_PARSER_TEST) scripts/elf-audit.py
 
 slopnet-parser-test: $(SLOPNET_PARSER_TEST_AUDIT)
 
+$(RESOLV_TEST): $(RESOLV_TEST_OBJ) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-resolv-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(RESOLV_TEST_AUDIT): $(RESOLV_TEST) scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-resolv-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@touch $@
+	@echo "resolv-test: audited"
+
+resolv-test: $(RESOLV_TEST_AUDIT)
+
 $(OBJ)/slopsh/%.o: slopsh/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopsh-$(notdir $@).log \
@@ -1904,6 +1929,17 @@ slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
 slopnet-test: $(SLOPNET_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopnet/test_slopnet.py
 
+resolv-unit: $(RESOLV_TEST_AUDIT)
+	@$(RESOLV_TEST) unit
+
+# At least 10,000 generated DNS replies (Stage 9 criterion 3); a hang fails by timeout.
+resolv-fuzz: $(RESOLV_TEST_AUDIT)
+	@timeout 600 $(RESOLV_TEST) fuzz $(SLOPNET_FUZZ_CASES)
+
+# The resolver and TCP connect against a scripted DNS server and TCP servers on loopback.
+resolv-host-test: $(RESOLV_TEST_AUDIT)
+	@BUILD="$(BUILD)" $(PYTHON) tests/sloplibc/resolv_test.py
+
 slopnet-unit: $(SLOPNET_PARSER_TEST_AUDIT)
 	@$(SLOPNET_PARSER_TEST) unit
 
@@ -1922,7 +1958,7 @@ check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-r
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
        slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
-       slopnet-test slopnet-unit slopnet-fuzz \
+       slopnet-test slopnet-unit slopnet-fuzz resolv-unit resolv-fuzz resolv-host-test \
        config-fuzz journal-fuzz-run slopcrypto-test-run slopuser-test-run \
        slopuser-test-ubsan-run slopuser-auth-test-run passwd-test-run \
        passwd-test-ubsan-run logfwd-test-run slopinit-initramfs-test \

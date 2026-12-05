@@ -3,7 +3,7 @@
 #include <string.h>
 #include <sys/socket.h>
 
-#include "cursor.h"
+#include <slopcursor.h>
 #include "dns.h"
 
 #define FLAG_QR 0x8000
@@ -18,7 +18,7 @@ static int label_char(char c)
            c == '-' || c == '_';
 }
 
-int dns_encode_name(const char *text, uint8_t *out, size_t size)
+int slop_dns_encode_name(const char *text, uint8_t *out, size_t size)
 {
     size_t pos = 0;
     const char *p = text;
@@ -52,7 +52,7 @@ int dns_encode_name(const char *text, uint8_t *out, size_t size)
     return (int)pos;
 }
 
-int dns_name_text(const uint8_t *wire, char *out, size_t size)
+int slop_dns_name_text(const uint8_t *wire, char *out, size_t size)
 {
     size_t in = 0;
     size_t len = 0;
@@ -90,7 +90,7 @@ static uint8_t lower(uint8_t c)
     return (c >= 'A' && c <= 'Z') ? (uint8_t)(c + 32) : c;
 }
 
-int dns_name_equal(const uint8_t *a, const uint8_t *b)
+int slop_dns_name_equal(const uint8_t *a, const uint8_t *b)
 {
     size_t i = 0;
 
@@ -118,7 +118,7 @@ static size_t wire_len(const uint8_t *name)
     return i + 1;
 }
 
-size_t dns_build_query(uint8_t *buf, size_t size, uint16_t id, const uint8_t *qname,
+size_t slop_dns_build_query(uint8_t *buf, size_t size, uint16_t id, const uint8_t *qname,
                        uint16_t qtype)
 {
     size_t qlen = wire_len(qname);
@@ -139,23 +139,23 @@ size_t dns_build_query(uint8_t *buf, size_t size, uint16_t id, const uint8_t *qn
     return len;
 }
 
-int dns_read_name(const uint8_t *msg, size_t len, size_t *pos, uint8_t *out)
+int slop_dns_read_name(const uint8_t *msg, size_t len, size_t *pos, uint8_t *out)
 {
-    struct cursor c;
+    struct slop_cursor c;
     size_t out_len = 0;
     size_t end = 0;      /* where the caller continues: after the first pointer */
     int jumped = 0;
 
-    cur_init(&c, msg, len);
-    cur_seek(&c, *pos);
+    slop_cur_init(&c, msg, len);
+    slop_cur_seek(&c, *pos);
     for (;;) {
         size_t here = c.pos;
-        uint8_t n = cur_u8(&c);
+        uint8_t n = slop_cur_u8(&c);
 
         if (c.failed)
             return -1;
         if ((n & 0xc0) == 0xc0) {
-            size_t target = ((size_t)(n & 0x3f) << 8) | cur_u8(&c);
+            size_t target = ((size_t)(n & 0x3f) << 8) | slop_cur_u8(&c);
 
             if (c.failed)
                 return -1;
@@ -165,7 +165,7 @@ int dns_read_name(const uint8_t *msg, size_t len, size_t *pos, uint8_t *out)
             if (!jumped)
                 end = c.pos;
             jumped = 1;
-            cur_seek(&c, target);
+            slop_cur_seek(&c, target);
             continue;
         }
         if ((n & 0xc0) != 0)
@@ -175,7 +175,7 @@ int dns_read_name(const uint8_t *msg, size_t len, size_t *pos, uint8_t *out)
         out[out_len++] = n;
         if (n == 0)
             break;
-        cur_bytes(&c, out + out_len, n);
+        slop_cur_bytes(&c, out + out_len, n);
         if (c.failed)
             return -1;
         out_len += n;
@@ -195,18 +195,18 @@ struct record {
 /* Read one resource record at *pos. 0 or -1. */
 static int read_record(const uint8_t *msg, size_t len, size_t *pos, struct record *rr)
 {
-    struct cursor c;
+    struct slop_cursor c;
 
-    if (dns_read_name(msg, len, pos, rr->owner) < 0)
+    if (slop_dns_read_name(msg, len, pos, rr->owner) < 0)
         return -1;
-    cur_init(&c, msg, len);
-    cur_seek(&c, *pos);
-    rr->type = cur_be16(&c);
-    rr->class = cur_be16(&c);
-    (void)cur_be32(&c); /* TTL: nothing is cached */
-    rr->rdlen = cur_be16(&c);
+    slop_cur_init(&c, msg, len);
+    slop_cur_seek(&c, *pos);
+    rr->type = slop_cur_be16(&c);
+    rr->class = slop_cur_be16(&c);
+    (void)slop_cur_be32(&c); /* TTL: nothing is cached */
+    rr->rdlen = slop_cur_be16(&c);
     rr->rdata = c.pos;
-    cur_skip(&c, rr->rdlen);
+    slop_cur_skip(&c, rr->rdlen);
     if (c.failed)
         return -1;
     *pos = c.pos;
@@ -222,26 +222,26 @@ static int scan_answers(const uint8_t *msg, size_t len, size_t start, unsigned i
                         const uint8_t *want, uint16_t qtype, struct dns_answer *answer,
                         uint8_t *next)
 {
-    static struct record rr;
+    struct record rr;
     size_t pos = start;
     int found_cname = 0;
 
     for (unsigned int i = 0; i < count; i++) {
         if (read_record(msg, len, &pos, &rr) < 0)
             return -1;
-        if (rr.class != DNS_CLASS_IN || !dns_name_equal(rr.owner, want))
+        if (rr.class != DNS_CLASS_IN || !slop_dns_name_equal(rr.owner, want))
             continue;
         if (rr.type == DNS_TYPE_CNAME) {
             size_t rd = rr.rdata;
 
             if (found_cname)
                 return -1; /* two CNAMEs for one name (RFC 1034 §3.6.2) */
-            if (dns_read_name(msg, len, &rd, next) < 0 || rd != rr.rdata + rr.rdlen)
+            if (slop_dns_read_name(msg, len, &rd, next) < 0 || rd != rr.rdata + rr.rdlen)
                 return -1;
             found_cname = 1;
         } else if (rr.type == qtype && (qtype == DNS_TYPE_A || qtype == DNS_TYPE_AAAA)) {
             size_t want_len = qtype == DNS_TYPE_A ? 4 : 16;
-            struct net_addr *a;
+            struct slop_addr *a;
 
             if (rr.rdlen != want_len)
                 return -1;
@@ -260,9 +260,9 @@ static enum dns_status parse_reply(const uint8_t *msg, size_t len, uint16_t id,
                                    const uint8_t *qname, uint16_t qtype,
                                    struct dns_answer *answer)
 {
-    static uint8_t name[DNS_MAX_WIRE];
-    static uint8_t next[DNS_MAX_WIRE];
-    struct cursor c;
+    uint8_t name[DNS_MAX_WIRE];
+    uint8_t next[DNS_MAX_WIRE];
+    struct slop_cursor c;
     uint16_t flags;
     unsigned int qdcount;
     unsigned int ancount;
@@ -270,14 +270,14 @@ static enum dns_status parse_reply(const uint8_t *msg, size_t len, uint16_t id,
     size_t answers;
 
     memset(answer, 0, sizeof *answer);
-    cur_init(&c, msg, len);
-    if (cur_be16(&c) != id || c.failed)
+    slop_cur_init(&c, msg, len);
+    if (slop_cur_be16(&c) != id || c.failed)
         return c.failed ? DNS_MALFORMED : DNS_MISMATCH;
-    flags = cur_be16(&c);
-    qdcount = cur_be16(&c);
-    ancount = cur_be16(&c);
-    (void)cur_be16(&c); /* NSCOUNT */
-    (void)cur_be16(&c); /* ARCOUNT */
+    flags = slop_cur_be16(&c);
+    qdcount = slop_cur_be16(&c);
+    ancount = slop_cur_be16(&c);
+    (void)slop_cur_be16(&c); /* NSCOUNT */
+    (void)slop_cur_be16(&c); /* ARCOUNT */
     if (c.failed)
         return DNS_MALFORMED;
     if (!(flags & FLAG_QR) || OPCODE(flags) != 0)
@@ -291,17 +291,17 @@ static enum dns_status parse_reply(const uint8_t *msg, size_t len, uint16_t id,
     if (qdcount != 1)
         return DNS_MALFORMED;
     pos = c.pos;
-    if (dns_read_name(msg, len, &pos, name) < 0)
+    if (slop_dns_read_name(msg, len, &pos, name) < 0)
         return DNS_MALFORMED;
-    cur_seek(&c, pos);
-    if (cur_be16(&c) != qtype || cur_be16(&c) != DNS_CLASS_IN) {
+    slop_cur_seek(&c, pos);
+    if (slop_cur_be16(&c) != qtype || slop_cur_be16(&c) != DNS_CLASS_IN) {
         if (c.failed)
             return DNS_MALFORMED;
         return DNS_MISMATCH;
     }
     if (c.failed)
         return DNS_MALFORMED;
-    if (!dns_name_equal(name, qname))
+    if (!slop_dns_name_equal(name, qname))
         return DNS_MISMATCH;
     if (flags & FLAG_TC)
         return DNS_TRUNCATED;
@@ -334,7 +334,7 @@ static enum dns_status parse_reply(const uint8_t *msg, size_t len, uint16_t id,
     }
 }
 
-enum dns_status dns_parse_reply(const uint8_t *msg, size_t len, uint16_t id,
+enum dns_status slop_dns_parse_reply(const uint8_t *msg, size_t len, uint16_t id,
                                 const uint8_t *qname, uint16_t qtype,
                                 struct dns_answer *answer)
 {

@@ -1,20 +1,48 @@
-/* Bounded line reader for configuration files (hosts, resolv.conf). */
+/* Bounded line reader for the resolver's files (hosts, resolv.conf). */
 
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "lines.h"
 
-int lines_open(struct lines *l, const char *path)
+/* A file anyone but root or the caller can change would let them redirect lookups. */
+static int check_file(int fd)
 {
-    l->fd = open(path, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+
+    if (fstat(fd, &st) < 0)
+        return -errno;
+    if (!S_ISREG(st.st_mode))
+        return -EINVAL;
+    if (st.st_size > LINES_FILE_MAX)
+        return -EFBIG;
+    if ((st.st_uid != 0 && st.st_uid != geteuid()) || (st.st_mode & 022) != 0)
+        return -EACCES;
+    return 0;
+}
+
+int slop_lines_open(struct lines *l, const char *path)
+{
+    int ret;
+
     l->start = 0;
     l->end = 0;
     l->eof = 0;
+    l->total = 0;
     l->skipped = 0;
-    return l->fd < 0 ? -errno : 0;
+    /* O_NONBLOCK: opening a FIFO must not wait for a writer. */
+    l->fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
+    if (l->fd < 0)
+        return -errno;
+    ret = check_file(l->fd);
+    if (ret < 0) {
+        (void)close(l->fd);
+        l->fd = -1;
+    }
+    return ret;
 }
 
 /* Read more bytes after moving the unread part to the front. 0 or a negative errno. */
@@ -34,11 +62,15 @@ static int fill(struct lines *l)
         return -errno;
     if (n == 0)
         l->eof = 1;
+    /* The size was checked at open; a file that grows since is refused too. */
+    l->total += (size_t)n;
+    if (l->total > LINES_FILE_MAX)
+        return -EFBIG;
     l->end += (size_t)n;
     return 0;
 }
 
-int lines_next(struct lines *l, char **line)
+int slop_lines_next(struct lines *l, char **line)
 {
     int skipping = 0;
 
@@ -82,7 +114,7 @@ int lines_next(struct lines *l, char **line)
     }
 }
 
-void lines_close(struct lines *l)
+void slop_lines_close(struct lines *l)
 {
     if (l->fd >= 0)
         (void)close(l->fd);

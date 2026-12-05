@@ -37,11 +37,11 @@ static const char *scope_name(uint8_t scope, char *buf)
 static int show_one(const struct nlmsg *msg, void *ctx)
 {
     struct addr_show *show = ctx;
-    struct cursor body = msg->body;
+    struct slop_cursor body = msg->body;
     struct ifaddrmsg info;
     struct nlattr attr;
-    struct net_addr local;
-    struct net_addr address;
+    struct slop_addr local;
+    struct slop_addr address;
     int have_local = 0;
     int have_address = 0;
     char name[IF_NAMESIZE];
@@ -51,7 +51,7 @@ static int show_one(const struct nlmsg *msg, void *ctx)
 
     if (msg->type != RTM_NEWADDR)
         return 0;
-    cur_bytes(&body, &info, sizeof info);
+    slop_cur_bytes(&body, &info, sizeof info);
     if (body.failed)
         return -EBADMSG;
     if (info.ifa_family != AF_INET && info.ifa_family != AF_INET6)
@@ -63,10 +63,10 @@ static int show_one(const struct nlmsg *msg, void *ctx)
         if (attr.value.len != net_addr_len(info.ifa_family))
             continue;
         if (attr.type == IFA_LOCAL) {
-            cur_bytes(&attr.value, local.bytes, attr.value.len);
+            slop_cur_bytes(&attr.value, local.bytes, attr.value.len);
             have_local = 1;
         } else if (attr.type == IFA_ADDRESS) {
-            cur_bytes(&attr.value, address.bytes, attr.value.len);
+            slop_cur_bytes(&attr.value, address.bytes, attr.value.len);
             have_address = 1;
         }
     }
@@ -119,7 +119,7 @@ static int addr_show(const char *only)
     return NET_OK;
 }
 
-int net_addr_change(int add, const struct net_addr *addr, int prefix, unsigned int index)
+int net_addr_change(int add, const struct slop_addr *addr, int prefix, unsigned int index)
 {
     struct nl nl;
     struct nlreq req;
@@ -145,7 +145,7 @@ int net_addr_change(int add, const struct net_addr *addr, int prefix, unsigned i
 
 int cmd_addr(int argc, char **argv)
 {
-    struct net_addr addr;
+    struct slop_addr addr;
     unsigned int index;
     int prefix;
     int add;

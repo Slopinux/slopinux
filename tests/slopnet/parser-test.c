@@ -1,5 +1,7 @@
 /*
- * slopnet parser and DHCP state-machine tests (Stage 9 criteria 3 and 7; D-068).
+ * slopnet netlink and DHCP parser and DHCP state-machine tests (Stage 9 criteria 3
+ * and 7; D-068). The DNS parser moved to sloplibc with the resolver and is tested by
+ * tests/sloplibc/resolv-test.c (D-073).
  * Built with UBSan traps, so undefined behaviour stops the program.
  *
  *   slopnet-parser-test unit        hand-made inputs and DHCP lease scenarios
@@ -17,7 +19,6 @@
 #include <sys/socket.h>
 
 #include "dhcp.h"
-#include "dns.h"
 #include "netlink.h"
 
 #define NAME "slopnet-parser-test"
@@ -34,7 +35,7 @@ static void expect(int ok, const char *what)
     }
 }
 
-/* ------------------------------------------------------------------ DNS */
+/* -------------------------------------------------------------- helpers */
 
 struct msg {
     uint8_t b[2048];
@@ -45,315 +46,6 @@ static void put(struct msg *m, const void *data, size_t n)
 {
     memcpy(m->b + m->len, data, n);
     m->len += n;
-}
-
-static void put16(struct msg *m, unsigned v)
-{
-    uint8_t x[2] = { (uint8_t)(v >> 8), (uint8_t)v };
-
-    put(m, x, 2);
-}
-
-static void put_name(struct msg *m, const char *text)
-{
-    uint8_t w[DNS_MAX_WIRE];
-    int n = dns_encode_name(text, w, sizeof w);
-
-    put(m, w, (size_t)n);
-}
-
-/* Header and question; ancount is filled in by the caller's answers. */
-static void dns_head(struct msg *m, unsigned id, unsigned flags, unsigned qd, unsigned an,
-                     const char *qname, unsigned qtype)
-{
-    m->len = 0;
-    put16(m, id);
-    put16(m, flags);
-    put16(m, qd);
-    put16(m, an);
-    put16(m, 0);
-    put16(m, 0);
-    if (qd > 0) {
-        put_name(m, qname);
-        put16(m, qtype);
-        put16(m, DNS_CLASS_IN);
-    }
-}
-
-static void dns_rr_head(struct msg *m, unsigned type, unsigned rdlen)
-{
-    put16(m, type);
-    put16(m, DNS_CLASS_IN);
-    put16(m, 0);
-    put16(m, 60);
-    put16(m, rdlen);
-}
-
-static const uint8_t ptr_q[2] = { 0xc0, 0x0c };
-
-static void a_reply(struct msg *m, unsigned id, int count)
-{
-    dns_head(m, id, 0x8180, 1, (unsigned)count, "a.test", DNS_TYPE_A);
-    for (int i = 0; i < count; i++) {
-        uint8_t ip[4] = { 192, 0, 2, (uint8_t)(1 + i) };
-
-        put(m, ptr_q, 2);
-        dns_rr_head(m, DNS_TYPE_A, 4);
-        put(m, ip, 4);
-    }
-}
-
-static enum dns_status parse_a(const struct msg *m, unsigned id, struct dns_answer *ans)
-{
-    uint8_t q[DNS_MAX_WIRE];
-
-    (void)dns_encode_name("a.test", q, sizeof q);
-    return dns_parse_reply(m->b, m->len, (uint16_t)id, q, DNS_TYPE_A, ans);
-}
-
-static void test_dns_names(void)
-{
-    static const char *const good[] = {
-        "a", "a.test", "a.test.", "x-y_z.example.org", ".",
-        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk.org",
-    };
-    static const char *const bad[] = {
-        "", "..", "a..b", ".a", "a b", "a/b", "a\x01", "a.test..",
-        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl.org",
-    };
-    uint8_t w[DNS_MAX_WIRE];
-    char text[DNS_MAX_TEXT];
-    char long_name[300];
-
-    for (size_t i = 0; i < sizeof good / sizeof good[0]; i++)
-        expect(dns_encode_name(good[i], w, sizeof w) > 0, good[i]);
-    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
-        expect(dns_encode_name(bad[i], w, sizeof w) < 0, "an invalid name is rejected");
-    /* 63 labels of 3 bytes: 252 + root = 253 bytes of wire form fits; 64 do not. */
-    memset(long_name, 0, sizeof long_name);
-    for (int i = 0; i < 63; i++)
-        memcpy(long_name + i * 4, "abc.", 4);
-    long_name[63 * 4 - 1] = '\0';
-    expect(dns_encode_name(long_name, w, sizeof w) == 253, "a 253-byte wire name fits");
-    long_name[63 * 4 - 1] = '.';
-    memcpy(long_name + 63 * 4, "abcd", 5);
-    expect(dns_encode_name(long_name, w, sizeof w) < 0, "a name over 255 bytes is rejected");
-    expect(dns_encode_name("a.test", w, 5) < 0, "encoding into a short buffer fails");
-    (void)dns_encode_name("Ab.Test", w, sizeof w);
-    expect(dns_name_text(w, text, sizeof text) == 0 && strcmp(text, "Ab.Test") == 0,
-           "wire name back to text");
-    {
-        const uint8_t odd[] = { 3, 'a', 0x07, '.', 0 };
-
-        expect(dns_name_text(odd, text, sizeof text) == 0 && strcmp(text, "a??") == 0,
-               "control bytes and dots inside a label print as '?'");
-    }
-    expect(dns_name_text(w, text, 4) < 0, "name text into a short buffer fails");
-    {
-        uint8_t x[DNS_MAX_WIRE];
-
-        (void)dns_encode_name("ac.TEST", x, sizeof x);
-        expect(dns_name_equal(w, x) == 0, "different names differ");
-        (void)dns_encode_name("ab.TEST", x, sizeof x);
-        (void)dns_encode_name("ab.test", w, sizeof w);
-        expect(dns_name_equal(w, x) == 1, "names compare without case");
-    }
-}
-
-static void test_dns_query(void)
-{
-    uint8_t q[DNS_MAX_WIRE];
-    uint8_t buf[DNS_MAX_UDP];
-    size_t len;
-
-    (void)dns_encode_name("a.test", q, sizeof q);
-    len = dns_build_query(buf, sizeof buf, 0xbeef, q, DNS_TYPE_AAAA);
-    expect(len == 12 + 8 + 4, "query length");
-    expect(buf[0] == 0xbe && buf[1] == 0xef && buf[2] == 0x01 && buf[3] == 0 &&
-           buf[5] == 1 && buf[7] == 0, "query header: ID, RD, one question");
-    expect(buf[len - 3] == DNS_TYPE_AAAA && buf[len - 1] == DNS_CLASS_IN, "query type, class");
-    expect(dns_build_query(buf, 20, 1, q, DNS_TYPE_A) == 0, "a short query buffer fails");
-}
-
-static void test_dns_replies(void)
-{
-    static struct msg m;
-    static struct dns_answer ans;
-    uint8_t q[DNS_MAX_WIRE];
-
-    (void)dns_encode_name("a.test", q, sizeof q);
-    a_reply(&m, 7, 2);
-    expect(parse_a(&m, 7, &ans) == DNS_ANSWER && ans.count == 2 && ans.cnames == 0 &&
-           ans.addr[1].bytes[3] == 2, "a reply with two A records");
-    for (size_t cut = 0; cut < m.len; cut++) {
-        enum dns_status st = dns_parse_reply(m.b, cut, 7, q, DNS_TYPE_A, &ans);
-
-        if (st == DNS_ANSWER || (cut >= 12 && st != DNS_MALFORMED)) {
-            expect(0, "every truncation of a reply is malformed");
-            break;
-        }
-    }
-    expect(parse_a(&m, 8, &ans) == DNS_MISMATCH, "a wrong ID is a mismatch");
-    m.b[2] &= 0x7f;
-    expect(parse_a(&m, 7, &ans) == DNS_MISMATCH, "a query (QR clear) is a mismatch");
-    m.b[2] |= 0x80;
-    m.b[2] |= 0x02;
-    expect(parse_a(&m, 7, &ans) == DNS_TRUNCATED, "TC set is truncated");
-    m.b[2] &= (uint8_t)~0x02;
-    m.b[3] = 0x82;
-    expect(parse_a(&m, 7, &ans) == DNS_SERVFAIL, "RCODE 2 is SERVFAIL");
-    m.b[3] = 0x83;
-    expect(parse_a(&m, 7, &ans) == DNS_NXDOMAIN, "RCODE 3 is NXDOMAIN");
-    m.b[3] = 0x85;
-    expect(parse_a(&m, 7, &ans) == DNS_REFUSED, "RCODE 5 is refused");
-    m.b[3] = 0x80;
-    m.b[2] = 0x80 | (2 << 3);
-    expect(parse_a(&m, 7, &ans) == DNS_MISMATCH, "a reply with another opcode is a mismatch");
-
-    a_reply(&m, 7, 0);
-    expect(parse_a(&m, 7, &ans) == DNS_NODATA, "no answers is NODATA");
-    a_reply(&m, 7, 20);
-    expect(parse_a(&m, 7, &ans) == DNS_ANSWER && ans.count == DNS_MAX_ADDRS,
-           "at most 8 addresses are kept");
-
-    dns_head(&m, 7, 0x8180, 2, 0, "a.test", DNS_TYPE_A);
-    expect(parse_a(&m, 7, &ans) == DNS_MALFORMED, "two questions are malformed");
-    dns_head(&m, 7, 0x8185, 0, 0, "a.test", DNS_TYPE_A);
-    expect(parse_a(&m, 7, &ans) == DNS_REFUSED, "REFUSED without a question");
-    dns_head(&m, 7, 0x8180, 0, 0, "a.test", DNS_TYPE_A);
-    expect(parse_a(&m, 7, &ans) == DNS_MALFORMED, "NOERROR without a question");
-    dns_head(&m, 7, 0x8180, 1, 0, "b.test", DNS_TYPE_A);
-    expect(parse_a(&m, 7, &ans) == DNS_MISMATCH, "another question is a mismatch");
-    dns_head(&m, 7, 0x8180, 1, 0, "A.TEST", DNS_TYPE_A);
-    expect(parse_a(&m, 7, &ans) == DNS_NODATA, "the question compares without case");
-    dns_head(&m, 7, 0x8180, 1, 0, "a.test", DNS_TYPE_AAAA);
-    expect(parse_a(&m, 7, &ans) == DNS_MISMATCH, "another type is a mismatch");
-
-    /* An A record with 5 bytes of data. */
-    dns_head(&m, 7, 0x8180, 1, 1, "a.test", DNS_TYPE_A);
-    put(&m, ptr_q, 2);
-    dns_rr_head(&m, DNS_TYPE_A, 5);
-    put(&m, "\1\2\3\4\5", 5);
-    expect(parse_a(&m, 7, &ans) == DNS_MALFORMED, "an A record of 5 bytes is malformed");
-
-    /* A good A record followed by a broken one: no address may be handed out. */
-    dns_head(&m, 7, 0x8180, 1, 2, "a.test", DNS_TYPE_A);
-    put(&m, ptr_q, 2);
-    dns_rr_head(&m, DNS_TYPE_A, 4);
-    put(&m, "\1\2\3\4", 4);
-    put(&m, ptr_q, 2);
-    dns_rr_head(&m, DNS_TYPE_A, 3);
-    put(&m, "\1\2\3", 3);
-    expect(parse_a(&m, 7, &ans) == DNS_MALFORMED && ans.count == 0,
-           "a malformed reply hands out no address read before the error");
-
-    /* RDLENGTH past the end. */
-    dns_head(&m, 7, 0x8180, 1, 1, "a.test", DNS_TYPE_A);
-    put(&m, ptr_q, 2);
-    dns_rr_head(&m, DNS_TYPE_A, 40);
-    put(&m, "\1\2\3\4", 4);
-    expect(parse_a(&m, 7, &ans) == DNS_MALFORMED, "RDLENGTH beyond the reply is malformed");
-
-    /* Owner names: a pointer to itself, a forward pointer, a reserved label type. */
-    {
-        static const uint8_t bad_owner[][2] = { { 0, 0 }, { 0, 2 }, { 0x40, 1 } };
-
-        for (int k = 0; k < 3; k++) {
-            uint8_t p[2];
-            size_t at;
-
-            dns_head(&m, 7, 0x8180, 1, 1, "a.test", DNS_TYPE_A);
-            at = m.len;
-            if (k < 2) {
-                p[0] = (uint8_t)(0xc0 | ((at + bad_owner[k][1]) >> 8));
-                p[1] = (uint8_t)(at + bad_owner[k][1]);
-            } else {
-                p[0] = bad_owner[k][0];
-                p[1] = bad_owner[k][1];
-            }
-            put(&m, p, 2);
-            dns_rr_head(&m, DNS_TYPE_A, 4);
-            put(&m, "\1\2\3\4", 4);
-            expect(parse_a(&m, 7, &ans) == DNS_MALFORMED,
-                   k == 0 ? "a pointer to itself is malformed" :
-                   k == 1 ? "a forward pointer is malformed" :
-                            "a 0x40 label type is malformed");
-        }
-    }
-
-    /* A name made of pointers that each add a 63-byte label: over 255 bytes. */
-    {
-        size_t first;
-        size_t prev;
-        uint8_t label[64];
-
-        dns_head(&m, 7, 0x8180, 1, 1, "a.test", DNS_TYPE_A);
-        memset(label + 1, 'x', 63);
-        label[0] = 63;
-        first = m.len;
-        put(&m, label, 64);
-        put(&m, ptr_q, 2);          /* x...x.a.test */
-        prev = first;
-        for (int i = 0; i < 4; i++) {
-            uint8_t p[2] = { (uint8_t)(0xc0 | (prev >> 8)), (uint8_t)prev };
-            size_t here = m.len;
-
-            put(&m, label, 64);
-            put(&m, p, 2);
-            prev = here;
-        }
-        {
-            uint8_t p[2] = { (uint8_t)(0xc0 | (prev >> 8)), (uint8_t)prev };
-            size_t pos = m.len;
-            uint8_t out[DNS_MAX_WIRE];
-
-            put(&m, p, 2);
-            expect(dns_read_name(m.b, m.len, &pos, out) < 0,
-                   "a compressed name over 255 bytes is malformed");
-        }
-    }
-
-    /* CNAME chains: 8 links are followed, 9 are too many, a loop never ends. */
-    for (int links = 8; links <= 9; links++) {
-        char owner[16];
-        char target[16];
-
-        dns_head(&m, 7, 0x8180, 1, (unsigned)links + 1, "a.test", DNS_TYPE_A);
-        for (int i = 0; i < links; i++) {
-            uint8_t w[DNS_MAX_WIRE];
-            int n;
-
-            (void)snprintf(owner, sizeof owner, i ? "c%d.test" : "a.test", i);
-            (void)snprintf(target, sizeof target, "c%d.test", i + 1);
-            put_name(&m, owner);
-            n = dns_encode_name(target, w, sizeof w);
-            dns_rr_head(&m, DNS_TYPE_CNAME, (unsigned)n);
-            put(&m, w, (size_t)n);
-        }
-        put_name(&m, target);
-        dns_rr_head(&m, DNS_TYPE_A, 4);
-        put(&m, "\x0a\0\0\x01", 4);
-        if (links == 8)
-            expect(parse_a(&m, 7, &ans) == DNS_ANSWER && ans.cnames == 8,
-                   "a chain of 8 CNAMEs is followed");
-        else
-            expect(parse_a(&m, 7, &ans) == DNS_MALFORMED, "a chain of 9 CNAMEs is malformed");
-    }
-    dns_head(&m, 7, 0x8180, 1, 2, "a.test", DNS_TYPE_A);
-    put(&m, ptr_q, 2);
-    dns_rr_head(&m, DNS_TYPE_CNAME, 8);
-    put_name(&m, "b.test");
-    put_name(&m, "b.test");
-    dns_rr_head(&m, DNS_TYPE_CNAME, 2);
-    put(&m, ptr_q, 2);
-    expect(parse_a(&m, 7, &ans) == DNS_MALFORMED, "a CNAME loop is malformed");
-    dns_head(&m, 7, 0x8180, 1, 2, "a.test", DNS_TYPE_A);
-    for (int i = 0; i < 2; i++) {
-        put(&m, ptr_q, 2);
-        dns_rr_head(&m, DNS_TYPE_CNAME, 8);
-        put_name(&m, i ? "c.test" : "b.test");
-    }
-    expect(parse_a(&m, 7, &ans) == DNS_MALFORMED, "two CNAMEs for one name are malformed");
 }
 
 /* -------------------------------------------------------------- netlink */
@@ -367,13 +59,13 @@ struct nl_count {
 static int count_cb(const struct nlmsg *msg, void *ctx)
 {
     struct nl_count *n = ctx;
-    struct cursor body = msg->body;
+    struct slop_cursor body = msg->body;
     struct ifinfomsg info;
     struct nlattr attr;
     int ret;
 
     n->messages++;
-    cur_bytes(&body, &info, sizeof info);
+    slop_cur_bytes(&body, &info, sizeof info);
     if (body.failed)
         return -EBADMSG;
     while ((ret = nl_attr_next(&body, &attr)) == 1)
@@ -967,50 +659,30 @@ static size_t mutate(const uint8_t *seed, size_t len, uint8_t *out, size_t cap)
 
 static int fuzz_nl_cb(const struct nlmsg *msg, void *ctx)
 {
-    struct cursor body = msg->body;
+    struct slop_cursor body = msg->body;
     struct nlattr attr;
     uint8_t head[16];
     int ret;
 
     (void)ctx;
-    cur_bytes(&body, head, sizeof head);
+    slop_cur_bytes(&body, head, sizeof head);
     while ((ret = nl_attr_next(&body, &attr)) == 1) {
         uint8_t v[8];
 
-        cur_bytes(&attr.value, v, attr.value.len < sizeof v ? attr.value.len : sizeof v);
+        slop_cur_bytes(&attr.value, v, attr.value.len < sizeof v ? attr.value.len : sizeof v);
     }
     return ret < 0 ? -EBADMSG : 0;
-}
-
-/* 1 if a wire name has labels of at most 63 bytes and at most 255 bytes in all. */
-static int wire_ok(const uint8_t *name)
-{
-    size_t i = 0;
-
-    while (name[i] != 0) {
-        if (name[i] > 63)
-            return 0;
-        i += (size_t)name[i] + 1;
-        if (i >= DNS_MAX_WIRE)
-            return 0;
-    }
-    return 1;
 }
 
 static void fuzz(long count)
 {
     static uint8_t space[70001];
     static struct msg seed;
-    static struct msg seeds[4];
-    static struct dns_answer ans;
     static struct dhcp_msg d;
     static struct sim s;
-    uint8_t q[DNS_MAX_WIRE];
     long bad_nl = 0;
-    long bad_dns = 0;
     long bad_dhcp = 0;
 
-    (void)dns_encode_name("a.test", q, sizeof q);
     for (long i = 0; i < count; i++) {
         uint8_t *buf = space + (i & 1); /* every other input starts at an odd address */
         size_t cap = sizeof space - 1;
@@ -1025,42 +697,6 @@ static void fuzz(long count)
             break;
         }
         bad_nl += ret < 0;
-        checks++;
-    }
-    a_reply(&seeds[0], 7, 3);
-    {
-        struct msg *m = &seeds[1];
-
-        dns_head(m, 7, 0x8180, 1, 2, "a.test", DNS_TYPE_A);
-        put(m, ptr_q, 2);
-        dns_rr_head(m, DNS_TYPE_CNAME, 6);
-        put(m, "\x03mid\xc0\x0e", 6);
-        put_name(m, "mid.test");
-        dns_rr_head(m, DNS_TYPE_A, 4);
-        put(m, "\1\2\3\4", 4);
-    }
-    dns_head(&seeds[2], 7, 0x8380, 1, 0, "a.test", DNS_TYPE_A);
-    for (long i = 0; i < count; i++) {
-        uint8_t *buf = space + (i & 1);
-        const struct msg *sd = &seeds[i % 3];
-        size_t len = mutate(sd->b, sd->len, buf, sizeof space - 1);
-        enum dns_status st = dns_parse_reply(buf, len, 7, q, DNS_TYPE_A, &ans);
-        uint8_t name[DNS_MAX_WIRE];
-        size_t pos = len > 0 ? below(len) : 0;
-
-        if ((int)st < DNS_ANSWER || st > DNS_MALFORMED || ans.count < 0 ||
-            ans.count > DNS_MAX_ADDRS || ans.cnames > DNS_MAX_CNAMES ||
-            (st == DNS_ANSWER) != (ans.count > 0)) {
-            (void)printf("%s: input %ld: status %d, %d addresses, %d CNAMEs\n", NAME, i,
-                         (int)st, ans.count, ans.cnames);
-            expect(0, "dns_parse_reply returns a defined status and bounded answer");
-            break;
-        }
-        if (dns_read_name(buf, len, &pos, name) == 0 && (pos > len || wire_ok(name) == 0)) {
-            expect(0, "dns_read_name stays within the message and the name limit");
-            break;
-        }
-        bad_dns += st == DNS_MALFORMED;
         checks++;
     }
     {
@@ -1092,16 +728,13 @@ static void fuzz(long count)
             break;
         }
     }
-    (void)printf("%s: fuzz: %ld inputs per parser (netlink %ld rejected, DNS %ld malformed, "
-                 "DHCP %ld bad)\n", NAME, count, bad_nl, bad_dns, bad_dhcp);
+    (void)printf("%s: fuzz: %ld inputs per parser (netlink %ld rejected, DHCP %ld bad)\n",
+                 NAME, count, bad_nl, bad_dhcp);
 }
 
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "unit") == 0) {
-        test_dns_names();
-        test_dns_query();
-        test_dns_replies();
         test_netlink();
         test_dhcp_messages();
         test_dhcp_client();

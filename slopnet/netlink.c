@@ -81,10 +81,10 @@ void nlreq_attr(struct nlreq *r, uint16_t type, const void *data, size_t len)
     append(r, data, len);
 }
 
-int nl_attr_next(struct cursor *attrs, struct nlattr *out)
+int nl_attr_next(struct slop_cursor *attrs, struct nlattr *out)
 {
     uint16_t len;
-    size_t left = cur_left(attrs);
+    size_t left = slop_cur_left(attrs);
 
     if (attrs->failed)
         return -1;
@@ -92,44 +92,44 @@ int nl_attr_next(struct cursor *attrs, struct nlattr *out)
         return 0;
     if (left < 4)
         return -1;
-    len = cur_ne16(attrs);
-    out->type = cur_ne16(attrs);
-    if (len < 4 || (size_t)len - 4 > cur_left(attrs))
+    len = slop_cur_ne16(attrs);
+    out->type = slop_cur_ne16(attrs);
+    if (len < 4 || (size_t)len - 4 > slop_cur_left(attrs))
         return -1;
-    out->value = cur_sub(attrs, (size_t)len - 4);
+    out->value = slop_cur_sub(attrs, (size_t)len - 4);
     /* Skip padding; the last attribute's padding may be cut off by the message. */
-    left = cur_left(attrs);
-    cur_skip(attrs, NL_ALIGN(len) - len < left ? NL_ALIGN(len) - len : left);
+    left = slop_cur_left(attrs);
+    slop_cur_skip(attrs, NL_ALIGN(len) - len < left ? NL_ALIGN(len) - len : left);
     return out->value.failed ? -1 : 1;
 }
 
 int nl_parse(const void *buf, size_t len, uint32_t seq, uint32_t pid,
              nl_msg_fn fn, void *ctx)
 {
-    struct cursor c;
+    struct slop_cursor c;
 
-    cur_init(&c, buf, len);
-    while (cur_left(&c) > 0) {
+    slop_cur_init(&c, buf, len);
+    while (slop_cur_left(&c) > 0) {
         struct nlmsghdr h;
         struct nlmsg msg;
         size_t body_len;
         size_t pad;
 
-        if (cur_left(&c) < sizeof h)
+        if (slop_cur_left(&c) < sizeof h)
             return -EBADMSG;
-        h.nlmsg_len = cur_ne32(&c);
-        h.nlmsg_type = cur_ne16(&c);
-        h.nlmsg_flags = cur_ne16(&c);
-        h.nlmsg_seq = cur_ne32(&c);
-        h.nlmsg_pid = cur_ne32(&c);
-        if (h.nlmsg_len < sizeof h || h.nlmsg_len - sizeof h > cur_left(&c))
+        h.nlmsg_len = slop_cur_ne32(&c);
+        h.nlmsg_type = slop_cur_ne16(&c);
+        h.nlmsg_flags = slop_cur_ne16(&c);
+        h.nlmsg_seq = slop_cur_ne32(&c);
+        h.nlmsg_pid = slop_cur_ne32(&c);
+        if (h.nlmsg_len < sizeof h || h.nlmsg_len - sizeof h > slop_cur_left(&c))
             return -EBADMSG;
         body_len = h.nlmsg_len - sizeof h;
         msg.type = h.nlmsg_type;
         msg.flags = h.nlmsg_flags;
-        msg.body = cur_sub(&c, body_len);
+        msg.body = slop_cur_sub(&c, body_len);
         pad = NL_ALIGN(h.nlmsg_len) - h.nlmsg_len;
-        cur_skip(&c, pad < cur_left(&c) ? pad : cur_left(&c));
+        slop_cur_skip(&c, pad < slop_cur_left(&c) ? pad : slop_cur_left(&c));
         if (msg.body.failed)
             return -EBADMSG;
         if (h.nlmsg_seq != seq || h.nlmsg_pid != pid)
@@ -140,7 +140,7 @@ int nl_parse(const void *buf, size_t len, uint32_t seq, uint32_t pid,
             continue;
         if (h.nlmsg_type == NLMSG_ERROR) {
             int32_t error;
-            uint32_t raw = cur_ne32(&msg.body);
+            uint32_t raw = slop_cur_ne32(&msg.body);
 
             if (msg.body.failed)
                 return -EBADMSG;

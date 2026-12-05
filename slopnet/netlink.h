@@ -10,7 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "cursor.h"
+#include <slopcursor.h>
 
 #define NETLINK_ROUTE 0
 
@@ -122,7 +122,7 @@ void nlreq_attr(struct nlreq *r, uint16_t type, const void *data, size_t len);
 struct nlmsg {
     uint16_t type;
     uint16_t flags;
-    struct cursor body;
+    struct slop_cursor body;
 };
 
 /* Called for each reply message; a negative return stops and is returned. */
@@ -140,9 +140,9 @@ int nl_parse(const void *buf, size_t len, uint32_t seq, uint32_t pid,
 /* One attribute of a family message; nl_attr_next returns 1, 0 at the end or -1. */
 struct nlattr {
     uint16_t type;
-    struct cursor value;
+    struct slop_cursor value;
 };
-int nl_attr_next(struct cursor *attrs, struct nlattr *out);
+int nl_attr_next(struct slop_cursor *attrs, struct nlattr *out);
 
 struct nl {
     int fd;

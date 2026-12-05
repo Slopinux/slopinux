@@ -2,7 +2,7 @@
 """QEMU network test for slopnet (Stage 9 #7, criterion 6).
 
 Starts a TCP server on 127.0.0.1 (an unused port) that answers every connection with
-"slopnet-host-ok" and the scripted DNS server of tests/slopnet/dnsserver.py (UDP and
+"slopnet-host-ok" and the scripted DNS server of tests/sloplibc/dnsserver.py (UDP and
 TCP on another port), then boots the slopnet test image through scripts/run-qemu.sh
 with a virtio card on QEMU user networking. The guest reaches both as 10.0.2.2; the
 ports are passed as slopnet.port=PORT and slopnet.dns=PORT on the kernel command
@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tests" / "slopnet"))
+sys.path.insert(0, str(ROOT / "tests" / "sloplibc"))
 import dnsserver  # noqa: E402
 
 REPLY = b"slopnet-host-ok\n"

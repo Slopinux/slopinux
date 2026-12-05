@@ -43,7 +43,7 @@ static long long now_ms(void)
     return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
 }
 
-static void to_addr(const uint8_t b[4], struct net_addr *a)
+static void to_addr(const uint8_t b[4], struct slop_addr *a)
 {
     memset(a, 0, sizeof *a);
     a->family = AF_INET;
@@ -75,10 +75,10 @@ static int open_socket(const char *iface)
 
 static void apply(const char *iface, unsigned int index, const struct dhcp_lease *l)
 {
-    struct net_addr addr;
-    struct net_addr any = { AF_INET, { 0 } };
-    struct net_addr router;
-    struct net_addr dns[DHCP_MAX_DNS];
+    struct slop_addr addr;
+    struct slop_addr any = { AF_INET, { 0 } };
+    struct slop_addr router;
+    struct slop_addr dns[DHCP_MAX_DNS];
     char text[INET6_ADDRSTRLEN];
     char rtext[INET6_ADDRSTRLEN];
     int ret;
@@ -115,9 +115,9 @@ static void apply(const char *iface, unsigned int index, const struct dhcp_lease
 
 static void remove_lease(const char *iface, unsigned int index, const struct dhcp_lease *l)
 {
-    struct net_addr addr;
-    struct net_addr any = { AF_INET, { 0 } };
-    struct net_addr router;
+    struct slop_addr addr;
+    struct slop_addr any = { AF_INET, { 0 } };
+    struct slop_addr router;
     char text[INET6_ADDRSTRLEN];
     int ret;
 

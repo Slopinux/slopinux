@@ -1,13 +1,16 @@
 /*
  * slopnet connect: open a TCP connection and copy what the server sends to stdout
- * (Stage 9 #5). Reading stops at end of stream, after 4 KiB, or when nothing arrives
- * for the timeout. Exit 0 if the connection was made, 1 if not, 2 on usage errors.
+ * (Stage 9 #5). The connection comes from sloplibc's slop_tcp_connect() (D-073),
+ * which tries every address of HOST in order within the timeout. Reading stops at end
+ * of stream, after 4 KiB, or when nothing arrives for the timeout. Exit 0 if the
+ * connection was made, 1 if not, 2 on usage errors.
  */
 
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <slopresolv.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -34,43 +37,14 @@ static int wait_fd(int fd, short events, unsigned long seconds)
     return ret == 0 ? -ETIMEDOUT : 0;
 }
 
-static int open_connection(const struct net_addr *dst, unsigned int port,
-                           unsigned long seconds)
-{
-    struct sockaddr_storage to;
-    socklen_t to_len = net_sockaddr(dst, port, &to);
-    int error = 0;
-    socklen_t error_len = sizeof error;
-    int fd;
-    int ret;
-
-    fd = socket(dst->family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, IPPROTO_TCP);
-    if (fd < 0)
-        return -errno;
-    if (connect(fd, (struct sockaddr *)&to, to_len) == 0)
-        return fd;
-    if (errno != EINPROGRESS) {
-        ret = -errno;
-        (void)close(fd);
-        return ret;
-    }
-    ret = wait_fd(fd, POLLOUT, seconds);
-    if (ret == 0 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &error_len) < 0)
-        ret = -errno;
-    if (ret == 0 && error != 0)
-        ret = -error;
-    if (ret < 0) {
-        (void)close(fd);
-        return ret;
-    }
-    return fd;
-}
-
 int cmd_connect(int argc, char **argv)
 {
+    static struct slop_resolve_buffer buffer;
+    enum slop_resolve_status st;
     unsigned long seconds = 5;
     unsigned long port;
-    struct net_addr dst;
+    struct sockaddr_storage peer;
+    socklen_t peer_len = sizeof peer;
     char text[INET6_ADDRSTRLEN];
     char buf[512];
     size_t total = 0;
@@ -88,15 +62,28 @@ int cmd_connect(int argc, char **argv)
         net_error("%s: port must be 1-65535", argv[i + 1]);
         return NET_USAGE;
     }
-    if (net_resolve_one(argv[i], &dst) < 0)
-        return NET_FAIL;
-    (void)net_addr_text(&dst, text);
-    fd = open_connection(&dst, (unsigned int)port, seconds);
+    fd = slop_tcp_connect(NULL, argv[i], (unsigned int)port, (int)(seconds * 1000), &st,
+                          &buffer);
     if (fd < 0) {
-        net_error("connect %s port %lu: %s", text, port, strerror(-fd));
+        if (st != SLOP_RESOLVE_FOUND && st != SLOP_RESOLVE_LOCAL_ERROR)
+            net_error("%s: %s", argv[i], slop_resolve_text(st));
+        else
+            net_error("connect %s port %lu: %s", argv[i], port, strerror(-fd));
         return NET_FAIL;
     }
-    (void)fprintf(stderr, "slopnet: connected to %s port %lu\n", text, port);
+    if (getpeername(fd, (struct sockaddr *)&peer, &peer_len) == 0 &&
+        (peer.ss_family == AF_INET || peer.ss_family == AF_INET6)) {
+        struct slop_addr a = { peer.ss_family, { 0 } };
+
+        if (peer.ss_family == AF_INET)
+            memcpy(a.bytes, &((struct sockaddr_in *)&peer)->sin_addr, 4);
+        else
+            memcpy(a.bytes, &((struct sockaddr_in6 *)&peer)->sin6_addr, 16);
+        (void)fprintf(stderr, "slopnet: connected to %s port %lu\n", net_addr_text(&a, text),
+                      port);
+    } else {
+        (void)fprintf(stderr, "slopnet: connected to %s port %lu\n", argv[i], port);
+    }
     while (total < CONNECT_MAX_READ) {
         ssize_t n;
 
@@ -104,7 +91,7 @@ int cmd_connect(int argc, char **argv)
             break;
         n = recv(fd, buf, sizeof buf < CONNECT_MAX_READ - total ? sizeof buf
                                                                 : CONNECT_MAX_READ - total, 0);
-        if (n < 0 && (errno == EINTR || errno == EAGAIN))
+        if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0)
             break;

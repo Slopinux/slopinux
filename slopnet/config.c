@@ -36,19 +36,19 @@ struct iface_conf {
     char name[IF_NAMESIZE];
     int dhcp;
     int naddrs;
-    struct net_addr addr[MAX_ADDRS];
+    struct slop_addr addr[MAX_ADDRS];
     int prefix[MAX_ADDRS];
     int have_gw4;
     int have_gw6;
-    struct net_addr gw4;
-    struct net_addr gw6;
+    struct slop_addr gw4;
+    struct slop_addr gw6;
 };
 
 struct net_conf {
     int nifaces;
     struct iface_conf iface[MAX_IFACES];
     int nns;
-    struct net_addr ns[MAX_NAMESERVERS];
+    struct slop_addr ns[MAX_NAMESERVERS];
 };
 
 static char *trim(char *s)
@@ -69,7 +69,7 @@ static int parse_line(struct net_conf *conf, struct iface_conf *ifc, const char 
     char *eq;
     char *key;
     char *value;
-    struct net_addr addr;
+    struct slop_addr addr;
     int prefix;
 
     line = trim(line);
@@ -311,7 +311,7 @@ static void print_plan(const struct net_conf *conf)
         (void)printf("nameserver %s\n", net_addr_text(&conf->ns[i], text));
 }
 
-int net_write_resolv(const struct net_addr *ns, int count)
+int net_write_resolv(const struct slop_addr *ns, int count)
 {
     char tmp[] = RESOLV_CONF ".slopnet";
     char text[INET6_ADDRSTRLEN];
@@ -370,14 +370,14 @@ static int apply(const struct net_conf *conf)
             failed |= step_failed(net_addr_change(1, &ifc->addr[a], ifc->prefix[a], index),
                                   "addr add", net_addr_text(&ifc->addr[a], text));
         if (ifc->have_gw4) {
-            struct net_addr any = { AF_INET, { 0 } };
+            struct slop_addr any = { AF_INET, { 0 } };
 
             failed |= step_failed(net_route_change(1, &any, 0, &ifc->gw4, index, 0,
                                                    RTPROT_STATIC),
                                   "route add default via", net_addr_text(&ifc->gw4, text));
         }
         if (ifc->have_gw6) {
-            struct net_addr any = { AF_INET6, { 0 } };
+            struct slop_addr any = { AF_INET6, { 0 } };
 
             failed |= step_failed(net_route_change(1, &any, 0, &ifc->gw6, index, 0,
                                                    RTPROT_STATIC),

@@ -17,8 +17,8 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import dnsserver  # noqa: E402  (tests/slopnet/dnsserver.py)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sloplibc"))
+import dnsserver  # noqa: E402  (tests/sloplibc/dnsserver.py)
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
@@ -400,139 +400,57 @@ def test_lookup():
 
 
 def lookup_cases(server):
+    """The command line of `slopnet lookup`. The resolver itself (slop_resolve) is tested
+    in depth by tests/sloplibc/resolv_test.py (make resolv-host-test)."""
     port = str(server.port)
     with tempfile.TemporaryDirectory() as tmp:
         resolv = write_conf(tmp, "resolv.conf",
-                            "# test servers\nsearch example.org\nnameserver 127.0.0.1\n"
-                            "nameserver 127.0.0.2\noptions ndots:1 timeout:1 attempts:2\n")
-        hosts = write_conf(tmp, "hosts",
-                           "# comment\n192.0.2.77 hosted.test a.test # trailing\n"
-                           "2001:db8::77\tHOSTED.test.\nnot-an-address skipped.test\n"
-                           "fe80::1%lo scoped.test\n" + "#" * 2000 + "\n"
-                           "192.0.2.78 after-long-line.test")
+                            "nameserver 127.0.0.1\nnameserver 127.0.0.2\n"
+                            "options timeout:1 attempts:2\n")
+        hosts = write_conf(tmp, "hosts", "192.0.2.77 hosted.test a.test\n")
         empty = write_conf(tmp, "empty", "")
-        none = str(Path(tmp) / "missing")
-        base = ["lookup", "-c", str(resolv), "-H", str(empty), "-p", port]
 
         def lookup(*args, hosts_file=None, resolv_file=None):
             argv = ["lookup", "-c", str(resolv_file or resolv), "-H", str(hosts_file or empty),
                     "-p", port, *args]
-            start = time.monotonic()
             code, out, err = run(*argv)
-            return code, out, err, time.monotonic() - start
+            return code, out, err
 
         def expect_lookup(args, lines, name, **kw):
-            code, out, err, _ = lookup(*args, **kw)
+            code, out, err = lookup(*args, **kw)
             check(name, code == 0 and out.splitlines() == lines, f"{code} {out!r} {err!r}")
 
         expect_lookup(["a.test"], ["a.test inet 192.0.2.1", "a.test inet6 2001:db8::1"],
-                      "lookup returns A and AAAA answers")
+                      "lookup prints A and AAAA answers")
         expect_lookup(["-4", "a.test"], ["a.test inet 192.0.2.1"], "lookup -4 asks only for A")
-        before = len(server.queries("a.test"))
         expect_lookup(["-6", "a.test"], ["a.test inet6 2001:db8::1"],
                       "lookup -6 asks only for AAAA")
-        check("lookup -6 sent no A query",
-              [q[3] for q in server.queries("a.test")[before:]] == [dnsserver.AAAA],
-              repr(server.queries("a.test")))
-        expect_lookup(["multi.test"], ["multi.test inet 192.0.2.10", "multi.test inet 192.0.2.11"],
-                      "lookup returns every address")
-        expect_lookup(["v4only.test"], ["v4only.test inet 192.0.2.12"],
-                      "a name with only an IPv4 address")
-        expect_lookup(["A.TeSt."], ["A.TeSt. inet 192.0.2.1", "A.TeSt. inet6 2001:db8::1"],
-                      "names compare without case and with a final dot")
         expect_lookup(["alias.test"], ["alias.test cname a.test", "alias.test inet 192.0.2.1",
                                        "alias.test inet6 2001:db8::1"],
-                      "lookup follows a compressed CNAME chain")
-        expect_lookup(["order.test"], ["order.test cname a.test", "order.test inet 192.0.2.1",
-                                       "order.test inet6 2001:db8::1"],
-                      "lookup follows a CNAME listed after its target")
-        expect_lookup(["servfail.test"], ["servfail.test inet 192.0.2.20"],
-                      "SERVFAIL from the first server moves to the second")
-        expect_lookup(["refused.test"], ["refused.test inet 192.0.2.24"],
-                      "a question-less REFUSED moves to the second server")
-        code, out, err, took = lookup("-4", "slow.test")
-        check("a silent first server times out and the second answers",
-              code == 0 and out == "slow.test inet 192.0.2.21\n" and 0.9 <= took < 4,
-              f"{code} {out!r} {err!r} {took:.2f} s")
-        expect_lookup(["-4", "badid.test"], ["badid.test inet 192.0.2.22"],
-                      "a reply with the wrong ID is ignored")
-        expect_lookup(["-4", "spoof.test"], ["spoof.test inet 192.0.2.23"],
-                      "a reply from the wrong source port is ignored")
-        expect_lookup(["-4", "wrongq.test"], ["wrongq.test inet 192.0.2.25"],
-                      "a reply to another question is ignored")
-        expect_lookup(["-4", "trunc.test"],
-                      ["trunc.test inet 192.0.2.30", "trunc.test inet 192.0.2.31",
-                       "trunc.test inet 192.0.2.32"], "a truncated reply is completed over TCP")
-        check("the truncated query was repeated over TCP",
-              [q[1] for q in server.queries("trunc.test")] == ["udp", "tcp"],
-              repr(server.queries("trunc.test")))
-        code, out, err, _ = lookup("-4", "big.test")
-        check("a large TCP reply gives the first 8 addresses",
-              code == 0 and out.splitlines() == [f"big.test inet 192.0.2.{100 + i}"
-                                                 for i in range(8)], f"{code} {out!r} {err!r}")
-
-        for args, message, name in [
-            (["nx.test"], "no such name", "NXDOMAIN fails with 'no such name'"),
-            (["nodata.test"], "no address of that family", "an empty answer fails"),
-            (["-6", "v4only.test"], "no address of that family",
-             "lookup -6 of an IPv4-only name fails"),
-            (["allfail.test"], "failed to answer", "SERVFAIL from every server fails"),
-            (["-4", "loop.test"], "malformed reply", "a compression loop is rejected"),
-            (["-4", "fwdptr.test"], "malformed reply", "a forward pointer is rejected"),
-            (["-4", "short.test"], "malformed reply", "an A record of 2 bytes is rejected"),
-            (["-4", "cnameloop.test"], "malformed reply", "a CNAME loop is rejected"),
-        ]:
-            code, out, err, _ = lookup(*args)
-            check(name, code == 1 and out == "" and message in err, f"{code} {out!r} {err!r}")
-        nx_queries = server.queries("nx.test")
-        check("NXDOMAIN for A skips the AAAA query",
-              [q[3] for q in nx_queries] == [dnsserver.A], repr(nx_queries))
-        before = len(server.queries("silent.test"))
-        code, out, err, took = lookup("-4", "silent.test")
-        tried = server.queries("silent.test")[before:]
-        check("no reply from any server fails after every attempt",
-              code == 1 and "no reply" in err and 3.5 <= took < 8, f"{code} {err!r} {took:.2f} s")
-        check("timeouts try each server on each attempt",
-              [q[0] for q in tried] == [0, 1, 0, 1], repr(tried))
-
-        before = len(server.queries())
+                      "lookup prints the canonical name of a CNAME chain")
         expect_lookup(["a.test"], ["a.test inet 192.0.2.77"], "/etc/hosts wins over DNS",
                       hosts_file=hosts)
-        check("a hosts match sends no DNS query", len(server.queries()) == before,
-              repr(server.queries()[before:]))
-        expect_lookup(["hosted.test"], ["hosted.test inet 192.0.2.77",
-                                         "hosted.test inet6 2001:db8::77"],
-                      "hosts entries match without case and final dot", hosts_file=hosts)
-        expect_lookup(["-6", "hosted.test"], ["hosted.test inet6 2001:db8::77"],
-                      "hosts entries are filtered by family", hosts_file=hosts)
-        expect_lookup(["after-long-line.test"], ["after-long-line.test inet 192.0.2.78"],
-                      "an over-long hosts line is skipped, the rest still read",
-                      hosts_file=hosts)
-        code, out, err, _ = lookup("skipped.test", hosts_file=hosts)
-        check("hosts lines with a bad address are skipped", code == 1, f"{code} {out!r}")
         expect_lookup(["192.0.2.5"], ["192.0.2.5 inet 192.0.2.5"],
                       "a numeric name needs no lookup")
-        expect_lookup(["2001:db8::5"], ["2001:db8::5 inet6 2001:db8::5"],
-                      "a numeric IPv6 name needs no lookup")
-        code, out, err, _ = lookup("-6", "192.0.2.5")
-        check("lookup -6 of an IPv4 literal fails", code == 1 and out == "", f"{code} {out!r}")
-        code, out, err, _ = lookup("a.test", resolv_file=empty)
+        for args, message, name in [
+            (["nx.test"], "no such name", "NXDOMAIN fails with 'no such name'"),
+            (["-6", "v4only.test"], "no address of that family",
+             "lookup -6 of an IPv4-only name fails"),
+            (["-4", "loop.test"], "failed to answer", "a malformed reply fails"),
+        ]:
+            code, out, err = lookup(*args)
+            check(name, code == 1 and out == "" and message in err, f"{code} {out!r} {err!r}")
+        code, out, err = lookup("a.test", resolv_file=empty)
         check("no nameservers fails", code == 1 and "no nameservers" in err, f"{code} {err!r}")
-        code, out, err, _ = lookup("a.test", resolv_file=none, hosts_file=none)
-        check("a missing resolv.conf means no nameservers",
-              code == 1 and "no nameservers" in err, f"{code} {err!r}")
-        refused = closed_udp_port()
-        code, out, err, took = run_timed(["lookup", "-4", "-c", str(resolv), "-H", str(empty),
-                                          "-p", str(refused), "a.test"])
-        check("a closed DNS port fails quickly", code == 1 and took < 3,
-              f"{code} {err!r} {took:.2f} s")
+        group_writable = write_conf(tmp, "gw.conf", "nameserver 127.0.0.1\n", 0o664)
+        code, out, err = lookup("a.test", resolv_file=group_writable)
+        check("a group-writable resolv.conf is refused",
+              code == 1 and "local error: Permission denied" in err, f"{code} {err!r}")
 
         for args, what in [
             (["lookup"], "no name"),
             (["lookup", "a..test"], "an empty label"),
-            (["lookup", ".a.test"], "a leading dot"),
             (["lookup", "a" * 64 + ".test"], "a label over 63 bytes"),
-            (["lookup", ".".join(["abcdefghi"] * 26)], "a name over 255 bytes"),
             (["lookup", "bad name.test"], "a space in a name"),
             (["lookup", "-4", "-6", "a.test"], "-4 with -6"),
             (["lookup", "-p", "0", "a.test"], "port 0"),
@@ -542,8 +460,6 @@ def lookup_cases(server):
             (["lookup", "a.test", "b.test"], "two names"),
         ]:
             expect_status(args, 2, f"lookup rejects {what}")
-        code, out, err = run(*base, "-4", "nx.test")
-        check("lookup output for a failure is empty", out == "", repr(out))
 
 
 CHECK_LINE = re.compile(r"^links=(\d+)/(\d+) addresses=(\d+) default=(none|inet|inet6|inet,inet6) "
@@ -577,18 +493,6 @@ def test_check():
         check("check exits 1 when its output cannot be written", code == 1, f"{code} {err!r}")
     expect_status(["check", "extra"], 2, "check rejects an operand")
     expect_status(["check", "-c"], 2, "check -c without a file is a usage error")
-
-
-def closed_udp_port():
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def run_timed(args):
-    start = time.monotonic()
-    code, out, err = run(*args)
-    return code, out, err, time.monotonic() - start
 
 
 def test_dhcp_args():

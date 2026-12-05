@@ -43,7 +43,7 @@ if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
-        stage6-disk-image stage6-root-image slopnet-parser-test \
+        stage6-disk-image stage6-root-image slopnet-parser-test resolv-test \
         >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
@@ -54,7 +54,7 @@ if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
-        stage6-disk-image stage6-root-image slopnet-parser-test \
+        stage6-disk-image stage6-root-image slopnet-parser-test resolv-test \
         >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
@@ -132,6 +132,7 @@ compare_pair "passwd-test-ubsan" \
 compare_pair "slopsh-fault-test-ubsan" "$B1/bin/slopsh-fault-test-ubsan" "$B2/bin/slopsh-fault-test-ubsan"
 compare_pair "slopnet" "$B1/bin/slopnet" "$B2/bin/slopnet"
 compare_pair "slopnet-parser-test" "$B1/bin/slopnet-parser-test" "$B2/bin/slopnet-parser-test"
+compare_pair "resolv-test" "$B1/bin/resolv-test" "$B2/bin/resolv-test"
 compare_pair "slopinit initramfs" \
     "$B1/slopinit-initramfs.cpio" "$B2/slopinit-initramfs.cpio"
 compare_pair "slopinit reboot initramfs" \
@@ -157,7 +158,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, slopnet, slopnet-parser-test, the Stage 6 disk and root images and all ten initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images and all ten initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

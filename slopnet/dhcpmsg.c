@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#include "cursor.h"
+#include <slopcursor.h>
 #include "dhcp.h"
 
 #define BOOTREQUEST 1
@@ -105,7 +105,7 @@ static int first_time(struct seen *s, uint8_t code)
 }
 
 /* One option's value. 0, or -1 if a known option has a malformed length or value. */
-static int take_option(struct dhcp_msg *msg, uint8_t code, struct cursor *v)
+static int take_option(struct dhcp_msg *msg, uint8_t code, struct slop_cursor *v)
 {
     size_t len = v->len;
 
@@ -113,12 +113,12 @@ static int take_option(struct dhcp_msg *msg, uint8_t code, struct cursor *v)
     case OPT_TYPE:
         if (len != 1)
             return -1;
-        msg->type = cur_u8(v);
+        msg->type = slop_cur_u8(v);
         break;
     case OPT_SERVER:
         if (len != 4)
             return -1;
-        cur_bytes(v, msg->server, 4);
+        slop_cur_bytes(v, msg->server, 4);
         msg->have_server = 1;
         break;
     case OPT_MASK: {
@@ -126,7 +126,7 @@ static int take_option(struct dhcp_msg *msg, uint8_t code, struct cursor *v)
 
         if (len != 4)
             return -1;
-        cur_bytes(v, m, 4);
+        slop_cur_bytes(v, m, 4);
         msg->prefix = mask_prefix(m);
         if (msg->prefix < 0)
             return -1;
@@ -135,14 +135,14 @@ static int take_option(struct dhcp_msg *msg, uint8_t code, struct cursor *v)
     case OPT_ROUTER:
         if (len < 4 || len % 4 != 0)
             return -1;
-        cur_bytes(v, msg->router, 4);
+        slop_cur_bytes(v, msg->router, 4);
         msg->have_router = 1;
         break;
     case OPT_DNS:
         if (len < 4 || len % 4 != 0)
             return -1;
-        while (cur_left(v) >= 4 && msg->ndns < DHCP_MAX_DNS)
-            cur_bytes(v, msg->dns[msg->ndns++], 4);
+        while (slop_cur_left(v) >= 4 && msg->ndns < DHCP_MAX_DNS)
+            slop_cur_bytes(v, msg->dns[msg->ndns++], 4);
         break;
     case OPT_LEASE:
     case OPT_T1:
@@ -151,7 +151,7 @@ static int take_option(struct dhcp_msg *msg, uint8_t code, struct cursor *v)
 
         if (len != 4)
             return -1;
-        value = cur_be32(v);
+        value = slop_cur_be32(v);
         if (code == OPT_LEASE)
             msg->lease = value;
         else if (code == OPT_T1)
@@ -169,7 +169,7 @@ static int take_option(struct dhcp_msg *msg, uint8_t code, struct cursor *v)
 enum dhcp_parse_result dhcp_parse(const uint8_t *buf, size_t len, uint32_t xid,
                                   const uint8_t mac[6], struct dhcp_msg *msg)
 {
-    struct cursor c;
+    struct slop_cursor c;
     struct seen seen;
     uint8_t op;
     uint8_t htype;
@@ -180,18 +180,18 @@ enum dhcp_parse_result dhcp_parse(const uint8_t *buf, size_t len, uint32_t xid,
     memset(msg, 0, sizeof *msg);
     memset(&seen, 0, sizeof seen);
     msg->prefix = -1;
-    cur_init(&c, buf, len);
-    op = cur_u8(&c);
-    htype = cur_u8(&c);
-    hlen = cur_u8(&c);
-    (void)cur_u8(&c); /* hops */
-    msg->xid = cur_be32(&c);
-    cur_skip(&c, 2 + 2 + 4);        /* secs, flags, ciaddr */
-    cur_bytes(&c, msg->yiaddr, 4);
-    cur_skip(&c, 4 + 4);            /* siaddr, giaddr */
-    cur_bytes(&c, chaddr, 6);
-    cur_skip(&c, 10 + 64 + 128);    /* chaddr padding, sname, file */
-    cur_bytes(&c, magic, 4);
+    slop_cur_init(&c, buf, len);
+    op = slop_cur_u8(&c);
+    htype = slop_cur_u8(&c);
+    hlen = slop_cur_u8(&c);
+    (void)slop_cur_u8(&c); /* hops */
+    msg->xid = slop_cur_be32(&c);
+    slop_cur_skip(&c, 2 + 2 + 4);        /* secs, flags, ciaddr */
+    slop_cur_bytes(&c, msg->yiaddr, 4);
+    slop_cur_skip(&c, 4 + 4);            /* siaddr, giaddr */
+    slop_cur_bytes(&c, chaddr, 6);
+    slop_cur_skip(&c, 10 + 64 + 128);    /* chaddr padding, sname, file */
+    slop_cur_bytes(&c, magic, 4);
     if (c.failed)
         return DHCP_BAD;
     if (op != BOOTREPLY || htype != HTYPE_ETHER || hlen != 6 || msg->xid != xid ||
@@ -199,17 +199,17 @@ enum dhcp_parse_result dhcp_parse(const uint8_t *buf, size_t len, uint32_t xid,
         return DHCP_NOT_OURS;
     if (memcmp(magic, cookie, 4) != 0)
         return DHCP_BAD;
-    while (cur_left(&c) > 0) {
-        uint8_t code = cur_u8(&c);
+    while (slop_cur_left(&c) > 0) {
+        uint8_t code = slop_cur_u8(&c);
         uint8_t olen;
-        struct cursor value;
+        struct slop_cursor value;
 
         if (code == OPT_PAD)
             continue;
         if (code == OPT_END)
             break;
-        olen = cur_u8(&c);
-        value = cur_sub(&c, olen);
+        olen = slop_cur_u8(&c);
+        value = slop_cur_sub(&c, olen);
         if (c.failed)
             return DHCP_BAD;
         if (first_time(&seen, code) && take_option(msg, code, &value) < 0)

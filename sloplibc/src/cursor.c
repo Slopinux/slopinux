@@ -1,10 +1,10 @@
-/* Bounds-checked byte reader (see cursor.h). */
+/* Bounds-checked byte reader (see slopcursor.h). */
 
 #include <string.h>
 
-#include "cursor.h"
+#include <slopcursor.h>
 
-void cur_init(struct cursor *c, const void *data, size_t len)
+void slop_cur_init(struct slop_cursor *c, const void *data, size_t len)
 {
     c->data = data;
     c->len = len;
@@ -12,16 +12,16 @@ void cur_init(struct cursor *c, const void *data, size_t len)
     c->failed = 0;
 }
 
-size_t cur_left(const struct cursor *c)
+size_t slop_cur_left(const struct slop_cursor *c)
 {
     return c->failed || c->pos > c->len ? 0 : c->len - c->pos;
 }
 
-static const uint8_t *take(struct cursor *c, size_t n)
+static const uint8_t *take(struct slop_cursor *c, size_t n)
 {
     const uint8_t *p;
 
-    if (c->failed || n > cur_left(c)) {
+    if (c->failed || n > slop_cur_left(c)) {
         c->failed = 1;
         return NULL;
     }
@@ -30,21 +30,21 @@ static const uint8_t *take(struct cursor *c, size_t n)
     return p;
 }
 
-uint8_t cur_u8(struct cursor *c)
+uint8_t slop_cur_u8(struct slop_cursor *c)
 {
     const uint8_t *p = take(c, 1);
 
     return p != NULL ? p[0] : 0;
 }
 
-uint16_t cur_be16(struct cursor *c)
+uint16_t slop_cur_be16(struct slop_cursor *c)
 {
     const uint8_t *p = take(c, 2);
 
     return p != NULL ? (uint16_t)((p[0] << 8) | p[1]) : 0;
 }
 
-uint32_t cur_be32(struct cursor *c)
+uint32_t slop_cur_be32(struct slop_cursor *c)
 {
     const uint8_t *p = take(c, 4);
 
@@ -52,7 +52,7 @@ uint32_t cur_be32(struct cursor *c)
                        ((uint32_t)p[2] << 8) | p[3] : 0;
 }
 
-uint16_t cur_ne16(struct cursor *c)
+uint16_t slop_cur_ne16(struct slop_cursor *c)
 {
     const uint8_t *p = take(c, 2);
     uint16_t v = 0;
@@ -62,7 +62,7 @@ uint16_t cur_ne16(struct cursor *c)
     return v;
 }
 
-uint32_t cur_ne32(struct cursor *c)
+uint32_t slop_cur_ne32(struct slop_cursor *c)
 {
     const uint8_t *p = take(c, 4);
     uint32_t v = 0;
@@ -72,7 +72,7 @@ uint32_t cur_ne32(struct cursor *c)
     return v;
 }
 
-void cur_bytes(struct cursor *c, void *out, size_t n)
+void slop_cur_bytes(struct slop_cursor *c, void *out, size_t n)
 {
     const uint8_t *p = take(c, n);
 
@@ -80,12 +80,12 @@ void cur_bytes(struct cursor *c, void *out, size_t n)
         memcpy(out, p, n);
 }
 
-void cur_skip(struct cursor *c, size_t n)
+void slop_cur_skip(struct slop_cursor *c, size_t n)
 {
     (void)take(c, n);
 }
 
-void cur_seek(struct cursor *c, size_t pos)
+void slop_cur_seek(struct slop_cursor *c, size_t pos)
 {
     if (c->failed || pos > c->len) {
         c->failed = 1;
@@ -94,12 +94,12 @@ void cur_seek(struct cursor *c, size_t pos)
     c->pos = pos;
 }
 
-struct cursor cur_sub(struct cursor *c, size_t n)
+struct slop_cursor slop_cur_sub(struct slop_cursor *c, size_t n)
 {
-    struct cursor sub;
+    struct slop_cursor sub;
     const uint8_t *p = take(c, n);
 
-    cur_init(&sub, p, p != NULL ? n : 0);
+    slop_cur_init(&sub, p, p != NULL ? n : 0);
     sub.failed = p == NULL;
     return sub;
 }

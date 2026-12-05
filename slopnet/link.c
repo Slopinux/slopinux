@@ -48,7 +48,7 @@ static void print_flags(uint32_t flags)
 static int show_one(const struct nlmsg *msg, void *ctx)
 {
     struct link_show *show = ctx;
-    struct cursor body = msg->body;
+    struct slop_cursor body = msg->body;
     struct ifinfomsg info;
     struct nlattr attr;
     char name[IF_NAMESIZE] = "?";
@@ -59,17 +59,17 @@ static int show_one(const struct nlmsg *msg, void *ctx)
 
     if (msg->type != RTM_NEWLINK)
         return 0;
-    cur_bytes(&body, &info, sizeof info);
+    slop_cur_bytes(&body, &info, sizeof info);
     if (body.failed)
         return -EBADMSG;
     while ((ret = nl_attr_next(&body, &attr)) == 1) {
         if (attr.type == IFLA_IFNAME) {
             net_clean_name(attr.value.data, attr.value.len, name, sizeof name);
         } else if (attr.type == IFLA_MTU && attr.value.len == 4) {
-            mtu = cur_ne32(&attr.value);
+            mtu = slop_cur_ne32(&attr.value);
         } else if (attr.type == IFLA_ADDRESS && attr.value.len <= sizeof mac) {
             mac_len = attr.value.len;
-            cur_bytes(&attr.value, mac, mac_len);
+            slop_cur_bytes(&attr.value, mac, mac_len);
         }
     }
     if (ret < 0)
@@ -130,14 +130,14 @@ struct link_mac {
 static int find_mac(const struct nlmsg *msg, void *ctx)
 {
     struct link_mac *want = ctx;
-    struct cursor body = msg->body;
+    struct slop_cursor body = msg->body;
     struct ifinfomsg info;
     struct nlattr attr;
     int ret;
 
     if (msg->type != RTM_NEWLINK)
         return 0;
-    cur_bytes(&body, &info, sizeof info);
+    slop_cur_bytes(&body, &info, sizeof info);
     if (body.failed)
         return -EBADMSG;
     if (info.ifi_index != want->index)
@@ -145,7 +145,7 @@ static int find_mac(const struct nlmsg *msg, void *ctx)
     while ((ret = nl_attr_next(&body, &attr)) == 1) {
         if (attr.type == IFLA_ADDRESS && attr.value.len <= want->size) {
             want->len = attr.value.len;
-            cur_bytes(&attr.value, want->mac, want->len);
+            slop_cur_bytes(&attr.value, want->mac, want->len);
         }
     }
     return ret < 0 ? -EBADMSG : 0;

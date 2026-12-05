@@ -47,24 +47,24 @@ static const char *scope_name(uint8_t scope, char *buf)
     }
 }
 
-static int read_addr(struct cursor *value, int family, struct net_addr *out)
+static int read_addr(struct slop_cursor *value, int family, struct slop_addr *out)
 {
     if (value->len != net_addr_len(family))
         return 0;
     memset(out, 0, sizeof *out);
     out->family = family;
-    cur_bytes(value, out->bytes, value->len);
+    slop_cur_bytes(value, out->bytes, value->len);
     return 1;
 }
 
 static int show_one(const struct nlmsg *msg, void *ctx)
 {
-    struct cursor body = msg->body;
+    struct slop_cursor body = msg->body;
     struct rtmsg rt;
     struct nlattr attr;
-    struct net_addr dst;
-    struct net_addr gateway;
-    struct net_addr src;
+    struct slop_addr dst;
+    struct slop_addr gateway;
+    struct slop_addr src;
     int have_gateway = 0;
     int have_src = 0;
     int have_metric = 0;
@@ -79,7 +79,7 @@ static int show_one(const struct nlmsg *msg, void *ctx)
     (void)ctx;
     if (msg->type != RTM_NEWROUTE)
         return 0;
-    cur_bytes(&body, &rt, sizeof rt);
+    slop_cur_bytes(&body, &rt, sizeof rt);
     if (body.failed)
         return -EBADMSG;
     if (rt.rtm_family != AF_INET && rt.rtm_family != AF_INET6)
@@ -95,12 +95,12 @@ static int show_one(const struct nlmsg *msg, void *ctx)
         } else if (attr.type == RTA_PREFSRC) {
             have_src = read_addr(&attr.value, rt.rtm_family, &src);
         } else if (attr.type == RTA_OIF && attr.value.len == 4) {
-            oif = cur_ne32(&attr.value);
+            oif = slop_cur_ne32(&attr.value);
         } else if (attr.type == RTA_PRIORITY && attr.value.len == 4) {
-            metric = cur_ne32(&attr.value);
+            metric = slop_cur_ne32(&attr.value);
             have_metric = 1;
         } else if (attr.type == RTA_TABLE && attr.value.len == 4) {
-            table = cur_ne32(&attr.value);
+            table = slop_cur_ne32(&attr.value);
         }
     }
     if (ret < 0)
@@ -155,8 +155,8 @@ static int route_show(void)
     return NET_OK;
 }
 
-int net_route_change(int add, const struct net_addr *dst, int dst_len,
-                     const struct net_addr *gateway, unsigned int index,
+int net_route_change(int add, const struct slop_addr *dst, int dst_len,
+                     const struct slop_addr *gateway, unsigned int index,
                      unsigned int metric, int protocol)
 {
     struct nl nl;
@@ -201,7 +201,7 @@ int net_route_change(int add, const struct net_addr *dst, int dst_len,
 }
 
 /* Zero the host bits so "10.0.2.15/24" names the network 10.0.2.0/24. */
-static int host_bits_set(const struct net_addr *addr, int prefix)
+static int host_bits_set(const struct slop_addr *addr, int prefix)
 {
     size_t len = net_addr_len(addr->family);
 
@@ -217,8 +217,8 @@ static int host_bits_set(const struct net_addr *addr, int prefix)
 
 int cmd_route(int argc, char **argv)
 {
-    struct net_addr dst;
-    struct net_addr gateway;
+    struct slop_addr dst;
+    struct slop_addr gateway;
     int have_gateway = 0;
     const char *dev = NULL;
     unsigned int index = 0;

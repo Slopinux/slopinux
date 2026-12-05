@@ -1,4 +1,4 @@
-"""Scripted DNS server for the slopnet resolver tests (Stage 9 criterion 4).
+"""Scripted DNS server for the sloplibc resolver tests (Stage 9 criterion 4, D-073).
 
 Test tooling only: it runs on the build host, bound to loopback, while a test runs.
 It answers over UDP and TCP on one port of each given address. What it answers is
@@ -84,6 +84,9 @@ def answer_for(server: int, transport: str, qid: int, name: str, qtype: int,
 
     if name == "a.test":
         return ok(addrs(["192.0.2.1"], ["2001:db8::1"]))
+    if name == "local.test":
+        # Loopback, for the TCP connect tests: IPv6 first in the AAAA answer.
+        return ok(addrs(["127.0.0.1"], ["::1"]))
     if name == "multi.test":
         return ok(addrs(["192.0.2.10", "192.0.2.11"], []))
     if name == "v4only.test":

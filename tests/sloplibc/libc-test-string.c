@@ -190,6 +190,9 @@ static void test_strerror(void)
     text = strerror(ENOTTY);
     expect(text != NULL && strcmp(text, "Inappropriate ioctl for device") == 0,
            "strerror describes ENOTTY");
+    text = strerror(EFBIG);
+    expect(text != NULL && strcmp(text, "File too large") == 0,
+           "strerror describes EFBIG (the resolver's over-large hosts file)");
     text = strerror(999999);
     expect(text != NULL && text[0] != '\0', "strerror describes an unknown error");
     text = strerror(0);

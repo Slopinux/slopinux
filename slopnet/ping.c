@@ -17,7 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "cursor.h"
+#include <slopcursor.h>
 #include "slopnet.h"
 
 #define PING_USAGE "ping [-c COUNT] [-W SECONDS] HOST"
@@ -59,7 +59,7 @@ struct pinger {
     socklen_t to_len;
 };
 
-static int open_pinger(struct pinger *p, const struct net_addr *dst)
+static int open_pinger(struct pinger *p, const struct slop_addr *dst)
 {
     int proto = dst->family == AF_INET ? IPPROTO_ICMP : IPPROTO_ICMPV6;
 
@@ -105,30 +105,30 @@ static int send_echo(struct pinger *p, uint16_t seq)
 /* 1 if buf is the echo reply for seq, 0 if it is some other packet. */
 static int is_reply(const struct pinger *p, const uint8_t *buf, size_t len, uint16_t seq)
 {
-    struct cursor c;
+    struct slop_cursor c;
     uint8_t type;
     uint16_t id;
 
-    cur_init(&c, buf, len);
+    slop_cur_init(&c, buf, len);
     if (p->family == AF_INET && p->raw) {
         /* Raw IPv4 sockets deliver the IP header first; its length is in words. */
-        uint8_t first = cur_u8(&c);
+        uint8_t first = slop_cur_u8(&c);
 
         if ((first >> 4) != 4 || (first & 0x0f) < 5)
             return 0;
-        cur_seek(&c, (size_t)(first & 0x0f) * 4);
+        slop_cur_seek(&c, (size_t)(first & 0x0f) * 4);
     }
-    type = cur_u8(&c);
-    (void)cur_u8(&c);
-    (void)cur_be16(&c);
-    id = cur_be16(&c);
+    type = slop_cur_u8(&c);
+    (void)slop_cur_u8(&c);
+    (void)slop_cur_be16(&c);
+    id = slop_cur_be16(&c);
     if (c.failed)
         return 0;
     if (type != (p->family == AF_INET ? ICMP_ECHO_REPLY : ICMP6_ECHO_REPLY))
         return 0;
     if (p->raw && id != p->id)
         return 0;
-    return cur_be16(&c) == seq && !c.failed;
+    return slop_cur_be16(&c) == seq && !c.failed;
 }
 
 static int same_source(const struct pinger *p, const struct sockaddr_storage *from)
@@ -177,7 +177,7 @@ int cmd_ping(int argc, char **argv)
 {
     unsigned long count = 3;
     unsigned long wait_s = 2;
-    struct net_addr dst;
+    struct slop_addr dst;
     struct pinger p;
     char text[INET6_ADDRSTRLEN];
     unsigned long sent = 0;

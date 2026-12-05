@@ -42,7 +42,7 @@ size_t net_addr_len(int family)
     return family == AF_INET6 ? 16 : 4;
 }
 
-int net_parse_addr(const char *text, struct net_addr *addr)
+int net_parse_addr(const char *text, struct slop_addr *addr)
 {
     memset(addr, 0, sizeof *addr);
     if (inet_pton(AF_INET, text, addr->bytes) == 1) {
@@ -56,7 +56,7 @@ int net_parse_addr(const char *text, struct net_addr *addr)
     return -1;
 }
 
-int net_parse_prefix(const char *text, struct net_addr *addr, int *prefix)
+int net_parse_prefix(const char *text, struct slop_addr *addr, int *prefix)
 {
     char copy[64];
     char *slash;
@@ -86,7 +86,7 @@ int net_parse_prefix(const char *text, struct net_addr *addr, int *prefix)
     return 0;
 }
 
-const char *net_addr_text(const struct net_addr *addr, char *buf)
+const char *net_addr_text(const struct slop_addr *addr, char *buf)
 {
     if (inet_ntop(addr->family, addr->bytes, buf, INET6_ADDRSTRLEN) == NULL)
         (void)strcpy(buf, "?");
@@ -110,7 +110,7 @@ int net_parse_uint(const char *text, unsigned long max, unsigned long *value)
     return 0;
 }
 
-socklen_t net_sockaddr(const struct net_addr *addr, unsigned int port,
+socklen_t net_sockaddr(const struct slop_addr *addr, unsigned int port,
                        struct sockaddr_storage *out)
 {
     memset(out, 0, sizeof *out);
