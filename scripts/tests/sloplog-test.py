@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
 WORK = None
-LOGD = BUILD / "bin" / "sloplogd"
+LOGD = Path(os.environ.get("SLOPLOG_LOGD", str(BUILD / "bin" / "sloplogd")))
 LOG = BUILD / "bin" / "sloplog"
 JOURNAL_TEST = BUILD / "bin" / "journal-test"
 failures = 0

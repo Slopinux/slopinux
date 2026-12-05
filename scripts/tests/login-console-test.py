@@ -17,6 +17,7 @@ if not BUILD.is_absolute():
 KERNEL = os.environ.get("KERNEL", "")
 INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "login-initramfs.cpio"))
 TIMEOUT = float(os.environ.get("TIMEOUT", "180"))
+LABEL = os.environ.get("LABEL", "console login on ttyS0 (make run-login)")
 PROMPT = b"login (ttyS0): "
 SHELL_PROMPT = b"slopsh$ "
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
@@ -267,7 +268,7 @@ def main():
         kernel_version = "unknown"
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(
-        "test: console login on ttyS0 (make run-login)\n"
+        f"test: {LABEL}\n"
         f"when: {STAMP}\n"
         f"kernel: {KERNEL}\n"
         f"kernel version: {kernel_version}\n"

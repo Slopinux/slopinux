@@ -11,8 +11,8 @@ case "$BUILD" in
     *) BUILD="$root/$BUILD" ;;
 esac
 
-BIN=$BUILD/bin/slopuser-test
-PROD=$BUILD/bin/slopuser
+BIN=${SLOPUSER_TEST_BIN:-$BUILD/bin/slopuser-test}
+PROD=${PROD:-$BUILD/bin/slopuser}
 ETC=$BUILD/test/slopuser/etc
 SNAP=$BUILD/test/slopuser/snapshot
 LONG=$BUILD/test/slopuser/longlines

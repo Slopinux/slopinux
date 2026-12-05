@@ -10,7 +10,7 @@ case "$BUILD" in
     /*) ;;
     *) BUILD="$root/$BUILD" ;;
 esac
-BOX=$BUILD/bin/slopbox
+BOX=${BOX:-$BUILD/bin/slopbox}
 WORK=$BUILD/test/slopbox
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs

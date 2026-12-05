@@ -13,9 +13,9 @@ case "$BUILD" in
     *) BUILD="$root/$BUILD" ;;
 esac
 
-BIN=$BUILD/bin/passwd-test
+BIN=${PASSWD_TEST_BIN:-$BUILD/bin/passwd-test}
 AUTH=$BUILD/bin/slopuser-auth-test
-PROD=$BUILD/bin/passwd
+PROD=${PROD:-$BUILD/bin/passwd}
 ETC=$BUILD/test/passwd/etc
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs

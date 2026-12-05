@@ -218,6 +218,45 @@ SLOPSH_UBSAN_FAULT_OBJ := $(OBJ)/ubsan/tests/slopsh/fd-faults.o
 SLOPSH_UBSAN := $(BIN)/slopsh-ubsan
 SLOPSH_UBSAN_FAULT := $(BIN)/slopsh-fault-test-ubsan
 SLOPSH_UBSAN_AUDITS := $(BUILD)/.audit-slopsh-ubsan $(BUILD)/.audit-slopsh-fault-test-ubsan
+# Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
+# component object is compiled with UBSAN_FLAGS and linked against the UBSan sloplibc and
+# the original _start. The production binaries are exercised by the host suites where
+# their success path works unprivileged, and by the UBSan QEMU images below where it
+# needs root. The test builds are instrumented too so the full passwd/slopuser code runs
+# on the host.
+SLOPINIT_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPINIT_OBJS))
+SLOPINIT_UBSAN := $(BIN)/slopinit-ubsan
+SLOPINIT_UBSAN_AUDIT := $(BUILD)/.audit-slopinit-ubsan
+SLOPCTL_UBSAN_OBJ := $(OBJ)/ubsan/slopinit/slopctl.o
+SLOPCTL_UBSAN := $(BIN)/slopctl-ubsan
+SLOPCTL_UBSAN_AUDIT := $(BUILD)/.audit-slopctl-ubsan
+SLOPLOGD_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPLOGD_OBJ))
+SLOPLOGD_UBSAN := $(BIN)/sloplogd-ubsan
+SLOPLOGD_UBSAN_AUDIT := $(BUILD)/.audit-sloplogd-ubsan
+SLOPBOX_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPBOX_OBJS))
+SLOPBOX_UBSAN := $(BIN)/slopbox-ubsan
+SLOPBOX_UBSAN_AUDIT := $(BUILD)/.audit-slopbox-ubsan
+SLOPUSER_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPUSER_OBJS))
+SLOPUSER_UBSAN := $(BIN)/slopuser-ubsan
+SLOPUSER_UBSAN_AUDIT := $(BUILD)/.audit-slopuser-ubsan
+SLOPUSER_TEST_UBSAN_OBJS := $(patsubst $(OBJ)/slopuser-test/%,$(OBJ)/ubsan/slopuser-test/%,$(SLOPUSER_TEST_OBJS))
+SLOPUSER_TEST_UBSAN := $(BIN)/slopuser-test-ubsan
+SLOPUSER_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopuser-test-ubsan
+LOGIN_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(LOGIN_OBJS))
+LOGIN_UBSAN := $(BIN)/login-ubsan
+LOGIN_UBSAN_AUDIT := $(BUILD)/.audit-login-ubsan
+PASSWD_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(PASSWD_OBJS))
+PASSWD_UBSAN := $(BIN)/passwd-ubsan
+PASSWD_UBSAN_AUDIT := $(BUILD)/.audit-passwd-ubsan
+PASSWD_TEST_UBSAN_OBJS := $(patsubst $(OBJ)/passwd-test/%,$(OBJ)/ubsan/passwd-test/%,$(PASSWD_TEST_OBJS))
+PASSWD_TEST_UBSAN := $(BIN)/passwd-test-ubsan
+PASSWD_TEST_UBSAN_AUDIT := $(BUILD)/.audit-passwd-test-ubsan
+UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
+                          $(SLOPLOGD_UBSAN_AUDIT) $(SLOPBOX_UBSAN_AUDIT) \
+                          $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
+                          $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
+                          $(PASSWD_TEST_UBSAN_AUDIT)
+
 SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
 SLOPINIT_SELFTEST_AUDIT := $(BUILD)/.audit-slopinit-selftest
@@ -240,6 +279,13 @@ STAGE6_JOURNAL_RECORD_OBJ := $(OBJ)/tests/stage6/journal-record.o
 STAGE6_JOURNAL_RECORD_AUDIT := $(BUILD)/.audit-stage6-journal-record
 STAGE6_ROOT_IMAGE := $(BUILD)/stage6-root.img
 STAGE6_ROOT_TREE := $(BUILD)/rootfs-stage6
+STAGE6_ROOT_IMAGE_UBSAN := $(BUILD)/stage6-root-ubsan.img
+STAGE6_ROOT_TREE_UBSAN := $(BUILD)/rootfs-stage6-ubsan
+
+# A bin/ directory of symlinks with the names the image scripts expect, pointing at the
+# UBSan builds (and at the normal builds for components outside criterion 8).
+UBSAN_BIN := $(BUILD)/bin-ubsan
+UBSAN_BIN_STAMP := $(UBSAN_BIN)/.stamp
 
 # libc-test is one binary built from several test sources (tests/sloplibc/libc-test*.c).
 LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c \
@@ -307,6 +353,10 @@ LOGIN_INITRAMFS      := $(BUILD)/login-initramfs.cpio
 ROOTFS_LOGIN         := $(BUILD)/rootfs-login
 LOGIN_CONFIG         := config/slop/services-login
 LOGIN_OVERLAY        := config/slop/login-overlay
+SLOPINIT_UBSAN_INITRAMFS := $(BUILD)/slopinit-ubsan-initramfs.cpio
+ROOTFS_SLOPINIT_UBSAN    := $(BUILD)/rootfs-slopinit-ubsan
+LOGIN_UBSAN_INITRAMFS    := $(BUILD)/login-ubsan-initramfs.cpio
+ROOTFS_LOGIN_UBSAN       := $(BUILD)/rootfs-login-ubsan
 # Stage 6 #4 test identity database and root-only probe file.
 SLOPINIT_IDENTITY    := tests/slopinit/passwd tests/slopinit/group \
                         tests/slopinit/root-only
@@ -324,19 +374,24 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
         slopcrypto-test slopcrypto-test-ubsan slopcrypto-test-run \
         slopuser slopuser-test slopuser-test-run getty login passwd \
+        slopinit-ubsan slopctl-ubsan sloplogd-ubsan slopbox-ubsan slopuser-ubsan \
+        slopuser-test-ubsan login-ubsan passwd-ubsan passwd-test-ubsan ubsan-components \
+        slopbox-test-ubsan slopuser-test-ubsan-run passwd-test-ubsan-run sloplog-test-ubsan \
         slopuser-auth-test-run passwd-test-run \
         userdb-fuzz \
         logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
         slopinit-nolog-initramfs slopsh-initramfs login-initramfs login-initramfs-test \
+        slopinit-ubsan-initramfs login-ubsan-initramfs \
         slopinit-test-run sloplog-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
         repro-check run run-login run-slophello run-slopsh run-test run-test-libc run-test-libc-ubsan \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
         run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-login run-tests \
+        run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan \
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
-        stage6-journal-record stage6-root-image run-test-stage6-system \
+        stage6-journal-record stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
         math-consts-check clean
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
@@ -345,7 +400,7 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
-     $(STAGE6_DISK_TEST_AUDIT)
+     $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS)
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -637,6 +692,36 @@ stage6-root-image: $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 	    scripts/make-stage6-root-image.sh $(BIN) $(STAGE6_CONFIG) \
 	    $(STAGE6_OVERLAY) $(STAGE6_ROOT_IMAGE) $(STAGE6_ROOT_TREE)
 
+$(UBSAN_BIN_STAMP): $(UBSAN_COMPONENT_AUDITS) $(SLOPSH_UBSAN_AUDITS) \
+                    $(SLOPLOG_AUDIT) $(GETTY_AUDIT) $(SLOPINIT_SELFTEST_AUDIT) \
+                    $(SLOPINIT_SERVICE_AUDIT) $(STAGE6_JOURNAL_RECORD_AUDIT)
+	@rm -rf $(UBSAN_BIN)
+	@mkdir -p $(UBSAN_BIN)
+	@ln -s $(SLOPINIT_UBSAN) $(UBSAN_BIN)/slopinit
+	@ln -s $(SLOPCTL_UBSAN) $(UBSAN_BIN)/slopctl
+	@ln -s $(SLOPLOGD_UBSAN) $(UBSAN_BIN)/sloplogd
+	@ln -s $(SLOPLOG) $(UBSAN_BIN)/sloplog
+	@ln -s $(SLOPBOX_UBSAN) $(UBSAN_BIN)/slopbox
+	@ln -s $(SLOPSH_UBSAN) $(UBSAN_BIN)/slopsh
+	@ln -s $(GETTY) $(UBSAN_BIN)/getty
+	@ln -s $(LOGIN_UBSAN) $(UBSAN_BIN)/login
+	@ln -s $(PASSWD_UBSAN) $(UBSAN_BIN)/passwd
+	@ln -s $(SLOPUSER_UBSAN) $(UBSAN_BIN)/slopuser
+	@ln -s $(SLOPINIT_SELFTEST) $(UBSAN_BIN)/slopinit-selftest
+	@ln -s $(SLOPINIT_SERVICE) $(UBSAN_BIN)/slopinit-test-service
+	@ln -s $(STAGE6_JOURNAL_RECORD) $(UBSAN_BIN)/stage6-journal-record
+	@touch $@
+
+stage6-root-image-ubsan: $(UBSAN_BIN_STAMP) scripts/make-stage6-root-image.sh \
+                         scripts/make-disk-image.sh \
+                         $(wildcard $(STAGE6_CONFIG)/available/*.conf) \
+                         $(wildcard $(STAGE6_CONFIG)/enabled/*.conf) \
+                         $(shell find $(STAGE6_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/stage6-root-image-ubsan.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    scripts/make-stage6-root-image.sh $(UBSAN_BIN) $(STAGE6_CONFIG) \
+	    $(STAGE6_OVERLAY) $(STAGE6_ROOT_IMAGE_UBSAN) $(STAGE6_ROOT_TREE_UBSAN)
+
 # ---------------------------------------------------------------------------
 # sloplibc startup/syscall test (host and QEMU fixture)
 
@@ -780,7 +865,8 @@ malloc-debug-ubsan: $(MALLOC_DEBUG_UBSAN_AUDIT)
 ubsan-trap: $(UBSAN_TRAP_AUDIT)
 
 ubsan-trap-run: $(UBSAN_TRAP_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(LIBC_TEST_UBSAN_DEBUG_AUDIT) \
-                $(MALLOC_DEBUG_UBSAN_AUDIT)
+                $(MALLOC_DEBUG_UBSAN_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
+                $(SLOPSH_UBSAN_AUDITS) $(UBSAN_COMPONENT_AUDITS)
 	@BUILD="$(BUILD)" scripts/tests/ubsan-trap-test.sh
 
 # Allocator debug mode (criterion 5b).
@@ -991,6 +1077,131 @@ $(SLOPSH_UBSAN_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 	@echo "$*: audited"
 
 slopsh-ubsan: $(SLOPSH_UBSAN_AUDITS)
+
+# Stage 6 criterion 8: UBSan trap builds of slopinit, slopctl, sloplogd, slopbox,
+# slopuser, login and passwd (plus the passwd/slopuser test builds so the full code runs
+# on the host). The probes in ubsan-trap-test.sh check every *-ubsan binary for traps and
+# for a UBSan library in its linker map.
+
+$(OBJ)/ubsan/slopinit/%.o: slopinit/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopinit-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopinit -Isloplog -c -o $@ $<
+
+$(OBJ)/ubsan/sloplog/%.o: sloplog/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-sloplog-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Isloplog -c -o $@ $<
+
+$(OBJ)/ubsan/slopbox/%.o: slopbox/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopbox-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopbox -c -o $@ $<
+
+$(OBJ)/ubsan/slopuser/%.o: slopuser/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopuser-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopuser -Islopcrypto/include -c -o $@ $<
+
+$(OBJ)/ubsan/slopuser-test/%.o: slopuser/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopuser-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPUSER_TEST=1 -Islopuser \
+	    -Islopcrypto/include -c -o $@ $<
+
+$(OBJ)/ubsan/passwd-test/%.o: slopuser/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-passwd-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPPASSWD_TEST=1 -Islopuser \
+	    -Islopcrypto/include -Isloplibc/src -c -o $@ $<
+
+$(SLOPINIT_UBSAN): $(SLOPINIT_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopinit-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(SLOPCTL_UBSAN): $(SLOPCTL_UBSAN_OBJ) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopctl-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(SLOPLOGD_UBSAN): $(SLOPLOGD_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-sloplogd-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(SLOPBOX_UBSAN): $(SLOPBOX_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopbox-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(SLOPUSER_UBSAN): $(SLOPUSER_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
+                   $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopuser-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(SLOPUSER_TEST_UBSAN): $(SLOPUSER_TEST_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
+                        $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopuser-test-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(LOGIN_UBSAN): $(LOGIN_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
+                $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-login-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(PASSWD_UBSAN): $(PASSWD_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
+                 $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-passwd-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(PASSWD_TEST_UBSAN): $(PASSWD_TEST_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
+                      $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-passwd-test-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(UBSAN_COMPONENT_AUDITS): $(BUILD)/.audit-%-ubsan: $(BIN)/%-ubsan scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-$*-ubsan.log \
+	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@touch $@
+	@echo "$*-ubsan: audited"
+
+slopinit-ubsan: $(SLOPINIT_UBSAN_AUDIT)
+slopctl-ubsan: $(SLOPCTL_UBSAN_AUDIT)
+sloplogd-ubsan: $(SLOPLOGD_UBSAN_AUDIT)
+slopbox-ubsan: $(SLOPBOX_UBSAN_AUDIT)
+slopuser-ubsan: $(SLOPUSER_UBSAN_AUDIT)
+slopuser-test-ubsan: $(SLOPUSER_TEST_UBSAN_AUDIT)
+login-ubsan: $(LOGIN_UBSAN_AUDIT)
+passwd-ubsan: $(PASSWD_UBSAN_AUDIT)
+passwd-test-ubsan: $(PASSWD_TEST_UBSAN_AUDIT)
+ubsan-components: $(UBSAN_COMPONENT_AUDITS)
+
+# Host suites run against the instrumented binaries where their path needs no root.
+slopbox-test-ubsan: $(SLOPBOX_UBSAN_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) \
+                    $(SLOPBOX_PS_RACE_TEST_AUDIT)
+	@mkdir -p $(BUILD)/test/ubsan-bin
+	@ln -sf $(SLOPBOX_UBSAN) $(BUILD)/test/ubsan-bin/slopbox
+	@BUILD="$(BUILD)" BOX="$(BUILD)/test/ubsan-bin/slopbox" \
+	    scripts/tests/slopbox-test.sh
+
+slopuser-test-ubsan-run: $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT)
+	@BUILD="$(BUILD)" PROD="$(SLOPUSER_UBSAN)" \
+	    SLOPUSER_TEST_BIN="$(SLOPUSER_TEST_UBSAN)" scripts/tests/slopuser-test.sh
+
+passwd-test-ubsan-run: $(PASSWD_UBSAN_AUDIT) $(PASSWD_TEST_UBSAN_AUDIT) \
+                       $(SLOPUSER_AUTH_TEST_AUDIT)
+	@BUILD="$(BUILD)" PROD="$(PASSWD_UBSAN)" \
+	    PASSWD_TEST_BIN="$(PASSWD_TEST_UBSAN)" scripts/tests/passwd-test.sh
+
+sloplog-test-ubsan: $(SLOPLOGD_UBSAN_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT)
+	@BUILD="$(BUILD)" SLOPLOG_LOGD="$(SLOPLOGD_UBSAN)" \
+	    $(PYTHON) scripts/tests/sloplog-test.py
 
 $(OBJ)/tests/slopbox/%.o: tests/slopbox/%.c
 	@mkdir -p $(dir $@)
@@ -1236,6 +1447,32 @@ login-initramfs-test: $(LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/login-initramfs-test.py \
 	    $(LOGIN_INITRAMFS) $(LOGIN_CONFIG) $(LOGIN_OVERLAY)
 
+# Stage 6 criterion 8: the slopinit and login images rebuilt with the UBSan binaries.
+slopinit-ubsan-initramfs: $(SLOPINIT_UBSAN_INITRAMFS)
+
+$(SLOPINIT_UBSAN_INITRAMFS): $(UBSAN_BIN_STAMP) $(SLOPSH_SMOKE) \
+                             scripts/make-slopinit-initramfs.sh $(SLOPINIT_IDENTITY) \
+                             scripts/mkcpio.py \
+                             $(wildcard $(SLOPINIT_CONFIG)/available/*.conf) \
+                             $(wildcard $(SLOPINIT_CONFIG)/enabled/*.conf)
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopinit-ubsan.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    scripts/make-slopinit-initramfs.sh $(UBSAN_BIN) $(SLOPINIT_CONFIG) \
+	    $@ $(ROOTFS_SLOPINIT_UBSAN)
+
+login-ubsan-initramfs: $(LOGIN_UBSAN_INITRAMFS)
+
+$(LOGIN_UBSAN_INITRAMFS): $(UBSAN_BIN_STAMP) $(SLOPSH_SMOKE) \
+                          scripts/make-slopinit-initramfs.sh scripts/mkcpio.py \
+                          $(wildcard $(LOGIN_CONFIG)/available/*.conf) \
+                          $(wildcard $(LOGIN_CONFIG)/enabled/*.conf) \
+                          $(shell find $(LOGIN_OVERLAY) -type f 2>/dev/null | LC_ALL=C sort)
+	@$(BUILD_STEP) $(LOGS)/initramfs-login-ubsan.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_OVERLAY="$(LOGIN_OVERLAY)" \
+	    scripts/make-slopinit-initramfs.sh $(UBSAN_BIN) $(LOGIN_CONFIG) \
+	    $@ $(ROOTFS_LOGIN_UBSAN)
+
 $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test-ubsan.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
@@ -1269,6 +1506,13 @@ run-test-libc: $(LIBC_TEST_INITRAMFS)
 run-test-slopinit: $(SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit)" \
+	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
+	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
+	    scripts/run-qemu.sh test
+
+run-test-slopinit-ubsan: $(SLOPINIT_UBSAN_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPINIT_UBSAN_INITRAMFS)" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (slopinit UBSan)" \
 	    BANNER="slopinit-selftest: PASS" BANNER_PREFIX="[selftest] " \
 	    BANNER_WHOLE=1 FAIL_PATTERN="slopinit-selftest: FAIL" \
 	    scripts/run-qemu.sh test
@@ -1325,6 +1569,15 @@ run-test-login: $(LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LOGIN_INITRAMFS)" \
 	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
 
+run-test-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-login-ubsan: KERNEL is not set (make run-test-login-ubsan KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LOGIN_UBSAN_INITRAMFS)" \
+	    TIMEOUT="$(TIMEOUT)" LABEL="UBSan console login on ttyS0 (make run-test-login-ubsan)" \
+	    $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
+
 run-test-stage6-disk: stage6-disk-image
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" IMAGE="$(STAGE6_DISK_IMAGE)" \
 	    TIMEOUT="$(TIMEOUT)" scripts/tests/disk-persistence-test.sh
@@ -1336,6 +1589,16 @@ run-test-stage6-system: stage6-root-image
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/stage6-system-test.py
+
+run-test-stage6-system-ubsan: stage6-root-image-ubsan
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-stage6-system-ubsan: KERNEL is not set (make run-test-stage6-system-ubsan KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE_UBSAN)" \
+	    TIMEOUT="$(TIMEOUT)" FAILED_LOGIN_TIMEOUT=60 LOGIN_TIMEOUT=90 \
+	    LABEL="Stage 6 #9 two-boot system integration (UBSan binaries)" \
+	    $(PYTHON) scripts/tests/stage6-system-test.py
 
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:
@@ -1351,6 +1614,9 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-login
 	@$(MAKE) --no-print-directory run-test-stage6-disk
 	@$(MAKE) --no-print-directory run-test-stage6-system
+	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
+	@$(MAKE) --no-print-directory run-test-login-ubsan
+	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -1427,10 +1693,11 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 	    $(SLOPINIT_INITRAMFS) $(SLOPINIT) $(SLOPINIT_CONFIG)
 
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
-       ubsan-trap-run analyze analyze-test mkcpio-test slopinit-test-run \
-       sloplog-test slopbox-test slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
-       config-fuzz slopcrypto-test-run slopuser-test-run slopuser-auth-test-run \
-       passwd-test-run \
+       ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test slopinit-test-run \
+       sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
+       slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
+       config-fuzz slopcrypto-test-run slopuser-test-run slopuser-test-ubsan-run \
+       slopuser-auth-test-run passwd-test-run passwd-test-ubsan-run \
        logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        login-initramfs login-initramfs-test \
@@ -1472,3 +1739,9 @@ clean:
 -include $(SLOPUSER_OBJS:.o=.d) $(SLOPUSER_TEST_OBJS:.o=.d) \
          $(GETTY_OBJS:.o=.d) $(LOGIN_OBJS:.o=.d) $(PASSWD_OBJS:.o=.d) \
          $(PASSWD_TEST_OBJS:.o=.d) $(SLOPUSER_AUTH_TEST_OBJ:.o=.d)
+
+-include $(SLOPINIT_UBSAN_OBJS:.o=.d) $(SLOPCTL_UBSAN_OBJ:.o=.d) \
+         $(SLOPLOGD_UBSAN_OBJS:.o=.d) $(SLOPBOX_UBSAN_OBJS:.o=.d) \
+         $(SLOPUSER_UBSAN_OBJS:.o=.d) $(SLOPUSER_TEST_UBSAN_OBJS:.o=.d) \
+         $(LOGIN_UBSAN_OBJS:.o=.d) $(PASSWD_UBSAN_OBJS:.o=.d) \
+         $(PASSWD_TEST_UBSAN_OBJS:.o=.d)

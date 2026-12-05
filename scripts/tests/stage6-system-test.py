@@ -27,6 +27,10 @@ IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img"))
 if not IMAGE.is_absolute():
     IMAGE = ROOT / IMAGE
 TIMEOUT = float(os.environ.get("TIMEOUT", "180"))
+# The UBSan trap build is much slower at the PBKDF2 work on login, success or failure.
+FAILED_LOGIN_TIMEOUT = float(os.environ.get("FAILED_LOGIN_TIMEOUT", "15"))
+LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT", "30"))
+LABEL = os.environ.get("LABEL", "Stage 6 #9 two-boot system integration")
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
 REPORT = BUILD / "reports" / f"stage6-system-{STAMP}.txt"
 RUN_IMAGE = BUILD / f"stage6-system-{STAMP}.img"
@@ -156,11 +160,11 @@ def stop_qemu(process, log, console, expect_powerdown=True, label="boot"):
 def login(console, user, password, expect_prompt=True):
     """Log in; return True on a shell prompt, False on a refused login."""
     console.type(user + b"\n")
-    if not console.wait_for(b"Password: ", 20):
+    if not console.wait_for(b"Password: ", LOGIN_TIMEOUT):
         return False
     time.sleep(0.1)
     console.type(password + b"\n")
-    found = console.wait_for_any([b"Login incorrect\r\n", SHELL_PROMPT], 30)
+    found = console.wait_for_any([b"Login incorrect\r\n", SHELL_PROMPT], LOGIN_TIMEOUT)
     if found == b"Login incorrect\r\n":
         if expect_prompt:
             console.wait_for(LOGIN_PROMPT, 15)
@@ -222,7 +226,7 @@ def boot_two(image, log_path):
     time.sleep(0.2)
     console.type(b"wrong\n")
     check("boot 2 refuses a command at the login prompt",
-          console.wait_for(b"Login incorrect\r\n", 15))
+          console.wait_for(b"Login incorrect\r\n", FAILED_LOGIN_TIMEOUT))
     check("boot 2 returns to the login prompt",
           console.wait_for(LOGIN_PROMPT, 15))
 
@@ -294,7 +298,7 @@ def main():
             RUN_IMAGE.unlink()
 
     with REPORT.open("w") as report:
-        report.write("test: Stage 6 #9 two-boot system integration\n")
+        report.write(f"test: {LABEL}\n")
         report.write(f"when: {STAMP}\n")
         report.write(f"kernel: {KERNEL}\n")
         report.write(f"image: {IMAGE}\n")
