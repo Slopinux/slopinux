@@ -1,7 +1,8 @@
 # SPAM handoff
 
 Written 2026-12-05 by Claude Code (Claude Opus 5.5) at the end of the session that
-did Stage 8 work items #1–#3. It is for the next session working on SPAM: what exists,
+did Stage 8 work items #1–#3, and updated the same day after PR #67 (Stage 9
+networking) was merged. It is for the next session working on SPAM: what exists,
 how to work on it, what comes next, and what is still open. The repository stays the
 truth; if this file and the tree disagree, trust the tree and fix this file. When its
 content is out of date (after #4 or so), fold what is still useful into SPAM.md and
@@ -29,8 +30,11 @@ STATUS.md and delete it.
 | 4–14 | everything else | planned | ROADMAP.md Stage 8 |
 
 There is no `spam` command yet; `spam/` is a library crate (`build/lib/libspam.rlib`).
-`make check` and `make run-tests` (17 QEMU suites) passed on the merged tree on
-2026-12-05; `main` at `048dbba` is byte-for-byte the tree that was tested.
+
+Stage 9 networking (PR #67, diffiii) is merged too: `slopnet`, and in sloplibc the
+name resolver and TCP connect that SPAM needs (see §4). `main` at `8c02245` is
+byte-for-byte the tree that passed `make check` and `make run-tests` (**19 QEMU
+suites**, including the two network images) natively on x86_64 on 2026-12-05.
 
 Owner decisions already made (do not re-ask): Stage 8 before Stage 7; Stage 8 is the
 **whole** specification; Rust calls the C sloplibc and slopcrypto (no second runtime);
@@ -130,6 +134,18 @@ Work items #5–#8 build on #4 (database, installation reasons, resolver, versio
 store, profiles). Design the database for atomic updates from #5 on: D-064 says #12
 adds history and rollback, it does not make an unsafe database safe later.
 
+**Networking for #10 (HTTP repositories) is ready** in sloplibc
+(`sloplibc/include/slopresolv.h`, D-074):
+- `slop_resolve()` reads the hosts file and then DNS. It is re-entrant, with
+  caller-supplied buffers, one overall time limit and distinct statuses.
+- `slop_tcp_connect()` resolves and connects with a time limit, and returns a plain
+  blocking socket. It sets **no read or write time limit**, so SPAM's HTTP client must
+  set `SO_RCVTIMEO`/`SO_SNDTIMEO` or poll (#87).
+- `struct slop_resolve_buffer` is 64 KiB; allocate it on the heap in Rust.
+- Declare these functions in `sloplibc/rust/ffi.rs` when #10 starts. Mind #85: the
+  resolver refuses a `resolv.conf` not owned by root or the caller, which affects
+  SPAM on other distributions.
+
 ## 5. Open items to know about
 
 - **PR #78 (diffiii), open, conflicting.** It is a *different* Stage 8: a C package
@@ -142,10 +158,20 @@ adds history and rollback, it does not make an unsafe database safe later.
   would fill the gap in §4) or something else. Ask before building on it or
   duplicating its sloplibc work. Its evidence comes from an emulated arm64 setup, with
   no native x86_64 run.
-- **PR #67 (Stage 9 networking, diffiii):** changes were requested on 2026-12-05 (move
-  the resolver and a TCP connect with timeout into sloplibc for SPAM, renumber its
-  decisions, rebase on `main`, and the rest of the review). There was no response at
-  the time of writing. Work item #10 (HTTP repositories) depends on it.
+- **Follow-up issues from the re-review of #67** (all non-blocking, filed
+  2026-12-05; the networking code is diffiii's, so check with the owners or diffiii
+  before taking one, except where SPAM is directly affected):
+  - #84 (**host safety**): the slopnet and slopbox host tests skip their "without
+    privilege" cases only for root. A non-root user with `CAP_NET_ADMIN` or
+    `CAP_SYS_MODULE` (some containers) would really change the host network or load
+    a module. Fix before running those suites anywhere but a plain user account; until
+    then check `grep CapEff /proc/self/status` shows all zeros.
+  - #85: the resolver refuses a `resolv.conf` owned by a service account (as
+    systemd-resolved may set it up). This matters for SPAM on other distributions.
+  - #86: `slopnet` should create `/etc/resolv.conf` with an explicit 0644 mode and
+    `fsync` before `rename`.
+  - #87: document that `slop_tcp_connect`'s socket has no I/O time limit.
+  - #88: an overlong comment line in `slopresolv.h`.
 - **Follow-up issues from the re-reviews of #76 and #77** (all non-blocking, filed
   2026-12-05; small, good warm-ups before #4):
   - #79 (resolved): `slop_ed25519_sign` left its local `result` (public R and S)

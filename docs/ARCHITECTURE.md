@@ -188,6 +188,10 @@ has no Clippy target.
   the `slop_exit_flush` hook if stdio has set it (D-015, D-016), then `_exit`.
 - Syscall numbers and kernel structures are defined by Slopinux itself (no UAPI headers),
   in one table per architecture, each with a reference to the kernel documentation.
+- Besides the POSIX-style headers, sloplibc has Slopinux headers for shared services:
+  `slopconfig.h` (the configuration parser, D-049), `slopresolv.h` (name resolution and
+  TCP connect with a time limit, re-entrant, for C callers and Rust through FFI, D-074)
+  and `slopcursor.h` (the bounds-checked reader the network parsers use).
 
 ## 6. Slopinux System Interface (SSI) — draft conventions
 
@@ -201,7 +205,8 @@ Common conventions every component follows. Expanded as components appear.
 - **Environment:** `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, `PWD` set by slopinit/login.
 - **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
   `#` comments. One documented parser in sloplibc (`slopconfig.h`, D-049) is used by
-  slopinit's unit files and `/etc/slop/sloplog.conf`. It splits at the first `=`, trims
+  slopinit's unit files, `/etc/slop/sloplog.conf` and slopnet's
+  `/etc/slop/slopnet/IFACE.conf` (D-072). It splits at the first `=`, trims
   spaces/tabs/CR around the key and value, ignores blank lines and lines whose first
   non-blank byte is `#`, and treats inline `#`, `=`, quotes and escapes as ordinary
   value bytes. A file is at most 65,535 bytes, a line at most 4,096 bytes; embedded NUL
@@ -281,6 +286,9 @@ Common conventions every component follows. Expanded as components appear.
 /etc/slop/      configuration
 /etc/slop/services/available/  unit definitions
 /etc/slop/services/enabled/    boot set (symlinks into available/)
+/etc/slop/slopnet/IFACE.conf   network configuration per interface (D-072, SLOPNET.md)
+/etc/resolv.conf  nameservers, written by slopnet up/dhcp, read by sloplibc's resolver
+/etc/hosts      static names, read before DNS
 /etc/slop/sloplog.conf         journal limits (Stage 6 #7)
 /etc/localtime  the system time zone (TZif), used when TZ is unset (D-016)
 /usr/share/zoneinfo  TZif zone files, the default TZDIR (D-016)
@@ -342,6 +350,8 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
 | `make login-initramfs` / `login-initramfs-test` | Assemble the console-login image and check its accounts, units and 4755 `passwd` | 6 |
 | `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
+| `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
+| `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-074) | 9 |
 | `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` | Host tests for the journal forwarder, the newc writer and the QEMU runner (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
 | `make run` / `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
@@ -351,6 +361,8 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-test-libc-ubsan` | Boot the UBSan trap build of the test suite as `/init` in QEMU | 2 |
 | `make run-test-slopinit` / `-reboot` / `-sigterm` / `-sigint` / `-nolog` | Boot slopinit and check service, notify readiness, reload, required-unit failure, `enable --now`, journal, poweroff/reboot, signal and no-journal paths | 3, 6 |
 | `make run-test-slopsh` | Drive the `run-slopsh` image over the serial console: prompt, commands, Ctrl-C, trap, job control, `slopctl poweroff` | 5 |
+| `make slopnet-initramfs` / `slopnet-dhcp-initramfs` | Assemble the network test images: the slopinit image plus slopnet, the virtio network modules of the booting kernel (D-071) and a static or `method = dhcp` configuration | 9 |
+| `make run-test-slopnet` / `run-test-slopnet-dhcp` | Boot a network image with a virtio card on QEMU user networking; check addresses, routes, ping, TCP to a host server, DNS and `/etc/hosts` (static), or the DHCP lease and the same checks | 9 |
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
 | `make stage6-disk-test` / `stage6-disk-image` / `run-test-stage6-disk` | Build/audit the ext4 persistence probe, build its image and boot it twice | 6 |
 | `make stage6-journal-record` | Build/audit the test-only managed-record writer used by the two-boot suite | 6 |
@@ -373,7 +385,7 @@ uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/in
 Stage 3 adds `slopinit`, `slopctl`, `sloplogd` and `sloplog`; Stage 4 adds the
 multi-call `slopbox` (filesystem, text, system, process, disk and kernel-log commands)
 and command symlinks in `/bin`; Stage 5 adds `slopsh` and the interactive
-`slopsh-initramfs.cpio` image. `scripts/make-slopinit-initramfs.sh`
+`slopsh-initramfs.cpio` image; Stage 9 adds `slopnet` and the two network test images. `scripts/make-slopinit-initramfs.sh`
 assembles the test root filesystem; the device node `/dev/console` is written directly by
 `scripts/mkcpio.py`, so the build does not need root. `scripts/run-qemu.sh` boots an archive and writes
 `build/reports/qemu-test-*.txt`. `make check` runs the host suites (each writes a report),
@@ -383,7 +395,9 @@ archives byte for byte (the console-login archive included). Stage 6 #5b adds `g
 `login`, the setuid `passwd`, `passwd-test`, `slopuser-auth-test` and
 `login-initramfs.cpio` to those comparisons; #9 adds `stage6-journal-record`,
 `stage6-root.img` and the #1 probe image; #64 adds `stage6-crash-writer` (the root
-image now carries the ext4 journal and stays byte-identical).
+image now carries the ext4 journal and stays byte-identical). The network images are
+not compared: they contain the booting kernel's modules and are built only by
+`make run-tests` (D-071).
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
@@ -489,9 +503,14 @@ image now carries the ext4 journal and stays byte-identical).
   signed packages by default; signature is checked before any file is extracted; paths in archives are validated (no `..`, absolute
   paths or symlink escapes).
 - **Network:** no listening services by default. Any listener needs a security review entry
-  in DECISIONS.md.
+  in DECISIONS.md. Name lookup and outgoing TCP (sloplibc `slopresolv.h`, D-074) work for
+  ordinary users: the resolver reads `/etc/hosts` and `/etc/resolv.conf` only if they are
+  regular files of at most 64 KiB, owned by root or the caller and not group- or
+  world-writable, never blocks opening them, reads no environment variables and keeps
+  no global state; DNS replies need the random ID, the connected source address and port
+  and the repeated question. Changing interfaces, addresses and routes needs root.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
-  from the kernel (`getrandom`). The first increment (Stage 6 #5a) is SHA-256, HMAC and
+  from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Not independently
   reviewed — documented as such.
 - **Testing:** all development and system testing happens inside QEMU, isolated from the host.
@@ -511,7 +530,8 @@ tests/       cross-component and system (QEMU) tests
 kernel/      kernel config and notes (no kernel source)
 config/      files installed into the image's /etc: unit sets under config/slop/ (services/
              for the self-test images, services-nolog/ without sloplogd,
-              services-shell/ for make run)
+             services-shell/ for make run, services-net/ and services-net-dhcp/
+             for the network test images)
 assets/      project artwork (logo SVGs and the avatar PNG); never part of an image
 build/       all build output (ignored)
 ```

@@ -1,0 +1,263 @@
+#!/bin/slopsh
+# slopsh-version: 1
+# slopnet QEMU network test (Stage 9 #7, criterion 6). Runs after the `network` unit has
+# applied /etc/slop/slopnet/eth0.conf on QEMU user networking (slirp). The host test
+# runner listens on 127.0.0.1:PORT, which the guest reaches as 10.0.2.2:PORT; PORT
+# comes from slopnet.port=PORT on the kernel command line. The runner's scripted DNS
+# server (tests/sloplibc/dnsserver.py) is 10.0.2.2:DNSPORT from slopnet.dns=DNSPORT.
+# The lookup and TCP checks are repeated as the ordinary user sloptest by the
+# `usercheck` unit (slopnet-usercheck, D-074). No check needs internet.
+
+failures=0
+port=
+dnsport=
+
+pass() {
+    printf 'slopnet-selftest: PASS: %s\n' "$1"
+}
+
+fail() {
+    printf 'slopnet-selftest: FAIL: %s\n' "$1"
+    failures=$((failures + 1))
+}
+
+# expect STATUS NAME COMMAND...: run COMMAND, which must exit with STATUS.
+expect() {
+    want=$1
+    name=$2
+    shift 2
+    "$@" >/tmp/out 2>/tmp/err
+    got=$?
+    if [ "$got" -eq "$want" ]; then
+        pass "$name"
+    else
+        fail "$name (exit $got, want $want)"
+        cat /tmp/out /tmp/err
+    fi
+}
+
+# 0 if /tmp/out has LINE as a whole line (slopbox grep has no -x). Lines never start
+# with a blank, so read's trimming does not matter.
+out_has_line() {
+    while read -r seen; do
+        if [ "$seen" = "$1" ]; then
+            return 0
+        fi
+    done </tmp/out
+    return 1
+}
+
+# has NAME LINE COMMAND...: COMMAND succeeds and prints LINE (a whole line).
+has() {
+    name=$1
+    line=$2
+    shift 2
+    if "$@" >/tmp/out 2>/tmp/err && out_has_line "$line"; then
+        pass "$name"
+    else
+        fail "$name"
+        cat /tmp/out /tmp/err
+    fi
+}
+
+# lacks NAME TEXT COMMAND...: COMMAND succeeds and no line of its output contains TEXT
+# (a fixed string).
+lacks() {
+    name=$1
+    text=$2
+    shift 2
+    "$@" >/tmp/out 2>/tmp/err
+    status=$?
+    grep -F -q "$text" /tmp/out
+    found=$?
+    # grep exits 1 for "no line matched"; 2 would be an error, not an absence.
+    if [ "$status" -eq 0 ] && [ "$found" -eq 1 ]; then
+        pass "$name"
+    else
+        fail "$name"
+        cat /tmp/out /tmp/err
+    fi
+}
+
+# Repeat a ping until one reply arrives (carrier, ARP and IPv6 DAD take a moment).
+ping_soon() {
+    tries=0
+    while [ "$tries" -lt 15 ]; do
+        if slopnet ping -c 1 -W 1 "$1" >/tmp/out 2>/tmp/err; then
+            return 0
+        fi
+        tries=$((tries + 1))
+    done
+    return 1
+}
+
+# Slopsh does not split words (D-027), so the value is cut out with ${...#} and ${...%%}.
+cmdline=$(cat /proc/cmdline)
+case $cmdline in
+    *slopnet.port=*)
+        port=${cmdline#*slopnet.port=}
+        port=${port%% *}
+        ;;
+esac
+case $cmdline in
+    *slopnet.dns=*)
+        dnsport=${cmdline#*slopnet.dns=}
+        dnsport=${dnsport%% *}
+        ;;
+esac
+case $port in
+    ''|*[!0-9]*) fail "slopnet.port=PORT on the kernel command line"; port=1 ;;
+esac
+case $dnsport in
+    ''|*[!0-9]*) fail "slopnet.dns=PORT on the kernel command line"; dnsport=1 ;;
+esac
+
+# The image configures eth0 statically or by DHCP (criteria 6 and 7).
+mode=static
+if grep -F -q "method = dhcp" /etc/slop/slopnet/eth0.conf; then
+    mode=dhcp
+fi
+printf 'slopnet-selftest: mode %s\n' "$mode"
+
+# The boot configuration (network and dhcp units).
+expect 0 "the card's driver is loaded and eth0 exists" slopnet link show eth0
+has "lo is up" "lo inet 127.0.0.1/8 scope=host" slopnet addr show lo
+if [ "$mode" = dhcp ]; then
+    # slopnet dhcp runs as its own service; wait up to 60 s for the lease.
+    waited=0
+    while [ "$waited" -lt 60 ]; do
+        if slopnet addr show eth0 >/tmp/out 2>/tmp/err && out_has_line "eth0 inet 10.0.2.15/24 scope=global"; then
+            break
+        fi
+        slopbox sleep 1
+        waited=$((waited + 1))
+    done
+fi
+if ping_soon 10.0.2.2; then pass "ping the gateway 10.0.2.2"; else fail "ping the gateway 10.0.2.2"; cat /tmp/out /tmp/err; fi
+if slopnet link show eth0 | grep -F -q 'state=up carrier=yes'; then
+    pass "eth0 is up with carrier"
+else
+    fail "eth0 is up with carrier"
+fi
+has "eth0 has 10.0.2.15/24" "eth0 inet 10.0.2.15/24 scope=global" slopnet addr show eth0
+if [ "$mode" = static ]; then
+    has "eth0 has fec0::15/64" "eth0 inet6 fec0::15/64 scope=site" slopnet addr show eth0
+    has "the IPv4 default route is via 10.0.2.2" \
+        "inet default via=10.0.2.2 dev=eth0 proto=static scope=global" slopnet route
+    if slopnet route | grep -F -q 'inet6 default via=fec0::2 dev=eth0 proto=static '; then
+        pass "the IPv6 default route is via fec0::2"
+    else
+        fail "the IPv6 default route is via fec0::2"
+        slopnet route
+    fi
+else
+    has "the DHCP default route is via 10.0.2.2" \
+        "inet default via=10.0.2.2 dev=eth0 proto=dhcp scope=global" slopnet route
+fi
+has "resolv.conf lists the nameserver" "nameserver 10.0.2.3" cat /etc/resolv.conf
+slopnet check >/tmp/out 2>/tmp/err
+status=$?
+case $(cat /tmp/out) in
+    "links=1/1 addresses="*" default=inet"*" nameservers=1 result=ok")
+        if [ "$status" -eq 0 ]; then pass "slopnet check reports ok"; else fail "slopnet check exit status"; fi ;;
+    *) fail "slopnet check reports ok"; cat /tmp/out /tmp/err ;;
+esac
+
+# Diagnostics through the gateway.
+if [ "$mode" = static ]; then
+    if ping_soon fec0::2; then pass "ping the IPv6 gateway fec0::2"; else fail "ping the IPv6 gateway fec0::2"; cat /tmp/out /tmp/err; fi
+fi
+has "TCP to the host's test server" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
+expect 1 "TCP to a closed host port fails" slopnet connect -W 5 10.0.2.2 1
+expect 1 "ping of an address nobody has fails" slopnet ping -c 1 -W 1 10.0.2.99
+
+# Names: /etc/hosts, and DNS through the runner's test server (criterion 6).
+printf 'nameserver 10.0.2.2\noptions timeout:2 attempts:2\n' >/tmp/resolv-test.conf
+has "lookup through the test DNS server" "a.test inet 192.0.2.1" \
+    slopnet lookup -c /tmp/resolv-test.conf -p "$dnsport" a.test
+has "lookup of AAAA through the test DNS server" "a.test inet6 2001:db8::1" \
+    slopnet lookup -c /tmp/resolv-test.conf -p "$dnsport" a.test
+has "lookup follows a CNAME" "alias.test cname a.test" \
+    slopnet lookup -c /tmp/resolv-test.conf -p "$dnsport" alias.test
+has "a truncated reply is completed over TCP" "trunc.test inet 192.0.2.32" \
+    slopnet lookup -c /tmp/resolv-test.conf -p "$dnsport" -4 trunc.test
+expect 1 "lookup of a missing name fails" \
+    slopnet lookup -c /tmp/resolv-test.conf -p "$dnsport" nx.test
+has "lookup through /etc/hosts" "hostserver.test inet 10.0.2.2" slopnet lookup hostserver.test
+has "TCP to the host by its /etc/hosts name" "slopnet-host-ok" \
+    slopnet connect hostserver.test "$port"
+expect 0 "ping the host by its /etc/hosts name" slopnet ping -c 1 -W 2 hostserver.test
+
+# The same as the ordinary user sloptest: the `usercheck` unit (slopnet-usercheck)
+# writes /tmp/usercheck.log and then /tmp/usercheck.done. Wait for it before the
+# route and link changes below.
+waited=0
+while [ "$waited" -lt 90 ] && [ ! -e /tmp/usercheck.done ]; do
+    slopbox sleep 1
+    waited=$((waited + 1))
+done
+if [ -e /tmp/usercheck.done ]; then
+    pass "the unprivileged checks finished"
+    while read -r line; do
+        case $line in
+            "PASS: "*) pass "${line#PASS: }" ;;
+            "FAIL: "*) fail "${line#FAIL: }" ;;
+            failures=*) ;;
+            *) printf 'slopnet-usercheck: %s\n' "$line" ;;
+        esac
+    done </tmp/usercheck.log
+    if grep -F -q "PASS: running as uid 1000" /tmp/usercheck.log; then
+        pass "the unprivileged checks ran as uid 1000"
+    else
+        fail "the unprivileged checks ran as uid 1000"
+    fi
+else
+    fail "the unprivileged checks finished within 90 s"
+    cat /tmp/usercheck.log
+fi
+
+# Route, address and link changes (static image only).
+if [ "$mode" = static ]; then
+    # Changing routes and addresses.
+    expect 0 "delete the IPv4 default route" slopnet route del default via 10.0.2.2 dev eth0
+    lacks "the IPv4 default route is gone" "inet default" slopnet route
+    expect 0 "ping the on-link gateway without a default route" slopnet ping -c 1 -W 2 10.0.2.2
+    expect 0 "re-add the IPv4 default route" slopnet route add default via 10.0.2.2 dev eth0
+    has "the re-added default route is listed" \
+        "inet default via=10.0.2.2 dev=eth0 proto=static scope=global" slopnet route
+    has "TCP through the re-added route" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
+    expect 0 "add a route to 192.0.2.0/24" slopnet route add 192.0.2.0/24 via 10.0.2.2 metric 7
+    has "the added route is listed" \
+        "inet 192.0.2.0/24 via=10.0.2.2 dev=eth0 proto=static scope=global metric=7" slopnet route
+    expect 1 "adding the same route again fails" slopnet route add 192.0.2.0/24 via 10.0.2.2 metric 7
+    expect 0 "delete the added route" slopnet route del 192.0.2.0/24 via 10.0.2.2 metric 7
+    lacks "the deleted route is gone" "192.0.2.0/24" slopnet route
+    expect 1 "deleting it again fails" slopnet route del 192.0.2.0/24 via 10.0.2.2 metric 7
+    expect 0 "add a second address" slopnet addr add 10.0.2.16/24 dev eth0
+    has "the second address is listed" "eth0 inet 10.0.2.16/24 scope=global" slopnet addr show eth0
+    expect 0 "delete the second address" slopnet addr del 10.0.2.16/24 dev eth0
+    lacks "the second address is gone" "10.0.2.16" slopnet addr show eth0
+    expect 0 "add an IPv6 route" slopnet route add fd00:9::/48 via fec0::2
+    has "the IPv6 route is listed" \
+        "inet6 fd00:9::/48 via=fec0::2 dev=eth0 proto=static scope=global metric=1024" slopnet route
+    expect 0 "delete the IPv6 route" slopnet route del fd00:9::/48 via fec0::2
+    lacks "the IPv6 route is gone" "fd00:9::" slopnet route
+
+    # Link down and up, then `slopnet up` again restores what the kernel removed.
+    expect 0 "set eth0 down" slopnet link set eth0 down
+    if slopnet link show eth0 | grep -F -q 'state=down'; then pass "eth0 is down"; else fail "eth0 is down"; fi
+    expect 1 "no ping while eth0 is down" slopnet ping -c 1 -W 1 10.0.2.2
+    expect 0 "slopnet up again succeeds" slopnet up
+    if ping_soon 10.0.2.2; then pass "ping the gateway after slopnet up"; else fail "ping the gateway after slopnet up"; fi
+    has "the default route is back" \
+        "inet default via=10.0.2.2 dev=eth0 proto=static scope=global" slopnet route
+    expect 0 "slopnet up a third time changes nothing and succeeds" slopnet up
+    has "TCP to the host after the restart" "slopnet-host-ok" slopnet connect 10.0.2.2 "$port"
+fi
+
+if [ "$failures" -eq 0 ]; then
+    printf 'slopnet-selftest: PASS\n'
+else
+    printf 'slopnet-selftest: FAIL: %s checks failed\n' "$failures"
+fi
+slopctl poweroff

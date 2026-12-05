@@ -17,6 +17,7 @@ void test_files(void);
 void test_process(void);
 void test_signals(void);
 void test_sockets(void);
+void test_inet(void);
 void test_filesystem(void);
 void test_env(void);
 void test_math(void);

@@ -98,16 +98,20 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/calendar.o \
                         $(OBJ)/sloplibc/src/config.o \
                         $(OBJ)/sloplibc/src/ctype.o \
+                        $(OBJ)/sloplibc/src/cursor.o \
                         $(OBJ)/sloplibc/src/dirent.o \
+                        $(OBJ)/sloplibc/src/dns.o \
                         $(OBJ)/sloplibc/src/env.o \
                         $(OBJ)/sloplibc/src/errno.o \
                         $(OBJ)/sloplibc/src/exit.o \
                         $(OBJ)/sloplibc/src/fcntl.o \
                         $(OBJ)/sloplibc/src/fs.o \
                         $(OBJ)/sloplibc/src/identity.o \
+                        $(OBJ)/sloplibc/src/inet.o \
                         $(OBJ)/sloplibc/src/intmath.o \
                         $(OBJ)/sloplibc/src/ioctl.o \
                         $(OBJ)/sloplibc/src/klog.o \
+                        $(OBJ)/sloplibc/src/lines.o \
                         $(OBJ)/sloplibc/src/math.o \
                         $(OBJ)/sloplibc/src/math-atrig.o \
                         $(OBJ)/sloplibc/src/math-consts.o \
@@ -118,9 +122,14 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/math-root.o \
                         $(OBJ)/sloplibc/src/math-scale.o \
                         $(OBJ)/sloplibc/src/math-trig.o \
+                        $(OBJ)/sloplibc/src/module.o \
+                        $(OBJ)/sloplibc/src/netif.o \
+                        $(OBJ)/sloplibc/src/netutil.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/process.o \
+                        $(OBJ)/sloplibc/src/random.o \
+                        $(OBJ)/sloplibc/src/resolv.o \
                         $(OBJ)/sloplibc/src/signal.o \
                         $(OBJ)/sloplibc/src/socket.o \
                         $(OBJ)/sloplibc/src/startup.o \
@@ -132,6 +141,7 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/termios.o \
                         $(OBJ)/sloplibc/src/string.o \
                         $(OBJ)/sloplibc/src/sync.o \
+                        $(OBJ)/sloplibc/src/tcpconnect.o \
                         $(OBJ)/sloplibc/src/time.o \
                         $(OBJ)/sloplibc/src/tz.o \
                         $(OBJ)/sloplibc/src/unistd.o \
@@ -250,11 +260,36 @@ LOGFWD_TEST_OBJ   := $(OBJ)/tests/slopinit/logfwd-test.o
 LOGFWD_TEST_IMPL  := $(OBJ)/tests/slopinit/logfwd-test-impl.o
 LOGFWD_TEST_AUDIT := $(BUILD)/.audit-logfwd-test
 
+# Stage 9: slopnet network configuration and diagnostics.
+SLOPNET_OBJS := $(OBJ)/slopnet/main.o $(OBJ)/slopnet/util.o \
+                $(OBJ)/slopnet/netlink.o $(OBJ)/slopnet/link.o $(OBJ)/slopnet/addr.o \
+                $(OBJ)/slopnet/route.o $(OBJ)/slopnet/config.o $(OBJ)/slopnet/ping.o \
+                $(OBJ)/slopnet/connect.o $(OBJ)/slopnet/lookup.o $(OBJ)/slopnet/check.o \
+                $(OBJ)/slopnet/dhcpmsg.o $(OBJ)/slopnet/dhcp.o $(OBJ)/slopnet/dhcp_io.o
+SLOPNET       := $(BIN)/slopnet
+SLOPNET_AUDIT := $(BUILD)/.audit-slopnet
+# The netlink and DHCP parsers and the DHCP state machine, with UBSan traps, linked
+# into one test program: hand-made cases (`unit`) and generated inputs (`fuzz`; D-069).
+# The DNS parser is in sloplibc and tested by resolv-test.
+SLOPNET_PARSER_TEST_OBJS := $(OBJ)/ubsan/slopnet/netlink.o \
+                            $(OBJ)/ubsan/slopnet/dhcpmsg.o $(OBJ)/ubsan/slopnet/dhcp.o \
+                            $(OBJ)/ubsan/tests/slopnet/parser-test.o
+SLOPNET_PARSER_TEST       := $(BIN)/slopnet-parser-test
+SLOPNET_PARSER_TEST_AUDIT := $(BUILD)/.audit-slopnet-parser-test
+SLOPNET_FUZZ_CASES        := 12000
+# sloplibc's resolver (slopresolv.h, D-074) with UBSan traps: the DNS parser's
+# hand-made cases and generated inputs, and a `lookup`/`connect` driver for the
+# scripted-DNS-server host suite (tests/sloplibc/resolv_test.py).
+RESOLV_TEST       := $(BIN)/resolv-test
+RESOLV_TEST_OBJ   := $(OBJ)/ubsan/tests/sloplibc/resolv-test.o
+RESOLV_TEST_AUDIT := $(BUILD)/.audit-resolv-test
+
 # Stage 4: slopbox multi-call utility.
 SLOPBOX_OBJS := $(OBJ)/slopbox/main.o $(OBJ)/slopbox/common.o \
                 $(OBJ)/slopbox/fs.o $(OBJ)/slopbox/text.o $(OBJ)/slopbox/system.o \
                 $(OBJ)/slopbox/find.o $(OBJ)/slopbox/grep.o $(OBJ)/slopbox/sort.o \
-                $(OBJ)/slopbox/proc.o $(OBJ)/slopbox/disk.o $(OBJ)/slopbox/dmesg.o
+                $(OBJ)/slopbox/proc.o $(OBJ)/slopbox/disk.o $(OBJ)/slopbox/dmesg.o \
+                $(OBJ)/slopbox/module.o
 SLOPBOX       := $(BIN)/slopbox
 SLOPBOX_AUDIT := $(BUILD)/.audit-slopbox
 SLOPBOX_GUARD_TEST := $(BIN)/slopbox-guard-test
@@ -366,7 +401,8 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c 
                    tests/sloplibc/libc-test-ctype.c tests/sloplibc/libc-test-env.c \
                    tests/sloplibc/libc-test-file.c \
                    tests/sloplibc/libc-test-float.c tests/sloplibc/libc-test-fs.c \
-                   tests/sloplibc/libc-test-math.c tests/sloplibc/libc-test-mtrans.c \
+                   tests/sloplibc/libc-test-inet.c tests/sloplibc/libc-test-math.c \
+                   tests/sloplibc/libc-test-mtrans.c \
                    tests/sloplibc/libc-test-printf.c tests/sloplibc/libc-test-process.c \
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \
@@ -434,12 +470,26 @@ ROOTFS_LOGIN_UBSAN       := $(BUILD)/rootfs-login-ubsan
 # Stage 6 #4 test identity database and root-only probe file.
 SLOPINIT_IDENTITY    := tests/slopinit/passwd tests/slopinit/group \
                         tests/slopinit/root-only
+# Stage 9 #7: slopinit with slopnet, a virtio card driver from KERNEL's own modules
+# (D-071) and the network selftest.
+SLOPNET_INITRAMFS    := $(BUILD)/slopnet-initramfs.cpio
+ROOTFS_SLOPNET       := $(BUILD)/rootfs-slopnet
+SLOPNET_CONFIG       := config/slop/services-net
+SLOPNET_GUEST        := tests/slopnet/guest
+# Criterion 7: the same image, but eth0 is configured by `slopnet dhcp`.
+SLOPNET_DHCP_INITRAMFS := $(BUILD)/slopnet-dhcp-initramfs.cpio
+ROOTFS_SLOPNET_DHCP    := $(BUILD)/rootfs-slopnet-dhcp
+SLOPNET_DHCP_CONFIG    := config/slop/services-net-dhcp
+NET_MODULES          := virtio_net
+NET_KMODS            := $(BUILD)/kmods-net
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
 LIBC_TEST_UBSAN_INITRAMFS := $(BUILD)/sloplibc-test-ubsan-initramfs.cpio
 ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 
-.PHONY: all check check-env toolchain-check audit-slophello slophello-test \
+.PHONY: all check check-env toolchain-check audit-slophello slophello-test slopnet slopnet-test \
+        slopnet-parser-test slopnet-unit slopnet-fuzz resolv-test resolv-unit resolv-fuzz \
+        resolv-host-test \
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test mkcpio-test \
@@ -459,13 +509,15 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
         slopinit-sigterm-initramfs slopinit-sigint-initramfs \
         slopinit-nolog-initramfs slopsh-initramfs login-initramfs login-initramfs-test \
-        slopinit-ubsan-initramfs login-ubsan-initramfs \
+        slopinit-ubsan-initramfs login-ubsan-initramfs slopnet-initramfs \
+        slopnet-dhcp-initramfs \
         slopinit-test-run sloplog-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
         repro-check run run-login run-slophello run-slopsh run-test run-test-libc run-test-libc-ubsan \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
         run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-login run-tests \
         run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan \
+        run-test-slopnet run-test-slopnet-dhcp \
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
         stage6-journal-record stage6-crash-writer run-test-stage6-crash \
         stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
@@ -477,6 +529,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
      $(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+     $(SLOPNET_AUDIT) \
      $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
@@ -1332,6 +1385,62 @@ $(SLOPBOX_AUDIT): $(SLOPBOX)
 
 slopbox: $(SLOPBOX_AUDIT)
 
+$(OBJ)/slopnet/%.o: slopnet/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopnet-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -Islopnet -c -o $@ $<
+
+$(SLOPNET): $(SLOPNET_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopnet.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPNET_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(SLOPNET_AUDIT): $(SLOPNET) scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-slopnet.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPNET).map $(SLOPNET)
+	@touch $@
+	@echo "slopnet: audited"
+
+slopnet: $(SLOPNET_AUDIT)
+
+$(OBJ)/ubsan/slopnet/%.o: slopnet/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopnet-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopnet -c -o $@ $<
+
+$(OBJ)/ubsan/tests/slopnet/%.o: tests/slopnet/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopnet-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopnet -c -o $@ $<
+
+$(SLOPNET_PARSER_TEST): $(SLOPNET_PARSER_TEST_OBJS) $(SLOPLIBC_UBSAN_START) \
+                        $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopnet-parser-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(SLOPNET_PARSER_TEST_AUDIT): $(SLOPNET_PARSER_TEST) scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-slopnet-parser-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@touch $@
+	@echo "slopnet-parser-test: audited"
+
+slopnet-parser-test: $(SLOPNET_PARSER_TEST_AUDIT)
+
+$(RESOLV_TEST): $(RESOLV_TEST_OBJ) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-resolv-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(RESOLV_TEST_AUDIT): $(RESOLV_TEST) scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-resolv-test.log \
+	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@touch $@
+	@echo "resolv-test: audited"
+
+resolv-test: $(RESOLV_TEST_AUDIT)
+
 $(OBJ)/slopsh/%.o: slopsh/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-slopsh-$(notdir $@).log \
@@ -1799,6 +1908,48 @@ $(LOGIN_UBSAN_INITRAMFS): $(UBSAN_BIN_STAMP) $(SLOPSH_SMOKE) \
 	    scripts/make-slopinit-initramfs.sh $(UBSAN_BIN) $(LOGIN_CONFIG) \
 	    $@ $(ROOTFS_LOGIN_UBSAN)
 
+slopnet-initramfs: $(SLOPNET_INITRAMFS)
+
+# The modules must come from the kernel that boots the image; a new KERNEL path or a
+# rebuilt kernel file rebuilds them.
+$(NET_KMODS)/load-order: scripts/kernel-module.py scripts/kernel-version.py \
+                         $(wildcard $(KERNEL))
+	@$(BUILD_STEP) $(LOGS)/kmods-net.log \
+	    $(PYTHON) scripts/kernel-module.py "$(KERNEL)" $(NET_KMODS) $(NET_MODULES)
+
+$(SLOPNET_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                      $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
+                      $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPINIT_IDENTITY) \
+                      $(SLOPINIT_SELFTEST_AUDIT) $(SLOPINIT_SERVICE_AUDIT) $(SLOPNET_AUDIT) \
+                      $(NET_KMODS)/load-order scripts/make-slopinit-initramfs.sh \
+                      scripts/mkcpio.py $(wildcard $(SLOPNET_CONFIG)/available/*.conf) \
+                      $(wildcard $(SLOPNET_CONFIG)/enabled/*.conf) \
+                      $(shell find $(SLOPNET_GUEST) $(SLOPNET_GUEST)-static -type f 2>/dev/null)
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopnet.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_EXTRA_BINS=slopnet \
+	    SLOPINIT_OVERLAY="$(SLOPNET_GUEST) $(SLOPNET_GUEST)-static" \
+	    SLOPINIT_KMODS=$(NET_KMODS) \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPNET_CONFIG) $@ $(ROOTFS_SLOPNET)
+
+slopnet-dhcp-initramfs: $(SLOPNET_DHCP_INITRAMFS)
+
+$(SLOPNET_DHCP_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
+                      $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPSH_SMOKE) \
+                      $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(SLOPINIT_IDENTITY) \
+                      $(SLOPINIT_SELFTEST_AUDIT) $(SLOPINIT_SERVICE_AUDIT) $(SLOPNET_AUDIT) \
+                      $(NET_KMODS)/load-order scripts/make-slopinit-initramfs.sh \
+                      scripts/mkcpio.py $(wildcard $(SLOPNET_DHCP_CONFIG)/available/*.conf) \
+                      $(wildcard $(SLOPNET_DHCP_CONFIG)/enabled/*.conf) \
+                      $(shell find $(SLOPNET_GUEST) $(SLOPNET_GUEST)-dhcp -type f 2>/dev/null)
+	@$(BUILD_STEP) $(LOGS)/initramfs-slopnet-dhcp.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_EXTRA_BINS=slopnet \
+	    SLOPINIT_OVERLAY="$(SLOPNET_GUEST) $(SLOPNET_GUEST)-dhcp" \
+	    SLOPINIT_KMODS=$(NET_KMODS) \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPNET_DHCP_CONFIG) $@ \
+	    $(ROOTFS_SLOPNET_DHCP)
+
 $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh scripts/mkcpio.py
 	@$(BUILD_STEP) $(LOGS)/initramfs-libc-test-ubsan.log \
 	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
@@ -1907,6 +2058,17 @@ run-test-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	    LABEL="UBSan console login on ttyS0 (make run-test-login-ubsan)" \
 	    $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
 
+# QEMU user networking with a virtio card; the runner serves TCP on the host side.
+run-test-slopnet: $(SLOPNET_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPNET_INITRAMFS)" \
+	    TIMEOUT="$(TIMEOUT)" $(PYTHON) scripts/tests/slopnet-qemu-test.py
+
+# The same checks with eth0 configured by slopnet dhcp from QEMU's DHCP server.
+run-test-slopnet-dhcp: $(SLOPNET_DHCP_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
+	    INITRAMFS="$(SLOPNET_DHCP_INITRAMFS)" TIMEOUT="$(TIMEOUT)" \
+	    LABEL="QEMU boot (slopnet DHCP)" $(PYTHON) scripts/tests/slopnet-qemu-test.py
+
 run-test-stage6-disk: stage6-disk-image
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" IMAGE="$(STAGE6_DISK_IMAGE)" \
 	    TIMEOUT="$(TIMEOUT)" scripts/tests/disk-persistence-test.sh
@@ -1963,6 +2125,8 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-slopinit-nolog
 	@$(MAKE) --no-print-directory run-test-slopsh
 	@$(MAKE) --no-print-directory run-test-login
+	@$(MAKE) --no-print-directory run-test-slopnet
+	@$(MAKE) --no-print-directory run-test-slopnet-dhcp
 	@$(MAKE) --no-print-directory run-test-stage6-disk
 	@$(MAKE) --no-print-directory run-test-stage6-system
 	@$(MAKE) --no-print-directory run-test-stage6-crash
@@ -2041,6 +2205,27 @@ config-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT
 slopsh-bench: $(SLOPSH_AUDIT) $(SLOPBOX_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopsh/bench_slopsh.py
 
+slopnet-test: $(SLOPNET_AUDIT)
+	@BUILD="$(BUILD)" $(PYTHON) tests/slopnet/test_slopnet.py
+
+resolv-unit: $(RESOLV_TEST_AUDIT)
+	@$(RESOLV_TEST) unit
+
+# At least 10,000 generated DNS replies (Stage 9 criterion 3); a hang fails by timeout.
+resolv-fuzz: $(RESOLV_TEST_AUDIT)
+	@timeout 600 $(RESOLV_TEST) fuzz $(SLOPNET_FUZZ_CASES)
+
+# The resolver and TCP connect against a scripted DNS server and TCP servers on loopback.
+resolv-host-test: $(RESOLV_TEST_AUDIT)
+	@BUILD="$(BUILD)" $(PYTHON) tests/sloplibc/resolv_test.py
+
+slopnet-unit: $(SLOPNET_PARSER_TEST_AUDIT)
+	@$(SLOPNET_PARSER_TEST) unit
+
+# At least 10,000 inputs per parser (Stage 9 criterion 3); a hang fails by timeout.
+slopnet-fuzz: $(SLOPNET_PARSER_TEST_AUDIT)
+	@timeout 600 $(SLOPNET_PARSER_TEST) fuzz $(SLOPNET_FUZZ_CASES)
+
 sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
               $(RATELIMIT_TEST_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
@@ -2053,6 +2238,7 @@ check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-r
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
        slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
+       slopnet-test slopnet-unit slopnet-fuzz resolv-unit resolv-fuzz resolv-host-test \
        config-fuzz journal-fuzz-run slopcrypto-test-run slopuser-test-run \
        slopuser-test-ubsan-run slopuser-auth-test-run passwd-test-run \
        passwd-test-ubsan-run logfwd-test-run slopinit-initramfs-test \
@@ -2116,3 +2302,5 @@ clean:
          $(SLOPUSER_UBSAN_OBJS:.o=.d) $(SLOPUSER_TEST_UBSAN_OBJS:.o=.d) \
          $(LOGIN_UBSAN_OBJS:.o=.d) $(PASSWD_UBSAN_OBJS:.o=.d) \
          $(PASSWD_TEST_UBSAN_OBJS:.o=.d)
+
+-include $(SLOPNET_OBJS:.o=.d)

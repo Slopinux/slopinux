@@ -2705,3 +2705,187 @@ one and mark the old one `Superseded by D-NNN`.
   `package.toml` until the subset grows (a new decision). `^` and `~` match only
   SemVer versions (three-part), as bound and as candidate.
 
+
+## D-068 — Stage 9 (networking) starts before Stages 6–8; its scope includes DHCP
+
+- **Date:** 2026-12-04 · **Status:** decided by the owner.
+- **Note on numbering:** the Stage 9 records were first written as D-050–D-055 on
+  their branch. They are D-068–D-073 because `main` had reached D-067 (Stage 8) when
+  the branch was last merged with it; D-074 records the PR #67 review.
+- **Problem:** the owner asked for Stage 9 while Stages 6 (system management), 7
+  (stabilisation) and 8 (packages and crypto) are unfinished, and the stage had no
+  acceptance criteria.
+- **Choice (owner):**
+  - Stage 9 starts now. It needs nothing from Stages 6–8: slopnet runs as root, as
+    every service does today, and goes into the initramfs directly.
+  - The criteria in ROADMAP.md Stage 9 are accepted, with a DHCPv4 client added
+    (work item #8, criterion 7). IPv6 addresses and routes are configured
+    statically; there is no DHCPv6 or router-advertisement handling of our own.
+  - This session's machine is an arm64 Mac; the owner chose to build and test in an
+    emulated x86_64 Arch Linux container on it (D-070 records how tests run there).
+- **Consequences:** Stage 6 work that touches the same files (slopinit units,
+  initramfs scripts) merges with Stage 9's; whoever merges second resolves it.
+
+## D-069 — Stage 9 parsers are written in C
+
+- **Date:** 2026-12-04 · **Status:** decided by the owner.
+- **Problem:** D-003 names networking as a place where Rust may fit better. slopnet
+  parses three kinds of untrusted input: netlink replies (from the kernel), DNS
+  replies and DHCP messages (from the network).
+- **Options:** C with generated-input tests and UBSan trap builds, as for the shell
+  parser and TZif files; Rust for the DNS and DHCP parsers, which would be the first
+  Rust component on `main` and need Rust/C linking, a pinned toolchain and audit work.
+- **Choice (owner):** C. Each parser reads through one bounds-checked cursor type
+  that refuses to read past its end, has a generated-input test in `make check`
+  run on a UBSan trap build, and hand-made malformed cases.
+- **Why:** the parsers are small; the existing test discipline covers this class of
+  code; a first Rust component is a larger decision than this stage needs.
+
+## D-070 — Building and testing Stage 9 on an arm64 Mac
+
+- **Date:** 2026-12-05 · **Status:** in use for Stage 9 (owner chose Docker, D-068).
+- **Problem:** the build host of DEPENDENCIES.md is x86_64 Arch Linux; this machine
+  is an arm64 Mac. In an x86_64 container emulated by Docker Desktop (Rosetta), GCC
+  and QEMU work, but Slopinux's static test binaries die with SIGTRAP (exit 133)
+  before `main`, so the host suites cannot run there.
+- **Choice:** reuse the `slopinux-dev` image and test VM made for the Rust experiment
+  (D-047 on the `rust-rewrite` branch, `scripts/dev-container/`): compile and run the
+  build-side checks in the container; run the host suites in a QEMU guest booted from
+  the image (a real x86_64 Linux kernel, TCG, unprivileged user, `lo` up as on a
+  normal host); run `make run-tests` in the container (TCG). The scripts stay on that
+  branch; this session ran local copies adapted to `main`'s targets.
+- **Known limits:** `slopsh-fuzz` has a fixed 90-second budget and runs out of time in
+  the emulated guest after about 10,800 of its 12,288 inputs (no crash, trap or
+  per-input timeout); everything else passes there. A result from this setup names
+  it, so it is not mistaken for a native run.
+- **Follow-up:** porting `scripts/dev-container/` to `main` (with targets that match
+  `main`'s Makefile) would make this setup reproducible for every agent.
+
+## D-071 — Network card drivers in test images come from the kernel's own modules
+
+- **Date:** 2026-12-05 · **Status:** in use for the Stage 9 QEMU network test.
+- **Problem:** the Stage 9 QEMU suite needs a network card. The Arch kernel used for
+  `make run-tests` builds `virtio` and `virtio_pci` in, but `virtio_net` (with
+  `failover` and `net_failover`) and `e1000` are loadable modules. A Slopinux image
+  had no way to load a module.
+- **Options:** require a kernel with the drivers built in (a custom kernel build, a
+  large download and new build dependency); use QEMU's e1000 (still a module here);
+  load the matching modules from the kernel package at boot.
+- **Choice:** load modules. sloplibc wraps `finit_module(2)`; `slopbox insmod FILE
+  [PARAM...]` loads one file. At build time `scripts/kernel-module.py` reads the
+  release from KERNEL's boot header, takes `virtio_net` and its dependencies from that
+  release's `modules.dep` under `/usr/lib/modules`, decompresses them (zstd needs
+  Python 3.14's `compression.zstd`; xz and gzip use the standard library) and checks
+  that each is an x86_64 ELF relocatable file. The image's `modules` oneshot loads
+  them in `load-order`, before the `network` unit.
+- **Why:** kernel modules are part of the Linux kernel, the one pre-existing component
+  a Slopinux image may contain (AGENTS.md §3); they are copied, not built or changed.
+  The modules must match the booting kernel exactly, which a lookup by its release
+  guarantees; the kernel itself refuses a mismatched one.
+- **Consequences:** the network image is not reproducible across kernels, only for one
+  kernel. `make check` does not build it (it needs the kernel's module tree);
+  `make run-tests` does. No module autoloading (no udev, no `modprobe`): an image
+  lists the modules it needs.
+
+## D-072 — slopnet configuration: one file per interface under /etc/slop/slopnet
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 9 #6). Changes the file
+  named in ROADMAP.md Stage 9 item 6 and criterion 6.
+- **Problem:** the roadmap named one file, `/etc/slopnet.conf`. The SSI conventions
+  (ARCHITECTURE.md §6) put configuration under `/etc/slop/<component>/` in
+  `key = value` lines. One flat file would also need sections to hold several
+  interfaces, and `key = value` has no sections.
+- **Choice:** one file per interface, `/etc/slop/slopnet/IFACE.conf`, with the keys
+  `method`, `address`, `gateway` and `nameserver` (format in SLOPNET.md). The file
+  name gives the interface. `slopnet up` reads and checks every file before it
+  changes anything. Run as root, it refuses files not owned by root or writable by
+  others. Since D-074 the files are parsed by the shared configuration parser
+  (`slopconfig.h`, D-049) with its syntax and limits; slopnet keeps its own keys,
+  the ownership check and the refusal of symlinks. `slopnet dhcp` without an argument takes the one interface whose file
+  says `method = dhcp`.
+- **Also:** `slopbox sleep SECONDS` (whole seconds) was added. The DHCP QEMU test
+  waits for the lease with it, because Slopsh has no sleep builtin.
+
+## D-073 — DHCP client and resolver design
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 9 #4 and #8).
+- **Problem:** make a DHCPv4 client and a DNS resolver whose logic can be tested
+  without a network, with the fewest moving parts.
+- **Choices:**
+  - The DHCP state machine (`slopnet/dhcp.c`) is pure. It gets the time in
+    milliseconds and each received datagram. It returns what to send, apply or
+    remove. The host test drives it with a simulated clock and server through
+    every state change: backoff, offer selection, NAK, renewal, rebinding and
+    expiry. `dhcp_io.c` alone touches sockets and netlink.
+  - Messages go over an ordinary UDP socket on port 68, bound to the interface with
+    `SO_BINDTODEVICE` and allowed to broadcast. Before an address exists, the kernel
+    sends from 0.0.0.0. The client sets the broadcast flag, so the server's reply
+    reaches the socket without a packet socket. A packet socket would mean building
+    IP and UDP headers by hand. The cost: a server that ignores the broadcast flag
+    is not supported.
+  - Retransmission follows RFC 2131 §4.1 (4 s doubling to 64 s) without the
+    optional random jitter. There is no ARP probe and no DECLINE. INIT-REBOOT is
+    not used, so a restart begins with DISCOVER. These are listed as limits in
+    SLOPNET.md.
+  - The resolver (in sloplibc since D-074) reads `/etc/hosts` first; any match there
+    means DNS is not asked.
+    Each UDP query uses its own connected socket and a random ID from `getrandom`,
+    and the reply must repeat the question. The kernel then drops datagrams from
+    other sources, and a spoofed reply must also guess the ID and port. UDP replies
+    are at most 512 bytes (no EDNS); a truncated reply is repeated over TCP.
+- **Why:** pure state machines and parsers are what the fuzz and unit tests can
+  reach (D-069). What is left out is not needed on QEMU's network or a simple
+  home network; it is listed so that it is not mistaken for support.
+
+## D-074 — The resolver and TCP connect become a sloplibc API for SPAM
+
+- **Date:** 2026-12-05 · **Status:** implemented (review of PR #67, for Stage 8).
+- **Problem:** Stage 8 is SPAM (D-064), the first component besides slopnet that uses
+  the network, and its first Rust component calls the C sloplibc through FFI (D-065).
+  The resolver lived inside `slopnet` (`resolv.c`, `dns.c`, `cursor.c`), used static
+  buffers, and only `slopnet` could call it. `spam install` runs as an ordinary user.
+  The review also found two `getrandom` wrappers (sloplibc and slopcrypto) and
+  slopnet's own `key = value` parser next to the shared one (D-049).
+- **Choices:**
+  - `sloplibc/include/slopresolv.h` declares `slop_resolve`, `slop_resolve_text`,
+    `slop_resolv_conf_read`, `slop_tcp_connect` and `slop_tcp_connect_addrs`
+    (SLOPNET.md lists them). The functions are re-entrant: no static or global
+    state, every buffer comes from the caller (a 64 KiB `struct
+    slop_resolve_buffer` holds the largest TCP reply), nothing is allocated. A
+    `timeout_ms` argument bounds a whole lookup. The status tells found, no such
+    name, no data, server failure (an error reply or a malformed one), no reply, no
+    nameservers, bad name and local error (with an errno) apart, each with a fixed
+    text. `slopnet lookup`, `ping`, `connect` and `check` call these functions;
+    there is one resolver.
+  - `slop_tcp_connect` resolves both families and tries each address in the
+    resolver's order (hosts-file order, or IPv4 before IPv6 from DNS). Each attempt
+    gets an equal share of the time that is left, so a silent first address cannot
+    use the whole limit. It returns a plain blocking, close-on-exec socket, or a
+    negative errno, so that a later TLS layer can wrap it; TLS is not part of this.
+  - The DNS parser (`sloplibc/src/dns.c`, internal header) and the bounds-checked
+    cursor move into sloplibc; the cursor becomes public (`slopcursor.h`,
+    `slop_cur_*`) because slopnet's netlink and DHCP parsers still use it. The DNS
+    hand-made cases and fuzzing move from `slopnet-parser-test` to `resolv-test`
+    (`make resolv-unit`, `resolv-fuzz`); the scripted DNS server and its cases move to
+    `tests/sloplibc/` (`make resolv-host-test`), which also tests the time limit, file
+    refusals and TCP connect. All run in `make check`.
+  - **Safe for an ordinary user.** The hosts file and resolv.conf are read only if
+    they are regular files of at most 64 KiB, owned by root or the effective user,
+    and not writable by group or others; otherwise the lookup ends with a local
+    error (EINVAL, EFBIG, EACCES). Opening uses `O_NONBLOCK`, so a FIFO cannot hang
+    the caller. No environment variable (`RES_OPTIONS`, `HOSTALIASES`, ...) is read.
+    The QEMU suites run lookups and TCP connections as root and again as the Stage 6
+    test account `sloptest` (a `usercheck` unit with `user = sloptest`), and check
+    that the account cannot change addresses.
+  - **One `getrandom`.** sloplibc's `getrandom` (sys/random.h) is the only syscall
+    wrapper. slopcrypto's `slop_getrandom` keeps its contract (fill the whole buffer,
+    0 or -1) as a loop over it; libc-test tests the wrapper, slopcrypto-test the loop.
+  - `slopnet up` parses its files with `slop_config_parse_buffer` after reading them
+    with its own ownership and symlink checks (D-072).
+  - `EFBIG` joins sloplibc's errno list (D-062) for the over-large file.
+- **Why:** one resolver with one set of tests; an interface a Rust caller can use
+  through FFI without global state; the checks that matter once the caller is not
+  root.
+- **Consequences:** the resolver keeps its limits (D-073): no search domains, cache,
+  EDNS or DNSSEC. A hosts file over 64 KiB is refused rather than read in part.
+  Addresses from DNS stay IPv4-first; an RFC 6724 ordering is not implemented.
