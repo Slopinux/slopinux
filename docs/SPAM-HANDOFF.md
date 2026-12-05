@@ -146,6 +146,20 @@ adds history and rollback, it does not make an unsafe database safe later.
   the resolver and a TCP connect with timeout into sloplibc for SPAM, renumber its
   decisions, rebase on `main`, and the rest of the review). There was no response at
   the time of writing. Work item #10 (HTTP repositories) depends on it.
+- **Follow-up issues from the re-reviews of #76 and #77** (all non-blocking, filed
+  2026-12-05; small, good warm-ups before #4):
+  - #79: `slop_ed25519_sign` leaves its local `result` (public R and S) unwiped. Wipe
+    it, or comment why not.
+  - #80: `2024.01.15-1` is rejected as `BadSemver` with a message about the
+    pre-release part, when the cause is the leading zero. Give a specific message,
+    add the example to SPAM.md and a `spam-unit` case.
+  - #81: `2.4.1-1` (a Debian/RPM-style revision) is valid SemVer, so it is a
+    pre-release that `spam install` never selects. Either document "no `-N`
+    revisions" or add a revision field. **The second option changes the
+    specification and is the owners' call.**
+  - #82: `>=2.0.0-rc.1` does not match `2.0.0~rc2`. This is working as intended under
+    D-067's single order; a one-line SPAM.md note or closing the issue is all it
+    needs.
 - **D-067** was accepted by the agent within D-064's scope. The owners can still
   change its choices; the review of #77 already changed three of them.
 - **Stage 7** (known issues) is deferred until after Stage 8. A bug that blocks SPAM
