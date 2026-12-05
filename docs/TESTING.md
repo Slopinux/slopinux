@@ -71,7 +71,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   fuzz suite (#6) are implemented in 2026-12-04; the journal-record fuzz suite (#7/#8) is
   `make journal-fuzz` (D-058). The
   PBKDF2/SHA-256/HMAC code from Stage 6 #5a is checked against NIST CAVP SHA-256 vectors
-  (the FIPS 180-4 algorithm), RFC 4231 and RFC 6070-derived PBKDF2-HMAC-SHA256 reference vectors; #5a is
+  (the FIPS 180-4 algorithm), RFC 4231 and RFC 7914 §11 PBKDF2-HMAC-SHA256 vectors (D-060); #5a is
   implemented in 2026-12-04. Stage 6 #4 adds `user`/`group` host parser tests and, in
   `run-test-slopinit`, a fixed test account and supplementary group in the initramfs
   plus a 0600 root-only file: a oneshot reports its uid/gid/groups and
@@ -85,7 +85,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   login prompt with no shell before credentials); it joins `make run-tests` with the #1
   disk probe.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
-  `slopinit-test-run` (117 checks on 2026-12-05) parses `type = notify` and
+  `slopinit-test-run` (118 checks on 2026-12-05) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
   `console = interactive` on notify, compares definitions field by field and exercises
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
