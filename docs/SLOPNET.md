@@ -160,19 +160,27 @@ nameserver = 10.0.2.3
 ### `/etc/resolv.conf`
 
 The resolver reads it for every caller, root or not, and refuses it (a local error)
-unless it is a regular file of at most 64 KiB, owned by root or the calling user, and
-not writable by group or others; it never blocks on a FIFO in its place. A missing
+unless it is a regular file of at most 64 KiB that group and others cannot write; it
+never blocks on a FIFO in its place. The system's own file may have any owner: only
+root can put a file or a symlink at `/etc/resolv.conf`, and on some distributions
+root points it at a file that a resolver service writes under its own account
+(systemd-resolved's `stub-resolv.conf` is owned by `systemd-resolve`). A file the
+caller names (`lookup -c`, `check -c`, `resolv_path`) must also be owned by root or
+the calling user (D-084). A missing
 file means no nameservers. `nameserver ADDR` (the first 3 are used) and `options timeout:N` (1–30 s, default 5)
 and `attempts:N` (1–5, default 2) are read. `search`, `domain`, `sortlist` and other
 options are ignored. `slopnet up` and `slopnet dhcp` replace the file with their
-nameservers. They write `/etc/resolv.conf.slopnet` (mode 0644) and rename it into
-place, so a reader never sees a half-written file.
+nameservers. They create `/etc/resolv.conf.slopnet` with mode 0644 whatever the
+umask, write it, `fsync` it and rename it into place, so a reader never sees a
+half-written file, the file is never writable by group or others, and a crash does
+not leave an empty one.
 
 ### `/etc/hosts`
 
 The format is `ADDR NAME [ALIAS...]` lines with `#` comments. Names match without
-regard to ASCII case or a final dot. The same file checks as for resolv.conf apply;
-a line over 1,024 bytes is skipped.
+regard to ASCII case or a final dot. The same file checks as for resolv.conf apply
+(any owner for `/etc/hosts` itself, root or the caller for a file named with
+`lookup -H` or `hosts_path`); a line over 1,024 bytes is skipped.
 
 ## Behaviour
 
@@ -231,7 +239,8 @@ int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
 ```
 
 - `config` (may be NULL) names the hosts file, resolv.conf and DNS port; the
-  defaults are `/etc/hosts`, `/etc/resolv.conf` and 53.
+  defaults are `/etc/hosts`, `/etc/resolv.conf` and 53. A path given here is a file
+  the caller names, even if it spells a default, and gets the stricter owner check.
 - `family` is `AF_INET`, `AF_INET6` or `AF_UNSPEC` (both); at most `max` addresses
   are stored in `addrs`; `result` gets the count, the canonical name after CNAMEs and,
   for a local error, the errno. `buffer` (64 KiB) holds the largest TCP reply.
@@ -243,12 +252,40 @@ int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
   each with an equal share of the time left, so one silent address cannot use it
   all. It returns a connected, blocking, close-on-exec socket descriptor that a later
   TLS layer can wrap, or a negative errno; `status` tells why a name did not resolve.
+- `timeout_ms` bounds the connect only. The returned socket has no I/O time limit: a
+  plain `read` or `write` can wait forever on a peer that stops answering. A caller
+  that must not hang waits with `poll` before each read and write, and sends with
+  `MSG_DONTWAIT`, because a blocking write of more than the socket buffer holds
+  waits for the peer even after `poll` reported room:
+
+  ```c
+  /* Wait up to `ms` for `events` (POLLIN or POLLOUT). 0, -ETIMEDOUT or -errno. */
+  static int wait_for(int fd, short events, int ms)
+  {
+      struct pollfd p = { .fd = fd, .events = events };
+      int ready = poll(&p, 1, ms);
+
+      return ready > 0 ? 0 : ready == 0 ? -ETIMEDOUT : -errno;
+  }
+
+  if (wait_for(fd, POLLIN, 10000) == 0)
+      n = recv(fd, buf, sizeof buf, 0);         /* returns at once */
+  if (wait_for(fd, POLLOUT, 10000) == 0)
+      n = send(fd, buf, len, MSG_DONTWAIT | MSG_NOSIGNAL);  /* may send a part */
+  ```
+
+  The socket options `SO_RCVTIMEO` and `SO_SNDTIMEO` do the same in the kernel
+  (`read` and `write` then fail with `EAGAIN` after the limit). sloplibc declares
+  both names but no `struct timeval` for their value yet; a caller defines the two
+  `long` fields (seconds, microseconds) itself until it does.
 
 ## Tests
 
 - `make slopnet-test`: host suite for every subcommand's success, usage-error and
   failure paths, including the `lookup` command line against the scripted DNS server
-  (`tests/sloplibc/dnsserver.py`).
+  (`tests/sloplibc/dnsserver.py`) and the `resolv.conf` writer on a scratch file.
+  Commands that would change the network run only where the kernel refuses them (not
+  root, no `CAP_NET_ADMIN`).
 - `make slopnet-unit`: hand-made netlink and DHCP cases. These include malformed
   messages and the DHCP client run against a simulated clock and server.
 - `make slopnet-fuzz`: 12,000 generated inputs per parser (netlink, DHCP). The test
@@ -261,5 +298,6 @@ int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
   [TESTING.md](TESTING.md)).
 - `make run-test-slopnet` and `make run-test-slopnet-dhcp`: QEMU boots with a virtio
   card on QEMU user networking, configured statically or by DHCP. Lookups and TCP
-  connections run as root and again as the test account `sloptest` (uid 1000). See
+  connections run as root and again as the test account `sloptest` (uid 1000), also
+  through a system `resolv.conf` that a third account owns. See
   [TESTING.md](TESTING.md).

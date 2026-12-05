@@ -239,10 +239,22 @@ never end up in a runtime image, and the ELF audit enforces that.
   comments, 4 KiB boundaries, 256/257-member groups and random tails (#2c, D-047).
 - `make slopnet-test` (part of `make check`) — every `slopnet` subcommand's success,
   usage-error (exit 2) and failure (exit 1) paths on the host. Read-only commands run
-  against the host's interfaces; commands that would change the network run only as
-  a non-root user, where the kernel refuses them (AGENTS.md §7). The `lookup` command
+  against the host's interfaces; commands that would change the network run only
+  where the kernel refuses them, which the `hostcaps` guard below decides (not root
+  and no `CAP_NET_ADMIN`; otherwise a SKIP line; AGENTS.md §7). The `lookup` command
   line runs against the scripted DNS server (`tests/sloplibc/dnsserver.py`); `up -n`
-  covers the shared parser's limits and diagnostics.
+  covers the shared parser's limits and diagnostics. The `resolv.conf` writer runs on
+  a scratch file through `slopnet-parser-test write-resolv`: mode 0644 under umask
+  000, 022, 077 and 777, a stale or symlinked temporary file, error clean-up, and a
+  writer killed at its first write by a file-size limit of 0, whose temporary file
+  must already have mode 0644 (D-084).
+- `make hostcaps-test` (part of `make check`) — unit tests of
+  `scripts/tests/hostcaps.py`, the guard for host cases that expect `EPERM` from the
+  kernel (`slopnet-test`'s permission checks, `slopbox-test`'s `insmod` check). It
+  reads `CapEff` and `CapAmb` from `/proc/self/status`. The tests feed it made-up
+  status texts: each of the 64 bits alone in either set, the other sets, root, and
+  missing, repeated or malformed fields, which count as "held" so that an unknown
+  state skips the case (D-084).
 - `make slopnet-unit` (part of `make check`) — `slopnet-parser-test unit`, built with
   UBSan traps: hand-made netlink and DHCP messages, including malformed ones, and the
   DHCP client driven by a simulated clock and server through backoff, offer selection,
@@ -262,7 +274,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   SERVFAIL, wrong ID, source or question (ignored), compression loops, timeouts with
   retry to the next server, TC completed over TCP, `/etc/hosts` first, the overall
   time limit, refused group- or world-writable, FIFO, directory and over-64 KiB files
-  (a foreign owner only when run as root), and TCP connections by address, hosts
+  (a named file with a foreign owner only when run as root; the system's own file
+  with a foreign owner is tested in QEMU, D-084), and TCP connections by address, hosts
   name and DNS name, falling through to the next address, refused, timed out, and a
   silent first address limited to its share of the time. Report in
   `build/reports/resolv-host-test-*.txt`.
@@ -311,12 +324,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   a TCP connection to the host server, DNS over UDP and TCP, `/etc/hosts`, and
   deleting and re-adding a route, address and link state. A `usercheck` unit with
   `user = sloptest` repeats the DNS, `/etc/hosts` and TCP checks as uid 1000 and checks
-  that the account cannot add an address (D-074). The host side checks that the guest
+  that the account cannot add an address (D-074). `/etc/resolv.conf` is then pointed
+  at a mode 0644 file owned by a third account: root and, through the `stubcheck`
+  unit, `sloptest` resolve through it, both are refused the same file when it is
+  named with `-c`, and a group-writable one is refused (D-084). `slopnet up` under
+  umask 000 and 077 must leave a root-owned mode 0644 `/etc/resolv.conf` and no
+  temporary file. The host side checks that the guest
   really reached both servers. Needs the booting kernel's module tree (D-071).
 - `make run-test-slopnet-dhcp` — the same image configured with `method = dhcp`:
   `slopnet dhcp` gets a lease from QEMU's built-in DHCP server; the guest checks the
   address, the `proto=dhcp` default route, the nameserver and the same gateway, TCP
-  and DNS checks, as root and as `sloptest`.
+  and DNS checks, as root and as `sloptest`, and the `resolv.conf` owner checks.
 - `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
   (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
   failure delay, no password echo, a locked account, the successful session's environment

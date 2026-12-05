@@ -2872,7 +2872,8 @@ one and mark the old one `Superseded by D-NNN`.
   - **Safe for an ordinary user.** The hosts file and resolv.conf are read only if
     they are regular files of at most 64 KiB, owned by root or the effective user,
     and not writable by group or others; otherwise the lookup ends with a local
-    error (EINVAL, EFBIG, EACCES). Opening uses `O_NONBLOCK`, so a FIFO cannot hang
+    error (EINVAL, EFBIG, EACCES). (The owner rule now applies only to files the
+    caller names; superseded for `/etc/hosts` and `/etc/resolv.conf` by D-084.) Opening uses `O_NONBLOCK`, so a FIFO cannot hang
     the caller. No environment variable (`RES_OPTIONS`, `HOSTALIASES`, ...) is read.
     The QEMU suites run lookups and TCP connections as root and again as the Stage 6
     test account `sloptest` (a `usercheck` unit with `user = sloptest`), and check
@@ -2889,3 +2890,66 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** the resolver keeps its limits (D-073): no search domains, cache,
   EDNS or DNSSEC. A hosts file over 64 KiB is refused rather than read in part.
   Addresses from DNS stay IPv4-first; an RFC 6724 ordering is not implemented.
+
+## D-084 — Follow-ups to the PR #67 re-review: resolver file owner, resolv.conf writer, host test guard
+
+- **Date:** 2026-12-05 · **Status:** implemented (issues #84–#88).
+- **Note on numbering:** D-075–D-083 are used by the open PR #90 (other issue fixes),
+  so this record takes the next free number.
+- **Problem:** the re-review of PR #67 left five non-blocking items. (#84) Host test
+  cases that expect the kernel to refuse a network or module change were skipped only
+  for uid 0, but a non-root user can hold `CAP_NET_ADMIN` or `CAP_SYS_MODULE`, and
+  then the cases would change the host (AGENTS.md §7). (#85) The resolver refused a
+  `resolv.conf` not owned by root or the caller (D-074), which fails every lookup on
+  distributions where `/etc/resolv.conf` is a symlink to a resolver service's file;
+  SPAM is meant to run there (SPAM.md §1). (#86) `slopnet` created
+  `/etc/resolv.conf.slopnet` with `fopen`, so its mode came from the umask until a
+  later `chmod`, and renamed it without `fsync`. (#87, #88) `slopresolv.h` did not say
+  that the socket from `slop_tcp_connect` has no I/O time limit, and had an overlong
+  comment line.
+- **Checked first (#85):** systemd-resolved 262.2, started in a throwaway container
+  of the dev image, wrote `/run/systemd/resolve/stub-resolv.conf` and `resolv.conf`
+  as `systemd-resolve:systemd-resolve` (uid 973 there), mode 0644. The claim in the
+  issue holds.
+- **Choices:**
+  - **Owner rule (supersedes that part of D-074).** Options: (1) accept any owner
+    everywhere, (2) keep the rule and document it, (3) accept any owner only for
+    the system's own files. Chosen: (3). `/etc/hosts` and `/etc/resolv.conf`, used
+    when the caller gives no path (`NULL`), may have any owner: only root can put a
+    file or a symlink there, so root chose the file and its owner. A file the caller
+    names (`hosts_path`, `resolv_path`, `slopnet lookup -c/-H`, `check -c`) must
+    still be owned by root or the effective user, because there nobody vouches for
+    the path; `/tmp/x` could be another user's file. Both kinds are still refused
+    when group or others can write them, and keep the type and size checks.
+    `slopnet check` without `-c` now passes `NULL` instead of the path's text. (1)
+    would have dropped a check that protects root from a planted file; (2) leaves
+    SPAM unusable on those distributions.
+  - **resolv.conf writer.** `slopnet/resolvfile.c` builds the text in a buffer,
+    creates `PATH.slopnet` with `open(O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC |
+    O_NOFOLLOW, 0644)`, sets the mode with `fchmod` (so a stricter umask does not
+    hide the file from ordinary users), writes, `fsync`s, closes and renames. The
+    file is never writable by group or others, not even before the rename. The
+    directory is not synced: after a crash the old or the new file is there, both
+    whole. The path is a parameter only so that the host suite can run the writer
+    on a scratch file; `slopnet` always passes `/etc/resolv.conf`.
+  - **Host test guard.** `scripts/tests/hostcaps.py` decides whether a
+    "refused without privilege" case may run: not as root, and only if the needed
+    capability's bit is clear in both `CapEff` and `CapAmb` of `/proc/self/status`
+    (the ambient set is what a non-root child keeps across `exec`, which is how the
+    tested binaries start). A missing, repeated or malformed field counts as held,
+    and the shell suite treats any failure of the guard as "skip": an unknown state
+    never runs a case that could change the host. `slopnet-test` asks for
+    `net_admin`, `slopbox-test`'s `insmod` case for `sys_module`; a skipped case
+    writes a SKIP line. `make hostcaps-test` tests the guard with made-up status
+    texts.
+  - **Documentation.** `slopresolv.h` and SLOPNET.md say that `timeout_ms` bounds
+    the connect only and how a caller bounds its reads and writes (`poll` plus
+    `MSG_DONTWAIT`, or `SO_RCVTIMEO`/`SO_SNDTIMEO`); the overlong line is rewrapped.
+- **Why:** the smallest changes that close each item without giving up a check that
+  still protects something.
+- **Consequences:** a caller that passes the text `/etc/resolv.conf` as a path gets
+  the stricter rule; pass `NULL` for the system's file. sloplibc has no `struct
+  timeval` yet, so a C caller of `SO_RCVTIMEO` declares the two `long` fields itself.
+  The window between creating and renaming the temporary file cannot be observed
+  from a QEMU guest script; the host suite covers it by killing the writer at its
+  first write (file-size limit 0) and checking the mode of the file it leaves.
