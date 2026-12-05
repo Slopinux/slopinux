@@ -1,17 +1,108 @@
 /*
  * Test-only service process for the slopinit QEMU suite. Modes are selected by argv[1]:
- * hello, oneshot, flaky, sleeper, stubborn, orphan, chatter, flood, hang and follow.
+ * hello, oneshot, flaky, sleeper, stubborn, orphan, chatter, flood, hang, follow,
+ * user (report the identity PID 1 gave the process), notify-ok, notify-slow,
+ * notify-none, notify-spoof and fail-after.
  */
 
+#include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
 static void say(const char *text)
 {
     (void)write(1, text, strlen(text));
+}
+
+static void append(char *line, size_t cap, size_t *used, const char *text)
+{
+    size_t length = strlen(text);
+
+    if (*used + length >= cap)
+        return;
+    memcpy(line + *used, text, length);
+    *used += length;
+    line[*used] = '\0';
+}
+
+static void append_uint(char *line, size_t cap, size_t *used, unsigned int value)
+{
+    char number[16];
+    int n = snprintf(number, sizeof number, "%u", value);
+
+    if (n > 0)
+        append(line, cap, used, number);
+}
+
+static void append_variable(char *line, size_t cap, size_t *used,
+                            const char *name)
+{
+    const char *value = getenv(name);
+
+    append(line, cap, used, " ");
+    append(line, cap, used, name);
+    append(line, cap, used, "=");
+    append(line, cap, used, value != NULL ? value : "unset");
+}
+
+/* Report the identity PID 1 gave this service and whether root is still reachable. */
+static void report_identity(void)
+{
+    char line[1024];
+    size_t used = 0;
+    gid_t groups[32];
+    int count;
+    int i;
+    int fd;
+
+    line[0] = '\0';
+    append(line, sizeof line, &used, "user: uid=");
+    append_uint(line, sizeof line, &used, (unsigned int)getuid());
+    append(line, sizeof line, &used, " euid=");
+    append_uint(line, sizeof line, &used, (unsigned int)geteuid());
+    append(line, sizeof line, &used, " gid=");
+    append_uint(line, sizeof line, &used, (unsigned int)getgid());
+    append(line, sizeof line, &used, " egid=");
+    append_uint(line, sizeof line, &used, (unsigned int)getegid());
+    append(line, sizeof line, &used, " groups=");
+    count = getgroups((int)(sizeof groups / sizeof groups[0]), groups);
+    if (count < 0)
+        count = 0;
+    for (i = 0; i < count; i++) {
+        if (i != 0)
+            append(line, sizeof line, &used, ",");
+        append_uint(line, sizeof line, &used, (unsigned int)groups[i]);
+    }
+    append_variable(line, sizeof line, &used, "HOME");
+    append_variable(line, sizeof line, &used, "USER");
+    append_variable(line, sizeof line, &used, "LOGNAME");
+    append_variable(line, sizeof line, &used, "SHELL");
+
+    fd = open("/etc/slop/root-only", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        (void)close(fd);
+        append(line, sizeof line, &used, " rootfile=read");
+    } else {
+        append(line, sizeof line, &used, " rootfile=denied");
+    }
+    if (setuid(0) == 0)
+        append(line, sizeof line, &used, " root=regained");
+    else
+        append(line, sizeof line, &used, " root=denied");
+    if (setgid(0) == 0)
+        append(line, sizeof line, &used, " group=regained");
+    else
+        append(line, sizeof line, &used, " group=denied");
+    append(line, sizeof line, &used, "\n");
+    (void)write(1, line, used);
 }
 
 static void sleep_seconds(unsigned int seconds)
@@ -24,10 +115,66 @@ static void sleep_seconds(unsigned int seconds)
         ;
 }
 
+static void sleep_milliseconds(unsigned int milliseconds)
+{
+    struct timespec req;
+
+    req.tv_sec = (time_t)(milliseconds / 1000U);
+    req.tv_nsec = (long)(milliseconds % 1000U) * 1000000L;
+    while (nanosleep(&req, &req) != 0 && errno == EINTR)
+        ;
+}
+
+static unsigned int parse_seconds(const char *text)
+{
+    unsigned int value = 0;
+
+    while (*text >= '0' && *text <= '9') {
+        value = value * 10U + (unsigned int)(*text - '0');
+        text++;
+    }
+    return value;
+}
+
+static int send_ready(const char *path)
+{
+    struct sockaddr_un addr;
+    socklen_t len;
+    int fd;
+
+    if (path == NULL || path[0] == '\0')
+        return -1;
+    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return -1;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof addr.sun_path) {
+        (void)close(fd);
+        return -1;
+    }
+    (void)strcpy(addr.sun_path, path);
+    len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + strlen(path) + 1);
+    if (connect(fd, (struct sockaddr *)&addr, len) != 0) {
+        (void)close(fd);
+        return -1;
+    }
+    if (write(fd, "READY=1\n", 8) != 8) {
+        (void)close(fd);
+        return -1;
+    }
+    (void)close(fd);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
 
+    if (strcmp(mode, "user") == 0) {
+        report_identity();
+        return 0;
+    }
     if (strcmp(mode, "hello") == 0) {
         say("hello: service output\n");
         return 0;
@@ -100,6 +247,48 @@ int main(int argc, char **argv)
         }
         say("orphan: parent exiting\n");
         return 0;
+    }
+    if (strcmp(mode, "notify-ok") == 0) {
+        say("notify-ok: starting\n");
+        if (send_ready(getenv("NOTIFY_SOCKET")) == 0)
+            say("notify-ok: ready sent\n");
+        else
+            say("notify-ok: ready failed\n");
+        for (;;)
+            sleep_seconds(3600);
+    }
+    if (strcmp(mode, "notify-slow") == 0) {
+        say("notify-slow: starting\n");
+        sleep_milliseconds(2000);
+        if (send_ready(getenv("NOTIFY_SOCKET")) == 0)
+            say("notify-slow: ready sent\n");
+        else
+            say("notify-slow: ready failed\n");
+        for (;;)
+            sleep_seconds(3600);
+    }
+    if (strcmp(mode, "notify-none") == 0) {
+        say("notify-none: waiting\n");
+        for (;;)
+            sleep_seconds(3600);
+    }
+    if (strcmp(mode, "notify-spoof") == 0) {
+        const char *path = argc > 2 ? argv[2] : NULL;
+
+        sleep_milliseconds(500);
+        if (send_ready(path) == 0)
+            say("notify-spoof: sent\n");
+        else
+            say("notify-spoof: failed\n");
+        return 0;
+    }
+    if (strcmp(mode, "fail-after") == 0) {
+        unsigned int seconds = argc > 2 ? parse_seconds(argv[2]) : 1;
+
+        say("fail-after: running\n");
+        sleep_seconds(seconds);
+        say("fail-after: failing\n");
+        return 1;
     }
     say("test-service: unknown mode\n");
     return 2;

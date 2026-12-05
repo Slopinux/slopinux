@@ -14,9 +14,6 @@ slop_u64 slop_realtime_ns(void);
 /* Write the whole buffer, retrying short writes and EINTR. Returns 0 or -1. */
 int slop_write_all(int fd, const void *buf, size_t len);
 
-/* Read a regular file into buf (NUL-terminated); returns the length or -1. */
-long slop_read_file(const char *path, char *buf, size_t cap);
-
 /* Parse unsigned decimal digits; returns 0 on success, -1 on empty/overflow. */
 int slop_parse_uint(const char *text, unsigned int *value);
 

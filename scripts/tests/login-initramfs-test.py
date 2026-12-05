@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Inspect the Stage 6 #5b console-login initramfs: accounts, units and passwd mode."""
+
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+MKCPIO = ROOT / "scripts" / "mkcpio.py"
+BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
+WORK = BUILD / "test" / "login-initramfs"
+failures = 0
+checks = 0
+
+
+def check(name, condition, detail=""):
+    global failures, checks
+    checks += 1
+    if condition:
+        print(f"login-initramfs-test: PASS: {name}")
+    else:
+        failures += 1
+        print(f"login-initramfs-test: FAIL: {name}{': ' + detail if detail else ''}",
+              file=sys.stderr)
+
+
+def list_archive(archive):
+    result = subprocess.run([sys.executable, str(MKCPIO), "--list", str(archive)],
+                            capture_output=True, cwd=ROOT)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.decode(errors="replace"))
+    entries = {}
+    for line in result.stdout.decode().splitlines():
+        fields = line.split("\t")
+        if len(fields) != 9:
+            raise RuntimeError(f"bad list line: {line!r}")
+        entries[fields[0]] = {
+            "mode": fields[1],
+            "uid": fields[2],
+            "gid": fields[3],
+            "mtime": fields[4],
+            "size": fields[5],
+            "rdev_major": fields[6],
+            "rdev_minor": fields[7],
+            "target": fields[8],
+        }
+    return entries
+
+
+def main():
+    if len(sys.argv) != 4:
+        print("usage: login-initramfs-test.py ARCHIVE CONFIG_DIR OVERLAY_DIR",
+              file=sys.stderr)
+        return 2
+    archive = Path(sys.argv[1])
+    config = Path(sys.argv[2])
+    overlay = Path(sys.argv[3])
+    if not archive.is_file():
+        print(f"login-initramfs-test: FAIL: missing {archive}", file=sys.stderr)
+        return 1
+    entries = list_archive(archive)
+
+    expected = {
+        ".", "init", "bin", "dev", "etc", "home", "proc", "run", "sys", "tmp",
+        "bin/slopctl", "bin/sloplogd", "bin/sloplog", "bin/slopbox", "bin/slopsh",
+        "bin/getty", "bin/login", "bin/passwd",
+        "bin/slopinit-selftest", "bin/slopinit-test-service",
+        "bin/slopsh-smoke", "bin/slopsh-posix",
+        "etc/passwd", "etc/group", "etc/shadow", "dev/console",
+        "etc/slop", "etc/slop/services", "etc/slop/root-only",
+        "etc/slop/sloplog.conf",
+        "etc/slop/services/available", "etc/slop/services/enabled",
+    }
+    commands = {
+        "cat", "chmod", "chown", "cp", "date", "df", "dmesg", "echo", "env",
+        "find", "grep", "head", "id", "kill", "ln", "ls", "mkdir", "mount",
+        "mv", "printf", "ps", "pwd", "readlink", "rm", "rmdir", "sort", "stat",
+        "tail", "touch", "umount", "uname", "wc", "whoami",
+    }
+    expected.update(f"bin/{command}" for command in commands)
+    for path in (config / "available").glob("*.conf"):
+        expected.add(f"etc/slop/services/available/{path.name}")
+    for path in (config / "enabled").iterdir():
+        if path.name.endswith(".conf"):
+            expected.add(f"etc/slop/services/enabled/{path.name}")
+    for path in overlay.rglob("*"):
+        if path.is_file():
+            expected.add(str(path.relative_to(overlay)))
+        elif path.is_dir() and path != overlay:
+            expected.add(str(path.relative_to(overlay)))
+
+    check("archive has no unexpected entries", set(entries) <= expected,
+          str(sorted(set(entries) - expected)))
+    check("archive has every expected entry", expected <= set(entries),
+          str(sorted(expected - set(entries))))
+
+    check("init is executable", entries.get("init", {}).get("mode") == "100755")
+    for name in ("bin/getty", "bin/login"):
+        check(f"{name} is executable", entries.get(name, {}).get("mode") == "100755")
+    check("bin/passwd is setuid root mode 4755",
+          entries.get("bin/passwd", {}).get("mode") == "104755",
+          str(entries.get("bin/passwd")))
+    check("etc/shadow is mode 0600",
+          entries.get("etc/shadow", {}).get("mode") == "100600",
+          str(entries.get("etc/shadow")))
+    for name in ("etc/passwd", "etc/group"):
+        check(f"{name} is mode 0644",
+              entries.get(name, {}).get("mode") == "100644",
+              str(entries.get(name)))
+    check("alice's home directory is present",
+          entries.get("home/alice", {}).get("mode") == "40755",
+          str(entries.get("home/alice")))
+    check("the test profile is not executable",
+          entries.get("home/alice/.profile", {}).get("mode") == "100644")
+    for command in commands:
+        name = f"bin/{command}"
+        check(f"{name} is a slopbox symlink",
+              entries.get(name, {}).get("mode") == "120777" and
+              entries.get(name, {}).get("target") == "slopbox")
+
+    console = entries.get("dev/console", {})
+    check("dev/console is a 5:1 character device",
+          console.get("mode") == "20600" and console.get("rdev_major") == "5" and
+          console.get("rdev_minor") == "1", str(console))
+    for path in (config / "enabled").iterdir():
+        if not path.name.endswith(".conf"):
+            continue
+        name = f"etc/slop/services/enabled/{path.name}"
+        check(f"{name} is a symlink", entries.get(name, {}).get("mode") == "120777")
+        check(f"{name} target", entries.get(name, {}).get("target") ==
+              f"../available/{path.name}", str(entries.get(name)))
+    check("all entries have uid/gid 0",
+          all(e["uid"] == "0" and e["gid"] == "0" for e in entries.values()))
+    check("all entries have a fixed mtime",
+          all(e["mtime"] == "0" for e in entries.values()))
+
+    shutil.rmtree(WORK, ignore_errors=True)
+    WORK.mkdir(parents=True)
+    result = subprocess.run([sys.executable, str(MKCPIO), "--extract", str(archive),
+                             str(WORK)], capture_output=True, cwd=ROOT)
+    check("archive extracts", result.returncode == 0,
+          result.stderr.decode(errors="replace"))
+    if result.returncode == 0:
+        check("extracted /bin/passwd exists", (WORK / "bin/passwd").is_file())
+        check("extracted /etc/shadow exists", (WORK / "etc/shadow").is_file())
+        check("device node is not created on the host",
+              not os.path.lexists(WORK / "dev/console"))
+
+    reports = BUILD / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    report = reports / (
+        f"login-initramfs-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-"
+        f"{os.getpid()}.txt")
+    report.write_text(
+        "test: console-login initramfs contents\n"
+        f"when: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n"
+        f"checks: {checks}\n"
+        f"result: {'FAIL' if failures else 'PASS'}\n")
+    if failures:
+        print(f"login-initramfs-test: FAIL ({failures} of {checks} checks); "
+              f"report: {report}", file=sys.stderr)
+        return 1
+    print(f"login-initramfs-test: PASS ({checks} checks); report: {report}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"login-initramfs-test: FAIL: {exc}", file=sys.stderr)
+        sys.exit(1)

@@ -19,7 +19,7 @@ Every tool or component Slopinux uses, at build, test or run time.
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
 | Linux kernel | the host's Arch `linux-zen` via `/boot/vmlinuz-linux-zen` (7.3.6-zen1-2-zen on 2026-12-03); each QEMU report records the booted version | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-03 (D-010) |
-| Linux kernel modules `virtio_net`, `failover`, `net_failover` | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-053) | Network card driver in the Stage 9 network test images only | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
+| Linux kernel modules `virtio_net`, `failover`, `net_failover` | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-070) | Network card driver in the Stage 9 network test images only | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
 | Rust `core` / `compiler_builtins` | toolchain's | Language runtime for Rust components only (D-003) | yes, Rust components only | no |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
@@ -34,21 +34,22 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | Python 3 | 3.14.10 | Build/test scripts | yes | yes 2026-12-01 |
 | binutils (`ar`, `readelf`, `objdump`, `nm`) | 2.47 | Static archives and ELF audit | yes | yes 2026-12-01 |
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
-| GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
+| GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
 | GNU awk (`awk`) | 5.4.1 | QEMU serial-line checks and disk-test reports | yes | yes 2026-12-04 |
-| `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 root image (D-046, PR #44) | yes, from Stage 6 | yes 2026-12-04 |
-| `fakeroot` | 1.37.2 | `/dev/console` and root ownership in the disk image without root (D-046, PR #44) | yes, from Stage 6 | yes 2026-12-04 |
+| `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
+| `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
 | GNU grep | 3.12 | Test assertions | yes | yes 2026-12-01 |
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
+| GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
 | qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests | yes, from Stage 1 | yes 2026-12-01 |
 | rustc / cargo | 1.100.1 (`/usr/bin`); a rustup toolchain 1.96.0 in `~/.cargo/bin` comes first in `PATH` (checked 2026-12-03) | Rust components | only once a Rust component exists; pin the toolchain then | yes 2026-12-01 |
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
 
-### Stage 9 build host: Docker on an arm64 Mac (D-052)
+### Stage 9 build host: Docker on an arm64 Mac (D-069)
 
 Stage 9 was built and tested on an arm64 Mac, not on the host above.
 
@@ -67,7 +68,7 @@ not on `main`.
 | qemu-system-x86_64 | 11.1.4 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
 | Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network images | yes 2026-12-05 |
-| kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of the network card modules (D-053) | for `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
+| kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of the network card modules (D-070) | for `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
 | QEMU user networking (slirp) and `virtio-net-pci` | built into qemu-system-x86_64 | Network for the QEMU network tests: guest 10.0.2.15, gateway 10.0.2.2 (the host's 127.0.0.1), DNS 10.0.2.3, built-in DHCP server; no internet needed | for the network tests | yes 2026-12-05 (QEMU 11.1.4) |
 | static host C runtime | `crt1.o`, `libgcc.a`, `libc.a` via `$(CC) -static -print-file-name=…` | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
 | host `/bin/sh` | POSIX shell interface | Build/test scripts; also Slopsh's Phase 1 compatibility reference on the host | yes | yes 2026-12-03 |

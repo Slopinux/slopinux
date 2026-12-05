@@ -11,7 +11,7 @@
 #                        root, in order (modes: 0755 for executable files, 0644 for
 #                        the rest, 0755 directories)
 #   SLOPINIT_KMODS       a directory from scripts/kernel-module.py: its *.ko files and
-#                        load-order go to /lib/modules (D-053)
+#                        load-order go to /lib/modules (D-070)
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -46,7 +46,8 @@ case "$rootfs_abs" in
 esac
 rootfs=$rootfs_abs
 
-for file in slopinit slopctl sloplogd sloplog slopbox slopsh slopinit-selftest slopinit-test-service; do
+for file in slopinit slopctl sloplogd sloplog slopbox slopsh getty login passwd \
+            slopinit-selftest slopinit-test-service; do
     if [ ! -f "$bin/$file" ]; then
         echo "make-slopinit-initramfs: missing binary: $bin/$file" >&2
         exit 2
@@ -67,6 +68,14 @@ for file in $extra_bins; do
 done
 overlays=${SLOPINIT_OVERLAY:-}
 for overlay in $overlays; do
+    overlay_abs=$(realpath -m "$overlay")
+    case "$overlay_abs" in
+        "$root"/?*) ;;
+        *)
+            echo "make-slopinit-initramfs: overlay must be inside $root: '$overlay'" >&2
+            exit 2
+            ;;
+    esac
     if [ ! -d "$overlay" ]; then
         echo "make-slopinit-initramfs: missing overlay directory: $overlay" >&2
         exit 2
@@ -90,7 +99,8 @@ mkdir -p "$rootfs/bin" "$rootfs/etc/slop/services" "$rootfs/proc" \
     "$rootfs/sys" "$rootfs/dev" "$rootfs/run" "$rootfs/tmp"
 cp "$bin/slopinit" "$rootfs/init"
 # SLOPINIT_NO_SLOPLOGD=1 builds the fallback-test image without the daemon binary.
-for file in slopctl sloplogd sloplog slopbox slopsh slopinit-selftest slopinit-test-service; do
+for file in slopctl sloplogd sloplog slopbox slopsh getty login passwd \
+            slopinit-selftest slopinit-test-service; do
     if [ "${SLOPINIT_NO_SLOPLOGD:-0}" = 1 ] && [ "$file" = sloplogd ]; then
         continue
     fi
@@ -105,6 +115,15 @@ for command in cat chmod chown cp date df dmesg echo env find grep head id kill 
     ln -s slopbox "$rootfs/bin/$command"
 done
 cp -a "$config/available" "$config/enabled" "$rootfs/etc/slop/services/"
+# Stage 6 #4 identity fixtures: a root entry and an unprivileged test account with
+# supplementary groups, plus a file only root may read.
+cp tests/slopinit/passwd tests/slopinit/group "$rootfs/etc/"
+cp tests/slopinit/root-only "$rootfs/etc/slop/root-only"
+# Stage 6 #7 journal limits, shared with the Stage 6 #6 parser.
+cp "$root/config/slop/sloplog.conf" "$rootfs/etc/slop/sloplog.conf"
+# Optional overlays (space-separated directories inside the repository) supply extra
+# /etc files and home directories; later ones win. Only directories and
+# regular files are copied, with normalised modes; links and special files are refused.
 for overlay in $overlays; do
     # Directories first, then files; links and special files are not allowed.
     (cd "$overlay" && find . -type d) | while IFS= read -r dir; do
@@ -159,7 +178,19 @@ chmod 0755 "$rootfs" "$rootfs/bin" "$rootfs/etc" "$rootfs/etc/slop" \
     "$rootfs/run" "$rootfs/init"
 chmod 1777 "$rootfs/tmp"
 chmod 0755 "$rootfs/bin/"*
+# passwd is the only setuid-root binary (D-045, D-048).
+chmod 4755 "$rootfs/bin/passwd"
+if [ -e "$rootfs/etc/shadow" ]; then
+    chmod 0600 "$rootfs/etc/shadow"
+fi
+if [ -d "$rootfs/home" ]; then
+    find "$rootfs/home" -type d -exec chmod 0755 {} +
+    find "$rootfs/home" -type f -exec chmod 0644 {} +
+fi
 chmod 0644 "$rootfs/etc/slop/services/available/"*.conf
+chmod 0644 "$rootfs/etc/passwd" "$rootfs/etc/group"
+chmod 0600 "$rootfs/etc/slop/root-only"
+chmod 0644 "$rootfs/etc/slop/sloplog.conf"
 find "$rootfs" -exec touch -h -d "@${SOURCE_DATE_EPOCH:-0}" {} +
 
 $python "$root/scripts/mkcpio.py" "$rootfs" "$work" \

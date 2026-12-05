@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Stage 6 #9: two-boot integration test on the real ext4 root image.
+
+Boot 1 logs in as root, creates the second user and a journal record, then powers off.
+Boot 2 requires a login (no root shell at the prompt), logs in as the created user and
+as the baked-in user, checks passwd-backed id/whoami, a service running as a user, and
+the boot-1 journal record through sloplog, then powers off.
+"""
+
+import hashlib
+import os
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
+if not BUILD.is_absolute():
+    BUILD = ROOT / BUILD
+KERNEL = os.environ.get("KERNEL", "")
+IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img"))
+if not IMAGE.is_absolute():
+    IMAGE = ROOT / IMAGE
+TIMEOUT = float(os.environ.get("TIMEOUT", "180"))
+# The UBSan trap build is much slower at the PBKDF2 work on login, success or failure.
+FAILED_LOGIN_TIMEOUT = float(os.environ.get("FAILED_LOGIN_TIMEOUT", "15"))
+LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT", "30"))
+LABEL = os.environ.get("LABEL", "Stage 6 #9 two-boot system integration")
+STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
+REPORT = BUILD / "reports" / f"stage6-system-{STAMP}.txt"
+RUN_IMAGE = BUILD / f"stage6-system-{STAMP}.img"
+
+LOGIN_PROMPT = b"login (ttyS0): "
+SHELL_PROMPT = b"slopsh$ "
+MARKER = b"boot1-persistence-marker"
+
+checks = 0
+failures = 0
+
+
+def check(name, condition):
+    global checks, failures
+    checks += 1
+    if condition:
+        print(f"stage6-system-test: PASS: {name}")
+    else:
+        failures += 1
+        print(f"stage6-system-test: FAIL: {name}", file=sys.stderr)
+
+
+class Console:
+    """Serial console with a deadline; everything read is kept for the report."""
+
+    def __init__(self, process, deadline):
+        self.process = process
+        self.deadline = deadline
+        self.output = b""
+        self.seen = 0
+
+    def read(self, seconds):
+        end = min(time.monotonic() + seconds, self.deadline)
+        while time.monotonic() < end:
+            ready, _, _ = select.select([self.process.stdout], [], [],
+                                        max(0.0, end - time.monotonic()))
+            if not ready:
+                break
+            chunk = os.read(self.process.stdout.fileno(), 4096)
+            if not chunk:
+                return False
+            self.output += chunk
+        return True
+
+    def wait_for(self, needle, seconds=30.0):
+        end = min(time.monotonic() + seconds, self.deadline)
+        open_console = True
+        while True:
+            index = self.output.find(needle, self.seen)
+            if index >= 0:
+                self.seen = index + len(needle)
+                return True
+            remaining = end - time.monotonic()
+            if not open_console or remaining <= 0:
+                return False
+            open_console = self.read(min(0.2, remaining))
+
+    def wait_for_any(self, needles, seconds=30.0):
+        end = min(time.monotonic() + seconds, self.deadline)
+        open_console = True
+        while True:
+            best = None
+            for needle in needles:
+                index = self.output.find(needle, self.seen)
+                if index >= 0 and (best is None or index < best[0]):
+                    best = (index, needle)
+            if best is not None:
+                self.seen = best[0] + len(best[1])
+                return best[1]
+            remaining = end - time.monotonic()
+            if not open_console or remaining <= 0:
+                return None
+            open_console = self.read(min(0.2, remaining))
+
+    def type(self, text):
+        self.process.stdin.write(text)
+        self.process.stdin.flush()
+
+
+def start_qemu(image, log_path, boot):
+    log = open(log_path, "wb")
+    process = subprocess.Popen(
+        [
+            "qemu-system-x86_64",
+            "-kernel", KERNEL,
+            "-drive", f"file={image},format=raw,if=virtio,cache=writethrough",
+            "-nographic",
+            "-no-reboot",
+            "-m", "256",
+            "-append",
+            "root=/dev/vda rw rootfstype=ext4 rootwait init=/init "
+            "console=ttyS0 panic=1",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    return process, log, Console(process, time.monotonic() + TIMEOUT)
+
+
+def stop_qemu(process, log, console, expect_powerdown=True, label="boot"):
+    """Wait for a clean end; kill QEMU if it overruns the deadline."""
+    ok = True
+    if expect_powerdown:
+        if not console.wait_for(b"reboot: Power down", 60):
+            ok = False
+    try:
+        status = process.wait(timeout=max(1.0, console.deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        ok = False
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+        status = -1
+    log.write(console.output)
+    log.close()
+    check(f"{label} QEMU exits 0", status == 0)
+    check(f"{label} has no kernel panic", b"Kernel panic" not in console.output)
+    check(f"{label} has no panic/restart", b"reboot: Restarting system" not in console.output)
+    return ok
+
+
+def login(console, user, password, expect_prompt=True):
+    """Log in; return True on a shell prompt, False on a refused login."""
+    console.type(user + b"\n")
+    if not console.wait_for(b"Password: ", LOGIN_TIMEOUT):
+        return False
+    time.sleep(0.1)
+    console.type(password + b"\n")
+    found = console.wait_for_any([b"Login incorrect\r\n", SHELL_PROMPT], LOGIN_TIMEOUT)
+    if found == b"Login incorrect\r\n":
+        if expect_prompt:
+            console.wait_for(LOGIN_PROMPT, 15)
+        return False
+    return found == SHELL_PROMPT
+
+
+def run_command(console, command, expected, timeout=30):
+    console.type(command + b"\n")
+    return console.wait_for(expected, timeout)
+
+
+def boot_one(image, log_path):
+    process, log, console = start_qemu(image, log_path, 1)
+    check("boot 1 reaches the login prompt", console.wait_for(LOGIN_PROMPT, 90))
+    check("boot 1 does not give a shell before login",
+          SHELL_PROMPT not in console.output)
+
+    check("root can log in on boot 1", login(console, b"root", b"rootpw"))
+    if failures:
+        stop_qemu(process, log, console, False, "boot 1")
+        return False
+
+    check("the per-user service starts in boot 1",
+          run_command(console, b"/bin/slopctl status userdemo\n",
+                      b"state=running", 20))
+    check("the per-user service wrote an alice identity file",
+          run_command(console, b"cat /home/alice/userdemo-id\n",
+                      b"uid=1000(alice)", 15))
+
+    check("boot 1 creates user bob",
+          run_command(console, b"/bin/slopuser add bob\n", b"added bob", 30))
+    check("boot 1 sets bob's password through a pipe",
+          run_command(console,
+                      b"{ echo bobsecret; echo bobsecret; } | "
+                      b"/bin/slopuser passwd bob\n",
+                      b"password updated for bob", 30))
+    check("boot 1 writes the journal marker",
+          run_command(console,
+                      b"/bin/stage6-journal-record stage6boot "
+                      b"boot1-persistence-marker\n",
+                      b"recorded stage6boot: boot1-persistence-marker", 30))
+    check("the journal writer returns to the shell", console.wait_for(SHELL_PROMPT, 15))
+    console.type(b"/bin/slopctl poweroff\n")
+    ok = stop_qemu(process, log, console, True, "boot 1")
+    return ok
+
+
+def boot_two(image, log_path):
+    process, log, console = start_qemu(image, log_path, 2)
+    check("boot 2 reaches the login prompt", console.wait_for(LOGIN_PROMPT, 90))
+    check("boot 2 does not give a shell before login",
+          SHELL_PROMPT not in console.output)
+
+    # A command typed at the login prompt is a user name, not a root shell.
+    console.type(b"id\n")
+    check("boot 2 treats a command as a login name",
+          console.wait_for(b"Password: ", 15))
+    time.sleep(0.2)
+    console.type(b"wrong\n")
+    check("boot 2 refuses a command at the login prompt",
+          console.wait_for(b"Login incorrect\r\n", FAILED_LOGIN_TIMEOUT))
+    check("boot 2 returns to the login prompt",
+          console.wait_for(LOGIN_PROMPT, 15))
+
+    check("bob can log in with the boot-1 password",
+          login(console, b"bob", b"bobsecret"))
+    check("id resolves bob through /etc/passwd",
+          run_command(console, b"id\n", b"uid=1001(bob)", 15) and
+          console.wait_for(b"gid=1001(bob)", 15))
+    check("whoami prints bob", run_command(console, b"whoami\n", b"bob\r\n", 15))
+    check("the per-user service wrote its identity as alice",
+          run_command(console, b"cat /home/alice/userdemo-id\n",
+                      b"uid=1000(alice)", 15))
+    console.type(b"logout\n")
+    check("bob's logout returns to the login prompt",
+          console.wait_for(LOGIN_PROMPT, 15))
+
+    check("the baked-in second user can log in",
+          login(console, b"alice", b"secret"))
+    check("id resolves alice through /etc/passwd",
+          run_command(console, b"id\n", b"uid=1000(alice)", 15) and
+          console.wait_for(b"gid=1000(alice)", 15))
+    check("whoami prints alice", run_command(console, b"whoami\n", b"alice\r\n", 15))
+    console.type(b"logout\n")
+    check("alice's logout returns to the login prompt",
+          console.wait_for(LOGIN_PROMPT, 15))
+
+    check("root can log in on boot 2", login(console, b"root", b"rootpw"))
+    check("sloplog returns the boot-1 journal record",
+          run_command(console, b"/bin/sloplog -u stage6boot -n 10\n", MARKER, 20))
+    check("sloplog shows the per-user service identity",
+          run_command(console, b"/bin/sloplog -u userdemo -n 10\n",
+                      b"uid=1000(alice)", 20))
+    check("the boot-1 marker is the record, not boot-2 state",
+          b"boot1-persistence-marker" in console.output)
+    console.type(b"/bin/slopctl poweroff\n")
+    ok = stop_qemu(process, log, console, True, "boot 2")
+    return ok
+
+
+def main():
+    if not KERNEL or not Path(KERNEL).is_file():
+        check(f"kernel not found: '{KERNEL}' (set KERNEL=/path/to/bzImage)", False)
+        return 1
+    if not IMAGE.is_file():
+        check(f"root image not found: {IMAGE}", False)
+        return 1
+    if shutil.which("qemu-system-x86_64") is None:
+        check("qemu-system-x86_64 not found", False)
+        return 1
+
+    BUILD.mkdir(parents=True, exist_ok=True)
+    (BUILD / "logs").mkdir(parents=True, exist_ok=True)
+    (BUILD / "reports").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(IMAGE, RUN_IMAGE)
+    image_hash = hashlib.sha256(IMAGE.read_bytes()).hexdigest()
+
+    log1 = BUILD / "logs" / f"stage6-system-boot1-{STAMP}.log"
+    log2 = BUILD / "logs" / f"stage6-system-boot2-{STAMP}.log"
+    try:
+        boot1 = boot_one(RUN_IMAGE, log1)
+        boot2 = False
+        if boot1:
+            boot2 = boot_two(RUN_IMAGE, log2)
+        else:
+            check("boot 2 runs after a successful boot 1", False)
+        result = "PASS" if failures == 0 else "FAIL"
+    finally:
+        if RUN_IMAGE.exists():
+            RUN_IMAGE.unlink()
+
+    with REPORT.open("w") as report:
+        report.write(f"test: {LABEL}\n")
+        report.write(f"when: {STAMP}\n")
+        report.write(f"kernel: {KERNEL}\n")
+        report.write(f"image: {IMAGE}\n")
+        report.write(f"image sha256: {image_hash}\n")
+        report.write(f"timeout: {TIMEOUT}s per boot\n")
+        report.write(f"checks: {checks}\n")
+        report.write(f"failures: {failures}\n")
+        report.write(f"result: {result}\n")
+        report.write(f"log 1: {log1}\n")
+        report.write(f"log 2: {log2}\n")
+
+    if failures:
+        print(f"stage6-system-test: FAIL ({failures}/{checks}); report: {REPORT}",
+              file=sys.stderr)
+        return 1
+    print(f"stage6-system-test: PASS ({checks} checks); report: {REPORT}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

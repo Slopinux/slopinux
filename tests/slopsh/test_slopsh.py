@@ -468,6 +468,13 @@ printf '<%s>' "${alias}" """)
         self.command('""', status=127, diagnostic=b"empty command name")
         self.command(":", output=b"")
 
+    def test_logout_builtin(self):
+        self.command("logout 17", status=17)
+        self.command("printf before; logout 7; printf after", status=7,
+                     output=b"before")
+        self.command("logout 256", status=2, diagnostic=b"usage: logout")
+        self.command("logout bad", status=2, diagnostic=b"usage: logout")
+
     def test_invalid_exit_stops_noninteractive_input(self):
         for invalid in ("300", "bad", "1 2", "''"):
             with self.subTest(invalid=invalid):

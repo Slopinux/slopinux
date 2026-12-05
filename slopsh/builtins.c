@@ -77,7 +77,8 @@ static int shell_exit(struct sh_state *shell, char **argv)
 {
     long status = sh_operand(argv, shell->status, 0, 255);
     if (status < 0) {
-        (void)fputs("slopsh: usage: exit [0..255]\n", stderr);
+        (void)fprintf(stderr, "slopsh: usage: %s [0..255]\n",
+                      argv[0] != NULL ? argv[0] : "exit");
         if (!shell->interactive)
             shell->exiting = 1;
         return 2;
@@ -179,6 +180,7 @@ static const struct {
 } builtins[] = {
     {":", SH_SPECIAL_BUILTIN}, {"break", SH_SPECIAL_BUILTIN},
     {"continue", SH_SPECIAL_BUILTIN}, {"exit", SH_SPECIAL_BUILTIN},
+    {"logout", SH_SPECIAL_BUILTIN},
     {"export", SH_SPECIAL_BUILTIN}, {"return", SH_SPECIAL_BUILTIN},
     {"unset", SH_SPECIAL_BUILTIN}, {"trap", SH_SPECIAL_BUILTIN},
     {"readonly", SH_SPECIAL_BUILTIN}, {"exec", SH_SPECIAL_BUILTIN},
@@ -210,7 +212,7 @@ int sh_builtin(struct sh_state *shell, char **argv, int *status)
 
     if (strcmp(name, ":") == 0)
         *status = 0;
-    else if (strcmp(name, "exit") == 0)
+    else if (strcmp(name, "exit") == 0 || strcmp(name, "logout") == 0)
         *status = shell_exit(shell, argv);
     else if (strcmp(name, "export") == 0 || strcmp(name, "unset") == 0)
         *status = variables(shell, argv);

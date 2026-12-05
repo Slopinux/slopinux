@@ -1,0 +1,1308 @@
+/*
+ * Identity database writer for slopuser (Stage 6 #3).
+ *
+ * Reads /etc/passwd, /etc/group and /etc/shadow into bounded buffers, edits them and
+ * replaces each file atomically under an flock. The parser here is deliberately small:
+ * it splits the same colon-separated formats the libc parser accepts and writes every
+ * edited file with fixed modes (0644/0644/0600).
+ */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include "db.h"
+#include "slopcrypto.h"
+
+#define DB_MAX_FILE (1024UL * 1024UL)
+#define DB_LINE_MAX 4096
+#define DB_NAME_MAX 256
+#define DB_LOCK_NAME ".slopuser.lock"
+
+static int lock_fd = -1;
+
+static int valid_name(const char *name)
+{
+    size_t i;
+    size_t length = strlen(name);
+
+    if (length == 0 || length > DB_NAME_MAX || name[0] == '-' || name[0] == '.')
+        return 0;
+    for (i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)name[i];
+
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
+}
+
+static int parse_uint(const char *text, unsigned long max, unsigned long *value)
+{
+    unsigned long result = 0;
+
+    if (*text == '\0')
+        return -1;
+    for (; *text != '\0'; text++) {
+        unsigned long digit;
+
+        if (*text < '0' || *text > '9')
+            return -1;
+        digit = (unsigned long)(*text - '0');
+        if (result > (max - digit) / 10)
+            return -1;
+        result = result * 10 + digit;
+    }
+    *value = result;
+    return 0;
+}
+
+int db_etc_path(char *out, size_t size, const char *root, const char *name)
+{
+    int length = snprintf(out, size, "%s/%s", root, name);
+
+    return length >= 0 && (size_t)length < size ? 0 : -1;
+}
+
+static int grow(struct text_file *file, size_t extra)
+{
+    size_t needed = file->length + extra + 1;
+    size_t capacity;
+    char *grown;
+
+    if (needed > DB_MAX_FILE) {
+        errno = E2BIG;
+        return -1;
+    }
+    if (needed <= file->capacity)
+        return 0;
+    capacity = file->capacity == 0 ? 4096 : file->capacity * 2;
+    if (capacity < needed)
+        capacity = needed;
+    if (capacity > DB_MAX_FILE + 1)
+        capacity = DB_MAX_FILE + 1;
+    grown = realloc(file->data, capacity);
+    if (grown == NULL)
+        return -1;
+    file->data = grown;
+    file->capacity = capacity;
+    return 0;
+}
+
+/* Reject embedded NUL bytes and lines longer than the D-047 limit. */
+static int validate_lines(const struct text_file *file)
+{
+    size_t position = 0;
+
+    if (file->length == 0)
+        return 0;
+    if (memchr(file->data, '\0', file->length) != NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    while (position < file->length) {
+        const char *start = file->data + position;
+        const char *newline = memchr(start, '\n', file->length - position);
+        size_t length = newline == NULL ? file->length - position
+                                        : (size_t)(newline - start);
+
+        if (length > DB_LINE_MAX) {
+            errno = EOVERFLOW;
+            return -1;
+        }
+        if (newline == NULL)
+            break;
+        position = (size_t)(newline - file->data) + 1;
+    }
+    return 0;
+}
+
+int db_read(const char *path, struct text_file *file)
+{
+    int fd;
+
+    file->data = NULL;
+    file->length = 0;
+    file->capacity = 0;
+    file->mode = 0;
+    file->exists = 0;
+    fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT)
+            return 0;
+        return -1;
+    }
+    {
+        struct stat st;
+
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+            errno = EINVAL;
+            close(fd);
+            return -1;
+        }
+#if !defined(SLOPUSER_TEST) && !defined(SLOPPASSWD_TEST)
+        if (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
+            st.st_nlink != 1) {
+            errno = EPERM;
+            close(fd);
+            return -1;
+        }
+#endif
+        file->exists = 1;
+        file->mode = st.st_mode & 07777;
+    }
+    for (;;) {
+        ssize_t got;
+
+        if (grow(file, 4096) != 0)
+            goto fail;
+        got = read(fd, file->data + file->length,
+                   file->capacity - file->length - 1);
+        if (got < 0) {
+            if (errno == EINTR)
+                continue;
+            goto fail;
+        }
+        if (got == 0)
+            break;
+        file->length += (size_t)got;
+        if (file->length > DB_MAX_FILE) {
+            errno = E2BIG;
+            goto fail;
+        }
+    }
+    if (close(fd) != 0) {
+        fd = -1;
+        goto fail;
+    }
+    fd = -1;
+    file->data[file->length] = '\0';
+    if (validate_lines(file) != 0)
+        goto fail;
+    return 0;
+
+fail:
+    if (fd >= 0)
+        (void)close(fd);
+    free(file->data);
+    file->data = NULL;
+    file->length = 0;
+    file->capacity = 0;
+    file->mode = 0;
+    file->exists = 0;
+    return -1;
+}
+
+static int write_all(int fd, const char *data, size_t length)
+{
+    size_t done = 0;
+
+    while (done < length) {
+        ssize_t written = write(fd, data + done, length - done);
+
+        if (written <= 0)
+            return -1;
+        done += (size_t)written;
+    }
+    return 0;
+}
+
+int db_write_atomic(const char *path, const char *data, size_t length, mode_t mode)
+{
+    char temporary[4096];
+    char directory[4096];
+    const char *slash;
+    int fd;
+    int dirfd;
+    int length_check;
+    uid_t owner;
+    gid_t group;
+    struct stat source_stat;
+    int source_fd;
+
+#ifdef SLOPUSER_TEST
+    /*
+     * Fault injection for the host suite only: fail the Nth write of this process with
+     * ENOSPC. It fails once, so the rollback writes that follow a simulated write
+     * error still reach the filesystem.
+     */
+    {
+        static int injection_writes;
+        static int injection_fail_at = -1;
+
+        if (injection_fail_at < 0) {
+            const char *value = getenv("SLOPUSER_TEST_FAIL_WRITE");
+            unsigned long number;
+
+            injection_fail_at = 0;
+            if (value != NULL && parse_uint(value, 99, &number) == 0 && number > 0)
+                injection_fail_at = (int)number;
+        }
+        if (injection_fail_at > 0) {
+            injection_writes++;
+            if (injection_writes == injection_fail_at) {
+                injection_fail_at = 0;
+                errno = ENOSPC;
+                return -1;
+            }
+        }
+    }
+#endif
+
+    {
+        unsigned char random[8];
+        char suffix[17];
+        static const char digits[] = "0123456789abcdef";
+        size_t i;
+
+        if (slop_getrandom(random, sizeof random) != 0)
+            return -1;
+        for (i = 0; i < sizeof random; i++) {
+            suffix[2 * i] = digits[random[i] >> 4];
+            suffix[2 * i + 1] = digits[random[i] & 15];
+        }
+        suffix[16] = '\0';
+        length_check = snprintf(temporary, sizeof temporary, "%s.tmp.%ld.%s", path,
+                                (long)getpid(), suffix);
+    }
+    if (length_check < 0 || (size_t)length_check >= sizeof temporary)
+        return -1;
+    /* Read the owner/group from an O_NOFOLLOW descriptor of the existing file. Only
+     * ENOENT means a genuinely new database. */
+    source_fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (source_fd >= 0) {
+        if (fstat(source_fd, &source_stat) != 0 ||
+            !S_ISREG(source_stat.st_mode)) {
+            (void)close(source_fd);
+            errno = EINVAL;
+            return -1;
+        }
+#if !defined(SLOPUSER_TEST) && !defined(SLOPPASSWD_TEST)
+        if (source_stat.st_uid != 0 ||
+            (source_stat.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
+            source_stat.st_nlink != 1) {
+            (void)close(source_fd);
+            errno = EPERM;
+            return -1;
+        }
+#endif
+        owner = source_stat.st_uid;
+        group = source_stat.st_gid;
+        (void)close(source_fd);
+    } else if (errno == ENOENT) {
+        owner = geteuid();
+        group = getegid();
+    } else {
+        return -1;
+    }
+    {
+        mode_t old_mask = umask(0);
+
+        fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
+        (void)umask(old_mask);
+    }
+    if (fd < 0)
+        return -1;
+    if (fchown(fd, owner, group) != 0) {
+        int saved = errno;
+
+        (void)close(fd);
+        (void)unlink(temporary);
+        errno = saved;
+        return -1;
+    }
+    if (fchmod(fd, mode) != 0 || write_all(fd, data, length) != 0 ||
+        fsync(fd) != 0) {
+        int saved = errno;
+
+        (void)close(fd);
+        (void)unlink(temporary);
+        errno = saved;
+        return -1;
+    }
+    if (close(fd) != 0) {
+        int saved = errno;
+
+        (void)unlink(temporary);
+        errno = saved;
+        return -1;
+    }
+    if (rename(temporary, path) != 0) {
+        int saved = errno;
+
+        (void)unlink(temporary);
+        errno = saved;
+        return -1;
+    }
+
+    /* Flush the rename itself. */
+    strcpy(directory, path);
+    slash = strrchr(directory, '/');
+    if (slash == NULL) {
+        strcpy(directory, ".");
+    } else if (slash == directory) {
+        directory[1] = '\0';
+    } else {
+        directory[(size_t)(slash - directory)] = '\0';
+    }
+    dirfd = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dirfd >= 0) {
+        (void)fsync(dirfd);
+        (void)close(dirfd);
+    }
+    return 0;
+}
+
+static void file_free(struct text_file *file)
+{
+    free(file->data);
+    file->data = NULL;
+    file->length = 0;
+    file->capacity = 0;
+    file->mode = 0;
+    file->exists = 0;
+}
+
+static int file_clone(struct text_file *destination, const struct text_file *source)
+{
+    destination->data = NULL;
+    destination->length = source->length;
+    destination->capacity = 0;
+    destination->mode = source->mode;
+    destination->exists = source->exists;
+    if (source->length == 0)
+        return 0;
+    destination->data = malloc(source->length + 1);
+    if (destination->data == NULL) {
+        destination->length = 0;
+        destination->exists = 0;
+        return -1;
+    }
+    memcpy(destination->data, source->data, source->length + 1);
+    destination->capacity = source->length + 1;
+    return 0;
+}
+
+/*
+ * Best-effort rollback of a multi-file edit. The contents and original mode of a file
+ * that was already replaced are written back, or a file that did not exist is removed.
+ *
+ * Limits: a process kill or power loss between the replacements is not repaired, and a
+ * rollback write can itself fail (for example when the directory became read-only or
+ * the disk is full). The caller still reports the original write error; the database
+ * may then contain a subset of the requested change. This is the same window that any
+ * multiple-file account update has without a journal (D-051).
+ */
+static int restore_file(const char *path, const struct text_file *snapshot)
+{
+    if (!snapshot->exists) {
+        if (unlink(path) == 0 || errno == ENOENT)
+            return 0;
+        return -1;
+    }
+    return db_write_atomic(path, snapshot->data != NULL ? snapshot->data : "",
+                           snapshot->length, snapshot->mode);
+}
+
+static void rollback_three(const char *passwd_path,
+                           const struct text_file *passwd,
+                           const char *shadow_path,
+                           const struct text_file *shadow,
+                           const char *group_path,
+                           const struct text_file *group, int written)
+{
+    if (written >= 3)
+        (void)restore_file(group_path, group);
+    if (written >= 2)
+        (void)restore_file(shadow_path, shadow);
+    if (written >= 1)
+        (void)restore_file(passwd_path, passwd);
+}
+
+int db_lock(const char *root)
+{
+    char path[4096];
+
+    if (db_etc_path(path, sizeof path, root, DB_LOCK_NAME) != 0) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    lock_fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (lock_fd < 0)
+        return -1;
+    {
+        struct stat lock_stat;
+        if (fstat(lock_fd, &lock_stat) != 0 || !S_ISREG(lock_stat.st_mode) ||
+            lock_stat.st_nlink != 1 ||
+            fchmod(lock_fd, 0600) != 0
+#if !defined(SLOPUSER_TEST) && !defined(SLOPPASSWD_TEST)
+            || fchown(lock_fd, 0, 0) != 0
+#endif
+            ) {
+        int saved = errno;
+
+        (void)close(lock_fd);
+        lock_fd = -1;
+        errno = saved;
+        return -1;
+    }
+    }
+    if (flock(lock_fd, LOCK_EX) != 0) {
+        int saved = errno;
+
+        (void)close(lock_fd);
+        lock_fd = -1;
+        errno = saved;
+        return -1;
+    }
+    return 0;
+}
+
+void db_unlock(void)
+{
+    if (lock_fd >= 0) {
+        (void)flock(lock_fd, LOCK_UN);
+        (void)close(lock_fd);
+        lock_fd = -1;
+    }
+}
+
+/* Return a pointer to the line whose first field is `name`, and its length. */
+static char *find_line(struct text_file *file, const char *name, size_t *length)
+{
+    char *line = file->data;
+    size_t name_length = strlen(name);
+
+    while (line != NULL && *line != '\0') {
+        char *end = strchr(line, '\n');
+        size_t line_length = end == NULL ? strlen(line) : (size_t)(end - line);
+
+        if (line_length > name_length && line[name_length] == ':' &&
+            strncmp(line, name, name_length) == 0) {
+            *length = line_length;
+            return line;
+        }
+        if (end == NULL)
+            break;
+        line = end + 1;
+    }
+    errno = ENOENT;
+    return NULL;
+}
+
+static int field(const char *line, size_t length, unsigned int index,
+                 const char **start, size_t *field_length)
+{
+    size_t position = 0;
+    unsigned int current = 0;
+
+    while (position <= length) {
+        size_t end = position;
+
+        while (end < length && line[end] != ':')
+            end++;
+        if (current == index) {
+            *start = line + position;
+            *field_length = end - position;
+            return 0;
+        }
+        if (end == length)
+            break;
+        position = end + 1;
+        current++;
+    }
+    return -1;
+}
+
+static int field_is_uint(const char *line, size_t length, unsigned int index,
+                         unsigned long *value)
+{
+    const char *start;
+    size_t field_length;
+    char buffer[32];
+
+    if (field(line, length, index, &start, &field_length) != 0 ||
+        field_length == 0 || field_length >= sizeof buffer)
+        return -1;
+    memcpy(buffer, start, field_length);
+    buffer[field_length] = '\0';
+    return parse_uint(buffer, 4294967294UL, value);
+}
+
+static int id_in_file(struct text_file *file, unsigned int index, unsigned long id)
+{
+    char *line = file->data;
+
+    while (line != NULL && *line != '\0') {
+        char *end = strchr(line, '\n');
+        size_t length = end == NULL ? strlen(line) : (size_t)(end - line);
+        unsigned long value;
+
+        if (length > 0 && field_is_uint(line, length, index, &value) == 0 &&
+            value == id)
+            return 1;
+        if (end == NULL)
+            break;
+        line = end + 1;
+    }
+    return 0;
+}
+
+static int append_line(struct text_file *file, const char *line)
+{
+    size_t line_length = strlen(line);
+
+    if (grow(file, line_length + 1) != 0)
+        return -1;
+    if (file->length > 0 && file->data[file->length - 1] != '\n')
+        file->data[file->length++] = '\n';
+    memcpy(file->data + file->length, line, line_length);
+    file->length += line_length;
+    file->data[file->length] = '\0';
+    return 0;
+}
+
+static int replace_line(struct text_file *file, char *line, size_t old_length,
+                        const char *replacement)
+{
+    size_t new_length = strlen(replacement);
+    size_t offset = (size_t)(line - file->data);
+    size_t tail = file->length - offset - old_length;
+
+    if (new_length > old_length) {
+        if (grow(file, new_length - old_length) != 0)
+            return -1;
+    }
+    memmove(file->data + offset + new_length, file->data + offset + old_length, tail);
+    memcpy(file->data + offset, replacement, new_length);
+    file->length = file->length - old_length + new_length;
+    file->data[file->length] = '\0';
+    return 0;
+}
+
+static int remove_line(struct text_file *file, char *line, size_t length)
+{
+    size_t offset = (size_t)(line - file->data);
+    size_t remove = length;
+    size_t tail;
+
+    if (offset + length < file->length && file->data[offset + length] == '\n')
+        remove++;
+    tail = file->length - offset - remove;
+    memmove(file->data + offset, file->data + offset + remove, tail);
+    file->length -= remove;
+    file->data[file->length] = '\0';
+    return 0;
+}
+
+static int user_line(char *path, size_t path_size, const char *root)
+{
+    return db_etc_path(path, path_size, root, "passwd") == 0 ? 0 : -1;
+}
+
+static int shadow_line(char *path, size_t path_size, const char *root)
+{
+    return db_etc_path(path, path_size, root, "shadow") == 0 ? 0 : -1;
+}
+
+static int group_line(char *path, size_t path_size, const char *root)
+{
+    return db_etc_path(path, path_size, root, "group") == 0 ? 0 : -1;
+}
+
+int db_user_exists(const char *root, const char *name)
+{
+    struct text_file file;
+    char path[4096];
+    char *line;
+    size_t length;
+    int result;
+
+    if (!valid_name(name))
+        return 0;
+    if (user_line(path, sizeof path, root) != 0)
+        return 0;
+    if (db_read(path, &file) != 0)
+        return 0;
+    line = find_line(&file, name, &length);
+    result = line != NULL;
+    free(file.data);
+    return result;
+}
+
+int db_group_exists(const char *root, const char *name)
+{
+    struct text_file file;
+    char path[4096];
+    char *line;
+    size_t length;
+    int result;
+
+    if (!valid_name(name))
+        return 0;
+    if (group_line(path, sizeof path, root) != 0)
+        return 0;
+    if (db_read(path, &file) != 0)
+        return 0;
+    line = find_line(&file, name, &length);
+    result = line != NULL;
+    free(file.data);
+    return result;
+}
+
+int db_next_uid(const char *root, uid_t *value)
+{
+    struct text_file file;
+    char path[4096];
+    unsigned long maximum = 999;
+    char *line;
+
+    if (user_line(path, sizeof path, root) != 0)
+        return -1;
+    if (db_read(path, &file) != 0)
+        return -1;
+    for (line = file.data; line != NULL && *line != '\0'; ) {
+        char *end = strchr(line, '\n');
+        size_t line_length = end == NULL ? strlen(line) : (size_t)(end - line);
+        unsigned long id;
+
+        if (line_length > 0 && field_is_uint(line, line_length, 2, &id) == 0 &&
+            id > maximum && id >= 1000)
+            maximum = id;
+        if (end == NULL)
+            break;
+        line = end + 1;
+    }
+    free(file.data);
+    if (maximum >= 4294967294UL) {
+        errno = E2BIG;
+        return -1;
+    }
+    *value = (uid_t)(maximum + 1);
+    return 0;
+}
+
+int db_next_gid(const char *root, gid_t *value)
+{
+    struct text_file file;
+    char path[4096];
+    unsigned long maximum = 999;
+    char *line;
+
+    if (group_line(path, sizeof path, root) != 0)
+        return -1;
+    if (db_read(path, &file) != 0)
+        return -1;
+    for (line = file.data; line != NULL && *line != '\0'; ) {
+        char *end = strchr(line, '\n');
+        size_t line_length = end == NULL ? strlen(line) : (size_t)(end - line);
+        unsigned long id;
+
+        if (line_length > 0 && field_is_uint(line, line_length, 2, &id) == 0 &&
+            id > maximum && id >= 1000)
+            maximum = id;
+        if (end == NULL)
+            break;
+        line = end + 1;
+    }
+    free(file.data);
+    if (maximum >= 4294967294UL) {
+        errno = E2BIG;
+        return -1;
+    }
+    *value = (gid_t)(maximum + 1);
+    return 0;
+}
+
+int db_group_gid(const char *root, const char *name, gid_t *value)
+{
+    struct text_file file;
+    char path[4096];
+    char *line;
+    size_t length;
+    unsigned long id;
+
+    if (group_line(path, sizeof path, root) != 0)
+        return -1;
+    if (db_read(path, &file) != 0)
+        return -1;
+    line = find_line(&file, name, &length);
+    if (line == NULL || field_is_uint(line, length, 2, &id) != 0) {
+        free(file.data);
+        errno = ENOENT;
+        return -1;
+    }
+    *value = (gid_t)id;
+    free(file.data);
+    return 0;
+}
+
+int db_set_shadow(const char *root, const char *name, const char *hash)
+{
+    struct text_file file;
+    char path[4096];
+    char *line;
+    size_t length;
+    char replacement[1024];
+    const char *start;
+    size_t field_length;
+
+    if (!valid_name(name) || shadow_line(path, sizeof path, root) != 0)
+        return -1;
+    if (!db_user_exists(root, name)) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (db_read(path, &file) != 0)
+        return -1;
+    line = find_line(&file, name, &length);
+    if (line == NULL) {
+        if (snprintf(replacement, sizeof replacement, "%s:%s:19000:0:99999:7:::\n",
+                     name, hash) < 0)
+            goto fail;
+        if (append_line(&file, replacement) != 0)
+            goto fail;
+    } else {
+        size_t prefix;
+        size_t suffix;
+
+        if (field(line, length, 1, &start, &field_length) != 0) {
+            errno = EINVAL;
+            goto fail;
+        }
+        prefix = (size_t)(start - line);
+        suffix = prefix + field_length;
+        if (prefix + strlen(hash) + (length - suffix) + 1 > sizeof replacement) {
+            errno = E2BIG;
+            goto fail;
+        }
+        memcpy(replacement, line, prefix);
+        strcpy(replacement + prefix, hash);
+        memcpy(replacement + prefix + strlen(hash), line + suffix, length - suffix);
+        replacement[prefix + strlen(hash) + (length - suffix)] = '\0';
+        if (replace_line(&file, line, length, replacement) != 0)
+            goto fail;
+    }
+    if (db_write_atomic(path, file.data, file.length, 0600) != 0)
+        goto fail;
+    free(file.data);
+    return 0;
+
+fail:
+    free(file.data);
+    return -1;
+}
+
+int db_lock_user(const char *root, const char *name)
+{
+    struct text_file file;
+    char path[4096];
+    char *line;
+    size_t length;
+    const char *start;
+    size_t field_length;
+    char replacement[1024];
+
+    if (!valid_name(name) || shadow_line(path, sizeof path, root) != 0)
+        return -1;
+    if (!db_user_exists(root, name)) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (db_read(path, &file) != 0)
+        return -1;
+    line = find_line(&file, name, &length);
+    if (line == NULL) {
+        errno = ENOENT;
+        goto fail;
+    }
+    if (field(line, length, 1, &start, &field_length) != 0) {
+        errno = EINVAL;
+        goto fail;
+    }
+    if (field_length > 0 && (start[0] == '!' || start[0] == '*')) {
+        errno = EEXIST;
+        goto fail;
+    }
+    if (field_length + 2 > sizeof replacement) {
+        errno = E2BIG;
+        goto fail;
+    }
+    replacement[0] = '!';
+    memcpy(replacement + 1, start, field_length);
+    replacement[field_length + 1] = '\0';
+    /* Build the whole line with the prefixed hash. */
+    {
+        size_t prefix = (size_t)(start - line);
+        size_t suffix = prefix + field_length;
+        char rebuilt[4096];
+
+        if (length + 2 > sizeof rebuilt) {
+            errno = E2BIG;
+            goto fail;
+        }
+        memcpy(rebuilt, line, prefix);
+        memcpy(rebuilt + prefix, replacement, field_length + 1);
+        memcpy(rebuilt + prefix + field_length + 1, line + suffix, length - suffix);
+        rebuilt[prefix + field_length + 1 + (length - suffix)] = '\0';
+        if (replace_line(&file, line, length, rebuilt) != 0)
+            goto fail;
+    }
+    if (db_write_atomic(path, file.data, file.length, 0600) != 0)
+        goto fail;
+    free(file.data);
+    return 0;
+
+fail:
+    free(file.data);
+    return -1;
+}
+
+int db_unlock_user(const char *root, const char *name)
+{
+    struct text_file file;
+    char path[4096];
+    char *line;
+    size_t length;
+    const char *start;
+    size_t field_length;
+    char rebuilt[4096];
+
+    if (!valid_name(name) || shadow_line(path, sizeof path, root) != 0)
+        return -1;
+    if (!db_user_exists(root, name)) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (db_read(path, &file) != 0)
+        return -1;
+    line = find_line(&file, name, &length);
+    if (line == NULL) {
+        errno = ENOENT;
+        goto fail;
+    }
+    if (field(line, length, 1, &start, &field_length) != 0) {
+        errno = EINVAL;
+        goto fail;
+    }
+    {
+        size_t markers = 0;
+        size_t prefix;
+        size_t suffix;
+        size_t remaining;
+
+        while (markers < field_length &&
+               (start[markers] == '!' || start[markers] == '*'))
+            markers++;
+        if (markers == 0 || markers == field_length) {
+            errno = EINVAL;
+            goto fail;
+        }
+        prefix = (size_t)(start - line);
+        suffix = prefix + field_length;
+        remaining = field_length - markers;
+        if (length - markers >= sizeof rebuilt) {
+            errno = E2BIG;
+            goto fail;
+        }
+        memcpy(rebuilt, line, prefix);
+        memcpy(rebuilt + prefix, start + markers, remaining);
+        memcpy(rebuilt + prefix + remaining, line + suffix, length - suffix);
+        rebuilt[prefix + remaining + (length - suffix)] = '\0';
+        if (replace_line(&file, line, length, rebuilt) != 0)
+            goto fail;
+    }
+    if (db_write_atomic(path, file.data, file.length, 0600) != 0)
+        goto fail;
+    free(file.data);
+    return 0;
+
+fail:
+    free(file.data);
+    return -1;
+}
+
+int db_add_group(const char *root, const char *name, gid_t gid)
+{
+    struct text_file file;
+    char path[4096];
+    char line[1024];
+    char *old;
+    size_t length;
+
+    if (!valid_name(name) || group_line(path, sizeof path, root) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (gid == 0) {
+        errno = EEXIST;
+        return -1;
+    }
+    if (db_read(path, &file) != 0)
+        return -1;
+    old = find_line(&file, name, &length);
+    if (old != NULL || id_in_file(&file, 2, (unsigned long)gid)) {
+        errno = EEXIST;
+        goto fail;
+    }
+    if (snprintf(line, sizeof line, "%s:x:%lu:\n", name, (unsigned long)gid) < 0)
+        goto fail;
+    if (append_line(&file, line) != 0)
+        goto fail;
+    if (db_write_atomic(path, file.data, file.length, 0644) != 0)
+        goto fail;
+    free(file.data);
+    return 0;
+
+fail:
+    free(file.data);
+    return -1;
+}
+
+static int primary_gid_in_use(const char *root, unsigned long gid)
+{
+    struct text_file passwd;
+    char path[4096];
+    char *line;
+    int used = 0;
+
+    if (db_etc_path(path, sizeof path, root, "passwd") != 0) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    if (db_read(path, &passwd) != 0)
+        return -1;
+    for (line = passwd.data; line != NULL && *line != '\0'; ) {
+        char *end = strchr(line, '\n');
+        size_t length = end == NULL ? strlen(line) : (size_t)(end - line);
+        unsigned long value;
+
+        if (length > 0 && field_is_uint(line, length, 3, &value) == 0 &&
+            value == gid) {
+            used = 1;
+            break;
+        }
+        if (end == NULL)
+            break;
+        line = end + 1;
+    }
+    file_free(&passwd);
+    return used;
+}
+
+int db_del_group(const char *root, const char *name)
+{
+    struct text_file file;
+    char path[4096];
+    char *line;
+    size_t length;
+    unsigned long gid;
+    int used;
+
+    if (!valid_name(name) || group_line(path, sizeof path, root) != 0)
+        return -1;
+    if (strcmp(name, "root") == 0) {
+        errno = EPERM;
+        return -1;
+    }
+    if (db_read(path, &file) != 0)
+        return -1;
+    line = find_line(&file, name, &length);
+    if (line == NULL) {
+        errno = ENOENT;
+        goto fail;
+    }
+    if (field_is_uint(line, length, 2, &gid) != 0) {
+        errno = EINVAL;
+        goto fail;
+    }
+    if (gid == 0) {
+        errno = EPERM;
+        goto fail;
+    }
+    used = primary_gid_in_use(root, gid);
+    if (used < 0)
+        goto fail;
+    if (used) {
+        errno = EBUSY;
+        goto fail;
+    }
+    if (remove_line(&file, line, length) != 0)
+        goto fail;
+    if (db_write_atomic(path, file.data, file.length, 0644) != 0)
+        goto fail;
+    free(file.data);
+    return 0;
+
+fail:
+    free(file.data);
+    return -1;
+}
+
+static int remove_group_members(struct text_file *file, const char *user)
+{
+    size_t user_length = strlen(user);
+    char *line = file->data;
+
+    while (line != NULL && *line != '\0') {
+        char *end = strchr(line, '\n');
+        size_t length = end == NULL ? strlen(line) : (size_t)(end - line);
+        const char *members;
+        size_t members_length;
+        char kept[DB_LINE_MAX];
+        size_t kept_length = 0;
+        size_t position = 0;
+        char rebuilt[DB_LINE_MAX];
+        size_t prefix;
+        size_t suffix;
+        int changed = 0;
+
+        if (field(line, length, 3, &members, &members_length) != 0 ||
+            members_length == 0) {
+            if (end == NULL)
+                break;
+            line = end + 1;
+            continue;
+        }
+        while (position < members_length) {
+            size_t member_end = position;
+
+            while (member_end < members_length && members[member_end] != ',')
+                member_end++;
+            if (member_end - position != user_length ||
+                memcmp(members + position, user, user_length) != 0) {
+                if (kept_length > 0)
+                    kept[kept_length++] = ',';
+                if (kept_length + (member_end - position) >= sizeof kept)
+                    return -1;
+                memcpy(kept + kept_length, members + position, member_end - position);
+                kept_length += member_end - position;
+            } else {
+                changed = 1;
+            }
+            position = member_end + 1;
+        }
+        if (!changed) {
+            if (end == NULL)
+                break;
+            line = end + 1;
+            continue;
+        }
+        prefix = (size_t)(members - line);
+        suffix = prefix + members_length;
+        if (prefix + kept_length + (length - suffix) >= sizeof rebuilt)
+            return -1;
+        memcpy(rebuilt, line, prefix);
+        memcpy(rebuilt + prefix, kept, kept_length);
+        memcpy(rebuilt + prefix + kept_length, line + suffix, length - suffix);
+        rebuilt[prefix + kept_length + (length - suffix)] = '\0';
+        if (replace_line(file, line, length, rebuilt) != 0)
+            return -1;
+        line = file->data;
+    }
+    return 0;
+}
+
+int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
+                const char *gecos, const char *home, const char *shell)
+{
+    struct text_file passwd = {0};
+    struct text_file shadow = {0};
+    struct text_file group = {0};
+    struct text_file passwd_snapshot = {0};
+    struct text_file shadow_snapshot = {0};
+    struct text_file group_snapshot = {0};
+    char passwd_path[4096];
+    char shadow_path[4096];
+    char group_path[4096];
+    char line[4096];
+    char *old;
+    size_t length;
+    int have_group = 0;
+    int written = 0;
+    int result = -1;
+
+    if (!valid_name(name) || user_line(passwd_path, sizeof passwd_path, root) != 0 ||
+        shadow_line(shadow_path, sizeof shadow_path, root) != 0 ||
+        group_line(group_path, sizeof group_path, root) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (db_read(passwd_path, &passwd) != 0)
+        return -1;
+    if (db_read(shadow_path, &shadow) != 0)
+        goto fail;
+    if (db_read(group_path, &group) != 0)
+        goto fail;
+    if (file_clone(&passwd_snapshot, &passwd) != 0)
+        goto fail;
+    if (file_clone(&shadow_snapshot, &shadow) != 0)
+        goto fail;
+    if (file_clone(&group_snapshot, &group) != 0)
+        goto fail;
+
+    old = find_line(&passwd, name, &length);
+    if (old != NULL || uid == 0 || gid == 0 ||
+        id_in_file(&passwd, 2, (unsigned long)uid) ||
+        id_in_file(&passwd, 3, (unsigned long)gid)) {
+        errno = EEXIST;
+        goto fail;
+    }
+    old = find_line(&group, name, &length);
+    if (old != NULL) {
+        unsigned long existing_gid;
+
+        if (field_is_uint(old, length, 2, &existing_gid) != 0 ||
+            existing_gid != (unsigned long)gid) {
+            errno = EEXIST;
+            goto fail;
+        }
+        have_group = 1;
+    } else if (id_in_file(&group, 2, (unsigned long)gid)) {
+        /* The name would add a second group with an existing gid. */
+        errno = EEXIST;
+        goto fail;
+    }
+    if (snprintf(line, sizeof line, "%s:x:%lu:%lu:%s:%s:%s\n", name,
+                 (unsigned long)uid, (unsigned long)gid, gecos, home, shell) < 0)
+        goto fail;
+    if (append_line(&passwd, line) != 0)
+        goto fail;
+    if (snprintf(line, sizeof line, "%s:!:19000:0:99999:7:::\n", name) < 0)
+        goto fail;
+    if (append_line(&shadow, line) != 0)
+        goto fail;
+    if (!have_group) {
+        if (snprintf(line, sizeof line, "%s:x:%lu:\n", name,
+                     (unsigned long)gid) < 0)
+            goto fail;
+        if (append_line(&group, line) != 0)
+            goto fail;
+    }
+
+    if (db_write_atomic(passwd_path, passwd.data, passwd.length, 0644) != 0)
+        goto fail;
+    written = 1;
+    if (db_write_atomic(shadow_path, shadow.data, shadow.length, 0600) != 0)
+        goto fail;
+    written = 2;
+    if (db_write_atomic(group_path, group.data, group.length, 0644) != 0)
+        goto fail;
+    written = 3;
+
+#if !defined(SLOPUSER_TEST) && !defined(SLOPPASSWD_TEST)
+    {
+        struct stat st;
+
+        if (lstat(home, &st) != 0) {
+            if (errno != ENOENT || mkdir(home, 0755) != 0)
+                goto fail;
+        } else if (S_ISLNK(st.st_mode)) {
+            errno = ELOOP;
+            goto fail;
+        }
+        if (chown(home, uid, gid) != 0)
+            goto fail;
+    }
+#else
+    (void)mkdir(home, 0755);
+#endif
+    result = 0;
+
+fail:
+    if (result != 0 && written > 0) {
+        int saved = errno;
+
+        rollback_three(passwd_path, &passwd_snapshot, shadow_path,
+                       &shadow_snapshot, group_path, &group_snapshot, written);
+        errno = saved;
+    }
+    file_free(&group_snapshot);
+    file_free(&shadow_snapshot);
+    file_free(&passwd_snapshot);
+    file_free(&group);
+    file_free(&shadow);
+    file_free(&passwd);
+    return result;
+}
+
+int db_del_user(const char *root, const char *name)
+{
+    struct text_file passwd = {0};
+    struct text_file shadow = {0};
+    struct text_file group = {0};
+    struct text_file passwd_snapshot = {0};
+    struct text_file shadow_snapshot = {0};
+    struct text_file group_snapshot = {0};
+    char passwd_path[4096];
+    char shadow_path[4096];
+    char group_path[4096];
+    char *line;
+    size_t length;
+    int written = 0;
+    int result = -1;
+
+    if (!valid_name(name) || user_line(passwd_path, sizeof passwd_path, root) != 0 ||
+        shadow_line(shadow_path, sizeof shadow_path, root) != 0 ||
+        group_line(group_path, sizeof group_path, root) != 0)
+        return -1;
+    if (db_read(passwd_path, &passwd) != 0)
+        return -1;
+    if (db_read(shadow_path, &shadow) != 0)
+        goto fail;
+    if (db_read(group_path, &group) != 0)
+        goto fail;
+    if (file_clone(&passwd_snapshot, &passwd) != 0)
+        goto fail;
+    if (file_clone(&shadow_snapshot, &shadow) != 0)
+        goto fail;
+    if (file_clone(&group_snapshot, &group) != 0)
+        goto fail;
+
+    line = find_line(&passwd, name, &length);
+    if (line == NULL) {
+        errno = ENOENT;
+        goto fail;
+    }
+    if (remove_line(&passwd, line, length) != 0)
+        goto fail;
+    line = find_line(&shadow, name, &length);
+    if (line != NULL && remove_line(&shadow, line, length) != 0)
+        goto fail;
+    if (remove_group_members(&group, name) != 0)
+        goto fail;
+
+    if (db_write_atomic(passwd_path, passwd.data, passwd.length, 0644) != 0)
+        goto fail;
+    written = 1;
+    if (db_write_atomic(shadow_path, shadow.data, shadow.length, 0600) != 0)
+        goto fail;
+    written = 2;
+    if (db_write_atomic(group_path, group.data, group.length, 0644) != 0)
+        goto fail;
+    written = 3;
+    result = 0;
+
+fail:
+    if (result != 0 && written > 0) {
+        int saved = errno;
+
+        rollback_three(passwd_path, &passwd_snapshot, shadow_path,
+                       &shadow_snapshot, group_path, &group_snapshot, written);
+        errno = saved;
+    }
+    file_free(&group_snapshot);
+    file_free(&shadow_snapshot);
+    file_free(&passwd_snapshot);
+    file_free(&group);
+    file_free(&shadow);
+    file_free(&passwd);
+    return result;
+}

@@ -1,5 +1,5 @@
 /*
- * insmod FILE [PARAM...]: load a kernel module (D-053). The parameters are joined
+ * insmod FILE [PARAM...]: load a kernel module (D-070). The parameters are joined
  * with spaces into the kernel's parameter string. The file must be an uncompressed
  * module built for the running kernel; the kernel checks it.
  */

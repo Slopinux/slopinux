@@ -421,7 +421,7 @@ static void test_access(void)
 }
 
 /*
- * finit_module (D-053). Unprivileged, the kernel refuses before reading the file. As
+ * finit_module (D-070). Unprivileged, the kernel refuses before reading the file. As
  * /init in QEMU (root) only files that are not modules are offered, which the kernel
  * rejects; the slopnet QEMU suite loads a real driver through slopbox insmod.
  */

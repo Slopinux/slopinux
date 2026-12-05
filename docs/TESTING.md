@@ -34,13 +34,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` (D-017):
   `libc-test-ubsan`, `libc-test-ubsan-debug` and `malloc-debug-ubsan`. `ubsan-trap-run`
   proves the traps work: eight kinds of undefined behaviour, plus one overflow inside
-  sloplibc's `abs`, must each end with SIGILL. It also requires traps in both UBSan
-  libraries, a UBSan library in every UBSan binary's linker map, and no sanitizer runtime
-  symbol. Stage 3 adds `slopinit-test-run` (unit parser including `console = interactive`,
-dependency order),
+  sloplibc's `abs`, must each end with SIGILL. It also requires traps in every UBSan
+  library and every `build/bin/*-ubsan` binary, a UBSan library in every UBSan binary's
+  linker map, no plain sloplibc/slopcrypto in those maps, and no sanitizer runtime symbol
+  (D-056). The Stage 6 component UBSan builds join `make check` through
+  `ubsan-components` and the host suites listed below. Stage 3 adds `slopinit-test-run` (unit parser including `console = interactive`,
+  dependency order; Stage 6 #4 adds `user`/`group` parsing, `getpwnam`/`getgrnam`
+  resolution, passwd-derived home and shell, missing/duplicate/malformed account errors
+  and the group-without-user rule),
   `sloplog-test` (journal daemon/client on the host), `logfwd-test` (partial journal
   record drop count), `slopinit-initramfs-test` (entries, modes, symlinks,
-  `/dev/console`) and `mkcpio-test` (the newc writer). Stage 4 adds `slopbox-test`
+  `/dev/console`) and `mkcpio-test` (the newc writer). Stage 6 #5b extends
+  `sloplog-test` with a second ingest writer that must not displace PID 1's connection. Stage 4 adds `slopbox-test`
   (host success, usage and I/O-error checks for every command), `slopbox-guard-test`
   (rm path guard, kept as a unit test so a regression cannot delete the host root),
   `slopbox-ps-race-test` (a process that exits between opening and reading
@@ -62,14 +67,42 @@ dependency order),
   `/etc/shadow` parsers on files under `build/`, never the host's `/etc`) and
   `libc-test-identity.c` (the identity, supplementary-group and terminal helpers).
   #2a and #2b are implemented in 2026-12-04 and run in all four host builds and the
-  default/UBSan builds in QEMU. The userdb fuzz suite (#2c) is implemented in
-  2026-12-04; a shared-config parser fuzz suite and a journal-record fuzz suite follow. The
+  default/UBSan builds in QEMU. The userdb fuzz suite (#2c) and the shared-config parser
+  fuzz suite (#6) are implemented in 2026-12-04; the journal-record fuzz suite (#7/#8) is
+  `make journal-fuzz` (D-058). The
   PBKDF2/SHA-256/HMAC code from Stage 6 #5a is checked against NIST CAVP SHA-256 vectors
-  (the FIPS 180-4 algorithm), RFC 4231 and NIST CAVP PBKDF2-HMAC-SHA256 vectors before
-  login uses it. `make run-test-stage6-disk` (#1) is implemented 2026-12-04 and runs in
-  `make run-tests`; `make run-test-stage6-system` is the planned two-boot integration
-  suite (two users, per-user service, persistent journal, `id`/`whoami`) and joins
-  `make run-tests` too.
+  (the FIPS 180-4 algorithm), RFC 4231 and RFC 7914 §11 PBKDF2-HMAC-SHA256 vectors (D-060); #5a is
+  implemented in 2026-12-04. Stage 6 #4 adds `user`/`group` host parser tests and, in
+  `run-test-slopinit`, a fixed test account and supplementary group in the initramfs
+  plus a 0600 root-only file: a oneshot reports its uid/gid/groups and
+  `HOME`/`USER`/`LOGNAME`/`SHELL`, proves it cannot read the file or `setuid(0)`, units
+  naming a missing user or group are failed while PID 1 stays up, and a user in 256
+  supplementary groups makes `initgroups` fail with `E2BIG`, failing only that unit
+  before `exec` (D-050). Stage 6 #5b adds the console-login image and suite, the
+  hash/lock host tests and the scratch-root `passwd` suite (D-048). Stage 6 #9 adds
+  `run-test-stage6-system`, a two-boot suite on the real ext4 root (two users, a
+  per-user service, passwd-backed `id`/`whoami`, a persistent journal record, and a
+  login prompt with no shell before credentials); it joins `make run-tests` with the #1
+  disk probe.
+- Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
+  `slopinit-test-run` (118 checks on 2026-12-05) parses `type = notify` and
+  `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
+  `console = interactive` on notify, compares definitions field by field and exercises
+  the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
+  changed running → restart, unchanged → untouched, changed stopped → definition only,
+  dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
+  `libc-test-socket` checks `getsockopt(SO_PEERCRED)` on an accepted Unix connection.
+  `run-test-slopinit` and its four variants additionally check: a notify unit that sends
+  `READY=1` reaches running; a notify unit that never sends is killed after
+  `ready_timeout` and failed; the readiness socket is mode 0600 owned by the unit's
+  uid/gid and removed on stop; a readiness message from a process outside the unit's
+  session is rejected; full reload starts/stops/restarts and lists actions while leaving
+  unchanged units with their pid and stopping a removed running unit; `RELOAD NAME`
+  rejects disabled and unknown names;
+  a required unit that fails after starting stops and fails its dependent while PID 1
+  keeps serving; and `slopctl enable --now` (both argument orders) enables and starts
+  while an unknown name fails. The no-journal image keeps its own three-unit config and
+  skips the normal-mode checks.
 - Generated expected-value tables (`tests/sloplibc/*-cases.h`) hold data produced once
   from the host's glibc and cross-checked where a second oracle exists. Only the data is
   committed; each file's header says how it was made. The Stage 2 #8 maths table
@@ -105,6 +138,54 @@ dependency order),
   with `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` and
   instrumented sloplibc. `make slopsh-test-ubsan` reruns the whole host suite
   against those binaries (part of `make check`).
+- `make ubsan-components` (part of `make check` and `all`) — build and audit
+  `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan`,
+  `slopuser-ubsan`, `login-ubsan`, `passwd-ubsan` and the UBSan `slopuser-test` and
+  `passwd-test` builds. Every component object is compiled with the UBSan trap flags,
+  and every binary links the original `_start`, `libsloplibc-ubsan.a` and, where it uses
+  crypto, `libslopcrypto-ubsan.a`. `ubsan-trap-run` scans every `build/bin/*-ubsan` for
+  trap instructions, sanitizer-runtime symbols and the UBSan libraries, and rejects a
+  link against a plain sloplibc/slopcrypto (D-056).
+- `make slopuser-test-run` (part of `make check`) — add/delete users and groups,
+  lock/unlock, PBKDF2 password set, duplicate names/UIDs/GIDs (including a second
+  uid/gid 0), root/primary-gid/group-gid-0 deletion refusal, a held-`flock`
+  contention case, exact 4 KiB and over-long database lines, and missing-user
+  `passwd`/lock/unlock failures on a scratch `/etc` under `build/`. The test build's
+  `SLOPUSER_TEST_FAIL_WRITE=N` hook fails the Nth database write with `ENOSPC` once,
+  so the suite can check that add and delete restore every already-replaced file;
+  the production binary must refuse a non-root caller with the exact diagnostic.
+  Report in `build/reports/slopuser-*.txt`, rollback limits in D-051 (#3).
+- `make slopuser-auth-test-run` (part of `make check`) — the D-045 hash format against
+  fixed PBKDF2 vectors, malformed iteration/salt/digest fields, the `!`/`*` lock
+  convention, a hash round trip with a maximum-length password and the CR/LF/over-long
+  line reader. Report in `build/reports/slopuser-auth-*.txt` (#5b).
+- `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
+  production binary's setuid refusal, wrong and correct old passwords, old-password
+  revocation after a change, cross-user refusal, root changing another account, a
+  locked account, symlinked/hard-linked/writable/unreadable/corrupt shadow files, mode
+  0600 and no temporary file, injected `setgroups`/`setgid`/`setuid` failures, and a
+  change with stdout, stderr or both closed that must not write into the lock file
+  (D-059).
+  Report in `build/reports/passwd-*.txt` (#5b).
+- `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
+  `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
+  builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
+- `make slopbox-test-ubsan` (part of `make check`) — the 208-check Slopbox host suite
+  against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
+  dispatcher uses `argv[0]`.
+- `make sloplog-test-ubsan` (part of `make check`) — the 47-check journal host suite
+  against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`).
+- `make login-initramfs-test` (part of `make check`) — checks the console-login
+  archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
+  symlinks, the test home directory and fixed metadata. Report in
+  `build/reports/login-initramfs-*.txt` (#5b).
+- `make slopcrypto-test-run` (part of `make check`) — SHA-256, HMAC-SHA256 and
+  PBKDF2-HMAC-SHA256 vectors (FIPS 180-4 SHA-256, RFC 4231 HMAC including the official
+  case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 c=1 and c=80000 with dkLen=64, hashlib-computed
+  PBKDF2 with c=1/2/4096 and the empty-salt path), the embedded-NUL and error paths,
+  `slop_wipe`, `getrandom` and constant-time comparison, in the normal
+  and UBSan-trap builds; both binaries pass the ELF audit. Report in
+  `build/reports/slopcrypto-*.txt` (D-045).
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated
@@ -133,14 +214,34 @@ dependency order),
   seed-generated inputs to each of the netlink, DNS and DHCP parsers (the DHCP ones
   also to the client): mutated valid messages, random bytes, odd-aligned buffers and
   oversize inputs. Any trap or a 600-second timeout fails it.
+- `make config-fuzz` (part of `make check`) — generates 10,000 deterministic
+  configuration inputs (seed `0x6C0F`) and parses every file through a host-only
+  `libc-test` mode (`slop-config-fuzz DIR`) in the debug, UBSan-trap and default builds,
+  each under a 90-second limit. The corpus mixes valid `key = value` entries, comments,
+  blanks, CRLF, missing `=`, empty keys, NUL bytes, quoted and inline-`#` values, 4 KiB
+  line boundaries, random bytes and one over-large file. The same `libc-test` suite has
+  the parser's syntax, limit, `file:line`, callback-stop and buffer-mode unit tests;
+  `slopinit-test-run` covers the migration (`file:line` unit diagnostics, CRLF). Report
+  in `build/reports/config-fuzz-*.txt` (#6, D-049).
+- `make journal-fuzz` (part of `make check`) — generates 10,000 deterministic journal
+  record files (seed `0x6A11`) with valid CRC-correct records, bad magic/length/field
+  ranges/checksums, truncations, random bytes and concatenations, and feeds every file to
+  `journal_decode` in the debug, UBSan-trap and default builds under a 90-second limit
+  each. The harness advances by the decoded length so multi-record files are scanned like
+  `journal_walk`; it requires every file and at least the same number of valid records in
+  all three builds, and fails on a crash, trap or timeout. Report in
+  `build/reports/journal-fuzz-*.txt` (D-058).
 - `make slopsh-bench` — optional host benchmark: startup, one Slopbox command,
   a 1,000-line script, a 4.25 MB text pipeline and RSS from `/proc/PID/smaps_rollup`.
 - `make run-test-slopinit` — boot slopinit and run the end-to-end service, journal,
-  orphan, stop-timeout, oneshot start-timeout, busy-output drain and poweroff checks,
-  plus the Slopsh `-c`, kernel shebang and text pipeline tests against real
-  Slopbox commands.
+  orphan, stop-timeout, oneshot start-timeout, busy-output drain, per-service identity
+  (uid/gid/groups, passwd environment, root-only file denied, no root regain, missing
+  user/group units fail) and poweroff checks, plus the Slopsh `-c`, kernel shebang and
+  text pipeline tests against real Slopbox commands.
 - `make run-test-slopinit-reboot` / `-sigterm` / `-sigint` — the same boot with a
-  `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending; `scripts/run-qemu.sh`
+  `slopctl reboot`, SIGTERM poweroff or SIGINT reboot ending. In the SIGTERM boot the
+  selftest first leaves PID 1 waiting for `notify-hang` (`ready_timeout = 3600`), so the
+  poweroff must interrupt a start wait (D-061); `scripts/run-qemu.sh`
   accepts `EXPECT=poweroff|reboot` and records it in the report.
 - `make run-test-slopinit-nolog` — the slopinit boot without the `sloplogd` binary
   (see above).
@@ -158,20 +259,55 @@ dependency order),
   a TCP connection to the host server, DNS over UDP and TCP, `/etc/hosts`, and
   deleting and re-adding a route, address and link state. The host side checks that
   the guest really reached both servers. Needs the booting kernel's module tree
-  (D-053).
+  (D-070).
 - `make run-test-slopnet-dhcp` — the same image configured with `method = dhcp`:
   `slopnet dhcp` gets a lease from QEMU's built-in DHCP server; the guest checks the
   address, the `proto=dhcp` default route, the nameserver and the same gateway, TCP
   and DNS checks.
-- `make run-test-stage6-disk` — builds a 64 MiB ext4 image with a test `/init`, boots
-  it twice with `root=/dev/vda` on virtio, and requires the marker written by the first
-  boot to match in the second. Both boots must power down without a kernel panic
-  (D-046). The image is rebuilt before every run, so a stale marker cannot pass; the
-  report records the image SHA-256 and the QEMU/mke2fs versions.
-- `make run-tests` — runs every QEMU suite (`run-test`, `run-test-libc`,
-  `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`, the two slopnet
-  suites, the Stage 6 disk probe from #1, and the planned `run-test-stage6-system`; future suites join too);
-  it fails if any suite fails.
+- `make run-test-login` — launches `make run-login` and drives the Stage 6 #5b console
+  (`scripts/tests/login-console-test.py`): unknown user, wrong password, the two-second
+  failure delay, no password echo, a locked account, the successful session's environment
+  and passwd-backed `id`/`whoami`, `pwd`, terminal, setuid `passwd` with cross-user and
+  wrong-old-password refusals, a password change, logout back to the login prompt,
+  old/new password verification, root login, the `login` failure records in `sloplog`,
+  and a clean poweroff (D-048).
+- `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
+  rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
+  `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
+  power off and show no kernel panic or UBSan trap (D-056).
+- `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
+  `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
+  `sloplogd-ubsan`; all 35 login/passwd checks must pass. The UBSan PBKDF2 work is slower,
+  so the stage6 UBSan suite uses 60 s for a failed login and 90 s for a login prompt; the
+  normal suite keeps 15 s/30 s.
+- `make run-test-stage6-system-ubsan` (part of `run-tests`) — the two-boot ext4 root
+  rebuilt with the UBSan binaries; the same 33 checks must pass across both boots
+  (D-056).
+- `make run-test-stage6-disk` (part of `run-tests`) — builds the Stage 6 #1 ext4 image
+  with a fixed UUID and hash seed, boots it twice on virtio with `root=/dev/vda`, and
+  requires the marker written in boot 1 to be read back in boot 2 with no kernel panic
+  (D-046). `repro-check` compares the image and probe byte for byte.
+- `make stage6-root-image` (built by `run-test-stage6-system` and `repro-check`) — builds
+  the real 256 MiB Stage 6 ext4 root: slopinit, slopuser, getty/login, sloplogd,
+  Slopbox/Slopsh, the root/alice fixtures from `config/slop/stage6-overlay`, the
+  `services-stage6` units and the test-only `stage6-journal-record` writer. It uses a
+  fixed UUID/hash seed, mode/ownership fixes inside fakeroot and `SOURCE_DATE_EPOCH=0`;
+  two clean builds are byte-identical.
+- `make run-test-stage6-system` (part of `run-tests`) — copies the root image, boots it
+  twice on virtio (`root=/dev/vda`) and drives the serial console
+  (`scripts/tests/stage6-system-test.py`). Boot 1 logs in as root, creates bob with
+  `slopuser`, sets his password through a pipe and writes a managed `stage6boot` record.
+  Boot 2 checks that the console is a login prompt (a typed command is a user name and
+  fails), logs in as bob (created in boot 1) and alice (baked in) with passwd-backed
+  `id`/`whoami`, reads the per-user service's alice identity, logs in as root, returns
+  the boot-1 record with `sloplog -u stage6boot` and the service record with
+  `sloplog -u userdemo`, and powers off. It requires QEMU exit 0 and no `Kernel panic`
+  on both boots; the report records the base image SHA-256, checks, failures and both
+  serial logs (D-054).
+- `make run-tests` — runs every QEMU suite (the seventeen above: `run-test`,
+  `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
+  `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
+  `run-test-stage6-system` and the three UBSan images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.

@@ -43,7 +43,7 @@ Acceptance criteria:
    log contains no `Kernel panic`.
 5. Each test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
-## Stage 2 — sloplibc foundation  *(all criteria met 2026-12-03, evidence in STATUS.md)*
+## Stage 2 — sloplibc foundation  *(complete 2026-12-05: criteria met 2026-12-03, `errno` subset accepted D-062; evidence in STATUS.md)*
 
 Original startup code (`_start`, argv/envp/auxv parsing), syscall layer, and these
 functions, each with unit and error-path tests run on the host and inside QEMU:
@@ -104,7 +104,7 @@ Follow-up from the Stage 1 review (PR #2), Stage 2 #7 (resolved 2026-12-03: defa
   pinned one, record the choice in D-010, and make the "kernel not found" message name
   `KERNEL=`.
 
-## Stage 3 — slopinit  *(all criteria met 2026-12-03, evidence in STATUS.md)*
+## Stage 3 — slopinit  *(complete 2026-12-05: criteria met 2026-12-03, D-063; evidence in STATUS.md)*
 
 Later follow-ups are listed in STATUS.md under Next tasks.
 
@@ -161,7 +161,7 @@ Acceptance criteria:
    Every runtime and test binary passes the ELF audit; `make check` and `make run-tests`
    pass and report evidence in STATUS.md.
 
-## Stage 4 — slopbox  *(all criteria met 2026-12-03, evidence in STATUS.md)*
+## Stage 4 — slopbox  *(complete 2026-12-05: criteria met 2026-12-03, D-063; evidence in STATUS.md)*
 
 A multi-call binary providing the filesystem, text and system-information commands from
 docs/VISION.md. Commands are ordinary Slopinux programs: no shell, no third-party code,
@@ -280,7 +280,7 @@ Acceptance criteria (agreed with the owner 2026-12-03):
     and the QEMU self-test runs a script that uses `set --`, `shift`, `eval`, a
     prefix assignment, `${x:-default}` and `$((...))`.
 
-## Stage 6 — System management
+## Stage 6 — System management  *(complete 2026-12-05, D-063; evidence in STATUS.md)*
 
 A multi-user system with a persistent ext4 root, per-service users, a console login, one
 configuration parser, a persistent journal and the Stage 3 service-management follow-ups.
@@ -296,15 +296,15 @@ as the accepted route.
 
 | # | Item | State |
 |---|---|---|
-| 1 | Persistence spike: prove that an ext4 root filesystem on a virtio disk boots and survives a restart with the host kernel, or record why persistence moves to Stage 10 (D-045, D-046) | done 2026-12-04 (PR #44) |
+| 1 | Persistence spike: prove that an ext4 root filesystem on a virtio disk boots and survives a restart with the host kernel, or record why persistence moves to Stage 10 (D-045, D-046) | done 2026-12-04 (D-046; `run-test-stage6-disk` boots the same ext4 image twice) |
 | 2 | User and group database in sloplibc. **2a:** `getpwnam`/`getpwuid`/`getgrnam`/`getgrgid`/`getspnam`, bounded `/etc/passwd`, `/etc/group` and `/etc/shadow` parsers, path-taking test hooks. **2b:** `setuid`/`setgid`/`seteuid`/`setegid`/`setreuid`/`setregid`/`setresuid`/`setresgid`, `getgroups`/`setgroups`/`initgroups`, `ioctl`/`isatty`. Host and QEMU tests plus the generated userdb fuzz suite. Slopsh's existing `~NAME` parser is explicitly not migrated here (Stage 7 cleanup) | done 2026-12-04 (2a, 2b and the #2c userdb fuzz suite) |
-| 3 | `slopuser` tool: add, delete and modify users and groups, lock/unlock an account, and a root-only password-set subcommand; atomic file replacement, `fsync`/`fdatasync`, a lock (`flock` or `F_SETLK`), correct modes and error paths including lock contention, `ENOSPC`, read-only `/etc` and partial writes. The setuid `passwd` session tool is #5b | planned |
-| 4 | Per-service users: `user`/`group` unit keys; `setgroups`/`setgid`/`setuid` before `exec`; `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry; a missing user or a failed privilege drop fails the unit without ending PID 1; QEMU tests | planned |
-| 5 | Login and sessions. **5a (prerequisite):** first slopcrypto increment — SHA-256, HMAC, PBKDF2-HMAC-SHA256, `getrandom`, RFC/NIST vector tests and constant-time comparison. **5b:** `getty`/`login`/`passwd` on the console, locked accounts, environment, controlling terminal, logout, failed-login delay and journal record | planned |
-| 6 | One shared `key = value` configuration parser in sloplibc, with `file:line` diagnostics; migrate slopinit's unit parser and use it for `/etc/slop/sloplog.conf`; fuzzing | planned |
-| 7 | Persistent journal: disk-backed records with checksums, `fsync`, truncated-tail recovery, size rotation, root:root 0666 `/dev/log` with peer credentials (new `setsockopt`/`recvmsg` wrappers) and per-uid rate limiting, queries after a reboot, survival of a `sloplogd` restart | planned |
-| 8 | Service-management follow-ups: readiness (`type = notify`, per-unit `NOTIFY_SOCKET`, `READY=1`, timeout), `slopctl reload` (re-read unit files, start new, stop removed, restart changed), a post-start required-unit failure policy and `enable --now`; socket activation, targets and cgroups stay out of scope | planned |
-| 9 | Integration and documentation: two users, login, a service running as a user, passwd-backed Slopbox `id`/`whoami`, and a persistent log across two boots; update the docs and record every gate | planned |
+| 3 | `slopuser` tool: add, delete and modify users and groups, lock/unlock an account, and a root-only password-set subcommand; atomic file replacement, `fsync`/`fdatasync`, a lock (`flock` or `F_SETLK`), correct modes and error paths including lock contention, `ENOSPC`, read-only `/etc` and partial writes. The setuid `passwd` session tool is #5b | done 2026-12-05 (PR #52; host tests cover lock contention, an injected `ENOSPC`, a read-only `/etc` and rollback of partial writes. A real full disk and the QEMU system test remain with #5b/#9; D-051 records the rollback limits) |
+| 4 | Per-service users: `user`/`group` unit keys; `setgroups`/`setgid`/`setuid` before `exec`; `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry; a missing user or a failed privilege drop fails the unit without ending PID 1; QEMU tests | done 2026-12-05 (D-050; 117-check host suite, `run-test-slopinit` identity checks, and the Stage 6 #9 alice service, evidence in STATUS.md) |
+| 5 | Login and sessions. **5a (prerequisite):** first slopcrypto increment — SHA-256, HMAC, PBKDF2-HMAC-SHA256, `getrandom`, RFC/NIST vector tests and constant-time comparison. **5b:** `getty`/`login`/`passwd` on the console, locked accounts, environment, controlling terminal, logout, failed-login delay and journal record | 5a done 2026-12-04; 5b done 2026-12-05 (D-048; the ext4 root boots getty/login in #9; UBSan builds and independent setuid review remain criterion 8) |
+| 6 | One shared `key = value` configuration parser in sloplibc, with `file:line` diagnostics; migrate slopinit's unit parser and use it for `/etc/slop/sloplog.conf`; fuzzing | done 2026-12-05: parser (`slopconfig.h`), slopinit and sloplogd migration, host/QEMU tests and `config-fuzz` (10,000 inputs, three builds) pass (D-049) |
+| 7 | Persistent journal: disk-backed records with checksums, `fsync`, truncated-tail recovery, size rotation, root:root 0666 `/dev/log` with peer credentials (new `setsockopt`/`recvmsg` wrappers) and per-uid rate limiting, queries after a reboot, survival of a `sloplogd` restart | done 2026-12-05 (D-053; `sloplog-test` 47 checks, restart/recovery/rotation and the #9 boot-1 record after reboot) |
+| 8 | Service-management follow-ups: readiness (`type = notify`, per-unit `NOTIFY_SOCKET`, `READY=1`, timeout), `slopctl reload` (re-read unit files, start new, stop removed, restart changed), a post-start required-unit failure policy and `enable --now`; socket activation, targets and cgroups stay out of scope | done 2026-12-05 (D-052; host and QEMU evidence in STATUS.md) |
+| 9 | Integration and documentation: two users, login, a service running as a user, passwd-backed Slopbox `id`/`whoami`, and a persistent log across two boots; update the docs and record every gate | done 2026-12-05 (D-054; 256 MiB ext4 root, 33-check two-boot suite, reproducible image, docs updated) |
 
 Acceptance criteria (written per the owner's direction, 2026-12-04; D-045):
 
@@ -374,6 +374,16 @@ Acceptance criteria (written per the owner's direction, 2026-12-04; D-045):
    service's output is journaled and returned by `sloplog` after the reboot, and no root
    shell is reachable without credentials. The scenario runs as one scripted QEMU suite.
 
+Status 2026-12-05: criteria 1–9 are met with the evidence in STATUS.md (D-046,
+D-048–D-058). Criterion 8 now includes the UBSan trap builds of `libc-test`,
+`slopcrypto`, `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`,
+Slopsh and `sloplogd` (D-056); they are audited, run by the host suites and exercised by
+`run-test-slopinit-ubsan`, `run-test-login-ubsan` and `run-test-stage6-system-ubsan`.
+The D-057 "independent review: POSITIVE" update is unattributed and does not count;
+D-059 records an attributed partial review (one defect found and fixed). A full
+independent review is a D-048 condition for calling `passwd` production-ready, not a
+Stage 6 criterion. The owner declared Stage 6 complete on 2026-12-05 (D-063).
+
 ## Stage 7 — Stabilisation: bugs and known issues
 
 Added by the owner on 2026-12-04 (D-032). A stage for fixing, not for new features:
@@ -400,7 +410,7 @@ before the stage starts, per the rule at the top of this file):
 `.slpkg` format, package builder, install/remove, dependency resolution, manifests and file
 ownership, hashing and signature verification.
 
-## Stage 9 — Networking  *(complete 2026-12-05, evidence in STATUS.md)*
+## Stage 9 — Networking
 
 slopnet: interfaces, addresses, routes via netlink, DNS resolver, diagnostics.
 
@@ -408,7 +418,7 @@ On 2026-12-04 the owner asked to start this stage before Stages 6–8 are done. 
 in it depends on users, packages or crypto: slopnet runs as root, like every service
 today, and its files go into the initramfs directly.
 
-Acceptance criteria (agreed with the owner 2026-12-04, who added DHCP; D-050). Scope:
+Acceptance criteria (agreed with the owner 2026-12-04, who added DHCP; D-067). Scope:
 IPv4 and IPv6 addresses and routes, a static configuration or an IPv4 address from
 DHCP; no IPv6 autoconfiguration beyond what the kernel does itself, no firewall, no
 network-listening service in the default image, no TLS.
@@ -418,13 +428,13 @@ Work items. `docs/STATUS.md` and PR titles refer to them as `Stage 9 #N`.
 | # | Item | State |
 |---|---|---|
 | 1 | sloplibc: IPv4/IPv6/netlink socket families and address structs, `sendto` `recvfrom` `sendmsg` `recvmsg` `setsockopt` `getsockopt` `getsockname`, byte-order helpers, `inet_pton` `inet_ntop` | done 2026-12-05 (also `getpeername`, `if_nametoindex`, `if_indextoname`, `getrandom`, `finit_module`) |
-| 2 | Netlink (rtnetlink) message builder and bounds-checked reply parser | done 2026-12-05 (D-051) |
+| 2 | Netlink (rtnetlink) message builder and bounds-checked reply parser | done 2026-12-05 (D-068) |
 | 3 | `slopnet link`, `addr`, `route`: list, set up/down, add/delete IPv4 and IPv6 addresses and routes | done 2026-12-05 |
-| 4 | Resolver: `/etc/hosts`, `/etc/resolv.conf`, A/AAAA queries over UDP with retry, TCP when truncated; `slopnet lookup` | done 2026-12-05 (D-055) |
+| 4 | Resolver: `/etc/hosts`, `/etc/resolv.conf`, A/AAAA queries over UDP with retry, TCP when truncated; `slopnet lookup` | done 2026-12-05 (D-072) |
 | 5 | Diagnostics: `slopnet ping` (ICMP echo, IPv4 and IPv6) and `slopnet check` (one-line summary of links, addresses, default route and nameservers) | done 2026-12-05 (also `slopnet connect` for the TCP check) |
-| 6 | Boot configuration: a `network` oneshot unit applies `/etc/slop/slopnet/IFACE.conf` (static addresses, gateways, nameservers, or `dhcp`; first written as `/etc/slopnet.conf`, D-054) | done 2026-12-05 (`slopnet up`) |
-| 8 | DHCPv4 client: `slopnet dhcp IFACE` obtains a lease (RFC 2131/2132), applies address, default route and nameservers, renews, rebinds and removes the address when the lease ends | done 2026-12-05 (D-055) |
-| 7 | QEMU network test image and suite | done 2026-12-05 (virtio card from the kernel's modules, D-053; static and DHCP images) |
+| 6 | Boot configuration: a `network` oneshot unit applies `/etc/slop/slopnet/IFACE.conf` (static addresses, gateways, nameservers, or `dhcp`; first written as `/etc/slopnet.conf`, D-071) | done 2026-12-05 (`slopnet up`) |
+| 8 | DHCPv4 client: `slopnet dhcp IFACE` obtains a lease (RFC 2131/2132), applies address, default route and nameservers, renews, rebinds and removes the address when the lease ends | done 2026-12-05 (D-072) |
+| 7 | QEMU network test image and suite | done 2026-12-05 (virtio card from the kernel's modules, D-070; static and DHCP images) |
 
 Acceptance criteria:
 
@@ -445,7 +455,7 @@ Acceptance criteria:
 5. Every `slopnet` subcommand has success, usage-error (exit 2) and failure (exit 1)
    tests; output formats are documented.
 6. In QEMU with a virtio network card on QEMU user networking, the `network` unit
-   brings up `lo` and the card from `/etc/slop/slopnet/` (D-054); the suite then checks the
+   brings up `lo` and the card from `/etc/slop/slopnet/` (D-071); the suite then checks the
    address and default route through `slopnet addr`/`route`, pings the gateway,
    opens a TCP connection to a server the test runs on the host, resolves a name
    through a test DNS server and through `/etc/hosts`, deletes and re-adds a route,

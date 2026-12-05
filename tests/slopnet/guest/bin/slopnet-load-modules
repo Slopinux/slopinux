@@ -1,6 +1,6 @@
 #!/bin/slopsh
 # slopsh-version: 1
-# Load the kernel modules listed in /lib/modules/load-order, dependencies first (D-053).
+# Load the kernel modules listed in /lib/modules/load-order, dependencies first (D-070).
 while read -r module; do
     slopbox insmod "/lib/modules/$module" || exit 1
 done < /lib/modules/load-order

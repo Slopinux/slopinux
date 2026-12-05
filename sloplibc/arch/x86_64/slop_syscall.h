@@ -23,6 +23,7 @@
 #define SLOP_SYS_brk        12L
 #define SLOP_SYS_rt_sigaction   13L
 #define SLOP_SYS_rt_sigprocmask 14L
+#define SLOP_SYS_rt_sigpending  127L
 #define SLOP_SYS_ioctl      16L
 #define SLOP_SYS_access     21L
 #define SLOP_SYS_dup2       33L
@@ -49,6 +50,10 @@
 #define SLOP_SYS_kill       62L
 #define SLOP_SYS_uname      63L
 #define SLOP_SYS_fcntl      72L
+#define SLOP_SYS_flock      73L
+#define SLOP_SYS_fsync      74L
+#define SLOP_SYS_fdatasync  75L
+#define SLOP_SYS_ftruncate  77L
 #define SLOP_SYS_getcwd     79L
 #define SLOP_SYS_chdir      80L
 #define SLOP_SYS_rename     82L
@@ -59,6 +64,8 @@
 #define SLOP_SYS_symlink    88L
 #define SLOP_SYS_readlink   89L
 #define SLOP_SYS_chmod      90L
+#define SLOP_SYS_fchmod     91L
+#define SLOP_SYS_fchown     93L
 #define SLOP_SYS_umask      95L
 #define SLOP_SYS_chown      92L
 #define SLOP_SYS_times      100L

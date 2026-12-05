@@ -28,7 +28,7 @@ typedef unsigned short sa_family_t;
 #define SOCK_NONBLOCK  04000
 #define SOCK_CLOEXEC   02000000
 
-/* socket(7) options at SOL_SOCKET (x86_64 values). */
+/* socket(7) and unix(7) options at SOL_SOCKET (x86_64 values). */
 #define SOL_SOCKET      1
 #define SO_REUSEADDR    2
 #define SO_TYPE         3
@@ -36,6 +36,10 @@ typedef unsigned short sa_family_t;
 #define SO_BROADCAST    6
 #define SO_SNDBUF       7
 #define SO_RCVBUF       8
+/* Deliver SCM_CREDENTIALS on a Unix socket (unix(7)); used by /dev/log (Stage 6 #7). */
+#define SO_PASSCRED     16
+/* Peer credentials of a connected AF_UNIX socket; used by slopctl's check. */
+#define SO_PEERCRED     17
 #define SO_RCVTIMEO     20
 #define SO_SNDTIMEO     21
 #define SO_BINDTODEVICE 25
@@ -45,6 +49,7 @@ typedef unsigned short sa_family_t;
 #define SHUT_RDWR 2
 
 #define MSG_PEEK     0x2
+#define MSG_CTRUNC   0x08
 #define MSG_TRUNC    0x20
 #define MSG_DONTWAIT 0x40
 #define MSG_WAITALL  0x100
@@ -73,6 +78,51 @@ struct msghdr {
     size_t msg_controllen;
     int msg_flags;
 };
+
+/* Ancillary data header and the Unix credential record (unix(7)). */
+struct cmsghdr {
+    size_t cmsg_len;
+    int cmsg_level;
+    int cmsg_type;
+};
+
+#define SCM_CREDENTIALS 2
+
+/* Linux's struct ucred, returned for SO_PEERCRED on an AF_UNIX connection. */
+struct ucred {
+    pid_t pid;
+    uid_t uid;
+    gid_t gid;
+};
+
+#define CMSG_ALIGN(len) (((len) + sizeof(size_t) - 1) & ~(sizeof(size_t) - 1))
+#define CMSG_DATA(cmsg) ((unsigned char *)(cmsg) + CMSG_ALIGN(sizeof(struct cmsghdr)))
+#define CMSG_LEN(len) (CMSG_ALIGN(sizeof(struct cmsghdr)) + (len))
+#define CMSG_SPACE(len) (CMSG_ALIGN(sizeof(struct cmsghdr)) + CMSG_ALIGN(len))
+
+static inline struct cmsghdr *slop_cmsg_firsthdr(struct msghdr *msg)
+{
+    if (msg->msg_control == 0 || msg->msg_controllen < sizeof(struct cmsghdr))
+        return 0;
+    return (struct cmsghdr *)msg->msg_control;
+}
+
+static inline struct cmsghdr *slop_cmsg_nxthdr(struct msghdr *msg,
+                                               struct cmsghdr *cmsg)
+{
+    size_t offset;
+
+    if (cmsg->cmsg_len < sizeof(struct cmsghdr))
+        return 0;
+    offset = CMSG_ALIGN(cmsg->cmsg_len);
+    if (offset > msg->msg_controllen ||
+        msg->msg_controllen - offset < sizeof(struct cmsghdr))
+        return 0;
+    return (struct cmsghdr *)(void *)((unsigned char *)cmsg + offset);
+}
+
+#define CMSG_FIRSTHDR(msg) slop_cmsg_firsthdr(msg)
+#define CMSG_NXTHDR(msg, cmsg) slop_cmsg_nxthdr((msg), (cmsg))
 
 int socket(int domain, int type, int protocol);
 int socketpair(int domain, int type, int protocol, int sv[2]);

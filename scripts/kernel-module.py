@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy kernel modules, with their dependencies, for a QEMU test image (D-053).
+"""Copy kernel modules, with their dependencies, for a QEMU test image (D-070).
 
 Usage: kernel-module.py KERNEL OUTDIR MODULE...
 

@@ -1,5 +1,5 @@
 /*
- * slopnet parser and DHCP state-machine tests (Stage 9 criteria 3 and 7; D-051).
+ * slopnet parser and DHCP state-machine tests (Stage 9 criteria 3 and 7; D-068).
  * Built with UBSan traps, so undefined behaviour stops the program.
  *
  *   slopnet-parser-test unit        hand-made inputs and DHCP lease scenarios

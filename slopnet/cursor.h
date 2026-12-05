@@ -2,7 +2,7 @@
 #define SLOPNET_CURSOR_H
 
 /*
- * Bounds-checked reader over untrusted bytes (D-051). Every parser in slopnet reads
+ * Bounds-checked reader over untrusted bytes (D-068). Every parser in slopnet reads
  * through a cursor; a read past the end sets `failed` and returns zeros, so a parser
  * checks the flag once after a group of reads instead of before each one.
  */

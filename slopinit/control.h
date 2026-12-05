@@ -8,6 +8,8 @@
 
 struct control_context {
     struct service_table *table;
+    int *order;
+    int *order_count;
     int shutdown_request; /* 0 = none, 1 = poweroff, 2 = reboot */
 };
 

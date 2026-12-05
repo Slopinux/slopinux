@@ -2,7 +2,7 @@
 
 `slopnet` configures and checks the network (Stage 9). It is one static binary,
 `/bin/slopnet`, with subcommands. It talks to the kernel over rtnetlink and uses no
-external library. Sources: `slopnet/`. Decisions: D-050–D-055.
+external library. Sources: `slopnet/`. Decisions: D-067–D-072.
 
 Every subcommand exits **0** on success, **1** on failure (the reason goes to stderr as
 `slopnet: ...`) and **2** on a usage error (the usage line goes to stderr).
