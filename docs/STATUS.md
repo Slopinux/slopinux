@@ -184,7 +184,7 @@ panic. The test-only `stage6-journal-record` writer is audited and in `repro-che
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Code (Claude Fable 5.2, with Claude Opus 5.5 subagents) | 2026-12-05 | Open issues #58–#65, #68–#71, #79, #80, #82 in one PR (branch `claude/resolve-open-issues-989a77`); #81 stays open (owner decision) |
 
 ## Components
 
