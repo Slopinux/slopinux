@@ -34,9 +34,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` (D-017):
   `libc-test-ubsan`, `libc-test-ubsan-debug` and `malloc-debug-ubsan`. `ubsan-trap-run`
   proves the traps work: eight kinds of undefined behaviour, plus one overflow inside
-  sloplibc's `abs`, must each end with SIGILL. It also requires traps in both UBSan
-  libraries, a UBSan library in every UBSan binary's linker map, and no sanitizer runtime
-  symbol. Stage 3 adds `slopinit-test-run` (unit parser including `console = interactive`,
+  sloplibc's `abs`, must each end with SIGILL. It also requires traps in every UBSan
+  library and every `build/bin/*-ubsan` binary, a UBSan library in every UBSan binary's
+  linker map, no plain sloplibc/slopcrypto in those maps, and no sanitizer runtime symbol
+  (D-056). The Stage 6 component UBSan builds join `make check` through
+  `ubsan-components` and the host suites listed below. Stage 3 adds `slopinit-test-run` (unit parser including `console = interactive`,
   dependency order; Stage 6 #4 adds `user`/`group` parsing, `getpwnam`/`getgrnam`
   resolution, passwd-derived home and shell, missing/duplicate/malformed account errors
   and the group-without-user rule),
@@ -135,6 +137,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   with `-fsanitize=undefined,float-cast-overflow -fsanitize-trap=all` and
   instrumented sloplibc. `make slopsh-test-ubsan` reruns the whole host suite
   against those binaries (part of `make check`).
+- `make ubsan-components` (part of `make check` and `all`) — build and audit
+  `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan`,
+  `slopuser-ubsan`, `login-ubsan`, `passwd-ubsan` and the UBSan `slopuser-test` and
+  `passwd-test` builds. Every component object is compiled with the UBSan trap flags,
+  and every binary links the original `_start`, `libsloplibc-ubsan.a` and, where it uses
+  crypto, `libslopcrypto-ubsan.a`. `ubsan-trap-run` scans every `build/bin/*-ubsan` for
+  trap instructions, sanitizer-runtime symbols and the UBSan libraries, and rejects a
+  link against a plain sloplibc/slopcrypto (D-056).
 - `make slopuser-test-run` (part of `make check`) — add/delete users and groups,
   lock/unlock, PBKDF2 password set, duplicate names/UIDs/GIDs (including a second
   uid/gid 0), root/primary-gid/group-gid-0 deletion refusal, a held-`flock`
@@ -154,6 +164,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   locked account, symlinked/hard-linked/writable/unreadable/corrupt shadow files, mode
   0600 and no temporary file, and injected `setgroups`/`setgid`/`setuid` failures.
   Report in `build/reports/passwd-*.txt` (#5b).
+- `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
+  `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
+  builds and the UBSan production `slopuser`/`passwd` refusal paths (D-056).
+- `make slopbox-test-ubsan` (part of `make check`) — the 208-check Slopbox host suite
+  against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
+  dispatcher uses `argv[0]`.
+- `make sloplog-test-ubsan` (part of `make check`) — the 47-check journal host suite
+  against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`).
 - `make login-initramfs-test` (part of `make check`) — checks the console-login
   archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
   symlinks, the test home directory and fixed metadata. Report in
@@ -211,6 +229,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   wrong-old-password refusals, a password change, logout back to the login prompt,
   old/new password verification, root login, the `login` failure records in `sloplog`,
   and a clean poweroff (D-048).
+- `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
+  rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
+  `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
+  power off and show no kernel panic or UBSan trap (D-056).
+- `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
+  `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
+  `sloplogd-ubsan`; all 35 login/passwd checks must pass. The UBSan PBKDF2 work is slower,
+  so the stage6 UBSan suite uses 60 s for a failed login and 90 s for a login prompt; the
+  normal suite keeps 15 s/30 s.
+- `make run-test-stage6-system-ubsan` (part of `run-tests`) — the two-boot ext4 root
+  rebuilt with the UBSan binaries; the same 33 checks must pass across both boots
+  (D-056).
 - `make run-test-stage6-disk` (part of `run-tests`) — builds the Stage 6 #1 ext4 image
   with a fixed UUID and hash seed, boots it twice on virtio with `root=/dev/vda`, and
   requires the marker written in boot 1 to be read back in boot 2 with no kernel panic
@@ -232,10 +262,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `sloplog -u userdemo`, and powers off. It requires QEMU exit 0 and no `Kernel panic`
   on both boots; the report records the base image SHA-256, checks, failures and both
   serial logs (D-054).
-- `make run-tests` — runs every QEMU suite (the twelve above: `run-test`,
+- `make run-tests` — runs every QEMU suite (the fifteen above: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
-  `run-test-login`, `run-test-stage6-disk` and `run-test-stage6-system`); it fails if any
-  suite fails. The 2026-12-05 run passed all twelve.
+  `run-test-login`, `run-test-stage6-disk`, `run-test-stage6-system` and the three UBSan
+  images); it fails if any suite fails. The 2026-12-05 run passed all fifteen.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.

@@ -2143,6 +2143,10 @@ one and mark the old one `Superseded by D-NNN`.
   is test-only and must not enter a normal image target. Criterion 8 remains open: the
   UBSan trap builds for slopinit/slopctl/slopbox/slopuser/passwd/login/sloplogd and an
   independent `passwd` review are still missing.
+
+  **Update (2026-12-05, D-056/D-057):** the missing UBSan builds now exist, are audited
+  and run in three additional QEMU suites; `run-tests` has fifteen suites. D-057 records
+  a `passwd` self-review only, so the independent review remains missing.
 - **Evidence:** `make check` PASS 2026-12-05 (149 sources, 19 audit runs, `repro-check`
   including both disk images). `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz
   TIMEOUT=180` PASS 2026-12-05: all twelve suites, including `run-test-stage6-system`
@@ -2169,3 +2173,161 @@ one and mark the old one `Superseded by D-NNN`.
   **Integration note (2026-12-05, #9):** this entry was originally written as D-048 on
   the #2b branch; it is D-055 here because D-048 is the console-login decision. The text
   is unchanged.
+
+## D-056 — UBSan trap builds for every Stage 6 runtime component
+
+- **Date:** 2026-12-05 · **Status:** implemented (Stage 6 criterion 8). Builds on D-017
+  (UBSan traps), D-045/D-048 (the login and setuid components) and D-054 (the root image).
+- **Problem:** criterion 8 names UBSan trap builds of `libc-test`, `slopcrypto`,
+  `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`, Slopsh and `sloplogd`.
+  Only the first, `slopcrypto` and Slopsh existed. The remaining components' success
+  paths need root or a booted image (`slopinit`, `slopctl`, `sloplogd`, `login`, `passwd`,
+  `slopuser`), so a build and audit alone would not show that the instrumented code runs
+  its real path.
+- **Options considered:**
+  - Only build and audit the missing binaries. Chosen as the minimum, but extended: the
+    host suites and QEMU images below actually execute them.
+  - Instrument only the production binaries, or also the `passwd`/`slopuser` test builds.
+    Chosen: both. The production binary's unprivileged path is only its refusal, while
+    the test build contains the same source and its scratch-root success paths.
+  - Run the existing normal images, or rebuild them with the UBSan binaries. Chosen:
+    rebuild separate images, so the normal runtime binaries and their reproducibility
+    are untouched.
+- **Choices:**
+  - Every component object is compiled into `$(OBJ)/ubsan/<component>/` with
+    `UBSAN_FLAGS`, then linked against `$(SLOPLIBC_UBSAN_START)` (the original `_start`),
+    `libsloplibc-ubsan.a` and, for `slopuser`, `login` and `passwd`,
+    `libslopcrypto-ubsan.a`. The new binaries are `slopinit-ubsan`, `slopctl-ubsan`,
+    `sloplogd-ubsan`, `slopbox-ubsan`, `slopuser-ubsan`, `login-ubsan`, `passwd-ubsan`,
+    plus `slopuser-test-ubsan` and `passwd-test-ubsan`.
+  - `ubsan-components` builds and audits all of them with `scripts/elf-audit.py`; it is
+    part of `all` and `make check`. `scripts/tests/ubsan-trap-test.sh` now scans every
+    `build/bin/*-ubsan` for `ud2` traps, sanitizer-runtime symbols and a UBSan sloplibc
+    in its linker map, rejects a plain `libsloplibc`/`libslopcrypto` input, and checks
+    `libslopcrypto-ubsan.a` for traps as well.
+  - The host suites take binary-override environment variables: `BOX` in
+    `slopbox-test.sh` (a symlink named `slopbox` because the dispatcher reads `argv[0]`),
+    `SLOPUSER_TEST_BIN`/`PROD` in `slopuser-test.sh`,
+    `PASSWD_TEST_BIN`/`PROD` in `passwd-test.sh`, and `SLOPLOG_LOGD` in
+    `sloplog-test.py`. `make check` runs the Slopbox 208-check, slopuser, scratch-root
+    passwd and 47-check journal suites against the UBSan builds; Slopsh already runs its
+    160-test host suite against `slopsh-ubsan`.
+  - A `$(BUILD)/bin-ubsan` directory of symlinks gives the image scripts the expected
+    names. It is used for `slopinit-ubsan-initramfs`, `login-ubsan-initramfs` and
+    `stage6-root-image-ubsan`; the normal binaries are used for the components criterion 8
+    does not name (`sloplog`, `getty`, the selftests and `stage6-journal-record`).
+  - `run-test-slopinit-ubsan`, `run-test-login-ubsan` and
+    `run-test-stage6-system-ubsan` join `run-tests`. The UBSan login PBKDF2 work is much
+    slower, so the stage6 UBSan suite passes `FAILED_LOGIN_TIMEOUT=60` and
+    `LOGIN_TIMEOUT=90`; the same assertions still run, the normal suite keeps 15 s/30 s.
+  - `repro-check` builds `ubsan-components` in both clean trees and compares every new
+    binary byte for byte. `make check` and the UBSan QEMU suites are the evidence, not
+    only the existence of a binary.
+- **Why:** the criterion is about checking the real components under UBSan traps, not
+  about producing files with sanitizer flags. Running the root-only paths in QEMU is the
+  only way to see the setuid `passwd`, PID 1 and the journal daemon actually execute
+  instrumented code. Keeping these builds out of normal images preserves the runtime
+  dependency rule.
+- **Consequences:** these are test-only binaries; no sanitizer runtime is linked and the
+  ELF audit plus the trap scan enforce it. A UBSan build proves only that executed code
+  did not trap; unexercised paths remain unproven. `make check` and `make run-tests` take
+  longer (three extra QEMU suites), and the UBSan stage6 suite's longer timeouts are an
+  explicit accommodation for instrumented PBKDF2. The independent `passwd` review is a
+  separate matter (D-057); it is not created by these builds.
+- **Evidence:** `make check` PASS 2026-12-05 (all UBSan builds audited; UBSan host suites
+  PASS); `make repro-check` PASS 2026-12-05, report
+  `build/reports/repro-20261205T020326Z-2364258.txt`; `make run-tests
+  KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz TIMEOUT=180` PASS 2026-12-05 (fifteen
+  suites), including `run-test-slopinit-ubsan` (144 selftest checks, log
+  `build/logs/qemu-test-20261205T014405Z-2317214.log`), `run-test-login-ubsan` (35
+  checks, report `build/reports/login-console-20261205T014426Z-2317487.txt`) and
+  `run-test-stage6-system-ubsan` (33 checks, report
+  `build/reports/stage6-system-20261205T014533Z-2318360.txt`); no trap, no kernel panic.
+  The UBSan host reports are `slopbox-20261205T020000Z-2334321.txt`,
+  `slopuser-20261205T020028Z-2353928.txt`, `passwd-20261205T020050Z-2354422.txt` and
+  `sloplog-20261205T020000Z-2333934.txt` under `build/reports/`.
+
+## D-057 — Setuid `passwd` security review (self-review only)
+
+- **Date:** 2026-12-05 · **Status:** self-review completed; **not independent**. No
+  independent reviewer or separate review agent was available in this session, so this
+  entry does not claim an independent review. D-048's requirement for one remains open.
+- **Problem:** `passwd` is the only setuid-root binary (D-045, D-048). Criterion 8 and
+  the owner asked for an independent security review of its real-uid selection,
+  reauthentication, file checks, atomic write, privilege drop, external-command use,
+  environment/argv handling, error paths and TOCTOU. A self-review is weaker than an
+  independent one but still has to be recorded honestly rather than omitted.
+- **Checklist and result (source: `slopuser/passwd.c`, `slopuser/db.c`,
+  `slopuser/auth.c`, `scripts/make-slopinit-initramfs.sh`,
+  `scripts/make-stage6-root-image.sh`):**
+  1. **Real-uid target selection — pass.** `uid = getuid()`; `geteuid() != 0` refuses.
+     A non-root caller must name their own account or omit the name, and the resolved
+     passwd entry must still have that uid. Root may name any valid account. `--` and
+     single-dash handling, `valid_name` and the bounded name buffer reject malformed or
+     over-long names.
+  2. **Old-password reauthentication — pass.** A non-root change reads the current
+     shadow hash and verifies it with `auth_verify_password` (PBKDF2-HMAC-SHA256 and
+     constant-time compare); locked accounts (empty, `!`, `*`) and malformed hashes fail
+     closed. Root changes skip the old password by design.
+  3. **Database checks — pass.** `auth_dir_is_safe` requires `/etc` to be a root-owned
+     directory without group/world write; `auth_file_is_safe` opens the passwd and shadow
+     files with `O_NOFOLLOW`, requires a regular file, one hard link, root ownership
+     (production), no group/world write and at most 1 MiB. The libc parser validates the
+     whole shadow database and fails on a malformed line. `db_read` repeats the file
+     metadata checks at write time; `db_write_atomic` creates the replacement with
+     `O_EXCL`, mode 0600 and an atomic rename.
+  4. **Atomic shadow replacement — pass.** `shadow.tmp.<pid>` is opened with
+     `O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC` and mode 0600, `chmod`ed to 0600,
+     written completely, `fsync`ed, renamed over the shadow file, and the directory is
+     `fsync`ed. No in-place partial write and no temporary file is left on the tested
+     error paths.
+  5. **Privilege drop — pass.** After the write, `setgroups(0, NULL)`, `setgid(real gid)`
+     and `setuid(real uid)` run, then `getuid`/`geteuid`/`getgid`/`getegid`/`getgroups`
+     are verified. A failure exits nonzero; the success message is printed only after the
+     drop. The host test build injects a failure at each stage, and the QEMU login suite
+     drives the real 4755 path.
+  6. **No external commands — pass.** The production `passwd` path contains no
+     `exec*`, `system`, `popen` or `fork`; the only `getenv` in `db.c` is compiled under
+     `SLOPUSER_TEST`. `strings`/`nm` show no `--root`/`--uid`/`--euid`/`--fail-drop` or
+     test symbols in the production binary.
+  7. **Environment and argv — pass.** The program does not read the environment. argv is
+     parsed with fixed bounds and one optional user name; the password is read from
+     stdin, never from argv or the environment. Prompts go to stderr so piped stdin works
+     in tests.
+  8. **Error paths — pass.** Unsafe database, lock failure, unknown user, cross-user
+     refusal, locked account, bad old password, hash failure, write failure and drop
+     failure all return nonzero and do not leave the lock held (the `done:` path calls
+     `db_unlock`). The read-only, corrupt, symlinked, hard-linked and writable shadow
+     cases are in the scratch-root suite.
+  9. **TOCTOU — pass within the threat model.** The metadata checks happen before the
+     lock, but the hash is read after the lock and the write path re-opens both files with
+     `O_NOFOLLOW` and repeats the metadata checks. An unprivileged user cannot replace
+     files in the root-owned, non-group/world-writable `/etc`; a root-level race is
+     outside the model. No fd is held across the rename in a way that could be redirected.
+- **Residual low-severity findings (recorded, not fixed in this task):**
+  - A local user can run `passwd`, take the shared `.slopuser.lock` and then not answer
+    the prompt, delaying other password changes. Login and existing sessions are
+    unaffected; this is a denial of service against account administration.
+  - Old-password failures in `passwd` have no artificial delay or rate limit (unlike
+    `login`), so a user can try guesses against their own account quickly.
+  - `read_new_password`'s temporary `first`/`second` buffers and some failure paths do
+    not zero the password; the process is not `mlock`ed. This is defense in depth, not a
+    privilege boundary.
+  - A valid shadow line near the 4 KiB parser limit but longer than the 1 KiB
+    replacement buffer cannot be edited; it fails safely with `E2BIG`.
+  - Root can replace `/etc` files; that is outside the unprivileged-caller threat model.
+- **Why:** recording a self-review with explicit limits is honest and useful, while
+  calling it independent would be false. None of the checklist items found a privilege
+  escalation, so no code change was made under this decision.
+- **Consequences:** `passwd` remains **not production-ready** and D-048's independent
+  review requirement stays open. The residuals join the Stage 7 list; an independent
+  reviewer should re-check the same checklist and the setuid image path. The existing
+  host suite, its UBSan build, `run-test-login`, `run-test-login-ubsan` and
+  `run-test-stage6-system-ubsan` are the behavioural evidence.
+- **Evidence:** `make passwd-test-run` and `make passwd-test-ubsan-run` PASS 2026-12-05
+  (reports `build/reports/passwd-20261205T020040Z-2354190.txt` and
+  `passwd-20261205T020050Z-2354422.txt`); `run-test-login` and `run-test-login-ubsan`
+  PASS 2026-12-05 (35 checks each, reports
+  `login-console-20261205T014159Z-2315360.txt` and
+  `login-console-20261205T014426Z-2317487.txt`); `run-test-stage6-system-ubsan` PASS
+  2026-12-05 (33 checks, report `stage6-system-20261205T014533Z-2318360.txt`).

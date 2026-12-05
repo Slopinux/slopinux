@@ -374,10 +374,13 @@ Acceptance criteria (written per the owner's direction, 2026-12-04; D-045):
    service's output is journaled and returned by `sloplog` after the reboot, and no root
    shell is reachable without credentials. The scenario runs as one scripted QEMU suite.
 
-Status 2026-12-05: criteria 1–7 and 9 are met with the evidence in STATUS.md (D-046,
-D-048–D-054). Criterion 8 is open: the UBSan trap builds exist for `libc-test`,
-`slopcrypto` and Slopsh, not yet for slopinit, slopctl, slopbox, slopuser, passwd, login
-and sloplogd, and `passwd` has not had an independent review.
+Status 2026-12-05: criteria 1–9 are met with the evidence in STATUS.md (D-046,
+D-048–D-057). Criterion 8 now includes the UBSan trap builds of `libc-test`,
+`slopcrypto`, `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`,
+Slopsh and `sloplogd` (D-056); they are audited, run by the host suites and exercised by
+`run-test-slopinit-ubsan`, `run-test-login-ubsan` and `run-test-stage6-system-ubsan`.
+`passwd` has had a rigorous self-review (D-057), not an independent security review;
+obtaining one remains a prerequisite before describing it as production-ready.
 
 ## Stage 7 — Stabilisation: bugs and known issues
 
