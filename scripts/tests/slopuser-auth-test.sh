@@ -49,8 +49,19 @@ fi
 # inlined a (a static helper) into b. The number is the minimum count of calls (or
 # tail-call jumps) to slop_wipe in that function.
 wipe_calls() {
-    awk -v f="<$2>:" '
-        $2 == f { inside = 1; found = 1; next }
+    # GCC may emit a specialised copy such as NAME.constprop.0 or NAME.part.0 instead
+    # of (or beside) NAME; their calls count for NAME.
+    awk -v f="$2" '
+        /^[0-9a-f]+ <[^>]*>:$/ {
+            name = $2
+            sub(/^</, "", name)
+            sub(/>:$/, "", name)
+            sub(/\..*$/, "", name)
+            inside = name == f
+            if (inside)
+                found = 1
+            next
+        }
         inside && /^$/ { inside = 0 }
         inside && /[[:space:]](call|jmp)[[:space:]].*<slop_wipe>/ { n++ }
         END { if (!found) print "missing"; else print n + 0 }' "$1"
