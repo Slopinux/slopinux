@@ -12,6 +12,13 @@
  * A lookup that finds nothing returns NULL and leaves errno unchanged (POSIX,
  * D-075); only a real failure sets errno.
  *
+ * Trusted mode (D-076): a process whose effective uid is 0, or one that called
+ * slop_userdb_require_trusted(), reads a database only if the opened file (fstat on
+ * the descriptor, not the path) is owned by the trusted owner (root), is not
+ * writable by group or others, has exactly one hard link and, for shadow, grants no
+ * access at all to group or others. A refused file fails with EPERM, never as "not
+ * found". The containing directory and a symlink in the path are not checked here.
+ *
  * Each database has its own static buffer, so a passwd result stays valid across a
  * group or shadow lookup; the next lookup in the same database invalidates it. The
  * process is single-threaded (D-013). A caller may pass a name that points into one of
@@ -54,6 +61,10 @@ static struct group gr_entry;
 static char *gr_members[USERDB_MAX_MEMBERS + 1];
 static char *gr_found_members[USERDB_MAX_MEMBERS + 1];
 static struct spwd sp_entry;
+
+/* Trusted mode, see slop_userdb_require_trusted(). */
+static int trust_requested;
+static uid_t trust_owner;
 
 /* The last failure, for slop_userdb_error(). `reason` is a fixed string or NULL,
  * in which case the text for `error` is used. */
@@ -130,14 +141,59 @@ static void copy_path(char *where, const char *path)
     where[length] = '\0';
 }
 
+int slop_userdb_require_trusted(uid_t owner)
+{
+    /* A privileged process always trusts only root's files; a relaxed owner can only
+     * ever apply to an unprivileged (test) process. */
+    if (geteuid() == 0 && owner != 0) {
+        errno = EPERM;
+        return -1;
+    }
+    trust_requested = 1;
+    trust_owner = owner;
+    return 0;
+}
+
+/* Return 1 with the required owner when the trust check applies to this load. */
+static int trust_mode(int forced, uid_t *owner)
+{
+    if (geteuid() == 0) {
+        *owner = 0;
+        return 1;
+    }
+    if (trust_requested) {
+        *owner = trust_owner;
+        return 1;
+    }
+    *owner = 0;
+    return forced;
+}
+
+/* NULL when the opened file may be trusted, otherwise the reason it may not. */
+static const char *trust_problem(int kind, const struct stat *st, uid_t owner)
+{
+    if (st->st_uid != owner)
+        return owner == 0 ? "untrusted file: not owned by root"
+                          : "untrusted file: not owned by the trusted owner";
+    if ((st->st_mode & (S_IWGRP | S_IWOTH)) != 0)
+        return "untrusted file: writable by group or others";
+    if (kind == SLOP_USERDB_SHADOW && (st->st_mode & (S_IRWXG | S_IRWXO)) != 0)
+        return "untrusted file: shadow is accessible by group or others";
+    if (st->st_nlink != 1)
+        return "untrusted file: more than one hard link";
+    return NULL;
+}
+
 /*
  * Read the whole regular file into *slot, NUL-terminated, replacing the previous
  * buffer. At most USERDB_MAX_FILE bytes. Non-regular files fail without blocking.
- * `where` is the copy of the path used in the failure record.
+ * `where` is the copy of the path used in the failure record. `forced` applies the
+ * trust check even to an unprivileged process (initgroups).
  */
-static int load_file(const char *path, const char *where, char **slot,
-                     size_t *slot_size, int trusted)
+static int load_file(int kind, const char *path, const char *where, char **slot,
+                     size_t *slot_size, int forced)
 {
+    uid_t owner;
     int fd;
     struct stat st;
     char *data = NULL;
@@ -176,12 +232,12 @@ static int load_file(const char *path, const char *where, char **slot,
         }
         goto fail;
     }
-    if (trusted && (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
-                    st.st_nlink != 1)) {
-        errno = EPERM;
-        reason = "not trusted (must be owned by root, not writable by group or "
-                 "others, one hard link)";
-        goto fail;
+    if (trust_mode(forced, &owner)) {
+        reason = trust_problem(kind, &st, owner);
+        if (reason != NULL) {
+            errno = EPERM;
+            goto fail;
+        }
     }
     if (st.st_size > (off_t)USERDB_MAX_FILE) {
         errno = E2BIG;
@@ -551,7 +607,7 @@ typedef int (*visit_fn)(void *context);
  * first malformed line, recording its 1-based number: a damaged file is never used,
  * even when the wanted entry comes before the damage.
  */
-static int scan_database(int kind, const char *path, int trusted, visit_fn visit,
+static int scan_database(int kind, const char *path, int forced, visit_fn visit,
                          void *context)
 {
     char where[USERDB_PATH_MAX];
@@ -577,7 +633,7 @@ static int scan_database(int kind, const char *path, int trusted, visit_fn visit
     }
     /* `path` may alias *slot, which load_file() replaces: records use the copy. */
     copy_path(where, path);
-    if (load_file(path, where, slot, slot_size, trusted) != 0)
+    if (load_file(kind, path, where, slot, slot_size, forced) != 0)
         return -1;
 
     cursor = *slot;
@@ -811,7 +867,7 @@ static int visit_grouplist(void *context)
 }
 
 static int grouplist(const char *path, const char *user, gid_t base,
-                     gid_t *list, int max, int trusted)
+                     gid_t *list, int max, int forced)
 {
     char lookup[USERDB_NAME_MAX + 1];
     struct grouplist_state state;
@@ -828,7 +884,7 @@ static int grouplist(const char *path, const char *user, gid_t base,
     state.max = max;
     state.count = 0;
     list[state.count++] = base;
-    if (scan_database(SLOP_USERDB_GROUP, path, trusted, visit_grouplist, &state) != 0)
+    if (scan_database(SLOP_USERDB_GROUP, path, forced, visit_grouplist, &state) != 0)
         return -1;
     return state.count;
 }
@@ -987,7 +1043,7 @@ long slop_userdb_check_file(int kind, const char *path,
         errno = EINVAL;
         return -1;
     }
-    if (load_file(path, where, &data, &size, 0) != 0) {
+    if (load_file(kind, path, where, &data, &size, 0) != 0) {
         if (last_failure.error == ENOMEM)
             return -1;
         if (report != NULL)

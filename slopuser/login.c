@@ -107,6 +107,13 @@ static const char *database_failure(const char *path, int error)
     return database_reason;
 }
 
+static const char *unsafe_database(const char *path, int error)
+{
+    (void)snprintf(database_reason, sizeof database_reason,
+                   "unsafe identity database: %s: %s", path, strerror(error));
+    return database_reason;
+}
+
 /* Return 1 on success with the passwd entry copied to `account`, 0 on failure with a
  * journal reason in *reason, -1 when the identity database itself is unsafe or cannot
  * be read. Every failure does the same dummy PBKDF2 work or a real verification, and
@@ -124,11 +131,9 @@ static int authenticate(const char *user, const char *password,
         *reason = "invalid user name";
         return 0;
     }
-    if (auth_dir_is_safe("/etc", 0) != 0 ||
-        auth_file_is_safe(PASSWD_FILE, 0) != 0 ||
-        auth_file_is_safe(SHADOW_FILE, 0) != 0) {
+    if (auth_dir_is_safe("/etc", 0) != 0) {
+        *reason = unsafe_database("/etc", errno);
         auth_waste_time(password);
-        *reason = "unsafe identity database";
         return -1;
     }
     /* Not found leaves errno alone (POSIX, D-075): clear it to tell an unknown
@@ -156,6 +161,18 @@ static int authenticate(const char *user, const char *password,
         }
         *reason = "missing shadow entry";
         return 0;
+    }
+    /* The lookups checked the opened files (D-076); these path checks also refuse a
+     * symlinked database (D-048). */
+    if (auth_file_is_safe(PASSWD_FILE, 0) != 0) {
+        *reason = unsafe_database(PASSWD_FILE, errno);
+        auth_waste_time(password);
+        return -1;
+    }
+    if (auth_file_is_safe(SHADOW_FILE, 0) != 0) {
+        *reason = unsafe_database(SHADOW_FILE, errno);
+        auth_waste_time(password);
+        return -1;
     }
     if (auth_locked(sp->sp_pwdp)) {
         auth_waste_time(password);
@@ -222,6 +239,11 @@ int main(int argc, char **argv)
     if (argc > 2 || (argc == 2 && argv[1][0] == '-' && argv[1][1] != '\0')) {
         usage();
         return 2;
+    }
+    /* login runs as root and reads only root-owned, safe databases (D-076). */
+    if (slop_userdb_require_trusted(0) != 0) {
+        (void)fputs("login: cannot enable trusted database reads\n", stderr);
+        return 1;
     }
     if (argc == 2)
         user = argv[1];

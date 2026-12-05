@@ -387,6 +387,15 @@ int main(int argc, char **argv)
         return 2;
     }
 
+#ifdef SLOPPASSWD_TEST
+    if (slop_userdb_require_trusted(geteuid()) != 0) {
+#else
+    if (slop_userdb_require_trusted(0) != 0) {
+#endif
+        (void)fprintf(stderr, "%s: cannot enable trusted database reads: %s\n",
+                      program, strerror(errno));
+        return 1;
+    }
     uid = real_uid();
     if (effective_uid() != 0) {
         (void)fprintf(stderr, "%s: must be setuid root\n", program);
