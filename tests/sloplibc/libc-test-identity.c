@@ -98,10 +98,14 @@ static void test_groups(void)
 
     count = getgroups(0, NULL);
     expect(count >= 0, "identity: getgroups size query succeeds");
+    expect(getgroups(0, groups) == count, "identity: size 0 is a size query even with a buffer");
     if (count > 0) {
         if (count <= (int)(sizeof groups / sizeof groups[0])) {
             expect(getgroups((int)(sizeof groups / sizeof groups[0]), groups) == count,
                    "identity: getgroups returns the same count");
+        }
+        /* With one group, count - 1 is 0: a size query, not a too-small buffer. */
+        if (count > 1 && count <= (int)(sizeof groups / sizeof groups[0])) {
             errno = 0;
             expect(getgroups(count - 1, groups) == -1,
                    "identity: a too-small group buffer fails");
