@@ -62,6 +62,10 @@ int sigismember(const sigset_t *set, int signum);
 /* Change the calling process's signal mask. Returns 0, or -1 with errno set. */
 int sigprocmask(int how, const sigset_t *set, sigset_t *oldset);
 
+/* Store the blocked signals that are pending for the caller in `set` (sigpending(2));
+ * they stay pending. Returns 0, or -1 with errno set (EINVAL for a NULL set). */
+int sigpending(sigset_t *set);
+
 /*
  * Signal dispositions (sigaction(2)). Only sa_handler SIG_DFL or SIG_IGN with an empty
  * sa_flags can be installed; a function handler is refused with EINVAL because

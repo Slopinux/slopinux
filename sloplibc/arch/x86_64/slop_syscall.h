@@ -23,6 +23,7 @@
 #define SLOP_SYS_brk        12L
 #define SLOP_SYS_rt_sigaction   13L
 #define SLOP_SYS_rt_sigprocmask 14L
+#define SLOP_SYS_rt_sigpending  127L
 #define SLOP_SYS_ioctl      16L
 #define SLOP_SYS_access     21L
 #define SLOP_SYS_dup2       33L
