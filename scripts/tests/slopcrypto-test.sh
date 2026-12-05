@@ -1,5 +1,6 @@
 #!/bin/sh
-# Stage 6 #5a: run the slopcrypto vector suite in the normal and UBSan-trap builds.
+# Stage 6 #5a and Stage 8 #1: run the slopcrypto vector suite (SHA-256, HMAC, PBKDF2,
+# SHA-512, Ed25519 and the Ed25519 cross-check cases) in the normal and UBSan-trap builds.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -32,7 +33,8 @@ for bin in "$BUILD/bin/slopcrypto-test" "$BUILD/bin/slopcrypto-test-ubsan"; do
         fail "missing binary: $bin"
         continue
     fi
-    if timeout 120 "$bin" >"$log.run" 2>>"$log"; then
+    if timeout 300 "$bin" "$root/tests/slopcrypto/ed25519-rfc8032.txt" \
+        "$BUILD/test-data/ed25519-cases.txt" >"$log.run" 2>>"$log"; then
         if ! grep -qx 'slopcrypto-test: PASS' "$log.run"; then
             fail "$(basename "$bin") did not print the PASS line"
         fi
@@ -49,7 +51,7 @@ else
 fi
 
 {
-    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256)"
+    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519 RFC 8032 and cross-check cases)"
     echo "when: $stamp"
     echo "binaries: slopcrypto-test, slopcrypto-test-ubsan"
     echo "result: $result"

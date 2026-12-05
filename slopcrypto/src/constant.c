@@ -17,3 +17,12 @@ int slop_constant_time_equal(const void *left, const void *right, size_t length)
         difference |= (unsigned char)(a[i] ^ b[i]);
     return difference == 0;
 }
+
+void slop_wipe(void *buffer, size_t length)
+{
+    volatile unsigned char *bytes = buffer;
+    size_t i;
+
+    for (i = 0; i < length; i++)
+        bytes[i] = 0;
+}

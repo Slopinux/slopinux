@@ -103,9 +103,11 @@ SLOPLIBC_LIB          := $(LIBDIR)/libsloplibc.a
 SLOPLIBC_DEBUG_LIB    := $(LIBDIR)/libsloplibc-debug.a
 
 # Stage 6 #5a: the first slopcrypto increment (SHA-256, HMAC, PBKDF2, getrandom).
+# Stage 8 #1: SHA-512 and Ed25519 (D-061).
 SLOPCRYPTO_OBJS := $(OBJ)/slopcrypto/src/constant.o $(OBJ)/slopcrypto/src/hmac.o \
                    $(OBJ)/slopcrypto/src/pbkdf2.o $(OBJ)/slopcrypto/src/random.o \
-                   $(OBJ)/slopcrypto/src/sha256.o
+                   $(OBJ)/slopcrypto/src/sha256.o $(OBJ)/slopcrypto/src/sha512.o \
+                   $(OBJ)/slopcrypto/src/ed25519.o
 SLOPCRYPTO_LIB := $(LIBDIR)/libslopcrypto.a
 SLOPCRYPTO_TEST := $(BIN)/slopcrypto-test
 SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o
@@ -115,6 +117,9 @@ SLOPCRYPTO_UBSAN_LIB := $(LIBDIR)/libslopcrypto-ubsan.a
 SLOPCRYPTO_TEST_UBSAN := $(BIN)/slopcrypto-test-ubsan
 SLOPCRYPTO_TEST_UBSAN_OBJ := $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test.o
 SLOPCRYPTO_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopcrypto-test-ubsan
+# Ed25519 cross-check cases from the independent Python oracle (Stage 8 #1).
+ED25519_CASES := $(BUILD)/test-data/ed25519-cases.txt
+ED25519_CASE_COUNT := 1000
 
 SLOPHELLO       := $(BIN)/slophello
 SLOPHELLO_OBJ   := $(OBJ)/slophello/slophello.o
@@ -382,7 +387,15 @@ $(SLOPCRYPTO_TEST_UBSAN_AUDIT): $(SLOPCRYPTO_TEST_UBSAN)
 	@touch $@
 	@echo "slopcrypto-test-ubsan: audited"
 
-slopcrypto-test: $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT)
+$(ED25519_CASES): scripts/ed25519.py tests/slopcrypto/ed25519-rfc8032.txt
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/ed25519-oracle-selftest.log \
+	    $(PYTHON) scripts/ed25519.py selftest tests/slopcrypto/ed25519-rfc8032.txt
+	@$(PYTHON) scripts/ed25519.py cases $(ED25519_CASE_COUNT) > $@.tmp
+	@mv $@.tmp $@
+	@echo "ed25519 cross-check cases: $(ED25519_CASE_COUNT) written"
+
+slopcrypto-test: $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) $(ED25519_CASES)
 
 slopcrypto-test-ubsan: $(SLOPCRYPTO_TEST_UBSAN_AUDIT)
 

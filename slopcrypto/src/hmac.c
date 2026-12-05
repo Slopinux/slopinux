@@ -6,7 +6,6 @@
 #include <string.h>
 
 #include "../include/slopcrypto.h"
-#include "sha256.h"
 
 void slop_hmac_sha256(const void *key, size_t key_length, const void *data,
                       size_t length, unsigned char out[32])

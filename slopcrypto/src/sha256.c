@@ -6,7 +6,6 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "sha256.h"
 #include "../include/slopcrypto.h"
 
 _Static_assert(sizeof(unsigned int) == 4, "SHA-256 needs a 32-bit unsigned int");
