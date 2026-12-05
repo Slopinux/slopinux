@@ -94,7 +94,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   Since #59 it also drives the required-unit recursion of `supervise_start_unit_with`
   through a fake start function (nothing forks): a `requires` loop whose cycle flags
   are clear and a self-requiring unit fail without starting anything, and a chain of
-  64 required units (the table limit) starts deepest first (125 checks).
+  64 required units (the table limit) starts deepest first. Since #60 it checks
+  `slop_write_all`, which slopctl and sloplog use to send requests: a reader child
+  stops and continues the writer mid-`write()` (a real short write, shown first with a
+  single `write()`), and the helper still delivers 1 MiB intact; a reader that exits
+  part way yields `EPIPE`, not a stale `errno` (130 checks).
   `libc-test-socket` checks `getsockopt(SO_PEERCRED)` on an accepted Unix connection.
   `run-test-slopinit` and its four variants additionally check: a notify unit that sends
   `READY=1` reaches running; a notify unit that never sends is killed after
