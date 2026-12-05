@@ -2918,15 +2918,22 @@ one and mark the old one `Superseded by D-NNN`.
     brings every package to that snapshot's version: GCC 16.2.1, binutils 2.47, Python
     3.14.10, QEMU 11.1.4 and `linux-zen` 7.3.6-zen1-2, the versions in DEPENDENCIES.md.
     The downloaded packages are cached per snapshot, so the archive is only used when
-    the snapshot changes. Rust is rustup's pinned 1.96.0 with Clippy (D-065), called
-    through its toolchain directory, not the rustup proxy.
+    the snapshot changes. Rust is rustup's toolchain at the Makefile's `RUST_VERSION`
+    (1.96.0, the version `make check-env` requires) with Clippy (D-065), read from the
+    Makefile so the two cannot drift apart, and called through its toolchain
+    directory, not the rustup proxy.
   - `/boot/vmlinuz-linux-zen` (D-010's default) is installed by the kernel package's
     mkinitcpio hook, so the commands are the ones in the docs, with no `KERNEL=`.
   - The suites run as an ordinary user (`slop`), as on a developer host, so the
-    non-root checks run and root-only checks report SKIP as they do locally.
-    `make run-tests` gets `TIMEOUT=300`.
+    non-root checks run and root-only checks report SKIP as they do locally. A
+    separate job as root is proposed in #93.
+  - `make run-tests` gets `TIMEOUT=120` (local default 60 s) while QEMU runs under
+    TCG: some leeway for the software emulator without letting a suite get several
+    times slower unnoticed. The override is removed once KVM is used.
   - `/dev/kvm` is passed into the container and made usable by that user; QEMU uses it
     once PR #90's `scripts/qemu-accel.sh` (its D-081) is on `main`, and TCG until then.
+    The device is required: on a runner without it the container does not start
+    (GitHub's standard Linux runners have it).
   - `build/reports/` and `build/logs/` are uploaded as an artifact of every run, kept
     14 days, so a failure can be read without re-running it.
   - The token is read-only and `actions/checkout` keeps no credentials.
@@ -2937,8 +2944,9 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:**
   - A CI pass is evidence for AGENTS.md §5 only for the commit it ran on, and only
     for what it ran: SKIP lines in its reports stay SKIPs.
-  - Changing a tool version is a change to `ARCH_SNAPSHOT` (or `RUST_VERSION`) plus
-    DEPENDENCIES.md, made in its own PR, so a toolchain change is tested by itself.
+  - Changing a tool version is a change to `ARCH_SNAPSHOT` (or the Makefile's
+    `RUST_VERSION`) plus DEPENDENCIES.md, made in its own PR, so a toolchain change is
+    tested by itself.
   - Making the two jobs required checks for merging is a repository setting only the
     owners can change; until they do, CI informs and does not block.
   - The ELF audit, the dependency rule and everything else stay unchanged: CI is a

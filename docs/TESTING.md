@@ -374,7 +374,9 @@ never end up in a runtime image, and the ELF audit enforces that.
 `.github/workflows/ci.yml` (D-085) runs `make check` and `make run-tests` as two
 parallel jobs on every pull request and every push to `main`, on GitHub's x86_64
 Linux runners, in an Arch Linux container pinned to one Arch Linux Archive snapshot
-(the versions in DEPENDENCIES.md). The suites run as an ordinary user. Each run uploads
+(the versions in DEPENDENCIES.md). The suites run as an ordinary user (a root job is
+proposed in #93), and `make run-tests` uses `TIMEOUT=120` until CI's QEMU uses KVM.
+Each run uploads
 `build/reports/` and `build/logs/` as an artifact named `check-reports` or
 `run-tests-reports`.
 

@@ -7,8 +7,9 @@
 # ordinary user, as on a developer host; suites that need root or extra capabilities
 # report SKIP, exactly as they do locally.
 #
-# Changing a tool version means changing ARCH_SNAPSHOT (and RUST_VERSION in the
-# Makefile), then updating docs/DEPENDENCIES.md with the versions the new run prints.
+# Changing a tool version means changing ARCH_SNAPSHOT here (or RUST_VERSION in the
+# Makefile, which this workflow reads), then updating docs/DEPENDENCIES.md with the
+# versions the new run prints.
 
 name: CI
 
@@ -29,7 +30,6 @@ env:
   # Arch Linux Archive date: GCC 16.2.1, binutils 2.47, Python 3.14.10, QEMU 11.1.4,
   # linux-zen 7.3.6-zen1-2 (docs/DEPENDENCIES.md).
   ARCH_SNAPSHOT: "2026/12/05"
-  RUST_VERSION: "1.96.0"
   LANG: C.UTF-8
 
 jobs:
@@ -44,7 +44,9 @@ jobs:
     container:
       image: archlinux:base-20261129.0.632636
       # --init: a real PID 1 that reaps the orphans some suites create on purpose.
-      # /dev/kvm: QEMU uses it when the runner offers it (scripts/qemu-accel.sh).
+      # --device /dev/kvm: required, the container does not start on a runner without
+      # it (GitHub's standard Linux runners have it). QEMU uses KVM only once
+      # scripts/qemu-accel.sh (PR #90, D-081) is on main; until then it runs under TCG.
       options: --init --device /dev/kvm
     defaults:
       run:
@@ -73,6 +75,22 @@ jobs:
           test -f /boot/vmlinuz-linux-zen
           pacman -Q gcc binutils python qemu-system-x86 linux-zen fakeroot rustup
 
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The Rust version is the Makefile's RUST_VERSION, the one `make check-env`
+      # requires, so the two cannot drift apart.
+      - name: Read the pinned Rust version
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^RUST_VERSION := *//p' Makefile)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "cannot read RUST_VERSION from the Makefile (got '$version')" >&2
+              exit 1
+          fi
+          echo "RUST_VERSION=$version" >> "$GITHUB_ENV"
+
       - name: Restore the Rust toolchain
         uses: actions/cache@v6
         with:
@@ -88,10 +106,6 @@ jobs:
           echo "/opt/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin" \
               >> "$GITHUB_PATH"
 
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
       - name: Create the test user
         run: |
           set -euo pipefail
@@ -104,8 +118,10 @@ jobs:
 
       - name: make ${{ matrix.target }}
         run: |
+          # 120 s per QEMU boot (local default 60 s) while CI runs QEMU under TCG; back to
+          # the default once KVM is used, after PR #90 (D-085).
           timeout=
-          if [ "${{ matrix.target }}" = run-tests ]; then timeout=TIMEOUT=300; fi
+          if [ "${{ matrix.target }}" = run-tests ]; then timeout=TIMEOUT=120; fi
           runuser -u slop -- env HOME=/home/slop PATH="$PATH" make ${{ matrix.target }} $timeout
 
       - name: Upload reports and logs

@@ -726,7 +726,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 4. Record a kernel config once a project-built kernel is approved (D-010).
 5. CI (D-085): record the first GitHub runner results; then the owners can make the
    `make check` and `make run-tests` jobs required checks for merging (a repository
-   setting only they can change).
+   setting only they can change). Once #90's `scripts/qemu-accel.sh` is on `main` and
+   a CI run shows `kvm`, remove the `TIMEOUT=120` override from `ci.yml` so CI uses
+   the 60 s default. A root `make check` job: #93.
 6. Stage 9 follow-ups: confirm `make check` and `make run-tests` on a native x86_64
    host (D-070); port `scripts/dev-container/` to `main` so the emulated setup is
    reproducible; consider a network card for `make run`.
