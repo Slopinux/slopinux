@@ -98,6 +98,8 @@ compare_pair "stage6-disk-test" "$B1/bin/stage6-disk-test" "$B2/bin/stage6-disk-
 compare_pair "stage6 disk image" "$B1/stage6-disk.img" "$B2/stage6-disk.img"
 compare_pair "slopcrypto-test" "$B1/bin/slopcrypto-test" "$B2/bin/slopcrypto-test"
 compare_pair "slopcrypto-test-ubsan" "$B1/bin/slopcrypto-test-ubsan" "$B2/bin/slopcrypto-test-ubsan"
+compare_pair "sloppkg" "$B1/bin/sloppkg" "$B2/bin/sloppkg"
+compare_pair "sloppkg-ubsan" "$B1/bin/sloppkg-ubsan" "$B2/bin/sloppkg-ubsan"
 compare_pair "slopsh-fault-test-ubsan" "$B1/bin/slopsh-fault-test-ubsan" "$B2/bin/slopsh-fault-test-ubsan"
 compare_pair "slopinit initramfs" \
     "$B1/slopinit-initramfs.cpio" "$B2/slopinit-initramfs.cpio"
@@ -122,7 +124,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries, slopbox, slopsh, stage6-disk-test, slopcrypto-test, slopcrypto-test-ubsan, the Stage 6 disk image and all nine initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, the slopinit test binaries, slopbox, slopsh, stage6-disk-test, slopcrypto-test, slopcrypto-test-ubsan, sloppkg, sloppkg-ubsan, the Stage 6 disk image and all nine initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

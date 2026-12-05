@@ -123,6 +123,20 @@ SLOPCRYPTO_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopcrypto-test-ubsan
 ED25519_CASES := $(BUILD)/test-data/ed25519-cases.txt
 ED25519_CASE_COUNT := 1000
 
+# Stage 8 #3: sloppkg (D-060, D-062) and its UBSan-trap build for the host tests.
+SLOPPKG_SRCS := sloppkg/main.c sloppkg/util.c sloppkg/version.c sloppkg/manifest.c \
+                sloppkg/keys.c sloppkg/package.c sloppkg/build.c
+SLOPPKG_OBJS := $(patsubst %.c,$(OBJ)/%.o,$(SLOPPKG_SRCS))
+SLOPPKG := $(BIN)/sloppkg
+SLOPPKG_AUDIT := $(BUILD)/.audit-sloppkg
+SLOPPKG_UBSAN_OBJS := $(patsubst %.c,$(OBJ)/ubsan/%.o,$(SLOPPKG_SRCS))
+SLOPPKG_UBSAN := $(BIN)/sloppkg-ubsan
+SLOPPKG_UBSAN_AUDIT := $(BUILD)/.audit-sloppkg-ubsan
+SLOPPKG_FUZZ := $(BIN)/sloppkg-parse-fuzz-ubsan
+SLOPPKG_FUZZ_OBJS := $(filter-out $(OBJ)/ubsan/sloppkg/main.o,$(SLOPPKG_UBSAN_OBJS)) \
+                     $(OBJ)/ubsan/tests/sloppkg/parse-fuzz.o
+SLOPPKG_FUZZ_AUDIT := $(BUILD)/.audit-sloppkg-parse-fuzz-ubsan
+
 SLOPHELLO       := $(BIN)/slophello
 SLOPHELLO_OBJ   := $(OBJ)/slophello/slophello.o
 SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
@@ -277,7 +291,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopinit slopctl sloplogd sloplog slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
-        slopcrypto-test slopcrypto-test-ubsan slopcrypto-test-run \
+        slopcrypto-test slopcrypto-test-ubsan slopcrypto-test-run sloppkg sloppkg-test sloppkg-fuzz \
         userdb-fuzz \
         logfwd-test logfwd-test-run \
         slopinit-initramfs slopinit-initramfs-test slopinit-reboot-initramfs \
@@ -294,7 +308,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) \
-     $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT)
+     $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
+     $(SLOPPKG_AUDIT) $(SLOPPKG_UBSAN_AUDIT) $(SLOPPKG_FUZZ_AUDIT)
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -403,6 +418,72 @@ slopcrypto-test-ubsan: $(SLOPCRYPTO_TEST_UBSAN_AUDIT)
 
 slopcrypto-test-run: slopcrypto-test
 	@BUILD="$(BUILD)" scripts/tests/slopcrypto-test.sh
+
+# ---------------------------------------------------------------------------
+# sloppkg (Stage 8)
+
+$(OBJ)/sloppkg/%.o: sloppkg/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-sloppkg-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -Isloppkg -Islopcrypto/include -c -o $@ $<
+
+$(SLOPPKG): $(SLOPPKG_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-sloppkg.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPPKG_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+
+$(SLOPPKG_AUDIT): $(SLOPPKG)
+	@$(BUILD_STEP) $(LOGS)/audit-sloppkg.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPPKG).map $(SLOPPKG)
+	@touch $@
+	@echo "sloppkg: audited"
+
+$(OBJ)/ubsan/sloppkg/%.o: sloppkg/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-sloppkg-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Isloppkg -Islopcrypto/include -c -o $@ $<
+
+$(SLOPPKG_UBSAN): $(SLOPPKG_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPLIBC_UBSAN_START) \
+                  $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-sloppkg-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPPKG_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPLIBC_UBSAN_START) \
+	    $(SLOPLIBC_UBSAN_LIB)
+
+$(SLOPPKG_UBSAN_AUDIT): $(SLOPPKG_UBSAN)
+	@$(BUILD_STEP) $(LOGS)/audit-sloppkg-ubsan.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPPKG_UBSAN).map $(SLOPPKG_UBSAN)
+	@touch $@
+	@echo "sloppkg-ubsan: audited"
+
+$(OBJ)/ubsan/tests/sloppkg/%.o: tests/sloppkg/%.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-sloppkg-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Isloppkg -Islopcrypto/include -c -o $@ $<
+
+$(SLOPPKG_FUZZ): $(SLOPPKG_FUZZ_OBJS) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPLIBC_UBSAN_START) \
+                 $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-sloppkg-parse-fuzz.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ \
+	    $(SLOPPKG_FUZZ_OBJS) $(SLOPCRYPTO_UBSAN_LIB) $(SLOPLIBC_UBSAN_START) \
+	    $(SLOPLIBC_UBSAN_LIB)
+
+$(SLOPPKG_FUZZ_AUDIT): $(SLOPPKG_FUZZ)
+	@$(BUILD_STEP) $(LOGS)/audit-sloppkg-parse-fuzz.log \
+	    $(PYTHON) scripts/elf-audit.py --map $(SLOPPKG_FUZZ).map $(SLOPPKG_FUZZ)
+	@touch $@
+	@echo "sloppkg-parse-fuzz-ubsan: audited"
+
+sloppkg: $(SLOPPKG_AUDIT) $(SLOPPKG_UBSAN_AUDIT) $(SLOPPKG_FUZZ_AUDIT)
+
+sloppkg-test: sloppkg
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/sloppkg-test.sh
+
+sloppkg-fuzz: sloppkg
+	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" scripts/tests/sloppkg-fuzz-test.sh
 
 # ---------------------------------------------------------------------------
 # slophello
@@ -1160,7 +1241,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run analyze analyze-test mkcpio-test slopinit-test-run \
        sloplog-test slopbox-test slopsh-test slopsh-test-ubsan slopsh-fuzz userdb-fuzz \
-       slopcrypto-test-run \
+       slopcrypto-test-run sloppkg-test sloppkg-fuzz \
        logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        initramfs-test run-qemu-test math-consts-check repro-check
@@ -1196,3 +1277,5 @@ clean:
 
 -include $(SLOPCRYPTO_OBJS:.o=.d) $(SLOPCRYPTO_TEST_OBJ:.o=.d) \
          $(SLOPCRYPTO_UBSAN_OBJS:.o=.d) $(SLOPCRYPTO_TEST_UBSAN_OBJ:.o=.d)
+-include $(SLOPPKG_OBJS:.o=.d) $(SLOPPKG_UBSAN_OBJS:.o=.d) \
+         $(OBJ)/ubsan/tests/sloppkg/parse-fuzz.d

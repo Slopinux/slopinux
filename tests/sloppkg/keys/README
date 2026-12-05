@@ -1,0 +1,9 @@
+Test keys for sloppkg (Stage 8, docs/SLOPPKG.md section 5). They are public: anyone
+with this repository can sign with them. They sign test packages only.
+
+  test.sec / test.pub    the key the test images and host tests trust
+  other.sec / other.pub  a second key the tests never trust (unknown-key cases)
+
+Each seed is the SHA-256 of a fixed sentence (see the seed text in the git history of
+this directory), so the keys are reproducible. The build copies the .sec files to
+build/ with mode 0600 because sloppkg refuses a secret key readable by others.
