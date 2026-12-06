@@ -11,18 +11,25 @@
 #include "hmac.h"
 #include "sha256.h"
 
-void slop_hkdf_sha256_extract(const void *salt, size_t salt_length, const void *ikm,
-                              size_t ikm_length, unsigned char prk[32])
+int slop_hkdf_sha256_extract(const void *salt, size_t salt_length, const void *ikm,
+                             size_t ikm_length, unsigned char prk[32])
 {
     /* RFC 5869 section 2.2: a missing salt is HashLen zero bytes. HMAC pads a shorter
      * key with zeros anyway, so this only makes the rule explicit. */
     static const unsigned char zeros[SLOP_SHA256_DIGEST_SIZE];
 
+    if (prk == NULL || (salt == NULL && salt_length != 0) ||
+        (ikm == NULL && ikm_length != 0)) {
+        errno = EINVAL;
+        return -1;
+    }
     if (salt_length == 0) {
         salt = zeros;
         salt_length = sizeof zeros;
     }
+    /* HMAC absorbs the key first and writes `prk` last, so it may overlap both. */
     slop_hmac_sha256(salt, salt_length, ikm, ikm_length, prk);
+    return 0;
 }
 
 int slop_hkdf_sha256_expand(const unsigned char *prk, size_t prk_length,

@@ -9,7 +9,9 @@
  * x25519_ladder has exactly one conditional branch, its loop.
  *
  * RFC 8446 section 7.4.2: an all-zero shared secret (a peer value of small order) must
- * be refused. slop_x25519 checks it by ORing the output bytes, then returns an error.
+ * be refused. slop_x25519 checks it by ORing the output bytes, then returns -1 with
+ * errno EBADMSG, the error slopcrypto gives for bad data from the peer (as for an AEAD
+ * tag that does not match), so the caller can tell it from EINVAL, a bad argument.
  */
 
 #include <errno.h>
@@ -135,15 +137,20 @@ int slop_x25519(unsigned char out[32], const unsigned char scalar[32],
     for (i = 0; i < 32; i++)
         bits |= out[i];
     if (bits == 0) {
-        errno = EINVAL;
+        errno = EBADMSG;
         return -1;
     }
     return 0;
 }
 
-void slop_x25519_public_key(unsigned char public_key[32], const unsigned char scalar[32])
+int slop_x25519_public_key(unsigned char public_key[32], const unsigned char scalar[32])
 {
     static const unsigned char base[32] = {9};
 
+    if (public_key == NULL || scalar == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
     scalarmult(public_key, scalar, base);
+    return 0;
 }

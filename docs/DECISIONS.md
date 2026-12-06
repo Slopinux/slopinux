@@ -3727,6 +3727,9 @@ one and mark the old one `Superseded by D-NNN`.
 
 - **Date:** 2026-12-06 · **Status:** decisions 1–6 accepted (owner, 2026-12-06); the
   implementation choices of part 1 below are the agent's, inside those decisions.
+  Revised the same day after the review of pull request #107 (argument checks, the
+  X25519 errno, aliasing rules, the branch check, the HKDF cross-checks, open
+  questions).
 - **Problem:** Stage 8 #13 needs an original TLS 1.3 client with certificate
   validation (ROADMAP.md criterion 11). Which cipher suites, key exchanges and
   certificate signatures it supports, where trust comes from, and where the code lives
@@ -3748,19 +3751,29 @@ one and mark the old one `Superseded by D-NNN`.
 - **Implementation of part 1 (agent's choices):**
   - Public interface, all in `slopcrypto.h`: `slop_sha384`;
     `slop_hkdf_sha256_extract`/`_expand`; `slop_chacha20_poly1305_seal`/`_open`;
-    `slop_aes128_gcm_seal`/`_open`; `slop_x25519` and `slop_x25519_public_key`.
+    `slop_aes128_gcm_seal`/`_open`; `slop_x25519` and `slop_x25519_public_key`. Every
+    one but `slop_sha384` returns `int` and checks its arguments.
     ChaCha20, Poly1305, the AES block function and GHASH stay internal (their
     headers in `slopcrypto/src/`, used white-box by the tests): the TLS library needs
     only the AEADs, and a smaller surface leaves less to misuse. The AEAD calls take the
     raw key and do the key setup per call (one TLS record), so callers hold no expanded
     key state to wipe. HKDF-Expand-Label is TLS framing and goes to `sloptls/`.
   - Conventions as in the rest of slopcrypto: `int` functions return 0 or -1 with
-    errno. EINVAL for NULL pointers with a length, out-of-range lengths and counter
-    overflow; EBADMSG when an AEAD tag does not match, and then the output buffer is
-    zeroed; EINVAL from `slop_x25519` when the result is all zero (a peer value of
-    small order; RFC 8446 section 7.4.2 requires the abort). AEAD output may be the
-    input buffer (in place), but must not overlap it otherwise. HKDF output may overlap
-    the PRK but not `info`; X25519 output may overlap its inputs.
+    errno. EINVAL is a caller's error: a NULL pointer (with a length, where a length
+    goes with it), an out-of-range length or counter overflow; nothing is written
+    then. EBADMSG is bad data from the peer: an AEAD tag that does not match (the
+    output buffer is then zeroed), and an all-zero X25519 shared secret (a peer value of
+    small order, which RFC 8446 section 7.4.2 requires the handshake to refuse with an
+    alert; `out` is then all zero). Using EBADMSG for both keeps the existing meaning
+    "the peer's data is invalid" and lets the TLS layer tell the alert case from a
+    programming error.
+  - Aliasing, stated per function in `slopcrypto.h`: AEAD text output may be exactly
+    the text input (in place) and must not overlap it otherwise, nor `key`, `nonce`,
+    `aad` or `tag`; seal's `tag` must not overlap any other argument (seal writes the
+    ciphertext before it reads `aad`, so AAD inside the output would be authenticated
+    after being overwritten). HKDF-Extract output may overlap the salt and the IKM;
+    HKDF-Expand output may overlap the PRK but not `info`; X25519 output and SHA-384
+    output may overlap their inputs. Each permitted overlap is tested.
   - Limits, each refused before any memory is touched: ChaCha20-Poly1305 texts of
     at most (2^32 − 1) × 64 bytes (RFC 8439: the 32-bit block counter starts at 1 and
     never wraps); AES-128-GCM texts of at most 2^36 − 32 bytes and AAD of at most
@@ -3781,42 +3794,105 @@ one and mark the old one `Superseded by D-NNN`.
       map) on all eight byte lanes of a 64-bit word at once with shifts, ANDs, XORs and
       multiplications by constants; MixColumns uses a masked xtime. This is our own
       arithmetic construction from FIPS 197 section 5.1.1, not a published bitsliced
-      circuit. The cost: about 6 MB/s for AES-128-GCM against about 400 MB/s for
-      ChaCha20-Poly1305 (one host measurement, arm64, clang -O2; indicative only).
+      circuit. The cost: about 6 MB/s for AES-128-GCM against about 409 MB/s for
+      ChaCha20-Poly1305 — but those two figures were measured natively on the arm64
+      development host with clang -O2, not on the x86_64 GCC build Slopinux ships.
+      `slopcrypto-test` therefore prints one informational line per AEAD (seal of
+      1 MiB on the monotonic clock, never a pass/fail condition), so the CI log on
+      real x86_64 hardware gives the shipped figure. A number from an emulator (QEMU
+      TCG, Rosetta) says nothing about real hardware and is not recorded.
     - GHASH: the bit-serial multiplication of SP 800-38D section 6.3 (Algorithm 1)
       with the conditional XOR and reduction done through masks; no tables of
       multiples of H.
     - ChaCha20 and Poly1305 are add/rotate/XOR and 26-bit-limb arithmetic; the
-      Poly1305 final reduction computes h − p and selects with a mask.
+      Poly1305 final reduction computes h − p and selects with a mask, written out
+      without loops.
     - X25519: 255 ladder steps, masked swaps.
     - AEAD decryption computes the tag first, compares it with
       `slop_constant_time_equal`, and decrypts only when it matches.
     - Secrets (key schedules, keystream blocks, one-time keys, H, the GHASH and
       Poly1305 state, ladder values) are wiped with `slop_wipe` after use.
-    - Not guaranteed: what the compiler emits (`slopcrypto-test.sh` checks the
-      disassembly: the S-box function has no conditional branch, the GHASH multiply and
-      the X25519 ladder one each, their loops); that multiplications by constants and
-      the 64×64 multiply take data-independent time on every x86_64 CPU; register and
-      stack spills are not wiped; no hardware AES instructions are used. Timing has not
-      been measured.
+  - **What the disassembly check proves** (`scripts/tests/slopcrypto-test.sh`, run by
+    `make slopcrypto-test-run`, on the objects GCC built for this host): for a table
+    of 25 functions — the ones whose branch-freedom this entry and D-066 claim, plus
+    their out-of-line helpers (`fe25519_cmov`, `_from_int`, `_add`, `_sub`, `_mul`,
+    `_square` and `carry`; `ge25519_scalarmult`, `_add`, `_double`; `x25519_ladder`
+    and `cswap`; `slop_aes_sub_bytes64`, `gf256_mul64`, `xtime64`, `rotl8x8`,
+    `slop_aes128_encrypt`, `sub_bytes`, `shift_rows`, `xtime`; `slop_gf128_mul`;
+    `slop_poly1305_final`, `block`, `carry_all`, `store_le32`) — each has exactly the
+    expected number of conditional branches, and every call or jump that leaves it
+    goes to another function of the table (checked the same way) or to `slop_wipe` or
+    `memset`, named per function. An indirect call, an unlisted callee (including a
+    compiler clone such as `gf256_mul64.part.0`) or a missing function fails, so a
+    helper the compiler keeps out of line is always inspected. The expected numbers
+    are: zero for the field functions, `cswap`, the S-box and its helpers; one for the
+    ladder (its loop over 255 bits), the scalar multiplication (256 bits), GHASH
+    (128 bits) and `slop_poly1305_final` (the public test for a partial last block);
+    two for `slop_aes128_encrypt` (the round loop and MixColumns' column loop, with
+    `mix_columns` and `xtime` inlined); four for `sub_bytes` (the byte loops loading
+    and storing its two words). Mutants outside the repository (not committed): a
+    branch in a helper forced out of line (`xtime64`), a branch in the Poly1305 select
+    and a branch in `cswap` each pass the earlier check (which counted branches only
+    inside five named functions) and fail this one; an early return in `gf256_mul64`
+    fails both.
+  - **Not guaranteed:**
+    - Which branch is which: a loop branch replaced by a secret-dependent one keeps
+      the count and passes. The non-zero counts were attributed by reading the
+      disassembly when the table was written.
+    - Memory indexing is not checked at all; the absence of secret-indexed loads
+      rests on the source (no tables) only.
+    - Functions outside the table are not checked: among them the AES key schedule
+      (`slop_aes128_init`), ChaCha20 (`slop_chacha20_block`, `_xor`), the Poly1305
+      block loop (`slop_poly1305_update`), the GCM and AEAD glue (`ctr`,
+      `ghash_absorb`, `compute_tag`), the field inversion (`power`) and encoding
+      (`fe25519_to_bytes`). Their branches are, by the source, on public lengths and
+      loop counters. `slop_wipe` and `memset` loop over public lengths.
+    - The expected counts hold for the GCC of the build host (D-009, DEPENDENCIES.md);
+      another compiler or version may change them and makes the check fail until a
+      person re-reads the disassembly.
+    - That multiplications by constants and the 64×64 multiply take data-independent
+      time on every x86_64 CPU (true of the implementations known to us, not
+      measured); timing has not been measured at all.
+    - Register and stack spills are not wiped. In particular `gf256_mul64`'s array
+      `a_x[8]`, which holds S-box intermediates of the key and the state, is not
+      wiped: in the current build it lives only in registers (no stack slot), and
+      wiping it with `slop_wipe` would force it into memory and add a call to the
+      branch-checked S-box. The callee-saved registers it pushes hold its callers'
+      values.
+    - No hardware AES instructions are used.
   - Vectors are typed in from the documents, the source named beside each: FIPS 180-4
     examples (SHA-384), RFC 5869 A.1–A.3, RFC 8439 2.1.1–2.8.2 and A.1–A.5, FIPS 197
     appendices A.1 (key expansion words), B and C.1, the GCM specification's test cases
     1–4 with their intermediate H, X and GHASH values, RFC 7748 sections 5.2 (1 and
     1,000 iterations) and 6.1. RFC 8439's hex dumps were converted to C strings
-    mechanically; everything else was typed. The 1,000,000-iteration X25519 value
-    takes about 36 s natively, so it was checked once on the host (matching) and is not
-    in the suite. More cases from an independent implementation (OpenSSL libcrypto
-    through Python ctypes, and Python hashlib/hmac) are generated by
+    mechanically (`tests/slopcrypto/gen/extract-rfc8439.py` lists them from the RFC
+    text); everything else was typed. The 1,000,000-iteration X25519 value takes about
+    36 s natively, so it was checked once on the host (matching) and is not in the
+    suite. More cases from independent implementations are generated by
     `tests/slopcrypto/gen/gen-tls-cases.py` into the committed `tls-cases.h`: both
     AEADs over every combination of 12 text and 6 AAD lengths (AAD only, empty, and
-    non-block lengths), 16 X25519 key pairs, 8 HKDF cases and 11 SHA-384 lengths.
+    non-block lengths) and 16 X25519 key pairs from OpenSSL's libcrypto through Python
+    ctypes; 8 HKDF cases (PRK and output) and 6 HKDF-Expand cases with PRKs of 33 to
+    200 bytes from OpenSSL's own HKDF (the `openssl kdf` command), each also
+    recomputed in the generator from RFC 5869 with Python's `hmac`, which must agree;
+    and 11 SHA-384 lengths from Python `hashlib`. The tests are split by primitive
+    into `tests/slopcrypto/slopcrypto-test-tls*.c`.
+- **Answered by the owner on 2026-12-06** (asked as follow-up questions after the
+  review of PR #107; each answer keeps the behaviour as implemented, and no open
+  question remains for part 1):
+  1. **AES-128-GCM speed: accepted.** The table-free software AES above stays (about
+     6 MB/s on the arm64 host; the x86_64 figure comes from the CI log), and the TLS
+     client is to prefer ChaCha20-Poly1305. The CPU's AES instructions and a faster
+     table-free software AES were the alternatives.
+  2. **Reachability of the raw internals: left as it is.** `slop_chacha20_*`,
+     `slop_poly1305_*`, `slop_aes*`, `slop_gf128_mul` and `x25519_ladder` keep external
+     linkage (the white-box tests call them) and stay out of the public header, like
+     the existing `fe25519_*`/`ge25519_*`. No visibility rule or link-time check.
+  3. **HKDF-Expand with an output length of 0 stays refused** with EINVAL.
 - **Consequences:** like the rest of slopcrypto this code has had no independent
   review and is never described as secure or production-ready (AGENTS.md §8a).
-  AES-128-GCM is slow. Open question for the owners: accept it (and let the TLS
-  client prefer ChaCha20-Poly1305), or allow the CPU's AES instructions where present
-  (still original code, but a second, hardware-specific path to test), or a faster
-  table-free software AES. Validation of part 1 is recorded in STATUS.md.
+  AES-128-GCM is slow (accepted by the owner, answer 1). Validation of part 1 is recorded in
+  STATUS.md.
 
 ## D-096 — SPAM's native indexed `.slpkg` v1 container and bounded gzip
 

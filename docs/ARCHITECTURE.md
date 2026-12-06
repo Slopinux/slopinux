@@ -543,10 +543,13 @@ not compared: they contain the booting kernel's modules and are built only by
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Stage 8 #13 adds
   the TLS 1.3 primitives (SHA-384, HKDF-SHA256, ChaCha20-Poly1305, AES-128-GCM,
-  X25519), whose timing does not depend on secrets by construction: no secret-indexed
+  X25519), written so that their timing does not depend on secrets: no secret-indexed
   tables (a computed AES S-box, a bit-serial GHASH), masked selects, the AEAD tag
-  checked in constant time before any decryption (D-094). Not independently
-  reviewed — documented as such.
+  checked in constant time before any decryption (D-094). This is by construction
+  only, with the limits of D-094's "Not guaranteed" list: timing is not measured, the
+  compiled code is checked for branches and calls only in the functions that list
+  names, memory indexing is not checked, and data-independent multiply timing is
+  assumed. Not independently reviewed — documented as such.
 - **Testing:** all development and system testing happens inside QEMU, isolated from the host.
 
 ## 10. Repository layout
