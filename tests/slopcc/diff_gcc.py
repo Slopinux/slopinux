@@ -56,7 +56,7 @@ NOT_BUILT = {
     "tests/toolchain/audit/large-symbol.c": "a deliberately non-conforming ELF-audit fixture",
     "tests/toolchain/audit/static-libgcc.c": "a deliberately non-conforming ELF-audit fixture",
 }
-MIN_RUNS = 223
+MIN_RUNS = 224
 
 # file -> reason; a listed file is compiled but its comparison is skipped.
 EXCEPTIONS = {}
