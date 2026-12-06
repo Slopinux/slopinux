@@ -8,7 +8,10 @@
 # BUILD, KERNEL, INITRAMFS, TIMEOUT and PYTHON come from the Makefile. KERNEL has no
 # default here: the Makefile holds the only one (D-010). The accelerator comes from
 # scripts/qemu-accel.sh (KVM when usable, TCG otherwise, QEMU_ACCEL forces it;
-# D-081) and is printed in run mode and recorded in the test-mode report.
+# D-081) and is printed in run mode and recorded in the test-mode report. Test mode
+# also prints and records one "qemu-timing: accel=A duration=Ns deadline=Ns LABEL"
+# line per boot, so a run's accelerator and its margin to the deadline can be
+# checked from the console output or the report alone.
 set -u
 
 mode=${1:-test}
@@ -100,6 +103,7 @@ reason=""
 qemu_status="not run"
 accel_line="not chosen"
 duration=0
+timing_line=""
 # The default KERNEL path follows host upgrades, so record what actually booted.
 kernel_version=unknown
 if [ -n "$KERNEL" ] && [ -f "$KERNEL" ]; then
@@ -148,6 +152,7 @@ else
         -append "console=ttyS0 panic=1${APPEND_EXTRA:+ $APPEND_EXTRA}" >"$log" 2>&1
     qemu_status=$?
     duration=$(($(date +%s) - started))
+    timing_line="qemu-timing: accel=$accel duration=${duration}s deadline=${TIMEOUT}s $LABEL"
 
     if [ "$BANNER_WHOLE" = 1 ]; then
         banner_lines=$(awk -v want="${BANNER_PREFIX}${BANNER}" '
@@ -215,6 +220,7 @@ fi
     echo "timeout: ${TIMEOUT}s"
     echo "accelerator: $accel_line"
     echo "duration: ${duration}s"
+    [ -n "$timing_line" ] && echo "$timing_line"
     echo "qemu exit: $qemu_status"
     echo "banner lines: $banner_lines"
     echo "failure lines: $fail_lines"
@@ -226,6 +232,7 @@ fi
     echo "log: $log"
 } >"$report"
 
+[ -n "$timing_line" ] && echo "$timing_line"
 if [ "$result" = PASS ]; then
     echo "$LABEL: PASS (banner printed, VM ended as expected: $EXPECT, no panic); log: $log"
     exit 0

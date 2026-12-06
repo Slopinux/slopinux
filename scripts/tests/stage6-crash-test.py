@@ -64,6 +64,7 @@ BAD_MOUNT_LINES = (b"EXT4-fs error", b"mounting unchecked fs",
 
 checks = 0
 failures = 0
+# (what, seconds, deadline): each boot and each login step (D-081).
 timings = []
 notes = []
 
@@ -146,6 +147,12 @@ def choose_accelerator():
     return result.stdout.strip()
 
 
+def timing_line(accel, what, seconds, deadline):
+    """One "qemu-timing:" line (D-081): what was measured, its time and its deadline."""
+    return (f"qemu-timing: accel={accel} duration={seconds:.2f}s deadline={deadline:g}s "
+            f"{LABEL}, {what}")
+
+
 def superblock(image):
     """(has_journal, errors behaviour) from the ext4 superblock, or None."""
     with open(image, "rb") as f:
@@ -199,7 +206,8 @@ def login(console, user, password, label):
     console.type(password + b"\n")
     found = console.wait_for_any([b"Login incorrect\r\n", SHELL_PROMPT], LOGIN_TIMEOUT)
     if found is not None:
-        timings.append((f"login {user.decode()} ({label})", time.monotonic() - sent))
+        timings.append((f"step login {user.decode()} ({label})", time.monotonic() - sent,
+                        LOGIN_TIMEOUT))
     return found == SHELL_PROMPT
 
 
@@ -246,6 +254,7 @@ def boot(accel, image, index, history, kill):
     label = f"boot {index + 1}"
     log_path = BUILD / "logs" / f"stage6-crash-boot{index + 1}-{STAMP}.log"
     process, log, console = start_qemu(accel, image, log_path)
+    boot_started = time.monotonic()
     result = None
     try:
         reached = check(f"{label} reaches the login prompt",
@@ -351,6 +360,8 @@ def boot(accel, image, index, history, kill):
     finally:
         if process.returncode is None:
             kill_qemu(process)
+        timings.append((label + (" (ended by the planned kill)" if result else ""),
+                        time.monotonic() - boot_started, TIMEOUT))
         log.write(console.output)
         log.close()
         check(f"{label} has no kernel panic", b"Kernel panic" not in console.output)
@@ -396,6 +407,10 @@ def main():
             RUN_IMAGE.unlink()
 
     result = "PASS" if failures == 0 else "FAIL"
+    lines = [timing_line(accel_line.split()[0], what, seconds, deadline)
+             for what, seconds, deadline in timings]
+    for line in lines:
+        print(line)
     with REPORT.open("w") as report:
         report.write(f"test: {LABEL}\n")
         report.write(f"when: {STAMP}\n")
@@ -412,8 +427,8 @@ def main():
             "\n")
         for note in notes:
             report.write(f"note: {note}\n")
-        for name, seconds in timings:
-            report.write(f"timing {name}: {seconds:.2f}s\n")
+        for line in lines:
+            report.write(line + "\n")
         report.write(f"checks: {checks}\n")
         report.write(f"failures: {failures}\n")
         report.write(f"result: {result}\n")

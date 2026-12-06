@@ -11,7 +11,9 @@
 #   path: KVM for a readable and writable character device, TCG for a missing device,
 #   a regular file or a device without access, QEMU_ACCEL=tcg|kvm forcing, a refused
 #   QEMU_ACCEL=kvm without a usable device or an unknown value, the choice in the
-#   report and in run mode, and identical QEMU arguments apart from the accelerator.
+#   report and in run mode, the "qemu-timing:" line (accelerator, duration, deadline)
+#   in the report and on the console, and identical QEMU arguments apart from the
+#   accelerator.
 #   The fake QEMU also answers the KVM start probe ("-machine none -accel kvm"): a
 #   usable device whose probe fails gives TCG with QEMU's message, and a forced
 #   QEMU_ACCEL=kvm is refused; TCG choices run no probe.
@@ -312,6 +314,12 @@ run_accel() {
     else
         grep -q "^accelerator: $want (" "$r" ||
             fail "accel $name: the report does not record accelerator $want"
+        # One timing line per boot, in the report and on the console (D-081).
+        timing="^qemu-timing: accel=$want duration=[0-9][0-9]*s deadline=5s QEMU boot\$"
+        grep -q "$timing" "$r" ||
+            fail "accel $name: the report has no qemu-timing line for accelerator $want"
+        [ "$(grep -c "$timing" "$out")" -eq 1 ] ||
+            fail "accel $name: the console does not show exactly one qemu-timing line"
         if [ "$probe" = fail ]; then
             grep -q "^accelerator: tcg (.*cannot start KVM: .*failed to initialize kvm" "$r" ||
                 fail "accel $name: the report does not say why KVM was not used"
@@ -386,7 +394,7 @@ fi
 {
     echo "test: QEMU runner kernel handling (no boot)"
     echo "when: $stamp"
-    echo "checks: missing and unset KERNEL refused in run and test mode (also without QEMU), naming KERNEL=; report records FAIL and an unknown version; fake-QEMU logs reject a final selftest FAIL and accept a final PASS; accelerator selection with a usable, missing, regular-file and no-access KVM device, a usable device whose KVM start probe fails, QEMU_ACCEL=tcg|kvm forcing and refusals, the choice in the report and run-mode output, no -cpu and otherwise identical QEMU arguments; bzImage version parser unit tests and exit status 0/1/2; default kernel version readable when it is a readable bzImage, skipped otherwise"
+    echo "checks: missing and unset KERNEL refused in run and test mode (also without QEMU), naming KERNEL=; report records FAIL and an unknown version; fake-QEMU logs reject a final selftest FAIL and accept a final PASS; accelerator selection with a usable, missing, regular-file and no-access KVM device, a usable device whose KVM start probe fails, QEMU_ACCEL=tcg|kvm forcing and refusals, the choice in the report and run-mode output, the qemu-timing line in the report and on the console, no -cpu and otherwise identical QEMU arguments; bzImage version parser unit tests and exit status 0/1/2; default kernel version readable when it is a readable bzImage, skipped otherwise"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

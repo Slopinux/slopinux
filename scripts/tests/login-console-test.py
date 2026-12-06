@@ -31,9 +31,11 @@ LOG = BUILD / "logs" / f"login-console-{STAMP}.log"
 
 checks = 0
 failures = 0
-# Seconds from sending a password line to the result, per operation (D-081).
+# (step, seconds from sending a password line to the result, deadline) (D-081).
 timings = []
 console_output = b""
+# Seconds from starting make run-login until QEMU has ended (bounded by TIMEOUT).
+run_seconds = None
 # The shipped PBKDF2 cost (D-045): every stored hash must carry it.
 SHIPPED_HASH_PREFIX = b"$pbkdf2-sha256$600000$"
 ALICE_FIXTURE_SALT = b"101112131415161718191a1b1c1d1e1f"
@@ -120,7 +122,8 @@ def login(console, user, password, timing=None):
     found = console.wait_for_any([b"Login incorrect\r\n", SHELL_PROMPT],
                                  max(LOGIN_TIMEOUT, FAILED_LOGIN_TIMEOUT))
     if found is not None and timing is not None:
-        timings.append((timing, time.monotonic() - sent))
+        timings.append((timing, time.monotonic() - sent,
+                        max(LOGIN_TIMEOUT, FAILED_LOGIN_TIMEOUT)))
     if found == b"Login incorrect\r\n":
         if not console.wait_for(PROMPT, 15):
             return False, time.monotonic() - start
@@ -155,6 +158,12 @@ def accelerator(output):
     return line.decode("ascii", "replace").strip()
 
 
+def timing_line(accel, what, seconds, deadline):
+    """One "qemu-timing:" line (D-081): what was measured, its time and its deadline."""
+    return (f"qemu-timing: accel={accel} duration={seconds:.2f}s deadline={deadline:g}s "
+            f"{LABEL}, {what}")
+
+
 def run(make):
     if not KERNEL or not Path(KERNEL).is_file():
         check(f"kernel not found: '{KERNEL}' (set KERNEL=/path/to/bzImage)", False)
@@ -162,6 +171,7 @@ def run(make):
     if not INITRAMFS.is_file():
         check(f"initramfs not found: {INITRAMFS}", False)
         return 1
+    started = time.monotonic()
     try:
         process = subprocess.Popen(
             [make, "--no-print-directory", "run-login"], cwd=ROOT,
@@ -229,7 +239,8 @@ def run(make):
         console.type(b"wrong-old\n")
         refused = console.wait_for(b"authentication failure", FAILED_LOGIN_TIMEOUT)
         if refused:
-            timings.append(("passwd wrong old password", time.monotonic() - sent))
+            timings.append(("passwd wrong old password", time.monotonic() - sent,
+                            FAILED_LOGIN_TIMEOUT))
         check("a wrong old password is refused", refused)
         check("the shell survives the wrong old password",
               console.wait_for(SHELL_PROMPT))
@@ -240,7 +251,8 @@ def run(make):
         console.type(b"secret\n")
         asked = console.wait_for(b"New password: ", LOGIN_TIMEOUT)
         if asked:
-            timings.append(("passwd old password check", time.monotonic() - sent))
+            timings.append(("passwd old password check", time.monotonic() - sent,
+                            LOGIN_TIMEOUT))
         check("passwd asks for the new password", asked)
         console.type(b"newsecret\n")
         check("passwd asks to retype the new password",
@@ -249,7 +261,8 @@ def run(make):
         console.type(b"newsecret\n")
         updated = console.wait_for(b"password updated for alice", LOGIN_TIMEOUT)
         if updated:
-            timings.append(("passwd new hash and write", time.monotonic() - sent))
+            timings.append(("passwd new hash and write", time.monotonic() - sent,
+                            LOGIN_TIMEOUT))
         check("passwd updates the password", updated)
         check("the shell survives passwd", console.wait_for(SHELL_PROMPT))
 
@@ -316,9 +329,10 @@ def run(make):
             process.stdin.close()
         except BrokenPipeError:
             pass
+        global console_output, run_seconds
+        run_seconds = time.monotonic() - started
         LOG.parent.mkdir(parents=True, exist_ok=True)
         LOG.write_bytes(console.output)
-        global console_output
         console_output = console.output
     return 0 if failures == 0 else 1
 
@@ -331,6 +345,13 @@ def main():
             stderr=subprocess.DEVNULL, text=True, timeout=5).strip()
     except (OSError, subprocess.SubprocessError):
         kernel_version = "unknown"
+    accel = accelerator(console_output).split()[0]
+    lines = [timing_line(accel, f"step {name}", seconds, deadline)
+             for name, seconds, deadline in timings]
+    if run_seconds is not None:
+        lines.append(timing_line(accel, "whole run", run_seconds, TIMEOUT))
+    for line in lines:
+        print(line)
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(
         f"test: {LABEL}\n"
@@ -341,7 +362,7 @@ def main():
         f"accelerator: {accelerator(console_output)}\n"
         f"timeouts: boot {TIMEOUT:g}s, login step {LOGIN_TIMEOUT:g}s, "
         f"failed login {FAILED_LOGIN_TIMEOUT:g}s\n"
-        + "".join(f"timing {name}: {seconds:.2f}s\n" for name, seconds in timings) +
+        + "".join(line + "\n" for line in lines) +
         "checks: login prompt, unknown user, wrong password and two-second delay, "
         "locked account, correct login environment and passwd-backed id/whoami, "
         "terminal, setuid passwd and cross-user refusal, password change, logout, "

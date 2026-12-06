@@ -431,7 +431,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   slow path on a KVM host); `QEMU_ACCEL=kvm` forces KVM and fails the run if the device
   is not usable or KVM does not start. Every report has an `accelerator:` line (the console
   suites read it from run mode's `run: accelerator:` line); `make check-env` prints the
-  choice for information. No suite passes `-cpu`: QEMU's default x86_64 model is the
+  choice for information. Each suite prints, and records in its report, one line per
+  QEMU boot, console-suite run and PBKDF2 step:
+  `qemu-timing: accel=kvm|tcg duration=<s>s deadline=<s>s <suite label>[, <what>]`
+  (`boot N`, `whole run`, `step <name>`), so `grep -h qemu-timing: build/reports/*.txt`
+  or the same grep over a CI log shows the accelerator and every margin. No suite
+  passes `-cpu`: QEMU's default x86_64 model is the
   same under both accelerators, and the images are built for the x86-64 baseline, so no
   test depends on a CPU feature. The KVM branch is tested only with the fake QEMU of
   `run-qemu-test`; the build host used so far has no KVM.

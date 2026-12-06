@@ -45,7 +45,8 @@ SHIPPED_HASH_PREFIX = b"$pbkdf2-sha256$600000$"
 
 checks = 0
 failures = 0
-# Seconds from sending a password line to the result, per operation (D-081).
+# (what, seconds, deadline): each boot, and each PBKDF2 step from sending the
+# password line to the result (D-081).
 timings = []
 
 
@@ -129,6 +130,12 @@ def choose_accelerator():
 ACCEL_LINE = None
 
 
+def timing_line(accel, what, seconds, deadline):
+    """One "qemu-timing:" line (D-081): what was measured, its time and its deadline."""
+    return (f"qemu-timing: accel={accel} duration={seconds:.2f}s deadline={deadline:g}s "
+            f"{LABEL}, {what}")
+
+
 def start_qemu(image, log_path, boot):
     log = open(log_path, "wb")
     process = subprocess.Popen(
@@ -149,7 +156,9 @@ def start_qemu(image, log_path, boot):
         stderr=subprocess.STDOUT,
         start_new_session=True,
     )
-    return process, log, Console(process, time.monotonic() + TIMEOUT)
+    console = Console(process, time.monotonic() + TIMEOUT)
+    console.started = time.monotonic()
+    return process, log, console
 
 
 def stop_qemu(process, log, console, expect_powerdown=True, label="boot"):
@@ -169,6 +178,7 @@ def stop_qemu(process, log, console, expect_powerdown=True, label="boot"):
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
         status = -1
+    timings.append((label, time.monotonic() - console.started, TIMEOUT))
     log.write(console.output)
     log.close()
     check(f"{label} QEMU exits 0", status == 0)
@@ -187,7 +197,7 @@ def login(console, user, password, expect_prompt=True, timing=None):
     console.type(password + b"\n")
     found = console.wait_for_any([b"Login incorrect\r\n", SHELL_PROMPT], LOGIN_TIMEOUT)
     if found is not None and timing is not None:
-        timings.append((timing, time.monotonic() - sent))
+        timings.append((f"step {timing}", time.monotonic() - sent, LOGIN_TIMEOUT))
     if found == b"Login incorrect\r\n":
         if expect_prompt:
             console.wait_for(LOGIN_PROMPT, 15)
@@ -241,7 +251,8 @@ def boot_one(image, log_path):
                           b"/bin/slopuser passwd bob\n",
                           b"password updated for bob", LOGIN_TIMEOUT)
     if updated:
-        timings.append(("slopuser passwd (new hash and write)", time.monotonic() - sent))
+        timings.append(("step slopuser passwd (new hash and write)",
+                        time.monotonic() - sent, LOGIN_TIMEOUT))
     check("boot 1 sets bob's password through a pipe", updated)
     check("boot 1 returns to the shell after slopuser passwd",
           console.wait_for(SHELL_PROMPT, 15))
@@ -277,7 +288,8 @@ def boot_two(image, log_path):
     console.type(b"wrong\n")
     refused = console.wait_for(b"Login incorrect\r\n", FAILED_LOGIN_TIMEOUT)
     if refused:
-        timings.append(("failed login (unknown user 'id')", time.monotonic() - sent))
+        timings.append(("step failed login (unknown user 'id')", time.monotonic() - sent,
+                        FAILED_LOGIN_TIMEOUT))
     check("boot 2 refuses a command at the login prompt", refused)
     check("boot 2 returns to the login prompt",
           console.wait_for(LOGIN_PROMPT, 15))
@@ -354,6 +366,10 @@ def main():
         if RUN_IMAGE.exists():
             RUN_IMAGE.unlink()
 
+    lines = [timing_line(ACCEL_LINE.split()[0], what, seconds, deadline)
+             for what, seconds, deadline in timings]
+    for line in lines:
+        print(line)
     with REPORT.open("w") as report:
         report.write(f"test: {LABEL}\n")
         report.write(f"when: {STAMP}\n")
@@ -363,8 +379,8 @@ def main():
         report.write(f"timeout: {TIMEOUT:g}s per boot, login step {LOGIN_TIMEOUT:g}s, "
                      f"failed login {FAILED_LOGIN_TIMEOUT:g}s\n")
         report.write(f"accelerator: {ACCEL_LINE}\n")
-        for name, seconds in timings:
-            report.write(f"timing {name}: {seconds:.2f}s\n")
+        for line in lines:
+            report.write(line + "\n")
         report.write(f"checks: {checks}\n")
         report.write(f"failures: {failures}\n")
         report.write(f"result: {result}\n")
