@@ -612,7 +612,7 @@ panic. The test-only `stage6-journal-record` writer is audited and in `repro-che
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 | 2026-12-06 | Stage 8 #14 part 3: slopcc 14c, semantic analysis, types and struct layout (branch `stage8-14c-slopcc-sema`) |
 
 ## Components
 
