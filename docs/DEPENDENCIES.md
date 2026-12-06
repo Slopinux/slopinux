@@ -111,7 +111,7 @@ Missing optional tools do not block the build; `make check-env` reports them.
 ### PR demonstration recording (optional, 2026-12-06)
 
 The `docs/media/slopinux-kernel-org.gif` presentation renders a fresh QEMU serial
-recording at its original speed; the `.cast` alongside it preserves timed output.
+recording at its original speed. Only the GIF is included in the repository.
 These host tools produced the presentation and are never included in the guest:
 
 | Tool | Version | Purpose | Verified |

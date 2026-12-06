@@ -572,8 +572,7 @@ follow-up, so QEMU suites were not rerun here.
 
 **Networking PR presentation (2026-12-06):** a fresh `make run` recording
 resolved `www.kernel.org`, received 5/5 ICMP echo replies from `146.75.117.55`,
-and powered off cleanly with `slopctl poweroff`. The original timed serial output
-is `docs/media/slopinux-kernel-org.cast`; its real-time presentation
+and powered off cleanly with `slopctl poweroff`. Its real-time presentation
 is `docs/media/slopinux-kernel-org.gif` (1440×900, 8 fps), as requested by the
 owner. The presentation was visually inspected and its duration/frame count checked.
 No runtime code changed for this recording. Before publication the two unpublished
@@ -598,6 +597,11 @@ with the GIF embedded in its description. Its public GitHub page was checked in
 a browser: the GIF loads at 1440×900. Local validation is complete; CI results
 are separate from the local evidence above. GIF replacement files were staged before the final host check because
 its tracked-tree copy otherwise tries to copy deleted tracked media files.
+
+**PR presentation cleanup (2026-12-06):** removed the raw terminal recording
+at the owner's request, along with its documentation references and PR-description
+link. The animated GIF is retained unchanged. This affects presentation files only;
+checked the diff and remaining references, without rerunning runtime tests.
 
 ## In progress
 
