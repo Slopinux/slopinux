@@ -1347,7 +1347,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 1. Stage 8 — SPAM (D-064): item #7 is implemented (D-090) on `stage8-7-versions`,
    PR #106, based on #102; record its CI result. Its alias tree amendment (D-090,
-   2026-12-06) has three points for the owner to confirm. Next #8: user and system scopes and
+   2026-12-06) had three points that the owner confirmed as implemented. Next #8: user and system scopes and
    independent profiles. Start with [SPAM-HANDOFF.md](SPAM-HANDOFF.md);
    SPAM.md/D-090 describe the version, alias and database-format-3 contracts.
    #98/#100 remain open, #100 CI green on `4855fbf`; merge #98 first, retarget

@@ -3954,33 +3954,36 @@ one and mark the old one `Superseded by D-NNN`.
     - Link validation borrows paths instead of copying them (`package::View`):
       sloplibc's first-fit `malloc` walks every block, so copying each path of a
       65,536-entry layout made planning and the unit cases quadratic.
-  - *Points for the owner to confirm* (implemented conservatively, one place each):
+  - *Confirmed by the owner on 2026-12-06* (asked after the implementation; each
+    answer keeps the behaviour as implemented):
     1. Two members of one version's dependency closure that provide the same path
        (other than a directory with equal modes) refuse the operation, for example
        an application whose two dependencies need different versions of a third
-       package with the same file paths. Alternative: build that alias tree
-       without the conflicting dependency files and report it. Code:
+       package with the same file paths. Building that alias tree without the
+       conflicting dependency files and reporting it was the alternative. Code:
        `aliases::refused`, called from `aliases::layout`.
     2. A link that does not resolve inside its own alias tree is refused, also
        when it dangles inside its own package or points into a package that is
        not a dependency (the active tree still permits such links). Before, such
        packages installed. This is what makes `check` fail on the finding's
-       situation. Alternative: refuse only unsafe links (escapes, loops) in alias
-       trees and accept dangling ones; then `check` cannot detect a missing
-       dependency path.
+       situation. Refusing only unsafe links (escapes, loops) in alias trees and
+       accepting dangling ones was the alternative; `check` could then not detect
+       a missing dependency path.
     3. Disk use: every retained generation now holds full alias trees, and old
        generations are kept until cleanup (#12). Each mutation therefore keeps up to
        65,536 alias entries plus the `tree/` entries (inodes) per generation; the
        realistic set above keeps about 4,700 per generation, against about 1,100
        before. A first, deeper-chained 40-package measurement set ran out of the
        test VM's 185,658 tmpfs inodes at its 36th install while every old
-       generation was kept (the measurements above prune them). Options:
-       keep as is until #12, or ask #12 (cleanup) to be scheduled earlier.
+       generation was kept (the measurements above prune them). Accepted as it
+       is until cleanup arrives with #12; scheduling #12 earlier was the
+       alternative.
   - *Kept as before:* `versions NAME` still shows an exact entry as
     `NAME@VERSION -> STATE/store/<digest>/root` (the store object its own files
     link into) and its JSON `path` as `STATE/current/aliases/NAME@VERSION`;
     `files` of a non-default version lists paths under its alias tree.
-- Open questions for item #7: the three points of the alias tree amendment above.
+- Open questions for item #7: none; the owner confirmed the three points of the
+  alias tree amendment above on 2026-12-06.
 
 ## D-096 — SPAM's native indexed `.slpkg` v1 container and bounded gzip
 
