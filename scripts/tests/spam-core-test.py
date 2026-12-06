@@ -23,6 +23,8 @@ if scratch.exists():
     shutil.rmtree(scratch)
 scratch.mkdir(parents=True, mode=0o700)
 state = scratch / "state"
+# Stage 8 #8 (D-093): each profile has its own current/generations.
+profile = state / "profiles/default"
 home = scratch / "home"
 home.mkdir(mode=0o700)
 env = dict(os.environ, HOME=str(home))
@@ -137,20 +139,20 @@ try:
     assert value("check")["ok"] and not state.exists()
     before = snapshot(scratch)
     assert install(alpha, add_root=False)["changed"]  # Default user root is under test HOME.
-    assert (home / ".local/share/spam/current/tree/bin/alpha").exists()
+    assert (home / ".local/share/spam/profiles/default/current/tree/bin/alpha").exists()
     # The explicit root remains independent of the default root.
     assert not state.exists()
     assert install(alpha, add_root=True)["changed"]
     assert names() == {"alpha"}
     assert value("info", "alpha")["reason"] == "explicit"
     assert value("owns", "bin/alpha") == ["alpha"]
-    assert value("owns", state / "current/tree/bin/alpha") == ["alpha"]
-    assert str(state / "current/tree/bin/alpha") in value("files", "alpha")
+    assert value("owns", profile / "current/tree/bin/alpha") == ["alpha"]
+    assert str(profile / "current/tree/bin/alpha") in value("files", "alpha")
     assert value("verify", "alpha")["ok"] and value("check")["ok"]
-    result = subprocess.run([state / "current/tree/bin/alpha"], capture_output=True, timeout=10)
+    result = subprocess.run([profile / "current/tree/bin/alpha"], capture_output=True, timeout=10)
     assert result.returncode == 0 and b"Slopinux" in result.stdout
-    old = os.readlink(state / "current")
-    assert not install(alpha)["changed"] and os.readlink(state / "current") == old
+    old = os.readlink(profile / "current")
+    assert not install(alpha)["changed"] and os.readlink(profile / "current") == old
     before = snapshot(state)
     assert install(beta, environment=env)["changed"]
     assert names() == {"alpha", "beta"}
@@ -183,9 +185,9 @@ try:
     assert [p["version"] for p in value("list", "alpha")] == ["1.0.0", "2.0.0"]
     assert value("check")["ok"]
     value("remove", "beta")
-    assert names() == {"alpha"} and not (state / "current/tree/bin/beta").exists()
+    assert names() == {"alpha"} and not (profile / "current/tree/bin/beta").exists()
     # Original data and old generations remain available; remove publishes a new tree.
-    assert len(list((state / "generations").iterdir())) > 1
+    assert len(list((profile / "generations").iterdir())) > 1
     run("remove", "alpha", status=1)  # ambiguous with two versions installed
     value("remove", "alpha@2.0.0")
     value("remove", "alpha")
@@ -197,20 +199,20 @@ try:
     shutil.copytree(state, backup, symlinks=True)
 
     # Modified payloads, unexpected files and changed active links block mutations.
-    db = json.loads((state / "current/database.json").read_text())
+    db = json.loads((profile / "current/database.json").read_text())
     stored = state / "store" / db["packages"][0]["archive"] / "root/bin/alpha"
     stored.write_bytes(b"user modification")
     run("verify", "alpha", status=1)
     run("remove", "alpha", status=1)
     assert stored.read_bytes() == b"user modification"
     restore()
-    extra = state / "current/tree/bin/user-data"
+    extra = profile / "current/tree/bin/user-data"
     extra.write_bytes(b"preserve me")
     run("check", status=1)
     run("remove", "alpha", status=1)
     assert extra.read_bytes() == b"preserve me" and names() == {"alpha"}
     restore()
-    link = state / "current/tree/bin/alpha"
+    link = profile / "current/tree/bin/alpha"
     link.unlink(); link.symlink_to(scratch / "outside")
     run("verify", "alpha", status=1)
     run("install", beta, "--key", key, status=1)
@@ -242,7 +244,7 @@ try:
     key.chmod(0o666)
     run("install", beta, "--key", key, status=1)
     key.chmod(0o600)
-    corrupt = state / "current/database.json"
+    corrupt = profile / "current/database.json"
     corrupt.write_bytes(b"{corrupt")
     run("list", status=1); run("install", beta, "--key", key, status=1)
     assert corrupt.read_bytes() == b"{corrupt"
@@ -257,9 +259,15 @@ try:
     run("list", "extra", status=1)
     for args in [[], ["unknown"], ["install", alpha], ["remove"], ["list", "extra", "more"],
                  ["list", "--bogus"], ["list", "--key", key], ["list", "--dry-run"],
-                 ["list", "--profile", "other"], ["check", "--system"]]:
+                 ["list", "--profile", "../other"], ["check", "--user", "--system"]]:
         result = run(*args, status=2)
         assert json.loads(result.stderr)["error"]["code"] == "usage"
+    # Stage 8 #8 (D-093) changed two former usage errors deliberately: named
+    # profiles exist now (a missing one is not-found), and --system as an
+    # ordinary user is a permission refusal (exit 1), not a syntax error.
+    assert json.loads(run("list", "--profile", "other", status=1).stderr)["error"]["code"] == "not-found"
+    if os.geteuid() != 0:
+        assert json.loads(run("check", "--system", status=1).stderr)["error"]["code"] == "permission"
     invoke(["--help"], add_root=False)
     invoke(["--version"], add_root=False)
     run("files", "missing", status=1)
@@ -270,9 +278,9 @@ try:
     def no_file_writes():
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
         resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
-    current_before = os.readlink(state / "current")
+    current_before = os.readlink(profile / "current")
     run("install", beta, "--key", key, status=1, setup=no_file_writes)
-    assert os.readlink(state / "current") == current_before and value("check")["ok"]
+    assert os.readlink(profile / "current") == current_before and value("check")["ok"]
     install(beta)
     assert value("check")["ok"]
     restore()

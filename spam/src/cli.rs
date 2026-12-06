@@ -1,12 +1,14 @@
 //! The Stage 8 core command interface. Filesystem policy and transactions are in
-//! store.rs; this module handles byte arguments, plans, output and exit statuses.
+//! store.rs, scopes in scope.rs, profiles in profile.rs and ~/.local/bin in
+//! links.rs; this module handles byte arguments, plans, output and exit statuses.
 use crate::{
     database::{self, Database, Reason},
     fs::{self, Error, Result},
     install::{Prepared, Request},
     json::{self, Json},
-    package, query,
-    store::{Access, Hook, Store},
+    package, profile, query,
+    scope::{self, Target},
+    store::{Access, Hook, LinkSync, Store},
     versions::Spec,
 };
 use alloc::{
@@ -15,12 +17,33 @@ use alloc::{
     vec::Vec,
 };
 use sloplibc::{errln, outln};
-const HELP:&str="usage: spam COMMAND [ARG] [--root DIR] [--key FILE] [--json] [--dry-run]\ncommands: install FILE.slpkg|NAME[@VERSION], remove NAME[@VERSION], list [NAME],\n          info NAME[@VERSION], owns PATH, files NAME[@VERSION], verify NAME[@VERSION],\n          check, mark-explicit, mark-dependency, protect, unprotect NAME[@VERSION]\nVersions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unpin NAME.\nVERSION is exact or a series (1, 1.2); a bare NAME means the default version.\nAn install argument containing '/' or ending in .slpkg is a local archive.\nLocal archives require --key FILE (raw 32-byte or lowercase hex Ed25519 public key).\nDefault state: $HOME/.local/share/spam; active files: STATE/current/tree/;\nevery version: STATE/current/aliases/NAME@VERSION/. Default user profile only.\n--user, --profile default, --yes and --verbose are also accepted.\nLocal candidates: --with FILE.slpkg (repeatable); --with-optional enables optional dependencies.\nDependency commands: deps NAME[@VERSION], rdeps NAME[@VERSION], graph NAME[@VERSION], autoremove.";
+const HELP: &str = "usage: spam COMMAND [ARG] [--user|--system] [--profile NAME] [--root DIR] [--key FILE] [--json] [--dry-run]
+commands: install FILE.slpkg|NAME[@VERSION], remove NAME[@VERSION], list [NAME],
+          info NAME[@VERSION], owns PATH, files NAME[@VERSION], verify NAME[@VERSION],
+          check, mark-explicit, mark-dependency, protect, unprotect NAME[@VERSION]
+Versions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unpin NAME.
+Profiles: profile list, profile create NAME, profile remove NAME [--yes].
+VERSION is exact or a series (1, 1.2); a bare NAME means the default version.
+An install argument containing '/' or ending in .slpkg is a local archive.
+Local archives require --key FILE (raw 32-byte or lowercase hex Ed25519 public key).
+Scope: an ordinary user uses the user scope ($HOME/.local/share/spam, programs linked
+into ~/.local/bin); root uses the system scope (/var/lib/spam, programs in
+/var/lib/spam/profiles/default/current/tree/bin). --system requires root.
+Each profile has STATE/profiles/NAME/current/tree/ and current/aliases/NAME@VERSION/;
+--profile NAME selects one (default: default). --root DIR selects another state directory.
+Local candidates: --with FILE.slpkg (repeatable); --with-optional enables optional dependencies.
+Dependency commands: deps NAME[@VERSION], rdeps NAME[@VERSION], graph NAME[@VERSION], autoremove.";
 struct Options {
     command: String,
+    /// `profile` subcommand: list, create or remove.
+    sub: Option<String>,
     argument: Option<String>,
     root: Option<String>,
     key: Option<String>,
+    profile: Option<String>,
+    user: bool,
+    system: bool,
+    yes: bool,
     json: bool,
     dry: bool,
     verbose: bool,
@@ -32,9 +55,14 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     let _ = args.next();
     let mut o = Options {
         command: String::new(),
+        sub: None,
         argument: None,
         root: None,
         key: None,
+        profile: None,
+        user: false,
+        system: false,
+        yes: false,
         json: false,
         dry: false,
         verbose: false,
@@ -78,17 +106,23 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                                 return Err("duplicate --key".to_string());
                             }
                         }
-                        _ if value != "default" => {
-                            return Err("named profiles are not available yet".to_string())
+                        _ => {
+                            if !scope::valid_profile(value) {
+                                return Err("invalid profile name".to_string());
+                            }
+                            if o.profile.replace(value.to_string()).is_some() {
+                                return Err("duplicate --profile".to_string());
+                            }
                         }
-                        _ => {}
                     }
                 }
                 "--with-optional" => o.optional = true,
                 "--json" => o.json = true,
                 "--dry-run" => o.dry = true,
                 "--verbose" => o.verbose = true,
-                "--user" | "--yes" => {}
+                "--user" => o.user = true,
+                "--system" => o.system = true,
+                "--yes" => o.yes = true,
                 "--explicit" => {
                     if o.filter.replace("explicit").is_some() {
                         return Err("conflicting list filters".to_string());
@@ -98,14 +132,6 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                     if o.filter.replace("dependency").is_some() {
                         return Err("conflicting list filters".to_string());
                     }
-                }
-                "--system" => {
-                    return Err(if fs::uid() != 0 {
-                        "--system requires root"
-                    } else {
-                        "system scope is not available yet"
-                    }
-                    .to_string())
                 }
                 "--help" => {
                     o.command = "help".to_string();
@@ -119,6 +145,8 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             }
         } else if o.command.is_empty() {
             o.command = text.to_string();
+        } else if o.command == "profile" && o.sub.is_none() {
+            o.sub = Some(text.to_string());
         } else if o.argument.replace(text.to_string()).is_some() {
             return Err("too many arguments".to_string());
         }
@@ -130,12 +158,28 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         | "versions" | "current" | "use" | "pin" | "unpin" => Some(true),
         "check" | "autoremove" => Some(false),
         "list" => None,
+        "profile" => match o.sub.as_deref() {
+            Some("list") => Some(false),
+            Some("create" | "remove") => Some(true),
+            _ => return Err("profile needs list, create NAME or remove NAME".to_string()),
+        },
         _ => return Err("missing or unknown command".to_string()),
     };
+    if o.user && o.system {
+        return Err("--user and --system cannot be combined".to_string());
+    }
     if wants.is_some_and(|w| w != o.argument.is_some()) {
         return Err("wrong number of arguments".to_string());
     }
     let argument = o.argument.as_deref().unwrap_or("");
+    if o.command == "profile" {
+        if o.profile.is_some() {
+            return Err("--profile cannot be combined with spam profile".to_string());
+        }
+        if o.argument.is_some() && !scope::valid_profile(argument) {
+            return Err("invalid profile name".to_string());
+        }
+    }
     if o.command == "use" && !argument.contains('@') {
         return Err("use requires NAME@VERSION".to_string());
     }
@@ -160,7 +204,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     if o.command != "list" && o.filter.is_some() {
         return Err("list filters require list".to_string());
     }
-    if o.dry && !is_mutation(&o.command) {
+    if o.dry && !is_mutation(&o.command) && !matches!(o.sub.as_deref(), Some("create" | "remove")) {
         return Err("--dry-run requires a mutation".to_string());
     }
     Ok(o)
@@ -202,14 +246,19 @@ fn output(o: &Options, value: Json, human: &str) -> Result<()> {
     };
     result.map_err(|e| Error::Io(e.0))
 }
-fn root(o: &Options) -> Result<String> {
-    if let Some(path) = &o.root {
-        return Ok(path.clone());
-    }
-    let home = fs::environment("HOME")
-        .filter(|p| p.starts_with('/') && p != "/")
-        .ok_or(Error::Invalid("set HOME or pass --root DIR"))?;
-    Ok(format!("{}/.local/share/spam", home.trim_end_matches('/')))
+/// The scope and state of this invocation (D-093). Privilege refusals are
+/// operational errors; spam never escalates.
+fn target(o: &Options) -> Result<Target> {
+    let kind = scope::select(fs::uid(), o.user, o.system).map_err(|r| match r {
+        scope::Refusal::Usage(m) => Error::Invalid(m),
+        scope::Refusal::Refused(m) => Error::Permission(m.to_string()),
+    })?;
+    Target::new(
+        kind,
+        o.root.as_deref(),
+        o.profile.as_deref().unwrap_or(scope::DEFAULT),
+        fs::environment("HOME").as_deref(),
+    )
 }
 fn trusted_key(path: &str) -> Result<[u8; 32]> {
     let raw = fs::read_external(path, 128, true)?;
@@ -232,14 +281,25 @@ fn show_plan(o: &Options, plan: &Json) -> Result<()> {
     }
     Ok(())
 }
+/// The plan of a database change plus its ~/.local/bin link changes.
+fn full_plan(old: &Database, new: &Database, links: Option<&LinkSync>) -> Json {
+    let mut plan = match query::changes(old, new) {
+        Json::Array(list) => list,
+        other => alloc::vec![other],
+    };
+    if let Some(l) = links {
+        plan.extend(l.changes());
+    }
+    Json::Array(plan)
+}
 fn transaction_output(
     o: &Options,
     db: &Database,
-    state: &str,
+    target: &Target,
     changed: bool,
     plan: Json,
 ) -> Result<()> {
-    let path = format!("{}/current/tree", crate::store::normal(state));
+    let path = format!("{}/current/tree", target.shown_profile());
     let value = database::object(&[
         ("plan", plan),
         ("ok", Json::Bool(true)),
@@ -248,6 +308,8 @@ fn transaction_output(
         ("would_change", Json::Bool(changed)),
         ("generation", text(&db.id)),
         ("path", text(&path)),
+        ("profile", text(&target.profile)),
+        ("scope", text(target.kind.text())),
     ]);
     let operation = format!("{} {}", o.command, o.argument.as_deref().unwrap_or(""));
     let summary = if o.dry {
@@ -259,6 +321,78 @@ fn transaction_output(
     };
     output(o, value, &format!("{}; active files: {}", summary, path))
 }
+/// `spam profile list|create|remove`.
+fn profiles(o: &Options, target: &Target, hook: Hook) -> Result<()> {
+    let name = o.argument.as_deref().unwrap_or("");
+    let row = |name: &str, packages: usize| {
+        database::object(&[
+            ("name", text(name)),
+            ("packages", Json::from_u64(packages as u64)),
+            ("active", Json::Bool(name == scope::DEFAULT)),
+            (
+                "path",
+                text(&format!(
+                    "{}/current/tree",
+                    scope::profile_path(&target.shown_state(), name)
+                )),
+            ),
+        ])
+    };
+    let (action, packages) = match o.sub.as_deref() {
+        Some("list") => {
+            let rows = profile::list(target)?;
+            let human = rows
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{} {} package(s){}",
+                        r.name,
+                        r.packages,
+                        if r.name == scope::DEFAULT { " active" } else { "" }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let value = Json::Array(rows.iter().map(|r| row(&r.name, r.packages)).collect());
+            return output(o, value, &human);
+        }
+        Some("create") => {
+            show_plan(o, &Json::Array(alloc::vec![row(name, 0)]))?;
+            profile::create(target, name, o.dry, hook)?;
+            ("create-profile", 0)
+        }
+        _ => (
+            "remove-profile",
+            profile::remove(target, name, o.yes, o.dry, hook)?,
+        ),
+    };
+    let plan = Json::Array(alloc::vec![database::object(&[
+        ("action", text(action)),
+        ("name", text(name)),
+        ("packages", Json::from_u64(packages as u64)),
+    ])]);
+    let path = format!(
+        "{}/current/tree",
+        scope::profile_path(&target.shown_state(), name)
+    );
+    let value = database::object(&[
+        ("plan", plan),
+        ("ok", Json::Bool(true)),
+        ("changed", Json::Bool(!o.dry)),
+        ("dry_run", Json::Bool(o.dry)),
+        ("would_change", Json::Bool(true)),
+        ("path", text(&path)),
+        ("profile", text(name)),
+        ("scope", text(target.kind.text())),
+    ]);
+    let operation = format!("profile {} {}", o.sub.as_deref().unwrap_or(""), name);
+    let summary = if o.dry {
+        format!("would {}", operation)
+    } else {
+        format!("{} complete", operation)
+    };
+    output(o, value, &summary)
+}
 fn execute(o: &Options, hook: Hook) -> Result<()> {
     if o.command == "help" {
         return output(o, text(HELP), HELP);
@@ -266,7 +400,10 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     if o.command == "version" {
         return output(o, text("spam 0.1.0"), "spam 0.1.0");
     }
-    let state = root(o)?;
+    let target = target(o)?;
+    if o.command == "profile" {
+        return profiles(o, &target, hook);
+    }
     let argument = o.argument.as_deref().unwrap_or("");
     if o.command == "install" {
         let key = match &o.key {
@@ -279,19 +416,35 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             Request::Package(Spec::parse(argument)?)
         };
         let mut planned =
-            Prepared::prepare(&state, &request, &o.candidates, key.as_ref(), o.optional, o.dry)?;
+            Prepared::prepare(&target, &request, &o.candidates, key.as_ref(), o.optional, o.dry)?;
         let changed = planned.changed();
         let old = planned
             .store
             .as_ref()
             .map(|s| s.db.clone())
             .unwrap_or_else(Database::empty);
-        let plan = query::changes(&old, &planned.db);
+        // A foreign ~/.local/bin entry refuses the install here, before any
+        // store object is staged.
+        let links = if !changed {
+            None
+        } else if let Some(s) = &planned.store {
+            s.link_plan(&planned.db)?
+        } else if let Some(dir) = &target.bin {
+            Some(LinkSync::plan(
+                dir,
+                &target.shown_state(),
+                alloc::collections::BTreeSet::new(),
+                &planned.db,
+            )?)
+        } else {
+            None
+        };
+        let plan = full_plan(&old, &planned.db, links.as_ref());
         show_plan(o, &plan)?;
         if !o.dry && changed {
             planned.commit(hook)?;
         }
-        return transaction_output(o, &planned.db, &state, changed, plan);
+        return transaction_output(o, &planned.db, &target, changed, plan);
     }
     let named = !matches!(o.command.as_str(), "list" | "check" | "autoremove" | "owns");
     let spec = if named {
@@ -300,20 +453,21 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
         None
     };
     // Every mutation here changes already installed records: it may lock and
-    // recover an existing state but never creates a missing one.
-    let access = if is_mutation(&o.command) && !o.dry {
+    // recover an existing state but never creates a missing one. `check` also
+    // opens for writing: it repairs ~/.local/bin after an interrupted operation.
+    let access = if (is_mutation(&o.command) && !o.dry) || o.command == "check" {
         Access::Write
     } else {
         Access::Read
     };
-    let mut store = Store::open(&state, access)?;
+    let mut store = Store::open(&target, access)?;
     let db = store
         .as_ref()
         .map(|s| s.db.clone())
         .unwrap_or_else(Database::empty);
     if is_mutation(&o.command) {
         if o.command == "autoremove" && store.is_none() {
-            return transaction_output(o, &db, &state, false, Json::Array(Vec::new()));
+            return transaction_output(o, &db, &target, false, Json::Array(Vec::new()));
         }
         let s = store
             .as_mut()
@@ -333,7 +487,8 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             _ => return Err(Error::Invalid("mutation")),
         };
         let changed = planned.packages != db.packages || planned.selections != db.selections;
-        let plan = query::changes(&db, &planned);
+        let links = if changed { s.link_plan(&planned)? } else { None };
+        let plan = full_plan(&db, &planned, links.as_ref());
         show_plan(o, &plan)?;
         if changed && !o.dry {
             s.publish(planned.clone(), hook)?;
@@ -341,7 +496,7 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
         return transaction_output(
             o,
             if o.dry { &planned } else { &s.db },
-            &state,
+            &target,
             changed,
             plan,
         );
@@ -349,24 +504,33 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     let spec = spec.as_ref();
     let named = || spec.ok_or(Error::Invalid("missing package argument"));
     let (value, human) = match o.command.as_str() {
-        "deps" | "rdeps" | "graph" => query::graph(&o.command, &db, store.as_ref(), named()?)?,
+        "deps" | "rdeps" | "graph" => {
+            query::graph(&o.command, &db, store.as_ref(), named()?, &target.profile)?
+        }
         "list" => query::list(&db, o.argument.as_deref(), o.filter)?,
-        "versions" => query::versions(&db, &named()?.name, &state)?,
-        "current" => query::current(&db, &named()?.name, &state)?,
-        "owns" => query::owns(&db, argument, &state)?,
+        "versions" => query::versions(&db, &named()?.name, &target)?,
+        "current" => query::current(&db, &named()?.name, &target)?,
+        "owns" => query::owns(&db, argument, &target)?,
         "files" | "info" | "verify" => {
-            query::package(&o.command, &db, store.as_ref(), named()?, &state)?
+            query::package(&o.command, &db, store.as_ref(), named()?, &target)?
         }
         "check" => {
+            let mut repaired = Vec::new();
             if let Some(s) = &store {
                 s.audit()?;
+                repaired = s.repair_links()?;
+            }
+            let mut human = "check: PASS".to_string();
+            if !repaired.is_empty() {
+                human = format!("{}\nrepaired executable links: {}", human, repaired.join(", "));
             }
             (
                 database::object(&[
                     ("ok", Json::Bool(true)),
                     ("packages", Json::from_u64(db.packages.len() as u64)),
+                    ("repaired", Json::Array(repaired.iter().map(|r| text(r)).collect())),
                 ]),
-                "check: PASS".to_string(),
+                human,
             )
         }
         _ => return Err(Error::Invalid("command")),
@@ -386,6 +550,11 @@ fn code(e: &Error) -> &'static str {
         Error::Pinned(_) => "pinned",
         Error::Package(_) => "package",
         Error::CommitUncertain(_) => "commit-uncertain",
+        Error::Exists(_) => "exists",
+        Error::Permission(_) => "permission",
+        Error::Confirm(_) => "confirm",
+        Error::OldLayout(_) => "unsupported-layout",
+        Error::LinksIncomplete(_) => "links-incomplete",
     }
 }
 pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
@@ -429,7 +598,10 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
         Err(e) => {
             let message=match &e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
                 Error::Missing(name)=>format!("not installed or not owned: {}",name),
-                Error::Dependency(message)|Error::Ambiguous(message)|Error::Pinned(message)=>message.clone(),
+                Error::Dependency(message)|Error::Ambiguous(message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)=>message.clone(),
+                Error::Exists(name)=>format!("profile already exists: {}",name),
+                Error::OldLayout(path)=>format!("unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",path),
+                Error::LinksIncomplete(n)=>format!("the change is committed, but updating ~/.local/bin failed (errno {}); run spam check to repair the executable links",n),
                 Error::Conflict(path)=>format!("file conflict at {}",path),
                 Error::Dirty(path)=>format!("modified, missing or unmanaged files: {}; mutation refused",path),
                 Error::Busy=>"another spam process holds the state lock".to_string(),

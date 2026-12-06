@@ -25,6 +25,16 @@ pub enum Error {
     Pinned(String),
     Package(crate::package::Error),
     CommitUncertain(i32),
+    /// A profile that already exists (Stage 8 #8).
+    Exists(String),
+    /// The caller lacks the privilege for the selected scope; spam never escalates.
+    Permission(String),
+    /// A destructive operation needs an explicit `--yes`.
+    Confirm(String),
+    /// A state directory from a development build before profiles (D-093).
+    OldLayout(String),
+    /// The generation is committed but updating ~/.local/bin failed (errno).
+    LinksIncomplete(i32),
 }
 pub type Result<T> = core::result::Result<T, Error>;
 impl From<crate::package::Error> for Error {
@@ -50,6 +60,36 @@ pub fn lstat(root: &Fd, path: &str) -> Result<ffi::Stat> {
     cvt(unsafe { ffi::fstatat(root.0, path.as_ptr(), st.as_mut_ptr(), 0x100) })?;
     // SAFETY: fstatat succeeded and initialised st.
     Ok(unsafe { st.assume_init() })
+}
+/// How a scope's state directories and files are protected (D-093). A user
+/// scope is private to its owner; the system scope is owned by root, readable
+/// and searchable by everyone and writable only by root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Policy {
+    Private,
+    Shared,
+}
+impl Policy {
+    pub fn dir_mode(self) -> u32 {
+        match self {
+            Self::Private => 0o700,
+            Self::Shared => 0o755,
+        }
+    }
+    pub fn file_mode(self) -> u32 {
+        match self {
+            Self::Private => 0o600,
+            Self::Shared => 0o644,
+        }
+    }
+    /// A managed directory's permission bits: private ones grant nothing to
+    /// group/other; shared ones are exactly 0755.
+    pub fn dir_ok(self, mode: u32) -> bool {
+        match self {
+            Self::Private => mode & 0o077 == 0,
+            Self::Shared => mode & 0o7777 == 0o755,
+        }
+    }
 }
 pub fn uid() -> u32 {
     // SAFETY: geteuid takes no arguments.
@@ -107,29 +147,44 @@ impl Fd {
         self.open(component, ffi::O_DIRECTORY)
     }
     pub fn mkdir(&self, component: &str) -> Result<Self> {
+        self.mkdir_mode(component, 0o700)
+    }
+    /// Create a directory with exactly `mode` (set explicitly, so the umask
+    /// cannot change it) and sync its parent.
+    pub fn mkdir_mode(&self, component: &str, mode: u32) -> Result<Self> {
         let path = cstr(component)?;
         // SAFETY: path is terminated and parent is an open directory.
         cvt(unsafe { ffi::mkdirat(self.0, path.as_ptr(), 0o700) })?;
         let fd = self.dir(component)?;
-        fd.mode(0o700)?;
+        fd.mode(mode)?;
         self.sync()?;
         Ok(fd)
     }
     pub fn private_dir(&self, component: &str, create: bool) -> Result<Self> {
+        self.managed_dir(component, create, Policy::Private)
+    }
+    /// Open (or create) a state directory owned by the caller whose permission
+    /// bits satisfy `policy`.
+    pub fn managed_dir(&self, component: &str, create: bool, policy: Policy) -> Result<Self> {
         let fd = match self.dir(component) {
             Ok(fd) => fd,
-            Err(Error::Io(ffi::ENOENT)) if create => self.mkdir(component)?,
+            Err(Error::Io(ffi::ENOENT)) if create => self.mkdir_mode(component, policy.dir_mode())?,
             Err(e) => return Err(e),
         };
         let st = fd.stat()?;
-        if st.st_uid != uid() || st.st_mode & 0o077 != 0 {
-            return Err(Error::Invalid(
-                "state directory must be private and owned by the caller",
-            ));
+        if st.st_uid != uid() || !policy.dir_ok(st.st_mode) {
+            return Err(Error::Invalid(match policy {
+                Policy::Private => "state directory must be private and owned by the caller",
+                Policy::Shared => "system state directory must be owned by root with mode 0755",
+            }));
         }
         Ok(fd)
     }
     pub fn write_new(&self, path: &str, bytes: &[u8]) -> Result<()> {
+        self.write_new_mode(path, bytes, 0o600)
+    }
+    /// Create a new file exclusively with exactly `mode`, sync it and its parent.
+    pub fn write_new_mode(&self, path: &str, bytes: &[u8], mode: u32) -> Result<()> {
         let path = cstr(path)?;
         // SAFETY: parent/path valid, exclusive create prevents replacing any object.
         let fd = Fd(cvt(unsafe {
@@ -146,7 +201,7 @@ impl Fd {
             )
         })?);
         write_all(fd.0, bytes).map_err(|e| Error::Io(e.0))?;
-        fd.mode(0o600)?;
+        fd.mode(mode)?;
         fd.sync()?;
         fd.close()?;
         self.sync()
@@ -289,6 +344,11 @@ impl Fd {
 /// Open an absolute directory path component by component. Root-owned sticky
 /// ancestors such as /tmp are allowed; every opened child is checked separately.
 pub fn absolute(path: &str, create: bool) -> Result<Fd> {
+    absolute_with(path, create, Policy::Private)
+}
+/// `absolute` for a scope: missing components are created with the policy's
+/// directory mode, and a shared (system) path must be searchable by everyone.
+pub fn absolute_with(path: &str, create: bool, policy: Policy) -> Result<Fd> {
     if path.split('/').any(|p| p == "." || p == "..") {
         return Err(Error::Invalid("dot components in state path"));
     }
@@ -310,7 +370,7 @@ pub fn absolute(path: &str, create: bool) -> Result<Fd> {
         }
         fd = match fd.dir(component) {
             Ok(fd) => fd,
-            Err(Error::Io(ffi::ENOENT)) if create => match fd.mkdir(component) {
+            Err(Error::Io(ffi::ENOENT)) if create => match fd.mkdir_mode(component, policy.dir_mode()) {
                 Ok(next) => next,
                 Err(Error::Io(ffi::EEXIST)) => fd.dir(component)?,
                 Err(e) => return Err(e),
@@ -322,6 +382,11 @@ pub fn absolute(path: &str, create: bool) -> Result<Fd> {
             || st.st_mode & 0o022 != 0 && !(st.st_uid == 0 && st.st_mode & 0o1000 != 0)
         {
             return Err(Error::Invalid("unsafe state path ancestor"));
+        }
+        if policy == Policy::Shared && st.st_mode & 0o001 == 0 {
+            return Err(Error::Invalid(
+                "system state path must be searchable by every user",
+            ));
         }
     }
     Ok(fd)

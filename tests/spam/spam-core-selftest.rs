@@ -269,8 +269,8 @@ fn test(c: &mut Checks) -> Result<()> {
             "--key",
             "/input/key.pub",
         ],
-        2,
-        "ordinary user cannot request system installation",
+        1,
+        "ordinary user cannot request system installation (permission, exit 1)",
     );
     command(
         c,
