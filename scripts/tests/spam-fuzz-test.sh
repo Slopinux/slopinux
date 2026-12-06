@@ -29,13 +29,13 @@ status=none
 if [ ! -x "$BIN" ]; then
     echo "spam-fuzz: FAIL: $BIN is missing; run 'make spam-fuzz-run'" >"$log"
 else
-    ( (ulimit -c 0; timeout 120 "$BIN" "$SEED" "$COUNT") </dev/null >"$log" 2>&1
+    ( (ulimit -c 0; timeout 300 "$BIN" "$SEED" "$COUNT") </dev/null >"$log" 2>&1
       inner=$?
       exit "$inner" ) 2>>"$log"
     status=$?
     case "$status" in
         0) grep -q '^spam-fuzz: PASS (' "$log" && result=PASS ;;
-        124) echo "spam-fuzz: timed out after 120 s" >>"$log" ;;
+        124) echo "spam-fuzz: timed out after 300 s" >>"$log" ;;
         134) echo "spam-fuzz: a parser panicked (SIGABRT)" >>"$log" ;;
     esac
 fi
@@ -44,7 +44,7 @@ fi
     echo "test: spam-fuzz (Stage 8 #3/#4, criterion 3)"
     echo "when: $stamp"
     echo "seed: $SEED"
-    echo "inputs per parser: $COUNT (json, toml, version, constraint, gzip/DEFLATE, package, database, arguments, dependency metadata/resolver)"
+    echo "inputs per parser: $COUNT (json, toml, version, constraint, gzip/DEFLATE, package, database, arguments, dependency metadata/resolver, repository root/timestamp/snapshot/targets metadata, repository trusted state, update workflow oracle; plus single-bit mutation of every repository metadata byte)"
     echo "exit status: $status"
     echo "result: $result"
     echo "log: $log"

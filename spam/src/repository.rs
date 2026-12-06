@@ -1,0 +1,266 @@
+//! Repositories (Stage 8 #9, D-091): the file layout, a minimal transport abstraction
+//! with a local-directory implementation, package trust checks (decision 2 of D-091)
+//! and the multi-repository selection rule (decision 7).
+//!
+//! Layout below a repository root (docs/SPAM.md, "Repository metadata"):
+//!
+//! - `repository.json`: the timestamp role, the only file without a version in its
+//!   name and the entry point of every update;
+//! - `metadata/root/N.json`: root role version N, for N = 1, 2, …;
+//! - `metadata/snapshot/N.json` and `metadata/targets/N.json`: snapshot and targets
+//!   role version N, named by version so that a reader never mixes two repository
+//!   versions;
+//! - package archives anywhere the targets entries point (relative path or URL).
+//!
+//! The library knows nothing about where client state or configuration live.
+use crate::{
+    fs::{self, Fd},
+    package::{self, VerifiedPackage},
+    repo_metadata::{Error, Key, Location, Target, Targets},
+    toml,
+};
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use sloplibc::ffi;
+
+pub const TIMESTAMP_PATH: &str = "repository.json";
+
+pub fn root_path(version: u64) -> String {
+    format!("metadata/root/{}.json", version)
+}
+
+pub fn snapshot_path(version: u64) -> String {
+    format!("metadata/snapshot/{}.json", version)
+}
+
+pub fn targets_path(version: u64) -> String {
+    format!("metadata/targets/{}.json", version)
+}
+
+/// Why a transport could not deliver a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FetchError {
+    /// The file does not exist.
+    NotFound,
+    /// The file is larger than the caller's bound.
+    TooLarge,
+    /// The path or the object is not acceptable (symlink, not a regular file, …).
+    Refused,
+    /// An I/O error (errno).
+    Io(i32),
+}
+
+/// Reads repository files. Paths are relative, `/`-separated and already validated
+/// by the caller against `package::valid_path`; `max` bounds the returned length.
+/// Transports provide bytes only; all trust decisions are made from signatures.
+pub trait Transport {
+    fn fetch(&mut self, path: &str, max: usize) -> Result<Vec<u8>, FetchError>;
+}
+
+/// A repository in a local directory. Every component of its absolute path and of
+/// each file path is opened without following symlinks; only bounded single-link
+/// regular files are read. No ownership is required: the content is untrusted.
+pub struct LocalDirectory {
+    root: Fd,
+}
+
+/// Linux errno values (sloplibc/include/errno.h) of a refused no-follow open: a
+/// symlink as the final component, or a non-directory (or symlink) as a parent.
+const ENOTDIR: i32 = 20;
+const ELOOP: i32 = 40;
+
+fn fetch_error(e: fs::Error) -> FetchError {
+    match e {
+        fs::Error::Io(ffi::ENOENT) => FetchError::NotFound,
+        fs::Error::Io(ELOOP | ENOTDIR) => FetchError::Refused,
+        fs::Error::Io(errno) => FetchError::Io(errno),
+        _ => FetchError::Refused,
+    }
+}
+
+impl LocalDirectory {
+    pub fn open(path: &str) -> Result<LocalDirectory, FetchError> {
+        if !path.starts_with('/') || path.len() > 4095 || path.split('/').any(|c| c == "." || c == "..") {
+            return Err(FetchError::Refused);
+        }
+        let root = fs::cstr("/").map_err(fetch_error)?;
+        // SAFETY: fixed terminated path, read-only directory flags.
+        let mut fd = Fd(fs::cvt(unsafe {
+            ffi::openat(ffi::AT_FDCWD, root.as_ptr(), ffi::O_DIRECTORY | ffi::O_CLOEXEC | ffi::O_NOFOLLOW)
+        })
+        .map_err(fetch_error)?);
+        for component in path.split('/').filter(|c| !c.is_empty()) {
+            fd = fd.dir(component).map_err(fetch_error)?;
+        }
+        Ok(LocalDirectory { root: fd })
+    }
+}
+
+impl Transport for LocalDirectory {
+    fn fetch(&mut self, path: &str, max: usize) -> Result<Vec<u8>, FetchError> {
+        if !package::valid_path(path) {
+            return Err(FetchError::Refused);
+        }
+        let mut parts: Vec<&str> = path.split('/').collect();
+        let leaf = parts.pop().ok_or(FetchError::Refused)?;
+        let mut held: Option<Fd> = None;
+        for part in parts {
+            let next = held.as_ref().unwrap_or(&self.root).dir(part).map_err(fetch_error)?;
+            held = Some(next);
+        }
+        let dir = held.as_ref().unwrap_or(&self.root);
+        let st = dir.open(leaf, 0).and_then(|fd| fd.stat()).map_err(fetch_error)?;
+        if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_nlink != 1 || st.st_size < 0 {
+            return Err(FetchError::Refused);
+        }
+        if st.st_size as u64 > max as u64 {
+            return Err(FetchError::TooLarge);
+        }
+        match dir.read(leaf, max, false) {
+            Ok(bytes) => Ok(bytes),
+            Err(fs::Error::Invalid("file exceeds limit")) => Err(FetchError::TooLarge),
+            Err(e) => Err(fetch_error(e)),
+        }
+    }
+}
+
+/// The fields of a package's own signed metadata that its targets entry repeats.
+#[derive(Debug, PartialEq, Eq)]
+struct Fields {
+    name: String,
+    version: String,
+    architecture: Vec<String>,
+    runtime: Vec<String>,
+    build: Vec<String>,
+    optional: Vec<String>,
+    provides: Vec<String>,
+    conflicts: Vec<String>,
+}
+
+fn string_list(table: &toml::Value, key: &str, required: bool) -> Option<Vec<String>> {
+    match table.get(key) {
+        None if !required => Some(Vec::new()),
+        None => None,
+        Some(value) => value
+            .as_array()?
+            .iter()
+            .map(|v| v.as_str().map(ToString::to_string))
+            .collect(),
+    }
+}
+
+/// Reads the repeated fields from a verified package's TOML metadata.
+fn fields(metadata: &str) -> Option<Fields> {
+    let table = toml::parse(metadata.as_bytes()).ok()?;
+    let p = table.get("package")?;
+    let deps = table.get("dependencies")?;
+    Some(Fields {
+        name: p.get("name")?.as_str()?.to_string(),
+        version: p.get("version")?.as_str()?.to_string(),
+        architecture: string_list(p, "architecture", true)?,
+        runtime: string_list(deps, "runtime", true)?,
+        build: string_list(deps, "build", true)?,
+        optional: string_list(deps, "optional", true)?,
+        provides: string_list(p, "provides", false)?,
+        conflicts: string_list(p, "conflicts", false)?,
+    })
+}
+
+fn target_fields(t: &Target) -> Fields {
+    Fields {
+        name: t.name.clone(),
+        version: t.version.clone(),
+        architecture: t.architecture.clone(),
+        runtime: t.runtime.clone(),
+        build: t.build.clone(),
+        optional: t.optional.clone(),
+        provides: t.provides.clone(),
+        conflicts: t.conflicts.clone(),
+    }
+}
+
+/// Verifies with the first of `keys` whose signature is valid. Signature failures
+/// try the next key; any other failure means the archive itself is invalid.
+fn verify_with(archive: &[u8], keys: &[Key]) -> Result<(VerifiedPackage, Key), Error> {
+    for key in keys {
+        match package::verify(archive, key) {
+            Ok(verified) => return Ok((verified, *key)),
+            Err(package::Error::Signature) => continue,
+            Err(e) => return Err(Error::Package(e)),
+        }
+    }
+    Err(Error::PackageKey)
+}
+
+/// Decision 2 of D-091: an archive is trusted only if its length and SHA-256 equal
+/// the signed targets entry AND its own `.slpkg` signature verifies with one of the
+/// publisher keys that entry names. Its signed package metadata must also repeat the
+/// entry's name, version, architectures and dependency information exactly.
+/// Returns the verified package and the publisher key that signed it.
+pub fn check_package(target: &Target, archive: &[u8]) -> Result<(VerifiedPackage, Key), Error> {
+    if archive.len() as u64 != target.length {
+        return Err(Error::PackageLength);
+    }
+    if package::sha256(archive) != target.sha256 {
+        return Err(Error::PackageDigest);
+    }
+    let (verified, key) = verify_with(archive, &target.keys)?;
+    if fields(verified.metadata()) != Some(target_fields(target)) {
+        return Err(Error::PackageMismatch);
+    }
+    Ok((verified, key))
+}
+
+/// Reads a target's archive through `transport` and checks it with `check_package`.
+/// An absolute URL cannot be read by a path transport (`Error::Location`); HTTP is
+/// a later work item.
+pub fn fetch_package<T: Transport + ?Sized>(
+    transport: &mut T,
+    target: &Target,
+) -> Result<(VerifiedPackage, Key), Error> {
+    let Location::Path(path) = target.location() else {
+        return Err(Error::Location);
+    };
+    let max = usize::try_from(target.length).map_err(|_| Error::PackageLength)?;
+    let archive = match transport.fetch(path, max) {
+        Ok(bytes) => bytes,
+        Err(FetchError::TooLarge) => return Err(Error::PackageLength),
+        Err(e) => return Err(Error::PackageTransport(e)),
+    };
+    check_package(target, &archive)
+}
+
+/// Builds the targets entry for an archive (repository tooling). The archive must
+/// verify with one of `keys`; its metadata supplies every repeated field.
+pub fn describe(archive: &[u8], url: &str, keys: &[Key]) -> Result<Target, Error> {
+    let (verified, _) = verify_with(archive, keys)?;
+    let f = fields(verified.metadata()).ok_or(Error::PackageMismatch)?;
+    Ok(Target {
+        name: f.name,
+        version: f.version,
+        architecture: f.architecture,
+        url: url.to_string(),
+        length: archive.len() as u64,
+        sha256: package::sha256(archive),
+        keys: keys.to_vec(),
+        runtime: f.runtime,
+        build: f.build,
+        optional: f.optional,
+        provides: f.provides,
+        conflicts: f.conflicts,
+    })
+}
+
+/// Decision 7 of D-091: over repositories in configuration order, the first one
+/// whose verified targets contain any entry named `name` wins entirely. Returns its
+/// position and all its entries for `name`, newest first; later repositories are
+/// never consulted for that name, so versions are never mixed across repositories.
+pub fn select<'a>(repositories: &[&'a Targets], name: &str) -> Option<(usize, Vec<&'a Target>)> {
+    repositories
+        .iter()
+        .position(|t| t.has(name))
+        .and_then(|i| repositories.get(i).map(|t| (i, t.versions(name))))
+}

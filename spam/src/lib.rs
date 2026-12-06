@@ -29,3 +29,8 @@ pub mod cli;
 pub mod resolver;
 
 mod install;
+
+pub mod repo_metadata;
+pub mod repo_sign;
+pub mod repo_trust;
+pub mod repository;
