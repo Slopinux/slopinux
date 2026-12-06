@@ -147,6 +147,23 @@ int slop_aes128_gcm_open(const unsigned char key[16], const unsigned char nonce[
                          size_t length, const unsigned char tag[16],
                          unsigned char *plaintext);
 
+/*
+ * X25519 (RFC 7748 section 5). The scalar (private key) is 32 random bytes from
+ * slop_getrandom; it is clamped here. `out` may overlap the inputs.
+ * slop_x25519 computes the shared secret X25519(scalar, point). An all-zero result
+ * means the peer's value has small order: RFC 8446 section 7.4.2 requires the
+ * handshake to stop, so it returns -1 with errno EINVAL (`out` is then all zero).
+ * EINVAL also for a NULL pointer.
+ */
+#define SLOP_X25519_SIZE 32
+
+int slop_x25519(unsigned char out[SLOP_X25519_SIZE],
+                const unsigned char scalar[SLOP_X25519_SIZE],
+                const unsigned char point[SLOP_X25519_SIZE]);
+/* public_key = X25519(scalar, 9), the value sent to the peer. */
+void slop_x25519_public_key(unsigned char public_key[SLOP_X25519_SIZE],
+                            const unsigned char scalar[SLOP_X25519_SIZE]);
+
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);
 
