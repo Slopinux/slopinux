@@ -84,11 +84,19 @@ x86_64 with KVM, 2026-12-06** (PR #101): runs 47644461746 (head `6391f76`, merge
 runs with the deadlines as committed and no `TIMEOUT` override: `make check` printed
 `check: PASS` (8 min 27 s, 8 min 18 s) and its `check-env` printed `kvm (/dev/kvm is
 usable and QEMU starts KVM)`, the first real KVM probe; `make run-tests` passed all
-twenty suites (4 min 30 s, 4 min 23 s), all 53 `qemu-timing:` lines `accel=kvm`, no
+twenty suites (4 min 30 s, 4 min 23 s), all 51 `qemu-timing:` lines `accel=kvm`, no
 boot or console run above 11 % of its deadline (13.4 of 120 s), the UBSan PBKDF2 steps
 0.4-1.2 s against 40 s, the corrected per-boot lines of the crash suite 2.7-5.5 s
-against 360 s. These are KVM times; x86_64 TCG step times are still unmeasured (table
-and limits in TESTING.md, D-081).
+against 360 s. **x86_64 TCG, 2026-12-06:** manual CI run 47648592442 on the fork
+(`qemu_accel=tcg`, head `8360c0e`), both jobs PASS with the deadlines as committed
+(`make check` 10 min 58 s, `make run-tests` 7 min 14 s), all 51 `qemu-timing:` lines
+`accel=tcg`, no boot or run above 15 % of its deadline (22.2 of 150 s), the UBSan
+PBKDF2 steps 1.6-5.2 s against 40 s and the normal ones 1.6-3.2 s against 25 s. The
+step and whole-run deadlines hold by the rule on both hosts (the Mac's numbers
+govern). The per-boot times show the later boots take more than an even share of a
+multi-boot suite, so the per-boot deadlines derived from even splits of older totals
+were too short by the rule: 180 s (two-boot), 270 s (its UBSan build) and 480 s
+(crash suite) instead of 150, 210 and 360 s (tables in TESTING.md, D-081).
 **Builds:** `make check` PASS 2026-12-05 (environment, slophello, the libc test suite with
 the default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes now scanning every `*-ubsan` binary,
@@ -817,10 +825,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   runners (CI, 2026-12-06), not on a developer host. QEMU's default CPU model is kept
   under KVM, so QEMU may print a "host doesn't support requested feature" warning into
   a captured serial log (none in the CI job logs; the serial logs were not checked); no
-  suite matches on it. The PBKDF2 step deadlines (25 s, 40 s in UBSan images) and the
-  210 s UBSan two-boot deadline rest on the emulated Mac's step times and on x86_64 TCG
-  whole-suite times: no x86_64 TCG step or per-boot time has been measured yet, and
-  CI's KVM times (steps at most 1.2 s) show the margin but do not set deadlines. Two open Stage 8 PRs took 71-73 s in
+  suite matches on it. The Mac (D-070), the slowest host, has only whole-suite totals
+  for the multi-boot suites, so their per-boot deadlines rest on those totals split by
+  the per-boot shares measured on x86_64 (run 47648592442); a per-boot TCG run on the
+  Mac would replace the estimate. Two open Stage 8 PRs took 71-73 s in
   `run-test-spam-unit` under CI's TCG, over that suite's 60 s deadline; when they land
   it needs a deadline by the rule (300 s), or TCG hosts fail it.
 - The Stage 6 root image (D-080) relies on the kernel's ext4 journal replay; Slopinux
@@ -855,10 +863,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    fork PR runs if asked), then can make the `make check` and `make run-tests` jobs
    required checks for merging; both are repository settings only they can change.
    `ci.yml` no longer passes `TIMEOUT=120`, and `run-tests` requires KVM (D-081);
-   the first runs of that change are recorded above. Next: an x86_64 TCG run
-   (`qemu_accel=tcg` on a manual CI run) to re-derive the PBKDF2 step deadlines and
-   the UBSan two-boot deadline from its `qemu-timing:` lines by the rule. A root
-   `make check` job: #93.
+   its KVM runs and the x86_64 TCG run (manual `qemu_accel=tcg`) are recorded above.
+   Re-derive a deadline by the rule when a suite changes much, from a TCG run's
+   `qemu-timing:` lines. A root `make check` job: #93.
 6. Stage 9 follow-ups: confirm `make check` and `make run-tests` on a native x86_64
    host (D-070); port `scripts/dev-container/` to `main` so the emulated setup is
    reproducible; consider a network card for `make run`.
