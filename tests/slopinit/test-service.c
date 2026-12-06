@@ -136,7 +136,7 @@ static unsigned int parse_seconds(const char *text)
     return value;
 }
 
-static int send_ready(const char *path)
+static int send_ready(const char *path, int spoof)
 {
     struct sockaddr_un addr;
     socklen_t len;
@@ -159,9 +159,15 @@ static int send_ready(const char *path)
         (void)close(fd);
         return -1;
     }
-    if (write(fd, "READY=1\n", 8) != 8) {
+    /* The supervisor may reject a foreign peer immediately after connect,
+     * before it writes. Make that ordering reproducible, suppress SIGPIPE and
+     * distinguish a proven connection rejected early from a failed connect. */
+    if (spoof)
+        sleep_milliseconds(100);
+    if (send(fd, "READY=1\n", 8, MSG_NOSIGNAL) != 8) {
+        int rejected = spoof && (errno == EPIPE || errno == ECONNRESET);
         (void)close(fd);
-        return -1;
+        return rejected ? 1 : -1;
     }
     (void)close(fd);
     return 0;
@@ -250,7 +256,7 @@ int main(int argc, char **argv)
     }
     if (strcmp(mode, "notify-ok") == 0) {
         say("notify-ok: starting\n");
-        if (send_ready(getenv("NOTIFY_SOCKET")) == 0)
+        if (send_ready(getenv("NOTIFY_SOCKET"), 0) == 0)
             say("notify-ok: ready sent\n");
         else
             say("notify-ok: ready failed\n");
@@ -260,7 +266,7 @@ int main(int argc, char **argv)
     if (strcmp(mode, "notify-slow") == 0) {
         say("notify-slow: starting\n");
         sleep_milliseconds(2000);
-        if (send_ready(getenv("NOTIFY_SOCKET")) == 0)
+        if (send_ready(getenv("NOTIFY_SOCKET"), 0) == 0)
             say("notify-slow: ready sent\n");
         else
             say("notify-slow: ready failed\n");
@@ -275,12 +281,19 @@ int main(int argc, char **argv)
     if (strcmp(mode, "notify-spoof") == 0) {
         const char *path = argc > 2 ? argv[2] : NULL;
 
+        int result;
+
         sleep_milliseconds(500);
-        if (send_ready(path) == 0)
+        result = send_ready(path, 1);
+        if (result >= 0)
+            say("notify-spoof: connected\n");
+        if (result == 0)
             say("notify-spoof: sent\n");
+        else if (result == 1)
+            say("notify-spoof: rejected before write\n");
         else
             say("notify-spoof: failed\n");
-        return 0;
+        return result < 0 ? 1 : 0;
     }
     if (strcmp(mode, "fail-after") == 0) {
         unsigned int seconds = argc > 2 ? parse_seconds(argv[2]) : 1;

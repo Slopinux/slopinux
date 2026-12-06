@@ -13,6 +13,20 @@
 #define SLOP_SHA256_BLOCK_SIZE 64
 #define SLOP_PBKDF2_SALT_SIZE 16
 
+/* Streaming SHA-256. Total input length must be less than 2^61 bytes.
+ * final consumes the context; init before reuse. */
+typedef struct {
+    unsigned int state[8];
+    unsigned long bit_length;
+    unsigned char block[64];
+    size_t used;
+} slop_sha256_ctx;
+
+void slop_sha256_init(slop_sha256_ctx *ctx);
+void slop_sha256_update(slop_sha256_ctx *ctx, const void *data, size_t length);
+void slop_sha256_final(slop_sha256_ctx *ctx, unsigned char out[32]);
+
+
 void slop_sha256(const void *data, size_t length,
                  unsigned char out[SLOP_SHA256_DIGEST_SIZE]);
 

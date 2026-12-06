@@ -3636,3 +3636,63 @@ one and mark the old one `Superseded by D-NNN`.
   check jobs printed `console-image-test: PASS (4 cases)`, and the root job printed
   `run-qemu-test: SKIP: accel kvm-no-access: root can read and write every device
   (running as root)` and `check: PASS`.
+
+## D-096 — SPAM's native indexed `.slpkg` v1 container and bounded gzip
+
+- Renumbered from D-086 on 2026-12-06: `main` had taken that number for a different decision.
+- **Date:** 2026-12-06. **Status:** container architecture accepted by the owner in
+  this session; encoding details chosen by the agent within Stage 8 #4 (D-064).
+- **Problem:** packages need compression, random access, signatures over everything
+  extracted, and a hostile-input parser that cannot write before verification.
+- **Options:** gzip-compressed tar, or a native index with separate gzip streams.
+  The owner chose the native indexed container after being shown both options.
+- **Choice:** a fixed 32-byte little-endian header, bounded JSON index (including
+  original TOML metadata and file checksums), contiguous per-file gzip streams, and
+  a final Ed25519 signature. The exact v1 layout is in SPAM.md. The signature covers
+  a domain separator and SHA-256 of every preceding byte, including the header,
+  index and compressed payload. Trust comes from an externally supplied public key;
+  packages cannot grant trust to themselves. Unknown versions/flags, unknown index
+  fields, unused payload bytes and trailing data are errors.
+- **Compression:** original Rust implementations of [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951)
+  and [RFC 1952](https://www.rfc-editor.org/rfc/rfc1952), no
+  dependencies. The decoder handles stored/fixed/dynamic DEFLATE, optional gzip
+  fields (including FHCRC), and concatenated members. It bounds total output before
+  appending/copying; ISIZE never authorises allocation. The deterministic writer
+  uses fixed Huffman coding with a single previous candidate per three-byte hash
+  (32 KiB window, 258-byte maximum match), or stored blocks if smaller. Dynamic
+  Huffman *encoding* is unnecessary for compatibility; it is supported in decoding.
+- **Extraction:** `verify` has no filesystem effects and returns an immutable
+  `VerifiedPackage` only after all decompression and file checksums succeed. This
+  initial implementation holds the package and verified file bytes in memory,
+  bounded by 128 MiB compressed, 256 MiB unpacked, 1 MiB index and 4,096 entries.
+  Extraction creates a new private root below a caller-controlled parent fd. All
+  path components are opened with `O_DIRECTORY|O_NOFOLLOW`; regular files use
+  `O_CREAT|O_EXCL|O_NOFOLLOW`. Explicit directory parents are required. Symlinks are
+  created after regular files, and their graph is resolved (before handling `..`)
+  to reject escapes and cycles. Directory modes are applied children-first at the
+  end. Hard links, device nodes, FIFOs, sockets, set-ID/sticky bits, ownership and
+  xattrs are not restored. Regular files, directories and safe relative symlinks
+  are the complete v1 entry types.
+- **Boundary:** an invalid/tampered archive cannot create even its destination root.
+  A filesystem error during extraction can leave a private, unpublished staging
+  directory. This is not a transaction or an install command. Stage 8 #5 must add
+  atomic database/profile publication and recovery; #12 adds history/rollback.
+  Parent directory selection and protection from hostile same-uid concurrent
+  mutation are the caller's responsibility. Restrictive umasks may prevent opening
+  a newly created directory; extraction reports that error rather than widening
+  the process umask. File and final directory modes are explicitly set with fchmod.
+- **Shared APIs:** C sloplibc adds openat/mkdirat/fstatat/unlinkat/renameat/symlinkat/
+  readlinkat from the Linux ABI/man-pages, with no reuse of closed PR #78's code.
+  SHA-256's existing streaming context/init/update/final become public without an
+  ABI or algorithm change. Rust declares the C crypto APIs and filesystem calls it
+  actually uses. The Rust-program Makefile macro accepts additional C archives;
+  the ELF audit is unchanged. Crypto remains C (D-066).
+- **Testing:** hand-made malformed gzip and signed archive cases, independent
+  Python zlib/gzip/hashlib/JSON cross-checks, every-byte tampering through the full
+  extraction path, generated signed/unsigned archive and gzip inputs, and the
+  existing `spam-unit` QEMU image. Test probes are not the `spam` CLI and their
+  fixed signing seed is test data only.
+
+  The complete `spam-unit` boot took about 82 s under TCG (2,848 checks), so it has
+  a dedicated `SPAM_UNIT_TIMEOUT` budget of 180 s; other suites retain `TIMEOUT`.
+  This retains the exhaustive tampering tests in QEMU as well as on the host.
