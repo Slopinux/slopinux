@@ -430,7 +430,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 5 | Phase 1 — core: CLI, local install/remove, database, installation reasons, file ownership and verification | done 2026-12-06 (D-087; user-profile/permission limits and host/QEMU evidence in STATUS.md) |
 | 6 | Phase 2 — dependency resolver, virtual packages, conflicts, `deps`/`rdeps`/`graph`, `autoremove` | done 2026-12-06 (D-089; signed local candidates, one active version/default user profile; full host/QEMU evidence in STATUS.md) |
 | 7 | Phase 3 — versioned store, aliases, version selection and pinning | implemented 2026-12-06 (D-090; several versions per name, per-generation alias symlinks, `use`/`current`/`versions`/`pin`/`unpin`, `install NAME@SERIES` over installed and `--with` archives; local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
-| 8 | Phase 4 — user and system scopes, profiles | planned |
+| 8 | Phase 4 — user and system scopes, profiles | implemented 2026-12-06 (D-093; user scope with `~/.local/bin` links, system scope in `/var/lib/spam` on the login `PATH`, named profiles sharing one store per scope, `profile list/create/remove`, `--profile`; local evidence in STATUS.md, full `make check`/`run-tests` on CI) |
 | 9 | Phase 5a — signed repositories on a local directory (root/targets/snapshot/timestamp metadata, key rotation, expiry, rollback protection) | planned |
 | 10 | Phase 5b — HTTP repositories: downloads, mirrors, resume, parallel downloads (needs the sloplibc resolver and connect requested in PR #67) | planned |
 | 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | planned |

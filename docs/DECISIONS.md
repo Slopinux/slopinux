@@ -3427,3 +3427,151 @@ one and mark the old one `Superseded by D-NNN`.
   - H. When several installed versions satisfy one dependency, the edge counts as
     using the newest match, so `autoremove` drops an older version nothing else
     needs.
+
+## D-093 — SPAM scopes, named profiles and executable integration
+
+- **Date:** 2026-12-06. **Status:** the owner answered the item #8 questions on
+  2026-12-06 (owner-approved choices 1–13 below); implemented for Stage 8 #8 on
+  `stage8-8-profiles`. Validation is recorded in STATUS.md.
+- **Problem:** specification §4.1, §4.2 and §15 require a user scope that never
+  needs root, a system scope for every user, independent profiles with their own
+  dependency graphs, reasons and version selections, and executables reachable on
+  `PATH`. Items #5–#7 had one private state directory with a single `current`
+  pointer at its top, no profiles, no system scope and no `PATH` integration.
+- **Options the owner chose between:** one store per scope or per profile; keeping
+  or migrating the pre-profile layout; `/var/lib/spam` or `/var/lib/slop/spam` for
+  system state; symlinks in `~/.local/bin` versus only printing the profile's bin
+  directory; how system executables reach `PATH` (per-file links in `/bin` or
+  `/usr/local/bin`, or the profile's bin directory itself); what root without a
+  scope flag means; whether scopes see each other's packages; profile commands; how
+  `profile remove` of a non-empty profile is confirmed; which sessions get the
+  system profile on `PATH`.
+- **Owner decisions (approved 2026-12-06):**
+  1. One store per scope, shared by that scope's profiles, plus
+     `profiles/NAME/{generations,current}` per profile; each profile keeps its own
+     database, default versions, pins, reasons and `aliases/`.
+  2. No compatibility with the layout of #5–#7 (`STATE/current`,
+     `STATE/generations`): nothing was released. It is neither read nor migrated;
+     it gives one explicit error.
+  3. System state lives in `/var/lib/spam/` (SPAM should also run on other
+     distributions), an exception to ARCHITECTURE.md's `/var/lib/slop/<component>/`
+     rule, noted there.
+  4. User executables: SPAM manages symlinks in `~/.local/bin` and touches only links
+     it created. *Recommended default, the owner answered 4.a without commenting on
+     it:* if a foreign file or link with the same name already exists there, the
+     install is refused.
+  5. `login`'s default `PATH` changes so installed programs are found.
+  6. System executables: the system `default` profile's `current/tree/bin` is on
+     everyone's `PATH`, so it switches atomically with the generation; no per-file
+     links in `/bin` or `/usr/local/bin`.
+  7. Root running `spam` with no scope flag uses the system scope; an ordinary user
+     uses their user scope. `--user`/`--system` select explicitly; `--system` as a
+     non-root user is refused with a clear message; `spam` never escalates and is
+     never setuid.
+  8. Scopes are fully independent for dependencies: a user-scope install never
+     counts a system package as satisfying a requirement, and no operation modifies
+     another scope or profile to satisfy a dependency.
+  9. `spam profile list`, `spam profile create NAME`, `spam profile remove NAME` and
+     `--profile NAME` on every command. `default` is always the active profile and
+     the only one linked into `~/.local/bin` (user scope) or on `PATH` (system
+     scope). There is no "switch active profile" command; `spam env` (#12) will be
+     a named profile plus a shell and is not built now.
+  10. System-scope packages whose files are not world-readable are refused (the
+      counterpart of D-087's owner-readable rule).
+  11. `PATH` order: the user's `~/.local/bin`, then the system profile's bin
+      directory, then `/bin`.
+  12. `spam profile remove NAME` of a profile that still has packages needs `--yes`;
+      without it the removal is refused.
+  13. Only login sessions get the system profile on `PATH`; services started by
+      slopinit keep their `PATH` (`/bin`).
+- **Implementation choices (agent, within the decisions above):**
+  - Layout: `STATE/.lock`, `STATE/store/<archive SHA-256>/` (shared, unchanged),
+    `STATE/profiles/NAME/{current, current.next, generations/g-HEX/}`; the default
+    user profile also has `links.json`. Generations, aliases and store links are as
+    in D-087/D-090, with store paths still `STATE/store/...`. `STATE/current`,
+    `STATE/current.next` or `STATE/generations` at the top give the error code
+    `unsupported-layout` (exit 1) for every command, before anything is created.
+  - Scope selection is one pure function (`scope::select`). `--user` and `--system`
+    together are a usage error (exit 2); `--system` as non-root is error code
+    `permission` (exit 1; before #8 it was a usage error). `--root DIR` keeps
+    selecting an independent state directory (same layout) and never links into
+    `~/.local/bin`; only the user scope's default profile at its default state
+    directory does.
+  - Profile names: 1–64 ASCII letters, digits, `.`, `_`, `-`, starting with a letter
+    or digit. A named profile must be created first (`not-found` otherwise, nothing
+    created); `default` is created on first install. `profile create` stages
+    `profiles/.create-HEX/` (with `generations/`) and renames it to `NAME`;
+    `profile remove` audits the profile like every mutation, refuses `default`
+    (`invalid`), needs `--yes` while packages remain (`confirm`), and renames it to
+    `profiles/.removed-NAME-HEX/`. Each rename is the single commit point; nothing
+    is deleted recursively (cleanup is #12). Entries starting with `.` are never
+    profiles. New error codes: `exists`, `permission`, `confirm`,
+    `unsupported-layout`, `links-incomplete`.
+  - Locking: one nonblocking scope-wide lock (`STATE/.lock`) for every profile and
+    the shared store, so two profiles of one scope are never changed concurrently
+    (the second gets `busy`). Store objects stay immutable once published and are
+    reused by digest after an audit, so one profile's operation never modifies an
+    object another profile uses; the pre-mutation audit, `verify` and `check` keep
+    their per-profile meaning.
+  - Executable links: `~/.local/bin/NAME -> STATE/profiles/default/current/tree/bin/NAME`
+    for every non-directory entry directly in the merged tree's `bin/`. Because the
+    text goes through `current`, only added and removed names are relinked. The
+    pure planner `links::decide` classifies each entry as missing, SPAM's (a symlink
+    of the caller with exactly that text) or other: a desired name taken by an
+    entry SPAM did not record is refused as `conflict` (an identical but unrecorded
+    link included); a recorded link that was changed or replaced is `modified`
+    and is never deleted. The plan is computed before staging, so a refusal changes
+    nothing. `links.json` (format 1: `directory`, sorted `links`) is written ahead:
+    before the pointer rename it becomes old ∪ new names (checkpoint
+    `links-intent`), after the rename SPAM removes and adds links
+    (`links-removed`, `links-added`) and then records exactly the new names
+    (`links-recorded`). A crash therefore leaves every SPAM-created link recorded;
+    a failure after the commit is `links-incomplete` (exit 1). `check` (which now
+    opens the state for writing) and the next mutation repair the links from the
+    record; `check` reports what it repaired (`repaired`). `~/.local/bin` is
+    created 0700 when missing; it must belong to the caller and not be
+    group/other writable. Plans show `link`/`unlink` actions.
+  - System scope (`Policy::Shared`): state root, profiles, generations, trees,
+    aliases and store objects are owned by root with mode exactly 0755, files 0644,
+    the lock 0600 (root only, so no user can hold it). Missing ancestors are
+    created 0755 and every ancestor must be searchable by everyone. An extracted
+    store root is set to 0755. Decision 10 is enforced at install time, before
+    staging: files must be readable by all (0444), directories readable and
+    searchable by all (0555), and nothing may be group- or other-writable (system
+    files are on every user's `PATH`). The user-scope rules of D-087/D-088 are
+    unchanged.
+  - `login` builds `PATH` with `auth_login_path` (slopuser/auth.c):
+    `HOME/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin`; the user
+    entry is left out for a home that is not absolute or contains `:` or a control
+    character. slopinit's service `PATH` is unchanged.
+- **Why:** these follow the owner's answers. The scope lock is the simplest correct
+  choice with a shared store and future cleanup; the write-ahead record is what
+  lets SPAM tell its own links from foreign ones after any crash without a second
+  commit point.
+- **Regression coverage:** unit cases for scope selection, profile names, paths,
+  link planning, the link record and the old layout; three new 12,000-input fuzz
+  families (profile names and HOME paths, link planning against a set-based oracle
+  with an applied-state check, link records) and new argument invariants;
+  real-CLI fixture tests and fault matrices (install into a named profile,
+  install adding a link, remove deleting a link, profile create, profile remove,
+  each with an error and a self-SIGKILL at every checkpoint); the QEMU selftest
+  runs the system scope as root and uses it as uid/gid 1000 through `login`'s
+  `PATH`.
+- **Open questions awaiting the owner** (conservative behaviour implemented in
+  one place each):
+  - I. May an ordinary user run read-only queries (`list`, `info`, `check`, …)
+    against the system scope? Now refused like every `--system` use
+    (`scope::select`). System files are world-readable, so allowing queries
+    without the lock is possible. Recommendation: allow read-only queries.
+  - J. What does `--user` mean for root? Now refused (`scope::select`).
+    Alternatives: root's own user scope under its `HOME`; or a synonym for the
+    system scope. Recommendation: root's own user scope under `HOME`.
+  - K. May the `default` profile be removed (or emptied by `profile remove
+    default --yes`)? Now refused. Recommendation: keep refusing.
+  - L. Exact permissions of system state: now directories exactly 0755 and files
+    0644, root-owned. Recommendation: keep.
+  - M. `--root DIR` never links into `~/.local/bin`. Recommendation: keep (tests
+    and alternative states must not touch the user's links).
+  - N. System packages with group- or other-writable entries are refused (not only
+    unreadable ones), because system files are on every `PATH`. Recommendation:
+    keep.

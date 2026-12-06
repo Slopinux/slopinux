@@ -1,10 +1,10 @@
-# SPAM handoff — Stage 8 #7
+# SPAM handoff — Stage 8 #8
 
-Updated 2026-12-06 on `stage8-7-versions`, based on
-[PR #102](https://github.com/Slopinux/slopinux/pull/102) (`codex/spam-dependencies`,
-head `c9b29bc`). Item #7 is implemented; its local targeted validation is in
+Updated 2026-12-06 on `stage8-8-profiles`, based on
+[PR #106](https://github.com/Slopinux/slopinux/pull/106) (`stage8-7-versions`,
+head `41fe185`). Item #8 is implemented; its local targeted validation is in
 STATUS.md and the full `make check`/`make run-tests` evidence comes from the PR's CI.
-PR #100's CI is green and it is ready for review; that CI predates items #6 and #7.
+PR #100's CI is green and it is ready for review; that CI predates items #6–#8.
 This is the next-session entry point, not a second specification. The repository,
 [STATUS.md](STATUS.md), [SPAM.md](SPAM.md) and [DECISIONS.md](DECISIONS.md) remain the
 sources of truth. Refresh this handoff when the next milestone changes its facts.
@@ -15,10 +15,12 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
    [ROADMAP.md](ROADMAP.md) Stage 8, including all 13 owner-confirmed criteria.
 2. Read SPAM.md's implementation notes and unchanged owner specification, especially
    installation reasons (§3), dependency resolution (§9) and transactions (§10).
-3. Read decisions D-064–D-067 and D-086–D-090. Do not re-ask settled choices below.
+3. Read decisions D-064–D-067, D-086–D-090 and D-093. Do not re-ask settled choices below.
 4. Check the actual branch, working tree, PRs and latest CI before starting. Claim
    one task in STATUS.md. PR #100's CI blocker is resolved on `4855fbf`; recheck
-   the checks if its head changes. The next implementation item is #8.
+   the checks if its head changes. The next implementation item on this chain is
+   the integration of repositories (#9 part 2) once the repository metadata library
+   PR (D-091) lands.
 
 ## Branches and review status
 
@@ -38,6 +40,12 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
 - Item #7 is [PR #106](https://github.com/Slopinux/slopinux/pull/106), branch
   `stage8-7-versions`, based on #102 (`codex/spam-dependencies`); CI is pending. After #102 merges, retarget it to `main` before
   deleting its base branch.
+- Item #8 is the PR from branch `stage8-8-profiles`, based on #106
+  (`stage8-7-versions`). After #106 merges, retarget it to `main` before deleting
+  its base branch.
+- Parallel branches add new modules only: repository metadata (`spam/src/repo*`,
+  D-091), the HTTP client (`spam/src/http*`, `url.rs`, `download.rs`, D-092), TLS
+  primitives in `slopcrypto/` (D-094) and a compiler in `slopcc/` (D-095).
 - Check the current head rather than assuming these recorded SHAs remain the tips.
 
 ## PR #100 CI workspace fix (D-088)
@@ -92,17 +100,20 @@ again after any head/base change; a pass applies only to the commit it tested.
 | #5 | Real CLI, local install/update/remove, manifests, reasons/protection, queries, atomic generations | `spam/main.rs`, `spam/src/{cli,database,fs,store}.rs` |
 | #6 | Local-candidate dependency resolver, constraints/capabilities/conflicts/cycles, graph queries and autoremove | `spam/src/{resolver,install}.rs`, CLI/store |
 | #7 | Several versions per name, alias symlinks, default/pin policy, `use`/`current`/`versions`/`pin`/`unpin`, `install NAME@SERIES` | `spam/src/{versions,aliases,plan,query}.rs`, database/resolver/install |
-| #8–#14 | Not implemented | ROADMAP.md |
+| #8 | User/system scopes, named profiles sharing one store per scope, `profile list/create/remove`, `--profile`, `~/.local/bin` links, system bin on the login `PATH` | `spam/src/{scope,profile,links}.rs`, store/cli, `slopuser/auth.c` (`auth_login_path`) |
+| #9–#14 | Not implemented (repository/HTTP/TLS/compiler libraries on parallel branches) | ROADMAP.md |
 
 CLI commands: `install FILE|NAME[@SPEC] [--key FILE] [--with FILE ...] [--with-optional]`,
 `remove`, `info`, `files`, `verify`, `mark-explicit`, `mark-dependency`, `protect`,
 `unprotect`, `deps`, `rdeps`, `graph` (each NAME or NAME@SPEC), `list [NAME]`,
 `owns PATH`, `check`, `autoremove`, `versions NAME`, `current NAME`,
-`use NAME@SPEC`, `pin NAME[@SPEC]`, `unpin NAME`. JSON and mutation dry-run are
+`use NAME@SPEC`, `pin NAME[@SPEC]`, `unpin NAME`, `profile list`,
+`profile create NAME`, `profile remove NAME [--yes]`; every command takes
+`--user`/`--system` and `--profile NAME`. JSON and mutation dry-run are
 implemented. `--key` is required exactly when an archive (FILE or `--with`) is
 supplied; all supplied candidates use it, installed versions keep their accepted
-keys. Scope: one default **user** profile. System/named scopes, repositories,
-rollback/history and cleanup are not implemented. Unsupported operations fail;
+keys. Scopes and profiles: D-093. Repositories, rollback/history and cleanup
+are not implemented. Unsupported operations fail;
 there are no installation scripts.
 
 ## Settled architecture and invariants
@@ -119,13 +130,15 @@ The owner has accepted:
 - Initially reject owner-unreadable regular files and owner-unreadable/unsearchable
   directories for user-profile installation; preserve package modes (D-087).
 
-State defaults to `$HOME/.local/share/spam`, or an explicit private absolute
-`--root`. Active files are at `STATE/current/tree/`; ~/.local/bin integration is #8.
-`store/<archive SHA-256>/` holds `package.slpkg` and extracted `root/`.
-`generations/g-<32 hex digits>/` holds the complete `database.json`, `tree/`
+State is `$HOME/.local/share/spam` (user scope), `/var/lib/spam` (system scope)
+or an explicit absolute `--root`. Active files are at
+`STATE/profiles/NAME/current/tree/` (D-093; the old top-level `STATE/current` layout
+is refused with `unsupported-layout`). `store/<archive SHA-256>/` (shared by the
+scope's profiles) holds `package.slpkg` and extracted `root/`.
+`profiles/NAME/generations/g-<32 hex digits>/` holds the complete `database.json`, `tree/`
 (default versions merged) and `aliases/` (symlinks only: `NAME@VERSION` -> the
 store root, `NAME`/`NAME@M`/`NAME@M.m` -> an exact entry; D-090).
-`current -> generations/g-...` is the sole activation pointer. Regular active
+`profiles/NAME/current -> generations/g-...` is the profile's sole activation pointer. Regular active
 files link to the store; package symlinks keep their relative targets. SPAM does
 not mutate a published store object's contents; user changes are detected.
 
@@ -194,12 +207,26 @@ The resolver treats installed records as fixed members and adds versions by
 identity; graph edges go to the newest matching version of a name. Every
 generation-publishing fault matrix includes the `aliases-written` checkpoint.
 
-Next is **#8: user and system scopes and independent profiles** (§4.1, §4.2):
-`--system` as root, named profiles with independent databases/selections, and
-`~/.local/bin` integration. Version selection is already per state directory;
-keep it per profile. Ask the owner before deciding system-scope paths,
-privilege handling or how profiles share the store. Repositories/keyrings are
-#9–#10; `versions NAME` should then list available repository versions too.
+## Item #8 contracts (D-093)
+
+The owner's thirteen answers are D-093; do not re-ask them. `scope.rs` is pure:
+`select(uid, user, system)` (root without a flag = system, `--user` as root and
+`--system` as a user refused, both = usage), `valid_profile`, `Target` (state,
+profile, `bin` = `~/.local/bin` only for the user default profile without
+`--root`). `Store::open(&Target, access)` opens the root (refusing the old
+layout), takes the one scope-wide `.lock`, then `profiles/NAME`; a named profile
+must exist. `fs::Policy::{Private, Shared}` holds the per-scope modes (system:
+root, 0755/0644). `install::permitted` enforces decision 10 before staging.
+`links.rs`: pure `decide(recorded, desired, observed)`, the write-ahead
+`links.json`, `Store::link_plan` (called by cli before staging, and by publish)
+and `Store::repair_links` (`check`). `profile.rs`: list/create/remove with one
+rename each. Every publish of the default user profile adds four link
+checkpoints. Open owner questions I–N are listed in D-093.
+
+Next on this chain is **#9 part 2: repository integration** once the metadata
+library PR (D-091) lands: `install NAME` and `versions NAME` gain repository
+candidates and keyrings; keep D-093's per-profile independence. Where repository
+configuration lives (per scope or per profile) is not decided; ask the owner.
 
 ## Verification and workflow
 

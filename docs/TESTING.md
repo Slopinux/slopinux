@@ -469,6 +469,37 @@ never end up in a runtime image, and the ELF audit enforces that.
   directory mode tampering, and exact remove/reason checkpoint counts (10 each).
   Local results: `spam-unit` 3,041 checks, `spam-core` 2,548 commands,
   `run-test-spam-core` 64 checks.
+- Stage 8 #8 (D-093) adds `scope-cases` to `spam-unit` (scope selection by uid
+  and flags, profile names, state/profile/`~/.local/bin` paths, link planning:
+  add, remove, unchanged, foreign, tampered, repair; the link record; the
+  pre-profile layout refused as `unsupported-layout`). `spam-fuzz` has three more
+  12,000-input families: profile names and HOME-derived paths against an
+  independent rule, link planning against a set-based oracle that also applies
+  the plan to a model directory, and the link record parser; the argument family
+  gained `profile`/`--profile`/`--yes` tokens and the invariants "never `--user`
+  with `--system`" and "every accepted `--profile` value is valid".
+  `spam-core-run` runs `scripts/tests/spam-profiles-test.py` (HOME always under
+  `build/test/spam-core`): the new layout, the old layout refused with no change,
+  every `profile` subcommand and the new flags with success, usage errors and
+  failures in human and JSON output, dry runs, two profiles with different
+  versions, defaults, pins, reasons and dependency graphs (criterion 6), decision
+  8 (another profile's package never satisfies a requirement), the scope-wide
+  lock, `profile remove` with and without `--yes`, `~/.local/bin` links created,
+  relinked on a default switch, removed, foreign files refusing installs with no
+  change and never deleted, tampered links, `check` repairs, and fault matrices
+  with an error and a self-SIGKILL at every checkpoint of installing into a named
+  profile (15), an install adding a link (19), a remove deleting a link (14),
+  `profile create` (6) and `profile remove` (4). The tests that encoded the old
+  layout use `STATE/profiles/default/...` now; `list --profile other` and
+  `--system` as a user changed deliberately from usage errors to `not-found` and
+  `permission` (exit 1). The core QEMU image also runs the system scope as root
+  (`--system` and no flag, modes of `/var/lib/spam`, decision-10 refusals,
+  `--user` refused for root, a named system profile) and as uid/gid 1000 runs the
+  system program through `login`'s `PATH`, is refused `--system`, cannot write
+  system state, installs its own copy that shadows the system one in
+  `~/.local/bin`, and changes nothing under `/var/lib/spam`.
+  `slopuser-auth-test` checks `auth_login_path`; `run-test-login` checks the
+  session's `PATH`.
 
 ## Continuous integration
 
