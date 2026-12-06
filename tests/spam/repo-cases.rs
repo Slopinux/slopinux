@@ -17,7 +17,7 @@ use spam::{
         MAX_SIGNATURES, MAX_SNAPSHOT, MAX_TARGETS, MAX_TIMESTAMP,
     },
     repo_sign::{self, Envelope},
-    repo_trust::{self, Failure, TrustedState, CLOCK_SKEW},
+    repo_trust::{self, TrustedState, CLOCK_SKEW},
     repository::{self, FetchError, LocalDirectory, Transport},
 };
 
@@ -29,6 +29,10 @@ pub(super) fn run(c: &mut Checks) {
     workflow(c, &keys);
     rollback(c, &keys);
     rotation(c, &keys);
+    persistence(c, &keys);
+    equal_versions(c, &keys);
+    recovery(c, &keys);
+    walks(c, &keys);
     clock(c, &keys);
     state(c, &keys);
     packages(c, &keys);
@@ -36,14 +40,14 @@ pub(super) fn run(c: &mut Checks) {
     local(c, &keys);
 }
 
-fn error(result: &Result<TrustedState, Failure>) -> Option<Error> {
-    result.as_ref().err().map(|f| f.error)
+fn error(result: &Result<TrustedState, Error>) -> Option<Error> {
+    result.as_ref().err().copied()
 }
 
 /// A trusted state bootstrapped from root key 0 and updated once.
 fn trusted(keys: &Keys, repo: &mut Repo) -> TrustedState {
     let state = repo_trust::bootstrap(NAME, &keys.key(0), repo, NOW).unwrap();
-    repo_trust::update(&state, repo, NOW).unwrap()
+    fx::updated(&state, repo, NOW).unwrap()
 }
 
 // ------------------------------------------------------------------ documents
@@ -357,15 +361,15 @@ fn thresholds(c: &mut Checks, keys: &Keys) {
     release.publish(&mut repo);
     let state = repo_trust::bootstrap(NAME, &keys.key(1), &mut repo, NOW).unwrap();
     c.check(
-        error(&repo_trust::update(&state, &mut repo, NOW)) == Some(Error::Signature(Role::Targets)),
+        error(&fx::updated(&state, &mut repo, NOW)) == Some(Error::Signature(Role::Targets)),
         "repo: update refuses targets one signature short of the threshold",
     );
     release.signers[2] = vec![5, 6];
     release.publish(&mut repo);
-    c.check(repo_trust::update(&state, &mut repo, NOW).is_ok(), "repo: update accepts targets meeting threshold 2");
+    c.check(fx::updated(&state, &mut repo, NOW).is_ok(), "repo: update accepts targets meeting threshold 2");
     release.signers[2] = vec![5, 9, 6];
     release.publish(&mut repo);
-    c.check(repo_trust::update(&state, &mut repo, NOW).is_ok(), "repo: update ignores an unknown key among valid ones");
+    c.check(fx::updated(&state, &mut repo, NOW).is_ok(), "repo: update ignores an unknown key among valid ones");
     let mut fewer = Repo::default();
     fx::put_root(&mut fewer, &fx::standard_root(keys, 1), &[0]);
     c.check(
@@ -399,7 +403,7 @@ fn workflow(c: &mut Checks, keys: &Keys) {
     let state = repo_trust::bootstrap(NAME, &keys.key(1), &mut repo, NOW).unwrap();
     c.check(state.current().is_none() && state.repository() == NAME, "repo: bootstrap trusts only the root");
     c.check(state.targets(NOW).err() == Some(Error::NoMetadata), "repo: no targets before the first update");
-    let updated = repo_trust::update(&state, &mut repo, NOW);
+    let updated = fx::updated(&state, &mut repo, NOW);
     c.check(updated.is_ok(), "repo: update of a valid repository succeeds");
     let Ok(updated) = updated else {
         return;
@@ -421,9 +425,11 @@ fn workflow(c: &mut Checks, keys: &Keys) {
         repo_trust::bootstrap(NAME, &keys.key(0), &mut Repo::default(), NOW).err() == Some(Error::Anchor),
         "repo: bootstrap of an empty repository finds no anchor",
     );
+    // Checked from the root-only state, so every role file is read (a state that
+    // already trusts release 1 keeps it without reading it again).
     let check = |c: &mut Checks, repo: &Repo, expected: Error, what: &str| {
         let mut repo = repo.clone();
-        let got = error(&repo_trust::update(&updated, &mut repo, NOW));
+        let got = error(&fx::updated(&state, &mut repo, NOW));
         c.check(got == Some(expected), &format!("repo: {} gives {:?} (got {:?})", what, expected, got));
     };
     // Tampered metadata (criterion 9).
@@ -475,7 +481,7 @@ fn workflow(c: &mut Checks, keys: &Keys) {
     release.publish(&mut old_root);
     let anchored = repo_trust::bootstrap(NAME, &keys.key(0), &mut old_root, NOW).unwrap();
     c.check(
-        error(&repo_trust::update(&anchored, &mut old_root, NOW)) == Some(Error::Expired(Role::Root)),
+        error(&fx::updated(&anchored, &mut old_root, NOW)) == Some(Error::Expired(Role::Root)),
         "repo: expired root metadata gives Expired(Root)",
     );
     // Unknown key: every role file signed only by a key the root does not list.
@@ -531,7 +537,7 @@ fn workflow(c: &mut Checks, keys: &Keys) {
     check(c, &bad, Error::Binding(Role::Snapshot), "a snapshot longer than its listing");
     // Repeating the same metadata is not a rollback.
     let mut same = repo.clone();
-    c.check(repo_trust::update(&updated, &mut same, NOW).is_ok(), "repo: an unchanged repository updates again");
+    c.check(fx::updated(&updated, &mut same, NOW).is_ok(), "repo: an unchanged repository updates again");
 }
 
 /// Writes `targets` as targets version `version` with matching snapshot and
@@ -570,7 +576,7 @@ fn rollback(c: &mut Checks, keys: &Keys) {
     c.check(state.floor(Role::Targets).version == 2, "repo: rollback fixture trusts version 2");
     let mut back = old.clone();
     c.check(
-        error(&repo_trust::update(&state, &mut back, NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        error(&fx::updated(&state, &mut back, NOW)) == Some(Error::Rollback(Role::Timestamp)),
         "repo: an older timestamp gives Rollback(Timestamp)",
     );
     let mut r = release.clone();
@@ -578,7 +584,7 @@ fn rollback(c: &mut Checks, keys: &Keys) {
     let mut bad = old.clone();
     r.publish(&mut bad);
     c.check(
-        error(&repo_trust::update(&state, &mut bad, NOW)) == Some(Error::Rollback(Role::Snapshot)),
+        error(&fx::updated(&state, &mut bad, NOW)) == Some(Error::Rollback(Role::Snapshot)),
         "repo: a newer timestamp listing an older snapshot gives Rollback(Snapshot)",
     );
     let mut r = release.clone();
@@ -587,7 +593,7 @@ fn rollback(c: &mut Checks, keys: &Keys) {
     let mut bad = old.clone();
     r.publish(&mut bad);
     c.check(
-        error(&repo_trust::update(&state, &mut bad, NOW)) == Some(Error::Rollback(Role::Targets)),
+        error(&fx::updated(&state, &mut bad, NOW)) == Some(Error::Rollback(Role::Targets)),
         "repo: a newer snapshot listing older targets gives Rollback(Targets)",
     );
     // An older root served as the next root version.
@@ -595,7 +601,7 @@ fn rollback(c: &mut Checks, keys: &Keys) {
     let v1 = bad.files[&repository::root_path(1)].clone();
     bad.files.insert(repository::root_path(2), v1);
     c.check(
-        error(&repo_trust::update(&state, &mut bad, NOW)) == Some(Error::Version(Role::Root)),
+        error(&fx::updated(&state, &mut bad, NOW)) == Some(Error::Version(Role::Root)),
         "repo: an older root served as the next version gives Version(Root)",
     );
     let mut r3 = release.clone();
@@ -604,7 +610,7 @@ fn rollback(c: &mut Checks, keys: &Keys) {
     r3.targets = 3;
     let mut fwd = repo.clone();
     r3.publish(&mut fwd);
-    let newer = repo_trust::update(&state, &mut fwd, NOW);
+    let newer = fx::updated(&state, &mut fwd, NOW);
     c.check(
         newer.as_ref().map(|s| s.floor(Role::Timestamp).version) == Ok(3),
         "repo: newer versions are accepted after a rollback attempt",
@@ -629,7 +635,7 @@ fn rotation(c: &mut Checks, keys: &Keys) {
     r2.targets = 2;
     r2.signers[0] = vec![10];
     r2.publish(&mut rotated);
-    let result = repo_trust::update(&state, &mut rotated, NOW);
+    let result = fx::updated(&state, &mut rotated, NOW);
     c.check(
         result.as_ref().map(|s| s.root().header.version) == Ok(2),
         "repo: a key rotation signed by the old and new thresholds is accepted",
@@ -644,7 +650,7 @@ fn rotation(c: &mut Checks, keys: &Keys) {
     r3.signers[0] = vec![3];
     r3.publish(&mut revoked);
     c.check(
-        error(&repo_trust::update(&after, &mut revoked, NOW)) == Some(Error::Signature(Role::Timestamp)),
+        error(&fx::updated(&after, &mut revoked, NOW)) == Some(Error::Signature(Role::Timestamp)),
         "repo: a timestamp signed by a revoked key gives Signature(Timestamp)",
     );
     let mut v3 = v2.clone();
@@ -652,7 +658,7 @@ fn rotation(c: &mut Checks, keys: &Keys) {
     let mut bad = rotated.clone();
     fx::put_root(&mut bad, &v3, &[0, 1]);
     c.check(
-        error(&repo_trust::update(&after, &mut bad, NOW)) == Some(Error::RootRotation),
+        error(&fx::updated(&after, &mut bad, NOW)) == Some(Error::RootRotation),
         "repo: a root signed with a revoked root key misses the old threshold",
     );
     // Rotation missing the old threshold, or its own.
@@ -662,13 +668,13 @@ fn rotation(c: &mut Checks, keys: &Keys) {
     fx::put_root(&mut bad, &v2b, &[8, 11]);
     let got = repo_trust::update(&state, &mut bad, NOW);
     c.check(
-        error(&got) == Some(Error::RootRotation) && got.as_ref().err().map(|f| f.progress.is_none()) == Some(true),
-        "repo: a rotation without the old root threshold gives RootRotation and no progress",
+        got.result == Err(Error::RootRotation) && got.state == state,
+        "repo: a rotation without the old root threshold gives RootRotation and the unchanged state",
     );
     let mut bad = repo.clone();
     fx::put_root(&mut bad, &v2b, &[0, 1, 8]);
     c.check(
-        error(&repo_trust::update(&state, &mut bad, NOW)) == Some(Error::Signature(Role::Root)),
+        error(&fx::updated(&state, &mut bad, NOW)) == Some(Error::Signature(Role::Root)),
         "repo: a rotation without its own threshold gives Signature(Root)",
     );
     let mut bad = repo.clone();
@@ -676,7 +682,7 @@ fn rotation(c: &mut Checks, keys: &Keys) {
     renamed.header.repository = "another".to_string();
     fx::put_root(&mut bad, &renamed, &fx::ROOT_SIGNERS);
     c.check(
-        error(&repo_trust::update(&state, &mut bad, NOW)) == Some(Error::Repository(Role::Root)),
+        error(&fx::updated(&state, &mut bad, NOW)) == Some(Error::Repository(Role::Root)),
         "repo: a root naming another repository gives Repository(Root)",
     );
     // Bootstrap with the new key anchors at root v2.
@@ -690,29 +696,28 @@ fn rotation(c: &mut Checks, keys: &Keys) {
     let mut partial = rotated.clone();
     partial.files.remove(repository::TIMESTAMP_PATH);
     let failed = repo_trust::update(&state, &mut partial, NOW);
-    let progress = failed.as_ref().err().and_then(|f| f.progress.as_deref());
     c.check(
-        error(&failed) == Some(Error::Missing(Role::Timestamp))
-            && progress.map(|p| p.root().header.version) == Some(2)
-            && progress.map(|p| p.floor(Role::Timestamp).version) == Some(0),
-        "repo: a failure after rotation returns the new root as progress with reset floors",
+        failed.result == Err(Error::Missing(Role::Timestamp))
+            && failed.state.root().header.version == 2
+            && failed.state.floor(Role::Timestamp).version == 0,
+        "repo: a failure after rotation returns the new root to persist, with the recovery reset",
     );
     // Fast-forward recovery: an attacker with timestamp key 3 published version 50.
     let mut attack = repo.clone();
     let mut evil = release.clone();
     evil.timestamp = 50;
     evil.publish(&mut attack);
-    let attacked = repo_trust::update(&state, &mut attack, NOW).unwrap();
+    let attacked = fx::updated(&state, &mut attack, NOW).unwrap();
     c.check(attacked.floor(Role::Timestamp).version == 50, "repo: fast-forwarded timestamp was trusted");
     let mut stuck = repo.clone();
     r2.signers[0] = vec![3];
     r2.publish(&mut stuck);
     c.check(
-        error(&repo_trust::update(&attacked, &mut stuck, NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        error(&fx::updated(&attacked, &mut stuck, NOW)) == Some(Error::Rollback(Role::Timestamp)),
         "repo: without a key rotation the fast-forwarded version blocks updates",
     );
     let mut recovered = rotated.clone();
-    let got = repo_trust::update(&attacked, &mut recovered, NOW);
+    let got = fx::updated(&attacked, &mut recovered, NOW);
     c.check(
         got.as_ref().map(|s| s.floor(Role::Timestamp).version) == Ok(2),
         "repo: rotating the timestamp key recovers from a fast-forward attack",
@@ -726,8 +731,305 @@ fn rotation(c: &mut Checks, keys: &Keys) {
     back.signers[2] = vec![11];
     back.publish(&mut tgt);
     c.check(
-        error(&repo_trust::update(&attacked, &mut tgt, NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        error(&fx::updated(&attacked, &mut tgt, NOW)) == Some(Error::Rollback(Role::Timestamp)),
         "repo: rotating only the targets keys keeps the rollback floors",
+    );
+}
+
+// ------------------------------------------------------------------ persisted progress
+
+/// Release `v` of the standard fixture (all three roles at version `v`).
+fn release_at(release: &Release, v: u64) -> Release {
+    let mut r = release.clone();
+    r.timestamp = v;
+    r.snapshot = v;
+    r.targets = v;
+    r
+}
+
+/// Review of PR #109 (P1): an accepted timestamp and snapshot are persisted even if
+/// targets then fail, so replaying the older release is refused after a reload.
+fn persistence(c: &mut Checks, keys: &Keys) {
+    let (mut repo, release) = fx::standard(keys);
+    let v1 = repo.clone();
+    let state = trusted(keys, &mut repo);
+    release_at(&release, 2).publish(&mut repo);
+    let complete = repo.clone();
+    repo.files.remove(&repository::targets_path(2));
+    let failed = repo_trust::update(&state, &mut repo, NOW);
+    let floors = |s: &TrustedState| [Role::Timestamp, Role::Snapshot, Role::Targets].map(|r| s.floor(r).version);
+    c.check(
+        failed.result == Err(Error::Missing(Role::Targets)) && floors(&failed.state) == [2, 2, 1],
+        &format!("repo: a targets failure keeps the accepted timestamp and snapshot (floors {:?})", floors(&failed.state)),
+    );
+    c.check(
+        failed.state.current().is_none()
+            && failed.state.targets(NOW).err() == Some(Error::NoMetadata)
+            && failed.state.last_targets().map(|t| t.header.version) == Some(1),
+        "repo: partial progress has no usable targets but remembers the last targets",
+    );
+    let reloaded = TrustedState::load(&failed.state.to_bytes());
+    c.check(reloaded.as_ref() == Ok(&failed.state), "repo: partial progress serialises and reloads identically");
+    let Ok(reloaded) = reloaded else {
+        return;
+    };
+    c.check(
+        error(&fx::updated(&reloaded, &mut v1.clone(), NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        "repo: replaying release 1 after a reloaded partial update gives Rollback(Timestamp)",
+    );
+    let mut later = complete.clone();
+    later.fetches = 0;
+    let done = fx::updated(&reloaded, &mut later, NOW);
+    c.check(
+        done.as_ref().map(floors) == Ok([2, 2, 2]) && later.fetches == 3,
+        &format!("repo: the next update completes from the persisted snapshot ({} fetches)", later.fetches),
+    );
+    // A snapshot failure still keeps the accepted timestamp.
+    let mut bad = v1.clone();
+    let mut r2 = release_at(&release, 2);
+    r2.signers[1] = vec![9];
+    r2.publish(&mut bad);
+    let failed = repo_trust::update(&state, &mut bad, NOW);
+    c.check(
+        failed.result == Err(Error::Signature(Role::Snapshot)) && floors(&failed.state) == [2, 1, 1],
+        "repo: a snapshot failure keeps the accepted timestamp",
+    );
+    let reloaded = TrustedState::load(&failed.state.to_bytes()).unwrap();
+    c.check(
+        error(&fx::updated(&reloaded, &mut v1.clone(), NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        "repo: replaying release 1 after a snapshot failure gives Rollback(Timestamp)",
+    );
+    // A persisted complete state refuses a rollback after reload too.
+    let full = fx::updated(&state, &mut complete.clone(), NOW).unwrap();
+    let reloaded = TrustedState::load(&full.to_bytes()).unwrap();
+    c.check(
+        reloaded.current().is_some() && error(&fx::updated(&reloaded, &mut v1.clone(), NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        "repo: a reloaded state with current files refuses the older release",
+    );
+    // A failed timestamp leaves nothing to persist.
+    let mut bad = v1.clone();
+    let mut r2 = release_at(&release, 2);
+    r2.expires[0] = NOW;
+    r2.publish(&mut bad);
+    let failed = repo_trust::update(&state, &mut bad, NOW);
+    c.check(
+        failed.result == Err(Error::Expired(Role::Timestamp)) && failed.state == state,
+        "repo: an expired timestamp leaves the state unchanged",
+    );
+}
+
+// ------------------------------------------------------------------ equal versions
+
+/// TUF 5.4.3: a timestamp with the trusted version is no change; the trusted
+/// timestamp (and the snapshot and targets it binds) stay.
+fn equal_versions(c: &mut Checks, keys: &Keys) {
+    let (mut repo, release) = fx::standard(keys);
+    let state = trusted(keys, &mut repo);
+    let mut same = repo.clone();
+    same.fetches = 0;
+    let again = repo_trust::update(&state, &mut same, NOW);
+    c.check(
+        again.result.is_ok() && again.state == state && same.fetches == 2,
+        &format!("repo: an identical timestamp is no change and nothing else is read ({} fetches)", same.fetches),
+    );
+    // A different, validly signed timestamp with the same version 1 lists release 2.
+    let mut other = repo.clone();
+    let mut r = release_at(&release, 2);
+    r.timestamp = 1;
+    r.publish(&mut other);
+    let got = repo_trust::update(&state, &mut other, NOW);
+    let kept = got.state.current().map(|c| c.timestamp.bytes.clone());
+    c.check(
+        got.result.is_ok() && got.state == state && kept == state.current().map(|c| c.timestamp.bytes.clone()),
+        "repo: a different timestamp with the trusted version is not adopted",
+    );
+    // Expiry still applies to the kept timestamp: no refresh under the same version.
+    let late = T0 + DAY;
+    let mut fresh = repo.clone();
+    let mut r = release.clone();
+    r.expires = [T0 + 5 * DAY, T0 + 7 * DAY, T0 + 30 * DAY];
+    r.publish(&mut fresh);
+    c.check(
+        error(&fx::updated(&state, &mut fresh, late)) == Some(Error::Expired(Role::Timestamp)),
+        "repo: an expired trusted timestamp is not refreshed by a new file of the same version",
+    );
+    c.check(
+        state.current().map(|c| c.timestamp.doc.header.expires) == Some(T0 + DAY),
+        "repo: the equal-version fixture's trusted timestamp expires first",
+    );
+}
+
+// ------------------------------------------------------------------ recovery
+
+/// Fast-forward recovery resets the floors only when a timestamp or snapshot key is
+/// removed, compared between the recovery reference and the final, unexpired root.
+fn recovery(c: &mut Checks, keys: &Keys) {
+    let (repo, release) = fx::standard(keys);
+    let mut base = repo.clone();
+    let state = trusted(keys, &mut base);
+    // The attacker's fast-forward (timestamp key 3) is trusted: version 50.
+    let mut attack = repo.clone();
+    let mut evil = release.clone();
+    evil.timestamp = 50;
+    evil.publish(&mut attack);
+    let attacked = fx::updated(&state, &mut attack, NOW).unwrap();
+    let ts = |s: &TrustedState| s.floor(Role::Timestamp).version;
+    let with_root = |root: &Root, signers: &[usize]| {
+        let mut r = repo.clone();
+        fx::put_root(&mut r, root, &fx::ROOT_SIGNERS);
+        let mut rel = release_at(&release, 2);
+        rel.signers[0] = signers.to_vec();
+        rel.publish(&mut r);
+        r
+    };
+    // Adding a timestamp key or a snapshot key resets nothing.
+    let mut added = fx::standard_root(keys, 2);
+    added.timestamp = keys.role(&[3, 10], 1);
+    c.check(
+        error(&fx::updated(&attacked, &mut with_root(&added, &[10]), NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        "repo: adding a timestamp key keeps the rollback floors",
+    );
+    let mut added = fx::standard_root(keys, 2);
+    added.snapshot = keys.role(&[4, 11], 1);
+    c.check(
+        error(&fx::updated(&attacked, &mut with_root(&added, &[3]), NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        "repo: adding a snapshot key keeps the rollback floors",
+    );
+    // Removing one resets them.
+    let mut removed = fx::standard_root(keys, 2);
+    removed.snapshot = keys.role(&[11], 1);
+    let mut r = repo.clone();
+    fx::put_root(&mut r, &removed, &fx::ROOT_SIGNERS);
+    let mut rel = release_at(&release, 2);
+    rel.signers[1] = vec![11];
+    rel.publish(&mut r);
+    c.check(
+        fx::updated(&attacked, &mut r, NOW).as_ref().map(ts) == Ok(2),
+        "repo: removing a snapshot key resets the rollback floors",
+    );
+    // First and final root of a walk are compared: removed then re-added is no removal.
+    let mut v2 = fx::standard_root(keys, 2);
+    v2.timestamp = keys.role(&[10], 1);
+    let mut v3 = fx::standard_root(keys, 3);
+    v3.timestamp = keys.role(&[3, 10], 1);
+    let mut r = repo.clone();
+    fx::put_root(&mut r, &v2, &fx::ROOT_SIGNERS);
+    fx::put_root(&mut r, &v3, &fx::ROOT_SIGNERS);
+    release_at(&release, 2).publish(&mut r);
+    c.check(
+        error(&fx::updated(&attacked, &mut r, NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        "repo: a key removed and re-added within one walk resets nothing",
+    );
+    // Added in one step, removed in the next: the final root lacks key 3.
+    let mut v2 = fx::standard_root(keys, 2);
+    v2.timestamp = keys.role(&[3, 10], 1);
+    let mut v3 = fx::standard_root(keys, 3);
+    v3.timestamp = keys.role(&[10], 1);
+    let mut r = repo.clone();
+    fx::put_root(&mut r, &v2, &fx::ROOT_SIGNERS);
+    fx::put_root(&mut r, &v3, &fx::ROOT_SIGNERS);
+    let mut rel = release_at(&release, 2);
+    rel.signers[0] = vec![10];
+    rel.publish(&mut r);
+    c.check(
+        fx::updated(&attacked, &mut r, NOW).as_ref().map(ts) == Ok(2),
+        "repo: a key removed over a three-root walk resets the floors",
+    );
+    // The reset waits for an unexpired final root and is not lost when it fails.
+    let mut v2 = fx::standard_root(keys, 2);
+    v2.timestamp = keys.role(&[10], 1);
+    v2.header.expires = NOW;
+    let mut r = repo.clone();
+    fx::put_root(&mut r, &v2, &fx::ROOT_SIGNERS);
+    let failed = repo_trust::update(&attacked, &mut r, NOW);
+    c.check(
+        failed.result == Err(Error::Expired(Role::Root)) && failed.state.root().header.version == 2 && ts(&failed.state) == 50,
+        "repo: an expired final root keeps the new root but does not reset the floors",
+    );
+    let reloaded = TrustedState::load(&failed.state.to_bytes()).unwrap();
+    let mut v3 = fx::standard_root(keys, 3);
+    v3.timestamp = keys.role(&[10], 1);
+    fx::put_root(&mut r, &v3, &fx::ROOT_SIGNERS);
+    let mut rel = release_at(&release, 2);
+    rel.signers[0] = vec![10];
+    rel.publish(&mut r);
+    c.check(
+        fx::updated(&reloaded, &mut r, NOW).as_ref().map(ts) == Ok(2),
+        "repo: the removal is still recovered from on the next update after a reload",
+    );
+}
+
+// ------------------------------------------------------------------ root walks
+
+fn walks(c: &mut Checks, keys: &Keys) {
+    let (repo, release) = fx::standard(keys);
+    let mut base = repo.clone();
+    let state = trusted(keys, &mut base);
+    // v2 and v3 expired, v4 valid: only the final root's expiry counts.
+    let mut r = repo.clone();
+    for v in 2..=4 {
+        let mut root = fx::standard_root(keys, v);
+        if v < 4 {
+            root.header.expires = NOW;
+        }
+        fx::put_root(&mut r, &root, &fx::ROOT_SIGNERS);
+    }
+    release_at(&release, 2).publish(&mut r);
+    c.check(
+        fx::updated(&state, &mut r, NOW).as_ref().map(|s| s.root().header.version) == Ok(4),
+        "repo: a walk over expired intermediate roots to a valid root v4 succeeds",
+    );
+    let mut root = fx::standard_root(keys, 5);
+    root.header.expires = NOW;
+    fx::put_root(&mut r, &root, &fx::ROOT_SIGNERS);
+    let got = repo_trust::update(&state, &mut r, NOW);
+    c.check(
+        got.result == Err(Error::Expired(Role::Root)) && got.state.root().header.version == 5,
+        "repo: an expired final root v5 fails but is kept",
+    );
+    // Current files are re-checked under a new root.
+    let mut v2 = fx::standard_root(keys, 2);
+    v2.targets = keys.role(&[11], 1);
+    let mut r = repo.clone();
+    fx::put_root(&mut r, &v2, &fx::ROOT_SIGNERS);
+    let got = repo_trust::update(&state, &mut r, NOW);
+    c.check(
+        got.result == Err(Error::Signature(Role::Targets))
+            && got.state.last_targets().is_none()
+            && got.state.floor(Role::Targets).version == 1,
+        "repo: trusted targets that fail the new root's threshold are dropped, floors kept",
+    );
+    let mut v2 = fx::standard_root(keys, 2);
+    v2.targets = keys.role(&[5, 6, 11], 1);
+    let mut r = repo.clone();
+    fx::put_root(&mut r, &v2, &fx::ROOT_SIGNERS);
+    r.fetches = 0;
+    let got = repo_trust::update(&state, &mut r, NOW);
+    c.check(
+        got.result.is_ok() && got.state.current().is_some() && r.fetches == 3,
+        "repo: trusted files that still verify under a new root are kept",
+    );
+    // TooManyRoots at its bound: 1,024 new roots are walked, 1,025 are refused.
+    let mut chain = Repo::default();
+    let mut root = fx::standard_root(keys, 1);
+    root.root = keys.role(&[0], 1);
+    fx::put_root(&mut chain, &root, &[0]);
+    release.publish(&mut chain);
+    let start = fx::updated(&repo_trust::bootstrap(NAME, &keys.key(0), &mut chain, NOW).unwrap(), &mut chain, NOW).unwrap();
+    for v in 2..=repo_trust::MAX_ROOT_STEPS + 1 {
+        root.header.version = v;
+        fx::put_root(&mut chain, &root, &[0]);
+    }
+    c.check(
+        fx::updated(&start, &mut chain, NOW).as_ref().map(|s| s.root().header.version) == Ok(repo_trust::MAX_ROOT_STEPS + 1),
+        "repo: an update walks exactly 1,024 new roots",
+    );
+    root.header.version = repo_trust::MAX_ROOT_STEPS + 2;
+    fx::put_root(&mut chain, &root, &[0]);
+    let got = repo_trust::update(&start, &mut chain, NOW);
+    c.check(
+        got.result == Err(Error::TooManyRoots) && got.state.root().header.version == repo_trust::MAX_ROOT_STEPS + 1,
+        "repo: a 1,025th new root gives TooManyRoots and keeps the 1,024 accepted",
     );
 }
 
@@ -739,7 +1041,7 @@ fn clock(c: &mut Checks, keys: &Keys) {
     let early = T0 - CLOCK_SKEW - 1;
     let got = repo_trust::update(&state, &mut repo.clone(), early);
     c.check(
-        error(&got) == Some(Error::Clock) && got.as_ref().err().map(|f| f.progress.is_none()) == Some(true),
+        got.result == Err(Error::Clock) && got.state == state,
         "repo: a clock before trusted time gives Clock",
     );
     c.check(state.targets(early).err() == Some(Error::Clock), "repo: trusted targets refuse a clock before trusted time");
@@ -751,7 +1053,7 @@ fn clock(c: &mut Checks, keys: &Keys) {
     r.expires = [NOW + 2 * DAY; 3];
     r.publish(&mut future);
     c.check(
-        error(&repo_trust::update(&state, &mut future, NOW)) == Some(Error::Clock),
+        error(&fx::updated(&state, &mut future, NOW)) == Some(Error::Clock),
         "repo: metadata issued after now plus the tolerance gives Clock",
     );
     let fresh = repo_trust::bootstrap(NAME, &keys.key(0), &mut repo, NOW).unwrap();
@@ -760,7 +1062,7 @@ fn clock(c: &mut Checks, keys: &Keys) {
         "repo: bootstrap refuses a clock before the root was issued",
     );
     c.check(
-        error(&repo_trust::update(&fresh, &mut repo, T0 - 20 * DAY)) == Some(Error::Clock),
+        error(&fx::updated(&fresh, &mut repo, T0 - 20 * DAY)) == Some(Error::Clock),
         "repo: update refuses a clock before the trusted root was issued",
     );
 }
@@ -770,7 +1072,7 @@ fn clock(c: &mut Checks, keys: &Keys) {
 fn state(c: &mut Checks, keys: &Keys) {
     let (mut repo, _) = fx::standard(keys);
     let root_only = repo_trust::bootstrap(NAME, &keys.key(0), &mut repo, NOW).unwrap();
-    let full = repo_trust::update(&root_only, &mut repo, NOW).unwrap();
+    let full = fx::updated(&root_only, &mut repo, NOW).unwrap();
     for (state, what) in [(&root_only, "root-only"), (&full, "complete")] {
         let bytes = state.to_bytes();
         let loaded = TrustedState::load(&bytes);
@@ -786,14 +1088,19 @@ fn state(c: &mut Checks, keys: &Keys) {
         (edit(text, &["spec"], n("2")), "an unknown spec"),
         (edit(text, &["floors", "timestamp", "version"], n("2")), "a floor not matching current"),
         (edit(text, &["floors", "snapshot", "issued"], n("1")), "an issued floor below current"),
-        (edit(text, &["current", "targets"], s("{}")), "a malformed current file"),
+        (edit(text, &["files", "targets"], s("{}")), "a malformed stored file"),
+        (edit(text, &["files", "targets"], n("1")), "a stored file that is not a string"),
         (edit(text, &["extra"], n("1")), "an unknown field"),
-        (edit(text, &["current"], None), "a missing current field"),
+        (edit(text, &["files"], None), "a missing files field"),
+        (edit(text, &["recovery"], None), "a missing recovery field"),
+        (edit(text, &["recovery", "timestamp"], Some(Json::Array(vec![]))), "an empty recovery key list"),
+        (edit(text, &["recovery", "snapshot"], Some(Json::Array(vec![Json::String(hex(&keys.key(4))), Json::String(hex(&keys.key(4)))]))), "a duplicate recovery key"),
+        (edit(text, &["recovery", "snapshot", "0"], s("zz")), "a malformed recovery key"),
     ];
     let root_text = value.get("root").and_then(Json::as_str).unwrap().to_string();
-    let snapshot_text = value.get("current").and_then(|c| c.get("snapshot")).and_then(Json::as_str).unwrap().to_string();
+    let snapshot_text = value.get("files").and_then(|c| c.get("snapshot")).and_then(Json::as_str).unwrap().to_string();
     variants.push((edit(text, &["root"], s(&root_text.replacen("slopinux-test", "slopinux-tesu", 1))), "a tampered root"));
-    variants.push((edit(text, &["current", "targets"], s(&snapshot_text)), "swapped current files"));
+    variants.push((edit(text, &["files", "targets"], s(&snapshot_text)), "swapped stored files"));
     variants.push((
         edit(&root_only.to_bytes().iter().map(|&b| b as char).collect::<String>(), &["floors", "targets", "issued"], n("5")),
         "an issued time without a version",
@@ -923,7 +1230,7 @@ fn mutations(c: &mut Checks, keys: &Keys) {
     let mut accepted = 0;
     let mut tried = 0;
     for (repo, path) in &files {
-        c.check(repo_trust::update(&state, &mut repo.clone(), NOW).is_ok(), &format!("repo: mutation fixture for {} verifies", path));
+        c.check(fx::updated(&state, &mut repo.clone(), NOW).is_ok(), &format!("repo: mutation fixture for {} verifies", path));
         let original = repo.files[path].clone();
         for at in (0..original.len()).step_by(7) {
             let mut bad = repo.clone();
@@ -931,7 +1238,7 @@ fn mutations(c: &mut Checks, keys: &Keys) {
             bytes[at] ^= 1 << (at % 8);
             bad.files.insert(path.clone(), bytes);
             tried += 1;
-            if repo_trust::update(&state, &mut bad, NOW).is_ok() {
+            if fx::updated(&state, &mut bad, NOW).is_ok() {
                 accepted += 1;
             }
         }
@@ -981,7 +1288,7 @@ fn local(c: &mut Checks, keys: &Keys) {
         }
     };
     let state = repo_trust::bootstrap(NAME, &keys.key(0), &mut local, NOW);
-    let updated = state.and_then(|s| repo_trust::update(&s, &mut local, NOW).map_err(|f| f.error));
+    let updated = state.and_then(|s| fx::updated(&s, &mut local, NOW));
     c.check(updated.is_ok(), "repo: bootstrap and update from a local directory");
     if let Ok(s) = &updated {
         let entry = s.targets(NOW).unwrap().versions("fixture")[0].clone();

@@ -203,7 +203,7 @@ pub(super) fn state(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
     };
     release.publish(&mut repo);
     let root_only = repo_trust::bootstrap(NAME, &keys.key(0), &mut repo, NOW).map_err(|e| format!("state fixture {:?}", e))?;
-    let full = repo_trust::update(&root_only, &mut repo, NOW).map_err(|e| format!("state fixture {:?}", e.error))?;
+    let full = fx::updated(&root_only, &mut repo, NOW).map_err(|e| format!("state fixture {:?}", e))?;
     let bases = [root_only.to_bytes(), full.to_bytes()];
     for i in 0..count {
         let base = &bases[usize::from(i % 4 == 0)];
@@ -409,18 +409,19 @@ impl World {
         if let Some(state) = self.states.get(&floors) {
             return state.clone();
         }
-        let root = self.files.files[&repository::root_path(1)].clone();
-        let floor = |v: u64| format!("{{\"issued\":{},\"version\":{}}}", if v == 0 { 0 } else { T0 }, v);
-        let mut text = String::from("{\"current\":null,\"floors\":{");
-        text.push_str(&format!(
-            "\"snapshot\":{},\"targets\":{},\"timestamp\":{}}},\"root\":",
-            floor(floors[1]),
-            floor(floors[2]),
-            floor(floors[0])
-        ));
-        json::write_string(&mut text, core::str::from_utf8(&root).unwrap());
-        text.push_str(",\"spec\":1,\"type\":\"spam-repository-state\"}");
-        let state = TrustedState::load(text.as_bytes()).unwrap();
+        let anchor = repo_trust::bootstrap(NAME, &self.keys.key(0), &mut self.files.clone(), NOW).unwrap();
+        let mut value = json::parse(&anchor.to_bytes()).unwrap();
+        if let Json::Object(members) = &mut value {
+            let mut table = BTreeMap::new();
+            for (role, v) in ["timestamp", "snapshot", "targets"].iter().zip(floors) {
+                let mut f = BTreeMap::new();
+                f.insert("version".to_string(), Json::from_u64(v));
+                f.insert("issued".to_string(), Json::from_u64(if v == 0 { 0 } else { T0 }));
+                table.insert(role.to_string(), Json::Object(f));
+            }
+            members.insert("floors".to_string(), Json::Object(table));
+        }
+        let state = TrustedState::load(json::to_string(&value).as_bytes()).unwrap();
         self.states.insert(floors, state.clone());
         state
     }
@@ -621,11 +622,11 @@ fn oracle(s: &Scenario) -> Outcome {
     Outcome::Accepted(floors)
 }
 
-fn observed(result: &Result<TrustedState, repo_trust::Failure>) -> Outcome {
+fn observed(old: &TrustedState, update: &repo_trust::Update) -> Outcome {
     let floors = |s: &TrustedState| ROLES.map(|r| (s.floor(r).version, s.floor(r).issued));
-    match result {
-        Ok(state) => Outcome::Accepted(floors(state)),
-        Err(f) => Outcome::Refused(f.error, f.progress.as_deref().map(floors)),
+    match update.result {
+        Ok(()) => Outcome::Accepted(floors(&update.state)),
+        Err(e) => Outcome::Refused(e, (update.state != *old).then(|| floors(&update.state))),
     }
 }
 
@@ -636,9 +637,10 @@ pub(super) fn workflow(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resul
         let scenario = generate(rng);
         let state = world.state(scenario.floors);
         let mut repo = world.repository(&scenario, &packages);
-        let result = repo_trust::update(&state, &mut repo, scenario.now);
+        let update = repo_trust::update(&state, &mut repo, scenario.now);
         let expected = oracle(&scenario);
-        let got = observed(&result);
+        let got = observed(&state, &update);
+        let result = update.result.map(|()| update.state.clone());
         if got != expected {
             return Err(format!("workflow {}: {:?}: expected {:?}, got {:?}", i, scenario, expected, got));
         }
@@ -653,13 +655,6 @@ pub(super) fn workflow(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resul
                 return Err(format!("workflow {}: accepted state does not reload: {:?}", i, scenario));
             }
         }
-        if let Err(f) = &result {
-            if let Some(p) = &f.progress {
-                if p.root().header.version != 2 {
-                    return Err(format!("workflow {}: progress without the new root: {:?}", i, scenario));
-                }
-            }
-        }
     }
     Ok(())
 }
@@ -672,7 +667,7 @@ pub(super) fn mutations() -> Result<usize, String> {
     let (state, files) = fx::mutation_fixture(&keys);
     let mut tried = 0;
     for (repo, path) in &files {
-        if repo_trust::update(&state, &mut repo.clone(), NOW).is_err() {
+        if fx::updated(&state, &mut repo.clone(), NOW).is_err() {
             return Err(format!("mutation fixture for {} does not verify", path));
         }
         let original = repo.files[path].clone();
@@ -682,7 +677,7 @@ pub(super) fn mutations() -> Result<usize, String> {
             bytes[at] ^= 1 << (at % 8);
             bad.files.insert(path.clone(), bytes);
             tried += 1;
-            if repo_trust::update(&state, &mut bad, NOW).is_ok() {
+            if fx::updated(&state, &mut bad, NOW).is_ok() {
                 return Err(format!("mutated {} byte {} verified", path, at));
             }
         }

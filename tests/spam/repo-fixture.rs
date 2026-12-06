@@ -9,7 +9,7 @@ use alloc::{
 use spam::{
     package,
     repo_trust::{self, TrustedState},
-    repo_metadata::{Document, Header, Key, MetaRef, Role, RoleKeys, Root, Snapshot, Target, Targets, Timestamp},
+    repo_metadata::{Document, Error, Header, Key, MetaRef, Role, RoleKeys, Root, Snapshot, Target, Targets, Timestamp},
     repo_sign,
     repository::{self, FetchError, Transport},
 };
@@ -64,6 +64,13 @@ impl Transport for Repo {
             Some(bytes) => Ok(bytes.clone()),
         }
     }
+}
+
+/// One update as success-or-error: the new state, or the error (the state to persist
+/// after a failure is checked where a test needs it, through `repo_trust::update`).
+pub fn updated<T: Transport + ?Sized>(state: &TrustedState, transport: &mut T, now: u64) -> Result<TrustedState, Error> {
+    let update = repo_trust::update(state, transport, now);
+    update.result.map(|()| update.state)
 }
 
 pub fn header(version: u64, issued: u64, expires: u64) -> Header {
@@ -218,7 +225,7 @@ pub fn mutation_fixture(keys: &Keys) -> (TrustedState, Vec<(Repo, String)>) {
     release.publish(&mut repo);
     let mut base = repo.clone();
     let state = repo_trust::bootstrap(NAME, &keys.key(0), &mut base, NOW).unwrap();
-    let state = repo_trust::update(&state, &mut base, NOW).unwrap();
+    let state = updated(&state, &mut base, NOW).unwrap();
     let mut rooted = repo.clone();
     root.header.version = 2;
     put_root(&mut rooted, &root, &ROOT_SIGNERS);

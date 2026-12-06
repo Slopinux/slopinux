@@ -1,5 +1,5 @@
-//! The client side of repository trust (Stage 8 #9, D-091): bootstrap from a root key
-//! the caller supplies, the update workflow, and the trusted state the client keeps.
+//! The client side of repository trust (Stage 8 #9, D-091): bootstrap from what the
+//! caller supplies, the update workflow, and the trusted state the client keeps.
 //!
 //! Everything is a function of (trusted state, bytes from a transport, the current
 //! time supplied by the caller). The workflow follows The Update Framework's client
@@ -9,50 +9,66 @@
 //! 2. Root: fetch `metadata/root/N+1.json` until one is missing. Each new root must be
 //!    signed by the threshold of the previously trusted root (else `RootRotation`)
 //!    and by its own threshold, be exactly version N+1 and keep the repository name.
-//!    Rotating the timestamp or snapshot keys forgets the trusted timestamp, snapshot
-//!    and targets versions (fast-forward attack recovery). The final root must not be
-//!    expired.
+//!    The final root must not be expired. Then fast-forward attack recovery: if a key
+//!    trusted for the timestamp or snapshot role under the root the floors were last
+//!    confirmed with is no longer trusted for that role, the trusted timestamp,
+//!    snapshot and targets files and versions are forgotten. Adding keys resets nothing.
 //! 3. Timestamp: signed by the root's timestamp threshold, not older than the trusted
-//!    timestamp, listing a snapshot not older than the trusted one, not expired.
-//! 4. Snapshot: exactly the listed length and SHA-256, signed, exactly the listed
-//!    version, not older than trusted, listing targets not older than trusted, not
-//!    expired. 5. Targets likewise against the snapshot's listing.
+//!    timestamp, not expired. A version equal to the trusted one means no change: the
+//!    new file is discarded and the trusted timestamp is used. Otherwise it must list
+//!    a snapshot not older than the trusted one.
+//! 4. Snapshot: if the trusted snapshot is exactly the file the timestamp lists, it is
+//!    used; otherwise the listed file is fetched and must have exactly the listed
+//!    length and SHA-256, be signed, be exactly the listed version, not be older than
+//!    trusted and list targets not older than trusted. It must not be expired.
+//!    5. Targets likewise against the snapshot's listing.
 //!
-//! Every accepted document's `issued` time must be at most `now + CLOCK_SKEW`. A
-//! failure after a new root was accepted returns that progress, which the caller
-//! should persist (as TUF persists each new root at once): a revocation then stays
-//! in effect even if the rest of the update fails.
+//! Every newly accepted document's `issued` time must be at most `now + CLOCK_SKEW`.
+//!
+//! **Persisting.** `update` always returns an `Update` whose `state` is the state to
+//! persist, whatever the outcome: every step TUF persists at once (each accepted root,
+//! the recovery reset, the accepted timestamp, the accepted snapshot) is in it even if
+//! a later step fails, so a revocation or a raised version floor can never be lost by
+//! a caller that saves only on success. `Update` and `TrustedState` are `#[must_use]`.
 use crate::{
     json::{self, Json},
     repo_metadata::{
-        exact, integer, text, Document, Error, Header, Key, MetaRef, Role, Root, RoleKeys,
-        Snapshot, Targets, Timestamp, MAX_ROOT, MAX_TIMESTAMP,
+        exact, hex, integer, text, unhex, Document, Error, Header, Key, MetaRef, Role, Root, RoleKeys,
+        Snapshot, Targets, Timestamp, MAX_ROLE_KEYS, MAX_ROOT, MAX_TIMESTAMP,
     },
     repo_sign::Envelope,
     repository::{root_path, snapshot_path, targets_path, FetchError, Transport, TIMESTAMP_PATH},
 };
 use alloc::{
-    boxed::Box,
     collections::BTreeMap,
     string::{String, ToString},
     vec::Vec,
 };
 
 /// How far `now` may lag behind a trusted `issued` time before the clock counts as
-/// obviously wrong, in seconds.
+/// obviously wrong, in seconds (owner-approved, D-091).
 pub const CLOCK_SKEW: u64 = 300;
 /// Root versions one bootstrap or one update may fetch.
 pub const MAX_ROOT_STEPS: u64 = 1024;
-/// Largest serialised trusted state (it holds the current metadata files).
+/// Largest serialised trusted state (it holds the trusted metadata files).
 pub const MAX_STATE: usize = 24 * 1024 * 1024;
 const STATE_TYPE: &str = "spam-repository-state";
 const STATE_SPEC: u64 = 1;
 
-/// A verified metadata file: its exact bytes and its document.
+/// A verified metadata file: its exact bytes, their length and SHA-256, its document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verified<T> {
     pub bytes: Vec<u8>,
     pub doc: T,
+    /// `MetaRef::describe` of `bytes` at the document's version.
+    pub reference: MetaRef,
+}
+
+impl<T: Document> Verified<T> {
+    fn new(bytes: Vec<u8>, doc: T) -> Verified<T> {
+        let reference = MetaRef::describe(doc.header().version, &bytes);
+        Verified { bytes, doc, reference }
+    }
 }
 
 /// The highest version (0: none) and `issued` time trusted for one role.
@@ -63,29 +79,61 @@ pub struct Floor {
 }
 
 /// The complete verified metadata of the latest successful update.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Current {
-    pub timestamp: Verified<Timestamp>,
-    pub snapshot: Verified<Snapshot>,
-    pub targets: Verified<Targets>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Current<'a> {
+    pub timestamp: &'a Verified<Timestamp>,
+    pub snapshot: &'a Verified<Snapshot>,
+    pub targets: &'a Verified<Targets>,
 }
 
-/// What a client persists per repository (serialised with `to_bytes`/`load`).
+/// The timestamp and snapshot keys of the root under which the version floors were
+/// last confirmed: the reference of fast-forward recovery (step 2 above).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecoveryKeys {
+    timestamp: Vec<Key>,
+    snapshot: Vec<Key>,
+}
+
+impl RecoveryKeys {
+    fn of(root: &Root) -> RecoveryKeys {
+        RecoveryKeys {
+            timestamp: root.timestamp.keys.clone(),
+            snapshot: root.snapshot.keys.clone(),
+        }
+    }
+
+    /// Whether `root` no longer trusts some key of these for the same role.
+    fn removed_in(&self, root: &Root) -> bool {
+        self.timestamp.iter().any(|k| !root.timestamp.keys.contains(k))
+            || self.snapshot.iter().any(|k| !root.snapshot.keys.contains(k))
+    }
+}
+
+/// What a client persists per repository (serialised with `to_bytes`/`load`): the
+/// root, the recovery reference, per-role version floors and the latest accepted file
+/// of each role. The three files need not belong together: a failed update can leave
+/// a newer timestamp and snapshot than targets (TUF persists each file on its own);
+/// only a bound triple is usable (`current`).
+#[must_use]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrustedState {
     root: Verified<Root>,
+    recovery: RecoveryKeys,
     timestamp: Floor,
     snapshot: Floor,
     targets: Floor,
-    current: Option<Current>,
+    timestamp_file: Option<Verified<Timestamp>>,
+    snapshot_file: Option<Verified<Snapshot>>,
+    targets_file: Option<Verified<Targets>>,
 }
 
-/// A failed update. `progress` is a newer state to persist when roots were accepted
-/// before the failure; `None` means the previous state stays as it was.
+/// The result of one update. `state` is always the state to persist (the previous
+/// state when nothing was accepted); `result` says whether the update completed.
+#[must_use = "persist `state` after every update, whatever `result` is"]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Failure {
-    pub error: Error,
-    pub progress: Option<Box<TrustedState>>,
+pub struct Update {
+    pub state: TrustedState,
+    pub result: Result<(), Error>,
 }
 
 fn clock(now: u64, issued: u64) -> Result<(), Error> {
@@ -115,7 +163,7 @@ fn verify<T: Document>(bytes: Vec<u8>, keys: &RoleKeys, repository: &str) -> Res
     if doc.header().repository != repository {
         return Err(Error::Repository(T::ROLE));
     }
-    Ok(Verified { bytes, doc })
+    Ok(Verified::new(bytes, doc))
 }
 
 fn fetch<T: Transport + ?Sized>(transport: &mut T, path: &str, max: usize, role: Role, bound: bool) -> Result<Vec<u8>, Error> {
@@ -145,15 +193,16 @@ fn next_root(trusted: &Root, bytes: Vec<u8>, next: u64, now: u64) -> Result<Veri
         return Err(Error::Repository(Role::Root));
     }
     clock(now, doc.header.issued)?;
-    Ok(Verified { bytes, doc })
+    Ok(Verified::new(bytes, doc))
 }
 
 /// Bootstrap (decision 3 of D-091): the first root version, scanning upward from 1,
 /// that lists `key` in its root role, carries a valid signature by `key` and meets
 /// its own root threshold becomes the trust anchor; it must name `repository`, the
 /// repository the caller configured (`RepositoryName` otherwise). The key always
-/// comes from the caller, never from the repository. Earlier versions are read only to find it.
-/// Run `update` next to walk forward to the newest root and fetch metadata.
+/// comes from the caller, never from the repository. Earlier versions are read only
+/// to find it. The anchor may be expired: run `update` next to walk forward to the
+/// newest root, which must not be.
 pub fn bootstrap<T: Transport + ?Sized>(repository: &str, key: &Key, transport: &mut T, now: u64) -> Result<TrustedState, Error> {
     for version in 1..=MAX_ROOT_STEPS {
         let bytes = match fetch(transport, &root_path(version), MAX_ROOT, Role::Root, false) {
@@ -175,13 +224,7 @@ pub fn bootstrap<T: Transport + ?Sized>(repository: &str, key: &Key, transport: 
             return Err(Error::RepositoryName);
         }
         clock(now, doc.header.issued)?;
-        return Ok(TrustedState {
-            root: Verified { bytes, doc },
-            timestamp: Floor::default(),
-            snapshot: Floor::default(),
-            targets: Floor::default(),
-            current: None,
-        });
+        return Ok(TrustedState::anchored(Verified::new(bytes, doc)));
     }
     Err(Error::TooManyRoots)
 }
@@ -194,6 +237,19 @@ fn raise(floor: Floor, header: &Header) -> Floor {
 }
 
 impl TrustedState {
+    fn anchored(root: Verified<Root>) -> TrustedState {
+        TrustedState {
+            recovery: RecoveryKeys::of(&root.doc),
+            root,
+            timestamp: Floor::default(),
+            snapshot: Floor::default(),
+            targets: Floor::default(),
+            timestamp_file: None,
+            snapshot_file: None,
+            targets_file: None,
+        }
+    }
+
     pub fn root(&self) -> &Root {
         &self.root.doc
     }
@@ -202,7 +258,7 @@ impl TrustedState {
         &self.root.doc.header.repository
     }
 
-    /// The trusted (version, issued) of the timestamp, snapshot and targets roles.
+    /// The trusted (version, issued) of each role.
     pub fn floor(&self, role: Role) -> Floor {
         match role {
             Role::Root => Floor {
@@ -215,8 +271,24 @@ impl TrustedState {
         }
     }
 
-    pub fn current(&self) -> Option<&Current> {
-        self.current.as_ref()
+    /// The trusted timestamp, snapshot and targets files if they form one repository
+    /// version: the timestamp lists exactly this snapshot and it this targets file.
+    pub fn current(&self) -> Option<Current<'_>> {
+        let current = Current {
+            timestamp: self.timestamp_file.as_ref()?,
+            snapshot: self.snapshot_file.as_ref()?,
+            targets: self.targets_file.as_ref()?,
+        };
+        (current.timestamp.doc.snapshot == current.snapshot.reference
+            && current.snapshot.doc.targets == current.targets.reference)
+            .then_some(current)
+    }
+
+    /// The latest accepted targets document, whether or not it is still current or
+    /// unexpired. For learning which names a repository listed (`repository::select`);
+    /// never install from it.
+    pub fn last_targets(&self) -> Option<&Targets> {
+        self.targets_file.as_ref().map(|t| &t.doc)
     }
 
     /// The latest `issued` time of any trusted document.
@@ -228,11 +300,11 @@ impl TrustedState {
             .unwrap_or(0)
     }
 
-    /// The verified targets of the last update, if the clock is plausible and none of
-    /// the root, timestamp, snapshot and targets documents has expired at `now`.
+    /// The verified targets of the last complete update, if the clock is plausible and
+    /// none of the root, timestamp, snapshot and targets documents has expired at `now`.
     pub fn targets(&self, now: u64) -> Result<&Targets, Error> {
         clock(now, self.trusted_time())?;
-        let current = self.current.as_ref().ok_or(Error::NoMetadata)?;
+        let current = self.current().ok_or(Error::NoMetadata)?;
         fresh(now, &self.root.doc.header, Role::Root)?;
         fresh(now, &current.timestamp.doc.header, Role::Timestamp)?;
         fresh(now, &current.snapshot.doc.header, Role::Snapshot)?;
@@ -240,70 +312,85 @@ impl TrustedState {
         Ok(&current.targets.doc)
     }
 
-    /// Accepts a verified next root: rotation of the timestamp or snapshot keys
-    /// forgets the timestamp, snapshot and targets floors (fast-forward recovery);
-    /// current metadata stays only if it still verifies under the new root.
-    fn rotate(&mut self, new: Verified<Root>) {
-        let old = &self.root.doc;
-        if old.timestamp.key_set() != new.doc.timestamp.key_set()
-            || old.snapshot.key_set() != new.doc.snapshot.key_set()
-        {
+    /// Keeps each trusted file only if it still meets its role's threshold under the
+    /// (new) root; the floors stay either way.
+    fn recheck_files(&mut self) {
+        let root = &self.root.doc;
+        let still = |bytes: &[u8], role: Role| Envelope::parse(bytes, role).is_ok_and(|e| e.meets(role, root.keys(role)));
+        if self.timestamp_file.as_ref().is_some_and(|f| !still(&f.bytes, Role::Timestamp)) {
+            self.timestamp_file = None;
+        }
+        if self.snapshot_file.as_ref().is_some_and(|f| !still(&f.bytes, Role::Snapshot)) {
+            self.snapshot_file = None;
+        }
+        if self.targets_file.as_ref().is_some_and(|f| !still(&f.bytes, Role::Targets)) {
+            self.targets_file = None;
+        }
+    }
+
+    /// Fast-forward recovery against the final, unexpired root (TUF 5.3.11): forget
+    /// the timestamp, snapshot and targets files and floors only if a key trusted for
+    /// the timestamp or snapshot role under the recovery reference is no longer
+    /// trusted for it. Either way the final root becomes the new reference.
+    fn recover(&mut self) {
+        if self.recovery.removed_in(&self.root.doc) {
             self.timestamp = Floor::default();
             self.snapshot = Floor::default();
             self.targets = Floor::default();
-            self.current = None;
+            self.timestamp_file = None;
+            self.snapshot_file = None;
+            self.targets_file = None;
         }
-        self.root = new;
-        if let Some(current) = self.current.take() {
-            let root = &self.root.doc;
-            self.current = check_current(root, current.timestamp.bytes, current.snapshot.bytes, current.targets.bytes, self)
-                .and_then(|c| c.check_signatures(root).map(|()| c))
-                .ok();
-        }
+        self.recovery = RecoveryKeys::of(&self.root.doc);
     }
 
     fn check_clock(&self, now: u64) -> Result<(), Error> {
         clock(now, self.trusted_time())
     }
 
-    /// Serialises the state: the root file, the floors and the current files.
+    /// Serialises the state: root, recovery keys, floors and the trusted files.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let file = |bytes: &[u8]| Json::String(String::from_utf8_lossy(bytes).into_owned());
+        let file = |bytes: Option<&[u8]>| match bytes {
+            None => Json::Null,
+            Some(bytes) => Json::String(String::from_utf8_lossy(bytes).into_owned()),
+        };
         let floor = |f: Floor| {
             let mut m = BTreeMap::new();
             m.insert("version".to_string(), Json::from_u64(f.version));
             m.insert("issued".to_string(), Json::from_u64(f.issued));
             Json::Object(m)
         };
+        let keys = |keys: &[Key]| Json::Array(keys.iter().map(|k| Json::String(hex(k))).collect());
         let mut floors = BTreeMap::new();
         floors.insert("timestamp".to_string(), floor(self.timestamp));
         floors.insert("snapshot".to_string(), floor(self.snapshot));
         floors.insert("targets".to_string(), floor(self.targets));
-        let current = match &self.current {
-            None => Json::Null,
-            Some(c) => {
-                let mut m = BTreeMap::new();
-                m.insert("timestamp".to_string(), file(&c.timestamp.bytes));
-                m.insert("snapshot".to_string(), file(&c.snapshot.bytes));
-                m.insert("targets".to_string(), file(&c.targets.bytes));
-                Json::Object(m)
-            }
-        };
+        let mut files = BTreeMap::new();
+        files.insert("timestamp".to_string(), file(self.timestamp_file.as_ref().map(|f| &f.bytes[..])));
+        files.insert("snapshot".to_string(), file(self.snapshot_file.as_ref().map(|f| &f.bytes[..])));
+        files.insert("targets".to_string(), file(self.targets_file.as_ref().map(|f| &f.bytes[..])));
+        let mut recovery = BTreeMap::new();
+        recovery.insert("timestamp".to_string(), keys(&self.recovery.timestamp));
+        recovery.insert("snapshot".to_string(), keys(&self.recovery.snapshot));
         let mut root = BTreeMap::new();
         root.insert("type".to_string(), Json::String(STATE_TYPE.to_string()));
         root.insert("spec".to_string(), Json::from_u64(STATE_SPEC));
-        root.insert("root".to_string(), file(&self.root.bytes));
+        root.insert("root".to_string(), file(Some(&self.root.bytes)));
+        root.insert("recovery".to_string(), Json::Object(recovery));
         root.insert("floors".to_string(), Json::Object(floors));
-        root.insert("current".to_string(), current);
+        root.insert("files".to_string(), Json::Object(files));
         let mut bytes = json::to_string(&Json::Object(root)).into_bytes();
         bytes.push(b'\n');
         bytes
     }
 
-    /// Re-loads a serialised state and re-validates all of it: the root must meet
-    /// its own threshold; current files must verify under that root, bind to each
-    /// other and match the floors. Expiry is checked on use, not here. Any problem is
-    /// `Error::State`.
+    /// Re-loads a serialised state, treating it as untrusted input. Checked: the exact
+    /// format and bounds; the stored root file against its OWN key list and threshold
+    /// (nothing older is kept to chain it to); the recovery key lists; every stored
+    /// timestamp, snapshot and targets file against the stored root's thresholds and
+    /// repository name, at exactly its role's floor version and an `issued` time not
+    /// above the floor. Not checked: the clock and expiry (`targets` and `update` check
+    /// those against the time they are given). Any problem is `Error::State`.
     pub fn load(bytes: &[u8]) -> Result<TrustedState, Error> {
         Self::load_inner(bytes).map_err(|_| Error::State)
     }
@@ -313,13 +400,33 @@ impl TrustedState {
             return Err(Error::State);
         }
         let value = json::parse(bytes).map_err(|_| Error::State)?;
-        let members = exact(&value, &["type", "spec", "root", "floors", "current"], Role::Root)?;
+        let members = exact(&value, &["type", "spec", "root", "recovery", "floors", "files"], Role::Root)?;
         if text(members, "type", Role::Root)? != STATE_TYPE || integer(members, "spec", Role::Root)? != STATE_SPEC {
             return Err(Error::State);
         }
         let root_bytes = text(members, "root", Role::Root)?.as_bytes().to_vec();
         let envelope = Envelope::parse(&root_bytes, Role::Root)?;
         let doc = Root::parse(&envelope.document)?;
+        let recovery = exact(members.get("recovery").ok_or(Error::State)?, &["timestamp", "snapshot"], Role::Root)?;
+        let key_list = |name: &str| -> Result<Vec<Key>, Error> {
+            let items = recovery.get(name).and_then(Json::as_array).ok_or(Error::State)?;
+            if items.is_empty() || items.len() > MAX_ROLE_KEYS {
+                return Err(Error::State);
+            }
+            let mut out: Vec<Key> = Vec::with_capacity(items.len());
+            for item in items {
+                let key = item.as_str().and_then(unhex::<32>).ok_or(Error::State)?;
+                if out.contains(&key) {
+                    return Err(Error::State);
+                }
+                out.push(key);
+            }
+            Ok(out)
+        };
+        let recovery = RecoveryKeys {
+            timestamp: key_list("timestamp")?,
+            snapshot: key_list("snapshot")?,
+        };
         let floors = exact(members.get("floors").ok_or(Error::State)?, &["timestamp", "snapshot", "targets"], Role::Root)?;
         let floor = |name: &str| -> Result<Floor, Error> {
             let f = exact(floors.get(name).ok_or(Error::State)?, &["version", "issued"], Role::Root)?;
@@ -332,178 +439,156 @@ impl TrustedState {
             }
             Ok(floor)
         };
+        let files = exact(members.get("files").ok_or(Error::State)?, &["timestamp", "snapshot", "targets"], Role::Root)?;
         let mut state = TrustedState {
-            root: Verified { bytes: root_bytes, doc },
+            recovery,
             timestamp: floor("timestamp")?,
             snapshot: floor("snapshot")?,
             targets: floor("targets")?,
-            current: None,
+            timestamp_file: None,
+            snapshot_file: None,
+            targets_file: None,
+            root: Verified::new(root_bytes, doc),
         };
-        match members.get("current") {
-            Some(Json::Null) => {}
-            Some(current) => {
-                let files = exact(current, &["timestamp", "snapshot", "targets"], Role::Root)?;
-                let file = |name: &str| text(files, name, Role::Root).map(|t| t.as_bytes().to_vec());
-                state.current = Some(check_current(
-                    &state.root.doc,
-                    file("timestamp")?,
-                    file("snapshot")?,
-                    file("targets")?,
-                    &state,
-                )?);
-            }
-            None => return Err(Error::State),
-        }
+        let name = state.root.doc.header.repository.clone();
+        state.timestamp_file = stored(files.get("timestamp"), &name, state.timestamp)?;
+        state.snapshot_file = stored(files.get("snapshot"), &name, state.snapshot)?;
+        state.targets_file = stored(files.get("targets"), &name, state.targets)?;
         // Signatures last: every cheaper structural check has passed by now.
-        if !envelope.meets(Role::Root, &state.root.doc.root) {
+        let root = &state.root.doc;
+        if !envelope.meets(Role::Root, &root.root) {
             return Err(Error::State);
         }
-        if let Some(current) = &state.current {
-            current.check_signatures(&state.root.doc)?;
+        let meets = |bytes: &[u8], role: Role| Envelope::parse(bytes, role).is_ok_and(|e| e.meets(role, root.keys(role)));
+        if state.timestamp_file.as_ref().is_some_and(|f| !meets(&f.bytes, Role::Timestamp))
+            || state.snapshot_file.as_ref().is_some_and(|f| !meets(&f.bytes, Role::Snapshot))
+            || state.targets_file.as_ref().is_some_and(|f| !meets(&f.bytes, Role::Targets))
+        {
+            return Err(Error::State);
         }
         Ok(state)
     }
 }
 
-/// Checks a set of current files' structure, bindings and floors against `root` and
-/// `state`; the caller then checks their signatures (`Current::check_signatures`).
-fn check_current(root: &Root, timestamp: Vec<u8>, snapshot: Vec<u8>, targets: Vec<u8>, state: &TrustedState) -> Result<Current, Error> {
-    let current = Current {
-        timestamp: unverified(timestamp, &root.header.repository)?,
-        snapshot: unverified(snapshot, &root.header.repository)?,
-        targets: unverified(targets, &root.header.repository)?,
+/// Parses one stored file (or `null`) of role `T::ROLE` without its signatures,
+/// which `load_inner` checks last: name, exact floor version, `issued` within floor.
+fn stored<T: Document>(value: Option<&Json>, repository: &str, floor: Floor) -> Result<Option<Verified<T>>, Error> {
+    let bytes = match value.ok_or(Error::State)? {
+        Json::Null => return Ok(None),
+        Json::String(text) => text.as_bytes().to_vec(),
+        _ => return Err(Error::State),
     };
-    let snapshot_ref = current.timestamp.doc.snapshot;
-    let targets_ref = current.snapshot.doc.targets;
-    let consistent = |doc: &Header, floor: Floor| doc.version == floor.version && doc.issued <= floor.issued;
-    if !snapshot_ref.matches(&current.snapshot.bytes)
-        || !targets_ref.matches(&current.targets.bytes)
-        || current.snapshot.doc.header.version != snapshot_ref.version
-        || current.targets.doc.header.version != targets_ref.version
-        || !consistent(&current.timestamp.doc.header, state.timestamp)
-        || !consistent(&current.snapshot.doc.header, state.snapshot)
-        || !consistent(&current.targets.doc.header, state.targets)
-    {
-        return Err(Error::State);
-    }
-    Ok(current)
-}
-
-/// Parses a stored file without checking its signatures yet.
-fn unverified<T: Document>(bytes: Vec<u8>, repository: &str) -> Result<Verified<T>, Error> {
     let envelope = Envelope::parse(&bytes, T::ROLE)?;
     let doc = T::parse(&envelope.document)?;
-    if doc.header().repository != repository {
-        return Err(Error::Repository(T::ROLE));
+    let header = doc.header();
+    if header.repository != repository || header.version != floor.version || header.issued > floor.issued {
+        return Err(Error::State);
     }
-    Ok(Verified { bytes, doc })
+    Ok(Some(Verified::new(bytes, doc)))
 }
 
-impl Current {
-    fn check_signatures(&self, root: &Root) -> Result<(), Error> {
-        let ok = |bytes: &[u8], role: Role| Envelope::parse(bytes, role).map(|e| e.meets(role, root.keys(role)));
-        for (bytes, role) in [
-            (&self.timestamp.bytes, Role::Timestamp),
-            (&self.snapshot.bytes, Role::Snapshot),
-            (&self.targets.bytes, Role::Targets),
-        ] {
-            if !ok(bytes, role)? {
-                return Err(Error::Signature(role));
-            }
-        }
-        Ok(())
-    }
+/// One update cycle. The returned `state` is the state to persist whatever `result`
+/// is (see the module documentation).
+pub fn update<T: Transport + ?Sized>(state: &TrustedState, transport: &mut T, now: u64) -> Update {
+    let mut kept = state.clone();
+    let result = update_into(&mut kept, transport, now);
+    Update { state: kept, result }
 }
 
-/// One update cycle. On success the returned state holds the newest root and the
-/// complete current metadata; persist it. On failure, persist `progress` if present.
-pub fn update<T: Transport + ?Sized>(state: &TrustedState, transport: &mut T, now: u64) -> Result<TrustedState, Failure> {
-    state.check_clock(now).map_err(|error| Failure { error, progress: None })?;
-    let mut work = state.clone();
-    let result = update_inner(&mut work, transport, now);
-    match result {
-        Ok(()) => Ok(work),
-        Err(error) => {
-            // Only root acceptance (and the floor resets it causes) is kept on failure.
-            let progress = (work.root != state.root).then(|| Box::new(work));
-            Err(Failure { error, progress })
-        }
+/// Runs the workflow, writing every step TUF persists into `kept` as it is accepted.
+fn update_into<T: Transport + ?Sized>(kept: &mut TrustedState, transport: &mut T, now: u64) -> Result<(), Error> {
+    kept.check_clock(now)?;
+    // Root chain (TUF 5.3). Each accepted root is kept at once; the trusted files are
+    // re-checked against the newest root even if the walk then fails.
+    let before = kept.root.doc.header.version;
+    let walked = walk(kept, transport, now);
+    if kept.root.doc.header.version != before {
+        kept.recheck_files();
     }
-}
-
-fn update_inner<T: Transport + ?Sized>(work: &mut TrustedState, transport: &mut T, now: u64) -> Result<(), Error> {
-    // Root chain (TUF 5.3).
-    for _ in 0..MAX_ROOT_STEPS {
-        let Some(next) = work.root.doc.header.version.checked_add(1) else {
-            break;
-        };
-        let bytes = match fetch(transport, &root_path(next), MAX_ROOT, Role::Root, false) {
-            Err(Error::Missing(_)) => {
-                return finish(work, transport, now);
-            }
-            other => other?,
-        };
-        let new = next_root(&work.root.doc, bytes, next, now)?;
-        work.rotate(new);
-    }
-    // The walk ended by version exhaustion or the step bound: a further root exists
-    // only in the second case.
-    if work.root.doc.header.version != u64::MAX {
-        return Err(Error::TooManyRoots);
-    }
-    finish(work, transport, now)
-}
-
-fn finish<T: Transport + ?Sized>(work: &mut TrustedState, transport: &mut T, now: u64) -> Result<(), Error> {
-    let root = work.root.doc.clone();
+    walked?;
+    fresh(now, &kept.root.doc.header, Role::Root)?;
+    kept.recover();
+    let root = kept.root.doc.clone();
     let name = root.header.repository.as_str();
-    fresh(now, &root.header, Role::Root)?;
 
     // Timestamp (TUF 5.4).
     let bytes = fetch(transport, TIMESTAMP_PATH, MAX_TIMESTAMP, Role::Timestamp, false)?;
-    let timestamp: Verified<Timestamp> = verify(bytes, &root.timestamp, name)?;
-    let ts = &timestamp.doc;
-    if ts.header.version < work.timestamp.version {
+    let new: Verified<Timestamp> = verify(bytes, &root.timestamp, name)?;
+    if new.doc.header.version < kept.timestamp.version {
         return Err(Error::Rollback(Role::Timestamp));
     }
-    if ts.snapshot.version < work.snapshot.version {
-        return Err(Error::Rollback(Role::Snapshot));
+    let equal = new.doc.header.version == kept.timestamp.version;
+    match &kept.timestamp_file {
+        // An equal version is no change: the trusted file stays (TUF 5.4.3).
+        Some(trusted) if equal => fresh(now, &trusted.doc.header, Role::Timestamp)?,
+        _ => {
+            if new.doc.snapshot.version < kept.snapshot.version {
+                return Err(Error::Rollback(Role::Snapshot));
+            }
+            clock(now, new.doc.header.issued)?;
+            fresh(now, &new.doc.header, Role::Timestamp)?;
+            kept.timestamp = raise(kept.timestamp, &new.doc.header);
+            kept.timestamp_file = Some(new);
+        }
     }
-    clock(now, ts.header.issued)?;
-    fresh(now, &ts.header, Role::Timestamp)?;
+    let listed = kept.timestamp_file.as_ref().map(|t| t.doc.snapshot).ok_or(Error::NoMetadata)?;
 
     // Snapshot (TUF 5.5), bound by the timestamp's listing.
-    let listed = ts.snapshot;
-    let snapshot: Verified<Snapshot> = bound(transport, &snapshot_path(listed.version), &listed, Role::Snapshot, &root.snapshot, name)?;
-    let sn = &snapshot.doc;
-    if sn.header.version < work.snapshot.version {
-        return Err(Error::Rollback(Role::Snapshot));
+    match &kept.snapshot_file {
+        Some(trusted) if trusted.reference == listed => fresh(now, &trusted.doc.header, Role::Snapshot)?,
+        _ => {
+            let new: Verified<Snapshot> = bound(transport, &snapshot_path(listed.version), &listed, Role::Snapshot, &root.snapshot, name)?;
+            if new.doc.header.version < kept.snapshot.version {
+                return Err(Error::Rollback(Role::Snapshot));
+            }
+            if new.doc.targets.version < kept.targets.version {
+                return Err(Error::Rollback(Role::Targets));
+            }
+            clock(now, new.doc.header.issued)?;
+            fresh(now, &new.doc.header, Role::Snapshot)?;
+            kept.snapshot = raise(kept.snapshot, &new.doc.header);
+            kept.snapshot_file = Some(new);
+        }
     }
-    if sn.targets.version < work.targets.version {
-        return Err(Error::Rollback(Role::Targets));
-    }
-    clock(now, sn.header.issued)?;
-    fresh(now, &sn.header, Role::Snapshot)?;
+    let listed = kept.snapshot_file.as_ref().map(|s| s.doc.targets).ok_or(Error::NoMetadata)?;
 
     // Targets (TUF 5.6), bound by the snapshot's listing.
-    let listed = sn.targets;
-    let targets: Verified<Targets> = bound(transport, &targets_path(listed.version), &listed, Role::Targets, &root.targets, name)?;
-    let tg = &targets.doc;
-    if tg.header.version < work.targets.version {
-        return Err(Error::Rollback(Role::Targets));
+    match &kept.targets_file {
+        Some(trusted) if trusted.reference == listed => fresh(now, &trusted.doc.header, Role::Targets)?,
+        _ => {
+            let new: Verified<Targets> = bound(transport, &targets_path(listed.version), &listed, Role::Targets, &root.targets, name)?;
+            if new.doc.header.version < kept.targets.version {
+                return Err(Error::Rollback(Role::Targets));
+            }
+            clock(now, new.doc.header.issued)?;
+            fresh(now, &new.doc.header, Role::Targets)?;
+            kept.targets = raise(kept.targets, &new.doc.header);
+            kept.targets_file = Some(new);
+        }
     }
-    clock(now, tg.header.issued)?;
-    fresh(now, &tg.header, Role::Targets)?;
-
-    work.timestamp = raise(work.timestamp, &timestamp.doc.header);
-    work.snapshot = raise(work.snapshot, &snapshot.doc.header);
-    work.targets = raise(work.targets, &targets.doc.header);
-    work.current = Some(Current {
-        timestamp,
-        snapshot,
-        targets,
-    });
     Ok(())
+}
+
+/// Walks the root chain from the trusted root, keeping each accepted root.
+fn walk<T: Transport + ?Sized>(kept: &mut TrustedState, transport: &mut T, now: u64) -> Result<(), Error> {
+    for _ in 0..MAX_ROOT_STEPS {
+        let Some(next) = kept.root.doc.header.version.checked_add(1) else {
+            return Ok(());
+        };
+        let bytes = match fetch(transport, &root_path(next), MAX_ROOT, Role::Root, false) {
+            Err(Error::Missing(_)) => return Ok(()),
+            other => other?,
+        };
+        kept.root = next_root(&kept.root.doc, bytes, next, now)?;
+    }
+    // The bound was reached: a further root exists unless the versions are exhausted.
+    if kept.root.doc.header.version == u64::MAX {
+        return Ok(());
+    }
+    match fetch(transport, &root_path(kept.root.doc.header.version + 1), MAX_ROOT, Role::Root, false) {
+        Err(Error::Missing(_)) => Ok(()),
+        _ => Err(Error::TooManyRoots),
+    }
 }
 
 /// Fetches a file whose length, digest and version a signed listing fixes.
