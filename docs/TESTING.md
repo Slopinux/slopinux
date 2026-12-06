@@ -643,7 +643,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   PASS, 40 checks, booted `login-ubsan-initramfs.cpio`, no UBSan trap or kernel panic
   in the serial log. Whole run 75.8 s; PBKDF2 steps 5.25-5.68 s (failed logins 5.27
   and 5.45, successful login 5.25, `passwd` 5.26, 5.28 and 5.68). Corrected KVM and
-  x86_64 TCG numbers for this suite come from the next CI runs.
+  x86_64 TCG numbers for this suite come from the next CI runs. The same run on the
+  account-database branch (merge `f01c12e`, with that branch's `login` and `passwd`:
+  wipes, passwords read before the lock, the wrong-old-password delay, trusted reads),
+  same setup, 2026-12-06: PASS, 46 checks, booted `login-ubsan-initramfs.cpio`, no UBSan
+  trap or kernel panic; whole run 78.3 s; PBKDF2 steps 5.24-5.67 s, and 7.29 s for
+  `passwd`'s wrong old password, which is timed to `authentication failure`, printed
+  after that branch's 2 s delay.
 - Deadlines, by the rule over sets A, B and D (governing measurement → value):
   - 60 s, the Makefile's default `TIMEOUT`: `run-test`, both libc suites,
     `-slopinit-nolog`, `run-test-rust`, `run-test-spam-unit`, both slopnet suites and
@@ -653,12 +659,14 @@ never end up in a runtime image, and the ELF audit enforces that.
     (D alone: 17 s → 90). Holds.
   - 360 s `run-test-login` (A 84 s → 360; D 44.4 s → 180). Holds.
   - 540 s `run-test-login-ubsan`: it was set from A's 128 s, which turned out to be the
-    normal image; the only real measurement, E's 75.8 s, gives 330. 540 s holds; whether
+    normal image; the real measurements, E's 75.8 and 78.3 s, give 330. 540 s holds; whether
     it should come down waits for the corrected x86_64 numbers.
   - Per PBKDF2 step, 25 s in normal images (A 6.1 s → 25; D 3.2 s → 15). Holds.
   - Per PBKDF2 step, 40 s in UBSan images: A's 9.6 s maximum (→ 40) may come from the
     normal image (see the set A correction); the real UBSan steps measured so far are
-    E's 5.25-5.68 s on the Mac (→ 25) and D's 5.2 s in the two-boot suite (→ 25). 40 s
+    E's 5.24-5.68 s on the Mac (→ 25; 7.29 s → 30 for the wrong old password on the
+    account-database branch, which includes its 2 s delay) and D's 5.2 s in the
+    two-boot suite (→ 25). 40 s
     holds; the PR #90 review's question about these steps is answered for the two-boot
     suite (x86_64: 5.2 s under TCG, 0.8-1.2 s under KVM) and, for the console login,
     only on the Mac so far.

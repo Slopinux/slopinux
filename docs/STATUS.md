@@ -184,8 +184,15 @@ initramfs and both Stage 6 root images were read back with shadow 0600 root:root
 KVM):** `make run-tests` PASS, every suite, 65 `qemu-timing:` lines all `accel=kvm`;
 `run-test-login` 45 checks, `run-test-stage6-system` 46, `run-test-userdb-recovery` 86
 (boots 24.1, 8.6, 9.3, 5.1 and 1.0 s against 210 s). The suite labelled UBSan console
-login also printed 45 checks, but it booted the normal login image (a harness bug being
-fixed in #101), so the instrumented `login`/`passwd` have not run in QEMU yet.
+login also printed 45 checks, but it booted the normal login image (a harness bug fixed
+in #101). After merging that fix (`f01c12e`), the first run of the real UBSan image with
+this branch's `login` and setuid `passwd` (Mac TCG, 2026-12-06): `make console-image-test`
+PASS (4 cases), then `make run-test-login-ubsan TIMEOUT=300` PASS, 46 checks, booted
+`login-ubsan-initramfs.cpio`, no UBSan trap, whole run 78.3 s against 540 s, PBKDF2 steps
+5.24-7.29 s against 40 s (the 7.29 s includes `passwd`'s 2 s wrong-password delay); by
+D-081's rule they give 330 s and 30 s, so both deadlines hold. Not covered by that image:
+`slopuser`'s intent-record writer (UBSan-tested on the host by `slopuser-test-ubsan`, and
+in QEMU only through the UBSan two-boot image's `slopuser add`/`passwd`).
 `make check` FAILED at `passwd-test-run`: CI's test user had no supplementary group, so
 the now unconditional ownership check failed as designed ("the ownership check needs
 the test user in a supplementary group (id -G: 1000)"; D-083). Everything before it
