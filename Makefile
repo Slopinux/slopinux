@@ -79,7 +79,7 @@ RUST_AUDIT := $(PYTHON) scripts/elf-audit.py --rust-sysroot "$(RUST_SYSROOT)"
 # stable name Arch's mkinitcpio keeps current across linux-zen upgrades; every QEMU
 # report records the version that actually booted.
 KERNEL  ?= /boot/vmlinuz-linux-zen
-# D-NEW-E2: QEMU deadlines are 4x the suite's measured TCG duration, rounded up to
+# D-081: QEMU deadlines are 4x the suite's measured TCG duration, rounded up to
 # 30 s, at least 60 s (docs/TESTING.md has the measurements). 60 s is the value for
 # the short single-boot suites; a longer suite passes its own value through
 # qemu_timeout. TIMEOUT=N on the command line or in the environment overrides every
@@ -930,7 +930,7 @@ $(STAGE6_JOURNAL_RECORD_AUDIT): $(STAGE6_JOURNAL_RECORD)
 
 stage6-journal-record: $(STAGE6_JOURNAL_RECORD_AUDIT)
 
-# Test-only writer for the unclean power-off suite (D-NEW-E1).
+# Test-only writer for the unclean power-off suite (D-080).
 $(STAGE6_CRASH_WRITER): $(STAGE6_CRASH_WRITER_OBJ) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/link-stage6-crash-writer.log \
@@ -2060,7 +2060,7 @@ run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	    LABEL="Stage 6 #9 two-boot system integration (UBSan binaries)" \
 	    $(PYTHON) scripts/tests/stage6-system-test.py
 
-# Kill the VM mid-write on the journaled root, three times, and boot again (D-NEW-E1).
+# Kill the VM mid-write on the journaled root, three times, and boot again (D-080).
 run-test-stage6-crash: stage6-root-image
 	@if [ -z "$(KERNEL)" ]; then \
 	    echo "run-test-stage6-crash: KERNEL is not set (make run-test-stage6-crash KERNEL=...)" >&2; \

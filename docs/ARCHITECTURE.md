@@ -35,7 +35,7 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
   `errors=remount-ro` as its default error behaviour; the kernel replays the journal
   when it mounts `/` after an unclean power-off (Slopinux has no `fsck`), and
   `make run-test-stage6-crash` kills the VM mid-write three times to check it
-  (D-NEW-E1). The #1 probe image has no journal.
+  (D-080). The #1 probe image has no journal.
 - **Stages 7–9:** system tests use the Stage 6 disk root; the shell and Stage 1–5
   regression suites keep their initramfs images.
 - **Stage 10:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —

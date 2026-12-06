@@ -26,7 +26,7 @@ KERNEL = os.environ.get("KERNEL", "")
 IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img"))
 if not IMAGE.is_absolute():
     IMAGE = ROOT / IMAGE
-# Deadlines (D-NEW-E2): TIMEOUT bounds each boot; LOGIN_TIMEOUT one PBKDF2 step (a
+# Deadlines (D-081): TIMEOUT bounds each boot; LOGIN_TIMEOUT one PBKDF2 step (a
 # password check or set), FAILED_LOGIN_TIMEOUT a refused login with its fixed 2 s
 # delay. The UBSan rule passes longer step deadlines. Empty values mean the default.
 TIMEOUT = float(os.environ.get("TIMEOUT") or "180")
@@ -45,7 +45,7 @@ SHIPPED_HASH_PREFIX = b"$pbkdf2-sha256$600000$"
 
 checks = 0
 failures = 0
-# Seconds from sending a password line to the result, per operation (D-NEW-E2).
+# Seconds from sending a password line to the result, per operation (D-081).
 timings = []
 
 

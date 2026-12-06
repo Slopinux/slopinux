@@ -16,7 +16,7 @@ if not BUILD.is_absolute():
     BUILD = ROOT / BUILD
 KERNEL = os.environ.get("KERNEL", "")
 INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "login-initramfs.cpio"))
-# Deadlines (D-NEW-E2): TIMEOUT bounds the whole boot; LOGIN_TIMEOUT bounds one PBKDF2
+# Deadlines (D-081): TIMEOUT bounds the whole boot; LOGIN_TIMEOUT bounds one PBKDF2
 # step (a password check or change), FAILED_LOGIN_TIMEOUT a refused login including
 # its fixed 2 s delay. Empty values mean the default.
 TIMEOUT = float(os.environ.get("TIMEOUT") or "180")
@@ -31,7 +31,7 @@ LOG = BUILD / "logs" / f"login-console-{STAMP}.log"
 
 checks = 0
 failures = 0
-# Seconds from sending a password line to the result, per operation (D-NEW-E2).
+# Seconds from sending a password line to the result, per operation (D-081).
 timings = []
 console_output = b""
 # The shipped PBKDF2 cost (D-045): every stored hash must carry it.

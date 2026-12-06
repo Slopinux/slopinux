@@ -1,5 +1,5 @@
 /*
- * Stage 6 crash-test writer (D-NEW-E1, test-only): sustained appends with periodic
+ * Stage 6 crash-test writer (D-080, test-only): sustained appends with periodic
  * fsync on the ext4 root, so the QEMU suite can kill the VM while writes are in flight
  * and check after the next boot that everything acknowledged as durable survived.
  *
