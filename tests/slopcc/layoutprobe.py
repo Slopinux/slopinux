@@ -277,7 +277,8 @@ def gcc_check(cc, preprocessed, text, bitprobes, flags, cwd, timeout=300):
         for line in r.stdout.decode("utf-8", "replace").splitlines():
             parts = line.split()
             if len(parts) >= 8 and parts[7].startswith("__slopprobe"):
-                symbols[parts[7]] = (int(parts[1], 16), int(parts[2]))
+                # readelf prints large sizes in hexadecimal ("0x340c0")
+                symbols[parts[7]] = (int(parts[1], 16), int(parts[2], 0))
         problems = []
         for sym, what, first, width in bitprobes:
             if sym not in symbols:
