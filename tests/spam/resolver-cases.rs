@@ -65,25 +65,77 @@ pub(super) fn run(c: &mut Checks) {
         resolver::solve(&p, 0, &[]).is_err(),
         "resolver: missing transitive dependency refused",
     );
-    let p = vec![
+    // Stage 8 #7 (D-090): disjoint constraints on one name are satisfied by
+    // two versions side by side (before #7 this was unsatisfiable).
+    let mut p = vec![
         pkg("app", "1.0.0", &["lib@<2.0.0", "other"]),
         pkg("lib", "2.0.0", &[]),
         pkg("lib", "1.0.0", &[]),
         pkg("other", "1.0.0", &["lib@>=2.0.0"]),
     ];
     c.check(
+        names(&p, &resolver::solve(&p, 0, &[]).unwrap())
+            == ["app@1.0.0", "lib@1.0.0", "lib@2.0.0", "other@1.0.0"],
+        "resolver: several versions of one dependency coexist",
+    );
+    // A self-conflict makes those versions mutually exclusive again.
+    p[1].conflicts.push(Requirement::parse("lib@<2.0.0").unwrap());
+    c.check(
         resolver::solve(&p, 0, &[]).is_err(),
-        "resolver: unsatisfiable intersecting constraints",
+        "resolver: self-conflict refuses two versions of one name",
     );
     let p = vec![
         pkg("app", "1.0.0", &["lib@>=2.0.0"]),
         pkg("lib", "1.0.0", &[]),
         pkg("lib", "2.0.0", &[]),
     ];
-    let chosen = resolver::solve(&p, 0, &["lib".to_string()]).unwrap();
+    let chosen = resolver::solve(&p, 0, &[1]).unwrap();
     c.check(
-        chosen.contains(&2) && !chosen.contains(&1),
-        "resolver: retained installed version can backtrack to compatible candidate",
+        chosen == [0, 1, 2],
+        "resolver: an installed version stays; a compatible second version is added",
+    );
+    let mut q = p.clone();
+    q[2].conflicts.push(Requirement::parse("lib@<2.0.0").unwrap());
+    c.check(
+        resolver::solve(&q, 0, &[1]).is_err(),
+        "resolver: self-conflict with a retained installed version refused",
+    );
+    c.check(
+        resolver::solve(&q, 2, &[]).ok() == Some(vec![2]),
+        "resolver: a self-conflict does not conflict with the package itself",
+    );
+    c.check(
+        resolver::solve(&p, 0, &[3]).is_err(),
+        "resolver: out-of-range retained index refused",
+    );
+    let twin = vec![pkg("lib", "1.0.0", &[]), pkg("lib", "1.0.0", &[])];
+    c.check(
+        resolver::solve(&twin, 0, &[1]).is_err() && resolver::graph(&twin).is_err(),
+        "resolver: two archives of one name@version cannot both be selected",
+    );
+    let both = vec![
+        pkg("app", "1.0.0", &["lib@>=1.0.0"]),
+        pkg("lib", "1.0.0", &[]),
+        pkg("lib", "2.0.0", &[]),
+        pkg("lib", "1.5.0-rc.1", &[]),
+    ];
+    let graph = resolver::graph(&both).unwrap();
+    c.check(
+        graph.edges.len() == 1 && graph.edges[0].to == 2,
+        "resolver: graph edge goes to the newest matching installed version",
+    );
+    c.check(
+        graph.reachable(&[0]) == [true, false, true, false],
+        "resolver: autoremove reachability keeps only the chosen version",
+    );
+    let pinned = vec![
+        pkg("app", "1.0.0", &["lib@<2.0.0"]),
+        pkg("lib", "2.0.0", &[]),
+        pkg("lib", "1.0.0", &[]),
+    ];
+    c.check(
+        resolver::solve(&pinned, 0, &[1]).ok() == Some(vec![0, 1, 2]),
+        "resolver: an installed non-matching version does not block a matching one",
     );
     let p = vec![
         pkg("app", "1.0.0", &["lib"]),
@@ -218,7 +270,11 @@ pub(super) fn run(c: &mut Checks) {
                         p.push(pkg("lib", &format!("{}.0.0", v), &[]));
                     }
                 }
-                let expected = (1..=2).any(|v| mask & (1 << (v - 1)) != 0 && v >= a && v <= b);
+                // Several versions may coexist (D-090): each constraint needs
+                // its own matching version, not one version matching both.
+                let present = |v: i32| mask & (1 << (v - 1)) != 0;
+                let expected = (1..=2).any(|v| present(v) && v >= a)
+                    && (1..=2).any(|v| present(v) && v <= b);
                 c.check(
                     resolver::solve(&p, 0, &[]).is_ok() == expected,
                     "resolver: exhaustive constraint oracle",

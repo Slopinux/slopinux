@@ -123,6 +123,18 @@ fn test(c: &mut Checks) -> Result<()> {
     )?;
     input.open("dependent.slpkg", 0)?.mode(0o644)?;
     input.open("dep.slpkg", 0)?.mode(0o644)?;
+    // Stage 8 #7: a second version of the same original ELF fixture.
+    let second = package::build(
+        &fixture::METADATA.replace("version = '1.2.3'", "version = '2.0.0'"),
+        &entries,
+        &fixture::SEED,
+    )?;
+    input.write_new("second.slpkg", &second)?;
+    input.open("second.slpkg", 0)?.mode(0o644)?;
+    let digests = [
+        spam::database::hex(&package::sha256(&raw)),
+        spam::database::hex(&package::sha256(&second)),
+    ];
     input.mode(0o755)?;
     // Reproduce PR #100's CI mount: uid 1001 owns a searchable 0755 ancestor
     // above uid 1000's private directory. Neither state nor keys may trust it.
@@ -367,6 +379,7 @@ fn test(c: &mut Checks) -> Result<()> {
         0,
         "graph and generation consistent after autoremove",
     );
+    versions(c, &digests)?;
     let path = fs::cstr("/var/lib/spam")?;
     let mut stat = core::mem::MaybeUninit::uninit();
     // SAFETY: fixed read-only lookup in the disposable guest.
@@ -374,6 +387,51 @@ fn test(c: &mut Checks) -> Result<()> {
     c.check(
         rc == -1 && ffi::errno() == ffi::ENOENT,
         "user operations did not create system package state",
+    );
+    Ok(())
+}
+/// The active tree's link for bin/hello, read as root without following it.
+fn active_hello() -> Option<alloc::string::String> {
+    fs::Fd(ffi::AT_FDCWD)
+        .readlink("/home/guest/state/current/tree/bin/hello")
+        .ok()
+}
+/// Stage 8 #7 as uid/gid 1000: two versions side by side, alias paths, `use`,
+/// pin and removal of both.
+fn versions(c: &mut Checks, digests: &[alloc::string::String; 2]) -> Result<()> {
+    let key = "/input/key.pub";
+    command(c, &["install", "/input/package.slpkg", "--key", key], 0, "install version 1.2.3");
+    command(c, &["install", "/input/second.slpkg", "--key", key], 0, "install version 2.0.0 beside it");
+    command(c, &["versions", "fixture", "--json"], 0, "versions lists both and the aliases");
+    for alias in ["fixture@1", "fixture@2", "fixture@1.2.3", "fixture"] {
+        let path = alloc::format!("/home/guest/state/current/aliases/{}/bin/hello", alias);
+        c.check(spawn(&path, &[])? == 0, "ordinary user runs a version through its alias");
+    }
+    c.check(
+        active_hello().is_some_and(|l| l.contains(digests[1].as_str())),
+        "the explicit second version is the active default",
+    );
+    command(c, &["use", "fixture@1"], 0, "use switches the default version");
+    c.check(
+        active_hello().is_some_and(|l| l.contains(digests[0].as_str())),
+        "current/tree/bin/hello now belongs to version 1.2.3",
+    );
+    command(c, &["current", "fixture"], 0, "current prints the default");
+    command(c, &["pin", "fixture@1.2.3"], 0, "pin holds the default");
+    command(c, &["use", "fixture@2"], 1, "use is refused while pinned");
+    command(c, &["remove", "fixture@1.2.3"], 1, "the pinned version cannot be removed");
+    command(c, &["unpin", "fixture"], 0, "unpin clears the hold");
+    command(c, &["remove", "fixture"], 1, "bare remove with two versions is ambiguous");
+    command(c, &["remove", "fixture@1.2.3"], 0, "remove the default version");
+    c.check(
+        active_hello().is_some_and(|l| l.contains(digests[1].as_str())),
+        "the remaining version becomes the default",
+    );
+    command(c, &["remove", "fixture@2.0.0"], 0, "remove the second version");
+    command(c, &["check"], 0, "state and aliases consistent after removing both");
+    c.check(
+        spawn("/home/guest/state/current/aliases/fixture@2/bin/hello", &[])? == 127 << 8,
+        "removed versions are no longer reachable through aliases",
     );
     Ok(())
 }

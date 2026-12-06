@@ -2,10 +2,12 @@
 //! Prepared objects/generations are never active until current is renamed. Old and
 //! abandoned objects are retained; cleanup/history policy belongs to later items.
 use crate::{
-    database::{self, Database, File, Reason, Record},
+    aliases,
+    database::{self, Database, File, Record},
     fs::{self, Error, Fd, Result},
     package::{self, VerifiedPackage},
     resolver::{self, Package},
+    versions,
 };
 use alloc::{
     format,
@@ -37,14 +39,7 @@ fn parent(root: &Fd, path: &str) -> Result<Fd> {
     }
     Ok(fd)
 }
-fn lstat(root: &Fd, path: &str) -> Result<ffi::Stat> {
-    let path = fs::cstr(path)?;
-    let mut st = core::mem::MaybeUninit::zeroed();
-    // SAFETY: st has the C ABI size/alignment, and path is terminated.
-    fs::cvt(unsafe { ffi::fstatat(root.0, path.as_ptr(), st.as_mut_ptr(), 0x100) })?;
-    // SAFETY: fstatat succeeded and initialised st.
-    Ok(unsafe { st.assume_init() })
-}
+use fs::lstat;
 impl Store {
     /// A missing, inactive state returns None for reads and dry runs. A directory
     /// containing an active pointer but missing internals is corruption, not empty.
@@ -177,23 +172,29 @@ impl Store {
         self.objects.private_dir(digest, false)
     }
     pub fn current_tree(&self) -> Result<Fd> {
+        self.current_dir("tree")
+    }
+    pub fn current_aliases(&self) -> Result<Fd> {
+        self.current_dir("aliases")
+    }
+    fn current_dir(&self, leaf: &str) -> Result<Fd> {
         if self.db.id.is_empty() {
             return Err(Error::Missing("no active generation".to_string()));
         }
         self.generations
             .private_dir(&self.db.id, false)?
-            .private_dir("tree", false)
+            .private_dir(leaf, false)
     }
     pub fn metadata(&self, record: &Record) -> Result<Package> {
         let object = self.object(&record.archive)?;
         let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
         if database::hex(&package::sha256(&raw)) != record.archive {
-            return Err(Error::Dirty(format!("archive checksum: {}", record.name)));
+            return Err(Error::Dirty(format!("archive checksum: {}", record.identity())));
         }
         let verified = package::verify(&raw, &database::unhex32(&record.key)?)?;
         let p = Package::parse(verified.metadata(), record.with_optional)?;
         if p.name != record.name || p.version.to_string() != record.version {
-            return Err(Error::Dirty(format!("database identity: {}", record.name)));
+            return Err(Error::Dirty(format!("database identity: {}", record.identity())));
         }
         Ok(p)
     }
@@ -207,7 +208,7 @@ impl Store {
         let object = self.object(&record.archive)?;
         let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
         if database::hex(&package::sha256(&raw)) != record.archive {
-            return Err(Error::Dirty(format!("archive checksum: {}", record.name)));
+            return Err(Error::Dirty(format!("archive checksum: {}", record.identity())));
         }
         let verified = package::verify(&raw, &database::unhex32(&record.key)?)?;
         let expected = Record::from_package(&verified, &record.archive, &record.key)?;
@@ -215,7 +216,7 @@ impl Store {
             || expected.version != record.version
             || expected.files != record.files
         {
-            return Err(Error::Dirty(format!("database manifest: {}", record.name)));
+            return Err(Error::Dirty(format!("database manifest: {}", record.identity())));
         }
         let root = object.private_dir("root", false)?;
         audit_directory(&root, &record.files)?;
@@ -229,18 +230,34 @@ impl Store {
             let root = self.current_tree()?;
             let owners = self.db.owners()?;
             audit_profile(&root, "", &owners, &self.path)?;
+            aliases::audit(&self.current_aliases()?, &self.db, &self.path)?;
         }
         self.graph(&self.db)?;
         Ok(())
     }
-    pub fn verify_package(&self, name: &str) -> Result<()> {
+    /// Check one record's archive, store object, alias entries and, for a default
+    /// version, its paths in the active tree.
+    pub fn verify_package(&self, index: usize) -> Result<()> {
         let p = self
             .db
             .packages
-            .iter()
-            .find(|p| p.name == name)
-            .ok_or_else(|| Error::Missing(name.to_string()))?;
+            .get(index)
+            .ok_or(Error::Invalid("record index"))?;
         self.audit_record(p)?;
+        let dir = self.current_aliases()?;
+        let exact = p.identity();
+        for (alias, link) in versions::table(&self.db)? {
+            let points_here = match &link {
+                versions::Link::Store(archive) => alias == exact && *archive == p.archive,
+                versions::Link::Entry(entry) => *entry == exact,
+            };
+            if points_here {
+                aliases::check_entry(&dir, &alias, &aliases::target(&link, &self.path))?;
+            }
+        }
+        if !self.db.is_default(p) {
+            return Ok(());
+        }
         let root = self.current_tree()?;
         for f in &p.files {
             let (directory, leaf) = split_parent(&f.path);
@@ -265,82 +282,6 @@ impl Store {
             }
         }
         Ok(())
-    }
-    pub fn plan_install(&self, record: Record) -> Result<Database> {
-        self.audit()?;
-        let mut db = self.db.clone();
-        if let Some(old) = db.packages.iter_mut().find(|p| p.name == record.name) {
-            let protected = old.protected;
-            *old = record;
-            old.protected = protected;
-        } else {
-            if db.packages.len() == database::MAX_PACKAGES {
-                return Err(Error::Invalid("package limit"));
-            }
-            db.packages.push(record);
-            db.packages.sort_by(|a, b| a.name.cmp(&b.name));
-        }
-        db.owners()?;
-        if db.packages.iter().map(|p| p.files.len()).sum::<usize>() > database::MAX_FILES {
-            return Err(Error::Invalid("installed file limit"));
-        }
-        Ok(db)
-    }
-    pub fn plan_remove(&self, name: &str) -> Result<Database> {
-        self.audit()?;
-        let mut db = self.db.clone();
-        let at = db
-            .packages
-            .iter()
-            .position(|p| p.name == name)
-            .ok_or_else(|| Error::Missing(name.to_string()))?;
-        db.packages.remove(at);
-        self.graph(&db)?;
-        Ok(db)
-    }
-    pub fn plan_autoremove(&self) -> Result<Database> {
-        self.audit()?;
-        let graph = self.graph(&self.db)?;
-        let roots: Vec<_> = self
-            .db
-            .packages
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.reason == Reason::Explicit || p.protected)
-            .map(|(i, _)| i)
-            .collect();
-        let live = graph.reachable(&roots);
-        let mut db = self.db.clone();
-        db.packages = db
-            .packages
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| live[*i])
-            .map(|(_, p)| p)
-            .collect();
-        self.graph(&db)?;
-        Ok(db)
-    }
-    pub fn plan_reason(
-        &self,
-        name: &str,
-        reason: Option<Reason>,
-        protected: Option<bool>,
-    ) -> Result<Database> {
-        self.audit()?;
-        let mut db = self.db.clone();
-        let p = db
-            .packages
-            .iter_mut()
-            .find(|p| p.name == name)
-            .ok_or_else(|| Error::Missing(name.to_string()))?;
-        if let Some(reason) = reason {
-            p.reason = reason;
-        }
-        if let Some(protected) = protected {
-            p.protected = protected;
-        }
-        Ok(db)
     }
     /// Prepare a store object privately; a kill leaves an unused staging object,
     /// never a partially valid object at its content-addressed final name.
@@ -376,6 +317,7 @@ impl Store {
     }
     pub fn publish(&mut self, mut db: Database, hook: Hook) -> Result<()> {
         db.owners()?;
+        db.check_limits()?;
         db.id = fs::random_name("g-")?;
         let encoded = db.encode()?;
         Database::parse(&encoded)?;
@@ -391,6 +333,9 @@ impl Store {
         build_tree(&tree, &db, &self.path)?;
         hook("tree-written")?;
         tree.sync()?;
+        let links = generation.mkdir("aliases")?;
+        aliases::build(&links, &db, &self.path)?;
+        hook("aliases-written")?;
         generation.sync()?;
         self.generations.sync()?;
         hook("generation-synced")?;

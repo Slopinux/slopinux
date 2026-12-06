@@ -1,5 +1,7 @@
 //! Bounded dependency solving and authenticated-metadata graph reconstruction.
 //! No I/O and no catalogue discovery: callers supply candidates for one profile.
+//! Several versions of one name may be selected together (Stage 8 #7, D-090);
+//! a package identity is its name and exact version text.
 use crate::{
     database,
     fs::{Error, Result},
@@ -154,6 +156,10 @@ impl Package {
             .iter()
             .chain(self.optional.iter().filter(|_| self.with_optional))
     }
+    /// Same name and same exact version text: two archives of one identity.
+    pub fn same_identity(&self, other: &Package) -> bool {
+        self.name == other.name && self.version.as_str() == other.version.as_str()
+    }
     pub fn satisfies(&self, req: &Requirement) -> bool {
         (self.name == req.name && req.constraint.matches(&self.version))
             || self
@@ -194,7 +200,7 @@ fn tick(steps: &mut usize) -> Result<()> {
 fn conflicts(packages: &[Package], selected: &[usize]) -> Option<String> {
     for (n, &a) in selected.iter().enumerate() {
         for &b in &selected[n + 1..] {
-            if packages[a].name == packages[b].name
+            if packages[a].same_identity(&packages[b])
                 || packages[a]
                     .conflicts
                     .iter()
@@ -205,8 +211,8 @@ fn conflicts(packages: &[Package], selected: &[usize]) -> Option<String> {
                     .any(|r| packages[a].satisfies(r))
             {
                 return Some(format!(
-                    "conflicting packages: {} and {}",
-                    packages[a].name, packages[b].name
+                    "conflicting packages: {}@{} and {}@{}",
+                    packages[a].name, packages[a].version, packages[b].name, packages[b].version
                 ));
             }
         }
@@ -301,14 +307,18 @@ fn graph_with_budget(packages: &[Package], steps: &mut usize) -> Result<Graph> {
                 .filter(|(_, p)| p.satisfies(r))
                 .map(|(i, _)| i)
                 .collect();
+            // Real names before virtual providers, then by name; among versions
+            // of one name the newest first. Independent of default selection.
             providers.sort_by(|&a, &b| {
                 (packages[a].name != r.name, &packages[a].name)
                     .cmp(&(packages[b].name != r.name, &packages[b].name))
+                    .then_with(|| packages[b].version.cmp(&packages[a].version))
             });
             if providers.is_empty() {
                 return Err(Error::Dependency(format!(
-                    "{} requires {}",
+                    "{}@{} requires {}",
                     p.name,
+                    p.version,
                     r.text()
                 )));
             }
@@ -349,20 +359,30 @@ fn graph_with_budget(packages: &[Package], steps: &mut usize) -> Result<Graph> {
     })
 }
 /// Candidate order is a caller policy: installed first, then descending Version,
-/// name and archive digest. Root is the exact explicitly requested archive; keep
-/// names are installed names that must survive this transaction.
-pub fn solve(packages: &[Package], root: usize, keep: &[String]) -> Result<Vec<usize>> {
+/// name and archive digest. Root is the exact explicitly requested archive; `keep`
+/// are installed records that stay selected. A requirement is satisfied by any
+/// selected matching version; a missing one adds a second version rather than
+/// replacing an installed one (D-090).
+pub fn solve(packages: &[Package], root: usize, keep: &[usize]) -> Result<Vec<usize>> {
     bounded(packages)?;
-    if keep.len() > database::MAX_PACKAGES || keep.iter().any(|name| !database::identifier(name)) {
-        return Err(Error::Invalid("retained package names"));
-    }
     if root >= packages.len() {
         return Err(Error::Invalid("resolver root"));
     }
+    if keep.len() > database::MAX_PACKAGES || keep.iter().any(|&i| i >= packages.len()) {
+        return Err(Error::Invalid("retained packages"));
+    }
     let mut selected = vec![root];
+    for &i in keep {
+        if !selected.contains(&i) {
+            selected.push(i);
+        }
+    }
+    if selected.len() > database::MAX_PACKAGES {
+        return Err(Error::Invalid("package limit"));
+    }
     let mut steps = 0;
     let mut last = String::new();
-    if search(packages, keep, &mut selected, &mut steps, &mut last)? {
+    if search(packages, &mut selected, &mut steps, &mut last)? {
         Ok(selected)
     } else {
         Err(Error::Dependency(if last.is_empty() {
@@ -372,9 +392,11 @@ pub fn solve(packages: &[Package], root: usize, keep: &[String]) -> Result<Vec<u
         }))
     }
 }
+fn chosen(packages: &[Package], selected: &[usize], i: usize) -> bool {
+    selected.iter().any(|&j| packages[j].same_identity(&packages[i]))
+}
 fn search(
     packages: &[Package],
-    keep: &[String],
     selected: &mut Vec<usize>,
     steps: &mut usize,
     last: &mut String,
@@ -384,16 +406,13 @@ fn search(
         *last = message;
         return Ok(false);
     }
-    let missing_name = keep
-        .iter()
-        .find(|name| !selected.iter().any(|&i| packages[i].name == **name));
-    let missing_req = selected.iter().find_map(|&i| {
+    let missing = selected.iter().find_map(|&i| {
         packages[i]
             .requirements()
             .find(|r| !selected.iter().any(|&j| packages[j].satisfies(r)))
             .map(|r| (i, r))
     });
-    if missing_name.is_none() && missing_req.is_none() {
+    let Some((from, req)) = missing else {
         let active: Vec<_> = selected.iter().map(|&i| packages[i].clone()).collect();
         match graph_with_budget(&active, steps) {
             Ok(_) => return Ok(true),
@@ -405,15 +424,13 @@ fn search(
         if selected.len() < database::MAX_PACKAGES {
             for i in 0..packages.len() {
                 tick(steps)?;
-                if !selected
-                    .iter()
-                    .any(|&j| packages[j].name == packages[i].name)
+                if !chosen(packages, selected, i)
                     && selected
                         .iter()
                         .any(|&j| packages[j].requirements().any(|r| packages[i].satisfies(r)))
                 {
                     selected.push(i);
-                    if search(packages, keep, selected, steps, last)? {
+                    if search(packages, selected, steps, last)? {
                         return Ok(true);
                     }
                     selected.pop();
@@ -421,34 +438,22 @@ fn search(
             }
         }
         return Ok(false);
-    }
+    };
     if selected.len() >= database::MAX_PACKAGES {
         *last = "package limit".to_string();
         return Ok(false);
     }
-    if let Some((from, r)) = missing_req {
-        *last = format!(
-            "{} requires {} (no compatible candidate)",
-            packages[from].name,
-            r.text()
-        );
-    }
-    // Resolve retained names first, so replacements can backtrack if a later
-    // incoming constraint makes the preferred installed version unsuitable.
+    *last = format!(
+        "{}@{} requires {} (no compatible candidate)",
+        packages[from].name,
+        packages[from].version,
+        req.text()
+    );
     for i in 0..packages.len() {
         tick(steps)?;
-        let matches = if let Some(name) = missing_name {
-            packages[i].name == *name
-        } else {
-            packages[i].satisfies(missing_req.unwrap().1)
-        };
-        if matches
-            && !selected
-                .iter()
-                .any(|&j| packages[j].name == packages[i].name)
-        {
+        if packages[i].satisfies(req) && !chosen(packages, selected, i) {
             selected.push(i);
-            if search(packages, keep, selected, steps, last)? {
+            if search(packages, selected, steps, last)? {
                 return Ok(true);
             }
             selected.pop();
