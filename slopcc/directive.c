@@ -275,15 +275,19 @@ static struct srcfile *try_open(struct pp *pp, const char *path, const struct to
     return NULL;
 }
 
-static char *join_path(struct pp *pp, const char *dir, const char *name)
+/* dir/name; NULL after a fatal diagnostic. */
+static char *join_path(struct pp *pp, const char *dir, const char *name,
+                       const struct tok *where)
 {
     size_t dl = strlen(dir), nl = strlen(name);
     char *p;
 
+    if (dl > (size_t)-1 / 4 || nl > (size_t)-1 / 4) {
+        pp_fatal_tok(pp, where, "#include path too long");
+        return NULL;
+    }
     if (dl == 0)
         return pp_strndup(pp, name, nl);
-    if (dl > (size_t)-1 / 2 || nl > (size_t)-1 / 2)
-        return NULL;
     p = pp_alloc(pp, dl + nl + 2);
     if (p == NULL)
         return NULL;
@@ -319,14 +323,14 @@ static void include_file(struct pp *pp, const char *name, int angled, const stru
         src = try_open(pp, name, where);
     } else {
         if (!angled) {
-            char *path = join_path(pp, top(pp)->src->dir, name);
+            char *path = join_path(pp, top(pp)->src->dir, name, where);
 
             if (path == NULL)
                 return;
             src = try_open(pp, path, where);
         }
         for (i = 0; src == NULL && !pp->fatal && i < pp->nincdirs; i++) {
-            char *path = join_path(pp, pp->incdirs[i], name);
+            char *path = join_path(pp, pp->incdirs[i], name, where);
 
             if (path == NULL)
                 return;
@@ -397,7 +401,12 @@ static void do_include(struct pp *pp, struct lexer *lx, const struct tok *dname)
         pp_error_tok(pp, dname, "empty file name in #include");
         return;
     }
-    if (memchr(name.data, '\0', name.len) != NULL || buf_putc(pp, &name, '\0') < 0)
+    if (memchr(name.data, '\0', name.len) != NULL) {
+        /* Not reachable today: phase 1 refuses NUL bytes and no token can make one. */
+        pp_error_tok(pp, dname, "null character in #include file name");
+        return;
+    }
+    if (buf_putc(pp, &name, '\0') < 0)
         return;
     lx->directive = 0;
     include_file(pp, name.data, angled, dname);
@@ -741,8 +750,10 @@ int pp_add_include_dir(struct pp *pp, const char *dir)
         size_t ncap = pp->capincdirs == 0 ? 8 : pp->capincdirs * 2;
         const char **n;
 
-        if (ncap > (size_t)-1 / sizeof *n)
+        if (ncap > (size_t)-1 / sizeof *n) {
+            pp_fatal_at(pp, NULL, 0, "too many include directories");
             return -1;
+        }
         n = pp_alloc(pp, ncap * sizeof *n);
         if (n == NULL)
             return -1;
@@ -763,8 +774,11 @@ int pp_push_file(struct pp *pp, const char *path)
     struct srcfile *src;
     int err = 0;
 
-    if (pp->depth >= PP_MAX_INCLUDE_DEPTH)
+    if (pp->depth >= PP_MAX_INCLUDE_DEPTH) {
+        pp_fatal_at(pp, NULL, 0, "%s: input files nested too deeply (limit %u)", path,
+                    PP_MAX_INCLUDE_DEPTH);
         return -1;
+    }
     src = src_load(pp, path, &err);
     if (src == NULL) {
         if (pp->fatal)
@@ -786,7 +800,12 @@ int pp_push_buffer(struct pp *pp, const char *name, const char *dir, const char 
     struct srcfile *src;
     char *data;
 
-    if (pp->depth >= PP_MAX_INCLUDE_DEPTH || len > PP_MAX_FILE_SIZE) {
+    if (pp->depth >= PP_MAX_INCLUDE_DEPTH) {
+        pp_fatal_at(pp, NULL, 0, "%s: input files nested too deeply (limit %u)", name,
+                    PP_MAX_INCLUDE_DEPTH);
+        return -1;
+    }
+    if (len > PP_MAX_FILE_SIZE) {
         pp_fatal_at(pp, NULL, 0, "%s: input too large", name);
         return -1;
     }

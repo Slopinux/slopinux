@@ -127,8 +127,10 @@ char *pp_strndup(struct pp *pp, const char *s, size_t len)
 {
     char *p;
 
-    if (len == (size_t)-1)
+    if (len == (size_t)-1) {
+        pp_fatal_here(pp, "string too long");
         return NULL;
+    }
     p = pp_alloc(pp, len + 1);
     if (p == NULL)
         return NULL;
