@@ -427,6 +427,10 @@ fn versions(c: &mut Checks, digests: &[alloc::string::String; 2]) -> Result<()> 
         active_hello().is_some_and(|l| l.contains(digests[1].as_str())),
         "the remaining version becomes the default",
     );
+    command(c, &["pin", "fixture"], 0, "pin the only remaining version");
+    command(c, &["remove", "fixture"], 1, "a pinned only version cannot be removed");
+    command(c, &["remove", "fixture@2.0.0"], 1, "nor by its exact version");
+    command(c, &["unpin", "fixture"], 0, "unpin before removing it");
     command(c, &["remove", "fixture@2.0.0"], 0, "remove the second version");
     command(c, &["check"], 0, "state and aliases consistent after removing both");
     c.check(
