@@ -301,6 +301,11 @@ int lex_next(struct pp *pp, struct lexer *lx, struct tok *t, int header_ok)
         }
         c = text[p];
         if (c == ' ' || c == '\t' || c == '\v' || c == '\f') {
+            /* C17 6.10p5 (a constraint): only space and tab inside a directive. */
+            if ((c == '\v' || c == '\f') && lx->directive && !lx->tolerant)
+                pp_error_at(pp, lx->name, (unsigned)((long)lexer_line(lx, p) + lx->line_adjust),
+                            "%s in a preprocessing directive",
+                            c == '\f' ? "form feed" : "vertical tab");
             flags |= TF_SPACE;
             p++;
         } else if (c == '/' && text[p + 1] == '*') {
