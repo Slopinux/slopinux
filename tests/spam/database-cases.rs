@@ -2,9 +2,25 @@
 use super::{package_fixture, Checks};
 use alloc::string::ToString;
 use spam::{
-    database::{self, Database, Reason, Record},
-    fs, package,
+    database::{self, Database, Reason, Record, Selection},
+    fs,
+    json::{self, Json},
+    package,
 };
+/// Parse the encoded database after changing its JSON with `edit`.
+fn edited(db: &Database, edit: impl FnOnce(&mut alloc::collections::BTreeMap<alloc::string::String, Json>)) -> Result<Database, fs::Error> {
+    let mut value = json::parse(&db.encode().unwrap()).unwrap();
+    if let Json::Object(ref mut root) = value {
+        edit(root);
+    }
+    Database::parse(json::to_string(&value).as_bytes())
+}
+fn message(result: Result<Database, fs::Error>) -> &'static str {
+    match result {
+        Err(fs::Error::Invalid(m)) => m,
+        _ => "",
+    }
+}
 pub(super) fn run(c: &mut Checks) {
     let raw = package::build(
         package_fixture::METADATA,
@@ -23,6 +39,11 @@ pub(super) fn run(c: &mut Checks) {
     let mut db = Database {
         id: "g-00000000000000000000000000000000".to_string(),
         packages: alloc::vec![record.clone()],
+        selections: alloc::vec![Selection {
+            name: "fixture".to_string(),
+            default: "1.2.3".to_string(),
+            pinned: false,
+        }],
     };
     let encoded = db.encode().unwrap();
     c.check(
@@ -33,26 +54,44 @@ pub(super) fn run(c: &mut Checks) {
         db.encode().unwrap() == encoded,
         "database: deterministic encoding",
     );
-    let mut legacy = spam::json::parse(&encoded).unwrap();
-    if let spam::json::Json::Object(ref mut root) = legacy {
-        root.insert("format".to_string(), spam::json::Json::from_u64(1));
-        if let Some(spam::json::Json::Array(records)) = root.get_mut("packages") {
-            for record in records {
-                if let spam::json::Json::Object(fields) = record {
-                    fields.remove("with_optional");
-                }
-            }
-        }
+    // D-090: formats 1 and 2 were development formats; they and any unknown
+    // format give one defined error, checked before the object shape.
+    const OLD: &str =
+        "unsupported database format: only format 3 is read; older development formats are not converted";
+    for format in [0u64, 1, 2, 4, u64::MAX] {
+        c.check(
+            message(edited(&db, |root| {
+                root.insert("format".to_string(), Json::from_u64(format));
+            })) == OLD,
+            "database: old or unknown format refused with the defined error",
+        );
+    }
+    let mut legacy = json::parse(&encoded).unwrap();
+    if let Json::Object(ref mut root) = legacy {
+        root.insert("format".to_string(), Json::from_u64(2));
+        root.remove("selections");
     }
     c.check(
-        Database::parse(spam::json::to_string(&legacy).as_bytes()).ok() == Some(db.clone()),
-        "database: legacy v1 remains readable with optional disabled",
+        message(Database::parse(json::to_string(&legacy).as_bytes())) == OLD,
+        "database: a complete version 2 database is refused, not reinterpreted",
+    );
+    c.check(
+        message(edited(&db, |root| {
+            root.insert("format".to_string(), Json::String("3".to_string()));
+        })) == OLD,
+        "database: a non-integer format is refused with the defined error",
     );
     db.packages[0].with_optional = true;
     c.check(
         Database::parse(&db.encode().unwrap()).ok() == Some(db.clone()),
-        "database: optional selection persists in v2",
+        "database: optional selection persists in v3",
     );
+    db.selections[0].pinned = true;
+    c.check(
+        Database::parse(&db.encode().unwrap()).ok() == Some(db.clone()),
+        "database: pin round trip",
+    );
+    db.selections[0].pinned = false;
     db.packages[0].reason = Reason::Dependency;
     db.packages[0].protected = true;
     c.check(
@@ -61,10 +100,103 @@ pub(super) fn run(c: &mut Checks) {
     );
     db.packages.push(record.clone());
     c.check(
-        Database::parse(&db.encode().unwrap()).is_err(),
-        "database: duplicate package names rejected",
+        message(Database::parse(&db.encode().unwrap())) == "database versions not unique and sorted",
+        "database: duplicate name@version rejected",
     );
     db.packages.pop();
+    // Several versions of one name: unique, sorted by Version (1.10 after 1.9),
+    // only the default merged into the tree, so identical paths do not conflict.
+    let mut multi = db.clone();
+    for v in ["1.9.0", "1.10.0", "2.0.0-rc.1"] {
+        let mut r = record.clone();
+        r.version = v.to_string();
+        multi.packages.push(r);
+    }
+    multi.sort();
+    c.check(
+        multi.packages.iter().map(|p| p.version.as_str()).collect::<alloc::vec::Vec<_>>()
+            == ["1.2.3", "1.9.0", "1.10.0", "2.0.0-rc.1"],
+        "database: canonical order is Version order, not text order",
+    );
+    c.check(
+        Database::parse(&multi.encode().unwrap()).ok() == Some(multi.clone()),
+        "database: several versions with identical paths round trip",
+    );
+    c.check(
+        multi.owners().map(|o| o.len()).ok() == Some(4),
+        "database: the active tree holds only the default version's paths",
+    );
+    let mut swapped = multi.clone();
+    swapped.packages.swap(1, 2);
+    c.check(
+        message(Database::parse(&swapped.encode().unwrap())) == "database versions not unique and sorted",
+        "database: unsorted versions rejected",
+    );
+    multi.selections[0].default = "1.10.0".to_string();
+    c.check(
+        Database::parse(&multi.encode().unwrap()).ok() == Some(multi.clone()),
+        "database: any installed version can be the default",
+    );
+    multi.selections[0].default = "3.0.0".to_string();
+    c.check(
+        message(Database::parse(&multi.encode().unwrap())) == "database default is not an installed version",
+        "database: default must be installed",
+    );
+    multi.selections.clear();
+    c.check(
+        message(Database::parse(&multi.encode().unwrap())) == "installed name without a selection",
+        "database: every installed name needs a selection",
+    );
+    multi.selections = alloc::vec![
+        Selection { name: "fixture".to_string(), default: "1.2.3".to_string(), pinned: false },
+        Selection { name: "fixture".to_string(), default: "1.2.3".to_string(), pinned: false },
+    ];
+    c.check(
+        message(Database::parse(&multi.encode().unwrap())) == "database selections not unique and sorted",
+        "database: duplicate selections rejected",
+    );
+    for (key, field) in [
+        ("name", Json::Null),
+        ("default", Json::from_u64(1)),
+        ("pinned", Json::String("yes".to_string())),
+        ("extra", Json::Bool(true)),
+    ] {
+        c.check(
+            edited(&db, |root| {
+                if let Some(Json::Array(list)) = root.get_mut("selections") {
+                    if let Json::Object(s) = &mut list[0] {
+                        s.insert(key.to_string(), field);
+                    }
+                }
+            })
+            .is_err(),
+            "database: malformed selection refused",
+        );
+    }
+    c.check(
+        message(edited(&db, |root| {
+            root.remove("selections");
+        })) == "database object shape",
+        "database: v3 without selections refused",
+    );
+    let mut long = record.clone();
+    long.name = "n".repeat(128);
+    long.version = alloc::format!("1.0.0-{}", "a".repeat(121)); // 128 + 1 + 127 = 256 bytes
+    let mut too_long = db.clone();
+    too_long.packages = alloc::vec![long];
+    too_long.selections[0].name = "n".repeat(128);
+    too_long.selections[0].default = too_long.packages[0].version.clone();
+    c.check(
+        message(Database::parse(&too_long.encode().unwrap()))
+            == "name@version exceeds the 255-byte alias entry limit",
+        "database: name@version beyond NAME_MAX refused",
+    );
+    too_long.packages[0].version.pop();
+    too_long.selections[0].default.pop();
+    c.check(
+        Database::parse(&too_long.encode().unwrap()).is_ok(),
+        "database: name@version of exactly 255 bytes accepted",
+    );
     db.packages[0].files[1].path = "../escape".to_string();
     c.check(
         Database::parse(&db.encode().unwrap()).is_err(),
@@ -81,7 +213,8 @@ pub(super) fn run(c: &mut Checks) {
         b"{}",
         b"null",
         b"[]",
-        b"{\"format\":2,\"id\":\"bad\",\"packages\":[]}",
+        b"{\"format\":3,\"id\":\"bad\",\"packages\":[],\"selections\":[]}",
+        b"{\"format\":3,\"id\":\"g-00000000000000000000000000000000\",\"packages\":[]}",
     ] {
         c.check(
             Database::parse(input).is_err(),

@@ -1,11 +1,13 @@
 //! The Stage 8 core command interface. Filesystem policy and transactions are in
 //! store.rs; this module handles byte arguments, plans, output and exit statuses.
 use crate::{
-    database::{self, Database, Reason, Record},
+    database::{self, Database, Reason},
     fs::{self, Error, Result},
+    install::{Prepared, Request},
     json::{self, Json},
-    package,
-    store::{Hook, Store},
+    package, query,
+    store::{Access, Hook, Store},
+    versions::Spec,
 };
 use alloc::{
     format,
@@ -13,7 +15,7 @@ use alloc::{
     vec::Vec,
 };
 use sloplibc::{errln, outln};
-const HELP:&str="usage: spam COMMAND [ARG] [--root DIR] [--key FILE] [--json] [--dry-run]\ncommands: install FILE.slpkg, remove NAME, list, info NAME, owns PATH, files NAME,\n          verify NAME, check, mark-explicit NAME, mark-dependency NAME,\n          protect NAME, unprotect NAME\nLocal install requires --key FILE (raw 32-byte or lowercase hex Ed25519 public key).\nDefault state: $HOME/.local/share/spam; active files: STATE/current/tree/.\nCore currently supports one active version and the default user profile.\n--user, --profile default, --yes and --verbose are also accepted.\nLocal candidates: --with FILE.slpkg (repeatable); --with-optional enables optional dependencies.\nDependency commands: deps NAME, rdeps NAME, graph NAME, autoremove.";
+const HELP:&str="usage: spam COMMAND [ARG] [--root DIR] [--key FILE] [--json] [--dry-run]\ncommands: install FILE.slpkg|NAME[@VERSION], remove NAME[@VERSION], list [NAME],\n          info NAME[@VERSION], owns PATH, files NAME[@VERSION], verify NAME[@VERSION],\n          check, mark-explicit, mark-dependency, protect, unprotect NAME[@VERSION]\nVersions: versions NAME, current NAME, use NAME@VERSION, pin NAME[@VERSION], unpin NAME.\nVERSION is exact or a series (1, 1.2); a bare NAME means the default version.\nAn install argument containing '/' or ending in .slpkg is a local archive.\nLocal archives require --key FILE (raw 32-byte or lowercase hex Ed25519 public key).\nDefault state: $HOME/.local/share/spam; active files: STATE/current/tree/;\nevery version: STATE/current/aliases/NAME@VERSION/. Default user profile only.\n--user, --profile default, --yes and --verbose are also accepted.\nLocal candidates: --with FILE.slpkg (repeatable); --with-optional enables optional dependencies.\nDependency commands: deps NAME[@VERSION], rdeps NAME[@VERSION], graph NAME[@VERSION], autoremove.";
 struct Options {
     command: String,
     argument: Option<String>,
@@ -121,14 +123,24 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
             return Err("too many arguments".to_string());
         }
     }
+    // Some(true): argument required, Some(false): none, None: optional.
     let wants = match o.command.as_str() {
         "install" | "remove" | "info" | "owns" | "files" | "verify" | "mark-explicit"
-        | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph" => true,
-        "list" | "check" | "autoremove" => false,
+        | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph"
+        | "versions" | "current" | "use" | "pin" | "unpin" => Some(true),
+        "check" | "autoremove" => Some(false),
+        "list" => None,
         _ => return Err("missing or unknown command".to_string()),
     };
-    if wants != o.argument.is_some() {
+    if wants.is_some_and(|w| w != o.argument.is_some()) {
         return Err("wrong number of arguments".to_string());
+    }
+    let argument = o.argument.as_deref().unwrap_or("");
+    if o.command == "use" && !argument.contains('@') {
+        return Err("use requires NAME@VERSION".to_string());
+    }
+    if matches!(o.command.as_str(), "versions" | "current" | "unpin" | "list") && argument.contains('@') {
+        return Err(format!("{} takes a package NAME without @VERSION", o.command));
     }
     if o.command != "install" && (!o.candidates.is_empty() || o.optional) {
         return Err("--with and --with-optional require install".to_string());
@@ -136,8 +148,14 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     if o.command != "install" && o.key.is_some() {
         return Err("--key is only valid for local install".to_string());
     }
-    if o.command == "install" && o.key.is_none() {
-        return Err("local install requires --key FILE".to_string());
+    if o.command == "install" {
+        let archives = archive_path(argument) || !o.candidates.is_empty();
+        if archives && o.key.is_none() {
+            return Err("local install requires --key FILE".to_string());
+        }
+        if !archives && o.key.is_some() {
+            return Err("--key needs a local archive (FILE.slpkg or --with)".to_string());
+        }
     }
     if o.command != "list" && o.filter.is_some() {
         return Err("list filters require list".to_string());
@@ -146,6 +164,10 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         return Err("--dry-run requires a mutation".to_string());
     }
     Ok(o)
+}
+/// An install argument naming a local archive rather than NAME[@VERSION].
+fn archive_path(argument: &str) -> bool {
+    argument.contains('/') || argument.ends_with(".slpkg")
 }
 /// Validate command syntax without reading files or changing state.
 pub fn validate_arguments(args: &[&[u8]]) -> core::result::Result<(), String> {
@@ -164,6 +186,9 @@ fn is_mutation(command: &str) -> bool {
             | "protect"
             | "unprotect"
             | "autoremove"
+            | "use"
+            | "pin"
+            | "unpin"
     )
 }
 fn text(s: &str) -> Json {
@@ -199,38 +224,6 @@ fn trusted_key(path: &str) -> Result<[u8; 32]> {
             .map_err(|_| Error::Invalid("public key must be 32 bytes or lowercase hex"))?,
     )
 }
-fn changes(old: &Database, new: &Database) -> Json {
-    let mut changes = Vec::new();
-    for p in &new.packages {
-        let previous = old.packages.iter().find(|q| q.name == p.name);
-        if previous != Some(p) {
-            changes.push(database::object(&[
-                (
-                    "action",
-                    text(if previous.is_some() {
-                        "replace"
-                    } else {
-                        "install"
-                    }),
-                ),
-                ("name", text(&p.name)),
-                ("version", text(&p.version)),
-                ("reason", text(p.reason.text())),
-                ("protected", Json::Bool(p.protected)),
-            ]));
-        }
-    }
-    for p in &old.packages {
-        if !new.packages.iter().any(|q| q.name == p.name) {
-            changes.push(database::object(&[
-                ("action", text("remove")),
-                ("name", text(&p.name)),
-                ("version", text(&p.version)),
-            ]));
-        }
-    }
-    Json::Array(changes)
-}
 fn show_plan(o: &Options, plan: &Json) -> Result<()> {
     // Machine output stays one JSON document. Human output previews every change
     // before staging/publication and reports a failed output write before mutation.
@@ -239,69 +232,6 @@ fn show_plan(o: &Options, plan: &Json) -> Result<()> {
     }
     Ok(())
 }
-fn graph_output(o: &Options, db: &Database, store: Option<&Store>, name: &str) -> Result<()> {
-    let start = db
-        .packages
-        .iter()
-        .position(|p| p.name == name)
-        .ok_or_else(|| Error::Missing(name.to_string()))?;
-    let graph = store.ok_or(Error::Invalid("missing state"))?.graph(db)?;
-    if o.command != "graph" {
-        let nodes = graph.closure(start, o.command == "rdeps");
-        let names: Vec<_> = nodes
-            .iter()
-            .map(|&i| db.packages[i].name.as_str())
-            .collect();
-        return output(
-            o,
-            Json::Array(names.iter().map(|s| text(s)).collect()),
-            &names.join("\n"),
-        );
-    }
-    let mut nodes = graph.closure(start, false);
-    nodes.push(start);
-    nodes.sort_unstable();
-    let edges: Vec<_> = graph
-        .edges
-        .iter()
-        .filter(|e| nodes.contains(&e.from))
-        .collect();
-    let value = database::object(&[
-        ("profile", text("default")),
-        ("root", text(name)),
-        (
-            "nodes",
-            Json::Array(nodes.iter().map(|&i| text(&db.packages[i].name)).collect()),
-        ),
-        (
-            "edges",
-            Json::Array(
-                edges
-                    .iter()
-                    .map(|e| {
-                        database::object(&[
-                            ("from", text(&db.packages[e.from].name)),
-                            ("to", text(&db.packages[e.to].name)),
-                            ("requirement", text(&e.requirement)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-    ]);
-    let human = format!(
-        "digraph dependencies {{\n{}\n}}",
-        edges
-            .iter()
-            .map(|e| format!(
-                "  \"{}\" -> \"{}\";",
-                db.packages[e.from].name, db.packages[e.to].name
-            ))
-            .collect::<Vec<_>>()
-            .join("\n")
-    );
-    output(o, value, &human)
-}
 fn transaction_output(
     o: &Options,
     db: &Database,
@@ -309,11 +239,7 @@ fn transaction_output(
     changed: bool,
     plan: Json,
 ) -> Result<()> {
-    let path = if state.ends_with('/') {
-        format!("{}current/tree", state)
-    } else {
-        format!("{}/current/tree", state)
-    };
+    let path = format!("{}/current/tree", crate::store::normal(state));
     let value = database::object(&[
         ("plan", plan),
         ("ok", Json::Bool(true)),
@@ -343,57 +269,71 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     let state = root(o)?;
     let argument = o.argument.as_deref().unwrap_or("");
     if o.command == "install" {
-        let key = trusted_key(o.key.as_deref().ok_or(Error::Invalid("missing key"))?)?;
-        let mut planned = crate::install::Prepared::prepare(
-            &state,
-            argument,
-            &o.candidates,
-            &key,
-            o.optional,
-            o.dry,
-        )?;
+        let key = match &o.key {
+            Some(path) => Some(trusted_key(path)?),
+            None => None,
+        };
+        let request = if archive_path(argument) {
+            Request::File(argument.to_string())
+        } else {
+            Request::Package(Spec::parse(argument)?)
+        };
+        let mut planned =
+            Prepared::prepare(&state, &request, &o.candidates, key.as_ref(), o.optional, o.dry)?;
         let changed = planned.changed();
         let old = planned
             .store
             .as_ref()
             .map(|s| s.db.clone())
             .unwrap_or_else(Database::empty);
-        let plan = changes(&old, &planned.db);
+        let plan = query::changes(&old, &planned.db);
         show_plan(o, &plan)?;
         if !o.dry && changed {
             planned.commit(hook)?;
         }
         return transaction_output(o, &planned.db, &state, changed, plan);
     }
-    if is_mutation(&o.command) && o.command != "autoremove" && !database::identifier(argument) {
-        return Err(Error::Invalid("invalid package name"));
-    }
-    let mut store = Store::open(&state, is_mutation(&o.command) && !o.dry)?;
+    let named = !matches!(o.command.as_str(), "list" | "check" | "autoremove" | "owns");
+    let spec = if named {
+        Some(Spec::parse(argument)?)
+    } else {
+        None
+    };
+    // Every mutation here changes already installed records: it may lock and
+    // recover an existing state but never creates a missing one.
+    let access = if is_mutation(&o.command) && !o.dry {
+        Access::Write
+    } else {
+        Access::Read
+    };
+    let mut store = Store::open(&state, access)?;
     let db = store
         .as_ref()
         .map(|s| s.db.clone())
         .unwrap_or_else(Database::empty);
     if is_mutation(&o.command) {
-        if o.command != "autoremove" && !database::identifier(argument) {
-            return Err(Error::Invalid("invalid package name"));
-        }
         if o.command == "autoremove" && store.is_none() {
             return transaction_output(o, &db, &state, false, Json::Array(Vec::new()));
         }
         let s = store
             .as_mut()
             .ok_or_else(|| Error::Missing(argument.to_string()))?;
+        let spec = spec.as_ref();
+        let named = || spec.ok_or(Error::Invalid("missing package argument"));
         let planned = match o.command.as_str() {
-            "remove" => s.plan_remove(argument)?,
+            "remove" => s.plan_remove(named()?)?,
             "autoremove" => s.plan_autoremove()?,
-            "mark-explicit" => s.plan_reason(argument, Some(Reason::Explicit), None)?,
-            "mark-dependency" => s.plan_reason(argument, Some(Reason::Dependency), None)?,
-            "protect" => s.plan_reason(argument, None, Some(true))?,
-            "unprotect" => s.plan_reason(argument, None, Some(false))?,
+            "mark-explicit" => s.plan_reason(named()?, Some(Reason::Explicit), None)?,
+            "mark-dependency" => s.plan_reason(named()?, Some(Reason::Dependency), None)?,
+            "protect" => s.plan_reason(named()?, None, Some(true))?,
+            "unprotect" => s.plan_reason(named()?, None, Some(false))?,
+            "use" => s.plan_select(named()?, false)?,
+            "pin" => s.plan_select(named()?, true)?,
+            "unpin" => s.plan_unpin(&named()?.name)?,
             _ => return Err(Error::Invalid("mutation")),
         };
-        let changed = planned.packages != db.packages;
-        let plan = changes(&db, &planned);
+        let changed = planned.packages != db.packages || planned.selections != db.selections;
+        let plan = query::changes(&db, &planned);
         show_plan(o, &plan)?;
         if changed && !o.dry {
             s.publish(planned.clone(), hook)?;
@@ -406,127 +346,32 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             plan,
         );
     }
-    match o.command.as_str() {
-        "deps" | "rdeps" | "graph" => graph_output(o, &db, store.as_ref(), argument),
-        "list" => {
-            let selected: Vec<&Record> = db
-                .packages
-                .iter()
-                .filter(|p| o.filter.is_none_or(|reason| p.reason.text() == reason))
-                .collect();
-            let names = selected
-                .iter()
-                .map(|p| {
-                    database::object(&[
-                        ("name", text(&p.name)),
-                        ("version", text(&p.version)),
-                        ("reason", text(p.reason.text())),
-                        ("protected", Json::Bool(p.protected)),
-                    ])
-                })
-                .collect();
-            let human = selected
-                .iter()
-                .map(|p| {
-                    format!(
-                        "{} {} {}{}",
-                        p.name,
-                        p.version,
-                        p.reason.text(),
-                        if p.protected { " protected" } else { "" }
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            output(o, Json::Array(names), &human)
+    let spec = spec.as_ref();
+    let named = || spec.ok_or(Error::Invalid("missing package argument"));
+    let (value, human) = match o.command.as_str() {
+        "deps" | "rdeps" | "graph" => query::graph(&o.command, &db, store.as_ref(), named()?)?,
+        "list" => query::list(&db, o.argument.as_deref(), o.filter)?,
+        "versions" => query::versions(&db, &named()?.name, &state)?,
+        "current" => query::current(&db, &named()?.name, &state)?,
+        "owns" => query::owns(&db, argument, &state)?,
+        "files" | "info" | "verify" => {
+            query::package(&o.command, &db, store.as_ref(), named()?, &state)?
         }
         "check" => {
             if let Some(s) = &store {
                 s.audit()?;
             }
-            output(
-                o,
+            (
                 database::object(&[
                     ("ok", Json::Bool(true)),
                     ("packages", Json::from_u64(db.packages.len() as u64)),
                 ]),
-                "check: PASS",
+                "check: PASS".to_string(),
             )
         }
-        "owns" => {
-            let prefix = format!("{}/current/tree/", state.trim_end_matches('/'));
-            let path = argument.strip_prefix(&prefix).unwrap_or(argument);
-            if !package::valid_path(path) {
-                return Err(Error::Invalid(
-                    "owns needs a relative package path or an active-tree path",
-                ));
-            }
-            let owners: Vec<&str> = db
-                .packages
-                .iter()
-                .filter(|p| p.files.iter().any(|f| f.path == path))
-                .map(|p| p.name.as_str())
-                .collect();
-            if owners.is_empty() {
-                return Err(Error::Missing(path.to_string()));
-            }
-            output(
-                o,
-                Json::Array(owners.iter().map(|s| text(s)).collect()),
-                &owners.join("\n"),
-            )
-        }
-        "files" | "info" | "verify" => {
-            let p = db
-                .packages
-                .iter()
-                .find(|p| p.name == argument)
-                .ok_or_else(|| Error::Missing(argument.to_string()))?;
-            if o.command == "verify" {
-                store
-                    .as_ref()
-                    .ok_or(Error::Invalid("missing state"))?
-                    .verify_package(argument)?;
-                return output(
-                    o,
-                    database::object(&[("ok", Json::Bool(true)), ("name", text(argument))]),
-                    &format!("{}: PASS", argument),
-                );
-            }
-            if o.command == "info" {
-                return output(
-                    o,
-                    database::object(&[
-                        ("name", text(&p.name)),
-                        ("version", text(&p.version)),
-                        ("reason", text(p.reason.text())),
-                        ("protected", Json::Bool(p.protected)),
-                        ("archive", text(&p.archive)),
-                        ("files", Json::from_u64(p.files.len() as u64)),
-                    ]),
-                    &format!(
-                        "{} {}\nreason: {}\nprotected: {}\nfiles: {}",
-                        p.name,
-                        p.version,
-                        p.reason.text(),
-                        p.protected,
-                        p.files.len()
-                    ),
-                );
-            }
-            let paths: Vec<String> = p
-                .files
-                .iter()
-                .map(|f| format!("{}/current/tree/{}", state.trim_end_matches('/'), f.path))
-                .collect();
-            output(
-                o,
-                Json::Array(paths.iter().map(|s| text(s)).collect()),
-                &paths.join("\n"),
-            )
-        }
-        _ => Err(Error::Invalid("command")),
-    }
+        _ => return Err(Error::Invalid("command")),
+    };
+    output(o, value, &human)
 }
 fn code(e: &Error) -> &'static str {
     match e {
@@ -537,6 +382,8 @@ fn code(e: &Error) -> &'static str {
         Error::Conflict(_) => "conflict",
         Error::Dependency(_) => "dependency",
         Error::Busy => "busy",
+        Error::Ambiguous(_) => "ambiguous",
+        Error::Pinned(_) => "pinned",
         Error::Package(_) => "package",
         Error::CommitUncertain(_) => "commit-uncertain",
     }
@@ -582,7 +429,7 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
         Err(e) => {
             let message=match &e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
                 Error::Missing(name)=>format!("not installed or not owned: {}",name),
-                Error::Dependency(message)=>message.clone(),
+                Error::Dependency(message)|Error::Ambiguous(message)|Error::Pinned(message)=>message.clone(),
                 Error::Conflict(path)=>format!("file conflict at {}",path),
                 Error::Dirty(path)=>format!("modified, missing or unmanaged files: {}; mutation refused",path),
                 Error::Busy=>"another spam process holds the state lock".to_string(),

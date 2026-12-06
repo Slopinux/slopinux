@@ -177,13 +177,17 @@ try:
     run("install", linksecond, "--key", key, status=1)
     assert snapshot(state) == merged_before
     value("remove", "linkfirst")
+    # Stage 8 #7: a second version is added beside the first, not replacing it.
     install(upgrade)
     assert value("info", "alpha")["version"] == "2.0.0"
+    assert [p["version"] for p in value("list", "alpha")] == ["1.0.0", "2.0.0"]
     assert value("check")["ok"]
     value("remove", "beta")
     assert names() == {"alpha"} and not (state / "current/tree/bin/beta").exists()
     # Original data and old generations remain available; remove publishes a new tree.
     assert len(list((state / "generations").iterdir())) > 1
+    run("remove", "alpha", status=1)  # ambiguous with two versions installed
+    value("remove", "alpha@2.0.0")
     value("remove", "alpha")
     assert value("list") == [] and value("check")["ok"]
     install(alpha)
@@ -249,7 +253,9 @@ try:
     run("install", beta, "--key", key, status=1)
     assert outside.read_bytes() == b"unchanged"
     restore()
-    for args in [[], ["unknown"], ["install", alpha], ["remove"], ["list", "extra"],
+    # Stage 8 #7: `list NAME` is valid (spec 5.2); two names remain a usage error.
+    run("list", "extra", status=1)
+    for args in [[], ["unknown"], ["install", alpha], ["remove"], ["list", "extra", "more"],
                  ["list", "--bogus"], ["list", "--key", key], ["list", "--dry-run"],
                  ["list", "--profile", "other"], ["check", "--system"]]:
         result = run(*args, status=2)
@@ -280,9 +286,10 @@ try:
         calibration = run(*args, executable=fault)
         steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
         assert steps
+        assert len(steps) == {"install": 15, "remove": 10, "reason": 10}[label], (label, steps)
         if label == "install":
-            assert len(steps) == 14 and all(any(name in line for line in steps) for name in
-                ["store-created", "store-extracted", "archive-written", "store-published"])
+            assert all(any(name in line for line in steps) for name in
+                ["store-created", "store-extracted", "archive-written", "store-published", "aliases-written"])
         print(f"spam-core: testing {label}, {len(steps)} checkpoints", flush=True)
         for number in range(1, len(steps) + 1):
             for killed in [False, True]:
@@ -310,6 +317,7 @@ try:
         matrix.append(f"{label}: {len(steps)} checkpoints, error and SIGKILL at each")
     import runpy
     runpy.run_path(str(root / "scripts/tests/spam-resolver-test.py"))["test"](globals())
+    runpy.run_path(str(root / "scripts/tests/spam-versions-test.py"))["test"](globals())
     report.write_text(f"test: spam-core\nresult: PASS\nchecks: {checks}\n" + "\n".join(matrix) + "\n")
     print(f"spam-core: PASS ({checks} commands; {'; '.join(matrix)}); report: {report}")
 except Exception as error:

@@ -16,11 +16,12 @@ decision that the owners accepted. Change the specification only on the owners' 
 
 ## Implementation notes
 
-**State:** work items #1–#6 are implemented: Rust/crypto foundations, parsers,
-signed `.slpkg` packages, the local CLI with atomic generations, and dependency
-resolution/graph queries/autoremove (D-089). The current scope is the default user
-profile with signed local candidates; multiple selectable versions, named/system
-profiles and repositories remain #7–#10. See STATUS.md for validation evidence;
+**State:** work items #1–#7 are implemented: Rust/crypto foundations, parsers,
+signed `.slpkg` packages, the local CLI with atomic generations, dependency
+resolution/graph queries/autoremove (D-089), and several installed versions with
+automatic aliases, `use`/`current`/`versions` and pinning (D-090). The current
+scope is the default user profile with signed local candidates; named/system
+profiles and repositories remain #8–#10. See STATUS.md for validation evidence;
 it predates the merge of `main` (2026-12-06), which brings `run-tests` to 22 QEMU
 suites, and CI verifies the merged tree.
 
@@ -150,22 +151,25 @@ integration and named/system profiles arrive with #8; core does not alter them.
 Regular active file links refer to the matching package-store path. Directories
 can be shared only when their permissions agree; other file conflicts are refused.
 Package symlinks keep their original relative targets, and the complete merged
-link graph is checked before activation. Installing another local version of the
-same package atomically replaces its active version; old contents remain stored.
-Multiple selectable versions and aliases are #7.
+link graph is checked before activation. Since #7 (D-090) installing another
+version of a package adds it beside the installed ones; only the default version
+of each name is merged into `tree/`, and every version is reachable through
+`STATE/current/aliases/` (see "Versions and aliases" below).
 
-New database generations contain version 2 JSON with their ID, sorted package
-records (`name`, `version`, `archive`, accepted public `key`, `reason`, `protected`,
-`with_optional`, `files`) and complete manifests. File records have `path`, `kind`, decimal `mode`,
+New database generations contain format 3 JSON (D-090) with their ID, package
+records sorted by name and Version order (`name`, `version`, `archive`, accepted
+public `key`, `reason`, `protected`, `with_optional`, `files`), complete manifests
+and one `selections` entry per installed name. File records have `path`, `kind`, decimal `mode`,
 `size`, lowercase `sha256` and `target`. Base reason is `explicit` or `dependency`;
 protection is independent and survives mark/replacement operations. Explicitly
 installing an already installed dependency promotes it to explicit. Protection
 prevents automatic removal; explicit `remove` is permitted when the remaining
-dependency graph stays valid. Version 1 databases remain readable with optional
-dependencies disabled; a real mutation publishes version 2 without rewriting old
-generations. Dependency edges are reconstructed from retained signed archives,
-not copied from unauthenticated cached metadata. Build metadata is retained. Bounds: 8 MiB database, 256 packages and 4,096
-manifest entries across active packages, plus the archive bounds below.
+dependency graph stays valid. Formats 1 and 2 (development builds of #5/#6) are no
+longer read: they give the explicit error `unsupported database format` and are
+never rewritten (D-090 supersedes D-089 here). Dependency edges are reconstructed
+from retained signed archives, not copied from unauthenticated cached metadata.
+Build metadata is retained. Bounds: 8 MiB database, 256 installed versions and
+4,096 manifest entries across them, plus the archive bounds below.
 
 Under a nonblocking lock, prepare and sync store objects, the complete new database
 and the active tree. `current.next` is synced and atomically renamed over `current`;
@@ -245,11 +249,11 @@ same dependency syntax and matches both package identities and capabilities.
 Conflicts apply between distinct installed packages, in either direction. A
 package may describe its own capability without conflicting with itself.
 
-The requested archive is fixed. Other installed names remain installed; recursive
-backtracking can replace their active versions when needed to satisfy constraints.
+The requested archive is fixed. Every installed version stays installed (#7,
+D-090): a requirement is satisfied by any installed matching version, and a
+missing one adds another version rather than replacing an installed one.
 Prefer installed candidates, then supplied candidates by descending existing
-Version order, package name and archive digest. There is still one active version
-per name (#7 adds selection/aliases). No match, incompatible constraints, conflicts,
+Version order, package name and archive digest. No match, incompatible constraints, conflicts,
 cycles, package/file limits or exhausted search budgets refuse publication. All
 selected store objects are prepared before one generation switch. Replacements
 preserve explicit/dependency reason, protection and optional selection; only the
@@ -265,10 +269,12 @@ reasons from another state directory/profile. Bounds are 512 catalogue entries,
 4,096 aggregate dependency/build/optional/provides/conflict entries, 256 active
 packages, and 100,000 search/provider attempts per solve or reconstruction.
 
-`deps NAME` and `rdeps NAME` return sorted transitive dependency/reverse-dependency
-names, excluding NAME. Human output lists one name per line; JSON is an array.
-`graph NAME` prints Graphviz DOT edges for NAME's dependency closure; JSON contains
-`profile`, `root`, `nodes`, and `edges` (`from`, `to`, `requirement`).
+`deps NAME` and `rdeps NAME` return the transitive dependency/reverse-dependency
+records, excluding NAME, as `name@version` (since #7) in database order. Human
+output lists one per line; JSON is an array. `graph NAME` prints Graphviz DOT
+edges for NAME's dependency closure; JSON contains `profile`, `root`, `nodes`, and
+`edges` (`from`, `to`, `requirement`), all nodes as `name@version`. A bare NAME is
+the default version; `NAME@SPEC` selects another installed version.
 
 Remove refuses to leave any remaining dependency unsatisfied. It may switch a
 virtual dependency to another already active provider. It does not recursively
@@ -276,6 +282,102 @@ remove unrelated packages. `autoremove` computes reachability from every explici
 or protected package in the selected profile, retaining their full dependency
 closures and removing only unreachable dependency records together. It deactivates
 files without deleting retained store objects or old generations; cleanup is #12.
+
+### Versions and aliases (Stage 8 #7, D-090)
+
+The owner's answers of 2026-12-06 are recorded in D-090. Examples:
+
+```sh
+spam install ./xyz-1.2.3.slpkg --key ./publisher.pub
+spam install ./xyz-2.0.0.slpkg --key ./publisher.pub   # added beside 1.2.3; now the default
+spam list xyz                                          # versions with default/pin markers
+spam versions xyz --json                               # versions plus the alias table
+spam current xyz                                       # xyz@2.0.0
+spam use xyz@1.2                                       # default := newest in 1.2.x
+spam pin xyz@1.2.3                                     # select and hold
+spam unpin xyz
+spam install xyz@1 --with ./xyz-1.1.0.slpkg --key ./publisher.pub
+spam remove xyz@2.0.0
+STATE/current/aliases/xyz@2/bin/xyz                    # run a non-default version
+```
+
+**Layout.** Each generation now holds `database.json`, `tree/` and `aliases/`
+(mode 0700). `aliases/` contains only symlinks: `NAME@VERSION` ->
+`STATE/store/<archive SHA-256>/root` for every installed version, and `NAME`,
+`NAME@MAJOR`, `NAME@MAJOR.MINOR` -> such an exact entry (relative link text).
+The store keeps D-097's content-addressed objects; aliases never contain package
+files. Only the default version of each name is merged into `tree/`; other
+versions keep their records and audited store objects. The aliases are built,
+synced and published with the generation by the single `current` rename.
+`check`, `verify` and the audit before every mutation detect a missing, modified
+or unmanaged alias entry exactly as for `tree/`.
+
+**Alias rules** (pure, `versions.rs`): `NAME` is the default version. `NAME@M`
+and `NAME@M.m` exist for SemVer versions and point at the newest installed member
+of that series, a pre-release only when the series has no release. Generic
+(non-SemVer) versions have only their exact entry. Build metadata does not make
+a pre-release; versions of equal precedence order by their text (D-067). An
+installed exact version whose text equals a series key wins over the series.
+`NAME@VERSION` must fit one 255-byte path component; a longer identity is
+refused explicitly.
+
+**Default policy** (pure, `versions::reselect`): the first installed version of
+a name is its default. A version the user explicitly installs becomes the default
+unless the name is pinned; installing versions as dependencies never moves an
+existing default. Removing the default (by `remove`, or by `autoremove` when the
+default is an unreachable dependency) makes the newest remaining version the
+default, a release preferred, and the plan says so.
+
+**Commands.** Every command that takes NAME also takes `NAME@SPEC`, where SPEC is
+an exact version or a series (`1`, `1.2`) resolved by the alias rules; a bare
+NAME means the default version. `remove` is the exception: it refuses a bare NAME
+with several versions installed, and a series matching more than one installed
+version (`remove xyz@1` with 1.1.0 and 1.2.3), with error code `ambiguous`, exit
+1, the matching versions in the message and no change (also under `--dry-run`).
+A series matching one installed version, or an exact version, removes that
+version; an installed exact version whose text equals the series key (generic `1`)
+is an exact match.
+
+- `install FILE.slpkg` adds that version (a different archive of an installed
+  name@version replaces that one record). `install NAME[@SPEC]` picks the newest
+  match among installed versions and `--with` archives; bare NAME picks the newest
+  version, a release preferred. An install argument containing `/` or ending in
+  `.slpkg` is an archive; `--key` is required exactly when an archive is supplied.
+  Repository lookup is #9; no other source is searched.
+- `list [NAME]` and `versions NAME` (adds `aliases`: `alias`, `version`, `path`);
+  `current NAME` prints `NAME@VERSION` (` (pinned)` when held); JSON has `name`,
+  `version`, `pinned`, `path`.
+- `use NAME@SPEC` switches the default in a new generation; `pin NAME[@SPEC]`
+  selects and holds (bare: the current default); `unpin NAME` clears the hold.
+  `use` and `pin` validate the new merged tree, so a file conflict or an unsafe
+  merged link graph refuses the switch with no change. While pinned, installs
+  keep the default, `use`/`pin` of another version give error code `pinned`,
+  `remove` of the pinned version is refused with error code `pinned` and no
+  change, also when it is the only installed version of its name (by bare NAME
+  or by `NAME@SPEC`), and `autoremove` keeps it (pinned records are roots). Run
+  `spam unpin NAME` first.
+- `files NAME@SPEC` of a non-default version lists its paths under
+  `current/aliases/NAME@VERSION/`; `info` adds `default` and `pinned`; `owns`
+  reports owners in the active tree (default versions). Shown paths use the
+  normalised state path (`--root /a//b/` is shown as `/a/b`), the same text the
+  alias links on disk contain.
+- `remove`, `use`, `pin`, `unpin`, `mark-*`, `protect` and `unprotect` act on
+  installed records: on a missing or never-activated state directory they fail
+  `not-found` without creating anything (`autoremove` reports no change).
+- Plans list record changes by name@version (`install`/`replace` with a
+  `default` flag, `remove`) and selection changes of names that stay installed:
+  `{"action":"default","from":…,"to":…}`, `pin` and `unpin`.
+
+**Dependencies.** A requirement is satisfied by any installed matching version.
+Graph reconstruction picks, among versions of one name, the newest that matches
+(real names before virtual providers, independent of the default), so autoremove
+drops an older dependency version once a newer one serves the same requirement.
+A package may conflict with other versions of its own name (`conflicts =
+['xyz@<2.0.0']`); such versions are never selected together.
+
+**Limits.** 256 installed versions in total, 4,096 manifest entries across them.
+Generic versions have no series aliases. Repository versions in `versions`,
+named/system profiles and `~/.local/bin` integration are later items (#8, #9).
 
 ### Development workflow
 
