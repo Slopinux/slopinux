@@ -3400,22 +3400,6 @@ one and mark the old one `Superseded by D-NNN`.
   - Paths shown by `versions`, `current`, `files` and transaction output use the
     normalised state path (`store::normal`), the text the alias links contain;
     `owns` accepts the normalised and the given active-tree prefix.
-- **Open questions awaiting the owner** (current behaviour kept unchanged):
-  - A. A default chosen with `use` that still has reason `dependency` is not an
-    `autoremove` root, so `autoremove` can delete the chosen default when another
-    installed version serves the requirement (the newest remaining version then
-    becomes the default). Alternative: make every current default an `autoremove`
-    root.
-  - B. `remove xyz@1` with 1.1.0 and 1.2.3 installed removes the alias target
-    (1.2.3). Alternatives: refuse a series matching several installed versions as
-    `ambiguous`, like a bare name; or require an exact version for `remove`.
-  - C. Bare `install NAME` picks the newest installed or `--with` version, marks
-    it explicit and makes it the default, so it can switch an existing default to
-    a newer installed dependency version. Alternatives: keep; or only mark the
-    current default explicit when one is installed.
-  - E. An installed non-SemVer version whose text equals a series key (generic
-    `1` beside `1.2.3`) takes the alias `xyz@1` ("exact beats series").
-    Alternatives: keep; let the series win; or refuse installing such a version.
 - **Confirmed by the owner on 2026-12-06** (asked as follow-up questions after the
   implementation; each answer keeps the behaviour as implemented):
   - D. An `install` argument containing `/` or ending in `.slpkg` is an archive,
@@ -3427,6 +3411,27 @@ one and mark the old one `Superseded by D-NNN`.
   - H. When several installed versions satisfy one dependency, the edge counts as
     using the newest match, so `autoremove` drops an older version nothing else
     needs.
+  - A. A default chosen with `use` keeps its reason: only explicit, protected and
+    pinned records are `autoremove` roots, so `autoremove` may remove a default
+    that is an unreachable dependency (the newest remaining version then becomes
+    the default). Kept as implemented.
+  - C. Bare `install NAME` picks the newest installed or `--with` version, marks
+    it explicit and makes it the default (unless pinned). Kept as implemented.
+  - E. An installed exact version whose text equals a series key (generic `1`
+    beside `1.2.3`) wins over the series ("exact beats series"), for aliases and
+    for every `NAME@SPEC` argument, `remove` included. Kept as implemented.
+- **Decided by the owner on 2026-12-06** (changes the implementation):
+  - B. `remove NAME@SERIES` whose series matches more than one installed version is
+    refused as ambiguous, like a bare `remove NAME` with several versions: error
+    code `ambiguous`, exit 1, the message lists the matching installed versions,
+    nothing changes (also under `--dry-run`). A series matching exactly one
+    installed version removes it; an exact version removes it (by E, an exact
+    match beats the series). Only `remove` changes: `use`, `pin`, `install`,
+    queries and marks still resolve a series to its alias target. Before, `remove
+    xyz@1` with 1.1.0 and 1.2.3 installed removed 1.2.3. Implemented in
+    `versions::find` (`Bare::Unique`); regression cases in `versions-cases.rs` and
+    `spam-versions-test.py`.
+- No open questions remain for item #7.
 
 ## D-093 — SPAM scopes, named profiles and executable integration
 

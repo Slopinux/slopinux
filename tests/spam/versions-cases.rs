@@ -259,7 +259,13 @@ pub(super) fn run(c: &mut Checks) {
     };
     let find = |text: &str, bare| versions::find(&db, &Spec::parse(text).unwrap(), bare);
     c.check(find("xyz", Bare::Default).ok() == Some(2), "find: bare name is the default");
-    c.check(find("xyz@1", Bare::Unique).ok() == Some(2), "find: series by alias rules");
+    c.check(find("xyz@1", Bare::Default).ok() == Some(2), "find: series by alias rules");
+    c.check(
+        matches!(find("xyz@1", Bare::Unique), Err(Error::Ambiguous(m)) if m.contains("1.0.0, 1.2.0") && !m.contains("2.0.0")),
+        "find: remove of a series matching several versions is ambiguous",
+    );
+    c.check(find("xyz@1.2", Bare::Unique).ok() == Some(2), "find: remove of a series matching one version");
+    c.check(find("xyz@2", Bare::Unique).ok() == Some(3), "find: remove of a major series matching one version");
     c.check(find("xyz@2.0.0", Bare::Unique).ok() == Some(3), "find: exact version");
     c.check(find("app", Bare::Unique).ok() == Some(0), "find: a single version is unique");
     c.check(
@@ -268,6 +274,16 @@ pub(super) fn run(c: &mut Checks) {
     );
     c.check(matches!(find("xyz@3", Bare::Default), Err(Error::Missing(_))), "find: no matching version");
     c.check(matches!(find("none", Bare::Default), Err(Error::Missing(_))), "find: not installed");
+    // Exact beats series for remove too (owner answer E): a generic `1` is exact.
+    let generic = Database {
+        id: String::new(),
+        packages: records(&[("xyz", "1"), ("xyz", "1.2.3"), ("xyz", "1.5.0")]),
+        selections: vec![sel("xyz", "1.5.0", false)],
+    };
+    c.check(
+        versions::find(&generic, &Spec::parse("xyz@1").unwrap(), Bare::Unique).ok() == Some(0),
+        "find: remove of an exact version equal to a series key is not ambiguous",
+    );
     let table = versions::table(&db).unwrap();
     c.check(
         table.len() == 4 + 9 && table.get("xyz") == Some(&versions::Link::Entry("xyz@1.2.0".to_string())),

@@ -135,7 +135,7 @@ dependencies may use any matching version, and installing a dependency never
 moves an existing default, but `autoremove` can remove a default whose reason is
 `dependency` (an unreachable dependency, or a newer installed version serves the
 requirement) and then promotes the newest remaining version, as its plan says
-(open question A in D-090); database
+(owner answer A in D-090: kept); database
 format 3 is the only format read (formats 1/2 give an explicit error, superseding
 D-089's v1 readability); deps/rdeps/graph print `name@version`.
 **Local evidence only (this Mac, test VM under TCG; full `make check`/`make
@@ -169,8 +169,21 @@ test VM under TCG): `make -j4 all` and Clippy for the `spam` library, `spam`,
 `spam-unit` and `spam-core-selftest` PASS; `spam-unit` PASS 3,041 checks;
 `spam-core` PASS 2,548 commands (remove and reason matrices now asserted at
 exactly 10 checkpoints each, install 15); `run-test-spam-core` PASS, 64 checks,
-no panic. `spam-fuzz` was not rerun. Open questions A, B, C and E await the owner;
-D, F, G and H were confirmed as implemented on 2026-12-06 (D-090). Next #8.
+no panic. `spam-fuzz` was not rerun. D, F, G and H were confirmed as implemented
+on 2026-12-06 (D-090).
+**Owner answers A, B, C, E (2026-12-06, D-090):** A, C and E keep the behaviour;
+B changes `remove`: a series matching more than one installed version
+(`remove xyz@1` with 1.1.0 and 1.2.3) is refused `ambiguous` with the matching
+versions listed and no change, also under `--dry-run`; a series matching one
+version, an exact version, or an exact version equal to the series key (generic
+`1`) still removes it. No open questions remain for #7. Fail-before in the test
+VM (new tests, old code): `spam-unit` FAIL 1 of 3,045 (series remove not
+ambiguous), `spam-core` FAIL (`remove xyz@1` exit 0, removed 1.2.3). **Local
+results after the change** (this Mac, test VM under TCG): `make -j4 all` and
+Clippy for the `spam` library, `spam` and `spam-unit` PASS; `spam-unit` PASS
+3,045 checks; `spam-core` PASS 2,569 commands. Not rerun: `spam-fuzz` (no fuzz
+family covers the remove rule; `select` is unchanged), `run-test-spam-core`,
+`make check`, `make run-tests`. Next #8.
 **PR #106 CI (read 2026-12-06 with `gh pr checks 106`):** the original head `95ddef3` passed
 both jobs (run 47669804966). The current head `41fe185` (run 47671844813) was still
 running when read: `make check` and `make run-tests` both pending; not waited for.

@@ -334,8 +334,13 @@ default, a release preferred, and the plan says so.
 
 **Commands.** Every command that takes NAME also takes `NAME@SPEC`, where SPEC is
 an exact version or a series (`1`, `1.2`) resolved by the alias rules; a bare
-NAME means the default version, except for `remove`, which refuses a bare NAME
-with several versions installed (error code `ambiguous`).
+NAME means the default version. `remove` is the exception: it refuses a bare NAME
+with several versions installed, and a series matching more than one installed
+version (`remove xyz@1` with 1.1.0 and 1.2.3), with error code `ambiguous`, exit
+1, the matching versions in the message and no change (also under `--dry-run`).
+A series matching one installed version, or an exact version, removes that
+version; an installed exact version whose text equals the series key (generic `1`)
+is an exact match.
 
 - `install FILE.slpkg` adds that version (a different archive of an installed
   name@version replaces that one record). `install NAME[@SPEC]` picks the newest
