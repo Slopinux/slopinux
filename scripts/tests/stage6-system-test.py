@@ -300,6 +300,23 @@ def boot_two(image, log_path):
           run_command(console, b"id\n", b"uid=1001(bob)", 15) and
           console.wait_for(b"gid=1001(bob)", 15))
     check("whoami prints bob", run_command(console, b"whoami\n", b"bob\r\n", 15))
+    # The setuid passwd on the persistent root, run by an ordinary user (D-083).
+    console.type(b"passwd\n")
+    check("passwd asks bob for the old password",
+          console.wait_for(b"Current password: ", 15))
+    console.type(b"bobsecret\n")
+    check("passwd asks bob for a new password",
+          console.wait_for(b"New password: ", LOGIN_TIMEOUT))
+    console.type(b"bobsecret2\n")
+    check("passwd asks bob to retype it", console.wait_for(b"Retype new password: ", 15))
+    sent = time.monotonic()
+    console.type(b"bobsecret2\n")
+    updated = console.wait_for(b"password updated for bob", LOGIN_TIMEOUT)
+    if updated:
+        timings.append(("step passwd (new hash and write, bob, boot 2)",
+                        time.monotonic() - sent, LOGIN_TIMEOUT))
+    check("bob changes his own password with passwd", updated)
+    check("bob's shell survives passwd", console.wait_for(SHELL_PROMPT, 15))
     check("the per-user service wrote its identity as alice",
           run_command(console, b"cat /home/alice/userdemo-id\n",
                       b"uid=1000(alice)", 15))
@@ -318,6 +335,17 @@ def boot_two(image, log_path):
           console.wait_for(LOGIN_PROMPT, 15))
 
     check("root can log in on boot 2", login(console, b"root", b"rootpw"))
+    start = len(console.output)
+    console.type(b"stat /etc/shadow; ls -a /etc; printf '%s-%s\\n' meta end\n")
+    done = console.wait_for(b"meta-end\r\n", 15)
+    out = console.output[start:console.seen]
+    check("/etc/shadow is root:root after bob's passwd",
+          done and b"Uid: 0 Gid: 0\r\n" in out)
+    check("/etc/shadow has mode 0600 after bob's passwd", done and b"Mode: (0600)" in out)
+    check("/etc/shadow has one link after bob's passwd", done and b"Links: 1\r\n" in out)
+    check("no temporary database file is left in /etc",
+          done and b".tmp." not in out and b".slopuser.intent" not in out)
+    check("the shell survives the metadata check", console.wait_for(SHELL_PROMPT, 15))
     check("sloplog returns the boot-1 journal record",
           run_command(console, b"/bin/sloplog -u stage6boot -n 10\n", MARKER, 20))
     check("sloplog shows the per-user service identity",

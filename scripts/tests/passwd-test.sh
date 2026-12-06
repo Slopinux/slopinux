@@ -117,13 +117,24 @@ wait_for_text() {
 }
 
 reset_database
-original_owner=$(stat -c %u:%g "$ETC/shadow")
-# Use a group different from the process's egid when a supplementary group exists,
-# so the ownership-preservation assertion fails on the old code.
-alt_group=$(id -G | tr ' ' '\n' | awk -v primary="$(id -g)" '$1 != primary { print; exit }')
-if [ -n "$alt_group" ] && chgrp "$alt_group" "$ETC/shadow" 2>/dev/null; then
-    original_owner=$(stat -c %u:%g "$ETC/shadow")
+# The shadow file gets a group other than the process's egid, so a writer that does
+# not copy the owner (a new file gets the egid) fails the ownership assertion below.
+# A supplementary group serves; root may use any other gid. Without either the check
+# would prove nothing, so it fails instead of passing silently (D-083).
+if [ "$(id -u)" -eq 0 ]; then
+    alt_group=$(awk -v primary="$(id -g)" 'BEGIN { print (primary == 1 ? 2 : 1) }')
+else
+    alt_group=$(id -G | tr ' ' '\n' | awk -v primary="$(id -g)" '$1 != primary { print; exit }')
 fi
+if [ -z "$alt_group" ]; then
+    fail "the ownership check needs the test user in a supplementary group (id -G: $(id -G))"
+elif ! chgrp "$alt_group" "$ETC/shadow"; then
+    fail "cannot give the scratch shadow file the group $alt_group"
+fi
+original_owner=$(stat -c %u:%g "$ETC/shadow")
+case "$original_owner" in
+    *:"$(id -g)") fail "the scratch shadow file still has the primary group" ;;
+esac
 
 # The production binary without its setuid mode must refuse a non-root caller.
 if [ "$(id -u)" -ne 0 ]; then
