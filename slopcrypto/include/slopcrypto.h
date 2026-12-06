@@ -78,6 +78,18 @@ int slop_ed25519_verify(const unsigned char public_key[SLOP_ED25519_PUBLIC_KEY_S
                         const void *message, size_t length,
                         const unsigned char signature[SLOP_ED25519_SIGNATURE_SIZE]);
 
+/*
+ * Primitives for the TLS 1.3 client (Stage 8 #13, D-094), verified against the official
+ * vectors named in slopcrypto-test-tls.c; not independently reviewed and not to be
+ * described as secure. Unless stated otherwise, a pointer may be NULL only when its
+ * length is 0, and the functions that return int return 0 or -1 with errno set.
+ */
+#define SLOP_SHA384_DIGEST_SIZE 48
+
+/* SHA-384 (FIPS 180-4): SHA-512 with its own initial value, truncated to 48 bytes. */
+void slop_sha384(const void *data, size_t length,
+                 unsigned char out[SLOP_SHA384_DIGEST_SIZE]);
+
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);
 
