@@ -345,7 +345,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
-| `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the SHA-256/HMAC/PBKDF2 vector suite in normal and UBSan-trap builds; run it | 6 |
+| `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
 | `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |
@@ -541,8 +541,15 @@ not compared: they contain the booting kernel's modules and are built only by
   the repeated question. Changing interfaces, addresses and routes needs root.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
-  PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Not independently
-  reviewed — documented as such.
+  PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Stage 8 #13 adds
+  the TLS 1.3 primitives (SHA-384, HKDF-SHA256, ChaCha20-Poly1305, AES-128-GCM,
+  X25519), written so that their timing does not depend on secrets: no secret-indexed
+  tables (a computed AES S-box, a bit-serial GHASH), masked selects, the AEAD tag
+  checked in constant time before any decryption (D-094). This is by construction
+  only, with the limits of D-094's "Not guaranteed" list: timing is not measured, the
+  compiled code is checked for branches and calls only in the functions that list
+  names, memory indexing is not checked, and data-independent multiply timing is
+  assumed. Not independently reviewed — documented as such.
 - **Testing:** all development and system testing happens inside QEMU, isolated from the host.
 
 ## 10. Repository layout
