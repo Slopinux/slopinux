@@ -841,6 +841,32 @@ never end up in a runtime image, and the ELF audit enforces that.
   directory mode tampering, and exact remove/reason checkpoint counts (10 each).
   Local results: `spam-unit` 3,041 checks, `spam-core` 2,548 commands,
   `run-test-spam-core` 64 checks.
+- The D-090 amendment (2026-12-06, PR #106 review: each exact alias is a tree of
+  its version's files plus its dependency closure) adds `alias-cases` to
+  `spam-unit` (closure with no dependencies, a chain, a diamond, a virtual
+  provider, several installed versions of a dependency and a package in several
+  closures; tree contents and partial links; refusal of a file conflict, of
+  disagreeing directory modes, of a file above another member's path, of an
+  escaping, looping or dangling link, and both bounds at and above their limit).
+  `spam-fuzz` has a thirteenth 12,000-input family: generated package sets with
+  dependencies and several versions planned by `aliases::layout` against a
+  separately written brute-force oracle (closure, paths and owners of every tree,
+  where every link resolves, which alias is refused for which reason).
+  `spam-core-run` runs `scripts/tests/spam-alias-test.py`: the reviewer's
+  reproduction (`engine` provides `lib/engine`; `launch` depends on it and
+  provides `bin/launch -> ../lib/engine`) executed through `current/tree`, every
+  alias, a non-default `launch` version and two `engine` versions reached by the
+  edge each `launch` version names; the new refusals with no change on disk;
+  tampering (missing, extra, changed link text, changed mode) at several depths
+  inside alias trees refusing `check`, `verify` and mutations; `check` failing on
+  a link that does not resolve in its expected alias tree; and fault matrices
+  with an error and a self-SIGKILL at every checkpoint of installing a package
+  with its dependency (22, two alias trees), installing a second version (18,
+  three), `use` (13, three) and removing one of two versions (12, two). The
+  existing matrices now count one `alias-tree-written` per exact alias: install
+  17, remove 10, reason 11, dependency install 28, autoremove 11, and in the
+  versions suite 17, 12, 12 and 11. The core QEMU image runs the reviewer's shape
+  as uid/gid 1000 through every alias with two versions of each package.
 
 ## Continuous integration
 

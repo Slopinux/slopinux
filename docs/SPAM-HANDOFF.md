@@ -100,7 +100,7 @@ and CI evidence above predates that merge.
 | #4 | Signed native indexed `.slpkg` v1, gzip/DEFLATE, verified safe extraction | `spam/src/{package,gzip,deflate,deflate_write,extract}.rs` |
 | #5 | Real CLI, local install/update/remove, manifests, reasons/protection, queries, atomic generations | `spam/main.rs`, `spam/src/{cli,database,fs,store}.rs` |
 | #6 | Local-candidate dependency resolver, constraints/capabilities/conflicts/cycles, graph queries and autoremove | `spam/src/{resolver,install}.rs`, CLI/store |
-| #7 | Several versions per name, alias symlinks, default/pin policy, `use`/`current`/`versions`/`pin`/`unpin`, `install NAME@SERIES` | `spam/src/{versions,aliases,plan,query}.rs`, database/resolver/install |
+| #7 | Several versions per name, alias trees (D-090 amendment), default/pin policy, `use`/`current`/`versions`/`pin`/`unpin`, `install NAME@SERIES` | `spam/src/{versions,aliases,plan,query}.rs`, database/resolver/install |
 | #8–#14 | Not implemented | ROADMAP.md |
 
 CLI commands: `install FILE|NAME[@SPEC] [--key FILE] [--with FILE ...] [--with-optional]`,
@@ -132,8 +132,10 @@ State defaults to `$HOME/.local/share/spam`, or an explicit private absolute
 `--root`. Active files are at `STATE/current/tree/`; ~/.local/bin integration is #8.
 `store/<archive SHA-256>/` holds `package.slpkg` and extracted `root/`.
 `generations/g-<32 hex digits>/` holds the complete `database.json`, `tree/`
-(default versions merged) and `aliases/` (symlinks only: `NAME@VERSION` -> the
-store root, `NAME`/`NAME@M`/`NAME@M.m` -> an exact entry; D-090).
+(default versions merged) and `aliases/` (D-090 as amended 2026-12-06:
+`NAME@VERSION/` is a tree of links like `tree/` holding that version's files
+plus its dependency closure; `NAME`/`NAME@M`/`NAME@M.m` are symlinks to an exact
+entry).
 `current -> generations/g-...` is the sole activation pointer. Regular active
 files link to the store; package symlinks keep their relative targets. SPAM does
 not mutate a published store object's contents; user changes are detected.
@@ -197,11 +199,15 @@ release preferred; generic versions exact only; exact text wins over a series),
 `reselect()` (explicit install selects unless pinned, dependencies never move a
 default, a removed default moves to the newest remaining release, a pinned
 version cannot be removed), `find()` (bare NAME = default; `remove` needs it
-unique). `aliases.rs` builds/audits the per-generation directory; `plan.rs` holds
+unique). `aliases.rs` plans (`layout`: closure, merged trees validated by
+`database::merge`, links resolving inside each tree, bounds), builds and audits
+the per-generation directory; `plan.rs` holds
 remove/autoremove/reason/use/pin/unpin plans; `query.rs` the read-only outputs.
 The resolver treats installed records as fixed members and adds versions by
 identity; graph edges go to the newest matching version of a name. Every
-generation-publishing fault matrix includes the `aliases-written` checkpoint.
+generation-publishing fault matrix includes the `aliases-written` checkpoint and
+one `alias-tree-written` per exact alias (D-090 amendment; matrices assert both
+counts). Two refusals of that amendment await the owner's confirmation (D-090).
 
 Next is **#8: user and system scopes and independent profiles** (§4.1, §4.2):
 `--system` as root, named profiles with independent databases/selections, and
@@ -220,6 +226,12 @@ pin 10, remove one of two versions 10 checkpoints, error and SIGKILL at each),
 `run-test-spam-core` 60 checks PASS. Two isolated mutants (series selection without
 release preference; dependency stealing the default) failed unit/fuzz/core. Not
 run locally: `make check`, `make run-tests`, `make repro-check`, `make analyze`.
+
+Alias tree amendment (D-090, PR #106 review) local evidence (2026-12-06, test VM
+under TCG): fail-before on `4cf2e8e` (CLI ENOENT through `current/aliases/launch/`,
+QEMU 7 of 75 checks FAIL); after: `spam-unit` 3,113 checks, thirteen fuzz families
+× 12,000, `spam-core` 4,056 commands (4,055 as root), `run-test-spam-core` 75
+checks PASS; two isolated mutants caught. Details in STATUS.md.
 
 Item #6 local evidence (2026-12-06): `make check` PASS with 2,952 unit checks,
 nine 12,000-input fuzz families, 1,046 core commands, 186 C/12 Rust analysis,

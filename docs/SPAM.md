@@ -301,16 +301,44 @@ spam remove xyz@2.0.0
 STATE/current/aliases/xyz@2/bin/xyz                    # run a non-default version
 ```
 
-**Layout.** Each generation now holds `database.json`, `tree/` and `aliases/`
-(mode 0700). `aliases/` contains only symlinks: `NAME@VERSION` ->
-`STATE/store/<archive SHA-256>/root` for every installed version, and `NAME`,
-`NAME@MAJOR`, `NAME@MAJOR.MINOR` -> such an exact entry (relative link text).
-The store keeps D-097's content-addressed objects; aliases never contain package
-files. Only the default version of each name is merged into `tree/`; other
-versions keep their records and audited store objects. The aliases are built,
-synced and published with the generation by the single `current` rename.
-`check`, `verify` and the audit before every mutation detect a missing, modified
-or unmanaged alias entry exactly as for `tree/`.
+**Layout** (D-090 decision 2 as amended by the owner on 2026-12-06 after the
+PR #106 review). Each generation holds `database.json`, `tree/` and `aliases/`
+(mode 0700). Every installed version has an exact entry `aliases/NAME@VERSION/`,
+a directory tree (mode 0700) built like `tree/`: real directories with their
+package modes, every regular file a link to `STATE/store/<archive SHA-256>/root/PATH`,
+package symlinks with their relative targets. It holds that version's files plus
+the files of its dependency closure: every package reached through the
+dependency graph's edges from that version, each edge resolved to the version the
+graph uses (the newest installed match; real names before virtual providers).
+So `aliases/launch@1.0.0/bin/launch -> ../lib/engine` reaches the `lib/engine`
+of the `engine` version that launch 1.0.0 depends on, default or not. `NAME`,
+`NAME@MAJOR` and `NAME@MAJOR.MINOR` are symlinks to such an exact entry
+(relative link text). No package file is copied: aliases only reference the
+immutable store objects of D-097. Only the default version of each name is
+merged into `tree/`; other versions are reached through aliases. The closure is
+computed from the signed archives' metadata and each record's `with_optional`,
+as for `deps`; it is not stored, and the database format stays 3.
+
+Every alias tree gets the active tree's validation, from the same code
+(`database::merge`): two members providing one path (except a directory with
+equal modes), a file above another member's path, or an unsafe merged link graph
+(escape, loop, file used as a directory). In addition every link in an alias
+tree must resolve to an entry of that tree. Any operation whose new generation
+would contain a failing alias tree (`install`, `use`, `pin`, `remove`,
+`autoremove`, marks) is refused before anything is staged, with error code
+`conflict`, exit 1, a message naming `aliases/NAME@VERSION/PATH` and the packages
+involved, and no change on disk. This refuses, for example, an application whose
+two dependencies need different versions of a third package with the same paths,
+and a package whose symlink resolves to nothing inside its own closure; both are
+open points for the owner (D-090 amendment). Alias trees are built and synced
+inside the new generation (checkpoint `alias-tree-written` once per exact alias,
+then `aliases-written`) before the single `current` rename. `check` and the audit
+before every mutation first recompute the expected alias trees and their link
+graphs (a link that would not resolve fails `check` even when the files on disk
+match), then compare every alias tree exactly like `tree/`: every entry present,
+right type, link text, mode and owner, nothing extra, at every depth.
+`verify NAME@SPEC` checks that version's own alias tree completely, its own paths
+in every other alias tree containing it, and the partial aliases naming it.
 
 **Alias rules** (pure, `versions.rs`): `NAME` is the default version. `NAME@M`
 and `NAME@M.m` exist for SemVer versions and point at the newest installed member
@@ -376,6 +404,14 @@ A package may conflict with other versions of its own name (`conflicts =
 ['xyz@<2.0.0']`); such versions are never selected together.
 
 **Limits.** 256 installed versions in total, 4,096 manifest entries across them.
+Alias trees: at most 4,096 entries below one exact alias (implied by the manifest
+bound) and 65,536 filesystem entries in one generation's `aliases/` (exact
+directories, everything below them and the partial links), both checked before
+any link validation and before staging; exceeding them gives error code
+`invalid` with the messages `an alias tree exceeds 4,096 entries` and `alias
+trees exceed 65,536 entries in one generation`. The measurement behind the
+generation bound is in D-090. Every retained generation keeps its alias trees
+(old generations are kept until cleanup, #12).
 Generic versions have no series aliases. Repository versions in `versions`,
 named/system profiles and `~/.local/bin` integration are later items (#8, #9).
 

@@ -3881,7 +3881,106 @@ one and mark the old one `Superseded by D-NNN`.
     xyz@1` with 1.1.0 and 1.2.3 installed removed 1.2.3. Implemented in
     `versions::find` (`Bare::Unique`); regression cases in `versions-cases.rs` and
     `spam-versions-test.py`.
-- No open questions remain for item #7.
+- **Owner-approved amendment: alias trees (2026-12-06, PR #106 review).**
+  - *Before:* decision 2 and the implementation choice above made each exact
+    alias `NAME@VERSION` one symlink to its store object's root
+    (`STATE/store/<digest>/root`).
+  - *Review finding* (changes requested at `4cf2e8e`, `spam/src/aliases.rs:19`):
+    an exact alias reached only that package's own files, so a valid relative
+    link into a dependency failed. With `engine` providing `lib/engine` and
+    `launch` depending on it and providing `bin/launch -> ../lib/engine`,
+    `current/tree/bin/launch` ran but `current/aliases/launch/bin/launch` and
+    `launch@1.0.0/bin/launch` failed with ENOENT, while `check` reported PASS.
+    Reproduced locally on `4cf2e8e` by the new regression test (`FileNotFoundError:
+    [Errno 2]` on `current/aliases/launch/bin/launch`).
+  - *New rule (the owner's decision, relayed by the project member who forwards
+    them):* each alias is its own small tree of links: the version's files plus
+    the files of the packages it depends on. No package file is copied; aliases
+    contain no package files and only reference immutable versioned
+    installations. This replaces the part of decision 2 that made an exact alias a
+    single symlink. `NAME`, `NAME@M` and `NAME@M.m` stay symlinks to the exact
+    entry chosen by the alias rules.
+  - *Implementation (agent, within that rule):*
+    - Closure: the version plus every record reached through the dependency
+      graph's edges (`resolver::graph`, rebuilt from the signed archives and each
+      record's `with_optional`), each edge resolved to the version the graph
+      uses (the newest installed match, real names before virtual providers;
+      answer H). It is computed, not stored: the database stays format 3.
+    - `aliases/NAME@VERSION/` (mode 0700) is built like `tree/` by the same
+      function: real directories with their package modes, regular files as
+      links to `STATE/store/<digest>/root/PATH`, package symlinks with their
+      relative targets.
+    - Validation reuses the active tree's code (`database::merge`: conflicts,
+      shared directories only with equal modes, no file above another path, safe
+      merged link graph); alias trees additionally require every link to resolve
+      to an entry of the tree (`package::dangling`, the same resolver). It runs in
+      `aliases::layout` at planning time (`install` before staging; `use`, `pin`,
+      `remove`, `autoremove` in `Store::validated`) and again in `publish` before
+      the generation directory exists. A failing alias tree refuses the operation
+      with error code `conflict`, exit 1, a message naming
+      `aliases/NAME@VERSION/PATH` and the packages involved, and no change on disk.
+    - One commit point: the trees are built and synced inside the new generation
+      (new checkpoint `alias-tree-written` once per exact alias, before
+      `aliases-written`) before the single `current` rename.
+    - `check` and the audit before every mutation first recompute the expected
+      layout, so a link that would not resolve in its alias tree fails `check`
+      (code `conflict`) even when the files on disk match, then compare every
+      alias tree exactly like `tree/` (entries, type, link text, mode, owner,
+      nothing extra, at every depth). `verify NAME@SPEC` checks that version's own
+      tree completely, its own paths in every other alias tree containing it, and
+      the partial aliases naming it.
+    - Bounds, checked for all trees before any link validation and before
+      staging: 4,096 entries below one exact alias (`an alias tree exceeds 4,096
+      entries`; implied by the 4,096 manifest entries) and 65,536 filesystem
+      entries in one generation's `aliases/` (`alias trees exceed 65,536 entries
+      in one generation`), both error code `invalid`. *Measurement* (2026-12-06,
+      this Mac's test VM under TCG with other VMs running, so absolute times are
+      far slower than native and only the ratios matter; the same sets with the
+      `4cf2e8e` binary as baseline; old generations pruned between steps by the
+      measurement script): a realistic set of 8 libraries (30 files) and 32
+      applications (20 files, closures of 3-5 packages) ends with 3,756 alias
+      entries (baseline 160 symlinks); its 40th install took 64.1 s (baseline
+      58.1 s), all 40 installs 1,118 s (893 s), `check` 13.5 s (10.1 s), a
+      republish-only `mark-dependency` 49.2 s (40.7 s). A heavy set, one package
+      of 1,000 files with 15 dependents, ends with 16,126 alias entries: last
+      install 115.8 s (75.7 s), `check` 30.9 s (18.3 s), `mark-dependency` 90.3 s
+      (55.4 s). The extra cost grows about linearly, roughly 2.5 ms per alias
+      entry per operation under TCG. 65,536 is therefore about 17 times the
+      realistic set and 4 times the heavy one, where an install would cost about
+      2.5 minutes more under TCG than without alias trees; it still allows, for
+      example, a 3,000-file library with 20 dependents. A 3,900-file package with
+      15 dependents (about 62,000 entries) was not measurable here: its first
+      install alone took 717 s under contention (no baseline run).
+    - Link validation borrows paths instead of copying them (`package::View`):
+      sloplibc's first-fit `malloc` walks every block, so copying each path of a
+      65,536-entry layout made planning and the unit cases quadratic.
+  - *Points for the owner to confirm* (implemented conservatively, one place each):
+    1. Two members of one version's dependency closure that provide the same path
+       (other than a directory with equal modes) refuse the operation, for example
+       an application whose two dependencies need different versions of a third
+       package with the same file paths. Alternative: build that alias tree
+       without the conflicting dependency files and report it. Code:
+       `aliases::refused`, called from `aliases::layout`.
+    2. A link that does not resolve inside its own alias tree is refused, also
+       when it dangles inside its own package or points into a package that is
+       not a dependency (the active tree still permits such links). Before, such
+       packages installed. This is what makes `check` fail on the finding's
+       situation. Alternative: refuse only unsafe links (escapes, loops) in alias
+       trees and accept dangling ones; then `check` cannot detect a missing
+       dependency path.
+    3. Disk use: every retained generation now holds full alias trees, and old
+       generations are kept until cleanup (#12). Each mutation therefore keeps up to
+       65,536 alias entries plus the `tree/` entries (inodes) per generation; the
+       realistic set above keeps about 4,700 per generation, against about 1,100
+       before. A first, deeper-chained 40-package measurement set ran out of the
+       test VM's 185,658 tmpfs inodes at its 36th install while every old
+       generation was kept (the measurements above prune them). Options:
+       keep as is until #12, or ask #12 (cleanup) to be scheduled earlier.
+  - *Kept as before:* `versions NAME` still shows an exact entry as
+    `NAME@VERSION -> STATE/store/<digest>/root` (the store object its own files
+    link into) and its JSON `path` as `STATE/current/aliases/NAME@VERSION`;
+    `files` of a non-default version lists paths under its alias tree.
+- Open questions for item #7: the three points of the alias tree amendment above.
 
 ## D-096 — SPAM's native indexed `.slpkg` v1 container and bounded gzip
 
