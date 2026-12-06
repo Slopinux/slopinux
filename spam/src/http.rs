@@ -338,11 +338,25 @@ impl Transfer {
         self.parser = ResponseParser::new();
         self.total = None;
         self.connect_deadline = now.saturating_add(u64::from(self.limits.connect_ms));
-        let timeout = i32::try_from(self.limits.connect_ms).unwrap_or(i32::MAX);
-        self.addrs = resolver.resolve(self.url.host(), timeout).map_err(Error::Resolve)?;
+        // The lookup may use neither more than the connect limit nor the total
+        // time that is left.
+        let left = self.connect_deadline.min(self.total_deadline).saturating_sub(now);
+        if left == 0 {
+            return Err(Error::TotalTimeout);
+        }
+        let timeout = i32::try_from(left).unwrap_or(i32::MAX);
+        let looked_up = resolver.resolve(self.url.host(), timeout);
+        let now = net::now_ms().map_err(Error::Local)?;
+        self.addrs = match looked_up {
+            Ok(addrs) => addrs,
+            Err(failure) if failure.is_local() => {
+                return Err(Error::Local(if failure.errno > 0 { failure.errno } else { ffi::EIO }));
+            }
+            Err(_) if now >= self.total_deadline => return Err(Error::TotalTimeout),
+            Err(failure) => return Err(Error::Resolve(failure)),
+        };
         self.next_addr = 0;
         self.last_errno = 0;
-        let now = net::now_ms().map_err(Error::Local)?;
         self.connect_next(now)
     }
 

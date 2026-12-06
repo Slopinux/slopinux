@@ -57,9 +57,11 @@ pub struct Options {
     /// is chosen by the caller.
     pub concurrency: usize,
     pub limits: Limits,
-    /// Resolver files instead of /etc/hosts and /etc/resolv.conf (for tests).
+    /// Resolver files instead of /etc/hosts and /etc/resolv.conf, and the
+    /// nameservers' port (0 for 53); for tests.
     pub hosts: Option<CString>,
     pub resolv: Option<CString>,
+    pub dns_port: u16,
 }
 
 /// What [`run`] reports while it works. `job` is an index into the jobs.
@@ -268,7 +270,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
     let mut runner = Runner {
         jobs,
         limits: options.limits,
-        resolver: Resolver::new(options.hosts.clone(), options.resolv.clone()),
+        resolver: Resolver::new(options.hosts.clone(), options.resolv.clone(), options.dns_port),
         results: (0..jobs.len()).map(|_| None).collect(),
         observer,
     };
@@ -311,9 +313,11 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
         for (a, pfd) in active.iter_mut().zip(&fds) {
             a.revents = pfd.revents;
         }
-        let now = net::now_ms().map_err(Error::Local)?;
         let mut still = Vec::with_capacity(active.len());
         for mut a in active {
+            // A step of an earlier transfer may have blocked (a lookup, hashing a
+            // finished file), so the clock is read for each one.
+            let now = net::now_ms().map_err(Error::Local)?;
             // Ready descriptors first, so data that arrived in time is not lost to a
             // deadline that passed while the loop was busy.
             let step = if a.revents != 0 {

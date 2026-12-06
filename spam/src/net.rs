@@ -43,7 +43,8 @@ pub fn now_ms() -> Result<u64, i32> {
 }
 
 /// Why a lookup failed: the `enum slop_resolve_status` value and, for a local
-/// error, its errno.
+/// error, its errno. A local error (an unusable hosts file or resolv.conf) is not
+/// the mirror's fault; see [`ResolveFailure::is_local`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolveFailure {
     pub status: i32,
@@ -51,6 +52,11 @@ pub struct ResolveFailure {
 }
 
 impl ResolveFailure {
+    /// `SLOP_RESOLVE_LOCAL_ERROR`: this machine's resolver files or resources.
+    pub fn is_local(self) -> bool {
+        self.status == c::SLOP_RESOLVE_LOCAL_ERROR
+    }
+
     /// The same texts as `slop_resolve_text`.
     pub fn text(self) -> &'static str {
         match self.status {
@@ -70,15 +76,17 @@ pub struct Resolver {
     buffer: Box<SlopResolveBuffer>,
     hosts: Option<CString>,
     resolv: Option<CString>,
+    port: u16,
 }
 
 impl Resolver {
     /// `hosts`/`resolv`: files to use instead of /etc/hosts and /etc/resolv.conf
-    /// (slopresolv.h applies its ownership rules to them).
-    pub fn new(hosts: Option<CString>, resolv: Option<CString>) -> Resolver {
+    /// (slopresolv.h applies its ownership rules to them); `port`: the nameservers'
+    /// port, 0 for 53.
+    pub fn new(hosts: Option<CString>, resolv: Option<CString>, port: u16) -> Resolver {
         // SAFETY: an all-zero byte array is a valid `SlopResolveBuffer`.
         let buffer = unsafe { Box::<SlopResolveBuffer>::new_zeroed().assume_init() };
-        Resolver { buffer, hosts, resolv }
+        Resolver { buffer, hosts, resolv, port }
     }
 
     /// Up to [`MAX_ADDRESSES`] addresses of `host` (IPv4 before IPv6 from DNS), in
@@ -89,7 +97,7 @@ impl Resolver {
         let config = SlopResolveConfig {
             hosts_path: self.hosts.as_ref().map_or(core::ptr::null(), |p| p.as_ptr()),
             resolv_path: self.resolv.as_ref().map_or(core::ptr::null(), |p| p.as_ptr()),
-            port: 0,
+            port: u32::from(self.port),
         };
         let mut addrs = [SlopAddr { family: 0, bytes: [0; 16] }; MAX_ADDRESSES];
         let mut result = SlopResolveResult { count: 0, canonical: [0; c::SLOP_RESOLVE_NAME_MAX], error: 0 };

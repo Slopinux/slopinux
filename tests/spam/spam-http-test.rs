@@ -90,7 +90,7 @@ struct Spec {
 
 fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>), String> {
     let _ = args.next();
-    let mut options = Options { concurrency: 1, limits: Limits::DEFAULT, hosts: None, resolv: None };
+    let mut options = Options { concurrency: 1, limits: Limits::DEFAULT, hosts: None, resolv: None, dns_port: 0 };
     let mut specs = Vec::new();
     while let Some(arg) = args.next() {
         let bad = || format!("bad value for {}", String::from_utf8_lossy(arg));
