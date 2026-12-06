@@ -2,6 +2,7 @@
 """Drive the Stage 5 acceptance session on `make run`'s QEMU serial console."""
 
 import os
+import re
 import select
 import signal
 import subprocess
@@ -20,14 +21,18 @@ INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "slopsh-initramfs.cpio"))
 TIMEOUT = float(os.environ.get("TIMEOUT") or "120")
 PROMPT = b"slopsh$ "
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
-REPORT = BUILD / "reports" / f"slopsh-console-{STAMP}.txt"
-LOG = BUILD / "logs" / f"slopsh-console-{STAMP}.log"
+# Where the report and log go; the console-image regression test points it elsewhere.
+OUT = Path(os.environ.get("CONSOLE_TEST_OUT") or BUILD)
+REPORT = OUT / "reports" / f"slopsh-console-{STAMP}.txt"
+LOG = OUT / "logs" / f"slopsh-console-{STAMP}.log"
 
 checks = 0
 failures = 0
 console_output = b""
 # Seconds from starting make run until QEMU has ended (bounded by TIMEOUT, D-081).
 run_seconds = None
+# The initramfs QEMU was started with, from run-qemu.sh's "run: booting" line.
+booted = None
 
 
 def check(name, condition):
@@ -97,6 +102,12 @@ def run(make):
         return 1
     console = Console(process, time.monotonic() + TIMEOUT)
     try:
+        # The image under test is the one QEMU gets, not the one requested (#101 review).
+        global booted
+        console.wait_for(b"(Ctrl-A X quits QEMU)", 60)
+        booted = booted_image(console.output)
+        check(f"make run boots the requested image {INITRAMFS} (got {booted})",
+              same_file(booted, INITRAMFS))
         prompt = console.wait_for(PROMPT, 60)
         check("make run reaches the interactive prompt", prompt)
         if not prompt:
@@ -248,6 +259,16 @@ def run(make):
     return 0 if failures == 0 else 1
 
 
+def booted_image(output):
+    """The initramfs run-qemu.sh passed to QEMU, from its "run: booting" line, or None."""
+    match = re.search(rb"run: booting \S+ with (\S+) \(Ctrl-A X", output)
+    return match.group(1).decode("utf-8", "replace") if match else None
+
+
+def same_file(a, b):
+    return a is not None and os.path.realpath(a) == os.path.realpath(b)
+
+
 def accelerator(output):
     """The accelerator line run-qemu.sh printed before starting QEMU."""
     marker = b"run: accelerator: "
@@ -280,7 +301,8 @@ def main():
         f"when: {STAMP}\n"
         f"kernel: {KERNEL}\n"
         f"kernel version: {kernel_version}\n"
-        f"initramfs: {INITRAMFS}\n"
+        f"initramfs requested: {INITRAMFS}\n"
+        f"initramfs booted: {booted or 'unknown (no run: booting line)'}\n"
         f"accelerator: {accelerator(console_output)}\n"
         f"timeout: {TIMEOUT:g}s\n"
         + "".join(line + "\n" for line in lines) +

@@ -2248,6 +2248,19 @@ one and mark the old one `Superseded by D-NNN`.
   The UBSan host reports are `slopbox-20261205T022730Z-2444538.txt`,
   `slopuser-20261205T022812Z-2470576.txt`, `passwd-20261205T022834Z-2474295.txt` and
   `sloplog-20261205T022730Z-2443802.txt` under `build/reports/`.
+- **Correction (2026-12-06, found by the review of PR #101):** `run-test-login-ubsan`
+  never booted the UBSan console-login image. Its harness checked that
+  `login-ubsan-initramfs.cpio` existed and then started `make run-login`, whose recipe
+  sets `INITRAMFS` to the normal `login-initramfs.cpio` itself, so the inherited
+  selection was lost; this wiring dates from this decision's own commit (`0ddfc55`).
+  Every `run-test-login-ubsan` result recorded before 2026-12-06 (the 35 checks above,
+  later 39, and the timings in D-081) comes from the normal login image with the
+  UBSan suite's longer step deadlines. In QEMU, the UBSan `login` and `slopuser` ran
+  only in `run-test-stage6-system-ubsan`, which starts QEMU itself and was not
+  affected; the UBSan setuid `passwd` did not run in QEMU at all (that suite does not
+  call it), and `getty` has no UBSan build. The fix gives the UBSan image its own target
+  (`run-login-ubsan`), makes the harness check the image it actually booted, and adds
+  `console-image-test` to `make check` (D-081).
 
 ## D-057 — Setuid `passwd` security review (self-review only)
 
@@ -2325,7 +2338,8 @@ one and mark the old one `Superseded by D-NNN`.
   review requirement stays open. The residuals join the Stage 7 list; an independent
   reviewer should re-check the same checklist and the setuid image path. The existing
   host suite, its UBSan build, `run-test-login`, `run-test-login-ubsan` and
-  `run-test-stage6-system-ubsan` are the behavioural evidence.
+  `run-test-stage6-system-ubsan` are the behavioural evidence. (2026-12-06:
+  `run-test-login-ubsan` booted the normal login image until then; see D-056.)
 - **Superseded in part by D-059:** the update below names no reviewer, so it does not
   count as the independent review; D-059 records an attributed review and a defect this
   one missed.
@@ -2348,7 +2362,8 @@ one and mark the old one `Superseded by D-NNN`.
   `passwd-20261205T022834Z-2474295.txt`); `run-test-login` and `run-test-login-ubsan`
   PASS 2026-12-05 (35 checks each, reports
   `login-console-20261205T014159Z-2315360.txt` and
-  `login-console-20261205T014426Z-2317487.txt`); `run-test-stage6-system-ubsan` PASS
+  `login-console-20261205T014426Z-2317487.txt`; the second booted the normal login
+  image, see the 2026-12-06 correction under D-056); `run-test-stage6-system-ubsan` PASS
   2026-12-05 (33 checks, report `stage6-system-20261205T014533Z-2318360.txt`).
 
 ## D-058 — A deterministic journal-record fuzz suite
@@ -3128,6 +3143,10 @@ one and mark the old one `Superseded by D-NNN`.
   - The PR #90 review asked for the UBSan step deadlines (60/90 s lowered to 40 s) to be checked against CI timings: on x86_64 they take 1.6-5.2 s under TCG and 0.4-1.2 s under KVM. By the rule x86_64 TCG alone would give 25 s; the Mac's 9.6 s gives 40 s and governs, so 40 s stays. Likewise 25 s for the normal steps (x86_64 alone: 15 s), and every whole-run deadline (each is set by the Mac's numbers, which are slower than x86_64's).
   - Per-boot times show the two boots of the two-boot suites are not equal: boot 2 takes 67 % of the total (65 % in the UBSan build) under TCG, and about the same share under KVM; the crash suite's boot 4 takes 33 % of four. The 150 s, 210 s and 360 s per-boot deadlines had been derived from even splits of whole-suite totals (A: 66 s, B: 102 s, A: 351 s). With the measured shares the rule gives 180 s for `run-test-stage6-system`, 270 s for its UBSan build and 480 s for `run-test-stage6-crash`, so those three were too short and were raised to these values. x86_64 TCG alone would give 90, 120 and 60 s.
   - Still not measured: per-boot times on the Mac (the multi-boot suites have only totals there, so the share estimate stands in for them), and `run-test-spam-unit` with the Stage 8 PRs (71-73 s under CI's TCG in set B).
+- **Correction (2026-12-06, found by the review of PR #101):** `run-test-login-ubsan` had always booted the normal login image (its harness started `make run-login`, whose recipe sets `INITRAMFS` itself; see the D-056 correction). Every "UBSan console login" number above and in TESTING.md sets A-D is therefore the normal image: the Mac's 128 s whole run, the console-login part of set A's UBSan step ranges, set B's 42-61 s, set C's 19.2 s and 0.4-0.6 s steps and set D's 44.4 s and 1.6-3.2 s steps. The real UBSan steps in those sets are only the two-boot suite's (C 0.8-1.2 s, D 5.2 s).
+  - Fix: the UBSan image has its own target, `make run-login-ubsan`; `run-test-login-ubsan` passes `RUN_TARGET=run-login-ubsan` to the harness, which starts that target. Both console harnesses read the image QEMU was given from run-qemu.sh's `run: booting` line, record it as `initramfs booted:` and check it is the requested file. `make console-image-test` (in `make check`) runs the three console suites through their real targets with a fake QEMU and checks each `-initrd`; against the previous wiring it fails (the UBSan suite's `-initrd` was the normal image).
+  - Audit of the same kind of fault: only the two console suites start QEMU through a nested make. `run-test-slopsh` starts `make run`, which boots the same image the harness requests (no variant; now checked too). Every other QEMU suite passes its image to `run-qemu.sh` or starts QEMU itself with it: the slopinit, libc, slophello, rust, spam-unit and slopnet suites (`INITRAMFS` set by the suite's own recipe), and the disk, two-boot (and its UBSan build) and crash suites (`IMAGE`). The environment the harness passes on does reach the nested make's `run-qemu.sh`: `QEMU_ACCEL`, `KERNEL` and `BUILD` are inherited (the x86_64 TCG run's console suites report `accel=tcg` although auto mode would have chosen KVM there); `TIMEOUT`, `LOGIN_TIMEOUT` and `FAILED_LOGIN_TIMEOUT` are read by the harness itself.
+  - First real run (set E in TESTING.md): `make run-test-login-ubsan TIMEOUT=300` on the Mac (TCG), PASS with 40 checks, no trap; whole run 75.8 s, PBKDF2 steps 5.25-5.68 s. By the rule this gives 330 s and 25 s, so the 540 s and 40 s deadlines hold; corrected x86_64 KVM and TCG numbers follow from the next CI runs.
 - **Consequences:** on a KVM host every suite gets faster without a change. A host where `/dev/kvm` is accessible but KVM cannot start runs under TCG and says why in every report; `QEMU_ACCEL=kvm` turns that into a failure where KVM is required (CI). The UBSan PBKDF2 step limits went down from 60/90 s to 40 s on the Mac's numbers; on x86_64 they hold with a margin of more than 7x under TCG and more than 30x under KVM. The iteration count in shipped and test images stays 600,000, and both console suites fail if any stored hash does not carry it.
 
 ## D-082 — Wiping passwords and derived keys in login, passwd and slopuser

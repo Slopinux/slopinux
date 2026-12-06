@@ -526,7 +526,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         slopnet-dhcp-initramfs \
         slopinit-test-run sloplog-test \
         initramfs initramfs-test libc-test-initramfs libc-test-ubsan-initramfs \
-        repro-check run run-login run-slophello run-slopsh run-test run-test-libc run-test-libc-ubsan \
+        repro-check run run-login run-login-ubsan run-slophello run-slopsh run-test run-test-libc \
+        run-test-libc-ubsan console-image-test \
         run-test-slopinit run-test-slopinit-reboot run-test-slopinit-sigterm \
         run-test-slopinit-sigint run-test-slopinit-nolog run-test-slopsh run-test-login run-tests \
         run-test-slopinit-ubsan run-test-login-ubsan run-test-stage6-system-ubsan \
@@ -1988,6 +1989,12 @@ run-login: $(LOGIN_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
 	    INITRAMFS="$(LOGIN_INITRAMFS)" scripts/run-qemu.sh run
 
+# The console-login image with the UBSan binaries. Its own target: run-login's recipe
+# sets INITRAMFS itself, so an inherited INITRAMFS cannot select this image (#101).
+run-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" \
+	    INITRAMFS="$(LOGIN_UBSAN_INITRAMFS)" scripts/run-qemu.sh run
+
 run-slophello: $(INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(INITRAMFS)" \
 	    scripts/run-qemu.sh run
@@ -2074,6 +2081,7 @@ run-test-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LOGIN_UBSAN_INITRAMFS)" \
+	    RUN_TARGET=run-login-ubsan \
 	    TIMEOUT="$(call qemu_timeout,540)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),40)" \
 	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),40)" \
 	    LABEL="UBSan console login on ttyS0 (make run-test-login-ubsan)" \
@@ -2170,6 +2178,11 @@ initramfs-test: $(INITRAMFS) $(LIBC_TEST_INITRAMFS) $(LIBC_TEST_UBSAN_INITRAMFS)
 run-qemu-test:
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" KERNEL_DEFAULT="$(KERNEL)" \
 	    scripts/tests/run-qemu-test.sh
+
+# The console suites through the real make targets with a fake QEMU: each must start
+# QEMU with its own image (-initrd), the UBSan login suite with the UBSan image (#101).
+console-image-test: $(LOGIN_INITRAMFS) $(LOGIN_UBSAN_INITRAMFS) $(SLOPSH_INITRAMFS)
+	@BUILD="$(BUILD)" MAKE="$(MAKE)" scripts/tests/console-image-test.sh
 
 # The generated maths constants must match their generator (D-018).
 math-consts-check:
@@ -2270,7 +2283,7 @@ check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-r
        passwd-test-ubsan-run logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        login-initramfs login-initramfs-test \
-       initramfs-test run-qemu-test math-consts-check repro-check \
+       initramfs-test run-qemu-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-unit-initramfs \
        elf-audit-test
 	@echo "check: PASS"

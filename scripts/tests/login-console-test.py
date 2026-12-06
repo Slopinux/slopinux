@@ -2,6 +2,7 @@
 """Drive the Stage 6 #5b console login on the QEMU serial console."""
 
 import os
+import re
 import select
 import signal
 import subprocess
@@ -16,6 +17,12 @@ if not BUILD.is_absolute():
     BUILD = ROOT / BUILD
 KERNEL = os.environ.get("KERNEL", "")
 INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "login-initramfs.cpio"))
+# The make target that boots INITRAMFS interactively: run-login, or run-login-ubsan for
+# the UBSan image. The target, not an inherited INITRAMFS, selects the image, because
+# a target's recipe sets INITRAMFS itself; the harness checks which image it booted.
+RUN_TARGET = os.environ.get("RUN_TARGET") or "run-login"
+# Where the report and log go; the console-image regression test points it elsewhere.
+OUT = Path(os.environ.get("CONSOLE_TEST_OUT") or BUILD)
 # Deadlines (D-081): TIMEOUT bounds the whole boot; LOGIN_TIMEOUT bounds one PBKDF2
 # step (a password check or change), FAILED_LOGIN_TIMEOUT a refused login up to its
 # result line, which comes before the fixed 2 s delay. Empty values mean the default.
@@ -26,8 +33,8 @@ LABEL = os.environ.get("LABEL", "console login on ttyS0 (make run-login)")
 PROMPT = b"login (ttyS0): "
 SHELL_PROMPT = b"slopsh$ "
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
-REPORT = BUILD / "reports" / f"login-console-{STAMP}.txt"
-LOG = BUILD / "logs" / f"login-console-{STAMP}.log"
+REPORT = OUT / "reports" / f"login-console-{STAMP}.txt"
+LOG = OUT / "logs" / f"login-console-{STAMP}.log"
 
 checks = 0
 failures = 0
@@ -36,6 +43,8 @@ timings = []
 console_output = b""
 # Seconds from starting make run-login until QEMU has ended (bounded by TIMEOUT).
 run_seconds = None
+# The initramfs QEMU was started with, from run-qemu.sh's "run: booting" line.
+booted = None
 # The shipped PBKDF2 cost (D-045): every stored hash must carry it.
 SHIPPED_HASH_PREFIX = b"$pbkdf2-sha256$600000$"
 ALICE_FIXTURE_SALT = b"101112131415161718191a1b1c1d1e1f"
@@ -172,6 +181,16 @@ def accelerator(output):
     return line.decode("ascii", "replace").strip()
 
 
+def booted_image(output):
+    """The initramfs run-qemu.sh passed to QEMU, from its "run: booting" line, or None."""
+    match = re.search(rb"run: booting \S+ with (\S+) \(Ctrl-A X", output)
+    return match.group(1).decode("utf-8", "replace") if match else None
+
+
+def same_file(a, b):
+    return a is not None and os.path.realpath(a) == os.path.realpath(b)
+
+
 def timing_line(accel, what, seconds, deadline):
     """One "qemu-timing:" line (D-081): what was measured, its time and its deadline."""
     return (f"qemu-timing: accel={accel} duration={seconds:.2f}s deadline={deadline:g}s "
@@ -188,14 +207,20 @@ def run(make):
     started = time.monotonic()
     try:
         process = subprocess.Popen(
-            [make, "--no-print-directory", "run-login"], cwd=ROOT,
+            [make, "--no-print-directory", RUN_TARGET], cwd=ROOT,
             start_new_session=True, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except OSError as error:
-        check(f"could not start make run-login: {error}", False)
+        check(f"could not start make {RUN_TARGET}: {error}", False)
         return 1
     console = Console(process, time.monotonic() + TIMEOUT)
     try:
+        # The image under test is the one QEMU gets, not the one requested (#101 review).
+        global booted
+        console.wait_for(b"(Ctrl-A X quits QEMU)", 60)
+        booted = booted_image(console.output)
+        check(f"make {RUN_TARGET} boots the requested image {INITRAMFS} (got {booted})",
+              same_file(booted, INITRAMFS))
         check("the login prompt appears", console.wait_for(PROMPT, 60))
         if failures:
             return 1
@@ -376,7 +401,9 @@ def main():
         f"when: {STAMP}\n"
         f"kernel: {KERNEL}\n"
         f"kernel version: {kernel_version}\n"
-        f"initramfs: {INITRAMFS}\n"
+        f"initramfs requested: {INITRAMFS}\n"
+        f"initramfs booted: {booted or 'unknown (no run: booting line)'}\n"
+        f"run target: make {RUN_TARGET}\n"
         f"accelerator: {accelerator(console_output)}\n"
         f"timeouts: boot {TIMEOUT:g}s, login step {LOGIN_TIMEOUT:g}s, "
         f"failed login {FAILED_LOGIN_TIMEOUT:g}s\n"
