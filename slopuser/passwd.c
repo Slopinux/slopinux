@@ -7,8 +7,15 @@
  * symlink, regular, one hard link, owner root, not writable by group or other), edited
  * under the slopuser lock and replaced atomically with fsync. Every password is read
  * before the lock is taken; under the lock the account and the stored hash are read
- * again and must be unchanged (D-083). No external command is ever run, and
- * privileges are dropped before the program exits.
+ * again and must be unchanged (D-083). No external command is ever run.
+ *
+ * Privileges: the ids stay as exec set them (real uid the caller's, effective and
+ * saved uid 0) until the shadow file is written. Only the success path then drops them
+ * (supplementary groups, gid, uid, each checked by auth_drop_privileges) before it
+ * prints the result. Every failure path, including a failed or partial drop, returns
+ * from main at once without dropping: nothing runs after that, so dropping first would
+ * gain nothing (D-083). The real uid is never changed, so the caller can signal the
+ * process at any time, as with any setuid program.
  *
  * The test build (SLOPPASSWD_TEST) accepts --root DIR on a scratch database and can
  * simulate the real/effective IDs. It is never installed in an image.
