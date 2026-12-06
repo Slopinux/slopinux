@@ -222,10 +222,34 @@ fi
 # read whoever owns it, a file named with -c only if root or the caller owns it, and
 # neither if group or others can write it. The `stubcheck` unit (slopnet-stubcheck)
 # repeats the lookups as sloptest.
-printf 'nameserver 10.0.2.2\noptions timeout:2 attempts:2\n' >/tmp/stub-resolv.conf
-expect 0 "give the stub resolv.conf to another account" chown 1001:1100 /tmp/stub-resolv.conf
+# The layout is systemd-resolved's (D-086): /run/systemd (root, 0755) holds
+# /run/systemd/resolve (the service's account, 0755), which holds stub-resolv.conf
+# (the service's account, 0644). Here /run/stub stands for /run/systemd and
+# /run/stub/resolve for /run/systemd/resolve: an ordinary user can neither write to
+# them nor remove or replace them (issue #95). Never /tmp: root must not point the
+# system's file into a directory others can write (slopresolv.h).
+expect 0 "make the stub's parent directory" mkdir -m 755 /run/stub
+expect 0 "make the stub's directory" mkdir -m 755 /run/stub/resolve
+printf 'nameserver 10.0.2.2\noptions timeout:2 attempts:2\n' >/run/stub/resolve/stub-resolv.conf
+expect 0 "give the stub resolv.conf to another account" \
+    chown 1001:1100 /run/stub/resolve/stub-resolv.conf
+expect 0 "give the stub's directory to that account" chown 1001:1100 /run/stub/resolve
+if stat /run/stub >/tmp/out 2>/tmp/err && grep -F -q 'Uid: 0 ' /tmp/out && \
+        grep -F -q 'Mode: (0755)' /tmp/out; then
+    pass "the stub's parent directory is root's, mode 0755"
+else
+    fail "the stub's parent directory is root's, mode 0755"
+    cat /tmp/out /tmp/err
+fi
+if stat /run/stub/resolve >/tmp/out 2>/tmp/err && grep -F -q 'Uid: 1001 ' /tmp/out && \
+        grep -F -q 'Mode: (0755)' /tmp/out; then
+    pass "the stub's directory is the other account's, mode 0755"
+else
+    fail "the stub's directory is the other account's, mode 0755"
+    cat /tmp/out /tmp/err
+fi
 expect 1 "root is refused a named resolv.conf owned by another account" \
-    slopnet lookup -c /tmp/stub-resolv.conf -p "$dnsport" a.test
+    slopnet lookup -c /run/stub/resolve/stub-resolv.conf -p "$dnsport" a.test
 if grep -F -q 'Permission denied' /tmp/err; then
     pass "the refusal is EACCES"
 else
@@ -233,7 +257,8 @@ else
     cat /tmp/err
 fi
 expect 0 "set /etc/resolv.conf aside" mv /etc/resolv.conf /etc/resolv.conf.saved
-expect 0 "point /etc/resolv.conf at the stub" ln -s /tmp/stub-resolv.conf /etc/resolv.conf
+expect 0 "point /etc/resolv.conf at the stub" \
+    ln -s /run/stub/resolve/stub-resolv.conf /etc/resolv.conf
 has "root resolves through a system resolv.conf owned by another account" \
     "a.test inet 192.0.2.1" slopnet lookup -p "$dnsport" a.test
 slopnet check >/tmp/out 2>/tmp/err
@@ -265,7 +290,7 @@ else
     fail "the owner check as sloptest finished within 60 s"
     cat /tmp/stubcheck.log
 fi
-expect 0 "make the stub group-writable" chmod 664 /tmp/stub-resolv.conf
+expect 0 "make the stub group-writable" chmod 664 /run/stub/resolve/stub-resolv.conf
 expect 1 "a group-writable system resolv.conf is refused" slopnet lookup -p "$dnsport" a.test
 if grep -F -q 'Permission denied' /tmp/err; then
     pass "that refusal is EACCES too"

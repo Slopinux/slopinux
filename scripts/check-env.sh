@@ -42,6 +42,7 @@ version_of() {
     # $1 is a command line and is deliberately word-split: CC may be "ccache gcc".
     case "$1" in
         mke2fs|mke2fs\ *) mke2fs -V 2>&1 | head -n 1 ;;
+        debugfs) debugfs -V 2>&1 | head -n 1 ;;
         # shellcheck disable=SC2086
         *) $1 --version 2>/dev/null | head -n 1 ;;
     esac
@@ -149,6 +150,28 @@ check_group() {
     return 1
 }
 
+# passwd-test checks that passwd keeps the shadow file's group. That needs a group
+# other than the caller's primary one, or the check could not tell a writer that
+# copies the group from one that does not (D-083). Root can use any gid.
+check_test_groups() {
+    user=$(id -un 2>/dev/null || id -u)
+    if [ "$(id -u)" -eq 0 ]; then
+        printf '  %-22s %s\n' "test user groups" "root (passwd-test may use any gid)"
+        found=$((found + 1))
+        return 0
+    fi
+    extra=$(id -G | tr ' ' '\n' | awk -v primary="$(id -g)" '$1 != primary { print; exit }')
+    if [ -n "$extra" ]; then
+        printf '  %-22s %s\n' "test user groups" "supplementary group $extra"
+        found=$((found + 1))
+        return 0
+    fi
+    printf '  %-22s %s\n' "test user groups" \
+        "MISSING: $user has only its primary group $(id -g); passwd-test needs one more (add one with: usermod -aG GROUP $user, then log in again)" >&2
+    missing="$missing supplementary-group"
+    return 1
+}
+
 echo "Slopinux build environment check (host: $(uname -srm))"
 echo
 echo "Required:"
@@ -165,6 +188,8 @@ report qemu-system-x86_64 yes "Stage 1 boot tests" || true
 report cpio     yes "analyze-test tree copy"       || true
 report mke2fs   yes "Stage 6 disk images"          || true
 report fakeroot yes "Stage 6 /dev/console in disk images" || true
+report debugfs  yes "Stage 6 image shadow check"   || true
+check_test_groups                     || true
 check_group "shell utilities" env grep timeout find sort cmp sed tee date cp chmod head realpath truncate awk mknod mkfifo sha256sum || true
 check_static_file crt1.o              || true
 check_static_file libgcc.a            || true
@@ -177,11 +202,17 @@ if [ "$show_optional" = 1 ]; then
     report gdb     no "debugging"                       || true
     report strace  no "debugging"                       || true
     report cppcheck no "static analysis"                || true
+    # Informational only: QEMU suites use KVM when it is usable, TCG otherwise.
+    if accel=$("$(dirname -- "$0")/qemu-accel.sh" 2>&1); then
+        printf '  %-22s %s\n' "QEMU accelerator" "$accel"
+    else
+        printf '  %-22s %s\n' "QEMU accelerator" "not chosen: $accel"
+    fi
 fi
 
 echo
 if [ -n "$missing" ]; then
-    echo "check-env: FAIL - missing required tool(s):$missing" >&2
+    echo "check-env: FAIL - missing required tool(s) or setup:$missing" >&2
     exit 1
 fi
 

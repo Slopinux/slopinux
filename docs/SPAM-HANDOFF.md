@@ -11,7 +11,7 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
    [ROADMAP.md](ROADMAP.md) Stage 8, including all 13 owner-confirmed criteria.
 2. Read SPAM.md's implementation notes and unchanged owner specification, especially
    installation reasons (§3), dependency resolution (§9) and transactions (§10).
-3. Read decisions D-064–D-067, D-086 and D-087. Do not re-ask settled choices below.
+3. Read decisions D-064–D-067, D-096 and D-097. Do not re-ask settled choices below.
 4. Check the actual branch, working tree, PRs and latest CI before starting. Claim
    one task in STATUS.md. **Confirm PR #100's latest CI is green before starting #6.**
 
@@ -58,6 +58,10 @@ inspect the latest [PR #100 checks](https://github.com/Slopinux/slopinux/pull/10
 before review/merge or starting #6. Earlier local passes are not evidence of a
 CI pass for a different head. The PR remains draft for the owner's review.
 
+`main`, merged in on 2026-12-06, adds a third CI job: `make check` as root (D-087).
+It copies the checkout to `/root/slopinux` (owned by root) and
+builds and tests there the same way; the local evidence above predates that merge.
+
 ## What exists
 
 | Item | Implementation | Location |
@@ -87,10 +91,10 @@ The owner has accepted:
 - TOML subset plus JSON; gzip; Ed25519 package trust independent of transport;
   local directories, then HTTP, then HTTPS. The original compiler is #14, with
   its scope still requiring owner agreement before starting.
-- A native indexed package container with separate per-file gzip streams (D-086).
+- A native indexed package container with separate per-file gzip streams (D-096).
 - A store plus atomic generations, rather than in-place files and an undo journal.
 - Initially reject owner-unreadable regular files and owner-unreadable/unsearchable
-  directories for user-profile installation; preserve package modes (D-087).
+  directories for user-profile installation; preserve package modes (D-097).
 
 State defaults to `$HOME/.local/share/spam`, or an explicit private absolute
 `--root`. Active files are at `STATE/current/tree/`; ~/.local/bin integration is #8.
@@ -118,7 +122,7 @@ Do not break these boundaries while adding the resolver:
 - Keep no-follow walks, ownership/mode checks, bounded regular-file reads and FIFO
   refusal. Same-uid hostile concurrent mutation is outside the private-state model.
 
-Bounds and exact on-disk fields are documented in SPAM.md/D-087. The database is
+Bounds and exact on-disk fields are documented in SPAM.md/D-097. The database is
 version 1, at most 8 MiB, 256 active packages and 4,096 manifest entries across them.
 The archive bounds are 128 MiB compressed, 256 MiB unpacked and a 1 MiB index.
 
@@ -188,10 +192,11 @@ image has `SPAM_UNIT_TIMEOUT=180`; the core image also has a 180-second budget.
 
 ## Other open follow-ups
 
-STATUS.md records #79–#82 as non-blocking (not rechecked in this documentation
-update): public Ed25519 result-buffer wipe/comment, clearer zero-padded SemVer
-errors, `-N` packaging revisions being interpreted as pre-releases (a new revision
-field needs owner approval), and cross-style pre-release constraint documentation.
+#81 stays open and non-blocking: `-N` packaging revisions are interpreted as
+pre-releases (a new revision field needs owner approval). #79 (Ed25519 local
+signature wipe), #80 (`BadSemver` names its cause) and #82 (cross-style pre-release
+constraints documented and pinned in `spam-unit`) were fixed on `main` and came in
+when `main` was merged into this stack on 2026-12-06.
 PR #78's competing C sloppkg is closed without merging and was not reused. Networking
 and resolver/TCP APIs from #67 are merged, as are #84–#88 fixes; do not duplicate
 that work. HTTP must set its own I/O time limits and heap-allocate the 64 KiB

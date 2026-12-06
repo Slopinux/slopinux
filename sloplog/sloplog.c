@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "protocol.h"
+#include "util.h"   /* slopinit/util.h: slop_write_all */
 
 struct options {
     const char *service;
@@ -232,8 +233,12 @@ static int query_once(const struct options *options, unsigned long long after,
     else
         n = snprintf(request, sizeof request, "QUERY tail=%u after=%llu\n",
                      options->tail, after);
-    if (n <= 0 || (size_t)n >= sizeof request ||
-        write(fd, request, (size_t)n) != (ssize_t)n) {
+    if (n <= 0 || (size_t)n >= sizeof request) {
+        (void)fprintf(stderr, "sloplog: query too long\n");
+        (void)close(fd);
+        return -1;
+    }
+    if (slop_write_all(fd, request, (size_t)n) != 0) {
         (void)fprintf(stderr, "sloplog: cannot send the query: errno %d\n", errno);
         (void)close(fd);
         return -1;

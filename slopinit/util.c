@@ -1,5 +1,7 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -37,8 +39,11 @@ int slop_write_all(int fd, const void *buf, size_t len)
                 continue;
             return -1;
         }
-        if (n == 0)
+        if (n == 0) {
+            /* No progress and no error from write(): report EIO, not a stale errno. */
+            errno = EIO;
             return -1;
+        }
         done += (size_t)n;
     }
     return 0;
@@ -116,4 +121,45 @@ int slop_mkdir_p(const char *path)
         }
     }
     return 0;
+}
+
+int slop_open_console_tty(void)
+{
+    char active[128];
+    char path[160];
+    int fd = open("/sys/class/tty/console/active", O_RDONLY | O_CLOEXEC);
+
+    if (fd >= 0) {
+        ssize_t n = read(fd, active, sizeof active - 1);
+        int closed = close(fd);
+
+        if (n > 0 && closed == 0) {
+            size_t end = (size_t)n;
+            size_t start;
+            int valid = 1;
+
+            while (end > 0 && (active[end - 1] == '\n' || active[end - 1] == ' '))
+                end--;
+            start = end;
+            while (start > 0 && active[start - 1] != ' ')
+                start--;
+            for (size_t i = start; i < end; i++) {
+                char c = active[i];
+
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9')))
+                    valid = 0;
+            }
+            active[end] = '\0';
+            if (valid && end > start &&
+                snprintf(path, sizeof path, "/dev/%s", active + start) <
+                    (int)sizeof path) {
+                int tty = open(path, O_RDWR);
+
+                if (tty >= 0)
+                    return tty;
+            }
+        }
+    }
+    return open("/dev/console", O_RDWR);
 }

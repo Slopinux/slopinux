@@ -13,9 +13,12 @@ esac
 
 BIN=${SLOPUSER_TEST_BIN:-$BUILD/bin/slopuser-test}
 PROD=${PROD:-$BUILD/bin/slopuser}
-ETC=$BUILD/test/slopuser/etc
-SNAP=$BUILD/test/slopuser/snapshot
-LONG=$BUILD/test/slopuser/longlines
+# One scratch directory per test binary (slopuser-test, slopuser-test-ubsan), so
+# make -j can run both variants at once (#68).
+SCRATCH=$BUILD/test/$(basename "$BIN")
+ETC=$SCRATCH/etc
+SNAP=$SCRATCH/snapshot
+LONG=$SCRATCH/longlines
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -32,13 +35,55 @@ fail() {
     failures=$((failures + 1))
 }
 
-rm -rf "$BUILD/test/slopuser" || exit 1
+rm -rf "$SCRATCH" || exit 1
 mkdir -p "$ETC/home" || exit 1
 printf 'root:x:0:0:root:/root:/bin/sh\n' >"$ETC/passwd"
 printf 'root:x:0:\n' >"$ETC/group"
 printf 'root:!:19000:0:99999:7:::\n' >"$ETC/shadow"
 chmod 0644 "$ETC/passwd" "$ETC/group"
 chmod 0600 "$ETC/shadow"
+
+# A process that holds the slopuser lock until the release file appears (at most 60 s).
+start_holder() {
+    rm -f "$SCRATCH/holder.ready" "$SCRATCH/holder.release"
+    python3 - "$ETC/.slopuser.lock" "$SCRATCH/holder.ready" "$SCRATCH/holder.release" <<'PY' &
+import fcntl
+import os
+import sys
+import time
+
+lock = open(sys.argv[1], "a+")
+fcntl.flock(lock, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+deadline = time.monotonic() + 60
+while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:
+    time.sleep(0.05)
+PY
+    holder=$!
+    tries=0
+    while [ ! -e "$SCRATCH/holder.ready" ] && [ "$tries" -lt 200 ]; do
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+    [ -e "$SCRATCH/holder.ready" ]
+}
+
+stop_holder() {
+    : >"$SCRATCH/holder.release"
+    wait "$holder" 2>/dev/null
+}
+
+# wait_for_text FILE TEXT SECONDS
+wait_for_text() {
+    tries=0
+    while ! grep -qF "$2" "$1" 2>/dev/null; do
+        if [ "$tries" -ge $(($3 * 20)) ]; then
+            return 1
+        fi
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+}
 
 run() {
     "$BIN" --root "$ETC" "$@" >>"$log" 2>&1
@@ -67,6 +112,17 @@ db_unchanged() {
     cmp -s "$SNAP/passwd" "$ETC/passwd" &&
         cmp -s "$SNAP/shadow" "$ETC/shadow" &&
         cmp -s "$SNAP/group" "$ETC/group"
+}
+
+# Temporary files and the intent record an interrupted edit can leave (D-083).
+leftovers() {
+    find "$ETC" -maxdepth 1 \( -name '*.tmp.*' -o -name '.slopuser.intent' \) | sort |
+        tr '\n' ' '
+}
+
+# has_line FILE NAME: FILE has a line for NAME.
+has_line() {
+    grep -q "^$2:" "$ETC/$1"
 }
 
 # Write a valid shadow line of exactly $2 bytes (excluding the newline).
@@ -180,7 +236,7 @@ elif ! mv "$ETC/group.new" "$ETC/group"; then
 fi
 
 # A second writer waits for the flock instead of editing concurrently.
-LOCK_READY=$BUILD/test/slopuser/lock.ready
+LOCK_READY=$SCRATCH/lock.ready
 rm -f "$LOCK_READY"
 python3 - "$ETC/.slopuser.lock" "$LOCK_READY" <<'PY' &
 import fcntl
@@ -215,9 +271,40 @@ else
     if run groupdel lockprobe; then :; else fail "groupdel lockprobe"; fi
 fi
 
+# D-083: a lock that stays held makes an edit fail after the wait limit with a clear
+# message instead of blocking forever, and slopuser passwd prompts before it locks.
+if ! start_holder; then
+    fail "the lock-holder process did not start"
+else
+    SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" groupadd busyprobe 710 \
+        >"$SCRATCH/busy.out" 2>&1
+    status=$?
+    cat "$SCRATCH/busy.out" >>"$log"
+    if [ "$status" -ne 1 ]; then
+        fail "groupadd did not give up on a held lock (status $status)"
+    fi
+    if ! grep -qF 'slopuser: cannot lock the database: another passwd or slopuser has held the account database lock for 1 seconds' \
+            "$SCRATCH/busy.out"; then
+        fail "a lock timeout was not explained: $(cat "$SCRATCH/busy.out")"
+    fi
+    if grep -q '^busyprobe:' "$ETC/group"; then
+        fail "groupadd wrote the group file without the lock"
+    fi
+    printf 'secret\nsecret\n' |
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" passwd alice \
+            >"$SCRATCH/busy.out" 2>&1
+    status=$?
+    cat "$SCRATCH/busy.out" >>"$log"
+    if [ "$status" -ne 1 ] || ! grep -qF 'Retype new password: ' "$SCRATCH/busy.out"; then
+        fail "slopuser passwd did not read the password before waiting for the lock (status $status)"
+    fi
+    stop_holder
+fi
+
 # An injected write failure must restore every file already replaced.
+# Writes 1-3 stage the three files, write 4 the intent record (D-083).
 snapshot_db
-for fail_at in 1 2 3; do
+for fail_at in 1 2 3 4; do
     if run_injected "$fail_at" add rollback 3400 3400; then
         fail "add with injected write $fail_at failure was accepted"
     fi
@@ -227,17 +314,23 @@ for fail_at in 1 2 3; do
     if [ -e "$ETC/home/rollback" ]; then
         fail "a failed add created the home directory"
     fi
+    if [ -n "$(leftovers)" ]; then
+        fail "add with injected write $fail_at failure left $(leftovers)"
+    fi
 done
 if ! run add rollback 3400 3400; then
     fail "add rollback"
 fi
 snapshot_db
-for fail_at in 1 2 3; do
+for fail_at in 1 2 3 4; do
     if run_injected "$fail_at" del rollback; then
         fail "del with injected write $fail_at failure was accepted"
     fi
     if ! db_unchanged; then
         fail "del with injected write $fail_at failure was not rolled back"
+    fi
+    if [ -n "$(leftovers)" ]; then
+        fail "del with injected write $fail_at failure left $(leftovers)"
     fi
 done
 if run del rollback; then :; else fail "del rollback"; fi
@@ -313,14 +406,403 @@ expect_ok test "$(stat -c %a "$ETC/group")" = 644
 expect_ok test "$(stat -c %a "$ETC/shadow")" = 600
 expect_ok test "$(stat -c %a "$ETC/.slopuser.lock")" = 600
 
-# A read-only /etc must fail without leaving a partial entry.
-chmod 0555 "$ETC"
-if run add charlie; then
-    fail "add succeeded on a read-only database"
+# slopuser check: one line per problem as FILE:LINE: REASON, status 0 only when every
+# lookup can read all three files (D-077).
+CHECK_OUT=$SCRATCH/check.out
+if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+    fail "check rejected a valid database: $(cat "$CHECK_OUT")"
 fi
-chmod 0755 "$ETC"
-if grep -q '^charlie:' "$ETC/passwd"; then
-    fail "read-only add left a passwd entry"
+cat "$CHECK_OUT" >>"$log"
+if ! grep -q '^slopuser: check: passwd, group and shadow are valid$' "$CHECK_OUT"; then
+    fail "check did not report a valid database: $(cat "$CHECK_OUT")"
+fi
+if "$BIN" --root "$ETC" check extra >>"$log" 2>&1; then
+    fail "check accepted an extra argument"
+fi
+
+# A malformed line (a truncated entry, as a crash mid-edit would leave) is reported
+# with its line number, and every edit that would publish the damaged file is refused
+# without touching any of the three files.
+snapshot_db
+printf 'mallory:x:1001\n' >>"$ETC/passwd"
+bad_line=$(wc -l <"$ETC/passwd" | tr -d ' ')
+printf 'ghost:!:x::::::\n' >>"$ETC/shadow"
+bad_shadow=$(wc -l <"$ETC/shadow" | tr -d ' ')
+cp "$ETC/passwd" "$SNAP/passwd" && cp "$ETC/shadow" "$SNAP/shadow" || exit 1
+if "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+    fail "check accepted a malformed passwd line"
+fi
+cat "$CHECK_OUT" >>"$log"
+if ! grep -qx "$ETC/passwd:$bad_line: expected 7 colon-separated fields" "$CHECK_OUT"; then
+    fail "check did not report the passwd line as FILE:LINE: $(cat "$CHECK_OUT")"
+fi
+if ! grep -qx "$ETC/shadow:$bad_shadow: invalid last-change day" "$CHECK_OUT"; then
+    fail "check did not report the shadow line as FILE:LINE: $(cat "$CHECK_OUT")"
+fi
+if [ "$(grep -c "^$ETC/" "$CHECK_OUT")" -ne 2 ]; then
+    fail "check did not print exactly one line per problem: $(cat "$CHECK_OUT")"
+fi
+if ! grep -q '^slopuser: check: 2 problem(s) found$' "$CHECK_OUT"; then
+    fail "check did not summarise the problems: $(cat "$CHECK_OUT")"
+fi
+WRITE_OUT=$SCRATCH/write.out
+if "$BIN" --root "$ETC" add newbie 4100 4100 >"$WRITE_OUT" 2>&1; then
+    fail "add wrote a database with a malformed passwd line"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -q "refusing to write an invalid database: $ETC/passwd:$bad_line: expected 7 colon-separated fields" \
+        "$WRITE_OUT"; then
+    fail "the refused add did not name the bad line: $(cat "$WRITE_OUT")"
+fi
+if ! db_unchanged; then
+    fail "a refused add changed the database"
+fi
+if [ -e "$ETC/home/newbie" ]; then
+    fail "a refused add created the home directory"
+fi
+if "$BIN" --root "$ETC" groupadd refused 4200 >>"$log" 2>&1; then :; else
+    fail "groupadd on an intact group file was refused"
+fi
+if run groupdel refused; then :; else fail "groupdel refused"; fi
+snapshot_db
+if printf 'secret\nsecret\n' | "$BIN" --root "$ETC" passwd root >"$WRITE_OUT" 2>&1; then
+    fail "passwd wrote a shadow file with a malformed line"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -q "refusing to write an invalid database: $ETC/shadow:$bad_shadow: invalid last-change day" \
+        "$WRITE_OUT"; then
+    fail "the refused passwd did not name the bad line: $(cat "$WRITE_OUT")"
+fi
+if ! db_unchanged; then
+    fail "a refused shadow edit changed the database"
+fi
+grep -v '^mallory:' "$ETC/passwd" >"$ETC/passwd.new" && mv "$ETC/passwd.new" "$ETC/passwd"
+grep -v '^ghost:' "$ETC/shadow" >"$ETC/shadow.new" && mv "$ETC/shadow.new" "$ETC/shadow"
+chmod 0644 "$ETC/passwd"
+chmod 0600 "$ETC/shadow"
+if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+    fail "check still fails after the repair: $(cat "$CHECK_OUT")"
+fi
+
+# D-083: the next locked edit removes exactly the temporary files an edit killed
+# earlier can leave (NAME.tmp.PID.16-hex-digits, regular files only); other names,
+# symlinks and directories stay. `check` reports them first.
+STALE="shadow.tmp.4242.0123456789abcdef passwd.tmp.1.fedcba9876543210 .slopuser.intent.tmp.77.00112233445566aa"
+KEPT="shadow.tmp.4242.0123456789ABCDEF shadow.tmp.x.0123456789abcdef group.tmp.12.0123456789abcdef0 group.tmp.5.0123456789abcdef passwd.tmp.6.0123456789abcdef"
+for name in $STALE shadow.tmp.4242.0123456789ABCDEF shadow.tmp.x.0123456789abcdef \
+        group.tmp.12.0123456789abcdef0; do
+    : >"$ETC/$name"
+done
+ln -s /nonexistent "$ETC/group.tmp.5.0123456789abcdef"
+mkdir "$ETC/passwd.tmp.6.0123456789abcdef"
+if "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+    fail "check passed with temporary files of an interrupted edit present"
+fi
+cat "$CHECK_OUT" >>"$log"
+for name in $STALE; do
+    if ! grep -qF "$ETC/$name: temporary file of an interrupted edit" "$CHECK_OUT"; then
+        fail "check did not report $name: $(cat "$CHECK_OUT")"
+    fi
+done
+if "$BIN" --root "$ETC" groupadd tempprobe 5200 >"$WRITE_OUT" 2>&1; then :; else
+    fail "an edit with stale temporary files present failed: $(cat "$WRITE_OUT")"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF 'slopuser: removed 3 stale temporary file(s)' "$WRITE_OUT"; then
+    fail "the edit did not report the removed files: $(cat "$WRITE_OUT")"
+fi
+for name in $STALE; do
+    if [ -e "$ETC/$name" ]; then
+        fail "the stale temporary file $name was not removed"
+    fi
+done
+for name in $KEPT; do
+    if [ ! -e "$ETC/$name" ] && [ ! -L "$ETC/$name" ]; then
+        fail "$name, which is not a stale temporary file, was removed"
+    fi
+done
+rm -f "$ETC/shadow.tmp.4242.0123456789ABCDEF" "$ETC/shadow.tmp.x.0123456789abcdef" \
+    "$ETC/group.tmp.12.0123456789abcdef0" "$ETC/group.tmp.5.0123456789abcdef"
+rmdir "$ETC/passwd.tmp.6.0123456789abcdef"
+if run groupdel tempprobe; then :; else fail "groupdel tempprobe"; fi
+
+# A SIGTERM between writing and renaming the new shadow file waits until the change is
+# complete; SIGKILL there leaves a temporary file that `slopuser repair` removes.
+snapshot_db
+printf 'termed\ntermed\n' |
+    SLOPUSER_TEST_TERM_AT=staged:shadow "$BIN" --root "$ETC" passwd root >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 143 ]; then
+    fail "a SIGTERM before the rename did not wait for the change (status $status)"
+fi
+if cmp -s "$SNAP/shadow" "$ETC/shadow"; then
+    fail "the change interrupted by SIGTERM was not completed"
+fi
+if find "$ETC" -name '*.tmp.*' | grep -q .; then
+    fail "a SIGTERM during the change left a temporary file"
+fi
+snapshot_db
+printf 'killed\nkilled\n' |
+    SLOPUSER_TEST_KILL_AT=staged:shadow "$BIN" --root "$ETC" passwd root >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 137 ]; then
+    fail "the test seam did not kill slopuser before the rename (status $status)"
+fi
+if ! db_unchanged; then
+    fail "a slopuser killed before the rename changed the database"
+fi
+if "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1; then :; else
+    fail "repair failed: $(cat "$WRITE_OUT")"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF 'slopuser: repair: removed 1 stale temporary file(s)' "$WRITE_OUT"; then
+    fail "repair did not report the removed file: $(cat "$WRITE_OUT")"
+fi
+if find "$ETC" -name '*.tmp.*' | grep -q .; then
+    fail "repair left a stale temporary file"
+fi
+if ! "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1 ||
+        ! grep -qF 'slopuser: repair: nothing to repair' "$WRITE_OUT"; then
+    fail "repair on a clean database did not report nothing to repair: $(cat "$WRITE_OUT")"
+fi
+
+# D-083: kill `add` and `del` at every step of the change. Each time the three files
+# must parse, the account must be absent or complete (passwd line only together with a
+# locked shadow entry and its group), `check` must report only the interrupted edit,
+# and the next edit must finish a committed change or discard an uncommitted one.
+crash_check() {
+    label=$1
+    "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1
+    status=$?
+    cat "$CHECK_OUT" >>"$log"
+    if grep -q "^$ETC/[a-z]*:[0-9]" "$CHECK_OUT"; then
+        fail "$label: a database file does not parse: $(cat "$CHECK_OUT")"
+    fi
+    if [ "$status" -ne 1 ] || ! grep -q 'interrupted' "$CHECK_OUT"; then
+        fail "$label: check did not report the interrupted edit (status $status): $(cat "$CHECK_OUT")"
+    fi
+    if has_line passwd crash; then
+        if ! grep -q '^crash:!:' "$ETC/shadow" || ! has_line group crash; then
+            fail "$label: the account exists but is not complete and locked"
+        fi
+    fi
+}
+
+crash_next_edit() {
+    label=$1
+    if ! run groupadd crashprobe 5300; then
+        fail "$label: the next edit failed"
+    fi
+    if [ -n "$(leftovers)" ]; then
+        fail "$label: the next edit left $(leftovers)"
+    fi
+    if ! run groupdel crashprobe; then
+        fail "$label: groupdel crashprobe"
+    fi
+    if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+        fail "$label: check still fails after the next edit: $(cat "$CHECK_OUT")"
+    fi
+}
+
+snapshot_db
+cp "$SNAP/passwd" "$SNAP/passwd.before" && cp "$SNAP/shadow" "$SNAP/shadow.before" &&
+    cp "$SNAP/group" "$SNAP/group.before" || exit 1
+for step in staged:group staged:shadow staged:passwd staged:.slopuser.intent \
+        renamed:.slopuser.intent renamed:group renamed:shadow renamed:passwd; do
+    label="add killed at $step"
+    SLOPUSER_TEST_KILL_AT=$step "$BIN" --root "$ETC" add crash 3700 3700 >>"$log" 2>&1
+    status=$?
+    if [ "$status" -ne 137 ]; then
+        fail "$label: the test seam did not kill slopuser (status $status)"
+        continue
+    fi
+    crash_check "$label"
+    case "$step" in
+        staged:*)
+            if ! db_unchanged; then
+                fail "$label: an uncommitted add changed the database"
+            fi
+            crash_next_edit "$label"
+            if ! db_unchanged; then
+                fail "$label: the next edit did not discard the uncommitted add"
+            fi
+            ;;
+        *)
+            crash_next_edit "$label"
+            if ! has_line passwd crash || ! grep -q '^crash:!:' "$ETC/shadow" ||
+                    ! grep -q '^crash:x:3700:$' "$ETC/group"; then
+                fail "$label: the next edit did not complete the committed add"
+            fi
+            # Back to the state before the add (the home directory stays).
+            if ! run del crash || ! run groupdel crash; then
+                fail "$label: cannot undo the add"
+            fi
+            if ! db_unchanged; then
+                fail "$label: the database differs after del/groupdel"
+            fi
+            ;;
+    esac
+done
+
+if ! run add crash 3700 3700; then
+    fail "add crash"
+fi
+snapshot_db
+for step in staged:passwd staged:shadow staged:group staged:.slopuser.intent \
+        renamed:.slopuser.intent renamed:passwd renamed:shadow renamed:group; do
+    label="del killed at $step"
+    SLOPUSER_TEST_KILL_AT=$step "$BIN" --root "$ETC" del crash >>"$log" 2>&1
+    status=$?
+    if [ "$status" -ne 137 ]; then
+        fail "$label: the test seam did not kill slopuser (status $status)"
+        continue
+    fi
+    crash_check "$label"
+    case "$step" in
+        staged:*)
+            if ! db_unchanged; then
+                fail "$label: an uncommitted del changed the database"
+            fi
+            crash_next_edit "$label"
+            if ! db_unchanged; then
+                fail "$label: the next edit did not discard the uncommitted del"
+            fi
+            ;;
+        *)
+            crash_next_edit "$label"
+            if has_line passwd crash || has_line shadow crash; then
+                fail "$label: the next edit did not complete the committed del"
+            fi
+            if ! run add crash 3700 3700; then
+                fail "$label: cannot add crash again"
+            fi
+            ;;
+    esac
+done
+
+# `slopuser repair` finishes a committed change without another edit (killed after
+# the first of the three files was published).
+SLOPUSER_TEST_KILL_AT=renamed:passwd "$BIN" --root "$ETC" del crash >>"$log" 2>&1
+if "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1; then :; else
+    fail "repair failed: $(cat "$WRITE_OUT")"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF 'slopuser: repair: completed an interrupted account change' "$WRITE_OUT"; then
+    fail "repair did not report the completed change: $(cat "$WRITE_OUT")"
+fi
+if has_line passwd crash || [ -n "$(leftovers)" ]; then
+    fail "repair did not complete the interrupted del"
+fi
+if ! run groupdel crash; then
+    fail "groupdel crash"
+fi
+
+# The directory fsync after the intent record was renamed into place fails: the record
+# is the commit point, so the change must be finished by the next edit. Before the
+# PR #90 review fix the staged files were discarded while the record stayed, and the
+# next edit reported a completed change that had never been applied (D-083).
+SLOPUSER_TEST_FAIL_SYNC=.slopuser.intent "$BIN" --root "$ETC" add synced 3800 3800 \
+    >"$WRITE_OUT" 2>&1
+status=$?
+cat "$WRITE_OUT" >>"$log"
+if [ "$status" -eq 0 ]; then
+    fail "add reported success although the intent record was not flushed"
+fi
+if ! grep -qF 'the change is committed but' "$WRITE_OUT"; then
+    fail "a committed but unflushed add was not explained: $(cat "$WRITE_OUT")"
+fi
+if "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1; then :; else
+    fail "repair after an unflushed commit failed: $(cat "$WRITE_OUT")"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF 'slopuser: repair: completed an interrupted account change' "$WRITE_OUT"; then
+    fail "repair did not report finishing the unflushed add: $(cat "$WRITE_OUT")"
+elif ! has_line passwd synced || ! grep -q '^synced:!:' "$ETC/shadow" ||
+        ! grep -q '^synced:x:3800:$' "$ETC/group"; then
+    fail "repair reported a completed add that was never applied"
+fi
+if [ -n "$(leftovers)" ]; then
+    fail "repair after an unflushed commit left $(leftovers)"
+fi
+if ! run del synced || ! run groupdel synced; then
+    fail "cannot remove the account of the unflushed add"
+fi
+
+# The directory fsync after staging fails: nothing is committed, so nothing changes
+# and nothing is left behind.
+snapshot_db
+if SLOPUSER_TEST_FAIL_SYNC=staged "$BIN" --root "$ETC" add unsynced 3900 3900 \
+        >>"$log" 2>&1; then
+    fail "add reported success although its staged files were not flushed"
+fi
+if ! db_unchanged || [ -e "$ETC/home/unsynced" ] || [ -n "$(leftovers)" ]; then
+    fail "an add whose staged files were not flushed changed the database or left $(leftovers)"
+fi
+
+# Killed after the last file was published, before the record was removed: the change
+# is complete, and repair says it only removed the record.
+if ! run add crash 3700 3700; then
+    fail "add crash for the record-only repair"
+fi
+SLOPUSER_TEST_KILL_AT=renamed:group "$BIN" --root "$ETC" del crash >>"$log" 2>&1
+if "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1; then :; else
+    fail "repair of a record-only change failed: $(cat "$WRITE_OUT")"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF 'slopuser: repair: removed the record of an account change that was already complete' \
+        "$WRITE_OUT"; then
+    fail "repair did not report the record-only change truthfully: $(cat "$WRITE_OUT")"
+fi
+if has_line passwd crash || [ -n "$(leftovers)" ]; then
+    fail "repair did not clear the record of the complete del"
+fi
+if ! run groupdel crash; then
+    fail "groupdel crash after the record-only repair"
+fi
+
+# The usage text explains status 143: a SIGTERM deferred during a locked edit ends the
+# process only after the change was made (D-083, review of PR #90).
+"$BIN" >"$WRITE_OUT" 2>&1
+status=$?
+cat "$WRITE_OUT" >>"$log"
+if [ "$status" -ne 2 ] ||
+        ! grep -qF '143 (SIGTERM) when a SIGTERM' "$WRITE_OUT" ||
+        ! grep -qF 'the edit was completed before slopuser ended' "$WRITE_OUT"; then
+    fail "the usage text does not explain exit status 143 (status $status): $(cat "$WRITE_OUT")"
+fi
+
+# A damaged intent record stops every edit until it is repaired by hand.
+printf 'slopuser-intent 1\npasswd ../../escape\n' >"$ETC/.slopuser.intent"
+chmod 0600 "$ETC/.slopuser.intent"
+if "$BIN" --root "$ETC" groupadd badintent 5400 >"$WRITE_OUT" 2>&1; then
+    fail "an edit ran with a damaged intent record"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF "$ETC/.slopuser.intent: unexpected file name" "$WRITE_OUT"; then
+    fail "a damaged intent record was not explained: $(cat "$WRITE_OUT")"
+fi
+rm -f "$ETC/.slopuser.intent"
+if ! "$BIN" --root "$ETC" check >"$CHECK_OUT" 2>&1; then
+    fail "check fails after the crash tests: $(cat "$CHECK_OUT")"
+fi
+
+# A read-only /etc must fail without leaving a partial entry. Root (CAP_DAC_OVERRIDE)
+# writes into a mode-0555 directory anyway, so the case runs only where a probe file
+# cannot be created there.
+chmod 0555 "$ETC"
+if (: >"$ETC/.write-probe") 2>/dev/null; then
+    rm -f "$ETC/.write-probe"
+    chmod 0755 "$ETC"
+    echo "slopuser-test: SKIP: read-only database (a mode-0555 directory is writable here; running as root?)"
+    echo "SKIP: read-only database (a mode-0555 directory is writable here)" >>"$log"
+else
+    if run add charlie; then
+        fail "add succeeded on a read-only database"
+    fi
+    chmod 0755 "$ETC"
+    if grep -q '^charlie:' "$ETC/passwd"; then
+        fail "read-only add left a passwd entry"
+    fi
 fi
 
 # The production binary must refuse a non-root caller without touching /etc.
@@ -337,6 +819,8 @@ elif [ "$(id -u)" -ne 0 ]; then
         *) fail "production slopuser did not report the exact root check: $output" ;;
     esac
 else
+    # As root the production binary would edit the host's /etc: never run it here.
+    echo "slopuser-test: SKIP: production non-root check (running as root)"
     echo "slopuser-test: SKIP production non-root check (running as root)" >>"$log"
 fi
 
