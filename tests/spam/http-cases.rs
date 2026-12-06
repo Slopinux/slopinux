@@ -307,7 +307,7 @@ fn malformed_cases(c: &mut Checks) {
     const TE: &str = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
     let owned: Vec<(String, Vec<u8>, bool, P)> = Vec::from([
         ("17 hex digits".into(), format!("{}{}\r\n", TE, "1".repeat(17)).into_bytes(), false, P::BadChunkSize),
-        ("20-digit length".into(), format!("{}{}\r\n\r\n", CL, "1".repeat(20)).into_bytes(), false, P::BadContentLength),
+        ("length above 2^64".into(), format!("{}{}\r\n\r\n", CL, "9".repeat(20)).into_bytes(), false, P::BadContentLength),
     ]);
     let cases: &[(&str, &[u8], bool, P)] = &[
         ("no response", b"", true, P::NoResponse),
