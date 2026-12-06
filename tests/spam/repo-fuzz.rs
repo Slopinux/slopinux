@@ -454,6 +454,7 @@ impl World {
         let targets = Targets {
             header: self.header(&tg),
             packages: packages.to_vec(),
+            unread: Vec::new(),
         };
         let (targets, targets_ref) = self.file(targets, &tg);
         let snapshot = Snapshot {

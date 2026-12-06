@@ -269,6 +269,9 @@ pub enum Selection<'a> {
     Found(usize, Vec<&'a Target>),
     /// No repository lists the name.
     Absent,
+    /// The first repository that has the name lists it only in entries of a kind
+    /// this version does not read (`recipe`, unknown): `Error::TargetKind`.
+    Unsupported(usize),
     /// The repository at this position is unavailable for `Error`, and the policy
     /// says it may decide this name: no later repository may supply it.
     Unavailable(usize, Error),
@@ -277,9 +280,11 @@ pub enum Selection<'a> {
 /// Whether an unavailable repository blocks `name` for the repositories after it
 /// (owner decision, D-091): it blocks the names its last trusted targets listed for
 /// `architecture`, which are used only to learn the names, never to install from.
-/// Without last trusted targets its names are unknown, so it blocks every name.
+/// A name it listed only in a skipped entry (a kind this version does not read)
+/// counts too. Without last trusted targets its names are unknown (an assumption
+/// recorded in D-091), so it blocks every name.
 fn unavailable_blocks(last: Option<&Targets>, name: &str, architecture: &str) -> bool {
-    last.is_none_or(|targets| targets.lists(name, architecture))
+    last.is_none_or(|targets| targets.lists(name, architecture) || targets.lists_unread(name))
 }
 
 /// Decision 7 of D-091 with the owner's architecture rule: over the configured
@@ -297,6 +302,9 @@ pub fn select<'a>(repositories: &[Source<'a>], name: &str, architecture: &str) -
                 let found = targets.versions_for(name, architecture);
                 if !found.is_empty() {
                     return Selection::Found(i, found);
+                }
+                if targets.lists_unread(name) {
+                    return Selection::Unsupported(i);
                 }
             }
             Source::Unavailable { reason, last } => {

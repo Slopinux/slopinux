@@ -74,6 +74,7 @@ fn edit(text: &str, path: &[&str], value: Option<Json>) -> String {
                 let i: usize = first.parse().unwrap();
                 if rest.is_empty() {
                     match value {
+                        Some(v) if i == items.len() => items.push(v),
                         Some(v) => items[i] = v,
                         None => {
                             items.remove(i);
@@ -226,15 +227,37 @@ fn documents(c: &mut Checks, keys: &Keys) {
             (&["packages", "1"], Some(first), "with a duplicate name, version and architecture"),
         ],
     );
-    for (kind, expected, what) in [
-        (s("recipe"), Error::TargetKind, "the reserved recipe kind gives TargetKind"),
-        (s("binary"), Error::TargetKind, "an unknown kind gives TargetKind"),
-        (None, Error::Malformed(Role::Targets), "a missing kind is Malformed"),
-        (n("5"), Error::Malformed(Role::Targets), "a non-string kind is Malformed"),
+    for (kind, what) in [
+        (None, "a missing kind"),
+        (n("5"), "a non-string kind"),
+        (s(""), "an empty kind"),
+        (s("re cipe"), "a kind with a space"),
     ] {
         let changed = edit(&texts[3], &["packages", "1", "kind"], kind);
-        c.check(Targets::parse(&changed).err() == Some(expected), &format!("repo: targets entry with {}", what));
+        c.check(Targets::parse(&changed).err() == Some(Error::Malformed(Role::Targets)), &format!("repo: targets entry with {} is Malformed", what));
     }
+    // Owner decision (D-091): entries of a kind this version does not read are skipped.
+    let recipe = edit(&texts[3], &["packages", "1", "kind"], s("recipe"));
+    let parsed = Targets::parse(&recipe);
+    c.check(
+        parsed.as_ref().map(|t| (t.packages.len(), t.unread.len(), t.unread[0].kind.as_str(), t.unread[0].name.as_deref()))
+            == Ok((1, 1, "recipe", Some("fixture"))),
+        "repo: a recipe entry is skipped and the rest of the targets file is read",
+    );
+    c.check(
+        parsed.as_ref().map(|t| Targets::parse(&t.document().unwrap()).as_ref() == Ok(t)) == Ok(true),
+        "repo: a targets document with a skipped entry re-writes and parses back equal",
+    );
+    let unknown = edit(&texts[3], &["packages", "1"], Some(json::parse(b"{\"kind\":\"binary\",\"blob\":[1,2]}").unwrap()));
+    c.check(
+        Targets::parse(&unknown).map(|t| (t.packages.len(), t.unread.len(), t.unread[0].name.clone())) == Ok((1, 1, None)),
+        "repo: an unknown kind with unknown fields is skipped",
+    );
+    let wrong_name = edit(&recipe, &["packages", "1", "name"], s("-bad"));
+    c.check(
+        Targets::parse(&wrong_name).map(|t| t.unread[0].name.clone()) == Ok(None),
+        "repo: a skipped entry's invalid name is not recorded",
+    );
     c.check(texts[3].contains("\"kind\":\"package\""), "repo: binary package entries carry kind package");
     let url = edit(&texts[3], &["packages", "0", "url"], s("https://example.org/pkg/fixture-1.0.0.slpkg"));
     let parsed = Targets::parse(&url);
@@ -535,6 +558,21 @@ fn workflow(c: &mut Checks, keys: &Keys) {
     longer.push(b' ');
     bad.files.insert(path, longer);
     check(c, &bad, Error::Binding(Role::Snapshot), "a snapshot longer than its listing");
+    // A signed targets file with a recipe entry is accepted; its packages stay usable.
+    let mut with_recipe = repo.clone();
+    let mut doc = release.targets_doc();
+    doc.header.version = 2;
+    let text = edit(&doc.document().unwrap(), &["packages", "2"], Some(json::parse(b"{\"kind\":\"recipe\",\"name\":\"fixture\",\"steps\":[]}").unwrap()));
+    let doc = Targets::parse(&text).unwrap();
+    relist(&mut with_recipe, fx::sign(&doc, &[5]), 2);
+    let got = fx::updated(&state, &mut with_recipe, NOW);
+    c.check(
+        got.as_ref().map(|s| s.targets(NOW).map(|t| (t.packages.len(), t.unread.len()))) == Ok(Ok((2, 1))),
+        "repo: an update accepts targets with a skipped recipe entry",
+    );
+    let bytes = with_recipe.files[&repository::targets_path(2)].clone();
+    with_recipe.files.insert(repository::targets_path(2), fx::tamper(&bytes, Role::Targets, |d| d.replace("\"steps\":[]", "\"steps\":[1]")));
+    check(c, &with_recipe, Error::Binding(Role::Targets), "a tampered skipped entry");
     // Repeating the same metadata is not a rollback.
     let mut same = repo.clone();
     c.check(fx::updated(&updated, &mut same, NOW).is_ok(), "repo: an unchanged repository updates again");
@@ -1203,6 +1241,7 @@ fn packages(c: &mut Checks, keys: &Keys) {
     let empty = Targets {
         header: targets.header.clone(),
         packages: Vec::new(),
+        unread: Vec::new(),
     };
     use repository::{Selection, Source};
     let order = [Source::Verified(&empty), Source::Verified(&a), Source::Verified(&b)];
@@ -1286,6 +1325,25 @@ fn packages(c: &mut Checks, keys: &Keys) {
     c.check(
         matches!(repository::select(&order, "fixture", "x86_64"), Selection::Found(1, _)),
         "repo: an unavailable repository that listed the name only for another architecture does not block it",
+    );
+    // A name listed only in a skipped entry is an error, not a fall-through, and a
+    // skipped entry never shadows a package entry of the same name.
+    let text = targets.document().unwrap();
+    let mut recipe_only = Targets::parse(&edit(&text, &["packages", "1", "kind"], s("recipe"))).unwrap();
+    recipe_only.packages.clear();
+    let shadowed = Targets::parse(&edit(&text, &["packages", "2"], Some(json::parse(b"{\"kind\":\"recipe\",\"name\":\"fixture\"}").unwrap()))).unwrap();
+    c.check(
+        repository::select(&[Source::Verified(&recipe_only), Source::Verified(&b)], "fixture", "x86_64") == Selection::Unsupported(0),
+        "repo: a name listed only as a recipe gives Unsupported, not a later repository",
+    );
+    c.check(
+        versions(&repository::select(&[Source::Verified(&shadowed)], "fixture", "x86_64")).map(|v| v.1.len()) == Some(2),
+        "repo: a recipe entry does not shadow package entries of the same name",
+    );
+    c.check(
+        repository::select(&[Source::Unavailable { reason: Error::Clock, last: Some(&recipe_only) }, Source::Verified(&b)], "fixture", "x86_64")
+            == Selection::Unavailable(0, Error::Clock),
+        "repo: an unavailable repository that listed the name as a recipe blocks it",
     );
     let order = [Source::Verified(&a), down];
     c.check(matches!(repository::select(&order, "fixture", "x86_64"), Selection::Found(0, _)), "repo: an unavailable repository after the winner is not consulted");

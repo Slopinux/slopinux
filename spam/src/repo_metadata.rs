@@ -41,8 +41,8 @@ pub const KIND_PACKAGE: &str = "package";
 /// The architecture identifier of a package that runs on every architecture (the
 /// `.slpkg` rule that `install` applies).
 pub const ANY_ARCHITECTURE: &str = "any";
-/// Reserved for signed build recipes (owner decision for Stage 8 #11); refused with
-/// `Error::TargetKind` until that work item defines its fields.
+/// Reserved for signed build recipes (owner decision for Stage 8 #11); skipped like
+/// any kind this version does not read until that work item defines its fields.
 pub const KIND_RECIPE: &str = "recipe";
 
 /// An Ed25519 public key.
@@ -82,8 +82,8 @@ impl Role {
 pub enum Error {
     /// The file or its document is not valid for this role: syntax, fields, bounds.
     Malformed(Role),
-    /// A targets entry has a kind this version does not support: `recipe` is
-    /// reserved for signed build recipes (Stage 8 #11), any other kind is unknown.
+    /// The requested name is listed only in entries of a kind this version does
+    /// not read (`recipe`, reserved for Stage 8 #11, or unknown); they are skipped.
     TargetKind,
     /// Fewer distinct listed keys made valid signatures than the role's threshold.
     Signature(Role),
@@ -251,10 +251,23 @@ impl Target {
     }
 }
 
+/// A targets entry of a kind this version does not read (`recipe`, or unknown).
+/// Owner decision (D-091): it is skipped, so the file stays usable; it is kept only
+/// so that requesting its name is a defined error and the document re-writes whole.
+/// It is never installable and never shadows or changes a `package` entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unread {
+    pub kind: String,
+    /// Its `name` member, when that is a string valid under the package-name rule.
+    pub name: Option<String>,
+    value: Json,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Targets {
     pub header: Header,
     pub packages: Vec<Target>,
+    pub unread: Vec<Unread>,
 }
 
 impl Targets {
@@ -272,6 +285,11 @@ impl Targets {
 
     pub fn has(&self, name: &str) -> bool {
         self.packages.iter().any(|t| t.name == name)
+    }
+
+    /// Whether a skipped entry (a kind this version does not read) names `name`.
+    pub fn lists_unread(&self, name: &str) -> bool {
+        self.unread.iter().any(|u| u.name.as_deref() == Some(name))
     }
 
     /// Whether an entry for `name` is usable on `architecture`.
@@ -656,15 +674,28 @@ fn strings_json(items: &[String]) -> Json {
     Json::Array(items.iter().map(|s| Json::String(s.clone())).collect())
 }
 
-fn target(value: &Json, budget: &mut usize) -> Result<Target, Error> {
+/// One targets entry: a package, or an entry of a kind this version skips.
+enum Entry {
+    Package(Target),
+    Unread(Unread),
+}
+
+fn target(value: &Json, budget: &mut usize) -> Result<Entry, Error> {
     let role = Role::Targets;
     // The kind decides the remaining fields, so it is checked first.
     let kind = value
-        .get("kind")
+        .as_object()
+        .and_then(|m| m.get("kind"))
         .and_then(Json::as_str)
+        .filter(|k| valid_name(k))
         .ok_or(Error::Malformed(role))?;
     if kind != KIND_PACKAGE {
-        return Err(Error::TargetKind);
+        let name = value.get("name").and_then(Json::as_str).filter(|n| valid_name(n));
+        return Ok(Entry::Unread(Unread {
+            kind: kind.to_string(),
+            name: name.map(ToString::to_string),
+            value: value.clone(),
+        }));
     }
     let members = exact(value, &TARGET_FIELDS, role)?;
     let name = text(members, "name", role)?;
@@ -683,7 +714,7 @@ fn target(value: &Json, budget: &mut usize) -> Result<Target, Error> {
     if architecture.is_empty() || architecture.len() > 32 {
         return Err(Error::Malformed(role));
     }
-    Ok(Target {
+    Ok(Entry::Package(Target {
         name: name.to_string(),
         version: version.to_string(),
         architecture,
@@ -696,7 +727,7 @@ fn target(value: &Json, budget: &mut usize) -> Result<Target, Error> {
         optional: strings(members, "optional", valid_relation, budget)?,
         provides: strings(members, "provides", valid_relation, budget)?,
         conflicts: strings(members, "conflicts", valid_relation, budget)?,
-    })
+    }))
 }
 
 fn target_json(t: &Target) -> Json {
@@ -726,10 +757,14 @@ impl Document for Targets {
         let items = array(members, "packages", Role::Targets, MAX_PACKAGES)?;
         let mut budget = MAX_STRINGS;
         let mut packages = Vec::with_capacity(items.len());
+        let mut unread = Vec::new();
         // Two entries may share a name and version only for disjoint architectures.
         let mut seen: BTreeSet<(&str, &str, &str)> = BTreeSet::new();
         for item in items {
-            packages.push(target(item, &mut budget)?);
+            match target(item, &mut budget)? {
+                Entry::Package(t) => packages.push(t),
+                Entry::Unread(u) => unread.push(u),
+            }
         }
         for t in &packages {
             for arch in &t.architecture {
@@ -738,12 +773,13 @@ impl Document for Targets {
                 }
             }
         }
-        Ok(Targets { header, packages })
+        Ok(Targets { header, packages, unread })
     }
 
     fn to_json(&self) -> Json {
         let mut fields = header_fields(&self.header, Role::Targets);
-        fields.push(("packages", Json::Array(self.packages.iter().map(target_json).collect())));
+        let entries = self.packages.iter().map(target_json).chain(self.unread.iter().map(|u| u.value.clone()));
+        fields.push(("packages", Json::Array(entries.collect())));
         object(fields)
     }
 

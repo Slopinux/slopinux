@@ -160,6 +160,7 @@ impl Release {
         Targets {
             header: header(self.targets, self.issued, self.expires[2]),
             packages: self.packages.clone(),
+            unread: Vec::new(),
         }
     }
 
