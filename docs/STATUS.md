@@ -219,10 +219,11 @@ this branch's `login` and setuid `passwd` (Mac TCG, 2026-12-06): `make console-i
 PASS (4 cases), then `make run-test-login-ubsan TIMEOUT=300` PASS, 46 checks, booted
 `login-ubsan-initramfs.cpio`, no UBSan trap, whole run 78.3 s, PBKDF2 steps 5.24-7.29 s
 (the 7.29 s includes `passwd`'s 2 s wrong-password delay); against #101's raised
-deadlines of 660 s and 70 s these give 330 s and 30 s by D-081's rule. No x86_64 TCG run
-of this branch's UBSan `passwd` exists yet: scaled like #101's slowest x86_64 TCG UBSan
-step (17.2 s), its wrong-old-password step would take about 19.2 s, which would need
-80 s by the rule; the first such run decides (TESTING.md). Not covered by that image:
+deadlines of 660 s and 70 s these give 330 s and 30 s by D-081's rule. The x86_64 TCG
+run of this branch (manual run 47654474178 on the fork, head `b9dc8db`, TESTING.md set
+H): UBSan console login PASS, 46 checks, wrong-old-password step 15.82 s (→ 65 s ≤ 70 s),
+whole run 158.58 s (→ 660 s); `run-test-userdb-recovery` PASS, 86 checks, boots
+43.74/15.02/15.51/16.11/4.86 s, steps 2.80-5.01 s; every deadline holds. Not covered by that image:
 `slopuser`'s intent-record writer (UBSan-tested on the host by `slopuser-test-ubsan`, and
 in QEMU only through the UBSan two-boot image's `slopuser add`/`passwd`).
 `make check` FAILED at `passwd-test-run`: CI's test user had no supplementary group, so
@@ -232,7 +233,18 @@ passed, including `libc-test` in all four builds, `analyze`, `slopuser-test`,
 `slopuser-test-ubsan` and `slopuser-auth-test`; the targets after it
 (`passwd-test-ubsan-run` through `elf-audit-test`) did not run on x86_64. The fix
 gives CI's test user a supplementary group and makes `make check-env` fail early for a
-user without one (D-083); its CI run is still to come.
+user without one (D-083); the pull-request CI of `b9dc8db` (run 47654188018) passed both
+jobs, so the whole of `make check`, including `passwd-test-ubsan-run` through
+`elf-audit-test`, has run on x86_64 for this branch.
+As root (CI's `make check (root)` job of D-087; test VM, merged tree `eaea4a7`,
+2026-12-06): `check-env` reports "test user groups root (passwd-test may use any gid)";
+`slopuser-test` and `slopuser-test-ubsan` PASS (SKIP: the read-only database and the
+production non-root check), `passwd-test` and `passwd-test-ubsan` PASS (SKIP: the
+production setuid refusal and the unreadable shadow file; the ownership check runs,
+with gid 1), `slopuser-auth-test` PASS, `libc-test.sh` default and UBSan builds PASS in
+all four runs (only the two debug-allocator builds hit the 60 s limit, 24 problems, as
+before). As a non-root user created like CI's (`useradd -m -U -G slopextra`):
+`passwd-test` and `slopuser-test` PASS. No check needed a change for root.
 **Builds:** `make check` PASS 2026-12-05 (environment, slophello, the libc test suite with
 the default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes now scanning every `*-ubsan` binary,

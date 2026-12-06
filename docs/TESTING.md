@@ -692,7 +692,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   0.8-1.0 s against 40 s, whole run 23.2 s against 540 s; the two-boot UBSan steps 0.8
   s, its boots 5.2 and 10.4 s; every other suite as in set C (largest share 11 %,
   `run-test-slopsh` 13.4 of 120 s).
-- Deadlines, by the rule over every recorded TCG run, sets A, B, D, E and F
+- Measurements H, x86_64 **TCG**, manual CI run 47654474178 on the fork
+  `diffiii/slopinux` (`workflow_dispatch`, `qemu_accel=tcg`, head `b9dc8db` of the
+  account-database branch), 2026-12-06: both jobs passed with the deadlines committed
+  there (UBSan step 40 s, UBSan console-login run 540 s); 65 `qemu-timing:` lines, all
+  `accel=tcg`. `run-test-userdb-recovery` (first x86_64 TCG run): PASS, 86 checks;
+  boots 43.74, 15.02, 15.51, 16.11 and 4.86 s against 210 s; successful login 2.80 s
+  against 25 s; refused logins 2.80 s (getty, without the delay) and 4.81-5.01 s (from
+  the shell, with it) against 30 s. `run-test-login-ubsan` with the account-database
+  `login`/`passwd`: PASS, 46 checks; PBKDF2 steps 13.62-14.02 s and 15.82 s for the
+  wrong old password (with the 2 s delay) against 40 s; whole run 158.58 s against
+  540 s.
+- Deadlines, by the rule over every recorded TCG run, sets A, B, D, E, F and H
   (governing measurement → value; KVM sets C and G do not count):
   - 60 s, the Makefile's default `TIMEOUT`: `run-test`, both libc suites,
     `-slopinit-nolog`, `run-test-rust`, `run-test-spam-unit`, both slopnet suites and
@@ -722,24 +733,18 @@ never end up in a runtime image, and the ELF audit enforces that.
     (F's boot-4 share) = 118 s → 480 (F 18.5 s → 90). Holds; the earlier 360 s came
     from A's even split (88 s a boot).
   - Per boot, `run-test-userdb-recovery` (five boots of the normal Stage 6 root image,
-    no UBSan binaries; per-boot times exist only from the Mac, set A): slowest boot A
-    46.3 s (boot 1 with six PBKDF2 logins; 43.6-45.9 s in the two runs of 2026-12-06,
-    whose other boots took 8.9-21.9 s) → 210. Its step deadlines: 25 s for a successful
-    login (A 2.4 s in this suite, 6.1 s in the console suites), 30 s for a refused one
-    (A 6.6 s, for a refusal timed up to `login`'s exit and so including its 2 s delay,
-    see set A) → 30. They hold, but **no x86_64 TCG measurement of this suite exists
-    yet** (it was not on the branches of sets B, D and F); set F shows x86_64 TCG
-    runners can be slower than the Mac for some code. A manual `qemu_accel=tcg` run of
-    the account-database branch is to supply it.
+    no UBSan binaries): slowest boot A 46.3 s on the Mac (boot 1 with six PBKDF2
+    logins; 43.6-45.9 s in the two runs of 2026-12-06) and H 43.7 s on x86_64 → 210.
+    Holds. Its step deadlines: 25 s for a successful login (this suite: A 2.4 s, H
+    2.8 s; the normal-image login step of the console suites, A 6.1 s, sets the shared
+    25 s), 30 s for a refused one (A 6.6 s, H 5.0 s, for a refusal timed up to `login`'s
+    exit and so including its 2 s delay, see set A) → 30. Hold.
   - Account-database branch, UBSan console login: its `passwd` waits 2 s after a wrong
     old password before printing `authentication failure`, and the suite times that
-    step to that line, so the step is about 2 s longer than #101's. Measured on the Mac
-    (set E): 7.29 s → 30, within 70 s. No x86_64 TCG run of that version exists; if the
-    step scaled like F's slowest UBSan step (17.2 s) plus the unscaled 2 s, about
-    19.2 s, the rule would need 80 s. 70 s holds on every measurement so far; a first
-    x86_64 TCG run of this branch with the step above 17.5 s raises the UBSan step
-    deadline to 4x that, rounded up to 5 s. The whole run (E 78.3 s) adds about 2 s to
-    #101's runs; F's 160.6 s plus 2 s would still give 660 s (4 x 162.6 = 650.4).
+    step to that line, so the step is about 2 s longer than #101's. Slowest: H's
+    15.82 s on x86_64 (E 7.29 s on the Mac) → 4 x 15.82 = 63.3 → 65, within 70 s. The
+    whole run: H 158.6 s → 660 (4 x 158.6 = 634.3, rounded up to 30 s), equal to the
+    deadline. Both hold.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -755,8 +760,8 @@ container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIE
 
 | Job | Runs | As | Artifact |
 |---|---|---|---|
-| `make check` | `make -j all`, then `make check` | ordinary user `slop` | `check-reports` |
-| `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` | `run-tests-reports` |
+| `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
+| `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
 | `make check (root)` | `make -j all`, then `make check` | root, Docker's default capabilities | `check-root-reports` |
 
 The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The
