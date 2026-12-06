@@ -379,6 +379,8 @@ D-048–D-058). Criterion 8 now includes the UBSan trap builds of `libc-test`,
 `slopcrypto`, `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`, `login`,
 Slopsh and `sloplogd` (D-056); they are audited, run by the host suites and exercised by
 `run-test-slopinit-ubsan`, `run-test-login-ubsan` and `run-test-stage6-system-ubsan`.
+(Correction 2026-12-06: until then `run-test-login-ubsan` booted the normal login
+image; see D-056.)
 The D-057 "independent review: POSITIVE" update is unattributed and does not count;
 D-059 records an attributed partial review (one defect found and fixed). A full
 independent review is a D-048 condition for calling `passwd` production-ready, not a

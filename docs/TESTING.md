@@ -129,6 +129,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   and never otherwise, and a usable device whose probe fails must give `-accel tcg`
   with QEMU's error in the report and run-mode line, or a refusal under
   `QEMU_ACCEL=kvm`.
+- `make console-image-test` (part of `make check`, no boot) — runs `run-test-login`,
+  `run-test-login-ubsan` and `run-test-slopsh` through their real make targets and
+  harnesses with a fake `qemu-system-x86_64` that records its arguments: QEMU must get
+  each suite's own image as `-initrd` (the UBSan login suite the UBSan image, which
+  must differ from the normal one), and each report must record that image as booted
+  and pass the harness's own booted-image check. Added after the PR #101 review found
+  that `run-test-login-ubsan` had always booted the normal image; it fails against the
+  previous wiring (D-081).
 - `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
   QEMU report records the kernel path and the version read from its header.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
@@ -326,7 +334,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   multiline input, a redirected pipeline, a sorted glob, a function with an
   expanding here-document, Ctrl-C at the prompt and during `cat`, an INT trap,
   background jobs with `jobs` and `fg`, Ctrl-Z and `fg`, and `slopctl status`.
-  `slopctl poweroff` must end the VM cleanly without a kernel panic (D-043).
+  `slopctl poweroff` must end the VM cleanly without a kernel panic (D-043). The first
+  check is that QEMU got the requested image (from run-qemu.sh's `run: booting` line);
+  the report records the requested and the booted image.
 - `make run-test-slopnet` — boots the slopinit image with slopnet, a virtio card on
   QEMU user networking and a static configuration
   (`scripts/tests/slopnet-qemu-test.py`). The host side runs a TCP server and the
@@ -355,16 +365,20 @@ never end up in a runtime image, and the ELF audit enforces that.
   the fixtures and the one `passwd` just wrote, carries `$pbkdf2-sha256$600000$`; the
   shipped count, D-045), the `login` failure records in `sloplog`, and a clean poweroff
   (D-048). The report records the accelerator, the deadlines and the time of each
-  PBKDF2 step (D-081).
+  PBKDF2 step (D-081), and the requested and booted image; the first check is that
+  they are the same file (40 checks).
 - `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
   rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
   `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
   power off and show no kernel panic or UBSan trap (D-056).
 - `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
-  `sloplogd-ubsan`; all 39 login/passwd checks must pass. The UBSan PBKDF2 steps are
-  slower, so both UBSan console suites get 40 s per PBKDF2 step instead of 25 s (see
-  "QEMU accelerator and deadlines").
+  `sloplogd-ubsan`, booted through its own target `make run-login-ubsan`
+  (`RUN_TARGET`); all 40 login/passwd checks must pass, including that QEMU got the
+  UBSan image. Both UBSan console suites get 40 s per PBKDF2 step instead of 25 s (see
+  "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
+  run-login`, whose recipe sets the normal image itself, so it booted the normal login
+  image (found by the PR #101 review; D-056 correction).
 - `make run-test-stage6-system-ubsan` (part of `run-tests`) — the two-boot ext4 root
   rebuilt with the UBSan binaries; the same 36 checks must pass across both boots
   (D-056).
@@ -474,8 +488,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-slopinit-nolog` 13, `run-test-rust` 9, `run-test-spam-unit` 10,
   `run-test-stage6-disk` 20 (two boots), `run-test-slopinit` 28, `-reboot` 29,
   `-sigterm` 27, `-sigint` 25, `-ubsan` 27, `run-test-slopsh` 25, `run-test-login` 84,
-  `run-test-login-ubsan` 128, `run-test-stage6-system` 66 and `-ubsan` 73 (two boots),
+  `run-test-login-ubsan` 128 (the normal login image, see below), `run-test-stage6-system`
+  66 and `-ubsan` 73 (two boots),
   `run-test-stage6-crash` 351 for four boots on a busy machine (71-77 when idle).
+  Correction (2026-12-06, PR #101 review): until then `run-test-login-ubsan` booted the
+  normal login image. Its 128 s is the normal image under the UBSan suite's step
+  deadlines on a busier machine, and the "UBSan" step ranges above mix that suite
+  (normal image) with the UBSan two-boot suite (real UBSan binaries); which run gave
+  the 9.6 s maximum was not recorded. Set E has the first real numbers.
 - Measurements B, x86_64 TCG on GitHub's runners: the six `make run-tests` CI jobs
   before this change (QEMU had no `-accel` and ran under TCG, `TIMEOUT=120`): runs
   47584222800 and 47584160699 on `main`, 47581240349 (PR #91), 47593420448,
@@ -484,7 +504,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   log name (about ±1 s), minimum-maximum: `run-test` 2-5, `run-test-libc` 4-7,
   `-libc-ubsan` 4-7, `run-test-slopinit` 15-18, `-reboot` 14-18, `-sigterm` 15-18,
   `-sigint` 14-18, `-nolog` 3-5, `-ubsan` 16-21, `run-test-slopsh` 15-18,
-  `run-test-login` 40-61, `run-test-login-ubsan` 42-61, `run-test-slopnet` 7-9,
+  `run-test-login` 40-61, `run-test-login-ubsan` 42-61 (normal image),
+  `run-test-slopnet` 7-9,
   `-dhcp` 6-9, `run-test-stage6-disk` 5-10 (two boots), `run-test-rust` 3-4,
   `run-test-spam-unit` 3-5, `run-test-stage6-system` 29-46 and `-ubsan` 40-102 (two
   boots; the 102 s run came from the slowest runner of the six, which also took
@@ -504,14 +525,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   1/60, `run-test-libc` 1/60, `-libc-ubsan` 2/60, `run-test-slopinit` 12/120, `-reboot`
   13/120, `-sigterm` 12/120, `-sigint` 12/120, `-nolog` 1/60, `-ubsan` 12/120,
   `run-test-slopsh` 13.4/120 (whole run), `run-test-login` 19.4/360 (whole run),
-  `run-test-login-ubsan` 19.2/540 (whole run), `run-test-slopnet` 5/60, `-dhcp` 4/60,
+  `run-test-login-ubsan` 19.2/540 (whole run; normal image), `run-test-slopnet` 5/60,
+  `-dhcp` 4/60,
   `run-test-stage6-disk` 1 and 1/60 (per boot), `run-test-stage6-system` 4.8 and
   8.8/150 (boots 1 and 2), `-ubsan` 5.6 and 11.0/210, `run-test-stage6-crash` 2.9,
   3.6, 4.8 and 5.5/360 (boots 1-4), `run-test-rust` 1/60, `run-test-spam-unit` 1/60.
   The largest share of a deadline is 11 % (`run-test-slopsh`, 13.4 of 120 s). PBKDF2
   steps: 0.4-0.6 s against 25 s in the normal images (15 steps per run), 0.4-1.2 s
-  against 40 s in the UBSan images (10 steps per run: 0.4-0.6 s in the console login,
-  0.8-1.2 s in the two-boot suite). `run-qemu.sh` and the disk suite count whole
+  against 40 s in the 40 s-deadline suites (10 steps per run: 0.4-0.6 s in the
+  "UBSan" console login, which booted the normal image; 0.8-1.2 s in the two-boot
+  suite, the only real UBSan steps). `run-qemu.sh` and the disk suite count whole
   seconds, and the Python suites poll the console every 0.2 s, so short times are
   coarse. These are KVM times: they show CI's margin, but the rule is defined on TCG
   times (set D).
@@ -524,16 +547,25 @@ never end up in a runtime image, and the ELF audit enforces that.
   seconds: `run-test` 3/60, `run-test-libc` 4/60, `-libc-ubsan` 5/60,
   `run-test-slopinit` 15/120, `-reboot` 15/120, `-sigterm` 15/120, `-sigint` 14/120,
   `-nolog` 3/60, `-ubsan` 17/120, `run-test-slopsh` 15.6/120 (whole run),
-  `run-test-login` 44.4/360 (whole run), `run-test-login-ubsan` 44.4/540 (whole run),
+  `run-test-login` 44.4/360 (whole run), `run-test-login-ubsan` 44.4/540 (whole run;
+  normal image),
   `run-test-slopnet` 7/60, `-dhcp` 6/60, `run-test-stage6-disk` 3 and 3/60 (per boot),
   `run-test-stage6-system` 10.8 and 22.2/150 (boots 1 and 2), `-ubsan` 16.0 and
   29.8/210, `run-test-stage6-crash` 7.9, 8.6, 10.0 and 13.3/360 (boots 1-4; records
   kept 384, 1,952 and 5,312), `run-test-rust` 3/60, `run-test-spam-unit` 3/60. The
   largest share of a deadline is 15 % (two-boot boot 2, 22.2 of 150 s). PBKDF2 steps:
   1.6-3.2 s against 25 s in the normal images (15 steps: 3.2 s for every login, 1.6-1.8
-  s for the `passwd`/`slopuser passwd` steps), 1.6-5.2 s against 40 s in the UBSan
-  images (10 steps: 1.6-3.2 s in the console login, 5.2 s for each of the four in the
-  two-boot suite). The same resolution limits as in set C apply.
+  s for the `passwd`/`slopuser passwd` steps), 1.6-5.2 s against 40 s (10 steps:
+  1.6-3.2 s in the "UBSan" console login, which booted the normal image; 5.2 s for each
+  of the four real UBSan steps in the two-boot suite). The same resolution limits as in
+  set C apply.
+- Measurements E, the first run of the real UBSan console-login image, 2026-12-06:
+  `make run-test-login-ubsan TIMEOUT=300` after the fix (commit `4d2176f`), TCG on the
+  arm64 Mac of D-070 (dev container, another agent's QEMU VM running at the same time):
+  PASS, 40 checks, booted `login-ubsan-initramfs.cpio`, no UBSan trap or kernel panic
+  in the serial log. Whole run 75.8 s; PBKDF2 steps 5.25-5.68 s (failed logins 5.27
+  and 5.45, successful login 5.25, `passwd` 5.26, 5.28 and 5.68). Corrected KVM and
+  x86_64 TCG numbers for this suite come from the next CI runs.
 - Deadlines, by the rule over sets A, B and D (governing measurement → value):
   - 60 s, the Makefile's default `TIMEOUT`: `run-test`, both libc suites,
     `-slopinit-nolog`, `run-test-rust`, `run-test-spam-unit`, both slopnet suites and
@@ -541,12 +573,17 @@ never end up in a runtime image, and the ELF audit enforces that.
     both disk boots, 10 s a boot by D's equal split → 60. Holds.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (D alone: 17 s → 90). Holds.
-  - 360 s `run-test-login` (A 84 s → 360; D 44.4 s → 180) and 540 s
-    `run-test-login-ubsan` (A 128 s → 540; D 44.4 s → 180). Hold.
-  - Per PBKDF2 step, 25 s in normal images (A 6.1 s → 25; D 3.2 s → 15) and 40 s in
-    UBSan images (A 9.6 s → 40; D 5.2 s → 25). Hold; the Mac governs. This answers the
-    PR #90 review's question on the UBSan steps lowered from the unmeasured 60/90 s to
-    40 s: on x86_64 they take 1.6-5.2 s under TCG and 0.4-1.2 s under KVM.
+  - 360 s `run-test-login` (A 84 s → 360; D 44.4 s → 180). Holds.
+  - 540 s `run-test-login-ubsan`: it was set from A's 128 s, which turned out to be the
+    normal image; the only real measurement, E's 75.8 s, gives 330. 540 s holds; whether
+    it should come down waits for the corrected x86_64 numbers.
+  - Per PBKDF2 step, 25 s in normal images (A 6.1 s → 25; D 3.2 s → 15). Holds.
+  - Per PBKDF2 step, 40 s in UBSan images: A's 9.6 s maximum (→ 40) may come from the
+    normal image (see the set A correction); the real UBSan steps measured so far are
+    E's 5.25-5.68 s on the Mac (→ 25) and D's 5.2 s in the two-boot suite (→ 25). 40 s
+    holds; the PR #90 review's question about these steps is answered for the two-boot
+    suite (x86_64: 5.2 s under TCG, 0.8-1.2 s under KVM) and, for the console login,
+    only on the Mac so far.
   - Per boot, `run-test-stage6-system`: A 66 s for two boots x 67 % = 44.4 s → 180
     (B 46 s x 67 % → 150; D 22.2 s → 90). Now 180 s; the earlier 150 s came from A's
     even split (33 s a boot) and was too short by the rule.
