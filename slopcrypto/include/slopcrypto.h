@@ -196,6 +196,17 @@ int slop_p256_ecdh(unsigned char shared[SLOP_P256_SHARED_SIZE],
                    const unsigned char private_key[SLOP_P256_PRIVATE_KEY_SIZE],
                    const unsigned char peer_public_key[SLOP_P256_PUBLIC_KEY_SIZE]);
 
+/* ECDSA verification (FIPS 186-5 6.4.2) of `message` with an uncompressed public key.
+ * 0 if the signature is valid; EINVAL if the public key is malformed, has a
+ * coordinate >= p or is not on the curve; EBADMSG if r or s is outside [1, n - 1] or
+ * the signature does not match. */
+int slop_ecdsa_p256_sha256_verify(const unsigned char public_key[SLOP_P256_PUBLIC_KEY_SIZE],
+                                  const void *message, size_t length,
+                                  const unsigned char signature[SLOP_ECDSA_P256_SIGNATURE_SIZE]);
+int slop_ecdsa_p384_sha384_verify(const unsigned char public_key[SLOP_P384_PUBLIC_KEY_SIZE],
+                                  const void *message, size_t length,
+                                  const unsigned char signature[SLOP_ECDSA_P384_SIGNATURE_SIZE]);
+
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);
 
