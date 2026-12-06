@@ -95,6 +95,14 @@ pub fn uid() -> u32 {
     // SAFETY: geteuid takes no arguments.
     unsafe { ffi::geteuid() }
 }
+/// Whether the real and effective user and group ids are equal. spam is never
+/// setuid or setgid (D-093 decision 7); a copy made so by mistake must refuse
+/// to run instead of acting for another user with the caller's HOME, working
+/// directory and arguments.
+pub fn ids_match() -> bool {
+    // SAFETY: getuid, geteuid, getgid and getegid take no arguments.
+    unsafe { ffi::getuid() == ffi::geteuid() && ffi::getgid() == ffi::getegid() }
+}
 #[derive(Debug)]
 pub struct Fd(pub i32);
 impl Drop for Fd {

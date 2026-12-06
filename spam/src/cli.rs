@@ -559,6 +559,14 @@ fn code(e: &Error) -> &'static str {
     }
 }
 pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
+    // Before any argument or environment variable is looked at.
+    if !fs::ids_match() {
+        let _ = errln!(
+            "spam: refusing to run with different real and effective user or group ids; \
+             spam must never be setuid or setgid (it never gains privileges: run it as the user whose packages it manages, or as root for the system scope)"
+        );
+        return 1;
+    }
     let input: Vec<_> = args.take(129).collect();
     let json = input.iter().any(|a| *a == b"--json");
     let parsed = if input.len() > 128 {

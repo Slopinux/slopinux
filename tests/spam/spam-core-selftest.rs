@@ -420,6 +420,7 @@ fn test(c: &mut Checks) -> Result<()> {
         "user operations did not create system package state",
     );
     system(c)?;
+    setuid_copies(c)?;
     Ok(())
 }
 /// The active tree's link for bin/hello, read as root without following it.
@@ -585,6 +586,12 @@ fn system(c: &mut Checks) -> Result<()> {
         ("private.slpkg", "private", "1.0.0", tool(&hello, 0o700, 0o755)),
         ("privdir.slpkg", "privdir", "1.0.0", tool(&hello, 0o755, 0o750)),
         ("writable.slpkg", "writable", "1.0.0", tool(&hello, 0o775, 0o755)),
+        ("sys3.slpkg", "third", "1.0.0", {
+            let mut e = tool(&hello, 0o755, 0o755);
+            e.truncate(2);
+            e[1].path = "bin/third".into();
+            e
+        }),
         ("usertool.slpkg", "tool", "2.0.0", tool(&spam_binary, 0o755, 0o755)),
         ("needsother.slpkg", "needsother", "1.0.0", {
             let mut e = tool(&hello, 0o755, 0o755);
@@ -704,6 +711,37 @@ fn system(c: &mut Checks) -> Result<()> {
     c.check(mode_of("/home/guest/.local/bin/hello").is_none(), "the user's link is removed");
     c.check(run_hello()? == 0, "the system program is found again");
     c.check(snapshot_var()? == before, "nothing in /var/lib/spam changed during the user's operations");
+    Ok(())
+}
+/// Run a program as guest with a chosen HOME.
+fn guest_home(c: &mut Checks, program: &str, home: &str, args: &[&str], expected: i32, label: &str) {
+    let home = alloc::format!("HOME={}", home);
+    let got = spawn_with(Some(1000), program, args, &[home.as_str(), "PATH=/bin"], None);
+    let ok = matches!(got, Ok(s) if s == status(expected));
+    c.check(ok, label);
+    if !ok {
+        let _ = errln!("spam-core-selftest: status {:?}", got);
+    }
+}
+/// PR #110 review item 6: a setuid-root or setgid-root copy of spam refuses to
+/// run at all, so it can never act for another user.
+fn setuid_copies(c: &mut Checks) -> Result<()> {
+    let key = "/input/key.pub";
+    let input = fs::absolute("/input", false)?;
+    let binary = fs::read_external("/bin/spam", 8 * 1024 * 1024, false)?;
+    for (name, mode) in [("spam-setuid", 0o4755), ("spam-setgid", 0o2755)] {
+        input.write_new(name, &binary)?;
+        input.open(name, 0)?.mode(mode)?;
+    }
+    let before = snapshot_var()?;
+    for program in ["/input/spam-setuid", "/input/spam-setgid"] {
+        guest_home(c, program, "/home/guest", &["install", "/input/sys3.slpkg", "--key", key, "--system"], 1,
+            "a setuid or setgid copy of spam refuses a system install by a user");
+        guest_home(c, program, "/home/guest", &["list"], 1, "a setuid or setgid copy refuses every command");
+    }
+    c.check(snapshot_var()? == before, "the setuid and setgid copies changed nothing");
+    c.check(mode_of("/home/guest/.local/share/spam/profiles/default/current").is_some(), "guest state untouched");
+    guest_home(c, "/bin/spam", "/home/guest", &["--version"], 0, "the ordinary binary still runs");
     Ok(())
 }
 fn selftest(_args: sloplibc::args::Args) -> i32 {
