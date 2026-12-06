@@ -16,7 +16,10 @@ esac
 BIN=${PASSWD_TEST_BIN:-$BUILD/bin/passwd-test}
 AUTH=$BUILD/bin/slopuser-auth-test
 PROD=${PROD:-$BUILD/bin/passwd}
-ETC=$BUILD/test/passwd/etc
+# One scratch directory per test binary (passwd-test, passwd-test-ubsan), so make -j
+# can run both variants at once (#68).
+SCRATCH=$BUILD/test/$(basename "$BIN")
+ETC=$SCRATCH/etc
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -30,7 +33,7 @@ LOCKED='$pbkdf2-sha256$600000$202122232425262728292a2b2c2d2e2f$bd6fc9d79e5a9af59
 
 mkdir -p "$REPORTS" "$LOGS" || exit 1
 : >"$log"
-rm -rf "$BUILD/test/passwd" || exit 1
+rm -rf "$SCRATCH" || exit 1
 mkdir -p "$ETC/home/alice" "$ETC/home/locked" || exit 1
 
 fail() {
@@ -194,6 +197,27 @@ if [ "$(id -u)" -ne 0 ]; then
     chmod 0600 "$ETC/shadow"
 else
     skip "unreadable shadow file (root reads a mode-0000 file)"
+fi
+
+# A missing account is "does not exist", never an errno text such as "Success" or
+# "No such file or directory" (POSIX not-found leaves errno alone, D-075).
+reset_database
+if printf 'new\nnew\n' | "$BIN" --root "$ETC" --uid 0 --euid 0 ghost \
+        >"$SCRATCH/ghost.out" 2>&1; then
+    fail "passwd for a missing user was accepted"
+fi
+cat "$SCRATCH/ghost.out" >>"$log"
+if ! grep -q '^passwd: the user ghost does not exist$' "$SCRATCH/ghost.out"; then
+    fail "a missing user was not reported as not existing: $(cat "$SCRATCH/ghost.out")"
+fi
+if "$BIN" --root "$ETC" --uid 4242 --euid 0 </dev/null \
+        >"$SCRATCH/nouid.out" 2>&1; then
+    fail "passwd for a uid without an account was accepted"
+fi
+cat "$SCRATCH/nouid.out" >>"$log"
+if ! grep -q '^passwd: the account for uid 4242 does not exist$' \
+        "$SCRATCH/nouid.out"; then
+    fail "a uid without an account was not reported as such: $(cat "$SCRATCH/nouid.out")"
 fi
 
 # A malformed line anywhere fails the lookup closed.

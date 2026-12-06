@@ -37,8 +37,11 @@ int slop_write_all(int fd, const void *buf, size_t len)
                 continue;
             return -1;
         }
-        if (n == 0)
+        if (n == 0) {
+            /* No progress and no error from write(): report EIO, not a stale errno. */
+            errno = EIO;
             return -1;
+        }
         done += (size_t)n;
     }
     return 0;

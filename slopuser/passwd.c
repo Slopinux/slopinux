@@ -166,17 +166,39 @@ static int valid_name(const char *name)
     return 1;
 }
 
+/*
+ * Report a failed lookup. A lookup that finds nothing leaves errno alone (POSIX,
+ * D-075); the callers clear errno first, so 0 here means "no such entry" and
+ * anything else is a database that could not be read.
+ */
+static void lookup_failed(const char *what, int error)
+{
+    if (error == 0)
+        (void)fprintf(stderr, "%s: %s does not exist\n", program, what);
+    else
+        (void)fprintf(stderr, "%s: cannot look up %s: %s\n", program, what,
+                      strerror(error));
+}
+
+/* Copy the name of the account with `uid` to `out`. Returns -1 with errno 0 when no
+ * account has the uid, or with the lookup's errno. */
 static int target_name_for(uid_t uid, char *out, size_t size)
 {
 #ifdef SLOPPASSWD_TEST
     char passwd_path[4096];
     struct passwd *self;
 
-    if (make_path(passwd_path, sizeof passwd_path, "passwd") != 0)
+    if (make_path(passwd_path, sizeof passwd_path, "passwd") != 0) {
+        errno = ENAMETOOLONG;
         return -1;
+    }
+    errno = 0;
     self = slop_getpwuid_file(passwd_path, uid);
 #else
-    struct passwd *self = getpwuid(uid);
+    struct passwd *self;
+
+    errno = 0;
+    self = getpwuid(uid);
 #endif
     if (self == NULL)
         return -1;
@@ -192,6 +214,9 @@ static int read_shadow_hash(const char *shadow_path, const char *name,
                             char *hash, size_t size)
 {
     struct spwd *sp;
+    char what[AUTH_NAME_MAX + 32];
+
+    errno = 0;
 #ifdef SLOPPASSWD_TEST
     sp = slop_getspnam_file(shadow_path, name);
 #else
@@ -199,8 +224,10 @@ static int read_shadow_hash(const char *shadow_path, const char *name,
     sp = getspnam(name);
 #endif
     if (sp == NULL) {
-        (void)fprintf(stderr, "%s: cannot read the shadow entry for %s: %s\n",
-                      program, name, strerror(errno));
+        int error = errno;
+
+        (void)snprintf(what, sizeof what, "the shadow entry for %s", name);
+        lookup_failed(what, error);
         return -1;
     }
     if (snprintf(hash, size, "%s", sp->sp_pwdp) < 0 ||
@@ -366,8 +393,12 @@ int main(int argc, char **argv)
             return 2;
         }
     } else if (target_name_for(uid, names, sizeof names) != 0) {
-        (void)fprintf(stderr, "%s: cannot find the user for uid %lu: %s\n",
-                      program, (unsigned long)uid, strerror(errno));
+        int error = errno;
+        char what[64];
+
+        (void)snprintf(what, sizeof what, "the account for uid %lu",
+                       (unsigned long)uid);
+        lookup_failed(what, error);
         return 1;
     }
     if (!valid_name(names)) {
@@ -379,8 +410,12 @@ int main(int argc, char **argv)
         char self[AUTH_NAME_MAX + 1];
 
         if (target_name_for(uid, self, sizeof self) != 0) {
-            (void)fprintf(stderr, "%s: cannot find the user for uid %lu: %s\n",
-                          program, (unsigned long)uid, strerror(errno));
+            int error = errno;
+            char what[64];
+
+            (void)snprintf(what, sizeof what, "the account for uid %lu",
+                           (unsigned long)uid);
+            lookup_failed(what, error);
             return 1;
         }
         if (strcmp(self, names) != 0) {
@@ -409,14 +444,18 @@ int main(int argc, char **argv)
                       strerror(errno));
         return 1;
     }
+    errno = 0;
 #ifdef SLOPPASSWD_TEST
     entry = slop_getpwnam_file(passwd_path, names);
 #else
     entry = getpwnam(names);
 #endif
     if (entry == NULL) {
-        (void)fprintf(stderr, "%s: unknown user %s: %s\n", program, names,
-                      strerror(errno));
+        int error = errno;
+        char what[AUTH_NAME_MAX + 16];
+
+        (void)snprintf(what, sizeof what, "the user %s", names);
+        lookup_failed(what, error);
         goto done;
     }
     if (uid != 0 && entry->pw_uid != uid) {

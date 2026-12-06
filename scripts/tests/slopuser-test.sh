@@ -13,9 +13,12 @@ esac
 
 BIN=${SLOPUSER_TEST_BIN:-$BUILD/bin/slopuser-test}
 PROD=${PROD:-$BUILD/bin/slopuser}
-ETC=$BUILD/test/slopuser/etc
-SNAP=$BUILD/test/slopuser/snapshot
-LONG=$BUILD/test/slopuser/longlines
+# One scratch directory per test binary (slopuser-test, slopuser-test-ubsan), so
+# make -j can run both variants at once (#68).
+SCRATCH=$BUILD/test/$(basename "$BIN")
+ETC=$SCRATCH/etc
+SNAP=$SCRATCH/snapshot
+LONG=$SCRATCH/longlines
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -32,7 +35,7 @@ fail() {
     failures=$((failures + 1))
 }
 
-rm -rf "$BUILD/test/slopuser" || exit 1
+rm -rf "$SCRATCH" || exit 1
 mkdir -p "$ETC/home" || exit 1
 printf 'root:x:0:0:root:/root:/bin/sh\n' >"$ETC/passwd"
 printf 'root:x:0:\n' >"$ETC/group"
@@ -180,7 +183,7 @@ elif ! mv "$ETC/group.new" "$ETC/group"; then
 fi
 
 # A second writer waits for the flock instead of editing concurrently.
-LOCK_READY=$BUILD/test/slopuser/lock.ready
+LOCK_READY=$SCRATCH/lock.ready
 rm -f "$LOCK_READY"
 python3 - "$ETC/.slopuser.lock" "$LOCK_READY" <<'PY' &
 import fcntl

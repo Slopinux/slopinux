@@ -11,7 +11,8 @@ slop_u64 slop_now_ms(void);
 /* Wall-clock nanoseconds for journal timestamps. */
 slop_u64 slop_realtime_ns(void);
 
-/* Write the whole buffer, retrying short writes and EINTR. Returns 0 or -1. */
+/* Write the whole buffer, retrying short writes and EINTR. Returns 0, or -1 with
+ * errno set (EIO if write() made no progress). Also used by slopctl and sloplog. */
 int slop_write_all(int fd, const void *buf, size_t len);
 
 /* Parse unsigned decimal digits; returns 0 on success, -1 on empty/overflow. */
