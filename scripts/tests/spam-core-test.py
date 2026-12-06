@@ -286,8 +286,9 @@ try:
         calibration = run(*args, executable=fault)
         steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
         assert steps
+        assert len(steps) == {"install": 15, "remove": 10, "reason": 10}[label], (label, steps)
         if label == "install":
-            assert len(steps) == 15 and all(any(name in line for line in steps) for name in
+            assert all(any(name in line for line in steps) for name in
                 ["store-created", "store-extracted", "archive-written", "store-published", "aliases-written"])
         print(f"spam-core: testing {label}, {len(steps)} checkpoints", flush=True)
         for number in range(1, len(steps) + 1):
