@@ -238,15 +238,18 @@ static int write_all(int fd, const char *data, size_t length)
 #if defined(SLOPUSER_TEST) || defined(SLOPPASSWD_TEST)
 /*
  * Test builds only (D-083): SLOPUSER_TEST_KILL_AT=STEP sends this process SIGKILL,
- * and SLOPUSER_TEST_TERM_AT=STEP sends it SIGTERM, when an edit reaches STEP:
- * "staged:FILE" (the new FILE is written and fsynced under its temporary name) or
- * "renamed:FILE" (FILE was replaced and the directory fsynced). FILE is passwd, shadow,
- * group or .slopuser.intent. The crash tests stop an edit between any two steps.
+ * SLOPUSER_TEST_TERM_AT=STEP sends it SIGTERM and SLOPUSER_TEST_STOP_AT=STEP sends it
+ * SIGSTOP, when an edit reaches STEP: "staged:FILE" (the new FILE is written and
+ * fsynced under its temporary name) or "renamed:FILE" (FILE was replaced and the
+ * directory fsynced). FILE is passwd, shadow, group or .slopuser.intent. The crash
+ * tests stop an edit between any two steps; the stop shows what a caller who stops
+ * its own passwd while it holds the lock does to everyone else.
  */
 static void test_step(const char *step, const char *path)
 {
     const char *kill_at = getenv("SLOPUSER_TEST_KILL_AT");
     const char *term_at = getenv("SLOPUSER_TEST_TERM_AT");
+    const char *stop_at = getenv("SLOPUSER_TEST_STOP_AT");
     const char *base = strrchr(path, '/');
     char name[64];
     int length;
@@ -259,6 +262,8 @@ static void test_step(const char *step, const char *path)
         (void)kill(getpid(), SIGKILL);
     if (term_at != NULL && strcmp(term_at, name) == 0)
         (void)kill(getpid(), SIGTERM);
+    if (stop_at != NULL && strcmp(stop_at, name) == 0)
+        (void)kill(getpid(), SIGSTOP);
 }
 
 /*
