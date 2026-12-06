@@ -438,10 +438,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   or the same grep over a CI log shows the accelerator and every margin. No suite
   passes `-cpu`: QEMU's default x86_64 model is the
   same under both accelerators, and the images are built for the x86-64 baseline, so no
-  test depends on a CPU feature. Until a CI run of this change, the KVM branch has run
-  only against the fake QEMU of `run-qemu-test` and, for the probe's failure path, the
-  real QEMU in a container without KVM; no host used for it so far has KVM. CI runs
-  `make run-tests` with `QEMU_ACCEL=kvm`, so its first green run is the first real one.
+  test depends on a CPU feature. The KVM branch first ran for real in CI on
+  2026-12-06 (measurements C below): `check-env` printed `kvm (/dev/kvm is usable and
+  QEMU starts KVM)`, the first successful probe, and every boot of `make run-tests` ran
+  with `-accel kvm`.
 - Deadlines are failure detectors, so they are set from measurements, not guessed:
   **a deadline is 4x the slowest measured TCG time of what it bounds, rounded up**
   (to 30 s and at least 60 s for a whole run or boot, to 5 s for one PBKDF2 step).
@@ -457,8 +457,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   change), TCG on an arm64 Mac (QEMU 11.1.4 in an x86_64 container under Rosetta, a
   shared machine with another VM running). PBKDF2 steps, seconds from sending the
   password line to the result, range over two runs of each normal suite and three of
-  each UBSan suite (normal / UBSan): successful login 4.2-5.2 / 4.2-6.6; failed login,
-  including the fixed 2 s delay, 4.4-6.1 / 4.4-9.6; `passwd` wrong old password
+  each UBSan suite (normal / UBSan): successful login 4.2-5.2 / 4.2-6.6; failed login
+  (to the `Login incorrect` line, which `login` prints before its fixed 2 s delay, so
+  the delay is not included) 4.4-6.1 / 4.4-9.6; `passwd` wrong old password
   2.4-3.0 / 2.4-3.6; `passwd` old-password check 2.4-2.8 / 2.4-3.4; `passwd` new hash
   and write 3.2 / 3.0-4.0; `slopuser passwd` in the root image 2.6-3.0 / 5.2-5.8.
   Whole runs: `run-test` 11, `run-test-libc` 12, `run-test-libc-ubsan` 14,
@@ -484,6 +485,27 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-stage6-crash` was not on those branches. (Two Stage 8 PRs not on `main`
   took 71-73 s in `run-test-spam-unit`; that suite's 60 s deadline must be re-derived
   when they land.)
+- Measurements C, x86_64 **KVM** on GitHub's runners, 2026-12-06: the two CI runs of
+  this change, runs 47644461746 (head `6391f76`, tested as the merge `f50dc6f` into `main` `e8c8dc4`) and 47646208347 (head `e7b6584`, the same tree with signed-off commits, tested as the merge `00ee8db`). Both jobs passed in both runs (`make check` printed
+  `check: PASS`; `make run-tests` passed all twenty suites) with the deadlines exactly
+  as committed and no `TIMEOUT` override; all 53 `qemu-timing:` lines of each run say
+  `accel=kvm`. Jobs: `make check` 8 min 27 s and 8 min 18 s, `make run-tests` 4 min
+  30 s and 4 min 23 s. Largest duration of the two runs / deadline, in seconds: `run-test`
+  1/60, `run-test-libc` 1/60, `-libc-ubsan` 2/60, `run-test-slopinit` 12/120, `-reboot`
+  13/120, `-sigterm` 12/120, `-sigint` 12/120, `-nolog` 1/60, `-ubsan` 12/120,
+  `run-test-slopsh` 13.4/120 (whole run), `run-test-login` 19.4/360 (whole run),
+  `run-test-login-ubsan` 19.2/540 (whole run), `run-test-slopnet` 5/60, `-dhcp` 4/60,
+  `run-test-stage6-disk` 1 and 1/60 (per boot), `run-test-stage6-system` 4.8 and
+  8.8/150 (boots 1 and 2), `-ubsan` 5.6 and 11.0/210, `run-test-stage6-crash` 2.9,
+  3.6, 4.8 and 5.5/360 (boots 1-4), `run-test-rust` 1/60, `run-test-spam-unit` 1/60.
+  The largest share of a deadline is 11 % (`run-test-slopsh`, 13.4 of 120 s). PBKDF2
+  steps: 0.4-0.6 s against 25 s in the normal images (16 steps per run), 0.4-1.2 s
+  against 40 s in the UBSan images (10 steps per run: 0.4-0.6 s in the console login,
+  0.8-1.2 s in the two-boot suite). `run-qemu.sh` and the disk suite count whole
+  seconds, and the Python suites poll the console every 0.2 s, so short times are
+  coarse. These are KVM times: they show CI's margin, but the rule is defined on TCG
+  times, and no x86_64 TCG step time has been measured yet (a manual CI run with
+  `qemu_accel=tcg`, see "Continuous integration", produces them).
 - Deadlines (slowest of A and B → value): 60 s, the Makefile's default `TIMEOUT`, for
   `run-test`, both libc suites, `-slopinit-nolog`, `run-test-rust`,
   `run-test-spam-unit`, both slopnet suites (B: 9 s) and each `run-test-stage6-disk`
