@@ -38,6 +38,9 @@ pub const MAX_STRINGS: usize = 131_072;
 pub const MAX_URL: usize = 2048;
 /// The `kind` of a binary package entry, the only kind this version reads.
 pub const KIND_PACKAGE: &str = "package";
+/// The architecture identifier of a package that runs on every architecture (the
+/// `.slpkg` rule that `install` applies).
+pub const ANY_ARCHITECTURE: &str = "any";
 /// Reserved for signed build recipes (owner decision for Stage 8 #11); refused with
 /// `Error::TargetKind` until that work item defines its fields.
 pub const KIND_RECIPE: &str = "recipe";
@@ -234,6 +237,11 @@ pub enum Location<'a> {
 }
 
 impl Target {
+    /// Whether the entry can be installed on `architecture`: it lists it, or `any`.
+    pub fn usable_on(&self, architecture: &str) -> bool {
+        self.architecture.iter().any(|a| a == architecture || a == ANY_ARCHITECTURE)
+    }
+
     pub fn location(&self) -> Location<'_> {
         if self.url.starts_with("http://") || self.url.starts_with("https://") {
             Location::Url(&self.url)
@@ -264,6 +272,13 @@ impl Targets {
 
     pub fn has(&self, name: &str) -> bool {
         self.packages.iter().any(|t| t.name == name)
+    }
+
+    /// Every entry for `name` usable on `architecture`, newest version first.
+    pub fn versions_for(&self, name: &str, architecture: &str) -> Vec<&Target> {
+        let mut found = self.versions(name);
+        found.retain(|t| t.usable_on(architecture));
+        found
     }
 }
 

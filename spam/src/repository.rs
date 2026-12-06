@@ -280,17 +280,23 @@ fn unavailable_blocks(_last: Option<&Targets>, _name: &str) -> bool {
     true
 }
 
-/// Decision 7 of D-091: over the configured repositories in order, the first one
-/// whose verified targets contain any entry named `name` wins entirely. Returns its
-/// position and all its entries for `name`, newest first; later repositories are
-/// never consulted for that name, so versions are never mixed across repositories.
+/// Decision 7 of D-091 with the owner's architecture rule: over the configured
+/// repositories in order, the first one whose verified targets list `name` for
+/// `architecture` (an entry naming it or `any`) wins entirely. Returns its position
+/// and its entries for `name` usable on `architecture`, newest first; later
+/// repositories are never consulted for that name, so versions are never mixed
+/// across repositories. Only real package names count, not `provides`.
 /// An unavailable repository before the winner ends the selection with
 /// `Unavailable` when `unavailable_blocks` says so, instead of falling through.
-pub fn select<'a>(repositories: &[Source<'a>], name: &str) -> Selection<'a> {
+pub fn select<'a>(repositories: &[Source<'a>], name: &str, architecture: &str) -> Selection<'a> {
     for (i, source) in repositories.iter().enumerate() {
         match source {
-            Source::Verified(targets) if targets.has(name) => return Selection::Found(i, targets.versions(name)),
-            Source::Verified(_) => {}
+            Source::Verified(targets) => {
+                let found = targets.versions_for(name, architecture);
+                if !found.is_empty() {
+                    return Selection::Found(i, found);
+                }
+            }
             Source::Unavailable { reason, last } => {
                 if unavailable_blocks(*last, name) {
                     return Selection::Unavailable(i, *reason);

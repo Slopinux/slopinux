@@ -1206,26 +1206,72 @@ fn packages(c: &mut Checks, keys: &Keys) {
     };
     use repository::{Selection, Source};
     let order = [Source::Verified(&empty), Source::Verified(&a), Source::Verified(&b)];
-    let picked = repository::select(&order, "fixture");
+    let picked = repository::select(&order, "fixture", "x86_64");
     c.check(
         matches!(&picked, Selection::Found(1, v) if v.iter().map(|t| t.version.as_str()).collect::<Vec<_>>() == ["1.0.0"]),
         "repo: the first repository with the name wins and versions are not mixed",
     );
-    c.check(matches!(repository::select(&order, "world"), Selection::Found(2, _)), "repo: a name only a later repository has comes from it");
-    c.check(repository::select(&order, "absent") == Selection::Absent, "repo: an absent name selects no repository");
+    c.check(matches!(repository::select(&order, "world", "x86_64"), Selection::Found(2, _)), "repo: a name only a later repository has comes from it");
+    c.check(repository::select(&order, "absent", "x86_64") == Selection::Absent, "repo: an absent name selects no repository");
+    // Owner decision (D-091): a repository counts only if it lists the name for the
+    // architecture being installed for ("any" fits every architecture).
+    let only = |arch: &str, versions: &[&str]| {
+        let mut t = targets.clone();
+        t.packages.retain(|p| versions.contains(&p.version.as_str()));
+        for p in t.packages.iter_mut() {
+            p.architecture = vec![arch.to_string()];
+        }
+        t
+    };
+    let arm = only("aarch64", &["1.0.0", "1.2.3"]);
+    let old = only("x86_64", &["1.0.0"]);
+    let new = only("x86_64", &["1.2.3"]);
+    let any = only("any", &["1.0.0"]);
+    let mut both = only("aarch64", &["1.0.0"]);
+    both.packages[0].architecture.push("x86_64".to_string());
+    let versions = |sel: &Selection| match sel {
+        Selection::Found(i, v) => Some((*i, v.iter().map(|t| t.version.clone()).collect::<Vec<_>>())),
+        _ => None,
+    };
+    c.check(
+        versions(&repository::select(&[Source::Verified(&arm), Source::Verified(&new)], "fixture", "x86_64")) == Some((1, vec!["1.2.3".to_string()])),
+        "repo: a repository with the name only for another architecture is skipped",
+    );
+    c.check(
+        versions(&repository::select(&[Source::Verified(&both), Source::Verified(&new)], "fixture", "x86_64")) == Some((0, vec!["1.0.0".to_string()])),
+        "repo: a repository with the name for both architectures wins entirely over a newer later one",
+    );
+    c.check(
+        versions(&repository::select(&[Source::Verified(&old), Source::Verified(&new)], "fixture", "x86_64")) == Some((0, vec!["1.0.0".to_string()])),
+        "repo: the first repository usable on the architecture wins even with an older version",
+    );
+    c.check(
+        versions(&repository::select(&[Source::Verified(&arm), Source::Verified(&arm), Source::Verified(&any)], "fixture", "x86_64")) == Some((2, vec!["1.0.0".to_string()])),
+        "repo: repositories without the architecture are skipped and an any-architecture entry fits",
+    );
+    c.check(
+        repository::select(&[Source::Verified(&arm)], "fixture", "x86_64") == Selection::Absent,
+        "repo: a name listed for no usable architecture is absent",
+    );
+    let mut mixed = arm.clone();
+    mixed.packages.extend(new.packages.iter().cloned());
+    c.check(
+        versions(&repository::select(&[Source::Verified(&mixed)], "fixture", "x86_64")) == Some((0, vec!["1.2.3".to_string()])),
+        "repo: the winner returns only its entries usable on the architecture",
+    );
     // An unavailable earlier repository is never silently skipped.
     let down = Source::Unavailable { reason: Error::Expired(Role::Timestamp), last: None };
     let order = [Source::Verified(&empty), down, Source::Verified(&b)];
     c.check(
-        repository::select(&order, "fixture") == Selection::Unavailable(1, Error::Expired(Role::Timestamp)),
+        repository::select(&order, "fixture", "x86_64") == Selection::Unavailable(1, Error::Expired(Role::Timestamp)),
         "repo: an unavailable repository without last metadata blocks a name a later one has",
     );
     c.check(
-        repository::select(&order, "absent") == Selection::Unavailable(1, Error::Expired(Role::Timestamp)),
+        repository::select(&order, "absent", "x86_64") == Selection::Unavailable(1, Error::Expired(Role::Timestamp)),
         "repo: an unavailable repository without last metadata blocks an absent name",
     );
     let order = [Source::Verified(&a), down];
-    c.check(matches!(repository::select(&order, "fixture"), Selection::Found(0, _)), "repo: an unavailable repository after the winner is not consulted");
+    c.check(matches!(repository::select(&order, "fixture", "x86_64"), Selection::Found(0, _)), "repo: an unavailable repository after the winner is not consulted");
     // describe() reproduces the entry the fixture listed.
     let described = repository::describe(&archive, &entry.url, &entry.keys);
     c.check(described.as_ref() == Ok(&entry), "repo: describe builds the listed entry from the archive");
