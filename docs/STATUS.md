@@ -135,7 +135,8 @@ each suite has a deadline derived from measurements and prints `qemu-timing:` li
 requires KVM (`QEMU_ACCEL=kvm`) and no longer passes `TIMEOUT=120`. Verified locally
 on 2026-12-06 in the dev container of D-070 (arm64 Mac, TCG, no KVM): `make -j6 all`
 PASS; `make run-qemu-test` PASS (28 cases, the new probe cases fail against the
-previous `qemu-accel.sh`); the journaled root image built twice, byte-identical;
+previous `qemu-accel.sh`; also as root, the user of D-087's CI job, with the no-access
+case reported as a root SKIP); the journaled root image built twice, byte-identical;
 `make run-test-stage6-crash TIMEOUT=300` PASS (93 checks, about 70 s with make; that run's per-boot
 `qemu-timing:` lines for the killed boots were wrong, a variable name clash fixed
 afterwards). `make check` and the other QEMU suites were not run locally. **CI on

@@ -141,7 +141,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   probe (`-machine none -accel kvm`): it must run exactly once when KVM is a candidate
   and never otherwise, and a usable device whose probe fails must give `-accel tcg`
   with QEMU's error in the report and run-mode line, or a refusal under
-  `QEMU_ACCEL=kvm`.
+  `QEMU_ACCEL=kvm`. The case with a character device the user cannot read and write
+  is skipped where no such device exists, and always as root (`SKIP: … (running as
+  root)`), because root's access checks succeed on every device.
 - `make console-image-test` (part of `make check`, no boot) — runs `run-test-login`,
   `run-test-login-ubsan` and `run-test-slopsh` through their real make targets and
   harnesses with a fake `qemu-system-x86_64` that records its arguments: QEMU must get
