@@ -245,9 +245,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   line runs against the scripted DNS server (`tests/sloplibc/dnsserver.py`); `up -n`
   covers the shared parser's limits and diagnostics. The `resolv.conf` writer runs on
   a scratch file through `slopnet-parser-test write-resolv`: mode 0644 under umask
-  000, 022, 077 and 777, a stale or symlinked temporary file, error clean-up, and a
-  writer killed at its first write by a file-size limit of 0, whose temporary file
-  must already have mode 0644 (D-084).
+  000, 022, 077 and 777, a name without a directory, a stale or symlinked temporary
+  file, error clean-up, a writer killed at its first write by a file-size limit of 0,
+  whose temporary file must already have mode 0644 (D-084), and a directory sync that
+  fails after the rename (a mode 0300 directory; SKIP if the suite can read it): the
+  error is reported and the new file is in place (D-086).
 - `make hostcaps-test` (part of `make check`) — unit tests of
   `scripts/tests/hostcaps.py`, the guard for host cases that expect `EPERM` from the
   kernel (`slopnet-test`'s permission checks, `slopbox-test`'s `insmod` check). It
@@ -258,7 +260,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopnet-unit` (part of `make check`) — `slopnet-parser-test unit`, built with
   UBSan traps: hand-made netlink and DHCP messages, including malformed ones, and the
   DHCP client driven by a simulated clock and server through backoff, offer selection,
-  NAK, renewal, rebinding and expiry.
+  NAK, renewal, rebinding and expiry; and the directory the `resolv.conf` writer
+  syncs, derived from its path (no slash, `/`, too long for the buffer; D-086).
 - `make slopnet-fuzz` (part of `make check`) — the same binary feeds 12,000
   seed-generated inputs to each of the netlink and DHCP parsers (the DHCP ones also to
   the client): mutated valid messages, random bytes, odd-aligned buffers and oversize

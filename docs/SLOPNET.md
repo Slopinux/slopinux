@@ -171,9 +171,12 @@ file means no nameservers. `nameserver ADDR` (the first 3 are used) and `options
 and `attempts:N` (1–5, default 2) are read. `search`, `domain`, `sortlist` and other
 options are ignored. `slopnet up` and `slopnet dhcp` replace the file with their
 nameservers. They create `/etc/resolv.conf.slopnet` with mode 0644 whatever the
-umask, write it, `fsync` it and rename it into place, so a reader never sees a
-half-written file, the file is never writable by group or others, and a crash does
-not leave an empty one.
+umask, write it, `fsync` it, rename it into place and `fsync` `/etc`, so a reader
+never sees a half-written file, the file is never writable by group or others, a
+crash does not leave an empty one, and once the file is written without an error
+the rename is on disk too, so a crash right after does not bring back the old one
+(as far as the disk honours `fsync`). If only that last directory `fsync` fails,
+the error is reported although the new file is already in place (D-086).
 
 ### `/etc/hosts`
 
