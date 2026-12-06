@@ -295,22 +295,36 @@ never end up in a runtime image, and the ELF audit enforces that.
   `tests/slopcc/cases/*.c.in` through `slopcc -E` and its UBSan trap build
   `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
   tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
-  diagnostics with exit status 1 (`.err`), plus generated cases: usage errors (status
-  2), `-o`, phase 1-2 bytes (NUL, lone CR, CR LF, backslash-new-line at end of file),
-  every limit (16 MiB file, `#include` depth 64, `#if` depth 256, argument nesting 256,
-  expression depth 256, runaway expansion against the 256 MiB arena, 20 errors) and a
-  FIFO and a directory as include files. `slopcc-diff` preprocesses every C source of
-  sloplibc, slopbox, slopsh and slopcc (and of the other C components, with their
-  Makefile `-D` variants) with `$(CC) -E` and `slopcc -E` under the same options and
-  fails on the first difference in the token sequences (white space and line markers
-  ignored). `slopcc-fuzz` runs `slopcc-pp-fuzz` (UBSan traps, preprocessor
-  in-process): those sources unchanged must give no error, then 12,000 generated
-  inputs (token soup, runaway expansions, deep nesting, mutated sources) under an
-  8 MiB arena must not crash, exceed the arena or differ when run twice; a hang fails
-  by `timeout 600`. slopcc cannot run under Rosetta: on the arm64 Mac of D-070 these
-  run in the test VM. C files that are test data (cases, parser and code-generator
-  inputs) are named `NAME.c.in`, never `NAME.c`: `make analyze` compiles every `*.c` as
-  a program source, and `slopcc-test` fails on a `*.c` under `tests/slopcc/cases/`.
+  diagnostics with exit status 1 (`.err`), reads the output of every accepted case
+  back (its `-E` output preprocessed again must give the same tokens), and adds
+  generated cases: usage errors (status 2), `-o`, phase 1-2 bytes (NUL, lone CR, CR
+  LF, backslash-new-line and backslash at end of file), the limits (16 MiB file,
+  `#include` depth 64, 4096 `#include`s, `#if` depth 256, 256 macro parameters,
+  argument nesting 256, expression depth 256, runaway expansion against the 256 MiB
+  arena, 20 errors; the expansion limit is tested in `slopcc-fuzz`, and the
+  replacement-list overflow guard cannot be reached, SLOPCC.md §4) and a FIFO and a
+  directory as include files. SLOPCC.md §5 maps every paragraph of C17 6.10 to its
+  cases. `slopcc-diff` takes its runs from the real build: `make -n -B` (a dry run) of
+  every ELF-audit stamp gives the compile command of every C object of every audited
+  binary; each source is preprocessed by `$(CC) -E` with that command's options and
+  by `slopcc -E` with its `-I`/`-D`/`-U` options, and the token sequences must be
+  equal (white space and line markers ignored). It fails if a C source of a component
+  is compiled by no audited binary (four listed exceptions), or if there are fewer
+  runs than `MIN_RUNS`. `slopcc-fuzz` runs `slopcc-pp-fuzz` (UBSan traps, preprocessor
+  in-process): interface checks (nesting limit of the push functions, the expansion
+  limit with a 1 GiB arena), the sources unchanged without error, then 12,000
+  generated inputs (token soup, runaway expansions, deep nesting, mutated sources)
+  under an 8 MiB arena. For each input it checks that `pp_write_text()` fails exactly
+  when errors were reported, that every diagnostic is `FILE:LINE: error: ...` and
+  their number equals the error count, a 30 s per-input budget, that the `-E` output
+  reads back as the same tokens (all accepted token soup, every 4th accepted mutated
+  source), that every 97th input gives the same result again, and for every 40th
+  input that the real `slopcc` binary gives the same output, status and
+  diagnostics. A crash is a UBSan trap; a hang fails by `timeout 600`. slopcc cannot
+  run under Rosetta: on the arm64 Mac of D-070 these run in the test VM. C files that
+  are test data (cases, parser and code-generator inputs) are named `NAME.c.in`, never
+  `NAME.c`: `make analyze` compiles every `*.c` as a program source, and `slopcc-test`
+  fails on a `*.c` under `tests/slopcc/cases/`.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
