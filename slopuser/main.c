@@ -32,7 +32,9 @@ static void usage(void)
             "       slopuser groupadd NAME [GID]\n"
             "       slopuser groupdel NAME\n"
             "       slopuser check\n"
-            "       slopuser repair\n");
+            "       slopuser repair\n"
+            "exit status: 0 done, 1 failed, 2 usage error; 143 (SIGTERM) when a SIGTERM\n"
+            "arrived during a locked edit: the edit was completed before slopuser ended\n");
 }
 
 static void print_problem(void *context, const char *path, unsigned long line,

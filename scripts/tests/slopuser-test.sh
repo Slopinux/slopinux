@@ -760,6 +760,17 @@ if ! run groupdel crash; then
     fail "groupdel crash after the record-only repair"
 fi
 
+# The usage text explains status 143: a SIGTERM deferred during a locked edit ends the
+# process only after the change was made (D-083, review of PR #90).
+"$BIN" >"$WRITE_OUT" 2>&1
+status=$?
+cat "$WRITE_OUT" >>"$log"
+if [ "$status" -ne 2 ] ||
+        ! grep -qF '143 (SIGTERM) when a SIGTERM' "$WRITE_OUT" ||
+        ! grep -qF 'the edit was completed before slopuser ended' "$WRITE_OUT"; then
+    fail "the usage text does not explain exit status 143 (status $status): $(cat "$WRITE_OUT")"
+fi
+
 # A damaged intent record stops every edit until it is repaired by hand.
 printf 'slopuser-intent 1\npasswd ../../escape\n' >"$ETC/.slopuser.intent"
 chmod 0600 "$ETC/.slopuser.intent"
