@@ -444,6 +444,24 @@ never end up in a runtime image, and the ELF audit enforces that.
   image also tests recursive install, deps/rdeps/graph, removal refusal, retained
   dependency verification, and dry-run/real autoremove.
 
+- Stage 8 #7 (D-090) adds `versions-cases` to `spam-unit` (alias tables, the
+  default-version policy and pins, `NAME@SPEC`, record lookup) and format-3
+  database cases, including the defined refusal of formats 1 and 2. `spam-fuzz`
+  has three more 12,000-input families: `NAME@SPEC` arguments, alias selection
+  against a brute-force oracle with its own order key, and the multi-version
+  resolver against a subset-enumeration oracle; database inputs converted to an
+  old format must never be accepted. `spam-core-run` runs
+  `scripts/tests/spam-versions-test.py`: versions side by side, aliases on disk and
+  executed through alias paths, `use`/`current`/`versions`/`pin`/`unpin` with
+  success, usage-error and failure cases in human and JSON output, dry runs,
+  file-conflict refusal of a default switch, alias tampering, old databases and
+  fault matrices (error and SIGKILL) at all 15 checkpoints of installing a second
+  version and all 10 of `use`, `pin` and removing one of two versions. Every
+  earlier generation-publishing matrix gained the `aliases-written` checkpoint
+  (install 15, dependency install 25, autoremove/remove/reason 10). The core QEMU
+  image installs two versions of an original ELF as uid/gid 1000, runs both
+  through alias paths, switches with `use`, pins and removes both.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085) runs `make check` and `make run-tests` as two

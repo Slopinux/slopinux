@@ -3272,3 +3272,117 @@ one and mark the old one `Superseded by D-NNN`.
   The isolated version-check mutant failed 19 unit checks; disabling alternate
   provider expansion failed its dedicated regression (one check). No working
   source was changed by the mutation experiments. Logs are listed in STATUS.md.
+
+## D-090 — Several installed versions, automatic aliases, use and pin
+
+- **Date:** 2026-12-06. **Status:** the owner answered the item #7 questions on
+  2026-12-06 (owner-approved choices below); implemented for Stage 8 #7 on
+  `stage8-7-versions`. Validation is recorded in STATUS.md.
+- **Problem:** specification §5 requires several versions of one package side by
+  side, automatic aliases, `use`/`current`/`versions`/`pin`/`unpin` and
+  `install NAME@SERIES`. Items #5/#6 kept one active version per name: install
+  replaced it, the database keyed records by name and the resolver allowed one
+  version per name. Item #7 needs an explicit active-version model, an on-disk
+  alias view, dependency rules for several versions and a new database schema.
+- **Options the owner chose between:** whether an explicit install changes the
+  default or only `use` does; aliases as a per-profile symlink directory or a
+  restructured `store/NAME/VERSION/`; whether dependencies may use non-default
+  versions; what `pin` holds; how a bare `remove NAME` behaves with several
+  versions; whether pre-releases enter partial aliases; whether `install xyz@1`
+  works before repositories; whether a package may conflict with its own name's
+  versions; and whether the development database formats 1/2 stay readable.
+- **Owner decisions (approved 2026-12-06):**
+  1. A version the user explicitly installs becomes that name's default unless the
+     name is pinned. Versions installed only as dependencies never change an
+     existing default. The first installed version of a name is its default.
+  2. A per-generation `aliases/` directory holds only symlinks to whole version
+     roots, e.g. `STATE/current/aliases/xyz@1/bin/prog`. Only the default
+     version's files are merged into `tree/`; other versions stay installed
+     (records, audited store objects) and are reached through aliases.
+  3. The content-addressed `store/<archive SHA-256>/` objects of D-087 stay;
+     aliases provide the name/version view (no `store/xyz/1.2.3/` layout).
+  4. A requirement is satisfied by any installed matching version, default or
+     not. The resolver adds a second version instead of replacing an installed one.
+  5. `pin NAME@VERSION` selects that version and holds it: installs do not switch
+     the default, `use` to another version is refused, and `remove`/`autoremove`
+     of the pinned version are refused/skipped until `unpin`. `pin NAME` pins the
+     current default. `unpin NAME` only clears the hold.
+  6. `remove xyz` with several versions installed is refused as ambiguous; the
+     user writes `xyz@VERSION`. *Recommended default, the owner answered 6.a
+     without commenting on it:* when the default version is removed and others
+     remain, the newest remaining version (a release preferred over
+     pre-releases) becomes the default, and the plan says so.
+  7. `xyz@1` / `xyz@1.2` point at a pre-release only when that series has no
+     release version.
+  8. `spam install xyz@1` / `xyz@1.2` works now over the installed versions plus
+     `--with FILE` candidates, picking the newest match. Repository lookup joins
+     in #9; nothing else is searched.
+  9. A package may declare a conflict with other versions of its own name
+     (`conflicts = ['xyz@<2']` in xyz 2.0); such versions are never installed
+     together.
+  10. Nothing has been released, so database formats 1 and 2 need not stay
+      readable. Format 3 is the only one read and written; an old or unknown
+      format gives one explicit error, never a silent reinterpretation or an
+      automatic rewrite. This **supersedes D-089's "v1 stays readable"**: the old
+      read paths are removed and the tests that encoded v1/v2 readability were
+      changed deliberately to require the refusal.
+- **Assumptions shown to the owner without objection (treated as agreed):**
+  reason, protection and `with_optional` are tracked per installed version (per
+  record); a bare `NAME` in queries and marks means the default version; `deps`,
+  `rdeps` and `graph` always print `name@version` in human and JSON output (a
+  format change from #6); `list xyz` shows that name's versions with reason,
+  default and pin markers, and `versions xyz` adds the alias table (available
+  repository versions join in #9); a different archive with an already installed
+  name@version replaces that one record; the 256-package bound counts every
+  installed version.
+- **Implementation choices (agent, within the decisions above):**
+  - Database format 3: records unique and sorted by (name, Version order);
+    a `selections` array, sorted by name, holds exactly one
+    `{name, default, pinned}` per installed name, and `default` must be an
+    installed version. The format number is checked before the object shape.
+    `name@version` must fit one 255-byte path component (NAME_MAX); longer
+    identities are refused at parse and install time.
+  - Alias table (`spam/src/versions.rs`, pure): `name` -> the default's exact
+    entry; `name@V` -> `STATE/store/<digest>/root` for every installed V;
+    `name@M` and `name@M.m` for SemVer versions -> the exact entry of the newest
+    member of that series, a release preferred. Generic (non-SemVer) versions get
+    only their exact entry. An installed exact version whose text equals a series
+    key (generic `1` beside SemVer `1.2.3`) wins over the series, following §5.1
+    "fully qualified versions identify exact versions". Build metadata is not a
+    pre-release; equal-precedence versions order by text (D-067).
+  - `aliases/` is built, synced and published inside the generation directory
+    with the one `current` rename (new checkpoint `aliases-written`); `check`,
+    `verify` and every pre-mutation audit compare it exactly (mode 0700, owner,
+    no missing/extra entry, exact link text), like `tree/`.
+  - The default-version policy is one pure function, `versions::reselect`, used by
+    install, remove and autoremove; `use`/`pin`/`unpin` edit the selection and
+    validate the new merged tree (file conflicts and the merged link graph) before
+    anything is staged. Autoremove roots are explicit, protected and pinned records.
+  - Resolver: an identity is name plus exact version text; installed records are
+    fixed members of the selection; candidates are added by identity. Graph
+    reconstruction chooses, among versions of one name that satisfy a requirement,
+    the newest (after real names before virtual providers), independent of the
+    default; autoremove therefore removes an older dependency version once a newer
+    matching one serves the same requirement.
+  - Commands: `install FILE|NAME[@SPEC]` (an argument containing `/` or ending in
+    `.slpkg` is an archive; `--key` is required exactly when an archive is
+    supplied), `list [NAME]`, `versions NAME`, `current NAME`, `use NAME@SPEC`,
+    `pin NAME[@SPEC]`, `unpin NAME`; every NAME argument of the existing commands
+    also accepts `NAME@SPEC`. New error codes `ambiguous` and `pinned` (exit 1).
+    Plans add `default` (`from`/`to`), `pin` and `unpin` actions and a `default`
+    flag on install/replace entries.
+- **Why:** these follow the owner's answers. Symlink aliases keep D-087's single
+  commit point and audits; a per-name selection table makes the invariants
+  (one default per name, default installed) checkable at parse time; isolating the
+  policy and alias rules in pure functions lets them be tested exhaustively.
+- **Regression coverage:** unit cases for alias tables (specification example,
+  pre-releases, build metadata, gaps, single and generic versions, exact-over-series),
+  the default policy and pins, format-3 round trips, malformed selections, old
+  formats refused with the defined error, multi-version and self-conflict
+  resolution. Three new 12,000-input fuzz families: `NAME@SPEC`, alias selection
+  against a brute-force oracle with its own order key, and the multi-version
+  resolver against a subset-enumeration oracle; the database family now proves no
+  format-1/2 input is ever accepted. Real-CLI fixture tests and a fault matrix with
+  an error and a self-SIGKILL at all 15 checkpoints of installing a second version
+  and all 10 of `use`, `pin` and removing one of two versions; the QEMU selftest
+  runs two versions through alias paths as uid/gid 1000.
