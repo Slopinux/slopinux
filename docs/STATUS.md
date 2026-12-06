@@ -123,7 +123,7 @@ PASS (1,046 commands); its CLI is byte-identical to the clean reproducibility bu
 version per name/default user profile; no repository discovery or network fetch;
 build arrays are validated but build-environment resolution remains #11. Next #7.
 **Stage 8 #7 (D-090, 2026-12-06):** implemented on branch `stage8-7-versions`,
-based on #102 (`c9b29bc`). The owner answered the version questions on 2026-12-06
+[PR #106](https://github.com/Slopinux/slopinux/pull/106), based on #102 (`c9b29bc`); CI is pending. The owner answered the version questions on 2026-12-06
 (D-090). Several versions of one package are installed side by side; only each
 name's default is merged into `current/tree/`, and a per-generation
 `current/aliases/` directory of symlinks reaches every version (`xyz`, `xyz@1`,
@@ -976,7 +976,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 ## Next tasks (in priority order)
 
 1. Stage 8 — SPAM (D-064): item #7 is implemented (D-090) on `stage8-7-versions`,
-   based on #102; record its CI result. Next #8: user and system scopes and
+   PR #106, based on #102; record its CI result. Next #8: user and system scopes and
    independent profiles. Start with [SPAM-HANDOFF.md](SPAM-HANDOFF.md);
    SPAM.md/D-090 describe the version, alias and database-format-3 contracts.
    #98/#100 remain open, #100 CI green on `4855fbf`; merge #98 first, retarget

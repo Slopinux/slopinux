@@ -35,8 +35,8 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
   `codex/spam-dependencies`, based on #100 (`codex/spam-core`), ready for review.
   CI is pending. After #100 merges, retarget #102 to `main` before deleting
   its base branch. Keep the existing PR stack intact.
-- Item #7 is on branch `stage8-7-versions`, based on #102 (`codex/spam-dependencies`);
-  its PR is recorded in STATUS.md. After #102 merges, retarget it to `main` before
+- Item #7 is [PR #106](https://github.com/Slopinux/slopinux/pull/106), branch
+  `stage8-7-versions`, based on #102 (`codex/spam-dependencies`); CI is pending. After #102 merges, retarget it to `main` before
   deleting its base branch.
 - Check the current head rather than assuming these recorded SHAs remain the tips.
 
