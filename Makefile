@@ -355,10 +355,15 @@ SLOPCC_PP_FUZZ := $(BIN)/slopcc-pp-fuzz
 SLOPCC_PARSE_FUZZ_OBJS := $(OBJ)/ubsan/tests/slopcc/parse-fuzz.o \
                           $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_LIB_OBJS))
 SLOPCC_PARSE_FUZZ := $(BIN)/slopcc-parse-fuzz
+SLOPCC_SEMA_FUZZ_OBJS := $(OBJ)/ubsan/tests/slopcc/sema-fuzz.o \
+                         $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_LIB_OBJS))
+SLOPCC_SEMA_FUZZ := $(BIN)/slopcc-sema-fuzz
 SLOPCC_AUDITS := $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan \
-                 $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc-parse-fuzz
+                 $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc-parse-fuzz \
+                 $(BUILD)/.audit-slopcc-sema-fuzz
 SLOPCC_FUZZ_CASES := 12000
 SLOPCC_PARSE_FUZZ_CASES := 12000
+SLOPCC_SEMA_FUZZ_CASES := 12000
 # Real sources the fuzz test mutates, and the include path they need.
 SLOPCC_FUZZ_SOURCES := $(sort $(wildcard sloplibc/src/*.c slopbox/*.c slopsh/*.c slopcc/*.c))
 # Stage 6 criterion 8: UBSan trap builds of the remaining runtime components. Each
@@ -573,7 +578,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         rust-test rust-test-run rust-test-initramfs run-test-rust elf-audit-test \
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit \
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
-        slopcc-parse-fuzz slopcc-sema-test slopcc-sema
+        slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -1627,6 +1632,11 @@ $(SLOPCC_PARSE_FUZZ): $(SLOPCC_PARSE_FUZZ_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLI
 	@$(BUILD_STEP) $(LOGS)/link-slopcc-parse-fuzz.log \
 	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
 
+$(SLOPCC_SEMA_FUZZ): $(SLOPCC_SEMA_FUZZ_OBJS) $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-slopcc-sema-fuzz.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
 $(SLOPCC_AUDITS): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*.log $(PYTHON) scripts/elf-audit.py --map $<.map $<
 	@touch $@
@@ -2380,6 +2390,17 @@ slopcc-sema-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 slopcc-sema: $(BUILD)/.audit-slopcc
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/sema_sources.py
 
+# Generated probe programs: expression types, constant values and layouts against $(CC).
+slopcc-sema-diff: $(BUILD)/.audit-slopcc
+	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/sema_diff.py
+
+# Generated inputs through preprocessing, parsing, analysis and --dump-types (UBSan).
+slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
+	@mkdir -p $(BUILD)/test/slopcc/sema-fuzz
+	@timeout 900 $(SLOPCC_SEMA_FUZZ) $(SLOPCC_SEMA_FUZZ_CASES) \
+	    -w$(BUILD)/test/slopcc/sema-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
+	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
+
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz
 	@timeout 900 $(SLOPCC_PARSE_FUZZ) $(SLOPCC_PARSE_FUZZ_CASES) \
@@ -2440,7 +2461,7 @@ check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-r
        initramfs-test run-qemu-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
        elf-audit-test slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
-       slopcc-parse-fuzz slopcc-sema-test slopcc-sema
+       slopcc-parse-fuzz slopcc-sema-test slopcc-sema slopcc-sema-diff slopcc-sema-fuzz
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
@@ -2498,6 +2519,6 @@ clean:
          $(PASSWD_TEST_UBSAN_OBJS:.o=.d)
 
 -include $(SLOPCC_OBJS:.o=.d) $(SLOPCC_UBSAN_OBJS:.o=.d) $(SLOPCC_PP_FUZZ_OBJS:.o=.d) \
-         $(SLOPCC_PARSE_FUZZ_OBJS:.o=.d)
+         $(SLOPCC_PARSE_FUZZ_OBJS:.o=.d) $(SLOPCC_SEMA_FUZZ_OBJS:.o=.d)
 
 -include $(SLOPNET_OBJS:.o=.d)
