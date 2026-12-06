@@ -64,8 +64,19 @@ its `ratelimit-test` build), `spam-unit` 578 checks PASS, `passwd-test` PASS in 
 regular and UBSan builds, and `libc-test-run` PASS for the default and UBSan builds in
 all four runs each, while the two debug-allocator builds exceeded the script's 60 s
 per-run limit under emulation (exit 124), as #90 recorded for this setup.
-The full `make check` and `make run-tests` were not run locally: the x86_64
-verification is the pull request's CI run, to be recorded in a follow-up docs commit.
+The full `make check` and `make run-tests` were not run locally; they ran on x86_64 in
+CI for PR #103: run https://github.com/Slopinux/slopinux/actions/runs/47646766846,
+2026-12-06, head `5eeda85` (CI tested the merge commit `49f5d0b` of `5eeda85` into
+`main`'s `e8c8dc4`). Both jobs PASS. `make check` (job log 12:00:06Z to 12:09:15Z)
+printed `check: PASS`; for these issues: `slopinit-test` PASS (the script prints no
+count), `sloplog-test` and its UBSan run 56 checks each, each with its `ratelimit-test`
+build ("rate limiter unit suite passes"), `spam-unit` 578 checks, `passwd-test` PASS in
+both builds (no count printed), `libc-test` PASS in all four builds including both
+debug-allocator builds that timed out under emulation here, `analyze` PASS over 187 C
+sources and 6 Rust crates, and `repro-test` PASS (two clean builds byte-identical).
+`make run-tests` (job log 12:00:06Z to 12:06:50Z) ran with CI's `TIMEOUT=120` override:
+all nineteen QEMU suites PASS. This branch's QEMU scripts request no accelerator, so the
+`/dev/kvm` the runner reported ("KVM available") was not used.
 #61, #62, #70, #71 (account database) and #64, #65 (build and QEMU) are in separate
 pull requests; #81 stays open by the owner's decision.
 **CI (D-085):** `.github/workflows/ci.yml` runs `make check` and `make run-tests` on
