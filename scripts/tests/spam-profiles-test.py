@@ -104,10 +104,13 @@ def test(c):
         extra = ["--profile", profile] if profile else []
         return invoke([*args, *extra, "--root", root], status=status, add_root=False).stdout.decode()
 
+    # As uid 0 the HOME user state is root's own user scope (--user, D-093 J).
+    user = ["--user"] if ROOT else []
+
     def mine(*args, status=0, executable=None, environment=None, json_output=True):
         """Run in the HOME-based default user state (with ~/.local/bin)."""
         kw = {"executable": executable} if executable else {}
-        return invoke([*args, *(["--json"] if json_output else [])], status=status,
+        return invoke([*args, *user, *(["--json"] if json_output else [])], status=status,
                       environment=environment or henv, add_root=False, **kw)
 
     def mval(*args, **kw):
@@ -228,12 +231,10 @@ def test(c):
     r = invoke(["profile", "bogus", "--root", root], status=2, add_root=False)
     assert b"profile needs list, create NAME or remove NAME" in r.stderr
     # Every ordinary command accepts --profile NAME and --user as a normal user.
+    # --user is root's own user scope too (D-093 answer J).
+    assert val("list", "--user", profile="work") == []
     if ROOT:
-        e = error(at("list", "--user", status=1, profile="work"))
-        assert e["code"] == "permission" and "--user is not available to root" in e["message"], e
         assert val("profile", "list", "--system")[0]["name"] == "default"
-    else:
-        assert val("list", "--user", profile="work") == []
     assert val("check", profile="work")["ok"]
     if not ROOT:
         before = everything()
@@ -520,7 +521,7 @@ def test(c):
         def add_retry(old):
             if old:
                 mval("install", zeta, "--key", key)
-        matrix("install that adds a ~/.local/bin link", ["install", zeta, "--key", key],
+        matrix("install that adds a ~/.local/bin link", ["install", zeta, "--key", key, *user],
                link_state, [(False, tuple(sorted(links()))),
                             (True, tuple(sorted(set(links()) | {"zeta"})))],
                add_retry, 19, hstate, henv)
@@ -533,15 +534,10 @@ def test(c):
         def remove_retry(old):
             if old:
                 mval("remove", "zeta")
-        matrix("remove that deletes a ~/.local/bin link", ["remove", "zeta"], link_state,
+        matrix("remove that deletes a ~/.local/bin link", ["remove", "zeta", *user], link_state,
                [(True, tuple(sorted(links()))), (False, tuple(sorted(set(links()) - {"zeta"})))],
                remove_retry, 14, hstate, henv)
         assert "remove zeta" in repairs, repairs
 
 
-    if ROOT:
-        skip("~/.local/bin links and their fault matrices",
-             "they need the HOME user state, and root without a flag uses the system "
-             "scope while --user is refused for root (D-093 question J); QEMU covers them as uid 1000")
-    else:
-        home_state()
+    home_state()

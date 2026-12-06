@@ -420,6 +420,7 @@ fn test(c: &mut Checks) -> Result<()> {
         "user operations did not create system package state",
     );
     system(c)?;
+    root_user_scope(c)?;
     setuid_copies(c)?;
     Ok(())
 }
@@ -654,8 +655,6 @@ fn system(c: &mut Checks) -> Result<()> {
     ] {
         spam_as(c, None, &["install", file, "--key", key, "--system"], 1, label);
     }
-    spam_as(c, None, &["install", "/input/sys.slpkg", "--key", key, "--user"], 1,
-        "--user is refused for root (owner question pending)");
     c.check(snapshot_var()? == before, "refused system installs change nothing");
     spam_as(c, None, &["profile", "create", "tools"], 0, "root creates a named system profile");
     c.check(
@@ -713,6 +712,16 @@ fn system(c: &mut Checks) -> Result<()> {
     c.check(snapshot_var()? == before, "nothing in /var/lib/spam changed during the user's operations");
     Ok(())
 }
+/// Run spam as root with a chosen HOME.
+fn spam_root_home(c: &mut Checks, home: &str, args: &[&str], expected: i32, label: &str) {
+    let home = alloc::format!("HOME={}", home);
+    let got = spawn_with(None, "/bin/spam", args, &[home.as_str(), "PATH=/bin"], None);
+    let ok = matches!(got, Ok(s) if s == status(expected));
+    c.check(ok, label);
+    if !ok {
+        let _ = errln!("spam-core-selftest: status {:?}", got);
+    }
+}
 /// Run a program as guest with a chosen HOME.
 fn guest_home(c: &mut Checks, program: &str, home: &str, args: &[&str], expected: i32, label: &str) {
     let home = alloc::format!("HOME={}", home);
@@ -722,6 +731,29 @@ fn guest_home(c: &mut Checks, program: &str, home: &str, args: &[&str], expected
     if !ok {
         let _ = errln!("spam-core-selftest: status {:?}", got);
     }
+}
+/// D-093 answer J: --user as root is root's own user scope under root's HOME;
+/// it never touches /var/lib/spam.
+fn root_user_scope(c: &mut Checks) -> Result<()> {
+    let key = "/input/key.pub";
+    let roothome = fs::absolute("/roothome", true)?;
+    roothome.mode(0o700)?;
+    let before = snapshot_var()?;
+    spam_root_home(c, "/roothome", &["install", "/input/usertool.slpkg", "--key", key, "--user"], 0,
+        "root installs into its own user scope with --user");
+    c.check(
+        fs::Fd(ffi::AT_FDCWD).readlink("/roothome/.local/bin/hello").ok().as_deref()
+            == Some("/roothome/.local/share/spam/profiles/default/current/tree/bin/hello"),
+        "root's user-scope program is linked into root's ~/.local/bin",
+    );
+    c.check(mode_of("/roothome/.local/share/spam") == Some((0, 0o700)), "root's user state is private");
+    spam_root_home(c, "/roothome", &["list", "--user", "--json"], 0, "root lists its user scope");
+    spam_root_home(c, "/roothome", &["check", "--user"], 0, "root checks its user scope");
+    spam_root_home(c, "/roothome", &["remove", "tool", "--user"], 0, "root removes from its user scope");
+    c.check(mode_of("/roothome/.local/bin/hello").is_none(), "root's user link is removed");
+    spam_root_home(c, "/", &["list", "--user"], 1, "--user as root needs a HOME other than /");
+    c.check(snapshot_var()? == before, "root's user scope never touches /var/lib/spam");
+    Ok(())
 }
 /// PR #110 review item 6: a setuid-root or setgid-root copy of spam refuses to
 /// run at all, so it can never act for another user.

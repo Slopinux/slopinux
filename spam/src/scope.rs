@@ -41,8 +41,8 @@ pub enum Refusal {
 
 /// D-093 decision 7: root without a flag uses the system scope, an ordinary
 /// user their user scope; `--system` needs root and nothing escalates.
-/// `--user` as root is refused until the owner decides what it means (the most
-/// conservative choice; question in D-093). Keep this the only place deciding it.
+/// `--user` as root is root's own user scope under root's HOME (D-093 answer J).
+/// Keep this the only place deciding it.
 pub fn select(uid: u32, user: bool, system: bool) -> core::result::Result<Kind, Refusal> {
     match (user, system) {
         (true, true) => Err(Refusal::Usage("--user and --system cannot be combined")),
@@ -50,9 +50,6 @@ pub fn select(uid: u32, user: bool, system: bool) -> core::result::Result<Kind, 
             "--system requires root; spam never gains privileges itself (run it as root)",
         )),
         (false, true) => Ok(Kind::System),
-        (true, false) if uid == 0 => Err(Refusal::Refused(
-            "--user is not available to root yet; root uses the system scope (omit --user or pass --system)",
-        )),
         (true, false) => Ok(Kind::User),
         (false, false) if uid == 0 => Ok(Kind::System),
         (false, false) => Ok(Kind::User),

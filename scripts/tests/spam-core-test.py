@@ -37,8 +37,9 @@ checks = 0
 matrix = []
 # Stage 8 #8 (D-093): uid 0 without a scope flag means the system scope
 # (/var/lib/spam). A host suite must never touch it, also when CI runs it as
-# root: every invocation as uid 0 must name its own --root, and /var/lib/spam
-# is compared before and after the whole suite.
+# root: every invocation as uid 0 must name its own --root or use --user (root's
+# own user scope under the test HOME, D-093 answer J), and /var/lib/spam is
+# compared before and after the whole suite.
 ROOT = os.geteuid() == 0
 skipped = []
 system_state = Path("/var/lib/spam")
@@ -49,8 +50,8 @@ def invoke(args, *, executable=cli, status=0, environment=env, add_root=True, se
     command = [str(executable), *map(str, args)]
     if add_root:
         command += ["--root", str(state)]
-    if ROOT and "--root" not in command[1:] and not {"--help", "--version"} & set(command[1:]):
-        raise AssertionError(f"as uid 0 a host test must pass --root (would use /var/lib/spam): {command}")
+    if ROOT and not {"--root", "--user", "--help", "--version"} & set(command[1:]):
+        raise AssertionError(f"as uid 0 a host test must pass --root or --user (would use /var/lib/spam): {command}")
     result = subprocess.run(command, cwd=scratch, env=environment,
                             capture_output=True, timeout=30, preexec_fn=setup)
     checks += 1
@@ -155,8 +156,6 @@ def skip(what, why):
     print(f"spam-core: SKIP as uid 0: {what}: {why}", flush=True)
 
 
-ROOT_HOME = ("root without a scope flag uses the system scope (/var/lib/spam) and --user is "
-             "refused for root (D-093 question J); QEMU covers the user scope as uid 1000")
 system_before = metadata(system_state)
 try:
     payload = (build / "bin/slophello").read_bytes()
@@ -199,11 +198,10 @@ try:
     assert not state.exists()
     assert value("check")["ok"] and not state.exists()
     before = snapshot(scratch)
-    if ROOT:
-        skip("install into the default HOME state", ROOT_HOME)
-    else:
-        assert install(alpha, add_root=False)["changed"]  # Default user root is under test HOME.
-        assert (home / ".local/share/spam/profiles/default/current/tree/bin/alpha").exists()
+    # The default user state is under the test HOME (as uid 0: root's own user
+    # scope through --user, D-093 answer J).
+    assert value("install", alpha, "--key", key, *(["--user"] if ROOT else []), add_root=False)["changed"]
+    assert (home / ".local/share/spam/profiles/default/current/tree/bin/alpha").exists()
     # The explicit root remains independent of the default root.
     assert not state.exists()
     assert install(alpha, add_root=True)["changed"]

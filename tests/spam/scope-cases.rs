@@ -46,7 +46,7 @@ pub(super) fn run(c: &mut Checks) {
         (1000, true, false, Ok(Kind::User)),
         (0, false, true, Ok(Kind::System)),
         (1000, false, true, Err("refused")),
-        (0, true, false, Err("refused")),
+        (0, true, false, Ok(Kind::User)),
         (0, true, true, Err("usage")),
         (1000, true, true, Err("usage")),
         (1, false, false, Ok(Kind::User)),
