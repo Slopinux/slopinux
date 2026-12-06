@@ -30,8 +30,10 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
   only item #5. Both PRs are open and ready for review; neither is merged.
 - The owner merges protected `main`. Merge #98 first, then retarget #100 to `main`
   **before deleting its base branch**. Never rewrite pushed history; merge updates.
-- Item #6 is on `codex/spam-dependencies`, based on #100; no PR or CI result
-  for item #6 has been created in this session. Keep the existing PR stack intact.
+- Item #6 is [PR #102](https://github.com/Slopinux/slopinux/pull/102), branch
+  `codex/spam-dependencies`, based on #100 (`codex/spam-core`), ready for review.
+  CI is pending. After #100 merges, retarget #102 to `main` before deleting
+  its base branch. Keep the existing PR stack intact.
 - Check the current head rather than assuming these recorded SHAs remain the tips.
 
 ## PR #100 CI workspace fix (D-088)

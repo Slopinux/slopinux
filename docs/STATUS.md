@@ -91,7 +91,8 @@ The fixed-head CI run [47613751542](https://github.com/Slopinux/slopinux/actions
 on `4855fbf` passed both jobs; #100 is ready for review. The diagnostic run above
 is historical failure evidence. Check again if the PR head/base changes.
 **Stage 8 #6 (D-089, 2026-12-06):** implemented on `codex/spam-dependencies`,
-based on #100 (`4855fbf`); no new PR/CI result yet. The owner approved explicit
+[PR #102](https://github.com/Slopinux/slopinux/pull/102), based on #100 (`4855fbf`);
+CI is pending. The owner approved explicit
 `--with FILE.slpkg` candidates and `name@CONSTRAINT` metadata, versioned
 capabilities/conflicts, opt-in optional dependencies, and separate build requirements.
 The bounded resolver prefers installed candidates and backtracks over supplied
@@ -948,7 +949,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    [SPAM-HANDOFF.md](SPAM-HANDOFF.md); SPAM.md/D-089 describe candidate/metadata,
    graph and v1/v2 compatibility contracts. #98/#100 remain open, #100 CI green
    on `4855fbf`; merge #98 first, retarget #100 before deleting its base branch.
-   #6's branch is based on #100 and has no PR/CI result yet. #8 adds named/system
+   #6 is PR #102, based on #100; CI is pending. #8 adds named/system
    profiles and ~/.local/bin integration; #10 uses the merged resolver/TCP API
    with its own I/O limits. Agree #14's compiler scope before starting.
    #79–#82 remain non-blocking follow-ups.
