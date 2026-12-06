@@ -13,7 +13,7 @@
  * - ChaCha20, Poly1305 and AEAD_CHACHA20_POLY1305: RFC 8439 sections 2.1.1, 2.2.1,
  *   2.3.2, 2.4.2, 2.5.2, 2.6.2 and 2.8.2 and appendix A.1-A.5 (all of them, including
  *   the Poly1305 edge cases A.3 #5-#11). The RFC's hex dumps were converted to C
- *   strings mechanically; A.3 #5-#11 were typed in.
+ *   strings mechanically (gen/extract-rfc8439.py lists them); A.3 #5-#11 were typed in.
  * - AES-128: FIPS 197 appendix B (cipher example), appendix C.1 (AES-128 example
  *   vector) and key expansion words of appendix A.1; S-box values of section 5.1.1.
  * - AES-128-GCM: test cases 1-4 of the GCM specification (McGrew and Viega, "The
