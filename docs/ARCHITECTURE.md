@@ -384,7 +384,10 @@ and command symlinks in `/bin`; Stage 5 adds `slopsh` and the interactive
 `slopsh-initramfs.cpio` image; Stage 9 adds `slopnet` and the two network test images. `scripts/make-slopinit-initramfs.sh`
 assembles the test root filesystem; the device node `/dev/console` is written directly by
 `scripts/mkcpio.py`, so the build does not need root. `scripts/run-qemu.sh` boots an archive and writes
-`build/reports/qemu-test-*.txt`. `make check` runs the host suites (each writes a report),
+`build/reports/qemu-test-*.txt`. Every QEMU start, there and in the suites that start QEMU
+themselves, passes `-accel kvm` or `-accel tcg` as `scripts/qemu-accel.sh` chooses, and
+every suite prints `qemu-timing:` lines with the accelerator, each boot's duration and
+its deadline (D-081). `make check` runs the host suites (each writes a report),
 builds twice through `scripts/tests/repro-test.sh` with different `BUILD=` directories and
 compares every runtime/test binary, both Stage 6 disk images and all ten initramfs
 archives byte for byte (the console-login archive included). Stage 6 #5b adds `getty`,
