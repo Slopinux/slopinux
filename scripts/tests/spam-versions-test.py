@@ -132,8 +132,18 @@ def test(c):
     # Bare remove with several versions is ambiguous; NAME@VERSION removes one.
     result = refused("remove", "xyz", code="ambiguous")
     assert "xyz@VERSION" in json.loads(result.stderr)["error"]["message"]
+    # A series matching several installed versions is just as ambiguous for remove
+    # (owner answer B), also as a dry run; use/info still resolve it by alias.
+    for spec, listed in [("xyz@1", "(1.1.0, 1.2.3)"), ("xyz@2", "(2.0.0, 2.1.0-rc.1)")]:
+        for extra in [(), ("--dry-run",)]:
+            result = refused("remove", spec, *extra, code="ambiguous")
+            assert listed in json.loads(result.stderr)["error"]["message"], (spec, result.stderr)
+        before = snapshot(state)
+        text = invoke(["remove", spec], status=1).stderr.decode()
+        assert listed in text and snapshot(state) == before, text
+    assert value("info", "xyz@1")["version"] == "1.2.3"
     value("remove", "xyz@2.1.0-rc.1")
-    value("remove", "xyz@1.1")
+    value("remove", "xyz@1.1")  # a series matching exactly one version removes it
     assert installed() == ["1.2.3", "2.0.0"] and current() == "2.0.0"
 
     # pin selects and holds a version.
@@ -193,6 +203,17 @@ def test(c):
     before = snapshot(state)
     for args in [("use", "xyz@1.2.3"), ("pin", "xyz"), ("unpin", "xyz")]:
         assert value(*args, "--dry-run")["dry_run"] and snapshot(state) == before
+
+    # Exact beats series for remove too (owner answer E): an installed generic
+    # version `1` is removed by xyz@1; then the series 1.x is ambiguous again.
+    install(package("xyz", "1"))
+    install(x110)
+    assert sorted(installed()) == ["1", "1.1.0", "1.2.3"]
+    value("remove", "xyz@1")
+    assert sorted(installed()) == ["1.1.0", "1.2.3"]
+    refused("remove", "xyz@1", code="ambiguous")
+    value("remove", "xyz@1.2.3")  # an exact version removes it
+    assert installed() == ["1.1.0"]
 
     # install NAME@SPEC picks the newest match over installed and --with archives.
     reset()

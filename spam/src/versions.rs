@@ -96,10 +96,12 @@ pub fn select(versions: &[Version], spec: &str) -> Option<usize> {
     if let Some(i) = versions.iter().position(|v| v.as_str() == spec) {
         return Some(i);
     }
-    newest(
-        versions,
-        (0..versions.len()).filter(|&i| series(&versions[i]).is_some_and(|keys| keys.iter().any(|k| k == spec))),
-    )
+    newest(versions, members(versions, spec))
+}
+
+/// The versions in the SemVer series `spec` (`M` or `M.m`), pre-releases included.
+fn members<'a>(versions: &'a [Version], spec: &'a str) -> impl Iterator<Item = usize> + 'a {
+    (0..versions.len()).filter(move |&i| series(&versions[i]).is_some_and(|keys| keys.iter().any(|k| k == spec)))
 }
 
 /// Where an alias entry points.
@@ -147,12 +149,22 @@ pub fn installed(db: &Database, name: &str) -> Result<(Vec<usize>, Vec<Version>)
     Ok((indices, versions))
 }
 
-/// How a bare NAME is resolved: queries and marks mean the default version;
-/// remove requires it to be the only installed version (D-090 decision 6).
+/// How a bare NAME or a series is resolved: queries and marks mean the default
+/// version and the alias target of a series; remove requires the bare NAME or the
+/// series to match exactly one installed version (D-090 decision 6, answer B).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bare {
     Default,
     Unique,
+}
+
+fn ambiguous(spec: &Spec, versions: &[Version], matching: &[usize]) -> Error {
+    let list: Vec<&str> = matching.iter().map(|&i| versions[i].as_str()).collect();
+    let what = match &spec.version {
+        Some(_) => format!("several installed versions of {} match {}", spec.name, spec.text()),
+        None => format!("several versions of {} are installed", spec.name),
+    };
+    Error::Ambiguous(format!("{} ({}); name one as {}@VERSION", what, list.join(", "), spec.name))
 }
 
 /// The database record named by `spec`.
@@ -162,15 +174,18 @@ pub fn find(db: &Database, spec: &Spec, bare: Bare) -> Result<usize> {
         return Err(Error::Missing(spec.text()));
     }
     let pick = match &spec.version {
+        // An exact version wins over a series with the same text (answer E).
+        Some(v) if bare == Bare::Unique && !versions.iter().any(|x| x.as_str() == v) => {
+            let matching: Vec<usize> = members(&versions, v).collect();
+            if matching.len() > 1 {
+                return Err(ambiguous(spec, &versions, &matching));
+            }
+            matching.first().copied()
+        }
         Some(v) => select(&versions, v),
         None if bare == Bare::Unique && indices.len() > 1 => {
-            let list: Vec<&str> = versions.iter().map(Version::as_str).collect();
-            return Err(Error::Ambiguous(format!(
-                "several versions of {} are installed ({}); name one as {}@VERSION",
-                spec.name,
-                list.join(", "),
-                spec.name
-            )));
+            let all: Vec<usize> = (0..versions.len()).collect();
+            return Err(ambiguous(spec, &versions, &all));
         }
         None => db
             .selection(&spec.name)
