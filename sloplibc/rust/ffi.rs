@@ -19,6 +19,15 @@ pub const EIO: c_int = 5;
 pub const EBADF: c_int = 9;
 pub const ENOMEM: c_int = 12;
 
+// fcntl.h: x86_64 Linux values, kept identical to the C declarations.
+pub const O_WRONLY: c_int = 1;
+pub const O_CREAT: c_int = 0o100;
+pub const O_EXCL: c_int = 0o200;
+pub const O_DIRECTORY: c_int = 0o200000;
+pub const O_NOFOLLOW: c_int = 0o400000;
+pub const O_CLOEXEC: c_int = 0o2000000;
+pub const AT_FDCWD: c_int = -100;
+
 /// `sys/reboot.h`
 pub const SLOP_REBOOT_POWER_OFF: c_uint = 0x4321_fedc;
 
@@ -42,6 +51,29 @@ extern "C" {
     pub fn write(fd: c_int, buf: *const c_void, count: size_t) -> ssize_t;
     pub fn close(fd: c_int) -> c_int;
     pub fn getpid() -> pid_t;
+
+    // fcntl.h, sys/stat.h, unistd.h
+    pub fn openat(dirfd: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
+    pub fn mkdirat(dirfd: c_int, path: *const c_char, mode: c_uint) -> c_int;
+    pub fn symlinkat(target: *const c_char, dirfd: c_int, path: *const c_char) -> c_int;
+    pub fn fchmod(fd: c_int, mode: c_uint) -> c_int;
+    pub fn fsync(fd: c_int) -> c_int;
+
+    // slopcrypto.h (linked only by programs using slopcrypto)
+    pub fn slop_sha256(data: *const c_void, length: size_t, out: *mut u8);
+    pub fn slop_ed25519_public_key(seed: *const u8, key: *mut u8);
+    pub fn slop_ed25519_sign(
+        seed: *const u8,
+        message: *const c_void,
+        length: size_t,
+        signature: *mut u8,
+    );
+    pub fn slop_ed25519_verify(
+        key: *const u8,
+        message: *const c_void,
+        length: size_t,
+        signature: *const u8,
+    ) -> c_int;
 
     // sys/reboot.h
     pub fn slop_reboot(cmd: c_uint) -> c_int;

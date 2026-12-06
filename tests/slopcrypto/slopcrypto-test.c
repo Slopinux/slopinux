@@ -67,6 +67,15 @@ static void check_digest(const char *what, const unsigned char *got,
 static void test_sha256(void)
 {
     unsigned char digest[32];
+    slop_sha256_ctx ctx;
+
+    slop_sha256_init(&ctx);
+    slop_sha256_update(&ctx, "a", 1);
+    slop_sha256_update(&ctx, NULL, 0);
+    slop_sha256_update(&ctx, "bc", 2);
+    slop_sha256_final(&ctx, digest);
+    check_digest("SHA-256 public streaming API", digest,
+                 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 
     slop_sha256("", 0, digest);
     check_digest("SHA-256 empty", digest,

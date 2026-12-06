@@ -759,6 +759,23 @@ never end up in a runtime image, and the ELF audit enforces that.
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
   skipped silently. A skipped test is reported as SKIPPED with the reason.
 
+- Stage 8 #4 adds `make spam-codec-run` (audited no_std probe against Python's
+  zlib/gzip, including stored/fixed/dynamic and multi-block DEFLATE, optional gzip
+  headers, checksums and output limits) and `make spam-package-run` (independent
+  JSON/gzip/SHA-256 layout checks, every-byte tampering through extraction with no
+  disk changes, exact modes under umask 000/077, existing/symlink destination
+  refusal). Both join `make check`, and their binaries join `repro-check` and
+  Clippy. `spam-unit` now also checks signed malformed archives, unsafe symlinks,
+  traversal, types, permissions, bounds and actual extraction, on the host in its
+  scratch directory and as PID 1 in QEMU. `spam-fuzz` includes gzip/DEFLATE and
+  signed/unsigned `.slpkg` inputs (12,000 each by default); signed mutations reach
+  the index and decompressor rather than only testing signature rejection.
+  The exhaustive signature cases take about 82 s under TCG on the native host;
+  `run-test-spam-unit` therefore uses `SPAM_UNIT_TIMEOUT=180` by default, separate
+  from other suites' `TIMEOUT`. Override it explicitly to select another budget.
+  Never execute these extraction probes directly in an arbitrary host directory;
+  use the runners, which confine their writes to `build/test/`.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull

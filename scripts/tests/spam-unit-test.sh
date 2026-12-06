@@ -1,6 +1,6 @@
 #!/bin/sh
-# Stage 8 #3: run SPAM's hand-made parser cases (spam-unit) on the host.
-# Harmless on the host: the program only writes to standard output and error.
+# Stage 8 #3/#4: parsers, signed packages and extraction in a host scratch root.
+# Harmless on the host: the program writes only in its scratch directory under build/.
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -20,6 +20,11 @@ report="$REPORTS/spam-unit-$stamp.txt"
 log="$LOGS/spam-unit-$stamp.log"
 mkdir -p "$REPORTS" "$LOGS" || exit 1
 
+scratch="$BUILD/test/spam-unit"
+rm -rf "$scratch"
+mkdir -p "$scratch" || exit 1
+cd "$scratch" || exit 1
+
 result=FAIL
 if [ ! -x "$BIN" ]; then
     echo "spam-unit: FAIL: $BIN is missing; run 'make spam-unit-run'" >"$log"
@@ -36,7 +41,7 @@ fi
 
 summary=$(grep '^spam-unit: \(PASS\|FAIL\) (' "$log" | tail -n 1)
 {
-    echo "test: spam-unit (Stage 8 #3: JSON, TOML subset, versions, constraints)"
+    echo "test: spam-unit (Stage 8 #3/#4: parsers, gzip, signed packages, extraction)"
     echo "when: $stamp"
     echo "result: $result"
     echo "summary: ${summary:-none}"
