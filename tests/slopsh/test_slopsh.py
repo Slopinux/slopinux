@@ -4,7 +4,9 @@ import errno
 import fcntl
 import os
 from pathlib import Path
+import pwd
 import random
+import re
 import resource
 import select
 import signal
@@ -25,6 +27,12 @@ BOX = BUILD / "bin" / "slopbox"
 FAULT_SHELL = BUILD / "bin" / f"slopsh-fault-test{SUFFIX}"
 SH_ARGUMENT_BYTES = 131072
 NO_JOB_CONTROL = b"slopsh: no job control: not the terminal's foreground process group\r\n"
+ANSI_SEQUENCE = re.compile(rb"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def visible(data):
+    """Drop ANSI cursor and colour sequences so a prompt can be compared."""
+    return ANSI_SEQUENCE.sub(b"", data)
 
 
 class Terminal:
@@ -69,6 +77,24 @@ class Terminal:
 
     def send(self, data):
         os.write(self.primary, data)
+
+    def read_for(self, seconds):
+        """Read what is available for a short while, then return and clear it."""
+        deadline = time.monotonic() + seconds
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            ready = select.select([self.primary], [], [], remaining)[0]
+            if not ready:
+                break
+            try:
+                self.output += os.read(self.primary, 4096)
+            except OSError as error:
+                self.test.assertEqual(error.errno, errno.EIO, self.output)
+                break
+        text, self.output = self.output, b""
+        return text
 
     def close(self):
         if self.child.poll() is None:
@@ -402,6 +428,144 @@ class SlopshTests(unittest.TestCase):
         self.assertEqual(terminal.read_until(b"slopsh$ "), b"slopsh$ ")
         self.assertEqual(terminal.run(b"printf '<%s>\\n' dumb"),
                          b"printf '<%s>\\n' dumb\r\n<dumb>\r\nslopsh$ ")
+
+    def prompt_terminal(self, config, columns=0, cwd=None, **variables):
+        path = self.work / ".slopsh.conf"
+        path.write_text(config)
+        path.chmod(0o600)
+        env = dict(self.env, HOME=str(self.work), TERM="xterm", **variables)
+        terminal = Terminal(self, env, cwd or self.work, columns)
+        self.addCleanup(terminal.close)
+        return terminal
+
+    def test_prompt_configuration_status_and_duration(self):
+        user = pwd.getpwuid(os.getuid()).pw_name
+        left = f"{user}@~ $ ".encode()
+        session = self.prompt_terminal(
+            'prompt = "{user}@{cwd} {mark} "\n'
+            'prompt_right = "{status} {duration}"\n'
+            'prompt_duration_min_ms = 1000\n'
+            'prompt_colors = off\n'
+            'highlight = off\nsuggestions = off\n')
+        self.assertEqual(visible(session.read_for(0.4)), left)
+
+        session.send(b"false\n")
+        output = visible(session.read_for(0.5))
+        self.assertTrue(output.endswith(left + b"1"), output)
+
+        session.send(b"true\n")
+        output = visible(session.read_for(0.5))
+        self.assertTrue(output.endswith(left), output)
+
+        session.send(b"slopbox sleep 1\n")
+        output = visible(session.read_for(1.6))
+        self.assertTrue(output.endswith(left + b"1.0s"), output)
+
+    def test_prompt_colours_and_auto_disabled(self):
+        user = pwd.getpwuid(os.getuid()).pw_name
+        config = ('prompt = "{user}@{cwd} {mark} "\n'
+                  'prompt_right = "{duration}"\n'
+                  'prompt_duration_min_ms = 1000\n'
+                  'prompt_colors = auto\n'
+                  'highlight = off\nsuggestions = off\n')
+        session = self.prompt_terminal(config)
+        output = session.read_for(0.4)
+        self.assertIn(b"\x1b[1m", output)
+        self.assertIn(b"\x1b[34m", output)
+        session.send(b"slopbox sleep 1\n")
+        output = session.read_for(1.6)
+        self.assertIn(b"\x1b[33m", output)
+        self.assertIn(b"1.0s", visible(output))
+
+        plain = self.prompt_terminal(config, NO_COLOR="1")
+        output = plain.read_for(0.4)
+        self.assertNotIn(b"\x1b[1m", output)
+        self.assertNotIn(b"\x1b[34m", output)
+        left = f"{user}@~ $ ".encode()
+        self.assertTrue(visible(output).endswith(left), output)
+
+    def test_prompt_status_always_and_never(self):
+        common = ('prompt = "{mark} "\n'
+                  'prompt_right = "{status} {duration}"\n'
+                  'prompt_duration = off\n'
+                  'prompt_colors = off\n'
+                  'highlight = off\nsuggestions = off\n')
+        always = self.prompt_terminal(common + 'prompt_status = always\n')
+        output = visible(always.read_for(0.4))
+        self.assertTrue(output.endswith(b"$ 0"), output)
+        always.send(b"true\n")
+        output = visible(always.read_for(0.5))
+        self.assertTrue(output.endswith(b"$ 0"), output)
+
+        never = self.prompt_terminal(common + 'prompt_status = never\n')
+        never.read_for(0.3)
+        never.send(b"false\n")
+        output = visible(never.read_for(0.5))
+        self.assertTrue(output.endswith(b"$ "), output)
+
+    def test_prompt_configuration_is_validated(self):
+        env = dict(self.env, HOME=str(self.work), TERM="xterm")
+        cases = (b'prompt = "{bogus}"\n', b'prompt = "unterminated\n',
+                 b'prompt_duration_min_ms = -1\n', b'prompt_status = sometimes\n',
+                 b'prompt = "{status}\x1b[31m"\n')
+        for content in cases:
+            with self.subTest(content=content):
+                path = self.work / ".slopsh.conf"
+                path.write_bytes(content)
+                path.chmod(0o600)
+                terminal = Terminal(self, env, self.work)
+                self.addCleanup(terminal.close)
+                output = terminal.read_for(0.4)
+                self.assertIn(b":1: invalid setting", output)
+                self.assertTrue(visible(output).endswith(b"slopsh$ "), output)
+
+    def test_right_prompt_hidden_on_a_narrow_terminal(self):
+        session = self.prompt_terminal(
+            'prompt = "{mark} "\n'
+            'prompt_right = "{status} {duration}"\n'
+            'prompt_status = always\n'
+            'prompt_duration_min_ms = 0\n'
+            'prompt_colors = off\n'
+            'highlight = off\nsuggestions = off\n', columns=12)
+        session.read_for(0.3)
+        session.send(b"false\n")
+        output = visible(session.read_for(0.5))
+        self.assertTrue(output.endswith(b"$ "), output)
+        self.assertNotIn(b"1 0ms", output)
+
+    def test_prompt_quoted_comment_and_utf8_directory(self):
+        nested = self.work / "żółć"
+        nested.mkdir()
+        session = self.prompt_terminal('prompt = "{cwd} # "\n', cwd=nested)
+        output = visible(session.read_for(0.4))
+        self.assertTrue(output.endswith("~/żółć # ".encode()), output)
+
+    def test_prompt_quoted_escapes(self):
+        session = self.prompt_terminal('prompt = "a\\\\b \\"q\\" {mark} "\n')
+        output = visible(session.read_for(0.4))
+        self.assertTrue(output.endswith(b'a\\b "q" $ '), output)
+
+    def test_prompt_long_directory_keeps_its_tail(self):
+        nested = self.work
+        for number in range(20):
+            nested = nested / f"directory-{number:02d}"
+            nested.mkdir()
+        session = self.prompt_terminal(
+            'prompt = "{cwd} {mark} "\nprompt_colors = off\n'
+            'highlight = off\nsuggestions = off\n', cwd=nested)
+        output = visible(session.read_for(0.4))
+        self.assertIn(b"...", output)
+        self.assertIn(b"directory-19", output)
+
+    def test_shipped_root_prompt_example(self):
+        example = (ROOT / "config/slop/slopsh-root.conf").read_text()
+        session = self.prompt_terminal(example)
+        user = pwd.getpwuid(os.getuid()).pw_name
+        output = visible(session.read_for(0.4))
+        self.assertTrue(output.endswith(f"{user}@~ $ ".encode()), output)
+        session.send(b"false\n")
+        output = visible(session.read_for(0.5))
+        self.assertTrue(output.endswith(f"{user}@~ $ 1".encode()), output)
 
     def test_editor_dumb_and_nonterminal_have_no_escapes(self):
         env = dict(self.env, TERM="dumb", HOME=str(self.work))
