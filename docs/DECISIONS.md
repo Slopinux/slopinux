@@ -3877,25 +3877,21 @@ one and mark the old one `Superseded by D-NNN`.
     recomputed in the generator from RFC 5869 with Python's `hmac`, which must agree;
     and 11 SHA-384 lengths from Python `hashlib`. The tests are split by primitive
     into `tests/slopcrypto/slopcrypto-test-tls*.c`.
-- **Open questions awaiting the owner** (nothing below is decided or implemented
-  provisionally):
-  1. **AES-128-GCM speed.** Now: the table-free software AES above, slow (about
-     6 MB/s on the arm64 host; the x86_64 figure comes from the CI log). Options:
-     (a) accept it and have the TLS client prefer ChaCha20-Poly1305; (b) use the
-     CPU's AES instructions where present (still original code, but a second,
-     hardware-specific path to test); (c) a faster table-free software AES.
-  2. **Reachability of the raw internals.** Now: `slop_chacha20_*`, `slop_poly1305_*`,
-     `slop_aes*`, `slop_gf128_mul` and `x25519_ladder` have external linkage (the
-     white-box tests call them) but are not in the public header, like the existing
-     `fe25519_*`/`ge25519_*`. Options: (a) leave them as they are; (b) make them
-     uncallable from outside the library, by a symbol visibility rule or a link-time
-     check that only `slopcrypto.h` names are used.
-  3. **HKDF-Expand with an output length of 0.** Now: refused with EINVAL. RFC 5869
-     does not forbid L = 0, and TLS never asks for it. Options: (a) keep refusing;
-     (b) accept it as a no-op that returns 0.
+- **Answered by the owner on 2026-12-06** (asked as follow-up questions after the
+  review of PR #107; each answer keeps the behaviour as implemented, and no open
+  question remains for part 1):
+  1. **AES-128-GCM speed: accepted.** The table-free software AES above stays (about
+     6 MB/s on the arm64 host; the x86_64 figure comes from the CI log), and the TLS
+     client is to prefer ChaCha20-Poly1305. The CPU's AES instructions and a faster
+     table-free software AES were the alternatives.
+  2. **Reachability of the raw internals: left as it is.** `slop_chacha20_*`,
+     `slop_poly1305_*`, `slop_aes*`, `slop_gf128_mul` and `x25519_ladder` keep external
+     linkage (the white-box tests call them) and stay out of the public header, like
+     the existing `fe25519_*`/`ge25519_*`. No visibility rule or link-time check.
+  3. **HKDF-Expand with an output length of 0 stays refused** with EINVAL.
 - **Consequences:** like the rest of slopcrypto this code has had no independent
   review and is never described as secure or production-ready (AGENTS.md §8a).
-  AES-128-GCM is slow (open question 1). Validation of part 1 is recorded in
+  AES-128-GCM is slow (accepted by the owner, answer 1). Validation of part 1 is recorded in
   STATUS.md.
 
 ## D-096 — SPAM's native indexed `.slpkg` v1 container and bounded gzip
