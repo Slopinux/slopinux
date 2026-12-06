@@ -7,7 +7,7 @@ use crate::{
     aliases,
     database::{self, Database, File, Record},
     fs::{self, Error, Fd, Policy, Result},
-    links,
+    links::{self, LinkSync},
     package::{self, VerifiedPackage},
     resolver::{self, Package},
     scope::{self, Target},
@@ -444,7 +444,7 @@ impl Store {
         hook("generation-synced")?;
         if let Some(sync) = &links {
             // Write-ahead: every name that may be linked is recorded first.
-            sync.record_intent(self)?;
+            sync.record_intent(&self.home, self.policy())?;
             hook("links-intent")?;
         }
         self.recover_pointer()?;
@@ -471,7 +471,7 @@ impl Store {
         // failure leaves the new generation active and is repaired by `check`
         // or the next mutation (see links.rs).
         if let Some(sync) = links {
-            sync.apply(self, hook).map_err(links_error)?;
+            sync.apply(&self.home, self.policy(), hook).map_err(links::links_error)?;
         }
         Ok(())
     }
@@ -494,88 +494,10 @@ impl Store {
         let mut done: Vec<String> = sync.plan.remove.iter().map(|n| format!("remove {}", n)).collect();
         done.extend(sync.plan.add.iter().map(|n| format!("add {}", n)));
         if sync.plan.changes() || sync.recorded != sync.desired {
-            sync.record_intent(self)?;
-            sync.apply(self, no_fault)?;
+            sync.record_intent(&self.home, self.policy())?;
+            sync.apply(&self.home, self.policy(), no_fault)?;
         }
         Ok(done)
-    }
-}
-/// A planned ~/.local/bin update for one database.
-pub struct LinkSync {
-    pub directory: String,
-    pub plan: links::Plan,
-    state: String,
-    recorded: alloc::collections::BTreeSet<String>,
-    desired: alloc::collections::BTreeSet<String>,
-}
-impl LinkSync {
-    /// Observe the directory and decide. Without state (a dry run on a missing
-    /// profile) pass an empty record.
-    pub fn plan(
-        directory: &str,
-        state: &str,
-        recorded: alloc::collections::BTreeSet<String>,
-        db: &Database,
-    ) -> Result<Self> {
-        let desired = links::desired(db)?;
-        let mut observed = alloc::collections::BTreeMap::new();
-        if let Some(dir) = links::open_dir(directory, false)? {
-            for name in recorded.union(&desired) {
-                observed.insert(name.clone(), links::observe(&dir, name, state)?);
-            }
-        }
-        let plan = links::decide(&recorded, &desired, &observed)
-            .map_err(|r| links::refusal(directory, r))?;
-        Ok(Self {
-            directory: directory.to_string(),
-            plan,
-            state: state.to_string(),
-            recorded,
-            desired,
-        })
-    }
-    fn record_intent(&self, store: &Store) -> Result<()> {
-        let intent: alloc::collections::BTreeSet<String> =
-            self.recorded.union(&self.desired).cloned().collect();
-        if intent != self.recorded {
-            links::write_record(&store.home, &self.directory, &intent, store.policy())?;
-        }
-        Ok(())
-    }
-    fn apply(&self, store: &Store, hook: Hook) -> Result<()> {
-        let dir = links::open_dir(&self.directory, !self.plan.add.is_empty())?;
-        if let Some(dir) = &dir {
-            links::remove(dir, &self.plan.remove, &self.state)?;
-        }
-        hook("links-removed")?;
-        if let Some(dir) = &dir {
-            links::add(dir, &self.plan.add, &self.state)?;
-        }
-        hook("links-added")?;
-        links::write_record(&store.home, &self.directory, &self.desired, store.policy())?;
-        hook("links-recorded")
-    }
-    /// The plan entries for the transaction output.
-    pub fn changes(&self) -> Vec<crate::json::Json> {
-        let entry = |action: &str, name: &String| {
-            database::object(&[
-                ("action", crate::json::Json::String(action.to_string())),
-                ("name", crate::json::Json::String(name.clone())),
-                (
-                    "path",
-                    crate::json::Json::String(format!("{}/{}", normal(&self.directory), name)),
-                ),
-            ])
-        };
-        let mut out: Vec<_> = self.plan.remove.iter().map(|n| entry("unlink", n)).collect();
-        out.extend(self.plan.add.iter().map(|n| entry("link", n)));
-        out
-    }
-}
-fn links_error(e: Error) -> Error {
-    match e {
-        Error::Io(n) => Error::LinksIncomplete(n),
-        _ => Error::LinksIncomplete(ffi::EIO),
     }
 }
 fn commit_error(e: Error) -> Error {

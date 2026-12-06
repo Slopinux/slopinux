@@ -8,7 +8,8 @@ use crate::{
     json::{self, Json},
     package, profile, query,
     scope::{self, Target},
-    store::{Access, Hook, LinkSync, Store},
+    links::LinkSync,
+    store::{Access, Hook, Store},
     versions::Spec,
 };
 use alloc::{

@@ -12,6 +12,7 @@
 use crate::{
     database::Database,
     fs::{self, Error, Fd, Policy, Result},
+    store::Hook,
     json::{self, Json},
     scope,
 };
@@ -274,5 +275,84 @@ pub fn refusal(directory: &str, r: Refusal) -> Error {
             "{}/{} (a link created by spam was changed or replaced)",
             directory, n
         )),
+    }
+}
+
+/// A planned ~/.local/bin update for one database.
+pub struct LinkSync {
+    pub directory: String,
+    pub plan: Plan,
+    state: String,
+    pub recorded: BTreeSet<String>,
+    pub desired: BTreeSet<String>,
+}
+impl LinkSync {
+    /// Observe the directory and decide. Without state (a dry run on a missing
+    /// profile) pass an empty record.
+    pub fn plan(
+        directory: &str,
+        state: &str,
+        recorded: BTreeSet<String>,
+        db: &Database,
+    ) -> Result<Self> {
+        let desired = desired(db)?;
+        let mut observed = BTreeMap::new();
+        if let Some(dir) = open_dir(directory, false)? {
+            for name in recorded.union(&desired) {
+                observed.insert(name.clone(), observe(&dir, name, state)?);
+            }
+        }
+        let plan = decide(&recorded, &desired, &observed)
+            .map_err(|r| refusal(directory, r))?;
+        Ok(Self {
+            directory: directory.to_string(),
+            plan,
+            state: state.to_string(),
+            recorded,
+            desired,
+        })
+    }
+    pub fn record_intent(&self, profile: &Fd, policy: Policy) -> Result<()> {
+        let intent: BTreeSet<String> =
+            self.recorded.union(&self.desired).cloned().collect();
+        if intent != self.recorded {
+            write_record(profile, &self.directory, &intent, policy)?;
+        }
+        Ok(())
+    }
+    pub fn apply(&self, profile: &Fd, policy: Policy, hook: Hook) -> Result<()> {
+        let dir = open_dir(&self.directory, !self.plan.add.is_empty())?;
+        if let Some(dir) = &dir {
+            remove(dir, &self.plan.remove, &self.state)?;
+        }
+        hook("links-removed")?;
+        if let Some(dir) = &dir {
+            add(dir, &self.plan.add, &self.state)?;
+        }
+        hook("links-added")?;
+        write_record(profile, &self.directory, &self.desired, policy)?;
+        hook("links-recorded")
+    }
+    /// The plan entries for the transaction output.
+    pub fn changes(&self) -> Vec<crate::json::Json> {
+        let entry = |action: &str, name: &String| {
+            crate::database::object(&[
+                ("action", crate::json::Json::String(action.to_string())),
+                ("name", crate::json::Json::String(name.clone())),
+                (
+                    "path",
+                    crate::json::Json::String(format!("{}/{}", scope::normal(&self.directory), name)),
+                ),
+            ])
+        };
+        let mut out: Vec<_> = self.plan.remove.iter().map(|n| entry("unlink", n)).collect();
+        out.extend(self.plan.add.iter().map(|n| entry("link", n)));
+        out
+    }
+}
+pub fn links_error(e: Error) -> Error {
+    match e {
+        Error::Io(n) => Error::LinksIncomplete(n),
+        _ => Error::LinksIncomplete(ffi::EIO),
     }
 }
