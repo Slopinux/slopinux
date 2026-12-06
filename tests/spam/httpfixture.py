@@ -5,8 +5,8 @@ test VM), bound to 127.0.0.1 on a free port, while scripts/tests/spam-http-test.
 runs. Each response is written by hand so that broken framing, stalls, cut
 connections and redirects can be produced on purpose. What it answers is decided by
 the request path (see `Fixture.respond`). Every request head is logged with the port
-it arrived on, and the server counts how many connections of each path kind are open
-at the same time.
+it arrived on, and the server records the largest number of `/slow/` requests it was
+handling at the same time.
 """
 
 from __future__ import annotations
@@ -98,17 +98,10 @@ class Fixture:
             if ":" in line:
                 name, value = line.split(":", 1)
                 headers[name.strip().lower()] = value.strip()
-        kind = path.split("/")[1] if path.count("/") >= 1 else ""
-        with self.lock:
-            self.active[kind] = self.active.get(kind, 0) + 1
-            self.peak[kind] = max(self.peak.get(kind, 0), self.active[kind])
         try:
             self.respond(conn, port, path, headers)
         except OSError:
             pass
-        finally:
-            with self.lock:
-                self.active[kind] -= 1
 
     def respond(self, conn: socket.socket, port: int, path: str, headers: dict):
         parts = path.split("/")[1:]
@@ -190,7 +183,14 @@ class Fixture:
         elif kind == "cut":
             send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + body(arg // 3))
         elif kind == "slow":
+            # Counted from the request until just before the answer, so a request
+            # that follows a finished download can never overlap it in the count.
+            with self.lock:
+                self.active[kind] = self.active.get(kind, 0) + 1
+                self.peak[kind] = max(self.peak.get(kind, 0), self.active[kind])
             time.sleep(0.4)
+            with self.lock:
+                self.active[kind] -= 1
             send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + body(arg))
         else:
             send(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
