@@ -260,7 +260,26 @@ def test(c):
     run("check", status=1)
     run("verify", "xyz", status=1)
     restore()
+    aliases.chmod(0o755)
+    run("check", status=1)
+    run("use", "xyz@1.1.0", status=1)
+    run("remove", "tool", status=1)
+    assert aliases.stat().st_mode & 0o777 == 0o755 and current() == "2.0.0"
+    restore()
     assert value("check")["ok"]
+
+    # use and pin also validate the new merged link graph: x -> a/../outside is
+    # harmless until a default version adds a -> .
+    reset()
+    install(package("lf", path="x", target="a/../outside"))
+    install(package("xyz", "1.0.0"))
+    value("pin", "xyz")
+    install(package("xyz", "2.0.0", path="a", target="."))  # not merged under the pin
+    assert installed() == ["1.0.0", "2.0.0"] and current() == "1.0.0"
+    value("unpin", "xyz")
+    refused("use", "xyz@2", code="package")
+    refused("pin", "xyz@2", code="package")
+    assert current() == "1.0.0" and not value("versions", "xyz")["pinned"]
 
     # Several versions of one dependency and name@version graph output.
     reset()
@@ -286,6 +305,18 @@ def test(c):
     assert [p["version"] for p in value("autoremove", "--dry-run")["plan"]] == ["2.0.0"]
     value("autoremove")
     assert installed("lib") == ["1.0.0"]
+    # autoremove may remove a name's default version; the plan reports the new default.
+    reset()
+    install(app1, lib1, lib2)
+    install(app2, lib2)
+    assert installed("lib") == ["1.0.0", "2.0.0"] and current("lib") == "1.0.0"
+    value("remove", "app-one")
+    plan = value("autoremove", "--dry-run")["plan"]
+    assert plan == [{"action": "remove", "name": "lib", "version": "1.0.0"},
+                    {"action": "default", "name": "lib", "from": "1.0.0", "to": "2.0.0"}], plan
+    assert value("autoremove")["plan"] == plan
+    assert installed("lib") == ["2.0.0"] and current("lib") == "2.0.0"
+    assert value("deps", "app-two") == ["lib@2.0.0"] and value("check")["ok"]
 
     # Old database formats give one explicit error and are never rewritten.
     db_path = state / os.readlink(state / "current") / "database.json"
