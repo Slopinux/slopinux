@@ -169,8 +169,8 @@ test VM under TCG): `make -j4 all` and Clippy for the `spam` library, `spam`,
 `spam-unit` and `spam-core-selftest` PASS; `spam-unit` PASS 3,041 checks;
 `spam-core` PASS 2,548 commands (remove and reason matrices now asserted at
 exactly 10 checkpoints each, install 15); `run-test-spam-core` PASS, 64 checks,
-no panic. `spam-fuzz` was not rerun. Open questions A–H await the owner
-(D-090). Next #8.
+no panic. `spam-fuzz` was not rerun. Open questions A, B, C and E await the owner;
+D, F, G and H were confirmed as implemented on 2026-12-06 (D-090). Next #8.
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for

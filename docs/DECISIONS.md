@@ -3413,16 +3413,17 @@ one and mark the old one `Superseded by D-NNN`.
     it explicit and makes it the default, so it can switch an existing default to
     a newer installed dependency version. Alternatives: keep; or only mark the
     current default explicit when one is installed.
-  - D. An `install` argument containing `/` or ending in `.slpkg` is an archive,
-    anything else a package name. Alternatives: keep the heuristic; or require a
-    flag (e.g. `--file`) for archives.
   - E. An installed non-SemVer version whose text equals a series key (generic
     `1` beside `1.2.3`) takes the alias `xyz@1` ("exact beats series").
     Alternatives: keep; let the series win; or refuse installing such a version.
-  - F. Non-SemVer versions (`2024.1`, `9.6p1`) get exact aliases only.
-    Alternatives: keep; or define series keys for some generic forms.
+- **Confirmed by the owner on 2026-12-06** (asked as follow-up questions after the
+  implementation; each answer keeps the behaviour as implemented):
+  - D. An `install` argument containing `/` or ending in `.slpkg` is an archive,
+    anything else a package name; no flag is required for archives.
+  - F. Non-SemVer versions (`2024.1`, `9.6p1`) get exact aliases only, no series
+    aliases.
   - G. `pin xyz@2` while xyz is pinned to another version is refused until
-    `unpin`. Alternative: let `pin` move the pin directly.
+    `unpin`.
   - H. When several installed versions satisfy one dependency, the edge counts as
-    using the newest match (so autoremove keeps only that one). Alternatives:
-    prefer the default version when it matches; or keep every matching version.
+    using the newest match, so `autoremove` drops an older version nothing else
+    needs.
