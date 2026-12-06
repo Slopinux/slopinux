@@ -457,6 +457,44 @@ static void test_module(void)
 }
 
 
+static void test_fdopendir(void)
+{
+    int fd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR *dir;
+    struct dirent *entry;
+    int found = 0;
+    expect(fd >= 0, "fdopendir opens a readable directory fd");
+    if (fd < 0)
+        return;
+    dir = fdopendir(fd);
+    expect(dir != NULL, "fdopendir adopts a directory fd");
+    if (dir != NULL) {
+        errno = 0;
+        while ((entry = readdir(dir)) != NULL) {
+            if (strcmp(entry->d_name, ".") == 0)
+                found = 1;
+        }
+        expect(errno == 0 && found, "fdopendir lists to clean EOF");
+        expect(closedir(dir) == 0, "fdopendir stream closes");
+        errno = 0;
+        expect(fcntl(fd, F_GETFD) == -1 && errno == EBADF,
+               "closedir closes the adopted fd");
+    } else {
+        (void)close(fd);
+    }
+    errno = 0;
+    expect(fdopendir(-1) == NULL && errno == EBADF, "fdopendir bad fd");
+    fd = open(FS_FILE, O_CREAT | O_EXCL | O_RDWR, 0600);
+    expect(fd >= 0, "fdopendir create non-directory fixture");
+    if (fd >= 0) {
+        errno = 0;
+        expect(fdopendir(fd) == NULL && errno == ENOTDIR, "fdopendir rejects non-directory");
+        expect(fcntl(fd, F_GETFD) >= 0, "failed fdopendir retains caller ownership");
+        expect(close(fd) == 0, "close failed fdopendir fixture");
+        expect(unlink(FS_FILE) == 0, "remove fdopendir fixture");
+    }
+}
+
 static void test_at_calls(void)
 {
     int dir, fd;
@@ -519,6 +557,7 @@ static void test_at_calls(void)
 void test_filesystem(void)
 {
     test_at_calls();
+    test_fdopendir();
     test_access();
     test_mkdir_chdir();
     test_getcwd();

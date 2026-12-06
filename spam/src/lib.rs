@@ -21,3 +21,8 @@ pub mod gzip;
 
 pub mod extract;
 pub mod package;
+
+pub mod fs;
+pub mod database;
+pub mod store;
+pub mod cli;

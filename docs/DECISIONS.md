@@ -3637,6 +3637,41 @@ one and mark the old one `Superseded by D-NNN`.
   `run-qemu-test: SKIP: accel kvm-no-access: root can read and write every device
   (running as root)` and `check: PASS`.
 
+## D-088 — Run CI from a checkout under the test user's trusted home
+
+- **Date:** 2026-12-06. **Status:** implemented for PR #100; inspect that PR's
+  latest checks for CI validation of its current head.
+- **Problem:** Stage 8 #5's first host CLI command failed with `unsafe state path
+  ancestor`. Diagnostic run [47612710533](https://github.com/Slopinux/slopinux/actions/runs/47612710533)
+  printed the actual container layout: `slop` is uid/gid 1000, the checkout was
+  chowned to 1000, but `/__w` and `/__w/slopinux` are uid/gid 1001, mode 0755.
+  Chowning the checkout leaves foreign-owned state and key ancestors. Production
+  SPAM correctly refuses them under D-097.
+- **Choice:** copy the checked-out repository, including Git metadata, to
+  `/home/slop/slopinux`, chown that copy to `slop`, and run both build and tests
+  there. Build output stays inside that repository's ignored `build/`. Upload
+  reports/logs from the copied checkout. Retain numeric ancestor diagnostics and
+  add a quick real-CLI empty-state probe before the long suites.
+- **Why:** the existing trust rules then apply to CI just as on a developer host.
+  Do not allowlist UID 1001, exempt CI paths, skip the suite, run tests as root,
+  change shared mount ownership, or relax the production filesystem boundary.
+  The toolchain, runtime and dependency rules remain unchanged; `cp`/`chown` are
+  already build dependencies.
+- **Regression:** host cases refuse writable ancestors even above private state
+  leaves. QEMU alone creates a uid-1001 0755 directory containing a uid-1000
+  private leaf; the real uid-1000 CLI refuses both state and trusted-key paths
+  through it without creating state, then installs through safe paths. The old
+  CI layout fails the existing empty-state test; the fixed workflow must pass
+  that same test and its new early probe.
+- **Local evidence:** `make check` PASS (539 core commands and previous suites),
+  targeted core QEMU PASS (27 checks), Clippy and ELF audit of the modified
+  selftest PASS. Full QEMU/reproducibility evidence is recorded in STATUS.md.
+- **Root CI job (2026-12-06):** when `main` was merged into the SPAM stack, its third
+  job, `make check` as root (D-087), was given the same treatment: it copies the
+  checkout to `/root/slopinux`, owned by root below root-owned `/`, and builds and
+  tests there, so SPAM's checks see trusted ancestors for uid 0 as well. The
+  ordinary-user jobs still run as `slop` in `/home/slop/slopinux`.
+
 ## D-096 — SPAM's native indexed `.slpkg` v1 container and bounded gzip
 
 - Renumbered from D-086 on 2026-12-06: `main` had taken that number for a different decision.
@@ -3696,3 +3731,110 @@ one and mark the old one `Superseded by D-NNN`.
   The complete `spam-unit` boot took about 82 s under TCG (2,848 checks), so it has
   a dedicated `SPAM_UNIT_TIMEOUT` budget of 180 s; other suites retain `TIMEOUT`.
   This retains the exhaustive tampering tests in QEMU as well as on the host.
+
+## D-097 — SPAM core uses a store and one atomic generation pointer
+
+- Renumbered from D-087 on 2026-12-06: `main` had taken that number for a different decision.
+- **Date:** 2026-12-06. **Status:** the owner accepted store-plus-generations and
+  initially rejecting unreadable entries; remaining details are agent choices
+  within Stage 8 #5 (D-064).
+- **Problem:** local install/remove must publish a consistent file tree and package
+  database from the first CLI milestone. A later rollback feature cannot repair an
+  unsafe in-place database or a profile that changes before its transaction commits.
+- **Options:** an in-place installation with an undo/recovery journal, or separate
+  store objects and prepared generations switched by a single pointer rename.
+  The owner chose the latter.
+- **Layout:** the default user state is `$HOME/.local/share/spam`, or an explicit
+  absolute `--root DIR`. `store/SHA256/` contains the exact signed `package.slpkg`
+  and its extracted `root/`. `generations/g-HEX/` contains `database.json` and a
+  complete `tree/`; `HEX` is 16 random bytes rendered as 32 lowercase hex digits.
+  `current -> generations/g-HEX` is the only activation pointer. Regular active
+  files are symlinks to the package's store root; package symlinks retain their
+  relative targets; directories are merged only with identical permissions.
+  SPAM never changes a published store object's contents. The owner can still
+  modify them; audits detect this rather than describing the filesystem as immutable.
+- **Atomicity:** under a nonblocking exclusive flock on a checked `.lock` file,
+  validate the old state and plan the change. New package objects first occupy
+  random `stage-HEX` directories, and are renamed to their content hash only after
+  extraction and archive writing are complete and synced. Build and validate the
+  complete new database/tree, sync files and directories, create `current.next`,
+  sync its parent, then rename it over `current` and sync the parent again.
+  The pointer rename is the commit point. A failure after it returns a distinct
+  `commit-uncertain` error, never a claim that nothing changed. Both old and new
+  generations are complete. Retry reads the actual pointer; a stale checked
+  `current.next` is removed under the lock. Abandoned prepared directories and old
+  generations/objects remain inactive and are retained, not recursively deleted.
+  History, rollback UI and garbage collection are still #12.
+- **Database:** version 1 JSON records the generation ID and sorted, unique package
+  names, versions, archive SHA-256, accepted public key, base reason (explicit or
+  dependency), a separate protected flag, and complete file/type/mode/size/hash/link
+  manifests. Protection survives reason changes and replacement. Bounds: 8 MiB
+  database, 256 active packages, 4,096 manifest entries across them, plus D-096's
+  per-package bounds. Parsing validates schema, topology and the combined symlink
+  graph; merging separately valid packages must not create an escape or cycle.
+  Publication validates the serialised database and re-audits referenced store
+  objects before creating its generation.
+- **Trust and paths:** local install requires an explicit `--key FILE`, raw 32-byte
+  Ed25519 public key or 64 lowercase hex characters with optional LF. No package
+  grants trust to itself. Persist the accepted public key with its archive record
+  so later checks verify the original signature. Keyrings, revocation and repository
+  trust metadata remain #9. Key files must be bounded, single-link regular files,
+  owned by root or the caller and not group/world writable. Their ancestors are
+  opened one component at a time with no-follow directory descriptors and must
+  belong to root or the caller without group/other write permission, except
+  root-owned sticky ancestors such as /tmp. State roots and managed directories
+  must be private and owned by the caller. Archives are opened nonblocking with
+  no-follow and checked as bounded regular files before reading; FIFOs cannot hang.
+  Arguments/state paths must be UTF-8. State paths reject dot components; trusted
+  key paths allow `.` but reject `..`. Same-uid hostile concurrent mutation is
+  outside the private-state boundary; foreign users and package bytes are not.
+- **Preservation:** mutations audit stored bytes, modes, links and both trees first.
+  Modified, missing or unmanaged active/store paths cause a refusal, with no
+  replacement of the active generation. This initially refuses rather than
+  merging user changes. Remove deactivates owned files; old data/generations remain
+  on disk. A package cannot overwrite another package's file, and unknown user
+  files are never deleted or silently hidden by a new generation.
+- **Permission policy:** the owner accepted initially refusing regular files lacking
+  owner-read and directories lacking owner-read/search. An ordinary user cannot
+  checksum those after reopening without changing their permissions or gaining
+  privilege. Refusal preserves package modes and meaningful verification; design
+  support for those modes separately before widening this initial installation
+  subset. The archive format itself is unchanged.
+- **Milestone boundary:** one active version per name and one default user profile.
+  Reinstalling an explicitly requested package promotes its base reason to explicit;
+  installing a newer local archive replaces its active version atomically and
+  preserves protection. `mark-dependency` records manual changes, but packages with
+  runtime dependencies are refused until #6 implements resolution. Build/optional
+  dependency metadata is preserved in the archive. Version aliases/multiple active
+  versions are #7, named/system scopes and ~/.local/bin integration are #8. The
+  core exposes executables through `STATE/current/tree/bin/` and prints that root.
+  Root does not silently select system scope. There are no installation scripts.
+- **Shared/build changes:** original C fdopendir adopts a readable directory fd on
+  success and leaves it with the caller on error. Rust declares the exact C stat,
+  dirent, directory, process and identity APIs it uses; ABI sizes/offsets are checked
+  at compile time. Directory records are read within their variable d_reclen,
+  never as a speculative 256-byte array beyond the kernel's returned record.
+  The `spam` binary and library have separate dep-info/log/Clippy paths and explicit
+  build-directory dependency lookup, avoiding target-name collisions and missing
+  transitive rlibs; the ELF audit remains unchanged.
+- **Testing:** the separately audited test-only CLI injects errors or self-SIGKILL
+  at every checkpoint (14 install, 9 remove, 9 reason changes); production `spam`
+  does not read those test environment variables. A successful retry must recover
+  each cut while `check` accepts only a complete old or new generation. Test an
+  actual EFBIG write failure too. The QEMU PID 1 integration drops children to
+  uid/gid 1000, uses the real CLI and executes an installed original Slopinux ELF.
+  Every new external parser (database and arguments) gets at least 12,000 generated
+  inputs. Regression tests first detected malformed random IDs (an inferred i32
+  array at a void-pointer FFI), then passed after using explicit u8 bytes; a
+  writable-key-directory test first observed acceptance, then requires refusal.
+
+  Validation 2026-12-06: full `make check` PASS (2,875 unit checks; 12,000 inputs
+  each for eight parsers; 535 core fixture/CLI commands; 186 C sources and 12 Rust
+  crates analysed), two clean builds byte-identical, and all 20 QEMU suites PASS
+  including 24 real-CLI checks as uid/gid 1000. An isolated mutant that switched
+  current immediately after generation mkdir was caught by the fault matrix when
+  `check` found the incomplete generation; the working implementation was unchanged.
+  The directory-fd and durability choices follow [fdopendir(3)](https://man7.org/linux/man-pages/man3/fdopendir.3.html),
+  [rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html) and
+  [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html); no implementation
+  source from another userspace was copied.
