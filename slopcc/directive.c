@@ -412,6 +412,54 @@ static void do_include(struct pp *pp, struct lexer *lx, const struct tok *dname)
     include_file(pp, name.data, angled, dname);
 }
 
+/*
+ * The file name of a #line directive: the string literal `s` without its quotes, with
+ * the escape sequences the -E writer produces (buf_append_file_name in diag.c) decoded:
+ * \\\\, \\" and octal escapes. Other escape sequences and a decoded null character are
+ * refused. NULL after a diagnostic.
+ */
+static const char *line_file_name(struct pp *pp, const struct tok *s)
+{
+    struct cc_buf name = { NULL, 0, 0 };
+    size_t i;
+
+    for (i = 1; i + 1 < s->len; i++) {
+        char c = s->text[i];
+
+        if (c == '\\') {
+            char e = s->text[++i];
+
+            if (e >= '0' && e <= '7') {
+                unsigned v = 0, k;
+
+                for (k = 0; k < 3 && s->text[i] >= '0' && s->text[i] <= '7'; k++, i++)
+                    v = v * 8 + (unsigned)(s->text[i] - '0');
+                i--;
+                if (v == 0 || v > 0xff) {
+                    pp_error_tok(pp, s, "invalid octal escape in a #line file name");
+                    return NULL;
+                }
+                {
+                    unsigned char byte = (unsigned char)v;
+
+                    memcpy(&c, &byte, 1);
+                }
+            } else if (e == '\\' || e == '"') {
+                c = e;
+            } else {
+                pp_error_tok(pp, s, "escape sequences other than \\\\, \\\" and octal ones in "
+                             "a #line file name are not supported");
+                return NULL;
+            }
+        }
+        if (buf_putc(pp, &name, c) < 0)
+            return NULL;
+    }
+    if (buf_putc(pp, &name, '\0') < 0)
+        return NULL;
+    return name.data;
+}
+
 /* C17 6.10.4. */
 static void do_line(struct pp *pp, struct lexer *lx, const struct tok *dname)
 {
@@ -448,15 +496,11 @@ static void do_line(struct pp *pp, struct lexer *lx, const struct tok *dname)
             pp_error_tok(pp, s, "invalid file name in #line directive");
             return;
         }
-        if (memchr(s->text, '\\', s->len) != NULL) {
-            pp_error_tok(pp, s, "escape sequences in a #line file name are not supported");
-            return;
-        }
         if (s->next != NULL) {
             pp_error_tok(pp, s->next, "extra tokens at end of #line directive");
             return;
         }
-        name = pp_strndup(pp, s->text + 1, s->len - 2);
+        name = line_file_name(pp, s);
         if (name == NULL)
             return;
     }

@@ -82,6 +82,8 @@ def case_files(binary):
                     args.append(word)
         cmd = ["-E"] + ([] if markers else ["-P"]) + args + [base + ".c.in"]
         rc, out, err = run(binary, cmd)
+        if rc == 0:
+            read_back(binary, tag, args, base + ".c.in")
         if os.path.exists(os.path.join(ROOT, base + ".out")):
             want = read(base + ".out")
             check(rc == 0 and err == "" and out == want, tag,
@@ -100,6 +102,21 @@ def case_files(binary):
         else:
             check(False, tag, "no .out, .tok or .err file")
     return len(names)
+
+
+def read_back(binary, tag, args, source):
+    """The -E output of `source` (with markers), preprocessed again, gives the same tokens."""
+    d = os.path.join(SCRATCH, os.path.basename(binary), "read-back")
+    os.makedirs(d, exist_ok=True)
+    first = os.path.join(d, os.path.basename(source)[:-len(".in")] + ".i")
+    rc1, out1, err1 = run(binary, ["-E", "-o", first] + args + [source])
+    rc2, out2, err2 = run(binary, ["-E", first])
+    a = pptokens.tokens(read(first)) if rc1 == 0 else []
+    b = pptokens.tokens(out2)
+    i = pptokens.first_difference(b, a)
+    check(rc1 == 0 and rc2 == 0 and err2 == "" and i is None, tag + " (read back)",
+          "status %d/%d, stderr %r%r\n%s" % (rc1, rc2, err1, err2, "" if i is None else
+                                             pptokens.describe(b, a, i, "again", "first")))
 
 
 def generated(binary):

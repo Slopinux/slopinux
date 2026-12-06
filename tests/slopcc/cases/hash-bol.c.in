@@ -1,0 +1,6 @@
+/* A # that macro replacement puts first on a line is kept on the previous output
+   line, so that the output does not read back as a directive (C17 6.10.3.4p3). */
+#define E
+x
+E # define X 1
+E %: define Y 2

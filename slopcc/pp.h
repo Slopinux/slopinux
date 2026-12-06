@@ -215,6 +215,7 @@ char *pp_strndup(struct pp *pp, const char *s, size_t len);
 struct tok *pp_new_tok(struct pp *pp, const struct tok *from);
 int buf_append(struct pp *pp, struct cc_buf *buf, const char *s, size_t len);
 int buf_putc(struct pp *pp, struct cc_buf *buf, char c);
+int buf_append_file_name(struct pp *pp, struct cc_buf *buf, const char *name);
 
 /* source.c */
 struct srcfile *src_from_bytes(struct pp *pp, const char *path, const char *dir,
@@ -267,7 +268,9 @@ int pp_push_predefined(struct pp *pp);
 struct tok *pp_next(struct pp *pp);
 void pp_release(struct pp *pp);
 
-/* ppout.c: the whole translation unit as -E text; 0 on success. */
+/* ppout.c: the whole translation unit as -E text; -1 after errors, else 0, or 1 when
+ * a '#' from macro replacement had to start an output line (the text then does not
+ * read back as the same tokens; see ppout.c). */
 int pp_write_text(struct pp *pp, struct cc_buf *out, int line_markers);
 
 #endif

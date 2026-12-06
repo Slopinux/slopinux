@@ -1,0 +1,4 @@
+#line 10 "a\\b\"c"
+"a\\b\"c" 10
+#line 20 "dAe"
+"dAe"
