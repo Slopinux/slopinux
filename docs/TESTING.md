@@ -460,7 +460,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   earlier generation-publishing matrix gained the `aliases-written` checkpoint
   (install 15, dependency install 25, autoremove/remove/reason 10). The core QEMU
   image installs two versions of an original ELF as uid/gid 1000, runs both
-  through alias paths, switches with `use`, pins and removes both.
+  through alias paths, switches with `use`, pins and removes both.; it also checks
+  that a pinned only version cannot be removed. The PR #106 review added
+  regression cases for removing a pinned only version (unit, CLI and QEMU),
+  refused mutations on a missing state creating nothing, normalised displayed
+  paths with `--root DIR//state/`, `autoremove` of a default with the reported
+  default change, `use`/`pin` refused by an unsafe new merged link graph, alias
+  directory mode tampering, and exact remove/reason checkpoint counts (10 each).
+  Local results: `spam-unit` 3,041 checks, `spam-core` 2,548 commands,
+  `run-test-spam-core` 64 checks.
 
 ## Continuous integration
 

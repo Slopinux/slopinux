@@ -320,9 +320,10 @@ refused explicitly.
 
 **Default policy** (pure, `versions::reselect`): the first installed version of
 a name is its default. A version the user explicitly installs becomes the default
-unless the name is pinned; versions added as dependencies never move an existing
-default. Removing the default (by `remove` or `autoremove`) makes the newest
-remaining version the default, a release preferred, and the plan says so.
+unless the name is pinned; installing versions as dependencies never moves an
+existing default. Removing the default (by `remove`, or by `autoremove` when the
+default is an unreachable dependency) makes the newest remaining version the
+default, a release preferred, and the plan says so.
 
 **Commands.** Every command that takes NAME also takes `NAME@SPEC`, where SPEC is
 an exact version or a series (`1`, `1.2`) resolved by the alias rules; a bare
@@ -343,10 +344,18 @@ with several versions installed (error code `ambiguous`).
   `use` and `pin` validate the new merged tree, so a file conflict or an unsafe
   merged link graph refuses the switch with no change. While pinned, installs
   keep the default, `use`/`pin` of another version give error code `pinned`,
-  `remove` of the pinned version is refused and `autoremove` keeps it.
+  `remove` of the pinned version is refused with error code `pinned` and no
+  change, also when it is the only installed version of its name (by bare NAME
+  or by `NAME@SPEC`), and `autoremove` keeps it (pinned records are roots). Run
+  `spam unpin NAME` first.
 - `files NAME@SPEC` of a non-default version lists its paths under
   `current/aliases/NAME@VERSION/`; `info` adds `default` and `pinned`; `owns`
-  reports owners in the active tree (default versions).
+  reports owners in the active tree (default versions). Shown paths use the
+  normalised state path (`--root /a//b/` is shown as `/a/b`), the same text the
+  alias links on disk contain.
+- `remove`, `use`, `pin`, `unpin`, `mark-*`, `protect` and `unprotect` act on
+  installed records: on a missing or never-activated state directory they fail
+  `not-found` without creating anything (`autoremove` reports no change).
 - Plans list record changes by name@version (`install`/`replace` with a
   `default` flag, `remove`) and selection changes of names that stay installed:
   `{"action":"default","from":…,"to":…}`, `pin` and `unpin`.

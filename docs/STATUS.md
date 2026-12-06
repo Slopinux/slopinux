@@ -131,7 +131,11 @@ name's default is merged into `current/tree/`, and a per-generation
 like the tree. New commands `versions`, `current`, `use`, `pin`, `unpin`,
 `list NAME`, `install NAME[@SERIES]` (installed and `--with` archives only);
 every NAME argument accepts `NAME@SPEC`. Install adds instead of replacing;
-dependencies may use any matching version and never move a default; database
+dependencies may use any matching version, and installing a dependency never
+moves an existing default, but `autoremove` can remove a default whose reason is
+`dependency` (an unreachable dependency, or a newer installed version serves the
+requirement) and then promotes the newest remaining version, as its plan says
+(open question A in D-090); database
 format 3 is the only format read (formats 1/2 give an explicit error, superseding
 D-089's v1 readability); deps/rdeps/graph print `name@version`.
 **Local evidence only (this Mac, test VM under TCG; full `make check`/`make
@@ -151,7 +155,22 @@ in series selection failed 5 unit checks and the alias fuzz oracle; letting a
 dependency install steal the default failed 2 unit checks and `spam-core`.
 Not run locally: `make check`, `make run-tests`, `make repro-check`, `make
 analyze` (owner's rule for this machine); no new binaries were added, so the
-audit/repro lists are unchanged. Next #8.
+audit/repro lists are unchanged.
+**PR #106 review fixes (2026-12-06, D-090 "Review fixes"):** a pinned version is
+refused for removal also when it is its name's only version (before, `remove`
+dropped it and its pin); refused mutations of installed records (`remove`, `use`,
+`pin`, `unpin`, marks, protection) no longer create a missing state directory;
+`versions`/`current`/`files`/transaction paths use the normalised state path.
+Fail-before in the test VM: `spam-unit` FAIL 1 of 3,041 (pinned only version),
+`spam-core` FAIL on the `--root DIR//state/` path case, and a direct reproduction
+showed `pin xyz` + `remove xyz` exit 0 and a refused `use xyz@1` creating
+`.lock`, `generations/`, `store/`. **Local results after the fixes** (this Mac,
+test VM under TCG): `make -j4 all` and Clippy for the `spam` library, `spam`,
+`spam-unit` and `spam-core-selftest` PASS; `spam-unit` PASS 3,041 checks;
+`spam-core` PASS 2,548 commands (remove and reason matrices now asserted at
+exactly 10 checkpoints each, install 15); `run-test-spam-core` PASS, 64 checks,
+no panic. `spam-fuzz` was not rerun. Open questions A–H await the owner
+(D-090). Next #8.
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for

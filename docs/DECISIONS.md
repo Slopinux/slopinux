@@ -3386,3 +3386,43 @@ one and mark the old one `Superseded by D-NNN`.
   an error and a self-SIGKILL at all 15 checkpoints of installing a second version
   and all 10 of `use`, `pin` and removing one of two versions; the QEMU selftest
   runs two versions through alias paths as uid/gid 1000.
+- **Review fixes (2026-12-06, PR #106 review):**
+  - Decision 5 is enforced for the last version of a name too: `reselect` refuses
+    any change that drops a pinned selection's version, so `remove xyz` /
+    `remove xyz@VERSION` of a pinned only version fail `pinned` with no change
+    (before, the name and its pin silently disappeared). `autoremove` cannot reach
+    it because pinned records are roots.
+  - Mutations of installed records (`remove`, `use`, `pin`, `unpin`, `mark-*`,
+    `protect`, `unprotect`, `autoremove`, and `install NAME[@SPEC]` without
+    archives) open the state with `store::Access::Write`: a missing or inactive
+    state is not created, but an existing one is locked and a stale pending
+    pointer is recovered before planning. Only installs of archives create state.
+  - Paths shown by `versions`, `current`, `files` and transaction output use the
+    normalised state path (`store::normal`), the text the alias links contain;
+    `owns` accepts the normalised and the given active-tree prefix.
+- **Open questions awaiting the owner** (current behaviour kept unchanged):
+  - A. A default chosen with `use` that still has reason `dependency` is not an
+    `autoremove` root, so `autoremove` can delete the chosen default when another
+    installed version serves the requirement (the newest remaining version then
+    becomes the default). Alternative: make every current default an `autoremove`
+    root.
+  - B. `remove xyz@1` with 1.1.0 and 1.2.3 installed removes the alias target
+    (1.2.3). Alternatives: refuse a series matching several installed versions as
+    `ambiguous`, like a bare name; or require an exact version for `remove`.
+  - C. Bare `install NAME` picks the newest installed or `--with` version, marks
+    it explicit and makes it the default, so it can switch an existing default to
+    a newer installed dependency version. Alternatives: keep; or only mark the
+    current default explicit when one is installed.
+  - D. An `install` argument containing `/` or ending in `.slpkg` is an archive,
+    anything else a package name. Alternatives: keep the heuristic; or require a
+    flag (e.g. `--file`) for archives.
+  - E. An installed non-SemVer version whose text equals a series key (generic
+    `1` beside `1.2.3`) takes the alias `xyz@1` ("exact beats series").
+    Alternatives: keep; let the series win; or refuse installing such a version.
+  - F. Non-SemVer versions (`2024.1`, `9.6p1`) get exact aliases only.
+    Alternatives: keep; or define series keys for some generic forms.
+  - G. `pin xyz@2` while xyz is pinned to another version is refused until
+    `unpin`. Alternative: let `pin` move the pin directly.
+  - H. When several installed versions satisfy one dependency, the edge counts as
+    using the newest match (so autoremove keeps only that one). Alternatives:
+    prefer the default version when it matches; or keep every matching version.
