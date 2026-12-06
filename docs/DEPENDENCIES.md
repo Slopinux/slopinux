@@ -110,12 +110,12 @@ Missing optional tools do not block the build; `make check-env` reports them.
 
 ### PR demonstration recording (optional, 2026-12-06)
 
-The `docs/media/slopinux-kernel-org.mp4` presentation renders a fresh QEMU serial
+The `docs/media/slopinux-kernel-org.gif` presentation renders a fresh QEMU serial
 recording at its original speed; the `.cast` alongside it preserves timed output.
 These host tools produced the presentation and are never included in the guest:
 
 | Tool | Version | Purpose | Verified |
 |---|---|---|---|
-| FFmpeg / ffprobe | 9.1 | Encode H.264 MP4 and inspect duration, codec and resolution | yes 2026-12-06 |
+| FFmpeg / ffprobe | 9.1 | Encode the animated GIF from recorded frames and inspect the media | yes 2026-12-06 |
 | Python Pillow | 13.0.0 | Render the recorded terminal text and presentation captions | yes 2026-12-06 |
 | Noto Sans Mono / fontconfig | installed host font | Monospace presentation text; locate the font | yes 2026-12-06 (rendered and visually inspected) |

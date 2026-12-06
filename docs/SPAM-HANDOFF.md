@@ -227,8 +227,8 @@ Useful targeted commands are `make spam-core-run`, `make spam-unit-run`,
 `make spam-fuzz-run`, `make clippy-spam-library clippy-spam`, and
 `make run-test-spam-core KERNEL=...`.
 
-Use stable rustc 1.96.0 or newer with matching Clippy (D-099), without Cargo or external crates. Make artifact targets
-are absolute; prefer phony targets or `make "$PWD/build/..."`. Add audits, Clippy
+Use stable rustc 1.96.0 or newer with matching Clippy (D-099), without Cargo or
+external crates. Make artifact targets are absolute; prefer phony targets or `make "$PWD/build/..."`. Add audits, Clippy
 roots and reproducibility comparisons for new binaries. The `spam` library and
 program deliberately use different dep-info/log/Clippy paths; retain dependency
 lookup for transitive rlibs. Keep FFI identical to C headers. Directory records

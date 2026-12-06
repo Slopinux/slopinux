@@ -573,17 +573,33 @@ follow-up, so QEMU suites were not rerun here.
 **Networking PR presentation (2026-12-06):** a fresh `make run` recording
 resolved `www.kernel.org`, received 5/5 ICMP echo replies from `146.75.117.55`,
 and powered off cleanly with `slopctl poweroff`. The original timed serial output
-is `docs/media/slopinux-kernel-org.cast`; its real-time 22.17 s H.264 presentation
-is `docs/media/slopinux-kernel-org.mp4` (1440×900, 12 fps, 338,187 bytes), with a
-preview PNG. The preview was visually inspected and ffprobe verified the video.
+is `docs/media/slopinux-kernel-org.cast`; its real-time presentation
+is `docs/media/slopinux-kernel-org.gif` (1440×900, 8 fps), as requested by the
+owner. The presentation was visually inspected and its duration/frame count checked.
 No runtime code changed for this recording. Before publication the two unpublished
 decisions were renumbered D-098/D-099 because remote main has allocated D-088/D-089.
+
+**Networking PR integration (2026-12-06):** the presentation branch
+`codex/make-run-internet-demo` incorporates current main `942972b`, preserving
+the new SPAM test targets, handoff and decision records. Rust 1.99's new
+constant-chunk Clippy lint initially rejected the SPAM hex decoder and gzip
+fixture decoder; both use fixed-size array chunks now, with no warning suppression.
+`make clippy` PASS (12 crates). On the combined final code tree,
+`make -j4 check` PASS (`build/pr-make-check-ready.log`), including 2,987 SPAM unit
+checks, 1,113 codec checks, 1,071 package checks, ELF audits, analysis of 190 C
+sources and 12 Rust crates, and reproducibility. `make run-tests` exited 0 with
+all 22 QEMU suites PASS under KVM (`build/pr-run-tests-final.log`), including
+52 default network-console checks and the new SPAM core suite. Both commands ran
+outside the tool sandbox with Rust 1.99.1 and kernel 7.3.7-zen1-1-zen. The GIF
+has 177 frames, 22.13 s duration and 711,714 bytes; it was decoded and visually
+inspected. GIF replacement files were staged before the final host check because
+its tracked-tree copy otherwise tries to copy deleted tracked media files.
 
 ## In progress
 
 | Agent / model | Since | Task |
 |---|---|---|
-| Codex / GPT-6 | 2026-12-06 | Validate integration with current main and publish networking PR with video |
+| — | — | no active claim |
 
 ## Components
 
