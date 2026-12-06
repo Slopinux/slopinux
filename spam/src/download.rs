@@ -36,17 +36,50 @@ const RECV_BUFFER: usize = 32 * 1024;
 /// The longest single `poll` wait; deadlines are rechecked after it.
 const MAX_POLL_MS: u64 = 60_000;
 
+/// What a job's file must be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Content {
+    /// Exactly `size` bytes with this SHA-256, as signed metadata states them (every
+    /// package and every file a snapshot lists). The library verifies the whole
+    /// file before it reports success; a mismatch fails that mirror, empties the
+    /// sink and starts the next mirror from zero (D-092, owner answer 1). The sink
+    /// must be open for reading and writing.
+    Known { size: u64, sha256: [u8; 32] },
+    /// A file whose size and digest nobody can know beforehand (for example
+    /// repository timestamp metadata, which a size bound protects): at most
+    /// `max_size` bytes, and the caller verifies the content itself.
+    Bounded { max_size: u64 },
+}
+
+impl Content {
+    /// The size the sink may never exceed.
+    pub fn max_size(&self) -> u64 {
+        match *self {
+            Content::Known { size, .. } => size,
+            Content::Bounded { max_size } => max_size,
+        }
+    }
+
+    fn sha256(&self) -> Option<[u8; 32]> {
+        match *self {
+            Content::Known { sha256, .. } => Some(sha256),
+            Content::Bounded { .. } => None,
+        }
+    }
+}
+
 /// One file to download.
 pub struct Job {
     /// The file's URL on each mirror, in the order to try them (1 to
     /// [`MAX_MIRRORS`]). [`Url::child`] builds them from mirror base URLs.
     pub urls: Vec<Url>,
-    /// An open, writable regular file that receives the bytes. The caller owns it.
+    /// An open, writable regular file that receives the bytes (readable too for
+    /// [`Content::Known`]). The caller owns it.
     pub sink: i32,
-    /// The file never grows beyond this many bytes (1 to `i64::MAX`).
-    pub max_size: u64,
+    /// The expected file; its size (1 to `i64::MAX`) bounds the sink.
+    pub content: Content,
     /// Keep the sink's present content and request only the rest with `Range`;
-    /// otherwise the sink is truncated first. A sink longer than `max_size` is
+    /// otherwise the sink is truncated first. A sink longer than the size bound is
     /// truncated either way.
     pub resume: bool,
 }
@@ -92,8 +125,7 @@ pub struct Success {
 }
 
 /// A failed download: each attempt's mirror and error, in order. The sink holds
-/// at most `max_size` bytes: the received prefix if the last connection was cut,
-/// else what it held before that attempt.
+/// at most the size bound: see [`crate::http::Transfer::fail`] for what is kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub attempts: Vec<(usize, Error)>,
@@ -128,7 +160,8 @@ fn validate(jobs: &[Job], options: &Options) -> Result<(), Error> {
         if job.urls.is_empty() || job.urls.len() > MAX_MIRRORS {
             return Err(Error::Invalid("mirror count out of range"));
         }
-        if job.max_size == 0 || i64::try_from(job.max_size).is_err() {
+        let size = job.content.max_size();
+        if size == 0 || i64::try_from(size).is_err() {
             return Err(Error::Invalid("maximum size out of range"));
         }
         if jobs[..i].iter().any(|other| other.sink == job.sink) {
@@ -143,6 +176,16 @@ fn validate(jobs: &[Job], options: &Options) -> Result<(), Error> {
         let st: ffi::Stat = unsafe { st.assume_init() };
         if st.st_mode & ffi::S_IFMT != ffi::S_IFREG {
             return Err(Error::Invalid("sink is not a regular file"));
+        }
+        if job.content.sha256().is_some() {
+            // SAFETY: F_GETFL takes no further argument.
+            let flags = unsafe { ffi::fcntl(job.sink, ffi::F_GETFL) };
+            if flags < 0 {
+                return Err(Error::Sink(ffi::errno()));
+            }
+            if flags & ffi::O_ACCMODE != ffi::O_RDWR {
+                return Err(Error::Invalid("sink must be open for reading and writing"));
+            }
         }
     }
     Ok(())
@@ -159,7 +202,7 @@ fn prepare_sink(job: &Job) -> Result<u64, Error> {
     // SAFETY: fstat succeeded.
     let st: ffi::Stat = unsafe { st.assume_init() };
     let size = u64::try_from(st.st_size).unwrap_or(u64::MAX);
-    let keep = if job.resume && size <= job.max_size { size } else { 0 };
+    let keep = if job.resume && size <= job.content.max_size() { size } else { 0 };
     let keep_off = i64::try_from(keep).map_err(|_| Error::Sink(c::EINVAL))?;
     if keep != size {
         // SAFETY: plain integer arguments.
@@ -190,7 +233,16 @@ impl Runner<'_, '_> {
         while let Some(url) = spec.urls.get(mirror) {
             (self.observer)(Event::Attempt { job, mirror, url });
             let started = net::now_ms().map_err(Error::Local).and_then(|now| {
-                Transfer::start(url.clone(), spec.sink, written, spec.max_size, self.limits, &mut self.resolver, now)
+                Transfer::start(
+                    url.clone(),
+                    spec.sink,
+                    written,
+                    spec.content.max_size(),
+                    spec.content.sha256(),
+                    self.limits,
+                    &mut self.resolver,
+                    now,
+                )
             });
             match started {
                 Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, revents: 0 }),
@@ -268,7 +320,9 @@ impl Runner<'_, '_> {
 }
 
 /// Downloads every job; returns one outcome per job, in order. An `Err` means the
-/// arguments were invalid (nothing was downloaded) or `poll` itself failed.
+/// arguments were invalid (nothing was downloaded) or `poll` or the clock failed;
+/// then the sinks of the transfers that were running keep whatever they held at
+/// that moment (at most their size bound, never reported as complete).
 pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>)) -> Result<Vec<Outcome>, Error> {
     validate(jobs, options)?;
     let mut runner = Runner {

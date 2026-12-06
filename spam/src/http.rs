@@ -99,9 +99,12 @@ pub enum Error {
     LengthMismatch,
     /// A `Content-Encoding` other than identity.
     ContentCoding,
+    /// The complete file has the wrong size or SHA-256 (D-092, owner answer 1).
+    Mismatch,
     /// Writing, seeking or truncating the sink failed (local, final).
     Sink(i32),
-    /// A local failure such as `socket`, `poll` or the clock (final).
+    /// A local failure such as descriptor exhaustion, `poll`, the clock or an
+    /// unusable resolver file (final).
     Local(i32),
     /// Invalid arguments (final).
     Invalid(&'static str),
@@ -143,6 +146,7 @@ impl Error {
             Self::UnexpectedPartial => "unexpected-partial",
             Self::LengthMismatch => "length-mismatch",
             Self::ContentCoding => "content-coding",
+            Self::Mismatch => "mismatch",
             Self::Sink(_) => "sink",
             Self::Local(_) => "local",
             Self::Invalid(_) => "invalid",
@@ -170,6 +174,7 @@ impl fmt::Display for Error {
             Self::UnexpectedPartial => f.write_str("partial content that was not requested"),
             Self::LengthMismatch => f.write_str("body length differs from Content-Range"),
             Self::ContentCoding => f.write_str("unsupported Content-Encoding"),
+            Self::Mismatch => f.write_str("downloaded file has the wrong size or checksum"),
             Self::Sink(errno) => write!(f, "cannot write the file (errno {})", errno),
             Self::Local(errno) => write!(f, "local error (errno {})", errno),
             Self::Invalid(what) => write!(f, "invalid download: {}", what),
@@ -237,11 +242,15 @@ pub struct Transfer {
     visited: Vec<Url>,
     sink: i32,
     max_size: u64,
+    /// The expected SHA-256 of the whole file; its size is then exactly `max_size`.
+    expect: Option<[u8; 32]>,
     limits: Limits,
     /// The sink length that later failures fall back to (see [`Transfer::fail`]).
     base: u64,
-    /// The current sink length.
+    /// The sink length including `pending`.
     written: u64,
+    /// Body bytes of the current `feed` call, written to the sink at its end.
+    pending: Vec<u8>,
     /// The final sink length, once the response tells it.
     total: Option<u64>,
     /// The `Range` offset of the current request (0: none).
@@ -262,12 +271,16 @@ pub struct Transfer {
 
 impl Transfer {
     /// Starts fetching `url` into `sink`, which holds `written` valid bytes (resumed
-    /// with `Range` if above 0) and is positioned after them.
+    /// with `Range` if above 0) and is positioned after them. With `expect`, the
+    /// finished file must be exactly `max_size` bytes with that SHA-256, and `sink`
+    /// must be open for reading too.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         url: Url,
         sink: i32,
         written: u64,
         max_size: u64,
+        expect: Option<[u8; 32]>,
         limits: Limits,
         resolver: &mut Resolver,
         now: u64,
@@ -277,9 +290,11 @@ impl Transfer {
             url,
             sink,
             max_size,
+            expect,
             limits,
             base: written,
             written,
+            pending: Vec::new(),
             total: None,
             range: 0,
             restarted: false,
@@ -464,9 +479,22 @@ impl Transfer {
                 self.phase_deadline = now.saturating_add(u64::from(self.limits.idle_ms));
                 if n == 0 {
                     self.parser.finish().map_err(Error::Protocol)?;
-                    return self.complete();
+                    return self.complete(true);
                 }
-                self.feed(n, buffer, resolver, now)
+                let result = self.feed(n, buffer, resolver, now);
+                // Body bytes of this call go to the sink in one write; after an
+                // error they are dropped, so `written` is again the sink's length.
+                match result {
+                    Ok(progress) => {
+                        self.flush()?;
+                        Ok(progress)
+                    }
+                    Err(error) => {
+                        self.written -= self.pending.len() as u64;
+                        self.pending.clear();
+                        Err(error)
+                    }
+                }
             }
             Phase::Complete => Ok(Progress::default()),
         }
@@ -494,7 +522,7 @@ impl Transfer {
                             return Ok(progress);
                         }
                         HeadAction::Complete => {
-                            let mut done = self.complete()?;
+                            let mut done = self.complete(false)?;
                             done.wrote = true;
                             return Ok(done);
                         }
@@ -505,7 +533,7 @@ impl Transfer {
                     progress.wrote = true;
                 }
                 Step::Done => {
-                    let mut done = self.complete()?;
+                    let mut done = self.complete(false)?;
                     done.wrote |= progress.wrote;
                     return Ok(done);
                 }
@@ -521,14 +549,34 @@ impl Transfer {
         if self.total.is_some_and(|total| end > total) {
             return Err(Error::LengthMismatch);
         }
-        sloplibc::io::write_all(self.sink, data).map_err(|e| Error::Sink(e.0))?;
+        self.pending.extend_from_slice(data);
         self.written = end;
         Ok(())
     }
 
-    fn complete(&mut self) -> Result<Progress, Error> {
+    /// Writes the pending body bytes to the sink.
+    fn flush(&mut self) -> Result<(), Error> {
+        if !self.pending.is_empty() {
+            sloplibc::io::write_all(self.sink, &self.pending).map_err(|e| Error::Sink(e.0))?;
+            self.pending.clear();
+        }
+        Ok(())
+    }
+
+    /// The message ended (`closed`: by the connection closing). Checks the length
+    /// the response announced and, with `expect`, the size and SHA-256 of the whole
+    /// file before reporting success.
+    fn complete(&mut self, closed: bool) -> Result<Progress, Error> {
+        self.flush()?;
         if self.total.is_some_and(|total| total != self.written) {
-            return Err(Error::LengthMismatch);
+            // A close before the announced end is a cut connection; a framed body
+            // (chunked) that ends early contradicts its own Content-Range.
+            return Err(if closed { Error::Protocol(ParseError::Truncated) } else { Error::LengthMismatch });
+        }
+        if let Some(expected) = self.expect {
+            if self.written != self.max_size || sink_sha256(self.sink, self.written)? != Some(expected) {
+                return Err(Error::Mismatch);
+            }
         }
         self.phase = Phase::Complete;
         self.socket = None;
@@ -630,14 +678,20 @@ impl Transfer {
         }
     }
 
-    /// The sink length to keep after this attempt failed with `error`: the bytes
-    /// received so far when the connection was cut, else the length before this
-    /// attempt wrote anything. Truncates the sink to it.
+    /// The sink length to keep after this attempt failed with `error`, after cutting
+    /// the sink to it: nothing after a [`Error::Mismatch`]; the bytes received so far
+    /// when the connection was cut ([`Error::keeps_partial`]); the sink is left as
+    /// it is after a [`Error::Sink`] failure (it cannot be trusted to truncate);
+    /// otherwise the length before this attempt wrote anything.
     pub fn fail(&mut self, error: &Error) -> Result<u64, Error> {
         self.socket = None;
         self.phase = Phase::Complete;
-        if error.is_final() {
+        self.pending.clear();
+        if matches!(error, Error::Sink(_)) {
             return Ok(self.written);
+        }
+        if *error == Error::Mismatch {
+            self.base = 0;
         }
         if !error.keeps_partial() && self.written != self.base {
             sink_truncate(self.sink, self.base)?;
@@ -645,6 +699,43 @@ impl Transfer {
         }
         Ok(self.written)
     }
+}
+
+/// The SHA-256 of the first `length` bytes of `sink`, read from offset 0, or `None`
+/// if the file holds fewer bytes. The sink is left positioned at `length`.
+fn sink_sha256(sink: i32, length: u64) -> Result<Option<[u8; 32]>, Error> {
+    sink_seek(sink, 0)?;
+    let mut ctx = core::mem::MaybeUninit::<ffi::Sha256Ctx>::uninit();
+    // SAFETY: init fully initialises the context it is given.
+    unsafe { ffi::slop_sha256_init(ctx.as_mut_ptr()) };
+    // SAFETY: slop_sha256_init initialised it.
+    let mut ctx = unsafe { ctx.assume_init() };
+    let mut buffer = alloc::vec![0u8; 64 * 1024];
+    let mut left = length;
+    while left > 0 {
+        let want = usize::try_from(left).map_or(buffer.len(), |l| l.min(buffer.len()));
+        // SAFETY: `buffer` is writable for `want` bytes.
+        let n = unsafe { ffi::read(sink, buffer.as_mut_ptr().cast(), want) };
+        if n < 0 {
+            let errno = ffi::errno();
+            if errno == ffi::EINTR {
+                continue;
+            }
+            return Err(Error::Sink(errno));
+        }
+        let n = usize::try_from(n).unwrap_or(0).min(want);
+        if n == 0 {
+            break;
+        }
+        // SAFETY: the first `n` bytes of `buffer` are initialised; ctx is valid.
+        unsafe { ffi::slop_sha256_update(&mut ctx, buffer.as_ptr().cast(), n) };
+        left -= n as u64;
+    }
+    let mut out = [0u8; 32];
+    // SAFETY: ctx is a valid context and `out` has room for 32 bytes.
+    unsafe { ffi::slop_sha256_final(&mut ctx, out.as_mut_ptr()) };
+    sink_seek(sink, length)?;
+    Ok(if left == 0 { Some(out) } else { None })
 }
 
 enum HeadAction {

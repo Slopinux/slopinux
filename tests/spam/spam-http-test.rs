@@ -3,10 +3,16 @@
 //! files it is given (under the runner's scratch directory).
 //!
 //! Usage: spam-http-test [--concurrency N] [--connect MS] [--idle MS] [--total MS]
-//!        [--hosts FILE] --job FILE MAX RESUME(0|1) COUNT URL... [--job ...]
+//!        [--hosts FILE] [--resolv FILE] [--dns-port N] [--write-only]
+//!        --job FILE SPEC RESUME(0|1) COUNT URL... [--copies N] [--job ...]
 //!
-//! Prints one line per event and per result, then `fds BEFORE AFTER` (entries in
-//! /proc/self/fd before the sinks are opened and after they are closed):
+//! SPEC is `max:N` (Content::Bounded) or `sha256:HEX:SIZE` (Content::Known). Sinks are
+//! opened read-write (`--write-only`: write-only). `--copies N` makes the preceding
+//! job appear N times in total, sharing its sink (for the argument bounds).
+//!
+//! Prints one line per event and per result, then `fds BEFORE AFTER PEAK` (entries in
+//! /proc/self/fd before the sinks are opened, after they are closed, and the most
+//! seen at any event during the run):
 //!   event attempt JOB MIRROR URL | event redirect JOB URL
 //!   event progress JOB DONE TOTAL|- | event failed JOB MIRROR ERROR
 //!   result JOB ok SIZE MIRROR URL | result JOB fail MIRROR:ERROR,...
@@ -24,7 +30,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sloplibc::{errln, ffi, outln};
-use spam::download::{self, Event, Job, Options};
+use spam::download::{self, Content, Event, Job, Options};
 use spam::http::{Error, Limits};
 use spam::url::Url;
 
@@ -37,6 +43,7 @@ fn describe(error: &Error) -> String {
         Error::Connect(errno) | Error::Io(errno) | Error::Sink(errno) | Error::Local(errno) => {
             format!("{}:{}", error.code(), errno)
         }
+        Error::Invalid(what) => format!("invalid:{}", what.replace(' ', "-")),
         other => String::from(other.code()),
     }
 }
@@ -83,15 +90,34 @@ fn number(arg: Option<&'static [u8]>) -> Option<u64> {
 
 struct Spec {
     path: &'static str,
-    max: u64,
+    content: Content,
     resume: bool,
     urls: Vec<Url>,
+    copies: usize,
 }
 
-fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>), String> {
+fn parse_content(text: &str) -> Option<Content> {
+    if let Some(max) = text.strip_prefix("max:") {
+        return Some(Content::Bounded { max_size: max.parse().ok()? });
+    }
+    let rest = text.strip_prefix("sha256:")?;
+    let (hex, size) = rest.split_once(':')?;
+    if hex.len() != 64 {
+        return None;
+    }
+    let mut sha256 = [0u8; 32];
+    for (i, byte) in sha256.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(Content::Known { size: size.parse().ok()?, sha256 })
+}
+
+fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>, bool), String> {
     let _ = args.next();
-    let mut options = Options { concurrency: 1, limits: Limits::DEFAULT, hosts: None, resolv: None, dns_port: 0 };
-    let mut specs = Vec::new();
+    let mut options =
+        Options { concurrency: 1, limits: Limits::DEFAULT, hosts: None, resolv: None, dns_port: 0 };
+    let mut specs: Vec<Spec> = Vec::new();
+    let mut write_only = false;
     while let Some(arg) = args.next() {
         let bad = || format!("bad value for {}", String::from_utf8_lossy(arg));
         match arg {
@@ -103,9 +129,19 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>), St
                 let path = text(args.next()).ok_or_else(bad)?;
                 options.hosts = Some(CString::new(path).map_err(|_| bad())?);
             }
+            b"--resolv" => {
+                let path = text(args.next()).ok_or_else(bad)?;
+                options.resolv = Some(CString::new(path).map_err(|_| bad())?);
+            }
+            b"--dns-port" => options.dns_port = number(args.next()).ok_or_else(bad)? as u16,
+            b"--write-only" => write_only = true,
+            b"--copies" => {
+                let n = number(args.next()).ok_or_else(bad)? as usize;
+                specs.last_mut().ok_or_else(bad)?.copies = n;
+            }
             b"--job" => {
                 let path = text(args.next()).ok_or_else(bad)?;
-                let max = number(args.next()).ok_or_else(bad)?;
+                let content = text(args.next()).and_then(parse_content).ok_or_else(bad)?;
                 let resume = number(args.next()).ok_or_else(bad)? != 0;
                 let count = number(args.next()).ok_or_else(bad)?;
                 let mut urls = Vec::new();
@@ -113,16 +149,16 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>), St
                     let url = text(args.next()).ok_or_else(bad)?;
                     urls.push(Url::parse(url).map_err(|e| format!("{}: {}", url, e))?);
                 }
-                specs.push(Spec { path, max, resume, urls });
+                specs.push(Spec { path, content, resume, urls, copies: 1 });
             }
             _ => return Err(bad()),
         }
     }
-    Ok((options, specs))
+    Ok((options, specs, write_only))
 }
 
 fn main_http(args: sloplibc::args::Args) -> i32 {
-    let (options, specs) = match parse_args(args) {
+    let (options, specs, write_only) = match parse_args(args) {
         Ok(parsed) => parsed,
         Err(message) => {
             let _ = errln!("spam-http-test: {}", message);
@@ -131,19 +167,29 @@ fn main_http(args: sloplibc::args::Args) -> i32 {
     };
     let before = count_fds();
     let mut jobs = Vec::new();
+    let mut sinks = Vec::new();
+    let access = if write_only { ffi::O_WRONLY } else { ffi::O_RDWR };
     for spec in specs {
         let Ok(path) = CString::new(spec.path) else { return 2 };
         // SAFETY: a NUL-terminated path; the mode is passed for O_CREAT.
         let fd = unsafe {
-            ffi::openat(ffi::AT_FDCWD, path.as_ptr(), ffi::O_WRONLY | ffi::O_CREAT | ffi::O_CLOEXEC, 0o600u32)
+            ffi::openat(ffi::AT_FDCWD, path.as_ptr(), access | ffi::O_CREAT | ffi::O_CLOEXEC, 0o600u32)
         };
         if fd < 0 {
             let _ = errln!("spam-http-test: cannot open {}: errno {}", spec.path, ffi::errno());
             return 2;
         }
-        jobs.push(Job { urls: spec.urls, sink: fd, max_size: spec.max, resume: spec.resume });
+        sinks.push(fd);
+        for _ in 0..spec.copies.max(1) {
+            jobs.push(Job { urls: spec.urls.clone(), sink: fd, content: spec.content, resume: spec.resume });
+        }
     }
+    let mut peak = 0;
     let mut observer = |event: Event<'_>| {
+        // Sample the open descriptors while transfers hold their sockets.
+        if matches!(event, Event::Progress { .. } | Event::Attempt { .. }) {
+            peak = peak.max(count_fds().unwrap_or(0));
+        }
         let _ = match event {
             Event::Attempt { job, mirror, url } => outln!("event attempt {} {} {}", job, mirror, url),
             Event::Redirect { job, url } => outln!("event redirect {} {}", job, url),
@@ -158,9 +204,9 @@ fn main_http(args: sloplibc::args::Args) -> i32 {
         };
     };
     let outcome = download::run(&jobs, &options, &mut observer);
-    for job in &jobs {
+    for &sink in &sinks {
         // SAFETY: each sink was opened above and is closed once.
-        if unsafe { ffi::close(job.sink) } != 0 {
+        if unsafe { ffi::close(sink) } != 0 {
             let _ = errln!("spam-http-test: close failed");
         }
     }
@@ -182,6 +228,6 @@ fn main_http(args: sloplibc::args::Args) -> i32 {
             let _ = outln!("run error {}", describe(&error));
         }
     }
-    let _ = outln!("fds {} {}", before.unwrap_or(usize::MAX), after.unwrap_or(0));
+    let _ = outln!("fds {} {} {}", before.unwrap_or(usize::MAX), after.unwrap_or(0), peak);
     0
 }
