@@ -821,6 +821,47 @@ int pp_push_buffer(struct pp *pp, const char *name, const char *dir, const char 
     return 0;
 }
 
+/*
+ * The -D/-U options as directive lines, one per option. The text goes through phase 3
+ * only, as GCC treats its -D values: no trigraph replacement and no line splicing, so
+ * that a value ending in a backslash stays a backslash token and cannot join the next
+ * option's line. The caller refuses new-lines and carriage returns in option values.
+ */
+int pp_push_command_line(struct pp *pp, const char *text, size_t len)
+{
+    struct srcfile *src;
+    char *data;
+
+    if (pp->depth >= PP_MAX_INCLUDE_DEPTH) {
+        pp_fatal_at(pp, NULL, 0, "<command line>: input files nested too deeply (limit %u)",
+                    PP_MAX_INCLUDE_DEPTH);
+        return -1;
+    }
+    if (len > PP_MAX_FILE_SIZE) {
+        pp_fatal_at(pp, NULL, 0, "<command line>: input too large");
+        return -1;
+    }
+    if (memchr(text, '\0', len) != NULL || memchr(text, '\r', len) != NULL) {
+        pp_fatal_at(pp, NULL, 0, "<command line>: null character or carriage return");
+        return -1;
+    }
+    src = pp_alloc(pp, sizeof *src);
+    data = pp_alloc(pp, len + 2);
+    if (src == NULL || data == NULL)
+        return -1;
+    memset(src, 0, sizeof *src);
+    memcpy(data, text, len);
+    if (len != 0 && data[len - 1] != '\n')
+        data[len++] = '\n';
+    data[len] = '\0';
+    src->path = "<command line>";
+    src->dir = "";
+    src->text = data;
+    src->len = len;
+    push_lexer(pp, src);
+    return 0;
+}
+
 int pp_push_predefined(struct pp *pp)
 {
     return pp_push_buffer(pp, "<built-in>", "", predefined, sizeof predefined - 1, 1);

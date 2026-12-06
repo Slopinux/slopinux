@@ -136,6 +136,9 @@ def generated(binary):
     expect("bad -U", ["-E", "-U", "a=b", ok_c], 2, err_contains="-U takes a single identifier: a=b")
     expect("-I without value", ["-E", ok_c, "-I"], 2, err_contains="missing value for option: -I")
     expect("standard input", ["-E", "-"], 2, err_contains="reading standard input is not supported")
+    expect("new-line in -D", ["-E", "-DA=1\n2", ok_c], 2, err_contains="new-line in a macro option")
+    expect("unterminated comment in -D", ["-E", "-DA=1", "-DB=/*", ok_c], 1,
+           err="<command line>:2: error: unterminated comment\n", out="")
     expect("missing input", ["-E", os.path.join(d, "missing.c")], 1,
            err="slopcc: error: cannot open %s: No such file or directory\n" % os.path.join(d, "missing.c"))
     expect("ok", ["-E", "-P", ok_c], 0, out="int v = 7;\n", err="")

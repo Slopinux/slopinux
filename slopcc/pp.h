@@ -262,6 +262,7 @@ int pp_add_include_dir(struct pp *pp, const char *dir);
 int pp_push_file(struct pp *pp, const char *path);
 int pp_push_buffer(struct pp *pp, const char *name, const char *dir, const char *text,
                    size_t len, int builtin);
+int pp_push_command_line(struct pp *pp, const char *text, size_t len);
 int pp_push_predefined(struct pp *pp);
 struct tok *pp_next(struct pp *pp);
 void pp_release(struct pp *pp);
