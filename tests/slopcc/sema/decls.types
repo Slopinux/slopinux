@@ -1,0 +1,89 @@
+var 3 tent: int [external, static, tentative]
+var 4 tent: int [external, static, tentative]
+var 5 tent: int [external, static, definition]
+  init @0: int
+    int 3: int = 3
+var 6 internal: int [internal, static, tentative]
+var 7 internal: int [internal, static, definition]
+var 8 ext_only: int [external, static, declaration]
+var 9 later: array[] of int [external, static, declaration]
+var 10 later: array[4] of int [external, static, definition]
+var 11 unknown: array[1] of int [external, static, definition]
+function 12 f: function(int) returning int [internal]
+definition 13 f: function(x: int) returning int [internal]
+  param 13 x: int
+  block 13
+    return 13
+      name x@13: int lvalue
+function 14 g: function(cb: pointer to function(int) returning int) returning int [external]
+definition 15 g: function(cb: pointer to function(int) returning int) returning int [external]
+  param 15 cb: pointer to function(int) returning int
+  block 15
+    return 15
+      call: int
+        name cb@15: pointer to function(int) returning int lvalue
+        int 1: int = 1
+function 16 h: function(void) returning int [external]
+function 17 h: function(void) returning int [external]
+definition 18 use: function(void) returning int [external]
+  block 18
+    return 18
+      binary +: int
+        binary +: int
+          call: int
+            convert function: pointer to function(x: int) returning int
+              name f@13: function(x: int) returning int
+            int 1: int = 1
+          call: int
+            convert function: pointer to function(cb: pointer to function(int) returning int) returning int
+              name g@15: function(cb: pointer to function(int) returning int) returning int
+            convert function: pointer to function(x: int) returning int
+              name f@13: function(x: int) returning int
+        call: int
+          convert function: pointer to function(void) returning int
+            name h@17: function(void) returning int
+var 19 composite_arr: array[] of int [external, static, tentative]
+var 20 composite_arr: array[3] of int [external, static, definition]
+definition 21 block: function(void) returning void [external]
+  block 22
+    var 23 tent: int [external, static, declaration]
+    var 24 counter: int [none, static, definition]
+    var 25 r: int [none, automatic, definition]
+      init @0: int
+        int 1: int = 1
+    var 26 a: int [none, automatic, definition]
+      init @0: int
+        name r@25: int lvalue
+    var 27 fresh: int [external, static, declaration]
+    var 28 tent2: int [none, automatic, definition]
+      init @0: int
+        binary +: int
+          binary +: int
+            binary +: int
+              name tent@23: int lvalue
+              name counter@24: int lvalue
+            name a@26: int lvalue
+          name fresh@27: int lvalue
+    expr 29
+      cast: void
+        name tent2@28: int lvalue
+    block 30
+      var 31 tent: int [none, automatic, definition]
+        init @0: int
+          int 5: int = 5
+      block 32
+        var 33 tent: int [external, static, declaration]
+        expr 34
+          postinc: int
+            name tent@33: int lvalue
+      expr 36
+        cast: void
+          name tent@31: int lvalue
+var 39 tl: int [external, thread, definition]
+var 40 tl2: int [internal, thread, definition]
+var 41 aligned_obj: int [external, static, definition, align 16]
+var 42 aligned_char: char [external, static, definition, align 8]
+var 43 aligned_attr: int [external, static, definition, align 64]
+typedef 44 T: int
+typedef 45 T: int
+function 46 signal_like: function(int, pointer to function(int) returning void) returning pointer to function(int) returning void [external]

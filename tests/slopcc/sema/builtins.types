@@ -1,0 +1,186 @@
+struct (anonymous)@3: size 2, align 2
+  member 3 s: short @0
+struct st@3: size 12, align 4
+  member 3 a: int @0
+  member 3 b: array[4] of char @4
+  member 3 in: struct @3 @8
+declaration 3: struct st@3
+function 4 printf_like: function(fmt: pointer to const char, ...) returning int [external]
+function 5 die: function(int) returning void [external]
+definition 6 slow: function(x: int) returning int [internal]
+  param 6 x: int
+  block 6
+    return 6
+      name x@6: int lvalue
+var 7 off: unsigned long [external, static, definition]
+  init @0: unsigned long
+    binary +: unsigned long = 14
+      builtin __builtin_offsetof (struct st@3, b[...]): unsigned long = 6
+        int 2: int = 2
+      builtin __builtin_offsetof (struct st@3, in.s): unsigned long = 8
+var 8 hv: double [external, static, definition]
+  init @0: double
+    builtin __builtin_huge_val: double constant
+var 9 nf: float [external, static, definition]
+  init @0: float
+    builtin __builtin_nanf: float constant
+      string "": array[1] of char lvalue
+var 10 il: long double [external, static, definition]
+  init @0: long double
+    builtin __builtin_infl: long double constant
+definition 12 vsum: function(n: int, ...) returning int [external]
+  param 12 n: int
+  block 13
+    var 14 ap: __builtin_va_list [none, automatic, definition]
+    var 14 cp: __builtin_va_list [none, automatic, definition]
+    var 15 t: int [none, automatic, definition]
+      init @0: int
+        int 0: int = 0
+    expr 17
+      builtin __builtin_va_start: void
+        convert decay: pointer to struct __va_list_tag
+          name ap@14: __builtin_va_list lvalue
+        name n@12: int lvalue
+    expr 18
+      builtin __builtin_va_copy: void
+        convert decay: pointer to struct __va_list_tag
+          name cp@14: __builtin_va_list lvalue
+        convert decay: pointer to struct __va_list_tag
+          name ap@14: __builtin_va_list lvalue
+    while 19
+      binary >: int
+        postdec: int
+          name n@12: int lvalue
+        int 0: int = 0
+      body:
+        expr 20
+          assign += in int: int
+            name t@15: int lvalue
+            binary +: int
+              builtin __builtin_va_arg (int): int
+                convert decay: pointer to struct __va_list_tag
+                  name ap@14: __builtin_va_list lvalue
+              cast: int
+                builtin __builtin_va_arg (double): double
+                  convert decay: pointer to struct __va_list_tag
+                    name cp@14: __builtin_va_list lvalue
+    expr 21
+      builtin __builtin_va_end: void
+        convert decay: pointer to struct __va_list_tag
+          name cp@14: __builtin_va_list lvalue
+    expr 22
+      builtin __builtin_va_end: void
+        convert decay: pointer to struct __va_list_tag
+          name ap@14: __builtin_va_list lvalue
+    return 23
+      name t@15: int lvalue
+definition 26 misc: function(d: double, ul: unsigned long, u: unsigned int) returning int [external]
+  param 26 d: double
+  param 26 ul: unsigned long
+  param 26 u: unsigned int
+  block 27
+    var 28 r: int [none, automatic, definition]
+    var 29 out: long [none, automatic, definition]
+    expr 31
+      assign =: int
+        name r@28: int lvalue
+        binary +: int
+          binary +: int
+            binary +: int
+              builtin __builtin_isnan: int
+                name d@26: double lvalue
+              builtin __builtin_isinf: int
+                name d@26: double lvalue
+            builtin __builtin_signbit: int
+              name d@26: double lvalue
+          builtin __builtin_fpclassify: int
+            int 0: int = 0
+            int 1: int = 1
+            int 2: int = 2
+            int 3: int = 3
+            int 4: int = 4
+            name d@26: double lvalue
+    expr 33
+      assign += in int: int
+        name r@28: int lvalue
+        binary +: int
+          binary +: int
+            builtin __builtin_clzl: int
+              name ul@26: unsigned long lvalue
+            builtin __builtin_clz: int
+              name u@26: unsigned int lvalue
+          cast: int
+            builtin __builtin_bswap32: unsigned int
+              name u@26: unsigned int lvalue
+    expr 34
+      assign += in int: int
+        name r@28: int lvalue
+        binary +: int
+          convert arith: int
+            builtin __builtin_bswap16: unsigned short
+              convert assign: unsigned short
+                name u@26: unsigned int lvalue
+          convert arith: int
+            builtin __builtin_add_overflow: _Bool
+              name r@28: int lvalue
+              name u@26: unsigned int lvalue
+              address: pointer to long
+                name out@29: long lvalue
+    expr 35
+      assign += in int: int
+        name r@28: int lvalue
+        binary +: int = 4
+          generic: int = 1
+            name r@28: int lvalue
+            selected:
+              int 1: int = 1
+          generic: int = 3
+            address: pointer to int
+              name r@28: int lvalue
+            selected:
+              int 3: int = 3
+    expr 36
+      assign += in int: int
+        name r@28: int lvalue
+        binary +: int = 12
+          generic: int = 5
+            name d@26: double lvalue
+            selected:
+              int 5: int = 5
+          generic: int = 7
+            convert decay: pointer to char
+              string "s": array[2] of char lvalue
+            selected:
+              int 7: int = 7
+    if 37
+      binary <: int
+        name r@28: int lvalue
+        int 0: int = 0
+      then:
+        expr 38
+          builtin __builtin_unreachable: void
+    if 39
+      binary ==: int
+        name r@28: int lvalue
+        int 1: int = 1
+      then:
+        expr 40
+          call: void
+            convert function: pointer to function(int) returning void
+              name die@5: function(int) returning void
+            name r@28: int lvalue
+    return 41
+      binary +: int
+        binary +: int
+          name r@28: int lvalue
+          call: int
+            convert function: pointer to function(x: int) returning int
+              name slow@6: function(x: int) returning int
+            name r@28: int lvalue
+        call: int
+          convert function: pointer to function(fmt: pointer to const char, ...) returning int
+            name printf_like@4: function(fmt: pointer to const char, ...) returning int
+          convert assign: pointer to const char
+            convert decay: pointer to char
+              string "%d": array[3] of char lvalue
+          name r@28: int lvalue

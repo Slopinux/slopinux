@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""slopcc semantic analysis cases (make slopcc-sema-test; docs/SLOPCC.md §6).
+
+Run on build/bin/slopcc and on its UBSan trap build build/bin/slopcc-ubsan, from the
+repository root:
+
+  tests/slopcc/sema/NAME.c.in  analysed with `slopcc --dump-types` and compared with
+      NAME.types  the exact analysed tree, exit status 0, nothing on standard error
+  tests/slopcc/sema/constraints.cases
+      translation units that violate a constraint (or a rule slopcc enforces), each
+      `### NAME`, its source, then `>>>` and the exact diagnostics (FILE stands for the
+      case's path); each must end with exit status 1 and no output
+
+and generated cases: the command line of -fsyntax-only and --dump-types, -o, and the
+limits and sizes semantic analysis must handle without a crash, a hang or a deep
+recursion: aggregate nesting (the 1024-level limit, and brace elision through 1023
+levels), array sizes that overflow, a switch with 100,000 cases (and one duplicate),
+100,000 labels, a struct of 16,384 members each accessed, a 200,000-element
+initializer.
+
+Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the tree.
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
+BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "slopcc-ubsan")]
+CASES = os.path.join("tests", "slopcc", "sema")
+SCRATCH = os.path.join(BUILD, "test", "slopcc", "sema-cases")
+TIMEOUT = 300
+USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+         "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+         "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
+         "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
+DEPTH = 1024
+
+checks = 0
+failures = 0
+
+
+def check(ok, what, detail=""):
+    global checks, failures
+    checks += 1
+    if not ok:
+        failures += 1
+        print("slopcc-sema-test: FAIL: %s" % what)
+        if detail:
+            print("    " + detail.replace("\n", "\n    "))
+
+
+def run(binary, args):
+    p = subprocess.run([binary] + args, cwd=ROOT, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=TIMEOUT)
+    return (p.returncode, p.stdout.decode("utf-8", "replace"),
+            p.stderr.decode("utf-8", "replace"))
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def write(path, data):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(data)
+
+
+def type_cases(binary):
+    names = sorted(n[:-len(".c.in")] for n in os.listdir(os.path.join(ROOT, CASES))
+                   if n.endswith(".c.in"))
+    for name in names:
+        base = os.path.join(CASES, name)
+        tag = "%s %s" % (os.path.basename(binary), name)
+        rc, out, err = run(binary, ["--dump-types", base + ".c.in"])
+        if os.path.exists(os.path.join(ROOT, base + ".types")):
+            want = read(base + ".types")
+            check(rc == 0 and err == "" and out == want, tag,
+                  "status %d\n--- stderr:\n%s--- stdout:\n%s--- expected:\n%s" % (rc, err, out, want))
+            rc2, out2, err2 = run(binary, ["-fsyntax-only", base + ".c.in"])
+            check(rc2 == 0 and out2 == "" and err2 == "", tag + " -fsyntax-only",
+                  "status %d\n%s%s" % (rc2, out2, err2))
+        else:
+            check(False, tag, "no .types file")
+    return len(names)
+
+
+def constraint_cases():
+    text = read(os.path.join(CASES, "constraints.cases"))
+    out = []
+    for block in re.split(r"^### ", text, flags=re.M)[1:]:
+        name, rest = block.split("\n", 1)
+        if "\n>>>\n" not in "\n" + rest:
+            raise SystemExit("slopcc-sema-test: constraints.cases: %s has no >>> line" % name)
+        source, expected = ("\n" + rest).split("\n>>>\n", 1)
+        out.append((name.strip(), source[1:] + ("\n" if source[1:] else ""), expected))
+    return out
+
+
+def constraints(binary, cases):
+    d = os.path.join(SCRATCH, os.path.basename(binary))
+    os.makedirs(d, exist_ok=True)
+    for name, source, expected in cases:
+        path = os.path.join(d, name + ".c")
+        write(path, source)
+        want = expected.replace("FILE", path)
+        rc, out, err = run(binary, ["-fsyntax-only", path])
+        check(rc == 1 and out == "" and err == want and want != "",
+              "%s constraint %s" % (os.path.basename(binary), name),
+              "status %d\n--- stdout:\n%s--- stderr:\n%s--- expected:\n%s" % (rc, out, err, want))
+        rc, out, err = run(binary, ["--dump-types", path])
+        check(rc == 1 and out == "" and err == want,
+              "%s constraint %s (--dump-types)" % (os.path.basename(binary), name),
+              "status %d\n--- stdout:\n%s--- stderr:\n%s" % (rc, out[:500], err))
+
+
+def generated(binary):
+    name = os.path.basename(binary)
+    d = os.path.join(SCRATCH, name)
+    os.makedirs(d, exist_ok=True)
+
+    def expect(tag, args, status, out=None, err=None, err_contains=None):
+        rc, o, e = run(binary, args)
+        ok = rc == status
+        if out is not None:
+            ok = ok and o == out
+        if err is not None:
+            ok = ok and e == err
+        if err_contains is not None:
+            ok = ok and err_contains in e and o == ""
+        check(ok, "%s %s" % (name, tag), "status %d\n--- stdout:\n%s--- stderr:\n%s" %
+              (rc, o[:2000], e[:2000]))
+
+    def source(tag, text):
+        p = os.path.join(d, tag + ".c")
+        write(p, text)
+        return p
+
+    ok_c = source("ok", "#define V 7\nint v = V;\n")
+    ok_types = "var 2 v: int [external, static, definition]\n  init @0: int\n    int 7: int = 7\n"
+    expect("no mode", [ok_c], 2,
+           err="slopcc: only -E (preprocess), --dump-tree (parse), -fsyntax-only and "
+               "--dump-types (analyse) are implemented; compiling is not (docs/SLOPCC.md)\n" +
+               USAGE)
+    expect("-fsyntax-only", ["-fsyntax-only", ok_c], 0, out="", err="")
+    expect("--dump-types", ["--dump-types", ok_c], 0, out=ok_types, err="")
+    expect("-fsyntax-only -o", ["-fsyntax-only", "-o", os.path.join(d, "x"), ok_c], 2,
+           err="slopcc: -o is not valid with -fsyntax-only (it writes no output)\n" + USAGE)
+    expect("-E and -fsyntax-only", ["-E", "-fsyntax-only", ok_c], 2,
+           err="slopcc: -E and -fsyntax-only cannot be combined\n" + USAGE)
+    expect("--dump-types and --dump-tree", ["--dump-types", "--dump-tree", ok_c], 2,
+           err="slopcc: --dump-types and --dump-tree cannot be combined\n" + USAGE)
+    expect("-P with --dump-types", ["--dump-types", "-P", ok_c], 2,
+           err="slopcc: -P is only valid with -E\n" + USAGE)
+    expect("no input", ["-fsyntax-only"], 2, err="slopcc: no input file\n" + USAGE)
+    expect("-D", ["--dump-types", "-DV=8", source("d", "int v = V;\n")], 0,
+           out="var 1 v: int [external, static, definition]\n  init @0: int\n    int 8: int = 8\n",
+           err="")
+    out_file = os.path.join(d, "out.types")
+    if os.path.exists(out_file):
+        os.remove(out_file)
+    expect("-o", ["--dump-types", "-o", out_file, ok_c], 0, out="", err="")
+    check(os.path.exists(out_file) and read(out_file) == ok_types, name + " -o file content")
+    os.remove(out_file)
+    bad_c = source("bad", "int a[0];\n")
+    expect("-o after an error", ["--dump-types", "-o", out_file, bad_c], 1, out="",
+           err="%s:1: error: array size must be greater than zero (C17 6.7.6.2p1)\n" % bad_c)
+    check(not os.path.exists(out_file), name + " no output file after an error")
+    parse_c = source("parse-error", "int a[0];\nint b = ;\n")
+    expect("parse errors stop before analysis", ["-fsyntax-only", parse_c], 1, out="",
+           err="%s:2: error: expected an expression before ';'\n" % parse_c)
+
+    # Aggregate nesting: 1024 levels are accepted (brace elision through all of them),
+    # the 1025th is an error.
+    chain = "struct s0 { int a; };\n" + "".join(
+        "struct s%d { struct s%d m; };\n" % (i, i - 1) for i in range(1, DEPTH))
+    p = source("nest-ok", chain + "struct s%d v = { 1 };\nint n = sizeof v;\n" % (DEPTH - 1))
+    rc, o, e = run(binary, ["--dump-types", p])
+    check(rc == 0 and e == "" and "init @0: int" in o and "var %d n" % (DEPTH + 2) in o,
+          name + " brace elision through 1024 levels", "status %d\n%s" % (rc, e[:2000]))
+    p = source("nest-limit", chain + "struct s%d { struct s%d m; };\n" % (DEPTH, DEPTH - 1))
+    expect("nesting limit", ["-fsyntax-only", p], 1, out="",
+           err="%s:%d: error: struct or union nested too deeply (limit 1024 levels)\n" %
+           (p, DEPTH + 1))
+    p = source("array-overflow", "int a[1ULL << 62][1ULL << 62];\n"
+                                 "struct big { char x[0x4000000000000000]; char y[0x4000000000000000]; };\n")
+    expect("array size overflow", ["-fsyntax-only", p], 1, out="",
+           err="%s:1: error: array is too large (more than 9223372036854775807 bytes)\n"
+               "%s:2: error: struct is too large\n" % (p, p))
+
+    n = 100000
+    p = source("switch", "int f(int x)\n{\n    switch (x) {\n" +
+               "".join("    case %d: return %d;\n" % (i, i) for i in range(n)) +
+               "    }\n    return -1;\n}\n")
+    expect("switch with 100000 cases", ["-fsyntax-only", p], 0, out="", err="")
+    p = source("switch-dup", "int f(int x)\n{\n    switch (x) {\n" +
+               "".join("    case %d: return %d;\n" % (i, i) for i in range(n)) +
+               "    case 77777: return 0;\n    }\n    return -1;\n}\n")
+    expect("duplicate among 100000 cases", ["-fsyntax-only", p], 1, out="",
+           err="%s:%d: error: duplicate case value 77777 (C17 6.8.4.2p3)\n" % (p, n + 4))
+    p = source("labels", "void f(void)\n{\n" + "".join(
+        "l%d: goto l%d;\n" % (i, n - 1 - i) for i in range(n)) + "}\n")
+    expect("100000 labels and gotos", ["-fsyntax-only", p], 0, out="", err="")
+    m = 16384
+    p = source("members", "struct s {\n" + "".join("    int m%d;\n" % i for i in range(m)) +
+               "};\nlong f(struct s *p)\n{\n    long t = 0;\n" +
+               "".join("    t += p->m%d;\n" % i for i in range(m)) + "    return t;\n}\n")
+    expect("16384 members accessed", ["-fsyntax-only", p], 0, out="", err="")
+    p = source("initializer", "int a[] = {\n" + "0,\n" * 200000 + "};\n"
+               "_Static_assert(sizeof a == 800000, \"count\");\n")
+    expect("200000-element initializer", ["-fsyntax-only", p], 0, out="", err="")
+
+
+def main():
+    for b in BINARIES:
+        if not os.access(b, os.X_OK):
+            print("slopcc-sema-test: FAIL: %s is missing; run make slopcc" % b)
+            return 1
+    for n in os.listdir(os.path.join(ROOT, CASES)):
+        if n.endswith(".c"):
+            print("slopcc-sema-test: FAIL: %s/%s: test inputs are NAME.c.in" % (CASES, n))
+            return 1
+    cases = constraint_cases()
+    ntypes = 0
+    for b in BINARIES:
+        ntypes = type_cases(b)
+        constraints(b, cases)
+        generated(b)
+    if failures:
+        print("slopcc-sema-test: FAIL (%d of %d checks)" % (failures, checks))
+        return 1
+    print("slopcc-sema-test: PASS (%d checks: %d analysed-tree cases, %d constraint cases and "
+          "the generated cases, each on slopcc and slopcc-ubsan)" % (checks, ntypes, len(cases)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

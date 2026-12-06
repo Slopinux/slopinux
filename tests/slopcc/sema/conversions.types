@@ -1,0 +1,271 @@
+var 3 b: _Bool [external, static, definition]
+var 4 c: char [external, static, definition]
+var 5 sc: signed char [external, static, definition]
+var 6 uc: unsigned char [external, static, definition]
+var 7 s: short [external, static, definition]
+var 8 us: unsigned short [external, static, definition]
+var 9 i: int [external, static, definition]
+var 10 u: unsigned int [external, static, definition]
+var 11 l: long [external, static, definition]
+var 12 ul: unsigned long [external, static, definition]
+var 13 ll: long long [external, static, definition]
+var 14 ull: unsigned long long [external, static, definition]
+var 15 i128: __int128 [external, static, definition]
+var 16 u128: unsigned __int128 [external, static, definition]
+var 17 f: float [external, static, definition]
+var 18 d: double [external, static, definition]
+var 19 ld: long double [external, static, definition]
+enum pos@20: unsigned int
+  enumerator 20 P0 = 0
+  enumerator 20 P1 = 1
+var 20 ep: enum pos@20 [external, static, definition]
+enum neg@21: int
+  enumerator 21 N0 = -1
+var 21 en: enum neg@21 [external, static, definition]
+struct bits@22: size 12, align 4
+  member 22 u3: unsigned int @0.0:3
+  member 22 u32: unsigned int @4.0:32
+  member 22 i5: int @8.0:5
+  member 22 b1: _Bool @8.5:1
+var 22 bf: struct bits@22 [external, static, definition]
+function 23 vf: function(int, ...) returning int [external]
+definition 25 conv: function(void) returning void [external]
+  block 26
+    expr 27
+      assign =: int
+        name i@9: int lvalue
+        binary +: int
+          convert arith: int
+            name c@4: char lvalue
+          convert arith: int
+            name sc@5: signed char lvalue
+    expr 28
+      assign =: unsigned int
+        name u@10: unsigned int lvalue
+        convert assign: unsigned int
+          binary *: int
+            convert arith: int
+              name uc@6: unsigned char lvalue
+            convert arith: int
+              name us@8: unsigned short lvalue
+    expr 29
+      assign =: long
+        name l@11: long lvalue
+        convert assign: long
+          binary +: unsigned int
+            convert arith: unsigned int
+              name i@9: int lvalue
+            name u@10: unsigned int lvalue
+    expr 30
+      assign =: unsigned long
+        name ul@12: unsigned long lvalue
+        convert assign: unsigned long
+          binary +: long
+            name l@11: long lvalue
+            convert arith: long
+              name u@10: unsigned int lvalue
+    expr 31
+      assign =: unsigned long
+        name ul@12: unsigned long lvalue
+        binary +: unsigned long
+          convert arith: unsigned long
+            name l@11: long lvalue
+          name ul@12: unsigned long lvalue
+    expr 32
+      assign =: unsigned long long
+        name ull@14: unsigned long long lvalue
+        binary +: unsigned long long
+          convert arith: unsigned long long
+            name ll@13: long long lvalue
+          convert arith: unsigned long long
+            name ul@12: unsigned long lvalue
+    expr 33
+      assign =: long long
+        name ll@13: long long lvalue
+        binary +: long long
+          name ll@13: long long lvalue
+          convert arith: long long
+            name u@10: unsigned int lvalue
+    expr 34
+      assign =: unsigned __int128
+        name u128@16: unsigned __int128 lvalue
+        convert assign: unsigned __int128
+          binary +: __int128
+            name i128@15: __int128 lvalue
+            convert arith: __int128
+              name ull@14: unsigned long long lvalue
+    expr 35
+      assign =: __int128
+        name i128@15: __int128 lvalue
+        binary *: __int128
+          name i128@15: __int128 lvalue
+          convert arith: __int128
+            name ll@13: long long lvalue
+    expr 36
+      assign =: float
+        name f@17: float lvalue
+        binary +: float
+          name f@17: float lvalue
+          convert arith: float
+            name i@9: int lvalue
+    expr 37
+      assign =: double
+        name d@18: double lvalue
+        convert assign: double
+          binary *: float
+            name f@17: float lvalue
+            convert arith: float
+              name ull@14: unsigned long long lvalue
+    expr 38
+      assign =: long double
+        name ld@19: long double lvalue
+        binary /: long double
+          convert arith: long double
+            name d@18: double lvalue
+          name ld@19: long double lvalue
+    expr 39
+      assign =: int
+        name i@9: int lvalue
+        convert assign: int
+          binary +: unsigned int
+            convert arith: unsigned int
+              name ep@20: enum pos@20 lvalue
+            convert arith: unsigned int = 0
+              int 0: int = 0
+    expr 40
+      assign =: int
+        name i@9: int lvalue
+        binary +: int
+          convert arith: int
+            name en@21: enum neg@21 lvalue
+          int 0: int = 0
+    expr 41
+      assign =: int
+        name i@9: int lvalue
+        binary +: int
+          convert arith: int
+            member .u3 @0.0:3: unsigned int lvalue
+              name bf@22: struct bits@22 lvalue
+          int 0: int = 0
+    expr 42
+      assign =: unsigned int
+        name u@10: unsigned int lvalue
+        binary +: unsigned int
+          member .u32 @4.0:32: unsigned int lvalue
+            name bf@22: struct bits@22 lvalue
+          convert arith: unsigned int = 0
+            int 0: int = 0
+    expr 43
+      assign =: int
+        name i@9: int lvalue
+        binary +: int
+          member .i5 @8.0:5: int lvalue
+            name bf@22: struct bits@22 lvalue
+          convert arith: int
+            member .b1 @8.5:1: _Bool lvalue
+              name bf@22: struct bits@22 lvalue
+    expr 44
+      assign =: int
+        name i@9: int lvalue
+        binary +: int
+          convert arith: int
+            name b@3: _Bool lvalue
+          convert arith: int
+            name b@3: _Bool lvalue
+    expr 45
+      assign =: int
+        name i@9: int lvalue
+        negate: int
+          convert promote: int
+            name c@4: char lvalue
+    expr 46
+      assign =: unsigned int
+        name u@10: unsigned int lvalue
+        convert assign: unsigned int
+          bitnot: int
+            convert promote: int
+              name uc@6: unsigned char lvalue
+    expr 47
+      assign =: long
+        name l@11: long lvalue
+        convert assign: long
+          binary <<: int
+            convert promote: int
+              name s@7: short lvalue
+            name l@11: long lvalue
+    expr 48
+      assign =: unsigned int
+        name u@10: unsigned int lvalue
+        binary >>: unsigned int
+          name u@10: unsigned int lvalue
+          convert promote: int
+            name c@4: char lvalue
+    expr 49
+      assign =: int
+        name i@9: int lvalue
+        not: int
+          name d@18: double lvalue
+    expr 50
+      assign =: char
+        name c@4: char lvalue
+        convert assign: char
+          name l@11: long lvalue
+    expr 51
+      assign =: _Bool
+        name b@3: _Bool lvalue
+        convert assign: _Bool
+          name d@18: double lvalue
+    expr 52
+      assign =: float
+        name f@17: float lvalue
+        convert assign: float
+          name ld@19: long double lvalue
+    expr 53
+      assign += in int: int
+        name i@9: int lvalue
+        convert arith: int
+          name c@4: char lvalue
+    expr 54
+      assign *= in double: char
+        name c@4: char lvalue
+        float 2.5: double constant
+    expr 55
+      assign <<= in unsigned int: unsigned int
+        name u@10: unsigned int lvalue
+        int 40: unsigned long long = 40
+    expr 56
+      call: int
+        convert function: pointer to function(int, ...) returning int
+          name vf@23: function(int, ...) returning int
+        convert assign: int
+          name c@4: char lvalue
+        convert default-arg: double
+          name f@17: float lvalue
+        convert default-arg: int
+          name s@7: short lvalue
+        convert default-arg: int
+          name b@3: _Bool lvalue
+        name ld@19: long double lvalue
+        convert default-arg: int
+          member .u3 @0.0:3: unsigned int lvalue
+            name bf@22: struct bits@22 lvalue
+        member .u32 @4.0:32: unsigned int lvalue
+          name bf@22: struct bits@22 lvalue
+        convert default-arg: unsigned int
+          name ep@20: enum pos@20 lvalue
+    expr 57
+      assign =: long
+        name l@11: long lvalue
+        binary +: long
+          binary +: long
+            cast: long
+              name f@17: float lvalue
+            convert arith: long
+              cast: unsigned char
+                name i@9: int lvalue
+          convert arith: long
+            cast: _Bool
+              name u@10: unsigned int lvalue
+    expr 58
+      cast: void
+        name i@9: int lvalue

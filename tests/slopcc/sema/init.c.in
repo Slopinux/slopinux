@@ -1,0 +1,48 @@
+/* Initializers (C17 6.7.9): designators, brace elision, string literals, unions,
+ * arrays of unknown size, static address constants, compound literals. */
+struct pt { int x, y; };
+struct line { struct pt a, b; int w; };
+union num { int i; double d; };
+struct anon { int a; struct { int b, c; }; int d; };
+
+int arr[] = { 1, 2, [6] = 7, 8 };
+int mat[2][3] = { 1, 2, 3, 4 };
+int mat2[][2] = { { 1 }, { 2, 3 }, [4] = { 5 } };
+struct line ln = { 1, 2, 3, 4, 5 };
+struct line ln2 = { .b = { .y = 9 }, .a.x = 1, 6 };
+union num un = { 5 };
+union num un2 = { .d = 1.5 };
+char s1[] = "abc";
+char s2[3] = "abc";
+char s3[8] = { "hi" };
+const char *msgs[] = { "x", "yz", 0 };
+int wide[] = L"wi";
+unsigned short u16[] = u"u";
+unsigned int u32[] = U"U";
+struct anon an = { 1, 2, 3, 4 };
+struct anon an2 = { .c = 7, 8 };
+int *ptr = &arr[2];
+int *ptr2 = arr + 1;
+char *sp = "lit";
+long addr_null = 0;
+int *pnull = 0;
+void *pv = (void *)0;
+int scalar = { 3 };
+struct pt *cl = &(struct pt){ 1, 2 };
+int (*fptr)(void);
+int f(void) { return 0; }
+int (*fptr2)(void) = f;
+int (*fptr3)(void) = &f;
+double dbl = 1 / 3.0;
+_Bool truth = 0.5;
+
+void local(int k)
+{
+    struct pt p = { k, k + 1 };
+    struct pt q = p;
+    int a[3] = { [2] = k };
+    char t[] = "xy";
+    static int st = sizeof(t);
+    struct line l = { p, { .x = k } };
+    (void)q; (void)a; (void)st; (void)l;
+}

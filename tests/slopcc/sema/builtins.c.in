@@ -1,0 +1,42 @@
+/* The __builtin_* calls and attributes the sources use, and _Generic. */
+#define va_list __builtin_va_list
+struct st { int a; char b[4]; struct { short s; } in; };
+int printf_like(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+__attribute__((noreturn)) void die(int);
+__attribute__((noinline)) static int slow(int x) { return x; }
+unsigned long off = __builtin_offsetof(struct st, b[2]) + __builtin_offsetof(struct st, in.s);
+double hv = __builtin_huge_val();
+float nf = __builtin_nanf("");
+long double il = __builtin_infl();
+
+int vsum(int n, ...)
+{
+    va_list ap, cp;
+    int t = 0;
+
+    __builtin_va_start(ap, n);
+    __builtin_va_copy(cp, ap);
+    while (n-- > 0)
+        t += __builtin_va_arg(ap, int) + (int)__builtin_va_arg(cp, double);
+    __builtin_va_end(cp);
+    __builtin_va_end(ap);
+    return t;
+}
+
+int misc(double d, unsigned long ul, unsigned u)
+{
+    int r;
+    long out;
+
+    r = __builtin_isnan(d) + __builtin_isinf(d) + __builtin_signbit(d) +
+        __builtin_fpclassify(0, 1, 2, 3, 4, d);
+    r += __builtin_clzl(ul) + __builtin_clz(u) + (int)__builtin_bswap32(u);
+    r += __builtin_bswap16(u) + __builtin_add_overflow(r, u, &out);
+    r += _Generic(r, int: 1, default: 2) + _Generic(&r, const int *: 1, int *: 3);
+    r += _Generic(d, float: 1, double: 5) + _Generic("s", char *: 7, default: 0);
+    if (r < 0)
+        __builtin_unreachable();
+    if (r == 1)
+        die(r);
+    return r + slow(r) + printf_like("%d", r);
+}

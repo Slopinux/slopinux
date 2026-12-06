@@ -1,0 +1,293 @@
+var 3 a: array[10] of int [external, static, definition]
+var 4 m: array[2] of array[3] of int [external, static, definition]
+var 5 pa: pointer to array[3] of int [external, static, definition]
+var 6 cp: pointer to const int [external, static, definition]
+var 7 vp: pointer to volatile int [external, static, definition]
+var 8 p: pointer to int [external, static, definition]
+var 9 v: pointer to void [external, static, definition]
+var 10 cv: pointer to const void [external, static, definition]
+var 11 s: pointer to char [external, static, definition]
+function 12 f: function(int) returning int [external]
+var 13 fp: pointer to function(int) returning int [external, static, definition]
+var 14 diff: long [external, static, definition]
+definition 16 ptr: function(k: int) returning void [external]
+  param 16 k: int
+  block 17
+    expr 18
+      assign =: pointer to int
+        name p@8: pointer to int lvalue
+        convert decay: pointer to int
+          name a@3: array[10] of int lvalue
+    expr 19
+      assign =: pointer to int
+        name p@8: pointer to int lvalue
+        binary +: pointer to int
+          convert decay: pointer to int
+            name a@3: array[10] of int lvalue
+          int 3: int = 3
+    expr 20
+      assign =: pointer to int
+        name p@8: pointer to int lvalue
+        binary +: pointer to int
+          int 2: int = 2
+          convert decay: pointer to int
+            name a@3: array[10] of int lvalue
+    expr 21
+      assign =: pointer to int
+        name p@8: pointer to int lvalue
+        binary -: pointer to int
+          name p@8: pointer to int lvalue
+          name k@16: int lvalue
+    expr 22
+      assign =: long
+        name diff@14: long lvalue
+        binary -: long
+          name p@8: pointer to int lvalue
+          convert decay: pointer to int
+            name a@3: array[10] of int lvalue
+    expr 23
+      assign =: pointer to array[3] of int
+        name pa@5: pointer to array[3] of int lvalue
+        convert decay: pointer to array[3] of int
+          name m@4: array[2] of array[3] of int lvalue
+    expr 24
+      assign =: pointer to array[3] of int
+        name pa@5: pointer to array[3] of int lvalue
+        binary +: pointer to array[3] of int
+          convert decay: pointer to array[3] of int
+            name m@4: array[2] of array[3] of int lvalue
+          int 1: int = 1
+    expr 25
+      assign =: int
+        name k@16: int lvalue
+        index: int lvalue
+          convert decay: pointer to int
+            index: array[3] of int lvalue
+              convert decay: pointer to array[3] of int
+                name m@4: array[2] of array[3] of int lvalue
+              int 1: int = 1
+          int 2: int = 2
+    expr 26
+      assign =: int
+        name k@16: int lvalue
+        index: int lvalue
+          int 2: int = 2
+          convert decay: pointer to int
+            name a@3: array[10] of int lvalue
+    expr 27
+      assign =: int
+        name k@16: int lvalue
+        deref: int lvalue
+          binary +: pointer to int
+            convert decay: pointer to int
+              name a@3: array[10] of int lvalue
+            name k@16: int lvalue
+    expr 28
+      assign =: int
+        name k@16: int lvalue
+        binary ==: int
+          name p@8: pointer to int lvalue
+          convert decay: pointer to int
+            name a@3: array[10] of int lvalue
+    expr 29
+      assign =: int
+        name k@16: int lvalue
+        binary !=: int
+          name p@8: pointer to int lvalue
+          convert null: pointer to int
+            int 0: int = 0
+    expr 30
+      assign =: int
+        name k@16: int lvalue
+        binary ==: int
+          convert null: pointer to int
+            int 0: int = 0
+          name p@8: pointer to int lvalue
+    expr 31
+      assign =: int
+        name k@16: int lvalue
+        binary ==: int
+          convert pointer: pointer to void
+            name p@8: pointer to int lvalue
+          name v@9: pointer to void lvalue
+    expr 32
+      assign =: int
+        name k@16: int lvalue
+        binary <: int
+          name cp@6: pointer to const int lvalue
+          name p@8: pointer to int lvalue
+    expr 33
+      assign =: int
+        name k@16: int lvalue
+        binary >=: int
+          name p@8: pointer to int lvalue
+          convert decay: pointer to int
+            name a@3: array[10] of int lvalue
+    expr 34
+      assign =: pointer to function(int) returning int
+        name fp@13: pointer to function(int) returning int lvalue
+        convert function: pointer to function(int) returning int
+          name f@12: function(int) returning int
+    expr 35
+      assign =: pointer to function(int) returning int
+        name fp@13: pointer to function(int) returning int lvalue
+        address: pointer to function(int) returning int
+          name f@12: function(int) returning int
+    expr 36
+      assign =: int
+        name k@16: int lvalue
+        binary ==: int
+          name fp@13: pointer to function(int) returning int lvalue
+          convert function: pointer to function(int) returning int
+            name f@12: function(int) returning int
+    expr 37
+      assign =: int
+        name k@16: int lvalue
+        binary +: int
+          binary +: int
+            call: int
+              convert function: pointer to function(int) returning int
+                deref: function(int) returning int
+                  name fp@13: pointer to function(int) returning int lvalue
+              int 1: int = 1
+            call: int
+              name fp@13: pointer to function(int) returning int lvalue
+              int 2: int = 2
+          call: int
+            convert function: pointer to function(int) returning int
+              name f@12: function(int) returning int
+            int 3: int = 3
+    expr 38
+      assign =: pointer to void
+        name v@9: pointer to void lvalue
+        convert assign: pointer to void
+          cond: pointer to int
+            name k@16: int lvalue
+            name p@8: pointer to int lvalue
+            convert null: pointer to int
+              int 0: int = 0
+    expr 39
+      assign =: pointer to const int
+        name cp@6: pointer to const int lvalue
+        cond: pointer to const int
+          name k@16: int lvalue
+          convert pointer: pointer to const int
+            name p@8: pointer to int lvalue
+          name cp@6: pointer to const int lvalue
+    expr 40
+      assign =: pointer to void
+        name v@9: pointer to void lvalue
+        cond: pointer to void
+          name k@16: int lvalue
+          convert pointer: pointer to void
+            name p@8: pointer to int lvalue
+          name v@9: pointer to void lvalue
+    expr 41
+      assign =: pointer to const void
+        name cv@10: pointer to const void lvalue
+        cond: pointer to const void
+          name k@16: int lvalue
+          convert pointer: pointer to const void
+            name cp@6: pointer to const int lvalue
+          convert pointer: pointer to const void
+            name v@9: pointer to void lvalue
+    expr 42
+      assign =: pointer to void
+        name v@9: pointer to void lvalue
+        convert assign: pointer to void
+          cond: pointer to char
+            name k@16: int lvalue
+            convert null: pointer to char
+              cast: pointer to void
+                int 0: int = 0
+            name s@11: pointer to char lvalue
+    expr 43
+      assign =: pointer to volatile int
+        name vp@7: pointer to volatile int lvalue
+        cond: pointer to volatile int
+          name k@16: int lvalue
+          name vp@7: pointer to volatile int lvalue
+          convert pointer: pointer to volatile int
+            name p@8: pointer to int lvalue
+    expr 44
+      assign =: pointer to int
+        name p@8: pointer to int lvalue
+        cast: pointer to int
+          name v@9: pointer to void lvalue
+    expr 45
+      assign =: pointer to char
+        name s@11: pointer to char lvalue
+        binary +: pointer to char
+          cast: pointer to char
+            name p@8: pointer to int lvalue
+          int 1: int = 1
+    expr 46
+      assign =: int
+        name k@16: int lvalue
+        not: int
+          name p@8: pointer to int lvalue
+    expr 47
+      assign =: int
+        name k@16: int lvalue
+        binary &&: int
+          name p@8: pointer to int lvalue
+          name s@11: pointer to char lvalue
+    expr 48
+      assign =: int
+        name k@16: int lvalue
+        cast: int
+          cast: long
+            name p@8: pointer to int lvalue
+    expr 49
+      assign =: pointer to int
+        name p@8: pointer to int lvalue
+        address: pointer to int
+          index: int lvalue
+            convert decay: pointer to int
+              name a@3: array[10] of int lvalue
+            name k@16: int lvalue
+    expr 50
+      assign =: pointer to int
+        name p@8: pointer to int lvalue
+        address: pointer to int
+          deref: int lvalue
+            name p@8: pointer to int lvalue
+    expr 51
+      assign =: int
+        name k@16: int lvalue
+        convert assign: int = 10
+          binary /: unsigned long = 10
+            sizeof: unsigned long = 40
+              name a@3: array[10] of int lvalue
+            sizeof: unsigned long = 4
+              index: int lvalue
+                convert decay: pointer to int
+                  name a@3: array[10] of int lvalue
+                int 0: int = 0
+    expr 52
+      assign =: int
+        name k@16: int lvalue
+        convert assign: int = 12
+          sizeof: unsigned long = 12
+            index: array[3] of int lvalue
+              convert decay: pointer to array[3] of int
+                name m@4: array[2] of array[3] of int lvalue
+              int 0: int = 0
+    expr 53
+      assign =: int
+        name k@16: int lvalue
+        convert assign: int = 4
+          sizeof: unsigned long = 4
+            string "abc": array[4] of char lvalue
+    expr 54
+      assign =: int
+        name k@16: int lvalue
+        convert assign: int = 8
+          sizeof: unsigned long = 8
+            address: pointer to array[10] of int
+              name a@3: array[10] of int lvalue
+    expr 55
+      assign =: int
+        name k@16: int lvalue
+        convert assign: int = 8
+          sizeof pointer to array[4] of int: unsigned long = 8
