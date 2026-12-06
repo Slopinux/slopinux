@@ -41,6 +41,8 @@ sloplibc::entry!(spam_fuzz);
 mod package_fuzz;
 #[path = "database-fuzz.rs"]
 mod database_fuzz;
+#[path = "resolver-fuzz.rs"]
+mod resolver_fuzz;
 #[path = "package-fixture.rs"]
 mod package_fixture;
 
@@ -95,7 +97,7 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         return 2;
     };
     let mut rng = Rng(seed | 1);
-    let mut stats = [0usize; 8];
+    let mut stats = [0usize; 9];
     let result = fuzz_json(&mut rng, count, &mut stats[0])
         .and_then(|()| fuzz_toml(&mut rng, count, &mut stats[1]))
         .and_then(|()| fuzz_versions(&mut rng, count, &mut stats[2]))
@@ -103,12 +105,13 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         .and_then(|()| fuzz_gzip(&mut rng, count, &mut stats[4]))
         .and_then(|()| package_fuzz::run(&mut rng, count, &mut stats[5]))
         .and_then(|()| database_fuzz::run(&mut rng, count, &mut stats[6]))
-        .and_then(|()| database_fuzz::arguments(&mut rng, count, &mut stats[7]));
+        .and_then(|()| database_fuzz::arguments(&mut rng, count, &mut stats[7]))
+        .and_then(|()| resolver_fuzz::run(&mut rng, count, &mut stats[8]));
     match result {
         Ok(()) => {
             let printed = outln!(
-                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {})",
-                seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7]
+                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {})",
+                seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8]
             );
             i32::from(printed.is_err())
         }

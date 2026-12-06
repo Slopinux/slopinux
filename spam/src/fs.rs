@@ -17,6 +17,7 @@ pub enum Error {
     Dirty(String),
     Missing(String),
     Conflict(String),
+    Dependency(String),
     Busy,
     Package(crate::package::Error),
     CommitUncertain(i32),

@@ -430,7 +430,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 3 | SPAM foundations: TOML subset, JSON, semantic versions and constraints | done 2026-12-05 (D-067, rules in SPAM.md) |
 | 4 | `.slpkg` format version 1: reader, writer, gzip, safe extraction | done 2026-12-06 (D-096; host/QEMU evidence in STATUS.md) |
 | 5 | Phase 1 — core: CLI, local install/remove, database, installation reasons, file ownership and verification | done 2026-12-06 (D-097; user-profile/permission limits and host/QEMU evidence in STATUS.md) |
-| 6 | Phase 2 — dependency resolver, virtual packages, conflicts, `deps`/`rdeps`/`graph`, `autoremove` | planned |
+| 6 | Phase 2 — dependency resolver, virtual packages, conflicts, `deps`/`rdeps`/`graph`, `autoremove` | done 2026-12-06 (D-089; signed local candidates, one active version/default user profile; full host/QEMU evidence in STATUS.md) |
 | 7 | Phase 3 — versioned store, aliases, version selection and pinning | planned |
 | 8 | Phase 4 — user and system scopes, profiles | planned |
 | 9 | Phase 5a — signed repositories on a local directory (root/targets/snapshot/timestamp metadata, key rotation, expiry, rollback protection) | planned |

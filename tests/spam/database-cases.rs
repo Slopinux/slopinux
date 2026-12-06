@@ -33,6 +33,26 @@ pub(super) fn run(c: &mut Checks) {
         db.encode().unwrap() == encoded,
         "database: deterministic encoding",
     );
+    let mut legacy = spam::json::parse(&encoded).unwrap();
+    if let spam::json::Json::Object(ref mut root) = legacy {
+        root.insert("format".to_string(), spam::json::Json::from_u64(1));
+        if let Some(spam::json::Json::Array(records)) = root.get_mut("packages") {
+            for record in records {
+                if let spam::json::Json::Object(fields) = record {
+                    fields.remove("with_optional");
+                }
+            }
+        }
+    }
+    c.check(
+        Database::parse(spam::json::to_string(&legacy).as_bytes()).ok() == Some(db.clone()),
+        "database: legacy v1 remains readable with optional disabled",
+    );
+    db.packages[0].with_optional = true;
+    c.check(
+        Database::parse(&db.encode().unwrap()).ok() == Some(db.clone()),
+        "database: optional selection persists in v2",
+    );
     db.packages[0].reason = Reason::Dependency;
     db.packages[0].protected = true;
     c.check(

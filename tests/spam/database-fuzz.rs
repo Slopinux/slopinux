@@ -28,6 +28,20 @@ pub(super) fn run(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(),
     let base = db.encode().unwrap();
     for i in 0..count {
         let mut bytes = base.clone();
+        if i % 5 == 0 {
+            let mut value = json::parse(&bytes).unwrap();
+            if let Json::Object(ref mut root) = value {
+                root.insert("format".to_string(), Json::from_u64(1));
+                if let Some(Json::Array(records)) = root.get_mut("packages") {
+                    for record in records {
+                        if let Json::Object(fields) = record {
+                            fields.remove("with_optional");
+                        }
+                    }
+                }
+            }
+            bytes = json::to_string(&value).into_bytes();
+        }
         match i % 4 {
             0 => {}
             1 => mutate(rng, &mut bytes),
@@ -73,6 +87,12 @@ pub(super) fn run(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(),
 }
 pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
     let tokens: &[&[u8]] = &[
+        b"deps",
+        b"rdeps",
+        b"graph",
+        b"autoremove",
+        b"--with",
+        b"--with-optional",
         b"spam",
         b"install",
         b"remove",

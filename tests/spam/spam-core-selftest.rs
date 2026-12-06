@@ -108,6 +108,21 @@ fn test(c: &mut Checks) -> Result<()> {
     for name in ["package.slpkg", "key.pub", "bad.slpkg"] {
         input.open(name, 0)?.mode(0o644)?;
     }
+    let metadata = fixture::METADATA.replace("runtime = []", "runtime = ['dep@>=1.0.0']");
+    input.write_new(
+        "dependent.slpkg",
+        &package::build(&metadata, &entries, &fixture::SEED)?,
+    )?;
+    let dep_meta = fixture::METADATA.replace("name = 'fixture'", "name = 'dep'");
+    let mut dep_entries = fixture::entries();
+    dep_entries.truncate(2);
+    dep_entries[1].path = "bin/dep".into();
+    input.write_new(
+        "dep.slpkg",
+        &package::build(&dep_meta, &dep_entries, &fixture::SEED)?,
+    )?;
+    input.open("dependent.slpkg", 0)?.mode(0o644)?;
+    input.open("dep.slpkg", 0)?.mode(0o644)?;
     input.mode(0o755)?;
     // Reproduce PR #100's CI mount: uid 1001 owns a searchable 0755 ancestor
     // above uid 1000's private directory. Neither state nor keys may trust it.
@@ -123,7 +138,12 @@ fn test(c: &mut Checks) -> Result<()> {
     c.check(
         spawn(
             "/bin/spam",
-            &["list", "--json", "--root", "/foreign-workspace/private/state"],
+            &[
+                "list",
+                "--json",
+                "--root",
+                "/foreign-workspace/private/state",
+            ],
         )? == 1 << 8,
         "foreign-owned workspace ancestor is refused despite a private leaf",
     );
@@ -267,6 +287,85 @@ fn test(c: &mut Checks) -> Result<()> {
     c.check(
         spawn("/home/guest/state/current/tree/bin/hello", &[])? == 127 << 8,
         "removed executable is no longer active",
+    );
+    command(
+        c,
+        &[
+            "install",
+            "/input/dependent.slpkg",
+            "--with",
+            "/input/dep.slpkg",
+            "--key",
+            "/input/key.pub",
+        ],
+        0,
+        "recursive signed dependency install as ordinary user",
+    );
+    command(
+        c,
+        &["deps", "fixture", "--json"],
+        0,
+        "dependency closure reconstructed from signed archives",
+    );
+    command(
+        c,
+        &["rdeps", "dep", "--json"],
+        0,
+        "reverse dependency closure as ordinary user",
+    );
+    command(
+        c,
+        &["graph", "fixture", "--json"],
+        0,
+        "profile dependency graph as ordinary user",
+    );
+    command(
+        c,
+        &["remove", "dep"],
+        1,
+        "removal cannot break a dependency",
+    );
+    command(
+        c,
+        &["remove", "fixture"],
+        0,
+        "explicit removal leaves the dependency installed",
+    );
+    command(
+        c,
+        &["verify", "dep"],
+        0,
+        "dependency stays active until autoremove",
+    );
+    command(
+        c,
+        &["autoremove", "--dry-run"],
+        0,
+        "autoremove can preview the complete graph",
+    );
+    command(
+        c,
+        &["verify", "dep"],
+        0,
+        "autoremove dry run preserves dependency",
+    );
+    command(
+        c,
+        &["autoremove"],
+        0,
+        "autoremove publishes unused dependencies together",
+    );
+    command(
+        c,
+        &["verify", "dep"],
+        1,
+        "unused dependency no longer active",
+    );
+    command(
+        c,
+        &["check"],
+        0,
+        "graph and generation consistent after autoremove",
     );
     let path = fs::cstr("/var/lib/spam")?;
     let mut stat = core::mem::MaybeUninit::uninit();

@@ -16,14 +16,13 @@ decision that the owners accepted. Change the specification only on the owners' 
 
 ## Implementation notes
 
-**State:** work items #1–#5 are done: Rust/crypto foundations, parsers, signed
-`.slpkg` packages, and the local `spam` CLI with atomic generations, installation
-reasons, ownership and verification (D-097). Full host checks, reproducibility and
-all 20 QEMU suites passed before `main` was merged in; with `main`'s unclean
-power-off and account-recovery suites the merged tree has 22, which CI verifies.
-Dependency resolution/autoremove is next (#6); the core supports only the default
-user profile and packages without runtime dependencies.
-See `docs/STATUS.md` for evidence and remaining limits.
+**State:** work items #1–#6 are implemented: Rust/crypto foundations, parsers,
+signed `.slpkg` packages, the local CLI with atomic generations, and dependency
+resolution/graph queries/autoremove (D-089). The current scope is the default user
+profile with signed local candidates; multiple selectable versions, named/system
+profiles and repositories remain #7–#10. See STATUS.md for validation evidence;
+it predates the merge of `main` (2026-12-06), which brings `run-tests` to 22 QEMU
+suites, and CI verifies the merged tree.
 
 ### Fixed by decisions
 
@@ -89,7 +88,8 @@ subset, assembler, linker) is agreed with the owners before item 14 starts.
 ### Local CLI and atomic database (Stage 8 #5, D-097)
 
 Implemented on `codex/spam-core`, stacked on package-format PR #98 while that PR
-is unmerged. Full host validation, reproducibility and all 20 QEMU suites pass. Current
+is unmerged. Full host validation, reproducibility and all 20 QEMU suites passed
+before `main` was merged in (22 suites since; CI verifies them). Current
 evidence belongs in STATUS.md. The core command is `build/bin/spam`, freestanding and audited.
 
 Examples (use a key obtained through a trusted channel):
@@ -154,15 +154,17 @@ link graph is checked before activation. Installing another local version of the
 same package atomically replaces its active version; old contents remain stored.
 Multiple selectable versions and aliases are #7.
 
-Every database generation contains version 1 JSON with its ID, sorted package
+New database generations contain version 2 JSON with their ID, sorted package
 records (`name`, `version`, `archive`, accepted public `key`, `reason`, `protected`,
-`files`) and complete manifests. File records have `path`, `kind`, decimal `mode`,
+`with_optional`, `files`) and complete manifests. File records have `path`, `kind`, decimal `mode`,
 `size`, lowercase `sha256` and `target`. Base reason is `explicit` or `dependency`;
 protection is independent and survives mark/replacement operations. Explicitly
 installing an already installed dependency promotes it to explicit. Protection
-prevents future automatic removal; explicit `remove` is permitted. Runtime
-dependencies are refused until #6 implements resolution/autoremove. Build and
-optional metadata is retained. Bounds: 8 MiB database, 256 packages and 4,096
+prevents automatic removal; explicit `remove` is permitted when the remaining
+dependency graph stays valid. Version 1 databases remain readable with optional
+dependencies disabled; a real mutation publishes version 2 without rewriting old
+generations. Dependency edges are reconstructed from retained signed archives,
+not copied from unauthenticated cached metadata. Build metadata is retained. Bounds: 8 MiB database, 256 packages and 4,096
 manifest entries across active packages, plus the archive bounds below.
 
 Under a nonblocking lock, prepare and sync store objects, the complete new database
@@ -177,7 +179,8 @@ Rollback/history/cleanup UI is #12, not part of this core command set.
 
 `verify NAME` checks the original archive signature, database manifest, stored
 bytes/types/modes/links and that package's active paths. `check` additionally
-validates the complete active tree, including missing and unmanaged entries.
+validates the complete active tree, including missing and unmanaged entries,
+and the complete runtime/selected-optional dependency graph.
 Every mutation first requires a clean state; modified/unmanaged user files cause
 refusal, never automatic deletion, overwriting or hiding. Remove deactivates files
 without deleting old store data/generations. By owner decision, user-profile regular
@@ -189,7 +192,9 @@ remain valid at the format layer but are refused for initial user-profile instal
 active tree; it reports every owner of a shared directory. `files` returns active
 absolute paths. `list --explicit` and `list --dependencies` filter base reasons.
 JSON output uses deterministic JSON; mutation results include `ok`, `changed`,
-`dry_run`, `would_change`, `generation`, and `path`. Errors go to stderr (JSON when
+`dry_run`, `would_change`, `generation`, `path`, and the complete change `plan`.
+Human output prints that plan before staging/publication; JSON dry runs expose
+the same plan without mutation, and JSON mutation results include it. Errors go to stderr (JSON when
 requested, with `error.code` and `error.message`). Exit status is 0 for success,
 1 for operational/verification failures (including commit uncertainty), 2 for usage
 errors/unavailable commands or options. Input filenames/arguments must be UTF-8;
@@ -202,6 +207,75 @@ trusted or selected by production. Host test helpers must be run through their
 runners; never use the default user root when testing installation on the host.
 
 Current continuation notes and PR/CI status are in [SPAM-HANDOFF.md](SPAM-HANDOFF.md).
+
+### Dependencies and graph commands (Stage 8 #6, D-089)
+
+The owner approved explicit local candidates before repositories exist:
+
+```sh
+spam install ./app.slpkg --with ./library.slpkg --with ./leaf.slpkg --key ./publisher.pub --dry-run
+spam install ./app.slpkg --with ./library.slpkg --with ./leaf.slpkg --key ./publisher.pub
+spam install ./app.slpkg --with ./extra.slpkg --with-optional --key ./publisher.pub
+spam deps app --json
+spam rdeps leaf --json
+spam graph app
+spam autoremove --dry-run
+spam autoremove
+```
+
+Every supplied archive, including unused candidates, is signature-checked with
+that invocation's explicitly trusted key. Already installed packages retain their
+accepted keys and supply candidates from their signed stored archives. No directory
+scan, network fetch, implicit repository or trust-key discovery occurs. Supplied
+archives total at most 128 MiB; existing per-archive limits still apply.
+
+Dependency strings are `name` (equivalent to `name@*`) or `name@CONSTRAINT` using
+VersionReq's existing semantics, including pre-release exclusions. Runtime arrays
+are recursive requirements. Optional arrays become requirements only for records
+selected with `--with-optional`; this option enables optional dependencies for the
+explicit archive and newly selected local candidates. Existing optional selection
+is preserved on replacement/reinstall. Build requirements are parsed/validated but
+never installed as runtime dependencies; their build-environment integration is #11.
+Optional arrays do not change automatically just because a matching package exists.
+
+Optional `[package] provides = ['capability@VERSION']` lists capabilities with
+concrete versions independent of the package version; bare/unversioned or duplicate
+capability names are refused. Optional `conflicts = ['name@CONSTRAINT']` uses the
+same dependency syntax and matches both package identities and capabilities.
+Conflicts apply between distinct installed packages, in either direction. A
+package may describe its own capability without conflicting with itself.
+
+The requested archive is fixed. Other installed names remain installed; recursive
+backtracking can replace their active versions when needed to satisfy constraints.
+Prefer installed candidates, then supplied candidates by descending existing
+Version order, package name and archive digest. There is still one active version
+per name (#7 adds selection/aliases). No match, incompatible constraints, conflicts,
+cycles, package/file limits or exhausted search budgets refuse publication. All
+selected store objects are prepared before one generation switch. Replacements
+preserve explicit/dependency reason, protection and optional selection; only the
+explicit request promotes a dependency. New automatic packages get dependency reason.
+File ownership and merged-link checks remain mandatory before staging.
+
+The graph has one edge per runtime/selected-optional requirement, naming its actual
+provider. Real package names are preferred to virtual providers, then providers
+are sorted by name; bounded provider backtracking avoids cycles when an alternative
+exists. Runtime cycles, including self-dependencies, are refused. Graph reconstruction
+uses the selected root's complete active package set and never borrows packages or
+reasons from another state directory/profile. Bounds are 512 catalogue entries,
+4,096 aggregate dependency/build/optional/provides/conflict entries, 256 active
+packages, and 100,000 search/provider attempts per solve or reconstruction.
+
+`deps NAME` and `rdeps NAME` return sorted transitive dependency/reverse-dependency
+names, excluding NAME. Human output lists one name per line; JSON is an array.
+`graph NAME` prints Graphviz DOT edges for NAME's dependency closure; JSON contains
+`profile`, `root`, `nodes`, and `edges` (`from`, `to`, `requirement`).
+
+Remove refuses to leave any remaining dependency unsatisfied. It may switch a
+virtual dependency to another already active provider. It does not recursively
+remove unrelated packages. `autoremove` computes reachability from every explicit
+or protected package in the selected profile, retaining their full dependency
+closures and removing only unreachable dependency records together. It deactivates
+files without deleting retained store objects or old generations; cleanup is #12.
 
 ### Development workflow
 
