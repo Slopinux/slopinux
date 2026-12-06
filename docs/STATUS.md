@@ -17,7 +17,7 @@ item #3 (TOML subset, JSON, versions and constraints, D-067) is done: `make chec
 Clippy on 6 crates, `make analyze`, `repro-check` with `spam-unit`, `spam-fuzz` and the
 `spam-unit` initramfs, `libc-test` with the new `bcmp`) and `make run-tests` PASS
 2026-12-05 (all seventeen QEMU suites, including `run-test-spam-unit`; no kernel panic).
-**Stage 8 #4 (D-086, 2026-12-06):** the owner chose a native indexed container.
+**Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
 Rust gzip/DEFLATE, whole-archive Ed25519 verification, per-file SHA-256 checksums,
 and extraction into a fresh private directory through no-follow directory fds.
@@ -39,8 +39,9 @@ or signature rejection in an isolated source copy made `spam-unit` fail as inten
 (`build/reports/spam-mutants.txt`). Reusable SPAM handoff guidance is now in SPAM.md;
 the outdated handoff was retired after #4. At the owner's request a current
 [SPAM-HANDOFF.md](SPAM-HANDOFF.md) is restored in #100 for the next session.
-#79–#82 remain open in *Known issues*.
-**Stage 8 #5 (D-087, 2026-12-06):** the `spam` command is implemented on
+#81 remains open in *Known issues*; #79, #80 and #82 were fixed on `main` and came in
+when `main` was merged into this branch.
+**Stage 8 #5 (D-097, 2026-12-06):** the `spam` command is implemented on
 `codex/spam-core`, based on still-open PR #98. The owner selected store objects
 and atomic generation switching, and initially rejecting unreadable entries.
 Commands: signed local install/update/remove, list/info, owns/files, verify/check,
@@ -90,6 +91,11 @@ fakeroot fixture ownership, and blocks the network tests' localhost binds.
 The fixed-head CI run [47613751542](https://github.com/Slopinux/slopinux/actions/runs/47613751542)
 on `4855fbf` passed both jobs; #100 is ready for review. The diagnostic run above
 is historical failure evidence. Check again if the PR head/base changes.
+When `main` was merged in (2026-12-06), its third CI job (`make check` as root,
+D-087) was given the same treatment: it copies the checkout to `/root/slopinux`
+(owned by root, below root-owned `/`) and builds and tests there; the ordinary-user
+jobs use `/home/slop/slopinux` as before. CI on the merged head is the first run of
+SPAM's host suites as root.
 **Stage 8 #6 (D-089, 2026-12-06):** implemented on `codex/spam-dependencies`,
 [PR #102](https://github.com/Slopinux/slopinux/pull/102), based on #100 (`4855fbf`);
 CI is pending. The owner approved explicit
@@ -102,7 +108,8 @@ cycles. Signed retained archives reconstruct the complete per-state graph.
 are implemented. Explicit/protected roots retain their full dependency closure;
 installs stage all chosen objects before one generation switch. Database v2 adds
 only `with_optional`; v1 reads remain supported and do not rewrite old generations.
-`make check` PASS this session: 2,952 unit checks; 12,000 generated inputs in each
+`make check` PASS this session: 2,952 unit checks (before `main` was merged in;
+with the 35 that `main` added for #80/#82, 2,987 expected, to be confirmed by CI); 12,000 generated inputs in each
 of nine fuzz families, including an independent small resolver oracle; 1,046 core
 fixture/CLI commands; prior codec/extraction suites; 186 C sources and 12 Rust
 crates analysed; ELF audit self-tests (51); two clean builds byte-identical.
@@ -184,6 +191,14 @@ Clippy for the `spam` library, `spam` and `spam-unit` PASS; `spam-unit` PASS
 3,045 checks; `spam-core` PASS 2,569 commands. Not rerun: `spam-fuzz` (no fuzz
 family covers the remove rule; `select` is unchanged), `run-test-spam-core`,
 `make check`, `make run-tests`. Next #8.
+**Base merged (2026-12-06):** `codex/spam-dependencies` at `46a9eb7`, which
+contains `main` `e903b51`, was merged into this branch. Only documentation
+conflicted; the #80 `BadSemver(SemverFault)` and #82 changes in `version.rs` and
+`spam-unit.rs` merged cleanly beside item #7's code. The SPAM decisions renumbered
+there (`.slpkg` container D-086 → D-096, store/generations D-087 → D-097) are
+renumbered in item #7's text as well. All #7 results above predate the merge; the
+merged head runs three CI jobs (`make check`, `make check (root)`, `make
+run-tests` with 22 suites), and CI on that head is the verification.
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
@@ -208,6 +223,65 @@ the user is root or holds the capability; the system's `/etc/resolv.conf` and
 `/etc/hosts` may belong to a service account; `slopnet` writes `resolv.conf` with an
 explicit mode and `fsync`; `slopresolv.h` documents the missing I/O time limit. Evidence
 is in the Stage 9 checklist.
+**Issues #58–#60, #63, #68, #69, #79, #80, #82** (the small fixes split out of PR #90
+after its review; D-075, D-078, D-079) are fixed on branch `claude/pr90-small-fixes`:
+user-database lookups that find nothing leave `errno` alone, as POSIX says, and
+slopinit, `login` and `passwd` tell a missing account from an unreadable database
+(D-075); `sloplogd` no longer silences the 65th `/dev/log` uid and credits a steady
+sender's partial tokens (D-078); the host suite tests a query client that hangs up
+mid-answer (#58) and polls for records instead of sleeping; slopinit counts the
+required-unit start depth, and the units that limit fails take their active
+dependents down like any other failure, through a cascade that now crosses a
+`requires` loop (D-079, amended after the review); `slopctl` and `sloplog` send their
+requests with `slop_write_all` (D-079); the regular and UBSan host suites no longer
+share scratch paths and `passwd-test-run` has its prerequisites (#68);
+`slop_ed25519_sign` wipes its local signature (#79); SPAM names the cause of a
+`BadSemver` error (#80) and documents cross-style pre-release constraints (#82).
+Verified on this branch on 2026-12-06 in the emulated setup of D-070 (x86_64 container
+for builds, host suites in the TCG test VM): `make all` builds and passes the ELF
+audit; `-fanalyzer` is clean on the 14 C files the branch changes; in the
+test VM `slopinit-test` 137 checks PASS (2 of 137 failed before the depth-limit
+cascade fix), `sloplog-test` and `sloplog-test-ubsan` 56 checks each PASS (each runs
+its `ratelimit-test` build), `spam-unit` 578 checks PASS, `passwd-test` PASS in the
+regular and UBSan builds, and `libc-test-run` PASS for the default and UBSan builds in
+all four runs each, while the two debug-allocator builds exceeded the script's 60 s
+per-run limit under emulation (exit 124), as #90 recorded for this setup.
+The full `make check` and `make run-tests` were not run locally; they ran on x86_64 in
+CI for PR #103: run https://github.com/Slopinux/slopinux/actions/runs/47646766846,
+2026-12-06, head `5eeda85` (CI tested the merge commit `49f5d0b` of `5eeda85` into
+`main`'s `e8c8dc4`). Both jobs PASS. `make check` (job log 12:00:06Z to 12:09:15Z)
+printed `check: PASS`; for these issues: `slopinit-test` PASS (the script prints no
+count), `sloplog-test` and its UBSan run 56 checks each, each with its `ratelimit-test`
+build ("rate limiter unit suite passes"), `spam-unit` 578 checks, `passwd-test` PASS in
+both builds (no count printed), `libc-test` PASS in all four builds including both
+debug-allocator builds that timed out under emulation here, `analyze` PASS over 187 C
+sources and 6 Rust crates, and `repro-test` PASS (two clean builds byte-identical).
+`make run-tests` (job log 12:00:06Z to 12:06:50Z) ran with CI's `TIMEOUT=120` override:
+all nineteen QEMU suites PASS. That branch's QEMU scripts requested no accelerator (it
+predates #65 below), so the
+`/dev/kvm` the runner reported ("KVM available") was not used.
+#61, #62, #70, #71 (account database) and #64, #65 (build and QEMU) are in separate
+pull requests; #81 stays open by the owner's decision.
+**Issues #93, #95 and #96** (D-086, D-087) are resolved on branch
+`claude/issues-93-95-96-ba18a7`: CI has a third job that runs `make check` as root;
+the limit of the system-file owner rule is documented (root must never point
+`/etc/resolv.conf` or `/etc/hosts` into a directory ordinary users can write) and the
+QEMU stub moved from `/tmp` to a systemd-resolved layout under `/run/stub`; `slopnet`
+`fsync`s the directory after renaming `resolv.conf` into place and reports a failure
+as a failed write. Only cheap checks were run locally (owner decision, 2026-12-06);
+the full results come from the pull request's CI run. Evidence is in the Stage 9
+checklist.
+**PR #104 review and integration (2026-12-06):** the reviewed head `d5c0302`
+passed CI run https://github.com/Slopinux/slopinux/actions/runs/47649888442:
+`make check` as the ordinary user and as root both printed `check: PASS`, and
+`make run-tests` passed. Main's PR #103 merge (`fe74013`) is incorporated here
+without rewriting history. The only conflict was this status summary; both issue
+summaries are retained, and the automatically combined account-test scripts retain
+#103's separate scratch paths and #104's root checks. On the combined tree,
+`make -j4 slopnet-unit passwd-test-run passwd-test-ubsan-run slopuser-test-run
+slopuser-test-ubsan-run` passed locally (parser: 94 checks; both account suites in
+regular and UBSan builds). The full ordinary-user/root checks and QEMU suites for
+this integration run in PR CI; the earlier CI result above applies to `d5c0302`.
 **CI (D-085):** `.github/workflows/ci.yml` runs `make check` and `make run-tests` on
 every PR and push to `main` in an Arch container pinned to the Arch Linux Archive
 snapshot 2026/12/05. First GitHub runner result, 2026-12-05, commit `587c721`, run
@@ -225,13 +299,142 @@ root) and the PID 1 pseudo-terminal checks inside `libc-test` in QEMU. Second ru
 commit `f69f714` (`TIMEOUT=120`, cached packages), run
 https://github.com/diffiii/slopinux/actions/runs/47578626963: both jobs PASS, `make
 check` 7 min 14 s (job 8 min 2 s), `make run-tests` 5 min 28 s (job 6 min 25 s), the
-slowest suite (UBSan console login) about 45 s from its start including the image
+slowest suite (the "UBSan" console login, which booted the normal login image, see
+the 2026-12-06 correction under D-056) about 45 s from its start including the image
 build, so every boot stays well inside 120 s. **First run on `Slopinux/slopinux`:**
 the push of the #92 merge (commit `b35cab0`), run
 https://github.com/Slopinux/slopinux/actions/runs/47579883604, 2026-12-05: both jobs
 PASS, `make check` printed `check: PASS` (job 8 min 17 s, only SKIP the
 `resolv-host-test` root-only case), `make run-tests` with `TIMEOUT=120` under TCG
 (job 9 min 3 s).
+**Issues #64 and #65** (D-080, D-081), the build/QEMU part of PR #90 re-delivered on
+its own branch `claude/pr90-build-qemu` after that PR's review: the Stage 6 root image
+has the ext4 journal and `errors=remount-ro`, and `run-test-stage6-crash` kills the VM
+mid-write three times; every QEMU start takes `-accel kvm` or `-accel tcg` from
+`scripts/qemu-accel.sh`, which now also starts KVM in a probe QEMU before choosing it;
+each suite has a deadline derived from measurements and prints `qemu-timing:` lines
+(accelerator, duration, deadline) to the console and its report; CI's `run-tests` job
+requires KVM (`QEMU_ACCEL=kvm`) and no longer passes `TIMEOUT=120`. Verified locally
+on 2026-12-06 in the dev container of D-070 (arm64 Mac, TCG, no KVM): `make -j6 all`
+PASS; `make run-qemu-test` PASS (28 cases, the new probe cases fail against the
+previous `qemu-accel.sh`; also as root, the user of D-087's CI job, with the no-access
+case reported as a root SKIP; in CI's root job of run 47656035045 it printed
+`run-qemu-test: SKIP: accel kvm-no-access: root can read and write every device
+(running as root)`); the journaled root image built twice, byte-identical;
+`make run-test-stage6-crash TIMEOUT=300` PASS (93 checks, about 70 s with make; that run's per-boot
+`qemu-timing:` lines for the killed boots were wrong, a variable name clash fixed
+afterwards). `make check` and the other QEMU suites were not run locally. **CI on
+x86_64 with KVM, 2026-12-06** (PR #101): runs 47644461746 (head `6391f76`, merge
+`f50dc6f`) and 47646208347 (head `e7b6584`, merge `00ee8db`), both jobs PASS in both
+runs with the deadlines as committed and no `TIMEOUT` override: `make check` printed
+`check: PASS` (8 min 27 s, 8 min 18 s) and its `check-env` printed `kvm (/dev/kvm is
+usable and QEMU starts KVM)`, the first real KVM probe; `make run-tests` passed all
+twenty suites (4 min 30 s, 4 min 23 s), all 51 `qemu-timing:` lines `accel=kvm`, no
+boot or console run above 11 % of its deadline (13.4 of 120 s), the UBSan PBKDF2 steps
+0.4-1.2 s against 40 s, the corrected per-boot lines of the crash suite 2.7-5.5 s
+against 360 s. **x86_64 TCG, 2026-12-06:** manual CI run 47648592442 on the fork
+(`qemu_accel=tcg`, head `8360c0e`), both jobs PASS with the deadlines as committed
+(`make check` 10 min 58 s, `make run-tests` 7 min 14 s), all 51 `qemu-timing:` lines
+`accel=tcg`, no boot or run above 15 % of its deadline (22.2 of 150 s), the UBSan
+PBKDF2 steps 1.6-5.2 s against 40 s and the normal ones 1.6-3.2 s against 25 s. The
+step and whole-run deadlines hold by the rule on both hosts (the Mac's numbers
+govern). The per-boot times show the later boots take more than an even share of a
+multi-boot suite, so the per-boot deadlines derived from even splits of older totals
+were too short by the rule and are now 180 s (two-boot), 270 s (its UBSan build) and
+480 s (crash suite) instead of 150, 210 and 360 s (tables in TESTING.md, D-081).
+**Found by the PR #101 review (2026-12-06):** `run-test-login-ubsan` had always booted
+the normal login image (its harness started `make run-login`, whose recipe sets the
+image itself), so every "UBSan console login" result and timing so far, here and since
+D-056, is the normal image. Fixed: the UBSan image has its own target
+`run-login-ubsan`, both console harnesses check and record the image QEMU really got,
+and `make console-image-test` (in `make check`, fake QEMU) checks each console suite's
+`-initrd`; it failed against the old wiring and passes now (4 cases, dev container).
+First real run of the UBSan console-login image, Mac TCG, 2026-12-06: PASS, 40 checks,
+no UBSan trap, whole run 75.8 s, PBKDF2 steps 5.25-5.68 s. On x86_64 at head
+`4e8e9e2`, both reruns green with the deadlines as committed then: KVM (CI run
+47652671170) UBSan steps 0.8-1.0 s, whole run 23.2 s, and the per-boot deadlines of
+180/270/480 s held (largest share 11 %); TCG (manual run 47652664524 on the fork, a
+runner 1.58x slower overall than the earlier TCG run) UBSan steps 13.8-17.2 s against
+40 s and the whole run 160.6 s against 540 s. By the rule (4x the slowest recorded TCG
+time) that needs 70 s per UBSan PBKDF2 step and 660 s for the UBSan console-login run,
+so both were too short (the PR #90 review's concern about the 40 s steps, confirmed)
+and are now 70 s and 660 s; every other deadline holds with that run included
+(per-deadline list in TESTING.md). CI run 47656035045 (2026-12-06, head `7c4cbfe`, tested as the merge `699af73` into `main` `04db648`): all three jobs PASS (`make check`
+13:37:16Z-13:45:10Z, `make run-tests` 13:37:15Z-13:41:34Z, `make check (root)`
+13:37:16Z-13:46:53Z), with every deadline as committed: all 51 `qemu-timing:` lines
+`accel=kvm`, the UBSan PBKDF2 steps 0.8-1.0 s against `deadline=70s`, the UBSan
+console-login run 23.2 s against `deadline=660s`, the per-boot lines against 180, 270
+and 480 s (at most 10.2 s), the largest share of any deadline 11 % (13.4 of 120 s);
+`console-image-test: PASS (4 cases)` in both check jobs.
+**Issues #61, #62, #70 and #71** (D-076, D-077, D-082, D-083), the account-database
+part of PR #90 re-delivered on its own branch `claude/pr90-account-db` after that PR's
+review, stacked on the small-fixes and build/QEMU branches: privileged processes read
+passwd, group and shadow only from root-owned, safe files and refuse a group- or
+world-accessible shadow (D-076); the writers validate what they publish, damage is
+reported as `FILE:LINE`, `slopuser check` exists, and a `slop.rescue` boot gives a root
+shell for repairs and ends whatever it left running before the boot continues (D-077);
+login, `passwd` and `slopuser` wipe passwords, keys and hashes (D-082); `passwd` reads
+every password before it locks, waits two seconds after a wrong old password (friction,
+not a guessing limit), lock waiters give up after 10 s, stale temporary files are
+removed, and multi-file changes are committed through an intent record that the next
+edit or `slopuser repair` finishes (D-083). The review's findings are resolved: PR
+#90's `passwd` "shield" (real uid 0 while checking and writing) is gone, and the
+residual that the caller can stop its own `passwd` while it holds the lock is recorded
+and tested (D-083); a failed fsync after the intent record's rename no longer discards
+the committed change or makes the next edit report a change that never happened; the
+installed account tools are checked for test-only hooks at build time; disk images are
+checked for a root-only shadow; `slopuser`'s usage text explains exit status 143.
+Verified on this branch on 2026-12-06 in the emulated setup of D-070 (x86_64 container
+for builds, host suites in the TCG test VM, QEMU suites under TCG in the container):
+`make -j6 all` PASS (ELF audit, and the new test-hook check on `slopuser`, `passwd`,
+`login` and their UBSan builds); `-fanalyzer` clean on the 15 changed C files, and on
+`slopuser/db.c`, `main.c` and `passwd.c` also with `-DSLOPUSER_TEST`/`-DSLOPPASSWD_TEST`;
+in the test VM `slopuser-test` and `slopuser-test-ubsan` PASS (the new commit-point
+cases failed with 6 problems before the fix), `passwd-test` and `passwd-test-ubsan`
+PASS (including the stopped-lock-holder cases), `slopuser-auth-test` PASS (39 unit
+checks, `objdump` wipe check, test-hook check), `libc-test-run` PASS for the default and
+UBSan builds in all four runs each while the two debug-allocator builds exceeded the
+script's 60 s per-run limit under emulation (exit 124), as before;
+`make run-test-userdb-recovery TIMEOUT=300` PASS, 86 checks (with the slopinit
+clean-up reverted, its three new log checks failed); the login and UBSan login
+initramfs and both Stage 6 root images were read back with shadow 0600 root:root.
+`run-test-login`, `run-test-stage6-system` and their UBSan builds were not run locally.
+**First CI run (PR #105, run 47651445415, 2026-12-06, head `7faab8c`, x86_64 with
+KVM):** `make run-tests` PASS, every suite, 65 `qemu-timing:` lines all `accel=kvm`;
+`run-test-login` 45 checks, `run-test-stage6-system` 46, `run-test-userdb-recovery` 86
+(boots 24.1, 8.6, 9.3, 5.1 and 1.0 s against 210 s). The suite labelled UBSan console
+login also printed 45 checks, but it booted the normal login image (a harness bug fixed
+in #101). After merging that fix (`f01c12e`), the first run of the real UBSan image with
+this branch's `login` and setuid `passwd` (Mac TCG, 2026-12-06): `make console-image-test`
+PASS (4 cases), then `make run-test-login-ubsan TIMEOUT=300` PASS, 46 checks, booted
+`login-ubsan-initramfs.cpio`, no UBSan trap, whole run 78.3 s, PBKDF2 steps 5.24-7.29 s
+(the 7.29 s includes `passwd`'s 2 s wrong-password delay); against #101's raised
+deadlines of 660 s and 70 s these give 330 s and 30 s by D-081's rule. The x86_64 TCG
+run of this branch (manual run 47654474178 on the fork, head `b9dc8db`, TESTING.md set
+I): UBSan console login PASS, 46 checks, wrong-old-password step 15.82 s (→ 65 s ≤ 70 s),
+whole run 158.58 s (→ 660 s); `run-test-userdb-recovery` PASS, 86 checks, boots
+43.74/15.02/15.51/16.11/4.86 s, steps 2.80-5.01 s; every deadline holds. Not covered by that image:
+`slopuser`'s intent-record writer (UBSan-tested on the host by `slopuser-test-ubsan`, and
+in QEMU only through the UBSan two-boot image's `slopuser add`/`passwd`).
+`make check` FAILED at `passwd-test-run`: CI's test user had no supplementary group, so
+the now unconditional ownership check failed as designed ("the ownership check needs
+the test user in a supplementary group (id -G: 1000)"; D-083). Everything before it
+passed, including `libc-test` in all four builds, `analyze`, `slopuser-test`,
+`slopuser-test-ubsan` and `slopuser-auth-test`; the targets after it
+(`passwd-test-ubsan-run` through `elf-audit-test`) did not run on x86_64. The fix
+gives CI's test user a supplementary group and makes `make check-env` fail early for a
+user without one (D-083); the pull-request CI of `b9dc8db` (run 47654188018) passed both
+jobs, so the whole of `make check`, including `passwd-test-ubsan-run` through
+`elf-audit-test`, has run on x86_64 for this branch.
+As root (CI's `make check (root)` job of D-087; test VM, merged tree `eaea4a7`,
+2026-12-06): `check-env` reports "test user groups root (passwd-test may use any gid)";
+`slopuser-test` and `slopuser-test-ubsan` PASS (SKIP: the read-only database and the
+production non-root check), `passwd-test` and `passwd-test-ubsan` PASS (SKIP: the
+production setuid refusal and the unreadable shadow file; the ownership check runs,
+with gid 1), `slopuser-auth-test` PASS, `libc-test.sh` default and UBSan builds PASS in
+all four runs (only the two debug-allocator builds hit the 60 s limit, 24 problems, as
+before). As a non-root user created like CI's (`useradd -m -U -G slopextra`):
+`passwd-test` and `slopuser-test` PASS. No check needed a change for root.
 **Builds:** `make check` PASS 2026-12-05 (environment, slophello, the libc test suite with
 the default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes now scanning every `*-ubsan` binary,
@@ -253,7 +456,8 @@ five slopinit images (normal poweroff, `slopctl reboot`, SIGTERM poweroff, SIGIN
 reboot, no journal daemon), the interactive Slopsh image (49 checks), the console-login
 image (35 checks), the Stage 6 #1 ext4 disk probe, the Stage 6 #9 two-boot root
 integration (33 checks), and the three UBSan images: `run-test-slopinit-ubsan` (144
-selftest checks), `run-test-login-ubsan` (35 checks) and `run-test-stage6-system-ubsan`
+selftest checks), `run-test-login-ubsan` (35 checks; booted the normal login image,
+see the 2026-12-06 correction under D-056) and `run-test-stage6-system-ubsan`
 (33 checks, two boots). Every suite prints on `ttyS0`, ends the VM through `reboot(2)`
 or the requested reboot, and has no `Kernel panic`. The slopinit suite exercises mounts,
 console, environment, service ordering, restart, stop timeout, `slopctl`, enable/disable,
@@ -365,18 +569,25 @@ against the UBSan builds; reports `build/reports/slopbox-20261205T022730Z-244453
 `build/reports/repro-20261205T022856Z-2478131.txt` compares every UBSan and journal-fuzz binary between
 two clean builds. The UBSan QEMU runs are `run-test-slopinit-ubsan` (144 selftest checks,
 log `build/logs/qemu-test-20261205T014405Z-2317214.log`), `run-test-login-ubsan` (35
-checks, report `build/reports/login-console-20261205T014426Z-2317487.txt`) and
+checks, report `build/reports/login-console-20261205T014426Z-2317487.txt`; it booted the
+normal login image, not the UBSan one, see the 2026-12-06 correction under D-056) and
 `run-test-stage6-system-ubsan` (33 checks on the ext4 root, report
 `build/reports/stage6-system-20261205T014533Z-2318360.txt`); none trapped and none had a
 kernel panic. The UBSan build is slower because the dummy PBKDF2 work on a failed login is
 instrumented; the UBSan stage6 suite uses 60 s for the failure and 90 s for a login
-prompt, while the normal suite keeps 15 s/30 s.
+prompt, while the normal suite keeps 15 s/30 s. (Since D-081 every console suite
+bounds one PBKDF2 step by 25 s, 70 s in the UBSan images, from measurements.)
 **Stage 6 #9:** `make run-test-stage6-system KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz
 TIMEOUT=180` PASS 2026-12-05 (33 checks; report
 `build/reports/stage6-system-20261205T005641Z-2215287.txt`). The image is the real
 256 MiB ext4 root on virtio (`build/stage6-root.img`, SHA-256
 `e6f1189b11078721d55c020edb27bac0823e247289042ea7c18563c49cc8d4de`), built with a fixed
 UUID and hash seed and `SOURCE_DATE_EPOCH=0`; two clean builds are byte-identical.
+Since D-080 the image has the ext4 journal and `errors=remount-ro` and carries the
+test-only `stage6-crash-writer`; built in the dev container of D-070 on 2026-12-06 its
+SHA-256 is `43c60d7e1de83cc069f0bbface320ec5be1bc0e6ad9624bec3cddf38023d9ed4`, and a
+second image build from the same binaries was byte-identical (`cmp`). The suite now has
+36 checks (the 600,000-iteration hash checks of D-081).
 Boot 1 logs in as root, creates bob (uid 1001, gid 1001), sets his password through a
 pipe and writes a managed `stage6boot` record. Boot 2 proves the console is a login
 prompt (a typed command is a user name and fails), logs in as bob and then as alice,
@@ -397,24 +608,24 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 
 | Component | State | Implemented | Missing | Builds | Tests | Known problems | Next task |
 |---|---|---|---|---|---|---|---|
-| build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `libc-test-debug`, `malloc-debug`, `malloc-debug-run`, `libc-test-ubsan`, `libc-test-ubsan-debug`, `malloc-debug-ubsan`, `ubsan-trap`, `ubsan-trap-run`, `ubsan-components`, `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan`, `slopuser-ubsan`, `slopuser-test-ubsan`, `login-ubsan`, `passwd-ubsan`, `passwd-test-ubsan`, `libc-test-ubsan-initramfs`, `run-test-libc-ubsan`, `run-qemu-test`, `math-consts-check`, `analyze`, `analyze-test`, `mkcpio-test`, `hostcaps-test`, `slopinit`, `slopctl`, `sloplogd`, `sloplog`, `journal-test`, `journal-fuzz`, `journal-fuzz-run`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `logfwd-test`, `logfwd-test-run`, `slopbox`, `slopbox-test`, `slopbox-guard-test`, `slopbox-ps-race-test`, `slopsh`, `slopsh-test`, `slopsh-bench`, `userdb-fuzz`, `config-fuzz`, `slopcrypto-test`, `slopcrypto-test-ubsan`, `slopcrypto-test-run`, `slopuser`, `slopuser-test`, `slopuser-test-run`, `getty`, `login`, `passwd`, `passwd-test`, `slopuser-auth-test`, `slopuser-auth-test-run`, `passwd-test-run`, `login-initramfs[-test]`, `slopinit-initramfs[-test]`, `slopinit-reboot/sigterm/sigint-initramfs`, `slopinit-nolog-initramfs`, `slopsh-initramfs`, `slopinit-test-run`, `sloplog-test`, `sloplog-test-ubsan`, `slopbox-test-ubsan`, `slopuser-test-ubsan-run`, `passwd-test-ubsan-run`, `stage6-disk-test`, `stage6-disk-image`, `run-test-stage6-disk`, `stage6-journal-record`, `stage6-root-image`, `stage6-root-image-ubsan`, `slopinit-ubsan-initramfs`, `login-ubsan-initramfs`, `run-test-stage6-system`, `run-test-slopinit-ubsan`, `run-test-login-ubsan`, `run-test-stage6-system-ubsan`, `initramfs`, `libc-test-initramfs`, `run`, `run-login`, `run-slophello`, `run-slopsh`, `run-test`, `run-test-libc`, `run-test-slopinit[-reboot\|-sigterm\|-sigint\|-nolog]`, `run-test-slopsh`, `run-test-login`, `run-tests`, `repro-check`, `clean`; Stage 9: `slopnet`, `slopnet-test`, `slopnet-parser-test`, `slopnet-unit`, `slopnet-fuzz`, `slopnet-initramfs`, `slopnet-dhcp-initramfs`, `run-test-slopnet`, `run-test-slopnet-dhcp`), `scripts/kernel-module.py` (D-071), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 10) | n/a | ok 2026-12-05 (`make check`; both Stage 6 disk images, ten initramfs archives, every UBSan component binary and every test binary compared and reproduced; the journal fuzz corpus passes in three builds; three UBSan QEMU suites PASS; missing-tool paths exit 1) | kernel default is Arch `linux-zen` specific (`KERNEL=` elsewhere, D-010) | keep audit coverage |
-| Stage 6 root image | SYSTEM-TESTED | `scripts/make-stage6-root-image.sh`, `scripts/make-disk-image.sh --tree`, `config/slop/services-stage6`, `config/slop/stage6-overlay`, `tests/stage6/journal-record.c`; 256 MiB ext4 on virtio with slopinit, slopuser, getty/login, sloplogd, Slopbox/Slopsh, alice/root fixtures and a per-user service | larger root, independent review | ok 2026-12-05 (ELF audits; fixed UUID/hash seed and `SOURCE_DATE_EPOCH=0`; reproducible) | `run-test-stage6-system` 33 checks PASS 2026-12-05 across two boots, and the same suite PASS with the UBSan image; `repro-check` compares the normal image byte for byte | fixture passwords/salts are public test data; the image is a test system, not a deployment recipe | Stage 7; an independent review of the setuid tools |
-| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (seven checks of ARCHITECTURE.md §4.1; check 7 and `--rust-sysroot` added by Stage 8 #1, D-065), wired into `make`; audits slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, slopbox, slopbox-guard-test, slopbox-ps-race-test, slopsh, slopsh-fault-test, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopcrypto-test, slopcrypto-test-ubsan, logfwd-test, slopinit-test, slopinit-selftest, slopinit-test-service, slopnet, slopnet-parser-test, resolv-test, stage6-disk-test, stage6-journal-record, journal-fuzz, journal-fuzz-debug, journal-fuzz-ubsan, slopinit-ubsan, slopctl-ubsan, sloplogd-ubsan, slopbox-ubsan, slopuser-ubsan, slopuser-test-ubsan, login-ubsan, passwd-ubsan, passwd-test-ubsan, rust-test, spam, spam-unit, spam-fuzz, spam-codec, spam-package, spam-core-fixture, spam-fault, spam-core-selftest, the C probe and the Rust probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-05 (51 audit runs plus parser unit tests, including the Rust cases (std linked dynamically and statically, runtime rlib placement, look-alike/symlink/fake-sysroot paths) and check 7 (foreign, unlisted and file-local helpers, two-line map entries, a probe without `memcpy` must not link); including the two Stage 6 test binaries; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
+| build system | UNIT-TESTED | `Makefile` (`all`, `check`, `check-env`, `slophello-test`, `libc-test-run`, `libc-test-debug`, `malloc-debug`, `malloc-debug-run`, `libc-test-ubsan`, `libc-test-ubsan-debug`, `malloc-debug-ubsan`, `ubsan-trap`, `ubsan-trap-run`, `ubsan-components`, `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan`, `slopuser-ubsan`, `slopuser-test-ubsan`, `login-ubsan`, `passwd-ubsan`, `passwd-test-ubsan`, `libc-test-ubsan-initramfs`, `run-test-libc-ubsan`, `run-qemu-test`, `math-consts-check`, `analyze`, `analyze-test`, `mkcpio-test`, `hostcaps-test`, `slopinit`, `slopctl`, `sloplogd`, `sloplog`, `journal-test`, `ratelimit-test`, `journal-fuzz`, `journal-fuzz-run`, `slopinit-test`, `slopinit-selftest`, `slopinit-test-service`, `logfwd-test`, `logfwd-test-run`, `slopbox`, `slopbox-test`, `slopbox-guard-test`, `slopbox-ps-race-test`, `slopsh`, `slopsh-test`, `slopsh-bench`, `userdb-fuzz`, `config-fuzz`, `slopcrypto-test`, `slopcrypto-test-ubsan`, `slopcrypto-test-run`, `slopuser`, `slopuser-test`, `slopuser-test-run`, `getty`, `login`, `passwd`, `passwd-test`, `slopuser-auth-test`, `slopuser-auth-test-run`, `passwd-test-run`, `login-initramfs[-test]`, `slopinit-initramfs[-test]`, `slopinit-reboot/sigterm/sigint-initramfs`, `slopinit-nolog-initramfs`, `slopsh-initramfs`, `slopinit-test-run`, `sloplog-test`, `sloplog-test-ubsan`, `slopbox-test-ubsan`, `slopuser-test-ubsan-run`, `passwd-test-ubsan-run`, `stage6-disk-test`, `stage6-disk-image`, `run-test-stage6-disk`, `stage6-journal-record`, `stage6-crash-writer`, `run-test-stage6-crash`, `stage6-root-image`, `stage6-root-image-ubsan`, `slopinit-ubsan-initramfs`, `login-ubsan-initramfs`, `run-test-stage6-system`, `run-test-slopinit-ubsan`, `run-test-login-ubsan`, `run-test-stage6-system-ubsan`, `initramfs`, `libc-test-initramfs`, `run`, `run-login`, `run-login-ubsan`, `console-image-test`, `run-slophello`, `run-slopsh`, `run-test`, `run-test-libc`, `run-test-slopinit[-reboot\|-sigterm\|-sigint\|-nolog]`, `run-test-slopsh`, `run-test-login`, `run-tests`, `repro-check`, `clean`; Stage 9: `slopnet`, `slopnet-test`, `slopnet-parser-test`, `slopnet-unit`, `slopnet-fuzz`, `slopnet-initramfs`, `slopnet-dhcp-initramfs`, `run-test-slopnet`, `run-test-slopnet-dhcp`), `scripts/kernel-module.py` (D-071), `scripts/qemu-accel.sh` (KVM or TCG per boot, D-081), `scripts/check-env.sh`, `scripts/build-step.sh` logging, per-suite reports | image/ISO targets (Stage 10) | n/a | ok 2026-12-05 (`make check`; both Stage 6 disk images, ten initramfs archives, every UBSan component binary and every test binary compared and reproduced; the journal fuzz corpus passes in three builds; three UBSan QEMU suites PASS; missing-tool paths exit 1) | kernel default is Arch `linux-zen` specific (`KERNEL=` elsewhere, D-010) | keep audit coverage |
+| Stage 6 root image | SYSTEM-TESTED | `scripts/make-stage6-root-image.sh`, `scripts/make-disk-image.sh --tree`, `config/slop/services-stage6`, `config/slop/stage6-overlay`, `tests/stage6/journal-record.c`, `tests/stage6/crash-writer.c`; 256 MiB ext4 with the ext4 journal and `errors=remount-ro` (D-080) on virtio with slopinit, slopuser, getty/login, sloplogd, Slopbox/Slopsh, alice/root fixtures and a per-user service | larger root, independent review, a Slopinux `fsck` (none: the kernel's journal replay is the only repair, D-080) | ok 2026-12-05 (ELF audits; fixed UUID/hash seed and `SOURCE_DATE_EPOCH=0`; reproducible); journaled image and `stage6-crash-writer` ok 2026-12-06 in the dev container (ELF audit 7/7, two image builds identical) | `run-test-stage6-system` 33 checks PASS 2026-12-05 across two boots, and the same suite PASS with the UBSan image; `repro-check` compares the normal image byte for byte; `run-test-stage6-crash` (D-080) 93 checks PASS 2026-12-06 in the dev container under TCG: three SIGKILLs mid-write, every next boot replayed the journal and kept every acknowledged record (96, 1,792 and 5,680); on x86_64 with KVM (CI runs 47644461746 and 47646208347, 2026-12-06) the crash suite (93), the 36-check two-boot suite and its UBSan build PASS | fixture passwords/salts are public test data; the image is a test system, not a deployment recipe | Stage 7; an independent review of the setuid tools |
+| ELF audit | UNIT-TESTED | `scripts/elf-audit.py` (seven checks of ARCHITECTURE.md §4.1; check 7 and `--rust-sysroot` added by Stage 8 #1, D-065), wired into `make`; audits slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, slopbox, slopbox-guard-test, slopbox-ps-race-test, slopsh, slopsh-fault-test, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopcrypto-test, slopcrypto-test-ubsan, logfwd-test, slopinit-test, slopinit-selftest, slopinit-test-service, slopnet, slopnet-parser-test, resolv-test, stage6-disk-test, stage6-journal-record, stage6-crash-writer, journal-fuzz, journal-fuzz-debug, journal-fuzz-ubsan, slopinit-ubsan, slopctl-ubsan, sloplogd-ubsan, slopbox-ubsan, slopuser-ubsan, slopuser-test-ubsan, login-ubsan, passwd-ubsan, passwd-test-ubsan, rust-test, spam, spam-unit, spam-fuzz, spam-codec, spam-package, spam-core-fixture, spam-fault, spam-core-selftest, the C probe and the Rust probe; self-tests in `scripts/tests/` | — | n/a | ok 2026-12-05 (51 audit runs plus parser unit tests, including the Rust cases (std linked dynamically and statically, runtime rlib placement, look-alike/symlink/fake-sysroot paths) and check 7 (foreign, unlisted and file-local helpers, two-line map entries, a probe without `memcpy` must not link); including the two Stage 6 test binaries; dynamic, static-CRT/libgcc, missing/unreadable/no-LOAD map, dotted/double-slash, unrecognised/malformed LOAD, relocation and hex-size cases rejected) | linker scripts are outside the map check | audit every new binary |
 | sloplibc | UNIT-TESTED | x86_64 `_start` (argc/argv/envp), C startup (environ, auxv, `main(argc, argv, envp)`), raw syscall entry and range check, `write`, `getpid` (`pid_t`), `_exit`, `slop_reboot`, `brk`; `access`; process control (`fork` `execve` `waitpid` `wait4` `dup2` `pipe` `pipe2` `setsid` `setpgid` `getpgrp`), signals (`sigemptyset` `sigfillset` `sigaddset` `sigdelset` `sigismember` `sigprocmask` `signalfd` `kill`, `sigaction` for SIG_DFL/SIG_IGN only, D-030), terminals (`tcgetattr` `tcsetattr` `tcgetpgrp` `tcsetpgrp`), `times`; filesystem (`chdir` `getcwd` `mkdir` `rmdir` `mknod` `chmod` `chown` `rename` `link` `symlink` `readlink` `utimensat` `umask` `sync` `mount` `umount2` `statfs` `fstatfs` `ftruncate`), `getuid`/`getgid`/`geteuid`/`getegid`, the `setuid`/`setgid`/`setreuid`/`setregid`/`setresuid`/`setresgid` family with `seteuid`/`setegid`, `getgroups`/`setgroups`/`initgroups`, `ioctl`/`isatty` (`sys/ioctl.h`, Stage 6 #2b), `uname`, `klogctl`, Unix sockets and `poll`, `setsockopt`/`getsockopt`/`recvmsg` with `SO_PASSCRED`, `SO_PEERCRED`, `SCM_CREDENTIALS` and `struct ucred` (Stage 6 #7/#8), `opendir`/`readdir`/`closedir`; user/group/shadow database (`getpwnam` `getpwuid` `getgrnam` `getgrgid` `getspnam`, bounded `/etc/passwd` `/etc/group` `/etc/shadow` parsers, headers `pwd.h` `grp.h` `shadow.h`, Stage 6 #2a, parser limits D-047); shared `key = value` configuration parser (`slopconfig.h`, bounded file/line, `file:line` diagnostics, Stage 6 #6, D-049); file wrappers (`open` `read` `close` `lseek` `unlink` `stat` `fstat` `lstat`); stdio streams and the printf family (integers, strings, pointers, exact floating point; D-015) with flush after `main`; environment (`getenv` `setenv` `unsetenv`), `exit`/`atexit`/`abort`, exact maths basics and integer arithmetic, transcendental maths in `float`/`double`/`long double` with error below 1 ulp (`exp exp2 expm1 log log2 log10 log1p pow sin cos tan asin acos atan atan2 sinh cosh tanh hypot cbrt` and the exact helpers `frexp ldexp scalbn modf`; D-018), `<time.h>` with time zones (POSIX TZ strings and TZif files; D-016); `memcpy`/`memmove`/`memset`/`memcmp`/`bcmp`/`memchr`; string functions (`strlen` `strcpy` `strncpy` `strcmp` `strncmp` `strcat` `strchr` `strrchr` `strstr` `strtok` `strtok_r` `strdup` `strerror`); `<ctype.h>` (C locale, D-014); `malloc`/`calloc`/`realloc`/`free` (brk, first-fit, coalescing) with an opt-in debug mode (canaries from the requested size, poison, double-free/realloc-freed detection); `errno` with the values these functions report; `stddef`/`stdarg`/`errno`/`stdlib`/`string`/`ctype`/`stdio`/`fcntl`/`unistd`/`math`/`time`/`signal`/`poll`/`dirent`/`sys/types`/`sys/stat`/`sys/reboot`/`sys/wait`/`sys/signalfd`/`sys/socket`/`sys/un`/`sys/mount`/`sys/utsname`/`sys/statfs`/`sys/klog`/`sys/ioctl` headers | other C17 maths functions (`erf`, `tgamma`, `asinh`, `fma`, …) and `float`/`long double` variants of the D-016 basics (outside the agreed scope, D-018); `mount`/`umount2` are exercised by slopinit and slopbox in QEMU | ok 2026-12-05 | `libc-test` checks startup/envp/auxv, syscalls, memory functions, string functions, ctype (every value from EOF to 255 against reference lists), file wrappers, user/group/shadow parsers (valid, missing, malformed, over-long, embedded NUL, members and shadow fields; all four host builds and the default/UBSan builds in QEMU), identity syscalls (every set*id family, getresuid/getresgid, forked setuid/setgroups/initgroups, fail-closed initgroups on a missing/untrusted group file, group-list bounds, PTY isatty/TIOCGWINSZ/TIOCSWINSZ/TIOCSCTTY and non-terminal ioctl errors), `ftruncate`, `getsockopt(SO_PEERCRED)`, the shared parser's syntax/limit/diagnostic/callback tests and a 10,000-input configuration fuzz corpus in the debug, UBSan and default builds, a 10,000-file identity-database fuzz corpus in the same three builds, printf formatting (10,561 generated floating-point cases), stdio streams, environment, maths (5,282 generated cases for the D-016 basics; 16,962 for the D-018 functions in all three types), time (gmtime, strftime, localtime and mktime against 24 zones, hostile and fuzzed TZif files) and the heap (split adjacency, odd-size alignment, forced realloc move and shrink, zeroing, ENOMEM including PTRDIFF_MAX and a low RLIMIT_AS, coalescing) on the host and in QEMU; `libc-test-debug` runs the same suite against the debug allocator; `libc-test-ubsan` and `libc-test-ubsan-debug` run it with sloplibc and the tests built with UBSan traps (D-017; default allocator on the host and in QEMU, debug allocator on the host), with no trap hit; `ubsan-trap` proves eight kinds of undefined behaviour trap with SIGILL, plus an overflow inside sloplibc's `abs` (nine probes); `malloc-debug` proves canary overflow (including alignment slack), double free, write-after-free and realloc-after-free detection; `make analyze` covers all C sources and both allocator builds | default build has no canaries (debug mode is opt-in); no thread safety (`strtok`, stdio, the environment, time zones and userdb keep static state); `EINTR` paths untested until signals exist; the error tests' deliberate fd misuse is exempt from three `-fanalyzer` fd checks (`DELIBERATE_FD_MISUSE_BEGIN/END` in `libc-test-file.c`); the D-018 maths functions take about 0.6–1.4 µs per call | add helpers as later components need them |
 | sloplibc Rust interface (`sloplibc/rust/`) | SYSTEM-TESTED | crate `sloplibc` (D-065): hand-written C declarations (`ffi`), global allocator over `malloc`/`realloc`/`free` with over-aligned blocks, panic handler (one line, SIGABRT), aborting `rust_eh_personality`/`_Unwind_Resume`, `write_all`, `outln!`/`errln!` returning `Result<(), Errno>`, byte-string `args`, `entry!` | further socket/build declarations as later items need them; #4 added extraction/crypto, #5 stat/dirent, directory, process and identity FFI | ok 2026-12-05 (`rust-test` and the Rust probe pass the ELF audit with `--rust-sysroot`, 7/7 checks) | `rust-test-run` (8 cases: checks, raw-byte arguments, panic/overflow/out-of-memory abort lines at exact source positions, closed stdout exit 1, usage, no host paths), `run-test-rust` as PID 1 in QEMU, Clippy with `undocumented_unsafe_blocks`, `repro-check` | allocation failure in infallible APIs is a panic (abort), by design (D-065) | Stage 8 #2 onward |
 | slophello | SYSTEM-TESTED | banner, `--fail` exit variant, PID 1 power-off | — | ok 2026-12-02 | host exact-output/exit test ok; `make run-test` PASS 2026-12-02 | Stage 1 fixture only | replaced by slopinit in Stage 3 |
-| slopinit | SYSTEM-TESTED | PID 1 mounts `/proc` `/sys` `/dev` `/run` `/tmp`, opens `/dev/console` for fds 0–2, sets `PATH`/`HOME`/`USER`/`SHELL`/`TERM`/`PWD`, blocks signals and reads them through `signalfd`, reaps children and orphans, loads units through sloplibc's shared parser from available/ and enabled/ symlinks (D-049), orders `after`/`requires`, starts `simple`/`oneshot`/`notify` units, restarts per policy with backoff, enforces `start_timeout` (oneshot default 30 s, 0 disables) and `ready_timeout` (notify default 30 s, 1–3600 s; a missed deadline is final, D-052, D-061), abandons a start wait when SIGTERM/SIGINT is pending (D-061), drains every service while waiting, stops process groups with SIGTERM then SIGKILL after `stop_timeout`, forwards stdout/stderr to sloplogd through a bounded non-blocking buffer, serves `/run/slop/control.sock` (`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot/reload/--now`), hands `console = interactive` units the console's tty as stdin/stdout/stderr and controlling terminal (D-025), resolves per-unit `user`/`group` names through `getpwnam`/`getgrnam` at load, sets the child's `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry and drops identity with `initgroups`/`setgroups`, `setgid`, `setuid` before `exec` (Stage 6 #4, D-050), stops a running dependent when its required unit fails after boot (D-052), and powers off/reboots on command or SIGTERM/SIGINT | socket activation, targets, cgroups | ok 2026-12-05 (ELF audit) | `slopinit-test` 118 host checks (console/user/group parsing, resolution, missing accounts, duplicate keys, invalid names, `type = notify`, `ready_timeout`, definition equality and the reload plan); `logfwd-test` 4 checks; QEMU `run-test-slopinit` (poweroff), `-reboot`, `-sigterm`, `-sigint`, `-nolog` and `run-test-slopsh` PASS 2026-12-05, including start times out, busy-output drain, restart cancellation, Slopbox smoke, `sloplog -f`, notify readiness/timeout, cross-session rejection, reload, required-unit failure, `enable --now`, the 0600 readiness socket, and service identity/environment checks; `run-test-slopinit-ubsan` PASS 2026-12-05 (144 selftest checks); the Stage 6 #9 ext4 image runs logger, getty and a per-user service PASS 2026-12-05; reports in `build/reports/` | root-only control/journal sockets; no cgroups | Stage 7 |
-| sloplog | SYSTEM-TESTED | `sloplogd`: checksummed append-only journal in `/var/log/slop/` with `fsync`, truncated-tail recovery, rotation (`max_file_size` 1 MiB, `keep_files` 4), sequence continuation, up to four root-only ingest clients and the query socket (0600), `/dev/log` datagram socket root:root 0666 with `SO_PASSCRED`/`SCM_CREDENTIALS`, sanitized idents, 4 KiB datagram limit, per-uid token bucket (100/s, burst 200), spoof/oversize/rate/credential counters, root-owned config through the shared parser (D-053); `sloplog`: `-u`, `-i`, `-n`, `-f`, cursor queries; `login` failure records use the fixed service name `login` (D-048) | kernel log capture, structured priorities, independent review | ok 2026-12-05 (ELF audit) | host `sloplog-test` 49 checks in the regular and UBSan builds (filters, tail, follow, malformed records, a second ingest writer not displacing PID 1, restart, truncated tail, rotation, `/dev/log` credentials/ident/spoofing/oversize/rate, write-failure accounting, config diagnostics, no daemon) plus `journal-test` (record format, CRC32C, recovery, rotation, injected `ENOSPC`/`EIO`); QEMU journal checks in `run-test-slopinit`; the Stage 6 #9 suite returns a boot-1 record after reboot | query responses block the daemon while being written; no kernel log capture | Stage 7 (kernel log capture, priorities) |
+| slopinit | SYSTEM-TESTED | PID 1 mounts `/proc` `/sys` `/dev` `/run` `/tmp`, opens `/dev/console` for fds 0–2, sets `PATH`/`HOME`/`USER`/`SHELL`/`TERM`/`PWD`, blocks signals and reads them through `signalfd`, reaps children and orphans, with the word `slop.rescue` on the kernel command line runs a root Slopsh on the console before any unit or account file is read and ends whatever it left running when it exits (D-077), names the `FILE:LINE` of a damaged account database when a unit's user or group cannot be resolved (D-077), loads units through sloplibc's shared parser from available/ and enabled/ symlinks (D-049), orders `after`/`requires`, starts `simple`/`oneshot`/`notify` units, restarts per policy with backoff, enforces `start_timeout` (oneshot default 30 s, 0 disables) and `ready_timeout` (notify default 30 s, 1–3600 s; a missed deadline is final, D-052, D-061), abandons a start wait when SIGTERM/SIGINT is pending (D-061), drains every service while waiting, stops process groups with SIGTERM then SIGKILL after `stop_timeout`, forwards stdout/stderr to sloplogd through a bounded non-blocking buffer, serves `/run/slop/control.sock` (`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot/reload/--now`), hands `console = interactive` units the console's tty as stdin/stdout/stderr and controlling terminal (D-025), resolves per-unit `user`/`group` names through `getpwnam`/`getgrnam` at load, sets the child's `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry and drops identity with `initgroups`/`setgroups`, `setgid`, `setuid` before `exec` (Stage 6 #4, D-050), stops a running dependent when its required unit fails after boot (D-052), and powers off/reboots on command or SIGTERM/SIGINT | socket activation, targets, cgroups | ok 2026-12-05 (ELF audit) | `slopinit-test` 137 host checks (console/user/group parsing, resolution, missing accounts, duplicate keys, invalid names, `type = notify`, `ready_timeout`, definition equality, the reload plan, the required-unit depth limit and its dependent cascade, `slop_write_all` under short writes); `logfwd-test` 4 checks; QEMU `run-test-slopinit` (poweroff), `-reboot`, `-sigterm`, `-sigint`, `-nolog` and `run-test-slopsh` PASS 2026-12-05, including start times out, busy-output drain, restart cancellation, Slopbox smoke, `sloplog -f`, notify readiness/timeout, cross-session rejection, reload, required-unit failure, `enable --now`, the 0600 readiness socket, and service identity/environment checks; `run-test-slopinit-ubsan` PASS 2026-12-05 (144 selftest checks); the Stage 6 #9 ext4 image runs logger, getty and a per-user service PASS 2026-12-05; reports in `build/reports/` | root-only control/journal sockets; no cgroups | Stage 7 |
+| sloplog | SYSTEM-TESTED | `sloplogd`: checksummed append-only journal in `/var/log/slop/` with `fsync`, truncated-tail recovery, rotation (`max_file_size` 1 MiB, `keep_files` 4), sequence continuation, up to four root-only ingest clients and the query socket (0600), `/dev/log` datagram socket root:root 0666 with `SO_PASSCRED`/`SCM_CREDENTIALS`, sanitized idents, 4 KiB datagram limit, per-uid token bucket (100/s, burst 200) whose 64-slot table reclaims or evicts slots instead of refusing a new uid (D-078), spoof/oversize/rate/credential counters, root-owned config through the shared parser (D-053); `sloplog`: `-u`, `-i`, `-n`, `-f`, cursor queries; `login` failure records use the fixed service name `login` (D-048) | kernel log capture, structured priorities, independent review | ok 2026-12-05 (ELF audit) | host `sloplog-test` 56 checks in the regular and UBSan builds, plus the rate-limiter unit test `ratelimit-test` in both builds (more than 64 uids, slot reclaim and LRU eviction, steady-sender refill; #69, D-078) (filters, tail, follow, malformed records, a second ingest writer not displacing PID 1, restart, truncated tail, rotation, `/dev/log` credentials/ident/spoofing/oversize/rate, write-failure accounting, config diagnostics, no daemon) plus `journal-test` (record format, CRC32C, recovery, rotation, injected `ENOSPC`/`EIO`); QEMU journal checks in `run-test-slopinit`; the Stage 6 #9 suite returns a boot-1 record after reboot | query responses block the daemon while being written; no kernel log capture | Stage 7 (kernel log capture, priorities) |
 | slopbox | INTEGRATION-TESTED | multi-call `slopbox` dispatcher; `ls mkdir rmdir rm cp mv ln readlink stat touch chmod chown echo cat head tail wc printf uname env date id whoami find grep sort ps kill df mount umount dmesg insmod sleep` (`insmod` and `sleep` added in Stage 9, D-071/D-072); command symlinks in the image; libc `getcwd`/`rename`/`link`/`chown`/`getuid`/`getgid`/`uname`/`utimensat`/`strrchr`/`strerror`/`statfs`/`fstatfs`/`klogctl`; passwd/group-backed `id`/`whoami` (Stage 6 #5b) | recursive `cp`, symbolic `chmod`, regex `grep`, `kill` process groups, `mount` fstab/listing, richer `ps` options | ok 2026-12-05 (ELF audit) | host `slopbox-test` 208 checks in the regular and UBSan builds (2026-12-05) plus `slopbox-guard-test` (18 path cases) plus `slopbox-ps-race-test` (deterministic ps exit race, 7 checks), including the PR #16 regressions, the issue #26 regression (empty and all-hidden `ls` directories succeed silently; `ls -a` shows the hidden entry; a missing path still reports its real error) and success/error paths for every new command; QEMU slopinit selftest runs `find`, `grep`, `sort -n`, `ps`, `kill -0`, `df`, a real tmpfs `mount`/`umount` pair and `dmesg`, plus the earlier command smoke checks; the login suite resolves `uid=1000(alice)` and `whoami` -> `alice` | `grep` is fixed-string; a pattern with BRE metacharacters needs `-F`; `sort -n` compares a decimal numeric prefix (no exponent); `ps` prints the kernel `comm`; `df` uses the path as the filesystem name; `dmesg` needs CAP_SYSLOG; `mount`/`umount` host tests cover usage only (QEMU mounts tmpfs) | Stage 7 for the remaining subsets |
 | Slopsh | SYSTEM-TESTED (implemented subset) | shared script/prompt parser, quoting and parameters, local/exported variables, command lists, PATH lookup, foreground execution, kernel shebang, language version marker, concurrent text pipes, ordered file and fd redirections, `&&`/`\|\|`, `$(...)` command substitution, pathname expansion (`*` `?` `[...]`, classes), commands spanning lines with a `> ` continuation prompt (Stage 5 #4, D-027), `if`/`while`/`until`/`for`/`case`, `!`, subshells, `{ ...; }`, functions with `return` and `local`, `break`/`continue`, `cd`, here-documents (Stage 5 #5, D-028), `true`, `false`, `test` and `[` (Stage 5 #12, D-029), background lists and `$!`, `wait`, `trap` (EXIT and signals), job control with `jobs`, `fg`, `bg`, Ctrl-C and Ctrl-Z (Stage 5 #6, D-030), `"$@"`/`$*` (Stage 5 #7, D-031); prefix assignments (`x=1 cmd`), `readonly`, `exec` and `command` with `-p`/`-v`/`-V` (Stage 5 #13 PR 1, D-034), `set --` and the variable listing, `shift`, `eval`, `.` and `times` (PR 2, D-035), the `set` options `-abCefhmnuvx`, `-o` names with `ignoreeof`, `nolog`, `pipefail`, `set -o`/`+o` listings, `$-`, `>|` and the same options at invocation (PR 3, D-036), the `${...}` operators `:-` `-` `:=` `=` `:?` `?` `:+` `+` `%` `%%` `#` `##` and `${#x}`, tilde expansion with `~NAME` from `/etc/passwd` (PR 4, D-037), arithmetic `$((...))` on signed 64-bit integers with overflow errors (PR 5, D-038), `read` (`-r`, `-d`), `umask` (octal, symbolic, `-S`), `getopts` and `OPTIND` (PR 6, D-039), and `logout [STATUS]` as an extension synonym for `exit` (Stage 6 #5b, D-048); POSIX table and deviations in SLOPSH.md | rest of Phase 2 and Phase 5 (Stage 5), Phases 3, 4 and 6 (Stage 11); see [SLOPSH.md](SLOPSH.md) and [ROADMAP.md](ROADMAP.md#stage-5--slopsh) | ok 2026-12-05 (ELF audit, reproducibility) | 160 host tests (with the regression tests for the findings of three rounds of 2026-12-04 reviews of #31–#36; third round: `command exec` keeping prefix assignments temporary, a backslash-newline inside a tilde-prefix, Ctrl-C in `read` after a backslash on a byte-at-a-time terminal; second round: comment-only `.` files, a loop condition's status when it unwinds (also `while return 3`), `set -x` lines written with one write (a stress test of 200 traced pipeline stages), tilde expansion across a backslash-newline, `$(($x))` with the lowest 64-bit value, `read` escapes of newline and NUL; first round: `exec` redirections all or nothing, `$?` at the start of a `.` file, `set -e` on a compound command's own redirection, a 100-level budget for nested `${...}`/`$((...))` that ended a stack overflow, tilde only after the first `=`, the lowest 64-bit value in arithmetic variables, `read`'s terminator, `getopts` resets) including `read` (splitting, escapes, continuation, end of file, byte-by-byte input, Ctrl-C at the prompt), `umask` (octal, symbolic, `-S`, a new file's mode), `getopts` (grouped options, arguments, silent mode, `OPTIND` reset) with their errors, and the criterion-10 script `posix.sl`, which the QEMU self-test also runs through its `#!` line in all five slopinit images; arithmetic (every operator and base, variables, assignment operators, short-circuiting, nested expansions, 26 error cases including overflow, division by zero, shifts and nesting, `set -u`, in loops, here-documents, `case` and operator words; also run once on a UBSan-trap build of Slopsh with no trap); also every `${...}` operator with and without `:` (only the needed word expanded, words with blanks, quotes, newlines and `}`), assignments and errors through them (readonly, positional, interactive recovery), lengths and pattern removal (bytes, quoted and expanded pattern parts), `set -u` with operators, operator syntax errors, operators in here-documents and `case`, tilde expansion (assignments, quoting, `HOME` unset, `~NAME`); also every `set` option (the `-e` exemptions, `-u` errors in each kind of word, `-x` trace format and `PS4`, `-C` with `>|` and devices, `-a`, `pipefail`, `-v` and `-n` scripts), the option listings read back, `$-`, invocation options and their errors, a shebang option, and on a pseudo-terminal `set +m`/`-m`, `set -b`, `ignoreeof`, `-n`, `-u` and `-e`; also `set` operands and the listing read back, `shift`, `eval` (joining, `break` and `exit` through it, syntax errors ending a script), `.` (PATH search, `return`, nesting, syntax errors with file positions, unreadable and missing files), `times` format, `eval`/`.` nesting under a 1 MiB stack and interactive recovery from their syntax errors, prefix assignments for programs, functions, regular and special builtins and with no command name, readonly variables (listing read back, every refusal, assignment errors ending a script, interactive recovery), `exec` with and without a command (126/127, kept descriptors, failed exec restoring descriptors and the signal mask on a pseudo-terminal), `command` and its `-v`/`-V`/`-p` errors, and malformed pipe/redirection input, injected close/restore failures, and success and error paths for globbing, substitution, `&&`/`\|\|`, multiline input, every compound command, functions, `local`, `cd`, here-documents and every `test`/`[` operator and usage error, background lists, `wait`, `jobs`, traps (EXIT, ignore, reset, listing, errors, `trap '' CHLD`, a CHLD action with a command, a job ending during a CHLD action), the 1,024-job limit and, on a pseudo-terminal, Ctrl-C, Ctrl-Z, `fg`, `bg`, job specs and terminal modes, plus nesting limits and deep recursion through nested bodies under a 1 MiB stack; all five slopinit QEMU suites run Slopsh and Slopbox together, including a two-line glob/substitution/`&&` command and a multi-line function with `local`, `cd`, `for`, `case`, a subshell and a here-document, and `test` device, directory and root permission checks; `run-test-slopsh` types into an interactive prompt on the QEMU console, including a two-line command, Ctrl-C at the prompt and on `cat`, an INT trap, `cat &`, `jobs`, `fg` and Ctrl-Z | 256 words and redirections per simple command; user fds 0–9; no backquotes (full list in SLOPSH.md, "Deviations from POSIX"); `set -o vi` waits for the line editor, `-h` and `nolog` have no effect, `PS4` is not expanded, and `set -u` errors in a program's own redirections fail only that command (D-036); `export` of an unset readonly name is an error (D-034); `.` takes one operand (D-035); physical `cd` only; no `kill` builtin or job listing in subshells (D-030); no field splitting (by design, D-027) or structured pipes; `test` takes at most four arguments (no `-a`/`-o`) and checks `-r`/`-w`/`-x` with the real IDs (D-029) | Stage 7 (bugs and known issues, D-032) |
 | Slopsh editor (Stage 5 #8/#9) | SYSTEM-TESTED | inline and multiline editing, searchable session history and private bounded snapshots, `PATH` and file completion, `TERM=dumb` fallback (D-040); lexical highlighting, explicit history-suggestion acceptance and `$HOME/.slopsh.conf` (D-042); UTF-8 letters shown and edited whole, NUL keystrokes ignored, only the visible suggestion accepted, unusable config reported (D-044) | — | ok 2026-12-04 (ELF audit, reproducibility) | PTY editor cases in both host suites; new cases cover colours, suggestions and config, including script output/status parity; D-044 regression tests (NUL keystroke, visible suggestion on a 30-column terminal, UTF-8 editing and escapes, untrusted config diagnostics) failed before the fix; serial history recall, multiline and job-control checks in QEMU | only narrow Latin/Greek/Cyrillic/currency UTF-8 is shown as text (others `\xNN`); the prompt-width guard has no test while prompts are fixed; literal-word completion and lexical colouring; see [editing reference](SLOPSH.md#interactive-editing-and-history) | Stage 5 #11 |
 | Slopsh UBSan and lexer/parser suite (Stage 5 #10) | UNIT-TESTED | `slopsh-ubsan`, `slopsh-test-ubsan`, `slopsh-fuzz` (D-041) | — | ok 2026-12-04 (ELF audits) | 149 host tests including instrumented fault injection; 12,288 generated syntax-only inputs (12,122 distinct, seed `0x5a10`) in 5.08 s, plus line/word limits and NUL checks; scratch checks confirmed the runner rejects SIGILL, SIGSEGV and expiry of the per-input timeout | — | keep both test targets in `make check` |
-| SPAM (`spam`) | SYSTEM-TESTED (local/default-user subset; #7 by targeted local suites, full CI pending) | library/CLI (D-064, D-067, D-086, D-087, D-089, D-090), signed packages, gzip, local dependency transactions, atomic generations, reasons/protection, deps/rdeps/graph, autoremove, ownership and verification, several versions per name with aliases, use/current/versions, pin/unpin | work items #8–#14 | ok 2026-12-06 (#6: audits, Clippy, clean-build reproducibility; #7: build and Clippy of the SPAM crates locally) | #7 local: unit 3,040; twelve fuzz families × 12,000; core 2,485 commands plus failure/kill matrices; ordinary-user core QEMU 60 checks PASS. #6: codec 1,113; extraction 1,071; all 20 QEMU suites PASS | bounded in-memory parsing/search; default user profile only; no system/named profiles or repositories; old objects/generations retained | #8 user/system scopes and profiles |
-| slopcrypto | UNIT-TESTED | SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, `getrandom`, constant-time comparison (Stage 6 #5a), public streaming SHA-256 (D-086); SHA-512 and Ed25519 key derivation, signing and strict verification (Stage 8 #2, D-066: cofactorless, rejects S >= L, non-canonical encodings and small-order keys and R); `slopcrypto-test` and its UBSan-trap build pass the ELF audit | TLS primitives (Stage 8 #13) | ok 2026-12-05 (ELF audits) | `slopcrypto-test` vectors: FIPS 180-4 SHA-256 (empty, abc, two-block, one-million-a), RFC 4231 HMAC cases 1-4/6 with the official case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 (c=1 and c=80000, dkLen=64), hashlib-computed PBKDF2 c=1/2/4096 and empty-salt, 40-byte and embedded-NUL outputs, error paths, getrandom and constant-time compare; FIPS 180-4 SHA-512 examples and padding boundaries; RFC 8032 §7.1 Ed25519 vectors (TEST 1, 2, 3, 1024, SHA(abc)), 64 OpenSSL cross-check vectors and the rejection cases of D-066; streaming SHA-512 in 1-, 63-, 127-, 129- and 1000-byte chunks; the curve constants against their definitions; signing into an overlapping buffer; the abort on an over-long reduction input; a disassembly check that the field select is branch-free and the scalar multiplication branches only on its loop; normal and UBSan-trap builds (0.16 s / 0.28 s); `make analyze` clean; report in `build/reports/slopcrypto-*.txt` | not independently reviewed; PBKDF2 reuses the HMAC key state (D-060: 600,000 iterations 0.23 s on the host) and `slop_wipe` clears key material; Ed25519 timing independence is by construction (no secret-dependent branch or index) and branch-checked in the disassembly, not measured | Stage 8: SPAM signature use (#4, #9) |
-| slopnet | SYSTEM-TESTED | `slopnet link`/`addr`/`route` over rtnetlink (IPv4 and IPv6), `up` (boot configuration from `/etc/slop/slopnet/IFACE.conf`, D-072), `ping` (ICMP/ICMPv6, ping or raw socket), `connect` (TCP over every address, sloplibc `slop_tcp_connect`), `lookup` (sloplibc `slop_resolve`: `/etc/hosts`, then DNS A/AAAA over UDP with retries and TCP fallback, D-073, D-074), `check`, `dhcp` (DHCPv4 client: select, request, renew, rebind, expiry, NAK; D-073); bounds-checked cursor parsers for netlink and DHCP (the cursor and the DNS parser are in sloplibc, D-069, D-074); interface files parsed by the shared configuration parser (D-049); `network` and `dhcp` units in the test images; reference in [SLOPNET.md](SLOPNET.md) | IPv6 autoconfiguration of our own, DHCPv6, search domains, EDNS, DNSSEC, DHCP INIT-REBOOT/DECLINE/relays, firewall, network-listening services (out of Stage 9 scope) | ok 2026-12-05 (ELF audit, reproducibility) | 2026-12-05 after merging `main` (Stage 8 #1), emulated setup of D-070: `slopnet-test` 136 host checks (every subcommand's success, usage-error and failure paths, the `lookup` command line against a scripted DNS server, the shared parser's limits); `slopnet-unit` 85 hand-made netlink/DHCP cases including the DHCP client on a simulated clock, with UBSan traps; `slopnet-fuzz` 12,000 inputs per parser (24,000 checks; 6,562 netlink and 3,862 DHCP inputs rejected, no trap or timeout); the resolver's own suites `resolv-unit` (115 checks), `resolv-fuzz` (12,000 DNS replies, 4,367 malformed) and `resolv-host-test` (72 checks, as an ordinary user); QEMU `run-test-slopnet` 59 guest checks and `run-test-slopnet-dhcp` 28, each including 9 run as `sloptest` (uid 1000): DNS and `/etc/hosts` lookups, two TCP connections, and a refused `addr add`; the host side saw 6 and 4 TCP connections and 13 DNS queries over UDP and TCP; both PASS; 2026-12-05 after the fixes for #84–#88 (D-084): `slopnet-test` 150 checks (with the `resolv.conf` writer cases and the capability guard), `hostcaps-test` 164, `run-test-slopnet` 84 and `run-test-slopnet-dhcp` 47 guest checks (with the `resolv.conf` owner and umask checks), all PASS | built and tested only in the emulated setup of D-070; the network images need the booting kernel's modules (D-071) | Stage 10 |
-| slopuser | SYSTEM-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set; atomic `fsync`+rename writes under `flock`; snapshots and best-effort rollback of multi-file edits; duplicate UID/GID and primary-group protections; test binary with `--root` and write-fault injection | a real disk-full run | ok 2026-12-05 (ELF audits) | `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` rollback for add and delete, missing-user `passwd`/lock/unlock, exact production non-root diagnostic; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/` | rollback cannot repair a kill or power loss between renames or a failed restore write, and a created home directory is not removed (D-051); `ENOSPC` is injected, not a full disk; test build only for `--root` | Stage 7 for the real disk-full case |
-| getty/login | SYSTEM-TESTED (RAM initramfs and ext4 root) | `getty` ttyS0 prompt, `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD`, `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048); the ext4 root image boots the same getty/login and requires credentials before any shell | successful-session journal records, login accounting/expiry, independent review | ok 2026-12-05 (ELF audits) | `slopuser-auth-test` 31 file/hash checks; `run-test-login` 35 QEMU checks (unknown/wrong/locked, timing, no echo, environment, passwd-backed `id`/`whoami`, `pwd`, `/dev/ttyS0`, setuid `passwd`, password change, logout, root login, `sloplog -u login`, clean poweroff), and `run-test-login-ubsan` repeats all 35 with the UBSan login/passwd/shell; `run-test-stage6-system` 33 checks on ext4: login prompt before any shell, a typed command is refused, bob (created in boot 1) and alice both log in, `id`/`whoami`, and root-only journal queries after reboot | test accounts/salts are public test data; no `su`, PAM or session accounting | Stage 7; independent review |
-| passwd | SYSTEM-TESTED (RAM initramfs and ext4 root) | only setuid-root binary, mode 4755; real-uid target selection, old-password re-authentication for non-root, root any-account changes, locked refusal, safe `/etc`/passwd/shadow metadata checks, whole-database validation, `flock`, random-suffix temp with checked `fchown`/`fchmod`, `fsync`+rename+directory `fsync`, privilege drop and ID verification, no external commands (D-048, D-057); installed 4755 in the Stage 6 #9 ext4 image | non-blocking residuals from the independent review (conditional supplementary-group test, no QEMU `%u:%g` assertion, SIGKILL temp); no password-quality/length policy | ok 2026-12-05 (ELF audit) | `passwd-test` scratch-root suite (regular and UBSan-trap test builds): setuid refusal, wrong/correct old password, cross-user refusal, root change, locked account, symlink/hard-link/writable/unreadable/corrupt shadow, mode 0600/no temp file, injected `setgroups`/`setgid`/`setuid` failures; `run-test-login` and `run-test-login-ubsan` exercise the real 4755 path and password change; `run-test-stage6-system-ubsan` changes bob's password as root | test build relaxes the root-owner checks for its scratch files (D-051 integration note); production successful drop is checked by `auth_check_privileges`; closed fds 0–2 are filled with `/dev/null` first (D-059); attributed partial independent review D-059; a full review is required before calling it production-ready (D-048) | Stage 7 for the residuals |
+| SPAM (`spam`) | SYSTEM-TESTED (local/default-user subset; #7 by targeted local suites, full CI pending) | library/CLI (D-064, D-067, D-096, D-097, D-089, D-090), signed packages, gzip, local dependency transactions, atomic generations, reasons/protection, deps/rdeps/graph, autoremove, ownership and verification, several versions per name with aliases, use/current/versions, pin/unpin | work items #8–#14 | ok 2026-12-06 (#6: audits, Clippy, clean-build reproducibility; #7: build and Clippy of the SPAM crates locally) | #7 local (last runs, before the base with `main` was merged in): unit 3,045; twelve fuzz families × 12,000; core 2,569 commands plus failure/kill matrices; ordinary-user core QEMU 64 checks PASS. With the 35 unit checks that `main` added for #80/#82, 3,080 unit checks expected on the merged head (to be confirmed by CI). #6: codec 1,113; extraction 1,071; all 20 QEMU suites PASS before the merge of `main` (22 suites since, verified by CI) | bounded in-memory parsing/search; default user profile only; no system/named profiles or repositories; old objects/generations retained | #8 user/system scopes and profiles |
+| slopcrypto | UNIT-TESTED | SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, `getrandom`, constant-time comparison (Stage 6 #5a), public streaming SHA-256 (D-096); SHA-512 and Ed25519 key derivation, signing and strict verification (Stage 8 #2, D-066: cofactorless, rejects S >= L, non-canonical encodings and small-order keys and R); `slopcrypto-test` and its UBSan-trap build pass the ELF audit | TLS primitives (Stage 8 #13) | ok 2026-12-05 (ELF audits) | `slopcrypto-test` vectors: FIPS 180-4 SHA-256 (empty, abc, two-block, one-million-a), RFC 4231 HMAC cases 1-4/6 with the official case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 (c=1 and c=80000, dkLen=64), hashlib-computed PBKDF2 c=1/2/4096 and empty-salt, 40-byte and embedded-NUL outputs, error paths, getrandom and constant-time compare; FIPS 180-4 SHA-512 examples and padding boundaries; RFC 8032 §7.1 Ed25519 vectors (TEST 1, 2, 3, 1024, SHA(abc)), 64 OpenSSL cross-check vectors and the rejection cases of D-066; streaming SHA-512 in 1-, 63-, 127-, 129- and 1000-byte chunks; the curve constants against their definitions; signing into an overlapping buffer; the abort on an over-long reduction input; a disassembly check that the field select is branch-free and the scalar multiplication branches only on its loop; normal and UBSan-trap builds (0.16 s / 0.28 s); `make analyze` clean; report in `build/reports/slopcrypto-*.txt` | not independently reviewed; PBKDF2 reuses the HMAC key state (D-060: 600,000 iterations 0.23 s on the host) and `slop_wipe` clears key material; Ed25519 timing independence is by construction (no secret-dependent branch or index) and branch-checked in the disassembly, not measured | Stage 8: SPAM signature use (#4, #9) |
+| slopnet | SYSTEM-TESTED | `slopnet link`/`addr`/`route` over rtnetlink (IPv4 and IPv6), `up` (boot configuration from `/etc/slop/slopnet/IFACE.conf`, D-072), `ping` (ICMP/ICMPv6, ping or raw socket), `connect` (TCP over every address, sloplibc `slop_tcp_connect`), `lookup` (sloplibc `slop_resolve`: `/etc/hosts`, then DNS A/AAAA over UDP with retries and TCP fallback, D-073, D-074), `check`, `dhcp` (DHCPv4 client: select, request, renew, rebind, expiry, NAK; D-073); bounds-checked cursor parsers for netlink and DHCP (the cursor and the DNS parser are in sloplibc, D-069, D-074); interface files parsed by the shared configuration parser (D-049); `network` and `dhcp` units in the test images; reference in [SLOPNET.md](SLOPNET.md) | IPv6 autoconfiguration of our own, DHCPv6, search domains, EDNS, DNSSEC, DHCP INIT-REBOOT/DECLINE/relays, firewall, network-listening services (out of Stage 9 scope) | ok 2026-12-05 (ELF audit, reproducibility) | 2026-12-05 after merging `main` (Stage 8 #1), emulated setup of D-070: `slopnet-test` 136 host checks (every subcommand's success, usage-error and failure paths, the `lookup` command line against a scripted DNS server, the shared parser's limits); `slopnet-unit` 85 hand-made netlink/DHCP cases including the DHCP client on a simulated clock, with UBSan traps; `slopnet-fuzz` 12,000 inputs per parser (24,000 checks; 6,562 netlink and 3,862 DHCP inputs rejected, no trap or timeout); the resolver's own suites `resolv-unit` (115 checks), `resolv-fuzz` (12,000 DNS replies, 4,367 malformed) and `resolv-host-test` (72 checks, as an ordinary user); QEMU `run-test-slopnet` 59 guest checks and `run-test-slopnet-dhcp` 28, each including 9 run as `sloptest` (uid 1000): DNS and `/etc/hosts` lookups, two TCP connections, and a refused `addr add`; the host side saw 6 and 4 TCP connections and 13 DNS queries over UDP and TCP; both PASS; 2026-12-05 after the fixes for #84–#88 (D-084): `slopnet-test` 150 checks (with the `resolv.conf` writer cases and the capability guard), `hostcaps-test` 164, `run-test-slopnet` 84 and `run-test-slopnet-dhcp` 47 guest checks (with the `resolv.conf` owner and umask checks), all PASS; 2026-12-06 after #95/#96 (D-086): `slopnet-unit` 94 checks PASS (9 new: the directory the writer syncs) and `slopnet-test`'s writer cases alone 16 PASS (2 new: a name without a directory; a failed directory sync is reported with the new file in place), the QEMU stub moved to `/run/stub/resolve` (not run locally; CI) | built and tested only in the emulated setup of D-070; the network images need the booting kernel's modules (D-071) | Stage 10 |
+| slopuser | SYSTEM-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set (prompted and hashed before the lock), `check` (every problem as `FILE:LINE: REASON`, D-077) and `repair`; every new file validated with the readers' parser before it is published (D-077); atomic `fsync`+rename writes under `flock` with a 10 s waiter limit and deferred termination signals; multi-file edits committed through an intent record and finished by the next locked edit, stale temporary files removed (D-083); duplicate UID/GID and primary-group protections; passwords and hashes wiped (D-082); test binary with `--root` and fault hooks that the audit of the installed binary rejects (D-083) | a real disk-full run | ok 2026-12-05 (ELF audits) | `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` add and delete that change nothing, `add`/`del` killed at every staging and rename step, a failed directory fsync before and after the commit point, lock wait limit, missing-user `passwd`/lock/unlock, exact production non-root diagnostic and the usage text's exit status 143; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/` | a home directory created by an `add` killed before its commit stays; a committed change interrupted by a kill or a failed fsync stays pending (consistent, `check` exits 1) until the next locked edit (D-083); `ENOSPC` and fsync failures are injected, not a full or failing disk; test build only for `--root` | Stage 7 for the real disk-full case |
+| getty/login | SYSTEM-TESTED (RAM initramfs and ext4 root) | `getty` ttyS0 prompt, `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD`, `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048); the ext4 root image boots the same getty/login and requires credentials before any shell | successful-session journal records, login accounting/expiry, independent review | ok 2026-12-05 (ELF audits) | `slopuser-auth-test` 39 file/hash checks; `run-test-login` 46 QEMU checks (unknown/wrong/locked, timing, no echo, environment, passwd-backed `id`/`whoami`, `pwd`, `/dev/ttyS0`, setuid `passwd`, password change, logout, root login, `sloplog -u login`, clean poweroff), and `run-test-login-ubsan` repeats all 46 with the UBSan login/passwd/shell (it booted the normal image until 2026-12-06, D-056 correction; first run of the UBSan image with this branch's tools: see the top of this file); `run-test-stage6-system` 46 checks on ext4: login prompt before any shell, a typed command is refused, bob (created in boot 1) and alice both log in, `id`/`whoami`, and root-only journal queries after reboot | test accounts/salts are public test data; no `su`, PAM or session accounting | Stage 7; independent review |
+| passwd | SYSTEM-TESTED (RAM initramfs and ext4 root) | only setuid-root binary, mode 4755; real-uid target selection, old-password re-authentication for non-root, root any-account changes, locked refusal, safe `/etc`/passwd/shadow metadata checks, whole-database validation, `flock`, random-suffix temp with checked `fchown`/`fchmod`, `fsync`+rename+directory `fsync`, privilege drop and ID verification after a successful write, no external commands (D-048, D-057); every password read before the lock, account and stored hash re-checked under it, 10 s waiter limit, two-second delay after a wrong old password, stale temporary files removed by the next edit, passwords and hashes wiped (D-082, D-083); installed 4755 in the Stage 6 #9 ext4 image | the caller can stop it while it holds the lock, blocking other account edits (not logins) until it is continued or killed (D-083 residual); no per-account failure counter; no password-quality/length policy | ok 2026-12-05 (ELF audit) | `passwd-test` scratch-root suite (regular and UBSan-trap test builds): setuid refusal, wrong/correct old password, cross-user refusal, root change, locked account, symlink/hard-link/writable/unreadable/corrupt shadow, mode 0600/no temp file, injected `setgroups`/`setgid`/`setuid` failures, no lock while prompting, lock wait limit, stored hash re-checked under the lock, the 2 s delay, a stopped lock holder; `run-test-login` and `run-test-login-ubsan` exercise the real 4755 path and password change and assert root:root 0600 shadow afterwards (`run-test-login-ubsan` booted the normal image until 2026-12-06, D-056 correction); `run-test-stage6-system` has bob change his own password on ext4 and asserts the same | test build relaxes the root-owner checks for its scratch files (D-051 integration note); production successful drop is checked by `auth_check_privileges`; closed fds 0–2 are filled with `/dev/null` first (D-059); attributed partial independent review D-059; a full review is required before calling it production-ready (D-048) | Stage 7 for the residuals |
 
 "Builds" and "Tests" give the result of the last real run with its date, e.g.
 `ok 2026-12-03` or `FAIL 2026-12-03 (see build/reports/…)`, never a guess.
@@ -426,7 +637,7 @@ on error), with success/EOF/close/bad-fd/non-directory cases in libc-test-fs, al
 four host builds and both QEMU builds. Rust stat/dirent ABI offsets are checked at
 compile time; variable getdents records are bounded in Rust before reading names.
 
-Directory-relative filesystem calls added for Stage 8 #4 (D-086): `openat`,
+Directory-relative filesystem calls added for Stage 8 #4 (D-096): `openat`,
 `mkdirat`, `fstatat`, `unlinkat`, `renameat`, `symlinkat`, `readlinkat`. The
 `libc-test-fs` cases cover relative descriptors, AT_FDCWD, no-follow links, rename,
 removal and invalid descriptors in all four host builds and both QEMU builds.
@@ -453,7 +664,7 @@ Target list in `docs/ROADMAP.md` Stage 2.
 | `htonl` `htons` `ntohl` `ntohs` `inet_pton` `inet_ntop` | implemented (Stage 9 #1) | `libc-test-inet.c`: byte order; every RFC 4291 §2.2 text form (full, `::` compression, embedded IPv4), dotted quads, and malformed inputs (leading zeros, out-of-range parts, extra colons, two `::`, trailing garbage); `inet_ntop` RFC 5952 output and ENOSPC for short buffers; host and QEMU |
 | `if_nametoindex` `if_indextoname` (`net/if.h`, `ioctl`) | implemented (Stage 9 #1) | `libc-test-inet.c`: `lo` round trip, unknown name and index (ENXIO/ENODEV), over-long name; host and QEMU |
 | `getrandom` (`sys/random.h`) | implemented (Stage 9 #4); the only getrandom wrapper: slopcrypto's `slop_getrandom` loops over it (D-074) | `libc-test-inet.c`: full-length reads, two reads differ, zero length, non-blocking read, EFAULT and EINVAL (bad flags); mutation-checked; host and QEMU; `slopcrypto-test` checks the fill loop (4,096 bytes, NULL) |
-| `slop_resolve` `slop_resolve_text` `slop_resolv_conf_read` `slop_tcp_connect` `slop_tcp_connect_addrs` (`slopresolv.h`); `slop_cur_*` (`slopcursor.h`) | implemented (review of PR #67, D-074): re-entrant, caller buffers, overall time limit, eight distinct statuses with fixed texts; hosts/resolv.conf refused unless regular, ≤ 64 KiB, owned by root or the caller and not group/world-writable; TCP over every address with an equal share of the time; blocking close-on-exec socket returned | `resolv-test unit` (DNS names, queries and replies, argument checks, status texts) and `fuzz` (12,000 replies) with UBSan traps; `resolv-host-test` (scripted DNS server and loopback TCP servers, as an ordinary user); `slopnet` uses them in its host and QEMU suites, where the `usercheck` unit repeats lookup and TCP as uid 1000 |
+| `slop_resolve` `slop_resolve_text` `slop_resolv_conf_read` `slop_tcp_connect` `slop_tcp_connect_addrs` (`slopresolv.h`); `slop_cur_*` (`slopcursor.h`) | implemented (review of PR #67, D-074): re-entrant, caller buffers, overall time limit, eight distinct statuses with fixed texts; hosts/resolv.conf refused unless regular, ≤ 64 KiB and not group/world-writable; a file the caller names must also be owned by root or the caller, the system's `/etc/hosts` and `/etc/resolv.conf` may have any owner (D-084), which trusts wherever root's symlinks lead (documented limit, D-086); TCP over every address with an equal share of the time; blocking close-on-exec socket returned | `resolv-test unit` (DNS names, queries and replies, argument checks, status texts) and `fuzz` (12,000 replies) with UBSan traps; `resolv-host-test` (scripted DNS server and loopback TCP servers, as an ordinary user); `slopnet` uses them in its host and QEMU suites, where the `usercheck` unit repeats lookup and TCP as uid 1000 |
 | `finit_module` (`sys/module.h`) | implemented (Stage 9, D-071) | `libc-test-fs.c`: `finit_module` EPERM unprivileged, EBADF, EINVAL for an unknown flag, ENOEXEC for a non-module as root; `slopbox insmod` loads the virtio network modules in the QEMU network suites |
 | `strrchr` `strerror` | implemented | `libc-test-string.c` (last separator, NUL, absent; known and unknown errno text) on the host and in QEMU |
 | `mount` `umount2` | implemented | slopinit mounts and unmounts `/proc` `/sys` `/dev` `/run` `/tmp` in every slopinit QEMU suite; no host test |
@@ -629,7 +840,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
   `libc-test`, `slopcrypto`, `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`,
   `login`, Slopsh and `sloplogd` PASS 2026-12-05 (D-056). The UBSan binaries are
   exercised by the host suites and by `run-test-slopinit-ubsan`, `run-test-login-ubsan`
-  and `run-test-stage6-system-ubsan`; `repro-check` compares all of them. `passwd` has an
+  (until 2026-12-06 this suite booted the normal login image; see the correction under
+  D-056) and `run-test-stage6-system-ubsan` (unaffected by that wiring bug).
+  `repro-check` compares all of them. `passwd` has an
   attributed partial independent review (D-059); a full review is a D-048
   production-readiness requirement, not a criterion-8 gate.
 - [x] 9. Two-user integration boot PASS 2026-12-05 (33 checks): boot-1 bob logs in on
@@ -712,7 +925,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
     run as `sloptest` (uid 1000); every other suite that needs no `fakeroot` PASS too:
     slophello, libc, libc UBSan, the five slopinit images, the Slopsh console (49
     checks), the console login (35), `run-test-rust`, `run-test-spam-unit`,
-    `run-test-slopinit-ubsan` and `run-test-login-ubsan` (35). The three `fakeroot` suites (`run-test-stage6-disk`,
+    `run-test-slopinit-ubsan` and `run-test-login-ubsan` (35; the normal login image,
+    see the 2026-12-06 correction under D-056). The three `fakeroot` suites (`run-test-stage6-disk`,
     `run-test-stage6-system` and its UBSan variant) were not run.
 
 - [x] Issues #84–#88 (D-084, 2026-12-05), in the same emulated setup. Each suite ran
@@ -771,10 +985,33 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
     builds, `slopsh-fuzz` with all 12,288 inputs, `analyze` (185 C sources),
     `analyze-test` and `repro-check`; `make run-tests` PASS, all nineteen QEMU
     suites, both slopnet suites included.
+- [x] Issues #93, #95 and #96 (D-086, D-087, 2026-12-06). Local evidence only for the
+  cheap checks, in the emulated setup of D-070; everything else is left to CI (owner
+  decision, 2026-12-06):
+  - Build in the x86_64 dev container: `make -j6 all slopnet-parser-test
+    slopnet-initramfs slopnet-dhcp-initramfs` exit 0, no warnings, ELF audit run.
+  - #96: `slopnet-unit` 94 checks PASS as `slop` (85 before); `slopnet-test`'s writer
+    cases alone 16 PASS, including "a failed directory sync is reported, with the new
+    file in place" (a mode 0300 directory; it ran, not SKIP). That this case fails
+    with the old writer follows from the code; it was not run.
+  - #95: documentation, and the QEMU stub at `/run/stub/resolve/stub-resolv.conf`
+    (`/run/stub` root 0755; the directory and the file uid 1001, 0755 and 0644, as
+    systemd-resolved 262.2 creates `/run/systemd/resolve`, checked in a throwaway
+    container). The guest scripts passed `sh -n` only; `run-test-slopnet` and
+    `run-test-slopnet-dhcp` were not run locally.
+  - #93: the workflow parses (three matrix entries) and its `run:` scripts pass
+    `bash -n`. As root with Docker's default capability set (`setpriv`,
+    `CapEff: 00000000a80425fb`) in the test guest, the old `slopuser-test.sh` failed
+    ("add succeeded on a read-only database") and the new `slopuser-test-run` PASS
+    with two SKIP lines; as `slop` it PASS and ran the read-only case. The changed
+    `passwd-test`, `libc-test` and `slopsh-test` scripts, the full root `make check`
+    and a full-capability root run were not run locally.
+  - Not yet recorded: the pull request's CI run (`make check`, `make check (root)`,
+    `make run-tests`), which is the evidence for everything not run locally.
 
 ## Known issues
 
-- SPAM core (D-087, D-090): one default user profile; several versions per name
+- SPAM core (D-097, D-090): one default user profile; several versions per name
   with aliases (#7); named/system scopes and ~/.local/bin integration are #8.
   Generic (non-SemVer) versions have only exact aliases. Database formats 1/2
   from development builds are refused, not converted (D-090). The owner accepted initially refusing owner-unreadable files
@@ -803,32 +1040,36 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   the corrected normal/reboot/SIGTERM/SIGINT and UBSan slopinit boots pass in the
   final run (fix commit `bc8a1ea`).
 
-- SPAM #4 limits (D-086): in-memory archive/verified-file storage, 128 MiB archive,
+- SPAM #4 limits (D-096): in-memory archive/verified-file storage, 128 MiB archive,
   256 MiB unpacked, 1 MiB index and 4,096 entries. Low-level extraction is
   into a fresh private staging directory only. A disk/permission error can leave
   that unpublished directory. #5 now provides atomic activation and retry recovery;
   inactive objects/generations are retained until cleanup is designed in #12.
-- SPAM follow-ups #79–#82 are still open (GitHub checked 2026-12-06), non-blocking:
-  #79 document/wipe Ed25519's public result buffer; #80 explain zero-padded SemVer
-  failures more clearly; #81 `-N` is a SemVer pre-release, not a package revision
-  (adding a separate revision field needs an owner decision); #82 cross-style
-  pre-release constraints follow D-067's existing total order, documentation only.
+- SPAM follow-up #81 is still open, non-blocking: `-N` is a SemVer pre-release, not a
+  package revision (adding a separate revision field needs an owner decision). The
+  other follow-ups #79 (wipe Ed25519's local signature), #80 (name the cause of a
+  `BadSemver` error) and #82 (document cross-style pre-release constraints) were fixed
+  on `main`.
   PR #78 is closed without merging; its C implementation was not reused for #4.
 
 - **#66 review follow-ups (2026-12-05, D-059–D-061):** fixed: PBKDF2 key-state reuse,
   RFC 7914 vectors and `slop_wipe` (D-060); `passwd` closed-fd guard (D-059); shutdown
   during a start wait and `ready_timeout = 0` (D-061). Evidence: `make check` PASS,
   `make run-tests KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz TIMEOUT=180` PASS
-  (all suites), and `run-test-login`, `run-test-login-ubsan` and
-  `run-test-stage6-system` PASS again after the final `passwd` change. Filed, not
-  fixed: #68 (`make check -j` race and missing `passwd-test-run` prerequisites), #69
-  (`sloplogd` rate-limit slots never freed), #70 (wipe password buffers in
-  login/passwd), #71 (`passwd`/`slopuser` residuals).
+  (all suites), and `run-test-login`, `run-test-login-ubsan` (the normal login image,
+  see the 2026-12-06 correction under D-056) and
+  `run-test-stage6-system` PASS again after the final `passwd` change. Filed then:
+  #68 (`make check -j` race and missing `passwd-test-run` prerequisites) and #69
+  (`sloplogd` rate-limit slots never freed, D-078) are fixed (see the top of this
+  file); #70 (wipe password buffers in login/passwd, D-082) and #71
+  (`passwd`/`slopuser` residuals, D-083) are fixed on `claude/pr90-account-db` (see the
+  top of this file).
 - **sloplogd SIGPIPE (fixed 2026-12-05 while merging #66):** a query client that hung
   up before reading its answer killed `sloplogd` with SIGPIPE (slopinit: "logger exited
   (status 13)"), which intermittently failed the `/dev/log` checks in
   `run-test-slopinit-reboot`. `sloplogd` now ignores SIGPIPE; `sloplog-test` checks a
-  hung-up client (failed with exit -13 before, passes after).
+  hung-up client (failed with exit -13 before, passes after). #58 asked for that
+  test; it now also covers a client that hangs up mid-answer (D-078).
 
 - PR #42 review (2026-12-04, `0f65339`, merged as `0836b8b`): a dangling or
   unreadable `.slopsh.conf` symbolic link is still ignored silently: `open()`
@@ -845,7 +1086,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   (a user can hold the password-database lock while being prompted; no rate limit on
   old-password guesses against one's own account; some password buffers are not zeroed;
   a shadow line longer than the 1 KiB replacement buffer cannot be edited but fails
-  safely). The host suite runs `passwd` from a scratch root with simulated IDs and
+  safely). Since #70/#71 (D-082, D-083) no prompt holds the lock and the buffers are
+  wiped; the 1 KiB limit stands, and there is still no per-account failure counter:
+  the two-second delay after a wrong old password is friction, not a limit (parallel
+  runs are not slowed, and a right guess is visible as soon as PBKDF2 ends). The host suite runs `passwd` from a scratch root with simulated IDs and
   injected privilege-drop failures, including a UBSan-trap test build; the QEMU login
   image exercises the real 4755 setuid path and password change, but the successful
   post-write drop itself is only observed indirectly (the process exits). The test build
@@ -860,10 +1104,33 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 - `sloplogd` accepts at most four concurrent root-only ingest clients (PID 1, login and
   two spare slots); a fifth connection is closed without a drop counter. The socket is
   protected only by its 0600 mode and the root-owned `/run/slop` directory.
-- `slopuser`'s lock-contention and `ENOSPC` paths use a held `flock` and an injected
-  write failure, not a real competing process or a full filesystem. `passwd` covers the
-  shared lock and read-only/unsafe-file paths. The Stage 6 #3 rollback cannot repair a
-  process kill or power loss between renames (D-051).
+- `slopuser`'s lock-contention, `ENOSPC` and fsync-failure paths use a held `flock`,
+  a stopped holder and injected failures, not a full or failing filesystem. `passwd`
+  covers the shared lock and read-only/unsafe-file paths. Multi-file edits are committed
+  through an intent record and finished by the next locked edit (D-083, replacing
+  D-051's rollback); if root deletes the staged files of a pending change by hand, the
+  next edit takes them for published (`slopuser check` lists them first).
+- **`passwd` stopped while it holds the account lock (D-083 residual, accepted after
+  the PR #90 review removed the "shield"):** the caller may signal its own setuid
+  `passwd`, so it can SIGSTOP it during the short locked write. The `flock` stays held
+  while it is stopped; every other account edit (`passwd` of any user, every locking
+  `slopuser` command, `slopuser check`) gives up after 10 s and writes nothing; logins
+  and other readers are not affected. The caller or root ends it with SIGCONT (the
+  change completes) or SIGKILL (the kernel drops the lock; the old hash stays and the
+  next edit removes the staged file). A user who knows their own password can repeat
+  this to block account edits until root kills the stopped process; it grants no
+  privilege and corrupts nothing. Tested on the host with the test build stopping
+  itself; not closed with privilege changes.
+- **`slop.rescue` (D-077):** a kernel command-line word gives a root shell on the
+  console without credentials. It adds nothing for someone who can already edit the
+  kernel command line (`init=/bin/slopsh`), but protecting the boot loader and the
+  console is left to the administrator until Stage 10 chooses a boot loader. Processes
+  the shell leaves running are ended (SIGTERM, then SIGKILL; at most 8 s) before the
+  boot continues; one that survives SIGKILL (blocked in the kernel) is only logged.
+- **A group- or world-accessible `/etc/shadow` locks every login (D-076, intended).**
+  Every image the project builds has it root:root 0600, and `make-disk-image.sh`
+  refuses a disk image where it is not; an administrator's `chmod 644 /etc/shadow` is
+  repaired from a `slop.rescue` boot.
 - The Stage 6 criterion 8 UBSan trap builds now exist for every named component and are
   wired into `make check`, `repro-check` and three UBSan QEMU suites (D-056). `passwd`
   still has no independent security review; D-057 records only a self-review.
@@ -998,9 +1265,44 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   (`scripts/tests/hostcaps.py`, D-084; AGENTS.md §7). sloplibc has no `struct timeval`,
   so a C caller of `SO_RCVTIMEO`/`SO_SNDTIMEO` declares it itself (SLOPNET.md shows
   `poll` instead).
+- The system's `/etc/resolv.conf` and `/etc/hosts` may have any owner (D-084), and
+  only the file at the end of root's symlinks is checked, not the directories on the
+  way: if root points either into a directory ordinary users can write (such as
+  `/tmp`), any user can supply the file once its target is gone. Documented in
+  `slopresolv.h` (D-086); a full-path check (an `openat` walk) is the recorded option
+  if a deployment needs it.
+- Found while resolving #93, #95 and #96, not fixed there: `slopinit` mounts `/run`
+  as tmpfs without `mode=`, so it is presumably the kernel default 1777 (sticky,
+  world-writable) rather than 0755 (read from `slopinit/main.c`, not checked on a
+  booted guest; D-086). `db_write_atomic` in `slopuser/db.c` ignores a failure to
+  open or `fsync` the directory after its rename, where `slopnet` now reports one
+  (D-086). The test builds `passwd-test` and `slopuser-test` default to `/etc`
+  without `--root`; every test line passes `--root`, so this matters only if a future
+  one forgets it while running as root (D-087).
+- `make check` as root is for the throwaway CI container only (D-087): never run it
+  as root on a developer host (AGENTS.md §7).
 - The `slopnet dhcp` QEMU test runs against QEMU's built-in DHCP server only; renewal,
   rebinding, NAK and expiry are covered by the simulated-clock host test, not by a
   real server.
+- QEMU accelerator and deadlines (D-081): the KVM path has run only on GitHub's
+  runners (CI, 2026-12-06), not on a developer host. QEMU's default CPU model is kept
+  under KVM, so QEMU may print a "host doesn't support requested feature" warning into
+  a captured serial log (none in the CI job logs; the serial logs were not checked); no
+  suite matches on it. The Mac (D-070), the slowest host, has only whole-suite totals
+  for the multi-boot suites, so their per-boot deadlines rest on those totals split by
+  the per-boot shares measured on x86_64 (run 47648592442); a per-boot TCG run on the
+  Mac would replace the estimate. The UBSan console-login suite booted the normal image
+  until 2026-12-06 (D-056 correction); since the fix it has run on the Mac and in CI
+  (KVM and TCG), and the UBSan setuid `passwd` runs in QEMU only in that suite.
+  GitHub's runners vary from run to run (two TCG runs of the same binaries: normal code
+  1.1-1.75x, UBSan code up to 2.7x), so a later, slower TCG run can raise a deadline
+  again by the rule. Two open Stage 8 PRs took 71-73 s in
+  `run-test-spam-unit` under CI's TCG, over that suite's 60 s deadline; when they land
+  it needs a deadline by the rule (300 s), or TCG hosts fail it.
+- The Stage 6 root image (D-080) relies on the kernel's ext4 journal replay; Slopinux
+  has no `fsck`, so damage the journal cannot repair stays, and a corrupted journal
+  makes the root unmountable. `run-test-stage6-crash` covers three cut points per run,
+  with QEMU's `cache=writethrough`, not a real disk's write cache or media errors.
 - Linker scripts, response files, version scripts and linker plugins are not listed on
   linker-map `LOAD` lines and are outside the audit's map check. None is used today; any
   future linker script must live in the repository (ARCHITECTURE.md §4.1).
@@ -1015,24 +1317,32 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    #100 before deleting its base branch. #6 is PR #102, based on #100. #8 adds
    named/system profiles and ~/.local/bin integration; #10 uses the merged resolver/TCP API
    with its own I/O limits. Agree #14's compiler scope before starting.
-   #79–#82 remain non-blocking follow-ups.
+   #81 remains a non-blocking follow-up (#79, #80 and #82 were fixed on `main`).
 2. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
    collects the Slopbox issues (`wc` options,
    `printf` exit status on write errors, `cat` buffering on a terminal), the low-severity
    `passwd` residuals recorded in D-057 and the other *Known issues*; its proposed
    criteria need the owner's confirmation before it starts. A bug that blocks current
    work is still fixed in that work.
-3. Harden the non-blocking `passwd` residuals (D-057, D-059): SIGKILL temp cleanup,
-   unconditional ownership regression, QEMU `root:root` assertion, lock-hold/echo/
-   dir-fsync limits, and a full independent review before `passwd` is called
-   production-ready (D-048, D-059).
+3. A full independent review before `passwd` is called production-ready (D-048,
+   D-059). The D-057 residuals are hardened on `claude/pr90-account-db` (#70, #71;
+   D-082, D-083); the review should look at what remains: the stopped-lock-holder
+   residual and the delay that is not a guessing limit (D-083), the `slop.rescue` boot
+   (D-077) and the refused shadow modes (D-076). Still open there: a per-account
+   failure counter for `passwd`.
 4. Record a kernel config once a project-built kernel is approved (D-010).
 5. CI (D-085): Actions is enabled and has passed on `Slopinux/slopinux`; the owners
-   can make `make check` and `make run-tests` required checks for merging. Required
-   checks are repository settings only they can change.
-   Once #90's `scripts/qemu-accel.sh` is on `main` and a CI run shows `kvm`, remove
-   the `TIMEOUT=120` override from `ci.yml` so CI uses the 60 s default. A root
-   `make check` job: #93.
+   can make the `make check` and `make run-tests` jobs required checks for merging;
+   both are repository settings only they can change.
+   `ci.yml` no longer passes `TIMEOUT=120`, and `run-tests` requires KVM (D-081);
+   its KVM runs and the x86_64 TCG runs (manual `qemu_accel=tcg`) are recorded above.
+   Re-derive a deadline by the rule when a suite changes much, from a TCG run's
+   `qemu-timing:` lines. The root `make check` job exists (D-087); when the account
+   part of PR #90 lands, its root-only checks (D-076, D-083) run there for the first
+   time and may need fixes, and its edits to `passwd-test.sh` and `slopuser-test.sh`
+   overlap D-087's.
 6. Stage 9 follow-ups: native x86_64 `make check` and all nineteen QEMU suites
-   passed again on 2026-12-06 (evidence above). Port `scripts/dev-container/` to
-   `main` so the emulated setup is reproducible; consider a card for `make run`.
+   passed again on 2026-12-06 on the SPAM branch before `main` was merged into it
+   (evidence above); the merged tree is verified by CI. Port `scripts/dev-container/`
+   to `main` so the emulated setup is reproducible; consider a network card for
+   `make run`.

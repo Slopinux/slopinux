@@ -1,11 +1,16 @@
-# Continuous integration (D-085): `make check` and `make run-tests` on every pull request
-# and every push to main, on GitHub's x86_64 Linux runners.
+# Continuous integration (D-085, D-087): `make check` and `make run-tests` on every pull
+# request and every push to main, on GitHub's x86_64 Linux runners.
 #
 # The build host is the one docs/DEPENDENCIES.md describes: an Arch Linux container
 # whose packages come from one fixed Arch Linux Archive snapshot, so a CI result names
-# exact tool versions and does not change when Arch updates. The tests run as an
-# ordinary user, as on a developer host; suites that need root or extra capabilities
-# report SKIP, exactly as they do locally.
+# exact tool versions and does not change when Arch updates. Three jobs run in parallel:
+# `make check` and `make run-tests` as an ordinary user (`slop`), as on a developer host,
+# where suites that need root or extra capabilities report SKIP exactly as they do
+# locally; and `make check` again as root (D-087), with Docker's default capability
+# set, so the root-only branches of the host suites run too. That root job is safe only
+# because the container is thrown away after the run (AGENTS.md section 7): never run
+# `make check` as root on a developer host. `make run-tests` is not repeated as root,
+# because the QEMU suites already run their checks as root inside the guest.
 #
 # Changing a tool version means changing ARCH_SNAPSHOT here (or RUST_VERSION in the
 # Makefile, which this workflow reads), then updating docs/DEPENDENCIES.md with the
@@ -17,7 +22,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A manual run may choose the accelerator of make run-tests: tcg on an x86_64
+  # runner measures the slow path that the QEMU deadlines are derived from (D-081).
   workflow_dispatch:
+    inputs:
+      qemu_accel:
+        description: QEMU accelerator for make run-tests (kvm, or tcg to measure TCG times)
+        type: choice
+        options: [kvm, tcg]
+        default: kvm
 
 permissions:
   contents: read
@@ -34,23 +47,39 @@ env:
 
 jobs:
   test:
-    name: make ${{ matrix.target }}
+    # The ordinary-user jobs keep their names ("make check", "make run-tests").
+    name: make ${{ matrix.target }}${{ matrix.user == 'root' && ' (root)' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        target: [check, run-tests]
+        # user: the account the build and the tests run as (D-087).
+        # dir: that account's private copy of the checkout, where everything is built
+        # and tested (D-088).
+        include:
+          - target: check
+            user: slop
+            dir: /home/slop/slopinux
+          - target: run-tests
+            user: slop
+            dir: /home/slop/slopinux
+          - target: check
+            user: root
+            dir: /root/slopinux
     container:
       image: archlinux:base-20261129.0.632636
       # --init: a real PID 1 that reaps the orphans some suites create on purpose.
       # --device /dev/kvm: required, the container does not start on a runner without
-      # it (GitHub's standard Linux runners have it). QEMU uses KVM only once
-      # scripts/qemu-accel.sh (PR #90, D-081) is on main; until then it runs under TCG.
+      # it (GitHub's standard Linux runners have it). make run-tests requires KVM
+      # (QEMU_ACCEL=kvm below, D-081).
       options: --init --device /dev/kvm
     defaults:
       run:
         shell: bash
+    env:
+      TEST_USER: ${{ matrix.user }}
+      TEST_DIR: ${{ matrix.dir }}
     steps:
       - name: Restore the package cache
         uses: actions/cache@v6
@@ -106,57 +135,96 @@ jobs:
           echo "/opt/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin" \
               >> "$GITHUB_PATH"
 
-      - name: Create the test user
+      # The checkout is root-owned inside a workspace directory the runner created as
+      # another uid, below ancestors (/__w) that uid also owns. SPAM checks the whole
+      # chain of its state and key directories and refuses an ancestor owned by
+      # another uid or writable by others (D-088), so each job copies the checkout to
+      # a directory below its test user's home (/home/slop or /root, owned by that
+      # user, below root-owned / and /home) and builds and tests there; GitHub's shared
+      # workspace mount and its ancestors stay unchanged. The copy belongs entirely to
+      # the user it tests as, so git (scripts/tests/analyze-test.sh runs
+      # `git ls-files`) sees no dubious ownership. The root job needs no other account:
+      # its root-only test branches switch to numeric ids, not to named users.
+      - name: Prepare the test user
         run: |
           set -euo pipefail
-          useradd -m -U slop
-          # SPAM checks the complete state/key directory chain, including ancestors
-          # outside the checkout. Keep their numeric ownership visible in CI logs.
-          id slop
-          ancestor="$GITHUB_WORKSPACE"
-          while :; do
-              stat -c 'workspace ancestor: %n uid=%u gid=%g mode=%a' "$ancestor"
-              [ "$ancestor" != / ] || break
-              ancestor=$(dirname "$ancestor")
+          if [ "$TEST_USER" != root ]; then
+              # passwd-test's ownership check needs a supplementary group (D-083).
+              groupadd slopextra
+              useradd -m -U -G slopextra "$TEST_USER"
+              if [ -c /dev/kvm ]; then chmod 666 /dev/kvm; fi
+          fi
+          id "$TEST_USER"
+          # Keep the numeric ownership of the original workspace's ancestors and of
+          # the copy's ancestors visible in CI logs.
+          for start in "$GITHUB_WORKSPACE" "$(dirname "$TEST_DIR")"; do
+              ancestor="$start"
+              while :; do
+                  stat -c 'ancestor: %n uid=%u gid=%g mode=%a' "$ancestor"
+                  [ "$ancestor" != / ] || break
+                  ancestor=$(dirname "$ancestor")
+              done
           done
-          # Build in a repository beneath the test user's home so state and
-          # signing-key ancestors meet the same trust rules as a developer host.
-          # Keep GitHub's shared workspace mount and its ancestors unchanged.
-          cp -a "$GITHUB_WORKSPACE" /home/slop/slopinux
-          chown -R slop:slop /home/slop/slopinux
-          if [ -c /dev/kvm ]; then chmod 666 /dev/kvm; echo "KVM available"; fi
+          cp -a "$GITHUB_WORKSPACE" "$TEST_DIR"
+          chown -R "$TEST_USER:$TEST_USER" "$TEST_DIR"
+          if [ -c /dev/kvm ]; then echo "KVM available"; fi
+          grep '^Cap' /proc/self/status
 
       - name: Build
-        working-directory: /home/slop/slopinux
-        run: runuser -u slop -- env HOME=/home/slop PATH="$PATH" make -j"$(nproc)" all
-
-      - name: Check the test workspace trust boundary
-        working-directory: /home/slop/slopinux
+        working-directory: ${{ matrix.dir }}
         run: |
           set -euo pipefail
+          as_user=()
+          if [ "$TEST_USER" != root ]; then
+              as_user=(runuser -u "$TEST_USER" -- env HOME="/home/$TEST_USER" PATH="$PATH")
+          fi
+          "${as_user[@]}" make -j"$(nproc)" all
+
+      - name: Check the test workspace trust boundary
+        working-directory: ${{ matrix.dir }}
+        run: |
+          set -euo pipefail
+          as_user=()
+          if [ "$TEST_USER" != root ]; then
+              as_user=(runuser -u "$TEST_USER" -- env HOME="/home/$TEST_USER" PATH="$PATH")
+          fi
           # This read-only CLI probe must work before the longer suites start.
           # It reproduced PR #100's unsafe-ancestor failure in the original path.
-          result=$(runuser -u slop -- env HOME=/home/slop PATH="$PATH" \
-              build/bin/spam list --json --root "$PWD/build/ci-state-probe")
+          result=$("${as_user[@]}" build/bin/spam list --json --root "$PWD/build/ci-state-probe")
           test "$result" = '[]'
           test ! -e build/ci-state-probe
 
       - name: make ${{ matrix.target }}
-        working-directory: /home/slop/slopinux
+        working-directory: ${{ matrix.dir }}
+        env:
+          # Pushes and pull requests always use kvm; only a manual run can pick tcg.
+          REQUESTED_ACCEL: ${{ github.event_name == 'workflow_dispatch' && inputs.qemu_accel || 'kvm' }}
         run: |
-          # 120 s per QEMU boot (local default 60 s) while CI runs QEMU under TCG; back to
-          # the default once KVM is used, after PR #90 (D-085).
-          timeout=
-          if [ "${{ matrix.target }}" = run-tests ]; then timeout=TIMEOUT=120; fi
-          runuser -u slop -- env HOME=/home/slop PATH="$PATH" make ${{ matrix.target }} $timeout
+          set -euo pipefail
+          as_user=()
+          if [ "$TEST_USER" != root ]; then
+              as_user=(runuser -u "$TEST_USER" -- env HOME="/home/$TEST_USER" PATH="$PATH")
+          fi
+          # Each QEMU suite uses its own deadline (D-081). QEMU_ACCEL=kvm makes every boot
+          # fail if KVM does not start, instead of falling back to TCG, so a passing run
+          # used KVM; every report and the log carry "qemu-timing: accel=..." lines.
+          accel=()
+          if [ "${{ matrix.target }}" = run-tests ]; then
+              case "$REQUESTED_ACCEL" in
+                  kvm|tcg) accel=("QEMU_ACCEL=$REQUESTED_ACCEL") ;;
+                  *) echo "qemu_accel must be kvm or tcg, got '$REQUESTED_ACCEL'" >&2; exit 1 ;;
+              esac
+          fi
+          "${as_user[@]}" env "${accel[@]}" make ${{ matrix.target }}
 
       - name: Upload reports and logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.target }}-reports
+          # check-reports, run-tests-reports and check-root-reports.
+          name: ${{ matrix.target }}${{ matrix.user == 'root' && '-root' || '' }}-reports
           path: |
-            /home/slop/slopinux/build/reports/
-            /home/slop/slopinux/build/logs/
+            ${{ matrix.dir }}/build/reports/
+            ${{ matrix.dir }}/build/logs/
           if-no-files-found: ignore
           retention-days: 14

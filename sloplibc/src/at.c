@@ -1,5 +1,5 @@
 /* Directory-relative filesystem calls for SPAM. Written from the Linux syscall
- * ABI and man-pages specifications; no userspace source imported (D-086). */
+ * ABI and man-pages specifications; no userspace source imported (D-096). */
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
