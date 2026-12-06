@@ -92,10 +92,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   hard-linked (shadow) are refused by `login` and by a reload of the `user = alice` unit,
   each with its reason in the journal or on the console, and by `slopuser check`; a
   truncated `/etc/passwd` line is reported as `FILE:LINE` by `slopuser check`, refused by
-  `slopuser add`, named by slopinit at the next boot where root cannot log in; a
-  `slop.rescue` boot gives a root shell, the file is repaired with `grep -v`/`chmod`/`mv`,
-  the boot continues to a working login and the journal holds login's `FILE:LINE`
-  record; a final normal boot logs in root and alice, and `kill -TERM 1` in a rescue
+  `slopuser add`, named by slopinit at the next boot where root cannot log in; after
+  that boot's power cut, a `slop.rescue` boot replays the ext4 journal, gives a root
+  shell, the file is repaired with `grep -v`/`chmod`/`mv`, the boot continues to a
+  working login and the journal holds login's `FILE:LINE` record; a final normal boot logs in root and alice, and `kill -TERM 1` in a rescue
   shell powers off without starting units. On the host the libc suite covers POSIX
   not-found `errno`, the trust rules (in a child that opts in with
   `slop_userdb_require_trusted`, and as root in `run-test-libc`), `slop_userdb_error`,
@@ -455,8 +455,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 ### QEMU accelerator and deadlines (D-081)
 
 - Every QEMU invocation (`scripts/run-qemu.sh` in run and test mode, and the suites
-  that start QEMU themselves: `disk-persistence-test.sh`, `stage6-system-test.py` and
-  `stage6-crash-test.py`) takes its accelerator from `scripts/qemu-accel.sh`: `kvm` when
+  that start QEMU themselves: `disk-persistence-test.sh`, `stage6-system-test.py`,
+  `stage6-crash-test.py` and `userdb-recovery-test.py`) takes its accelerator from `scripts/qemu-accel.sh`: `kvm` when
   `/dev/kvm` is a character device the current user can read and write and a probe QEMU
   (`-machine none -accel kvm`, which runs nothing) starts KVM, `tcg` otherwise, passed
   as `-accel kvm|tcg`. QEMU is never asked to fall back by itself, so a host without KVM
@@ -499,7 +499,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-stage6-disk` 20 (two boots), `run-test-slopinit` 28, `-reboot` 29,
   `-sigterm` 27, `-sigint` 25, `-ubsan` 27, `run-test-slopsh` 25, `run-test-login` 84,
   `run-test-login-ubsan` 128, `run-test-stage6-system` 66 and `-ubsan` 73 (two boots),
-  `run-test-stage6-crash` 351 for four boots on a busy machine (71-77 when idle).
+  `run-test-stage6-crash` 351 for four boots on a busy machine (71-77 when idle),
+  `run-test-userdb-recovery` 105-108 for five boots (two runs; the slowest boot, boot 1
+  with six PBKDF2 logins, 44.7-46.3 s; a refused login from the shell, including the
+  fixed 2 s delay, 2.4-6.6 s).
 - Measurements B, x86_64 TCG on GitHub's runners: the six `make run-tests` CI jobs
   before this change (QEMU had no `-accel` and ran under TCG, `TIMEOUT=120`): runs
   47584222800 and 47584160699 on `main`, 47581240349 (PR #91), 47593420448,
@@ -524,9 +527,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `-ubsan` variants and `run-test-slopsh` (A: 29 s); 360 s for `run-test-login`
   (A: 84 s); 540 s for `run-test-login-ubsan` (A: 128 s); per boot, 150 s for
   `run-test-stage6-system` (A: 33 s a boot), 210 s for `run-test-stage6-system-ubsan`
-  (B: 51 s a boot; A alone gave 150 s) and 360 s for `run-test-stage6-crash` (A: about
-  88 s a boot at worst); per PBKDF2 step 25 s for normal images (A: 6.1 s) and 40 s for
-  UBSan images (A: 9.6 s; down from the unmeasured 60/90 s before D-081). Set B's login
+  (B: 51 s a boot; A alone gave 150 s), 360 s for `run-test-stage6-crash` (A: about
+  88 s a boot at worst) and 210 s for `run-test-userdb-recovery` (A: 46.3 s a boot);
+  per PBKDF2 step 25 s for normal images (A: 6.1 s), 30 s for a refused login in
+  `run-test-userdb-recovery` (A: 6.6 s) and 40 s for UBSan images (A: 9.6 s; down from
+  the unmeasured 60/90 s before D-081). Set B's login
   suites ran 1.4-3x faster than set A's, so B's UBSan steps are probably below A's, but
   that is an inference: no x86_64 TCG step time has been measured yet. On a KVM host
   every suite is faster; the deadlines only bound how long a hang takes to be
