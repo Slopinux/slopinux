@@ -884,6 +884,78 @@ static void test_requires_depth(void)
           "the longest chain starts deepest first and every unit runs");
 }
 
+static int dep_failed(int index)
+{
+    const struct service *svc = &dep_table.services[index];
+
+    return svc->state == SERVICE_FAILED && svc->manual_stop && !service_is_active(svc);
+}
+
+/*
+ * A unit that the depth limit fails must take its active dependents down like every
+ * other failure path (PR #90 review). The units are "running" with pid 0, so
+ * supervise_stop changes only their state. Dependents come after the loop in the
+ * table, so a cascade that gives up inside the loop never reaches them.
+ */
+static void test_requires_depth_dependents(void)
+{
+    /* loop-a waits for its restart while web (and top, through web) still runs. */
+    dep_reset(5);
+    dep_name(0, "head");
+    dep_name(1, "loop-a");
+    dep_name(2, "loop-b");
+    dep_name(3, "web");
+    dep_name(4, "top");
+    dep_require(0, "loop-a");
+    dep_require(1, "loop-b");
+    dep_require(2, "loop-a");
+    dep_require(3, "loop-a");
+    dep_require(4, "web");
+    dep_table.services[1].state = SERVICE_RESTARTING;
+    dep_table.services[3].state = SERVICE_RUNNING;
+    dep_table.services[4].state = SERVICE_RUNNING;
+    check(supervise_start_unit_with(&dep_table, 0, 1, fake_start) == -1 &&
+              fake_starts == 0,
+          "a requires loop below a restarting unit fails the start");
+    check(dep_table.services[1].state == SERVICE_FAILED,
+          "the restarting unit on the loop is failed");
+    check(dep_failed(3) && dep_failed(4),
+          "running dependents of a unit failed by the depth limit are stopped");
+
+    /* The cascade itself on a loop: web must be reached past loop-b. */
+    dep_reset(4);
+    dep_name(0, "base");
+    dep_name(1, "loop-a");
+    dep_name(2, "loop-b");
+    dep_name(3, "web");
+    dep_require(1, "base");
+    dep_require(1, "loop-b");
+    dep_require(2, "loop-a");
+    dep_require(3, "base");
+    dep_table.services[0].state = SERVICE_FAILED;
+    dep_table.services[3].state = SERVICE_RUNNING;
+    supervise_fail_dependents(&dep_table, "base");
+    check(dep_failed(3), "a failure cascade crosses a requires loop and finishes");
+
+    /* A diamond keeps the deepest-first cascade: every dependent is stopped once. */
+    dep_reset(4);
+    dep_name(0, "base");
+    dep_name(1, "mid-a");
+    dep_name(2, "mid-b");
+    dep_name(3, "top");
+    dep_require(1, "base");
+    dep_require(2, "base");
+    dep_require(3, "mid-a");
+    dep_require(3, "mid-b");
+    dep_table.services[0].state = SERVICE_FAILED;
+    dep_table.services[1].state = SERVICE_RUNNING;
+    dep_table.services[2].state = SERVICE_RUNNING;
+    dep_table.services[3].state = SERVICE_RUNNING;
+    supervise_fail_dependents(&dep_table, "base");
+    check(dep_failed(1) && dep_failed(2) && dep_failed(3),
+          "a diamond of dependents is failed by one cascade");
+}
+
 /*
  * slop_write_all under short writes (#60). slopctl and sloplog send their requests
  * with it. A slow reader child stops and continues this process while it is blocked
@@ -982,6 +1054,7 @@ static void wa_reader(int fd, pid_t parent, int stop_every, size_t close_at)
 }
 
 /* Fork a reader on a fresh pipe; returns its pid and the write end in *write_fd. */
+
 static pid_t wa_spawn(int stop_every, size_t close_at, int *write_fd)
 {
     pid_t parent = getpid();
@@ -1033,8 +1106,12 @@ static void test_write_all(void)
     /* The failure mode of the old clients: one write() comes back short. */
     pid = wa_spawn(16, 0, &fd);
     check(pid > 0, "write test: reader starts");
-    if (pid <= 0)
+    if (pid <= 0) {
+        /* fd is -1 after a failed wa_spawn and this close is EBADF, but without it
+         * -fanalyzer reports the pipe as leaked on the failure paths. */
+        (void)close(fd);
         return;
+    }
     single = write(fd, wa_data, WA_TOTAL);
     (void)close(fd);
     (void)wa_reap(pid);
@@ -1044,6 +1121,7 @@ static void test_write_all(void)
     /* slop_write_all finishes the buffer across the short writes. */
     pid = wa_spawn(16, 0, &fd);
     if (pid <= 0) {
+        (void)close(fd);
         check(0, "write test: second reader starts");
         return;
     }
@@ -1069,6 +1147,7 @@ static void test_write_all(void)
         check(ret == -1 && saved == EPIPE,
               "slop_write_all reports EPIPE after a partial write, not a stale errno");
     } else {
+        (void)close(fd);
         check(0, "write test: third reader starts");
     }
     (void)sigaction(SIGPIPE, &old, NULL);
@@ -1087,6 +1166,7 @@ int main(void)
     test_definition_equality();
     test_reload_planning();
     test_requires_depth();
+    test_requires_depth_dependents();
     test_write_all();
     clear_tree();
     if (failures != 0) {

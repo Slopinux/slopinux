@@ -1104,9 +1104,11 @@ static int start_unit_depth(struct service_table *table, int index,
     if (svc->pid > 0 || svc->state == SERVICE_RUNNING)
         return 0;
     /* A chain of distinct units ends at depth SLOP_MAX_SERVICES - 1. Going deeper
-     * means requires loop back, which cycle detection should have marked. */
+     * means requires loop back, which cycle detection should have marked. Each unit
+     * on the chain fails and takes its active dependents down, as on any failure. */
     if (depth >= SLOP_MAX_SERVICES) {
         svc->state = SERVICE_FAILED;
+        supervise_fail_dependents(table, svc->name);
         return START_TOO_DEEP;
     }
     if (with_requires) {
@@ -1114,6 +1116,7 @@ static int start_unit_depth(struct service_table *table, int index,
 
         if (ret == START_TOO_DEEP) {
             svc->state = SERVICE_FAILED;
+            supervise_fail_dependents(table, svc->name);
             return START_TOO_DEEP;
         }
         if (ret != 0) {
@@ -1225,20 +1228,20 @@ static int stop_dependents(struct service_table *table, const char *name,
     return 0;
 }
 
-static int fail_dependents(struct service_table *table, const char *name,
-                           int depth)
+/* SEEN marks the units this cascade has entered, so a requires loop is crossed once
+ * and the recursion is at most table->count deep. */
+static void fail_dependents(struct service_table *table, const char *name,
+                            unsigned char seen[SLOP_MAX_SERVICES])
 {
     int i;
 
-    if (depth > SLOP_MAX_SERVICES)
-        return -1;
     for (i = 0; i < table->count; i++) {
         struct service *svc = &table->services[i];
 
-        if (!requires_service(svc, name))
+        if (seen[i] || !requires_service(svc, name))
             continue;
-        if (fail_dependents(table, svc->name, depth + 1) != 0)
-            return -1;
+        seen[i] = 1;
+        fail_dependents(table, svc->name, seen);
         if (!service_is_active(svc))
             continue;
         slop_log("slopinit: %s: required unit '%s' is down, stopping\n",
@@ -1249,13 +1252,17 @@ static int fail_dependents(struct service_table *table, const char *name,
         svc->manual_stop = 1;
         svc->state = SERVICE_FAILED;
     }
-    return 0;
 }
 
 void supervise_fail_dependents(struct service_table *table, const char *name)
 {
-    if (fail_dependents(table, name, 0) != 0)
-        slop_log("slopinit: %s: dependent failure cascade too deep\n", name);
+    unsigned char seen[SLOP_MAX_SERVICES];
+    int self = service_find(table, name);
+
+    memset(seen, 0, sizeof seen);
+    if (self >= 0)
+        seen[self] = 1;
+    fail_dependents(table, name, seen);
 }
 
 int supervise_stop_unit(struct service_table *table, int index)
