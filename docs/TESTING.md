@@ -290,6 +290,25 @@ never end up in a runtime image, and the ELF audit enforces that.
   (SemVer `-pre` or generic `~`) that matches `*`. On 2026-12-05 it
   also ran 20 seeds x 200,000 inputs per parser with no failure, and a deliberately
   broken JSON writer made it fail.
+- `make slopcc-test`, `make slopcc-diff`, `make slopcc-fuzz` (all part of `make check`;
+  Stage 8 #14a, docs/SLOPCC.md §5) — the slopcc preprocessor. `slopcc-test` runs every
+  `tests/slopcc/cases/*.c` through `slopcc -E` and its UBSan trap build
+  `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
+  tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
+  diagnostics with exit status 1 (`.err`), plus generated cases: usage errors (status
+  2), `-o`, phase 1-2 bytes (NUL, lone CR, CR LF, backslash-new-line at end of file),
+  every limit (16 MiB file, `#include` depth 64, `#if` depth 256, argument nesting 256,
+  expression depth 256, runaway expansion against the 256 MiB arena, 20 errors) and a
+  FIFO and a directory as include files. `slopcc-diff` preprocesses every C source of
+  sloplibc, slopbox, slopsh and slopcc (and of the other C components, with their
+  Makefile `-D` variants) with `$(CC) -E` and `slopcc -E` under the same options and
+  fails on the first difference in the token sequences (white space and line markers
+  ignored). `slopcc-fuzz` runs `slopcc-pp-fuzz` (UBSan traps, preprocessor
+  in-process): those sources unchanged must give no error, then 12,000 generated
+  inputs (token soup, runaway expansions, deep nesting, mutated sources) under an
+  8 MiB arena must not crash, exceed the arena or differ when run twice; a hang fails
+  by `timeout 600`. slopcc cannot run under Rosetta: on the arm64 Mac of D-070 these
+  run in the test VM.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.

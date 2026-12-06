@@ -102,6 +102,7 @@ its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9
 | spam | SPAM (Slop PAcker Manager): packages, repositories, profiles; see docs/SPAM.md |
 | slopcrypto | Hashing, signatures, randomness for package verification |
 | slopnet | Interfaces, addresses, routes, DNS resolver, DHCP client and diagnostics |
+| slopcc | Original C compiler (Stage 8 #14, in progress: so far the preprocessor, `slopcc -E`); see docs/SLOPCC.md |
 
 Details: [`docs/VISION.md`](docs/VISION.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

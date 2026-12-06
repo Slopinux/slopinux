@@ -224,16 +224,18 @@ the x86-64 test VM (see the handoff below) or in CI.
 
 ### Differential test exceptions
 
-None: every file in the list is token-identical (see STATUS.md for the run). An
-exception would go into `EXCEPTIONS` in `tests/slopcc/diff_gcc.py` with its reason and
+None: on 2026-12-06 all 168 preprocessing runs (648,051 tokens) were identical to
+`gcc -E` (GCC 16.2.1). An exception would go into `EXCEPTIONS` in `tests/slopcc/diff_gcc.py` with its reason and
 be listed here.
 
 ### Mutation check
 
-A deliberate bug in an isolated copy outside the repository must make the suite fail
-(results in STATUS.md, 2026-12-06): letting a macro expand inside its own
-replacement (hide set check removed in `expand_next`), and breaking `##` (the pasted
-token keeps only the left operand).
+Deliberate bugs in isolated copies outside the repository made `slopcc-test` fail
+(2026-12-06, test VM): letting a macro expand inside its own replacement (hide-set
+check removed in `expand_next`: 10 of 172 checks fail) and breaking `##` (the pasted
+token keeps only the left operand: 16 of 172 fail). `slopcc-diff` passed with both
+mutants: Slopinux's sources do not exercise those rules, so the case suite, not the
+differential test, is what guards them.
 
 ## 6. Handoff (for the next sub-item)
 
