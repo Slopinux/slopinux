@@ -103,6 +103,29 @@ int slop_hkdf_sha256_expand(const unsigned char *prk, size_t prk_length,
                             const void *info, size_t info_length, unsigned char *out,
                             size_t out_length);
 
+/*
+ * AEAD_CHACHA20_POLY1305 (RFC 8439 section 2.8): 32-byte key, 12-byte nonce, 16-byte
+ * tag; the ciphertext is as long as the plaintext. A nonce must never repeat under one
+ * key. The output buffer may be the input buffer (in place) but must not overlap it
+ * otherwise, nor overlap `tag`. EINVAL for a NULL pointer or a text longer than
+ * SLOP_CHACHA20_POLY1305_MAX_LENGTH ((2^32 - 1) blocks of 64 bytes).
+ * open verifies the tag (constant-time comparison) before it decrypts: on a mismatch
+ * it returns -1 with errno EBADMSG and the `length` bytes of `plaintext` are zeroed.
+ */
+#define SLOP_CHACHA20_POLY1305_KEY_SIZE 32
+#define SLOP_CHACHA20_POLY1305_NONCE_SIZE 12
+#define SLOP_CHACHA20_POLY1305_TAG_SIZE 16
+#define SLOP_CHACHA20_POLY1305_MAX_LENGTH 274877906880UL
+
+int slop_chacha20_poly1305_seal(const unsigned char key[32], const unsigned char nonce[12],
+                                const void *aad, size_t aad_length, const void *plaintext,
+                                size_t length, unsigned char *ciphertext,
+                                unsigned char tag[16]);
+int slop_chacha20_poly1305_open(const unsigned char key[32], const unsigned char nonce[12],
+                                const void *aad, size_t aad_length, const void *ciphertext,
+                                size_t length, const unsigned char tag[16],
+                                unsigned char *plaintext);
+
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);
 

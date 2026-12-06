@@ -153,7 +153,8 @@ SLOPCRYPTO_OBJS := $(OBJ)/slopcrypto/src/constant.o $(OBJ)/slopcrypto/src/hmac.o
                    $(OBJ)/slopcrypto/src/sha256.o $(OBJ)/slopcrypto/src/sha512.o \
                    $(OBJ)/slopcrypto/src/fe25519.o $(OBJ)/slopcrypto/src/ge25519.o \
                    $(OBJ)/slopcrypto/src/sc25519.o $(OBJ)/slopcrypto/src/ed25519.o \
-                   $(OBJ)/slopcrypto/src/hkdf.o
+                   $(OBJ)/slopcrypto/src/hkdf.o $(OBJ)/slopcrypto/src/chacha20.o \
+                   $(OBJ)/slopcrypto/src/poly1305.o $(OBJ)/slopcrypto/src/chacha20poly1305.o
 SLOPCRYPTO_LIB := $(LIBDIR)/libslopcrypto.a
 SLOPCRYPTO_TEST := $(BIN)/slopcrypto-test
 SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o \
