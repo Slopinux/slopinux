@@ -692,7 +692,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   0.8-1.0 s against 40 s, whole run 23.2 s against 540 s; the two-boot UBSan steps 0.8
   s, its boots 5.2 and 10.4 s; every other suite as in set C (largest share 11 %,
   `run-test-slopsh` 13.4 of 120 s).
-- Measurements H, x86_64 **TCG**, manual CI run 47654474178 on the fork
+- Measurements H, x86_64 **KVM** with the raised deadlines, CI run 47656035045 (2026-12-06, head `7c4cbfe`, tested as the merge `699af73` into `main` `04db648`): all three
+  jobs passed (`make check`, `make run-tests`, `make check (root)`); all 51
+  `qemu-timing:` lines `accel=kvm`. The UBSan console login: PBKDF2 steps 0.8-1.0 s
+  against `deadline=70s`, whole run 23.2 s against `deadline=660s`; the two-boot
+  suite's boots 4.4 and 8.6 s against 180 s, its UBSan build's 6.8 and 10.2 s against
+  270 s, the crash suite's 2.7-5.3 s against 480 s; largest share of any deadline 11 %
+  (`run-test-slopsh`, 13.4 of 120 s).
+- Measurements I, x86_64 **TCG**, manual CI run 47654474178 on the fork
   `diffiii/slopinux` (`workflow_dispatch`, `qemu_accel=tcg`, head `b9dc8db` of the
   account-database branch), 2026-12-06: both jobs passed with the deadlines committed
   there (UBSan step 40 s, UBSan console-login run 540 s); 65 `qemu-timing:` lines, all
@@ -703,7 +710,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `login`/`passwd`: PASS, 46 checks; PBKDF2 steps 13.62-14.02 s and 15.82 s for the
   wrong old password (with the 2 s delay) against 40 s; whole run 158.58 s against
   540 s.
-- Deadlines, by the rule over every recorded TCG run, sets A, B, D, E, F and H
+- Deadlines, by the rule over every recorded TCG run, sets A, B, D, E, F and I
   (governing measurement → value; KVM sets C and G do not count):
   - 60 s, the Makefile's default `TIMEOUT`: `run-test`, both libc suites,
     `-slopinit-nolog`, `run-test-rust`, `run-test-spam-unit`, both slopnet suites and
@@ -734,16 +741,16 @@ never end up in a runtime image, and the ELF audit enforces that.
     from A's even split (88 s a boot).
   - Per boot, `run-test-userdb-recovery` (five boots of the normal Stage 6 root image,
     no UBSan binaries): slowest boot A 46.3 s on the Mac (boot 1 with six PBKDF2
-    logins; 43.6-45.9 s in the two runs of 2026-12-06) and H 43.7 s on x86_64 → 210.
-    Holds. Its step deadlines: 25 s for a successful login (this suite: A 2.4 s, H
+    logins; 43.6-45.9 s in the two runs of 2026-12-06) and I 43.7 s on x86_64 → 210.
+    Holds. Its step deadlines: 25 s for a successful login (this suite: A 2.4 s, I
     2.8 s; the normal-image login step of the console suites, A 6.1 s, sets the shared
-    25 s), 30 s for a refused one (A 6.6 s, H 5.0 s, for a refusal timed up to `login`'s
+    25 s), 30 s for a refused one (A 6.6 s, I 5.0 s, for a refusal timed up to `login`'s
     exit and so including its 2 s delay, see set A) → 30. Hold.
   - Account-database branch, UBSan console login: its `passwd` waits 2 s after a wrong
     old password before printing `authentication failure`, and the suite times that
-    step to that line, so the step is about 2 s longer than #101's. Slowest: H's
+    step to that line, so the step is about 2 s longer than #101's. Slowest: I's
     15.82 s on x86_64 (E 7.29 s on the Mac) → 4 x 15.82 = 63.3 → 65, within 70 s. The
-    whole run: H 158.6 s → 660 (4 x 158.6 = 634.3, rounded up to 30 s), equal to the
+    whole run: I 158.6 s → 660 (4 x 158.6 = 634.3, rounded up to 30 s), equal to the
     deadline. Both hold.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.

@@ -136,7 +136,9 @@ requires KVM (`QEMU_ACCEL=kvm`) and no longer passes `TIMEOUT=120`. Verified loc
 on 2026-12-06 in the dev container of D-070 (arm64 Mac, TCG, no KVM): `make -j6 all`
 PASS; `make run-qemu-test` PASS (28 cases, the new probe cases fail against the
 previous `qemu-accel.sh`; also as root, the user of D-087's CI job, with the no-access
-case reported as a root SKIP); the journaled root image built twice, byte-identical;
+case reported as a root SKIP; in CI's root job of run 47656035045 it printed
+`run-qemu-test: SKIP: accel kvm-no-access: root can read and write every device
+(running as root)`); the journaled root image built twice, byte-identical;
 `make run-test-stage6-crash TIMEOUT=300` PASS (93 checks, about 70 s with make; that run's per-boot
 `qemu-timing:` lines for the killed boots were wrong, a variable name clash fixed
 afterwards). `make check` and the other QEMU suites were not run locally. **CI on
@@ -175,7 +177,13 @@ runner 1.58x slower overall than the earlier TCG run) UBSan steps 13.8-17.2 s ag
 time) that needs 70 s per UBSan PBKDF2 step and 660 s for the UBSan console-login run,
 so both were too short (the PR #90 review's concern about the 40 s steps, confirmed)
 and are now 70 s and 660 s; every other deadline holds with that run included
-(per-deadline list in TESTING.md). The changed deadlines have not had a CI run yet.
+(per-deadline list in TESTING.md). CI run 47656035045 (2026-12-06, head `7c4cbfe`, tested as the merge `699af73` into `main` `04db648`): all three jobs PASS (`make check`
+13:37:16Z-13:45:10Z, `make run-tests` 13:37:15Z-13:41:34Z, `make check (root)`
+13:37:16Z-13:46:53Z), with every deadline as committed: all 51 `qemu-timing:` lines
+`accel=kvm`, the UBSan PBKDF2 steps 0.8-1.0 s against `deadline=70s`, the UBSan
+console-login run 23.2 s against `deadline=660s`, the per-boot lines against 180, 270
+and 480 s (at most 10.2 s), the largest share of any deadline 11 % (13.4 of 120 s);
+`console-image-test: PASS (4 cases)` in both check jobs.
 **Issues #61, #62, #70 and #71** (D-076, D-077, D-082, D-083), the account-database
 part of PR #90 re-delivered on its own branch `claude/pr90-account-db` after that PR's
 review, stacked on the small-fixes and build/QEMU branches: privileged processes read
@@ -221,7 +229,7 @@ PASS (4 cases), then `make run-test-login-ubsan TIMEOUT=300` PASS, 46 checks, bo
 (the 7.29 s includes `passwd`'s 2 s wrong-password delay); against #101's raised
 deadlines of 660 s and 70 s these give 330 s and 30 s by D-081's rule. The x86_64 TCG
 run of this branch (manual run 47654474178 on the fork, head `b9dc8db`, TESTING.md set
-H): UBSan console login PASS, 46 checks, wrong-old-password step 15.82 s (→ 65 s ≤ 70 s),
+I): UBSan console login PASS, 46 checks, wrong-old-password step 15.82 s (→ 65 s ≤ 70 s),
 whole run 158.58 s (→ 660 s); `run-test-userdb-recovery` PASS, 86 checks, boots
 43.74/15.02/15.51/16.11/4.86 s, steps 2.80-5.01 s; every deadline holds. Not covered by that image:
 `slopuser`'s intent-record writer (UBSan-tested on the host by `slopuser-test-ubsan`, and
