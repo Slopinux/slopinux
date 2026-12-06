@@ -9,7 +9,9 @@
  * parse.c   parser state, token lookahead, scopes, translation unit, entry point
  * literal.c phases 5-7 for constants: integer, floating, character, string literals
  * type.c    type construction, declaration specifiers to types
- * decl.c    declarations, declarators, struct/union/enum, initializers, functions
+ * decl.c    declaration specifiers, declarators, type names, declarations, functions
+ * tag.c     struct, union and enum specifiers and tag scopes (decl.h is shared)
+ * init.c    initializers, _Static_assert, _Alignas
  * expr.c    expressions
  * stmt.c    statements
  * gnu.c     the GCC extensions Slopinux's sources use: __attribute__, __asm__

@@ -30,16 +30,24 @@ static const struct {
     { "aligned", A_ALIGNED }
 };
 
-/* The attribute name of token t without GCC's optional surrounding "__". */
+/* Strips GCC's optional surrounding "__" from an attribute or archetype name. */
+static void plain_name(const struct tok *t, const char **s, size_t *n)
+{
+    *s = t->text;
+    *n = t->len;
+    if (*n > 4 && (*s)[0] == '_' && (*s)[1] == '_' && (*s)[*n - 1] == '_' &&
+        (*s)[*n - 2] == '_') {
+        *s += 2;
+        *n -= 4;
+    }
+}
+
 static int attr_kind(const struct tok *t)
 {
-    const char *s = t->text;
-    size_t n = t->len, i;
+    const char *s;
+    size_t n, i;
 
-    if (n > 4 && s[0] == '_' && s[1] == '_' && s[n - 1] == '_' && s[n - 2] == '_') {
-        s += 2;
-        n -= 4;
-    }
+    plain_name(t, &s, &n);
     for (i = 0; i < sizeof known / sizeof known[0]; i++) {
         if (strlen(known[i].name) == n && memcmp(known[i].name, s, n) == 0)
             return known[i].kind;
@@ -83,7 +91,15 @@ static int one_attribute(struct parser *p, struct attr **tail)
             return -1;
         }
         (void)next(p);
-        a->arch = arch->id;
+        {
+            const char *s;
+            size_t len;
+
+            plain_name(arch, &s, &len);
+            a->arch = pp_intern(p->pp, s, len);
+            if (a->arch == NULL)
+                return -1;
+        }
         if (expect(p, P_COMMA, "','") < 0 || (x = parse_const_expr(p)) == NULL ||
             expect(p, P_COMMA, "','") < 0 || (y = parse_const_expr(p)) == NULL ||
             expect(p, P_RPAREN, "')'") < 0)

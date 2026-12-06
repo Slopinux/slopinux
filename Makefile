@@ -338,7 +338,8 @@ SLOPCC_LIB_OBJS := $(OBJ)/slopcc/arena.o $(OBJ)/slopcc/diag.o $(OBJ)/slopcc/sour
                    $(OBJ)/slopcc/lex.o $(OBJ)/slopcc/macro.o $(OBJ)/slopcc/directive.o \
                    $(OBJ)/slopcc/ppexpr.o $(OBJ)/slopcc/ppout.o \
                    $(OBJ)/slopcc/parse.o $(OBJ)/slopcc/literal.o $(OBJ)/slopcc/type.o \
-                   $(OBJ)/slopcc/decl.o $(OBJ)/slopcc/expr.o $(OBJ)/slopcc/stmt.o \
+                   $(OBJ)/slopcc/decl.o $(OBJ)/slopcc/tag.o $(OBJ)/slopcc/init.o \
+                   $(OBJ)/slopcc/expr.o $(OBJ)/slopcc/stmt.o \
                    $(OBJ)/slopcc/gnu.o $(OBJ)/slopcc/builtin.o $(OBJ)/slopcc/dump.o
 SLOPCC_OBJS := $(OBJ)/slopcc/main.o $(SLOPCC_LIB_OBJS)
 SLOPCC := $(BIN)/slopcc

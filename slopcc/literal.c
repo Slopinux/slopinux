@@ -417,6 +417,7 @@ struct node *parse_char_const(struct parser *p, struct tok *t)
     }
     i = prefix == SP_NONE ? 1 : 2;
     end = n - 1;
+    node->op = (unsigned char)prefix;
     node->type = basic(p, kind, t);
     if (i >= end) {
         error_at(p, t, "empty character constant");

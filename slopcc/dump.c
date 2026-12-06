@@ -290,7 +290,9 @@ static void expr(struct dumper *w, const struct node *n)
         long long v = n->type->kind == TY_INT ? (long long)(int64_t)n->ival : (long long)n->ival;
         int k = snprintf(num, sizeof num, "%lld", v);
 
-        puts_(w, n->type->kind == TY_INT ? "" : n->type->kind == TY_USHORT ? "u" : "U");
+        static const char *const prefix[] = { "", "u8", "L", "u", "U" };
+
+        puts_(w, prefix[n->op < 5 ? n->op : 0]);
         put(w, "'", 1);
         if (k > 0)
             put(w, num, (size_t)k);
@@ -579,12 +581,13 @@ static void declaration(struct dumper *w, unsigned level, const struct node *n)
     const struct decl *d;
 
     if (n->decl == NULL) {
+        /* only specifiers: a tag declaration (or nothing, diagnosed in 14c) */
         indent(w, level);
         puts_(w, "declaration ");
         loc(w, n->file, n->line);
-        if (n->tag != NULL) {
+        if (n->type != NULL) {
             puts_(w, ": ");
-            tag_ref(w, n->tag);
+            type_words(w, n->type);
         }
         put(w, "\n", 1);
         return;
