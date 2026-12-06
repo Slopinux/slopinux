@@ -193,6 +193,10 @@ def generated(binary):
     write(p, b"a \\\n")
     expect("backslash-newline at EOF", ["-E", p], 1,
            err="%s:1: error: backslash-newline at end of file\n" % p)
+    p = os.path.join(d, "backslash-eof.c")
+    write(p, b"a \\")
+    expect("backslash at EOF without a new-line", ["-E", p], 1,
+           err="%s:1: error: backslash at end of file\n" % p)
     p = os.path.join(d, "empty.c")
     write(p, b"")
     expect("empty file", ["-E", p], 0, out="", err="")
