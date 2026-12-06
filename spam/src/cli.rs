@@ -6,7 +6,7 @@ use crate::{
     install::{Prepared, Request},
     json::{self, Json},
     package, query,
-    store::{Hook, Store},
+    store::{Access, Hook, Store},
     versions::Spec,
 };
 use alloc::{
@@ -303,7 +303,14 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     } else {
         None
     };
-    let mut store = Store::open(&state, is_mutation(&o.command) && !o.dry)?;
+    // Every mutation here changes already installed records: it may lock and
+    // recover an existing state but never creates a missing one.
+    let access = if is_mutation(&o.command) && !o.dry {
+        Access::Write
+    } else {
+        Access::Read
+    };
+    let mut store = Store::open(&state, access)?;
     let db = store
         .as_ref()
         .map(|s| s.db.clone())

@@ -183,6 +183,12 @@ def test(c):
     reset()
     refused("install", "xyz@1", code="not-found")  # creates no state directory
     assert not state.exists()
+    for args in [("remove", "xyz"), ("remove", "xyz@1"), ("use", "xyz@1"), ("pin", "xyz"),
+                 ("pin", "xyz@1"), ("unpin", "xyz"), ("mark-explicit", "xyz"),
+                 ("mark-dependency", "xyz"), ("protect", "xyz"), ("unprotect", "xyz")]:
+        refused(*args, code="not-found")
+        assert not state.exists(), args
+    assert not value("autoremove")["changed"] and not state.exists()
     result = value("install", "xyz@1", "--with", x110, "--with", x123, "--with", x200, "--key", key)
     assert installed() == ["1.2.3"] and result["changed"]
     refused("install", "xyz@2", code="not-found")  # nothing is looked up elsewhere

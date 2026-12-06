@@ -7,7 +7,7 @@ use crate::{
     fs::{self, Error, Result},
     package,
     resolver::{self, Package},
-    store::{Hook, Store},
+    store::{Access, Hook, Store},
     versions::{self, Spec},
 };
 use alloc::{
@@ -123,8 +123,14 @@ impl Prepared {
         });
         // A NAME@SPEC request without archives can only choose an installed
         // version, so it never creates a missing state directory.
-        let create = !dry && (file.is_some() || !supplied.is_empty());
-        let store = Store::open(state, create)?;
+        let access = if dry {
+            Access::Read
+        } else if file.is_some() || !supplied.is_empty() {
+            Access::Create
+        } else {
+            Access::Write
+        };
+        let store = Store::open(state, access)?;
         let mut installed = Vec::new();
         if let Some(s) = &store {
             s.audit()?;

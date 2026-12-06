@@ -40,10 +40,25 @@ fn parent(root: &Fd, path: &str) -> Result<Fd> {
     Ok(fd)
 }
 use fs::lstat;
+/// How a command opens the state directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Queries and dry runs: nothing is created or recovered.
+    Read,
+    /// Mutations of already installed records: a missing or inactive state is
+    /// None and nothing is created, but an existing state is locked and a stale
+    /// pending pointer is recovered before planning.
+    Write,
+    /// Installing archives: the state directory is created when missing.
+    Create,
+}
 impl Store {
-    /// A missing, inactive state returns None for reads and dry runs. A directory
-    /// containing an active pointer but missing internals is corruption, not empty.
-    pub fn open(path: &str, create: bool) -> Result<Option<Self>> {
+    /// A missing, inactive state returns None unless `access` is Create. A
+    /// directory containing an active pointer but missing internals is
+    /// corruption, not empty.
+    pub fn open(path: &str, access: Access) -> Result<Option<Self>> {
+        let create = access == Access::Create;
+        let write = access != Access::Read;
         let root = match fs::absolute(path, create) {
             Ok(fd) => fd,
             Err(Error::Io(ffi::ENOENT)) if !create => return Ok(None),
@@ -68,7 +83,7 @@ impl Store {
             | ffi::O_NOFOLLOW
             | ffi::O_CLOEXEC
             | ffi::O_NONBLOCK
-            | if create { ffi::O_CREAT } else { 0 };
+            | if write { ffi::O_CREAT } else { 0 };
         // SAFETY: one fixed leaf, no-follow; a mode is supplied for O_CREAT.
         let lock = Fd(fs::cvt(unsafe {
             ffi::openat(root.0, lockname.as_ptr(), flags, 0o600u32)
@@ -120,7 +135,7 @@ impl Store {
         // Re-read current AFTER acquiring the lock: another writer may have
         // published while this process was opening the lock file.
         store.db = store.load()?;
-        if create {
+        if write {
             store.recover_pointer()?;
             store.root.sync()?;
         }
