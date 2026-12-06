@@ -37,7 +37,9 @@ kernel panic. Full logs: `build/spam-check.log`, `build/spam-qemu.log` and
 `build/spam-repro-final.log`. Deliberately disabling gzip data CRC
 or signature rejection in an isolated source copy made `spam-unit` fail as intended
 (`build/reports/spam-mutants.txt`). Reusable SPAM handoff guidance is now in SPAM.md;
-the outdated SPAM-HANDOFF.md was retired. #79–#82 remain open in *Known issues*.
+the outdated handoff was retired after #4. At the owner's request a current
+[SPAM-HANDOFF.md](SPAM-HANDOFF.md) is restored in #100 for the next session.
+#79–#82 remain open in *Known issues*.
 **Stage 8 #5 (D-087, 2026-12-06):** the `spam` command is implemented on
 `codex/spam-core`, based on still-open PR #98. The owner selected store objects
 and atomic generation switching, and initially rejecting unreadable entries.
@@ -64,6 +66,17 @@ reports under `build/core-final-host/reports/` and
 `build/core-regression-qemu/reports/`. Dependencies/autoremove (#6), version
 selection (#7), system/named scopes and executable integration (#8), repositories
 (#9–#10), build system and history/rollback/cleanup (#11–#12) remain unimplemented.
+**PR #100 CI follow-up (2026-12-06, implementation head `af3cb1a`):**
+[run 47600656714](https://github.com/Slopinux/slopinux/actions/runs/47600656714):
+`make run-tests` SUCCESS; `make check` FAILURE at `spam-core-run`'s first empty-state
+list. The CLI refuses `/__w/slopinux/slopinux/build/test/spam-core/state` with
+`unsafe state path ancestor`. The exact offending ancestor/owner/mode has not
+been determined; inspect the CI container workspace before changing anything.
+Earlier static analysis, reproducibility, unit/fuzz, codec and extraction suites
+passed in that run. Local passes above remain valid for their environment but do
+not mean CI is green. Resolve this blocker before item #6; see the handoff's links,
+entry points and constraints. This follow-up only updates documentation and does
+not fix or rerun the runtime tests.
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
@@ -886,15 +899,17 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Next tasks (in priority order)
 
-1. Stage 8 — SPAM (D-064, [SPAM.md](SPAM.md)), next work item #6: dependency
-   resolver, version constraints, virtual packages, conflicts/cycles, deps/rdeps/
-   graph and autoremove using per-package reasons/protection. Build on #5's atomic
-   publication and recovery (D-087); preserve dirty/user data and failure/kill tests.
-   The working branch is stacked on open PR #98; retain/retarget that dependency
-   before a base branch is deleted. #7 adds version selection, #8 named/system
-   profiles and ~/.local/bin integration; #10 uses the merged resolver/TCP API
-   with its own I/O time limits. #14's compiler scope needs owner agreement before
-   implementation. Non-blocking follow-ups #79–#82 remain in *Known issues*.
+1. Stage 8 — SPAM (D-064): first resolve PR #100's host CI failure in
+   `spam-core-run` (`unsafe state path ancestor` under the CI workspace; exact
+   ancestor/owner/mode not yet diagnosed). Preserve the production trust checks
+   and tests. Then work item #6: resolver, constraints, virtual packages,
+   conflicts/cycles, deps/rdeps/graph and autoremove. Start with
+   [SPAM-HANDOFF.md](SPAM-HANDOFF.md) for the PR stack, current evidence, schema
+   gaps and transaction APIs; [SPAM.md](SPAM.md)/D-087 define the stable contracts.
+   #100 is stacked on open #98: retarget before deleting its base branch. #7 adds
+   version selection, #8 named/system profiles and ~/.local/bin integration; #10
+   uses the merged resolver/TCP API with its own I/O limits. Agree #14's compiler
+   scope with the owner before starting. #79–#82 remain non-blocking follow-ups.
 2. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
    collects the Slopbox issues (`wc` options,
    `printf` exit status on write errors, `cat` buffering on a terminal), the low-severity

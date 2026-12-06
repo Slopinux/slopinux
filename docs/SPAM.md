@@ -199,6 +199,8 @@ the CLI as uid/gid 1000. Test-only fixture/signing keys and the fault CLI are ne
 trusted or selected by production. Host test helpers must be run through their
 runners; never use the default user root when testing installation on the host.
 
+Current continuation notes and PR/CI status are in [SPAM-HANDOFF.md](SPAM-HANDOFF.md).
+
 ### Development workflow
 
 The pinned Rust toolchain is 1.96.0 with Clippy, no Cargo and no external crates.
