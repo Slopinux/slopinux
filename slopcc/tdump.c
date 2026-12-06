@@ -36,13 +36,30 @@
 struct tdumper {
     struct sema *s;
     struct cc_buf *out;
+    int (*flush)(void *ctx, const char *data, size_t len);
+    void *ctx;
     int failed;
 };
+
+/* The text goes out in pieces of about 1 MiB, so a large translation unit's dump
+ * does not have to fit in the arena next to the tree. */
+#define TDUMP_CHUNK ((size_t)1 << 20)
+
+static void drain(struct tdumper *w)
+{
+    if (!w->failed && w->out->len != 0) {
+        if (w->flush(w->ctx, w->out->data, w->out->len) < 0)
+            w->failed = 1;
+        w->out->len = 0;
+    }
+}
 
 static void put(struct tdumper *w, const char *t, size_t n)
 {
     if (!w->failed && buf_append(w->s->pp, w->out, t, n) < 0)
         w->failed = 1;
+    if (w->out->len >= TDUMP_CHUNK)
+        drain(w);
 }
 
 static void puts_(struct tdumper *w, const char *t)
@@ -580,16 +597,24 @@ static void tstmt(struct tdumper *w, unsigned level, const struct node *n)
     }
 }
 
-/* The analysed translation unit as text; 0 on success. */
-int cc_dump_types(struct sema *s, struct cc_buf *out)
+/*
+ * The analysed translation unit as text, handed to flush(ctx, data, len) in pieces
+ * (`out` is the buffer they are built in). 0 on success, -1 if flush or the memory
+ * limit failed.
+ */
+int cc_dump_types(struct sema *s, struct cc_buf *out,
+                  int (*flush)(void *ctx, const char *data, size_t len), void *ctx)
 {
     struct tdumper w;
     const struct node *n;
 
     w.s = s;
     w.out = out;
+    w.flush = flush;
+    w.ctx = ctx;
     w.failed = 0;
     for (n = s->p->top; n != NULL && !w.failed; n = n->next)
         tstmt(&w, 0, n);
+    drain(&w);
     return w.failed ? -1 : 0;
 }

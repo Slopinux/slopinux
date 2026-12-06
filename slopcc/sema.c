@@ -66,6 +66,12 @@ void *salloc(struct sema *s, size_t size)
     return cc_alloc(s->p, size);
 }
 
+/* Whether any error has been reported. */
+int sema_errors(const struct sema *s)
+{
+    return s->pp->errors != 0;
+}
+
 /* After a fatal error (the memory limit, too many errors) analysis stops. */
 int sema_stopped(const struct sema *s)
 {

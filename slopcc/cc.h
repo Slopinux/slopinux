@@ -503,6 +503,8 @@ void type_text(struct parser *p, struct cc_buf *out, const struct type *t);
  * errors. tdump.c: the analysed tree as text (--dump-types). */
 struct sema;
 int cc_sema(struct parser *p, struct sema **out);
-int cc_dump_types(struct sema *s, struct cc_buf *out);
+int sema_errors(const struct sema *s);
+int cc_dump_types(struct sema *s, struct cc_buf *out,
+                  int (*flush)(void *ctx, const char *data, size_t len), void *ctx);
 
 #endif

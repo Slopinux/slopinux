@@ -81,6 +81,51 @@ static size_t ident_len(const char *s)
     return n;
 }
 
+static int write_all(int fd, const char *data, size_t len);
+
+/* --dump-types output: written as it is produced (tdump.c). */
+struct sink {
+    int fd;
+    int failed;
+};
+
+static int sink_write(void *ctx, const char *data, size_t len)
+{
+    struct sink *k = ctx;
+
+    if (write_all(k->fd, data, len) < 0) {
+        k->failed = errno != 0 ? errno : EIO;
+        return -1;
+    }
+    return 0;
+}
+
+/* Analysis succeeded: writes the dump to standard output or `output`. */
+static int dump_types(struct sema *sema, struct cc_buf *out, const char *output)
+{
+    struct sink k;
+
+    k.fd = 1;
+    k.failed = 0;
+    if (output != NULL) {
+        k.fd = open(output, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOCTTY, 0644);
+        if (k.fd < 0) {
+            (void)fprintf(stderr, "slopcc: cannot create %s: %s\n", output, strerror(errno));
+            return 1;
+        }
+    }
+    if (cc_dump_types(sema, out, sink_write, &k) < 0 || sema_errors(sema) ||
+        (output != NULL && close(k.fd) != 0 && k.failed == 0)) {
+        if (k.failed != 0)
+            (void)fprintf(stderr, "slopcc: cannot write %s: %s\n",
+                          output != NULL ? output : "standard output", strerror(k.failed));
+        if (output != NULL)
+            (void)unlink(output);
+        return 1;
+    }
+    return 0;
+}
+
 static int write_all(int fd, const char *data, size_t len)
 {
     while (len != 0) {
@@ -230,8 +275,7 @@ static int run(struct pp *pp, int argc, char **argv)
             return 1;
         if (mode == MODE_SYNTAX)
             return 0;
-        if (cc_dump_types(sema, &out) < 0 || pp->errors != 0)
-            return 1;
+        return dump_types(sema, &out, output);
     }
 
     if (output == NULL) {
