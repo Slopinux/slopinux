@@ -150,11 +150,12 @@ int slop_aes128_gcm_open(const unsigned char key[16], const unsigned char nonce[
 
 /*
  * X25519 (RFC 7748 section 5). The scalar (private key) is 32 random bytes from
- * slop_getrandom; it is clamped here. `out` may overlap the inputs.
+ * slop_getrandom; it is clamped here. The output may overlap the inputs. EINVAL for a
+ * NULL pointer (nothing is written).
  * slop_x25519 computes the shared secret X25519(scalar, point). An all-zero result
  * means the peer's value has small order: RFC 8446 section 7.4.2 requires the
- * handshake to stop, so it returns -1 with errno EINVAL (`out` is then all zero).
- * EINVAL also for a NULL pointer.
+ * handshake to stop (an illegal_parameter alert), so it returns -1 with errno EBADMSG,
+ * bad data from the peer as for an AEAD tag mismatch; `out` is then all zero.
  */
 #define SLOP_X25519_SIZE 32
 

@@ -132,7 +132,7 @@ void test_x25519(void)
             pattern(scalar, sizeof scalar, (unsigned int)(7748 + i));
             memset(out, 0xa5, sizeof out);
             errno = 0;
-            if (slop_x25519(out, scalar, u) != -1 || errno != EINVAL ||
+            if (slop_x25519(out, scalar, u) != -1 || errno != EBADMSG ||
                 !all_zero(out, 32)) {
                 fail("X25519", "small-order point accepted");
                 break;
