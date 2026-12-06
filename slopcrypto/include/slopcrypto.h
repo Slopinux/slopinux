@@ -207,6 +207,31 @@ int slop_ecdsa_p384_sha384_verify(const unsigned char public_key[SLOP_P384_PUBLI
                                   const void *message, size_t length,
                                   const unsigned char signature[SLOP_ECDSA_P384_SIGNATURE_SIZE]);
 
+/* RSA verification policy, the one place it is defined (D-098; open question to the
+ * owners): moduli of 2048 to 4096 bits, public exponent 65537 only, and these hashes. */
+#define SLOP_RSA_MIN_MODULUS_BITS 2048
+#define SLOP_RSA_MAX_MODULUS_BITS 4096
+#define SLOP_RSA_PUBLIC_EXPONENT 65537
+#define SLOP_HASH_SHA256 1
+#define SLOP_HASH_SHA384 2
+#define SLOP_HASH_SHA512 3
+
+/* RSASSA-PKCS1-v1_5 and RSASSA-PSS verification (RFC 8017 8.2.2 and 8.1.2) of
+ * `message`, hashed with `hash` (a SLOP_HASH_* value). The modulus and exponent are
+ * big-endian with no leading zero byte; the signature must be exactly as long as the
+ * modulus. PSS uses MGF1 with the same hash and a salt as long as the hash (as TLS 1.3
+ * requires). 0 if valid; EINVAL for an unknown hash, a modulus that is even or not
+ * 2048-4096 bits, or an exponent other than 65537 (01 00 01); EBADMSG for a signature
+ * of the wrong length, a signature >= the modulus, or one that does not verify. */
+int slop_rsa_pkcs1_v15_verify(const unsigned char *modulus, size_t modulus_length,
+                              const unsigned char *exponent, size_t exponent_length,
+                              int hash, const void *message, size_t length,
+                              const unsigned char *signature, size_t signature_length);
+int slop_rsa_pss_verify(const unsigned char *modulus, size_t modulus_length,
+                        const unsigned char *exponent, size_t exponent_length, int hash,
+                        const void *message, size_t length,
+                        const unsigned char *signature, size_t signature_length);
+
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);
 
