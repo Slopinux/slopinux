@@ -42,7 +42,7 @@ fn error(result: &Result<TrustedState, Failure>) -> Option<Error> {
 
 /// A trusted state bootstrapped from root key 0 and updated once.
 fn trusted(keys: &Keys, repo: &mut Repo) -> TrustedState {
-    let state = repo_trust::bootstrap(&keys.key(0), repo, NOW).unwrap();
+    let state = repo_trust::bootstrap(NAME, &keys.key(0), repo, NOW).unwrap();
     repo_trust::update(&state, repo, NOW).unwrap()
 }
 
@@ -355,7 +355,7 @@ fn thresholds(c: &mut Checks, keys: &Keys) {
     fx::put_root(&mut repo, &root, &fx::ROOT_SIGNERS);
     let mut release = Release::new(1, fx::packages(keys, &mut repo));
     release.publish(&mut repo);
-    let state = repo_trust::bootstrap(&keys.key(1), &mut repo, NOW).unwrap();
+    let state = repo_trust::bootstrap(NAME, &keys.key(1), &mut repo, NOW).unwrap();
     c.check(
         error(&repo_trust::update(&state, &mut repo, NOW)) == Some(Error::Signature(Role::Targets)),
         "repo: update refuses targets one signature short of the threshold",
@@ -369,7 +369,7 @@ fn thresholds(c: &mut Checks, keys: &Keys) {
     let mut fewer = Repo::default();
     fx::put_root(&mut fewer, &fx::standard_root(keys, 1), &[0]);
     c.check(
-        repo_trust::bootstrap(&keys.key(0), &mut fewer, NOW).err() == Some(Error::Signature(Role::Root)),
+        repo_trust::bootstrap(NAME, &keys.key(0), &mut fewer, NOW).err() == Some(Error::Signature(Role::Root)),
         "repo: bootstrap refuses a root below its own threshold",
     );
 }
@@ -379,10 +379,24 @@ fn thresholds(c: &mut Checks, keys: &Keys) {
 fn workflow(c: &mut Checks, keys: &Keys) {
     let (mut repo, release) = fx::standard(keys);
     c.check(
-        repo_trust::bootstrap(&keys.key(2), &mut repo, NOW).err() == Some(Error::Anchor),
+        repo_trust::bootstrap(NAME, &keys.key(2), &mut repo, NOW).err() == Some(Error::Anchor),
         "repo: a listed root key that did not sign is no anchor",
     );
-    let state = repo_trust::bootstrap(&keys.key(1), &mut repo, NOW).unwrap();
+    // Another repository signed with the same root keys is not the one configured.
+    let mut other = Repo::default();
+    let mut renamed = fx::standard_root(keys, 1);
+    renamed.header.repository = "other-repo".to_string();
+    fx::put_root(&mut other, &renamed, &fx::ROOT_SIGNERS);
+    release.publish(&mut other);
+    c.check(
+        repo_trust::bootstrap(NAME, &keys.key(1), &mut other, NOW).err() == Some(Error::RepositoryName),
+        "repo: bootstrap refuses an anchor naming another repository than expected",
+    );
+    c.check(
+        repo_trust::bootstrap("other-repo", &keys.key(1), &mut other, NOW).map(|s| s.repository().to_string()) == Ok("other-repo".to_string()),
+        "repo: bootstrap accepts the anchor of the expected repository",
+    );
+    let state = repo_trust::bootstrap(NAME, &keys.key(1), &mut repo, NOW).unwrap();
     c.check(state.current().is_none() && state.repository() == NAME, "repo: bootstrap trusts only the root");
     c.check(state.targets(NOW).err() == Some(Error::NoMetadata), "repo: no targets before the first update");
     let updated = repo_trust::update(&state, &mut repo, NOW);
@@ -400,11 +414,11 @@ fn workflow(c: &mut Checks, keys: &Keys) {
         "repo: floors record the accepted versions",
     );
     c.check(
-        repo_trust::bootstrap(&keys.key(9), &mut repo, NOW).err() == Some(Error::Anchor),
+        repo_trust::bootstrap(NAME, &keys.key(9), &mut repo, NOW).err() == Some(Error::Anchor),
         "repo: bootstrap with an unknown key finds no anchor",
     );
     c.check(
-        repo_trust::bootstrap(&keys.key(0), &mut Repo::default(), NOW).err() == Some(Error::Anchor),
+        repo_trust::bootstrap(NAME, &keys.key(0), &mut Repo::default(), NOW).err() == Some(Error::Anchor),
         "repo: bootstrap of an empty repository finds no anchor",
     );
     let check = |c: &mut Checks, repo: &Repo, expected: Error, what: &str| {
@@ -459,7 +473,7 @@ fn workflow(c: &mut Checks, keys: &Keys) {
     root.header.expires = NOW;
     fx::put_root(&mut old_root, &root, &fx::ROOT_SIGNERS);
     release.publish(&mut old_root);
-    let anchored = repo_trust::bootstrap(&keys.key(0), &mut old_root, NOW).unwrap();
+    let anchored = repo_trust::bootstrap(NAME, &keys.key(0), &mut old_root, NOW).unwrap();
     c.check(
         error(&repo_trust::update(&anchored, &mut old_root, NOW)) == Some(Error::Expired(Role::Root)),
         "repo: expired root metadata gives Expired(Root)",
@@ -667,7 +681,7 @@ fn rotation(c: &mut Checks, keys: &Keys) {
     );
     // Bootstrap with the new key anchors at root v2.
     let mut fresh = rotated.clone();
-    let anchored = repo_trust::bootstrap(&keys.key(8), &mut fresh, NOW);
+    let anchored = repo_trust::bootstrap(NAME, &keys.key(8), &mut fresh, NOW);
     c.check(
         anchored.as_ref().map(|s| s.root().header.version) == Ok(2),
         "repo: bootstrap with a rotated-in key anchors at the root that lists it",
@@ -740,9 +754,9 @@ fn clock(c: &mut Checks, keys: &Keys) {
         error(&repo_trust::update(&state, &mut future, NOW)) == Some(Error::Clock),
         "repo: metadata issued after now plus the tolerance gives Clock",
     );
-    let fresh = repo_trust::bootstrap(&keys.key(0), &mut repo, NOW).unwrap();
+    let fresh = repo_trust::bootstrap(NAME, &keys.key(0), &mut repo, NOW).unwrap();
     c.check(
-        repo_trust::bootstrap(&keys.key(0), &mut repo, T0 - 20 * DAY).err() == Some(Error::Clock),
+        repo_trust::bootstrap(NAME, &keys.key(0), &mut repo, T0 - 20 * DAY).err() == Some(Error::Clock),
         "repo: bootstrap refuses a clock before the root was issued",
     );
     c.check(
@@ -755,7 +769,7 @@ fn clock(c: &mut Checks, keys: &Keys) {
 
 fn state(c: &mut Checks, keys: &Keys) {
     let (mut repo, _) = fx::standard(keys);
-    let root_only = repo_trust::bootstrap(&keys.key(0), &mut repo, NOW).unwrap();
+    let root_only = repo_trust::bootstrap(NAME, &keys.key(0), &mut repo, NOW).unwrap();
     let full = repo_trust::update(&root_only, &mut repo, NOW).unwrap();
     for (state, what) in [(&root_only, "root-only"), (&full, "complete")] {
         let bytes = state.to_bytes();
@@ -966,7 +980,7 @@ fn local(c: &mut Checks, keys: &Keys) {
             return;
         }
     };
-    let state = repo_trust::bootstrap(&keys.key(0), &mut local, NOW);
+    let state = repo_trust::bootstrap(NAME, &keys.key(0), &mut local, NOW);
     let updated = state.and_then(|s| repo_trust::update(&s, &mut local, NOW).map_err(|f| f.error));
     c.check(updated.is_ok(), "repo: bootstrap and update from a local directory");
     if let Ok(s) = &updated {

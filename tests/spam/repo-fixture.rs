@@ -217,7 +217,7 @@ pub fn mutation_fixture(keys: &Keys) -> (TrustedState, Vec<(Repo, String)>) {
     release.signers[0] = alloc::vec![3, 8];
     release.publish(&mut repo);
     let mut base = repo.clone();
-    let state = repo_trust::bootstrap(&keys.key(0), &mut base, NOW).unwrap();
+    let state = repo_trust::bootstrap(NAME, &keys.key(0), &mut base, NOW).unwrap();
     let state = repo_trust::update(&state, &mut base, NOW).unwrap();
     let mut rooted = repo.clone();
     root.header.version = 2;

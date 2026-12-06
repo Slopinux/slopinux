@@ -88,6 +88,8 @@ pub enum Error {
     RootRotation,
     /// Bootstrap found no root version listing and signed by the supplied key.
     Anchor,
+    /// The trust anchor names another repository than the one the caller expects.
+    RepositoryName,
     /// The document names another repository than the trusted root.
     Repository(Role),
     /// The version is not the one required (root N+1, the listed snapshot/targets).

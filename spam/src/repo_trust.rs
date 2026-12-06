@@ -150,10 +150,11 @@ fn next_root(trusted: &Root, bytes: Vec<u8>, next: u64, now: u64) -> Result<Veri
 
 /// Bootstrap (decision 3 of D-091): the first root version, scanning upward from 1,
 /// that lists `key` in its root role, carries a valid signature by `key` and meets
-/// its own root threshold becomes the trust anchor. The key always comes from the
-/// caller, never from the repository. Earlier versions are read only to find it.
+/// its own root threshold becomes the trust anchor; it must name `repository`, the
+/// repository the caller configured (`RepositoryName` otherwise). The key always
+/// comes from the caller, never from the repository. Earlier versions are read only to find it.
 /// Run `update` next to walk forward to the newest root and fetch metadata.
-pub fn bootstrap<T: Transport + ?Sized>(key: &Key, transport: &mut T, now: u64) -> Result<TrustedState, Error> {
+pub fn bootstrap<T: Transport + ?Sized>(repository: &str, key: &Key, transport: &mut T, now: u64) -> Result<TrustedState, Error> {
     for version in 1..=MAX_ROOT_STEPS {
         let bytes = match fetch(transport, &root_path(version), MAX_ROOT, Role::Root, false) {
             Err(Error::Missing(_)) => return Err(Error::Anchor),
@@ -169,6 +170,9 @@ pub fn bootstrap<T: Transport + ?Sized>(key: &Key, transport: &mut T, now: u64) 
         }
         if !envelope.meets(Role::Root, &doc.root) {
             return Err(Error::Signature(Role::Root));
+        }
+        if doc.header.repository != repository {
+            return Err(Error::RepositoryName);
         }
         clock(now, doc.header.issued)?;
         return Ok(TrustedState {

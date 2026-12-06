@@ -12,7 +12,7 @@
 //!   rotation, and must agree with `repo_trust::update`.
 //! - `mutations`: one bit flipped in every byte of every role file of a repository
 //!   in which every signature is needed; no mutation may verify.
-use super::repo_fixture::{self as fx, Keys, Repo, DAY, NOW, T0};
+use super::repo_fixture::{self as fx, Keys, Repo, DAY, NAME, NOW, T0};
 use super::{hex, mutate, Rng};
 use alloc::{
     collections::BTreeMap,
@@ -202,7 +202,7 @@ pub(super) fn state(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
         ..fx::Release::new(1, Vec::new())
     };
     release.publish(&mut repo);
-    let root_only = repo_trust::bootstrap(&keys.key(0), &mut repo, NOW).map_err(|e| format!("state fixture {:?}", e))?;
+    let root_only = repo_trust::bootstrap(NAME, &keys.key(0), &mut repo, NOW).map_err(|e| format!("state fixture {:?}", e))?;
     let full = repo_trust::update(&root_only, &mut repo, NOW).map_err(|e| format!("state fixture {:?}", e.error))?;
     let bases = [root_only.to_bytes(), full.to_bytes()];
     for i in 0..count {
