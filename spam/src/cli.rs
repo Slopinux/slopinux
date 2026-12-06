@@ -13,7 +13,7 @@ use alloc::{
     vec::Vec,
 };
 use sloplibc::{errln, outln};
-const HELP:&str="usage: spam COMMAND [ARG] [--root DIR] [--key FILE] [--json] [--dry-run]\ncommands: install FILE.slpkg, remove NAME, list, info NAME, owns PATH, files NAME,\n          verify NAME, check, mark-explicit NAME, mark-dependency NAME,\n          protect NAME, unprotect NAME\nLocal install requires --key FILE (raw 32-byte or lowercase hex Ed25519 public key).\nDefault state: $HOME/.local/share/spam; active files: STATE/current/tree/.\nCore currently supports one active version and the default user profile.\n--user, --profile default, --yes and --verbose are also accepted.\nThis version supports local packages without runtime dependencies.";
+const HELP:&str="usage: spam COMMAND [ARG] [--root DIR] [--key FILE] [--json] [--dry-run]\ncommands: install FILE.slpkg, remove NAME, list, info NAME, owns PATH, files NAME,\n          verify NAME, check, mark-explicit NAME, mark-dependency NAME,\n          protect NAME, unprotect NAME\nLocal install requires --key FILE (raw 32-byte or lowercase hex Ed25519 public key).\nDefault state: $HOME/.local/share/spam; active files: STATE/current/tree/.\nCore currently supports one active version and the default user profile.\n--user, --profile default, --yes and --verbose are also accepted.\nLocal candidates: --with FILE.slpkg (repeatable); --with-optional enables optional dependencies.\nDependency commands: deps NAME, rdeps NAME, graph NAME, autoremove.";
 struct Options {
     command: String,
     argument: Option<String>,
@@ -23,6 +23,8 @@ struct Options {
     dry: bool,
     verbose: bool,
     filter: Option<&'static str>,
+    candidates: Vec<String>,
+    optional: bool,
 }
 fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<Options, String> {
     let _ = args.next();
@@ -35,6 +37,8 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         dry: false,
         verbose: false,
         filter: None,
+        candidates: Vec::new(),
+        optional: false,
     };
     let mut positional = false;
     while let Some(raw) = args.next() {
@@ -48,7 +52,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         }
         if !positional && text.starts_with('-') {
             match text {
-                "--root" | "--key" | "--profile" => {
+                "--root" | "--key" | "--profile" | "--with" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{} requires a value", text))?;
@@ -57,7 +61,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                     }
                     let value = core::str::from_utf8(value)
                         .map_err(|_| "arguments must be UTF-8".to_string())?;
+                    if value.starts_with("--") {
+                        return Err(format!("{} requires a value before the next option", text));
+                    }
                     match text {
+                        "--with" => o.candidates.push(value.to_string()),
                         "--root" => {
                             if o.root.replace(value.to_string()).is_some() {
                                 return Err("duplicate --root".to_string());
@@ -74,6 +82,7 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
                         _ => {}
                     }
                 }
+                "--with-optional" => o.optional = true,
                 "--json" => o.json = true,
                 "--dry-run" => o.dry = true,
                 "--verbose" => o.verbose = true,
@@ -114,12 +123,15 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
     }
     let wants = match o.command.as_str() {
         "install" | "remove" | "info" | "owns" | "files" | "verify" | "mark-explicit"
-        | "mark-dependency" | "protect" | "unprotect" => true,
-        "list" | "check" => false,
+        | "mark-dependency" | "protect" | "unprotect" | "deps" | "rdeps" | "graph" => true,
+        "list" | "check" | "autoremove" => false,
         _ => return Err("missing or unknown command".to_string()),
     };
     if wants != o.argument.is_some() {
         return Err("wrong number of arguments".to_string());
+    }
+    if o.command != "install" && (!o.candidates.is_empty() || o.optional) {
+        return Err("--with and --with-optional require install".to_string());
     }
     if o.command != "install" && o.key.is_some() {
         return Err("--key is only valid for local install".to_string());
@@ -145,7 +157,13 @@ pub fn validate_arguments(args: &[&[u8]]) -> core::result::Result<(), String> {
 fn is_mutation(command: &str) -> bool {
     matches!(
         command,
-        "install" | "remove" | "mark-explicit" | "mark-dependency" | "protect" | "unprotect"
+        "install"
+            | "remove"
+            | "mark-explicit"
+            | "mark-dependency"
+            | "protect"
+            | "unprotect"
+            | "autoremove"
     )
 }
 fn text(s: &str) -> Json {
@@ -181,54 +199,123 @@ fn trusted_key(path: &str) -> Result<[u8; 32]> {
             .map_err(|_| Error::Invalid("public key must be 32 bytes or lowercase hex"))?,
     )
 }
-fn installable(p: &package::VerifiedPackage) -> Result<()> {
-    let meta =
-        crate::toml::parse(p.metadata().as_bytes()).map_err(|_| Error::Invalid("metadata"))?;
-    let arches = meta
-        .get("package")
-        .and_then(|v| v.get("architecture"))
-        .and_then(crate::toml::Value::as_array)
-        .ok_or(Error::Invalid("architecture"))?;
-    if !arches
-        .iter()
-        .any(|a| matches!(a.as_str(), Some("x86_64" | "any")))
-    {
-        return Err(Error::Invalid("package architecture is not x86_64 or any"));
-    }
-    for e in p.entries() {
-        match &e.content {
-            package::Content::File(_) if e.mode & 0o400 == 0 => {
-                return Err(Error::Invalid(
-                    "user-profile files must be owner-readable for verification",
-                ))
-            }
-            package::Content::Directory if e.mode & 0o500 != 0o500 => {
-                return Err(Error::Invalid(
-                    "user-profile directories must be owner-readable and searchable",
-                ))
-            }
-            _ => {}
+fn changes(old: &Database, new: &Database) -> Json {
+    let mut changes = Vec::new();
+    for p in &new.packages {
+        let previous = old.packages.iter().find(|q| q.name == p.name);
+        if previous != Some(p) {
+            changes.push(database::object(&[
+                (
+                    "action",
+                    text(if previous.is_some() {
+                        "replace"
+                    } else {
+                        "install"
+                    }),
+                ),
+                ("name", text(&p.name)),
+                ("version", text(&p.version)),
+                ("reason", text(p.reason.text())),
+                ("protected", Json::Bool(p.protected)),
+            ]));
         }
     }
-    let runtime = meta
-        .get("dependencies")
-        .and_then(|v| v.get("runtime"))
-        .and_then(crate::toml::Value::as_array)
-        .ok_or(Error::Invalid("runtime dependencies"))?;
-    if !runtime.is_empty() {
-        return Err(Error::Invalid(
-            "runtime dependency resolution is not available yet",
-        ));
+    for p in &old.packages {
+        if !new.packages.iter().any(|q| q.name == p.name) {
+            changes.push(database::object(&[
+                ("action", text("remove")),
+                ("name", text(&p.name)),
+                ("version", text(&p.version)),
+            ]));
+        }
+    }
+    Json::Array(changes)
+}
+fn show_plan(o: &Options, plan: &Json) -> Result<()> {
+    // Machine output stays one JSON document. Human output previews every change
+    // before staging/publication and reports a failed output write before mutation.
+    if !o.json {
+        outln!("plan: {}", json::to_string(plan)).map_err(|e| Error::Io(e.0))?;
     }
     Ok(())
 }
-fn transaction_output(o: &Options, db: &Database, state: &str, changed: bool) -> Result<()> {
+fn graph_output(o: &Options, db: &Database, store: Option<&Store>, name: &str) -> Result<()> {
+    let start = db
+        .packages
+        .iter()
+        .position(|p| p.name == name)
+        .ok_or_else(|| Error::Missing(name.to_string()))?;
+    let graph = store.ok_or(Error::Invalid("missing state"))?.graph(db)?;
+    if o.command != "graph" {
+        let nodes = graph.closure(start, o.command == "rdeps");
+        let names: Vec<_> = nodes
+            .iter()
+            .map(|&i| db.packages[i].name.as_str())
+            .collect();
+        return output(
+            o,
+            Json::Array(names.iter().map(|s| text(s)).collect()),
+            &names.join("\n"),
+        );
+    }
+    let mut nodes = graph.closure(start, false);
+    nodes.push(start);
+    nodes.sort_unstable();
+    let edges: Vec<_> = graph
+        .edges
+        .iter()
+        .filter(|e| nodes.contains(&e.from))
+        .collect();
+    let value = database::object(&[
+        ("profile", text("default")),
+        ("root", text(name)),
+        (
+            "nodes",
+            Json::Array(nodes.iter().map(|&i| text(&db.packages[i].name)).collect()),
+        ),
+        (
+            "edges",
+            Json::Array(
+                edges
+                    .iter()
+                    .map(|e| {
+                        database::object(&[
+                            ("from", text(&db.packages[e.from].name)),
+                            ("to", text(&db.packages[e.to].name)),
+                            ("requirement", text(&e.requirement)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+    ]);
+    let human = format!(
+        "digraph dependencies {{\n{}\n}}",
+        edges
+            .iter()
+            .map(|e| format!(
+                "  \"{}\" -> \"{}\";",
+                db.packages[e.from].name, db.packages[e.to].name
+            ))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    output(o, value, &human)
+}
+fn transaction_output(
+    o: &Options,
+    db: &Database,
+    state: &str,
+    changed: bool,
+    plan: Json,
+) -> Result<()> {
     let path = if state.ends_with('/') {
         format!("{}current/tree", state)
     } else {
         format!("{}/current/tree", state)
     };
     let value = database::object(&[
+        ("plan", plan),
         ("ok", Json::Bool(true)),
         ("changed", Json::Bool(changed && !o.dry)),
         ("dry_run", Json::Bool(o.dry)),
@@ -257,36 +344,28 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     let argument = o.argument.as_deref().unwrap_or("");
     if o.command == "install" {
         let key = trusted_key(o.key.as_deref().ok_or(Error::Invalid("missing key"))?)?;
-        let raw = fs::read_external(argument, package::MAX_PACKAGE, false)?;
-        let verified = package::verify(&raw, &key)?;
-        installable(&verified)?;
-        let record = Record::from_package(
-            &verified,
-            &database::hex(&package::sha256(&raw)),
-            &database::hex(&key),
+        let mut planned = crate::install::Prepared::prepare(
+            &state,
+            argument,
+            &o.candidates,
+            &key,
+            o.optional,
+            o.dry,
         )?;
-        let mut store = Store::open(&state, !o.dry)?;
-        let mut db = if let Some(store) = &store {
-            store.plan_install(record.clone())?
-        } else {
-            Database {
-                id: String::new(),
-                packages: alloc::vec![record.clone()],
-            }
-        };
-        db.owners()?;
-        let changed = store.as_ref().is_none_or(|s| s.db.packages != db.packages);
+        let changed = planned.changed();
+        let old = planned
+            .store
+            .as_ref()
+            .map(|s| s.db.clone())
+            .unwrap_or_else(Database::empty);
+        let plan = changes(&old, &planned.db);
+        show_plan(o, &plan)?;
         if !o.dry && changed {
-            let s = store
-                .as_mut()
-                .ok_or(Error::Invalid("missing writable store"))?;
-            s.stage(&raw, &verified, &record, hook)?;
-            s.publish(db, hook)?;
-            db = s.db.clone();
+            planned.commit(hook)?;
         }
-        return transaction_output(o, &db, &state, changed);
+        return transaction_output(o, &planned.db, &state, changed, plan);
     }
-    if is_mutation(&o.command) && !database::identifier(argument) {
+    if is_mutation(&o.command) && o.command != "autoremove" && !database::identifier(argument) {
         return Err(Error::Invalid("invalid package name"));
     }
     let mut store = Store::open(&state, is_mutation(&o.command) && !o.dry)?;
@@ -295,14 +374,18 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
         .map(|s| s.db.clone())
         .unwrap_or_else(Database::empty);
     if is_mutation(&o.command) {
-        if !database::identifier(argument) {
+        if o.command != "autoremove" && !database::identifier(argument) {
             return Err(Error::Invalid("invalid package name"));
+        }
+        if o.command == "autoremove" && store.is_none() {
+            return transaction_output(o, &db, &state, false, Json::Array(Vec::new()));
         }
         let s = store
             .as_mut()
             .ok_or_else(|| Error::Missing(argument.to_string()))?;
         let planned = match o.command.as_str() {
             "remove" => s.plan_remove(argument)?,
+            "autoremove" => s.plan_autoremove()?,
             "mark-explicit" => s.plan_reason(argument, Some(Reason::Explicit), None)?,
             "mark-dependency" => s.plan_reason(argument, Some(Reason::Dependency), None)?,
             "protect" => s.plan_reason(argument, None, Some(true))?,
@@ -310,12 +393,21 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             _ => return Err(Error::Invalid("mutation")),
         };
         let changed = planned.packages != db.packages;
+        let plan = changes(&db, &planned);
+        show_plan(o, &plan)?;
         if changed && !o.dry {
-            s.publish(planned, hook)?;
+            s.publish(planned.clone(), hook)?;
         }
-        return transaction_output(o, &s.db, &state, changed);
+        return transaction_output(
+            o,
+            if o.dry { &planned } else { &s.db },
+            &state,
+            changed,
+            plan,
+        );
     }
     match o.command.as_str() {
+        "deps" | "rdeps" | "graph" => graph_output(o, &db, store.as_ref(), argument),
         "list" => {
             let selected: Vec<&Record> = db
                 .packages
@@ -443,6 +535,7 @@ fn code(e: &Error) -> &'static str {
         Error::Dirty(_) => "modified",
         Error::Missing(_) => "not-found",
         Error::Conflict(_) => "conflict",
+        Error::Dependency(_) => "dependency",
         Error::Busy => "busy",
         Error::Package(_) => "package",
         Error::CommitUncertain(_) => "commit-uncertain",
@@ -489,6 +582,7 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
         Err(e) => {
             let message=match &e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
                 Error::Missing(name)=>format!("not installed or not owned: {}",name),
+                Error::Dependency(message)=>message.clone(),
                 Error::Conflict(path)=>format!("file conflict at {}",path),
                 Error::Dirty(path)=>format!("modified, missing or unmanaged files: {}; mutation refused",path),
                 Error::Busy=>"another spam process holds the state lock".to_string(),

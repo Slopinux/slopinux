@@ -45,6 +45,7 @@ pub struct Record {
     pub key: String,
     pub reason: Reason,
     pub protected: bool,
+    pub with_optional: bool,
     pub files: Vec<File>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +173,7 @@ impl Record {
             key: key.to_string(),
             reason: Reason::Explicit,
             protected: false,
+            with_optional: false,
             files,
         })
     }
@@ -197,11 +199,19 @@ impl Record {
             ("key", s(&self.key)),
             ("reason", s(self.reason.text())),
             ("protected", Json::Bool(self.protected)),
+            ("with_optional", Json::Bool(self.with_optional)),
             ("files", Json::Array(files)),
         ])
     }
-    fn parse(v: &Json) -> Result<Self> {
-        shape(v, 7)?;
+    fn parse(v: &Json, format: usize) -> Result<Self> {
+        shape(v, if format == 1 { 7 } else { 8 })?;
+        let with_optional = if format == 1 {
+            false
+        } else {
+            v.get("with_optional")
+                .and_then(Json::as_bool)
+                .ok_or(Error::Invalid("database optional flag"))?
+        };
         let name = field(v, "name")?;
         let version = field(v, "version")?;
         if !identifier(name) || Version::parse(version).is_err() {
@@ -284,6 +294,7 @@ impl Record {
             key: key.to_string(),
             reason,
             protected,
+            with_optional,
             files,
         })
     }
@@ -297,7 +308,7 @@ impl Database {
     }
     pub fn json(&self) -> Json {
         object(&[
-            ("format", Json::from_u64(1)),
+            ("format", Json::from_u64(2)),
             ("id", s(&self.id)),
             (
                 "packages",
@@ -319,7 +330,8 @@ impl Database {
         }
         let v = json::parse(bytes).map_err(|_| Error::Invalid("invalid database JSON"))?;
         shape(&v, 3)?;
-        if number(&v, "format")? != 1 || !generation(field(&v, "id")?) {
+        let format = number(&v, "format")?;
+        if !matches!(format, 1 | 2) || !generation(field(&v, "id")?) {
             return Err(Error::Invalid("database format or generation"));
         }
         let list = v
@@ -332,7 +344,7 @@ impl Database {
         let mut packages = Vec::new();
         let mut count = 0usize;
         for item in list {
-            let record = Record::parse(item)?;
+            let record = Record::parse(item, format)?;
             if packages
                 .last()
                 .is_some_and(|p: &Record| p.name >= record.name)

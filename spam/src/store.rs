@@ -5,6 +5,7 @@ use crate::{
     database::{self, Database, File, Reason, Record},
     fs::{self, Error, Fd, Result},
     package::{self, VerifiedPackage},
+    resolver::{self, Package},
 };
 use alloc::{
     format,
@@ -183,6 +184,25 @@ impl Store {
             .private_dir(&self.db.id, false)?
             .private_dir("tree", false)
     }
+    pub fn metadata(&self, record: &Record) -> Result<Package> {
+        let object = self.object(&record.archive)?;
+        let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
+        if database::hex(&package::sha256(&raw)) != record.archive {
+            return Err(Error::Dirty(format!("archive checksum: {}", record.name)));
+        }
+        let verified = package::verify(&raw, &database::unhex32(&record.key)?)?;
+        let p = Package::parse(verified.metadata(), record.with_optional)?;
+        if p.name != record.name || p.version.to_string() != record.version {
+            return Err(Error::Dirty(format!("database identity: {}", record.name)));
+        }
+        Ok(p)
+    }
+    pub fn packages(&self, db: &Database) -> Result<Vec<Package>> {
+        db.packages.iter().map(|p| self.metadata(p)).collect()
+    }
+    pub fn graph(&self, db: &Database) -> Result<resolver::Graph> {
+        resolver::graph(&self.packages(db)?)
+    }
     pub fn audit_record(&self, record: &Record) -> Result<()> {
         let object = self.object(&record.archive)?;
         let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
@@ -210,6 +230,7 @@ impl Store {
             let owners = self.db.owners()?;
             audit_profile(&root, "", &owners, &self.path)?;
         }
+        self.graph(&self.db)?;
         Ok(())
     }
     pub fn verify_package(&self, name: &str) -> Result<()> {
@@ -274,6 +295,30 @@ impl Store {
             .position(|p| p.name == name)
             .ok_or_else(|| Error::Missing(name.to_string()))?;
         db.packages.remove(at);
+        self.graph(&db)?;
+        Ok(db)
+    }
+    pub fn plan_autoremove(&self) -> Result<Database> {
+        self.audit()?;
+        let graph = self.graph(&self.db)?;
+        let roots: Vec<_> = self
+            .db
+            .packages
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.reason == Reason::Explicit || p.protected)
+            .map(|(i, _)| i)
+            .collect();
+        let live = graph.reachable(&roots);
+        let mut db = self.db.clone();
+        db.packages = db
+            .packages
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| live[*i])
+            .map(|(_, p)| p)
+            .collect();
+        self.graph(&db)?;
         Ok(db)
     }
     pub fn plan_reason(
@@ -337,6 +382,7 @@ impl Store {
         for p in &db.packages {
             self.audit_record(p)?;
         }
+        self.graph(&db)?;
         let generation = self.generations.mkdir(&db.id)?;
         hook("generation-created")?;
         generation.write_new("database.json", &encoded)?;
