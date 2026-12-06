@@ -45,8 +45,8 @@ jobs:
       image: archlinux:base-20261129.0.632636
       # --init: a real PID 1 that reaps the orphans some suites create on purpose.
       # --device /dev/kvm: required, the container does not start on a runner without
-      # it (GitHub's standard Linux runners have it). QEMU uses KVM only once
-      # scripts/qemu-accel.sh (PR #90, D-081) is on main; until then it runs under TCG.
+      # it (GitHub's standard Linux runners have it). make run-tests requires KVM
+      # (QEMU_ACCEL=kvm below, D-081).
       options: --init --device /dev/kvm
     defaults:
       run:
@@ -118,11 +118,12 @@ jobs:
 
       - name: make ${{ matrix.target }}
         run: |
-          # 120 s per QEMU boot (local default 60 s) while CI runs QEMU under TCG; back to
-          # the default once KVM is used, after PR #90 (D-085).
-          timeout=
-          if [ "${{ matrix.target }}" = run-tests ]; then timeout=TIMEOUT=120; fi
-          runuser -u slop -- env HOME=/home/slop PATH="$PATH" make ${{ matrix.target }} $timeout
+          # Each QEMU suite uses its own deadline (D-081). QEMU_ACCEL=kvm makes every boot
+          # fail if KVM does not start, instead of falling back to TCG, so a passing run
+          # used KVM; every report and the log carry "qemu-timing: accel=kvm ..." lines.
+          accel=
+          if [ "${{ matrix.target }}" = run-tests ]; then accel=QEMU_ACCEL=kvm; fi
+          runuser -u slop -- env HOME=/home/slop PATH="$PATH" $accel make ${{ matrix.target }}
 
       - name: Upload reports and logs
         if: always()

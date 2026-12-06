@@ -5,7 +5,7 @@
 #
 # The tree carries slopinit as /init, the full userspace, the login/persistent-journal
 # units, the fixed test accounts from the overlay and a per-user service. The journal
-# test writer is test-only. make-disk-image.sh --tree turns the tree into a
+# test writer and the unclean power-off writer (stage6-crash-writer) are test-only. make-disk-image.sh --tree turns the tree into a
 # reproducible ext4 image with a fixed UUID and hash seed.
 set -eu
 
@@ -63,7 +63,7 @@ image=$image_abs
 overlay=$overlay_abs
 
 for file in slopinit slopctl sloplogd sloplog slopbox slopsh getty login passwd \
-            slopuser stage6-journal-record; do
+            slopuser stage6-journal-record stage6-crash-writer; do
     if [ ! -f "$bin/$file" ]; then
         echo "make-stage6-root-image: missing binary: $bin/$file" >&2
         exit 2
@@ -85,7 +85,7 @@ mkdir -p "$rootfs/bin" "$rootfs/etc/slop/services" "$rootfs/proc" \
 
 cp "$bin/slopinit" "$rootfs/init"
 for file in slopctl sloplogd sloplog slopbox slopsh getty login passwd slopuser \
-            stage6-journal-record; do
+            stage6-journal-record stage6-crash-writer; do
     cp "$bin/$file" "$rootfs/bin/$file"
 done
 for command in cat chmod chown cp date df dmesg echo env find grep head id kill ln ls \

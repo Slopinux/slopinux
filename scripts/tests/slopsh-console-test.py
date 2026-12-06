@@ -16,7 +16,8 @@ if not BUILD.is_absolute():
     BUILD = ROOT / BUILD
 KERNEL = os.environ.get("KERNEL", "")
 INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "slopsh-initramfs.cpio"))
-TIMEOUT = float(os.environ.get("TIMEOUT", "120"))
+# The whole boot's deadline; an empty value means the default (D-081).
+TIMEOUT = float(os.environ.get("TIMEOUT") or "120")
 PROMPT = b"slopsh$ "
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
 REPORT = BUILD / "reports" / f"slopsh-console-{STAMP}.txt"
@@ -24,6 +25,9 @@ LOG = BUILD / "logs" / f"slopsh-console-{STAMP}.log"
 
 checks = 0
 failures = 0
+console_output = b""
+# Seconds from starting make run until QEMU has ended (bounded by TIMEOUT, D-081).
+run_seconds = None
 
 
 def check(name, condition):
@@ -83,6 +87,7 @@ def run(make):
     if not INITRAMFS.is_file():
         check(f"initramfs not found: {INITRAMFS}", False)
         return 1
+    started = time.monotonic()
     try:
         process = subprocess.Popen(
             [make, "--no-print-directory", "run"], cwd=ROOT, start_new_session=True,
@@ -235,9 +240,23 @@ def run(make):
             process.stdin.close()
         except BrokenPipeError:
             pass
+        global console_output, run_seconds
+        run_seconds = time.monotonic() - started
         LOG.parent.mkdir(parents=True, exist_ok=True)
         LOG.write_bytes(console.output)
+        console_output = console.output
     return 0 if failures == 0 else 1
+
+
+def accelerator(output):
+    """The accelerator line run-qemu.sh printed before starting QEMU."""
+    marker = b"run: accelerator: "
+    index = output.find(marker)
+    if index < 0:
+        return "unknown (no accelerator line from run-qemu.sh)"
+    end = output.find(b"\n", index)
+    line = output[index + len(marker):end if end >= 0 else len(output)]
+    return line.decode("ascii", "replace").strip()
 
 
 def main():
@@ -248,6 +267,13 @@ def main():
             stderr=subprocess.DEVNULL, text=True, timeout=5).strip()
     except (OSError, subprocess.SubprocessError):
         kernel_version = "unknown"
+    accel = accelerator(console_output).split()[0]
+    lines = []
+    if run_seconds is not None:
+        lines.append(f"qemu-timing: accel={accel} duration={run_seconds:.2f}s "
+                     f"deadline={TIMEOUT:g}s QEMU boot (slopsh console), whole run")
+    for line in lines:
+        print(line)
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(
         "test: interactive Slopsh on the QEMU console (make run)\n"
@@ -255,6 +281,9 @@ def main():
         f"kernel: {KERNEL}\n"
         f"kernel version: {kernel_version}\n"
         f"initramfs: {INITRAMFS}\n"
+        f"accelerator: {accelerator(console_output)}\n"
+        f"timeout: {TIMEOUT:g}s\n"
+        + "".join(line + "\n" for line in lines) +
         "checks: prompt, typed and multiline commands, history recall, redirected pipeline, "
         "glob, function with here-document, Ctrl-C at the prompt and on a foreground job, "
         "INT trap, background job stopped by terminal input and fg, "
