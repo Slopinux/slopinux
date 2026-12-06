@@ -90,6 +90,19 @@ int slop_ed25519_verify(const unsigned char public_key[SLOP_ED25519_PUBLIC_KEY_S
 void slop_sha384(const void *data, size_t length,
                  unsigned char out[SLOP_SHA384_DIGEST_SIZE]);
 
+/* HKDF-Extract with HMAC-SHA256 (RFC 5869 section 2.2). An empty salt means 32 zero
+ * bytes. `prk` may overlap the inputs. */
+void slop_hkdf_sha256_extract(const void *salt, size_t salt_length, const void *ikm,
+                              size_t ikm_length,
+                              unsigned char prk[SLOP_SHA256_DIGEST_SIZE]);
+
+/* HKDF-Expand with HMAC-SHA256 (RFC 5869 section 2.3): `out_length` bytes of output
+ * keying material. EINVAL for a PRK shorter than 32 bytes, an output length of 0 or
+ * above 255 * 32 = 8160, or a NULL pointer. `out` may overlap `prk` but not `info`. */
+int slop_hkdf_sha256_expand(const unsigned char *prk, size_t prk_length,
+                            const void *info, size_t info_length, unsigned char *out,
+                            size_t out_length);
+
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);
 
