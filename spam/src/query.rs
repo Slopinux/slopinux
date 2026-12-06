@@ -19,8 +19,9 @@ pub type Answer = (Json, String);
 fn text(s: &str) -> Json {
     Json::String(s.to_string())
 }
-fn base(state: &str) -> &str {
-    state.trim_end_matches('/')
+/// The state path as shown: the normalised text the alias links are built from.
+fn base(state: &str) -> String {
+    crate::store::normal(state)
 }
 fn record(db: &Database, p: &Record) -> Json {
     database::object(&[
@@ -88,7 +89,7 @@ pub fn versions(db: &Database, name: &str, state: &str) -> Result<Answer> {
         let (version, shown) = match &link {
             Link::Store(_) => (
                 alias[prefix.len()..].to_string(),
-                aliases::target(&link, base(state)),
+                aliases::target(&link, &base(state)),
             ),
             Link::Entry(entry) => (entry[prefix.len()..].to_string(), entry.clone()),
         };
@@ -264,8 +265,15 @@ pub fn graph(command: &str, db: &Database, store: Option<&Store>, spec: &Spec) -
 
 /// `owns PATH`: the owners of a path in the active tree (default versions).
 pub fn owns(db: &Database, argument: &str, state: &str) -> Result<Answer> {
-    let prefix = format!("{}/current/tree/", base(state));
-    let path = argument.strip_prefix(&prefix).unwrap_or(argument);
+    // The shown (normalised) active-tree path and the --root text as given.
+    let prefixes = [
+        format!("{}/current/tree/", base(state)),
+        format!("{}/current/tree/", state.trim_end_matches('/')),
+    ];
+    let path = prefixes
+        .iter()
+        .find_map(|p| argument.strip_prefix(p.as_str()))
+        .unwrap_or(argument);
     if !crate::package::valid_path(path) {
         return Err(Error::Invalid(
             "owns needs a relative package path or an active-tree path",

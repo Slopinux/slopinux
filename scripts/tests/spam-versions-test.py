@@ -99,6 +99,21 @@ def test(c):
     for spec in ["xyz", "xyz@1.1.0", "xyz@2"]:
         assert value("verify", spec)["ok"]
     assert value("owns", "bin/xyz") == ["xyz"]
+    # Shown paths use the normalised state path: the same text as the links on disk.
+    odd = f"{state.parent}//{state.name}/"
+
+    def at_odd(*args):
+        return invoke([*args, "--root", odd], add_root=False).stdout.decode()
+    shown = json.loads(at_odd("versions", "xyz", "--json"))
+    assert all(a["path"] == f"{state}/current/aliases/{a['alias']}" for a in shown["aliases"]), shown
+    stored = [line.split(" -> ") for line in at_odd("versions", "xyz").splitlines() if " -> /" in line]
+    assert len(stored) == 3 and all(os.readlink(aliases / a) == t for a, t in stored), stored
+    assert json.loads(at_odd("current", "xyz", "--json"))["path"] == f"{state}/current/aliases/xyz"
+    assert json.loads(at_odd("files", "xyz@2", "--json")) == value("files", "xyz@2")
+    assert json.loads(at_odd("files", "xyz", "--json")) == value("files", "xyz")
+    assert json.loads(at_odd("use", "xyz@1.2.3", "--json"))["path"] == f"{state}/current/tree"
+    for path in [f"{state}/current/tree/bin/xyz", f"{odd}current/tree/bin/xyz"]:
+        assert json.loads(at_odd("owns", path, "--json")) == ["xyz"], path
     plan = value("use", "xyz@2", "--dry-run")
     assert plan["dry_run"] and plan["plan"] == [{"action": "default", "name": "xyz", "from": "1.2.3", "to": "2.0.0"}]
     assert current() == "1.2.3"

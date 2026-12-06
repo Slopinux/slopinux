@@ -239,11 +239,7 @@ fn transaction_output(
     changed: bool,
     plan: Json,
 ) -> Result<()> {
-    let path = if state.ends_with('/') {
-        format!("{}current/tree", state)
-    } else {
-        format!("{}/current/tree", state)
-    };
+    let path = format!("{}/current/tree", crate::store::normal(state));
     let value = database::object(&[
         ("plan", plan),
         ("ok", Json::Bool(true)),

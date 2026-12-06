@@ -52,6 +52,16 @@ pub enum Access {
     /// Installing archives: the state directory is created when missing.
     Create,
 }
+/// The state path as stored and linked: absolute, single slashes, no trailing one.
+pub fn normal(path: &str) -> String {
+    format!(
+        "/{}",
+        path.split('/')
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("/")
+    )
+}
 impl Store {
     /// A missing, inactive state returns None unless `access` is Create. A
     /// directory containing an active pointer but missing internals is
@@ -119,13 +129,7 @@ impl Store {
             }
         })?;
         let mut store = Self {
-            path: format!(
-                "/{}",
-                path.split('/')
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("/")
-            ),
+            path: normal(path),
             db: Database::empty(),
             root,
             objects,
