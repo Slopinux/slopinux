@@ -3,12 +3,17 @@
  * into preprocessing tokens and white space; each comment is white space.
  *
  * Preprocessing tokens: header-name (only when the caller asks, for #include),
- * identifier (ASCII letters, digits and '_'; no universal character names),
- * pp-number, character-constant and string-literal with every C17 prefix,
- * punctuator (digraphs included) and "each non-white-space character that cannot be
- * one of the above" for the printable ASCII characters left over ('$', '@', '`',
- * '\'). Other bytes, including non-ASCII ones, are only accepted in comments and
- * literals.
+ * identifier (ASCII letters, digits and '_'), pp-number, character-constant and
+ * string-literal with every C17 prefix, punctuator (digraphs included) and "each
+ * non-white-space character that cannot be one of the above" for the printable ASCII
+ * characters left over ('$', '@', '`', '\'). Other bytes, including non-ASCII ones,
+ * are only accepted in comments and literals.
+ *
+ * Not supported, and an error outside skipped groups rather than a silent split into
+ * several tokens: universal character names outside literals ('\u' or '\U' after an
+ * identifier or pp-number, or starting a token; C17 6.4.2.1, 6.4.3) and '$' next to an
+ * identifier character (GCC accepts '$' in identifiers; the owner decided on
+ * 2026-12-06 that slopcc stays strict, D-095).
  *
  * An unterminated comment is a fatal error. An unterminated character constant or
  * string literal is an error, except in tolerant mode (skipped groups, #error),
@@ -160,10 +165,30 @@ static size_t literal_prefix(const char *text, size_t p)
     return 0;
 }
 
+/* scan_token() results other than 0. */
+#define SCAN_UNTERMINATED (-1) /* unterminated literal: a TK_OTHER of length 1 */
+#define SCAN_UCN          (-2) /* a universal character name outside a literal */
+#define SCAN_DOLLAR       (-3) /* '$' next to an identifier character */
+
+static int is_ucn_start(const char *text, size_t p)
+{
+    return text[p] == '\\' && (text[p + 1] == 'u' || text[p + 1] == 'U');
+}
+
+/* What follows an identifier or pp-number that ends at text[p]. */
+static int after_name(const char *text, size_t p)
+{
+    if (is_ucn_start(text, p))
+        return SCAN_UCN;
+    if (text[p] == '$')
+        return SCAN_DOLLAR;
+    return 0;
+}
+
 /*
  * Scans one token starting at text[p] (not white space, not a comment, not a
- * new-line, p < len). Sets kind, punct and the length; returns 0, or -1 for an
- * unterminated literal (kind is then TK_OTHER of length 1).
+ * new-line, p < len). Sets kind, punct and the length; returns 0 or one of the SCAN_*
+ * codes. The token is set in every case, so that lexing can go on after the error.
  */
 static int scan_token(const char *text, size_t p, struct tok *t)
 {
@@ -185,7 +210,7 @@ static int scan_token(const char *text, size_t p, struct tok *t)
             }
             t->kind = TK_OTHER;
             t->len = 1;
-            return -1;
+            return SCAN_UNTERMINATED;
         }
         t->len = pre + n;
         return 0;
@@ -196,7 +221,7 @@ static int scan_token(const char *text, size_t p, struct tok *t)
             n++;
         t->kind = TK_IDENT;
         t->len = n;
-        return 0;
+        return after_name(text, p + n);
     }
     if (is_digit(c) || (c == '.' && is_digit((unsigned char)text[p + 1]))) {
         n = 1;
@@ -213,7 +238,7 @@ static int scan_token(const char *text, size_t p, struct tok *t)
         }
         t->kind = TK_NUMBER;
         t->len = n;
-        return 0;
+        return after_name(text, p + n);
     }
     for (i = 0; i < sizeof puncts / sizeof puncts[0]; i++) {
         if (strncmp(text + p, puncts[i].text, puncts[i].len) == 0) {
@@ -225,6 +250,13 @@ static int scan_token(const char *text, size_t p, struct tok *t)
     }
     t->kind = TK_OTHER;
     t->len = 1;
+    /* A '\\' or '$' right after a name was reported with the name. */
+    if (p > 0 && is_ident_char((unsigned char)text[p - 1]))
+        return 0;
+    if (is_ucn_start(text, p))
+        return SCAN_UCN;
+    if (c == '$' && is_ident_char((unsigned char)text[p + 1]))
+        return SCAN_DOLLAR;
     return 0;
 }
 
@@ -322,8 +354,23 @@ int lex_next(struct pp *pp, struct lexer *lx, struct tok *t, int header_ok)
             return 0;
         }
     }
-    if (scan_token(text, p, t) < 0 && !lx->tolerant)
-        pp_error_tok(pp, t, "missing terminating %c character", text[p]);
+    switch (scan_token(text, p, t)) {
+    case SCAN_UNTERMINATED:
+        if (!lx->tolerant)
+            pp_error_tok(pp, t, "missing terminating %c character", text[p]);
+        break;
+    case SCAN_UCN:
+        if (!lx->tolerant)
+            pp_error_tok(pp, t, "universal character names are not supported outside "
+                         "character constants and string literals");
+        break;
+    case SCAN_DOLLAR:
+        if (!lx->tolerant)
+            pp_error_tok(pp, t, "'$' in an identifier is not supported");
+        break;
+    default:
+        break;
+    }
     if (t->kind == TK_OTHER) {
         unsigned char c = (unsigned char)text[p];
 
@@ -348,8 +395,9 @@ int lex_next(struct pp *pp, struct lexer *lx, struct tok *t, int header_ok)
 /*
  * Lexes the first preprocessing token of `text` (len bytes, any content). Returns 1
  * with *t set (text pointing into `text`), or 0 if the text is empty, starts with
- * white space or a comment, contains a new-line or NUL, or starts with an
- * unterminated literal.
+ * white space or a comment, contains a new-line or NUL, or starts with a token that
+ * scan_token() reports (an unterminated literal, a universal character name, '$' next
+ * to a name): such text cannot be one token, and the -E writer separates it.
  */
 int lex_first(struct pp *pp, const char *text, size_t len, struct tok *t)
 {
@@ -372,7 +420,7 @@ int lex_first(struct pp *pp, const char *text, size_t len, struct tok *t)
         return 0;
     if (buf[0] == '/' && (buf[1] == '*' || buf[1] == '/'))
         return 0;
-    if (scan_token(buf, 0, t) < 0)
+    if (scan_token(buf, 0, t) != 0)
         return 0;
     t->text = text;
     return 1;
