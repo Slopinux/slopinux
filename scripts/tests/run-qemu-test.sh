@@ -350,6 +350,10 @@ for candidate in /dev/kmsg /dev/mem /dev/port; do
 done
 if [ -n "$noaccess" ]; then
     run_accel kvm-no-access "$noaccess" "" tcg
+elif [ "$(id -u)" -eq 0 ]; then
+    # Root's access checks succeed on every device, so the case cannot be built (D-087).
+    echo "run-qemu-test: SKIP: accel kvm-no-access: root can read and write every device (running as root)"
+    echo "SKIP: accel kvm-no-access: root can read and write every device (running as root)" >>"$log"
 else
     echo "run-qemu-test: SKIP: no character device without read/write access on this host (all present ones are accessible or none exist)" >&2
     echo "SKIP: accel kvm-no-access: no character device without read/write access" >>"$log"
