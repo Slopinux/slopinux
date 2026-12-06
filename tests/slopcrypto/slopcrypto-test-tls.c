@@ -18,6 +18,8 @@
  * - X25519: RFC 7748 section 5.2 (both vectors, and the iterated function after 1 and
  *   1,000 iterations; the 1,000,000-iteration value is not checked here, it takes
  *   minutes) and the section 6.1 Diffie-Hellman example.
+ * Cross-checks against an independent implementation (OpenSSL, Python hashlib/hmac)
+ * for generated inputs are in tls-cases.h, made by gen/gen-tls-cases.py.
  *
  * Then self-consistency over generated inputs (streaming against one-shot at every
  * split point, seal-then-open round trips, counter boundaries), every single-bit change
@@ -144,7 +146,7 @@ static void check_hkdf(const char *name, const char *ikm_hex, const char *salt_h
                        const char *info_hex, size_t length, const char *prk_hex,
                        const char *okm_hex)
 {
-    unsigned char ikm[80], salt[80], info[80], prk[32], okm[82];
+    unsigned char ikm[128], salt[128], info[128], prk[32], okm[128];
     size_t ikm_length = hex(name, ikm_hex, ikm, sizeof ikm);
     size_t salt_length = hex(name, salt_hex, salt, sizeof salt);
     size_t info_length = hex(name, info_hex, info, sizeof info);
@@ -220,7 +222,8 @@ static void test_hkdf(void)
 
     /* Errors. */
     errno = 0;
-    if (slop_hkdf_sha256_expand(prk, sizeof prk, "", 0, longest, sizeof longest + 1) != -1 ||
+    if (slop_hkdf_sha256_expand(prk, sizeof prk, "", 0, longest,
+                                sizeof longest + 1) != -1 ||
         errno != EINVAL)
         fail("HKDF", "8161-byte output accepted");
     errno = 0;
@@ -1165,7 +1168,8 @@ static void test_x25519(void)
     }
 
     x25519_iterate(1, "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079");
-    x25519_iterate(1000, "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51");
+    x25519_iterate(1000,
+                   "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51");
 
     /* RFC 7748 section 6.1: the Diffie-Hellman example, both directions. */
     hex("RFC 7748 6.1", "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
@@ -1214,7 +1218,8 @@ static void test_x25519(void)
             pattern(scalar, sizeof scalar, (unsigned int)(7748 + i));
             memset(out, 0xa5, sizeof out);
             errno = 0;
-            if (slop_x25519(out, scalar, u) != -1 || errno != EINVAL || !all_zero(out, 32)) {
+            if (slop_x25519(out, scalar, u) != -1 || errno != EINVAL ||
+                !all_zero(out, 32)) {
                 fail("X25519", "small-order point accepted");
                 break;
             }
@@ -1232,6 +1237,75 @@ static void test_x25519(void)
         fail("X25519", "NULL point accepted");
 }
 
+/* ------------------------------------------- Cross-checks against OpenSSL (generated) */
+
+struct aead_case {
+    const char *key, *nonce, *aad, *plaintext, *ciphertext, *tag;
+};
+struct x25519_case {
+    const char *a, *b, *public_a, *shared;
+};
+struct hkdf_case {
+    const char *salt, *ikm, *info, *prk, *okm;
+};
+struct sha384_case {
+    size_t length;
+    const char *digest;
+};
+
+#include "tls-cases.h"
+
+static void test_cross_checks(void)
+{
+    unsigned char a[32], b[32], public_a[32], out[32], data[256];
+    char name[48];
+    size_t i;
+
+    for (i = 0; i < COUNT(aes128_gcm_cases); i++) {
+        snprintf(name, sizeof name, "OpenSSL case %zu", i);
+        check_aead(&aes128_gcm, name, aes128_gcm_cases[i].key, aes128_gcm_cases[i].nonce,
+                   aes128_gcm_cases[i].aad, aes128_gcm_cases[i].plaintext,
+                   aes128_gcm_cases[i].ciphertext, aes128_gcm_cases[i].tag);
+    }
+    for (i = 0; i < COUNT(chacha20_poly1305_cases); i++) {
+        snprintf(name, sizeof name, "OpenSSL case %zu", i);
+        check_aead(&chacha20_poly1305, name, chacha20_poly1305_cases[i].key,
+                   chacha20_poly1305_cases[i].nonce, chacha20_poly1305_cases[i].aad,
+                   chacha20_poly1305_cases[i].plaintext,
+                   chacha20_poly1305_cases[i].ciphertext, chacha20_poly1305_cases[i].tag);
+    }
+    for (i = 0; i < COUNT(x25519_cases); i++) {
+        snprintf(name, sizeof name, "OpenSSL case %zu", i);
+        hex(name, x25519_cases[i].a, a, sizeof a);
+        hex(name, x25519_cases[i].b, b, sizeof b);
+        slop_x25519_public_key(public_a, a);
+        expect("X25519 public key", name, public_a, sizeof public_a,
+               x25519_cases[i].public_a);
+        if (slop_x25519(out, b, public_a) != 0)
+            fail("X25519 shared secret refused", name);
+        expect("X25519 shared secret", name, out, sizeof out, x25519_cases[i].shared);
+        slop_x25519_public_key(b, b);
+        if (slop_x25519(out, a, b) != 0)
+            fail("X25519 shared secret refused", name);
+        expect("X25519 shared secret, other side", name, out, sizeof out,
+               x25519_cases[i].shared);
+    }
+    for (i = 0; i < COUNT(hkdf_cases); i++) {
+        snprintf(name, sizeof name, "OpenSSL case %zu", i);
+        check_hkdf(name, hkdf_cases[i].ikm, hkdf_cases[i].salt, hkdf_cases[i].info,
+                   strlen(hkdf_cases[i].okm) / 2, hkdf_cases[i].prk, hkdf_cases[i].okm);
+    }
+    for (i = 0; i < sizeof data; i++)
+        data[i] = (unsigned char)(i * 7U + 3U);
+    for (i = 0; i < COUNT(sha384_cases); i++) {
+        unsigned char digest[SLOP_SHA384_DIGEST_SIZE];
+
+        snprintf(name, sizeof name, "%zu bytes", sha384_cases[i].length);
+        slop_sha384(data, sha384_cases[i].length, digest);
+        expect("SHA-384 cross-check", name, digest, sizeof digest, sha384_cases[i].digest);
+    }
+}
+
 void test_tls_primitives(void)
 {
     test_sha384();
@@ -1242,4 +1316,5 @@ void test_tls_primitives(void)
     test_aes128();
     test_aes128_gcm();
     test_x25519();
+    test_cross_checks();
 }
