@@ -357,6 +357,13 @@ pub fn build(package_toml: &str, entries: &[Entry], seed: &[u8; 32]) -> Result<V
 /// Verify against ONE externally trusted key. No embedded key grants trust.
 /// Exact total length, including the signature, is required; no trailing bytes.
 pub fn verify(bytes: &[u8], key: &[u8; 32]) -> Result<VerifiedPackage, Error> {
+    verify_any(bytes, core::slice::from_ref(key)).map(|(verified, _)| verified)
+}
+
+/// Verify against the first of several externally trusted keys whose signature is
+/// valid, hashing the archive once; returns that key's position. `Signature` if no
+/// key made the signature; every other error is the archive's own, as for `verify`.
+pub fn verify_any(bytes: &[u8], keys: &[[u8; 32]]) -> Result<(VerifiedPackage, usize), Error> {
     if bytes.len() > MAX_PACKAGE {
         return Err(Error::Limit);
     }
@@ -386,18 +393,21 @@ pub fn verify(bytes: &[u8], key: &[u8; 32]) -> Result<VerifiedPackage, Error> {
         return Err(Error::Length);
     }
     let message = signed_message(&bytes[..end]);
-    // SAFETY: key and signature have exactly the C API's fixed sizes; message is valid.
-    if unsafe {
-        ffi::slop_ed25519_verify(
-            key.as_ptr(),
-            message.as_ptr().cast(),
-            message.len(),
-            bytes[end..].as_ptr(),
-        )
-    } != 1
-    {
+    let signed = |key: &[u8; 32]| {
+        // SAFETY: key and signature have exactly the C API's fixed sizes; message is valid.
+        let status = unsafe {
+            ffi::slop_ed25519_verify(
+                key.as_ptr(),
+                message.as_ptr().cast(),
+                message.len(),
+                bytes[end..].as_ptr(),
+            )
+        };
+        status == 1
+    };
+    let Some(which) = keys.iter().position(signed) else {
         return Err(Error::Signature);
-    }
+    };
     let index = json::parse(&bytes[32..32 + index_len]).map_err(|_| Error::Index)?;
     if !matches!(&index, Json::Object(m) if m.len() == 2) {
         return Err(Error::Index);
@@ -464,8 +474,11 @@ pub fn verify(bytes: &[u8], key: &[u8; 32]) -> Result<VerifiedPackage, Error> {
         return Err(Error::Offset);
     }
     validate_entries(&entries)?;
-    Ok(VerifiedPackage {
-        metadata: package_toml.to_string(),
-        entries,
-    })
+    Ok((
+        VerifiedPackage {
+            metadata: package_toml.to_string(),
+            entries,
+        },
+        which,
+    ))
 }

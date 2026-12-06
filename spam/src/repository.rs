@@ -182,17 +182,15 @@ fn target_fields(t: &Target) -> Fields {
     }
 }
 
-/// Verifies with the first of `keys` whose signature is valid. Signature failures
-/// try the next key; any other failure means the archive itself is invalid.
+/// Verifies with the first of `keys` whose signature is valid, hashing the archive
+/// once. No valid signature is `PackageKey`; any other failure means the archive
+/// itself is invalid.
 fn verify_with(archive: &[u8], keys: &[Key]) -> Result<(VerifiedPackage, Key), Error> {
-    for key in keys {
-        match package::verify(archive, key) {
-            Ok(verified) => return Ok((verified, *key)),
-            Err(package::Error::Signature) => continue,
-            Err(e) => return Err(Error::Package(e)),
-        }
+    match package::verify_any(archive, keys) {
+        Ok((verified, i)) => keys.get(i).map(|key| (verified, *key)).ok_or(Error::PackageKey),
+        Err(package::Error::Signature) => Err(Error::PackageKey),
+        Err(e) => Err(Error::Package(e)),
     }
-    Err(Error::PackageKey)
 }
 
 /// Decision 2 of D-091: an archive is trusted only if its length and SHA-256 equal
