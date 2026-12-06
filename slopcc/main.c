@@ -1,12 +1,15 @@
 /*
  * slopcc: the Slopinux C compiler (Stage 8 #14, D-095, docs/SLOPCC.md).
  *
- * Only the preprocessor exists so far:
+ * The preprocessor and the parser exist so far:
  *
  *   slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c
+ *   slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c
  *
- * -E   preprocess (required: compiling, assembling and linking are not implemented)
- * -P   no #line markers in the output
+ * -E   preprocess
+ * --dump-tree  preprocess and parse, and write the syntax tree as text (dump.c)
+ *      (one of the two is required: compiling is not implemented)
+ * -P   no #line markers in the output (-E only)
  * -I   add a directory to the #include search path (in order; no default directories)
  * -D   #define name value (value 1 without '='); name may be name(params)
  * -U   #undef name
@@ -23,9 +26,12 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "pp.h"
+#include "cc.h"
 
-#define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+#define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n" \
+              "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+
+enum { MODE_NONE, MODE_PREPROCESS, MODE_DUMP_TREE };
 
 static int usage(const char *why, const char *what)
 {
@@ -126,7 +132,8 @@ static int run(struct pp *pp, int argc, char **argv)
     struct cc_buf cmd = { NULL, 0, 0 };
     struct cc_buf out = { NULL, 0, 0 };
     const char *input = NULL, *output = NULL;
-    int preprocess = 0, markers = 1, i, rc;
+    int mode = MODE_NONE, markers = 1, i, rc;
+    struct parser parser;
 
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -137,8 +144,12 @@ static int run(struct pp *pp, int argc, char **argv)
             if (input != NULL)
                 return usage("more than one input file", a);
             input = a;
-        } else if (strcmp(a, "-E") == 0) {
-            preprocess = 1;
+        } else if (strcmp(a, "-E") == 0 || strcmp(a, "--dump-tree") == 0) {
+            int m = a[1] == 'E' ? MODE_PREPROCESS : MODE_DUMP_TREE;
+
+            if (mode != MODE_NONE && mode != m)
+                return usage("-E and --dump-tree cannot be combined", NULL);
+            mode = m;
         } else if (strcmp(a, "-P") == 0) {
             markers = 0;
         } else if (a[1] == 'I' || a[1] == 'D' || a[1] == 'U' || a[1] == 'o') {
@@ -162,9 +173,11 @@ static int run(struct pp *pp, int argc, char **argv)
             return usage("unknown option", a);
         }
     }
-    if (!preprocess)
-        return usage("only preprocessing (-E) is implemented; compiling, assembling and "
-                     "linking are not (docs/SLOPCC.md)", NULL);
+    if (mode == MODE_NONE)
+        return usage("only -E (preprocess) and --dump-tree (parse) are implemented; "
+                     "compiling is not (docs/SLOPCC.md)", NULL);
+    if (mode == MODE_DUMP_TREE && !markers)
+        return usage("-P is only valid with -E", NULL);
     if (input == NULL)
         return usage("no input file", NULL);
 
@@ -174,8 +187,14 @@ static int run(struct pp *pp, int argc, char **argv)
         return 1;
     if (pp_push_predefined(pp) < 0)
         return 1;
-    if (pp_write_text(pp, &out, markers) < 0 || pp->errors != 0)
-        return 1;
+    if (mode == MODE_PREPROCESS) {
+        if (pp_write_text(pp, &out, markers) < 0 || pp->errors != 0)
+            return 1;
+    } else {
+        if (cc_parse(pp, &parser) < 0 || pp->errors != 0 || cc_dump(&parser, &out) < 0 ||
+            pp->errors != 0)
+            return 1;
+    }
 
     if (output == NULL) {
         if (write_all(1, out.data, out.len) < 0) {

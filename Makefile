@@ -330,11 +330,15 @@ SLOPSH_UBSAN_FAULT := $(BIN)/slopsh-fault-test-ubsan
 SLOPSH_UBSAN_AUDITS := $(BUILD)/.audit-slopsh-ubsan $(BUILD)/.audit-slopsh-fault-test-ubsan
 
 # Stage 8 #14 (D-095, docs/SLOPCC.md): slopcc, the Slopinux C compiler. So far the
-# preprocessor (slopcc -E); slopcc-ubsan is its UBSan trap build and slopcc-pp-fuzz
-# runs generated inputs through the instrumented preprocessor in-process.
+# preprocessor (slopcc -E) and the parser (slopcc --dump-tree); slopcc-ubsan is its
+# UBSan trap build, slopcc-pp-fuzz and slopcc-parse-fuzz run generated inputs through
+# the instrumented preprocessor and parser in-process.
 SLOPCC_LIB_OBJS := $(OBJ)/slopcc/arena.o $(OBJ)/slopcc/diag.o $(OBJ)/slopcc/source.o \
                    $(OBJ)/slopcc/lex.o $(OBJ)/slopcc/macro.o $(OBJ)/slopcc/directive.o \
-                   $(OBJ)/slopcc/ppexpr.o $(OBJ)/slopcc/ppout.o
+                   $(OBJ)/slopcc/ppexpr.o $(OBJ)/slopcc/ppout.o \
+                   $(OBJ)/slopcc/parse.o $(OBJ)/slopcc/literal.o $(OBJ)/slopcc/type.o \
+                   $(OBJ)/slopcc/decl.o $(OBJ)/slopcc/expr.o $(OBJ)/slopcc/stmt.o \
+                   $(OBJ)/slopcc/gnu.o $(OBJ)/slopcc/builtin.o $(OBJ)/slopcc/dump.o
 SLOPCC_OBJS := $(OBJ)/slopcc/main.o $(SLOPCC_LIB_OBJS)
 SLOPCC := $(BIN)/slopcc
 SLOPCC_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCC_OBJS))

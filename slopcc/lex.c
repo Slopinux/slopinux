@@ -120,6 +120,9 @@ struct ident *pp_intern(struct pp *pp, const char *name, size_t len)
     id->len = len;
     id->serial = pp->next_serial++;
     id->macro = NULL;
+    id->keyword = 0;
+    id->ord = NULL;
+    id->tag = NULL;
     id->hash_next = pp->idtab[slot];
     pp->idtab[slot] = id;
     pp->idcount++;

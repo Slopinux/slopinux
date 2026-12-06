@@ -32,6 +32,7 @@
 #define PP_MAX_EXPR_DEPTH    256u
 #define PP_MAX_EXPANSIONS    4000000ul
 #define PP_MAX_ERRORS        20
+#define PP_MAX_UNSUPPORTED   200
 
 enum tok_kind {
     TK_EOF,         /* end of the translation unit */
@@ -67,6 +68,7 @@ enum punct {
 struct ident;
 struct hideset;
 struct macro;
+struct binding;
 
 struct tok {
     struct tok *next;
@@ -88,6 +90,10 @@ struct ident {
     size_t len;
     unsigned serial;       /* creation order; orders hide sets */
     struct macro *macro;   /* current definition or NULL */
+    /* Used by the parser (cc.h) after preprocessing: */
+    unsigned keyword;      /* enum keyword */
+    struct binding *ord;   /* innermost binding as an ordinary identifier */
+    struct binding *tag;   /* innermost binding as a tag */
 };
 
 struct hideset {
@@ -176,6 +182,7 @@ struct pp {
     FILE *diag;            /* diagnostics go here; NULL discards them */
     int errors;
     int fatal;
+    int unsupported;       /* "not supported yet" diagnostics (not in PP_MAX_ERRORS) */
 
     struct ident **idtab;
     size_t idcap;
@@ -210,6 +217,7 @@ void pp_error_tok(struct pp *pp, const struct tok *t, const char *fmt, ...);
 void pp_fatal_tok(struct pp *pp, const struct tok *t, const char *fmt, ...);
 void pp_error_here(struct pp *pp, const char *fmt, ...);
 void pp_fatal_here(struct pp *pp, const char *fmt, ...);
+void pp_unsupported_tok(struct pp *pp, const struct tok *t, const char *fmt, ...);
 void *pp_alloc(struct pp *pp, size_t size);
 char *pp_strndup(struct pp *pp, const char *s, size_t len);
 struct tok *pp_new_tok(struct pp *pp, const struct tok *from);
