@@ -11,6 +11,7 @@ import subprocess
 def test(c):
     run, value, package, invoke = c["run"], c["value"], c["package"], c["invoke"]
     key, state, env, fault = c["key"], c["state"], c["env"], c["fault"]
+    profile = c["profile"]
     snapshot, scratch = c["snapshot"], c["scratch"]
 
     def reset():
@@ -45,7 +46,7 @@ def test(c):
     def human(*args, status=0):
         return invoke(list(args), status=status).stdout.decode()
 
-    aliases = state / "current/aliases"
+    aliases = profile / "current/aliases"
     reset()
     x110 = package("xyz", "1.1.0")
     x123 = package("xyz", "1.2.3")
@@ -68,7 +69,7 @@ def test(c):
     # use with a series resolves by the alias rules; the active tree follows it.
     value("use", "xyz@1.2")
     assert current() == "1.2.3"
-    tree_link = state / "current/tree/bin/xyz"
+    tree_link = profile / "current/tree/bin/xyz"
     assert digest(x123) in os.readlink(tree_link)
     rows = value("list", "xyz")
     assert [(r["version"], r["default"], r["pinned"]) for r in rows] == [
@@ -92,8 +93,8 @@ def test(c):
     for alias in ["xyz@1", "xyz@2", "xyz", "xyz@1.1.0"]:
         result = subprocess.run([aliases / alias / "bin/xyz"], capture_output=True, timeout=10)
         assert result.returncode == 0 and b"Slopinux" in result.stdout, alias
-    assert value("files", "xyz@2") == [f"{state}/current/aliases/xyz@2.0.0/bin", f"{state}/current/aliases/xyz@2.0.0/bin/xyz"]
-    assert value("files", "xyz")[-1] == f"{state}/current/tree/bin/xyz"
+    assert value("files", "xyz@2") == [f"{profile}/current/aliases/xyz@2.0.0/bin", f"{profile}/current/aliases/xyz@2.0.0/bin/xyz"]
+    assert value("files", "xyz")[-1] == f"{profile}/current/tree/bin/xyz"
     info = value("info", "xyz@1.1")
     assert info["version"] == "1.1.0" and not info["default"] and not info["pinned"]
     for spec in ["xyz", "xyz@1.1.0", "xyz@2"]:
@@ -105,14 +106,14 @@ def test(c):
     def at_odd(*args):
         return invoke([*args, "--root", odd], add_root=False).stdout.decode()
     shown = json.loads(at_odd("versions", "xyz", "--json"))
-    assert all(a["path"] == f"{state}/current/aliases/{a['alias']}" for a in shown["aliases"]), shown
+    assert all(a["path"] == f"{profile}/current/aliases/{a['alias']}" for a in shown["aliases"]), shown
     stored = [line.split(" -> ") for line in at_odd("versions", "xyz").splitlines() if " -> /" in line]
     assert len(stored) == 3 and all(os.readlink(aliases / a) == t for a, t in stored), stored
-    assert json.loads(at_odd("current", "xyz", "--json"))["path"] == f"{state}/current/aliases/xyz"
+    assert json.loads(at_odd("current", "xyz", "--json"))["path"] == f"{profile}/current/aliases/xyz"
     assert json.loads(at_odd("files", "xyz@2", "--json")) == value("files", "xyz@2")
     assert json.loads(at_odd("files", "xyz", "--json")) == value("files", "xyz")
-    assert json.loads(at_odd("use", "xyz@1.2.3", "--json"))["path"] == f"{state}/current/tree"
-    for path in [f"{state}/current/tree/bin/xyz", f"{odd}current/tree/bin/xyz"]:
+    assert json.loads(at_odd("use", "xyz@1.2.3", "--json"))["path"] == f"{profile}/current/tree"
+    for path in [f"{profile}/current/tree/bin/xyz", f"{odd}profiles/default/current/tree/bin/xyz"]:
         assert json.loads(at_odd("owns", path, "--json")) == ["xyz"], path
     plan = value("use", "xyz@2", "--dry-run")
     assert plan["dry_run"] and plan["plan"] == [{"action": "default", "name": "xyz", "from": "1.2.3", "to": "2.0.0"}]
@@ -152,7 +153,7 @@ def test(c):
     assert not value("versions", "xyz")["pinned"]
     value("pin", "xyz@1.2.3")
     assert value("current", "xyz") == {"name": "xyz", "version": "1.2.3", "pinned": True,
-                                       "path": f"{state}/current/aliases/xyz"}
+                                       "path": f"{profile}/current/aliases/xyz"}
     assert human("current", "xyz").strip() == "xyz@1.2.3 (pinned)"
     refused("use", "xyz@2", code="pinned")
     refused("pin", "xyz@2", code="pinned")
@@ -281,11 +282,13 @@ def test(c):
     run("check", status=1)
     run("verify", "xyz", status=1)
     restore()
-    aliases.chmod(0o755)
+    # Any mode other than the scope's (0700 user, 0755 system as uid 0) is tampering.
+    tampered = 0o700 if c["ROOT"] else 0o755
+    aliases.chmod(tampered)
     run("check", status=1)
     run("use", "xyz@1.1.0", status=1)
     run("remove", "tool", status=1)
-    assert aliases.stat().st_mode & 0o777 == 0o755 and current() == "2.0.0"
+    assert aliases.stat().st_mode & 0o777 == tampered and current() == "2.0.0"
     restore()
     assert value("check")["ok"]
 
@@ -340,7 +343,7 @@ def test(c):
     assert value("deps", "app-two") == ["lib@2.0.0"] and value("check")["ok"]
 
     # Old database formats give one explicit error and are never rewritten.
-    db_path = state / os.readlink(state / "current") / "database.json"
+    db_path = profile / os.readlink(profile / "current") / "database.json"
     old = json.loads(db_path.read_text())
     old["format"] = 2
     del old["selections"]

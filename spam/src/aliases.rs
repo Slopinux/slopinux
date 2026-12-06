@@ -51,9 +51,9 @@ pub fn check_entry(dir: &Fd, alias: &str, link: &str) -> Result<()> {
 
 /// The directory must hold exactly the expected entries: a missing, modified or
 /// unmanaged entry is reported like a dirty active tree.
-pub fn audit(dir: &Fd, db: &Database, state: &str) -> Result<()> {
+pub fn audit(dir: &Fd, db: &Database, state: &str, policy: fs::Policy) -> Result<()> {
     let st = dir.stat()?;
-    if st.st_uid != fs::uid() || st.st_mode & 0o7777 != 0o700 {
+    if st.st_uid != fs::uid() || st.st_mode & 0o7777 != policy.dir_mode() {
         return Err(Error::Dirty("aliases".to_string()));
     }
     let expected = expected(db, state)?;

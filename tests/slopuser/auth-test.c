@@ -161,6 +161,49 @@ static void test_line_reader(void)
     }
 }
 
+/* D-093 decision 11: the login PATH puts ~/.local/bin first, then the system SPAM
+ * profile, then /bin. */
+static void test_login_path(void)
+{
+    static const char *system_part =
+        "/var/lib/spam/profiles/default/current/tree/bin:/bin";
+    static const struct {
+        const char *home;
+        const char *expected;
+    } cases[] = {
+        {"/home/alice", "/home/alice/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin"},
+        {"/home/alice/", "/home/alice/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin"},
+        {"/home/alice//", "/home/alice/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin"},
+        {"/", "/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin"},
+        {"/root", "/root/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin"},
+    };
+    static const char *unusable[] = {"", "home/alice", "/home/a:b", "/home/a\nb",
+                                     "/home/a\x7f", ".", NULL};
+    char path[4300];
+    char tiny[16];
+    char long_home[4096];
+    size_t i;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++)
+        check(auth_login_path(cases[i].home, path, sizeof path) == 0 &&
+                  strcmp(path, cases[i].expected) == 0,
+              "login PATH: ~/.local/bin, then the system profile, then /bin");
+    for (i = 0; i < sizeof unusable / sizeof unusable[0]; i++)
+        check(auth_login_path(unusable[i], path, sizeof path) == 0 &&
+                  strcmp(path, system_part) == 0,
+              "login PATH: an unusable home adds no user entry");
+    errno = 0;
+    check(auth_login_path("/home/alice", tiny, sizeof tiny) == -1 &&
+              errno == E2BIG && tiny[0] == '\0',
+          "login PATH: a short buffer fails with E2BIG and an empty string");
+    memset(long_home, 'a', sizeof long_home - 1);
+    long_home[0] = '/';
+    long_home[sizeof long_home - 1] = '\0';
+    check(auth_login_path(long_home, path, sizeof path) == 0 &&
+              strlen(path) == 4095 + strlen("/.local/bin:") + strlen(system_part),
+          "login PATH: the longest home still fits login's buffer");
+}
+
 /* Write `text` into a new pipe and close its write end, so reading fds[0] returns
  * `text` and then end of file. 0, or -1 with both ends closed. */
 static int feed(int fds[2], const char *text)
@@ -286,6 +329,7 @@ int main(int argc, char **argv)
     test_locked();
     test_roundtrip();
     test_line_reader();
+    test_login_path();
     test_wipes();
     if (failures != 0) {
         (void)fprintf(stderr, "slopuser-auth-test: FAIL (%d of %d checks)\n",

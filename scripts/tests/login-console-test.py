@@ -253,6 +253,11 @@ def run(make):
         check("login sets HOME/USER/LOGNAME/SHELL/TERM/PWD",
               console.wait_for(b"/home/alice|alice|alice|/bin/slopsh|linux|"
                                b"/home/alice\r\n"))
+        # D-093 decision 11: ~/.local/bin, then the system SPAM profile, then /bin.
+        console.type(b"printf '%s\\n' \"$PATH\"\n")
+        check("login sets PATH to ~/.local/bin, the system SPAM profile and /bin",
+              console.wait_for(b"/home/alice/.local/bin:"
+                               b"/var/lib/spam/profiles/default/current/tree/bin:/bin\r\n"))
         console.type(b"id\n")
         check("id resolves alice through /etc/passwd",
               console.wait_for(b"uid=1000(alice) gid=1000(alice)"))

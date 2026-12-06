@@ -4,9 +4,10 @@
 //! that one record.
 use crate::{
     database::{self, Database, Reason, Record},
-    fs::{self, Error, Result},
+    fs::{self, Error, Policy, Result},
     package,
     resolver::{self, Package},
+    scope::Target,
     store::{Access, Hook, Store},
     versions::{self, Spec},
 };
@@ -33,7 +34,7 @@ pub struct Prepared {
     candidates: Vec<Candidate>,
     selected: Vec<usize>,
 }
-fn installable(p: &package::VerifiedPackage) -> Result<()> {
+fn installable(p: &package::VerifiedPackage, policy: Policy) -> Result<()> {
     let meta =
         crate::toml::parse(p.metadata().as_bytes()).map_err(|_| Error::Invalid("metadata"))?;
     let arches = meta
@@ -48,25 +49,48 @@ fn installable(p: &package::VerifiedPackage) -> Result<()> {
         return Err(Error::Invalid("package architecture is not x86_64 or any"));
     }
     for e in p.entries() {
-        match &e.content {
-            package::Content::File(_) if e.mode & 0o400 == 0 => {
-                return Err(Error::Invalid(
-                    "user-profile files must be owner-readable for verification",
-                ))
-            }
-            package::Content::Directory if e.mode & 0o500 != 0o500 => {
-                return Err(Error::Invalid(
-                    "user-profile directories must be owner-readable and searchable",
-                ))
-            }
-            _ => {}
-        }
+        permitted(&e.content, e.mode, policy)?;
     }
     Ok(())
 }
+/// The permission subset a scope installs (D-097, D-093 decision 10). A user
+/// profile needs owner-readable files and owner-readable/searchable
+/// directories. The system scope needs every file readable and every directory
+/// readable and searchable by all users, and nothing writable by group or
+/// others (system files are on every user's PATH).
+pub fn permitted(content: &package::Content, mode: u32, policy: Policy) -> Result<()> {
+    let (file, directory) = match policy {
+        Policy::Private => (0o400, 0o500),
+        Policy::Shared => (0o444, 0o555),
+    };
+    match content {
+        package::Content::File(_) if mode & file != file => Err(Error::Invalid(match policy {
+            Policy::Private => "user-profile files must be owner-readable for verification",
+            Policy::Shared => "system-scope files must be readable by every user",
+        })),
+        package::Content::Directory if mode & directory != directory => {
+            Err(Error::Invalid(match policy {
+                Policy::Private => {
+                    "user-profile directories must be owner-readable and searchable"
+                }
+                Policy::Shared => {
+                    "system-scope directories must be readable and searchable by every user"
+                }
+            }))
+        }
+        package::Content::File(_) | package::Content::Directory
+            if policy == Policy::Shared && mode & 0o022 != 0 =>
+        {
+            Err(Error::Invalid(
+                "system-scope files and directories must not be writable by group or others",
+            ))
+        }
+        _ => Ok(()),
+    }
+}
 impl Prepared {
     pub fn prepare(
-        state: &str,
+        target: &Target,
         request: &Request,
         paths: &[String],
         key: Option<&[u8; 32]>,
@@ -96,7 +120,7 @@ impl Prepared {
                 return Err(Error::Invalid("local candidate archives exceed 128 MiB"));
             }
             let verified = package::verify(&raw, key)?;
-            installable(&verified)?;
+            installable(&verified, target.policy())?;
             let mut record = Record::from_package(
                 &verified,
                 &database::hex(&package::sha256(&raw)),
@@ -130,7 +154,7 @@ impl Prepared {
         } else {
             Access::Write
         };
-        let store = Store::open(state, access)?;
+        let store = Store::open(target, access)?;
         let mut installed = Vec::new();
         if let Some(s) = &store {
             s.audit()?;

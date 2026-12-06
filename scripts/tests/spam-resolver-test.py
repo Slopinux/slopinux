@@ -7,6 +7,7 @@ import shutil
 def test(c):
     run, value, package = c["run"], c["value"], c["package"]
     key, state, env, fault = c["key"], c["state"], c["env"], c["fault"]
+    profile = c["profile"]
 
     def reset():
         if state.exists():
@@ -22,10 +23,10 @@ def test(c):
         return {p["name"] for p in value("list")}
 
     def refused(*args, status=1):
-        pointer = os.readlink(state / "current") if (state / "current").is_symlink() else None
+        pointer = os.readlink(profile / "current") if (profile / "current").is_symlink() else None
         result = run(*args, status=status)
         assert json.loads(result.stderr)["error"]["code"] in {"dependency", "package", "conflict", "usage"}
-        assert (os.readlink(state / "current") if (state / "current").is_symlink() else None) == pointer
+        assert (os.readlink(profile / "current") if (profile / "current").is_symlink() else None) == pointer
         assert value("check")["ok"]
 
     reset()
@@ -38,14 +39,14 @@ def test(c):
     refused("install", missing, "--key", key)
     # The original core suite installed alpha in a separate default HOME root.
     # This profile must not borrow it or change its explicit reason.
-    default_alpha = c["home"] / ".local/share/spam/current/tree/bin/alpha"
-    assert default_alpha.exists()
+    default_alpha = c["home"] / ".local/share/spam/profiles/default/current/tree/bin/alpha"
+    assert default_alpha.exists() != c["ROOT"]  # as uid 0 the HOME install was skipped
     cross = package("cross-profile", dependency="alpha")
     refused("install", cross, "--key", key)
-    assert default_alpha.exists()
+    assert default_alpha.exists() != c["ROOT"]
     plan = value("install", app, "--with", lib, "--with", leaf, "--key", key, "--dry-run")
     assert {p["name"] for p in plan["plan"]} == {"app", "lib", "leaf"}
-    assert not (state / "current").exists()
+    assert not (profile / "current").exists()
     install(app, lib, leaf)
     assert names() == {"app", "lib", "leaf"}
     assert value("info", "app")["reason"] == "explicit"
@@ -149,7 +150,7 @@ def test(c):
     # Stage 8 #7 (D-090) dropped the development formats 1 and 2: they are
     # refused with one explicit error and never rewritten (formerly: v1 read).
     install(leaf)
-    db_path = state / os.readlink(state / "current") / "database.json"
+    db_path = profile / os.readlink(profile / "current") / "database.json"
     legacy = json.loads(db_path.read_text())
     legacy["format"] = 1
     del legacy["selections"]
@@ -164,7 +165,7 @@ def test(c):
     install(leaf)
 
     # Dirty/unmanaged state is still refused before dependency installation.
-    unmanaged = state / "current/tree/unmanaged"
+    unmanaged = profile / "current/tree/unmanaged"
     unmanaged.write_text("keep me")
     run("install", app, "--with", lib, "--with", leaf, "--key", key, status=1)
     assert unmanaged.read_text() == "keep me"

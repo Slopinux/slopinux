@@ -16,14 +16,15 @@ decision that the owners accepted. Change the specification only on the owners' 
 
 ## Implementation notes
 
-**State:** work items #1–#7 are implemented: Rust/crypto foundations, parsers,
+**State:** work items #1–#8 are implemented: Rust/crypto foundations, parsers,
 signed `.slpkg` packages, the local CLI with atomic generations, dependency
-resolution/graph queries/autoremove (D-089), and several installed versions with
-automatic aliases, `use`/`current`/`versions` and pinning (D-090). The current
-scope is the default user profile with signed local candidates; named/system
-profiles and repositories remain #8–#10. See STATUS.md for validation evidence;
-it predates the merge of `main` (2026-12-06), which brings `run-tests` to 22 QEMU
-suites, and CI verifies the merged tree.
+resolution/graph queries/autoremove (D-089), several installed versions with
+automatic aliases, `use`/`current`/`versions` and pinning (D-090), and user and
+system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
+Candidates are signed local archives; repositories remain #9–#10. See STATUS.md
+for validation evidence;
+the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
+verifies the merged tree.
 
 ### Fixed by decisions
 
@@ -122,32 +123,38 @@ revocation and rotation are future work item #9.
 
 The default state is `$HOME/.local/share/spam`; `--root /absolute/private/state`
 selects another independent state directory. Normal commands support `--user`,
-`--profile default`, `--json`, `--verbose`, and `--yes` (commands are noninteractive).
+`--system`, `--profile NAME`, `--json`, `--verbose`, and `--yes` (commands are
+noninteractive); scopes and profiles are described in "Scopes and profiles" below.
 `--dry-run` previews mutations without creating state or publishing a generation.
-Other profiles/system scope are not implemented yet; they are refused explicitly.
 State paths must be absolute UTF-8 without `.`/`..` components. State/managed
 folders must belong to the caller and have no group/other permission bits.
 Ancestors must belong to root or the caller and not allow group/other writes,
 except root-owned sticky directories. The owner is responsible for same-uid
 concurrent changes. `HOME` is required unless an explicit root is supplied.
 
-The initial layout is:
+The layout of #5–#7 had `current` and `generations/` directly in `STATE`. Since #8
+(D-093) they belong to a profile, and that older layout is refused (see "Scopes and
+profiles"); `STATE/current/...` below and in the #6/#7 sections means
+`STATE/profiles/NAME/current/...`:
 
 ```text
 STATE/
 ├── .lock
-├── current -> generations/g-<32 hex digits>
-├── store/<archive SHA-256>/
+├── store/<archive SHA-256>/          shared by the scope's profiles
 │   ├── package.slpkg
 │   └── root/                     extracted package contents
-└── generations/g-<32 hex digits>/
-    ├── database.json
-    └── tree/                     merged directories and file/symlink entries
+└── profiles/NAME/
+    ├── current -> generations/g-<32 hex digits>
+    └── generations/g-<32 hex digits>/
+        ├── database.json
+        ├── tree/                 merged directories and file/symlink entries
+        └── aliases/              (#7)
 ```
 
-Run installed programs through `STATE/current/tree/bin/PROGRAM` (or its packaged
-relative location). Install/remove print the active tree root. Stable ~/.local/bin
-integration and named/system profiles arrive with #8; core does not alter them.
+Run installed programs through `~/.local/bin/PROGRAM` (user scope, default
+profile), the login `PATH` (system scope), or
+`STATE/profiles/NAME/current/tree/bin/PROGRAM`. Install/remove print the active
+tree root.
 Regular active file links refer to the matching package-store path. Directories
 can be shared only when their permissions agree; other file conflicts are refused.
 Package symlinks keep their original relative targets, and the complete merged
@@ -375,9 +382,137 @@ drops an older dependency version once a newer one serves the same requirement.
 A package may conflict with other versions of its own name (`conflicts =
 ['xyz@<2.0.0']`); such versions are never selected together.
 
-**Limits.** 256 installed versions in total, 4,096 manifest entries across them.
-Generic versions have no series aliases. Repository versions in `versions`,
-named/system profiles and `~/.local/bin` integration are later items (#8, #9).
+**Limits.** 256 installed versions in total, 4,096 manifest entries across them,
+per profile. Generic versions have no series aliases. Repository versions in
+`versions` are a later item (#9). Since #8 every path above is per profile:
+`STATE/profiles/NAME/current/aliases/` (D-093).
+
+### Scopes and profiles (Stage 8 #8, D-093)
+
+The owner's answers of 2026-12-06 are recorded in D-093. Examples:
+
+```sh
+spam install ./tool.slpkg --key ./publisher.pub         # ordinary user: user scope
+~/.local/bin/tool                                        # linked by spam
+spam install --system ./tool.slpkg --key ./publisher.pub # as root (root's default)
+spam profile create work
+spam install ./tool-1.slpkg --key ./publisher.pub --profile work
+spam list --profile work
+spam profile list
+spam profile remove work --yes
+```
+
+**Scopes.** An ordinary user without a flag uses the **user scope**,
+`$HOME/.local/share/spam` (private: 0700 directories, 0600 files, owned by the
+user, D-097/D-088 rules). Root without a flag uses the **system scope**,
+`/var/lib/spam` (root-owned, directories exactly 0755, files 0644, `.lock` 0600;
+missing ancestors are created 0755 and every component of `/var/lib/spam` must be
+searchable by everyone; an explicit `--root` is exempt). `--user` and `--system` select explicitly; both together are a usage
+error (exit 2). `--system` as an ordinary user is error `permission` (exit 1) for
+every command; `--user` as root is refused too until the owner decides what it
+means (D-093 question J). `spam` is never setuid and never escalates. Scopes are
+independent: a requirement is satisfied only inside the selected profile, never
+by another scope or profile, and nothing modifies another profile.
+`--root DIR` selects an independent state directory with the same layout under
+the selected scope's permission rules; it never links into `~/.local/bin`.
+
+**Layout** (both scopes):
+
+```text
+STATE/
+├── .lock                            one lock for the whole scope
+├── store/<archive SHA-256>/         shared by all profiles of the scope
+└── profiles/
+    ├── default/                     always exists (created on first install)
+    │   ├── current -> generations/g-HEX
+    │   ├── generations/g-HEX/{database.json,tree/,aliases/}
+    │   └── links.json               user scope only: ~/.local/bin record
+    ├── NAME/                        spam profile create NAME
+    ├── .create-HEX/                 an interrupted profile create (ignored)
+    └── .removed-NAME-HEX/           a removed profile, retained until cleanup (#12)
+```
+
+A state directory with `current`, `current.next` or `generations` at its top is
+the pre-profile layout of #5–#7: every command refuses it with error code
+`unsupported-layout` (exit 1) and the message "unsupported state layout: …
+neither reads nor migrates it (move the state directory away and reinstall)".
+Nothing is created or changed.
+
+**Profiles.** Each profile has its own database, default versions, pins,
+per-record reasons, dependency graph, `tree/` and `aliases/`; one store object
+serves every profile that installed that archive. Store objects are never
+modified after publication and are reused by digest after an audit. Every command
+takes `--profile NAME` (default `default`). Names are 1–64 ASCII letters, digits,
+`.`, `_`, `-`, starting with a letter or digit; an invalid name is a usage error.
+A named profile must be created first (otherwise `not-found`, nothing created).
+
+- `profile list` (no `--profile`): every profile with `name`, `packages`,
+  `active` (true only for `default`) and `path` (its `current/tree`).
+- `profile create NAME [--dry-run]`: stages `profiles/.create-HEX/` with
+  `generations/` and renames it to `NAME` (one commit point); `default` or an
+  existing name is error `exists`.
+- `profile remove NAME [--yes] [--dry-run]`: refuses `default` (`invalid`),
+  audits the profile like every mutation (`modified` when dirty), needs `--yes`
+  while it has packages (`confirm`), and renames it to
+  `profiles/.removed-NAME-HEX/` (one commit point). No data is deleted.
+- Output: `ok`, `changed`, `dry_run`, `would_change`, `plan`
+  (`create-profile`/`remove-profile` with `name` and `packages`), `path`,
+  `profile`, `scope`. Transaction output of other mutations also has `profile`
+  and `scope`; the active path is `STATE/profiles/NAME/current/tree`.
+
+`default` is always the active profile; there is no command to switch it. Only
+`default` is integrated: in the user scope through `~/.local/bin`, in the system
+scope through `PATH`. `spam env` (#12) will build on named profiles.
+
+**Executables.** User scope, default profile, default state only: for every
+non-directory entry directly in the merged tree's `bin/`, SPAM keeps
+`~/.local/bin/NAME -> STATE/profiles/default/current/tree/bin/NAME`. The link
+text goes through `current`, so a generation switch changes what it runs without
+relinking; only added and removed names are linked or unlinked (`link`/`unlink`
+plan actions with `name` and `path`). SPAM records the names it created in
+`profiles/default/links.json` (`{"directory", "format": 1, "links": [sorted]}`,
+at most 4,096 names, 1 MiB) and never touches another entry:
+
+- a name SPAM wants that is taken by anything it did not record (a file, a
+  directory, another link, even an identical link it did not create) refuses the
+  operation with `conflict`, before anything is staged or written;
+- a recorded link that was changed or replaced is `modified`: mutations and
+  `check` refuse until the user moves it away, and SPAM never deletes it;
+- `~/.local/bin` is created 0700 when missing; it must belong to the user and
+  not be group/other writable (its ancestors follow the state-path rules).
+
+The links are a second, non-atomic step after the pointer rename. The record is
+written ahead: before the rename it holds old ∪ new names (checkpoint
+`links-intent`); after it SPAM removes stale links (`links-removed`), adds new
+ones (`links-added`) and records exactly the new names (`links-recorded`). An
+interruption therefore leaves the old or new generation with every SPAM-created
+link recorded; a failure after the rename is error `links-incomplete` (exit 1).
+`spam check` (which now locks the state for writing) and the next mutation repair
+the links from the record; `check` lists what it repaired (`repaired`: `add NAME`
+or `remove NAME`; human output adds a line).
+
+System scope: the system `default` profile's `current/tree/bin` is on every login
+session's `PATH` (`login`: `$HOME/.local/bin`, then
+`/var/lib/spam/profiles/default/current/tree/bin`, then `/bin`), so it switches
+atomically with the generation. Services started by slopinit keep `PATH=/bin`.
+
+**Permissions.** User scope: D-097 (owner-readable files, owner-readable and
+searchable directories). System scope (decision 10): files readable by everyone
+(0444), directories readable and searchable by everyone (0555), and no group- or
+other-writable entry, checked at install time before staging. An extracted
+system store root is set to 0755.
+
+**Locking.** One nonblocking scope-wide lock: while any `spam` holds it, every
+other command on any profile of that scope gets `busy`. Two profiles are never
+changed concurrently, so the shared store needs no separate lock.
+
+**Checkpoints.** Generation publishing is unchanged (15 for an install that
+stages one object, 10 for remove/reason changes); the default user profile adds
+`links-intent` before `pointer-created` and `links-removed`, `links-added`,
+`links-recorded` after `commit-synced` (19 and 14). `profile create`: `locked`,
+`profile-staged`, `profile-prepared`, `before-commit`, `committed`,
+`commit-synced` (6); `profile remove`: `locked`, `before-commit`, `committed`,
+`commit-synced` (4).
 
 ### Development workflow
 
