@@ -64,7 +64,7 @@ pub enum ParseError {
     SpaceBeforeColon,
     /// A control character in a field value.
     BadFieldValue,
-    /// `Content-Length` that is not 1-19 decimal digits.
+    /// `Content-Length` that is not decimal digits or does not fit in 64 bits.
     BadContentLength,
     /// More than one `Content-Length` field (even with equal values).
     DuplicateContentLength,
@@ -74,7 +74,7 @@ pub enum ParseError {
     UnsupportedTransferCoding,
     /// `Transfer-Encoding` in an HTTP/1.0 response.
     TransferEncodingInHttp10,
-    /// A chunk size that is not 1-16 hexadecimal digits.
+    /// A chunk size that is not hexadecimal digits or does not fit in 64 bits.
     BadChunkSize,
     /// A chunk-size line longer than [`MAX_CHUNK_LINE`].
     ChunkLineTooLong,
@@ -249,9 +249,10 @@ fn trim_ows(mut v: &[u8]) -> &[u8] {
     v
 }
 
-/// 1 to 19 decimal digits (always fits in a u64).
+/// One or more decimal digits whose value fits in a u64; leading zeros are allowed
+/// (RFC 9110 `1*DIGIT`). The input is bounded by the head size.
 pub fn parse_decimal(text: &[u8]) -> Option<u64> {
-    if text.is_empty() || text.len() > 19 {
+    if text.is_empty() {
         return None;
     }
     let mut value: u64 = 0;
@@ -369,7 +370,11 @@ fn framing(status: u16, minor: u8, fields: &[(String, Vec<u8>)]) -> Result<Frami
         for value in &codings {
             for element in value.split(|&b| b == b',') {
                 let element = trim_ows(element);
-                if element.is_empty() || !element.eq_ignore_ascii_case(b"chunked") {
+                // Empty list elements are allowed and ignored (RFC 9110 §5.6.1.2).
+                if element.is_empty() {
+                    continue;
+                }
+                if !element.eq_ignore_ascii_case(b"chunked") {
                     return Err(ParseError::UnsupportedTransferCoding);
                 }
                 chunked += 1;
@@ -391,8 +396,9 @@ fn framing(status: u16, minor: u8, fields: &[(String, Vec<u8>)]) -> Result<Frami
 
 /// A chunk-size line without CRLF: the size, after checking the extensions.
 fn parse_chunk_line(line: &[u8]) -> Result<u64, ParseError> {
+    // chunk-size = 1*HEXDIG: leading zeros are allowed; the value must fit in 64 bits.
     let digits = line.iter().take_while(|b| b.is_ascii_hexdigit()).count();
-    if digits == 0 || digits > 16 {
+    if digits == 0 {
         return Err(ParseError::BadChunkSize);
     }
     let mut size: u64 = 0;
@@ -402,6 +408,9 @@ fn parse_chunk_line(line: &[u8]) -> Result<u64, ParseError> {
             b'a'..=b'f' => b - b'a' + 10,
             _ => b - b'A' + 10,
         };
+        if size >> 60 != 0 {
+            return Err(ParseError::BadChunkSize);
+        }
         size = (size << 4) | u64::from(nibble);
     }
     // chunk-ext = *( BWS ";" BWS name [ BWS "=" BWS ( token / quoted-string ) ] )

@@ -33,7 +33,7 @@ pub enum UrlError {
     Userinfo,
     /// The host is empty, too long or not a valid name or address.
     BadHost,
-    /// The port is empty, not decimal, 0 or above 65535.
+    /// The port is not decimal, 0 or above 65535.
     BadPort,
     /// A character not allowed in a path, query or fragment, or a bad `%` escape.
     BadCharacter,
@@ -180,8 +180,12 @@ fn check_ipv6(inner: &str) -> Result<String, UrlError> {
     }
 }
 
+/// The port after ':'; empty means the default 80 (RFC 3986 §3.2.3).
 fn parse_port(text: &str) -> Result<u16, UrlError> {
-    if text.is_empty() || text.len() > 5 || !text.bytes().all(|b| b.is_ascii_digit()) {
+    if text.is_empty() {
+        return Ok(80);
+    }
+    if text.len() > 5 || !text.bytes().all(|b| b.is_ascii_digit()) {
         return Err(UrlError::BadPort);
     }
     match text.parse::<u32>() {

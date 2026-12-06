@@ -40,6 +40,9 @@ fn url_cases(c: &mut Checks) {
         ("http://h:65535/", "http://h:65535/", "h", 65535, "/"),
         ("http://h/!$&'()*+,;=:@", "http://h/!$&'()*+,;=:@", "h", 80, "/!$&'()*+,;=:@"),
         ("http://a-b.c0.example/", "http://a-b.c0.example/", "a-b.c0.example", 80, "/"),
+        // An empty port means the default (RFC 3986 §3.2.3).
+        ("http://h:/x", "http://h/x", "h", 80, "/x"),
+        ("http://[::1]:/", "http://[::1]/", "::1", 80, "/"),
     ];
     for (text, normal, host, port, target) in good {
         match Url::parse(text) {
@@ -78,7 +81,6 @@ fn url_cases(c: &mut Checks) {
         ("http://[1]/", U::BadHost),
         ("http://h:0/", U::BadPort),
         ("http://h:65536/", U::BadPort),
-        ("http://h:/", U::BadPort),
         ("http://h:+80/", U::BadPort),
         ("http://h:123456/", U::BadPort),
         ("http://h:8a/", U::BadPort),
@@ -221,6 +223,11 @@ fn response_cases(c: &mut Checks) {
         ("later minor version", b"HTTP/1.7 200 OK\r\nContent-Length: 1\r\n\r\nx", false, 200, Framing::Length(1), b"x", 39),
         ("obs-text in values", b"HTTP/1.1 200 \xe9t\xe9\r\nX: \xff\tv\r\nContent-Length: 0\r\n\r\n", false, 200, Framing::Length(0), b"", 47),
         ("zero-length close body", b"HTTP/1.1 200 OK\r\n\r\n", true, 200, Framing::Close, b"", 19),
+        // RFC 9110 §5.6.1.2: empty list elements are ignored.
+        ("empty coding elements", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: ,chunked, ,\r\n\r\n1\r\nz\r\n0\r\n\r\n", false, 200, Framing::Chunked, b"z", 62),
+        // 1*DIGIT and 1*HEXDIG allow any number of leading zeros.
+        ("long zero-padded length", b"HTTP/1.1 200 OK\r\nContent-Length: 0000000000000000000000003\r\n\r\nabc", false, 200, Framing::Length(3), b"abc", 65),
+        ("long zero-padded chunk size", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n00000000000000000000002\r\nab\r\n0\r\n\r\n", false, 200, Framing::Chunked, b"ab", 81),
     ];
     for (what, input, eof, status, framing, body, consumed) in ok {
         match parse(c, what, input, *eof) {
@@ -349,6 +356,9 @@ fn malformed_cases(c: &mut Checks) {
         ("chunked twice", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, chunked\r\n\r\n", false, P::UnsupportedTransferCoding),
         ("chunked in two fields", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n", false, P::UnsupportedTransferCoding),
         ("empty coding", b"HTTP/1.1 200 OK\r\nTransfer-Encoding:\r\n\r\n", false, P::UnsupportedTransferCoding),
+        ("only empty coding elements", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: , ,\r\n\r\n", false, P::UnsupportedTransferCoding),
+        ("chunk size over 64 bits", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n00010000000000000000\r\n", false, P::BadChunkSize),
+        ("length over 64 bits", b"HTTP/1.1 200 OK\r\nContent-Length: 0018446744073709551616\r\n\r\n", false, P::BadContentLength),
         ("chunked in HTTP/1.0", b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", false, P::TransferEncodingInHttp10),
         ("chunk size not hex", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\ng\r\n", false, P::BadChunkSize),
         ("empty chunk size", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\r\n", false, P::BadChunkSize),
