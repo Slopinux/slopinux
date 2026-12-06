@@ -3889,3 +3889,89 @@ one and mark the old one `Superseded by D-NNN`.
   [rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html) and
   [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html); no implementation
   source from another userspace was copied.
+
+
+## D-098 — Internet access in the default development boot
+
+- **Date:** 2026-12-06
+- **Problem:** the owner wants `make run` to have internet access and ping
+  `www.kernel.org`; only the Stage 9 test images configured a network card.
+- **Choice:** build a separate `run-initramfs.cpio` with the existing Slopinux
+  slopnet, kernel-matched virtio modules and a small development overlay. Load the
+  driver and apply a static IPv4 configuration before starting the shell; QEMU
+  user networking provides NAT, gateway and DNS. No DHCP daemon is necessary for
+  QEMU's fixed development subnet. Keep the kernel-independent shell archive for
+  host archive checks and reproducibility. The network units report failure while
+  leaving the shell available to diagnose it.
+- **Alternatives:** attaching a card alone leaves the driver and configuration
+  missing; TAP/bridging requires host configuration and privileges; reusing the
+  network test image runs test services and shuts the VM down.
+- **Boundary:** no third-party userspace is added to the guest, no ports are
+  forwarded, and the runner does not change host configuration. Internet echo
+  depends on host ping socket permissions and remote ICMP policy. Ping takes a
+  hostname; TCP port 443 reachability does not imply HTTPS/TLS support.
+- **Validation:** fake-QEMU regression for both aliases; boot configuration and
+  gateway echo in the standard console suite; opt-in live kernel.org DNS, echo and
+  TCP test. Session results and environment limitations are in STATUS.md.
+
+
+## D-099 — Rust 1.96.0 is a minimum, with matching Clippy (amends D-065)
+
+- **Date:** 2026-12-06
+- **Problem:** the exact Rust 1.96.0 requirement rejects newer stable compilers,
+  including the owner's installed 1.99.1 despite its passing build and runtime tests.
+- **Owner decision:** accept Rust 1.96.0 or above.
+- **Choice:** `RUST_VERSION` is the minimum stable release. Compare major, minor
+  and patch numerically; reject older, malformed and prerelease version strings.
+  Check Clippy against the selected compiler's release series rather than the
+  minimum. Keep the target rlib checks and the complete ELF audit unchanged.
+- **CI:** continue installing 1.96.0 to exercise the minimum supported compiler;
+  builds on newer compilers must pass the same checks. Reproducibility means two
+  builds with the same toolchain, not identical output across compiler versions.
+- **Validation:** `rust-version-test` exercises the minimum, newer patch/minor and
+  three-digit minor versions, old/malformed/prerelease strings and mismatched
+  Clippy. See STATUS.md for this session's full host check result.
+
+- **Integration with current main:** Clippy 1.99 rejected constant
+  `chunks_exact(2)` calls in SPAM's hex decoder and gzip fixture decoder. Use
+  `as_chunks::<2>().0.iter()` in both, preserving the existing validation and
+  decoding behavior rather than suppressing the warnings. The ordinary Clippy
+  targets failed before these edits and pass after them (12 crates).
+
+
+## D-100 — Bind network images to the selected kernel and support built-in drivers
+
+- **Date:** 2026-12-06. **Trigger:** PR #113's requested review changes.
+- **Problem:** a kernel selected through `KERNEL` could be older than the staged
+  module list and so reuse a previous kernel's drivers. The packager also treated
+  built-in drivers as missing and omitted a modular virtio PCI transport.
+- **Choice:** before checking the module-list target, run a content-based selection
+  check. A host-only `kmods-net/selected-kernel` stamp records the resolved kernel
+  path, embedded release, selected module directory and requested drivers. Write
+  it only when these change. The stamp invalidates the load order and all network
+  archives on selection changes, including older-dated kernels and changed symlink
+  targets; unchanged selections keep archive mtimes unchanged. The kernel image
+  also remains a prerequisite for ordinary rebuilds at the same path/release.
+- **Drivers:** request both `virtio_pci` and `virtio_net`, with dependencies before
+  each driver. Skip built-ins identified by `modules.builtin`, including built-in
+  dependencies; a fully built-in setup may have no `modules.dep` and an empty load
+  order. Missing drivers still fail the build, and cycles remain errors. Remove
+  obsolete staged .ko files when switching to built-ins. Built-in semantics follow
+  the [kernel Kbuild documentation](https://www.kernel.org/doc/html/latest/kbuild/kbuild.html#modules-builtin).
+- **Boundary:** the stamp contains host paths but is not copied into an image.
+  Only the selected Linux kernel's modules enter the guest; no host module loader,
+  host configuration change or additional runtime dependency is introduced.
+- **Validation:** `kernel-module-test` drives the real run-image recipe with
+  synthetic bzImages and module metadata, extracts the archive and compares its
+  payloads. Fixtures are never loaded or booted. Session evidence is in STATUS.md.
+
+- **Re-review follow-up (2026-12-06):** the reviewer approved the three fixes but
+  reproduced stale archives after replacing a module within the same release.
+  The host selection stamp now also records SHA-256 fingerprints of every selected
+  module source (the compressed source when applicable), `modules.dep` and
+  `modules.builtin`. The graph is resolved before fingerprinting so transitive
+  dependencies are included. Content changes refresh staging and all dependent
+  images even when input timestamps are preserved; unchanged content leaves the
+  stamp and archives untouched. Python's existing build-only hashlib does the
+  fingerprinting; no hashing library or cache data enters the guest. Tests replace
+  direct/transitive modules and both metadata files at their old timestamps.

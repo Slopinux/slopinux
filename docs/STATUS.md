@@ -526,6 +526,129 @@ then logs in as root and returns the boot-1 record with `sloplog -u stage6boot` 
 service record with `sloplog -u userdemo`. Both boots power off cleanly with no kernel
 panic. The test-only `stage6-journal-record` writer is audited and in `repro-check`.
 
+**Default development networking (2026-12-06, D-098):** `make run` and
+`make run-slopsh` now boot `run-initramfs.cpio` with slopnet, the selected kernel's
+virtio modules, and a static IPv4 address, gateway and DNS proxy on QEMU user NAT.
+The network is applied before the interactive shell. No host configuration or
+inbound port forwarding is added. The plain shell archive remains available for
+kernel-independent host checks. On native x86_64 with kernel
+`7.3.7-zen1-1-zen`, the live console suite
+`make run-test-slopsh RUN_INTERNET_TEST=1` passed all 55 checks under KVM:
+`www.kernel.org` resolved to `146.75.117.55`, ICMP received 3/3 replies, and TCP
+port 443 connected (no TLS test). Report:
+`build/reports/slopsh-console-20261206T211232Z-170183.txt`.
+The standard console suite passed all 52 checks under TCG (16.58 s), including
+boot network configuration and gateway echo. The fake-QEMU `run-network-test`
+passed for both aliases (it failed before the wiring change), and
+`console-image-test` passed all 4 cases. External DNS was blocked in the tool
+sandbox; the live test above was run outside it.
+
+Validation on this tree outside the tool sandbox: `make run-tests` exited 0,
+all 21 QEMU suites PASS under KVM, including the default network console,
+static/DHCP networking and all UBSan images
+(`build/make-run-tests-network-unrestricted.log`). `make check` was attempted
+and `make -k -j4 check` completed all its prerequisites: every test target PASS,
+including the ELF audits (51 self-test cases), 189 C sources and 6 Rust crates
+in static analysis, and byte-identical reproducibility builds. The aggregate
+check remains FAIL solely because `check-env` requires Rust 1.96.0 and this
+host has Rust 1.99.1; no version check was weakened and no toolchain installed
+(`build/make-check-network-unrestricted.log`). Initial sandboxed runs also
+failed local socket/netlink/group-permission tests; those passed in the
+unrestricted run. Results built with 1.99.1 do not certify the pinned toolchain.
+
+**Rust minimum version (2026-12-06, D-099):** at the owner's request,
+`RUST_VERSION=1.96.0` is now the minimum stable compiler release rather than an
+exact pin. `check-env` compares versions numerically, checks Clippy against the
+selected compiler's release series, and retains the target rlib checks. CI still
+installs 1.96.0 to exercise the lower bound. `make rust-version-test` passes all
+11 cases, including 1.96.0, 1.96.1, 1.99.1, 1.100.0 and rejection of older,
+malformed/prerelease versions and mismatched Clippy; the suite failed before the
+change on 1.96.1. `make -j4 check` PASS with Rust 1.99.1 outside the tool sandbox
+(`build/make-check-rust-minimum.log`): all host suites, dependency audit self-tests,
+189 C sources and 6 Rust crates in static analysis, and byte-identical
+reproducibility builds. This resolves the version-only aggregate failure recorded
+in the development networking entry above. No runtime or QEMU path changed in this
+follow-up, so QEMU suites were not rerun here.
+
+**Networking PR presentation (2026-12-06):** a fresh `make run` recording
+resolved `www.kernel.org`, received 5/5 ICMP echo replies from `146.75.117.55`,
+and powered off cleanly with `slopctl poweroff`. Its real-time presentation
+is a GIF (1440×900, 8 fps), as requested by the owner; it is now presented in a
+PR comment rather than tracked in the proposed source tree. The presentation was visually inspected and its duration/frame count checked.
+No runtime code changed for this recording. Before publication the two unpublished
+decisions were renumbered D-098/D-099 because remote main has allocated D-088/D-089.
+
+**Networking PR integration (2026-12-06):** the presentation branch
+`codex/make-run-internet-demo` incorporates current main `942972b`, preserving
+the new SPAM test targets, handoff and decision records. Rust 1.99's new
+constant-chunk Clippy lint initially rejected the SPAM hex decoder and gzip
+fixture decoder; both use fixed-size array chunks now, with no warning suppression.
+`make clippy` PASS (12 crates). On the combined final code tree,
+`make -j4 check` PASS (`build/pr-make-check-ready.log`), including 2,987 SPAM unit
+checks, 1,113 codec checks, 1,071 package checks, ELF audits, analysis of 190 C
+sources and 12 Rust crates, and reproducibility. `make run-tests` exited 0 with
+all 22 QEMU suites PASS under KVM (`build/pr-run-tests-final.log`), including
+52 default network-console checks and the new SPAM core suite. Both commands ran
+outside the tool sandbox with Rust 1.99.1 and kernel 7.3.7-zen1-1-zen. The GIF
+has 177 frames, 22.13 s duration and 711,714 bytes; it was decoded and visually
+inspected.
+[PR #113](https://github.com/Slopinux/slopinux/pull/113) is open against `main`
+with its GIF presentation moved to a PR comment at the owner's request. The GIF
+was checked in a browser before moving it: it loads at 1440×900. Local validation is complete; CI results
+are separate from the local evidence above. GIF replacement files were staged before the final host check because
+its tracked-tree copy otherwise tries to copy deleted tracked media files.
+
+**PR presentation cleanup (2026-12-06):** removed the raw terminal recording
+at the owner's request, along with its documentation references and PR-description
+link. The animated GIF is retained unchanged. This affects presentation files only;
+checked the diff and remaining references, without rerunning runtime tests.
+
+**PR #113 review fixes (2026-12-06, D-100):** all three findings in
+[the requested review](https://github.com/Slopinux/slopinux/pull/113#pullrequestreview-6213448103)
+are implemented: a content-based host selection stamp invalidates driver staging
+and images when the kernel path/release or selected module directory changes;
+`modules.builtin` permits fully built-in drivers and an empty load order; requested
+`virtio_pci` and `virtio_net` bring in their modular dependencies. Missing drivers
+and dependency cycles still fail. All three original regression cases failed on
+the previous code; the old packager's rejection of built-in virtio_net was also
+reproduced directly. The new `kernel-module-test` passes 7 cases that build and
+extract real run archives, including older-kernel and symlink switches, mixed
+built-ins, modular PCI dependencies, empty load orders and stale-module removal.
+The synthetic modules are never loaded or booted.
+`make -j4 check` PASS (`build/pr113-review-check.log`), including all 7 new cases,
+ELF audits, 190 C sources/12 Rust crates analysed and reproducibility.
+`make run-tests` exited 0: all 22 suites PASS under KVM, including 52 default
+network-console checks and both network suites (`build/pr113-review-qemu.log`),
+with the actual 7.3.7-zen1-1-zen kernel and Rust 1.99.1. That kernel has built-in
+virtio PCI transport and modular virtio_net; alternative configurations are tested
+by the archive fixtures rather than claimed as additional guest boots.
+
+**GIF location (owner request, 2026-12-06):** the GIF is displayed only in
+[this PR comment](https://github.com/Slopinux/slopinux/pull/113#issuecomment-7465874224),
+with the description linking to it. No presentation media remain in the proposed
+source tree or PR file diff. The comment serves the already-pushed copy from
+commit `5edc0bd`; shared history was not rewritten. This final presentation-only
+cleanup was checked with the diff and source references; runtime tests above cover
+the final code, and were not repeated solely for deleting the GIF.
+
+**PR #113 re-review follow-up (2026-12-06, D-100 addendum):** the reviewer
+[approved the three earlier fixes](https://github.com/Slopinux/slopinux/pull/113#pullrequestreview-6213536998)
+at `9451135` and reported stale archives after an in-place module replacement
+within the same kernel release. Selection tracking now fingerprints every chosen
+module source, including transitive dependencies, plus modules.dep and
+modules.builtin. Preserved timestamps no longer hide input changes; identical
+content leaves the stamp and archive unchanged. Fingerprinting uses the existing
+host-only Python hashlib and no data from the stamp enters a runtime image.
+Three new test methods failed four assertions before the fix (direct module,
+transitive module and both metadata updates), then all 10 archive tests passed
+(`build/pr113-incremental-before.log`, `build/pr113-incremental-after.log`).
+`make -j4 check` PASS (`build/pr113-incremental-check.log`), including all 10 cases,
+ELF audits, static analysis of 190 C sources/12 Rust crates and reproducibility.
+`make run-tests` exited 0 with all 22 QEMU suites PASS under KVM
+(`build/pr113-incremental-qemu.log`), kernel 7.3.7-zen1-1-zen, Rust 1.99.1.
+The alternative input updates are tested only on private build fixtures; no host
+kernel module or dependency metadata was modified or loaded.
+
 ## In progress
 
 | Agent / model | Since | Task |
@@ -1273,5 +1396,4 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 6. Stage 9 follow-ups: native x86_64 `make check` and all nineteen QEMU suites
    passed again on 2026-12-06 on the SPAM branch before `main` was merged into it
    (evidence above); the merged tree is verified by CI. Port `scripts/dev-container/`
-   to `main` so the emulated setup is reproducible; consider a network card for
-   `make run`.
+   to `main` so the emulated setup is reproducible; `make run` now has networking (D-098).

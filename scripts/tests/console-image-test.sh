@@ -56,7 +56,7 @@ check_target() {
     rm -f "$args"
     # QEMU_ACCEL=tcg: no KVM start probe, so the fake QEMU runs once, for the boot.
     env PATH="$TMP/bin:$PATH" FAKE_QEMU_ARGS="$args" CONSOLE_TEST_OUT="$out" \
-        QEMU_ACCEL=tcg "$MAKE" --no-print-directory "$target" KERNEL="$kernel" \
+        QEMU_ACCEL=tcg "$MAKE" --no-print-directory "$target" KERNEL="$kernel" RUN_INITRAMFS="$BUILD/slopsh-initramfs.cpio" \
         </dev/null >"$TMP/$target.out" 2>&1
     echo "$target: make exit $? (a failure is expected: no guest)" >>"$log"
     sed 's/^/    /' "$TMP/$target.out" >>"$log"

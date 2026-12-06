@@ -16,7 +16,7 @@ BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
 if not BUILD.is_absolute():
     BUILD = ROOT / BUILD
 KERNEL = os.environ.get("KERNEL", "")
-INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "slopsh-initramfs.cpio"))
+INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "run-initramfs.cpio"))
 # The whole boot's deadline; an empty value means the default (D-081).
 TIMEOUT = float(os.environ.get("TIMEOUT") or "120")
 PROMPT = b"slopsh$ "
@@ -112,6 +112,26 @@ def run(make):
         check("make run reaches the interactive prompt", prompt)
         if not prompt:
             return 1
+
+        # Test the development image's real boot configuration at the prompt.
+        # The fake-QEMU image check deliberately supplies the offline shell archive.
+        commands = [
+            ("network is configured at the prompt", "slopnet check"),
+            ("the gateway replies", "slopnet ping -c 1 -W 2 10.0.2.2"),
+        ]
+        if os.environ.get("RUN_INTERNET_TEST") == "1":
+            commands += [
+                ("kernel.org resolves through QEMU DNS", "slopnet lookup -4 www.kernel.org"),
+                ("kernel.org replies to ping", "slopnet ping -c 3 -W 2 www.kernel.org"),
+                ("kernel.org accepts TCP on port 443", "slopnet connect -W 5 www.kernel.org 443"),
+            ]
+        for name, command in commands:
+            # Split the success marker in the input, so terminal echo cannot pass it.
+            before = console.seen
+            console.type((command + " && printf 'net-%s\\n' ok\n").encode())
+            returned = console.wait_for(PROMPT)
+            check(name, returned and b"net-ok\r\n" in
+                  console.output[before:console.seen])
 
         # The output differs from the echoed input, so a match proves the shell ran it.
         console.type(b'X=con; slopbox echo "${X}sole-ok"\n')
@@ -306,7 +326,7 @@ def main():
         f"accelerator: {accelerator(console_output)}\n"
         f"timeout: {TIMEOUT:g}s\n"
         + "".join(line + "\n" for line in lines) +
-        "checks: prompt, typed and multiline commands, history recall, redirected pipeline, "
+        "checks: boot network configuration, gateway ping, optional kernel.org DNS/ping/TCP, prompt, typed and multiline commands, history recall, redirected pipeline, "
         "glob, function with here-document, Ctrl-C at the prompt and on a foreground job, "
         "INT trap, background job stopped by terminal input and fg, "
         "Ctrl-Z and fg, slopctl status, slopctl poweroff\n"
