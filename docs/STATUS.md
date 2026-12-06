@@ -573,8 +573,8 @@ follow-up, so QEMU suites were not rerun here.
 **Networking PR presentation (2026-12-06):** a fresh `make run` recording
 resolved `www.kernel.org`, received 5/5 ICMP echo replies from `146.75.117.55`,
 and powered off cleanly with `slopctl poweroff`. Its real-time presentation
-is `docs/media/slopinux-kernel-org.gif` (1440×900, 8 fps), as requested by the
-owner. The presentation was visually inspected and its duration/frame count checked.
+is a GIF (1440×900, 8 fps), as requested by the owner; it is now presented in a
+PR comment rather than tracked in the proposed source tree. The presentation was visually inspected and its duration/frame count checked.
 No runtime code changed for this recording. Before publication the two unpublished
 decisions were renumbered D-098/D-099 because remote main has allocated D-088/D-089.
 
@@ -593,8 +593,8 @@ outside the tool sandbox with Rust 1.99.1 and kernel 7.3.7-zen1-1-zen. The GIF
 has 177 frames, 22.13 s duration and 711,714 bytes; it was decoded and visually
 inspected.
 [PR #113](https://github.com/Slopinux/slopinux/pull/113) is open against `main`
-with the GIF embedded in its description. Its public GitHub page was checked in
-a browser: the GIF loads at 1440×900. Local validation is complete; CI results
+with its GIF presentation moved to a PR comment at the owner's request. The GIF
+was checked in a browser before moving it: it loads at 1440×900. Local validation is complete; CI results
 are separate from the local evidence above. GIF replacement files were staged before the final host check because
 its tracked-tree copy otherwise tries to copy deleted tracked media files.
 
@@ -602,6 +602,34 @@ its tracked-tree copy otherwise tries to copy deleted tracked media files.
 at the owner's request, along with its documentation references and PR-description
 link. The animated GIF is retained unchanged. This affects presentation files only;
 checked the diff and remaining references, without rerunning runtime tests.
+
+**PR #113 review fixes (2026-12-06, D-100):** all three findings in
+[the requested review](https://github.com/Slopinux/slopinux/pull/113#pullrequestreview-6213448103)
+are implemented: a content-based host selection stamp invalidates driver staging
+and images when the kernel path/release or selected module directory changes;
+`modules.builtin` permits fully built-in drivers and an empty load order; requested
+`virtio_pci` and `virtio_net` bring in their modular dependencies. Missing drivers
+and dependency cycles still fail. All three original regression cases failed on
+the previous code; the old packager's rejection of built-in virtio_net was also
+reproduced directly. The new `kernel-module-test` passes 7 cases that build and
+extract real run archives, including older-kernel and symlink switches, mixed
+built-ins, modular PCI dependencies, empty load orders and stale-module removal.
+The synthetic modules are never loaded or booted.
+`make -j4 check` PASS (`build/pr113-review-check.log`), including all 7 new cases,
+ELF audits, 190 C sources/12 Rust crates analysed and reproducibility.
+`make run-tests` exited 0: all 22 suites PASS under KVM, including 52 default
+network-console checks and both network suites (`build/pr113-review-qemu.log`),
+with the actual 7.3.7-zen1-1-zen kernel and Rust 1.99.1. That kernel has built-in
+virtio PCI transport and modular virtio_net; alternative configurations are tested
+by the archive fixtures rather than claimed as additional guest boots.
+
+**GIF location (owner request, 2026-12-06):** the GIF is displayed only in
+[this PR comment](https://github.com/Slopinux/slopinux/pull/113#issuecomment-7465874224),
+with the description linking to it. No presentation media remain in the proposed
+source tree or PR file diff. The comment serves the already-pushed copy from
+commit `5edc0bd`; shared history was not rewritten. This final presentation-only
+cleanup was checked with the diff and source references; runtime tests above cover
+the final code, and were not repeated solely for deleting the GIF.
 
 ## In progress
 
