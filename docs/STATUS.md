@@ -136,7 +136,9 @@ requires KVM (`QEMU_ACCEL=kvm`) and no longer passes `TIMEOUT=120`. Verified loc
 on 2026-12-06 in the dev container of D-070 (arm64 Mac, TCG, no KVM): `make -j6 all`
 PASS; `make run-qemu-test` PASS (28 cases, the new probe cases fail against the
 previous `qemu-accel.sh`; also as root, the user of D-087's CI job, with the no-access
-case reported as a root SKIP); the journaled root image built twice, byte-identical;
+case reported as a root SKIP; in CI's root job of run 47656035045 it printed
+`run-qemu-test: SKIP: accel kvm-no-access: root can read and write every device
+(running as root)`); the journaled root image built twice, byte-identical;
 `make run-test-stage6-crash TIMEOUT=300` PASS (93 checks, about 70 s with make; that run's per-boot
 `qemu-timing:` lines for the killed boots were wrong, a variable name clash fixed
 afterwards). `make check` and the other QEMU suites were not run locally. **CI on
@@ -175,7 +177,13 @@ runner 1.58x slower overall than the earlier TCG run) UBSan steps 13.8-17.2 s ag
 time) that needs 70 s per UBSan PBKDF2 step and 660 s for the UBSan console-login run,
 so both were too short (the PR #90 review's concern about the 40 s steps, confirmed)
 and are now 70 s and 660 s; every other deadline holds with that run included
-(per-deadline list in TESTING.md). The changed deadlines have not had a CI run yet.
+(per-deadline list in TESTING.md). CI run 47656035045 (2026-12-06, head `7c4cbfe`, tested as the merge `699af73` into `main` `04db648`): all three jobs PASS (`make check`
+13:37:16Z-13:45:10Z, `make run-tests` 13:37:15Z-13:41:34Z, `make check (root)`
+13:37:16Z-13:46:53Z), with every deadline as committed: all 51 `qemu-timing:` lines
+`accel=kvm`, the UBSan PBKDF2 steps 0.8-1.0 s against `deadline=70s`, the UBSan
+console-login run 23.2 s against `deadline=660s`, the per-boot lines against 180, 270
+and 480 s (at most 10.2 s), the largest share of any deadline 11 % (13.4 of 120 s);
+`console-image-test: PASS (4 cases)` in both check jobs.
 **Builds:** `make check` PASS 2026-12-05 (environment, slophello, the libc test suite with
 the default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes now scanning every `*-ubsan` binary,

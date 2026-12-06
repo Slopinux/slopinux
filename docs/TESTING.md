@@ -626,6 +626,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   0.8-1.0 s against 40 s, whole run 23.2 s against 540 s; the two-boot UBSan steps 0.8
   s, its boots 5.2 and 10.4 s; every other suite as in set C (largest share 11 %,
   `run-test-slopsh` 13.4 of 120 s).
+- Measurements H, x86_64 **KVM** with the raised deadlines, CI run 47656035045 (2026-12-06, head `7c4cbfe`, tested as the merge `699af73` into `main` `04db648`): all three
+  jobs passed (`make check`, `make run-tests`, `make check (root)`); all 51
+  `qemu-timing:` lines `accel=kvm`. The UBSan console login: PBKDF2 steps 0.8-1.0 s
+  against `deadline=70s`, whole run 23.2 s against `deadline=660s`; the two-boot
+  suite's boots 4.4 and 8.6 s against 180 s, its UBSan build's 6.8 and 10.2 s against
+  270 s, the crash suite's 2.7-5.3 s against 480 s; largest share of any deadline 11 %
+  (`run-test-slopsh`, 13.4 of 120 s).
 - Deadlines, by the rule over every recorded TCG run, sets A, B, D, E and F
   (governing measurement → value; KVM sets C and G do not count):
   - 60 s, the Makefile's default `TIMEOUT`: `run-test`, both libc suites,
