@@ -235,7 +235,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   and the next change removes its staged file, or continues it and the change
   completes (D-083). The shadow-ownership check needs a group other than the test
   user's primary one: a supplementary group, or root; without one the suite fails and
-  says so.
+  says so, and `make check-env` (the first step of `make check`) already fails for such
+  a user and says how to add a group. CI's test user has the supplementary group
+  `slopextra` for this (D-083).
   Report in `build/reports/passwd-*.txt` (#5b).
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`

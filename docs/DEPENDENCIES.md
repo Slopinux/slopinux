@@ -13,6 +13,7 @@ Every tool or component Slopinux uses, at build, test or run time.
 | CPU threads | 12 |
 | RAM | 15 GiB |
 | Free disk (repo filesystem) | 342 GiB |
+| Test user | `make check` runs as a non-root user that has at least one supplementary group (`passwd-test`'s ownership check, D-083; `make check-env` enforces it), or as root |
 
 ## Runtime (inside a Slopinux image)
 

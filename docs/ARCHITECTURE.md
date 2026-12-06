@@ -409,7 +409,8 @@ not compared: they contain the booting kernel's modules and are built only by
   output in `build/logs/` and, on failure, prints the command, the log path and the log
   before stopping the build (`V=1` shows logs of successful steps).
 - `make check-env` is `scripts/check-env.sh`: it names every missing required tool and exits
-  non-zero; optional tools are reported without failing. It honours `CC` and `PYTHON` from
+  non-zero, and fails the same way for a non-root user with no supplementary group
+  (`passwd-test`'s ownership check needs one, D-083); optional tools are reported without failing. It honours `CC` and `PYTHON` from
   make (including command arguments) and also verifies the static host C runtime files
   (`crt1.o`, `libgcc.a`, `libc.a`) that `make check` needs to build its known-bad audit
   fixture.
