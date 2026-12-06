@@ -1204,14 +1204,28 @@ fn packages(c: &mut Checks, keys: &Keys) {
         header: targets.header.clone(),
         packages: Vec::new(),
     };
-    let order = [&empty, &a, &b];
+    use repository::{Selection, Source};
+    let order = [Source::Verified(&empty), Source::Verified(&a), Source::Verified(&b)];
     let picked = repository::select(&order, "fixture");
     c.check(
-        picked.as_ref().map(|(i, v)| (*i, v.iter().map(|t| t.version.as_str()).collect::<Vec<_>>())) == Some((1, vec!["1.0.0"])),
+        matches!(&picked, Selection::Found(1, v) if v.iter().map(|t| t.version.as_str()).collect::<Vec<_>>() == ["1.0.0"]),
         "repo: the first repository with the name wins and versions are not mixed",
     );
-    c.check(repository::select(&order, "world").map(|(i, _)| i) == Some(2), "repo: a name only a later repository has comes from it");
-    c.check(repository::select(&order, "absent").is_none(), "repo: an absent name selects no repository");
+    c.check(matches!(repository::select(&order, "world"), Selection::Found(2, _)), "repo: a name only a later repository has comes from it");
+    c.check(repository::select(&order, "absent") == Selection::Absent, "repo: an absent name selects no repository");
+    // An unavailable earlier repository is never silently skipped.
+    let down = Source::Unavailable { reason: Error::Expired(Role::Timestamp), last: None };
+    let order = [Source::Verified(&empty), down, Source::Verified(&b)];
+    c.check(
+        repository::select(&order, "fixture") == Selection::Unavailable(1, Error::Expired(Role::Timestamp)),
+        "repo: an unavailable repository without last metadata blocks a name a later one has",
+    );
+    c.check(
+        repository::select(&order, "absent") == Selection::Unavailable(1, Error::Expired(Role::Timestamp)),
+        "repo: an unavailable repository without last metadata blocks an absent name",
+    );
+    let order = [Source::Verified(&a), down];
+    c.check(matches!(repository::select(&order, "fixture"), Selection::Found(0, _)), "repo: an unavailable repository after the winner is not consulted");
     // describe() reproduces the entry the fixture listed.
     let described = repository::describe(&archive, &entry.url, &entry.keys);
     c.check(described.as_ref() == Ok(&entry), "repo: describe builds the listed entry from the archive");

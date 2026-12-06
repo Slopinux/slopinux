@@ -252,13 +252,51 @@ pub fn describe(archive: &[u8], url: &str, keys: &[Key]) -> Result<Target, Error
     })
 }
 
-/// Decision 7 of D-091: over repositories in configuration order, the first one
+/// One configured repository as `select` sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source<'a> {
+    /// Its trusted metadata is complete and unexpired (`TrustedState::targets`).
+    Verified(&'a Targets),
+    /// Its update failed or its trusted metadata is unusable (`reason`). `last` is the
+    /// last targets document it accepted, if any (`TrustedState::last_targets`).
+    Unavailable { reason: Error, last: Option<&'a Targets> },
+}
+
+/// The result of `select`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Selection<'a> {
+    /// The repository at this position wins: its entries for the name, newest first.
+    Found(usize, Vec<&'a Target>),
+    /// No repository lists the name.
+    Absent,
+    /// The repository at this position is unavailable for `Error`, and the policy
+    /// says it may decide this name: no later repository may supply it.
+    Unavailable(usize, Error),
+}
+
+/// Whether an unavailable repository blocks `name` for the repositories after it.
+/// Open owner question (D-091). Current, conservative policy: it blocks every name.
+fn unavailable_blocks(_last: Option<&Targets>, _name: &str) -> bool {
+    true
+}
+
+/// Decision 7 of D-091: over the configured repositories in order, the first one
 /// whose verified targets contain any entry named `name` wins entirely. Returns its
 /// position and all its entries for `name`, newest first; later repositories are
 /// never consulted for that name, so versions are never mixed across repositories.
-pub fn select<'a>(repositories: &[&'a Targets], name: &str) -> Option<(usize, Vec<&'a Target>)> {
-    repositories
-        .iter()
-        .position(|t| t.has(name))
-        .and_then(|i| repositories.get(i).map(|t| (i, t.versions(name))))
+/// An unavailable repository before the winner ends the selection with
+/// `Unavailable` when `unavailable_blocks` says so, instead of falling through.
+pub fn select<'a>(repositories: &[Source<'a>], name: &str) -> Selection<'a> {
+    for (i, source) in repositories.iter().enumerate() {
+        match source {
+            Source::Verified(targets) if targets.has(name) => return Selection::Found(i, targets.versions(name)),
+            Source::Verified(_) => {}
+            Source::Unavailable { reason, last } => {
+                if unavailable_blocks(*last, name) {
+                    return Selection::Unavailable(i, *reason);
+                }
+            }
+        }
+    }
+    Selection::Absent
 }
