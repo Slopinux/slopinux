@@ -327,7 +327,7 @@ panic. The test-only `stage6-journal-record` writer is audited and in `repro-che
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 | 2026-12-06 | Stage 8 #13 part 1: TLS 1.3 primitives in slopcrypto |
 
 ## Components
 
