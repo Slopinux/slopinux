@@ -3723,6 +3723,101 @@ one and mark the old one `Superseded by D-NNN`.
   provider expansion failed its dedicated regression (one check). No working
   source was changed by the mutation experiments. Logs are listed in STATUS.md.
 
+## D-094 — HTTPS: TLS 1.3 scope, and its primitives in C slopcrypto
+
+- **Date:** 2026-12-06 · **Status:** decisions 1–6 accepted (owner, 2026-12-06); the
+  implementation choices of part 1 below are the agent's, inside those decisions.
+- **Problem:** Stage 8 #13 needs an original TLS 1.3 client with certificate
+  validation (ROADMAP.md criterion 11). Which cipher suites, key exchanges and
+  certificate signatures it supports, where trust comes from, and where the code lives
+  are the owners' decisions.
+- **Owner decisions (2026-12-06):**
+  1. Cipher suites TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256.
+  2. Key exchange X25519 and P-256 (secp256r1).
+  3. Certificate signatures RSA and ECDSA P-256/P-384, in addition to Ed25519.
+  4. No certificate authorities are shipped: an administrator or user adds CA files,
+     plus a per-repository `--ca FILE`.
+  5. No revocation checking.
+  6. The primitives live in C slopcrypto; the TLS protocol and X.509 parsing are a
+     separate Rust library `sloptls/`, used by `spam`.
+  Agreed assumptions: TLS 1.3 only; no session resumption, 0-RTT or client
+  certificates.
+- **Parts:** (1, this entry's implementation) SHA-384, HKDF-SHA256, ChaCha20-Poly1305,
+  AES-128-GCM and X25519 in slopcrypto; (2) P-256 ECDH, ECDSA P-256/P-384 and RSA
+  verification; (3) `sloptls/`: X.509, the handshake (RFC 8448 traces) and records.
+- **Implementation of part 1 (agent's choices):**
+  - Public interface, all in `slopcrypto.h`: `slop_sha384`;
+    `slop_hkdf_sha256_extract`/`_expand`; `slop_chacha20_poly1305_seal`/`_open`;
+    `slop_aes128_gcm_seal`/`_open`; `slop_x25519` and `slop_x25519_public_key`.
+    ChaCha20, Poly1305, the AES block function and GHASH stay internal (their
+    headers in `slopcrypto/src/`, used white-box by the tests): the TLS library needs
+    only the AEADs, and a smaller surface leaves less to misuse. The AEAD calls take the
+    raw key and do the key setup per call (one TLS record), so callers hold no expanded
+    key state to wipe. HKDF-Expand-Label is TLS framing and goes to `sloptls/`.
+  - Conventions as in the rest of slopcrypto: `int` functions return 0 or -1 with
+    errno. EINVAL for NULL pointers with a length, out-of-range lengths and counter
+    overflow; EBADMSG when an AEAD tag does not match, and then the output buffer is
+    zeroed; EINVAL from `slop_x25519` when the result is all zero (a peer value of
+    small order; RFC 8446 section 7.4.2 requires the abort). AEAD output may be the
+    input buffer (in place), but must not overlap it otherwise. HKDF output may overlap
+    the PRK but not `info`; X25519 output may overlap its inputs.
+  - Limits, each refused before any memory is touched: ChaCha20-Poly1305 texts of
+    at most (2^32 − 1) × 64 bytes (RFC 8439: the 32-bit block counter starts at 1 and
+    never wraps); AES-128-GCM texts of at most 2^36 − 32 bytes and AAD of at most
+    2^61 − 1 bytes (SP 800-38D section 5.2.1.1); HKDF output 1 to 255 × 32 bytes and a
+    PRK of at least 32 bytes (RFC 5869). Only 96-bit nonces and 128-bit tags.
+  - SHA-384 shares the SHA-512 core (`sha512.c`): its own initial value, computed
+    from the definition with exact integer square roots, and output truncated to six
+    words. HMAC-SHA-384/HKDF-SHA-384 are not added: the existing HMAC is SHA-256-only,
+    and neither chosen suite needs them; SHA-384 is for certificate signatures.
+  - X25519 reuses the Ed25519 field arithmetic `fe25519.c` (the field is the same,
+    RFC 7748 section 4.1) and adds the RFC's Montgomery ladder with a masked swap.
+    Non-canonical u values and bit 255 are handled as RFC 7748 requires (reduced,
+    ignored).
+  - **Secret-independent timing, by construction, not measured.** No branch or
+    memory index depends on keys, plaintext-derived secrets or shared secrets:
+    - AES: no lookup tables. SubBytes is computed from its definition (inverse in
+      GF(2^8) as x^254 by an addition chain of eleven multiplications, then the affine
+      map) on all eight byte lanes of a 64-bit word at once with shifts, ANDs, XORs and
+      multiplications by constants; MixColumns uses a masked xtime. This is our own
+      arithmetic construction from FIPS 197 section 5.1.1, not a published bitsliced
+      circuit. The cost: about 6 MB/s for AES-128-GCM against about 400 MB/s for
+      ChaCha20-Poly1305 (one host measurement, arm64, clang -O2; indicative only).
+    - GHASH: the bit-serial multiplication of SP 800-38D section 6.3 (Algorithm 1)
+      with the conditional XOR and reduction done through masks; no tables of
+      multiples of H.
+    - ChaCha20 and Poly1305 are add/rotate/XOR and 26-bit-limb arithmetic; the
+      Poly1305 final reduction computes h − p and selects with a mask.
+    - X25519: 255 ladder steps, masked swaps.
+    - AEAD decryption computes the tag first, compares it with
+      `slop_constant_time_equal`, and decrypts only when it matches.
+    - Secrets (key schedules, keystream blocks, one-time keys, H, the GHASH and
+      Poly1305 state, ladder values) are wiped with `slop_wipe` after use.
+    - Not guaranteed: what the compiler emits (`slopcrypto-test.sh` checks the
+      disassembly: the S-box function has no conditional branch, the GHASH multiply and
+      the X25519 ladder one each, their loops); that multiplications by constants and
+      the 64×64 multiply take data-independent time on every x86_64 CPU; register and
+      stack spills are not wiped; no hardware AES instructions are used. Timing has not
+      been measured.
+  - Vectors are typed in from the documents, the source named beside each: FIPS 180-4
+    examples (SHA-384), RFC 5869 A.1–A.3, RFC 8439 2.1.1–2.8.2 and A.1–A.5, FIPS 197
+    appendices A.1 (key expansion words), B and C.1, the GCM specification's test cases
+    1–4 with their intermediate H, X and GHASH values, RFC 7748 sections 5.2 (1 and
+    1,000 iterations) and 6.1. RFC 8439's hex dumps were converted to C strings
+    mechanically; everything else was typed. The 1,000,000-iteration X25519 value
+    takes about 36 s natively, so it was checked once on the host (matching) and is not
+    in the suite. More cases from an independent implementation (OpenSSL libcrypto
+    through Python ctypes, and Python hashlib/hmac) are generated by
+    `tests/slopcrypto/gen/gen-tls-cases.py` into the committed `tls-cases.h`: both
+    AEADs over every combination of 12 text and 6 AAD lengths (AAD only, empty, and
+    non-block lengths), 16 X25519 key pairs, 8 HKDF cases and 11 SHA-384 lengths.
+- **Consequences:** like the rest of slopcrypto this code has had no independent
+  review and is never described as secure or production-ready (AGENTS.md §8a).
+  AES-128-GCM is slow. Open question for the owners: accept it (and let the TLS
+  client prefer ChaCha20-Poly1305), or allow the CPU's AES instructions where present
+  (still original code, but a second, hardware-specific path to test), or a faster
+  table-free software AES. Validation of part 1 is recorded in STATUS.md.
+
 ## D-096 — SPAM's native indexed `.slpkg` v1 container and bounded gzip
 
 - Renumbered from D-086 on 2026-12-06: `main` had taken that number for a different decision.
