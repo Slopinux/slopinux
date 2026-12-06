@@ -46,8 +46,13 @@ done
 # conditional branch at all, and the scalar multiplication has exactly one (its loop
 # over the 256 scalar bits). A compiler that turned the masked select back into a
 # branch, or a change that branches on a scalar bit, fails here.
+# Stage 8 #13 (D-094) adds: the X25519 ladder has one (its loop over the 255 bits),
+# the computed AES S-box none, and the GHASH multiplication one (its loop over the
+# 128 bits).
 obj=$BUILD/obj/slopcrypto/src
-for check in "fe25519.o fe25519_cmov 0" "ge25519.o ge25519_scalarmult 1"; do
+for check in "fe25519.o fe25519_cmov 0" "ge25519.o ge25519_scalarmult 1" \
+             "x25519.o x25519_ladder 1" "aes128.o slop_aes_sub_bytes64 0" \
+             "aes128gcm.o slop_gf128_mul 1"; do
     set -- $check
     if [ ! -f "$obj/$1" ]; then
         fail "missing object $obj/$1"
@@ -69,7 +74,7 @@ else
 fi
 
 {
-    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519) and branch checks"
+    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519, SHA-384, HKDF-SHA256, ChaCha20-Poly1305, AES-128-GCM, X25519) and branch checks"
     echo "when: $stamp"
     echo "binaries: slopcrypto-test, slopcrypto-test-ubsan"
     echo "result: $result"

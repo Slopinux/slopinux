@@ -31,18 +31,25 @@ static unsigned long xtime64(unsigned long a)
     return ((a & LANES(0x7f)) << 1) ^ (((a >> 7) & LANES(0x01)) * 0x1bUL);
 }
 
-/* The product of a and b in GF(2^8), lane by lane: for each bit of b, add a * x^i if
- * that bit is set (the mask is 0x00 or 0xff per lane). */
+/* The product of a and b in GF(2^8), lane by lane: for each bit i of b, add a * x^i
+ * if that bit is set (the mask is 0x00 or 0xff per lane). Written out without a loop,
+ * so the S-box compiles without any conditional branch (slopcrypto-test.sh). */
+#define MUL_STEP(i) (a_x[i] & (((b >> (i)) & LANES(0x01)) * 0xffUL))
+
 static unsigned long gf256_mul64(unsigned long a, unsigned long b)
 {
-    unsigned long product = 0;
-    unsigned int i;
+    unsigned long a_x[8];
 
-    for (i = 0; i < 8; i++) {
-        product ^= a & (((b >> i) & LANES(0x01)) * 0xffUL);
-        a = xtime64(a);
-    }
-    return product;
+    a_x[0] = a;
+    a_x[1] = xtime64(a_x[0]);
+    a_x[2] = xtime64(a_x[1]);
+    a_x[3] = xtime64(a_x[2]);
+    a_x[4] = xtime64(a_x[3]);
+    a_x[5] = xtime64(a_x[4]);
+    a_x[6] = xtime64(a_x[5]);
+    a_x[7] = xtime64(a_x[6]);
+    return MUL_STEP(0) ^ MUL_STEP(1) ^ MUL_STEP(2) ^ MUL_STEP(3) ^ MUL_STEP(4) ^
+           MUL_STEP(5) ^ MUL_STEP(6) ^ MUL_STEP(7);
 }
 
 /* Rotate every byte lane left by `bits` (1 to 7). */
