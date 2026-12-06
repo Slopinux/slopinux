@@ -49,10 +49,19 @@ done
 # Stage 8 #13 (D-094) adds: the X25519 ladder has one (its loop over the 255 bits),
 # the computed AES S-box none, and the GHASH multiplication one (its loop over the
 # 128 bits).
+# Stage 8 #13 part 2 (D-098) adds the P-256/P-384 code: the point addition and doubling
+# have none, the scalar multiplication two (its loop's entry test and back edge, on the
+# public scalar length). The bignum functions under them loop over the public limb
+# count only; their counts below were read off the disassembly (every branch compares
+# a loop counter or pointer) and pin that shape: a new branch fails here.
 obj=$BUILD/obj/slopcrypto/src
 for check in "fe25519.o fe25519_cmov 0" "ge25519.o ge25519_scalarmult 1" \
              "x25519.o x25519_ladder 1" "aes128.o slop_aes_sub_bytes64 0" \
-             "aes128gcm.o slop_gf128_mul 1"; do
+             "aes128gcm.o slop_gf128_mul 1" "ecp.o ec_point_add 0" \
+             "ecp.o ec_point_double 0" "ecp.o ec_scalarmult 2" \
+             "p256.o check_private_key 0" "bignum.o bn_select 2" \
+             "bignum.o reduce_once 3" "bignum.o bn_mod_add 2" "bignum.o bn_mod_sub 5" \
+             "bignum.o bn_is_zero 4" "bignum.o bn_mont_mul 10"; do
     set -- $check
     if [ ! -f "$obj/$1" ]; then
         fail "missing object $obj/$1"
@@ -74,7 +83,7 @@ else
 fi
 
 {
-    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519, SHA-384, HKDF-SHA256, ChaCha20-Poly1305, AES-128-GCM, X25519) and branch checks"
+    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519, SHA-384, HKDF-SHA256, ChaCha20-Poly1305, AES-128-GCM, X25519, P-256 ECDH, ECDSA P-256/P-384, RSA PKCS#1 v1.5/PSS verification) and branch checks"
     echo "when: $stamp"
     echo "binaries: slopcrypto-test, slopcrypto-test-ubsan"
     echo "result: $result"

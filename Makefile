@@ -172,14 +172,16 @@ SLOPCRYPTO_LIB := $(LIBDIR)/libslopcrypto.a
 SLOPCRYPTO_TEST := $(BIN)/slopcrypto-test
 SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-ed25519.o \
-                       $(OBJ)/tests/slopcrypto/slopcrypto-test-tls.o
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-tls.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey.o
 SLOPCRYPTO_TEST_AUDIT := $(BUILD)/.audit-slopcrypto-test
 SLOPCRYPTO_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCRYPTO_OBJS))
 SLOPCRYPTO_UBSAN_LIB := $(LIBDIR)/libslopcrypto-ubsan.a
 SLOPCRYPTO_TEST_UBSAN := $(BIN)/slopcrypto-test-ubsan
 SLOPCRYPTO_TEST_UBSAN_OBJ := $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test.o \
                              $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-ed25519.o \
-                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls.o
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey.o
 SLOPCRYPTO_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopcrypto-test-ubsan
 
 # Stage 6 #3/#5b: account administration, console login and the setuid passwd tool.
