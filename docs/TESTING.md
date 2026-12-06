@@ -430,6 +430,20 @@ never end up in a runtime image, and the ELF audit enforces that.
   ancestor above a uid-1000 private leaf: state and key reads must be refused,
   no state may be created, and ordinary installs on a trusted path must succeed.
 
+- Stage 8 #6 extends `spam-unit` with dependency grammar, constraints, virtual
+  providers, conflicts/cycles, graph closure and a separate exhaustive oracle.
+  `spam-fuzz` has a ninth 12,000-input family: dependency metadata/requirements
+  and small resolver catalogues checked against direct numeric constraints.
+  Database fuzzing includes v1/v2 migration and argument fuzzing covers the new
+  commands/options. `spam-core-run` additionally exercises recursive installs,
+  candidate trust (including unused archives), version preference/replacement,
+  graph queries, optional persistence, protected/explicit autoremove reachability,
+  v1 migration and dirty-state refusal. Its additional fault matrices have 24
+  dependency-install and 9 autoremove checkpoints, errors and SIGKILL at each,
+  requiring complete old/new state and safe retry. The ordinary-user core QEMU
+  image also tests recursive install, deps/rdeps/graph, removal refusal, retained
+  dependency verification, and dry-run/real autoremove.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085) runs `make check` and `make run-tests` as two

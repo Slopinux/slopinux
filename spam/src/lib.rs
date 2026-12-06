@@ -26,3 +26,6 @@ pub mod fs;
 pub mod database;
 pub mod store;
 pub mod cli;
+pub mod resolver;
+
+mod install;

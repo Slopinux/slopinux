@@ -15,7 +15,7 @@ fn fixture_main(args: sloplibc::args::Args) -> i32 {
     if raw.len() == 1 && raw[0] == b"key" {
         return i32::from(write_all(1, &package::public_key(&SEED)).is_err());
     }
-    if raw.len() < 4 || raw.len() > 8 || raw[0] != b"build" {
+    if raw.len() < 4 || raw.len() > 11 || raw[0] != b"build" {
         return 2;
     }
     let values: Vec<_> = raw.iter().map(|b| core::str::from_utf8(b)).collect();
@@ -36,9 +36,7 @@ fn fixture_main(args: sloplibc::args::Args) -> i32 {
         Ok(v) => v,
         Err(_) => return 2,
     };
-    if !dependency.is_empty() && !database::identifier(dependency)
-        || !database::identifier(architecture)
-    {
+    if !database::identifier(architecture) {
         return 2;
     }
     let mut entries = Vec::new();
@@ -80,12 +78,19 @@ fn fixture_main(args: sloplibc::args::Args) -> i32 {
             Content::Symlink(target.to_string())
         },
     });
-    let dependencies = if dependency.is_empty() {
-        "[]".to_string()
-    } else {
-        format!("[\"{}\"]", dependency)
+    let array = |text: &str| {
+        spam::json::to_string(&spam::json::Json::Array(
+            text.split(';')
+                .filter(|s| !s.is_empty())
+                .map(|s| spam::json::Json::String(s.to_string()))
+                .collect(),
+        ))
     };
-    let metadata=format!("[package]\nname='{}'\nversion='{}'\narchitecture=['{}']\ndescription='Core test'\nlicense='MIT'\nmaintainer='Slopinux tests'\n[dependencies]\nruntime={}\nbuild=[]\noptional=[]\n",name,version,architecture,dependencies);
+    let dependencies = array(dependency);
+    let optional = array(values.get(8).copied().unwrap_or(""));
+    let provides = array(values.get(9).copied().unwrap_or(""));
+    let conflicts = array(values.get(10).copied().unwrap_or(""));
+    let metadata=format!("[package]\nname='{}'\nversion='{}'\narchitecture=['{}']\ndescription='Core test'\nlicense='MIT'\nmaintainer='Slopinux tests'\nprovides={}\nconflicts={}\n[dependencies]\nruntime={}\nbuild=[]\noptional={}\n",name,version,architecture,provides,conflicts,dependencies,optional);
     match package::build(&metadata, &entries, &SEED) {
         Ok(bytes) => i32::from(write_all(1, &bytes).is_err()),
         Err(_) => 1,

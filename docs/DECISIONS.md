@@ -3221,3 +3221,54 @@ one and mark the old one `Superseded by D-NNN`.
 - **Local evidence:** `make check` PASS (539 core commands and previous suites),
   targeted core QEMU PASS (27 checks), Clippy and ELF audit of the modified
   selftest PASS. Full QEMU/reproducibility evidence is recorded in STATUS.md.
+
+## D-089 — Resolve signed local candidates as one profile transaction
+
+- **Date:** 2026-12-06. **Status:** implemented on `codex/spam-dependencies`;
+  validation is recorded in STATUS.md.
+- **Problem:** item #6 needs real dependency candidates before repositories (#9),
+  a metadata grammar, complete graphs for safe removal, and compatibility with #5.
+- **Owner choices:** repeatable `--with FILE.slpkg` candidates, all verified with
+  the explicit `--key`, preferring installed packages; dependency strings `name`
+  or `name@CONSTRAINT`; `[package] provides = ['capability@VERSION']` and
+  `conflicts = ['name@CONSTRAINT']`; optional dependencies enabled with
+  `--with-optional`; build dependencies stay separate until the build system.
+- **Implementation:** bounded backtracking using the existing Version/VersionReq,
+  one active version per name, exact requested archive, all other installed names
+  retained. Existing candidates precede supplied versions (descending Version,
+  then name/digest). Choose an acyclic provider for every runtime/selected-optional
+  edge, detect conflicts in either direction, and reject unsatisfiable graphs.
+  Stage every chosen object and publish one complete generation. Preview all
+  changes; preserve existing reasons/protection and explicit promotion semantics.
+- **Compatibility:** reconstruct edges from signed retained archives under the
+  state lock rather than duplicating dependency metadata into the database.
+  Version 2 adds only a per-record `with_optional` boolean. Read version 1 as false;
+  reads never rewrite it, real mutations publish v2 while keeping old generations.
+  Optional selection survives reinstall/replacement; build arrays are validated
+  but never treated as runtime dependencies. No runtime or build dependency added.
+- **Removal:** validate the remaining complete graph before explicit removal.
+  Autoremove retains the transitive closure of all explicit/protected roots in
+  this state/profile, then publishes all unreachable dependency removals once.
+  Neither operation deletes store data, historical generations or unmanaged files.
+- **Bounds:** at most 128 MiB supplied archive bytes per invocation, 512 candidates,
+  4,096 combined metadata entries, 256 active packages, and 100,000 search/provider
+  attempts shared across the solver's graph checks. A limit is an explicit error,
+  never a reason to publish a partial solution. Unsupported named/system profiles
+  still fail; multiple versions, repositories and build environments remain later
+  work. The resolver is original Rust in the existing no_std runtime (D-065).
+- **Regression coverage:** recursive/diamond graphs, a separate exhaustive version
+  constraint oracle, missing/transitive/incompatible dependencies, cycles and
+  alternate virtual providers, bidirectional conflicts, installed-version preference
+  and replacement, optional persistence, explicit promotion, protected reachability,
+  independent state, v1/v2 parsing, and generated dependency metadata/argument inputs.
+  Expanded CLI interruption tests cover all 24 three-package-install and 9 autoremove
+  checkpoints, both error and self-SIGKILL, followed by check and normal retry.
+  A new CLI regression first observed `--with` consuming `--json` as its filename;
+  option values now refuse a following long option with a usage error.
+  Validation: `make check` PASS (2,952 unit checks, nine 12,000-input fuzz
+  families, 1,046 CLI/fixture commands, 186 C/12 Rust analysis, ELF audits and
+  two-clean-build reproducibility); full `make run-tests` PASS, all 20 suites,
+  including 39 core ordinary-user checks and the final UBSan persistent root.
+  The isolated version-check mutant failed 19 unit checks; disabling alternate
+  provider expansion failed its dedicated regression (one check). No working
+  source was changed by the mutation experiments. Logs are listed in STATUS.md.

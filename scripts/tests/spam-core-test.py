@@ -54,11 +54,11 @@ def value(*args, **kwargs):
     return json.loads(run(*args, **kwargs).stdout)
 
 
-def package(name, version="1.0.0", path=None, target="", dependency="", architecture="x86_64", mode="755"):
+def package(name, version="1.0.0", path=None, target="", dependency="", architecture="x86_64", mode="755", optional="", provides="", conflicts=""):
     global checks
     path = path or f"bin/{name}"
     result = subprocess.run([fixture, "build", name, version, path, target,
-                             dependency, architecture, mode], input=payload, capture_output=True, timeout=10)
+                             dependency, architecture, mode, optional, provides, conflicts], input=payload, capture_output=True, timeout=10)
     checks += 1
     assert result.returncode == 0, result.stderr
     dest = scratch / f"{name}-{version}-{checks}.slpkg"
@@ -308,6 +308,8 @@ try:
                     assert value("info", "alpha")["reason"] == "dependency"
                 assert value("check")["ok"]
         matrix.append(f"{label}: {len(steps)} checkpoints, error and SIGKILL at each")
+    import runpy
+    runpy.run_path(str(root / "scripts/tests/spam-resolver-test.py"))["test"](globals())
     report.write_text(f"test: spam-core\nresult: PASS\nchecks: {checks}\n" + "\n".join(matrix) + "\n")
     print(f"spam-core: PASS ({checks} commands; {'; '.join(matrix)}); report: {report}")
 except Exception as error:
