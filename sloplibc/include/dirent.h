@@ -28,6 +28,8 @@ struct dirent {
 typedef struct slop_dir DIR;
 
 DIR *opendir(const char *path);
+/* Takes ownership of fd on success; leaves it with the caller on failure. */
+DIR *fdopendir(int fd);
 struct dirent *readdir(DIR *dir);
 int closedir(DIR *dir);
 

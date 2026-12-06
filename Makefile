@@ -97,6 +97,7 @@ PROBE_OBJS := $(OBJ)/toolchain-probe/start.o $(OBJ)/toolchain-probe/probe.o
 SLOPLIBC_START := $(OBJ)/sloplibc/arch/x86_64/start.o
 SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/abort.o \
+                        $(OBJ)/sloplibc/src/at.o \
                         $(OBJ)/sloplibc/src/calendar.o \
                         $(OBJ)/sloplibc/src/config.o \
                         $(OBJ)/sloplibc/src/ctype.o \
@@ -552,7 +553,7 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
-     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz
+     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -597,16 +598,17 @@ $(SLOPLIBC_RLIB): $(wildcard sloplibc/rust/*.rs)
 	    sloplibc/rust/lib.rs
 
 # $(1): binary name, $(2): crate root, $(3): further rlibs it links (each also given
-# to rustc with --extern NAME=PATH, NAME taken from the file name libNAME.rlib)
+# to rustc with --extern NAME=PATH, NAME taken from the file name libNAME.rlib).
+# $(4): additional C archives, linked before sloplibc (for example slopcrypto).
 define RUST_PROGRAM
-$(BIN)/$(1): $(2) $(SLOPLIBC_RLIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(3)
+$(BIN)/$(1): $(2) $(SLOPLIBC_RLIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(3) $(4)
 	@mkdir -p $$(dir $$@) $(RUST_DEPS) $(OBJ)/rust/$(1)
 	@$$(BUILD_STEP) $$(LOGS)/rustc-$(1).log \
 	    $$(RUSTC) $$(RUSTFLAGS) $$(RUSTLINK) --crate-type bin \
-	    --crate-name $(subst -,_,$(1)) --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --crate-name $(subst -,_,$(1)) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
 	    $(foreach lib,$(3),--extern $(patsubst lib%.rlib,%,$(notdir $(lib)))=$(lib)) \
 	    --out-dir $(OBJ)/rust/$(1) \
-	    -C link-arg=$(SLOPLIBC_START) -C link-arg=$(SLOPLIBC_LIB) \
+	    -C link-arg=$(SLOPLIBC_START) $(foreach lib,$(4),-C link-arg=$(lib)) -C link-arg=$(SLOPLIBC_LIB) \
 	    -C link-arg=-Map=$$@.map \
 	    --emit=link=$$@,dep-info=$(RUST_DEPS)/$(1).d $(2)
 
@@ -621,7 +623,7 @@ clippy-$(1): $(SLOPLIBC_RLIB) $(3)
 	@mkdir -p $(BUILD)/test/clippy/$(1)
 	@$$(BUILD_STEP) $$(LOGS)/clippy-$(1).log \
 	    $$(CLIPPY) $$(CLIPPYFLAGS) --crate-type bin \
-	    --crate-name $(subst -,_,$(1)) --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --crate-name $(subst -,_,$(1)) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
 	    $(foreach lib,$(3),--extern $(patsubst lib%.rlib,%,$(notdir $(lib)))=$(lib)) \
 	    --out-dir $(BUILD)/test/clippy/$(1) --emit=metadata $(2)
 CLIPPY_TARGETS += clippy-$(1)
@@ -633,24 +635,42 @@ $(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
 
 # SPAM (Stage 8, docs/SPAM.md): the library crate `spam` and its test programs.
 SPAM_RLIB := $(LIBDIR)/libspam.rlib
-$(SPAM_RLIB): $(wildcard spam/src/*.rs)
+$(SPAM_RLIB): $(wildcard spam/src/*.rs) $(SLOPLIBC_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
-	@$(BUILD_STEP) $(LOGS)/rustc-spam.log \
-	    $(RUSTC) $(RUSTFLAGS) --crate-type rlib --crate-name spam \
-	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/spam.d spam/src/lib.rs
--include $(RUST_DEPS)/spam.d
+	@$(BUILD_STEP) $(LOGS)/rustc-spam-library.log \
+	    $(RUSTC) $(RUSTFLAGS) --crate-type rlib --crate-name spam --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/spam-library.d spam/src/lib.rs
+-include $(RUST_DEPS)/spam-library.d
 
-.PHONY: clippy-spam
-clippy-spam:
-	@mkdir -p $(BUILD)/test/clippy/spam
-	@$(BUILD_STEP) $(LOGS)/clippy-spam.log \
-	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type rlib --crate-name spam \
-	    --out-dir $(BUILD)/test/clippy/spam --emit=metadata spam/src/lib.rs
-CLIPPY_TARGETS += clippy-spam
+.PHONY: clippy-spam-library
+clippy-spam-library: $(SLOPLIBC_RLIB)
+	@mkdir -p $(BUILD)/test/clippy/spam-library
+	@$(BUILD_STEP) $(LOGS)/clippy-spam-library.log \
+	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type rlib --crate-name spam --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --out-dir $(BUILD)/test/clippy/spam-library --emit=metadata spam/src/lib.rs
+CLIPPY_TARGETS += clippy-spam-library
 CLIPPY_ROOTS += spam/src/lib.rs
 
-$(eval $(call RUST_PROGRAM,spam-unit,tests/spam/spam-unit.rs,$(SPAM_RLIB)))
-$(eval $(call RUST_PROGRAM,spam-fuzz,tests/spam/spam-fuzz.rs,$(SPAM_RLIB)))
+$(eval $(call RUST_PROGRAM,spam-unit,tests/spam/spam-unit.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-fuzz,tests/spam/spam-fuzz.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-codec,tests/spam/spam-codec.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-package,tests/spam/spam-package.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam,spam/main.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-core-fixture,tests/spam/spam-core-fixture.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-fault,tests/spam/spam-fault.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-core-selftest,tests/spam/spam-core-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+
+.PHONY: spam-core-run
+spam-core-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-fixture $(SLOPHELLO_AUDIT)
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-core-test.py
+
+.PHONY: spam-package-run
+spam-package-run: $(BUILD)/.audit-spam-package
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-package-test.py
+
+.PHONY: spam-codec-run
+spam-codec-run: $(BUILD)/.audit-spam-codec
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-codec-test.py
 
 spam-unit-run: $(BUILD)/.audit-spam-unit
 	@BUILD="$(BUILD)" scripts/tests/spam-unit-test.sh
@@ -666,9 +686,22 @@ $(SPAM_UNIT_INITRAMFS): $(BUILD)/.audit-spam-unit scripts/make-initramfs.sh scri
 
 spam-unit-initramfs: $(SPAM_UNIT_INITRAMFS)
 
+# The exhaustive signature-tampering cases take about 82 s under TCG (D-096).
+# Keep a separate bounded budget; other boot suites retain TIMEOUT.
+SPAM_UNIT_TIMEOUT ?= 180
 run-test-spam-unit: $(SPAM_UNIT_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_UNIT_INITRAMFS)" \
-	    TIMEOUT="$(TIMEOUT)" LABEL="QEMU boot (spam-unit)" BANNER="spam-unit: PASS" \
+	    TIMEOUT="$(SPAM_UNIT_TIMEOUT)" LABEL="QEMU boot (spam-unit)" BANNER="spam-unit: PASS" \
+	    scripts/run-qemu.sh test
+
+.PHONY: spam-core-initramfs run-test-spam-core
+SPAM_CORE_INITRAMFS := $(BUILD)/spam-core-initramfs.cpio
+$(SPAM_CORE_INITRAMFS): $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam $(SLOPHELLO_AUDIT) scripts/make-spam-core-initramfs.py scripts/mkcpio.py
+	@BUILD="$(BUILD)" $(PYTHON) scripts/make-spam-core-initramfs.py
+spam-core-initramfs: $(SPAM_CORE_INITRAMFS)
+run-test-spam-core: $(SPAM_CORE_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_CORE_INITRAMFS)" \
+	    TIMEOUT="180" LABEL="QEMU boot (spam-core)" BANNER="spam-core-selftest: PASS (" \
 	    scripts/run-qemu.sh test
 
 .PHONY: clippy-sloplibc clippy-toolchain-probe-rust clippy
@@ -2177,6 +2210,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-userdb-recovery
 	@$(MAKE) --no-print-directory run-test-rust
 	@$(MAKE) --no-print-directory run-test-spam-unit
+	@$(MAKE) --no-print-directory run-test-spam-core
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
 	@$(MAKE) --no-print-directory run-test-login-ubsan
 	@$(MAKE) --no-print-directory run-test-stage6-system-ubsan
@@ -2307,7 +2341,7 @@ check: check-env rust-version-test all toolchain-check slophello-test libc-test-
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
-       rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-unit-initramfs \
+       rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
        elf-audit-test
 	@echo "check: PASS"
 

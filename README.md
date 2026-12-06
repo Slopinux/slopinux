@@ -20,7 +20,7 @@ users, console login and a persistent journal).** Stage 9 (networking) is implem
 wrappers, memory, strings, stdio with exact floating-point printf, environment, time zones,
 the exact maths basics and transcendental maths below 1 ulp in `float`, `double` and
 `long double`. `make` builds sloplibc, slophello, slopinit, `slopctl`, the journal
-(`sloplogd`, `sloplog`), `slopbox`, `slopsh` and `slopnet`. `make run` boots slopinit as PID 1 in
+(`sloplogd`, `sloplog`), `slopbox`, `slopsh`, `slopnet` and `spam`. `make run` boots slopinit as PID 1 in
 QEMU and opens the Slopsh prompt on the serial console. slopinit mounts `/proc`,
 `/sys`, `/dev`, `/run` and `/tmp`, starts units from `/etc/slop/services`, and offers
 `slopctl list/status/start/stop/restart/reload/enable/disable/poweroff/reboot` and a
@@ -37,13 +37,16 @@ redirections, with job control and an editor with history and completion.
 [slopnet](docs/SLOPNET.md) configures interfaces, addresses and routes over netlink,
 resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `ping`,
 `connect` and `check`; `make run-tests` boots it with a virtio card on QEMU user
-networking. See
+networking. [SPAM](docs/SPAM.md) now provides signed local package installation/removal,
+atomic database/file-tree generations, installation reasons, protection, ownership
+queries and verification in a default user profile. Dependencies, version selection,
+system/named profiles and repositories remain later work items. See
 [`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
 
 ## Building and running
 
 Requires an x86_64 Linux host with GCC, GNU binutils, make, Python 3, cpio (for
-`analyze-test`) and QEMU; exact versions are in
+`analyze-test`), QEMU and pinned Rust 1.96.0 with Clippy (no Cargo); exact versions are in
 [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
 
 ```
@@ -67,7 +70,9 @@ make run-tests   # every QEMU suite (slophello, libc and its UBSan build, slopin
                  # poweroff/reboot/signals/no journal, the Slopsh console, console
                  # login, the #1 disk probe, the two-boot Stage 6 root, the
                  # unclean power-off suite, account recovery and slopnet with a
-                 # static configuration and with DHCP)
+                 # static configuration and with DHCP, plus Rust/SPAM unit and core images)
+make spam-core-run       # local CLI, transaction failures/SIGKILL, private BUILD scratch roots
+make run-test-spam-core  # real CLI and installed ELF as an ordinary user in QEMU
 make stage6-root-image    # the real ext4 root image
 make run-test-stage6-system  # two-boot user/journal persistence suite
 make run-test-stage6-crash   # kill the VM mid-write, boot again (ext4 journal replay)

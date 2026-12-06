@@ -19,6 +19,63 @@ pub const EIO: c_int = 5;
 pub const EBADF: c_int = 9;
 pub const ENOMEM: c_int = 12;
 
+// fcntl.h: x86_64 Linux values, kept identical to the C declarations.
+pub const O_WRONLY: c_int = 1;
+pub const O_CREAT: c_int = 0o100;
+pub const O_EXCL: c_int = 0o200;
+pub const O_DIRECTORY: c_int = 0o200000;
+pub const O_NOFOLLOW: c_int = 0o400000;
+pub const O_CLOEXEC: c_int = 0o2000000;
+pub const AT_FDCWD: c_int = -100;
+
+pub const ENOENT: c_int = 2;
+pub const EEXIST: c_int = 17;
+pub const EAGAIN: c_int = 11;
+pub const O_RDWR: c_int = 2;
+pub const O_NONBLOCK: c_int = 0o4000;
+pub const S_IFMT: c_uint = 0o170000;
+pub const S_IFREG: c_uint = 0o100000;
+pub const S_IFDIR: c_uint = 0o040000;
+pub const S_IFLNK: c_uint = 0o120000;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Timespec {
+    pub tv_sec: i64,
+    pub tv_nsec: i64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Stat {
+    pub st_dev: u64,
+    pub st_ino: u64,
+    pub st_nlink: u64,
+    pub st_mode: u32,
+    pub st_uid: u32,
+    pub st_gid: u32,
+    pub slop_pad0: u32,
+    pub st_rdev: u64,
+    pub st_size: i64,
+    pub st_blksize: i64,
+    pub st_blocks: i64,
+    pub st_atim: Timespec,
+    pub st_mtim: Timespec,
+    pub st_ctim: Timespec,
+    pub slop_reserved: [i64; 3],
+}
+#[repr(C)]
+pub struct Dirent {
+    pub d_ino: u64,
+    pub d_off: i64,
+    pub d_reclen: u16,
+    pub d_type: u8,
+    pub d_name: [c_char; 256],
+}
+#[repr(C)]
+pub struct DIR {
+    _private: [u8; 0],
+}
+
 /// `sys/reboot.h`
 pub const SLOP_REBOOT_POWER_OFF: c_uint = 0x4321_fedc;
 
@@ -42,6 +99,55 @@ extern "C" {
     pub fn write(fd: c_int, buf: *const c_void, count: size_t) -> ssize_t;
     pub fn close(fd: c_int) -> c_int;
     pub fn getpid() -> pid_t;
+    pub fn kill(pid: pid_t, signal: c_int) -> c_int;
+    pub fn fork() -> pid_t;
+    pub fn execve(
+        path: *const c_char,
+        argv: *const *const c_char,
+        env: *const *const c_char,
+    ) -> c_int;
+    pub fn waitpid(pid: pid_t, status: *mut c_int, options: c_int) -> pid_t;
+    pub fn setuid(uid: c_uint) -> c_int;
+    pub fn setgid(gid: c_uint) -> c_int;
+    pub fn fchown(fd: c_int, uid: c_uint, gid: c_uint) -> c_int;
+    pub fn _exit(status: c_int) -> !;
+
+    // fcntl.h, sys/stat.h, unistd.h
+    pub fn openat(dirfd: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
+    pub fn mkdirat(dirfd: c_int, path: *const c_char, mode: c_uint) -> c_int;
+    pub fn symlinkat(target: *const c_char, dirfd: c_int, path: *const c_char) -> c_int;
+    pub fn fchmod(fd: c_int, mode: c_uint) -> c_int;
+    pub fn fsync(fd: c_int) -> c_int;
+
+    pub fn fstat(fd: c_int, st: *mut Stat) -> c_int;
+    pub fn fstatat(fd: c_int, path: *const c_char, st: *mut Stat, flags: c_int) -> c_int;
+    pub fn readlinkat(fd: c_int, path: *const c_char, buf: *mut c_char, size: size_t) -> ssize_t;
+    pub fn renameat(oldfd: c_int, old: *const c_char, newfd: c_int, new: *const c_char) -> c_int;
+    pub fn unlinkat(fd: c_int, path: *const c_char, flags: c_int) -> c_int;
+    pub fn flock(fd: c_int, operation: c_int) -> c_int;
+    pub fn geteuid() -> c_uint;
+    pub fn getcwd(buffer: *mut c_char, size: size_t) -> *mut c_char;
+    pub fn getenv(name: *const c_char) -> *mut c_char;
+    pub fn fdopendir(fd: c_int) -> *mut DIR;
+    pub fn readdir(dir: *mut DIR) -> *mut Dirent;
+    pub fn closedir(dir: *mut DIR) -> c_int;
+    pub fn slop_getrandom(buffer: *mut c_void, length: size_t) -> c_int;
+
+    // slopcrypto.h (linked only by programs using slopcrypto)
+    pub fn slop_sha256(data: *const c_void, length: size_t, out: *mut u8);
+    pub fn slop_ed25519_public_key(seed: *const u8, key: *mut u8);
+    pub fn slop_ed25519_sign(
+        seed: *const u8,
+        message: *const c_void,
+        length: size_t,
+        signature: *mut u8,
+    );
+    pub fn slop_ed25519_verify(
+        key: *const u8,
+        message: *const c_void,
+        length: size_t,
+        signature: *const u8,
+    ) -> c_int;
 
     // sys/reboot.h
     pub fn slop_reboot(cmd: c_uint) -> c_int;
@@ -53,3 +159,17 @@ pub fn errno() -> c_int {
     // no asynchronous signal handler writes it (signals are taken through signalfd).
     unsafe { core::ptr::addr_of!(ERRNO).read() }
 }
+
+/// Set errno before APIs whose null return can also mean end-of-input.
+/// # Safety
+/// No asynchronous writer or other thread may access errno concurrently.
+pub unsafe fn set_errno(value: c_int) {
+    // SAFETY: the caller guarantees single-threaded access to this C int.
+    unsafe {
+        core::ptr::addr_of_mut!(ERRNO).write(value);
+    }
+}
+const _: () = assert!(core::mem::size_of::<Stat>() == 144);
+const _: () = assert!(core::mem::offset_of!(Stat, st_mode) == 24);
+const _: () = assert!(core::mem::offset_of!(Stat, st_size) == 48);
+const _: () = assert!(core::mem::offset_of!(Dirent, d_name) == 19);
