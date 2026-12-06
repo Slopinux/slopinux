@@ -534,6 +534,9 @@ Linux runners, in an Arch Linux container pinned to one Arch Linux Archive snaps
 proposed in #93). `make run-tests` runs with `QEMU_ACCEL=kvm`: a boot fails instead of
 falling back to TCG when KVM does not start, and each suite keeps its own deadline
 (D-081); `grep qemu-timing:` over the job log lists the accelerator and every margin.
+A manual run can choose TCG instead, which is how x86_64 TCG times are measured for
+the deadline rule: `gh workflow run ci.yml --ref BRANCH -f qemu_accel=tcg` (pushes and
+pull requests always use KVM).
 Each run uploads
 `build/reports/` and `build/logs/` as an artifact named `check-reports` or
 `run-tests-reports`.
