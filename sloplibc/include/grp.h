@@ -17,11 +17,13 @@ struct group {
 };
 
 /*
- * Look up an entry in /etc/group. Returns a pointer to static storage, or NULL with
- * errno set: ENOENT for no match or a missing file, EINVAL for a malformed entry,
- * EOVERFLOW for an over-long line, E2BIG for an over-large database or group list,
- * ENOMEM, EISDIR for a directory, or the error from open/read/close. At most 256
- * members are accepted per entry.
+ * Look up an entry in /etc/group. Returns a pointer to static storage, or NULL.
+ * NULL with errno unchanged means "no such group" (POSIX); set errno = 0 before the
+ * call to tell it from a failure. A real failure sets errno: ENOENT for a missing
+ * file, EINVAL for a malformed entry or an invalid name, EPERM for a file refused by
+ * the trust check (effective uid 0, see <slopuserdb.h>), EOVERFLOW for an over-long
+ * line, E2BIG for an over-large database, ENOMEM, EISDIR for a directory, or the
+ * error from open/read/close. At most 256 members are accepted per entry.
  */
 struct group *getgrnam(const char *name);
 struct group *getgrgid(gid_t gid);
