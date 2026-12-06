@@ -22,8 +22,10 @@
  * - X25519: RFC 7748 section 5.2 (both vectors, and the iterated function after 1 and
  *   1,000 iterations; the 1,000,000-iteration value is not checked here, it takes
  *   minutes) and the section 6.1 Diffie-Hellman example.
- * Cross-checks against an independent implementation (OpenSSL, Python hashlib/hmac)
- * for generated inputs are in tls-cases.h, made by gen/gen-tls-cases.py.
+ * Cross-checks against independent implementations for generated inputs are in
+ * tls-cases.h, made by gen/gen-tls-cases.py: OpenSSL's libcrypto (AEADs, X25519), its
+ * HKDF through the `openssl kdf` command (HKDF, including Expand with long PRKs) and
+ * Python hashlib (SHA-384).
  *
  * Then self-consistency over generated inputs (streaming against one-shot at every
  * split point, seal-then-open round trips, counter boundaries), every single-bit change

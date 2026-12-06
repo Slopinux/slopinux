@@ -23,6 +23,9 @@ struct x25519_case {
 struct hkdf_case {
     const char *salt, *ikm, *info, *prk, *okm;
 };
+struct hkdf_expand_case {
+    const char *prk, *info, *okm;
+};
 struct sha384_case {
     size_t length;
     const char *digest;
@@ -69,6 +72,20 @@ void test_cross_checks(void)
         snprintf(name, sizeof name, "OpenSSL case %zu", i);
         check_hkdf(name, hkdf_cases[i].ikm, hkdf_cases[i].salt, hkdf_cases[i].info,
                    strlen(hkdf_cases[i].okm) / 2, hkdf_cases[i].prk, hkdf_cases[i].okm);
+    }
+    for (i = 0; i < COUNT(hkdf_expand_cases); i++) {
+        static unsigned char prk[256], info[64], okm[128];
+        size_t prk_length, info_length, length;
+
+        snprintf(name, sizeof name, "OpenSSL expand case %zu", i);
+        prk_length = hex(name, hkdf_expand_cases[i].prk, prk, sizeof prk);
+        info_length = hex(name, hkdf_expand_cases[i].info, info, sizeof info);
+        length = strlen(hkdf_expand_cases[i].okm) / 2;
+        if (length > sizeof okm ||
+            slop_hkdf_sha256_expand(prk, prk_length, info, info_length, okm, length) != 0)
+            fail("HKDF expand refused", name);
+        else
+            expect("HKDF expand", name, okm, length, hkdf_expand_cases[i].okm);
     }
     for (i = 0; i < sizeof data; i++)
         data[i] = (unsigned char)(i * 7U + 3U);
