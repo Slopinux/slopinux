@@ -414,4 +414,10 @@ fn limits_cases(c: &mut Checks) {
     c.check(Error::Url(U::HttpsUnsupported).code() == "https-unsupported", "error: https code");
     c.check(Error::Sink(5).is_final() && !Error::Status(404).is_final(), "error: final classes");
     c.check(Error::IdleTimeout.keeps_partial() && !Error::TooLarge.keeps_partial(), "error: partial classes");
+    // Finding B: only descriptor and memory exhaustion end the job; any other
+    // socket() failure (no IPv6 in the kernel) fails that address only.
+    use spam::net::socket_error_is_local;
+    for (errno, local) in [(24, true), (23, true), (105, true), (12, true), (97, false), (93, false), (13, false), (22, false)] {
+        c.check(socket_error_is_local(errno) == local, &format!("socket errno {}: local = {}", errno, local));
+    }
 }

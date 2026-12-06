@@ -18,6 +18,18 @@ use crate::fs::Fd;
 /// The most addresses taken from one lookup.
 pub const MAX_ADDRESSES: usize = 16;
 
+/// ENFILE (the system's file table is full). Linux's number; sloplibc's errno.h does
+/// not list it, but `socket` can report it.
+pub const ENFILE: i32 = 23;
+
+/// Whether a failed `socket()` is a local failure that no other address or mirror can
+/// avoid: descriptor or memory exhaustion. Anything else (for example EAFNOSUPPORT on
+/// a kernel without IPv6) fails only that address, as in sloplibc's
+/// `slop_tcp_connect`.
+pub fn socket_error_is_local(errno: i32) -> bool {
+    matches!(errno, c::EMFILE | ENFILE | c::ENOBUFS | ffi::ENOMEM)
+}
+
 /// Milliseconds of the monotonic clock, or the errno of a failed `clock_gettime`.
 pub fn now_ms() -> Result<u64, i32> {
     let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
@@ -113,15 +125,17 @@ pub enum Connecting {
 }
 
 /// Opens a non-blocking, close-on-exec TCP socket and starts connecting it to
-/// `addr`:`port`. An error is the errno of `socket` (`Err(true, errno)`, a local
-/// failure) or of `connect` (`Err(false, errno)`).
+/// `addr`:`port`. An error is `(local, errno)`: `local` is true only for a `socket`
+/// failure that [`socket_error_is_local`] calls local; other `socket` and all
+/// `connect` failures concern this address only.
 pub fn connect_start(addr: &SlopAddr, port: u16) -> Result<Connecting, (bool, i32)> {
     // SAFETY: socket takes plain integers.
     let fd = unsafe {
         c::socket(addr.family, c::SOCK_STREAM | c::SOCK_NONBLOCK | c::SOCK_CLOEXEC, c::IPPROTO_TCP)
     };
     if fd < 0 {
-        return Err((true, ffi::errno()));
+        let errno = ffi::errno();
+        return Err((socket_error_is_local(errno), errno));
     }
     let fd = Fd(fd);
     let status = match addr.family {
