@@ -82,6 +82,15 @@ impl Policy {
             Self::Shared => 0o644,
         }
     }
+    /// The uid that must own this scope's state: the caller for a private
+    /// (user) scope, root for the shared system scope, also when an ordinary
+    /// user reads it (D-093 answer I).
+    pub fn owner(self) -> u32 {
+        match self {
+            Self::Private => uid(),
+            Self::Shared => 0,
+        }
+    }
     /// A managed directory's permission bits: private ones grant nothing to
     /// group/other; shared ones are exactly 0755.
     pub fn dir_ok(self, mode: u32) -> bool {
@@ -180,7 +189,7 @@ impl Fd {
             Err(e) => return Err(e),
         };
         let st = fd.stat()?;
-        if st.st_uid != uid() || !policy.dir_ok(st.st_mode) {
+        if st.st_uid != policy.owner() || !policy.dir_ok(st.st_mode) {
             return Err(Error::Invalid(match policy {
                 Policy::Private => "state directory must be private and owned by the caller",
                 Policy::Shared => "system state directory must be owned by root with mode 0755",

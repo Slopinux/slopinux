@@ -34,7 +34,11 @@ pub struct Store {
     /// for the integrated default profile, the link record.
     home: Fd,
     generations: Fd,
-    _lock: Fd,
+    _lock: Option<Fd>,
+}
+/// An ordinary user using the system scope: read-only, without the lock.
+pub fn reader(policy: Policy) -> bool {
+    policy == Policy::Shared && fs::uid() != 0
 }
 fn split_parent(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
@@ -77,7 +81,7 @@ pub fn open_root(path: &str, policy: Policy, create: bool, public: bool) -> Resu
         Err(e) => return Err(e),
     };
     let st = root.stat()?;
-    if st.st_uid != fs::uid() || !policy.dir_ok(st.st_mode) {
+    if st.st_uid != policy.owner() || !policy.dir_ok(st.st_mode) {
         return Err(Error::Invalid(match policy {
             Policy::Private => "state root must be private and owned by the caller",
             Policy::Shared => "system state root must be owned by root with mode 0755",
@@ -160,7 +164,7 @@ pub fn load(home: &Fd, generations: &Fd, policy: Policy) -> Result<Database> {
         .filter(|s| database::generation(s))
         .ok_or(Error::Invalid("unsafe current generation pointer"))?;
     let st = lstat(home, "current")?;
-    if st.st_uid != fs::uid() || st.st_nlink != 1 {
+    if st.st_uid != policy.owner() || st.st_nlink != 1 {
         return Err(Error::Invalid("unsafe generation pointer owner"));
     }
     let dir = generations.managed_dir(id, false, policy)?;
@@ -194,12 +198,25 @@ impl Store {
             _ if !create => return Ok(None),
             _ => {}
         }
-        let lock = lock(&root, write)?;
+        // An ordinary user reading the system scope cannot take its root-only
+        // lock and needs none: it reads the `current` pointer once and works
+        // from that generation, which is immutable once published (D-093 I).
+        let lock = if reader(policy) {
+            if write {
+                return Err(Error::Permission(
+                    "the system scope can only be changed by root".to_string(),
+                ));
+            }
+            None
+        } else {
+            Some(lock(&root, write)?)
+        };
         Self::locked(target, root, lock, access).map(Some)
     }
     /// Open a profile under a scope lock the caller already holds (`lock` is
-    /// kept by the store). Everything is read after the lock was taken.
-    pub fn locked(target: &Target, root: Fd, lock: Fd, access: Access) -> Result<Self> {
+    /// kept by the store; None only for a read-only system-scope reader).
+    /// Everything is read after the lock was taken.
+    pub fn locked(target: &Target, root: Fd, lock: Option<Fd>, access: Access) -> Result<Self> {
         let create = access == Access::Create;
         let write = access != Access::Read;
         let policy = target.policy();
@@ -253,6 +270,15 @@ impl Store {
     pub fn root_dir(&self) -> Result<Fd> {
         self.root.dir(".")
     }
+    /// Whether a pending pointer (`current.next`) exists: left by a running or
+    /// interrupted operation. Read-only; only a writer recovers it.
+    pub fn pending_pointer(&self) -> Result<bool> {
+        match self.home.readlink("current.next") {
+            Ok(_) => Ok(true),
+            Err(Error::Io(ffi::ENOENT)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
     fn recover_pointer(&self) -> Result<()> {
         match self.home.readlink("current.next") {
             Ok(s) => {
@@ -263,7 +289,7 @@ impl Store {
                     return Err(Error::Invalid("unexpected pending pointer"));
                 }
                 let st = lstat(&self.home, "current.next")?;
-                if st.st_uid != fs::uid() {
+                if st.st_uid != self.policy().owner() {
                     return Err(Error::Invalid("foreign pending pointer"));
                 }
                 self.home.unlink("current.next")?;
@@ -325,7 +351,7 @@ impl Store {
             return Err(Error::Dirty(format!("database manifest: {}", record.identity())));
         }
         let root = object.managed_dir("root", false, self.policy())?;
-        audit_directory(&root, &record.files)?;
+        audit_directory(&root, &record.files, self.policy().owner())?;
         Ok(())
     }
     pub fn audit(&self) -> Result<()> {
@@ -335,7 +361,7 @@ impl Store {
         if !self.db.id.is_empty() {
             let root = self.current_tree()?;
             let owners = self.db.owners()?;
-            audit_profile(&root, "", &owners, &self.path)?;
+            audit_profile(&root, "", &owners, &self.path, self.policy().owner())?;
             aliases::audit(&self.current_aliases()?, &self.db, &self.path, self.policy())?;
         }
         self.graph(&self.db)?;
@@ -358,7 +384,7 @@ impl Store {
                 versions::Link::Entry(entry) => *entry == exact,
             };
             if points_here {
-                aliases::check_entry(&dir, &alias, &aliases::target(&link, &self.path))?;
+                aliases::check_entry(&dir, &alias, &aliases::target(&link, &self.path), self.policy())?;
             }
         }
         if !self.db.is_default(p) {
@@ -369,7 +395,7 @@ impl Store {
             let (directory, leaf) = split_parent(&f.path);
             let fd = parent(&root, directory)?;
             let st = lstat(&fd, leaf)?;
-            if st.st_uid != fs::uid() {
+            if st.st_uid != self.policy().owner() {
                 return Err(Error::Dirty(f.path.clone()));
             }
             if f.kind == "directory" {
@@ -540,9 +566,9 @@ fn build_tree(root: &Fd, db: &Database, state: &str) -> Result<()> {
     }
     root.sync()
 }
-fn expected_file(root: &Fd, leaf: &str, file: &File) -> Result<()> {
+fn expected_file(root: &Fd, leaf: &str, file: &File, owner: u32) -> Result<()> {
     let st = lstat(root, leaf)?;
-    if st.st_uid != fs::uid() || st.st_mode & 0o7777 != file.mode {
+    if st.st_uid != owner || st.st_mode & 0o7777 != file.mode {
         return Err(Error::Dirty(file.path.clone()));
     }
     match file.kind.as_str() {
@@ -573,14 +599,15 @@ fn expected_file(root: &Fd, leaf: &str, file: &File) -> Result<()> {
     }
     Ok(())
 }
-fn audit_directory(root: &Fd, files: &[File]) -> Result<()> {
+fn audit_directory(root: &Fd, files: &[File], owner: u32) -> Result<()> {
     let map = files.iter().map(|f| (f.path.as_str(), f)).collect();
-    audit_payload(root, "", &map)
+    audit_payload(root, "", &map, owner)
 }
 fn audit_payload(
     root: &Fd,
     prefix: &str,
     files: &alloc::collections::BTreeMap<&str, &File>,
+    owner: u32,
 ) -> Result<()> {
     let expected: Vec<&str> = files
         .keys()
@@ -607,9 +634,9 @@ fn audit_payload(
             format!("{}/{}", prefix, name)
         };
         let file = files[path.as_str()];
-        expected_file(root, &name, file)?;
+        expected_file(root, &name, file, owner)?;
         if file.kind == "directory" {
-            audit_payload(&root.dir(&name)?, &path, files)?;
+            audit_payload(&root.dir(&name)?, &path, files, owner)?;
         }
     }
     Ok(())
@@ -619,6 +646,7 @@ fn audit_profile(
     prefix: &str,
     files: &alloc::collections::BTreeMap<&str, (&Record, &File)>,
     state: &str,
+    owner: u32,
 ) -> Result<()> {
     let expected: Vec<&str> = files
         .keys()
@@ -646,14 +674,14 @@ fn audit_profile(
         };
         let (package, file) = files[path.as_str()];
         let st = lstat(root, &name)?;
-        if st.st_uid != fs::uid() {
+        if st.st_uid != owner {
             return Err(Error::Dirty(path));
         }
         if file.kind == "directory" {
             if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_mode & 0o7777 != file.mode {
                 return Err(Error::Dirty(path));
             }
-            audit_profile(&root.dir(&name)?, &path, files, state)?;
+            audit_profile(&root.dir(&name)?, &path, files, state, owner)?;
         } else {
             let target = if file.kind == "file" {
                 format!("{}/store/{}/root/{}", state, package.archive, path)

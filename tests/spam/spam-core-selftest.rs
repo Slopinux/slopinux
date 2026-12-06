@@ -673,8 +673,6 @@ fn system(c: &mut Checks) -> Result<()> {
     let before = snapshot_var()?;
     spam_as(c, Some(1000), &["install", "/input/sys.slpkg", "--key", key, "--system"], 1,
         "--system is refused for an ordinary user");
-    spam_as(c, Some(1000), &["list", "--system", "--json"], 1,
-        "even system queries need root (conservative; owner question pending)");
     spam_as(c, Some(1000), &["remove", "tool", "--system"], 1,
         "an ordinary user cannot remove a system package");
     for dir in ["/var/lib/spam", "/var/lib/spam/profiles/default", "/var/lib/spam/store",
@@ -710,6 +708,71 @@ fn system(c: &mut Checks) -> Result<()> {
     c.check(mode_of("/home/guest/.local/bin/hello").is_none(), "the user's link is removed");
     c.check(run_hello()? == 0, "the system program is found again");
     c.check(snapshot_var()? == before, "nothing in /var/lib/spam changed during the user's operations");
+    system_reader(c)?;
+    Ok(())
+}
+/// D-093 answer I: an ordinary user may run read-only queries against the
+/// system scope; they never write, never need the root-only lock and answer
+/// from one generation, also while root holds the lock during a mutation.
+/// Every change stays refused.
+fn system_reader(c: &mut Checks) -> Result<()> {
+    let key = "/input/key.pub";
+    let hello = "/var/lib/spam/profiles/default/current/tree/bin/hello";
+    let queries: [&[&str]; 14] = [
+        &["list", "--system", "--json"],
+        &["list", "--system"],
+        &["info", "tool", "--system"],
+        &["files", "tool", "--system"],
+        &["owns", hello, "--system"],
+        &["versions", "tool", "--system"],
+        &["current", "tool", "--system"],
+        &["deps", "tool", "--system"],
+        &["rdeps", "tool", "--system"],
+        &["graph", "tool", "--system"],
+        &["verify", "tool", "--system"],
+        &["check", "--system", "--json"],
+        &["profile", "list", "--system"],
+        &["list", "--system", "--profile", "tools"],
+    ];
+    let before = snapshot_var()?;
+    for args in queries {
+        spam_as(c, Some(1000), args, 0, "an ordinary user runs a read-only system query");
+    }
+    for args in [
+        &["install", "/input/sys3.slpkg", "--key", key, "--system"][..],
+        &["install", "/input/sys3.slpkg", "--key", key, "--system", "--dry-run"],
+        &["mark-dependency", "tool", "--system"],
+        &["autoremove", "--system"],
+        &["profile", "create", "mine", "--system"],
+        &["profile", "remove", "tools", "--system"],
+    ] {
+        spam_as(c, Some(1000), args, 1, "every system change stays refused for an ordinary user");
+    }
+    c.check(snapshot_var()? == before, "system queries by an ordinary user change nothing");
+    // Root holds the scope lock and has a pending pointer, as in the middle of
+    // a mutation: the user's queries answer from the active generation.
+    let lock = fs::absolute("/var/lib/spam", false)?.open(".lock", ffi::O_RDWR)?;
+    // SAFETY: lock is an open regular file; LOCK_EX|LOCK_NB never blocks.
+    c.check(unsafe { ffi::flock(lock.0, 6) } == 0, "root holds the system lock");
+    let profile = fs::absolute("/var/lib/spam/profiles/default", false)?;
+    profile.link("current.next", "generations/g-00000000000000000000000000000000")?;
+    let before = snapshot_var()?;
+    for args in [&["list", "--system"][..], &["info", "tool", "--system"], &["verify", "tool", "--system"],
+                 &["check", "--system"], &["profile", "list", "--system"]] {
+        spam_as(c, Some(1000), args, 0, "a system query works while root holds the lock");
+    }
+    spam_as(c, Some(1000), &["info", "third", "--system"], 1, "the query answers from the active generation");
+    spam_as(c, None, &["list"], 1, "root's own query waits for the lock (busy)");
+    c.check(snapshot_var()? == before, "the user's check repaired nothing (read-only)");
+    drop(lock);
+    spam_as(c, None, &["check"], 0, "root's check recovers the pending pointer");
+    c.check(mode_of("/var/lib/spam/profiles/default/current.next").is_none(), "pending pointer removed by root");
+    spam_as(c, None, &["install", "/input/sys3.slpkg", "--key", key], 0, "root installs another system package");
+    let before = snapshot_var()?;
+    spam_as(c, Some(1000), &["info", "third", "--system"], 0, "the user sees root's new package");
+    spam_as(c, Some(1000), &["check", "--system"], 0, "the user checks the new generation");
+    c.check(snapshot_var()? == before, "nothing in /var/lib/spam changed by the user's queries");
+    spam_as(c, None, &["remove", "third"], 0, "root removes it again");
     Ok(())
 }
 /// Run spam as root with a chosen HOME.

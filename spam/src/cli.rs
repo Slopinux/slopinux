@@ -9,7 +9,7 @@ use crate::{
     package, profile, query,
     scope::{self, Target},
     links::LinkSync,
-    store::{Access, Hook, Store},
+    store::{self, Access, Hook, Store},
     versions::Spec,
 };
 use alloc::{
@@ -250,7 +250,9 @@ fn output(o: &Options, value: Json, human: &str) -> Result<()> {
 /// The scope and state of this invocation (D-093). Privilege refusals are
 /// operational errors; spam never escalates.
 fn target(o: &Options) -> Result<Target> {
-    let kind = scope::select(fs::uid(), o.user, o.system).map_err(|r| match r {
+    // Read-only commands may query the system scope as an ordinary user.
+    let read_only = !is_mutation(&o.command) && o.sub.as_deref() != Some("create") && o.sub.as_deref() != Some("remove");
+    let kind = scope::select(fs::uid(), o.user, o.system, read_only).map_err(|r| match r {
         scope::Refusal::Usage(m) => Error::Invalid(m),
         scope::Refusal::Refused(m) => Error::Permission(m.to_string()),
     })?;
@@ -455,8 +457,10 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
     };
     // Every mutation here changes already installed records: it may lock and
     // recover an existing state but never creates a missing one. `check` also
-    // opens for writing: it repairs ~/.local/bin after an interrupted operation.
-    let access = if (is_mutation(&o.command) && !o.dry) || o.command == "check" {
+    // opens for writing: it repairs ~/.local/bin after an interrupted operation,
+    // except for an ordinary user reading the system scope (D-093 answer I).
+    let reader = store::reader(target.policy());
+    let access = if (is_mutation(&o.command) && !o.dry) || (o.command == "check" && !reader) {
         Access::Write
     } else {
         Access::Read
@@ -517,19 +521,32 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
         }
         "check" => {
             let mut repaired = Vec::new();
+            let mut pending = false;
             if let Some(s) = &store {
                 s.audit()?;
-                repaired = s.repair_links()?;
+                if reader {
+                    pending = s.pending_pointer()?;
+                } else {
+                    repaired = s.repair_links()?;
+                }
             }
             let mut human = "check: PASS".to_string();
             if !repaired.is_empty() {
                 human = format!("{}\nrepaired executable links: {}", human, repaired.join(", "));
+            }
+            if reader {
+                human.push_str("\nread-only check of the system scope: nothing was repaired (only root can repair it)");
+                if pending {
+                    human.push_str("; a pending generation pointer exists (root's operation is running or was interrupted; spam check as root recovers it)");
+                }
             }
             (
                 database::object(&[
                     ("ok", Json::Bool(true)),
                     ("packages", Json::from_u64(db.packages.len() as u64)),
                     ("repaired", Json::Array(repaired.iter().map(|r| text(r)).collect())),
+                    ("read_only", Json::Bool(reader)),
+                    ("pending_pointer", Json::Bool(pending)),
                 ]),
                 human,
             )

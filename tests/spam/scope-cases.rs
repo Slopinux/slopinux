@@ -38,29 +38,32 @@ fn file(path: &str, kind: &str) -> File {
 }
 
 pub(super) fn run(c: &mut Checks) {
-    // Scope selection (decision 7): uid 0 / ordinary × no flag / --user / --system / both.
+    // Scope selection (decision 7, answers I and J): uid 0 / ordinary × no flag /
+    // --user / --system / both × a change or a read-only query.
     use scope::Refusal as R;
-    for (uid, user, system, expected) in [
-        (0, false, false, Ok(Kind::System)),
-        (1000, false, false, Ok(Kind::User)),
-        (1000, true, false, Ok(Kind::User)),
-        (0, false, true, Ok(Kind::System)),
-        (1000, false, true, Err("refused")),
-        (0, true, false, Ok(Kind::User)),
-        (0, true, true, Err("usage")),
-        (1000, true, true, Err("usage")),
-        (1, false, false, Ok(Kind::User)),
-        (u32::MAX, false, true, Err("refused")),
-    ] {
-        let got = match scope::select(uid, user, system) {
-            Ok(k) => Ok(k),
-            Err(R::Usage(_)) => Err("usage"),
-            Err(R::Refused(_)) => Err("refused"),
-        };
-        c.check(got == expected, "scope: selection by uid and flags");
+    for read_only in [false, true] {
+        for (uid, user, system, expected) in [
+            (0, false, false, Ok(Kind::System)),
+            (1000, false, false, Ok(Kind::User)),
+            (1000, true, false, Ok(Kind::User)),
+            (0, false, true, Ok(Kind::System)),
+            (1000, false, true, if read_only { Ok(Kind::System) } else { Err("refused") }),
+            (0, true, false, Ok(Kind::User)),
+            (0, true, true, Err("usage")),
+            (1000, true, true, Err("usage")),
+            (1, false, false, Ok(Kind::User)),
+            (u32::MAX, false, true, if read_only { Ok(Kind::System) } else { Err("refused") }),
+        ] {
+            let got = match scope::select(uid, user, system, read_only) {
+                Ok(k) => Ok(k),
+                Err(R::Usage(_)) => Err("usage"),
+                Err(R::Refused(_)) => Err("refused"),
+            };
+            c.check(got == expected, "scope: selection by uid, flags and read-only");
+        }
     }
     c.check(
-        matches!(scope::select(1000, false, true), Err(R::Refused(m)) if m.contains("--system requires root")),
+        matches!(scope::select(1000, false, true, false), Err(R::Refused(m)) if m.contains("--system requires root")),
         "scope: --system as a user names the requirement",
     );
 

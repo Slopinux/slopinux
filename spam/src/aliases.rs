@@ -38,9 +38,9 @@ pub fn build(dir: &Fd, db: &Database, state: &str) -> Result<()> {
 }
 
 /// Check one entry: a symlink owned by the caller with exactly the expected text.
-pub fn check_entry(dir: &Fd, alias: &str, link: &str) -> Result<()> {
+pub fn check_entry(dir: &Fd, alias: &str, link: &str, policy: fs::Policy) -> Result<()> {
     let st = fs::lstat(dir, alias).map_err(|_| Error::Dirty(format!("aliases/{}", alias)))?;
-    if st.st_uid != fs::uid()
+    if st.st_uid != policy.owner()
         || st.st_mode & ffi::S_IFMT != ffi::S_IFLNK
         || dir.readlink(alias)? != link
     {
@@ -53,7 +53,7 @@ pub fn check_entry(dir: &Fd, alias: &str, link: &str) -> Result<()> {
 /// unmanaged entry is reported like a dirty active tree.
 pub fn audit(dir: &Fd, db: &Database, state: &str, policy: fs::Policy) -> Result<()> {
     let st = dir.stat()?;
-    if st.st_uid != fs::uid() || st.st_mode & 0o7777 != policy.dir_mode() {
+    if st.st_uid != policy.owner() || st.st_mode & 0o7777 != policy.dir_mode() {
         return Err(Error::Dirty("aliases".to_string()));
     }
     let expected = expected(db, state)?;
@@ -64,7 +64,7 @@ pub fn audit(dir: &Fd, db: &Database, state: &str, policy: fs::Policy) -> Result
         ));
     }
     for (alias, link) in &expected {
-        check_entry(dir, alias, link)?;
+        check_entry(dir, alias, link, policy)?;
     }
     Ok(())
 }

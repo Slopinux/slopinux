@@ -40,14 +40,20 @@ pub enum Refusal {
 }
 
 /// D-093 decision 7: root without a flag uses the system scope, an ordinary
-/// user their user scope; `--system` needs root and nothing escalates.
-/// `--user` as root is root's own user scope under root's HOME (D-093 answer J).
+/// user their user scope; nothing escalates. `--system` needs root for every
+/// change; an ordinary user may run read-only queries against it (answer I).
+/// `--user` as root is root's own user scope under root's HOME (answer J).
 /// Keep this the only place deciding it.
-pub fn select(uid: u32, user: bool, system: bool) -> core::result::Result<Kind, Refusal> {
+pub fn select(
+    uid: u32,
+    user: bool,
+    system: bool,
+    read_only: bool,
+) -> core::result::Result<Kind, Refusal> {
     match (user, system) {
         (true, true) => Err(Refusal::Usage("--user and --system cannot be combined")),
-        (false, true) if uid != 0 => Err(Refusal::Refused(
-            "--system requires root; spam never gains privileges itself (run it as root)",
+        (false, true) if uid != 0 && !read_only => Err(Refusal::Refused(
+            "--system requires root to change the system scope; spam never gains privileges itself (run it as root; read-only queries need no root)",
         )),
         (false, true) => Ok(Kind::System),
         (true, false) => Ok(Kind::User),

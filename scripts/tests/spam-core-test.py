@@ -329,7 +329,11 @@ try:
     # ordinary user is a permission refusal (exit 1), not a syntax error.
     assert json.loads(run("list", "--profile", "other", status=1).stderr)["error"]["code"] == "not-found"
     if os.geteuid() != 0:
-        assert json.loads(run("check", "--system", status=1).stderr)["error"]["code"] == "permission"
+        # Changes to the system scope need root; read-only queries do not (D-093
+        # answer I), but a system state must belong to root.
+        assert json.loads(run("mark-dependency", "alpha", "--system", status=1).stderr)["error"]["code"] == "permission"
+        error = json.loads(run("check", "--system", status=1).stderr)["error"]
+        assert error == {"code": "invalid", "message": "system state root must be owned by root with mode 0755"}, error
     invoke(["--help"], add_root=False)
     invoke(["--version"], add_root=False)
     run("files", "missing", status=1)

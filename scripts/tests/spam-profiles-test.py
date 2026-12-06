@@ -237,9 +237,12 @@ def test(c):
         assert val("profile", "list", "--system")[0]["name"] == "default"
     assert val("check", profile="work")["ok"]
     if not ROOT:
+        # Changes to the system scope need root (D-093 answer I: read-only
+        # queries do not, which QEMU proves against a real /var/lib/spam).
         before = everything()
-        for args in [["install", x123, "--key", key, "--system"], ["profile", "list", "--system"],
-                     ["list", "--system"], ["profile", "create", "x", "--system"]]:
+        for args in [["install", x123, "--key", key, "--system"], ["profile", "create", "x", "--system"],
+                     ["profile", "remove", "work", "--system"], ["mark-dependency", "xyz", "--system"],
+                     ["install", x123, "--key", key, "--system", "--dry-run"]]:
             e = error(at(*args, status=1))
             assert e["code"] == "permission" and "--system requires root" in e["message"], e
         assert everything() == before

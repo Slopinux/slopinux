@@ -44,7 +44,13 @@ pub fn list(target: &Target) -> Result<Vec<Summary>> {
             Err(Error::Io(ffi::ENOENT)) => Vec::new(),
             Err(e) => return Err(e),
             Ok(_) => {
-                let _lock = store::lock(&root, false)?;
+                // An ordinary user listing the system scope reads without the
+                // root-only lock: each profile's `current` is read once.
+                let _lock = if store::reader(target.policy()) {
+                    None
+                } else {
+                    Some(store::lock(&root, false)?)
+                };
                 let profiles = root.managed_dir("profiles", false, target.policy())?;
                 let mut names = Vec::new();
                 for name in profiles.children()? {
@@ -138,7 +144,7 @@ pub fn remove(target: &Target, name: &str, yes: bool, dry: bool, hook: Hook) -> 
     let (store, _lock) = match store::presence(&root, name)? {
         Presence::Absent => return Err(store::no_profile(name)),
         Presence::Inactive => (None, Some(lock)),
-        Presence::Active => (Some(Store::locked(&named, root.dir(".")?, lock, access)?), None),
+        Presence::Active => (Some(Store::locked(&named, root.dir(".")?, Some(lock), access)?), None),
     };
     let packages = match &store {
         Some(s) => {
