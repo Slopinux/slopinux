@@ -311,8 +311,8 @@ STATUS.md; #79, #80 and #82 were fixed on `main`.
 A library only (`spam/src/{url,http_response,net,http,download}.rs`); no `spam`
 command uses it yet. Owner decisions: at most **5 redirects** per request, mirrors
 tried **in the configured order**, parallel downloads **in one process** on
-non-blocking sockets with a validated concurrency (1–16) whose default the
-integration chooses. Trust never comes from the transport: the caller verifies
+non-blocking sockets with a validated concurrency (1–16); the owner set the product
+default to 5 (as in pacman), which the integration PR applies. Trust never comes from the transport: the caller verifies
 every downloaded byte; the client only bounds what it writes.
 
 **Supported subset.** `http://host[:port]/path?query` URLs (DNS names, dotted IPv4,
@@ -390,7 +390,7 @@ content codings, keep-alive/pooling, pipelining, HTTP/2, conditional requests an
 `If-Range`, retries on the same mirror, IDNs, IPv6 zone identifiers.
 
 **Still to do in the integration PR:** use the client for HTTP repositories and
-`spam install`, choose the concurrency default and cache/`.part` paths, render
+`spam install`, apply the concurrency default of 5, choose cache/`.part` paths, render
 progress, and add the QEMU end-to-end test of criterion 7 (HTTP repository served
 by the test host).
 

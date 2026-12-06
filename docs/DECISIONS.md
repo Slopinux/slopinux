@@ -3737,8 +3737,9 @@ one and mark the old one `Superseded by D-NNN`.
   2. Mirrors are tried **in the configured order** when one fails.
   3. Parallel downloads run **in one process with non-blocking sockets**, like
      pacman: no worker processes or threads. The number of simultaneous downloads
-     is a library parameter with a validated bound (1–16); the product default is
-     chosen by the integration PR, not here.
+     is a library parameter with a validated bound (1–16). The owner later set the
+     product default to 5 (as in pacman); the integration PR applies it, the
+     library only takes the number.
 - **Design (agent's, inside those decisions; RFC 9110/9112, RFC 3986):**
   - Modules: `url.rs` (strict `http://` URLs, RFC 3986 reference resolution),
     `http_response.rs` (incremental response parser, no I/O), `net.rs` (clock,
@@ -3802,7 +3803,7 @@ one and mark the old one `Superseded by D-NNN`.
   specification's download features (§11, §14) while treating every byte from the
   network as hostile; the parser has no I/O so it can be tested exhaustively.
 - **Consequences:** the integration PR adds repository use, the cache paths and
-  `.part` file policy, the concurrency default, progress rendering, and the QEMU
+  `.part` file policy, the concurrency default of 5, progress rendering, and the QEMU
   end-to-end test of criterion 7. Open owner question: should an HTTPS redirect
   fail only that mirror (as now) or the whole download?
 
