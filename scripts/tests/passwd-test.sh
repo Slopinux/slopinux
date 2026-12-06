@@ -42,6 +42,11 @@ fail() {
     failures=$((failures + 1))
 }
 
+skip() {
+    echo "passwd-test: SKIP: $*"
+    echo "SKIP: $*" >>"$log"
+}
+
 reset_database() {
     printf 'root:x:0:0:root:/root:/bin/slopsh\n' >"$ETC/passwd"
     printf 'alice:x:1000:1000:Alice:/home/alice:/bin/slopsh\n' >>"$ETC/passwd"
@@ -119,7 +124,7 @@ wait_for_text() {
 reset_database
 # The shadow file gets a group other than the process's egid, so a writer that does
 # not copy the owner (a new file gets the egid) fails the ownership assertion below.
-# A supplementary group serves; root may use any other gid. Without either the check
+# A supplementary group serves; root may use any other gid (D-087). Without either the check
 # would prove nothing, so it fails instead of passing silently (D-083).
 if [ "$(id -u)" -eq 0 ]; then
     alt_group=$(awk -v primary="$(id -g)" 'BEGIN { print (primary == 1 ? 2 : 1) }')
@@ -143,6 +148,9 @@ if [ "$(id -u)" -ne 0 ]; then
     elif ! grep -q 'must be setuid root' "$log"; then
         fail "production passwd refused for the wrong reason"
     fi
+else
+    # As root the production binary would change the host's /etc/shadow: never run it.
+    skip "production setuid refusal (running as root)"
 fi
 
 # Wrong old password: no write, no success message.
@@ -235,6 +243,8 @@ if [ "$(id -u)" -ne 0 ]; then
         fail "an unreadable shadow file was accepted"
     fi
     chmod 0600 "$ETC/shadow"
+else
+    skip "unreadable shadow file (root reads a mode-0000 file)"
 fi
 
 # A missing account is "does not exist", never an errno text such as "Success" or

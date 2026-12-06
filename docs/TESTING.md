@@ -161,7 +161,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   probe (`-machine none -accel kvm`): it must run exactly once when KVM is a candidate
   and never otherwise, and a usable device whose probe fails must give `-accel tcg`
   with QEMU's error in the report and run-mode line, or a refusal under
-  `QEMU_ACCEL=kvm`.
+  `QEMU_ACCEL=kvm`. The case with a character device the user cannot read and write
+  is skipped where no such device exists, and always as root (`SKIP: … (running as
+  root)`), because root's access checks succeed on every device.
 - `make console-image-test` (part of `make check`, no boot) — runs `run-test-login`,
   `run-test-login-ubsan` and `run-test-slopsh` through their real make targets and
   harnesses with a fake `qemu-system-x86_64` that records its arguments: QEMU must get
@@ -329,9 +331,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   line runs against the scripted DNS server (`tests/sloplibc/dnsserver.py`); `up -n`
   covers the shared parser's limits and diagnostics. The `resolv.conf` writer runs on
   a scratch file through `slopnet-parser-test write-resolv`: mode 0644 under umask
-  000, 022, 077 and 777, a stale or symlinked temporary file, error clean-up, and a
-  writer killed at its first write by a file-size limit of 0, whose temporary file
-  must already have mode 0644 (D-084).
+  000, 022, 077 and 777, a name without a directory, a stale or symlinked temporary
+  file, error clean-up, a writer killed at its first write by a file-size limit of 0,
+  whose temporary file must already have mode 0644 (D-084), and a directory sync that
+  fails after the rename (a mode 0300 directory; SKIP if the suite can read it): the
+  error is reported and the new file is in place (D-086).
 - `make hostcaps-test` (part of `make check`) — unit tests of
   `scripts/tests/hostcaps.py`, the guard for host cases that expect `EPERM` from the
   kernel (`slopnet-test`'s permission checks, `slopbox-test`'s `insmod` check). It
@@ -342,7 +346,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopnet-unit` (part of `make check`) — `slopnet-parser-test unit`, built with
   UBSan traps: hand-made netlink and DHCP messages, including malformed ones, and the
   DHCP client driven by a simulated clock and server through backoff, offer selection,
-  NAK, renewal, rebinding and expiry.
+  NAK, renewal, rebinding and expiry; and the directory the `resolv.conf` writer
+  syncs, derived from its path (no slash, `/`, too long for the buffer; D-086).
 - `make slopnet-fuzz` (part of `make check`) — the same binary feeds 12,000
   seed-generated inputs to each of the netlink and DHCP parsers (the DHCP ones also to
   the client): mutated valid messages, random bytes, odd-aligned buffers and oversize
@@ -411,9 +416,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   deleting and re-adding a route, address and link state. A `usercheck` unit with
   `user = sloptest` repeats the DNS, `/etc/hosts` and TCP checks as uid 1000 and checks
   that the account cannot add an address (D-074). `/etc/resolv.conf` is then pointed
-  at a mode 0644 file owned by a third account: root and, through the `stubcheck`
-  unit, `sloptest` resolve through it, both are refused the same file when it is
-  named with `-c`, and a group-writable one is refused (D-084). `slopnet up` under
+  at a mode 0644 file owned by a third account, in systemd-resolved's layout
+  (`/run/stub` root's, `/run/stub/resolve` the third account's, both mode 0755;
+  D-086): root and, through the `stubcheck` unit, `sloptest` resolve through it,
+  `sloptest` cannot create a file in that directory, both are refused the same file
+  when it is named with `-c`, and a group-writable one is refused (D-084). `slopnet up` under
   umask 000 and 077 must leave a root-owned mode 0644 `/etc/resolv.conf` and no
   temporary file. The host side checks that the guest
   really reached both servers. Needs the booting kernel's module tree (D-071).
@@ -742,22 +749,35 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` (D-085) runs `make check` and `make run-tests` as two
-parallel jobs on every pull request and every push to `main`, on GitHub's x86_64
-Linux runners, in an Arch Linux container pinned to one Arch Linux Archive snapshot
-(the versions in DEPENDENCIES.md). The suites run as an ordinary user (a root job is
-proposed in #93). `make run-tests` runs with `QEMU_ACCEL=kvm`: a boot fails instead of
-falling back to TCG when KVM does not start, and each suite keeps its own deadline
-(D-081); `grep qemu-timing:` over the job log lists the accelerator and every margin.
-A manual run can choose TCG instead, which is how x86_64 TCG times are measured for
-the deadline rule (set D above came from such a run): `gh workflow run ci.yml --ref BRANCH -f qemu_accel=tcg` (pushes and
-pull requests always use KVM).
-Each run uploads
-`build/reports/` and `build/logs/` as an artifact named `check-reports` or
-`run-tests-reports`.
+`.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
+request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
+container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md):
+
+| Job | Runs | As | Artifact |
+|---|---|---|---|
+| `make check` | `make -j all`, then `make check` | ordinary user `slop` | `check-reports` |
+| `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` | `run-tests-reports` |
+| `make check (root)` | `make -j all`, then `make check` | root, Docker's default capabilities | `check-root-reports` |
+
+The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The
+root job runs those root-only branches (D-087) and in turn reports SKIP for the checks
+that only hold for an ordinary user (a mode-0 file is readable by root; the cases that
+expect the kernel to refuse a network or module change are never tried as root,
+`scripts/tests/hostcaps.py`). It is safe only because the container is thrown away:
+do not run `make check` as root on a developer host (AGENTS.md §7). `make run-tests`
+is not repeated as root because the QEMU suites already run as root inside the guest.
+In `make run-tests`, a boot fails instead of falling back to TCG when KVM does not
+start, and each suite keeps its own deadline (D-081); `grep qemu-timing:` over the job
+log lists the accelerator and every margin. A manual run can choose TCG instead, which
+is how x86_64 TCG times are measured for the deadline rule (sets D and F above came
+from such runs): `gh workflow run ci.yml --ref BRANCH -f qemu_accel=tcg` (pushes and
+pull requests always use KVM; the input changes only the `make run-tests` job).
+Each job uploads `build/reports/` and `build/logs/` as its artifact.
 
 - A green run is evidence for the commit it ran on, like a local run, and STATUS.md may
-  cite it by its run URL. Read the reports for SKIP lines before claiming a test ran.
+  cite it by its run URL. Read the reports for SKIP lines before claiming a test ran;
+  a check skipped in one job may run in the other (`check-reports` and
+  `check-root-reports` together cover both users).
 - A red run is a failing test (AGENTS.md §5): find the cause, do not re-run until it
   passes. A failure that only happens in CI is still a failure; record it in STATUS.md
   if it is not fixed in the same PR.

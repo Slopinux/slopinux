@@ -3120,7 +3120,7 @@ one and mark the old one `Superseded by D-NNN`.
   - **Rule:** a deadline is 4x the slowest measured TCG time of what it bounds, rounded up: to 30 s with a 60 s minimum for a whole run or boot, and to 5 s for one PBKDF2 step. The slowest supported host governs: every host with TCG measurements counts (the emulated Mac of D-070, the slowest, and GitHub's x86_64 runners so far), and a deadline must hold on all of them. Where a host has only a total over several boots, a boot is taken as that total times the largest share that boot has in any per-boot TCG measurement (wording made explicit on 2026-12-06, after the first per-boot TCG run showed that the even split used until then underestimated the later boots). The factor leaves room for a busy shared host while a hang is still reported within minutes. Re-deriving a value needs only the `qemu-timing:` lines of a TCG run (`QEMU_ACCEL=tcg` on a KVM host): the largest `duration=` of that kind, times 4, rounded up. KVM timings show CI's margin but do not set deadlines, because a deadline must also hold on a host without KVM.
   - `TIMEOUT=N` (command line or environment) overrides every suite. Otherwise each Makefile rule passes its own value through `qemu_timeout`, and `TIMEOUT ?= 60` stays for the short suites and for rules that pass `$(TIMEOUT)`. `LOGIN_TIMEOUT` and `FAILED_LOGIN_TIMEOUT` override the step deadlines, now also in the UBSan rules. Empty values mean the default.
   - **Values** (docs/TESTING.md has the table and the measurements): 60 s for the short single-boot suites and the #1 disk probe per boot; 120 s for the slopinit suites, slopinit-UBSan and slopsh; 360 s for `run-test-login`; 660 s for `run-test-login-ubsan` (540 s until 2026-12-06); 180 s per boot for the two-boot suite and 270 s per boot for its UBSan build; 480 s per boot for `run-test-stage6-crash` (150, 210 and 360 s until 2026-12-06, from even splits of whole-suite totals); PBKDF2 steps 25 s for normal images and 70 s for UBSan images (40 s until 2026-12-06).
-  - **CI (D-085):** the `run-tests` job sets `QEMU_ACCEL=kvm`, so every boot fails instead of falling back to TCG when KVM does not start, and a passing run shows that KVM was used; the job no longer passes `TIMEOUT=120`, so each suite runs with its own deadline. The `check` job does not set it (it boots nothing real). A manual run (`workflow_dispatch`) has the input `qemu_accel`, `kvm` (default) or `tcg`: with `tcg` the `run-tests` job runs every suite under TCG on an x86_64 runner, with the deadlines as committed, and its `qemu-timing:` lines are the x86_64 TCG measurements the rule needs. Pushes and pull requests always use `kvm`. The value reaches the shell only through an environment variable and is checked against `kvm|tcg` before use.
+  - **CI (D-085):** the `run-tests` job sets `QEMU_ACCEL=kvm`, so every boot fails instead of falling back to TCG when KVM does not start, and a passing run shows that KVM was used; the job no longer passes `TIMEOUT=120`, so each suite runs with its own deadline. Neither `make check` job, as `slop` or as root (D-087), sets it: they boot nothing real. A manual run (`workflow_dispatch`) has the input `qemu_accel`, `kvm` (default) or `tcg`: with `tcg` the `run-tests` job runs every suite under TCG on an x86_64 runner, with the deadlines as committed, and its `qemu-timing:` lines are the x86_64 TCG measurements the rule needs. Pushes and pull requests always use `kvm`. The value reaches the shell only through an environment variable and is checked against `kvm|tcg` before use.
   - **Iteration count:** checked from outside `slopuser/auth.c`. `run-test-login` reads `/etc/shadow` as root after alice's `passwd` change and requires `$pbkdf2-sha256$600000$` on root, alice and locked, plus a non-fixture salt for alice. `run-test-stage6-system` does the same for root, alice and bob after `slopuser passwd bob`, in the normal and UBSan images.
 - **Why:** one decision point makes every suite fast where KVM exists and identical where it does not, and reporting the choice keeps results comparable. Deadlines are failure detectors; they should follow measurements, with a rule a later agent can reapply.
 - **Evidence (2026-12-05, measured on PR #90's branch, which first carried this change):**
@@ -3363,3 +3363,273 @@ one and mark the old one `Superseded by D-NNN`.
   First run on `Slopinux/slopinux`: the push of the merge commit `b35cab0`, run
   https://github.com/Slopinux/slopinux/actions/runs/47579883604, both jobs PASS (jobs
   8 min 17 s and 9 min 3 s).
+
+## D-086 — The system resolv.conf rule behind a symlink, and the resolv.conf writer's directory sync
+
+- **Date:** 2026-12-06 · **Status:** implemented (issues #95, #96); QEMU and full
+  host-suite results come from CI on the pull request (see Evidence).
+- **Problem:** the review of PR #91 left two non-blocking items on D-084's code.
+  (#95) The system's `/etc/resolv.conf` and `/etc/hosts` may have any owner
+  (`LINES_OWNER_SYSTEM`), because only root can put a file or a symlink in `/etc`.
+  That covers the entry in `/etc`, not where a symlink there leads: if root points it
+  into a directory ordinary users can write, such as `/tmp`, and the target
+  disappears (a temp cleaner, a reboot), any user can create a mode 0644 file of their
+  own under that name, and the rule accepts it, so that user chooses the nameservers
+  of every process, root's included. The QEMU test from #91 put its stub at
+  `/tmp/stub-resolv.conf`, the risky layout rather than the real one. (#96)
+  `slopnet/resolvfile.c` `fsync`ed the new file and renamed it over the old one but
+  did not `fsync` the directory (D-084 said so), so a successful `slopnet up` or
+  `slopnet dhcp` could still lose the new file to a power loss right after it
+  returned, while the account database writer (`db_write_atomic` in `slopuser/db.c`)
+  syncs the directory after its rename.
+- **Checked first (#95):** D-084's evidence records the owner and mode of
+  systemd-resolved's files but not of their directory. systemd-resolved 262.2 was
+  started directly as root (not under systemd as PID 1) in a throwaway container of
+  the dev image `slopinux-dev:issues`: `/run/systemd` was `root:root` 0755,
+  `/run/systemd/resolve` `systemd-resolve:systemd-resolve` (uid 973) 0755, and
+  `stub-resolv.conf` and `resolv.conf` in it `systemd-resolve` 0644. Its unit file
+  agrees (`RuntimeDirectory=systemd/resolve`, `User=systemd-resolve`), and its
+  tmpfiles entry links `/etc/resolv.conf` to `../run/systemd/resolve/stub-resolv.conf`.
+  The real directory therefore belongs to the service account, not to root.
+- **Options (#95):** (1) document the limit; (2) for the system's file, accept an
+  owner other than root or the caller only when the directory holding the opened file
+  is not writable by group or others; (3) move the QEMU stub into a directory that
+  ordinary users cannot write, modelling systemd-resolved's layout.
+- **Options (#96):** (1) `fsync` the directory after the rename and report a failure
+  as a failed write; (2) keep it and document which writers need durability.
+- **Choices:**
+  - **#95: (1) and (3); (2) is not implemented.** `slopresolv.h` (and the comment at
+    `LINES_OWNER_SYSTEM` in `sloplibc/src/lines.h`, SLOPNET.md, ARCHITECTURE.md §9)
+    states the limit: the system's file is trusted wherever root's entry in `/etc`
+    leads; only the file at the end is checked, not the directories on the way, so
+    root must never point `/etc/resolv.conf` or `/etc/hosts`, directly or through a
+    chain of symlinks, at a path where any directory can be written by ordinary
+    users, such as `/tmp`. ARCHITECTURE.md §9 also stops saying that both files must
+    be owned by root or the caller, which D-084 had already changed. The QEMU test's
+    stub moves to `/run/stub/resolve/stub-resolv.conf`: `/run/stub` is root's, mode
+    0755 (for `/run/systemd`), `/run/stub/resolve` and the file belong to `slopfail`
+    (uid 1001, for `systemd-resolve`), modes 0755 and 0644. Every earlier check stays
+    (root and `sloptest` resolve through the symlink, both are refused the same file
+    named with `-c`, a group-writable file is refused); new checks confirm the two
+    directories' owners and modes as root and that `sloptest` cannot create a file in
+    the stub's directory.
+  - **Why not (2):** it is not sufficient on its own. If root's symlink leads to
+    `/tmp/x/resolv.conf` and `/tmp/x` disappears, any user can recreate `/tmp/x` as
+    their own mode 0755 directory with their own 0644 file in it: the directory holding
+    the file is not writable by group or others, and the rule accepts it. (It does fail
+    closed for a file directly in `/tmp`, the issue's example, but not one level
+    deeper.) The same holds for a symlink on the way: a user who can recreate it can
+    point it at a 0755 directory in their home. Requiring that directory to be owned
+    by root would refuse the real layout, whose directory belongs to `systemd-resolve`.
+    A sound check has to examine every directory on the resolved path, which means an
+    `openat` walk that resolves the symlinks itself (checking a path obtained from the
+    opened descriptor afterwards is a race), with a rule for sticky directories and
+    for directories owned by the file's owner. That is a much larger piece of
+    security-sensitive code in the resolver, for a configuration only root can create.
+    It stays the recorded option if a real deployment needs it (e.g. SPAM on a
+    distribution that links `/etc/resolv.conf` somewhere unusual).
+  - **#96: (1).** After the rename `net_write_resolv_file` opens the directory that
+    holds the file (`O_RDONLY | O_DIRECTORY | O_CLOEXEC`), `fsync`s and closes it, and
+    returns a negative errno if any of the three fails. The directory is derived from
+    the path by `net_resolv_dir` (slopnet.h) before anything changes, so it cannot fail
+    after the rename: the part before the last slash, `/` for a file in the root, `.`
+    for a name without a slash, `-ENAMETOOLONG` if it does not fit the buffer (never
+    cut short). slopnet does not use slopuser's code. If only the directory sync fails,
+    the new file is already in place for readers and the temporary name is gone; the
+    writer then removes nothing (that name may already belong to another run) and the
+    caller reports a failed write, which is true in the sense that the new file might
+    not survive a crash. `slopnet up` prints `slopnet: write /etc/resolv.conf: ERROR`
+    and exits 1 after its other steps; `slopnet dhcp` prints its error line and keeps
+    the lease, as before for any write error.
+- **Why:** both items cost little to close. For #95, the case that motivated D-084
+  (systemd-resolved) is safe and the unsafe one needs root to create it, so a stated
+  limit plus a test that models the real layout is proportionate; a partial directory
+  check would look like protection without being one. For #96, one rule for the tree:
+  a writer that renames a file into place also makes the rename durable.
+- **Consequences:**
+  - The two writers still differ in one point: `db_write_atomic` in `slopuser/db.c`
+    ignores a failure to open or `fsync` the directory, while slopnet reports it.
+    Not changed here.
+  - A filesystem whose directories cannot be `fsync`ed would make `slopnet up` and
+    `slopnet dhcp` report every `resolv.conf` write as failed. The Slopinux images'
+    `/etc` (initramfs, ext4) and the host suite's tmpfs support it.
+  - The `fsync` itself still cannot be observed by a test (as D-084 said for the file
+    `fsync`); its failure can, and the host suite tests that.
+  - The init mounts `/run` as tmpfs without a `mode=` option, so in the test guest it
+    is presumably the kernel's tmpfs default, 1777 (sticky, world-writable); not
+    checked on a booted guest in this work. The stub's directories are still safe
+    there (others cannot write them, and the sticky bit stops other users from
+    removing or replacing root's `/run/stub`), but a full-path check under option (2)
+    would have to accept sticky directories or refuse this layout.
+  - This supersedes D-084's sentence "The directory is not synced".
+- **Evidence (2026-12-06):** on the arm64 Mac, in the emulated setup of D-070.
+  - Built in the x86_64 dev container: `make -j6 all slopnet-parser-test
+    slopnet-initramfs slopnet-dhcp-initramfs` exit 0 with `-Werror`; the ELF audit
+    ran as part of it (`slopnet: audited`, `slopnet-parser-test: audited`). Both
+    network initramfs archives contain the new guest scripts.
+  - One run in the QEMU test guest as the unprivileged user `slop`: `make slopnet-unit`
+    → `slopnet-parser-test: PASS (94 checks)` (85 before; the 9 new ones are the
+    directory derivation: `/etc/resolv.conf`, `resolv.conf`, `/resolv.conf`,
+    `a/b/resolv.conf`, `./resolv.conf`, `/etc//resolv.conf`, a name that just fits,
+    one byte too long → `-ENAMETOOLONG`, nothing written then); and `slopnet-test`'s
+    writer cases alone (`test_write_resolv`): 16 checks, 0 failures, including the
+    two new ones, "a name without a directory is written in the current directory"
+    and "a failed directory sync is reported, with the new file in place" (a mode
+    0300 directory; it ran, not SKIP). That the second case fails with the old writer
+    (which returned 0 after the rename) follows from the code; it was not run.
+  - The guest scripts passed a POSIX `sh -n` syntax check on the host; slopsh itself
+    did not run them locally.
+  - Not run locally, by the owner's instruction to leave expensive checks to CI: the
+    full `slopnet-test`, `resolv-host-test`, `make check`, `run-test-slopnet`,
+    `run-test-slopnet-dhcp` and `make run-tests`. The pull request's CI run is the
+    evidence for those (STATUS.md, Stage 9 checklist).
+
+## D-087 — CI runs `make check` a second time, as root (amends D-085)
+
+- **Date:** 2026-12-06 · **Status:** implemented (issue #93); the root job's first
+  result comes from the CI run on its pull request (see Evidence).
+- **Problem:** D-085's jobs run every suite as the ordinary user `slop`, so the test
+  branches that need root never run in CI: the `geteuid() == 0` branches of
+  `tests/sloplibc/libc-test-identity.c` against the host kernel and the host's
+  `/etc/group`, the foreign-owner case of `tests/sloplibc/resolv_test.py`, and a
+  meaningful owner/group-preservation check in `scripts/tests/passwd-test.sh` (as
+  `slop` in CI it has no supplementary group, so the check compares a file with itself).
+  Some suites had never run as root on a host at all.
+- **Options considered:**
+  - Run every job as root. Rejected: the non-root checks (EPERM from the kernel,
+    unreadable files, the production `passwd`/`slopuser` refusing a non-root caller)
+    would stop running, and they are the ones that model a developer host.
+  - Repeat `make run-tests` as root too. Rejected: the QEMU suites already run their
+    checks as root inside the guest: the guest kernel starts each suite's `/init` (a
+    test binary such as libc-test, rust-test or spam-unit, or `slopinit`) as root, and
+    the login suites additionally log in as the ordinary user `alice`. As root on the
+    host only the harness (`scripts/run-qemu.sh` and its Python serial readers) would
+    change user.
+  - A separate workflow or a copied job. Rejected: the step list would exist twice and
+    drift.
+  - One more entry in the existing job's matrix. Chosen.
+- **Choices:**
+  - The matrix lists its three jobs with `include:` and a `user` field: `check` and
+    `run-tests` as `slop`, and `check` as `root`. The ordinary-user jobs keep their
+    names (`make check`, `make run-tests`) and artifact names; the new one is
+    `make check (root)` with the artifact `check-root-reports`. Their steps and what
+    they test are unchanged.
+  - The root job builds and tests as the container's root with Docker's default
+    capability set (CHOWN, DAC_OVERRIDE, FSETID, FOWNER, MKNOD, NET_RAW, SETGID,
+    SETUID, SETFCAP, SETPCAP, NET_BIND_SERVICE, SYS_CHROOT, KILL, AUDIT_WRITE; not
+    SYS_ADMIN, NET_ADMIN, SYS_MODULE, SYS_BOOT, SYSLOG, DAC_READ_SEARCH) and
+    Docker's default seccomp profile, which GitHub's container jobs use. Every job
+    prints its `Cap*` lines into the log.
+  - The root job `chown -R root:root`s the checkout (the slop jobs give it to `slop`),
+    so the workspace directory, created by the runner as another uid, does not trip
+    git's "dubious ownership" check in `scripts/tests/analyze-test.sh` (`git ls-files`).
+    It creates no `slop` account: the root-only branches switch to numeric ids
+    (65534, gid 1 or 2), never to a named user.
+- **AGENTS.md §7:** the rule forbids running Slopinux system components on a developer
+  host. A CI container is created for one job and thrown away, so root there can harm
+  nothing that outlives the run; the rule is unchanged for developer hosts, and the
+  workflow and TESTING.md say not to run `make check` as root there. The audit below
+  was still done first, so that a mistake in a suite cannot reach the runner either.
+- **Safety audit of `make check` as uid 0** (every prerequisite of `check` and every
+  script and test binary it runs, read on 2026-12-06):
+  - No suite boots QEMU (`run-qemu-test` uses a fake `qemu-system-x86_64` and kernel
+    files it writes), mounts, loads a module, reboots, sets the time or changes the
+    network.
+  - Reboot: libc-test, rust-test, slopcrypto-test and spam-unit call `reboot(2)` only
+    as PID 1, `stage6-disk-test` refuses to run unless it is PID 1, and no suite runs
+    `slopinit`. On the host the tests are never PID 1 (CI's `--init` is).
+  - Network: `slopnet-test`'s changing cases (`addr add/del`, `link set`, `route`,
+    `up`) run only when `scripts/tests/hostcaps.py` says the process is not root and
+    holds neither `CAP_NET_ADMIN` in `CapEff` nor in `CapAmb`; uid 0 is always
+    "skip". The cases that run as root name the missing interface `slop-none0` (the
+    kernel answers ENODEV before changing anything), `up` only with `-n` (print the
+    plan), and `dhcp` only on `slop-none0`, an over-long name or, when
+    `/etc/slop/slopnet` does not exist, no interface; all fail at the interface or
+    configuration lookup, before any link change or DHCP packet. `ping` sends one
+    echo to 192.0.2.1 (TEST-NET-1), as it does for `slop`. `slopnet`'s resolv.conf
+    writer is tested on a scratch path.
+  - Modules and kernel log: `slopbox insmod`'s refusal case is guarded by the same
+    helper (`sys_module`); the cases that run fail on usage, a missing file or an
+    over-long parameter before `finit_module`. libc-test calls `finit_module` on the
+    host only when not root. `slopbox dmesg`, `mount` and `umount` are tested for usage
+    errors only, which are decided before any syscall; libc-test's `klogctl` calls are
+    an invalid action and the size query.
+  - Host files: the production `passwd` and `slopuser` would edit the host's `/etc`
+    as root; both suites run them only when `id -u` is not 0 (now with a SKIP line).
+    The test builds (`passwd-test`, `slopuser-test`) are always given `--root` on a
+    scratch directory under `build/`; without it they would default to `/etc`, which
+    is a risk only if a future test line forgets the option. `sloplogd` unlinks and
+    binds its socket paths at start; `sloplog-test` always sets all four
+    `SLOPLOG_*` overrides to its scratch directory, so the host's `/dev/log` and
+    `/run/slop` are never touched. Every other write is under `build/` or a
+    `tempfile` directory; `make-initramfs.sh` and `make-disk-image.sh` refuse a rootfs
+    outside `build/`, and `initramfs-test` checks that refusal with paths that do not
+    exist.
+  - Processes: `kill` is sent only to the suites' own children and shells, `kill -0`
+    to `$$`, and `kill -0 2147483647`. As root a stale pid could reach a foreign
+    process where an ordinary user would get EPERM; the suites wait for their children
+    before signalling them, so this is not expected, but it is one more reason not to
+    run `make check` as root on a developer host.
+  - Identity: libc-test's root branches change ids only in forked children.
+    `fakeroot` (disk images, also in `repro-check`) really chowns files under `build/`
+    when the caller is root.
+  - With the full capability set (`sudo make check` on a developer host) the same
+    guards hold; the extra capabilities (NET_ADMIN, SYS_MODULE, SYS_ADMIN, SYS_BOOT,
+    SYSLOG) are not reached by any case that runs as root. The leftovers are a
+    root-owned `build/` and the pid point above.
+- **Root behaviour audit and fixes:**
+  - `scripts/tests/slopuser-test.sh`: "a read-only `/etc` must fail" chmods the
+    scratch directory to 0555, which root's CAP_DAC_OVERRIDE ignores, so the add
+    succeeded and the suite failed as root. The case now runs only where a probe file
+    cannot be created in the 0555 directory, and reports
+    `SKIP: read-only database` otherwise. The existing root SKIP for the production
+    binary is now printed too, not only logged. Same for `slopuser-test-ubsan-run`.
+  - `scripts/tests/passwd-test.sh`: as root the shadow file gets gid 1 (2 if the
+    primary group is 1) before the first change, so the owner/group-preservation check
+    compares against a group the process does not have, as it does for a user with a
+    supplementary group (the same choice as the open PR #90). The two cases that were
+    skipped silently as root (production setuid refusal, unreadable shadow file) print
+    SKIP lines.
+  - `scripts/tests/libc-test.sh`: libc-test leaves out its `finit_module` EPERM case
+    as root on the host; its output is compared byte for byte, so the script prints
+    the SKIP line.
+  - `tests/slopsh/test_slopsh.py`: three checks were left out silently as root (a
+    pattern in a mode-0 directory, `[ -r ]`/`[ -w ]` on a mode-0 file, `.` of a mode-0
+    file). Each is now a `subTest` that calls `skipTest` as root, and the suite prints
+    one `SKIP:` line per skipped check after its result line.
+  - Already correct as root, by reading: `elf-audit-test` (unreadable map) and
+    `run-qemu-test` (unreadable kernel) probe with `[ -r ]` and SKIP; `slopnet-test`
+    and `slopbox-test` SKIP their EPERM cases through `hostcaps.py`;
+    `resolv_test.py` runs its foreign-owner case only as root; the identity and
+    `access()` checks of libc-test have root branches; slopsh's EACCES cases use files
+    with no execute bit, which root cannot execute either.
+- **Consequences:**
+  - A check skipped in one job may run in the other: `check-reports` and
+    `check-root-reports` together are the evidence for both users.
+  - One more job of about the length of `make check` runs in parallel with the others.
+  - Root-only checks added later (PR #90's D-076 and D-083 cases) run in this job
+    once they are on `main`; a failure there is a failing test like any other.
+- **Evidence (2026-12-06):** local, on the arm64 Mac: the workflow parses (Ruby's
+  YAML loader: three matrix entries, the job and artifact name expressions), every
+  `run:` script passes `bash -n`, the changed shell scripts pass `sh -n` and the
+  Python file parses. In the test VM (x86_64 Linux under QEMU TCG), as root with the
+  bounding set cut to Docker's defaults by `setpriv` (`CapEff: 00000000a80425fb`, uid 0,
+  groups 0): the previous `slopuser-test.sh` failed with "add succeeded on a read-only
+  database" and "read-only add left a passwd entry"; the new `make slopuser-test-run`
+  passed with `SKIP: read-only database` and `SKIP: production non-root check`. As
+  `slop` in the same VM, `make slopuser-test-run` passed and ran the read-only case
+  (its log shows `slopuser: cannot add charlie: Permission denied`, no SKIP). The VM
+  does not apply Docker's seccomp profile.
+  The full root `make check`, a full-capability root run, and the other changed suites
+  (`passwd-test`, `libc-test`, `slopsh-test`, as root and as `slop`) were not run
+  locally (owner decision: CI runs them). The pull request's CI run is the evidence for
+  those (STATUS.md, *CI*).
+- **Addendum (2026-12-06, when D-081 met this job):** three parts of `make check` from
+  D-081 run as root here and were not in the audit above. `check-env` starts a real
+  QEMU once to probe KVM (`-machine none -accel kvm`, quit through its monitor: it
+  creates a VM with no machine and runs nothing). `console-image-test` runs the console
+  suites' make targets with a fake QEMU. `run-qemu-test`'s accelerator case for a
+  device the user cannot read and write cannot be built as root and reports SKIP
+  ("running as root"), following the convention above. Checked in the dev container as
+  root (on a copy of the tree) and as uid 1000: `run-qemu-test` PASS (28 cases) and
+  `console-image-test` PASS (4 cases) both ways.

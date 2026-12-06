@@ -353,7 +353,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
 | `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
 | `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-074) | 9 |
-| `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` | Host tests for the journal forwarder, the newc writer and the QEMU runner (part of `make check`) | 3 |
+| `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` / `console-image-test` | Host tests for the journal forwarder, the newc writer, the QEMU runner and the image each console suite boots (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
 | `make run` / `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
 | `make run-slophello` | Boot the Stage 1 image interactively | 1 |
@@ -529,11 +529,16 @@ not compared: they contain the booting kernel's modules and are built only by
   paths or symlink escapes).
 - **Network:** no listening services by default. Any listener needs a security review entry
   in DECISIONS.md. Name lookup and outgoing TCP (sloplibc `slopresolv.h`, D-074) work for
-  ordinary users: the resolver reads `/etc/hosts` and `/etc/resolv.conf` only if they are
-  regular files of at most 64 KiB, owned by root or the caller and not group- or
-  world-writable, never blocks opening them, reads no environment variables and keeps
-  no global state; DNS replies need the random ID, the connected source address and port
-  and the repeated question. Changing interfaces, addresses and routes needs root.
+  ordinary users: the resolver reads its hosts file and resolv.conf only if they are
+  regular files of at most 64 KiB and not group- or world-writable; a file the caller
+  names must also be owned by root or the caller, while the system's `/etc/hosts` and
+  `/etc/resolv.conf` may have any owner, because only root can put them or a symlink
+  there (D-084). That trusts wherever root's symlinks lead: root must never point
+  them into a directory ordinary users can write, such as `/tmp`, or any user can
+  supply the file once its target is gone (D-086; the directories are not checked).
+  It never blocks opening them, reads no environment variables and keeps no global
+  state; DNS replies need the random ID, the connected source address and port and
+  the repeated question. Changing interfaces, addresses and routes needs root.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Not independently
