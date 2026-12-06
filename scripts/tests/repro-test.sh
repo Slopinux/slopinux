@@ -92,6 +92,9 @@ compare_pair "slopctl" "$B1/bin/slopctl" "$B2/bin/slopctl"
 compare_pair "sloplogd" "$B1/bin/sloplogd" "$B2/bin/sloplogd"
 compare_pair "sloplog" "$B1/bin/sloplog" "$B2/bin/sloplog"
 compare_pair "journal-test" "$B1/bin/journal-test" "$B2/bin/journal-test"
+compare_pair "ratelimit-test" "$B1/bin/ratelimit-test" "$B2/bin/ratelimit-test"
+compare_pair "ratelimit-test-ubsan" \
+    "$B1/bin/ratelimit-test-ubsan" "$B2/bin/ratelimit-test-ubsan"
 compare_pair "journal-fuzz" "$B1/bin/journal-fuzz" "$B2/bin/journal-fuzz"
 compare_pair "journal-fuzz-debug" \
     "$B1/bin/journal-fuzz-debug" "$B2/bin/journal-fuzz-debug"
@@ -166,7 +169,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, stage6-crash-writer, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images (the root image with its ext4 journal), rust-test (Stage 8 #1), spam-unit and spam-fuzz (Stage 8 #3) and all twelve initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, ratelimit-test (default/UBSan), journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, stage6-crash-writer, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images (the root image with its ext4 journal), rust-test (Stage 8 #1), spam-unit and spam-fuzz (Stage 8 #3) and all twelve initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

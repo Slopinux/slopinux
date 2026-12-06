@@ -66,6 +66,8 @@ never end up in a runtime image, and the ELF audit enforces that.
 - Stage 6 adds `tests/sloplibc/libc-test-userdb.c` (the `/etc/passwd`, `/etc/group` and
   `/etc/shadow` parsers on files under `build/`, never the host's `/etc`) and
   `libc-test-identity.c` (the identity, supplementary-group and terminal helpers).
+  A lookup that finds nothing must leave `errno` unchanged (0 and a preset `EBADF`)
+  in all five lookups, and a missing file must be `ENOENT` (D-075).
   #2a and #2b are implemented in 2026-12-04 and run in all four host builds and the
   default/UBSan builds in QEMU. The userdb fuzz suite (#2c) and the shared-config parser
   fuzz suite (#6) are implemented in 2026-12-04; the journal-record fuzz suite (#7/#8) is
@@ -85,12 +87,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   login prompt with no shell before credentials); it joins `make run-tests` with the #1
   disk probe.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
-  `slopinit-test-run` (118 checks on 2026-12-05) parses `type = notify` and
+  `slopinit-test-run` (137 checks on 2026-12-06) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
   `console = interactive` on notify, compares definitions field by field and exercises
   the pure reconciliation plan: new/newly enabled → start, disabled/removed → stop,
   changed running → restart, unchanged → untouched, changed stopped → definition only,
   dependent cascades, and `RELOAD NAME` for unchanged/start/restart/disabled/unknown.
+  Since #59 it also drives the required-unit recursion of `supervise_start_unit_with`
+  through a fake start function (nothing forks): a `requires` loop whose cycle flags
+  are clear and a self-requiring unit fail without starting anything, and a chain of
+  64 required units (the table limit) starts deepest first. A unit the depth limit
+  fails takes its running dependents down, even when they sit after a loop in the
+  table, and a failure cascade crosses a `requires` loop and still fails a diamond of
+  dependents once each (D-079). Since #60 it checks
+  `slop_write_all`, which slopctl and sloplog use to send requests: a reader child
+  stops and continues the writer mid-`write()` (a real short write, shown first with a
+  single `write()`), and the helper still delivers 1 MiB intact; a reader that exits
+  part way yields `EPIPE`, not a stale `errno`.
   `libc-test-socket` checks `getsockopt(SO_PEERCRED)` on an accepted Unix connection.
   `run-test-slopinit` and its four variants additionally check: a notify unit that sends
   `READY=1` reaches running; a notify unit that never sends is killed after
@@ -184,7 +197,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   locked account, symlinked/hard-linked/writable/unreadable/corrupt shadow files, mode
   0600 and no temporary file, injected `setgroups`/`setgid`/`setuid` failures, and a
   change with stdout, stderr or both closed that must not write into the lock file
-  (D-059).
+  (D-059), and a missing user or uid reported as "does not exist", not as an `errno`
+  text (D-075).
   Report in `build/reports/passwd-*.txt` (#5b).
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
@@ -192,8 +206,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make slopbox-test-ubsan` (part of `make check`) — the 208-check Slopbox host suite
   against `slopbox-ubsan`, invoked through a symlink named `slopbox` because the
   dispatcher uses `argv[0]`.
-- `make sloplog-test-ubsan` (part of `make check`) — the 47-check journal host suite
-  against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`).
+- `make sloplog-test-ubsan` (part of `make check`) — the 56-check journal host suite
+  against `sloplogd-ubsan` (`SLOPLOG_LOGD` in `scripts/tests/sloplog-test.py`) and
+  the UBSan build of the rate-limiter unit test `ratelimit-test-ubsan`
+  (`SLOPLOG_RATELIMIT_TEST`). `make sloplog-test` runs the regular `ratelimit-test`:
+  more than 64 `/dev/log` uids, slot reclaim and LRU eviction with an explicit clock,
+  because the unprivileged suite cannot send foreign `SCM_CREDENTIALS` (#69).
 - `make login-initramfs-test` (part of `make check`) — checks the console-login
   archive's passwd/group/shadow entries, mode 0600 shadow, 4755 `passwd`, getty unit
   symlinks, the test home directory and fixed metadata. Report in
@@ -206,7 +224,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   ending with SIGABRT and one report line at the exact source position, exit 1 when
   standard output is closed, a usage error, and no host path (repository or Rust
   sysroot) inside the binary. Report in `build/reports/rust-test-*.txt`.
-- `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 543 hand-made
+- `make spam-unit-run` (part of `make check`) — Stage 8 #3 (D-067): 578 hand-made
   checks of SPAM's JSON, TOML-subset, version and constraint parsers: valid documents
   (including the specification's `package.toml`), every malformed case with its exact
   error kind, line and column, depth limits at the limit, one past it and 100,000 deep,

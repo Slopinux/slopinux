@@ -138,7 +138,9 @@ static int valid_account_name(const char *name)
  * Resolve user/group names while the unit is loaded, before PID 1 forks anything.
  * A missing or malformed database entry is a unit error: the unit is marked failed
  * and never runs as root by accident. The passwd/group strings are copied because
- * the libc lookups return static storage that the next lookup may reuse.
+ * the libc lookups return static storage that the next lookup may reuse. A lookup
+ * that finds nothing leaves errno alone (POSIX, D-075), so errno is cleared first
+ * to tell "no such account" from a database that cannot be read.
  */
 static int resolve_identity(struct service *svc, const char *path,
                             struct service_table *table)
@@ -150,10 +152,14 @@ static int resolve_identity(struct service *svc, const char *path,
 
     if (!svc->has_user)
         return 0;
+    errno = 0;
     pw = getpwnam(svc->user);
     if (pw == NULL) {
-        set_error(table, "%s: user '%s' cannot be resolved: %s", path, svc->user,
-                  strerror(errno));
+        if (errno == 0)
+            set_error(table, "%s: user '%s' does not exist", path, svc->user);
+        else
+            set_error(table, "%s: user '%s' cannot be resolved: %s", path,
+                      svc->user, strerror(errno));
         svc->state = SERVICE_FAILED;
         return -1;
     }
@@ -170,10 +176,14 @@ static int resolve_identity(struct service *svc, const char *path,
     svc->uid = pw->pw_uid;
     svc->gid = pw->pw_gid;
     if (svc->has_group) {
+        errno = 0;
         gr = getgrnam(svc->group);
         if (gr == NULL) {
-            set_error(table, "%s: group '%s' cannot be resolved: %s", path,
-                      svc->group, strerror(errno));
+            if (errno == 0)
+                set_error(table, "%s: group '%s' does not exist", path, svc->group);
+            else
+                set_error(table, "%s: group '%s' cannot be resolved: %s", path,
+                          svc->group, strerror(errno));
             svc->state = SERVICE_FAILED;
             return -1;
         }

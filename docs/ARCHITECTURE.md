@@ -455,11 +455,14 @@ not compared: they contain the booting kernel's modules and are built only by
   service-facing datagram socket (Stage 6 #7), owned root:root mode 0666: `sloplogd`
   reads `SCM_CREDENTIALS` with `SO_PASSCRED`, records the kernel-supplied uid/gid and a
   sanitized self-declared ident, rejects records over 4 KiB and rate-limits per uid
-  (default 100/s, burst 200). The ident is not a managed service name: only a root-only
-  writer on `/run/slop/log.sock` (PID 1 forwarding and the fixed `login` writer) can
-  assign one, so a local sender cannot make a record appear to come from `sloplogd` or
-  another unit. `sloplogd` accepts up to four concurrent ingest connections and never
-  drops PID 1's connection to make room for another writer (D-053). The enabled-unit
+  (default 100/s, burst 200). The 64-slot rate table never refuses a uid because it
+  is full: a new uid takes a free slot, else a slot whose bucket has refilled, else
+  the least recently used one (D-078). The ident is not a managed service name: only a
+  root-only writer on `/run/slop/log.sock` (PID 1 forwarding and the fixed `login`
+  writer) can assign one, so a local sender cannot make a record appear to come from
+  `sloplogd` or another unit. `sloplogd` accepts up to four concurrent ingest
+  connections and never drops PID 1's connection to make room for another writer
+  (D-053). The enabled-unit
   symlink is
   validated to point at `../available/<name>.conf`; a wrong target is reported and does
   not enable the unit. Unit files are trusted root-owned input for now; the package
