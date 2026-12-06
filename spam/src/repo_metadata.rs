@@ -89,7 +89,7 @@ pub enum Error {
     Signature(Role),
     /// A new root lacks the threshold of the root trusted before it.
     RootRotation,
-    /// Bootstrap found no root version listing and signed by the supplied key.
+    /// Bootstrap found no root version whose file has the supplied SHA-256.
     Anchor,
     /// The trust anchor names another repository than the one the caller expects.
     RepositoryName,

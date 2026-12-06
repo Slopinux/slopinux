@@ -1,5 +1,5 @@
-//! The client side of repository trust (Stage 8 #9, D-091): bootstrap from what the
-//! caller supplies, the update workflow, and the trusted state the client keeps.
+//! The client side of repository trust (Stage 8 #9, D-091): bootstrap from the root
+//! file hash the caller supplies, the update workflow, and the trusted state the client keeps.
 //!
 //! Everything is a function of (trusted state, bytes from a transport, the current
 //! time supplied by the caller). The workflow follows The Update Framework's client
@@ -32,6 +32,7 @@
 //! a caller that saves only on success. `Update` and `TrustedState` are `#[must_use]`.
 use crate::{
     json::{self, Json},
+    package,
     repo_metadata::{
         exact, hex, integer, text, unhex, Document, Error, Header, Key, MetaRef, Role, Root, RoleKeys,
         Snapshot, Targets, Timestamp, MAX_ROLE_KEYS, MAX_ROOT, MAX_TIMESTAMP,
@@ -196,26 +197,31 @@ fn next_root(trusted: &Root, bytes: Vec<u8>, next: u64, now: u64) -> Result<Veri
     Ok(Verified::new(bytes, doc))
 }
 
-/// Bootstrap (decision 3 of D-091): the first root version, scanning upward from 1,
-/// that lists `key` in its root role, carries a valid signature by `key` and meets
-/// its own root threshold becomes the trust anchor; it must name `repository`, the
-/// repository the caller configured (`RepositoryName` otherwise). The key always
-/// comes from the caller, never from the repository. Earlier versions are read only
-/// to find it. The anchor may be expired: run `update` next to walk forward to the
-/// newest root, which must not be.
-pub fn bootstrap<T: Transport + ?Sized>(repository: &str, key: &Key, transport: &mut T, now: u64) -> Result<TrustedState, Error> {
+/// Bootstrap (owner decision 3 of D-091 as revised on 2026-12-06): the caller
+/// supplies the repository name it configured and the SHA-256 of one specific root
+/// metadata file, both obtained from a trusted place; no key comes from the caller
+/// and none from the repository. Root versions are read from 1 upward and only
+/// hashed until one file's SHA-256 equals `root_sha256` exactly; files before it are
+/// never parsed. That file is the trust anchor: it must be the version its path
+/// names (`Version`), meet its own root threshold (`Signature(Root)`), name
+/// `repository` (`RepositoryName`) and not be issued in the future (`Clock`). The
+/// hash fixes the anchor's whole content, so the repository can only fail the
+/// bootstrap (by hiding or replacing the file: `Anchor`), never steer it to another
+/// root. The anchor may be expired: `update` walks forward from it to the newest
+/// root, and only that final root must be unexpired (TUF 5.3).
+pub fn bootstrap<T: Transport + ?Sized>(repository: &str, root_sha256: &[u8; 32], transport: &mut T, now: u64) -> Result<TrustedState, Error> {
     for version in 1..=MAX_ROOT_STEPS {
         let bytes = match fetch(transport, &root_path(version), MAX_ROOT, Role::Root, false) {
             Err(Error::Missing(_)) => return Err(Error::Anchor),
             other => other?,
         };
+        if package::sha256(&bytes) != *root_sha256 {
+            continue;
+        }
         let envelope = Envelope::parse(&bytes, Role::Root)?;
         let doc = Root::parse(&envelope.document)?;
         if doc.header.version != version {
             return Err(Error::Version(Role::Root));
-        }
-        if !doc.root.keys.contains(key) || !envelope.signed_by(Role::Root, key) {
-            continue;
         }
         if !envelope.meets(Role::Root, &doc.root) {
             return Err(Error::Signature(Role::Root));

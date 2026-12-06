@@ -73,6 +73,11 @@ pub fn updated<T: Transport + ?Sized>(state: &TrustedState, transport: &mut T, n
     update.result.map(|()| update.state)
 }
 
+/// The SHA-256 of root version `version` in `repo`: what a user gets out of band.
+pub fn anchor(repo: &Repo, version: u64) -> [u8; 32] {
+    package::sha256(&repo.files[&repository::root_path(version)])
+}
+
 pub fn header(version: u64, issued: u64, expires: u64) -> Header {
     Header {
         repository: NAME.to_string(),
@@ -225,7 +230,7 @@ pub fn mutation_fixture(keys: &Keys) -> (TrustedState, Vec<(Repo, String)>) {
     release.signers[0] = alloc::vec![3, 8];
     release.publish(&mut repo);
     let mut base = repo.clone();
-    let state = repo_trust::bootstrap(NAME, &keys.key(0), &mut base, NOW).unwrap();
+    let state = repo_trust::bootstrap(NAME, &anchor(&base, 1), &mut base, NOW).unwrap();
     let state = updated(&state, &mut base, NOW).unwrap();
     let mut rooted = repo.clone();
     root.header.version = 2;

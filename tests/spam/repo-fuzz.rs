@@ -202,7 +202,7 @@ pub(super) fn state(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
         ..fx::Release::new(1, Vec::new())
     };
     release.publish(&mut repo);
-    let root_only = repo_trust::bootstrap(NAME, &keys.key(0), &mut repo, NOW).map_err(|e| format!("state fixture {:?}", e))?;
+    let root_only = repo_trust::bootstrap(NAME, &fx::anchor(&repo, 1), &mut repo, NOW).map_err(|e| format!("state fixture {:?}", e))?;
     let full = fx::updated(&root_only, &mut repo, NOW).map_err(|e| format!("state fixture {:?}", e))?;
     let bases = [root_only.to_bytes(), full.to_bytes()];
     for i in 0..count {
@@ -409,7 +409,7 @@ impl World {
         if let Some(state) = self.states.get(&floors) {
             return state.clone();
         }
-        let anchor = repo_trust::bootstrap(NAME, &self.keys.key(0), &mut self.files.clone(), NOW).unwrap();
+        let anchor = repo_trust::bootstrap(NAME, &fx::anchor(&self.files, 1), &mut self.files.clone(), NOW).unwrap();
         let mut value = json::parse(&anchor.to_bytes()).unwrap();
         if let Json::Object(members) = &mut value {
             let mut table = BTreeMap::new();
