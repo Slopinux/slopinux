@@ -2,6 +2,7 @@
  * command) and an exact-integer Python model; do not edit (Stage 8 #13 part 2,
  * D-098). */
 
+#ifdef PUBKEY_BIGNUM_CASES
 /* Montgomery arithmetic against Python integers: m odd, a and b below m,
  * all n_limbs * 8 bytes; sum = a + b, difference = a - b, product = a b (mod m),
  * power = a^e mod m. */
@@ -1071,7 +1072,9 @@ static const struct bn_case bn_cases[] = {
      "0000000000000000000000000000000000000000000000000000000000000000"
      "00000000000000000000000000000001"},
 };
+#endif
 
+#ifdef PUBKEY_ECDH_CASES
 /* P-256 ECDH from OpenSSL: private keys, public keys, shared secret. */
 static const struct ecdh_case p256_ecdh_cases[] = {
     {"a9a8185320be612c7e74fd1ba2208e2e635b0d49840a84005cb8fa2a444dd1d5",
@@ -1183,7 +1186,9 @@ static const struct ecdh_case p256_ecdh_cases[] = {
      "62",
      "7118d76e1e6e82bd9b953c39c6137d925bbc9580145dad5ebe7ff50fdad2b30f"},
 };
+#endif
 
+#ifdef PUBKEY_ECDSA_CASES
 /* ECDSA P-256/SHA256 signatures from OpenSSL (r || s). */
 static const struct ecdsa_case p256_ecdsa_cases[] = {
     {"0407abe48fb1a167adb496e7b239f8671180a97edb33cbab3ff26dfd4608319a"
@@ -1315,7 +1320,9 @@ static const struct ecdsa_case p384_ecdsa_cases[] = {
      "8946b6fb51ce472a27fc58bf93b46eac347a4f1df7da74f74ded978ef481bce3"
      "27e958ebfc765d219fb3cb592d4881905c19a1c73de2435da10727482112eba3"},
 };
+#endif
 
+#ifdef PUBKEY_ECDSA_DIGEST_CASES
 /* ECDSA on chosen digests (Python model), each with the result of
  * ecdsa_verify_digest and what it exercises. */
 static const struct ecdsa_digest_case ecdsa_digest_cases[] = {
@@ -1867,7 +1874,9 @@ static const struct ecdsa_digest_case ecdsa_digest_cases[] = {
      "ffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52972",
      "r = s = n - 1 (in range, wrong)"},
 };
+#endif
 
+#ifdef PUBKEY_RSA_CASES
 /* RSA moduli from OpenSSL (public exponent 65537), indexed by rsa_cases. */
 static const char *const rsa_moduli[] = {
     /* 1024 bits */
@@ -3560,3 +3569,4 @@ static const struct rsa_case rsa_cases[] = {
      "9d",
      "a top bit set"},
 };
+#endif
