@@ -139,6 +139,254 @@ def first_install_refusal(c):
     assert e["code"] == "not-found" and h.snapshot() == before, e
 
 
+def released_links(c):
+    """Owner answer (a): a link SPAM created that the user replaced or changed
+    is released (forgotten, left alone) and every operation continues; plans and
+    check say so. A free name is linked again; an occupied one refuses only an
+    operation that newly wants it (decision 4)."""
+    h, package, key = Home(c, "released"), c["package"], c["key"]
+    h.install(package("relalpha"))
+    h.install(package("reldelta"))
+    h.install(package("relgamma"))
+    (h.bindir / "reldelta").unlink()
+    (h.bindir / "reldelta").write_text("replaced by the user")
+    r = h.val("mark-dependency", "relalpha")
+    assert r["changed"] and h.entry("release", "reldelta", "replaced") in r["plan"], r
+    assert h.record() == {"directory": str(h.bindir), "format": 1,
+                          "links": ["relalpha", "relgamma"], "pending": []}, h.record()
+    assert (h.bindir / "reldelta").read_text() == "replaced by the user"
+    checked = h.val("check")
+    assert checked["ok"] and checked["released"] == [] and checked["repaired"] == []
+    assert checked["occupied"] == [f"{h.bindir}/reldelta"], checked
+    out = h.run("check", json_output=False).stdout.decode()
+    assert out.startswith("check: PASS\n") and f"{h.bindir}/reldelta" in out, out
+    # The human plan names the release and its reason.
+    (h.bindir / "relgamma").unlink()
+    (h.bindir / "relgamma").symlink_to(c["scratch"] / "elsewhere")
+    out = h.run("mark-explicit", "relalpha", json_output=False).stdout.decode()
+    assert '"action":"release"' in out and '"name":"relgamma"' in out and '"reason":"replaced"' in out, out
+    assert os.readlink(h.bindir / "relgamma") == str(c["scratch"] / "elsewhere")
+    # Removing the package leaves the user's entry alone.
+    h.val("remove", "reldelta")
+    assert (h.bindir / "reldelta").read_text() == "replaced by the user"
+    # Installing it again newly wants the occupied name: that install is refused.
+    before = h.snapshot()
+    e = h.error("install", package("reldelta", "2.0.0"), "--key", key)
+    assert e["code"] == "conflict" and f"{h.bindir}/reldelta" in e["message"], e
+    assert h.snapshot() == before
+    # Free again: the next operation that wants the name links it.
+    (h.bindir / "reldelta").unlink()
+    h.install(package("reldelta", "2.0.0"))
+    assert h.links()["reldelta"] == h.ours("reldelta")
+    # check itself releases a replaced link and repairs nothing else.
+    (h.bindir / "reldelta").unlink()
+    (h.bindir / "reldelta").symlink_to("/elsewhere")
+    checked = h.val("check")
+    assert checked["ok"] and checked["released"] == [
+        {"name": "reldelta", "path": f"{h.bindir}/reldelta", "reason": "replaced"}], checked
+    assert os.readlink(h.bindir / "reldelta") == "/elsewhere" and "reldelta" not in h.record()["links"]
+    # The user removes their entry: check links the name again.
+    (h.bindir / "reldelta").unlink()
+    assert h.val("check")["repaired"] == ["add reldelta"]
+    assert h.links()["reldelta"] == h.ours("reldelta")
+
+
+def adopted_links(c):
+    """Owner answer (b) and item 8: a lost, truncated or hand-edited links.json.
+    check adopts exactly SPAM's links (owned by the caller, a symlink whose text
+    is byte for byte what SPAM creates, for a name the active generation
+    provides) and nothing else; a mutation adopts such a link for a name it wants."""
+    h, package, key = Home(c, "adopt"), c["package"], c["key"]
+    h.install(package("adalpha"))
+    h.install(package("adbeta"))
+    record = h.default / "links.json"
+    full = {"directory": str(h.bindir), "format": 1, "links": ["adalpha", "adbeta"], "pending": []}
+    assert h.record() == full
+    # Missing: treated as empty; check adopts both links.
+    record.unlink()
+    checked = h.val("check")
+    assert checked["ok"] and checked["repaired"] == ["adopt adalpha", "adopt adbeta"], checked
+    assert h.record() == full
+    # Not adopted: SPAM's text for a name the generation does not provide, or
+    # another text for a name it does.
+    (h.bindir / "adextra").symlink_to(h.ours("adextra"))
+    (h.bindir / "adbeta").unlink()
+    (h.bindir / "adbeta").symlink_to(h.ours("adbeta") + "x")
+    record.unlink()
+    checked = h.val("check")
+    assert checked["repaired"] == ["adopt adalpha"] and checked["occupied"] == [f"{h.bindir}/adbeta"], checked
+    assert h.record()["links"] == ["adalpha"]
+    assert os.readlink(h.bindir / "adextra") == h.ours("adextra")
+    (h.bindir / "adextra").unlink()
+    (h.bindir / "adbeta").unlink()
+    assert h.val("check")["repaired"] == ["add adbeta"] and h.record() == full
+    if c["ROOT"]:
+        # Owned by another user: never adopted.
+        record.unlink()
+        os.lchown(h.bindir / "adbeta", 1, 1)
+        checked = h.val("check")
+        assert checked["repaired"] == ["adopt adalpha"] and checked["occupied"] == [f"{h.bindir}/adbeta"], checked
+        (h.bindir / "adbeta").unlink()
+        h.val("check")
+        assert h.record() == full
+    # Truncated or unsorted: mutations are refused and point at check, which rebuilds it.
+    for damaged in [record.read_bytes()[:10],
+                    json.dumps(dict(full, links=["adbeta", "adalpha"])).encode()]:
+        record.write_bytes(damaged)
+        before = h.snapshot()
+        e = h.error("mark-dependency", "adalpha")
+        assert e["code"] == "invalid" and "links.json" in e["message"] and "spam check" in e["message"], e
+        assert h.snapshot() == before
+        checked = h.val("check")
+        assert checked["ok"] and checked["repaired"][0].startswith("rebuild links.json"), checked
+        assert checked["repaired"][1:] == ["adopt adalpha", "adopt adbeta"] and h.record() == full, checked
+    # Hand-edited to claim the user's own file: it is released, never touched.
+    (h.bindir / "adnotes").write_text("the user's notes")
+    record.write_text(json.dumps(dict(full, links=["adalpha", "adbeta", "adnotes"])))
+    r = h.val("mark-dependency", "adalpha")
+    assert h.entry("release", "adnotes", "replaced") in r["plan"] and h.record() == full, r
+    assert (h.bindir / "adnotes").read_text() == "the user's notes"
+    # A mutation adopts SPAM's exact link for a name it wants.
+    (h.bindir / "adgamma").symlink_to(h.ours("adgamma"))
+    r = h.install(package("adgamma"))
+    assert h.entry("adopt", "adgamma") in r["plan"] and "adgamma" in h.record()["links"], r
+    h.val("remove", "adgamma")
+    assert "adgamma" not in h.links()
+
+
+def unusable_link_directory(c):
+    """Owner answer (c) and item 5: a symlinked, group/other-writable or foreign
+    ~/.local/bin refuses only operations that would add or remove a link there,
+    with a clear message; others proceed and check reports the condition. A
+    symlinked ~/.local makes the state itself unusable, with a clear error."""
+    h, package, key = Home(c, "unusable"), c["package"], c["key"]
+    h.install(package("unalpha"))
+    beta = package("unbeta")
+    real = h.home / "real-bin"
+
+    def blocked(why):
+        before = h.snapshot()
+        e = h.error("install", beta, "--key", key)
+        assert e["code"] == "invalid" and "~/.local/bin" in e["message"] and why in e["message"], e
+        assert h.snapshot() == before
+        e = h.error("remove", "unalpha")
+        assert e["code"] == "invalid" and why in e["message"], e
+        assert h.snapshot() == before
+        r = h.val("mark-dependency", "unalpha")
+        assert r["changed"] and {"action": "links-skipped", "path": str(h.bindir), "reason": r["plan"][-1]["reason"]} == r["plan"][-1], r
+        assert why in r["plan"][-1]["reason"]
+        h.val("mark-explicit", "unalpha")
+        checked = h.val("check")
+        assert checked["ok"] and any(why in w for w in checked["warnings"]), checked
+    h.bindir.rename(real)
+    h.bindir.symlink_to(real)
+    blocked("symbolic link")
+    assert os.readlink(real / "unalpha") == h.ours("unalpha")
+    h.bindir.unlink()
+    real.rename(h.bindir)
+    for mode in [0o770, 0o702]:
+        h.bindir.chmod(mode)
+        blocked("writable by group or others")
+        h.bindir.chmod(0o700)
+    if c["ROOT"]:
+        os.chown(h.bindir, 1, 1)
+        blocked("not owned by you")
+        os.chown(h.bindir, 0, 0)
+    assert h.val("check")["warnings"] == []
+    h.install(beta)
+    assert h.links()["unbeta"] == h.ours("unbeta")
+    # ~/.local itself a symbolic link: the state path is refused with a clear error.
+    local = h.home / ".local"
+    local.rename(h.home / "real-local")
+    local.symlink_to(h.home / "real-local")
+    for args in [["list"], ["check"], ["install", package("ungamma"), "--key", key]]:
+        e = h.error(*args)
+        assert e["code"] == "invalid" and "symbolic link" in e["message"], (args, e)
+    local.unlink()
+    (h.home / "real-local").rename(local)
+    assert h.val("check")["ok"]
+
+
+def pending_name_matrix(c):
+    """Item 2: after an error or SIGKILL at every checkpoint of an install that
+    adds a link and of a remove that deletes one, the user creates a file with
+    the name the operation links (or unlinks), or with an unrelated name. The
+    defined result: every later operation works, the user's file is never
+    touched, a never-created name is never reported as SPAM's link, and the
+    name is linked again only once it is free."""
+    h, package, key = Home(c, "pending"), c["package"], c["key"]
+    h.install(package("pbase"))
+    zeta = package("pzeta")
+    base = c["scratch"] / "pending-base"
+
+    def save():
+        shutil.rmtree(base, ignore_errors=True)
+        shutil.copytree(h.home, base, symlinks=True)
+
+    def restore():
+        shutil.rmtree(h.home)
+        shutil.copytree(base, h.home, symlinks=True)
+
+    def steps(args):
+        found = [l for l in h.run(*args, executable=c["fault"]).stderr.decode().splitlines()
+                 if l.startswith("fault-step:")]
+        restore()
+        return len(found)
+
+    def installed():
+        return "pzeta" in {p["name"] for p in h.val("list")}
+
+    def scenario(args, number, killed, action):
+        restore()
+        injected = dict(h.env, SPAM_TEST_STEP=str(number), SPAM_TEST_KILL="1" if killed else "0")
+        c["invoke"]([*args, *h.user, "--json"], executable=c["fault"], environment=injected,
+                    status=-9 if killed else 1, add_root=False)
+        target = h.bindir / ("pzeta" if action == "pending" else "unrelated")
+        if target.is_symlink() or target.exists():
+            target.unlink()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("the user's file")
+        # Unrelated operations work, check passes, nothing is pending afterwards.
+        h.val("protect", "pbase")
+        h.val("unprotect", "pbase")
+        checked = h.val("check")
+        assert checked["ok"], checked
+        assert target.read_text() == "the user's file"
+        record = h.record()
+        assert record.get("pending", []) == [], record
+        if action == "pending":
+            assert "pzeta" not in record["links"], record
+            if args[0] == "install" and not installed():
+                e = h.error("install", zeta, "--key", key)
+                assert e["code"] == "conflict", e
+            elif args[0] == "install":
+                assert not h.install(zeta)["changed"]
+            elif installed():
+                h.val("remove", "pzeta")
+        else:
+            if args[0] == "install":
+                h.install(zeta)
+                assert h.links()["pzeta"] == h.ours("pzeta")
+            elif installed():
+                h.val("remove", "pzeta")
+            assert "pzeta" not in h.links() or args[0] == "install"
+        assert target.read_text() == "the user's file"
+        assert h.val("check")["ok"]
+    cases = 0
+    for args in [["install", zeta, "--key", key], ["remove", "pzeta"]]:
+        save()
+        count = steps(args)
+        for number in range(1, count + 1):
+            for killed in [False, True]:
+                for action in ["pending", "unrelated"]:
+                    scenario(args, number, killed, action)
+                    cases += 1
+        restore()
+        h.install(zeta)  # the remove matrix starts from an installed pzeta
+    c["matrix"].append(f"pending and unrelated user files after every link checkpoint: {cases} cases")
+    shutil.rmtree(base)
+
+
 def test(c):
     run, invoke, package = c["run"], c["invoke"], c["package"]
     key, env, fault, scratch = c["key"], c["env"], c["fault"], c["scratch"]
@@ -493,7 +741,7 @@ def test(c):
         # --- ~/.local/bin integration (HOME-based default user state).
         mval("install", alpha, "--key", key)
         assert links() == {"alpha": ours("alpha")}
-        assert record() == {"directory": str(bindir), "format": 1, "links": ["alpha"]}
+        assert record() == {"directory": str(bindir), "format": 1, "links": ["alpha"], "pending": []}
         assert (bindir.stat().st_mode & 0o777) == 0o700
         ran = subprocess.run([bindir / "alpha"], capture_output=True, timeout=10)
         assert ran.returncode == 0 and b"Slopinux" in ran.stdout
@@ -519,11 +767,12 @@ def test(c):
         assert links()["m1"] == ours("m1") and "m2" not in links()
         mval("install", package("alpha", "2.0.0"), "--key", key)
         assert links()["alpha"] == ours("alpha")  # same text, now version 2.0.0
-        # Foreign entries refuse the install before anything changes on disk.
+        # Foreign entries refuse the install before anything changes on disk
+        # (SPAM's exact link is adopted instead: adopted_links).
         for label, make in [("file", lambda p: p.write_text("mine")),
                             ("other link", lambda p: p.symlink_to(scratch / "elsewhere")),
                             ("directory", lambda p: p.mkdir()),
-                            ("identical but unrecorded link", lambda p: p.symlink_to(ours("gamma")))]:
+                            ("link with another text", lambda p: p.symlink_to(ours("gamma") + "/"))]:
             make(bindir / "gamma")
             before = everything()
             e = error(mine("install", gamma, "--key", key, status=1))
@@ -531,16 +780,14 @@ def test(c):
             assert everything() == before, label
             target = bindir / "gamma"
             shutil.rmtree(target) if target.is_dir() and not target.is_symlink() else target.unlink()
-        # A link SPAM created that someone replaced is never deleted; mutations refuse.
+        # A link SPAM created that someone replaced is never deleted: SPAM
+        # releases the name and continues (D-093 answer a; released_links).
         mval("install", delta, "--key", key)
         (bindir / "delta").unlink()
         (bindir / "delta").write_text("replaced by the user")
-        for args in [("remove", "delta"), ("install", gamma, "--key", key), ("mark-dependency", "alpha")]:
-            before = everything()
-            e = error(mine(*args, status=1))
-            assert e["code"] == "modified" and "a link created by spam was changed" in e["message"], (args, e)
-            assert everything() == before
-        assert error(mine("check", status=1))["code"] == "modified"
+        r = mval("mark-dependency", "alpha")
+        assert {"action": "release", "name": "delta", "path": f"{bindir}/delta", "reason": "replaced"} in r["plan"], r
+        assert mval("check")["occupied"] == [f"{bindir}/delta"]
         assert (bindir / "delta").read_text() == "replaced by the user"
         (bindir / "delta").unlink()
         # check repairs a missing link and reports it.
@@ -559,7 +806,8 @@ def test(c):
         mval("install", gamma, "--key", key, "--profile", "work")
         mval("install", gamma, "--key", key, "--root", scratch / "profiles-other-root")
         assert links() == before_links
-        # An unsafe link directory refuses before any change.
+        # An unsafe link directory refuses an install that adds a link, before
+        # any change (unusable_link_directory covers the rest).
         bindir.chmod(0o770)
         before = everything()
         e = error(mine("install", gamma, "--key", key, status=1))
@@ -612,3 +860,7 @@ def test(c):
 
     home_state()
     first_install_refusal(c)
+    released_links(c)
+    adopted_links(c)
+    unusable_link_directory(c)
+    pending_name_matrix(c)

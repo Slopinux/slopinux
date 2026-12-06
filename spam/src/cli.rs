@@ -8,7 +8,7 @@ use crate::{
     json::{self, Json},
     package, profile, query,
     scope::{self, Target},
-    links::LinkSync,
+    links::{self, LinkSync},
     store::{self, Access, Hook, Store},
     versions::Spec,
 };
@@ -433,11 +433,14 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
         } else if let Some(s) = &planned.store {
             s.link_plan(&planned.db)?
         } else if let Some(dir) = &target.bin {
+            // No active generation yet: every name is new.
             Some(LinkSync::plan(
                 dir,
                 &target.shown_state(),
-                alloc::collections::BTreeSet::new(),
+                store::peek_record(&target, dir)?,
+                &alloc::collections::BTreeSet::new(),
                 &planned.db,
+                false,
             )?)
         } else {
             None
@@ -520,19 +523,38 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             query::package(&o.command, &db, store.as_ref(), named()?, &target)?
         }
         "check" => {
-            let mut repaired = Vec::new();
+            let mut report = links::Report::default();
             let mut pending = false;
             if let Some(s) = &store {
                 s.audit()?;
                 if reader {
                     pending = s.pending_pointer()?;
                 } else {
-                    repaired = s.repair_links()?;
+                    report = s.repair_links()?;
                 }
             }
             let mut human = "check: PASS".to_string();
-            if !repaired.is_empty() {
-                human = format!("{}\nrepaired executable links: {}", human, repaired.join(", "));
+            if !report.repaired.is_empty() {
+                human = format!("{}\nrepaired executable links: {}", human, report.repaired.join(", "));
+            }
+            if !report.released.is_empty() {
+                let names: Vec<String> =
+                    report.released.iter().map(|(_, p, why)| format!("{} ({})", p, why)).collect();
+                human = format!(
+                    "{}\nreleased executable links (another entry has the name; spam leaves it alone): {}",
+                    human,
+                    names.join(", ")
+                );
+            }
+            if !report.occupied.is_empty() {
+                human = format!(
+                    "{}\nnot linked (another entry has the name): {}",
+                    human,
+                    report.occupied.join(", ")
+                );
+            }
+            for w in &report.warnings {
+                human = format!("{}\nwarning: {}", human, w);
             }
             if reader {
                 human.push_str("\nread-only check of the system scope: nothing was repaired (only root can repair it)");
@@ -544,7 +566,21 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
                 database::object(&[
                     ("ok", Json::Bool(true)),
                     ("packages", Json::from_u64(db.packages.len() as u64)),
-                    ("repaired", Json::Array(repaired.iter().map(|r| text(r)).collect())),
+                    ("repaired", Json::Array(report.repaired.iter().map(|r| text(r)).collect())),
+                    (
+                        "released",
+                        Json::Array(
+                            report
+                                .released
+                                .iter()
+                                .map(|(n, p, why)| {
+                                    database::object(&[("name", text(n)), ("path", text(p)), ("reason", text(why))])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                    ("occupied", Json::Array(report.occupied.iter().map(|p| text(p)).collect())),
+                    ("warnings", Json::Array(report.warnings.iter().map(|w| text(w)).collect())),
                     ("read_only", Json::Bool(reader)),
                     ("pending_pointer", Json::Bool(pending)),
                 ]),
@@ -573,6 +609,7 @@ fn code(e: &Error) -> &'static str {
         Error::Confirm(_) => "confirm",
         Error::OldLayout(_) => "unsupported-layout",
         Error::LinksIncomplete(_) => "links-incomplete",
+        Error::Links(_) | Error::LinkDirectory(_) => "invalid",
     }
 }
 pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
@@ -624,7 +661,7 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
         Err(e) => {
             let message=match &e {Error::CommitUncertain(n)=>format!("generation switch may already be committed (errno {}); inspect spam check before retrying",n),Error::Invalid(message)=>(*message).to_string(),
                 Error::Missing(name)=>format!("not installed or not owned: {}",name),
-                Error::Dependency(message)|Error::Ambiguous(message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)=>message.clone(),
+                Error::Dependency(message)|Error::Ambiguous(message)|Error::Pinned(message)|Error::Permission(message)|Error::Confirm(message)|Error::Links(message)|Error::LinkDirectory(message)=>message.clone(),
                 Error::Exists(name)=>format!("profile already exists: {}",name),
                 Error::OldLayout(path)=>format!("unsupported state layout: {} is from a SPAM development build before profiles; this version neither reads nor migrates it (move the state directory away and reinstall)",path),
                 Error::LinksIncomplete(n)=>format!("the change is committed, but updating ~/.local/bin failed (errno {}); run spam check to repair the executable links",n),

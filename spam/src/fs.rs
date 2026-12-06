@@ -35,6 +35,10 @@ pub enum Error {
     OldLayout(String),
     /// The generation is committed but updating ~/.local/bin failed (errno).
     LinksIncomplete(i32),
+    /// The ~/.local/bin link record cannot be used or written (message).
+    Links(String),
+    /// ~/.local/bin cannot hold SPAM's links (the reason, or the full refusal).
+    LinkDirectory(String),
 }
 pub type Result<T> = core::result::Result<T, Error>;
 impl From<crate::package::Error> for Error {
@@ -366,6 +370,9 @@ pub fn absolute(path: &str, create: bool) -> Result<Fd> {
 /// `absolute` for a scope: missing components are created with the policy's
 /// directory mode. With `public` (the system scope's own state path, whose
 /// programs are on every PATH) every component must be searchable by everyone.
+/// The error for a path component that is a symbolic link or not a directory.
+pub const SYMLINK_COMPONENT: &str =
+    "a component of the path is a symbolic link or not a directory (spam never follows symbolic links in its state and link paths)";
 pub fn absolute_with(path: &str, create: bool, policy: Policy, public: bool) -> Result<Fd> {
     if path.split('/').any(|p| p == "." || p == "..") {
         return Err(Error::Invalid("dot components in state path"));
@@ -393,6 +400,8 @@ pub fn absolute_with(path: &str, create: bool, policy: Policy, public: bool) -> 
                 Err(Error::Io(ffi::EEXIST)) => fd.dir(component)?,
                 Err(e) => return Err(e),
             },
+            // Linux ELOOP (a symbolic link under O_NOFOLLOW) and ENOTDIR.
+            Err(Error::Io(40 | 20)) => return Err(Error::Invalid(SYMLINK_COMPONENT)),
             Err(e) => return Err(e),
         };
         let st = fd.stat()?;

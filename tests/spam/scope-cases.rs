@@ -12,7 +12,7 @@ use sloplibc::ffi;
 use spam::{
     database::{Database, File, Reason, Record, Selection},
     fs::{Error, Policy},
-    links::{self, Entry, Plan, Refusal},
+    links::{self, Entry, Plan, Record as Record2, Refusal, Release},
     scope::{self, Kind, Target},
     store,
 };
@@ -131,89 +131,123 @@ pub(super) fn run(c: &mut Checks) {
         "scope: link text goes through the default profile's current pointer",
     );
 
-    // Link planning.
-    let plan = |r: &[&str], d: &[&str], o: &[(&str, Entry)]| links::decide(&set(r), &set(d), &observed(o));
+    // Link planning (D-093 answers a and b, items 2 and 3): one rule for
+    // created (links) and intended (pending) names.
+    let rec = |l: &[&str], p: &[&str]| Record2 { links: set(l), pending: set(p) };
+    let plan = |r: &Record2, cur: &[&str], d: &[&str], o: &[(&str, Entry)]| {
+        links::decide(r, &set(cur), &set(d), &observed(o))
+    };
+    let none = rec(&[], &[]);
+    let released = |n: &str, why: Release| vec![(n.to_string(), why)];
+    for (r, cur, d, o, expected, label) in [
+        (none.clone(), &[][..], &["a"][..], &[][..], Ok(Plan { add: list(&["a"]), ..Plan::default() }), "links: add a new name"),
+        (rec(&["a"], &[]), &["a"], &[], &[("a", Entry::Ours)][..], Ok(Plan { remove: list(&["a"]), ..Plan::default() }), "links: remove a name no longer desired"),
+        (rec(&["a"], &[]), &["a"], &["a"], &[("a", Entry::Ours)], Ok(Plan { keep: list(&["a"]), ..Plan::default() }), "links: unchanged link kept"),
+        (none.clone(), &[], &["a"], &[("a", Entry::Other)], Err(Refusal::Foreign("a".to_string())), "links: a foreign entry refuses an operation that newly wants the name"),
+        (none.clone(), &[], &["a"], &[("a", Entry::Ours)], Ok(Plan { adopt: list(&["a"]), ..Plan::default() }), "links: SPAM's exact unrecorded link is adopted for a wanted name"),
+        (none.clone(), &["a"], &["a"], &[("a", Entry::Ours)], Ok(Plan { adopt: list(&["a"]), ..Plan::default() }), "links: check adopts SPAM's exact link for a provided name"),
+        (none.clone(), &["a"], &[], &[("a", Entry::Ours)], Ok(Plan::default()), "links: SPAM's text for an unwanted unrecorded name is not adopted"),
+        (rec(&["a"], &[]), &["a"], &["a"], &[("a", Entry::Other)], Ok(Plan { release: released("a", Release::Replaced), occupied: list(&["a"]), ..Plan::default() }), "links: a replaced link is released, never refused"),
+        (rec(&["a"], &[]), &["a"], &[], &[("a", Entry::Other)], Ok(Plan { release: released("a", Release::Replaced), ..Plan::default() }), "links: a replaced unwanted link is released, never deleted"),
+        (rec(&["a"], &[]), &[], &["a"], &[("a", Entry::Other)], Err(Refusal::Foreign("a".to_string())), "links: a replaced name newly wanted again refuses that operation"),
+        (rec(&["a"], &[]), &["a"], &["a"], &[], Ok(Plan { add: list(&["a"]), ..Plan::default() }), "links: a recorded but missing link is repaired"),
+        (rec(&["a"], &[]), &["a"], &[], &[], Ok(Plan { forget: list(&["a"]), ..Plan::default() }), "links: a recorded, missing, unwanted name is forgotten"),
+        (rec(&[], &["a"]), &["a"], &["a"], &[], Ok(Plan { add: list(&["a"]), ..Plan::default() }), "links: a pending name of a committed generation is linked"),
+        (rec(&[], &["a"]), &[], &[], &[], Ok(Plan { forget: list(&["a"]), ..Plan::default() }), "links: a pending name of an uncommitted operation is dropped"),
+        (rec(&[], &["a"]), &["a"], &["a"], &[("a", Entry::Ours)], Ok(Plan { keep: list(&["a"]), ..Plan::default() }), "links: a pending link created after the commit is SPAM's"),
+        (rec(&[], &["a"]), &["a"], &[], &[("a", Entry::Ours)], Ok(Plan { remove: list(&["a"]), ..Plan::default() }), "links: a pending link created after the commit is removed when unwanted"),
+        (rec(&[], &["a"]), &[], &[], &[("a", Entry::Ours)], Ok(Plan { forget: list(&["a"]), ..Plan::default() }), "links: a pending name of an uncommitted operation is never removed"),
+        (rec(&[], &["a"]), &[], &[], &[("a", Entry::Other)], Ok(Plan { release: released("a", Release::Occupied), ..Plan::default() }), "links: a never-created pending name taken by the user is released as occupied (item 2)"),
+        (rec(&[], &["a"]), &["a"], &["a"], &[("a", Entry::Other)], Ok(Plan { release: released("a", Release::Occupied), occupied: list(&["a"]), ..Plan::default() }), "links: a pending name of a committed generation taken by the user is released"),
+        (rec(&[], &["a"]), &[], &["a"], &[("a", Entry::Other)], Err(Refusal::Foreign("a".to_string())), "links: a pending name newly wanted and taken refuses that operation"),
+        (none.clone(), &["a"], &["a"], &[("a", Entry::Other)], Ok(Plan { occupied: list(&["a"]), ..Plan::default() }), "links: an occupied provided name is reported, nothing released"),
+        (rec(&["b", "z"], &[]), &["z"], &["a", "c", "z"], &[("a", Entry::Other), ("b", Entry::Other), ("c", Entry::Other)], Err(Refusal::Foreign("a".to_string())), "links: the first refusal in name order"),
+    ] {
+        c.check(plan(&r, cur, d, o) == expected, label);
+    }
+    // Write-ahead records of a mixed plan.
+    let r = rec(&["k", "r"], &[]);
+    let p = plan(&r, &["k", "r", "x"], &["k", "n", "x", "y"], &[("k", Entry::Ours), ("r", Entry::Ours), ("x", Entry::Ours), ("y", Entry::Ours), ("q", Entry::Other)]).unwrap();
     c.check(
-        plan(&[], &["a"], &[]) == Ok(Plan { add: list(&["a"]), ..Plan::default() }),
-        "links: add a new name",
+        p == Plan { add: list(&["n"]), remove: list(&["r"]), keep: list(&["k"]), adopt: list(&["x", "y"]), ..Plan::default() },
+        "links: mixed plan; unrelated entries ignored",
     );
     c.check(
-        plan(&["a"], &[], &[("a", Entry::Ours)]) == Ok(Plan { remove: list(&["a"]), ..Plan::default() }),
-        "links: remove a name no longer desired",
-    );
-    c.check(
-        plan(&["a"], &["a"], &[("a", Entry::Ours)]) == Ok(Plan { keep: list(&["a"]), ..Plan::default() }),
-        "links: unchanged link kept",
-    );
-    c.check(
-        plan(&[], &["a"], &[("a", Entry::Other)]) == Err(Refusal::Foreign("a".to_string())),
-        "links: foreign entry refuses",
-    );
-    c.check(
-        plan(&[], &["a"], &[("a", Entry::Ours)]) == Err(Refusal::Foreign("a".to_string())),
-        "links: an identical but unrecorded link is not SPAM's",
-    );
-    c.check(
-        plan(&["a"], &["a"], &[("a", Entry::Other)]) == Err(Refusal::Tampered("a".to_string())),
-        "links: tampered SPAM link refuses (desired)",
-    );
-    c.check(
-        plan(&["a"], &[], &[("a", Entry::Other)]) == Err(Refusal::Tampered("a".to_string())),
-        "links: tampered SPAM link refuses (removal), never deleted",
-    );
-    c.check(
-        plan(&["a"], &["a"], &[]) == Ok(Plan { add: list(&["a"]), ..Plan::default() }),
-        "links: a recorded but missing link is repaired",
-    );
-    c.check(
-        plan(&["a"], &[], &[]) == Ok(Plan { forget: list(&["a"]), ..Plan::default() }),
-        "links: a recorded, missing, unwanted name is forgotten",
-    );
-    c.check(
-        plan(&["b", "z"], &["a", "z"], &[("a", Entry::Other), ("b", Entry::Other)])
-            == Err(Refusal::Foreign("a".to_string())),
-        "links: the first refusal in name order",
-    );
-    c.check(
-        plan(&["x", "y"], &["y", "z"], &[("x", Entry::Ours), ("y", Entry::Ours), ("q", Entry::Other)])
-            == Ok(Plan { add: list(&["z"]), remove: list(&["x"]), keep: list(&["y"]), forget: vec![] }),
-        "links: unrelated entries are ignored; mixed plan",
+        p.intent(&set(&["k", "r", "x"])) == rec(&["k", "r", "x"], &["n", "y"]) && p.result() == rec(&["k", "n", "x", "y"], &[]),
+        "links: intent keeps SPAM's links and makes new names pending; result holds the linked names",
     );
     c.check(!Plan::default().changes() && Plan { add: list(&["a"]), ..Plan::default() }.changes(), "links: changes()");
 
     // The record.
-    let names = set(&["a", "b.c", "x-y"]);
-    let encoded = links::encode_record("/h/.local/bin", &names);
+    let r = rec(&["a", "b.c"], &["x-y"]);
+    let encoded = links::encode_record("/h/.local/bin", &r).unwrap();
     c.check(
-        encoded == b"{\"directory\":\"/h/.local/bin\",\"format\":1,\"links\":[\"a\",\"b.c\",\"x-y\"]}\n",
+        encoded == b"{\"directory\":\"/h/.local/bin\",\"format\":1,\"links\":[\"a\",\"b.c\"],\"pending\":[\"x-y\"]}\n",
         "links: deterministic record encoding",
     );
-    c.check(
-        links::parse_record(&encoded, "/h/.local/bin").ok() == Some(names),
-        "links: record round trip",
-    );
-    for (bad, why) in [
-        (&b"{"[..], "malformed link record"),
-        (b"[]", "malformed link record"),
-        (b"{\"directory\":\"/h/.local/bin\",\"format\":2,\"links\":[]}", "unsupported link record format"),
-        (b"{\"directory\":\"/other\",\"format\":1,\"links\":[]}", "link record belongs to another directory"),
-        (b"{\"directory\":\"/h/.local/bin\",\"format\":1,\"links\":[\"b\",\"a\"]}", "recorded links must be sorted and unique"),
-        (b"{\"directory\":\"/h/.local/bin\",\"format\":1,\"links\":[\"a\",\"a\"]}", "recorded links must be sorted and unique"),
-        (b"{\"directory\":\"/h/.local/bin\",\"format\":1,\"links\":[\"a/b\"]}", "invalid recorded link name"),
-        (b"{\"directory\":\"/h/.local/bin\",\"format\":1,\"links\":[\"..\"]}", "invalid recorded link name"),
-        (b"{\"directory\":\"/h/.local/bin\",\"format\":1,\"links\":[\"\"]}", "invalid recorded link name"),
-        (b"{\"directory\":\"/h/.local/bin\",\"format\":1,\"links\":[1]}", "invalid recorded link name"),
-        (b"{\"directory\":\"/h/.local/bin\",\"format\":1,\"links\":{}}", "malformed link record"),
-        (b"{\"directory\":\"/h/.local/bin\",\"format\":1,\"links\":[],\"x\":1}", "malformed link record"),
-    ] {
+    c.check(links::parse_record(&encoded, "/h/.local/bin").ok() == Some(r), "links: record round trip");
+    let head = "{\"directory\":\"/h/.local/bin\",\"format\":1,";
+    let cases: Vec<(String, &str)> = vec![
+        ("{".to_string(), "malformed link record"),
+        ("[]".to_string(), "malformed link record"),
+        ("{\"directory\":\"/h/.local/bin\",\"format\":2,\"links\":[],\"pending\":[]}".to_string(), "unsupported link record format"),
+        ("{\"directory\":\"/other\",\"format\":1,\"links\":[],\"pending\":[]}".to_string(), "link record belongs to another directory"),
+        (alloc::format!("{}\"links\":[]}}", head), "malformed link record"),
+        (alloc::format!("{}\"links\":[\"b\",\"a\"],\"pending\":[]}}", head), "recorded links must be sorted and unique"),
+        (alloc::format!("{}\"links\":[\"a\",\"a\"],\"pending\":[]}}", head), "recorded links must be sorted and unique"),
+        (alloc::format!("{}\"links\":[],\"pending\":[\"b\",\"a\"]}}", head), "recorded links must be sorted and unique"),
+        (alloc::format!("{}\"links\":[\"a/b\"],\"pending\":[]}}", head), "invalid recorded link name"),
+        (alloc::format!("{}\"links\":[\"..\"],\"pending\":[]}}", head), "invalid recorded link name"),
+        (alloc::format!("{}\"links\":[\"\"],\"pending\":[]}}", head), "invalid recorded link name"),
+        (alloc::format!("{}\"links\":[1],\"pending\":[]}}", head), "invalid recorded link name"),
+        (alloc::format!("{}\"links\":{{}},\"pending\":[]}}", head), "malformed link record"),
+        (alloc::format!("{}\"links\":[],\"pending\":{{}}}}", head), "malformed link record"),
+        (alloc::format!("{}\"links\":[],\"pending\":[],\"x\":1}}", head), "malformed link record"),
+        (alloc::format!("{}\"links\":[\"a\"],\"pending\":[\"a\"]}}", head), "a recorded link cannot also be pending"),
+    ];
+    for (bad, why) in &cases {
         c.check(
-            matches!(links::parse_record(bad, "/h/.local/bin"), Err(Error::Invalid(m)) if m == why),
+            matches!(links::parse_record(bad.as_bytes(), "/h/.local/bin"), Err(Error::Invalid(m)) if m == *why),
             "links: malformed record gives its defined error",
         );
     }
     c.check(
         matches!(links::parse_record(&vec![b' '; links::MAX_RECORD + 1], "/h"), Err(Error::Invalid("link record too large"))),
         "links: oversized record refused",
+    );
+    // Item 3: the writer refuses what the reader would refuse, at both limits.
+    // Names of `width` bytes: a fixed prefix and a number (cheap to build).
+    let many = |n: usize, width: usize| -> BTreeSet<String> {
+        let base = "x".repeat(width - 4);
+        (0..n)
+            .map(|k| {
+                let mut name = base.clone();
+                name.push_str(&(1000 + k).to_string()); // 4 digits for k < 9000
+                name
+            })
+            .collect()
+    };
+    let at_limit = Record2 { links: many(links::MAX_LINKS - 1, 4), pending: set(&["p"]) };
+    let bytes = links::encode_record("/h/.local/bin", &at_limit);
+    c.check(
+        bytes.as_ref().is_ok_and(|b| links::parse_record(b, "/h/.local/bin").ok() == Some(at_limit.clone())),
+        "links: 4096 names are written and read back",
+    );
+    let over = Record2 { links: many(links::MAX_LINKS, 4), pending: set(&["p"]) };
+    c.check(
+        matches!(links::encode_record("/h/.local/bin", &over), Err(Error::Links(m)) if m == links::TOO_MANY),
+        "links: 4097 names are refused before writing",
+    );
+    let wide = Record2 { links: many(4095, 255), pending: BTreeSet::new() };
+    c.check(
+        matches!(links::encode_record("/h/.local/bin", &wide), Err(Error::Links(m)) if m == links::TOO_MANY),
+        "links: a record over 1 MiB is refused before writing",
+    );
+    let fits = Record2 { links: many(1000, 255), pending: BTreeSet::new() };
+    c.check(
+        links::encode_record("/h/.local/bin", &fits)
+            .is_ok_and(|b| b.len() <= links::MAX_RECORD && links::parse_record(&b, "/h/.local/bin").ok() == Some(fits.clone())),
+        "links: a large record within 1 MiB round-trips",
     );
 
     // Desired names: non-directory entries directly in bin/ of default versions.

@@ -127,6 +127,19 @@ pub fn lock(root: &Fd, create: bool) -> Result<Fd> {
     }
     Ok(lock)
 }
+/// The default profile's link record without creating or locking anything
+/// (planning a first install into a missing or inactive profile).
+pub fn peek_record(target: &Target, directory: &str) -> Result<links::Loaded> {
+    let empty = Ok(links::Loaded::Read(links::Record::default()));
+    let Some(root) = open_root(&target.state, target.policy(), false, target.public)? else {
+        return empty;
+    };
+    match root.dir("profiles").and_then(|d| d.dir(scope::DEFAULT)) {
+        Ok(home) => links::read_record(&home, directory),
+        Err(Error::Io(ffi::ENOENT)) => empty,
+        Err(e) => Err(e),
+    }
+}
 /// Whether a profile directory exists and whether it has an active generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presence {
@@ -511,28 +524,32 @@ impl Store {
         Ok(())
     }
     /// The ~/.local/bin changes that bring the links to `db` (None without
-    /// integration). A foreign or tampered entry refuses the operation.
+    /// integration). Refused: a foreign entry at a name `db` newly provides,
+    /// a link change while ~/.local/bin is unusable, a damaged record, or a
+    /// record SPAM could not read back.
     pub fn link_plan(&self, db: &Database) -> Result<Option<LinkSync>> {
+        self.links_for(db, false)
+    }
+    fn links_for(&self, db: &Database, check: bool) -> Result<Option<LinkSync>> {
         let Some(directory) = self.target.bin.clone() else {
             return Ok(None);
         };
-        let recorded = links::read_record(&self.home, &directory)?;
-        LinkSync::plan(&directory, &self.path, recorded, db).map(Some)
+        let loaded = links::read_record(&self.home, &directory)?;
+        let current = links::desired(&self.db)?;
+        LinkSync::plan(&directory, &self.path, loaded, &current, db, check).map(Some)
     }
     /// `check`: bring ~/.local/bin to the active generation after an
-    /// interrupted operation. Returns the repaired changes ("add NAME",
-    /// "remove NAME"); a foreign or tampered entry is an error.
-    pub fn repair_links(&self) -> Result<Vec<String>> {
-        let Some(sync) = self.link_plan(&self.db)? else {
-            return Ok(Vec::new());
+    /// interrupted operation, release names another entry took, adopt SPAM's
+    /// exact links missing from the record and rebuild a damaged record.
+    pub fn repair_links(&self) -> Result<links::Report> {
+        let Some(sync) = self.links_for(&self.db, true)? else {
+            return Ok(links::Report::default());
         };
-        let mut done: Vec<String> = sync.plan.remove.iter().map(|n| format!("remove {}", n)).collect();
-        done.extend(sync.plan.add.iter().map(|n| format!("add {}", n)));
-        if sync.plan.changes() || sync.recorded != sync.desired {
+        if sync.pending_work() {
             sync.record_intent(&self.home, self.policy())?;
             sync.apply(&self.home, self.policy(), no_fault)?;
         }
-        Ok(done)
+        Ok(sync.report())
     }
 }
 fn commit_error(e: Error) -> Error {
