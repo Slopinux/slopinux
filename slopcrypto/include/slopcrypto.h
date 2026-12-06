@@ -86,7 +86,8 @@ int slop_ed25519_verify(const unsigned char public_key[SLOP_ED25519_PUBLIC_KEY_S
  */
 #define SLOP_SHA384_DIGEST_SIZE 48
 
-/* SHA-384 (FIPS 180-4): SHA-512 with its own initial value, truncated to 48 bytes. */
+/* SHA-384 (FIPS 180-4): SHA-512 with its own initial value, truncated to 48 bytes.
+ * `out` may overlap `data` (it is written after the last byte is read). */
 void slop_sha384(const void *data, size_t length,
                  unsigned char out[SLOP_SHA384_DIGEST_SIZE]);
 
@@ -107,9 +108,14 @@ int slop_hkdf_sha256_expand(const unsigned char *prk, size_t prk_length,
 /*
  * AEAD_CHACHA20_POLY1305 (RFC 8439 section 2.8): 32-byte key, 12-byte nonce, 16-byte
  * tag; the ciphertext is as long as the plaintext. A nonce must never repeat under one
- * key. The output buffer may be the input buffer (in place) but must not overlap it
- * otherwise, nor overlap `tag`. EINVAL for a NULL pointer or a text longer than
- * SLOP_CHACHA20_POLY1305_MAX_LENGTH ((2^32 - 1) blocks of 64 bytes).
+ * key. EINVAL for a NULL pointer or a text longer than SLOP_CHACHA20_POLY1305_MAX_LENGTH
+ * ((2^32 - 1) blocks of 64 bytes); then nothing is written.
+ * Aliasing: the text output (`ciphertext` of seal, `plaintext` of open) may be exactly
+ * the text input (in place) and must not overlap it otherwise; it must not overlap
+ * `key`, `nonce`, `aad` or `tag` either. The `tag` that seal writes must not overlap any
+ * other argument. (seal writes the ciphertext before it reads `aad` for the tag, so AAD
+ * inside the output would be authenticated after being overwritten.) The inputs may
+ * overlap each other, and the ciphertext and tag may be adjacent in one buffer.
  * open verifies the tag (constant-time comparison) before it decrypts: on a mismatch
  * it returns -1 with errno EBADMSG and the `length` bytes of `plaintext` are zeroed.
  */
@@ -130,7 +136,8 @@ int slop_chacha20_poly1305_open(const unsigned char key[32], const unsigned char
 /*
  * AES-128-GCM (NIST SP 800-38D) with a 12-byte nonce and a 16-byte tag, the AEAD of
  * TLS_AES_128_GCM_SHA256. The same rules as the ChaCha20-Poly1305 functions above
- * (in-place use, NULL pointers, EBADMSG and a zeroed output on a mismatch). Limits
+ * (aliasing and in-place use, NULL pointers, EBADMSG and a zeroed output on a
+ * mismatch). Limits
  * (SP 800-38D section 5.2.1.1): a text of at most 2^36 - 32 bytes and AAD of at most
  * 2^61 - 1 bytes; longer gives EINVAL. Table-free and slow (D-094).
  */

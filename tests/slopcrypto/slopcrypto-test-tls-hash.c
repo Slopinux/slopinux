@@ -46,6 +46,13 @@ void test_sha384(void)
            "9d0e1809716474cb086e834e310a4a1ced149e9c00f24852"
            "7972cec5704c2a5b07b8b3dc38ecc4ebae97ddd87f3d8985");
 
+    /* The digest may be written over the message (slopcrypto.h). */
+    memcpy(message, two_block, 112);
+    slop_sha384(message, 112, message);
+    expect("SHA-384", "output over the input", message, sizeof digest,
+           "09330c33f71147e83d192fc782cd1b4753111b173b3b05d2"
+           "2fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039");
+
     /* SHA-384 and SHA-512 share the context: SHA-512 still gives its own result. */
     slop_sha512("abc", 3, message);
     expect("SHA-384", "SHA-512 unchanged", message, 64,
