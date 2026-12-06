@@ -858,24 +858,39 @@ never end up in a runtime image, and the ELF audit enforces that.
   8 (another profile's package never satisfies a requirement), the scope-wide
   lock, `profile remove` with and without `--yes`, `~/.local/bin` links created,
   relinked on a default switch, removed, foreign files refusing installs with no
-  change and never deleted, tampered links, `check` repairs, and fault matrices
+  change and never deleted, `check` repairs, and fault matrices
   with an error and a self-SIGKILL at every checkpoint of installing into a named
   profile (15), an install adding a link (19), a remove deleting a link (14),
-  `profile create` (6) and `profile remove` (4). The tests that encoded the old
+  `profile create` (6) and `profile remove` (5). PR #110 review additions
+  (module-level functions in `spam-profiles-test.py`): a deterministic
+  remove/install interleaving (`concurrent_profile_remove`: the fault CLI's
+  `SPAM_TEST_HOLD=LABEL` holds `profile remove` at `checked` or an install at
+  `locked` while the other process runs), a first install refused with no state
+  created, released links (D-093 a), adopted links and a missing, truncated,
+  unsorted and hand-edited `links.json` (b), a symlinked, group/other-writable or
+  (as root) foreign `~/.local/bin` and a symlinked `~/.local` (c), and a matrix
+  where, after an error or SIGKILL at every link checkpoint, the user creates a
+  file with the pending name or an unrelated name (item 2). The tests that encoded the old
   layout use `STATE/profiles/default/...` now; `list --profile other` and
   `--system` as a user changed deliberately from usage errors to `not-found` and
   `permission` (exit 1). The core QEMU image also runs the system scope as root
-  (`--system` and no flag, modes of `/var/lib/spam`, decision-10 refusals,
-  `--user` refused for root, a named system profile) and as uid/gid 1000 runs the
-  system program through `login`'s `PATH`, is refused `--system`, cannot write
-  system state, installs its own copy that shadows the system one in
-  `~/.local/bin`, and changes nothing under `/var/lib/spam`.
+  (`--system` and no flag, modes of `/var/lib/spam`, decision-10 refusals including
+  a group-writable directory, a named system profile, root's own `--user` scope
+  under its `HOME`) and as uid/gid 1000 runs the system program through `login`'s
+  `PATH`, runs every read-only query against the system scope (also while root
+  holds the lock with a pending pointer, and after root installs) while every
+  change is refused, cannot write system state, installs its own copy that
+  shadows the system one in `~/.local/bin`, and changes nothing under
+  `/var/lib/spam`; setuid-root and setgid-root copies of `spam` refuse to run; a
+  `~/.local/bin` owned by another user and a `HOME` inside another user's home
+  are refused with nothing created.
   `slopuser-auth-test` checks `auth_login_path`; `run-test-login` checks the
-  session's `PATH`. As uid 0 (CI's root job) every host `spam` invocation must name
-  its own `--root` (the runner fails otherwise), `spam-core` fails if
-  `/var/lib/spam` changed, and the HOME user-state cases are reported as SKIP with
-  the reason (root without a flag is the system scope; `--user` is refused for
-  root, D-093 question J); the QEMU image covers them as uid 1000.
+  session's `PATH` (in the console initramfs alice's home belongs to uid 0, so her
+  `PATH` has no `~/.local/bin`, D-093 answer d). As uid 0 (CI's root job) every
+  host `spam` invocation must name its own `--root` or use `--user` (root's own
+  user scope under the test `HOME`, D-093 answer J; the runner fails otherwise),
+  and `spam-core` fails if `/var/lib/spam` changed (compared by lstat metadata,
+  so a non-root run beside a real, root-owned `/var/lib/spam` works).
 
 ## Continuous integration
 

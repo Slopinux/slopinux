@@ -408,13 +408,36 @@ user, D-097/D-088 rules). Root without a flag uses the **system scope**,
 `/var/lib/spam` (root-owned, directories exactly 0755, files 0644, `.lock` 0600;
 missing ancestors are created 0755 and every component of `/var/lib/spam` must be
 searchable by everyone; an explicit `--root` is exempt). `--user` and `--system` select explicitly; both together are a usage
-error (exit 2). `--system` as an ordinary user is error `permission` (exit 1) for
-every command; `--user` as root is refused too until the owner decides what it
-means (D-093 question J). `spam` is never setuid and never escalates. Scopes are
-independent: a requirement is satisfied only inside the selected profile, never
-by another scope or profile, and nothing modifies another profile.
+error (exit 2). An ordinary user may run read-only queries against the system
+scope (answer I, below); every change to it (`install`, `remove`, reason, version
+and `profile create|remove` commands, also with `--dry-run`) is error
+`permission` (exit 1). `--user` as root is root's own user scope under root's
+`HOME` (answer J), with every user-scope rule (a `HOME` of `/` is refused).
+`spam` never escalates and is never setuid: before it looks at any argument or
+environment variable it refuses to run, exit 1, when the real and effective user
+or group ids differ. Scopes are independent: a requirement is satisfied only
+inside the selected profile, never by another scope or profile, and nothing
+modifies another profile. Profile names are case-sensitive (`Default` and
+`default` are different profiles; answer e).
 `--root DIR` selects an independent state directory with the same layout under
-the selected scope's permission rules; it never links into `~/.local/bin`.
+the selected scope's permission rules; it never links into `~/.local/bin`, also
+when DIR happens to be the default user state (answers M and f). It is meant for
+tests and alternative states; using it on the default user state leaves that
+state's links unchanged until the next ordinary mutation or `check`.
+
+**Read-only system queries (answer I).** `list`, `info`, `files`, `owns`,
+`versions`, `current`, `deps`, `rdeps`, `graph`, `verify`, `check` and `profile
+list` with `--system` work for an ordinary user. Such a query never writes or
+creates anything and does not take the scope lock (`.lock` is root's, 0600): it
+reads the profile's `current` pointer once and answers from that generation,
+whose files are never changed after publication (generations are only added, and
+nothing is deleted before cleanup #12). So a query while root mutates gives the
+state before or after root's commit, never a mixture, and is never `busy`. State
+must still be root-owned with the system modes. `check` by an ordinary user
+audits that generation but repairs nothing: its JSON has `"read_only": true` and
+`"pending_pointer"` (true when root's operation is running or was interrupted);
+the human output says that nothing was repaired. Root's own queries keep taking
+the lock (`busy` while another root command runs).
 
 **Layout** (both scopes):
 
@@ -468,33 +491,69 @@ scope through `PATH`. `spam env` (#12) will build on named profiles.
 non-directory entry directly in the merged tree's `bin/`, SPAM keeps
 `~/.local/bin/NAME -> STATE/profiles/default/current/tree/bin/NAME`. The link
 text goes through `current`, so a generation switch changes what it runs without
-relinking; only added and removed names are linked or unlinked (`link`/`unlink`
-plan actions with `name` and `path`). SPAM records the names it created in
-`profiles/default/links.json` (`{"directory", "format": 1, "links": [sorted]}`,
-at most 4,096 names, 1 MiB) and never touches another entry:
+relinking; only added and removed names are linked or unlinked. SPAM's record is
+`profiles/default/links.json`:
+`{"directory": "/home/u/.local/bin", "format": 1, "links": [...], "pending": [...]}`
+(sorted names; `links` are names whose link SPAM created or adopted, `pending`
+names it is about to link; at most 4,096 names in both together and 1 MiB). An
+entry is **SPAM's link** only when it is a symlink owned by the user whose text is
+byte for byte the text above for that name. One rule (answers a and b, review
+item 2) decides every name; nothing that is not SPAM's link is ever created over,
+changed or removed:
 
-- a name SPAM wants that is taken by anything it did not record (a file, a
-  directory, another link, even an identical link it did not create) refuses the
-  operation with `conflict`, before anything is staged or written;
-- a recorded link that was changed or replaced is `modified`: mutations and
-  `check` refuse until the user moves it away, and SPAM never deletes it;
-- `~/.local/bin` is created 0700 when missing; it must belong to the user and
-  not be group/other writable (its ancestors follow the state-path rules).
+- A name the operation **newly** wants (the resulting generation provides it and
+  the active one does not) that another entry occupies refuses that operation with
+  `conflict` (decision 4), before anything is staged or written — on a first
+  install too, when no state exists yet and none is created.
+- A recorded or pending name occupied by another entry is **released**: dropped
+  from the record, the entry left alone, and the operation continues. Plans show
+  `{"action": "release", "name", "path", "reason"}` with reason `replaced` (SPAM
+  had created that link) or `occupied` (an interrupted operation had only intended
+  to create it). Unrelated operations are never refused because of it.
+- SPAM's exact link for a name the resulting generation provides that is not
+  recorded (for example after `links.json` was lost) is **adopted**: plan action
+  `adopt`, `check` reports `adopt NAME`. Nothing else is adopted (another owner,
+  another text, or a name the generation does not provide).
+- A missing link for a wanted name is created (`link`); SPAM's link for a name no
+  longer wanted is removed (`unlink`). A released name that becomes free is linked
+  again by the next operation or `check`.
+- `~/.local/bin` is created 0700 when missing. When it (or a directory above it)
+  is a symbolic link or not a directory, is not owned by the user, is writable by
+  group or others, or cannot be examined, SPAM never creates or removes links in
+  it (answer c): only an operation that changes the names the default profile
+  provides is refused (error `invalid`, a message naming the directory and the
+  reason); every other operation proceeds with a `links-skipped` plan entry, and
+  `check` passes with a warning.
+- A `links.json` SPAM cannot read back (truncated, hand-edited out of order, a
+  symlink, another directory) refuses every default-profile mutation with error
+  `invalid` naming the file and saying to run `spam check`; `check` rebuilds it
+  (`rebuild links.json (reason)`) by adopting SPAM's exact links. A missing record
+  counts as empty. A record that would exceed the limits is refused at planning
+  time (error `invalid`, "too many executables for ~/.local/bin"), so SPAM never
+  writes a record it would refuse to read.
 
 The links are a second, non-atomic step after the pointer rename. The record is
-written ahead: before the rename it holds old ∪ new names (checkpoint
-`links-intent`); after it SPAM removes stale links (`links-removed`), adds new
-ones (`links-added`) and records exactly the new names (`links-recorded`). An
-interruption therefore leaves the old or new generation with every SPAM-created
-link recorded; a failure after the rename is error `links-incomplete` (exit 1).
-`spam check` (which now locks the state for writing) and the next mutation repair
-the links from the record; `check` lists what it repaired (`repaired`: `add NAME`
-or `remove NAME`; human output adds a line).
+written ahead: before the rename it holds SPAM's current links in `links` and the
+names about to be linked in `pending` (checkpoint `links-intent`); after it SPAM
+removes stale links (`links-removed`), adds new ones (`links-added`) and records
+exactly the linked names with an empty `pending` (`links-recorded`). A pending
+name is SPAM's only if the generation that wanted it is active and the entry is
+exactly SPAM's link; otherwise it is dropped (never removed), so an interruption
+followed by the user creating a file of that name is released, not misreported
+as a changed link. A failure after the rename is error `links-incomplete`
+(exit 1). `spam check` (for the owner of the scope it takes the lock and may
+write, answer h) and the next mutation finish the links from the record; `check`
+reports `repaired` (`rebuild …`, `remove NAME`, `add NAME`, `adopt NAME`),
+`released` (`name`, `path`, `reason`), `occupied` (paths of wanted names another
+entry holds, not linked) and `warnings`; the human output adds a line for each.
 
 System scope: the system `default` profile's `current/tree/bin` is on every login
 session's `PATH` (`login`: `$HOME/.local/bin`, then
 `/var/lib/spam/profiles/default/current/tree/bin`, then `/bin`), so it switches
-atomically with the generation. Services started by slopinit keep `PATH=/bin`.
+atomically with the generation. `login` leaves the first entry out when the home
+is `/` or is not a directory owned by the account (a no-follow stat at login; a
+missing home counts as not owned; answer d). Services started by slopinit keep
+`PATH=/bin`.
 
 **Permissions.** User scope: D-097 (owner-readable files, owner-readable and
 searchable directories). System scope (decision 10): files readable by everyone
@@ -511,8 +570,11 @@ stages one object, 10 for remove/reason changes); the default user profile adds
 `links-intent` before `pointer-created` and `links-removed`, `links-added`,
 `links-recorded` after `commit-synced` (19 and 14). `profile create`: `locked`,
 `profile-staged`, `profile-prepared`, `before-commit`, `committed`,
-`commit-synced` (6); `profile remove`: `locked`, `before-commit`, `committed`,
-`commit-synced` (4).
+`commit-synced` (6); `profile remove`: `locked`, `checked`, `before-commit`,
+`committed`, `commit-synced` (5). `profile remove` takes the scope lock before it
+looks at the profile and decides everything under it (exists, database, audit,
+package count, `--yes`), so a concurrent install into a profile that looked empty
+either gets `busy` or makes the removal need `--yes` (PR #110 review).
 
 ### Development workflow
 

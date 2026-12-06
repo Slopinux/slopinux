@@ -220,18 +220,22 @@ generation-publishing fault matrix includes the `aliases-written` checkpoint.
 ## Item #8 contracts (D-093)
 
 The owner's thirteen answers are D-093; do not re-ask them. `scope.rs` is pure:
-`select(uid, user, system)` (root without a flag = system, `--user` as root and
-`--system` as a user refused, both = usage), `valid_profile`, `Target` (state,
+`select(uid, user, system, read_only)` (root without a flag = system, `--user`
+as root = root's own user scope, `--system` as a user only for read-only
+commands, both = usage), `valid_profile`, `Target` (state,
 profile, `bin` = `~/.local/bin` only for the user default profile without
 `--root`). `Store::open(&Target, access)` opens the root (refusing the old
 layout), takes the one scope-wide `.lock`, then `profiles/NAME`; a named profile
 must exist. `fs::Policy::{Private, Shared}` holds the per-scope modes (system:
 root, 0755/0644). `install::permitted` enforces decision 10 before staging.
-`links.rs`: pure `decide(recorded, desired, observed)`, the write-ahead
-`links.json`, `Store::link_plan` (called by cli before staging, and by publish)
-and `Store::repair_links` (`check`). `profile.rs`: list/create/remove with one
-rename each. Every publish of the default user profile adds four link
-checkpoints. Open owner questions I–N are listed in D-093.
+`links.rs`: pure `decide(record, current, desired, observed)` (one rule for
+created and pending names, releases and adoption), the write-ahead `links.json`
+(`links` and `pending`), `LinkSync` (plan, intent, apply, `check` report),
+`Store::link_plan` (called by cli before staging, and by publish) and
+`Store::repair_links` (`check`). `profile.rs`: list/create/remove with one
+rename each; `remove` decides under the scope lock. Every publish of the default
+user profile adds four link checkpoints. D-093 records the relayed answers to
+I–N and (a)–(h); no item #8 question is open.
 
 Next on this chain is **#9 part 2: repository integration** once the metadata
 library PR (D-091) lands: `install NAME` and `versions NAME` gain repository
