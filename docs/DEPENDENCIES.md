@@ -77,6 +77,7 @@ not on `main`.
 |---|---|---|---|---|
 | qemu-system-x86_64 | 11.1.4 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
+| Python `fcntl`, `resource`, `signal` | standard library, Python 3.14 | SPAM CLI lock and real-write-error tests; test-only process limits/signals | from Stage 8 #5 | yes 2026-12-06 |
 | Python `zlib`, `gzip`, `hashlib`, `json` | standard library (zlib runtime 1.4) | Independent SPAM gzip/DEFLATE, container layout and checksum cross-checks; never linked into an image | yes from Stage 8 #4 | yes 2026-12-06 |
 | Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network images | yes 2026-12-05 |
 | kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of the network card modules (D-071) | for `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |

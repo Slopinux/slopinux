@@ -31,6 +31,8 @@ mod gzip_cases;
 mod package_fixture;
 #[path = "package-cases.rs"]
 mod package_cases;
+#[path = "database-cases.rs"]
+mod database_cases;
 
 struct Checks {
     run: u32,
@@ -51,6 +53,7 @@ fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     let mut c = Checks { run: 0, failed: 0 };
     gzip_cases::run(&mut c);
     package_cases::run(&mut c);
+    database_cases::run(&mut c);
     json_cases(&mut c);
     toml_cases(&mut c);
     version_cases(&mut c);

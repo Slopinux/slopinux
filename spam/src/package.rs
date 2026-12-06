@@ -180,7 +180,7 @@ fn metadata(input: &str) -> Result<(), Error> {
     }
     Ok(())
 }
-fn validate_entries(entries: &[Entry]) -> Result<(), Error> {
+pub(crate) fn validate_entries(entries: &[Entry]) -> Result<(), Error> {
     if entries.len() > MAX_ENTRIES {
         return Err(Error::Limit);
     }

@@ -41,7 +41,7 @@ fi
 
 summary=$(grep '^spam-unit: \(PASS\|FAIL\) (' "$log" | tail -n 1)
 {
-    echo "test: spam-unit (Stage 8 #3/#4: parsers, gzip, signed packages, extraction)"
+    echo "test: spam-unit (Stage 8 #3/#4: parsers, gzip, packages, extraction, database and checked I/O)"
     echo "when: $stamp"
     echo "result: $result"
     echo "summary: ${summary:-none}"
