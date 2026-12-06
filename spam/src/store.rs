@@ -3,11 +3,10 @@
 //! abandoned objects are retained; cleanup/history policy belongs to later items.
 use crate::{
     aliases,
-    database::{self, Database, File, Record},
+    database::{self, Database, File, Record, Tree},
     fs::{self, Error, Fd, Result},
     package::{self, VerifiedPackage},
     resolver::{self, Package},
-    versions,
 };
 use alloc::{
     format,
@@ -241,21 +240,27 @@ impl Store {
         audit_directory(&root, &record.files)?;
         Ok(())
     }
+    /// Audit every record, then (with an active generation) validate the expected
+    /// alias trees' link graphs and compare `tree/` and `aliases/` exactly.
     pub fn audit(&self) -> Result<()> {
         for p in &self.db.packages {
             self.audit_record(p)?;
         }
+        let graph = self.graph(&self.db)?;
         if !self.db.id.is_empty() {
+            // Validated before the comparison: a link that would not resolve inside
+            // its alias tree fails here even when the files on disk match.
+            let layout = aliases::layout(&self.db, &graph)?;
             let root = self.current_tree()?;
             let owners = self.db.owners()?;
             audit_profile(&root, "", &owners, &self.path)?;
-            aliases::audit(&self.current_aliases()?, &self.db, &self.path)?;
+            aliases::audit(&self.current_aliases()?, &layout, &self.path)?;
         }
-        self.graph(&self.db)?;
         Ok(())
     }
-    /// Check one record's archive, store object, alias entries and, for a default
-    /// version, its paths in the active tree.
+    /// Check one record's archive, store object, its own alias tree completely, its
+    /// paths in every other alias tree containing it, the partial aliases naming it
+    /// and, for a default version, its paths in the active tree.
     pub fn verify_package(&self, index: usize) -> Result<()> {
         let p = self
             .db
@@ -263,42 +268,25 @@ impl Store {
             .get(index)
             .ok_or(Error::Invalid("record index"))?;
         self.audit_record(p)?;
+        let graph = self.graph(&self.db)?;
+        let layout = aliases::layout(&self.db, &graph)?;
         let dir = self.current_aliases()?;
         let exact = p.identity();
-        for (alias, link) in versions::table(&self.db)? {
-            let points_here = match &link {
-                versions::Link::Store(archive) => alias == exact && *archive == p.archive,
-                versions::Link::Entry(entry) => *entry == exact,
-            };
-            if points_here {
-                aliases::check_entry(&dir, &alias, &aliases::target(&link, &self.path))?;
+        for (alias, tree) in &layout.trees {
+            if *alias == exact {
+                aliases::audit_tree(&dir, alias, tree, &self.path)?;
+            } else if tree.members.contains(&index) {
+                let root = aliases::open_tree(&dir, alias)?;
+                check_paths(&root, p, &self.path).map_err(|e| aliases::inside(alias, e))?;
             }
         }
-        if !self.db.is_default(p) {
-            return Ok(());
+        for (alias, target) in &layout.links {
+            if *target == exact {
+                aliases::check_entry(&dir, alias, target)?;
+            }
         }
-        let root = self.current_tree()?;
-        for f in &p.files {
-            let (directory, leaf) = split_parent(&f.path);
-            let fd = parent(&root, directory)?;
-            let st = lstat(&fd, leaf)?;
-            if st.st_uid != fs::uid() {
-                return Err(Error::Dirty(f.path.clone()));
-            }
-            if f.kind == "directory" {
-                if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_mode & 0o7777 != f.mode {
-                    return Err(Error::Dirty(f.path.clone()));
-                }
-            } else {
-                let expected = if f.kind == "file" {
-                    format!("{}/store/{}/root/{}", self.path, p.archive, f.path)
-                } else {
-                    f.target.clone()
-                };
-                if st.st_mode & ffi::S_IFMT != ffi::S_IFLNK || fd.readlink(leaf)? != expected {
-                    return Err(Error::Dirty(f.path.clone()));
-                }
-            }
+        if self.db.is_default(p) {
+            check_paths(&self.current_tree()?, p, &self.path)?;
         }
         Ok(())
     }
@@ -343,17 +331,19 @@ impl Store {
         for p in &db.packages {
             self.audit_record(p)?;
         }
-        self.graph(&db)?;
+        let graph = self.graph(&db)?;
+        let owners = db.owners()?;
+        let layout = aliases::layout(&db, &graph)?;
         let generation = self.generations.mkdir(&db.id)?;
         hook("generation-created")?;
         generation.write_new("database.json", &encoded)?;
         hook("database-written")?;
         let tree = generation.mkdir("tree")?;
-        build_tree(&tree, &db, &self.path)?;
+        build_tree(&tree, &owners, &self.path)?;
         hook("tree-written")?;
         tree.sync()?;
         let links = generation.mkdir("aliases")?;
-        aliases::build(&links, &db, &self.path)?;
+        aliases::build(&links, &layout, &self.path, hook)?;
         hook("aliases-written")?;
         generation.sync()?;
         self.generations.sync()?;
@@ -387,9 +377,39 @@ fn commit_error(e: Error) -> Error {
         _ => Error::CommitUncertain(ffi::EIO),
     }
 }
-fn build_tree(root: &Fd, db: &Database, state: &str) -> Result<()> {
-    let owners = db.owners()?;
-    for (path, (p, f)) in &owners {
+/// Check `p`'s own paths in a merged tree (the active tree or an alias tree that
+/// contains it): directories with its mode, files linked to its store object,
+/// symlinks with its target.
+fn check_paths(root: &Fd, p: &Record, state: &str) -> Result<()> {
+    for f in &p.files {
+        let (directory, leaf) = split_parent(&f.path);
+        let fd = parent(root, directory)?;
+        let st = lstat(&fd, leaf)?;
+        if st.st_uid != fs::uid() {
+            return Err(Error::Dirty(f.path.clone()));
+        }
+        if f.kind == "directory" {
+            if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_mode & 0o7777 != f.mode {
+                return Err(Error::Dirty(f.path.clone()));
+            }
+        } else {
+            let expected = if f.kind == "file" {
+                format!("{}/store/{}/root/{}", state, p.archive, f.path)
+            } else {
+                f.target.clone()
+            };
+            if st.st_mode & ffi::S_IFMT != ffi::S_IFLNK || fd.readlink(leaf)? != expected {
+                return Err(Error::Dirty(f.path.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+/// Build a merged tree (the active tree or one alias tree) in an empty directory:
+/// real directories with their modes, files as links to their store objects,
+/// package symlinks with their targets. Every directory is synced.
+pub(crate) fn build_tree(root: &Fd, owners: &Tree, state: &str) -> Result<()> {
+    for (path, (p, f)) in owners {
         let (dir, leaf) = split_parent(path);
         let fd = parent(root, dir)?;
         if f.kind == "directory" {
@@ -486,12 +506,8 @@ fn audit_payload(
     }
     Ok(())
 }
-fn audit_profile(
-    root: &Fd,
-    prefix: &str,
-    files: &alloc::collections::BTreeMap<&str, (&Record, &File)>,
-    state: &str,
-) -> Result<()> {
+/// Compare a merged tree on disk with its expected entries exactly.
+pub(crate) fn audit_profile(root: &Fd, prefix: &str, files: &Tree, state: &str) -> Result<()> {
     let expected: Vec<&str> = files
         .keys()
         .filter_map(|p| {

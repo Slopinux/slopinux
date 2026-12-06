@@ -175,7 +175,8 @@ def test(c):
     args = ["install", app, "--with", lib, "--with", leaf, "--key", key]
     calibration = run(*args, executable=fault)
     steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
-    assert len(steps) == 25  # 24 before Stage 8 #7 added aliases-written
+    # 24 before Stage 8 #7 added aliases-written; three alias trees since its amendment.
+    assert len(steps) == 28 and sum(line.endswith(" alias-tree-written") for line in steps) == 3
     for number in range(1, len(steps) + 1):
         for killed in [False, True]:
             reset()
@@ -185,7 +186,7 @@ def test(c):
             assert names() in [set(), {"app", "lib", "leaf"}], (number, killed, names())
             install(app, lib, leaf)
             assert names() == {"app", "lib", "leaf"} and value("check")["ok"]
-    c["matrix"].append("dependency install: 25 checkpoints, error and SIGKILL at each")
+    c["matrix"].append("dependency install: 28 checkpoints, error and SIGKILL at each")
     # Autoremove all unreachable dependencies together, preserving a protected root.
     value("mark-dependency", "app")
     value("protect", "leaf")
@@ -193,7 +194,8 @@ def test(c):
     shutil.copytree(state, backup, symlinks=True)
     calibration = run("autoremove", executable=fault)
     steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
-    assert len(steps) == 10  # 9 before Stage 8 #7 added aliases-written
+    # 9 before Stage 8 #7 added aliases-written; one alias tree (leaf) since its amendment.
+    assert len(steps) == 11 and sum(line.endswith(" alias-tree-written") for line in steps) == 1
     for number in range(1, len(steps) + 1):
         for killed in [False, True]:
             reset()
@@ -204,5 +206,5 @@ def test(c):
             assert names() in [{"app", "lib", "leaf"}, {"leaf"}]
             value("autoremove")
             assert names() == {"leaf"} and value("check")["ok"]
-    c["matrix"].append("autoremove: 10 checkpoints, error and SIGKILL at each")
+    c["matrix"].append("autoremove: 11 checkpoints, error and SIGKILL at each")
     print("spam-core: dependency resolver integration PASS", flush=True)

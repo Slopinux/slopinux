@@ -2,6 +2,7 @@
 //! old state first and returns a complete, validated database; `Store::publish`
 //! then commits it with the single generation-pointer rename.
 use crate::{
+    aliases,
     database::{Database, Reason},
     fs::{Error, Result},
     store::Store,
@@ -10,11 +11,13 @@ use crate::{
 use alloc::{format, vec::Vec};
 
 impl Store {
-    /// The new merged tree (default versions only), bounds and dependency graph.
+    /// The new merged tree (default versions only), bounds, dependency graph and
+    /// every alias tree with its bounds, all before anything is staged.
     fn validated(&self, db: Database) -> Result<Database> {
         db.owners()?;
         db.check_limits()?;
-        self.graph(&db)?;
+        let graph = self.graph(&db)?;
+        aliases::layout(&db, &graph)?;
         Ok(db)
     }
     /// Remove one record. A bare NAME must name the only installed version; a
