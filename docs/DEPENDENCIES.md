@@ -45,7 +45,7 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
 | GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
-| qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests; `-accel kvm` where KVM starts, `-accel tcg` otherwise (`scripts/qemu-accel.sh`, D-081) | yes, from Stage 1 | yes 2026-12-01; KVM not yet run (no host with KVM so far) |
+| qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests; `-accel kvm` where KVM starts, `-accel tcg` otherwise (`scripts/qemu-accel.sh`, D-081) | yes, from Stage 1 | yes 2026-12-01; with KVM 2026-12-06 in CI (runs 47644461746, 47646208347) |
 | rustc and Clippy (rustup) | **pinned 1.96.0** (`~/.cargo/bin`, rustup `stable` on 2026-12-05; install elsewhere with `rustup toolchain install 1.96.0 --component clippy`). The Arch `/usr/bin/rustc` (1.100.1) is not used; Cargo is not used (D-065) | Rust components: SPAM, from Stage 8 #1 | yes from Stage 8 #1 | yes 2026-12-05 (`rustc --version`) |
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).

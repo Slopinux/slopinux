@@ -27,8 +27,9 @@ IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img"))
 if not IMAGE.is_absolute():
     IMAGE = ROOT / IMAGE
 # Deadlines (D-081): TIMEOUT bounds each boot; LOGIN_TIMEOUT one PBKDF2 step (a
-# password check or set), FAILED_LOGIN_TIMEOUT a refused login with its fixed 2 s
-# delay. The UBSan rule passes longer step deadlines. Empty values mean the default.
+# password check or set), FAILED_LOGIN_TIMEOUT a refused login up to its result line,
+# which comes before the fixed 2 s delay. The UBSan rule passes longer step deadlines.
+# Empty values mean the default.
 TIMEOUT = float(os.environ.get("TIMEOUT") or "180")
 FAILED_LOGIN_TIMEOUT = float(os.environ.get("FAILED_LOGIN_TIMEOUT") or "25")
 LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT") or "25")

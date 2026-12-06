@@ -17,8 +17,8 @@ if not BUILD.is_absolute():
 KERNEL = os.environ.get("KERNEL", "")
 INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "login-initramfs.cpio"))
 # Deadlines (D-081): TIMEOUT bounds the whole boot; LOGIN_TIMEOUT bounds one PBKDF2
-# step (a password check or change), FAILED_LOGIN_TIMEOUT a refused login including
-# its fixed 2 s delay. Empty values mean the default.
+# step (a password check or change), FAILED_LOGIN_TIMEOUT a refused login up to its
+# result line, which comes before the fixed 2 s delay. Empty values mean the default.
 TIMEOUT = float(os.environ.get("TIMEOUT") or "180")
 LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT") or "25")
 FAILED_LOGIN_TIMEOUT = float(os.environ.get("FAILED_LOGIN_TIMEOUT") or "25")

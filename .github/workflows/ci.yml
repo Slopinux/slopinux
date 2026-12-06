@@ -17,7 +17,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A manual run may choose the accelerator of make run-tests: tcg on an x86_64
+  # runner measures the slow path that the QEMU deadlines are derived from (D-081).
   workflow_dispatch:
+    inputs:
+      qemu_accel:
+        description: QEMU accelerator for make run-tests (kvm, or tcg to measure TCG times)
+        type: choice
+        options: [kvm, tcg]
+        default: kvm
 
 permissions:
   contents: read
@@ -117,12 +125,20 @@ jobs:
         run: runuser -u slop -- env HOME=/home/slop PATH="$PATH" make -j"$(nproc)" all
 
       - name: make ${{ matrix.target }}
+        env:
+          # Pushes and pull requests always use kvm; only a manual run can pick tcg.
+          REQUESTED_ACCEL: ${{ github.event_name == 'workflow_dispatch' && inputs.qemu_accel || 'kvm' }}
         run: |
           # Each QEMU suite uses its own deadline (D-081). QEMU_ACCEL=kvm makes every boot
           # fail if KVM does not start, instead of falling back to TCG, so a passing run
-          # used KVM; every report and the log carry "qemu-timing: accel=kvm ..." lines.
+          # used KVM; every report and the log carry "qemu-timing: accel=..." lines.
           accel=
-          if [ "${{ matrix.target }}" = run-tests ]; then accel=QEMU_ACCEL=kvm; fi
+          if [ "${{ matrix.target }}" = run-tests ]; then
+              case "$REQUESTED_ACCEL" in
+                  kvm|tcg) accel="QEMU_ACCEL=$REQUESTED_ACCEL" ;;
+                  *) echo "qemu_accel must be kvm or tcg, got '$REQUESTED_ACCEL'" >&2; exit 1 ;;
+              esac
+          fi
           runuser -u slop -- env HOME=/home/slop PATH="$PATH" $accel make ${{ matrix.target }}
 
       - name: Upload reports and logs
