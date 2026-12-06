@@ -3964,3 +3964,14 @@ one and mark the old one `Superseded by D-NNN`.
 - **Validation:** `kernel-module-test` drives the real run-image recipe with
   synthetic bzImages and module metadata, extracts the archive and compares its
   payloads. Fixtures are never loaded or booted. Session evidence is in STATUS.md.
+
+- **Re-review follow-up (2026-12-06):** the reviewer approved the three fixes but
+  reproduced stale archives after replacing a module within the same release.
+  The host selection stamp now also records SHA-256 fingerprints of every selected
+  module source (the compressed source when applicable), `modules.dep` and
+  `modules.builtin`. The graph is resolved before fingerprinting so transitive
+  dependencies are included. Content changes refresh staging and all dependent
+  images even when input timestamps are preserved; unchanged content leaves the
+  stamp and archives untouched. Python's existing build-only hashlib does the
+  fingerprinting; no hashing library or cache data enters the guest. Tests replace
+  direct/transitive modules and both metadata files at their old timestamps.

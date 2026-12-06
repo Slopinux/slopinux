@@ -405,7 +405,9 @@ image now carries the ext4 journal and stays byte-identical). The network images
 not compared: they contain the booting kernel's modules and are built by
 `make run-tests` or the interactive `make run` path (D-071, D-098). A host-only
 selection stamp binds their driver staging to the selected kernel path/release and
-module directory; built-in drivers are skipped and both virtio PCI transport and
+module directory, selected module contents and dependency metadata (with content
+fingerprints so preserved mtimes do not hide replacements); built-in drivers are
+skipped and both virtio PCI transport and
 network drivers are requested (D-100).
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,

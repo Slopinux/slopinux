@@ -162,6 +162,51 @@ class KernelModules(unittest.TestCase):
         self.assertEqual((modules / 'virtio_net.ko').read_bytes(),
                          module('fixture-link-b', 'virtio_net'))
 
+    def test_replaced_selected_modules_refresh_the_archive(self):
+        image = self.fixture('fixture-replace')
+        self.build(image)
+        for name in ('virtio_net', 'pci_support'):
+            with self.subTest(module=name):
+                path = self.modules / 'fixture-replace/kernel' / f'{name}.ko'
+                old = path.stat()
+                replacement = module('replacement', name)
+                path.write_bytes(replacement)
+                # A replacement may retain the source package's old timestamps.
+                os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+                self.build(image)
+                modules = self.extracted(f'replaced-{name}')
+                self.assertEqual((modules / f'{name}.ko').read_bytes(), replacement)
+
+    def test_changed_dependency_metadata_refreshes_the_archive(self):
+        image = self.fixture('fixture-deps')
+        self.build(image)
+        directory = self.modules / 'fixture-deps'
+        depfile = directory / 'modules.dep'
+        old = depfile.stat()
+        depfile.write_text(depfile.read_text().replace(
+            'kernel/virtio_net.ko:\n',
+            'kernel/virtio_net.ko: kernel/net_extra.ko\nkernel/net_extra.ko:\n'))
+        (directory / 'kernel/net_extra.ko').write_bytes(module('fixture-deps', 'net_extra'))
+        os.utime(depfile, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.build(image)
+        modules = self.extracted('deps-extract')
+        self.assertEqual((modules / 'load-order').read_text().splitlines(),
+                         ['pci_support.ko', 'virtio_pci.ko', 'net_extra.ko', 'virtio_net.ko'])
+        self.assertEqual((modules / 'net_extra.ko').read_bytes(), module('fixture-deps', 'net_extra'))
+
+    def test_changed_builtin_metadata_refreshes_the_archive(self):
+        image = self.fixture('fixture-new-builtin')
+        builtin = self.modules / 'fixture-new-builtin/modules.builtin'
+        builtin.touch()
+        self.build(image)
+        old = builtin.stat()
+        builtin.write_text('kernel/virtio_pci.ko\n')
+        os.utime(builtin, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.build(image)
+        modules = self.extracted('new-builtin-extract')
+        self.assertEqual((modules / 'load-order').read_text(), 'virtio_net.ko\n')
+        self.assertEqual({p.name for p in modules.glob('*.ko')}, {'virtio_net.ko'})
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

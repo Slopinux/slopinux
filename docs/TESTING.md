@@ -905,6 +905,8 @@ fixtures under `build/`. It checks switching A → older B → A, keeping an unc
 archive unchanged, changing a kernel symlink target, fully built-in drivers (even
 without modules.dep), mixed built-in/modular drivers, modular PCI transport and
 its dependencies, missing drivers and dependency cycles. Obsolete staged modules
-must disappear when switching to a built-in configuration. No synthetic module
+must disappear when switching to a built-in configuration. Replacing selected
+direct/transitive modules or editing modules.dep/modules.builtin within the same
+release, even with preserved mtimes, must refresh the archive. No synthetic module
 is loaded on the host or booted in a guest, and the test needs no installed kernel
 or module tree. Actual boot/network behavior still runs in the standard QEMU suites.

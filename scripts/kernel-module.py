@@ -4,7 +4,8 @@
 Usage: kernel-module.py [--select] KERNEL OUTDIR MODULE...
 
 --select updates OUTDIR/selected-kernel only when the selected kernel, release,
-module directory or requested drivers change. This host-only stamp makes switching
+module directory, requested drivers, selected module contents or dependency metadata
+change. This host-only stamp makes switching
 to an older-dated kernel invalidate the staged modules and their dependent images.
 
 KERNEL is the bzImage the image boots; its release (the first word of its version
@@ -26,6 +27,7 @@ be found or a file is malformed; 2 on usage errors.
 from __future__ import annotations  # list[str] annotations on Python 3.8
 
 import gzip
+import hashlib
 import importlib.util
 import json
 import lzma
@@ -166,6 +168,15 @@ def decompress(path: Path) -> bytes:
     return data
 
 
+def digest(path: Path) -> str:
+    """Fingerprint source bytes, including compressed modules, without trusting mtimes."""
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(65536), b""):
+            result.update(block)
+    return result.hexdigest()
+
+
 def main(argv: list[str]) -> int:
     select = len(argv) > 1 and argv[1] == "--select"
     if select:
@@ -181,17 +192,21 @@ def main(argv: list[str]) -> int:
     try:
         release = release_of(kernel)
         moddir = module_dir(release)
+        deps = read_deps(moddir)
+        order = load_order(names, deps, read_builtins(moddir))
         if select:
+            metadata = {name: digest(moddir / name) if (moddir / name).is_file() else None
+                        for name in ("modules.dep", "modules.builtin")}
+            modules = {deps[key][0]: digest(moddir / deps[key][0]) for key in order}
             selection = json.dumps({"kernel": str(kernel.resolve()), "release": release,
-                                    "module_dir": str(moddir.resolve()), "drivers": names},
+                                    "module_dir": str(moddir.resolve()), "drivers": names,
+                                    "metadata": metadata, "modules": modules},
                                    sort_keys=True) + "\n"
             outdir.mkdir(parents=True, exist_ok=True)
             stamp = outdir / "selected-kernel"
             if not stamp.is_file() or stamp.read_text() != selection:
                 stamp.write_text(selection)
             return 0
-        deps = read_deps(moddir)
-        order = load_order(names, deps, read_builtins(moddir))
         outdir.mkdir(parents=True, exist_ok=True)
         for old in outdir.glob("*.ko"):
             old.unlink()

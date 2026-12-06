@@ -631,6 +631,24 @@ commit `5edc0bd`; shared history was not rewritten. This final presentation-only
 cleanup was checked with the diff and source references; runtime tests above cover
 the final code, and were not repeated solely for deleting the GIF.
 
+**PR #113 re-review follow-up (2026-12-06, D-100 addendum):** the reviewer
+[approved the three earlier fixes](https://github.com/Slopinux/slopinux/pull/113#pullrequestreview-6213536998)
+at `9451135` and reported stale archives after an in-place module replacement
+within the same kernel release. Selection tracking now fingerprints every chosen
+module source, including transitive dependencies, plus modules.dep and
+modules.builtin. Preserved timestamps no longer hide input changes; identical
+content leaves the stamp and archive unchanged. Fingerprinting uses the existing
+host-only Python hashlib and no data from the stamp enters a runtime image.
+Three new test methods failed four assertions before the fix (direct module,
+transitive module and both metadata updates), then all 10 archive tests passed
+(`build/pr113-incremental-before.log`, `build/pr113-incremental-after.log`).
+`make -j4 check` PASS (`build/pr113-incremental-check.log`), including all 10 cases,
+ELF audits, static analysis of 190 C sources/12 Rust crates and reproducibility.
+`make run-tests` exited 0 with all 22 QEMU suites PASS under KVM
+(`build/pr113-incremental-qemu.log`), kernel 7.3.7-zen1-1-zen, Rust 1.99.1.
+The alternative input updates are tested only on private build fixtures; no host
+kernel module or dependency metadata was modified or loaded.
+
 ## In progress
 
 | Agent / model | Since | Task |

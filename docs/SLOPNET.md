@@ -341,4 +341,7 @@ drivers listed in `modules.builtin`, and permits an empty load order when both a
 built in. A content-based selection stamp refreshes the staged modules and images
 when `KERNEL` changes, including a switch to an older-dated image or a new symlink
 target. The stamp stays on the host and is never packaged. An unchanged selection
-does not rebuild the archive. Missing drivers are build errors.
+does not rebuild the archive. The stamp also fingerprints selected module sources
+and modules.dep/modules.builtin, so in-place updates within the same release
+refresh the archive even when file timestamps are preserved. Missing drivers are
+build errors.
