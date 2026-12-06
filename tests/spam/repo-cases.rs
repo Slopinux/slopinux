@@ -1383,6 +1383,11 @@ fn mutations(c: &mut Checks, keys: &Keys) {
 
 // ------------------------------------------------------------------ local directory
 
+extern "C" {
+    fn link(old: *const core::ffi::c_char, new: *const core::ffi::c_char) -> i32;
+    fn mknod(path: *const core::ffi::c_char, mode: u32, dev: u64) -> i32;
+}
+
 fn local(c: &mut Checks, keys: &Keys) {
     let (repo, _) = fx::standard(keys);
     let mut cwd = [0u8; 4096];
@@ -1435,6 +1440,27 @@ fn local(c: &mut Checks, keys: &Keys) {
     c.check(local.fetch("/etc/passwd", 1 << 20).err() == Some(FetchError::Refused), "repo: local absolute path is Refused");
     c.check(local.fetch("repository.json", 10).err() == Some(FetchError::TooLarge), "repo: local file above the bound is TooLarge");
     c.check(local.fetch("metadata", 1 << 20).err() == Some(FetchError::Refused), "repo: local directory as file is Refused");
+    // Owner decision (D-091): hard-linked files are read (their content is verified).
+    let name = |t: &str| spam::fs::cstr(&format!("repo-local/{}", t)).unwrap();
+    // SAFETY: both paths are terminated strings; the call creates one directory entry.
+    let linked = unsafe { link(name("repository.json").as_ptr(), name("hard.json").as_ptr()) };
+    c.check(linked == 0, "repo: create a hard link in the local repository");
+    c.check(
+        local.fetch("hard.json", 1 << 20).as_ref().map(Vec::len) == Ok(repo.files[repository::TIMESTAMP_PATH].len()),
+        "repo: a hard-linked file in a local repository is read",
+    );
+    c.check(
+        local.fetch("repository.json", 1 << 20).is_ok() && fx::updated(&updated.clone().unwrap(), &mut local, NOW).is_ok(),
+        "repo: the hard-linked original still updates",
+    );
+    // SAFETY: the path is terminated; S_IFIFO with permission bits creates a FIFO.
+    let fifo = unsafe { mknod(name("fifo.json").as_ptr(), 0o010_600, 0) };
+    c.check(fifo == 0, "repo: create a FIFO in the local repository");
+    c.check(local.fetch("fifo.json", 1 << 20).err() == Some(FetchError::Refused), "repo: a local FIFO is Refused without blocking");
+    let big = vec![b' '; 4097];
+    root.write_new("big.json", &big).unwrap();
+    c.check(local.fetch("big.json", 4096).err() == Some(FetchError::TooLarge), "repo: a local file one byte above the bound is TooLarge");
+    c.check(local.fetch("big.json", 4097).map(|b| b.len()) == Ok(4097), "repo: a local file exactly at the bound is read");
     root.link("linked.json", "repository.json").unwrap();
     c.check(local.fetch("linked.json", 1 << 20).err() == Some(FetchError::Refused), "repo: local final symlink is Refused");
     root.link("meta", "metadata").unwrap();

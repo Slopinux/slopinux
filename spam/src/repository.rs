@@ -61,8 +61,9 @@ pub trait Transport {
 }
 
 /// A repository in a local directory. Every component of its absolute path and of
-/// each file path is opened without following symlinks; only bounded single-link
-/// regular files are read. No ownership is required: the content is untrusted.
+/// each file path is opened without following symlinks; only bounded regular files
+/// are read (hard links included, owner decision in D-091), each through the one
+/// descriptor its checks used. No ownership is required: the content is untrusted.
 pub struct LocalDirectory {
     root: Fd,
 }
@@ -112,14 +113,16 @@ impl Transport for LocalDirectory {
             held = Some(next);
         }
         let dir = held.as_ref().unwrap_or(&self.root);
-        let st = dir.open(leaf, 0).and_then(|fd| fd.stat()).map_err(fetch_error)?;
-        if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_nlink != 1 || st.st_size < 0 {
+        // One no-follow, non-blocking open; the checks and the read use that object.
+        let fd = dir.open(leaf, 0).map_err(fetch_error)?;
+        let st = fd.stat().map_err(fetch_error)?;
+        if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_size < 0 {
             return Err(FetchError::Refused);
         }
         if st.st_size as u64 > max as u64 {
             return Err(FetchError::TooLarge);
         }
-        match dir.read(leaf, max, false) {
+        match fd.read_to_end(max) {
             Ok(bytes) => Ok(bytes),
             Err(fs::Error::Invalid("file exceeds limit")) => Err(FetchError::TooLarge),
             Err(e) => Err(fetch_error(e)),
