@@ -74,12 +74,19 @@ int slop_p256_ecdh(unsigned char shared[SLOP_P256_SHARED_SIZE],
         errno = EINVAL;
         return -1;
     }
-    if (ec_curve_init(&curve, EC_P256) != 0 ||
-        ec_point_decode(&curve, &peer, peer_public_key, SLOP_P256_PUBLIC_KEY_SIZE) !=
-            EC_DECODE_OK ||
-        check_private_key(&curve, private_key) != 0) {
+    /* A private key outside [1, n - 1] is the caller's error (EINVAL); a peer key that
+     * is malformed, off the curve or has a coordinate >= p is bad data from the peer,
+     * a protocol error like an AEAD tag mismatch (EBADMSG; RFC 8446 7.4.2 / 4.2.8.2
+     * make the handshake stop with an illegal_parameter alert). */
+    if (ec_curve_init(&curve, EC_P256) != 0 || check_private_key(&curve, private_key) != 0) {
         memset(shared, 0, SLOP_P256_SHARED_SIZE);
         errno = EINVAL;
+        return -1;
+    }
+    if (ec_point_decode(&curve, &peer, peer_public_key, SLOP_P256_PUBLIC_KEY_SIZE) !=
+        EC_DECODE_OK) {
+        memset(shared, 0, SLOP_P256_SHARED_SIZE);
+        errno = EBADMSG;
         return -1;
     }
     ec_scalarmult(&curve, &point, private_key, &peer);
@@ -90,7 +97,7 @@ int slop_p256_ecdh(unsigned char shared[SLOP_P256_SHARED_SIZE],
     if (infinity != 0) {
         slop_wipe(x, sizeof x);
         memset(shared, 0, SLOP_P256_SHARED_SIZE);
-        errno = EINVAL;
+        errno = EBADMSG;
         return -1;
     }
     memcpy(shared, x, sizeof x);
