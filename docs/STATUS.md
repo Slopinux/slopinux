@@ -106,9 +106,15 @@ D-056, is the normal image. Fixed: the UBSan image has its own target
 and `make console-image-test` (in `make check`, fake QEMU) checks each console suite's
 `-initrd`; it failed against the old wiring and passes now (4 cases, dev container).
 First real run of the UBSan console-login image, Mac TCG, 2026-12-06: PASS, 40 checks,
-no UBSan trap, whole run 75.8 s, PBKDF2 steps 5.25-5.68 s; the 540 s and 40 s
-deadlines hold by the rule. The corrected KVM and x86_64 TCG numbers come from the
-next CI runs; the raised per-boot deadlines have not had a CI run yet either.
+no UBSan trap, whole run 75.8 s, PBKDF2 steps 5.25-5.68 s. On x86_64 at head
+`4e8e9e2`, both reruns green with the deadlines as committed then: KVM (CI run
+47652671170) UBSan steps 0.8-1.0 s, whole run 23.2 s, and the per-boot deadlines of
+180/270/480 s held (largest share 11 %); TCG (manual run 47652664524 on the fork, a
+runner 1.58x slower overall than the earlier TCG run) UBSan steps 13.8-17.2 s against
+40 s and the whole run 160.6 s against 540 s. By the rule (4x the slowest recorded TCG
+time) that needs 70 s per UBSan PBKDF2 step and 660 s for the UBSan console-login run,
+so both were too short (the PR #90 review's concern about the 40 s steps, confirmed);
+see the next commit and TESTING.md for the per-deadline list.
 **Builds:** `make check` PASS 2026-12-05 (environment, slophello, the libc test suite with
 the default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes now scanning every `*-ubsan` binary,
@@ -845,9 +851,11 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   for the multi-boot suites, so their per-boot deadlines rest on those totals split by
   the per-boot shares measured on x86_64 (run 47648592442); a per-boot TCG run on the
   Mac would replace the estimate. The UBSan console-login suite booted the normal image
-  until 2026-12-06 (D-056 correction): the UBSan `login` image has been run once on
-  the Mac since the fix, not yet in CI, and the UBSan setuid `passwd` runs in QEMU only
-  in that suite. Two open Stage 8 PRs took 71-73 s in
+  until 2026-12-06 (D-056 correction); since the fix it has run on the Mac and in CI
+  (KVM and TCG), and the UBSan setuid `passwd` runs in QEMU only in that suite.
+  GitHub's runners vary from run to run (two TCG runs of the same binaries: normal code
+  1.1-1.75x, UBSan code up to 2.7x), so a later, slower TCG run can raise a deadline
+  again by the rule. Two open Stage 8 PRs took 71-73 s in
   `run-test-spam-unit` under CI's TCG, over that suite's 60 s deadline; when they land
   it needs a deadline by the rule (300 s), or TCG hosts fail it.
 - The Stage 6 root image (D-080) relies on the kernel's ext4 journal replay; Slopinux
