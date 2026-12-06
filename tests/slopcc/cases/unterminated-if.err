@@ -1,1 +1,1 @@
-tests/slopcc/cases/unterminated-if.c:1: error: unterminated conditional directive
+tests/slopcc/cases/unterminated-if.c.in:1: error: unterminated conditional directive

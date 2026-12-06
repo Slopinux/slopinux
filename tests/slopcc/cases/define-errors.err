@@ -1,18 +1,18 @@
-tests/slopcc/cases/define-errors.c:1: error: no macro name given in #define directive
-tests/slopcc/cases/define-errors.c:2: error: macro names must be identifiers
-tests/slopcc/cases/define-errors.c:3: error: duplicate macro parameter "x"
-tests/slopcc/cases/define-errors.c:4: error: expected ',' or ')' in the parameter list of macro "f"
-tests/slopcc/cases/define-errors.c:5: error: expected a parameter name in the parameter list of macro "f"
-tests/slopcc/cases/define-errors.c:6: error: expected ',' or ')' in the parameter list of macro "f"
-tests/slopcc/cases/define-errors.c:7: error: '#' is not followed by a macro parameter
-tests/slopcc/cases/define-errors.c:8: error: '##' cannot appear at either end of a macro expansion
-tests/slopcc/cases/define-errors.c:9: error: '##' cannot appear at either end of a macro expansion
-tests/slopcc/cases/define-errors.c:10: error: missing white space after the macro name "X"
-tests/slopcc/cases/define-errors.c:11: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
-tests/slopcc/cases/define-errors.c:12: error: "defined" cannot be defined
-tests/slopcc/cases/define-errors.c:13: error: "__FILE__" cannot be undefined
-tests/slopcc/cases/define-errors.c:14: error: "__STDC__" cannot be defined
-tests/slopcc/cases/define-errors.c:15: error: no macro name given in #undef directive
-tests/slopcc/cases/define-errors.c:16: error: macro names must be identifiers
-tests/slopcc/cases/define-errors.c:17: error: extra tokens at end of #undef directive
-tests/slopcc/cases/define-errors.c:19: error: '#' does not produce a valid string literal
+tests/slopcc/cases/define-errors.c.in:1: error: no macro name given in #define directive
+tests/slopcc/cases/define-errors.c.in:2: error: macro names must be identifiers
+tests/slopcc/cases/define-errors.c.in:3: error: duplicate macro parameter "x"
+tests/slopcc/cases/define-errors.c.in:4: error: expected ',' or ')' in the parameter list of macro "f"
+tests/slopcc/cases/define-errors.c.in:5: error: expected a parameter name in the parameter list of macro "f"
+tests/slopcc/cases/define-errors.c.in:6: error: expected ',' or ')' in the parameter list of macro "f"
+tests/slopcc/cases/define-errors.c.in:7: error: '#' is not followed by a macro parameter
+tests/slopcc/cases/define-errors.c.in:8: error: '##' cannot appear at either end of a macro expansion
+tests/slopcc/cases/define-errors.c.in:9: error: '##' cannot appear at either end of a macro expansion
+tests/slopcc/cases/define-errors.c.in:10: error: missing white space after the macro name "X"
+tests/slopcc/cases/define-errors.c.in:11: error: __VA_ARGS__ can only appear in the expansion of a variadic macro
+tests/slopcc/cases/define-errors.c.in:12: error: "defined" cannot be defined
+tests/slopcc/cases/define-errors.c.in:13: error: "__FILE__" cannot be undefined
+tests/slopcc/cases/define-errors.c.in:14: error: "__STDC__" cannot be defined
+tests/slopcc/cases/define-errors.c.in:15: error: no macro name given in #undef directive
+tests/slopcc/cases/define-errors.c.in:16: error: macro names must be identifiers
+tests/slopcc/cases/define-errors.c.in:17: error: extra tokens at end of #undef directive
+tests/slopcc/cases/define-errors.c.in:19: error: '#' does not produce a valid string literal

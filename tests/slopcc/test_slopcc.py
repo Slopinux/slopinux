@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """slopcc preprocessor cases (make slopcc-test; docs/SLOPCC.md "Tests").
 
-Every tests/slopcc/cases/NAME.c is preprocessed with `slopcc -E -P` (no -P when
+Every tests/slopcc/cases/NAME.c.in is preprocessed with `slopcc -E -P` (no -P when
 NAME.args contains @markers; other words of NAME.args are extra arguments, split like
 a shell would) from the repository root, by build/bin/slopcc and by its UBSan trap
 build build/bin/slopcc-ubsan, and compared with:
@@ -67,7 +67,8 @@ def write(path, data):
 
 
 def case_files(binary):
-    names = sorted(n[:-2] for n in os.listdir(os.path.join(ROOT, CASES)) if n.endswith(".c"))
+    names = sorted(n[:-len(".c.in")] for n in os.listdir(os.path.join(ROOT, CASES))
+                   if n.endswith(".c.in"))
     for name in names:
         base = os.path.join(CASES, name)
         tag = "%s %s" % (os.path.basename(binary), name)
@@ -79,7 +80,7 @@ def case_files(binary):
                     markers = True
                 else:
                     args.append(word)
-        cmd = ["-E"] + ([] if markers else ["-P"]) + args + [base + ".c"]
+        cmd = ["-E"] + ([] if markers else ["-P"]) + args + [base + ".c.in"]
         rc, out, err = run(binary, cmd)
         if os.path.exists(os.path.join(ROOT, base + ".out")):
             want = read(base + ".out")
@@ -223,6 +224,12 @@ def main():
         if not os.access(b, os.X_OK):
             print("slopcc-test: FAIL: %s is missing; run make slopcc" % b)
             return 1
+    # Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the
+    # tree as a program source, and this runner would skip the file (docs/SLOPCC.md §5).
+    for dirpath, _, files in sorted(os.walk(os.path.join(ROOT, CASES))):
+        for n in sorted(f for f in files if f.endswith(".c")):
+            check(False, "case input named *.c",
+                  "%s: name it %s.in" % (os.path.relpath(os.path.join(dirpath, n), ROOT), n))
     ncases = 0
     for b in BINARIES:
         ncases = case_files(b)

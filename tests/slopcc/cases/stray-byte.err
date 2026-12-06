@@ -1,4 +1,4 @@
-tests/slopcc/cases/stray-byte.c:1: error: stray byte 0x01 in program
-tests/slopcc/cases/stray-byte.c:2: error: stray byte 0xc3 in program
-tests/slopcc/cases/stray-byte.c:2: error: stray byte 0xa9 in program
-tests/slopcc/cases/stray-byte.c:3: error: empty character constant
+tests/slopcc/cases/stray-byte.c.in:1: error: stray byte 0x01 in program
+tests/slopcc/cases/stray-byte.c.in:2: error: stray byte 0xc3 in program
+tests/slopcc/cases/stray-byte.c.in:2: error: stray byte 0xa9 in program
+tests/slopcc/cases/stray-byte.c.in:3: error: empty character constant
