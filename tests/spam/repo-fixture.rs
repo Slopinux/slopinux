@@ -248,3 +248,31 @@ pub fn mutation_fixture(keys: &Keys) -> (TrustedState, Vec<(Repo, String)>) {
     ];
     (state, files)
 }
+
+/// `repo` (a `mutation_fixture` release-2 repository) with the snapshot or targets
+/// file at `path` replaced by `bytes` and every listing above it re-signed by the
+/// legitimate keys, so that only that file's own signatures can refuse it.
+pub fn relisted(repo: &Repo, path: &str, bytes: Vec<u8>) -> Repo {
+    let mut out = repo.clone();
+    let mut snapshot = bytes.clone();
+    if path == repository::targets_path(2) {
+        snapshot = sign(
+            &Snapshot {
+                header: header(2, T0, T0 + 7 * DAY),
+                targets: MetaRef::describe(2, &bytes),
+            },
+            &[4],
+        );
+        out.files.insert(repository::snapshot_path(2), snapshot.clone());
+    }
+    let timestamp = sign(
+        &Timestamp {
+            header: header(2, T0, T0 + DAY),
+            snapshot: MetaRef::describe(2, &snapshot),
+        },
+        &[3, 8],
+    );
+    out.files.insert(path.to_string(), bytes);
+    out.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp);
+    out
+}

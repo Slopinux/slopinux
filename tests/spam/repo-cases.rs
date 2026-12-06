@@ -524,6 +524,21 @@ fn workflow(c: &mut Checks, keys: &Keys) {
     let forged = fx::tamper(&bytes, Role::Targets, |d| d.replace("1.2.3", "9.9.9"));
     relist(&mut relisted, forged, 1);
     check(c, &relisted, Error::Signature(Role::Targets), "tampered targets with a valid snapshot listing");
+    // A tampered snapshot re-listed by the holder of the timestamp key.
+    let mut relisted = repo.clone();
+    let bytes = relisted.files[&repository::snapshot_path(1)].clone();
+    let forged = fx::tamper(&bytes, Role::Snapshot, |d| d.replace(&format!("\"issued\":{}", T0), &format!("\"issued\":{}", T0 - 1)));
+    c.check(forged != bytes, "repo: the snapshot tamper changed the document");
+    let timestamp = fx::sign(
+        &Timestamp {
+            header: fx::header(1, T0, T0 + DAY),
+            snapshot: MetaRef::describe(1, &forged),
+        },
+        &[3],
+    );
+    relisted.files.insert(repository::snapshot_path(1), forged);
+    relisted.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp);
+    check(c, &relisted, Error::Signature(Role::Snapshot), "tampered snapshot with a valid timestamp listing");
     // Expired metadata for each role.
     for (i, role) in [Role::Timestamp, Role::Snapshot, Role::Targets].iter().enumerate() {
         let mut bad = repo.clone();
@@ -888,9 +903,9 @@ fn persistence(c: &mut Checks, keys: &Keys) {
         failed.result == Err(Error::Signature(Role::Snapshot)) && floors(&failed.state) == [2, 1, 1],
         "repo: a snapshot failure keeps the accepted timestamp",
     );
-    let reloaded = TrustedState::load(&failed.state.to_bytes()).unwrap();
+    let reloaded = TrustedState::load(&failed.state.to_bytes());
     c.check(
-        error(&fx::updated(&reloaded, &mut v1.clone(), NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        reloaded.and_then(|r| fx::updated(&r, &mut v1.clone(), NOW)).err() == Some(Error::Rollback(Role::Timestamp)),
         "repo: replaying release 1 after a snapshot failure gives Rollback(Timestamp)",
     );
     // A persisted complete state refuses a rollback after reload too.
@@ -1435,6 +1450,31 @@ fn mutations(c: &mut Checks, keys: &Keys) {
         }
     }
     c.check(accepted == 0 && tried > 100, &format!("repo: {} single-bit mutations of signed metadata, {} verified", tried, accepted));
+    // The same for snapshot and targets with every listing above re-signed, so the
+    // hash binding cannot catch the change and only their own signatures can.
+    let mut accepted = 0;
+    let mut tried = 0;
+    let mut signature = 0;
+    for (repo, path) in files.iter().skip(2) {
+        let original = repo.files[path].clone();
+        let unchanged = fx::relisted(repo, path, original.clone());
+        c.check(fx::updated(&state, &mut unchanged.clone(), NOW).is_ok(), &format!("repo: re-listed fixture for {} verifies", path));
+        for at in (0..original.len()).step_by(7) {
+            let mut bytes = original.clone();
+            bytes[at] ^= 1 << (at % 8);
+            let mut bad = fx::relisted(repo, path, bytes);
+            tried += 1;
+            match fx::updated(&state, &mut bad, NOW) {
+                Ok(_) => accepted += 1,
+                Err(Error::Signature(_)) => signature += 1,
+                Err(_) => {}
+            }
+        }
+    }
+    c.check(
+        accepted == 0 && signature > 50,
+        &format!("repo: {} re-listed snapshot/targets mutations, {} verified, {} refused by signature", tried, accepted, signature),
+    );
 }
 
 // ------------------------------------------------------------------ local directory
