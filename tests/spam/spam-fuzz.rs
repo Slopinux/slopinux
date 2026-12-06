@@ -45,6 +45,10 @@ mod database_fuzz;
 mod resolver_fuzz;
 #[path = "package-fixture.rs"]
 mod package_fixture;
+#[path = "repo-fixture.rs"]
+mod repo_fixture;
+#[path = "repo-fuzz.rs"]
+mod repo_fuzz;
 
 /// xorshift64*: fast, deterministic, good enough to drive generators.
 struct Rng(u64);
@@ -98,6 +102,8 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
     };
     let mut rng = Rng(seed | 1);
     let mut stats = [0usize; 9];
+    let mut roles = [0usize; 4];
+    let (mut states, mut updates, mut flips) = (0usize, 0usize, 0usize);
     let result = fuzz_json(&mut rng, count, &mut stats[0])
         .and_then(|()| fuzz_toml(&mut rng, count, &mut stats[1]))
         .and_then(|()| fuzz_versions(&mut rng, count, &mut stats[2]))
@@ -106,12 +112,17 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         .and_then(|()| package_fuzz::run(&mut rng, count, &mut stats[5]))
         .and_then(|()| database_fuzz::run(&mut rng, count, &mut stats[6]))
         .and_then(|()| database_fuzz::arguments(&mut rng, count, &mut stats[7]))
-        .and_then(|()| resolver_fuzz::run(&mut rng, count, &mut stats[8]));
+        .and_then(|()| resolver_fuzz::run(&mut rng, count, &mut stats[8]))
+        .and_then(|()| repo_fuzz::parsers(&mut rng, count, &mut roles))
+        .and_then(|()| repo_fuzz::state(&mut rng, count, &mut states))
+        .and_then(|()| repo_fuzz::workflow(&mut rng, count, &mut updates))
+        .and_then(|()| repo_fuzz::mutations().map(|n| flips = n));
     match result {
         Ok(()) => {
             let printed = outln!(
-                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {})",
-                seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8]
+                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {}, repository root {}, timestamp {}, snapshot {}, targets {}, repository state {}, update workflow {}; {} single-bit metadata mutations refused)",
+                seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8],
+                roles[0], roles[1], roles[2], roles[3], states, updates, flips
             );
             i32::from(printed.is_err())
         }

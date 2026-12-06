@@ -8,6 +8,7 @@ use alloc::{
 };
 use spam::{
     package,
+    repo_trust::{self, TrustedState},
     repo_metadata::{Document, Header, Key, MetaRef, Role, RoleKeys, Root, Snapshot, Target, Targets, Timestamp},
     repo_sign,
     repository::{self, FetchError, Transport},
@@ -200,4 +201,37 @@ pub fn tamper(bytes: &[u8], role: Role, f: impl Fn(&str) -> String) -> Vec<u8> {
     let mut envelope = repo_sign::Envelope::parse(bytes, role).unwrap();
     envelope.document = f(&envelope.document);
     envelope.to_bytes()
+}
+
+/// A trusted state at release 1 and the role files a mutation test corrupts, each in
+/// a repository that differs from the trusted one by that file's change only, and in
+/// which every signature of that file is needed: root v2 signed by exactly the root
+/// threshold (2 of {0,1,2}), a timestamp role {3,8} with threshold 2 signed by both,
+/// snapshot and targets of release 2 bound by that timestamp.
+pub fn mutation_fixture(keys: &Keys) -> (TrustedState, Vec<(Repo, String)>) {
+    let mut root = standard_root(keys, 1);
+    root.timestamp = keys.role(&[3, 8], 2);
+    let mut repo = Repo::default();
+    put_root(&mut repo, &root, &ROOT_SIGNERS);
+    let mut release = Release::new(1, packages(keys, &mut repo));
+    release.signers[0] = alloc::vec![3, 8];
+    release.publish(&mut repo);
+    let mut base = repo.clone();
+    let state = repo_trust::bootstrap(&keys.key(0), &mut base, NOW).unwrap();
+    let state = repo_trust::update(&state, &mut base, NOW).unwrap();
+    let mut rooted = repo.clone();
+    root.header.version = 2;
+    put_root(&mut rooted, &root, &ROOT_SIGNERS);
+    let mut released = repo;
+    release.timestamp = 2;
+    release.snapshot = 2;
+    release.targets = 2;
+    release.publish(&mut released);
+    let files = alloc::vec![
+        (rooted, repository::root_path(2)),
+        (released.clone(), repository::TIMESTAMP_PATH.to_string()),
+        (released.clone(), repository::snapshot_path(2)),
+        (released, repository::targets_path(2)),
+    ];
+    (state, files)
 }

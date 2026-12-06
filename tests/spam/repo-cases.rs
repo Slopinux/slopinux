@@ -905,34 +905,14 @@ fn packages(c: &mut Checks, keys: &Keys) {
 /// Single-bit mutation of signed metadata never verifies: every 7th byte here (the
 /// generated-input program flips one bit in every byte of every role's file).
 fn mutations(c: &mut Checks, keys: &Keys) {
-    let (repo, release) = fx::standard(keys);
-    let mut base = repo.clone();
-    let state = trusted(keys, &mut base);
-    let mut next = repo.clone();
-    let mut r2 = release.clone();
-    r2.timestamp = 2;
-    r2.snapshot = 2;
-    r2.targets = 2;
-    r2.publish(&mut next);
-    let mut v2 = fx::standard_root(keys, 2);
-    v2.timestamp = keys.role(&[3, 8], 2);
-    fx::put_root(&mut next, &v2, &fx::ROOT_SIGNERS);
-    let mut r2b = r2.clone();
-    r2b.signers[0] = vec![3, 8];
-    r2b.publish(&mut next);
-    c.check(repo_trust::update(&state, &mut next.clone(), NOW).is_ok(), "repo: mutation fixture verifies");
-    let paths = [
-        repository::root_path(2),
-        repository::TIMESTAMP_PATH.to_string(),
-        repository::snapshot_path(2),
-        repository::targets_path(2),
-    ];
+    let (state, files) = fx::mutation_fixture(keys);
     let mut accepted = 0;
     let mut tried = 0;
-    for path in &paths {
-        let original = next.files[path].clone();
+    for (repo, path) in &files {
+        c.check(repo_trust::update(&state, &mut repo.clone(), NOW).is_ok(), &format!("repo: mutation fixture for {} verifies", path));
+        let original = repo.files[path].clone();
         for at in (0..original.len()).step_by(7) {
-            let mut bad = next.clone();
+            let mut bad = repo.clone();
             let mut bytes = original.clone();
             bytes[at] ^= 1 << (at % 8);
             bad.files.insert(path.clone(), bytes);
