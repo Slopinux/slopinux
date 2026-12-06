@@ -111,6 +111,15 @@ jobs:
           set -euo pipefail
           useradd -m -U slop
           chown -R slop:slop "$GITHUB_WORKSPACE"
+          # SPAM checks the complete state/key directory chain, including ancestors
+          # outside the checkout. Keep their numeric ownership visible in CI logs.
+          id slop
+          ancestor="$GITHUB_WORKSPACE"
+          while :; do
+              stat -c 'workspace ancestor: %n uid=%u gid=%g mode=%a' "$ancestor"
+              [ "$ancestor" != / ] || break
+              ancestor=$(dirname "$ancestor")
+          done
           if [ -c /dev/kvm ]; then chmod 666 /dev/kvm; echo "KVM available"; fi
 
       - name: Build

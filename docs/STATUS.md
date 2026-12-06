@@ -282,7 +282,7 @@ panic. The test-only `stage6-journal-record` writer is audited and in `repro-che
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Codex / GPT-6 | 2026-12-06 | Fix Stage 8 #5 / PR #100 CI ancestor trust failure; preserve production checks and add regression coverage |
 
 ## Components
 
