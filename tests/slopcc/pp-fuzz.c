@@ -481,13 +481,31 @@ static int run_binary(const char *path, const char *first_dir, size_t *out_len,
     if (pid < 0)
         return -1;
     if (pid == 0) {
-        int o = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        int e = open(err_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         char *envp[] = { NULL };
+        int o, e, out, err;
 
-        if (o < 0 || e < 0 || dup2(o, 1) < 0 || dup2(e, 2) < 0)
+        /* Child: standard output and error to the two files, then exec. */
+        o = open(out_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (o < 0)
             _exit(126);
+        out = dup2(o, 1);
+        (void)close(o);
+        if (out < 0)
+            _exit(126);
+        e = open(err_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (e < 0) {
+            (void)close(out);
+            _exit(126);
+        }
+        err = dup2(e, 2);
+        (void)close(e);
+        if (err < 0) {
+            (void)close(out);
+            _exit(126);
+        }
         (void)execve(slopcc_path, argv, envp);
+        (void)close(out);
+        (void)close(err);
         _exit(127);
     }
     while (waitpid(pid, &status, 0) < 0) {
