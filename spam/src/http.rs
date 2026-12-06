@@ -413,6 +413,10 @@ impl Transfer {
         if revents & c::POLLNVAL != 0 {
             return Err(Error::Local(ffi::EBADF));
         }
+        // A peer that keeps the socket busy must not outlive the total limit.
+        if now >= self.total_deadline {
+            return Err(Error::TotalTimeout);
+        }
         let Some(fd) = self.socket.as_ref() else {
             return Ok(Progress::default());
         };
