@@ -222,7 +222,7 @@ panic. The test-only `stage6-journal-record` writer is audited and in `repro-che
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Fable 5.2 (with Claude Opus 5.5 subagents) | 2026-12-06 | Issues #93 (CI: `make check` as root), #95 (system resolv.conf behind a symlink into a shared directory), #96 (slopnet: fsync `/etc` after the rename) |
 
 ## Components
 
