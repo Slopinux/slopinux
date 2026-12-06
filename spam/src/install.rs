@@ -53,7 +53,7 @@ fn installable(p: &package::VerifiedPackage, policy: Policy) -> Result<()> {
     }
     Ok(())
 }
-/// The permission subset a scope installs (D-087, D-093 decision 10). A user
+/// The permission subset a scope installs (D-097, D-093 decision 10). A user
 /// profile needs owner-readable files and owner-readable/searchable
 /// directories. The system scope needs every file readable and every directory
 /// readable and searchable by all users, and nothing writable by group or

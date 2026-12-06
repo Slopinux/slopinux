@@ -15,7 +15,8 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
    [ROADMAP.md](ROADMAP.md) Stage 8, including all 13 owner-confirmed criteria.
 2. Read SPAM.md's implementation notes and unchanged owner specification, especially
    installation reasons (§3), dependency resolution (§9) and transactions (§10).
-3. Read decisions D-064–D-067, D-086–D-090 and D-093. Do not re-ask settled choices below.
+3. Read decisions D-064–D-067, D-088–D-090, D-093, D-096 (container) and D-097
+   (store and generations; numbered D-086/D-087 before `main` was merged). Do not re-ask settled choices below.
 4. Check the actual branch, working tree, PRs and latest CI before starting. Claim
    one task in STATUS.md. PR #100's CI blocker is resolved on `4855fbf`; recheck
    the checks if its head changes. The next implementation item on this chain is

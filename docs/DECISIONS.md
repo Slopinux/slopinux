@@ -3482,7 +3482,7 @@ one and mark the old one `Superseded by D-NNN`.
      scope). There is no "switch active profile" command; `spam env` (#12) will be
      a named profile plus a shell and is not built now.
   10. System-scope packages whose files are not world-readable are refused (the
-      counterpart of D-087's owner-readable rule).
+      counterpart of D-097's owner-readable rule).
   11. `PATH` order: the user's `~/.local/bin`, then the system profile's bin
       directory, then `/bin`.
   12. `spam profile remove NAME` of a profile that still has packages needs `--yes`;
@@ -3493,7 +3493,7 @@ one and mark the old one `Superseded by D-NNN`.
   - Layout: `STATE/.lock`, `STATE/store/<archive SHA-256>/` (shared, unchanged),
     `STATE/profiles/NAME/{current, current.next, generations/g-HEX/}`; the default
     user profile also has `links.json`. Generations, aliases and store links are as
-    in D-087/D-090, with store paths still `STATE/store/...`. `STATE/current`,
+    in D-097/D-090, with store paths still `STATE/store/...`. `STATE/current`,
     `STATE/current.next` or `STATE/generations` at the top give the error code
     `unsupported-layout` (exit 1) for every command, before anything is created.
   - Scope selection is one pure function (`scope::select`). `--user` and `--system`
@@ -3539,11 +3539,15 @@ one and mark the old one `Superseded by D-NNN`.
   - System scope (`Policy::Shared`): state root, profiles, generations, trees,
     aliases and store objects are owned by root with mode exactly 0755, files 0644,
     the lock 0600 (root only, so no user can hold it). Missing ancestors are
-    created 0755 and every ancestor must be searchable by everyone. An extracted
+    created 0755, and every component of `/var/lib/spam` itself must be
+    searchable by everyone (its programs are on every `PATH`); an explicit
+    `--root` under the system scope is not on anyone's `PATH` and is exempt, so
+    test states under a private build directory (CI's root job builds in
+    `/root/slopinux`) work. An extracted
     store root is set to 0755. Decision 10 is enforced at install time, before
     staging: files must be readable by all (0444), directories readable and
     searchable by all (0555), and nothing may be group- or other-writable (system
-    files are on every user's `PATH`). The user-scope rules of D-087/D-088 are
+    files are on every user's `PATH`). The user-scope rules of D-097/D-088 are
     unchanged.
   - `login` builds `PATH` with `auth_login_path` (slopuser/auth.c):
     `HOME/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin`; the user
@@ -3561,7 +3565,13 @@ one and mark the old one `Superseded by D-NNN`.
   install adding a link, remove deleting a link, profile create, profile remove,
   each with an error and a self-SIGKILL at every checkpoint); the QEMU selftest
   runs the system scope as root and uses it as uid/gid 1000 through `login`'s
-  `PATH`.
+  `PATH`. Host suites must never touch `/var/lib/spam`, also as uid 0 (CI's
+  `make check (root)` job): as root every host invocation must pass its own
+  `--root` (the runner raises otherwise), `/var/lib/spam` is compared before and
+  after `spam-core`, and the cases that need the HOME user state (default-state
+  install, `~/.local/bin` links and their matrices) are explicit SKIPs as root,
+  because root without a flag is the system scope and `--user` is refused for
+  root (question J); QEMU proves them as uid 1000.
 - **Open questions awaiting the owner** (conservative behaviour implemented in
   one place each):
   - I. May an ordinary user run read-only queries (`list`, `info`, `check`, …)

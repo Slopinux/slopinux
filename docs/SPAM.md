@@ -401,10 +401,10 @@ spam profile remove work --yes
 
 **Scopes.** An ordinary user without a flag uses the **user scope**,
 `$HOME/.local/share/spam` (private: 0700 directories, 0600 files, owned by the
-user, D-087/D-088 rules). Root without a flag uses the **system scope**,
+user, D-097/D-088 rules). Root without a flag uses the **system scope**,
 `/var/lib/spam` (root-owned, directories exactly 0755, files 0644, `.lock` 0600;
-missing ancestors are created 0755 and every ancestor must be searchable by
-everyone). `--user` and `--system` select explicitly; both together are a usage
+missing ancestors are created 0755 and every component of `/var/lib/spam` must be
+searchable by everyone; an explicit `--root` is exempt). `--user` and `--system` select explicitly; both together are a usage
 error (exit 2). `--system` as an ordinary user is error `permission` (exit 1) for
 every command; `--user` as root is refused too until the owner decides what it
 means (D-093 question J). `spam` is never setuid and never escalates. Scopes are
@@ -493,7 +493,7 @@ session's `PATH` (`login`: `$HOME/.local/bin`, then
 `/var/lib/spam/profiles/default/current/tree/bin`, then `/bin`), so it switches
 atomically with the generation. Services started by slopinit keep `PATH=/bin`.
 
-**Permissions.** User scope: D-087 (owner-readable files, owner-readable and
+**Permissions.** User scope: D-097 (owner-readable files, owner-readable and
 searchable directories). System scope (decision 10): files readable by everyone
 (0444), directories readable and searchable by everyone (0555), and no group- or
 other-writable entry, checked at install time before staging. An extracted

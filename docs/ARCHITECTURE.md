@@ -466,7 +466,7 @@ they contain the booting kernel's modules and are built only by `make run-tests`
 - **Packages:** SPAM (`spam`, D-064, [SPAM.md](SPAM.md)) refuses unsigned or badly
   signed packages by default; signature is checked before any file is extracted; paths in archives are validated (no `..`, absolute
   paths or symlink escapes). `spam` is never setuid and never gains privileges: an
-  ordinary user works only in their user scope (private state owned by them, D-087);
+  ordinary user works only in their user scope (private state owned by them, D-097);
   `--system` needs root (D-093). System state under `/var/lib/spam` is root-owned,
   readable and searchable by everyone and writable only by root; system packages must
   be readable by everyone and contain nothing group- or other-writable, since their

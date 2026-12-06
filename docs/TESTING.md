@@ -499,7 +499,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   system state, installs its own copy that shadows the system one in
   `~/.local/bin`, and changes nothing under `/var/lib/spam`.
   `slopuser-auth-test` checks `auth_login_path`; `run-test-login` checks the
-  session's `PATH`.
+  session's `PATH`. As uid 0 (CI's root job) every host `spam` invocation must name
+  its own `--root` (the runner fails otherwise), `spam-core` fails if
+  `/var/lib/spam` changed, and the HOME user-state cases are reported as SKIP with
+  the reason (root without a flag is the system scope; `--user` is refused for
+  root, D-093 question J); the QEMU image covers them as uid 1000.
 
 ## Continuous integration
 
