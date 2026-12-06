@@ -112,8 +112,8 @@ The owner has accepted:
 - Stage 8 implements the whole SPAM specification, before deferred Stage 7.
 - Rust uses original C sloplibc/slopcrypto, no second runtime; crypto stays in C.
 - TOML subset plus JSON; gzip; Ed25519 package trust independent of transport;
-  local directories, then HTTP, then HTTPS. The original compiler is #14, with
-  its scope still requiring owner agreement before starting.
+  local directories, then HTTP, then HTTPS. The original compiler is #14,
+  `slopcc`; the owner agreed its scope on 2026-12-06 (D-095, SLOPCC.md).
 - A native indexed package container with separate per-file gzip streams (D-096).
 - A store plus atomic generations, rather than in-place files and an undo journal.
 - Initially reject owner-unreadable regular files and owner-unreadable/unsearchable
