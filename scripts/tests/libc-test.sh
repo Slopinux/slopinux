@@ -211,6 +211,14 @@ run_suite "$BIN_DEBUG" debug
 run_suite "$BIN_UBSAN" ubsan
 run_suite "$BIN_UBSAN_DEBUG" ubsan-debug
 
+# The binary decides this itself (test_module in libc-test-fs.c); its output format is
+# fixed, so the skip is named here. As root the host kernel would not refuse the call,
+# so it is never made; QEMU (run-test-libc) covers finit_module as root.
+if [ "$(id -u)" -eq 0 ]; then
+    echo "libc-test: SKIP: finit_module without CAP_SYS_MODULE (running as root; the host kernel is never offered a module)"
+    echo "SKIP: finit_module without CAP_SYS_MODULE (running as root)" >>"$log"
+fi
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else

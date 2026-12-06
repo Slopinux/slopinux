@@ -1,11 +1,16 @@
-# Continuous integration (D-085): `make check` and `make run-tests` on every pull request
-# and every push to main, on GitHub's x86_64 Linux runners.
+# Continuous integration (D-085, D-087): `make check` and `make run-tests` on every pull
+# request and every push to main, on GitHub's x86_64 Linux runners.
 #
 # The build host is the one docs/DEPENDENCIES.md describes: an Arch Linux container
 # whose packages come from one fixed Arch Linux Archive snapshot, so a CI result names
-# exact tool versions and does not change when Arch updates. The tests run as an
-# ordinary user, as on a developer host; suites that need root or extra capabilities
-# report SKIP, exactly as they do locally.
+# exact tool versions and does not change when Arch updates. Three jobs run in parallel:
+# `make check` and `make run-tests` as an ordinary user (`slop`), as on a developer host,
+# where suites that need root or extra capabilities report SKIP exactly as they do
+# locally; and `make check` again as root (D-087), with Docker's default capability
+# set, so the root-only branches of the host suites run too. That root job is safe only
+# because the container is thrown away after the run (AGENTS.md section 7): never run
+# `make check` as root on a developer host. `make run-tests` is not repeated as root,
+# because the QEMU suites already run their checks as root inside the guest.
 #
 # Changing a tool version means changing ARCH_SNAPSHOT here (or RUST_VERSION in the
 # Makefile, which this workflow reads), then updating docs/DEPENDENCIES.md with the
@@ -42,13 +47,21 @@ env:
 
 jobs:
   test:
-    name: make ${{ matrix.target }}
+    # The ordinary-user jobs keep their names ("make check", "make run-tests").
+    name: make ${{ matrix.target }}${{ matrix.user == 'root' && ' (root)' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        target: [check, run-tests]
+        # user: the account the build and the tests run as (D-087).
+        include:
+          - target: check
+            user: slop
+          - target: run-tests
+            user: slop
+          - target: check
+            user: root
     container:
       image: archlinux:base-20261129.0.632636
       # --init: a real PID 1 that reaps the orphans some suites create on purpose.
@@ -59,6 +72,8 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      TEST_USER: ${{ matrix.user }}
     steps:
       - name: Restore the package cache
         uses: actions/cache@v6
@@ -114,38 +129,61 @@ jobs:
           echo "/opt/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin" \
               >> "$GITHUB_PATH"
 
-      - name: Create the test user
+      # The checkout is root-owned inside a workspace directory the runner created as
+      # another uid. Each job gives the whole tree to the user it tests as, so git
+      # (scripts/tests/analyze-test.sh runs `git ls-files`) sees no dubious ownership.
+      # The root job needs no other account: its root-only test branches switch to
+      # numeric ids, not to named users.
+      - name: Prepare the test user
         run: |
           set -euo pipefail
-          useradd -m -U slop
-          chown -R slop:slop "$GITHUB_WORKSPACE"
-          if [ -c /dev/kvm ]; then chmod 666 /dev/kvm; echo "KVM available"; fi
+          if [ "$TEST_USER" = root ]; then
+              chown -R root:root "$GITHUB_WORKSPACE"
+          else
+              useradd -m -U "$TEST_USER"
+              chown -R "$TEST_USER:$TEST_USER" "$GITHUB_WORKSPACE"
+              if [ -c /dev/kvm ]; then chmod 666 /dev/kvm; fi
+          fi
+          if [ -c /dev/kvm ]; then echo "KVM available"; fi
+          grep '^Cap' /proc/self/status
 
       - name: Build
-        run: runuser -u slop -- env HOME=/home/slop PATH="$PATH" make -j"$(nproc)" all
+        run: |
+          set -euo pipefail
+          as_user=()
+          if [ "$TEST_USER" != root ]; then
+              as_user=(runuser -u "$TEST_USER" -- env HOME="/home/$TEST_USER" PATH="$PATH")
+          fi
+          "${as_user[@]}" make -j"$(nproc)" all
 
       - name: make ${{ matrix.target }}
         env:
           # Pushes and pull requests always use kvm; only a manual run can pick tcg.
           REQUESTED_ACCEL: ${{ github.event_name == 'workflow_dispatch' && inputs.qemu_accel || 'kvm' }}
         run: |
+          set -euo pipefail
+          as_user=()
+          if [ "$TEST_USER" != root ]; then
+              as_user=(runuser -u "$TEST_USER" -- env HOME="/home/$TEST_USER" PATH="$PATH")
+          fi
           # Each QEMU suite uses its own deadline (D-081). QEMU_ACCEL=kvm makes every boot
           # fail if KVM does not start, instead of falling back to TCG, so a passing run
           # used KVM; every report and the log carry "qemu-timing: accel=..." lines.
-          accel=
+          accel=()
           if [ "${{ matrix.target }}" = run-tests ]; then
               case "$REQUESTED_ACCEL" in
-                  kvm|tcg) accel="QEMU_ACCEL=$REQUESTED_ACCEL" ;;
+                  kvm|tcg) accel=("QEMU_ACCEL=$REQUESTED_ACCEL") ;;
                   *) echo "qemu_accel must be kvm or tcg, got '$REQUESTED_ACCEL'" >&2; exit 1 ;;
               esac
           fi
-          runuser -u slop -- env HOME=/home/slop PATH="$PATH" $accel make ${{ matrix.target }}
+          "${as_user[@]}" env "${accel[@]}" make ${{ matrix.target }}
 
       - name: Upload reports and logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.target }}-reports
+          # check-reports, run-tests-reports and check-root-reports.
+          name: ${{ matrix.target }}${{ matrix.user == 'root' && '-root' || '' }}-reports
           path: |
             build/reports/
             build/logs/
