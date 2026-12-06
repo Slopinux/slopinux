@@ -349,7 +349,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
 | `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
 | `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-074) | 9 |
-| `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` | Host tests for the journal forwarder, the newc writer and the QEMU runner (part of `make check`) | 3 |
+| `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` / `console-image-test` | Host tests for the journal forwarder, the newc writer, the QEMU runner and the image each console suite boots (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
 | `make run` / `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
 | `make run-slophello` | Boot the Stage 1 image interactively | 1 |
