@@ -438,33 +438,66 @@ never end up in a runtime image, and the ELF audit enforces that.
   or the same grep over a CI log shows the accelerator and every margin. No suite
   passes `-cpu`: QEMU's default x86_64 model is the
   same under both accelerators, and the images are built for the x86-64 baseline, so no
-  test depends on a CPU feature. The KVM branch is tested only with the fake QEMU of
-  `run-qemu-test`; the build host used so far has no KVM.
+  test depends on a CPU feature. Until a CI run of this change, the KVM branch has run
+  only against the fake QEMU of `run-qemu-test` and, for the probe's failure path, the
+  real QEMU in a container without KVM; no host used for it so far has KVM. CI runs
+  `make run-tests` with `QEMU_ACCEL=kvm`, so its first green run is the first real one.
 - Deadlines are failure detectors, so they are set from measurements, not guessed:
   **a deadline is 4x the slowest measured TCG time of what it bounds, rounded up**
   (to 30 s and at least 60 s for a whole run or boot, to 5 s for one PBKDF2 step).
+  "Slowest measured" covers every host with numbers: both sets below. To re-derive a
+  value, run the suite under TCG (`QEMU_ACCEL=tcg` on a KVM host), take the largest
+  `duration=` of its `qemu-timing:` lines of that kind, multiply by 4 and round up;
+  KVM timings show the margin in CI but do not set deadlines.
   `TIMEOUT=N` (command line or environment) overrides every suite's run/boot deadline;
   without it each suite uses its own value from the Makefile (`qemu_timeout`).
   `LOGIN_TIMEOUT` and `FAILED_LOGIN_TIMEOUT` override the per-step deadlines of the
   console suites, also in the UBSan rules.
-- Measurements, 2026-12-05, TCG on an arm64 Mac (QEMU 11.1.4 in an x86_64 container
-  under Rosetta, a shared machine with another VM running): an upper bound for the slow
-  path, not the x86_64 build host's numbers. PBKDF2 steps, seconds from sending the
+- Measurements A, 2026-12-05, taken on PR #90's branch (which first carried this
+  change), TCG on an arm64 Mac (QEMU 11.1.4 in an x86_64 container under Rosetta, a
+  shared machine with another VM running). PBKDF2 steps, seconds from sending the
   password line to the result, range over two runs of each normal suite and three of
   each UBSan suite (normal / UBSan): successful login 4.2-5.2 / 4.2-6.6; failed login,
   including the fixed 2 s delay, 4.4-6.1 / 4.4-9.6; `passwd` wrong old password
   2.4-3.0 / 2.4-3.6; `passwd` old-password check 2.4-2.8 / 2.4-3.4; `passwd` new hash
-  and write 3.2 / 3.0-4.0; `slopuser passwd` in the root image 2.6-3.0 / 5.2-5.8. The
-  slowest steps, 6.1 s and 9.6 s, give the step deadlines: 25 s normal, 40 s UBSan. Whole runs (seconds measured → deadline): `run-test` 11,
-  `run-test-libc` 12, `run-test-libc-ubsan` 14, `run-test-slopinit-nolog` 13,
-  `run-test-rust` 9, `run-test-spam-unit` 10 and `run-test-stage6-disk` 20 for two
-  boots → 60 (the Makefile's default `TIMEOUT`); `run-test-slopinit` 28, `-reboot` 29,
-  `-sigterm` 27, `-sigint` 25, `-ubsan` 27 and `run-test-slopsh` 25 → 120;
-  `run-test-login` 84 → 360; `run-test-login-ubsan` 128 → 540;
-  `run-test-stage6-system` 66 and `-ubsan` 73 for two boots (about 37 s a boot, the
-  deadline is per boot) → 150; `run-test-stage6-crash` 351 s for four boots on a busy
-  machine (71-77 s when idle), about 88 s a boot at worst, per boot → 360. On a KVM host every suite is faster; the deadlines only
-  bound how long a hang takes to be reported.
+  and write 3.2 / 3.0-4.0; `slopuser passwd` in the root image 2.6-3.0 / 5.2-5.8.
+  Whole runs: `run-test` 11, `run-test-libc` 12, `run-test-libc-ubsan` 14,
+  `run-test-slopinit-nolog` 13, `run-test-rust` 9, `run-test-spam-unit` 10,
+  `run-test-stage6-disk` 20 (two boots), `run-test-slopinit` 28, `-reboot` 29,
+  `-sigterm` 27, `-sigint` 25, `-ubsan` 27, `run-test-slopsh` 25, `run-test-login` 84,
+  `run-test-login-ubsan` 128, `run-test-stage6-system` 66 and `-ubsan` 73 (two boots),
+  `run-test-stage6-crash` 351 for four boots on a busy machine (71-77 when idle).
+- Measurements B, x86_64 TCG on GitHub's runners: the six `make run-tests` CI jobs
+  before this change (QEMU had no `-accel` and ran under TCG, `TIMEOUT=120`): runs
+  47584222800 and 47584160699 on `main`, 47581240349 (PR #91), 47593420448,
+  47590064953 and 47613751542 (other open PRs). Whole runs only, from the job log's
+  timestamp of the PASS line minus the second-resolution start stamp in the report or
+  log name (about ±1 s), minimum-maximum: `run-test` 2-5, `run-test-libc` 4-7,
+  `-libc-ubsan` 4-7, `run-test-slopinit` 15-18, `-reboot` 14-18, `-sigterm` 15-18,
+  `-sigint` 14-18, `-nolog` 3-5, `-ubsan` 16-21, `run-test-slopsh` 15-18,
+  `run-test-login` 40-61, `run-test-login-ubsan` 42-61, `run-test-slopnet` 7-9,
+  `-dhcp` 6-9, `run-test-stage6-disk` 5-10 (two boots), `run-test-rust` 3-4,
+  `run-test-spam-unit` 3-5, `run-test-stage6-system` 29-46 and `-ubsan` 40-102 (two
+  boots; the 102 s run came from the slowest runner of the six, which also took
+  about 1.4x the others' median in the login suites). Those reports had no per-step or per-boot times, so set B has no
+  PBKDF2 step numbers, and a per-boot value is half the two-boot total.
+  `run-test-stage6-crash` was not on those branches. (Two Stage 8 PRs not on `main`
+  took 71-73 s in `run-test-spam-unit`; that suite's 60 s deadline must be re-derived
+  when they land.)
+- Deadlines (slowest of A and B → value): 60 s, the Makefile's default `TIMEOUT`, for
+  `run-test`, both libc suites, `-slopinit-nolog`, `run-test-rust`,
+  `run-test-spam-unit`, both slopnet suites (B: 9 s) and each `run-test-stage6-disk`
+  boot; 120 s for `run-test-slopinit` and its `-reboot`, `-sigterm`, `-sigint` and
+  `-ubsan` variants and `run-test-slopsh` (A: 29 s); 360 s for `run-test-login`
+  (A: 84 s); 540 s for `run-test-login-ubsan` (A: 128 s); per boot, 150 s for
+  `run-test-stage6-system` (A: 33 s a boot), 210 s for `run-test-stage6-system-ubsan`
+  (B: 51 s a boot; A alone gave 150 s) and 360 s for `run-test-stage6-crash` (A: about
+  88 s a boot at worst); per PBKDF2 step 25 s for normal images (A: 6.1 s) and 40 s for
+  UBSan images (A: 9.6 s; down from the unmeasured 60/90 s before D-081). Set B's login
+  suites ran 1.4-3x faster than set A's, so B's UBSan steps are probably below A's, but
+  that is an inference: no x86_64 TCG step time has been measured yet. On a KVM host
+  every suite is faster; the deadlines only bound how long a hang takes to be
+  reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
   above show the suites run in minutes with it, so no image uses a lower count.
 - Tests that are slow or need QEMU are marked so they can be selected separately; they are not
