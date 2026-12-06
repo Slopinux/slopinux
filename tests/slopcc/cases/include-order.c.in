@@ -1,0 +1,4 @@
+/* "..." finds the file beside the including file before the -I directories;
+   <...> searches only the -I directories. */
+#include "order.h"
+#include <order.h>

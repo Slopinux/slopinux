@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """slopcc preprocessor cases (make slopcc-test; docs/SLOPCC.md "Tests").
 
-Every tests/slopcc/cases/NAME.c is preprocessed with `slopcc -E -P` (no -P when
+Every tests/slopcc/cases/NAME.c.in is preprocessed with `slopcc -E -P` (no -P when
 NAME.args contains @markers; other words of NAME.args are extra arguments, split like
 a shell would) from the repository root, by build/bin/slopcc and by its UBSan trap
 build build/bin/slopcc-ubsan, and compared with:
@@ -10,10 +10,16 @@ build build/bin/slopcc-ubsan, and compared with:
   NAME.tok   the same preprocessing tokens (white space ignored), status 0
   NAME.err   exact standard error, exit status 1, nothing on standard output
 
-The C17 6.10.3.5 examples use .tok files holding the standard's own results. Further
-cases are generated here: command-line usage, -o, bytes phases 1-2 reject, limits
-(file size, #include depth, #if depth, argument nesting, expression depth, runaway
-expansion, error count) and include sources that are not regular files.
+The C17 6.10.3.5 examples use .tok files holding the standard's own results. Every
+case that is accepted is also read back: its `slopcc -E` output (with line markers),
+preprocessed again, must give the same tokens (the -E output is re-readable). Further
+cases are generated here: command-line usage, -o, bytes phases 1-2 reject, the limits
+(file size, #include depth, #include count, #if depth, macro parameters, argument
+nesting, expression depth, runaway expansion, error count) and include sources that
+are not regular files. Two limits cannot be reached through the command line and are
+tested in-process by slopcc-pp-fuzz instead: the macro expansion count (the 256 MiB
+memory cap stops every input first) and "macro replacement list too long" (see
+docs/SLOPCC.md, "Memory and limits").
 """
 
 import os
@@ -67,7 +73,8 @@ def write(path, data):
 
 
 def case_files(binary):
-    names = sorted(n[:-2] for n in os.listdir(os.path.join(ROOT, CASES)) if n.endswith(".c"))
+    names = sorted(n[:-len(".c.in")] for n in os.listdir(os.path.join(ROOT, CASES))
+                   if n.endswith(".c.in"))
     for name in names:
         base = os.path.join(CASES, name)
         tag = "%s %s" % (os.path.basename(binary), name)
@@ -79,8 +86,10 @@ def case_files(binary):
                     markers = True
                 else:
                     args.append(word)
-        cmd = ["-E"] + ([] if markers else ["-P"]) + args + [base + ".c"]
+        cmd = ["-E"] + ([] if markers else ["-P"]) + args + [base + ".c.in"]
         rc, out, err = run(binary, cmd)
+        if rc == 0:
+            read_back(binary, tag, args, base + ".c.in")
         if os.path.exists(os.path.join(ROOT, base + ".out")):
             want = read(base + ".out")
             check(rc == 0 and err == "" and out == want, tag,
@@ -99,6 +108,21 @@ def case_files(binary):
         else:
             check(False, tag, "no .out, .tok or .err file")
     return len(names)
+
+
+def read_back(binary, tag, args, source):
+    """The -E output of `source` (with markers), preprocessed again, gives the same tokens."""
+    d = os.path.join(SCRATCH, os.path.basename(binary), "read-back")
+    os.makedirs(d, exist_ok=True)
+    first = os.path.join(d, os.path.basename(source)[:-len(".in")] + ".i")
+    rc1, out1, err1 = run(binary, ["-E", "-o", first] + args + [source])
+    rc2, out2, err2 = run(binary, ["-E", first])
+    a = pptokens.tokens(read(first)) if rc1 == 0 else []
+    b = pptokens.tokens(out2)
+    i = pptokens.first_difference(b, a)
+    check(rc1 == 0 and rc2 == 0 and err2 == "" and i is None, tag + " (read back)",
+          "status %d/%d, stderr %r%r\n%s" % (rc1, rc2, err1, err2, "" if i is None else
+                                             pptokens.describe(b, a, i, "again", "first")))
 
 
 def generated(binary):
@@ -135,6 +159,9 @@ def generated(binary):
     expect("bad -U", ["-E", "-U", "a=b", ok_c], 2, err_contains="-U takes a single identifier: a=b")
     expect("-I without value", ["-E", ok_c, "-I"], 2, err_contains="missing value for option: -I")
     expect("standard input", ["-E", "-"], 2, err_contains="reading standard input is not supported")
+    expect("new-line in -D", ["-E", "-DA=1\n2", ok_c], 2, err_contains="new-line in a macro option")
+    expect("unterminated comment in -D", ["-E", "-DA=1", "-DB=/*", ok_c], 1,
+           err="<command line>:2: error: unterminated comment\n", out="")
     expect("missing input", ["-E", os.path.join(d, "missing.c")], 1,
            err="slopcc: error: cannot open %s: No such file or directory\n" % os.path.join(d, "missing.c"))
     expect("ok", ["-E", "-P", ok_c], 0, out="int v = 7;\n", err="")
@@ -172,6 +199,10 @@ def generated(binary):
     write(p, b"a \\\n")
     expect("backslash-newline at EOF", ["-E", p], 1,
            err="%s:1: error: backslash-newline at end of file\n" % p)
+    p = os.path.join(d, "backslash-eof.c")
+    write(p, b"a \\")
+    expect("backslash at EOF without a new-line", ["-E", p], 1,
+           err="%s:1: error: backslash at end of file\n" % p)
     p = os.path.join(d, "empty.c")
     write(p, b"")
     expect("empty file", ["-E", p], 0, out="", err="")
@@ -185,6 +216,17 @@ def generated(binary):
     p = os.path.join(d, "if-depth.c")
     write(p, "#if 1\n" * 300 + "#endif\n" * 300)
     expect("#if depth", ["-E", p], 1, err="%s:257: error: #if nested too deeply (limit 256)\n" % p)
+    write(os.path.join(d, "empty.h"), "")
+    p = os.path.join(d, "includes.c")
+    write(p, '#include "empty.h"\n' * 4097)
+    expect("#include count", ["-E", p], 1,
+           err="%s:4097: error: more than 4096 #include directives executed\n" % p)
+    p = os.path.join(d, "params.c")
+    names = ["p%d" % i for i in range(257)]
+    write(p, "#define ok(%s) p255\nok(%s)\n#define m(%s) p0\n" % (
+        ", ".join(names[:256]), ",".join(str(i) for i in range(256)), ", ".join(names)))
+    expect("macro parameters", ["-E", p], 1,
+           err="%s:3: error: more than 256 macro parameters\n" % p)
     p = os.path.join(d, "arg-depth.c")
     write(p, "#define f(x) x\n" + "f(" * 300 + "1" + ")" * 300 + "\n")
     expect("argument nesting", ["-E", p], 1,
@@ -223,6 +265,12 @@ def main():
         if not os.access(b, os.X_OK):
             print("slopcc-test: FAIL: %s is missing; run make slopcc" % b)
             return 1
+    # Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the
+    # tree as a program source, and this runner would skip the file (docs/SLOPCC.md §5).
+    for dirpath, _, files in sorted(os.walk(os.path.join(ROOT, CASES))):
+        for n in sorted(f for f in files if f.endswith(".c")):
+            check(False, "case input named *.c",
+                  "%s: name it %s.in" % (os.path.relpath(os.path.join(dirpath, n), ROOT), n))
     ncases = 0
     for b in BINARIES:
         ncases = case_files(b)

@@ -1,0 +1,4 @@
+tests/slopcc/cases/ucn.c.in:4: error: universal character names are not supported outside character constants and string literals
+tests/slopcc/cases/ucn.c.in:5: error: universal character names are not supported outside character constants and string literals
+tests/slopcc/cases/ucn.c.in:6: error: universal character names are not supported outside character constants and string literals
+tests/slopcc/cases/ucn.c.in:11: error: #error a\u00e9 is tolerated in #error

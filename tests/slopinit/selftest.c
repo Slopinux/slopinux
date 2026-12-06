@@ -642,8 +642,26 @@ static void test_notify(void)
         char spoof_output[512];
 
         check(run_capture(argv[0], argv, spoof_output, sizeof spoof_output) == 0 &&
-                  contains(spoof_output, "notify-spoof: sent"),
+                  contains(spoof_output, "notify-spoof: connected"),
               "a process outside the unit can reach the socket path");
+    }
+    {
+        int logged = 0;
+        int attempt;
+        char *const log_argv[] = {"/bin/sloplog", "-u", "slopinit",
+                                  "-n", "20", NULL};
+
+        /* Journal forwarding is asynchronous. Limit the query to recent
+         * records so earlier startup logs cannot fill the capture buffer. */
+        for (attempt = 0; attempt < 20 && !logged; attempt++) {
+            if (run_capture(log_argv[0], log_argv, output, sizeof output) == 0 &&
+                contains(output, "notify-slow: rejected readiness from pid") &&
+                contains(output, "outside the unit"))
+                logged = 1;
+            else
+                sleep_ms(100);
+        }
+        check(logged, "PID 1 records the foreign readiness peer rejection");
     }
     do {
         spoof = waitpid(starter, &status, 0);

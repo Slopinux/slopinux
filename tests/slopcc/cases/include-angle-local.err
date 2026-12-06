@@ -1,1 +1,1 @@
-tests/slopcc/cases/include-angle-local.c:1: error: <plain.h>: no such file in the include path
+tests/slopcc/cases/include-angle-local.c.in:1: error: <plain.h>: no such file in the include path

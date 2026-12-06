@@ -1,1 +1,1 @@
-tests/slopcc/cases/error.c:4: error: #error this is "a" message, don't stop
+tests/slopcc/cases/error.c.in:4: error: #error this is "a" message, don't stop

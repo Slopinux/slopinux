@@ -275,15 +275,19 @@ static struct srcfile *try_open(struct pp *pp, const char *path, const struct to
     return NULL;
 }
 
-static char *join_path(struct pp *pp, const char *dir, const char *name)
+/* dir/name; NULL after a fatal diagnostic. */
+static char *join_path(struct pp *pp, const char *dir, const char *name,
+                       const struct tok *where)
 {
     size_t dl = strlen(dir), nl = strlen(name);
     char *p;
 
+    if (dl > (size_t)-1 / 4 || nl > (size_t)-1 / 4) {
+        pp_fatal_tok(pp, where, "#include path too long");
+        return NULL;
+    }
     if (dl == 0)
         return pp_strndup(pp, name, nl);
-    if (dl > (size_t)-1 / 2 || nl > (size_t)-1 / 2)
-        return NULL;
     p = pp_alloc(pp, dl + nl + 2);
     if (p == NULL)
         return NULL;
@@ -319,14 +323,14 @@ static void include_file(struct pp *pp, const char *name, int angled, const stru
         src = try_open(pp, name, where);
     } else {
         if (!angled) {
-            char *path = join_path(pp, top(pp)->src->dir, name);
+            char *path = join_path(pp, top(pp)->src->dir, name, where);
 
             if (path == NULL)
                 return;
             src = try_open(pp, path, where);
         }
         for (i = 0; src == NULL && !pp->fatal && i < pp->nincdirs; i++) {
-            char *path = join_path(pp, pp->incdirs[i], name);
+            char *path = join_path(pp, pp->incdirs[i], name, where);
 
             if (path == NULL)
                 return;
@@ -397,10 +401,63 @@ static void do_include(struct pp *pp, struct lexer *lx, const struct tok *dname)
         pp_error_tok(pp, dname, "empty file name in #include");
         return;
     }
-    if (memchr(name.data, '\0', name.len) != NULL || buf_putc(pp, &name, '\0') < 0)
+    if (memchr(name.data, '\0', name.len) != NULL) {
+        /* Not reachable today: phase 1 refuses NUL bytes and no token can make one. */
+        pp_error_tok(pp, dname, "null character in #include file name");
+        return;
+    }
+    if (buf_putc(pp, &name, '\0') < 0)
         return;
     lx->directive = 0;
     include_file(pp, name.data, angled, dname);
+}
+
+/*
+ * The file name of a #line directive: the string literal `s` without its quotes, with
+ * the escape sequences the -E writer produces (buf_append_file_name in diag.c) decoded:
+ * \\\\, \\" and octal escapes. Other escape sequences and a decoded null character are
+ * refused. NULL after a diagnostic.
+ */
+static const char *line_file_name(struct pp *pp, const struct tok *s)
+{
+    struct cc_buf name = { NULL, 0, 0 };
+    size_t i;
+
+    for (i = 1; i + 1 < s->len; i++) {
+        char c = s->text[i];
+
+        if (c == '\\') {
+            char e = s->text[++i];
+
+            if (e >= '0' && e <= '7') {
+                unsigned v = 0, k;
+
+                for (k = 0; k < 3 && s->text[i] >= '0' && s->text[i] <= '7'; k++, i++)
+                    v = v * 8 + (unsigned)(s->text[i] - '0');
+                i--;
+                if (v == 0 || v > 0xff) {
+                    pp_error_tok(pp, s, "invalid octal escape in a #line file name");
+                    return NULL;
+                }
+                {
+                    unsigned char byte = (unsigned char)v;
+
+                    memcpy(&c, &byte, 1);
+                }
+            } else if (e == '\\' || e == '"') {
+                c = e;
+            } else {
+                pp_error_tok(pp, s, "escape sequences other than \\\\, \\\" and octal ones in "
+                             "a #line file name are not supported");
+                return NULL;
+            }
+        }
+        if (buf_putc(pp, &name, c) < 0)
+            return NULL;
+    }
+    if (buf_putc(pp, &name, '\0') < 0)
+        return NULL;
+    return name.data;
 }
 
 /* C17 6.10.4. */
@@ -439,15 +496,11 @@ static void do_line(struct pp *pp, struct lexer *lx, const struct tok *dname)
             pp_error_tok(pp, s, "invalid file name in #line directive");
             return;
         }
-        if (memchr(s->text, '\\', s->len) != NULL) {
-            pp_error_tok(pp, s, "escape sequences in a #line file name are not supported");
-            return;
-        }
         if (s->next != NULL) {
             pp_error_tok(pp, s->next, "extra tokens at end of #line directive");
             return;
         }
-        name = pp_strndup(pp, s->text + 1, s->len - 2);
+        name = line_file_name(pp, s);
         if (name == NULL)
             return;
     }
@@ -719,7 +772,7 @@ int pp_init(struct pp *pp, size_t memory_limit, FILE *diag)
     pp->eof.kind = TK_EOF;
     pp->eof.text = "";
     pp->main.source = 1;
-    pp->files = pp_alloc(pp, (PP_MAX_INCLUDE_DEPTH + 1) * sizeof *pp->files);
+    pp->files = pp_alloc(pp, PP_MAX_INCLUDE_DEPTH * sizeof *pp->files);
     pp->conds = pp_alloc(pp, PP_MAX_IF_DEPTH * sizeof *pp->conds);
     if (pp->files == NULL || pp->conds == NULL)
         return -1;
@@ -741,8 +794,10 @@ int pp_add_include_dir(struct pp *pp, const char *dir)
         size_t ncap = pp->capincdirs == 0 ? 8 : pp->capincdirs * 2;
         const char **n;
 
-        if (ncap > (size_t)-1 / sizeof *n)
+        if (ncap > (size_t)-1 / sizeof *n) {
+            pp_fatal_at(pp, NULL, 0, "too many include directories");
             return -1;
+        }
         n = pp_alloc(pp, ncap * sizeof *n);
         if (n == NULL)
             return -1;
@@ -763,8 +818,11 @@ int pp_push_file(struct pp *pp, const char *path)
     struct srcfile *src;
     int err = 0;
 
-    if (pp->depth >= PP_MAX_INCLUDE_DEPTH)
+    if (pp->depth >= PP_MAX_INCLUDE_DEPTH) {
+        pp_fatal_at(pp, NULL, 0, "%s: input files nested too deeply (limit %u)", path,
+                    PP_MAX_INCLUDE_DEPTH);
         return -1;
+    }
     src = src_load(pp, path, &err);
     if (src == NULL) {
         if (pp->fatal)
@@ -786,7 +844,12 @@ int pp_push_buffer(struct pp *pp, const char *name, const char *dir, const char 
     struct srcfile *src;
     char *data;
 
-    if (pp->depth >= PP_MAX_INCLUDE_DEPTH || len > PP_MAX_FILE_SIZE) {
+    if (pp->depth >= PP_MAX_INCLUDE_DEPTH) {
+        pp_fatal_at(pp, NULL, 0, "%s: input files nested too deeply (limit %u)", name,
+                    PP_MAX_INCLUDE_DEPTH);
+        return -1;
+    }
+    if (len > PP_MAX_FILE_SIZE) {
         pp_fatal_at(pp, NULL, 0, "%s: input too large", name);
         return -1;
     }
@@ -798,6 +861,47 @@ int pp_push_buffer(struct pp *pp, const char *name, const char *dir, const char 
     if (src == NULL)
         return -1;
     src->builtin = (unsigned char)(builtin != 0);
+    push_lexer(pp, src);
+    return 0;
+}
+
+/*
+ * The -D/-U options as directive lines, one per option. The text goes through phase 3
+ * only, as GCC treats its -D values: no trigraph replacement and no line splicing, so
+ * that a value ending in a backslash stays a backslash token and cannot join the next
+ * option's line. The caller refuses new-lines and carriage returns in option values.
+ */
+int pp_push_command_line(struct pp *pp, const char *text, size_t len)
+{
+    struct srcfile *src;
+    char *data;
+
+    if (pp->depth >= PP_MAX_INCLUDE_DEPTH) {
+        pp_fatal_at(pp, NULL, 0, "<command line>: input files nested too deeply (limit %u)",
+                    PP_MAX_INCLUDE_DEPTH);
+        return -1;
+    }
+    if (len > PP_MAX_FILE_SIZE) {
+        pp_fatal_at(pp, NULL, 0, "<command line>: input too large");
+        return -1;
+    }
+    if (memchr(text, '\0', len) != NULL || memchr(text, '\r', len) != NULL) {
+        pp_fatal_at(pp, NULL, 0, "<command line>: null character or carriage return");
+        return -1;
+    }
+    src = pp_alloc(pp, sizeof *src);
+    data = pp_alloc(pp, len + 2);
+    if (src == NULL || data == NULL)
+        return -1;
+    memset(src, 0, sizeof *src);
+    memcpy(data, text, len);
+    if (len != 0 && data[len - 1] != '\n')
+        data[len++] = '\n';
+    data[len] = '\0';
+    src->path = "<command line>";
+    src->dir = "";
+    src->text = data;
+    src->len = len;
     push_lexer(pp, src);
     return 0;
 }

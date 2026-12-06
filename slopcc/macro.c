@@ -772,7 +772,7 @@ static struct tok *builtin_tok(struct pp *pp, const struct macro *m, const struc
         return t;
     }
     if (buf_putc(pp, &buf, '"') < 0 ||
-        append_escaped(pp, &buf, at->file, strlen(at->file)) < 0 ||
+        buf_append_file_name(pp, &buf, at->file) < 0 ||
         buf_putc(pp, &buf, '"') < 0)
         return &pp->eof;
     t = string_tok(pp, at, &buf);

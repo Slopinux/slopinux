@@ -6,8 +6,10 @@
  *
  * Bytes slopcc refuses here: NUL anywhere, and a carriage return that does not start
  * a CR LF pair (CR LF is read as a new-line). A non-empty file that does not end in
- * a new-line gets one; a file ending in a backslash-new-line is an error
- * (C17 5.1.1.2p1 item 2 makes it undefined).
+ * a new-line gets one. A file ending in a backslash-new-line is an error (C17
+ * 5.1.1.2p1 item 2 makes it undefined), and so is a file ending in a backslash
+ * without a new-line: the added new-line would make the same splice. (GCC accepts the
+ * latter and keeps the backslash as a token; slopcc stays strict, D-095.)
  */
 
 #include <errno.h>
@@ -118,6 +120,10 @@ struct srcfile *src_from_bytes(struct pp *pp, const char *path, const char *dir,
     }
     if (src->nsplices != 0 && src->splices[src->nsplices - 1] == o) {
         pp_fatal_at(pp, path, line - 1, "backslash-newline at end of file");
+        return NULL;
+    }
+    if (o != 0 && data[o - 1] == '\\') {
+        pp_fatal_at(pp, path, line, "backslash at end of file");
         return NULL;
     }
     if (o != 0 && data[o - 1] != '\n')

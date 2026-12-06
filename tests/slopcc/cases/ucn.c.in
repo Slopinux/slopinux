@@ -1,0 +1,11 @@
+/* Universal character names are not supported outside literals (an error, never a
+   silent split into several tokens). */
+#define a 1
+int a\u00e9 = 2;
+\U0001F600 x
+int n = 1\u0300;
+"\u00e9" '\u00e9' u8"\U0001F600"
+#if 0
+int a\u00e9; \u00e9
+#endif
+#error a\u00e9 is tolerated in #error

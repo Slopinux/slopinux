@@ -196,7 +196,7 @@ struct pp {
     size_t nincdirs;
     size_t capincdirs;
 
-    struct lexer *files;   /* include stack, PP_MAX_INCLUDE_DEPTH + 2 entries */
+    struct lexer *files;   /* include stack, PP_MAX_INCLUDE_DEPTH entries */
     unsigned depth;
     unsigned includes;
     struct srcfile *cache;
@@ -223,6 +223,7 @@ char *pp_strndup(struct pp *pp, const char *s, size_t len);
 struct tok *pp_new_tok(struct pp *pp, const struct tok *from);
 int buf_append(struct pp *pp, struct cc_buf *buf, const char *s, size_t len);
 int buf_putc(struct pp *pp, struct cc_buf *buf, char c);
+int buf_append_file_name(struct pp *pp, struct cc_buf *buf, const char *name);
 
 /* source.c */
 struct srcfile *src_from_bytes(struct pp *pp, const char *path, const char *dir,
@@ -264,17 +265,20 @@ int pp_skipping(const struct pp *pp);
 /* ppexpr.c: evaluates an expanded #if line; 1 true, 0 false (also after an error). */
 int pp_eval_if(struct pp *pp, struct tok *line, const struct tok *where);
 
-/* Public interface (pp.c via directive.c). */
+/* Public interface (directive.c). */
 int pp_init(struct pp *pp, size_t memory_limit, FILE *diag);
 int pp_add_include_dir(struct pp *pp, const char *dir);
 int pp_push_file(struct pp *pp, const char *path);
 int pp_push_buffer(struct pp *pp, const char *name, const char *dir, const char *text,
                    size_t len, int builtin);
+int pp_push_command_line(struct pp *pp, const char *text, size_t len);
 int pp_push_predefined(struct pp *pp);
 struct tok *pp_next(struct pp *pp);
 void pp_release(struct pp *pp);
 
-/* ppout.c: the whole translation unit as -E text; 0 on success. */
+/* ppout.c: the whole translation unit as -E text; -1 after errors, else 0, or 1 when
+ * a '#' from macro replacement had to start an output line (the text then does not
+ * read back as the same tokens; see ppout.c). */
 int pp_write_text(struct pp *pp, struct cc_buf *out, int line_markers);
 
 #endif

@@ -16,8 +16,13 @@ decision that the owners accepted. Change the specification only on the owners' 
 
 ## Implementation notes
 
-**State:** work items #1–#3 done: the Rust build, SHA-512 and Ed25519, and the parsers
-(`spam/src/`); no `spam` command yet (see `docs/STATUS.md`).
+**State:** work items #1–#6 are implemented: Rust/crypto foundations, parsers,
+signed `.slpkg` packages, the local CLI with atomic generations, and dependency
+resolution/graph queries/autoremove (D-089). The current scope is the default user
+profile with signed local candidates; multiple selectable versions, named/system
+profiles and repositories remain #7–#10. See STATUS.md for validation evidence;
+it predates the merge of `main` (2026-12-06), which brings `run-tests` to 22 QEMU
+suites, and CI verifies the merged tree.
 
 ### Fixed by decisions
 
@@ -40,8 +45,9 @@ decision that the owners accepted. Change the specification only on the owners' 
   signatures over SHA-256 checksums, never because of the transport. Repositories
   work over a local directory first, then plain HTTP, and HTTPS comes last in
   Stage 8. HTTPS adds privacy and availability protection, not authenticity.
-- **Networking:** downloads use the name resolver and TCP connect that PR #67 is asked
-  to move into sloplibc. The HTTP client is part of SPAM, in Rust.
+- **Networking:** downloads use the resolver and TCP connect already merged into
+  sloplibc (D-074). The HTTP client is part of SPAM, in Rust; it must enforce its own
+  read/write time limits.
 - **Privileges:** `spam` is never setuid. As an ordinary user it works only in that
   user's scope; `--system` needs root and fails with a clear message otherwise, and
   `spam` never escalates privileges itself (specification §15). Slopinux has no
@@ -76,8 +82,324 @@ item 12 adds history and rollback; it does not make an unsafe database safe late
 
 Items 13 and 14 are the last of the stage. The compiler is original Slopinux code
 (D-064), so the dependency rule (AGENTS.md §3) stays as it is; its scope (language
-subset, assembler, linker) is agreed with the owners before item 14 starts.
+subset, assembler, linker) was agreed with the owner on 2026-12-06 (D-095, SLOPCC.md).
 
+
+### Local CLI and atomic database (Stage 8 #5, D-097)
+
+Implemented on `codex/spam-core`, stacked on package-format PR #98 while that PR
+is unmerged. Full host validation, reproducibility and all 20 QEMU suites passed
+before `main` was merged in (22 suites since; CI verifies them). Current
+evidence belongs in STATUS.md. The core command is `build/bin/spam`, freestanding and audited.
+
+Examples (use a key obtained through a trusted channel):
+
+```sh
+spam install ./example.slpkg --key ./publisher.pub
+spam list --json
+spam info example
+spam files example
+spam owns bin/example
+spam verify example
+spam check
+spam mark-dependency example
+spam mark-explicit example
+spam protect example
+spam unprotect example
+spam remove example --dry-run
+spam remove example
+```
+
+Local install requires `--key FILE`: raw 32-byte Ed25519 public key or 64 lowercase
+hex digits, optionally followed by LF. The key must be a single-link regular file,
+owned by root or the caller, without group/other write permission. Its directory
+chain must also be protected against other users and is walked without following
+symlinks (root-owned sticky ancestors are allowed). Parent components in key paths
+are refused; `./key.pub` works. No key is implicitly trusted or downloaded, and
+no signing secret is generated/stored by the installer. Repository keyrings,
+revocation and rotation are future work item #9.
+
+The default state is `$HOME/.local/share/spam`; `--root /absolute/private/state`
+selects another independent state directory. Normal commands support `--user`,
+`--profile default`, `--json`, `--verbose`, and `--yes` (commands are noninteractive).
+`--dry-run` previews mutations without creating state or publishing a generation.
+Other profiles/system scope are not implemented yet; they are refused explicitly.
+State paths must be absolute UTF-8 without `.`/`..` components. State/managed
+folders must belong to the caller and have no group/other permission bits.
+Ancestors must belong to root or the caller and not allow group/other writes,
+except root-owned sticky directories. The owner is responsible for same-uid
+concurrent changes. `HOME` is required unless an explicit root is supplied.
+
+The initial layout is:
+
+```text
+STATE/
+├── .lock
+├── current -> generations/g-<32 hex digits>
+├── store/<archive SHA-256>/
+│   ├── package.slpkg
+│   └── root/                     extracted package contents
+└── generations/g-<32 hex digits>/
+    ├── database.json
+    └── tree/                     merged directories and file/symlink entries
+```
+
+Run installed programs through `STATE/current/tree/bin/PROGRAM` (or its packaged
+relative location). Install/remove print the active tree root. Stable ~/.local/bin
+integration and named/system profiles arrive with #8; core does not alter them.
+Regular active file links refer to the matching package-store path. Directories
+can be shared only when their permissions agree; other file conflicts are refused.
+Package symlinks keep their original relative targets, and the complete merged
+link graph is checked before activation. Installing another local version of the
+same package atomically replaces its active version; old contents remain stored.
+Multiple selectable versions and aliases are #7.
+
+New database generations contain version 2 JSON with their ID, sorted package
+records (`name`, `version`, `archive`, accepted public `key`, `reason`, `protected`,
+`with_optional`, `files`) and complete manifests. File records have `path`, `kind`, decimal `mode`,
+`size`, lowercase `sha256` and `target`. Base reason is `explicit` or `dependency`;
+protection is independent and survives mark/replacement operations. Explicitly
+installing an already installed dependency promotes it to explicit. Protection
+prevents automatic removal; explicit `remove` is permitted when the remaining
+dependency graph stays valid. Version 1 databases remain readable with optional
+dependencies disabled; a real mutation publishes version 2 without rewriting old
+generations. Dependency edges are reconstructed from retained signed archives,
+not copied from unauthenticated cached metadata. Build metadata is retained. Bounds: 8 MiB database, 256 packages and 4,096
+manifest entries across active packages, plus the archive bounds below.
+
+Under a nonblocking lock, prepare and sync store objects, the complete new database
+and the active tree. `current.next` is synced and atomically renamed over `current`;
+that pointer rename is the commit point. Sync its parent after renaming. Queries
+read a complete old or new database/tree; writers do not edit the active generation.
+A failure after the rename has an explicit `commit-uncertain` result: inspect
+`spam check` before retrying. Retry validates the actual pointer, removes a checked
+stale pending pointer under the lock and can adopt a fully prepared store object.
+Incomplete staging directories and historical data are retained and never activated.
+Rollback/history/cleanup UI is #12, not part of this core command set.
+
+`verify NAME` checks the original archive signature, database manifest, stored
+bytes/types/modes/links and that package's active paths. `check` additionally
+validates the complete active tree, including missing and unmanaged entries,
+and the complete runtime/selected-optional dependency graph.
+Every mutation first requires a clean state; modified/unmanaged user files cause
+refusal, never automatic deletion, overwriting or hiding. Remove deactivates files
+without deleting old store data/generations. By owner decision, user-profile regular
+files must be owner-readable and directories owner-readable/searchable, so later
+checks do not need to change permissions or gain privilege. Other archive modes
+remain valid at the format layer but are refused for initial user-profile install.
+
+`owns` accepts a relative package path or an absolute path beneath the selected
+active tree; it reports every owner of a shared directory. `files` returns active
+absolute paths. `list --explicit` and `list --dependencies` filter base reasons.
+JSON output uses deterministic JSON; mutation results include `ok`, `changed`,
+`dry_run`, `would_change`, `generation`, `path`, and the complete change `plan`.
+Human output prints that plan before staging/publication; JSON dry runs expose
+the same plan without mutation, and JSON mutation results include it. Errors go to stderr (JSON when
+requested, with `error.code` and `error.message`). Exit status is 0 for success,
+1 for operational/verification failures (including commit uncertainty), 2 for usage
+errors/unavailable commands or options. Input filenames/arguments must be UTF-8;
+archives, keys and state files are bounded and nonblocking, so a FIFO cannot hang.
+
+Testing: `make spam-core-run` exercises the real CLI in its private directory under
+`build/test/`; `make run-test-spam-core` boots a separate integration image and runs
+the CLI as uid/gid 1000. Test-only fixture/signing keys and the fault CLI are never
+trusted or selected by production. Host test helpers must be run through their
+runners; never use the default user root when testing installation on the host.
+
+Current continuation notes and PR/CI status are in [SPAM-HANDOFF.md](SPAM-HANDOFF.md).
+
+### Dependencies and graph commands (Stage 8 #6, D-089)
+
+The owner approved explicit local candidates before repositories exist:
+
+```sh
+spam install ./app.slpkg --with ./library.slpkg --with ./leaf.slpkg --key ./publisher.pub --dry-run
+spam install ./app.slpkg --with ./library.slpkg --with ./leaf.slpkg --key ./publisher.pub
+spam install ./app.slpkg --with ./extra.slpkg --with-optional --key ./publisher.pub
+spam deps app --json
+spam rdeps leaf --json
+spam graph app
+spam autoremove --dry-run
+spam autoremove
+```
+
+Every supplied archive, including unused candidates, is signature-checked with
+that invocation's explicitly trusted key. Already installed packages retain their
+accepted keys and supply candidates from their signed stored archives. No directory
+scan, network fetch, implicit repository or trust-key discovery occurs. Supplied
+archives total at most 128 MiB; existing per-archive limits still apply.
+
+Dependency strings are `name` (equivalent to `name@*`) or `name@CONSTRAINT` using
+VersionReq's existing semantics, including pre-release exclusions. Runtime arrays
+are recursive requirements. Optional arrays become requirements only for records
+selected with `--with-optional`; this option enables optional dependencies for the
+explicit archive and newly selected local candidates. Existing optional selection
+is preserved on replacement/reinstall. Build requirements are parsed/validated but
+never installed as runtime dependencies; their build-environment integration is #11.
+Optional arrays do not change automatically just because a matching package exists.
+
+Optional `[package] provides = ['capability@VERSION']` lists capabilities with
+concrete versions independent of the package version; bare/unversioned or duplicate
+capability names are refused. Optional `conflicts = ['name@CONSTRAINT']` uses the
+same dependency syntax and matches both package identities and capabilities.
+Conflicts apply between distinct installed packages, in either direction. A
+package may describe its own capability without conflicting with itself.
+
+The requested archive is fixed. Other installed names remain installed; recursive
+backtracking can replace their active versions when needed to satisfy constraints.
+Prefer installed candidates, then supplied candidates by descending existing
+Version order, package name and archive digest. There is still one active version
+per name (#7 adds selection/aliases). No match, incompatible constraints, conflicts,
+cycles, package/file limits or exhausted search budgets refuse publication. All
+selected store objects are prepared before one generation switch. Replacements
+preserve explicit/dependency reason, protection and optional selection; only the
+explicit request promotes a dependency. New automatic packages get dependency reason.
+File ownership and merged-link checks remain mandatory before staging.
+
+The graph has one edge per runtime/selected-optional requirement, naming its actual
+provider. Real package names are preferred to virtual providers, then providers
+are sorted by name; bounded provider backtracking avoids cycles when an alternative
+exists. Runtime cycles, including self-dependencies, are refused. Graph reconstruction
+uses the selected root's complete active package set and never borrows packages or
+reasons from another state directory/profile. Bounds are 512 catalogue entries,
+4,096 aggregate dependency/build/optional/provides/conflict entries, 256 active
+packages, and 100,000 search/provider attempts per solve or reconstruction.
+
+`deps NAME` and `rdeps NAME` return sorted transitive dependency/reverse-dependency
+names, excluding NAME. Human output lists one name per line; JSON is an array.
+`graph NAME` prints Graphviz DOT edges for NAME's dependency closure; JSON contains
+`profile`, `root`, `nodes`, and `edges` (`from`, `to`, `requirement`).
+
+Remove refuses to leave any remaining dependency unsatisfied. It may switch a
+virtual dependency to another already active provider. It does not recursively
+remove unrelated packages. `autoremove` computes reachability from every explicit
+or protected package in the selected profile, retaining their full dependency
+closures and removing only unreachable dependency records together. It deactivates
+files without deleting retained store objects or old generations; cleanup is #12.
+
+### Development workflow
+
+The pinned Rust toolchain is 1.96.0 with Clippy, no Cargo and no external crates.
+Library modules go in `spam/src/`. Programs use the Makefile's `RUST_PROGRAM` macro
+with `$(SPAM_RLIB)` and, when needed, `$(SLOPCRYPTO_LIB)` as its fourth argument.
+Add each program's audit stamp to `all`, a Clippy target for every no_std crate
+root, and comparisons to `scripts/tests/repro-test.sh`. Main functions use
+`sloplibc::entry!` and take byte-string arguments; handle output errors. Keep FFI
+identical to the hand-written C headers, and allocate the resolver's 64 KiB buffer
+on the heap when adding HTTP (#10).
+
+Makefile artifact targets are **absolute**: use a phony target or
+`make "$PWD/build/..."`; a relative `make build/bin/...` can miss a rebuild.
+Compiler-emitted helpers must come from C sloplibc with tests and a decision record;
+never relax the ELF audit or supply them from compiler_builtins. Keep sysroot panic
+path remapping and its audit tests. zsh does not word-split a multi-flag variable;
+use explicit arguments for compiler experiments.
+
+Use a feature branch and a PR; the owner merges protected `main`. Retarget stacked
+PRs before deleting their base branches; never rebase pushed commits. Test parsers
+with defined malformed-input errors, generated inputs with invariants, independent
+oracles and deliberate broken variants that the tests demonstrably reject.
+`make check` and `make run-tests` can run concurrently with separate BUILD
+paths; record actual results in STATUS.md. Match KERNEL to the installed module
+version. The experimental Rust-rewrite branch is not accepted; only its build/audit
+pieces were taken in #75. The competing C sloppkg PR #78 is closed without merging;
+#4 did not reuse its implementation. Non-blocking follow-up #81 is recorded in
+STATUS.md; #79, #80 and #82 were fixed on `main`.
+
+### Package format version 1 (Stage 8 #4, D-096)
+
+The owner chose a native indexed container with each regular file compressed
+separately. All integers below are unsigned, little-endian. There is no padding.
+
+| Offset | Bytes | Meaning |
+|---|---|---|
+| 0 | 8 | Magic: `53 4c 50 4b 47 00 0d 0a` (`SLPKG`, NUL, CR, LF) |
+| 8 | 4 | Format version: 1 |
+| 12 | 4 | Flags: 0; unknown flags are rejected |
+| 16 | 8 | JSON index length in bytes |
+| 24 | 8 | Compressed payload length in bytes |
+| 32 | index length | UTF-8 JSON index |
+| after index | payload length | Contiguous gzip streams, one per regular file |
+| after payload | 64 | Ed25519 signature |
+
+The exact file length must be `32 + index_length + payload_length + 64`. Version 1
+readers reject other versions; future readers must retain a v1 decoding path when
+adding versions. Files have no timestamps, owner IDs, xattrs or implicit defaults.
+
+The signature message is the ASCII bytes `Slopinux .slpkg v1`, followed by one NUL
+byte, followed by the 32-byte SHA-256 digest of **all preceding archive bytes**
+(header, index and compressed payload). This is ordinary RFC 8032 Ed25519 over that
+message, not Ed25519ph. The verification API takes an externally trusted 32-byte
+public key; there is no self-trusting key in the archive. Key selection and trust
+policy arrive with the CLI/keyring/repositories in later work items.
+
+The JSON root has exactly two fields: `package` (the complete original TOML text)
+and `files` (an array). Each file record has exactly these eight fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `path` | string | Relative UTF-8 path, sorted strictly by bytes; directories precede their descendants |
+| `kind` | string | `file`, `directory`, or `symlink` |
+| `mode` | integer | Permission bits 0–0777, decimal in JSON; symlinks must use 0777 |
+| `size` | integer | Uncompressed file length, link-target byte length, or zero for a directory |
+| `offset` | integer | Regular file's byte offset into payload; zero for other types |
+| `length` | integer | Regular file's compressed byte length; zero for other types |
+| `sha256` | string | 64 lowercase hex characters: digest of file bytes, link-target bytes, or empty bytes for a directory |
+| `target` | string | Relative symlink target, otherwise empty |
+
+Regular-file offsets must cover the entire payload contiguously in index order,
+without gaps, overlaps or unused bytes. Each stream is a complete RFC 1952 gzip
+file; concatenated members are accepted and their output sizes are added. CRC32,
+ISIZE and optional header CRC are checked independently of archive signatures.
+The writer emits one member, zero MTIME, no optional fields, OS=255, and deterministic
+fixed-Huffman/LZ77 or stored DEFLATE blocks. The reader also supports dynamic trees.
+JSON output uses the deterministic writer described below; signatures authenticate
+the actual bytes rather than a reserialised interpretation.
+
+`package` must parse as the documented TOML subset. `[package]` requires nonempty
+string fields `name`, `version`, `description`, `license`, `maintainer` and a nonempty
+`architecture` array of identifier strings. Name is at most 128 ASCII characters,
+starts with an alphanumeric character and otherwise allows alphanumerics plus
+`._+-`; version follows the rules below. The other strings are at most 4,096 bytes
+and contain no controls. Architecture identifiers are at most 64 ASCII characters
+(alphanumerics, `_`, `-`), at most 32 entries. `[dependencies]` requires `runtime`,
+`build` and `optional` arrays (empty is valid), each at most 4,096 nonempty strings
+of at most 1,024 bytes without controls. Dependency syntax is interpreted by #6;
+other TOML fields are preserved for installation/build metadata.
+
+Paths are at most 4,095 bytes and 128 components, each at most 255 bytes. Empty,
+absolute, dot, dot-dot and control-character components are rejected. Every parent
+must appear explicitly as a directory; duplicate paths and non-directory parents
+are errors. Link targets may contain `.` and `..`, but cannot be absolute or empty;
+the complete graph is expanded before processing `..`, with at most 40 symlink
+hops and 8,192 component steps per link. Escapes, cycles and traversal through a
+regular file are refused. Dangling links confined within the root are allowed.
+Hard links, devices, FIFOs, sockets and modes outside 0777 are rejected.
+
+The initial APIs are `package::build`, `package::verify`, and
+`VerifiedPackage::extract_at`. Verification has **no filesystem access** and checks
+all signatures, metadata, paths, gzip streams and per-entry checksums before it
+returns an immutable verified object. Extraction creates a new 0700 directory under
+a caller-controlled parent descriptor; it refuses an existing destination, walks
+every directory using `O_NOFOLLOW`, creates regular files exclusively, and creates
+symlinks last. It fsyncs files and directories and applies final directory modes
+children-first. Ownership stays with the caller; the package root remains 0700.
+A restrictive umask can cause an explicit creation/open failure; the library does
+not change the process umask.
+
+Bounds: archive at most 128 MiB including signature; index at most 1 MiB; TOML at
+most 64 KiB; 4,096 entries; total unpacked file/target bytes at most 256 MiB.
+The current reader and writer operate in memory. An invalid archive changes no
+files. An I/O error can leave a private staging directory, never an overwritten
+existing destination. Atomic publication, database updates and recovery belong to
+#5; this API alone is not an installer. All failures are typed errors; allocation
+failure follows the abort policy of D-065. Crypto has not had an independent review.
+
+Host verification is `make spam-unit-run spam-fuzz-run spam-codec-run
+spam-package-run`; QEMU verification uses `make run-test-spam-unit`
+(`SPAM_UNIT_TIMEOUT=180` by default for exhaustive signatures under TCG). The host unit
+runner changes into its own scratch directory under `build/`; do not execute the
+unit/extraction probes directly in the repository or another host directory.
 
 ### Formats and versions (Stage 8 #3)
 

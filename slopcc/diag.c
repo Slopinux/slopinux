@@ -154,8 +154,10 @@ char *pp_strndup(struct pp *pp, const char *s, size_t len)
 {
     char *p;
 
-    if (len == (size_t)-1)
+    if (len == (size_t)-1) {
+        pp_fatal_here(pp, "string too long");
         return NULL;
+    }
     p = pp_alloc(pp, len + 1);
     if (p == NULL)
         return NULL;
@@ -209,4 +211,35 @@ int buf_append(struct pp *pp, struct cc_buf *buf, const char *s, size_t len)
 int buf_putc(struct pp *pp, struct cc_buf *buf, char c)
 {
     return buf_append(pp, buf, &c, 1);
+}
+
+/*
+ * Appends file name `name` as the inside of a string literal: '"' and '\\' get a
+ * backslash, control bytes and DEL become three-digit octal escapes. Used for #line
+ * markers and __FILE__; do_line() in directive.c reads these escapes back.
+ */
+int buf_append_file_name(struct pp *pp, struct cc_buf *buf, const char *name)
+{
+    size_t i;
+
+    for (i = 0; name[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)name[i];
+        int rc;
+
+        if (c == '"' || c == '\\') {
+            char esc[2] = { '\\', (char)c };
+
+            rc = buf_append(pp, buf, esc, 2);
+        } else if (c < 0x20 || c == 0x7f) {
+            char esc[4] = { '\\', (char)('0' + (c >> 6)), (char)('0' + ((c >> 3) & 7)),
+                            (char)('0' + (c & 7)) };
+
+            rc = buf_append(pp, buf, esc, 4);
+        } else {
+            rc = buf_append(pp, buf, name + i, 1);
+        }
+        if (rc < 0)
+            return -1;
+    }
+    return 0;
 }

@@ -73,12 +73,19 @@ not on `main`.
 | rustup toolchain | 1.96.0, profile `minimal`, `clippy` | Rust in CI (D-065) | yes 2026-12-05 (`check-env` in run 47577471456) |
 | `actions/checkout`, `actions/cache`, `actions/upload-artifact` | v7, v6, v7 | Checkout, package and toolchain cache, report upload | yes 2026-12-05 |
 
+CI builds/tests a copy of the repository under `/home/slop/slopinux` (D-088),
+using the existing `cp`/`chown` tools. The shared `/__w` ancestors belong to uid
+1001 while `slop` is uid 1000; their numeric ownership is logged before copying.
+Reports/logs are uploaded from the copied checkout's `build/` directory.
+
 ## Test time
 
 | Name | Version | Purpose | Required | Verified |
 |---|---|---|---|---|
 | qemu-system-x86_64 | 11.1.4 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
+| Python `fcntl`, `resource`, `signal` | standard library, Python 3.14 | SPAM CLI lock and real-write-error tests; test-only process limits/signals | from Stage 8 #5 | yes 2026-12-06 |
+| Python `zlib`, `gzip`, `hashlib`, `json` | standard library (zlib runtime 1.4) | Independent SPAM gzip/DEFLATE, container layout and checksum cross-checks; never linked into an image | yes from Stage 8 #4 | yes 2026-12-06 |
 | Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network images | yes 2026-12-05 |
 | kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of the network card modules (D-071) | for `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
 | QEMU user networking (slirp) and `virtio-net-pci` | built into qemu-system-x86_64 | Network for the QEMU network tests: guest 10.0.2.15, gateway 10.0.2.2 (the host's 127.0.0.1), DNS 10.0.2.3, built-in DHCP server; no internet needed | for the network tests | yes 2026-12-05 (QEMU 11.1.4) |
@@ -90,6 +97,7 @@ not on `main`.
 
 | Name | Version | Purpose | Verified |
 |---|---|---|---|
+| rustfmt | 1.9.0-stable (pinned rustc 1.96.0 toolchain) | Formatting Rust sources; not required by the build | yes 2026-12-06 |
 | gdb | 18.1 | Debugging, including QEMU `-s` | yes 2026-12-01 |
 | host glibc `libm.so.6` (through Python `ctypes`) | glibc 2.44 | Independent cross-check when regenerating the maths tables by hand (D-015, D-016, D-018); never linked into Slopinux, not used by `make` | yes 2026-12-03 |
 | GCC `-fanalyzer` | 16.2.1 | Static analysis from Stage 2 | yes (part of GCC) |

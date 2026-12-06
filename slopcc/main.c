@@ -81,7 +81,10 @@ static int write_all(int fd, const char *data, size_t len)
     return 0;
 }
 
-/* Appends "#define NAME VALUE\n" or "#undef NAME\n" for one -D/-U option. */
+/* Appends "#define NAME VALUE\n" or "#undef NAME\n" for one -D/-U option. Each option
+ * is one line of <command line>, read without phases 1-2 (pp_push_command_line), so a
+ * value cannot continue into the next option: -DA=x\ defines A as x followed by a
+ * stray backslash token, and trigraphs in values are not replaced (as with GCC). */
 static int add_option_line(struct pp *pp, struct cc_buf *cmd, char opt, const char *arg)
 {
     size_t n = ident_len(arg);
@@ -183,7 +186,7 @@ static int run(struct pp *pp, int argc, char **argv)
 
     if (pp_push_file(pp, input) < 0)
         return 1;
-    if (cmd.len != 0 && pp_push_buffer(pp, "<command line>", "", cmd.data, cmd.len, 0) < 0)
+    if (cmd.len != 0 && pp_push_command_line(pp, cmd.data, cmd.len) < 0)
         return 1;
     if (pp_push_predefined(pp) < 0)
         return 1;
