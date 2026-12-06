@@ -1,0 +1,185 @@
+/*
+ * Diagnostics and allocation helpers. Every diagnostic is one line
+ * `FILE:LINE: error: MESSAGE` (the presumed location after #line). An error lets the
+ * preprocessor continue so that later errors are reported too; a fatal error, the
+ * memory limit and the PP_MAX_ERRORS-th error stop it: every token reader then
+ * returns end of input.
+ */
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "pp.h"
+
+static void report(struct pp *pp, const char *file, unsigned line, int fatal,
+                   const char *fmt, va_list ap)
+{
+    char msg[512];
+
+    if (pp->fatal)
+        return; /* the first fatal error ends the output */
+    (void)vsnprintf(msg, sizeof msg, fmt, ap);
+    if (pp->diag != NULL) {
+        if (file != NULL)
+            (void)fprintf(pp->diag, "%s:%u: error: %s\n", file, line, msg);
+        else
+            (void)fprintf(pp->diag, "slopcc: error: %s\n", msg);
+    }
+    pp->errors++;
+    if (fatal) {
+        pp->fatal = 1;
+    } else if (pp->errors >= PP_MAX_ERRORS) {
+        if (pp->diag != NULL)
+            (void)fprintf(pp->diag, "slopcc: error: too many errors (%d), stopping\n",
+                          pp->errors);
+        pp->fatal = 1;
+    }
+}
+
+static void here(const struct pp *pp, const char **file, unsigned *line)
+{
+    if (pp->depth == 0) {
+        *file = NULL;
+        *line = 0;
+    } else {
+        struct lexer *lx = &pp->files[pp->depth - 1];
+
+        *file = lx->name;
+        *line = (unsigned)((long)lexer_line(lx, lx->pos) + lx->line_adjust);
+    }
+}
+
+void pp_error_at(struct pp *pp, const char *file, unsigned line, const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    report(pp, file, line, 0, fmt, ap);
+    va_end(ap);
+}
+
+void pp_fatal_at(struct pp *pp, const char *file, unsigned line, const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    report(pp, file, line, 1, fmt, ap);
+    va_end(ap);
+}
+
+void pp_error_tok(struct pp *pp, const struct tok *t, const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    report(pp, t->file, t->line, 0, fmt, ap);
+    va_end(ap);
+}
+
+void pp_fatal_tok(struct pp *pp, const struct tok *t, const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    report(pp, t->file, t->line, 1, fmt, ap);
+    va_end(ap);
+}
+
+void pp_error_here(struct pp *pp, const char *fmt, ...)
+{
+    const char *file;
+    unsigned line;
+    va_list ap;
+
+    here(pp, &file, &line);
+    va_start(ap, fmt);
+    report(pp, file, line, 0, fmt, ap);
+    va_end(ap);
+}
+
+void pp_fatal_here(struct pp *pp, const char *fmt, ...)
+{
+    const char *file;
+    unsigned line;
+    va_list ap;
+
+    here(pp, &file, &line);
+    va_start(ap, fmt);
+    report(pp, file, line, 1, fmt, ap);
+    va_end(ap);
+}
+
+void *pp_alloc(struct pp *pp, size_t size)
+{
+    void *p;
+
+    if (pp->fatal)
+        return NULL;
+    p = cc_arena_alloc(&pp->arena, size);
+    if (p == NULL)
+        pp_fatal_here(pp, "memory limit of %lu bytes exceeded",
+                      (unsigned long)pp->arena.limit);
+    return p;
+}
+
+char *pp_strndup(struct pp *pp, const char *s, size_t len)
+{
+    char *p;
+
+    if (len == (size_t)-1)
+        return NULL;
+    p = pp_alloc(pp, len + 1);
+    if (p == NULL)
+        return NULL;
+    memcpy(p, s, len);
+    p[len] = '\0';
+    return p;
+}
+
+struct tok *pp_new_tok(struct pp *pp, const struct tok *from)
+{
+    struct tok *t = pp_alloc(pp, sizeof *t);
+
+    if (t == NULL)
+        return NULL;
+    if (from != NULL) {
+        *t = *from;
+    } else {
+        memset(t, 0, sizeof *t);
+    }
+    t->next = NULL;
+    return t;
+}
+
+int buf_append(struct pp *pp, struct cc_buf *buf, const char *s, size_t len)
+{
+    if (len > buf->cap - buf->len) {
+        size_t cap = buf->cap < 256 ? 256 : buf->cap;
+        char *data;
+
+        while (cap - buf->len < len) {
+            if (cap > (size_t)-1 / 2) {
+                pp_fatal_here(pp, "output too large");
+                return -1;
+            }
+            cap *= 2;
+        }
+        data = pp_alloc(pp, cap);
+        if (data == NULL)
+            return -1;
+        if (buf->len != 0)
+            memcpy(data, buf->data, buf->len);
+        buf->data = data;
+        buf->cap = cap;
+    }
+    if (len != 0)
+        memcpy(buf->data + buf->len, s, len);
+    buf->len += len;
+    return 0;
+}
+
+int buf_putc(struct pp *pp, struct cc_buf *buf, char c)
+{
+    return buf_append(pp, buf, &c, 1);
+}

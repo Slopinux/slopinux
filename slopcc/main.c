@@ -1,0 +1,218 @@
+/*
+ * slopcc: the Slopinux C compiler (Stage 8 #14, D-095, docs/SLOPCC.md).
+ *
+ * Only the preprocessor exists so far:
+ *
+ *   slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c
+ *
+ * -E   preprocess (required: compiling, assembling and linking are not implemented)
+ * -P   no #line markers in the output
+ * -I   add a directory to the #include search path (in order; no default directories)
+ * -D   #define name value (value 1 without '='); name may be name(params)
+ * -U   #undef name
+ * -o   write the output to a file instead of standard output
+ *
+ * -D and -U act in command-line order after the predefined macros. Exit status: 0
+ * success, 1 errors in the input (diagnostics on standard error, no output written),
+ * 2 usage errors.
+ */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "pp.h"
+
+#define USAGE "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+
+static int usage(const char *why, const char *what)
+{
+    if (what != NULL)
+        (void)fprintf(stderr, "slopcc: %s: %s\n", why, what);
+    else
+        (void)fprintf(stderr, "slopcc: %s\n", why);
+    (void)fputs(USAGE, stderr);
+    return 2;
+}
+
+static int is_ident_start(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static int is_ident_char(char c)
+{
+    return is_ident_start(c) || (c >= '0' && c <= '9');
+}
+
+/* Length of the identifier at the start of s (0 if none). */
+static size_t ident_len(const char *s)
+{
+    size_t n = 0;
+
+    if (!is_ident_start(s[0]))
+        return 0;
+    while (is_ident_char(s[n]))
+        n++;
+    return n;
+}
+
+static int write_all(int fd, const char *data, size_t len)
+{
+    while (len != 0) {
+        ssize_t n = write(fd, data, len);
+
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        data += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+/* Appends "#define NAME VALUE\n" or "#undef NAME\n" for one -D/-U option. */
+static int add_option_line(struct pp *pp, struct cc_buf *cmd, char opt, const char *arg)
+{
+    size_t n = ident_len(arg);
+    const char *eq;
+
+    if (n == 0)
+        return usage(opt == 'D' ? "-D needs a macro name" : "-U needs a macro name", arg);
+    if (strchr(arg, '\n') != NULL || strchr(arg, '\r') != NULL)
+        return usage("new-line in a macro option", NULL);
+    if (opt == 'U') {
+        if (arg[n] != '\0')
+            return usage("-U takes a single identifier", arg);
+        if (buf_append(pp, cmd, "#undef ", 7) < 0 || buf_append(pp, cmd, arg, n) < 0 ||
+            buf_putc(pp, cmd, '\n') < 0)
+            return 1;
+        return 0;
+    }
+    if (arg[n] != '\0' && arg[n] != '=' && arg[n] != '(')
+        return usage("-D takes name, name=value or name(params)=value", arg);
+    eq = strchr(arg, '=');
+    if (buf_append(pp, cmd, "#define ", 8) < 0)
+        return 1;
+    if (eq == NULL) {
+        if (buf_append(pp, cmd, arg, strlen(arg)) < 0 || buf_append(pp, cmd, " 1\n", 3) < 0)
+            return 1;
+    } else {
+        if (buf_append(pp, cmd, arg, (size_t)(eq - arg)) < 0 ||
+            buf_putc(pp, cmd, ' ') < 0 ||
+            buf_append(pp, cmd, eq + 1, strlen(eq + 1)) < 0 || buf_putc(pp, cmd, '\n') < 0)
+            return 1;
+    }
+    return 0;
+}
+
+/* The value of option `opt` at argv[*i] (attached or the next argument). */
+static const char *option_value(int argc, char **argv, int *i)
+{
+    if (argv[*i][2] != '\0')
+        return argv[*i] + 2;
+    if (*i + 1 >= argc)
+        return NULL;
+    (*i)++;
+    return argv[*i];
+}
+
+static int run(struct pp *pp, int argc, char **argv)
+{
+    struct cc_buf cmd = { NULL, 0, 0 };
+    struct cc_buf out = { NULL, 0, 0 };
+    const char *input = NULL, *output = NULL;
+    int preprocess = 0, markers = 1, i, rc;
+
+    for (i = 1; i < argc; i++) {
+        const char *a = argv[i];
+
+        if (a[0] != '-' || a[1] == '\0') {
+            if (a[0] == '-')
+                return usage("reading standard input is not supported", NULL);
+            if (input != NULL)
+                return usage("more than one input file", a);
+            input = a;
+        } else if (strcmp(a, "-E") == 0) {
+            preprocess = 1;
+        } else if (strcmp(a, "-P") == 0) {
+            markers = 0;
+        } else if (a[1] == 'I' || a[1] == 'D' || a[1] == 'U' || a[1] == 'o') {
+            const char *v = option_value(argc, argv, &i);
+
+            if (v == NULL || v[0] == '\0')
+                return usage("missing value for option", a);
+            if (a[1] == 'I') {
+                if (pp_add_include_dir(pp, v) < 0)
+                    return 1;
+            } else if (a[1] == 'o') {
+                if (output != NULL)
+                    return usage("more than one -o", v);
+                output = v;
+            } else {
+                rc = add_option_line(pp, &cmd, a[1], v);
+                if (rc != 0)
+                    return rc;
+            }
+        } else {
+            return usage("unknown option", a);
+        }
+    }
+    if (!preprocess)
+        return usage("only preprocessing (-E) is implemented; compiling, assembling and "
+                     "linking are not (docs/SLOPCC.md)", NULL);
+    if (input == NULL)
+        return usage("no input file", NULL);
+
+    if (pp_push_file(pp, input) < 0)
+        return 1;
+    if (cmd.len != 0 && pp_push_buffer(pp, "<command line>", "", cmd.data, cmd.len, 0) < 0)
+        return 1;
+    if (pp_push_predefined(pp) < 0)
+        return 1;
+    if (pp_write_text(pp, &out, markers) < 0 || pp->errors != 0)
+        return 1;
+
+    if (output == NULL) {
+        if (write_all(1, out.data, out.len) < 0) {
+            (void)fprintf(stderr, "slopcc: cannot write standard output: %s\n",
+                          strerror(errno));
+            return 1;
+        }
+        return 0;
+    }
+    {
+        int fd = open(output, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOCTTY, 0644);
+
+        if (fd < 0) {
+            (void)fprintf(stderr, "slopcc: cannot create %s: %s\n", output, strerror(errno));
+            return 1;
+        }
+        if (write_all(fd, out.data, out.len) < 0 || close(fd) != 0) {
+            (void)fprintf(stderr, "slopcc: cannot write %s: %s\n", output, strerror(errno));
+            (void)unlink(output);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    struct pp pp;
+    int rc;
+
+    if (pp_init(&pp, PP_DEFAULT_MEMORY, stderr) < 0) {
+        pp_release(&pp);
+        return 1;
+    }
+    rc = run(&pp, argc, argv);
+    pp_release(&pp);
+    if (fflush(stdout) != 0)
+        rc = 1;
+    return rc;
+}

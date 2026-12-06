@@ -3636,3 +3636,67 @@ one and mark the old one `Superseded by D-NNN`.
   check jobs printed `console-image-test: PASS (4 cases)`, and the root job printed
   `run-qemu-test: SKIP: accel kvm-no-access: root can read and write every device
   (running as root)` and `check: PASS`.
+
+## D-095 — slopcc: the original Slopinux C compiler (Stage 8 #14)
+
+*Numbers D-088 to D-094 are allocated to parallel branches; this entry is D-095 on
+purpose and is not renumbered.*
+
+- **Date:** 2026-12-06 · **Status:** the seven owner decisions below are
+  **owner-approved** (answered by the owner on 2026-12-06). The engineering design is
+  the agent's (within those decisions). The measurable criteria drafted from them
+  (ROADMAP.md Stage 8 criterion 12 and sub-items 14a–14m) are **proposed and await
+  the owner's confirmation**.
+- **Problem:** D-064 put an original compiler into Stage 8 and left its scope and
+  criteria to the owners. ROADMAP criterion 12 requires them before the work starts.
+- **Owner decisions (2026-12-06):**
+  1. Language: a C subset large enough for Slopinux's own C code (not a new language).
+  2. Done for Stage 8 when it builds sloplibc, slopbox and slopsh, the results pass
+     their existing test suites, and it builds itself (self-hosting).
+  3. Written in C, so that it can compile itself.
+  4. Parts: preprocessor, compiler, assembler and static linker, all original.
+  5. Basic optimisation is required (not none).
+  6. Delivered as a SPAM package (a build dependency that recipes declare), not part
+     of the base image.
+  7. It starts now, in parallel with the remaining SPAM work.
+- **Engineering design (agent, 2026-12-06; docs/SLOPCC.md §3):**
+  - Component and command `slopcc` in `slopcc/` (the docs had no name; the name is an
+    open question to the owner). One binary with driver options (`-E`, `-S`, `-c`,
+    linking).
+  - Pipeline: preprocessor → recursive-descent parser building a typed syntax tree →
+    semantic analysis → per-function three-address IR on virtual registers in basic
+    blocks → optimiser → x86-64 back end with linear-scan register allocation → AT&T
+    assembly text → original assembler (ELF64 relocatable objects) → original static
+    linker and archiver (static `ET_EXEC`, the Makefile's link model). Assembly text
+    in between lets each stage be tested against the GNU tools on identical input and
+    matches the syntax of sloplibc's two `.S` files.
+  - The compiler's own code is plain C17 without GCC extensions, VLAs, bit-fields or
+    floating point (SLOPCC.md §3), so self-hosting does not depend on the extensions
+    question.
+  - Preprocessor (14a): macro replacement with hide sets on token streams (C17
+    6.10.3.4), one capped arena (256 MiB) per translation unit, explicit limits that
+    end in a fatal `FILE:LINE` diagnostic (SLOPCC.md §4), no output at all after an
+    error. Trigraphs are replaced (C17 still requires it, as `gcc -std=c17` does).
+    `#pragma once` is refused rather than ignored (the sources do not use it).
+    `__DATE__`/`__TIME__` are fixed values for reproducible output (C17 6.10.8.1
+    allows it). The predefined target macros are exactly those Slopinux's headers use
+    plus the target identity, with GCC's values; `__GNUC__` is not defined. Include
+    files that are not regular files are refused, so a FIFO or device cannot hang it.
+    A file fully wrapped in one `#ifndef` guard is not re-read while the guard is
+    defined.
+- **Why:** a staged plan with one acceptance test per pull request keeps a large
+  project reviewable and every step testable against GCC, which is a permitted
+  build-time tool (DEPENDENCIES.md). Hide sets give the C17 no-recursion rule in a
+  form that is easy to test against the standard's own examples.
+- **Open questions to the owner (with the agent's recommendation):** what "basic
+  optimisation" must include and how it is measured; whether C code beyond the three
+  named components (slopinit, slopcrypto, slopuser, slopnet, sloplog, the test
+  programs) is in scope; whether the GCC constructs in the sources (`__attribute__`,
+  about 20 `__builtin_*` functions, one `__int128`, two `__asm__`) are supported by
+  slopcc or replaced in the sources; how sloplibc's two `.S` files are handled; the
+  component and command names; whether the UBSan trap builds are excluded from
+  "passing the existing suites". The 14a pull request and STATUS.md list the options.
+- **Consequences:** sloplibc stays as it is until the owner answers the extensions
+  question. `make check` gains `slopcc-test`, `slopcc-diff` and `slopcc-fuzz`;
+  `repro-check` and `make analyze` cover slopcc. The 14a differential test uses the
+  build compiler (`$(CC) -E`) as the reference.
