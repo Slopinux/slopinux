@@ -14,7 +14,9 @@ is a ready example for `/root/.slopsh.conf`. 2026-12-06: `make slopsh-test` PASS
 49 checks (report `slopsh-console-20261206T012047Z-161841.txt`), `run-test-login`
 PASS 35 checks and `run-test-slopinit` PASS after the change. `build/bin/slopsh` is byte-identical across two clean builds. The full
 `make check` could not run on this host because its `rustc` is 1.100.1 and the
-project pins 1.96.0 (D-065); the CI workflow uses the pinned toolchain.
+project pins 1.96.0 (D-065); CI run
+https://github.com/Slopinux/slopinux/actions/runs/47592728603 (2026-12-06)
+PASS both jobs: `make check` in 7 min 42 s and `make run-tests` in 6 min 26 s.
 
 **Stage 8 (SPAM, D-064):** work item #1 (Rust in the build, D-065) is done:
 `make check` PASS 2026-12-05 (with Clippy on 3 crates, `rust-test-run` 8 cases, the

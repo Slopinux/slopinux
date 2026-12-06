@@ -3098,4 +3098,5 @@ one and mark the old one `Superseded by D-NNN`.
   `build/bin/slopsh`. `make analyze` PASS (187 C sources), `run-test-slopsh` PASS 49
   checks, `run-test-login` PASS 35 checks and `run-test-slopinit` PASS. The full
   `make check` could not run locally because the host has rustc 1.100.1 and the project
-  pins 1.96.0 (D-065); the CI workflow uses the pinned toolchain.
+  pins 1.96.0 (D-065); CI run 47592728603 (2026-12-06) PASS both jobs: `make check`
+  in 7 min 42 s and `make run-tests` in 6 min 26 s.
