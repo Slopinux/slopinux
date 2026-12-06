@@ -3931,3 +3931,9 @@ one and mark the old one `Superseded by D-NNN`.
 - **Validation:** `rust-version-test` exercises the minimum, newer patch/minor and
   three-digit minor versions, old/malformed/prerelease strings and mismatched
   Clippy. See STATUS.md for this session's full host check result.
+
+- **Integration with current main:** Clippy 1.99 rejected constant
+  `chunks_exact(2)` calls in SPAM's hex decoder and gzip fixture decoder. Use
+  `as_chunks::<2>().0.iter()` in both, preserving the existing validation and
+  decoding behavior rather than suppressing the warnings. The ordinary Clippy
+  targets failed before these edits and pass after them (12 crates).
