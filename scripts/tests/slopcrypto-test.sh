@@ -36,6 +36,9 @@ for bin in "$BUILD/bin/slopcrypto-test" "$BUILD/bin/slopcrypto-test-ubsan"; do
         if ! grep -qx 'slopcrypto-test: PASS' "$log.run"; then
             fail "$(basename "$bin") did not print the PASS line"
         fi
+        # The informational throughput lines (D-094): shown, never judged.
+        grep '^slopcrypto-test: info:' "$log.run" | sed "s/^slopcrypto-test:/$(basename "$bin"):/" |
+            tee -a "$log"
     else
         status=$?
         fail "$(basename "$bin") exited $status"

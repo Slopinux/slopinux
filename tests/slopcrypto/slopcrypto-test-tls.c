@@ -37,6 +37,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "slopcrypto.h"
 #include "slopcrypto-test.h"
@@ -325,6 +326,38 @@ void aead_errors(const struct aead *aead, unsigned long max_length)
         fail(aead->name, "empty text with another nonce accepted");
 }
 
+/* Informational, never a pass/fail condition (D-094): seal 1 MiB in place once and
+ * print the throughput in MB/s (10^6 bytes per second) on the monotonic clock, so a
+ * run on real x86_64 hardware (CI) shows what the shipped code achieves. A number
+ * from an emulator (QEMU TCG, Rosetta) says nothing about real hardware. */
+static void aead_throughput(const struct aead *aead)
+{
+    static unsigned char buffer[1048576];
+    unsigned char key[32], nonce[12], tag[16];
+    struct timespec start, end;
+    unsigned long ns, tenths;
+
+    pattern(key, sizeof key, 1);
+    pattern(nonce, sizeof nonce, 2);
+    pattern(buffer, sizeof buffer, 3);
+    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0 ||
+        aead->seal(key, nonce, NULL, 0, buffer, sizeof buffer, buffer, tag) != 0 ||
+        clock_gettime(CLOCK_MONOTONIC, &end) != 0) {
+        printf("slopcrypto-test: info: %s throughput not measured\n", aead->name);
+        return;
+    }
+    ns = (unsigned long)(end.tv_sec - start.tv_sec) * 1000000000UL +
+         (unsigned long)end.tv_nsec - (unsigned long)start.tv_nsec;
+    if (ns == 0) {
+        printf("slopcrypto-test: info: %s throughput not measured\n", aead->name);
+        return;
+    }
+    /* Tenths of MB/s: bytes * 10^9 / ns / 10^6 * 10. */
+    tenths = (unsigned long)sizeof buffer * 10000UL / ns;
+    printf("slopcrypto-test: info: %s seal of 1 MiB in %lu us: %lu.%lu MB/s\n",
+           aead->name, ns / 1000UL, tenths / 10UL, tenths % 10UL);
+}
+
 void test_tls_primitives(void)
 {
     test_sha384();
@@ -336,4 +369,6 @@ void test_tls_primitives(void)
     test_aes128_gcm();
     test_x25519();
     test_cross_checks();
+    aead_throughput(&aes128_gcm);
+    aead_throughput(&chacha20_poly1305);
 }
