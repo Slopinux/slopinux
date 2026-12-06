@@ -5,13 +5,20 @@
 //!   result twice, and an accepted value re-writes to text that parses back equal.
 //! - `state`: COUNT serialised trusted states (edited and mutated) with the same
 //!   invariants for `TrustedState::load`.
-//! - `workflow`: COUNT update scenarios built from abstract parameters (root rotation
-//!   variant, floors, clock, per-role version, signer and fault). Real signed files
-//!   are generated from the parameters; an oracle written over the parameters alone
-//!   (not over bytes) predicts the exact result, including progress after a root
-//!   rotation, and must agree with `repo_trust::update`.
+//! - `workflow`: COUNT scenarios, each a hash bootstrap and one to three updates over
+//!   a generated root chain (up to four roots; keys added, removed and re-thresholded;
+//!   thresholds above 1; duplicate, corrupt, unknown and missing signers; expired and
+//!   future-issued roots) and three releases (equal and lower versions, reused files,
+//!   per-file faults), with failures after each step, replays of older releases,
+//!   reloads of the persisted state and update times at every expiry and clock
+//!   boundary. An oracle written from TUF's numbered client steps over the parameters
+//!   alone predicts every result and the exact persisted state after each call.
+//! - `select`: COUNT repository selections against an oracle of the owner's rules
+//!   (first repository listing the name for the architecture, unavailable
+//!   repositories, skipped entries).
 //! - `mutations`: one bit flipped in every byte of every role file of a repository
-//!   in which every signature is needed; no mutation may verify.
+//!   in which every signature is needed, and every byte of snapshot and targets again
+//!   with the listings above re-signed; no mutation may verify.
 use super::repo_fixture::{self as fx, Keys, Repo, DAY, NAME, NOW, T0};
 use super::{hex, mutate, Rng};
 use alloc::{
@@ -194,23 +201,30 @@ pub(super) fn parsers(rng: &mut Rng, count: u64, accepted: &mut [usize; 4]) -> R
 // ------------------------------------------------------------------ trusted state
 
 pub(super) fn state(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
-    let world = World::new();
-    let keys = &world.keys;
-    let mut repo = world.files.clone();
-    let release = fx::Release {
-        signers: [vec![3], vec![4], vec![5]],
-        ..fx::Release::new(1, Vec::new())
-    };
-    release.publish(&mut repo);
+    let keys = Keys::new();
+    let (mut repo, release) = fx::standard(&keys);
+    let v1 = repo.clone();
     let root_only = repo_trust::bootstrap(NAME, &fx::anchor(&repo, 1), &mut repo, NOW).map_err(|e| format!("state fixture {:?}", e))?;
     let full = fx::updated(&root_only, &mut repo, NOW).map_err(|e| format!("state fixture {:?}", e))?;
-    let bases = [root_only.to_bytes(), full.to_bytes()];
+    // Partial progress: timestamp and snapshot of release 2 accepted, targets missing.
+    let mut r2 = release.clone();
+    r2.timestamp = 2;
+    r2.snapshot = 2;
+    r2.targets = 2;
+    let mut partial_repo = v1;
+    r2.publish(&mut partial_repo);
+    partial_repo.files.remove(&repository::targets_path(2));
+    let partial = repo_trust::update(&full, &mut partial_repo, NOW).state;
+    if partial.floor(Role::Snapshot).version != 2 || partial.floor(Role::Targets).version != 1 {
+        return Err("state fixture: no partial progress".to_string());
+    }
+    let bases = [root_only.to_bytes(), full.to_bytes(), partial.to_bytes()];
     for i in 0..count {
-        let base = &bases[usize::from(i % 4 == 0)];
+        let base = &bases[(i % 3) as usize];
         let bytes = match rng.below(3) {
             0 => {
                 let mut value = json::parse(base).unwrap();
-                edit(rng, keys, &mut value, 0);
+                edit(rng, &keys, &mut value, 0);
                 json::to_string(&value).into_bytes()
             }
             1 => {
@@ -254,407 +268,939 @@ pub(super) fn state(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
 }
 
 // ------------------------------------------------------------------ workflow oracle
+//
+// A scenario is a root chain, three releases and a sequence of one to three updates
+// (with bootstrap first), all described by abstract parameters. Real signed files are
+// built from the parameters; the oracle below works on the parameters only. It follows
+// the numbered steps of TUF's client workflow (5.3 root, 5.4 timestamp, 5.5 snapshot,
+// 5.6 targets) plus D-091's additions (repository name, `issued` against the clock,
+// hash bootstrap). Where the specification orders two checks, the oracle requires the
+// first failing one; D-091's additions are not ordered by the specification, so their
+// failure is accepted wherever it is detected before the file is accepted. After every
+// bootstrap and update the persisted state (root version, recovery keys, floors and
+// each stored file) must equal the oracle's model exactly, whatever the result.
 
-/// Root v2 variants a scenario's repository may carry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RootVariant {
-    None,
-    Same,
-    RotateTimestamp,
-    RotateSnapshot,
-    RotateTargets,
-    RotateRoot,
-    MissingOldThreshold,
-    MissingOwnThreshold,
-    WrongVersion,
-    OtherRepository,
-    IssuedInFuture,
-    Expired,
-}
-
-const VARIANTS: [RootVariant; 11] = [
-    RootVariant::Same,
-    RootVariant::RotateTimestamp,
-    RootVariant::RotateSnapshot,
-    RootVariant::RotateTargets,
-    RootVariant::RotateRoot,
-    RootVariant::MissingOldThreshold,
-    RootVariant::MissingOwnThreshold,
-    RootVariant::WrongVersion,
-    RootVariant::OtherRepository,
-    RootVariant::IssuedInFuture,
-    RootVariant::Expired,
-];
-
-/// What a role file of a scenario is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Fault {
-    Ok,
-    Expired,
-    Future,
-    OtherRepository,
-    Missing,
-    Binding,
-    Version,
-}
-
-const FAULTS: [Fault; 6] = [Fault::Expired, Fault::Future, Fault::OtherRepository, Fault::Missing, Fault::Binding, Fault::Version];
-
-#[derive(Clone, Copy, Debug)]
-struct File {
-    version: u64,
-    signer: usize,
-    fault: Fault,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Scenario {
-    floors: [u64; 3],
-    now: u64,
-    root: RootVariant,
-    files: [File; 3],
-}
-
-/// Key numbers of the workflow world: root 0 (rotated to 8), timestamp 3 (to 10),
-/// snapshot 4 (to 11), targets 5 (to 12); 9 is never listed. Thresholds are 1.
-const OLD: [usize; 3] = [3, 4, 5];
-const NEW: [usize; 3] = [10, 11, 12];
+const ROOT_POOL: [usize; 4] = [0, 1, 2, 8];
+const POOLS: [[usize; 3]; 3] = [[3, 10, 13], [4, 11, 14], [5, 12, 15]];
+const UNKNOWN: usize = 9;
+const FAR: u64 = T0 + 30 * DAY;
+const ROOT_ISSUED: u64 = T0 - 10 * DAY;
 const ROLES: [Role; 3] = [Role::Timestamp, Role::Snapshot, Role::Targets];
 
-fn issued(fault: Fault) -> u64 {
-    match fault {
-        Fault::Expired => T0 - DAY,
-        Fault::Future => NOW + CLOCK_SKEW + 1,
-        _ => T0,
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RoleSpec {
+    keys: Vec<usize>,
+    threshold: u64,
 }
 
-fn expires(fault: Fault) -> u64 {
-    if fault == Fault::Expired {
-        NOW
-    } else {
-        T0 + 30 * DAY
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Signer {
+    key: usize,
+    valid: bool,
 }
 
-/// The repository files every scenario shares, and the signed root v2 variants.
-struct World {
-    files: Repo,
-    roots: BTreeMap<u8, Vec<u8>>,
-    cache: BTreeMap<(Role, String, usize), Vec<u8>>,
-    states: BTreeMap<[u64; 3], TrustedState>,
-    keys: Keys,
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Head {
+    version: u64,
+    issued: u64,
+    expires: u64,
+    other: bool,
 }
 
-fn base_root(keys: &Keys, version: u64) -> Root {
-    Root {
-        header: fx::header(version, T0 - 10 * DAY, T0 + 365 * DAY),
-        root: keys.role(&[0], 1),
-        timestamp: keys.role(&[3], 1),
-        snapshot: keys.role(&[4], 1),
-        targets: keys.role(&[5], 1),
-    }
+/// Roles in the order root, timestamp, snapshot, targets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RootSpec {
+    head: Head,
+    roles: [RoleSpec; 4],
+    signers: Vec<Signer>,
 }
 
-impl World {
-    fn new() -> World {
-        let owned = Keys::new();
-        let keys = &owned;
-        let mut files = Repo::default();
-        fx::put_root(&mut files, &base_root(keys, 1), &[0]);
-        let mut roots = BTreeMap::new();
-        for (i, variant) in VARIANTS.iter().enumerate() {
-            let mut root = base_root(keys, 2);
-            let mut signers = vec![0];
-            match variant {
-                RootVariant::RotateTimestamp => root.timestamp = keys.role(&[10], 1),
-                RootVariant::RotateSnapshot => root.snapshot = keys.role(&[11], 1),
-                RootVariant::RotateTargets => root.targets = keys.role(&[12], 1),
-                RootVariant::RotateRoot => {
-                    root.root = keys.role(&[8], 1);
-                    signers = vec![0, 8];
-                }
-                RootVariant::MissingOldThreshold => {
-                    root.root = keys.role(&[8], 1);
-                    signers = vec![8];
-                }
-                RootVariant::MissingOwnThreshold => root.root = keys.role(&[8], 1),
-                RootVariant::WrongVersion => root.header.version = 3,
-                RootVariant::OtherRepository => root.header.repository = "another".to_string(),
-                RootVariant::IssuedInFuture => root.header.issued = NOW + CLOCK_SKEW + DAY,
-                RootVariant::Expired => root.header.expires = NOW,
-                RootVariant::Same | RootVariant::None => {}
-            }
-            roots.insert(i as u8, fx::sign(&root, &signers));
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Listing<T> {
+    version: u64,
+    file: T,
+    binding: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TgSpec {
+    head: Head,
+    signers: Vec<Signer>,
+    packages: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SnSpec {
+    head: Head,
+    signers: Vec<Signer>,
+    targets: Listing<TgSpec>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TsSpec {
+    head: Head,
+    signers: Vec<Signer>,
+    snapshot: Listing<SnSpec>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FileSpec {
+    Root(RootSpec),
+    Ts(TsSpec),
+    Sn(SnSpec),
+    Tg(TgSpec),
+}
+
+#[derive(Clone, Debug)]
+struct Step {
+    roots: usize,
+    served: Option<usize>,
+    missing: Option<Role>,
+    now: u64,
+    reload: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Scenario {
+    chain: Vec<RootSpec>,
+    releases: Vec<TsSpec>,
+    anchor: usize,
+    wrong_hash: bool,
+    forged: bool,
+    boot_roots: usize,
+    boot_now: u64,
+    steps: Vec<Step>,
+}
+
+/// Distinct listed keys with at least one valid signature reach the threshold.
+fn meets(signers: &[Signer], role: &RoleSpec) -> bool {
+    let mut counted: Vec<usize> = Vec::new();
+    for s in signers {
+        if s.valid && role.keys.contains(&s.key) && !counted.contains(&s.key) {
+            counted.push(s.key);
         }
-        World {
-            files,
+    }
+    counted.len() as u64 >= role.threshold
+}
+
+fn pick_keys(rng: &mut Rng, pool: &[usize], n: usize) -> Vec<usize> {
+    let mut keys: Vec<usize> = Vec::new();
+    while keys.len() < n {
+        let k = *rng.pick(pool);
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    keys
+}
+
+fn role_spec(rng: &mut Rng, pool: &[usize]) -> RoleSpec {
+    let n = 1 + rng.below(pool.len().min(3));
+    let threshold = if rng.chance(50) { 1 } else { 1 + rng.below(n) as u64 };
+    RoleSpec {
+        keys: pick_keys(rng, pool, n),
+        threshold,
+    }
+}
+
+/// The next root's version of a role: keys added, removed, threshold changed.
+fn evolve(rng: &mut Rng, prev: &RoleSpec, pool: &[usize]) -> RoleSpec {
+    let mut role = prev.clone();
+    if rng.chance(25) {
+        if let Some(k) = pool.iter().find(|k| !role.keys.contains(k)) {
+            role.keys.push(*k);
+        }
+    }
+    if rng.chance(25) && role.keys.len() > 1 {
+        let at = rng.below(role.keys.len());
+        role.keys.remove(at);
+    }
+    if rng.chance(25) {
+        role.threshold = 1 + rng.below(role.keys.len()) as u64;
+    }
+    role.threshold = role.threshold.min(role.keys.len() as u64);
+    role
+}
+
+/// Exactly enough valid signers for every role in `roles`, then maybe one fault:
+/// a needed signer dropped, dropped and another duplicated, a signature corrupted,
+/// an unknown key added, or an unlisted pool key added.
+fn signers(rng: &mut Rng, roles: &[&RoleSpec], pool: &[usize], fault: usize) -> Vec<Signer> {
+    let mut out: Vec<Signer> = Vec::new();
+    for role in roles {
+        let mut have = out.iter().filter(|s| role.keys.contains(&s.key)).count() as u64;
+        let mut candidates: Vec<usize> = role.keys.iter().copied().filter(|k| !out.iter().any(|s| s.key == *k)).collect();
+        while have < role.threshold && !candidates.is_empty() {
+            let k = candidates.remove(rng.below(candidates.len()));
+            out.push(Signer { key: k, valid: true });
+            have += 1;
+        }
+    }
+    if rng.chance(fault) {
+        match rng.below(5) {
+            0 if !out.is_empty() => {
+                let at = rng.below(out.len());
+                out.remove(at);
+            }
+            1 if !out.is_empty() => {
+                let at = rng.below(out.len());
+                out.remove(at);
+                if let Some(first) = out.first().copied() {
+                    out.push(first);
+                }
+            }
+            2 if !out.is_empty() => {
+                let at = rng.below(out.len());
+                out[at].valid = false;
+            }
+            3 => out.push(Signer { key: UNKNOWN, valid: true }),
+            _ => {
+                let k = *rng.pick(pool);
+                if !out.iter().any(|s| s.key == k) {
+                    out.push(Signer { key: k, valid: true });
+                }
+            }
+        }
+    }
+    if out.len() > 1 && rng.chance(50) {
+        out.swap(0, 1);
+    }
+    out
+}
+
+/// Times around every boundary: `issued` at `now + 300` and one second later,
+/// `expires` one and two seconds after `NOW` (update times are NOW, NOW+1, NOW+2).
+fn head(rng: &mut Rng, version: u64, base_issued: u64, fault: usize) -> Head {
+    let mut head = Head {
+        version,
+        issued: base_issued,
+        expires: FAR,
+        other: false,
+    };
+    if rng.chance(fault) {
+        match rng.below(4) {
+            0 => head.issued = NOW + CLOCK_SKEW + rng.below(3) as u64,
+            1 => head.expires = NOW + 1 + rng.below(2) as u64,
+            2 => head.other = true,
+            _ => head.expires = NOW,
+        }
+    }
+    head
+}
+
+fn update_time(rng: &mut Rng) -> u64 {
+    match rng.below(20) {
+        0 => ROOT_ISSUED - CLOCK_SKEW - 1,
+        1..=9 => NOW,
+        10..=14 => NOW + 1,
+        _ => NOW + 2,
+    }
+}
+
+fn generate(rng: &mut Rng) -> Scenario {
+    let mut chain: Vec<RootSpec> = Vec::new();
+    let count = 1 + rng.below(4);
+    for v in 1..=count {
+        let roles = match chain.last() {
+            None => [
+                role_spec(rng, &ROOT_POOL),
+                role_spec(rng, &POOLS[0]),
+                role_spec(rng, &POOLS[1]),
+                role_spec(rng, &POOLS[2]),
+            ],
+            Some(prev) => [
+                evolve(rng, &prev.roles[0], &ROOT_POOL),
+                evolve(rng, &prev.roles[1], &POOLS[0]),
+                evolve(rng, &prev.roles[2], &POOLS[1]),
+                evolve(rng, &prev.roles[3], &POOLS[2]),
+            ],
+        };
+        let signed_by: Vec<&RoleSpec> = match chain.last() {
+            None => vec![&roles[0]],
+            Some(prev) => vec![&prev.roles[0], &roles[0]],
+        };
+        let signers = signers(rng, &signed_by, &ROOT_POOL, 15);
+        let mut head = head(rng, v as u64, ROOT_ISSUED, 12);
+        if rng.chance(3) {
+            head.version += 1;
+        }
+        chain.push(RootSpec { head, roles, signers });
+    }
+    let last = chain.last().unwrap().clone();
+    let mut releases: Vec<TsSpec> = Vec::new();
+    let mut versions = [0u64; 3];
+    for r in 0..3 {
+        // Mostly the final root's keys; sometimes an earlier root's (rotated away).
+        let root = if rng.chance(75) { last.clone() } else { rng.pick(&chain).clone() };
+        let prev = releases.last().cloned();
+        let variant = rng.below(10);
+        for (i, v) in versions.iter_mut().enumerate() {
+            *v = match variant {
+                0 if r > 0 => v.saturating_sub(1).max(1),
+                1 if r > 0 && i == 0 => *v,
+                _ => *v + 1,
+            };
+        }
+        let targets = match (&prev, variant) {
+            (Some(p), 2 | 3) => p.snapshot.file.targets.clone(),
+            _ => {
+                let head = {
+                    let mut h = head(rng, versions[2], T0, 8);
+                    if rng.chance(3) {
+                        h.version += 3;
+                    }
+                    h
+                };
+                Listing {
+                    version: versions[2],
+                    file: TgSpec {
+                        head,
+                        signers: signers(rng, &[&root.roles[3]], &POOLS[2], 12),
+                        packages: rng.below(2),
+                    },
+                    binding: rng.chance(3),
+                }
+            }
+        };
+        let snapshot = match (&prev, variant) {
+            (Some(p), 3) => p.snapshot.clone(),
+            _ => {
+                let mut h = head(rng, versions[1], T0, 8);
+                if rng.chance(3) {
+                    h.version += 3;
+                }
+                Listing {
+                    version: versions[1],
+                    file: SnSpec {
+                        head: h,
+                        signers: signers(rng, &[&root.roles[2]], &POOLS[1], 12),
+                        targets,
+                    },
+                    binding: rng.chance(3),
+                }
+            }
+        };
+        releases.push(TsSpec {
+            head: head(rng, versions[0], T0, 8),
+            signers: signers(rng, &[&root.roles[1]], &POOLS[0], 12),
+            snapshot,
+        });
+    }
+    let boot_roots = 1 + rng.below(chain.len());
+    let anchor = 1 + rng.below(boot_roots);
+    let mut roots = boot_roots;
+    let mut steps = Vec::new();
+    for _ in 0..1 + rng.below(3) {
+        roots += rng.below(chain.len() - roots + 1);
+        steps.push(Step {
             roots,
-            cache: BTreeMap::new(),
-            states: BTreeMap::new(),
-            keys: owned,
-        }
+            served: if rng.chance(3) { None } else { Some(rng.below(3)) },
+            missing: match rng.below(12) {
+                0 => Some(Role::Snapshot),
+                1 => Some(Role::Targets),
+                _ => None,
+            },
+            now: update_time(rng),
+            reload: rng.chance(50),
+        });
     }
-
-    fn signed<T: Document + PartialEq>(&mut self, doc: &T, signer: usize) -> Vec<u8> {
-        let text = doc.document().unwrap();
-        self.cache
-            .entry((T::ROLE, text, signer))
-            .or_insert_with(|| fx::sign(doc, &[signer]))
-            .clone()
+    Scenario {
+        chain,
+        releases,
+        anchor,
+        wrong_hash: rng.chance(4),
+        forged: rng.chance(4),
+        boot_roots,
+        boot_now: update_time(rng),
+        steps,
     }
+}
 
-    /// A trusted state at root v1 with the given floors (issued T0 when nonzero).
-    fn state(&mut self, floors: [u64; 3]) -> TrustedState {
-        if let Some(state) = self.states.get(&floors) {
-            return state.clone();
-        }
-        let anchor = repo_trust::bootstrap(NAME, &fx::anchor(&self.files, 1), &mut self.files.clone(), NOW).unwrap();
-        let mut value = json::parse(&anchor.to_bytes()).unwrap();
-        if let Json::Object(members) = &mut value {
-            let mut table = BTreeMap::new();
-            for (role, v) in ["timestamp", "snapshot", "targets"].iter().zip(floors) {
-                let mut f = BTreeMap::new();
-                f.insert("version".to_string(), Json::from_u64(v));
-                f.insert("issued".to_string(), Json::from_u64(if v == 0 { 0 } else { T0 }));
-                table.insert(role.to_string(), Json::Object(f));
+/// The oracle's model of the persisted state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Model {
+    root: usize,
+    recovery: [Vec<usize>; 2],
+    floors: [(u64, u64); 3],
+    ts: Option<TsSpec>,
+    sn: Option<SnSpec>,
+    tg: Option<TgSpec>,
+}
+
+/// The repository one step serves: path → file.
+type View = BTreeMap<String, FileSpec>;
+
+fn view(s: &Scenario, roots: usize, forged: Option<&RootSpec>, step: Option<&Step>) -> View {
+    let mut files = View::new();
+    for (i, root) in s.chain.iter().take(roots).enumerate() {
+        files.insert(repository::root_path(i as u64 + 1), FileSpec::Root(root.clone()));
+    }
+    if let Some(f) = forged {
+        files.insert(repository::root_path(s.anchor as u64), FileSpec::Root(f.clone()));
+    }
+    let Some(step) = step else {
+        return files;
+    };
+    let place = |ts: &TsSpec, files: &mut View| {
+        let sn = &ts.snapshot;
+        files.insert(repository::snapshot_path(sn.version), FileSpec::Sn(sn.file.clone()));
+        let tg = &sn.file.targets;
+        files.insert(repository::targets_path(tg.version), FileSpec::Tg(tg.file.clone()));
+    };
+    for ts in &s.releases {
+        place(ts, &mut files);
+    }
+    if let Some(r) = step.served {
+        let ts = &s.releases[r];
+        place(ts, &mut files);
+        files.insert(repository::TIMESTAMP_PATH.to_string(), FileSpec::Ts(ts.clone()));
+        match step.missing {
+            Some(Role::Snapshot) => {
+                files.remove(&repository::snapshot_path(ts.snapshot.version));
             }
-            members.insert("floors".to_string(), Json::Object(table));
+            Some(Role::Targets) => {
+                files.remove(&repository::targets_path(ts.snapshot.file.targets.version));
+            }
+            _ => {}
         }
-        let state = TrustedState::load(json::to_string(&value).as_bytes()).unwrap();
-        self.states.insert(floors, state.clone());
-        state
+    }
+    files
+}
+
+/// A forged replacement of the anchor: same version, one root key, self-signed.
+fn forgery(s: &Scenario) -> RootSpec {
+    let mut root = s.chain[s.anchor - 1].clone();
+    root.roles[0] = RoleSpec {
+        keys: vec![ROOT_POOL[0]],
+        threshold: 1,
+    };
+    root.roles[1] = RoleSpec {
+        keys: vec![UNKNOWN],
+        threshold: 1,
+    };
+    root.signers = vec![Signer { key: ROOT_POOL[0], valid: true }];
+    root
+}
+
+/// Errors allowed for a failed check group: those at the first failing position of
+/// the specification's order, and any failing D-091 addition.
+fn allowed(spec: &[Vec<Option<Error>>], extra: &[Option<Error>]) -> Option<Vec<Error>> {
+    let mut out: Vec<Error> = extra.iter().flatten().copied().collect();
+    if let Some(first) = spec.iter().find(|p| p.iter().any(Option::is_some)) {
+        out.extend(first.iter().flatten().copied());
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn when(cond: bool, e: Error) -> Option<Error> {
+    cond.then_some(e)
+}
+
+fn future(now: u64, issued: u64) -> bool {
+    now + CLOCK_SKEW < issued
+}
+
+/// Bootstrap by hash (D-091): the first root whose bytes have the given hash.
+fn oracle_bootstrap(s: &Scenario, files: &View) -> Result<Model, Vec<Error>> {
+    let genuine = &s.chain[s.anchor - 1];
+    for v in 1..=s.boot_roots {
+        let Some(FileSpec::Root(root)) = files.get(&repository::root_path(v as u64)) else {
+            return Err(vec![Error::Anchor]);
+        };
+        // The hash identifies content, wherever it is served.
+        if s.wrong_hash || root != genuine {
+            continue;
+        }
+        let errors = [
+            when(root.head.version != v as u64, Error::Version(Role::Root)),
+            when(!meets(&root.signers, &root.roles[0]), Error::Signature(Role::Root)),
+            when(root.head.other, Error::RepositoryName),
+            when(future(s.boot_now, root.head.issued), Error::Clock),
+        ];
+        if let Some(e) = allowed(&[], &errors) {
+            return Err(e);
+        }
+        return Ok(Model {
+            root: v,
+            recovery: [root.roles[1].keys.clone(), root.roles[2].keys.clone()],
+            floors: [(0, 0); 3],
+            ts: None,
+            sn: None,
+            tg: None,
+        });
+    }
+    Err(vec![Error::Anchor])
+}
+
+/// One update (TUF 5.3–5.6 with D-091's additions); the model is updated in place
+/// with everything that is persisted, whatever the outcome.
+fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<(), Vec<Error>> {
+    let trusted_time = m.floors.iter().map(|f| f.1).max().unwrap_or(0).max(s.chain[m.root - 1].head.issued);
+    if future(now, trusted_time) {
+        return Err(vec![Error::Clock]);
+    }
+    // 5.3.3–5.3.9: the root chain, each accepted root persisted.
+    let before = m.root;
+    let mut failed = None;
+    loop {
+        let v = m.root + 1;
+        let Some(FileSpec::Root(new)) = files.get(&repository::root_path(v as u64)) else {
+            break;
+        };
+        let trusted = &s.chain[m.root - 1];
+        let spec = [
+            vec![
+                when(!meets(&new.signers, &trusted.roles[0]), Error::RootRotation),
+                when(!meets(&new.signers, &new.roles[0]), Error::Signature(Role::Root)),
+            ],
+            vec![when(new.head.version != v as u64, Error::Version(Role::Root))],
+        ];
+        let extra = [when(new.head.other, Error::Repository(Role::Root)), when(future(now, new.head.issued), Error::Clock)];
+        if let Some(e) = allowed(&spec, &extra) {
+            failed = Some(e);
+            break;
+        }
+        m.root = v;
+    }
+    let root = s.chain[m.root - 1].clone();
+    if m.root != before {
+        // Stored files that no longer meet the new root's thresholds are not trusted.
+        if m.ts.as_ref().is_some_and(|f| !meets(&f.signers, &root.roles[1])) {
+            m.ts = None;
+        }
+        if m.sn.as_ref().is_some_and(|f| !meets(&f.signers, &root.roles[2])) {
+            m.sn = None;
+        }
+        if m.tg.as_ref().is_some_and(|f| !meets(&f.signers, &root.roles[3])) {
+            m.tg = None;
+        }
+    }
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    // 5.3.10: the final root must not be expired.
+    if now >= root.head.expires {
+        return Err(vec![Error::Expired(Role::Root)]);
+    }
+    // 5.3.11: fast-forward recovery when a timestamp or snapshot key was removed.
+    let removed = |old: &[usize], new: &RoleSpec| old.iter().any(|k| !new.keys.contains(k));
+    if removed(&m.recovery[0], &root.roles[1]) || removed(&m.recovery[1], &root.roles[2]) {
+        m.floors = [(0, 0); 3];
+        m.ts = None;
+        m.sn = None;
+        m.tg = None;
+    }
+    m.recovery = [root.roles[1].keys.clone(), root.roles[2].keys.clone()];
+
+    // 5.4 timestamp.
+    let Some(FileSpec::Ts(ts)) = files.get(repository::TIMESTAMP_PATH) else {
+        return Err(vec![Error::Missing(Role::Timestamp)]);
+    };
+    let spec = [
+        vec![when(!meets(&ts.signers, &root.roles[1]), Error::Signature(Role::Timestamp))],
+        vec![when(ts.head.version < m.floors[0].0, Error::Rollback(Role::Timestamp))],
+    ];
+    if let Some(e) = allowed(&spec, &[when(ts.head.other, Error::Repository(Role::Timestamp))]) {
+        return Err(e);
+    }
+    match &m.ts {
+        Some(trusted) if ts.head.version == m.floors[0].0 => {
+            // 5.4.3: an equal version is no change; the trusted file stays.
+            if now >= trusted.head.expires {
+                return Err(vec![Error::Expired(Role::Timestamp)]);
+            }
+        }
+        _ => {
+            let spec = [
+                vec![when(ts.snapshot.version < m.floors[1].0, Error::Rollback(Role::Snapshot))],
+                vec![when(now >= ts.head.expires, Error::Expired(Role::Timestamp))],
+            ];
+            if let Some(e) = allowed(&spec, &[when(future(now, ts.head.issued), Error::Clock)]) {
+                return Err(e);
+            }
+            m.floors[0] = (ts.head.version, m.floors[0].1.max(ts.head.issued));
+            m.ts = Some(ts.clone());
+        }
     }
 
-    /// The signed bytes of one role file of the scenario and the reference listing it.
-    fn file<T: Document + PartialEq>(&mut self, doc: T, f: &File) -> (Vec<u8>, MetaRef) {
-        let bytes = self.signed(&doc, f.signer);
-        let mut listing = MetaRef::describe(f.version, &bytes);
-        if f.fault == Fault::Binding {
-            listing.sha256[0] ^= 1;
+    // 5.5 snapshot, listed by the trusted timestamp.
+    let listed = m.ts.as_ref().map(|t| t.snapshot.clone()).unwrap();
+    let matches = |stored: &SnSpec| *stored == listed.file && !listed.binding && stored.head.version == listed.version;
+    match &m.sn {
+        Some(stored) if matches(stored) => {
+            if now >= stored.head.expires {
+                return Err(vec![Error::Expired(Role::Snapshot)]);
+            }
         }
-        (bytes, listing)
+        _ => {
+            let Some(FileSpec::Sn(sn)) = files.get(&repository::snapshot_path(listed.version)) else {
+                return Err(vec![Error::Missing(Role::Snapshot)]);
+            };
+            let spec = [
+                vec![when(*sn != listed.file || listed.binding, Error::Binding(Role::Snapshot))],
+                vec![when(!meets(&sn.signers, &root.roles[2]), Error::Signature(Role::Snapshot))],
+                vec![when(sn.head.version != listed.version, Error::Version(Role::Snapshot))],
+                vec![
+                    when(sn.head.version < m.floors[1].0, Error::Rollback(Role::Snapshot)),
+                    when(sn.targets.version < m.floors[2].0, Error::Rollback(Role::Targets)),
+                ],
+                vec![when(now >= sn.head.expires, Error::Expired(Role::Snapshot))],
+            ];
+            let extra = [when(sn.head.other, Error::Repository(Role::Snapshot)), when(future(now, sn.head.issued), Error::Clock)];
+            if let Some(e) = allowed(&spec, &extra) {
+                return Err(e);
+            }
+            m.floors[1] = (sn.head.version, m.floors[1].1.max(sn.head.issued));
+            m.sn = Some(sn.clone());
+        }
     }
 
-    fn header(&self, f: &File) -> spam::repo_metadata::Header {
-        let mut header = fx::header(if f.fault == Fault::Version { f.version + 3 } else { f.version }, issued(f.fault), expires(f.fault));
-        if f.fault == Fault::OtherRepository {
+    // 5.6 targets, listed by the trusted snapshot.
+    let listed = m.sn.as_ref().map(|t| t.targets.clone()).unwrap();
+    let matches = |stored: &TgSpec| *stored == listed.file && !listed.binding && stored.head.version == listed.version;
+    match &m.tg {
+        Some(stored) if matches(stored) => {
+            if now >= stored.head.expires {
+                return Err(vec![Error::Expired(Role::Targets)]);
+            }
+        }
+        _ => {
+            let Some(FileSpec::Tg(tg)) = files.get(&repository::targets_path(listed.version)) else {
+                return Err(vec![Error::Missing(Role::Targets)]);
+            };
+            let spec = [
+                vec![when(*tg != listed.file || listed.binding, Error::Binding(Role::Targets))],
+                vec![when(!meets(&tg.signers, &root.roles[3]), Error::Signature(Role::Targets))],
+                vec![when(tg.head.version != listed.version, Error::Version(Role::Targets))],
+                vec![when(tg.head.version < m.floors[2].0, Error::Rollback(Role::Targets))],
+                vec![when(now >= tg.head.expires, Error::Expired(Role::Targets))],
+            ];
+            let extra = [when(tg.head.other, Error::Repository(Role::Targets)), when(future(now, tg.head.issued), Error::Clock)];
+            if let Some(e) = allowed(&spec, &extra) {
+                return Err(e);
+            }
+            m.floors[2] = (tg.head.version, m.floors[2].1.max(tg.head.issued));
+            m.tg = Some(tg.clone());
+        }
+    }
+    Ok(())
+}
+
+/// Builds the real signed files of the parameters (cached within one scenario).
+struct Builder {
+    keys: Keys,
+    packages: Vec<Target>,
+    signatures: BTreeMap<(Role, String, usize), repo_sign::Signature>,
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+impl Builder {
+    fn header(h: &Head) -> spam::repo_metadata::Header {
+        let mut header = fx::header(h.version, h.issued, h.expires);
+        if h.other {
             header.repository = "another".to_string();
         }
         header
     }
 
-    fn repository(&mut self, s: &Scenario, packages: &[Target]) -> Repo {
-        let mut repo = self.files.clone();
-        if s.root != RootVariant::None {
-            let i = VARIANTS.iter().position(|v| *v == s.root).unwrap() as u8;
-            repo.files.insert(repository::root_path(2), self.roots[&i].clone());
-        }
-        let [ts, sn, tg] = s.files;
-        let targets = Targets {
-            header: self.header(&tg),
-            packages: packages.to_vec(),
-            unread: Vec::new(),
+    fn role(&self, r: &RoleSpec) -> spam::repo_metadata::RoleKeys {
+        self.keys.role(&r.keys, r.threshold)
+    }
+
+    fn envelope<T: Document + PartialEq>(&mut self, doc: &T, signers: &[Signer]) -> Vec<u8> {
+        let document = doc.document().unwrap();
+        let mut envelope = Envelope {
+            document: document.clone(),
+            signatures: Vec::new(),
         };
-        let (targets, targets_ref) = self.file(targets, &tg);
-        let snapshot = Snapshot {
-            header: self.header(&sn),
-            targets: targets_ref,
-        };
-        let (snapshot, snapshot_ref) = self.file(snapshot, &sn);
-        let timestamp = Timestamp {
-            header: self.header(&ts),
-            snapshot: snapshot_ref,
-        };
-        let (timestamp, _) = self.file(timestamp, &ts);
-        for (f, path, bytes) in [
-            (tg, repository::targets_path(tg.version), targets),
-            (sn, repository::snapshot_path(sn.version), snapshot),
-            (ts, repository::TIMESTAMP_PATH.to_string(), timestamp),
-        ] {
-            if f.fault != Fault::Missing {
-                repo.files.insert(path, bytes);
+        for s in signers {
+            let mut signature = self
+                .signatures
+                .entry((T::ROLE, document.clone(), s.key))
+                .or_insert_with(|| Envelope::parse(&fx::sign(doc, &[s.key]), T::ROLE).unwrap().signatures[0].clone())
+                .clone();
+            if !s.valid {
+                signature.sig[7] ^= 0x10;
             }
+            envelope.signatures.push(signature);
+        }
+        envelope.to_bytes()
+    }
+
+    fn bytes(&mut self, file: &FileSpec) -> Vec<u8> {
+        let key = format!("{:?}", file);
+        if let Some(bytes) = self.files.get(&key) {
+            return bytes.clone();
+        }
+        let bytes = match file {
+            FileSpec::Root(r) => {
+                let doc = Root {
+                    header: Self::header(&r.head),
+                    root: self.role(&r.roles[0]),
+                    timestamp: self.role(&r.roles[1]),
+                    snapshot: self.role(&r.roles[2]),
+                    targets: self.role(&r.roles[3]),
+                };
+                self.envelope(&doc, &r.signers)
+            }
+            FileSpec::Tg(t) => {
+                let doc = Targets {
+                    header: Self::header(&t.head),
+                    packages: self.packages[..1 + t.packages].to_vec(),
+                    unread: Vec::new(),
+                };
+                self.envelope(&doc, &t.signers)
+            }
+            FileSpec::Sn(sn) => {
+                let doc = Snapshot {
+                    header: Self::header(&sn.head),
+                    targets: self.listing(&FileSpec::Tg(sn.targets.file.clone()), sn.targets.version, sn.targets.binding),
+                };
+                self.envelope(&doc, &sn.signers)
+            }
+            FileSpec::Ts(ts) => {
+                let doc = Timestamp {
+                    header: Self::header(&ts.head),
+                    snapshot: self.listing(&FileSpec::Sn(ts.snapshot.file.clone()), ts.snapshot.version, ts.snapshot.binding),
+                };
+                self.envelope(&doc, &ts.signers)
+            }
+        };
+        self.files.insert(key, bytes.clone());
+        bytes
+    }
+
+    fn listing(&mut self, file: &FileSpec, version: u64, binding: bool) -> MetaRef {
+        let bytes = self.bytes(file);
+        let mut listing = MetaRef::describe(version, &bytes);
+        if binding {
+            listing.sha256[0] ^= 1;
+        }
+        listing
+    }
+
+    fn repo(&mut self, files: &View) -> Repo {
+        let mut repo = Repo::default();
+        for (path, file) in files {
+            let bytes = self.bytes(file);
+            repo.files.insert(path.clone(), bytes);
         }
         repo
     }
 }
 
-fn generate(rng: &mut Rng) -> Scenario {
-    let root = if rng.chance(70) { RootVariant::None } else { *rng.pick(&VARIANTS) };
-    let rotated = [
-        root == RootVariant::RotateTimestamp,
-        root == RootVariant::RotateSnapshot,
-        root == RootVariant::RotateTargets,
-    ];
-    let mut files = [File { version: 1, signer: 0, fault: Fault::Ok }; 3];
-    for (i, f) in files.iter_mut().enumerate() {
-        f.version = 1 + rng.below(3) as u64;
-        f.signer = if rotated[i] { NEW[i] } else { OLD[i] };
-    }
-    // Zero, one or two roles depart from a valid default (wrong signer or a fault),
-    // so most signed files repeat and come from the cache.
-    let changes = match rng.below(10) {
-        0..=2 => 0,
-        3..=8 => 1,
-        _ => 2,
+/// Root version, recovery keys (hex), floors and the stored files' bytes.
+type Persisted = (u64, [Vec<String>; 2], [(u64, u64); 3], [Option<Vec<u8>>; 3]);
+
+/// The persisted state as the model describes it.
+fn persisted(b: &mut Builder, m: &Model) -> Persisted {
+    (
+        m.root as u64,
+        [m.recovery[0].iter().map(|k| hex(&b.keys.key(*k))).collect(), m.recovery[1].iter().map(|k| hex(&b.keys.key(*k))).collect()],
+        m.floors,
+        [
+            m.ts.clone().map(|f| b.bytes(&FileSpec::Ts(f))),
+            m.sn.clone().map(|f| b.bytes(&FileSpec::Sn(f))),
+            m.tg.clone().map(|f| b.bytes(&FileSpec::Tg(f))),
+        ],
+    )
+}
+
+/// The persisted state as `to_bytes` writes it.
+fn observed_state(state: &TrustedState) -> Persisted {
+    let value = json::parse(&state.to_bytes()).unwrap();
+    let keys = |role: &str| -> Vec<String> {
+        value
+            .get("recovery")
+            .and_then(|r| r.get(role))
+            .and_then(Json::as_array)
+            .map(|a| a.iter().filter_map(Json::as_str).map(ToString::to_string).collect())
+            .unwrap_or_default()
     };
-    for _ in 0..changes {
-        let i = rng.below(3);
-        if rng.chance(35) {
-            files[i].signer = if rng.chance(70) {
-                if rotated[i] { OLD[i] } else { NEW[i] }
-            } else {
-                9
-            };
+    let file = |role: &str| value.get("files").and_then(|f| f.get(role)).and_then(Json::as_str).map(|t| t.as_bytes().to_vec());
+    (
+        state.root().header.version,
+        [keys("timestamp"), keys("snapshot")],
+        ROLES.map(|r| (state.floor(r).version, state.floor(r).issued)),
+        [file("timestamp"), file("snapshot"), file("targets")],
+    )
+}
+
+pub(super) fn workflow(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    let keys = Keys::new();
+    let mut scratch = Repo::default();
+    let packages = fx::packages(&keys, &mut scratch);
+    let mut b = Builder {
+        keys,
+        packages,
+        signatures: BTreeMap::new(),
+        files: BTreeMap::new(),
+    };
+    for i in 0..count {
+        // Per-scenario caches: sloplibc's first-fit allocator slows down as a heap
+        // with many live blocks grows, so nothing is kept across scenarios.
+        b.signatures.clear();
+        b.files.clear();
+        let s = generate(rng);
+        let forged = s.forged.then(|| forgery(&s));
+        let boot_view = view(&s, s.boot_roots, forged.as_ref(), None);
+        let mut repo = b.repo(&boot_view);
+        let hash = if s.wrong_hash {
+            [7u8; 32]
         } else {
-            files[i].fault = *rng.pick(&FAULTS);
-        }
-    }
-    // The timestamp is never bound by a listing, so Binding/Version do not apply.
-    if matches!(files[0].fault, Fault::Binding | Fault::Version) {
-        files[0].fault = Fault::Ok;
-    }
-    Scenario {
-        floors: [rng.below(4) as u64, rng.below(4) as u64, rng.below(4) as u64],
-        now: if rng.chance(10) { T0 - CLOCK_SKEW - 1 } else { NOW },
-        root,
-        files,
-    }
-}
-
-/// The expected outcome: floors (version, issued) after success, or the error and
-/// whether the failure carries progress (and that progress's floors).
-#[derive(Debug, PartialEq, Eq)]
-enum Outcome {
-    Accepted([(u64, u64); 3]),
-    Refused(Error, Option<[(u64, u64); 3]>),
-}
-
-/// Predicts `update` from the parameters alone, following D-091's workflow rules.
-fn oracle(s: &Scenario) -> Outcome {
-    let mut floors: [(u64, u64); 3] = s.floors.map(|v| (v, if v == 0 { 0 } else { T0 }));
-    let clock_ok = |issued: u64| s.now + CLOCK_SKEW >= issued;
-    let trusted_time = floors.iter().map(|f| f.1).max().unwrap_or(0).max(T0 - 10 * DAY);
-    if !clock_ok(trusted_time) {
-        return Outcome::Refused(Error::Clock, None);
-    }
-    let mut keys = OLD;
-    let mut progressed = false;
-    let mut root_expires = T0 + 365 * DAY;
-    match s.root {
-        RootVariant::None => {}
-        RootVariant::MissingOldThreshold => return Outcome::Refused(Error::RootRotation, None),
-        RootVariant::MissingOwnThreshold => return Outcome::Refused(Error::Signature(Role::Root), None),
-        RootVariant::WrongVersion => return Outcome::Refused(Error::Version(Role::Root), None),
-        RootVariant::OtherRepository => return Outcome::Refused(Error::Repository(Role::Root), None),
-        RootVariant::IssuedInFuture => {
-            if !clock_ok(NOW + CLOCK_SKEW + DAY) {
-                return Outcome::Refused(Error::Clock, None);
+            let genuine = b.bytes(&FileSpec::Root(s.chain[s.anchor - 1].clone()));
+            spam::package::sha256(&genuine)
+        };
+        let expected = oracle_bootstrap(&s, &boot_view);
+        let got = repo_trust::bootstrap(NAME, &hash, &mut repo, s.boot_now);
+        let (mut state, mut model) = match (got, expected) {
+            (Ok(state), Ok(model)) => (state, model),
+            (Err(e), Err(allowed)) if allowed.contains(&e) => continue,
+            (got, expected) => {
+                return Err(format!("workflow {} bootstrap: {:?}: expected {:?}, got {:?}", i, s, expected, got.map(|_| ())));
             }
-            progressed = true;
+        };
+        if observed_state(&state) != persisted(&mut b, &model) {
+            return Err(format!("workflow {} bootstrap state differs: {:?}", i, s));
         }
-        variant => {
-            progressed = true;
-            if variant == RootVariant::Expired {
-                root_expires = NOW;
-            }
-            let rotated = match variant {
-                RootVariant::RotateTimestamp => Some(0),
-                RootVariant::RotateSnapshot => Some(1),
-                RootVariant::RotateTargets => Some(2),
-                _ => None,
+        for (n, step) in s.steps.iter().enumerate() {
+            let files = view(&s, step.roots, None, Some(step));
+            let mut repo = b.repo(&files);
+            let update = repo_trust::update(&state, &mut repo, step.now);
+            let expected = oracle_update(&s, &mut model, &files, step.now);
+            let agree = match (&update.result, &expected) {
+                (Ok(()), Ok(())) => true,
+                (Err(e), Err(allowed)) => allowed.contains(e),
+                _ => false,
             };
-            if let Some(i) = rotated {
-                keys[i] = NEW[i];
-                if i < 2 {
-                    floors = [(0, 0); 3];
+            if !agree {
+                return Err(format!("workflow {} step {}: {:?}: expected {:?}, got {:?}", i, n, s, expected, update.result));
+            }
+            let want = persisted(&mut b, &model);
+            if observed_state(&update.state) != want {
+                return Err(format!(
+                    "workflow {} step {}: {:?}: persisted state differs: expected {:?}, got {:?}",
+                    i,
+                    n,
+                    s,
+                    model,
+                    observed_state(&update.state)
+                ));
+            }
+            state = update.state;
+            if update.result.is_ok() {
+                *accepted += 1;
+                if state.current().is_none() || state.targets(step.now).is_err() {
+                    return Err(format!("workflow {} step {}: accepted state is incomplete: {:?}", i, n, s));
+                }
+            }
+            if step.reload {
+                let reloaded = TrustedState::load(&state.to_bytes());
+                if reloaded.as_ref() != Ok(&state) {
+                    return Err(format!("workflow {} step {}: persisted state does not reload: {:?}", i, n, s));
                 }
             }
         }
     }
-    let refuse = |e: Error, floors: [(u64, u64); 3]| Outcome::Refused(e, progressed.then_some(floors));
-    if s.now >= root_expires {
-        return refuse(Error::Expired(Role::Root), floors);
-    }
-    let [ts, sn, tg] = s.files;
-    // Timestamp.
-    if ts.fault == Fault::Missing {
-        return refuse(Error::Missing(Role::Timestamp), floors);
-    }
-    if ts.signer != keys[0] {
-        return refuse(Error::Signature(Role::Timestamp), floors);
-    }
-    if ts.fault == Fault::OtherRepository {
-        return refuse(Error::Repository(Role::Timestamp), floors);
-    }
-    if ts.version < floors[0].0 {
-        return refuse(Error::Rollback(Role::Timestamp), floors);
-    }
-    if sn.version < floors[1].0 {
-        return refuse(Error::Rollback(Role::Snapshot), floors);
-    }
-    if !clock_ok(issued(ts.fault)) {
-        return refuse(Error::Clock, floors);
-    }
-    if s.now >= expires(ts.fault) {
-        return refuse(Error::Expired(Role::Timestamp), floors);
-    }
-    // Snapshot, then targets: the same order of checks.
-    for (i, f) in [(1, sn), (2, tg)] {
-        let role = ROLES[i];
-        let checks = [
-            (f.fault == Fault::Missing, Error::Missing(role)),
-            (f.fault == Fault::Binding, Error::Binding(role)),
-            (f.signer != keys[i], Error::Signature(role)),
-            (f.fault == Fault::OtherRepository, Error::Repository(role)),
-            (f.fault == Fault::Version, Error::Version(role)),
-            (i == 1 && tg.version < floors[2].0, Error::Rollback(Role::Targets)),
-            (!clock_ok(issued(f.fault)), Error::Clock),
-            (s.now >= expires(f.fault), Error::Expired(role)),
-        ];
-        if let Some((_, e)) = checks.iter().find(|(failed, _)| *failed) {
-            return refuse(*e, floors);
+    Ok(())
+}
+
+// ------------------------------------------------------------------ selection
+
+const SELECT_NAMES: [&str; 4] = ["alpha", "beta", "gamma", "delta"];
+const SELECT_ARCHES: [&str; 3] = ["x86_64", "aarch64", "any"];
+
+/// Random targets: per name up to two versions, each with a nonempty set of
+/// architectures; sometimes a skipped `recipe` entry naming one of the names.
+fn select_targets(rng: &mut Rng, base: &Target) -> Targets {
+    let mut packages = Vec::new();
+    for name in &SELECT_NAMES[..3] {
+        for version in ["1.0.0", "2.0.0"] {
+            if rng.chance(35) {
+                let mut t = base.clone();
+                t.name = name.to_string();
+                t.version = version.to_string();
+                t.architecture = SELECT_ARCHES.iter().filter(|_| rng.chance(50)).map(|a| a.to_string()).collect();
+                if t.architecture.is_empty() {
+                    t.architecture.push(rng.pick(&SELECT_ARCHES).to_string());
+                }
+                packages.push(t);
+            }
         }
     }
-    for (i, f) in s.files.iter().enumerate() {
-        floors[i] = (f.version, floors[i].1.max(issued(f.fault)));
+    if packages.len() > 1 && rng.chance(50) {
+        packages.swap(0, 1);
     }
-    Outcome::Accepted(floors)
+    let targets = Targets {
+        header: fx::header(1, T0, FAR),
+        packages,
+        unread: Vec::new(),
+    };
+    if !rng.chance(20) {
+        return targets;
+    }
+    let mut value = json::parse(targets.document().unwrap().as_bytes()).unwrap();
+    if let Json::Object(members) = &mut value {
+        if let Some(Json::Array(items)) = members.get_mut("packages") {
+            let name = *rng.pick(&SELECT_NAMES);
+            items.push(json::parse(format!("{{\"kind\":\"recipe\",\"name\":\"{}\"}}", name).as_bytes()).unwrap());
+        }
+    }
+    Targets::parse(&json::to_string(&value)).unwrap()
 }
 
-fn observed(old: &TrustedState, update: &repo_trust::Update) -> Outcome {
-    let floors = |s: &TrustedState| ROLES.map(|r| (s.floor(r).version, s.floor(r).issued));
-    match update.result {
-        Ok(()) => Outcome::Accepted(floors(&update.state)),
-        Err(e) => Outcome::Refused(e, (update.state != *old).then(|| floors(&update.state))),
+/// The owner's selection rules (D-091), written from their text.
+fn oracle_select<'a>(sources: &[repository::Source<'a>], name: &str, arch: &str) -> repository::Selection<'a> {
+    use repository::{Selection, Source};
+    let usable = |t: &Target| t.name == name && t.architecture.iter().any(|a| a == arch || a == "any");
+    let recipe = |t: &Targets| t.unread.iter().any(|u| u.name.as_deref() == Some(name));
+    for (i, source) in sources.iter().enumerate() {
+        match source {
+            Source::Verified(t) => {
+                let mut found: Vec<&Target> = t.packages.iter().filter(|p| usable(p)).collect();
+                if !found.is_empty() {
+                    // Newest first; the generator gives each version one entry.
+                    found.sort_by(|a, b| b.version.cmp(&a.version));
+                    return Selection::Found(i, found);
+                }
+                if recipe(t) {
+                    return Selection::Unsupported(i);
+                }
+            }
+            Source::Unavailable { reason, last } => match last {
+                None => return Selection::Unavailable(i, *reason),
+                Some(t) if t.packages.iter().any(&usable) || recipe(t) => return Selection::Unavailable(i, *reason),
+                Some(_) => {}
+            },
+        }
     }
+    Selection::Absent
 }
 
-pub(super) fn workflow(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
-    let mut world = World::new();
-    let packages = fx::packages(&world.keys, &mut world.files);
+pub(super) fn select(rng: &mut Rng, count: u64, found: &mut usize) -> Result<(), String> {
+    use repository::{Selection, Source};
+    let keys = Keys::new();
+    let mut scratch = Repo::default();
+    let base = fx::packages(&keys, &mut scratch).remove(0);
     for i in 0..count {
-        let scenario = generate(rng);
-        let state = world.state(scenario.floors);
-        let mut repo = world.repository(&scenario, &packages);
-        let update = repo_trust::update(&state, &mut repo, scenario.now);
-        let expected = oracle(&scenario);
-        let got = observed(&state, &update);
-        let result = update.result.map(|()| update.state.clone());
-        if got != expected {
-            return Err(format!("workflow {}: {:?}: expected {:?}, got {:?}", i, scenario, expected, got));
+        let all: Vec<Targets> = (0..4).map(|_| select_targets(rng, &base)).collect();
+        let n = 1 + rng.below(4);
+        let sources: Vec<Source> = (0..n)
+            .map(|j| match rng.below(6) {
+                0 => Source::Unavailable { reason: Error::Missing(Role::Targets), last: None },
+                1 => Source::Unavailable { reason: Error::Expired(Role::Timestamp), last: Some(&all[j]) },
+                _ => Source::Verified(&all[j]),
+            })
+            .collect();
+        let name = *rng.pick(&SELECT_NAMES);
+        let arch = *rng.pick(&SELECT_ARCHES[..2]);
+        let got = repository::select(&sources, name, arch);
+        let want = oracle_select(&sources, name, arch);
+        if got != want {
+            return Err(format!("select {}: {} for {}: {:?}: expected {:?}, got {:?}", i, name, arch, sources, want, got));
         }
-        if let Ok(new) = &result {
-            *accepted += 1;
-            let root_version = new.root().header.version;
-            let want = if scenario.root == RootVariant::None { 1 } else { 2 };
-            if root_version != want || new.targets(scenario.now).map(|t| t.packages.len()) != Ok(packages.len()) {
-                return Err(format!("workflow {}: accepted state is incomplete: {:?}", i, scenario));
-            }
-            if i % 64 == 0 && TrustedState::load(&new.to_bytes()).as_ref() != Ok(new) {
-                return Err(format!("workflow {}: accepted state does not reload: {:?}", i, scenario));
-            }
+        if matches!(got, Selection::Found(..)) {
+            *found += 1;
         }
     }
     Ok(())
@@ -662,7 +1208,9 @@ pub(super) fn workflow(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resul
 
 // ------------------------------------------------------------------ mutations
 
-/// One bit flipped in every byte of every role file; returns the number tried.
+/// One bit flipped in every byte of every role file; then, for snapshot and targets,
+/// the same with every listing above re-signed so that only their own signatures can
+/// refuse the change. Returns the number tried.
 pub(super) fn mutations() -> Result<usize, String> {
     let keys = Keys::new();
     let (state, files) = fx::mutation_fixture(&keys);
@@ -680,6 +1228,18 @@ pub(super) fn mutations() -> Result<usize, String> {
             tried += 1;
             if fx::updated(&state, &mut bad, NOW).is_ok() {
                 return Err(format!("mutated {} byte {} verified", path, at));
+            }
+        }
+    }
+    for (repo, path) in files.iter().skip(2) {
+        let original = repo.files[path].clone();
+        for at in 0..original.len() {
+            let mut bytes = original.clone();
+            bytes[at] ^= 1 << (at % 8);
+            let mut bad = fx::relisted(repo, path, bytes);
+            tried += 1;
+            if fx::updated(&state, &mut bad, NOW).is_ok() {
+                return Err(format!("re-listed mutated {} byte {} verified", path, at));
             }
         }
     }
