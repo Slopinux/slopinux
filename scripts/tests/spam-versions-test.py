@@ -149,6 +149,13 @@ def test(c):
     assert installed() == ["2.0.0"] and current() == "2.0.0"
     value("pin", "xyz")
     assert value("current", "xyz")["pinned"]
+    # The pinned version stays even when it is the only version of its name.
+    for spec in ["xyz", "xyz@2.0.0", "xyz@2"]:
+        refused("remove", spec, code="pinned")
+    value("mark-dependency", "xyz")
+    value("autoremove")
+    assert installed() == ["2.0.0"] and value("current", "xyz")["pinned"]
+    value("mark-explicit", "xyz")
     value("unpin", "xyz")
     value("remove", "xyz")  # the only version: a bare name is unique
     assert value("list") == [] and os.listdir(aliases) == []

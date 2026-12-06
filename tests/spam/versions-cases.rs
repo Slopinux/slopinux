@@ -239,9 +239,16 @@ pub(super) fn run(c: &mut Checks) {
         "policy: only pre-releases remain: the newest pre-release",
     );
     c.check(
-        defaults(versions::reselect(&[sel("gone", "1.0.0", true), sel("xyz", "1.0.0", false)], &two, None))
+        defaults(versions::reselect(&[sel("gone", "1.0.0", false), sel("xyz", "1.0.0", false)], &two, None))
             == expect(&[("xyz", "1.0.0", false)]),
-        "policy: a removed name loses its selection",
+        "policy: a removed unpinned name loses its selection",
+    );
+    c.check(
+        matches!(
+            versions::reselect(&[sel("gone", "1.0.0", true), sel("xyz", "1.0.0", false)], &two, None),
+            Err(Error::Pinned(_))
+        ),
+        "policy: removing the only version of a pinned name is refused",
     );
 
     // Record lookup: bare NAME means the default; remove needs it unique.

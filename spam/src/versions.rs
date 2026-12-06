@@ -184,12 +184,22 @@ pub fn find(db: &Database, spec: &Spec, bare: Bare) -> Result<usize> {
 /// a pinned selection never moves and its version must stay installed; an
 /// explicitly requested version becomes its name's default; otherwise a default
 /// that is still installed stays, and a new or removed default becomes the newest
-/// remaining version, release preferred. Names without records lose their entry.
+/// remaining version, release preferred. Names without records lose their entry,
+/// except that removing a pinned version is refused even when it is the last one.
 pub fn reselect(
     old: &[Selection],
     records: &[Record],
     explicit: Option<(&str, &str)>,
 ) -> Result<Vec<Selection>> {
+    for s in old.iter().filter(|s| s.pinned) {
+        if !records.iter().any(|r| r.name == s.name && r.version == s.default) {
+            return Err(Error::Pinned(format!(
+                "{} is pinned; run spam unpin {} first",
+                identity(&s.name, &s.default),
+                s.name
+            )));
+        }
+    }
     let mut names: BTreeMap<&str, Vec<Version>> = BTreeMap::new();
     for r in records {
         names.entry(r.name.as_str()).or_default().push(parsed(r)?);
@@ -199,16 +209,7 @@ pub fn reselect(
         let has = |v: &str| versions.iter().any(|x| x.as_str() == v);
         let previous = old.iter().find(|s| s.name == name);
         let (default, pinned) = match previous {
-            Some(s) if s.pinned => {
-                if !has(&s.default) {
-                    return Err(Error::Pinned(format!(
-                        "{} is pinned; run spam unpin {} first",
-                        identity(name, &s.default),
-                        name
-                    )));
-                }
-                (s.default.clone(), true)
-            }
+            Some(s) if s.pinned => (s.default.clone(), true),
             _ if explicit.is_some_and(|(n, v)| n == name && has(v)) => {
                 (explicit.map(|(_, v)| v.to_string()).unwrap_or_default(), false)
             }
