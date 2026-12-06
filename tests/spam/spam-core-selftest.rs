@@ -237,7 +237,7 @@ fn test(c: &mut Checks) -> Result<()> {
         "verify checks installed bytes and profile links",
     );
     command(c, &["check"], 0, "check validates the complete state");
-    let status = spawn("/home/guest/state/current/tree/bin/hello", &[])?;
+    let status = spawn("/home/guest/state/profiles/default/current/tree/bin/hello", &[])?;
     c.check(status == 0, "ordinary user runs the installed original ELF");
     command(
         c,
@@ -276,7 +276,7 @@ fn test(c: &mut Checks) -> Result<()> {
         "dry-run remove succeeds without publication",
     );
     c.check(
-        spawn("/home/guest/state/current/tree/bin/hello", &[])? == 0,
+        spawn("/home/guest/state/profiles/default/current/tree/bin/hello", &[])? == 0,
         "dry-run preserves the executable",
     );
     command(
@@ -328,7 +328,7 @@ fn test(c: &mut Checks) -> Result<()> {
         "removed package is not reported as installed",
     );
     c.check(
-        spawn("/home/guest/state/current/tree/bin/hello", &[])? == 127 << 8,
+        spawn("/home/guest/state/profiles/default/current/tree/bin/hello", &[])? == 127 << 8,
         "removed executable is no longer active",
     );
     command(
@@ -425,7 +425,7 @@ fn test(c: &mut Checks) -> Result<()> {
 /// The active tree's link for bin/hello, read as root without following it.
 fn active_hello() -> Option<alloc::string::String> {
     fs::Fd(ffi::AT_FDCWD)
-        .readlink("/home/guest/state/current/tree/bin/hello")
+        .readlink("/home/guest/state/profiles/default/current/tree/bin/hello")
         .ok()
 }
 /// Stage 8 #7 as uid/gid 1000: two versions side by side, alias paths, `use`,
@@ -436,7 +436,7 @@ fn versions(c: &mut Checks, digests: &[alloc::string::String; 2]) -> Result<()> 
     command(c, &["install", "/input/second.slpkg", "--key", key], 0, "install version 2.0.0 beside it");
     command(c, &["versions", "fixture", "--json"], 0, "versions lists both and the aliases");
     for alias in ["fixture@1", "fixture@2", "fixture@1.2.3", "fixture"] {
-        let path = alloc::format!("/home/guest/state/current/aliases/{}/bin/hello", alias);
+        let path = alloc::format!("/home/guest/state/profiles/default/current/aliases/{}/bin/hello", alias);
         c.check(spawn(&path, &[])? == 0, "ordinary user runs a version through its alias");
     }
     c.check(
@@ -466,7 +466,7 @@ fn versions(c: &mut Checks, digests: &[alloc::string::String; 2]) -> Result<()> 
     command(c, &["remove", "fixture@2.0.0"], 0, "remove the second version");
     command(c, &["check"], 0, "state and aliases consistent after removing both");
     c.check(
-        spawn("/home/guest/state/current/aliases/fixture@2/bin/hello", &[])? == 127 << 8,
+        spawn("/home/guest/state/profiles/default/current/aliases/fixture@2/bin/hello", &[])? == 127 << 8,
         "removed versions are no longer reachable through aliases",
     );
     Ok(())
