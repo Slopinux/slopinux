@@ -34,6 +34,13 @@ stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + f"-{os.getpid()}"
 report = reports / f"spam-core-{stamp}.txt"
 checks = 0
 matrix = []
+# Stage 8 #8 (D-093): uid 0 without a scope flag means the system scope
+# (/var/lib/spam). A host suite must never touch it, also when CI runs it as
+# root: every invocation as uid 0 must name its own --root, and /var/lib/spam
+# is compared before and after the whole suite.
+ROOT = os.geteuid() == 0
+skipped = []
+system_state = Path("/var/lib/spam")
 
 
 def invoke(args, *, executable=cli, status=0, environment=env, add_root=True, setup=None):
@@ -41,6 +48,8 @@ def invoke(args, *, executable=cli, status=0, environment=env, add_root=True, se
     command = [str(executable), *map(str, args)]
     if add_root:
         command += ["--root", str(state)]
+    if ROOT and "--root" not in command[1:] and not {"--help", "--version"} & set(command[1:]):
+        raise AssertionError(f"as uid 0 a host test must pass --root (would use /var/lib/spam): {command}")
     result = subprocess.run(command, cwd=scratch, env=environment,
                             capture_output=True, timeout=30, preexec_fn=setup)
     checks += 1
@@ -97,6 +106,14 @@ def restore():
     shutil.copytree(backup, state, symlinks=True)
 
 
+def skip(what, why):
+    skipped.append(what)
+    print(f"spam-core: SKIP as uid 0: {what}: {why}", flush=True)
+
+
+ROOT_HOME = ("root without a scope flag uses the system scope (/var/lib/spam) and --user is "
+             "refused for root (D-093 question J); QEMU covers the user scope as uid 1000")
+system_before = snapshot(system_state)
 try:
     payload = (build / "bin/slophello").read_bytes()
     result = subprocess.run([fixture, "key"], capture_output=True, timeout=10)
@@ -138,8 +155,11 @@ try:
     assert not state.exists()
     assert value("check")["ok"] and not state.exists()
     before = snapshot(scratch)
-    assert install(alpha, add_root=False)["changed"]  # Default user root is under test HOME.
-    assert (home / ".local/share/spam/profiles/default/current/tree/bin/alpha").exists()
+    if ROOT:
+        skip("install into the default HOME state", ROOT_HOME)
+    else:
+        assert install(alpha, add_root=False)["changed"]  # Default user root is under test HOME.
+        assert (home / ".local/share/spam/profiles/default/current/tree/bin/alpha").exists()
     # The explicit root remains independent of the default root.
     assert not state.exists()
     assert install(alpha, add_root=True)["changed"]
@@ -327,8 +347,11 @@ try:
     runpy.run_path(str(root / "scripts/tests/spam-resolver-test.py"))["test"](globals())
     runpy.run_path(str(root / "scripts/tests/spam-versions-test.py"))["test"](globals())
     runpy.run_path(str(root / "scripts/tests/spam-profiles-test.py"))["test"](globals())
-    report.write_text(f"test: spam-core\nresult: PASS\nchecks: {checks}\n" + "\n".join(matrix) + "\n")
-    print(f"spam-core: PASS ({checks} commands; {'; '.join(matrix)}); report: {report}")
+    # No host suite may create or change the system scope's state.
+    assert snapshot(system_state) == system_before, "a host suite changed /var/lib/spam"
+    note = f"; skipped as uid 0: {', '.join(skipped)}" if skipped else ""
+    report.write_text(f"test: spam-core\nresult: PASS\nchecks: {checks}\n" + "\n".join(matrix) + "\n" + note + "\n")
+    print(f"spam-core: PASS ({checks} commands; {'; '.join(matrix)}{note}); report: {report}")
 except Exception as error:
     report.write_text(f"test: spam-core\nresult: FAIL\nchecks: {checks}\nerror: {error}\n" + "\n".join(matrix) + "\n")
     raise

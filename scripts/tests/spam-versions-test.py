@@ -282,11 +282,13 @@ def test(c):
     run("check", status=1)
     run("verify", "xyz", status=1)
     restore()
-    aliases.chmod(0o755)
+    # Any mode other than the scope's (0700 user, 0755 system as uid 0) is tampering.
+    tampered = 0o700 if c["ROOT"] else 0o755
+    aliases.chmod(tampered)
     run("check", status=1)
     run("use", "xyz@1.1.0", status=1)
     run("remove", "tool", status=1)
-    assert aliases.stat().st_mode & 0o777 == 0o755 and current() == "2.0.0"
+    assert aliases.stat().st_mode & 0o777 == tampered and current() == "2.0.0"
     restore()
     assert value("check")["ok"]
 

@@ -17,6 +17,10 @@ def test(c):
     key, env, fault, scratch = c["key"], c["env"], c["fault"], c["scratch"]
     snapshot = c["snapshot"]
     matrix_report = c["matrix"]
+    # As uid 0 without a flag spam uses the system scope: every state here is an
+    # explicit --root, which then follows the system rules (0755/0644).
+    ROOT, skip = c["ROOT"], c["skip"]
+    dir_mode = 0o755 if ROOT else 0o700
 
     root = scratch / "profiles-state"
     home = scratch / "profiles-home"
@@ -97,10 +101,10 @@ def test(c):
     assert (root / "store" / digest(x123) / "root/bin/xyz").exists()
     for old in ["current", "generations", "current.next"]:
         assert not (root / old).exists()
-    assert (root / "profiles").stat().st_mode & 0o777 == 0o700
-    assert (root / "profiles/default").stat().st_mode & 0o777 == 0o700
+    assert (root / "profiles").stat().st_mode & 0o777 == dir_mode
+    assert (root / "profiles/default").stat().st_mode & 0o777 == dir_mode
     result = val("install", x200, "--key", key)
-    assert result["profile"] == "default" and result["scope"] == "user"
+    assert result["profile"] == "default" and result["scope"] == ("system" if ROOT else "user")
     assert result["path"] == f"{root}/profiles/default/current/tree"
     # An explicit --root never touches ~/.local/bin (only the HOME state does).
     assert not bindir.exists()
@@ -110,7 +114,7 @@ def test(c):
                        ("generations", lambda d: (d / "generations").mkdir(mode=0o700)),
                        ("current.next", lambda d: (d / "current.next").symlink_to("x"))]:
         old = scratch / f"old-layout-{name}"
-        old.mkdir(mode=0o700)
+        old.mkdir(mode=dir_mode)
         make(old)
         before = snapshot(old)
         for args in [["list"], ["install", x123, "--key", key], ["check"], ["profile", "list"],
@@ -164,9 +168,14 @@ def test(c):
     r = invoke(["profile", "bogus", "--root", root], status=2, add_root=False)
     assert b"profile needs list, create NAME or remove NAME" in r.stderr
     # Every ordinary command accepts --profile NAME and --user as a normal user.
-    assert val("list", "--user", profile="work") == []
+    if ROOT:
+        e = error(at("list", "--user", status=1, profile="work"))
+        assert e["code"] == "permission" and "--user is not available to root" in e["message"], e
+        assert val("profile", "list", "--system")[0]["name"] == "default"
+    else:
+        assert val("list", "--user", profile="work") == []
     assert val("check", profile="work")["ok"]
-    if os.geteuid() != 0:
+    if not ROOT:
         before = everything()
         for args in [["install", x123, "--key", key, "--system"], ["profile", "list", "--system"],
                      ["list", "--system"], ["profile", "create", "x", "--system"]]:
@@ -272,84 +281,6 @@ def test(c):
     assert val("list", profile="work") == [] and names() == {("xyz", "1.2.3"), ("xyz", "2.0.0")}
     val("profile", "remove", "work")  # empty and never activated
 
-    # --- ~/.local/bin integration (HOME-based default user state).
-    mval("install", alpha, "--key", key)
-    assert links() == {"alpha": ours("alpha")}
-    assert record() == {"directory": str(bindir), "format": 1, "links": ["alpha"]}
-    assert (bindir.stat().st_mode & 0o777) == 0o700
-    ran = subprocess.run([bindir / "alpha"], capture_output=True, timeout=10)
-    assert ran.returncode == 0 and b"Slopinux" in ran.stdout
-    user_file = bindir / "notes"
-    user_file.write_text("the user's own file")
-    plan = mval("install", beta, "--key", key, "--dry-run")["plan"]
-    assert {"action": "link", "name": "beta", "path": f"{bindir}/beta"} in plan
-    assert "beta" not in links()
-    mval("install", beta, "--key", key)
-    assert links()["beta"] == ours("beta")
-    plan = mval("remove", "beta", "--dry-run")["plan"]
-    assert {"action": "unlink", "name": "beta", "path": f"{bindir}/beta"} in plan
-    out = mine("remove", "beta", json_output=False).stdout.decode()
-    assert '"action":"unlink"' in out
-    assert "beta" not in links() and record()["links"] == ["alpha"]
-    # A version switch keeps the stable link and relinks only changed names.
-    mval("install", multi1, "--key", key)
-    assert links()["m1"] == ours("m1")
-    plan = mval("install", multi2, "--key", key)["plan"]
-    assert {"action": "unlink", "name": "m1", "path": f"{bindir}/m1"} in plan
-    assert "m1" not in links() and links()["m2"] == ours("m2")
-    mval("use", "multi@1")
-    assert links()["m1"] == ours("m1") and "m2" not in links()
-    mval("install", package("alpha", "2.0.0"), "--key", key)
-    assert links()["alpha"] == ours("alpha")  # same text, now version 2.0.0
-    # Foreign entries refuse the install before anything changes on disk.
-    for label, make in [("file", lambda p: p.write_text("mine")),
-                        ("other link", lambda p: p.symlink_to(scratch / "elsewhere")),
-                        ("directory", lambda p: p.mkdir()),
-                        ("identical but unrecorded link", lambda p: p.symlink_to(ours("gamma")))]:
-        make(bindir / "gamma")
-        before = everything()
-        e = error(mine("install", gamma, "--key", key, status=1))
-        assert e["code"] == "conflict" and f"{bindir}/gamma" in e["message"], (label, e)
-        assert everything() == before, label
-        target = bindir / "gamma"
-        shutil.rmtree(target) if target.is_dir() and not target.is_symlink() else target.unlink()
-    # A link SPAM created that someone replaced is never deleted; mutations refuse.
-    mval("install", delta, "--key", key)
-    (bindir / "delta").unlink()
-    (bindir / "delta").write_text("replaced by the user")
-    for args in [("remove", "delta"), ("install", gamma, "--key", key), ("mark-dependency", "alpha")]:
-        before = everything()
-        e = error(mine(*args, status=1))
-        assert e["code"] == "modified" and "a link created by spam was changed" in e["message"], (args, e)
-        assert everything() == before
-    assert error(mine("check", status=1))["code"] == "modified"
-    assert (bindir / "delta").read_text() == "replaced by the user"
-    (bindir / "delta").unlink()
-    # check repairs a missing link and reports it.
-    repaired = mval("check")
-    assert repaired["ok"] and repaired["repaired"] == ["add delta"]
-    assert links()["delta"] == ours("delta")
-    (bindir / "alpha").unlink()
-    out = mine("check", json_output=False).stdout.decode()
-    assert "check: PASS\nrepaired executable links: add alpha\n" == out, out
-    assert mval("check")["repaired"] == []
-    mval("remove", "delta")
-    assert "delta" not in links() and user_file.read_text() == "the user's own file"
-    # Named profiles and explicit roots in the same HOME never link.
-    mval("profile", "create", "work")
-    before_links = links()
-    mval("install", gamma, "--key", key, "--profile", "work")
-    mval("install", gamma, "--key", key, "--root", scratch / "profiles-other-root")
-    assert links() == before_links
-    # An unsafe link directory refuses before any change.
-    bindir.chmod(0o770)
-    before = everything()
-    e = error(mine("install", gamma, "--key", key, status=1))
-    assert e["code"] == "invalid" and "~/.local/bin" in e["message"], e
-    assert everything() == before
-    bindir.chmod(0o700)
-    assert mval("check")["ok"] and links() == before_links
-
     # --- Fault matrices: error and self-SIGKILL at every checkpoint.
     def matrix(label, args, observe, allowed, retry, steps, state_root, environment):
         base = scratch / ("profiles-base-" + "".join(ch if ch.isalnum() else "-" for ch in label))
@@ -410,47 +341,6 @@ def test(c):
            ["install", beta, "--key", key, "--profile", "work", "--root", froot],
            named_state, [{"alpha"}, {"alpha", "beta"}], named_retry, 15, froot, fenv)
 
-    # A package never installed in this state, so its store object is staged.
-    zeta = package("zeta")
-
-    # 2./3. Install that adds a link and remove that deletes one (HOME state):
-    # the generation checkpoints plus links-intent, links-removed, links-added
-    # and links-recorded. check repairs a link left out by an interruption.
-    repairs = []
-
-    def link_state():
-        listed = {p["name"] for p in mval("list")}
-        checked = mval("check")
-        repairs.extend(checked["repaired"])
-        expected = {"zeta"} & listed
-        assert {n for n in links() if n in {"zeta"}} == expected, (listed, links(), checked)
-        for name in expected:
-            assert links()[name] == ours(name)
-        assert record()["links"] == sorted(n for n, t in links().items() if t == ours(n)), record()
-        assert user_file.read_text() == "the user's own file"
-        return ("zeta" in listed, tuple(sorted(links())))
-
-    def add_retry(old):
-        if old:
-            mval("install", zeta, "--key", key)
-    matrix("install that adds a ~/.local/bin link", ["install", zeta, "--key", key],
-           link_state, [(False, tuple(sorted(links()))),
-                        (True, tuple(sorted(set(links()) | {"zeta"})))],
-           add_retry, 19, hstate, henv)
-    # An interruption after the commit and before the link step leaves the link
-    # missing; check detected and repaired it.
-    assert "add zeta" in repairs, repairs
-    repairs.clear()
-    mval("install", zeta, "--key", key)
-
-    def remove_retry(old):
-        if old:
-            mval("remove", "zeta")
-    matrix("remove that deletes a ~/.local/bin link", ["remove", "zeta"], link_state,
-           [(True, tuple(sorted(links()))), (False, tuple(sorted(set(links()) - {"zeta"})))],
-           remove_retry, 14, hstate, henv)
-    assert "remove zeta" in repairs, repairs
-
     # 4./5. profile create and profile remove (a profile with packages, --yes).
     def profiles_state():
         return tuple(p["name"] for p in fat("profile", "list"))
@@ -466,3 +356,131 @@ def test(c):
             fat("profile", "remove", "work", "--yes")
     matrix("profile remove", ["profile", "remove", "work", "--yes", "--root", froot],
            profiles_state, [("default", "work"), ("default",)], remove_profile_retry, 4, froot, fenv)
+
+    def home_state():
+        # --- ~/.local/bin integration (HOME-based default user state).
+        mval("install", alpha, "--key", key)
+        assert links() == {"alpha": ours("alpha")}
+        assert record() == {"directory": str(bindir), "format": 1, "links": ["alpha"]}
+        assert (bindir.stat().st_mode & 0o777) == 0o700
+        ran = subprocess.run([bindir / "alpha"], capture_output=True, timeout=10)
+        assert ran.returncode == 0 and b"Slopinux" in ran.stdout
+        user_file = bindir / "notes"
+        user_file.write_text("the user's own file")
+        plan = mval("install", beta, "--key", key, "--dry-run")["plan"]
+        assert {"action": "link", "name": "beta", "path": f"{bindir}/beta"} in plan
+        assert "beta" not in links()
+        mval("install", beta, "--key", key)
+        assert links()["beta"] == ours("beta")
+        plan = mval("remove", "beta", "--dry-run")["plan"]
+        assert {"action": "unlink", "name": "beta", "path": f"{bindir}/beta"} in plan
+        out = mine("remove", "beta", json_output=False).stdout.decode()
+        assert '"action":"unlink"' in out
+        assert "beta" not in links() and record()["links"] == ["alpha"]
+        # A version switch keeps the stable link and relinks only changed names.
+        mval("install", multi1, "--key", key)
+        assert links()["m1"] == ours("m1")
+        plan = mval("install", multi2, "--key", key)["plan"]
+        assert {"action": "unlink", "name": "m1", "path": f"{bindir}/m1"} in plan
+        assert "m1" not in links() and links()["m2"] == ours("m2")
+        mval("use", "multi@1")
+        assert links()["m1"] == ours("m1") and "m2" not in links()
+        mval("install", package("alpha", "2.0.0"), "--key", key)
+        assert links()["alpha"] == ours("alpha")  # same text, now version 2.0.0
+        # Foreign entries refuse the install before anything changes on disk.
+        for label, make in [("file", lambda p: p.write_text("mine")),
+                            ("other link", lambda p: p.symlink_to(scratch / "elsewhere")),
+                            ("directory", lambda p: p.mkdir()),
+                            ("identical but unrecorded link", lambda p: p.symlink_to(ours("gamma")))]:
+            make(bindir / "gamma")
+            before = everything()
+            e = error(mine("install", gamma, "--key", key, status=1))
+            assert e["code"] == "conflict" and f"{bindir}/gamma" in e["message"], (label, e)
+            assert everything() == before, label
+            target = bindir / "gamma"
+            shutil.rmtree(target) if target.is_dir() and not target.is_symlink() else target.unlink()
+        # A link SPAM created that someone replaced is never deleted; mutations refuse.
+        mval("install", delta, "--key", key)
+        (bindir / "delta").unlink()
+        (bindir / "delta").write_text("replaced by the user")
+        for args in [("remove", "delta"), ("install", gamma, "--key", key), ("mark-dependency", "alpha")]:
+            before = everything()
+            e = error(mine(*args, status=1))
+            assert e["code"] == "modified" and "a link created by spam was changed" in e["message"], (args, e)
+            assert everything() == before
+        assert error(mine("check", status=1))["code"] == "modified"
+        assert (bindir / "delta").read_text() == "replaced by the user"
+        (bindir / "delta").unlink()
+        # check repairs a missing link and reports it.
+        repaired = mval("check")
+        assert repaired["ok"] and repaired["repaired"] == ["add delta"]
+        assert links()["delta"] == ours("delta")
+        (bindir / "alpha").unlink()
+        out = mine("check", json_output=False).stdout.decode()
+        assert "check: PASS\nrepaired executable links: add alpha\n" == out, out
+        assert mval("check")["repaired"] == []
+        mval("remove", "delta")
+        assert "delta" not in links() and user_file.read_text() == "the user's own file"
+        # Named profiles and explicit roots in the same HOME never link.
+        mval("profile", "create", "work")
+        before_links = links()
+        mval("install", gamma, "--key", key, "--profile", "work")
+        mval("install", gamma, "--key", key, "--root", scratch / "profiles-other-root")
+        assert links() == before_links
+        # An unsafe link directory refuses before any change.
+        bindir.chmod(0o770)
+        before = everything()
+        e = error(mine("install", gamma, "--key", key, status=1))
+        assert e["code"] == "invalid" and "~/.local/bin" in e["message"], e
+        assert everything() == before
+        bindir.chmod(0o700)
+        assert mval("check")["ok"] and links() == before_links
+
+        # A package never installed in this state, so its store object is staged.
+        zeta = package("zeta")
+
+        # 2./3. Install that adds a link and remove that deletes one (HOME state):
+        # the generation checkpoints plus links-intent, links-removed, links-added
+        # and links-recorded. check repairs a link left out by an interruption.
+        repairs = []
+
+        def link_state():
+            listed = {p["name"] for p in mval("list")}
+            checked = mval("check")
+            repairs.extend(checked["repaired"])
+            expected = {"zeta"} & listed
+            assert {n for n in links() if n in {"zeta"}} == expected, (listed, links(), checked)
+            for name in expected:
+                assert links()[name] == ours(name)
+            assert record()["links"] == sorted(n for n, t in links().items() if t == ours(n)), record()
+            assert user_file.read_text() == "the user's own file"
+            return ("zeta" in listed, tuple(sorted(links())))
+
+        def add_retry(old):
+            if old:
+                mval("install", zeta, "--key", key)
+        matrix("install that adds a ~/.local/bin link", ["install", zeta, "--key", key],
+               link_state, [(False, tuple(sorted(links()))),
+                            (True, tuple(sorted(set(links()) | {"zeta"})))],
+               add_retry, 19, hstate, henv)
+        # An interruption after the commit and before the link step leaves the link
+        # missing; check detected and repaired it.
+        assert "add zeta" in repairs, repairs
+        repairs.clear()
+        mval("install", zeta, "--key", key)
+
+        def remove_retry(old):
+            if old:
+                mval("remove", "zeta")
+        matrix("remove that deletes a ~/.local/bin link", ["remove", "zeta"], link_state,
+               [(True, tuple(sorted(links()))), (False, tuple(sorted(set(links()) - {"zeta"})))],
+               remove_retry, 14, hstate, henv)
+        assert "remove zeta" in repairs, repairs
+
+
+    if ROOT:
+        skip("~/.local/bin links and their fault matrices",
+             "they need the HOME user state, and root without a flag uses the system "
+             "scope while --user is refused for root (D-093 question J); QEMU covers them as uid 1000")
+    else:
+        home_state()
