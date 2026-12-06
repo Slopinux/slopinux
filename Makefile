@@ -2301,9 +2301,11 @@ slopcc-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 slopcc-diff: $(BUILD)/.audit-slopcc
 	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/diff_gcc.py
 
-slopcc-fuzz: $(BUILD)/.audit-slopcc-pp-fuzz
-	@timeout 600 $(SLOPCC_PP_FUZZ) $(SLOPCC_FUZZ_CASES) -Isloplibc/include \
-	    -Isloplibc/arch/x86_64 -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
+slopcc-fuzz: $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc
+	@mkdir -p $(BUILD)/test/slopcc/fuzz
+	@timeout 600 $(SLOPCC_PP_FUZZ) $(SLOPCC_FUZZ_CASES) -w$(BUILD)/test/slopcc/fuzz \
+	    -x$(SLOPCC) -Isloplibc/include -Isloplibc/arch/x86_64 -Islopinit -Isloplog \
+	    $(SLOPCC_FUZZ_SOURCES)
 
 userdb-fuzz: $(LIBC_TEST_AUDIT) $(LIBC_TEST_DEBUG_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) \
              tests/sloplibc/gen/gen-userdb-fuzz.py scripts/tests/userdb-fuzz-test.sh
