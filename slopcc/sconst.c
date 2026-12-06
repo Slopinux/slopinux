@@ -325,6 +325,8 @@ static int addr_const(const struct node *e)
     case N_CONV:
         if (e->op == CV_DECAY || e->op == CV_FUNC)
             return static_lvalue(e->a);
+        if (e->op == CV_NULL)
+            return 1;
         if (is_pointer(e->ety) && is_pointer(e->a->ety))
             return addr_const(e->a);
         return 0;
