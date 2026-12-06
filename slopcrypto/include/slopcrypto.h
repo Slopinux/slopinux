@@ -126,6 +126,27 @@ int slop_chacha20_poly1305_open(const unsigned char key[32], const unsigned char
                                 size_t length, const unsigned char tag[16],
                                 unsigned char *plaintext);
 
+/*
+ * AES-128-GCM (NIST SP 800-38D) with a 12-byte nonce and a 16-byte tag, the AEAD of
+ * TLS_AES_128_GCM_SHA256. The same rules as the ChaCha20-Poly1305 functions above
+ * (in-place use, NULL pointers, EBADMSG and a zeroed output on a mismatch). Limits
+ * (SP 800-38D section 5.2.1.1): a text of at most 2^36 - 32 bytes and AAD of at most
+ * 2^61 - 1 bytes; longer gives EINVAL. Table-free and slow (D-094).
+ */
+#define SLOP_AES128_GCM_KEY_SIZE 16
+#define SLOP_AES128_GCM_NONCE_SIZE 12
+#define SLOP_AES128_GCM_TAG_SIZE 16
+#define SLOP_AES128_GCM_MAX_LENGTH 68719476704UL
+#define SLOP_AES128_GCM_MAX_AAD_LENGTH 2305843009213693951UL
+
+int slop_aes128_gcm_seal(const unsigned char key[16], const unsigned char nonce[12],
+                         const void *aad, size_t aad_length, const void *plaintext,
+                         size_t length, unsigned char *ciphertext, unsigned char tag[16]);
+int slop_aes128_gcm_open(const unsigned char key[16], const unsigned char nonce[12],
+                         const void *aad, size_t aad_length, const void *ciphertext,
+                         size_t length, const unsigned char tag[16],
+                         unsigned char *plaintext);
+
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);
 
