@@ -1,0 +1,455 @@
+### not-lvalue
+int f(int a, int b) { (a + b) = 1; return a; }
+>>> 1
+### const-object
+const int c = 1;
+void f(void) { c = 2; }
+>>> 2
+### const-member
+struct k { const int m; } a, b;
+void f(void) { a = b; }
+>>> 2
+### array-assignment
+int a[3], b[3];
+void f(void) { a = b; }
+>>> 2
+### increment-rvalue
+void f(int x) { (x + 1)++; }
+>>> 1
+### increment-struct
+struct s { int i; } v;
+void f(void) { v++; }
+>>> 2
+### address-register
+void f(void) { register int r = 0; int *p = &r; (void)p; }
+>>> 1
+### address-bit-field
+struct b { unsigned x : 3; } bv;
+void *f(void) { return &bv.x; }
+>>> 2
+### address-rvalue
+int *f(int x) { return &(x + 1); }
+>>> 1
+### deref-int
+int f(int x) { return *x; }
+>>> 1
+### negate-struct
+struct s { int i; } v;
+int f(void) { return -v; }
+>>> 2
+### bitnot-double
+int f(double d) { return ~d; }
+>>> 1
+### modulo-double
+int f(int i, double d) { return i % d; }
+>>> 1
+### shift-double
+int f(int i, double d) { return i << d; }
+>>> 1
+### add-pointers
+int *f(int *a, int *b) { return a + b; }
+>>> 1
+### pointer-times
+int *f(int *a) { return a * 2; }
+>>> 1
+### pointer-arith-void
+void *f(void *v) { return v + 1; }
+>>> 1
+### pointer-arith-function
+typedef void fn(void);
+fn *f(fn *p) { return p + 1; }
+>>> 2
+### pointer-arith-incomplete
+struct inc;
+struct inc *f(struct inc *p) { return p + 1; }
+>>> 2
+### pointer-difference-incompatible
+long f(int *a, long *b) { return a - b; }
+>>> 1
+### pointer-relational-incompatible
+int f(int *a, long *b) { return a < b; }
+>>> 1
+### pointer-relational-zero
+int f(int *a) { return a < 0; }
+>>> 1
+### pointer-equality-int
+int f(int *a) { return a == 1; }
+>>> 1
+### function-pointer-void-pointer
+int f(void (*fp)(void), void *v) { return fp == v; }
+>>> 1
+### assign-incompatible-pointer
+void f(int *ip, long *lp) { ip = lp; }
+>>> 1
+### assign-discarding-const
+void f(int *ip, const int *cip) { ip = cip; }
+>>> 1
+### assign-int-to-pointer
+void f(int *ip, int x) { ip = x; }
+>>> 1
+### assign-pointer-to-int
+void f(int *ip, int x) { x = ip; (void)x; }
+>>> 1
+### assign-struct-mismatch
+struct a { int x; } va;
+struct b { int x; } vb;
+void f(void) { va = vb; }
+>>> 3
+### call-non-function
+int f(int x) { return x(); }
+>>> 1
+### call-too-few
+int g(int, int);
+int f(void) { return g(1); }
+>>> 2
+### call-too-many
+int g(int);
+int f(void) { return g(1, 2); }
+>>> 2
+### call-argument-type
+int g(int *);
+int f(void) { return g(1.5); }
+>>> 2
+### call-incomplete-return
+struct inc g(void);
+void f(void) { g(); }
+>>> 2
+### member-missing
+struct s { int i; } sv;
+int f(void) { return sv.j; }
+>>> 2
+### member-of-pointer-with-dot
+struct s { int i; } *sp;
+int f(void) { return sp.i; }
+>>> 2
+### arrow-on-struct
+struct s { int i; } sv;
+int f(void) { return sv->i; }
+>>> 2
+### member-of-int
+int f(int x) { return x.i; }
+>>> 1
+### member-incomplete
+struct inc;
+int f(struct inc *p) { return p->x; }
+>>> 2
+### subscript-int
+int f(int x) { return x[1]; }
+>>> 1
+### subscript-double
+int f(int *p) { return p[1.5]; }
+>>> 1
+### cast-to-struct
+struct s { int i; } sv;
+void f(void) { sv = (struct s)sv; }
+>>> 2
+### cast-double-to-pointer
+int *f(double d) { return (int *)d; }
+>>> 1
+### cast-struct-to-int
+struct s { int i; } sv;
+int f(void) { return (int)sv; }
+>>> 2
+### sizeof-incomplete
+struct inc;
+unsigned long n = sizeof(struct inc);
+>>> 2
+### sizeof-function
+void g(void);
+unsigned long n = sizeof g;
+>>> 2
+### sizeof-bit-field
+struct b { unsigned x : 3; } bv;
+unsigned long n = sizeof bv.x;
+>>> 2
+### sizeof-void
+unsigned long n = sizeof(void);
+>>> 1
+### conditional-struct-int
+struct s { int i; } sv;
+int f(int c) { return c ? sv : 1; }
+>>> 2
+### conditional-pointers
+int *f(int c, int *p, long *q) { return c ? p : q; }
+>>> 1
+### if-struct
+struct s { int i; } sv;
+void f(void) { if (sv) ; }
+>>> 2
+### array-size-zero
+int a[0];
+>>> 1
+### array-size-negative
+int a[-1];
+>>> 1
+### array-size-double
+int a[1.5];
+>>> 1
+### array-too-large
+char c[0x8000000000000000];
+>>> 1
+### array-of-incomplete
+struct inc;
+struct inc a[3];
+>>> 2
+### array-of-functions
+typedef void fn(void);
+fn a[2];
+>>> 2
+### function-returning-array
+typedef int A[3];
+A f(void);
+>>> 2
+### bit-field-too-wide
+struct s { int a : 33; };
+>>> 1
+### bit-field-negative
+struct s { int a : -1; };
+>>> 1
+### bit-field-zero-named
+struct s { int a : 0; };
+>>> 1
+### bit-field-double
+struct s { double f : 1; };
+>>> 1
+### bit-field-bool-wide
+struct s { _Bool g : 2; };
+>>> 1
+### member-incomplete-type
+struct inc;
+struct s { struct inc x; };
+>>> 2
+### member-function
+struct s { int f(void); };
+>>> 1
+### flexible-only-member
+struct s { int a[]; };
+>>> 1
+### flexible-not-last
+struct s { int a; int b[]; int c; };
+>>> 1
+### duplicate-member
+struct s { int a; int a; };
+>>> 1
+### self-containing
+struct self { struct self s; };
+>>> 1
+### enum-too-large
+enum e { A = 2147483648 };
+>>> 1
+### enum-not-constant
+int v;
+enum e { A = v };
+>>> 2
+### ice-overflow
+enum { E = 2147483647 + 1 };
+>>> 1
+### ice-division-by-zero
+enum { E = 1 / 0 };
+>>> 1
+### ice-shift-too-far
+enum { E = 1 << 32 };
+>>> 1
+### ice-variable
+int v;
+int a[(v, 2)];
+>>> 2
+### static-assert-false
+_Static_assert(0, "false");
+>>> 1
+### static-assert-not-constant
+int v;
+_Static_assert(v, "not constant");
+>>> 2
+### static-init-variable
+int v;
+int a = v;
+>>> 2
+### static-init-local-static
+void f(int v) { static int s = v; (void)s; }
+>>> 1
+### init-excess-array
+int a[2] = { 1, 2, 3 };
+>>> 1
+### init-excess-struct
+struct s { int x; } sv = { 1, 2 };
+>>> 1
+### init-excess-scalar
+int scalar = { 1, 2 };
+>>> 1
+### init-string-too-long
+char s[2] = "abc";
+>>> 1
+### init-designator-missing-member
+struct s { int x; } sv = { .y = 1 };
+>>> 1
+### init-designator-out-of-bounds
+int a[3] = { [3] = 1 };
+>>> 1
+### init-designator-not-constant
+int n;
+int a[3] = { [n] = 1 };
+>>> 2
+### init-array-from-int
+int b[2] = 5;
+>>> 1
+### init-incomplete
+struct inc;
+struct inc i = { 1 };
+>>> 2
+### local-incomplete-array
+void f(void) { int k[]; }
+>>> 1
+### init-wide-string
+char narrow[] = L"wide";
+>>> 1
+### redeclared-type
+int a;
+long a;
+>>> 2
+### redeclared-function-type
+int f(int);
+int f(long);
+>>> 2
+### redeclared-kind
+int g;
+void g(void);
+>>> 2
+### static-after-extern
+int i;
+static int i;
+>>> 2
+### redeclared-local
+void k(void) { int x; int x; }
+>>> 1
+### redeclared-parameter
+void m(int p) { int p; }
+>>> 1
+### redefined-object
+int a = 1;
+int a = 2;
+>>> 2
+### redefined-function
+int f(void) { return 0; }
+int f(void) { return 1; }
+>>> 2
+### typedef-conflict
+typedef int T;
+typedef long T;
+>>> 2
+### auto-at-file-scope
+auto int a;
+>>> 1
+### register-at-file-scope
+register int b;
+>>> 1
+### static-local-function
+void g(void) { static void h(void); }
+>>> 1
+### block-extern-initialized
+void f(void) { extern int x = 1; }
+>>> 1
+### thread-local-auto
+void f(void) { _Thread_local int t; }
+>>> 1
+### inline-object
+inline int x;
+>>> 1
+### noreturn-object
+_Noreturn int y;
+>>> 1
+### alignas-not-power
+_Alignas(3) int a;
+>>> 1
+### alignas-weaker
+_Alignas(1) int b;
+>>> 1
+### alignas-typedef
+typedef _Alignas(8) int T;
+>>> 1
+### alignas-register
+void g(void) { register _Alignas(8) int r; }
+>>> 1
+### void-object
+void f(void) { void x; }
+>>> 1
+### tentative-internal-incomplete
+static int a[];
+>>> 1
+### return-type-incomplete
+struct inc;
+struct inc f(void) { }
+>>> 2
+### parameter-incomplete
+struct inc;
+void g(struct inc x) { }
+>>> 2
+### parameter-unnamed
+void h(int) { }
+>>> 1
+### return-value-in-void
+void v(void) { return 1; }
+>>> 1
+### return-without-value
+int i(void) { return; }
+>>> 1
+### return-wrong-type
+int *p(void) { return 1.5; }
+>>> 1
+### switch-double
+void f(double d) { switch (d) { } }
+>>> 1
+### duplicate-case
+void f(int i) { switch (i) { case 1: case 1: break; } }
+>>> 1
+### duplicate-default
+void f(int i) { switch (i) { default: default: break; } }
+>>> 1
+### case-not-constant
+void f(int i) { switch (i) { case i: break; } }
+>>> 1
+### case-outside-switch
+void f(void) { case 1: ; }
+>>> 1
+### continue-outside-loop
+void f(void) { continue; }
+>>> 1
+### break-outside-loop
+void f(void) { break; }
+>>> 1
+### goto-missing-label
+void f(void) { goto missing; }
+>>> 1
+### duplicate-label
+void g(void) { l: l: ; }
+>>> 1
+### for-static
+void f(void) { for (static int i = 0; i < 1; i++) ; }
+>>> 1
+### generic-no-match
+int x;
+int a = _Generic(x, long: 1);
+>>> 2
+### generic-compatible-associations
+int x;
+int b = _Generic(x, int: 1, signed int: 2);
+>>> 2
+### generic-two-defaults
+int x;
+int c = _Generic(x, default: 1, default: 2);
+>>> 2
+### inline-static-object
+inline int f(void) { static int counter; return counter; }
+>>> 1
+### inline-internal-reference
+static int s;
+inline int f(void) { return s; }
+>>> 2
+### empty-declaration
+int;
+>>> 1
+### variadic-void-argument
+void v(int, ...);
+void w(void);
+void f(void) { v(1, w()); }
+>>> 3

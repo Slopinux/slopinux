@@ -69,7 +69,7 @@ static_assert 41
       convert arith: unsigned long long = 3
         int 3: int = 3
     int 18446744073709551613: unsigned long long = 18446744073709551613
-var 43 buf: array[E_COND@16] of char [external, static, definition]
+var 43 buf: array[10] of char [external, static, definition]
 var 44 bits: int [external, static, definition]
   init @0: int
     name E_SHL@12: int = 1073741824

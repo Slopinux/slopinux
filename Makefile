@@ -573,7 +573,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         rust-test rust-test-run rust-test-initramfs run-test-rust elf-audit-test \
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit \
         slopcc slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
-        slopcc-parse-fuzz slopcc-sema-test
+        slopcc-parse-fuzz slopcc-sema-test slopcc-sema
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
@@ -2375,6 +2375,11 @@ slopcc-parse: $(BUILD)/.audit-slopcc
 slopcc-sema-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_sema.py
 
+# Every C source of every component and test program analysed with its build's
+# options; layouts, enumerators and declared types checked by $(CC); wrong programs.
+slopcc-sema: $(BUILD)/.audit-slopcc
+	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/sema_sources.py
+
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
 	@mkdir -p $(BUILD)/test/slopcc/parse-fuzz
 	@timeout 900 $(SLOPCC_PARSE_FUZZ) $(SLOPCC_PARSE_FUZZ_CASES) \
@@ -2435,7 +2440,7 @@ check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-r
        initramfs-test run-qemu-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
        elf-audit-test slopcc-test slopcc-diff slopcc-fuzz slopcc-parse-test slopcc-parse \
-       slopcc-parse-fuzz slopcc-sema-test
+       slopcc-parse-fuzz slopcc-sema-test slopcc-sema
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
