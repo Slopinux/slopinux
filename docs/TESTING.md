@@ -816,6 +816,36 @@ never end up in a runtime image, and the ELF audit enforces that.
   image also tests recursive install, deps/rdeps/graph, removal refusal, retained
   dependency verification, and dry-run/real autoremove.
 
+- Stage 8 #9 part 1 (repository metadata library, D-091) adds to `spam-unit` named
+  cases for every role document, envelopes and thresholds, each criterion 9 result,
+  hash bootstrap, persisted partial progress followed by a replay (also after a
+  reload), equal-version timestamps, fast-forward recovery on key removal only, root
+  walks (expired intermediates, the 1,024-root bound), selection and the local
+  transport (FIFO, hard link, symlink, bounds). `spam-fuzz` gains four 12,000-input
+  repository families: role documents, serialised trusted states (including partial
+  progress), a multi-update workflow oracle (generated root chains with key
+  additions/removals and thresholds above 1, duplicate/corrupt/unknown signers,
+  three releases with equal and lower versions, a failure injected after any step,
+  replays and reloads, update times at every expiry and `issued` boundary; the oracle
+  follows TUF's numbered client steps and must match the result and the exact
+  persisted state after every call) and a selection oracle of the owner's rules;
+  plus single-bit mutation of every byte of every signed role file, and of snapshot
+  and targets again with the listings above re-signed.
+
+  Runner limits (hang guards, derived from measurements on the documented local
+  setup, arm64 Mac, test VM under QEMU TCG with other agents' VMs sharing Docker's
+  CPUs, same VM job, 2026-12-06): `spam-fuzz 0x5a3 12000` took 992 s with these
+  families and 538 s for the families before the review fixes (the new oracle signs
+  and verifies far more per input; run directly under Rosetta it is the other way
+  round, 95-106 s against 198 s, because the old families' cache dominated there),
+  so `spam-fuzz-test.sh` allows 2,400 s
+  (`SPAM_FUZZ_TIMEOUT` overrides); `spam-unit` took 98 s (71 s before, already above
+  the former 60 s), so `spam-unit-test.sh` allows 300 s (`SPAM_UNIT_HOST_TIMEOUT`
+  overrides). The repository fuzz families now keep no cache across scenarios:
+  sloplibc's first-fit allocator slows down as long-lived blocks accumulate, and a
+  cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
+  19 s after, same results).
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
