@@ -117,7 +117,9 @@ jobs:
       - name: Create the test user
         run: |
           set -euo pipefail
-          useradd -m -U slop
+          # passwd-test's ownership check needs a supplementary group (D-083).
+          groupadd slopextra
+          useradd -m -U -G slopextra slop
           chown -R slop:slop "$GITHUB_WORKSPACE"
           if [ -c /dev/kvm ]; then chmod 666 /dev/kvm; echo "KVM available"; fi
 
