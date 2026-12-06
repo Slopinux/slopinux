@@ -2891,6 +2891,80 @@ one and mark the old one `Superseded by D-NNN`.
   EDNS or DNSSEC. A hosts file over 64 KiB is refused rather than read in part.
   Addresses from DNS stay IPv4-first; an RFC 6724 ordering is not implemented.
 
+## D-075 — A user-database lookup that finds nothing leaves errno alone (POSIX)
+
+- **Date:** 2026-12-05 · **Status:** implemented (#63). Replaces D-047's sentence "A missing file or entry is `ENOENT`". The rest of D-047 stands.
+- **Problem:** `getpwnam`, `getpwuid`, `getgrnam`, `getgrgid` and `getspnam` (and the `slop_*_file` variants) returned NULL with `errno = ENOENT` when the database was read correctly but had no such entry. POSIX says such a lookup returns NULL and leaves `errno` unchanged. The portable `errno = 0; p = getpwnam(x); if (!p && errno == 0)` therefore reported every unknown user as an error, and a missing file looked the same as a missing entry.
+- **Options considered:** keep `ENOENT` and document the deviation, or follow POSIX. Following POSIX was chosen when the open issues were assigned (the issue left both open).
+- **Choices:**
+  - Not found returns NULL with `errno` exactly as the caller left it: the lookups save it on entry and restore it.
+  - Real failures keep setting `errno`: `ENOENT` for a missing file, `EINVAL` for a malformed entry or an invalid lookup name, `EPERM` for a file the privileged-reader check refuses, `E2BIG`, `EOVERFLOW`, `EISDIR`, `ENOMEM`, and the `open`/`read`/`close` errors.
+  - `getgrouplist`-style helpers and `initgroups` are unchanged: a user in no group is not an error, and a missing `/etc/group` is `ENOENT`.
+  - Every caller in the tree was audited. Callers that tell the cases apart now set `errno = 0` first:
+    - slopinit's `user`/`group` resolution: "user 'x' does not exist" versus "user 'x' cannot be resolved: REASON".
+    - `login`: journal reason "unknown user"/"missing shadow entry" versus "identity database error: FILE: REASON". The console message, the dummy PBKDF2 work and the 2 s delay are identical.
+    - `passwd`: "the user x does not exist", "the account for uid N does not exist", or "cannot look up ...: REASON".
+  - Slopbox `id`/`whoami` never used `errno`; they print the number when no name is found and are unchanged. `slopuser` does not use the lookups.
+- **Why:** portable code and the POSIX contract work unchanged, and a missing database file (`ENOENT`) can no longer be mistaken for a missing account.
+- **Evidence:**
+  - 2026-12-05, on the PR #90 branch (emulated setup of D-070): the libc suite checks `errno == 0` and an unchanged preset `EBADF` after a not-found lookup in all five functions, `ENOENT` for missing passwd, group and shadow files, and the 1 MiB file without entries; the unfixed library failed these 10 checks in every variant. `slopinit-test` (2 new checks) and `passwd-test` (2 new checks) failed before the caller changes and passed after them.
+  - 2026-12-06, on the branch split out of PR #90 after its review (same emulated setup, test VM): `libc-test` in the default and UBSan builds PASS in all four runs each (the debug-allocator builds exceeded the script's 60 s per-run limit under emulation, exit 124); `slopinit-test` (137 checks) and `passwd-test` in the regular and UBSan builds PASS. The full x86_64 verification is that pull request's CI run.
+- **Consequences:** a caller that wants to tell the cases apart must clear `errno` first; `pwd.h`, `grp.h` and `shadow.h` say so. No code in the tree relies on `ENOENT` meaning "no such user" any more.
+
+## D-078 — `/dev/log` rate-limit table: reclaim refilled slots, then evict the least recently used uid
+
+- **Date:** 2026-12-05 · **Status:** implemented (#69). Supersedes the sentence "capped at 64 tracked uids" in D-053.
+- **Problem:** `sloplogd` kept one token bucket per uid in a 64-slot table and never freed a slot. Once 64 distinct uids had used `/dev/log` since startup, every datagram from every new uid was dropped and counted only as rate-limited. With per-service users and login users this is reachable on a long-running system, and nothing reports it. While rewriting the limiter, a second defect turned up: the refill reset the bucket clock on every datagram and discarded the partial token. A sender arriving more often than once per token interval (10 ms at the default 100/s) therefore earned no tokens after its burst.
+- **Options:**
+  - A larger table: only moves the limit.
+  - Keep refusing new uids: silences legitimate users for good.
+  - Reclaim only refilled slots: still refuses when 64 uids are active.
+  - A shared overflow bucket for uids without a slot: refuses a uid because of other uids' traffic.
+  - A growing or hashed table: needs an allocator and unbounded memory for no gain.
+  - Reclaim refilled slots, else evict the least recently used uid.
+- **Choice:** the last option. A uid without a slot takes, in order:
+  1. a free slot;
+  2. else the least recently used slot whose bucket has refilled to `burst`;
+  3. else the least recently used slot.
+  - "Recently used" is a per-table 64-bit tick taken by every datagram, allowed or refused, so the choice is deterministic.
+  - A new or returning uid starts with a full burst.
+  - The refill now credits only the time that whole tokens cost and carries the remainder over.
+  - The limiter lives in `sloplog/ratelimit.{c,h}` with an explicit clock.
+- **Why:** reclaiming a refilled bucket loses no state, because the uid would have a full burst anyway. Eviction only loses the state of the uid that has been quiet longest. An evicted uid can be evicted again only after 64 other uids have sent since its last datagram, so it gets at most one fresh burst per eviction cycle. A uid that keeps sending, even while refused, is never the victim.
+- **Trade-off:** a party cycling more than 64 uids gets round the per-uid limit. The uid is the kernel's `SCM_CREDENTIALS` value, so an unprivileged sender cannot claim another uid. The bypass needs root, `CAP_SETUID`, or control of more than 64 accounts. Root can already write without limit to the root-only ingest socket. Disk use stays bounded by rotation (`max_file_size` × `keep_files`).
+- **Evidence:**
+  - 2026-12-05, on the PR #90 branch (emulated setup of D-070): `ratelimit-test` against the old code accepted 64 of 200 distinct uids, 6 checks failed. After the fix it passed in the regular and UBSan builds, including a noisy uid that stays limited while 200 newcomers churn the table, reclaim before eviction, and one burst per eviction. The steady-sender case accepted 200 instead of 1,200 before the refill fix, and 1,200 after. A one-off root run in the test VM (not a committed test) sent 100 forged uids to `sloplogd` and `sloplogd-ubsan`: all 100 stored, and a noisy uid kept to its burst of 3 of 20.
+  - 2026-12-06, on the split branch: `sloplog-test` and `sloplog-test-ubsan` 56 checks each PASS in the test VM, each running its build of `ratelimit-test`.
+- **Consequences:**
+  - New test binaries `ratelimit-test` and `ratelimit-test-ubsan` are built by `all`, audited, compared by `repro-check`, and never installed in an image. `sloplog-test` and `sloplog-test-ubsan` run them.
+  - There is no committed end-to-end test with more than 64 real uids, because forging credentials needs root.
+  - The rate table is still volatile across a daemon restart.
+  - #58 (SIGPIPE from a query client that hangs up) was already fixed by `d16d573`; its regression test now covers both a client that closes mid-answer (the daemon's write fails with `ECONNRESET`, no signal) and one that closes before reading (`EPIPE` and SIGPIPE). Only the second can catch a SIGPIPE regression: with `SIG_IGN` reverted it failed with exit status -13 (PR #90 branch, 2026-12-05). The host suite now polls for journal records instead of sleeping a fixed time.
+
+## D-079 — Required-unit depth limit and shared request writes in slopctl/sloplog
+
+- **Date:** 2026-12-05, amended 2026-12-06 after the PR #90 review · **Status:** implemented (#59, #60).
+- **Problem:**
+  - #59: the depth guard in `start_requirements()` was never counted, so a `requires` loop not marked by cycle detection would recurse until PID 1's stack overflowed. Today no such loop reaches this code: `service_order()` runs at boot and after every reload and marks every unit in a cycle, or depending on one, and `supervise_start_unit()` refuses those. The guard is the second line of defence if that ever changes.
+  - #60: slopctl and sloplog sent requests with a single `write()` and reported a stale `errno` on a short write.
+- **Options considered:**
+  - For #59: thread a depth through a static helper with a limit, or detect loops with a visited set.
+  - For #60: write a local loop in each client, add a new shared helper, or reuse the existing `slop_write_all` in `slopinit/util.c`.
+  - For testing #59 without forking: a test-only `#ifdef`, or an injected start function.
+- **Choices:**
+  - `start_unit_depth()` passes `depth + 1`. The limit is `depth >= SLOP_MAX_SERVICES`: a chain of distinct units ends at depth 63, so reaching 64 is a loop. Every unit on the chain is marked FAILED, the root logs one line ("required units nest deeper than 64, a requires loop; not started") and the start returns -1.
+  - Each unit this path marks FAILED also stops its active dependents and marks them failed (`supervise_fail_dependents`), as every other failure does. The first version left them out, because the cascade itself stopped at its own depth guard inside a loop; the PR #90 review asked whether dependents were left behind, and they were (see Evidence). The cascade now marks each unit it enters and enters it at most once, so it crosses a `requires` loop and finishes; its recursion is at most the table size deep, and its depth guard and the "dependent failure cascade too deep" log line are gone. On a loop-free table it stops the same units in the same deepest-first order as before.
+  - Reuse `slop_write_all`. slopctl and sloplog link `slopinit/util.o`. `slop_write_all` now sets `errno = EIO` when `write()` returns 0, so callers can always print `errno`. slopctl's stdout output is also written fully, and a failure there exits 1.
+  - `supervise_start_unit_with(table, index, with_requires, start)`. `supervise_start_unit` is that function with `supervise_start`. The host test passes a fake that marks the unit running.
+- **Why:** these are the smallest changes. They need no new data structure beyond a 64-byte per-cascade mark array, no second full-write loop and no test-only build flavour of `supervise.c`. The control path (`control.c`) is unchanged.
+- **Evidence:**
+  - 2026-12-05, on the PR #90 branch (emulated setup of D-070): before the fix, `slopinit-test` with a requires loop died with SIGSEGV (status 139); after it the suite passed, including a self-requiring unit and a legitimate 64-unit chain that pins the limit. The `slop_write_all` test forces real short writes (a reader that stops and continues the writer across a 1 MiB pipe stream) and an `EPIPE` after a partial write; both passed in the VM. It proves the loop both clients call; it does not drive the two client binaries into a short write, and the `write()`-returns-0 path is covered by inspection only.
+  - 2026-12-06, the review finding, in the test VM: a loop below a restarting unit whose running dependent (and that dependent's own dependent) sits after the loop in the table, and a cascade started below a loop. Before the change `slopinit-test` failed 2 of 137 checks: the dependents of a unit failed by the depth limit stayed running, and the cascade stopped at its depth guard ("dependent failure cascade too deep") before it reached the dependent. After it: PASS, 137 checks, with a diamond of dependents still failed by one cascade.
+- **Consequences:**
+  - sloplog's link line depends on `slopinit/util.o` (a cross-component object).
+  - A misconfigured loop now fails cleanly instead of crashing PID 1, and its units' dependents fail with it. `service_order()` cycle marking is still the first line of defence.
+  - #68 (same change set, no decision needed): the regular and UBSan variants of the slopuser, passwd, Slopbox and sloplog suites, and `analyze`/`analyze-test`, no longer share scratch paths, and `passwd-test-run` has its prerequisites. The racing pairs failed 11 of 12 `make -j2` runs before and passed 12 of 12 after (PR #90 branch, 2026-12-05).
+
 ## D-084 — Follow-ups to the PR #67 re-review: resolver file owner, resolv.conf writer, host test guard
 
 - **Date:** 2026-12-05 · **Status:** implemented (issues #84–#88).
