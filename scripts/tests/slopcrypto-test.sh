@@ -83,12 +83,51 @@ branch_table='
     poly1305.o   block                 0         helper  -
     poly1305.o   carry_all             0         helper  -
     poly1305.o   store_le32            0         helper  -
+    p256.o       slop_p256_public_key  5         main    ec_curve_init,memcpy,memset,slop_wipe
+    p256.o       slop_p256_ecdh        6         main    ec_curve_init,ec_point_decode,memcpy,memset,slop_wipe
+    p256.o       check_private_key     0         main    slop_wipe
+    ecp.o        ec_scalarmult         2         main    slop_wipe
+    ecp.o        ec_point_add          0         main    -
+    ecp.o        ec_point_double       0         main    -
+    ecp.o        ec_point_select       0         main    -
+    ecp.o        ec_point_infinity     8         main    -
+    ecp.o        ec_point_affine       2         main    slop_wipe
+    ecp.o        fmul                  0         helper  -
+    ecp.o        fadd                  0         helper  -
+    ecp.o        fsub                  0         helper  -
+    ecp.o        fcopy                 0         helper  -
+    bignum.o     bn_from_bytes         8         main    -
+    bignum.o     bn_to_bytes           3         main    -
+    bignum.o     bn_less_than          2         main    -
+    bignum.o     bn_is_zero            4         main    -
+    bignum.o     bn_select             2         main    -
+    bignum.o     bn_add                2         main    -
+    bignum.o     bn_sub                2         main    -
+    bignum.o     bn_mod_add            2         main    -
+    bignum.o     bn_mod_sub            5         main    -
+    bignum.o     bn_mont_mul           10        main    -
+    bignum.o     bn_mont_from          4         main    -
+    bignum.o     bn_mont_invert_prime  8         main    -
+    bignum.o     bn_mont_pow_public    10        main    -
+    bignum.o     reduce_once           3         helper  -
 '
 # The ladder's branch is its loop over the 255 bits, scalarmult's the loop over 256,
 # GHASH's the loop over 128; slop_poly1305_final branches only on the public length of
 # the last block. slop_aes128_encrypt's two are the round loop and the column loop of
 # mix_columns (inlined, with xtime); sub_bytes's four are the byte loops of loading and
 # storing its two 64-bit words.
+# P-256 ECDH (Stage 8 #13 part 2, D-098): everything the private key or a value derived
+# from it reaches, from the two public functions down. Their own branches test NULL
+# arguments and public outcomes (key in range or not, peer key valid or not, result at
+# infinity or not); ec_curve_init (public constants) and ec_point_decode (the peer's
+# public key, validated in variable time) are allowed callees, not checked.
+# check_private_key, the point addition, doubling and select have none;
+# ec_scalarmult's two are its loop over the scalar bits (entry test, back edge);
+# ec_point_affine's test whether the caller wants x and y. Every bignum count is loops
+# over the public limb or byte count (bn_from_bytes also tests whether a byte index is
+# beyond the limbs), except bn_mont_pow_public, which also branches on each bit of its
+# exponent: here only the public p - 2 of the inversion (bn_mont_invert_prime). ECDSA
+# and RSA verification handle only public data and are deliberately not in this table.
 
 # Lines "F object function branches" and "E object function callee" ("*": indirect)
 # from objdump -dr of one object: a call or jump leaves the function when its target,
@@ -186,7 +225,7 @@ else
 fi
 
 {
-    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519, SHA-384, HKDF-SHA256, ChaCha20-Poly1305, AES-128-GCM, X25519) and branch checks"
+    echo "test: slopcrypto vectors (SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, SHA-512, Ed25519, SHA-384, HKDF-SHA256, ChaCha20-Poly1305, AES-128-GCM, X25519, P-256 ECDH, ECDSA P-256/P-384 and RSA PKCS#1 v1.5/PSS verification) and branch checks"
     echo "when: $stamp"
     echo "binaries: slopcrypto-test, slopcrypto-test-ubsan"
     echo "result: $result"
