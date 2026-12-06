@@ -99,6 +99,10 @@ struct type {
     struct decl *params;      /* D_PARAM list (decl->next), NULL for (void) */
     unsigned nparams;
     unsigned char variadic;
+    /* semantic analysis (14c) */
+    unsigned char checked;    /* check_type() has run on this copy (sema.h) */
+    unsigned char alen_known; /* array: `alen` is the number of elements */
+    uint64_t alen;
 };
 
 struct tag {
@@ -112,6 +116,25 @@ struct tag {
     struct decl *members;     /* D_MEMBER (and D_STATIC_ASSERT) list, decl->next */
     struct decl *enumerators; /* D_ENUMCONST list */
     struct attr *attrs;       /* __attribute__ on the tag */
+    /* layout (14c, layout.c) */
+    unsigned char complete;   /* the layout is computed: the type is complete */
+    unsigned char busy;       /* the layout is being computed */
+    unsigned char has_flex;   /* a flexible array member, directly or in a union member */
+    unsigned char has_const;  /* a const-qualified member, directly or recursively */
+    unsigned char packed;     /* __attribute__((packed)) */
+    unsigned char under;      /* enum: TY_INT or TY_UINT, its compatible integer type */
+    unsigned nest;            /* aggregate nesting depth (struct, union and array levels) */
+    unsigned nindex;
+    uint64_t size;
+    uint64_t align;
+    struct member_ref *index; /* members by name, those of anonymous members included */
+};
+
+/* A member reachable by name in a struct or union (layout.c). */
+struct member_ref {
+    struct ident *name;
+    struct decl *member;
+    uint64_t offset;          /* byte offset of the member in the outer struct or union */
 };
 
 /* ------------------------------------------------------------ declarations */
@@ -140,6 +163,8 @@ struct decl {
                                  members, enumerators */
     struct decl *prior;       /* an earlier declaration of the same name in the same
                                  scope (redeclarations are checked in 14c) */
+    struct decl *hidden;      /* the declaration of the same name that was visible where
+                                 this one was declared, in any scope */
     struct ident *name;       /* NULL for unnamed parameters and members */
     struct type *type;
     const char *file;
@@ -160,6 +185,38 @@ struct decl {
     struct node *assert_expr; /* D_NONE from _Static_assert in a member list */
     struct node *assert_msg;
     struct tag *deftag;       /* the tag whose list these specifiers define */
+    /* semantic analysis (14c) */
+    unsigned char linkage;    /* enum linkage */
+    unsigned char duration;   /* enum duration: objects */
+    unsigned char defined;    /* object or function definition */
+    unsigned char tentative;  /* a tentative definition (C17 6.9.2) */
+    unsigned char analysed;
+    unsigned char bitfield;   /* member: a bit-field (also zero-width) */
+    unsigned char adjusted;   /* parameter: array and function types adjusted */
+    unsigned char evaluated;  /* enumerator: `value` holds its value */
+    unsigned bit;             /* bit-field: first bit in the byte at `offset` */
+    unsigned bwidth;          /* bit-field: width */
+    uint64_t offset;          /* member: byte offset in its struct or union */
+    uint64_t oalign;          /* object: alignment from _Alignas or aligned (0: natural) */
+    int64_t evalue;           /* enumerator value */
+    unsigned char used;       /* entity: used in an evaluated expression (6.9p3) */
+    unsigned char has_def;    /* entity: a definition has been seen */
+    unsigned char had_tentative; /* entity: a tentative definition has been seen */
+    struct decl *entity;      /* the first declaration of the same object or function */
+    struct decl *latest;      /* entity: its latest declaration (the composite type) */
+    struct init_elem *elems;  /* the analysed initializer (sinit.c) */
+};
+
+enum linkage { L_NONE, L_INTERNAL, L_EXTERNAL };
+enum duration { SD_NONE, SD_STATIC, SD_THREAD, SD_AUTO };
+
+/* One scalar (or string) of an analysed initializer, in object order. */
+struct init_elem {
+    struct init_elem *next;
+    uint64_t offset;          /* byte offset in the initialized object */
+    unsigned bit, width;      /* bit-field position and width (width 0: not a bit-field) */
+    struct type *type;        /* type of the initialized subobject */
+    struct node *expr;        /* converted expression; N_STRING for a character array */
 };
 
 /* ------------------------------------------------------------------- tree */
@@ -218,7 +275,29 @@ enum node_kind {
                         d: clobbers (N_STRING); op: 1 when volatile */
     N_ASM_OPERAND,   /* name ([name] or NULL), b: N_STRING constraint, a: expression */
     /* external definitions */
-    N_FUNCDEF        /* decl (decl->body is the N_BLOCK) */
+    N_FUNCDEF,       /* decl (decl->body is the N_BLOCK) */
+    /* inserted by semantic analysis (14c) */
+    N_CONV           /* implicit conversion of a to ety; op: enum conv_reason */
+};
+
+/* Why an implicit conversion (N_CONV) was inserted. */
+enum conv_reason {
+    CV_DECAY,        /* array to pointer (C17 6.3.2.1p3) */
+    CV_FUNC,         /* function designator to pointer (6.3.2.1p4) */
+    CV_NULL,         /* null pointer constant to a pointer type (6.3.2.3p3) */
+    CV_POINTER,      /* pointer to another pointer type: == != and ?: (6.5.9, 6.5.15) */
+    CV_PROMOTE,      /* integer promotion (6.3.1.1p2) */
+    CV_ARITH,        /* usual arithmetic conversions (6.3.1.8) */
+    CV_ASSIGN,       /* as if by assignment: assignment, initialization, argument,
+                        return (6.5.16.1, 6.7.9, 6.5.2.2, 6.8.6.4) */
+    CV_DEFAULT_ARG   /* default argument promotions (6.5.2.2p6-7) */
+};
+
+/* Constant classes of an analysed expression (C17 6.6). */
+enum const_kind {
+    CK_NONE,
+    CK_INT,          /* integer constant expression; value in ival/ihi unless cerr */
+    CK_ARITH         /* arithmetic constant expression that is not an integer one */
 };
 
 /* String literal prefixes, after concatenation (C17 6.4.5). */
@@ -247,8 +326,18 @@ struct node {
     struct strlit *str;
     const char *text;         /* floating constant spelling */
     size_t len;
-    uint64_t ival;
+    uint64_t ival;            /* constants; integer constant expressions: low 64 bits */
     unsigned builtin;         /* enum builtin_id */
+    /* semantic analysis (14c) */
+    struct type *ety;         /* the expression's type (qualified for an lvalue) */
+    struct type *cty;         /* compound assignment: the computation type */
+    uint64_t ihi;             /* integer constant expressions: high 64 bits (128-bit
+                                 two's complement of the value) */
+    uint64_t off;             /* N_MEMBER: offset of the member in the operand's type */
+    unsigned char lv;         /* an lvalue (C17 6.3.2.1p1) */
+    unsigned char cst;        /* enum const_kind */
+    unsigned char cerr;       /* why a constant could not be evaluated (sema.h CE_*) */
+    unsigned char analysed;
 };
 
 /* ---------------------------------------------------------------- builtins */
@@ -409,5 +498,11 @@ struct node *parse_builtin(struct parser *p);
 /* dump.c */
 int cc_dump(struct parser *p, struct cc_buf *out);
 void type_text(struct parser *p, struct cc_buf *out, const struct type *t);
+
+/* sema.c: semantic analysis of the parsed translation unit (14c); 0, or -1 after
+ * errors. tdump.c: the analysed tree as text (--dump-types). */
+struct sema;
+int cc_sema(struct parser *p, struct sema **out);
+int cc_dump_types(struct sema *s, struct cc_buf *out);
 
 #endif

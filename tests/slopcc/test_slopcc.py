@@ -39,7 +39,9 @@ CASES = os.path.join("tests", "slopcc", "cases")
 SCRATCH = os.path.join(BUILD, "test", "slopcc")
 TIMEOUT = 300
 USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
-         "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
+         "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+         "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
+         "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
 
 checks = 0
 failures = 0
@@ -148,9 +150,11 @@ def generated(binary):
 
     # Command line.
     expect("no arguments", [], 2,
-           err="slopcc: only -E (preprocess) and --dump-tree (parse) are implemented; "
-               "compiling is not (docs/SLOPCC.md)\n" + USAGE)
-    expect("no -E", [ok_c], 2, err_contains="only -E (preprocess) and --dump-tree (parse) are implemented")
+           err="slopcc: only -E (preprocess), --dump-tree (parse), -fsyntax-only and "
+               "--dump-types (analyse) are implemented; compiling is not (docs/SLOPCC.md)\n" +
+               USAGE)
+    expect("no -E", [ok_c], 2, err_contains="only -E (preprocess), --dump-tree (parse), -fsyntax-only and "
+           "--dump-types (analyse) are implemented")
     expect("no input", ["-E"], 2, err="slopcc: no input file\n" + USAGE)
     expect("unknown option", ["-E", "-c", ok_c], 2, err="slopcc: unknown option: -c\n" + USAGE)
     expect("unknown long option", ["-E", "-std=c17", ok_c], 2, err_contains="unknown option: -std=c17")

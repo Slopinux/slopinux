@@ -159,6 +159,8 @@ static void type_words(struct dumper *w, const struct type *t)
             quals(w, t->array_quals);
             if (t->size != NULL)
                 expr(w, t->size);
+            else if (t->alen_known)
+                putu(w, t->alen); /* completed by semantic analysis */
             puts_(w, "] of ");
             break;
         case TY_FUNC:

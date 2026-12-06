@@ -375,8 +375,11 @@ void bind_ordinary(struct parser *p, struct decl *d)
     if (d == NULL || d->name == NULL)
         return;
     old = d->name->ord;
-    if (old != NULL && old->scope == p->scope)
-        d->prior = old->decl;
+    if (old != NULL) {
+        d->hidden = old->decl;
+        if (old->scope == p->scope)
+            d->prior = old->decl;
+    }
     b = new_binding(p, d->name, 0);
     if (b != NULL)
         b->decl = d;

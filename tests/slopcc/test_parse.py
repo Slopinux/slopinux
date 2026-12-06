@@ -33,7 +33,9 @@ CASES = os.path.join("tests", "slopcc", "parse")
 SCRATCH = os.path.join(BUILD, "test", "slopcc", "parse-cases")
 TIMEOUT = 300
 USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
-         "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
+         "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+         "       slopcc -fsyntax-only [-I dir] [-D name[=value]] [-U name] file.c\n"
+         "       slopcc --dump-types [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
 NEST = 512
 
 checks = 0
@@ -136,8 +138,9 @@ def generated(binary):
     ok_c = os.path.join(d, "ok.c")
     write(ok_c, "#define V 7\nint v = V;\n")
     expect("no mode", [ok_c], 2,
-           err="slopcc: only -E (preprocess) and --dump-tree (parse) are implemented; "
-               "compiling is not (docs/SLOPCC.md)\n" + USAGE)
+           err="slopcc: only -E (preprocess), --dump-tree (parse), -fsyntax-only and "
+               "--dump-types (analyse) are implemented; compiling is not (docs/SLOPCC.md)\n" +
+               USAGE)
     expect("-P with --dump-tree", ["--dump-tree", "-P", ok_c], 2,
            err="slopcc: -P is only valid with -E\n" + USAGE)
     expect("-E and --dump-tree", ["-E", "--dump-tree", ok_c], 2,

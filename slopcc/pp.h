@@ -94,6 +94,10 @@ struct ident {
     unsigned keyword;      /* enum keyword */
     struct binding *ord;   /* innermost binding as an ordinary identifier */
     struct binding *tag;   /* innermost binding as a tag */
+    /* Used by semantic analysis (sema.h): */
+    struct decl *ext;      /* the file's declaration of this name with linkage */
+    struct node *label;    /* label of this name in the function `label_fn` */
+    struct decl *label_fn;
 };
 
 struct hideset {
