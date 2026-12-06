@@ -327,7 +327,7 @@ panic. The test-only `stage6-journal-record` writer is audited and in `repro-che
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 | 2026-12-06 | Stage 8 #7: multiple versions, aliases, use/current/versions, pin/unpin (branch `stage8-7-versions`, based on PR #102) |
 
 ## Components
 
