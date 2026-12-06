@@ -106,12 +106,12 @@ pub(super) fn run(c: &mut Checks) {
     );
     let t = Target::new(Kind::System, None, "default", None).unwrap();
     c.check(
-        t.state == "/var/lib/spam" && t.bin.is_none() && t.policy() == Policy::Shared,
+        t.state == "/var/lib/spam" && t.bin.is_none() && t.policy() == Policy::Shared && t.public,
         "scope: system state is /var/lib/spam without links",
     );
     c.check(
-        Target::new(Kind::System, Some("/x"), "default", None).is_ok_and(|t| t.state == "/x"),
-        "scope: system with --root",
+        Target::new(Kind::System, Some("/x"), "default", None).is_ok_and(|t| t.state == "/x" && !t.public),
+        "scope: system with --root is not the public system path",
     );
     for home in [None, Some("/"), Some("relative"), Some(""), Some("//")] {
         c.check(
@@ -266,14 +266,14 @@ pub(super) fn run(c: &mut Checks) {
         let expected = alloc::format!("{}/{}", dir, old);
         for create in [false, true] {
             c.check(
-                matches!(store::open_root(&dir, Policy::Private, create), Err(Error::OldLayout(p)) if p == expected),
+                matches!(store::open_root(&dir, Policy::Private, create, false), Err(Error::OldLayout(p)) if p == expected),
                 "layout: the pre-profile layout is refused",
             );
         }
     }
     let fresh = alloc::format!("{}/layout-fresh", base);
     c.check(
-        matches!(store::open_root(&fresh, Policy::Private, false), Ok(None)),
+        matches!(store::open_root(&fresh, Policy::Private, false, false), Ok(None)),
         "layout: a missing state is empty",
     );
 }

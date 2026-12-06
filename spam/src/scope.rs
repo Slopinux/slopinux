@@ -79,6 +79,9 @@ pub struct Target {
     /// `~/.local/bin` when this target's executables are linked there: the user
     /// scope's default profile at its default state directory only.
     pub bin: Option<String>,
+    /// The system scope's own `/var/lib/spam` (not an explicit `--root`): its
+    /// path must be searchable by every user, since it is on every PATH.
+    pub public: bool,
 }
 
 /// The state path as stored and linked: absolute, single slashes, no trailing one.
@@ -118,6 +121,7 @@ impl Target {
         };
         Ok(Self {
             kind,
+            public: kind == Kind::System && root.is_none(),
             state,
             profile: String::from(profile),
             bin,

@@ -70,8 +70,8 @@ pub fn normal(path: &str) -> String {
 const OLD_LAYOUT: [&str; 3] = ["current", "current.next", "generations"];
 /// Open the state root and refuse the layout of development builds before #8.
 /// A missing root is None unless `create`.
-pub fn open_root(path: &str, policy: Policy, create: bool) -> Result<Option<Fd>> {
-    let root = match fs::absolute_with(path, create, policy) {
+pub fn open_root(path: &str, policy: Policy, create: bool, public: bool) -> Result<Option<Fd>> {
+    let root = match fs::absolute_with(path, create, policy, public) {
         Ok(fd) => fd,
         Err(Error::Io(ffi::ENOENT)) if !create => return Ok(None),
         Err(e) => return Err(e),
@@ -181,7 +181,7 @@ impl Store {
         let policy = target.policy();
         let named = target.profile != scope::DEFAULT;
         // A named profile is checked before anything can be created.
-        let Some(root) = open_root(&target.state, policy, create && !named)? else {
+        let Some(root) = open_root(&target.state, policy, create && !named, target.public)? else {
             return if named {
                 Err(no_profile(&target.profile))
             } else {

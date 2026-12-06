@@ -344,11 +344,12 @@ impl Fd {
 /// Open an absolute directory path component by component. Root-owned sticky
 /// ancestors such as /tmp are allowed; every opened child is checked separately.
 pub fn absolute(path: &str, create: bool) -> Result<Fd> {
-    absolute_with(path, create, Policy::Private)
+    absolute_with(path, create, Policy::Private, false)
 }
 /// `absolute` for a scope: missing components are created with the policy's
-/// directory mode, and a shared (system) path must be searchable by everyone.
-pub fn absolute_with(path: &str, create: bool, policy: Policy) -> Result<Fd> {
+/// directory mode. With `public` (the system scope's own state path, whose
+/// programs are on every PATH) every component must be searchable by everyone.
+pub fn absolute_with(path: &str, create: bool, policy: Policy, public: bool) -> Result<Fd> {
     if path.split('/').any(|p| p == "." || p == "..") {
         return Err(Error::Invalid("dot components in state path"));
     }
@@ -383,7 +384,7 @@ pub fn absolute_with(path: &str, create: bool, policy: Policy) -> Result<Fd> {
         {
             return Err(Error::Invalid("unsafe state path ancestor"));
         }
-        if policy == Policy::Shared && st.st_mode & 0o001 == 0 {
+        if public && st.st_mode & 0o001 == 0 {
             return Err(Error::Invalid(
                 "system state path must be searchable by every user",
             ));

@@ -176,7 +176,7 @@ pub fn open_dir(path: &str, create: bool) -> Result<Option<Fd>> {
         .rsplit_once('/')
         .filter(|(_, leaf)| valid_name(leaf))
         .ok_or(Error::Invalid("invalid ~/.local/bin path"))?;
-    let parent = match fs::absolute_with(if parent.is_empty() { "/" } else { parent }, create, Policy::Private) {
+    let parent = match fs::absolute_with(if parent.is_empty() { "/" } else { parent }, create, Policy::Private, false) {
         Ok(fd) => fd,
         Err(Error::Io(ffi::ENOENT)) if !create => return Ok(None),
         Err(e) => return Err(e),

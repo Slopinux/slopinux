@@ -38,7 +38,7 @@ fn with(target: &Target, name: &str) -> Target {
 /// Every profile of the scope, sorted, `default` always included.
 pub fn list(target: &Target) -> Result<Vec<Summary>> {
     let mut out = Vec::new();
-    let names = match store::open_root(&target.state, target.policy(), false)? {
+    let names = match store::open_root(&target.state, target.policy(), false, target.public)? {
         None => Vec::new(),
         Some(root) => match root.dir("profiles") {
             Err(Error::Io(ffi::ENOENT)) => Vec::new(),
@@ -84,14 +84,14 @@ pub fn create(target: &Target, name: &str, dry: bool, hook: Hook) -> Result<bool
     }
     let policy = target.policy();
     if dry {
-        if let Some(root) = store::open_root(&target.state, policy, false)? {
+        if let Some(root) = store::open_root(&target.state, policy, false, target.public)? {
             if store::presence(&root, name)? != Presence::Absent {
                 return Err(Error::Exists(name.to_string()));
             }
         }
         return Ok(false);
     }
-    let root = store::open_root(&target.state, policy, true)?
+    let root = store::open_root(&target.state, policy, true, target.public)?
         .ok_or(Error::Invalid("state directory"))?;
     let _lock = store::lock(&root, true)?;
     let profiles = root.managed_dir("profiles", true, policy)?;
@@ -144,7 +144,7 @@ pub fn remove(target: &Target, name: &str, yes: bool, dry: bool, hook: Hook) -> 
     let (root, _lock) = match &store {
         Some(s) => (s.root_dir()?, None),
         None => {
-            let root = store::open_root(&named.state, named.policy(), false)?
+            let root = store::open_root(&named.state, named.policy(), false, named.public)?
                 .ok_or_else(|| store::no_profile(name))?;
             let lock = store::lock(&root, true)?;
             (root, Some(lock))
