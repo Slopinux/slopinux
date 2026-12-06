@@ -166,14 +166,23 @@ root can put a file or a symlink at `/etc/resolv.conf`, and on some distribution
 root points it at a file that a resolver service writes under its own account
 (systemd-resolved's `stub-resolv.conf` is owned by `systemd-resolve`). A file the
 caller names (`lookup -c`, `check -c`, `resolv_path`) must also be owned by root or
-the calling user (D-084). A missing
-file means no nameservers. `nameserver ADDR` (the first 3 are used) and `options timeout:N` (1–30 s, default 5)
+the calling user (D-084). The system's file is trusted wherever root's symlinks
+lead; the directories on the way are not checked. Root must therefore never point
+`/etc/resolv.conf` or `/etc/hosts`, directly or through further symlinks, into a
+directory that ordinary users can write, such as `/tmp`: once the target is gone
+(a temp cleaner, a reboot), any user could create a mode 0644 file of their own
+under that name and so choose the nameservers of every process, root's included.
+systemd-resolved's `/run/systemd/resolve` (owned by `systemd-resolve`, mode 0755)
+is safe (D-086). A missing file means no nameservers. `nameserver ADDR` (the first 3 are used) and `options timeout:N` (1–30 s, default 5)
 and `attempts:N` (1–5, default 2) are read. `search`, `domain`, `sortlist` and other
 options are ignored. `slopnet up` and `slopnet dhcp` replace the file with their
 nameservers. They create `/etc/resolv.conf.slopnet` with mode 0644 whatever the
-umask, write it, `fsync` it and rename it into place, so a reader never sees a
-half-written file, the file is never writable by group or others, and a crash does
-not leave an empty one.
+umask, write it, `fsync` it, rename it into place and `fsync` `/etc`, so a reader
+never sees a half-written file, the file is never writable by group or others, a
+crash does not leave an empty one, and once the file is written without an error
+the rename is on disk too, so a crash right after does not bring back the old one
+(as far as the disk honours `fsync`). If only that last directory `fsync` fails,
+the error is reported although the new file is already in place (D-086).
 
 ### `/etc/hosts`
 
@@ -299,5 +308,5 @@ int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
 - `make run-test-slopnet` and `make run-test-slopnet-dhcp`: QEMU boots with a virtio
   card on QEMU user networking, configured statically or by DHCP. Lookups and TCP
   connections run as root and again as the test account `sloptest` (uid 1000), also
-  through a system `resolv.conf` that a third account owns. See
-  [TESTING.md](TESTING.md).
+  through a system `resolv.conf` that a third account owns, in a directory laid out
+  like systemd-resolved's (`/run/stub/resolve`). See [TESTING.md](TESTING.md).

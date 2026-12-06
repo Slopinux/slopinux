@@ -22,6 +22,17 @@
  * writes under its own account (D-084). Anything else is refused with a local error
  * (EINVAL, EFBIG or EACCES). A missing file means no entries. Opening never blocks,
  * so a FIFO in its place cannot hang the caller.
+ *
+ * Limit (D-086): the defaults are trusted wherever root's entry in /etc leads. Only
+ * the file at the end is checked, not the directories on the way to it. Root must
+ * therefore not point /etc/hosts or /etc/resolv.conf, directly or through a chain of
+ * symlinks, at a path where any directory (including those of the symlinks on the
+ * way) can be written by ordinary users, such as /tmp. If root does and the target
+ * is missing (removed by a temp cleaner, or not yet created after a reboot), any user
+ * can create a file or directory under that name, or a symlink to a mode 0644 file
+ * of their own, and every lookup on the system, root's included, then uses that
+ * user's hosts entries or nameservers. systemd-resolved's layout is not affected:
+ * /run/systemd/resolve can be written only by the service's own account.
  */
 
 #include <stddef.h>

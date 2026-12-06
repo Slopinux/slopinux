@@ -55,8 +55,14 @@ int net_route_change(int add, const struct slop_addr *dst, int dst_len,
 #define NET_RESOLV_CONF "/etc/resolv.conf"
 /* Replace the resolv.conf file `path` with these nameservers: PATH.slopnet is
  * created with mode 0644 whatever the umask, written, synced and renamed over it, so
- * a reader never sees a half-written file. 0 or a negative errno (resolvfile.c). */
+ * a reader never sees a half-written file, and then the directory is synced. 0 or a
+ * negative errno (resolvfile.c). An error from the directory sync comes after the
+ * rename: the new file is then in place but might not survive a crash. */
 int net_write_resolv_file(const char *path, const struct slop_addr *ns, int count);
+/* The directory that holds `path`, into dir: the part before the last slash, "/" for
+ * a file in the root, "." for a name without a slash. 0, or -ENAMETOOLONG if it does
+ * not fit in `size` bytes (it is never cut short). */
+int net_resolv_dir(const char *path, char *dir, size_t size);
 /* The same for /etc/resolv.conf. */
 int net_write_resolv(const struct slop_addr *ns, int count);
 /* The one interface configured with method = dhcp: 1 found, 0 none, -1 error. */

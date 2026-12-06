@@ -4,7 +4,8 @@
  * tests/sloplibc/resolv-test.c (D-074).
  * Built with UBSan traps, so undefined behaviour stops the program.
  *
- *   slopnet-parser-test unit        hand-made inputs and DHCP lease scenarios
+ *   slopnet-parser-test unit        hand-made inputs, DHCP lease scenarios and the
+ *                                   directory the resolv.conf writer syncs
  *   slopnet-parser-test fuzz N      N generated inputs for each parser
  *   slopnet-parser-test write-resolv PATH [ADDR...]
  *                                   call net_write_resolv_file() on a scratch PATH,
@@ -737,6 +738,48 @@ static void fuzz(long count)
                  NAME, count, bad_nl, bad_dhcp);
 }
 
+/* -------------------------------------------------------------- resolv.conf */
+
+/* The directory the resolv.conf writer syncs after its rename (D-086). */
+static void test_resolv_dir(void)
+{
+    static const struct {
+        const char *path;
+        const char *dir;
+    } cases[] = {
+        { "/etc/resolv.conf", "/etc" },
+        { "resolv.conf", "." },
+        { "/resolv.conf", "/" },
+        { "a/b/resolv.conf", "a/b" },
+        { "./resolv.conf", "." },
+        { "/etc//resolv.conf", "/etc/" },
+    };
+    char dir[16];
+    char path[64];
+    char what[96];
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        (void)memset(dir, 'x', sizeof dir);
+        (void)snprintf(what, sizeof what, "the directory of %s is %s", cases[i].path,
+                       cases[i].dir);
+        expect(net_resolv_dir(cases[i].path, dir, sizeof dir) == 0 &&
+               strcmp(dir, cases[i].dir) == 0, what);
+    }
+    /* 15 characters and the NUL fill the buffer exactly; one more does not fit. */
+    (void)memset(path, 'd', sizeof path);
+    path[15] = '/';
+    (void)memcpy(path + 16, "resolv.conf", sizeof "resolv.conf");
+    expect(net_resolv_dir(path, dir, sizeof dir) == 0 && strlen(dir) == 15 &&
+           dir[0] == 'd' && dir[14] == 'd', "a directory name that just fits");
+    path[15] = 'd';
+    path[16] = '/';
+    (void)memcpy(path + 17, "resolv.conf", sizeof "resolv.conf");
+    (void)memset(dir, 'x', sizeof dir);
+    expect(net_resolv_dir(path, dir, sizeof dir) == -ENAMETOOLONG,
+           "a directory name one byte too long is ENAMETOOLONG");
+    expect(dir[0] == 'x', "nothing is written for a name that does not fit");
+}
+
 #define USAGE "usage: %s unit | fuzz COUNT | write-resolv PATH [ADDR...]\n"
 #define WRITE_MAX_ADDRS 16
 
@@ -774,6 +817,7 @@ int main(int argc, char **argv)
         test_netlink();
         test_dhcp_messages();
         test_dhcp_client();
+        test_resolv_dir();
     } else if (argc == 3 && strcmp(argv[1], "fuzz") == 0) {
         long count = 0;
         const char *d = argv[2];

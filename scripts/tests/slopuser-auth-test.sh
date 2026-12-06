@@ -43,6 +43,88 @@ else
     fi
 fi
 
+# D-082: every function that holds a password, a derived key or its encoding must
+# still call slop_wipe in the linked binaries, regular and UBSan. A refactor that drops
+# the wipe from one of them fails here. "a|b" means: in a, or in b when the compiler
+# inlined a (a static helper) into b. The number is the minimum count of calls (or
+# tail-call jumps) to slop_wipe in that function.
+wipe_calls() {
+    # GCC may emit a specialised copy such as NAME.constprop.0 or NAME.part.0 instead
+    # of (or beside) NAME; their calls count for NAME.
+    awk -v f="$2" '
+        /^[0-9a-f]+ <[^>]*>:$/ {
+            name = $2
+            sub(/^</, "", name)
+            sub(/>:$/, "", name)
+            sub(/\..*$/, "", name)
+            inside = name == f
+            if (inside)
+                found = 1
+            next
+        }
+        inside && /^$/ { inside = 0 }
+        inside && /[[:space:]](call|jmp)[[:space:]].*<slop_wipe>/ { n++ }
+        END { if (!found) print "missing"; else print n + 0 }' "$1"
+}
+
+check_wipes() {
+    binary=$1
+    shift
+    dump=$BUILD/test/slopuser-auth/$(basename "$binary").objdump
+    if [ ! -x "$binary" ]; then
+        fail "missing $binary"
+        return
+    fi
+    if ! objdump -d --no-show-raw-insn "$binary" >"$dump" 2>>"$log"; then
+        fail "objdump cannot disassemble $binary"
+        return
+    fi
+    for spec in "$@"; do
+        names=${spec%:*}
+        minimum=${spec##*:}
+        count=missing
+        used=
+        for name in $(echo "$names" | tr '|' ' '); do
+            count=$(wipe_calls "$dump" "$name")
+            used=$name
+            [ "$count" != missing ] && break
+        done
+        echo "$(basename "$binary"): $used: $count slop_wipe call(s), need $minimum" >>"$log"
+        if [ "$count" = missing ]; then
+            fail "$(basename "$binary"): none of $names is in the binary"
+        elif [ "$count" -lt "$minimum" ]; then
+            fail "$(basename "$binary"): $used calls slop_wipe $count time(s), expected at least $minimum"
+        fi
+    done
+}
+
+mkdir -p "$BUILD/test/slopuser-auth" || exit 1
+AUTH_WIPES="auth_verify_password:3 auth_waste_time:1 auth_hash_password:5 auth_read_line:2 auth_read_new_password:3"
+for suffix in "" -ubsan; do
+    # shellcheck disable=SC2086
+    check_wipes "$BUILD/bin/login$suffix" $AUTH_WIPES "main:1"
+    # shellcheck disable=SC2086
+    check_wipes "$BUILD/bin/passwd$suffix" $AUTH_WIPES "verify_old_password|main:1" \
+        "main:1"
+    # shellcheck disable=SC2086
+    check_wipes "$BUILD/bin/slopuser$suffix" $AUTH_WIPES "command_passwd|main:1"
+done
+
+# D-083: the installed account tools carry no test-only hook; the check the build runs
+# on them must also find the hooks in the test builds, or it proves nothing.
+for name in login passwd slopuser login-ubsan passwd-ubsan slopuser-ubsan; do
+    if ! scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1; then
+        fail "$name contains a test-only hook (or is missing)"
+    fi
+done
+for name in slopuser-test passwd-test slopuser-test-ubsan passwd-test-ubsan; do
+    scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1
+    status=$?
+    if [ "$status" -ne 1 ]; then
+        fail "the test-hook check did not find the hooks in $name (status $status)"
+    fi
+done
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -53,7 +135,7 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, slop_wipe calls in login/passwd/slopuser (regular and UBSan), no test-only hooks in them and the hooks found in the test builds"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
