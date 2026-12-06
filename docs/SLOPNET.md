@@ -314,7 +314,7 @@ int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
 ## Development boot
 
 `make run` (and `make run-slopsh`) builds `build/run-initramfs.cpio`, containing
-slopnet and the selected kernel's virtio network modules. The `modules` oneshot
+slopnet and the selected kernel's virtio PCI/network drivers (D-100). The `modules` oneshot
 loads them, then `network` runs `slopnet up`, before the interactive root shell.
 The configuration in `config/slop/run/etc/slop/slopnet/eth0.conf` sets IPv4
 10.0.2.15/24, gateway 10.0.2.2 and nameserver 10.0.2.3. QEMU supplies NAT and a DNS
@@ -335,3 +335,10 @@ The plain `slopsh-initramfs.cpio` remains kernel-independent for host image test
 and reproducibility checks. The default development image, like the network test
 images, requires `/usr/lib/modules/RELEASE` (or `/lib/modules/RELEASE`) matching
 `KERNEL`, and Python 3.14 when those modules use zstd compression.
+
+The packager requests `virtio_pci` and `virtio_net` with their dependencies, skips
+drivers listed in `modules.builtin`, and permits an empty load order when both are
+built in. A content-based selection stamp refreshes the staged modules and images
+when `KERNEL` changes, including a switch to an older-dated image or a new symlink
+target. The stamp stays on the host and is never packaged. An unchanged selection
+does not rebuild the archive. Missing drivers are build errors.

@@ -3937,3 +3937,30 @@ one and mark the old one `Superseded by D-NNN`.
   `as_chunks::<2>().0.iter()` in both, preserving the existing validation and
   decoding behavior rather than suppressing the warnings. The ordinary Clippy
   targets failed before these edits and pass after them (12 crates).
+
+
+## D-100 — Bind network images to the selected kernel and support built-in drivers
+
+- **Date:** 2026-12-06. **Trigger:** PR #113's requested review changes.
+- **Problem:** a kernel selected through `KERNEL` could be older than the staged
+  module list and so reuse a previous kernel's drivers. The packager also treated
+  built-in drivers as missing and omitted a modular virtio PCI transport.
+- **Choice:** before checking the module-list target, run a content-based selection
+  check. A host-only `kmods-net/selected-kernel` stamp records the resolved kernel
+  path, embedded release, selected module directory and requested drivers. Write
+  it only when these change. The stamp invalidates the load order and all network
+  archives on selection changes, including older-dated kernels and changed symlink
+  targets; unchanged selections keep archive mtimes unchanged. The kernel image
+  also remains a prerequisite for ordinary rebuilds at the same path/release.
+- **Drivers:** request both `virtio_pci` and `virtio_net`, with dependencies before
+  each driver. Skip built-ins identified by `modules.builtin`, including built-in
+  dependencies; a fully built-in setup may have no `modules.dep` and an empty load
+  order. Missing drivers still fail the build, and cycles remain errors. Remove
+  obsolete staged .ko files when switching to built-ins. Built-in semantics follow
+  the [kernel Kbuild documentation](https://www.kernel.org/doc/html/latest/kbuild/kbuild.html#modules-builtin).
+- **Boundary:** the stamp contains host paths but is not copied into an image.
+  Only the selected Linux kernel's modules enter the guest; no host module loader,
+  host configuration change or additional runtime dependency is introduced.
+- **Validation:** `kernel-module-test` drives the real run-image recipe with
+  synthetic bzImages and module metadata, extracts the archive and compares its
+  payloads. Fixtures are never loaded or booted. Session evidence is in STATUS.md.

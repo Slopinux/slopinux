@@ -498,7 +498,7 @@ SLOPNET_GUEST        := tests/slopnet/guest
 SLOPNET_DHCP_INITRAMFS := $(BUILD)/slopnet-dhcp-initramfs.cpio
 ROOTFS_SLOPNET_DHCP    := $(BUILD)/rootfs-slopnet-dhcp
 SLOPNET_DHCP_CONFIG    := config/slop/services-net-dhcp
-NET_MODULES          := virtio_net
+NET_MODULES          := virtio_pci virtio_net
 NET_KMODS            := $(BUILD)/kmods-net
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
@@ -1969,10 +1969,16 @@ $(LOGIN_UBSAN_INITRAMFS): $(UBSAN_BIN_STAMP) $(SLOPSH_SMOKE) \
 
 slopnet-initramfs: $(SLOPNET_INITRAMFS)
 
-# The modules must come from the kernel that boots the image; a new KERNEL path or a
-# rebuilt kernel file rebuilds them.
+# Track the selection by content, not the selected kernel's mtime alone. An
+# older-dated kernel must invalidate modules and all images that contain them.
+.PHONY: net-kernel-selection-force
+net-kernel-selection-force:
+
+$(NET_KMODS)/selected-kernel: net-kernel-selection-force scripts/kernel-module.py
+	@$(PYTHON) scripts/kernel-module.py --select "$(KERNEL)" $(NET_KMODS) $(NET_MODULES)
+
 $(NET_KMODS)/load-order: scripts/kernel-module.py scripts/kernel-version.py \
-                         $(wildcard $(KERNEL))
+                         $(NET_KMODS)/selected-kernel $(wildcard $(KERNEL))
 	@$(BUILD_STEP) $(LOGS)/kmods-net.log \
 	    $(PYTHON) scripts/kernel-module.py "$(KERNEL)" $(NET_KMODS) $(NET_MODULES)
 
@@ -2228,8 +2234,12 @@ run-qemu-test:
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" KERNEL_DEFAULT="$(KERNEL)" \
 	    scripts/tests/run-qemu-test.sh
 
+# Check kernel-specific network packaging without booting synthetic fixtures.
+.PHONY: kernel-module-test rust-version-test run-network-test
+kernel-module-test: $(SLOPSH_INITRAMFS) $(SLOPNET_AUDIT)
+	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" $(PYTHON) scripts/tests/kernel-module-test.py
+
 # Check the supported Rust versions using scratch compiler executables.
-.PHONY: rust-version-test run-network-test
 rust-version-test:
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/rust-version-test.py
 
@@ -2329,7 +2339,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopinit-initramfs-test.py \
 	    $(SLOPINIT_INITRAMFS) $(SLOPINIT) $(SLOPINIT_CONFIG)
 
-check: check-env rust-version-test all toolchain-check slophello-test libc-test-run malloc-debug-run \
+check: check-env rust-version-test kernel-module-test all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \

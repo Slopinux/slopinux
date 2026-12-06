@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Copy kernel modules, with their dependencies, for a QEMU test image (D-071).
 
-Usage: kernel-module.py KERNEL OUTDIR MODULE...
+Usage: kernel-module.py [--select] KERNEL OUTDIR MODULE...
+
+--select updates OUTDIR/selected-kernel only when the selected kernel, release,
+module directory or requested drivers change. This host-only stamp makes switching
+to an older-dated kernel invalidate the staged modules and their dependent images.
 
 KERNEL is the bzImage the image boots; its release (the first word of its version
 string, scripts/kernel-version.py) selects MODULES_ROOT/<release> (MODULES_ROOT
@@ -10,8 +14,9 @@ virtio_net. Its dependencies are taken from that release's modules.dep, so the
 modules match the kernel that loads them.
 
 Every module is decompressed (.zst, .xz, .gz or none) and written to OUTDIR/NAME.ko;
-OUTDIR/load-order lists the file names, dependencies first, one per line. A module
-must be an x86_64 ELF relocatable file. The kernel modules are part of the Linux
+OUTDIR/load-order lists the file names, dependencies first, one per line. Built-in
+drivers from modules.builtin are skipped; a fully built-in setup has an empty list.
+A module must be an x86_64 ELF relocatable file. The kernel modules are part of the Linux
 kernel, the one pre-existing component a Slopinux image may contain (AGENTS.md §3).
 
 Exit status: 0 on success; 1 if a module, modules.dep or the kernel release cannot
@@ -22,6 +27,7 @@ from __future__ import annotations  # list[str] annotations on Python 3.8
 
 import gzip
 import importlib.util
+import json
 import lzma
 import os
 import sys
@@ -45,7 +51,8 @@ class ModuleError(Exception):
 
 
 def release_of(kernel: Path) -> str:
-    data = kernel.read_bytes()[:kernel_version_mod.HEADER_BYTES]
+    with kernel.open("rb") as stream:
+        data = stream.read(kernel_version_mod.HEADER_BYTES)
     try:
         version = kernel_version_mod.kernel_version(data)
     except ValueError as exc:
@@ -61,9 +68,9 @@ def module_dir(release: str) -> Path:
         ["/usr/lib/modules", "/lib/modules"]
     for root in roots:
         candidate = Path(root) / release
-        if (candidate / "modules.dep").is_file():
+        if any((candidate / name).is_file() for name in ("modules.dep", "modules.builtin")):
             return candidate
-    raise ModuleError(f"no modules.dep for kernel {release} under {', '.join(roots)}")
+    raise ModuleError(f"no modules.dep or modules.builtin for kernel {release} under {', '.join(roots)}")
 
 
 def stem(path: str) -> str:
@@ -79,7 +86,9 @@ def stem(path: str) -> str:
 def read_deps(moddir: Path) -> dict[str, tuple[str, list[str]]]:
     """Map module name (with '-' as '_') to (relative path, dependency paths)."""
     deps: dict[str, tuple[str, list[str]]] = {}
-    for number, line in enumerate((moddir / "modules.dep").read_text().splitlines(), 1):
+    depfile = moddir / "modules.dep"
+    lines = depfile.read_text().splitlines() if depfile.is_file() else []
+    for number, line in enumerate(lines, 1):
         if not line.strip():
             continue
         if ":" not in line:
@@ -92,14 +101,32 @@ def read_deps(moddir: Path) -> dict[str, tuple[str, list[str]]]:
     return deps
 
 
-def load_order(names: list[str], deps: dict[str, tuple[str, list[str]]]) -> list[str]:
+def read_builtins(moddir: Path) -> set[str]:
+    """Built-in drivers are present in the kernel and need no staged .ko file."""
+    path = moddir / "modules.builtin"
+    builtins: set[str] = set()
+    if path.is_file():
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            name = line.strip()
+            if not name:
+                continue
+            if name.startswith("/") or ".." in name.split("/"):
+                raise ModuleError(f"modules.builtin:{number}: unsafe path {name!r}")
+            builtins.add(stem(name).replace("-", "_"))
+    return builtins
+
+
+def load_order(names: list[str], deps: dict[str, tuple[str, list[str]]],
+               builtins: set[str]) -> list[str]:
     order: list[str] = []
     active: set[str] = set()
 
     def visit(name: str, depth: int) -> None:
         key = name.replace("-", "_")
+        if key in builtins:
+            return
         if key not in deps:
-            raise ModuleError(f"module {name} is not in modules.dep (built in, or missing?)")
+            raise ModuleError(f"module {name} is in neither modules.dep nor modules.builtin")
         if key in order:
             return
         if key in active or depth > MAX_DEPTH:
@@ -140,8 +167,11 @@ def decompress(path: Path) -> bytes:
 
 
 def main(argv: list[str]) -> int:
+    select = len(argv) > 1 and argv[1] == "--select"
+    if select:
+        argv = [argv[0], *argv[2:]]
     if len(argv) < 4:
-        print("usage: kernel-module.py KERNEL OUTDIR MODULE...", file=sys.stderr)
+        print("usage: kernel-module.py [--select] KERNEL OUTDIR MODULE...", file=sys.stderr)
         return 2
     kernel, outdir, names = Path(argv[1]), Path(argv[2]), argv[3:]
     for name in names:
@@ -149,9 +179,19 @@ def main(argv: list[str]) -> int:
             print(f"kernel-module: bad module name {name!r}", file=sys.stderr)
             return 2
     try:
-        moddir = module_dir(release_of(kernel))
+        release = release_of(kernel)
+        moddir = module_dir(release)
+        if select:
+            selection = json.dumps({"kernel": str(kernel.resolve()), "release": release,
+                                    "module_dir": str(moddir.resolve()), "drivers": names},
+                                   sort_keys=True) + "\n"
+            outdir.mkdir(parents=True, exist_ok=True)
+            stamp = outdir / "selected-kernel"
+            if not stamp.is_file() or stamp.read_text() != selection:
+                stamp.write_text(selection)
+            return 0
         deps = read_deps(moddir)
-        order = load_order(names, deps)
+        order = load_order(names, deps, read_builtins(moddir))
         outdir.mkdir(parents=True, exist_ok=True)
         for old in outdir.glob("*.ko"):
             old.unlink()

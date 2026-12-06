@@ -402,8 +402,11 @@ archives byte for byte (the console-login archive included). Stage 6 #5b adds `g
 `login-initramfs.cpio` to those comparisons; #9 adds `stage6-journal-record`,
 `stage6-root.img` and the #1 probe image; #64 adds `stage6-crash-writer` (the root
 image now carries the ext4 journal and stays byte-identical). The network images are
-not compared: they contain the booting kernel's modules and are built only by
-`make run-tests` (D-071).
+not compared: they contain the booting kernel's modules and are built by
+`make run-tests` or the interactive `make run` path (D-071, D-098). A host-only
+selection stamp binds their driver staging to the selected kernel path/release and
+module directory; built-in drivers are skipped and both virtio PCI transport and
+network drivers are requested (D-100).
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.

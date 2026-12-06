@@ -896,3 +896,15 @@ Rust 1.96.0 and newer, numeric version ordering (including 1.100.0), rejection o
 older, malformed and prerelease versions, and rejection of mismatched Clippy.
 The real compiler, its rlibs and the resulting binaries still pass the ordinary
 build, Clippy, dependency audit and reproducibility checks (D-099).
+
+### Kernel selection and network drivers (PR #113, D-100)
+
+`make kernel-module-test`, part of `make check`, builds and extracts the real
+network-enabled development archive with synthetic kernel headers and ELF module
+fixtures under `build/`. It checks switching A → older B → A, keeping an unchanged
+archive unchanged, changing a kernel symlink target, fully built-in drivers (even
+without modules.dep), mixed built-in/modular drivers, modular PCI transport and
+its dependencies, missing drivers and dependency cycles. Obsolete staged modules
+must disappear when switching to a built-in configuration. No synthetic module
+is loaded on the host or booted in a guest, and the test needs no installed kernel
+or module tree. Actual boot/network behavior still runs in the standard QEMU suites.
