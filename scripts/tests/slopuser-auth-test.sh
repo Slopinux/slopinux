@@ -110,6 +110,21 @@ for suffix in "" -ubsan; do
     check_wipes "$BUILD/bin/slopuser$suffix" $AUTH_WIPES "command_passwd|main:1"
 done
 
+# D-083: the installed account tools carry no test-only hook; the check the build runs
+# on them must also find the hooks in the test builds, or it proves nothing.
+for name in login passwd slopuser login-ubsan passwd-ubsan slopuser-ubsan; do
+    if ! scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1; then
+        fail "$name contains a test-only hook (or is missing)"
+    fi
+done
+for name in slopuser-test passwd-test slopuser-test-ubsan passwd-test-ubsan; do
+    scripts/check-no-test-hooks.sh "$BUILD/bin/$name" >>"$log" 2>&1
+    status=$?
+    if [ "$status" -ne 1 ]; then
+        fail "the test-hook check did not find the hooks in $name (status $status)"
+    fi
+done
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -120,7 +135,7 @@ fi
     echo "test: password hash and lock convention (Stage 6 #5b)"
     echo "when: $stamp"
     echo "binary: $BIN"
-    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, slop_wipe calls in login/passwd/slopuser (regular and UBSan)"
+    echo "checks: fixed PBKDF2 vector, malformed hashes, lock prefixes, hash round trip, line reader, wiped output buffers, slop_wipe calls in login/passwd/slopuser (regular and UBSan), no test-only hooks in them and the hooks found in the test builds"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

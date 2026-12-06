@@ -365,6 +365,15 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
                           $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
                           $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
                           $(PASSWD_TEST_UBSAN_AUDIT)
+# D-083: the account tools that go into images must not contain the test builds'
+# fault hooks or identity options. Their audit step also runs
+# scripts/check-no-test-hooks.sh, so a build that would ship one fails;
+# slopuser-auth-test requires the check to fail on the test builds.
+ACCOUNT_TOOL_AUDITS := $(SLOPUSER_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                       $(SLOPUSER_UBSAN_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT)
+no_test_hooks = $(if $(filter $@,$(ACCOUNT_TOOL_AUDITS)),@$(BUILD_STEP) \
+                $(LOGS)/test-hooks-$(notdir $<).log scripts/check-no-test-hooks.sh $<)
+$(ACCOUNT_TOOL_AUDITS): scripts/check-no-test-hooks.sh
 
 SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
@@ -783,6 +792,7 @@ $(SLOPUSER): $(SLOPUSER_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB
 $(SLOPUSER_AUDIT): $(SLOPUSER)
 	@$(BUILD_STEP) $(LOGS)/audit-slopuser.log \
 	    $(PYTHON) scripts/elf-audit.py --map $(SLOPUSER).map $(SLOPUSER)
+	$(no_test_hooks)
 	@touch $@
 	@echo "slopuser: audited"
 
@@ -860,6 +870,7 @@ $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) \
 $(SLOPUSER_AUTH_TEST_AUDIT): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*.log \
 	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	$(no_test_hooks)
 	@touch $@
 	@echo "$*: audited"
 
@@ -872,7 +883,9 @@ slopuser-auth-test: $(SLOPUSER_AUTH_TEST_AUDIT)
 # The wipe check (D-082) disassembles the tools that handle passwords.
 slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
                         $(SLOPUSER_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
-                        $(SLOPUSER_UBSAN_AUDIT)
+                        $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_AUDIT) \
+                        $(PASSWD_TEST_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
+                        $(PASSWD_TEST_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopuser-auth-test.sh
 
 passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)
@@ -1596,6 +1609,7 @@ $(PASSWD_TEST_UBSAN): $(PASSWD_TEST_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
 $(UBSAN_COMPONENT_AUDITS): $(BUILD)/.audit-%-ubsan: $(BIN)/%-ubsan scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*-ubsan.log \
 	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	$(no_test_hooks)
 	@touch $@
 	@echo "$*-ubsan: audited"
 
