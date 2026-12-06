@@ -839,6 +839,24 @@ never end up in a runtime image, and the ELF audit enforces that.
   any run. It needs only loopback, no root and no network; time limits are 0.5–2 s.
   Report in `build/reports/spam-http-*.txt`. Isolated mutants that ignore the size
   bound or accept `Content-Length` with `chunked` make it (and `spam-unit`) fail.
+  After PR #111's review it also covers: jobs with a known size and SHA-256 (correct
+  plain and chunked files; a wrong prefix resumed by an honest mirror, caught and
+  refetched from zero by a third; a wrong file under `Content-Length: size+1`; a
+  wrong complete file answered with `416`; a wrong file outright; every mirror
+  wrong, ending with an empty sink; a verified `200` restart; a write-only sink
+  refused); a server flooding 1-byte chunks (the total limit fires); a lookup
+  against a silent nameserver (bounded by the total limit); an unsafe hosts file (one
+  final local error); the progress event after a rollback; close-delimited,
+  chunked, over-long and wrong-total 206 answers and `bytes N-L/*`;
+  `Content-Encoding`; a 206 without `Range`; `Range` carried over a redirect; a
+  redirect to another port; a connect time-out and the per-address share (a
+  listener with a full accept queue on 127.0.0.3); an IPv6 literal on `::1`;
+  concurrency 16; 16 and 17 mirrors; 4,097 jobs; a shared and a non-regular sink;
+  the descriptor count during a run. A case the machine cannot provide (no `::1`, or
+  SYNs to a full accept queue not dropped) prints a SKIP line with the reason. It
+  also passes as root (CI's `make check (root)`). A hang of the test program ends
+  as a failure line after 60 s. The `spam-unit` and `spam-fuzz` runners allow
+  180 s and 300 s; the scripts give the emulated timings these are derived from.
 
 ## Continuous integration
 

@@ -3726,8 +3726,8 @@ one and mark the old one `Superseded by D-NNN`.
 ## D-092 — SPAM's HTTP/1.1 client: redirects, mirrors and parallel downloads in one process
 
 - **Date:** 2026-12-06. **Status:** implemented as a library (Stage 8 #10 part 1,
-  branch `stage8-10a-http-client`); no `spam` command uses it yet. Local evidence
-  is in STATUS.md; the full-suite evidence comes from CI.
+  PR #111); no `spam` command uses it yet. Local evidence is in STATUS.md; the
+  full-suite evidence comes from CI.
 - **Problem:** HTTP repositories (#10) need a download client. D-064/D-074 and
   SPAM.md already fixed: part of SPAM, Rust `no_std` without crates, name lookup and
   TCP through sloplibc, its own read/write time limits, the 64 KiB resolver buffer
@@ -3737,20 +3737,44 @@ one and mark the old one `Superseded by D-NNN`.
   2. Mirrors are tried **in the configured order** when one fails.
   3. Parallel downloads run **in one process with non-blocking sockets**, like
      pacman: no worker processes or threads. The number of simultaneous downloads
-     is a library parameter with a validated bound (1–16). The owner later set the
-     product default to 5 (as in pacman); the integration PR applies it, the
-     library only takes the number.
+     is a library parameter with a validated bound (1–16); the product default is
+     **5** (as in pacman), applied by the integration PR.
+- **Owner answers after the first review (owner-approved, 2026-12-06):**
+  4. A redirect to `https://` fails **that mirror only** ("HTTPS is not supported
+     yet"); the next mirror is tried.
+  5. Redirects may go to **any host and port**, including loopback and private
+     addresses (trust comes from signatures; SPAM.md states it for the integration).
+  6. Name lookup is **synchronous** for now (sloplibc has no asynchronous
+     resolver); it pauses the other transfers for at most the time it may use.
+  7. After a **cut connection**, the next mirror **continues from the bytes already
+     received** (`Range`).
+  8. **Wrong content from a mirror:** the library is given the expected size and
+     SHA-256 (the caller has them from signed metadata) and verifies the whole file
+     before reporting success; a mismatch counts as **that mirror failing**, the
+     sink is emptied and **the next mirror starts again from zero**. With 7 this
+     means a mixed or wrong file is caught and can never be reported as success,
+     and every mirror is tried at most once.
+  9. **Time limits stay per attempt**; there is no overall limit per download.
+  10. A response with **no stated length** that ends when the server closes is
+      accepted; with 8 the digest catches a short file.
 - **Design (agent's, inside those decisions; RFC 9110/9112, RFC 3986):**
   - Modules: `url.rs` (strict `http://` URLs, RFC 3986 reference resolution),
     `http_response.rs` (incremental response parser, no I/O), `net.rs` (clock,
     resolver with the heap buffer, non-blocking connect), `http.rs` (request bytes,
-    errors, limits, one transfer with redirects), `download.rs` (jobs, mirrors,
-    the `poll` scheduler). The C declarations live in a new `sloplibc::net`
-    module, identical to the headers. sloplibc itself is unchanged: `socket`,
-    `connect`, `getsockopt(SO_ERROR)`, `poll`, `send`/`recv`, `clock_gettime`,
-    `lseek`, `ftruncate` and `slop_resolve` already exist, so the non-blocking
-    connect is done in Rust over them (the same algorithm as `slop_tcp_connect`:
-    every address in order, each with an equal share of the connect time left).
+    errors, limits, one transfer with redirects and verification), `download.rs`
+    (jobs, mirrors, the `poll` scheduler). The C declarations live in
+    `sloplibc::net` and `sloplibc::ffi` (streaming SHA-256 of slopcrypto, `fcntl`),
+    identical to the headers. sloplibc's C code is unchanged; the non-blocking
+    connect is done in Rust over `socket`/`connect`/`getsockopt(SO_ERROR)` with
+    `slop_tcp_connect`'s rules: every address in order, each with an equal share of
+    the connect time left; a `socket()` failure other than descriptor or memory
+    exhaustion (`EMFILE`, `ENFILE`, `ENOBUFS`, `ENOMEM`, which end the job) fails
+    only that address, for example `EAFNOSUPPORT` on a kernel without IPv6.
+  - Jobs: `Content::Known { size, sha256 }` for everything signed metadata
+    describes (packages, every file a snapshot lists); the sink must be open
+    read-write so the file can be hashed. `Content::Bounded { max_size }` exists
+    for a file whose size and digest nobody can know beforehand (TUF-style
+    timestamp metadata, which the repository client bounds and verifies itself).
   - Requests: `GET` only, origin-form target, `Host`, a fixed `User-Agent: spam`
     (no user, machine or version data), `Accept-Encoding: identity`, `Range:
     bytes=N-` when resuming, `Connection: close`. One connection per request.
@@ -3759,53 +3783,64 @@ one and mark the old one `Superseded by D-NNN`.
     a bare CR/LF, obs-fold, whitespace before a colon, `Content-Length` together
     with `Transfer-Encoding`, repeated or list-valued `Content-Length` (even with
     equal values), any transfer coding other than a single `chunked`, `chunked` in
-    HTTP/1.0 and 101 each have their own error. No body for 1xx/204/304. Bytes after
-    a complete message are not read. A `Content-Encoding` other than identity is
-    refused.
+    HTTP/1.0 and 101 each have their own error. Empty list elements, leading zeros
+    in lengths and chunk sizes, and an empty port are accepted as RFC 9110/3986
+    require. No body for 1xx/204/304. Bytes after a complete message are not read.
+    A `Content-Encoding` other than identity is refused.
   - Time limits per attempt from the monotonic clock: connect (lookup plus all
     addresses), idle (no byte sent or received) and total (the attempt with its
-    redirects), each 1 ms–24 h; defaults 15 s, 30 s and 1 h as named constants.
+    redirects, lookups included: a lookup gets the smaller of the connect and the
+    total time left), each 1 ms–24 h; defaults 15 s, 30 s and 1 h. The total limit
+    is checked on every readiness event, so a peer that keeps the socket busy
+    cannot outlive it. The clock is read again before each transfer is handled.
   - Redirects: 301/302/303/307/308 with exactly one `Location`, resolved against
-    the current URL per RFC 3986 §5.2 (absolute, network-path, path-absolute,
-    relative); a URL already visited in the chain is a loop; the 6th redirect
-    fails. `https://` targets fail with "HTTPS is not supported yet" (see the open
-    question below). Other hosts are allowed: trust comes from signatures.
-  - Size: the caller's maximum is never exceeded. A known length above it fails
-    before any body byte is written; a chunked or close-delimited body fails on the
-    first byte past it. A body shorter than its framing is an error, never success.
-  - Resume: with `resume`, the sink's present length N is requested with `Range:
-    bytes=N-`. A 206 must have one `Content-Range: bytes N-L/C` with `L+1 = C` (or
-    `C = *`) and a matching `Content-Length`; anything else is
-    `BadContentRange`. A 200 restarts the file from zero. A 416 with `bytes */N`
-    equal to the sink's length means the file is already complete; any other 416
-    truncates and fetches the whole file once. A sink longer than the maximum is
-    truncated first. There is no `If-Range` (no validators are stored); the
-    caller's checksum/signature verification is what detects mixed content.
+    the current URL per RFC 3986 §5.2; a URL already visited in the chain is a
+    loop; the 6th redirect fails; `Range` is carried to the target.
+  - Success: the sink never exceeds the size bound (a stated length above it fails
+    before any body byte is written; otherwise the first byte past it fails). A
+    `Content-Length` body succeeds only when complete, a chunked body only after its
+    last chunk, a 206 only when it reaches its `Content-Range` end; a
+    close-delimited body ends when the server closes (answer 10). For
+    `Content::Known` every success is then checked against the size and SHA-256
+    of the whole sink, including bytes kept from an earlier attempt and the `416`
+    and `200`-restart paths; `Content::Bounded` relies on the caller's check.
+  - Resume: the sink's present length N is requested with `Range: bytes=N-`. A 206
+    must have one `Content-Range: bytes N-L/C` with `L+1 = C` (or `C = *`) and a
+    matching `Content-Length`. A 200 restarts the file from zero. A 416 with `bytes
+    */N` equal to the sink's length completes the download (verified as above);
+    any other 416 fetches the whole file once. A sink longer than the bound is
+    truncated first. There is no `If-Range`; verification catches mixed content.
+  - After a failed attempt the sink holds: nothing after a mismatch; the received
+    prefix after a cut (I/O error, idle or total time-out, the server closing
+    early, including a close-delimited 206 that stops short); its own previous
+    content unchanged after a sink error (it cannot be trusted to truncate); its
+    length before the attempt after any other failure (including local ones). The
+    observer gets that length as a progress event. If `run` itself fails (`poll`
+    or the clock), the sinks of the running transfers keep what they held, never
+    above their bound and never reported complete.
   - Mirrors: a job has 1–16 URLs (`Url::child` builds them from base URLs). Every
-    failure that belongs to the mirror (resolution, connect, time limits, HTTP
-    status, malformed response, redirect errors, size bound, bad range) moves on to
-    the next URL; a local failure (sink I/O, `socket`, `poll`, clock, invalid
-    arguments) ends the job. After a cut (I/O error, idle or total time-out,
-    connection closed early) the received bytes are kept and the next mirror
-    resumes them; after any other failure the sink goes back to its length before
-    that attempt. The outcome lists every attempt's mirror and error.
+    failure that belongs to the mirror moves on to the next URL; a local failure
+    (sink I/O, socket exhaustion, `poll`, clock, an unusable hosts file or
+    resolv.conf, invalid arguments) ends the job at once. A job therefore takes at
+    most mirrors × total limit (plus hashing the file), and a run with J jobs and
+    concurrency C at most ⌈J/C⌉ times that in the worst case.
   - Scheduler: up to N transfers; one `poll` over all sockets; ready descriptors are
-    handled before expired deadlines. Events report attempts, redirects, progress
-    (bytes in the sink and the total once known), mirror failures and completion.
-    Name resolution is synchronous (sloplibc has no asynchronous resolver) and
-    blocks the loop for at most the connect limit; numeric addresses and hosts-file
-    names do not wait.
+    handled before expired deadlines. Events report attempts, redirects, progress,
+    mirror failures and completion; hashing a finished file and a lookup block the
+    loop while they run.
 - **Not implemented (not asked for by the specification):** HTTPS (#13), proxies,
   cookies, authentication, content codings, keep-alive and connection pooling,
   pipelining, HTTP/2, `If-Range`/conditional requests, retries on the same mirror,
-  IDNs and IPv6 zone identifiers. URLs with user information are refused.
+  IDNs, IPv6 zone identifiers, host names with a trailing dot, and bare-LF line
+  ends (RFC 9112 allows accepting them; refused as a deliberate limit). URLs with
+  user information are refused.
 - **Why:** the smallest client that meets the owner's decisions and the
   specification's download features (§11, §14) while treating every byte from the
   network as hostile; the parser has no I/O so it can be tested exhaustively.
-- **Consequences:** the integration PR adds repository use, the cache paths and
-  `.part` file policy, the concurrency default of 5, progress rendering, and the QEMU
-  end-to-end test of criterion 7. Open owner question: should an HTTPS redirect
-  fail only that mirror (as now) or the whole download?
+- **Consequences:** the integration PR adds repository use (passing size and
+  SHA-256 from signed metadata), the cache paths and `.part` file policy, the
+  concurrency default of 5, progress rendering, and the QEMU end-to-end test of
+  criterion 7. No open owner question remains.
 
 ## D-096 — SPAM's native indexed `.slpkg` v1 container and bounded gzip
 
