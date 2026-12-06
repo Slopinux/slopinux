@@ -105,6 +105,8 @@ void slop_ed25519_sign(const unsigned char seed[SLOP_ED25519_SEED_SIZE],
     slop_wipe(prefix, sizeof prefix);
     slop_wipe(nonce, sizeof nonce);
     slop_wipe(h, sizeof h);
+    /* R and S are public; wiped anyway so no copy of the signature is left (#79). */
+    slop_wipe(result, sizeof result);
 }
 
 int slop_ed25519_verify(const unsigned char public_key[SLOP_ED25519_PUBLIC_KEY_SIZE],

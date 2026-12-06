@@ -18,7 +18,7 @@ decision that the owners accepted. Change the specification only on the owners' 
 
 **State:** work items #1–#4 are done: Rust integration, crypto, metadata parsers,
 and the native `.slpkg` v1 reader/writer, gzip/DEFLATE and verified extraction
-(D-086). Host checks, reproducibility and all nineteen QEMU suites pass. There is
+(D-096). Host checks, reproducibility and all nineteen QEMU suites pass. There is
 no `spam` command yet; that starts with work item #5 (see `docs/STATUS.md`).
 
 ### Fixed by decisions
@@ -108,10 +108,10 @@ oracles and deliberate broken variants that the tests demonstrably reject.
 paths; record actual results in STATUS.md. Match KERNEL to the installed module
 version. The experimental Rust-rewrite branch is not accepted; only its build/audit
 pieces were taken in #75. The competing C sloppkg PR #78 is closed without merging;
-#4 did not reuse its implementation. Non-blocking follow-ups #79–#82 are recorded
-in STATUS.md.
+#4 did not reuse its implementation. Non-blocking follow-up #81 is recorded in
+STATUS.md; #79, #80 and #82 were fixed on `main`.
 
-### Package format version 1 (Stage 8 #4, D-086)
+### Package format version 1 (Stage 8 #4, D-096)
 
 The owner chose a native indexed container with each regular file compressed
 separately. All integers below are unsigned, little-endian. There is no padding.
@@ -258,7 +258,12 @@ versions of a package can be compared and sorted consistently. A *pre-release* i
 SemVer version with a `-` part or a generic version with `~`. Text that starts like
 SemVer with a pre-release or build part (`1.0.0-...`, `1.0.0+...`) must be valid
 SemVer: `1.0.0-rc_1` or `1.0.0-01` is an error, never a generic version (which would
-sort after `1.0.0`). Versions with equal
+sort after `1.0.0`). This includes zero-padded calendar versions with a suffix:
+`2024.01.15` is a generic version, but `2024.01.15-1` is an error (leading zero in a
+SemVer number); write `2024.1.15-1`, or use a fourth part such as `2024.01.15.1`. The
+error names the cause: a leading zero in one of the three numbers, a leading zero in a
+numeric pre-release identifier, a number beyond 64 bits, or a pre-release or build
+identifier with a character other than a letter, digit or `-`. Versions with equal
 precedence but different text (`1.0.0+a`, `1.0.0+b`; `1.01`, `1.1`) are different
 versions, ordered by their text.
 
@@ -278,8 +283,12 @@ by `,` that must all hold:
 
 A pre-release matches only a constraint that names a pre-release of the same release
 (`>=1.0.0-rc.1` matches `1.0.0-rc.2` but not `1.1.0-rc.1`; `>=2.0~rc1` matches
-`2.0~rc2`), so `spam install xyz` never picks a pre-release by accident. A constraint
-has at most 16 comparators and 128 characters.
+`2.0~rc2`), so `spam install xyz` never picks a pre-release by accident. A
+pre-release constraint should use the same style (SemVer `-` or generic `~`) as the
+package's versions: across styles the single order above decides, where a SemVer
+pre-release identifier that is not a number sorts above generic text, so
+`>=2.0.0-rc.1` does not match `2.0.0~rc2`. A constraint has at most 16 comparators and
+128 characters.
 
 ## Specification
 

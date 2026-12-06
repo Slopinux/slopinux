@@ -30,7 +30,11 @@ enum lines_owner {
     /* A file the caller named: root or the effective user must own it. */
     LINES_OWNER_CALLER,
     /* The system's own file under /etc: only root can put a file or a symlink there,
-     * so root has chosen its owner, e.g. the account of a resolver service. */
+     * so root has chosen its owner, e.g. the account of a resolver service. Only the
+     * file at the end of root's symlinks is checked, not the directories on the way:
+     * a symlink into a directory ordinary users can write (/tmp) lets any user supply
+     * the file once its target is gone. Documented as a limit in slopresolv.h (D-086),
+     * not checked. */
     LINES_OWNER_SYSTEM,
 };
 

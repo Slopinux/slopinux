@@ -31,7 +31,11 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
   `config/slop/services-stage6` and `config/slop/stage6-overlay`; the #1 probe remains a
   smaller disk-path regression. `make run-test-stage6-system` boots that image twice:
   boot 1 creates a user and a journal record, boot 2 logs the user in and reads the
-  record after the reboot.
+  record after the reboot. The root image has the ext4 journal and
+  `errors=remount-ro` as its default error behaviour; the kernel replays the journal
+  when it mounts `/` after an unclean power-off (Slopinux has no `fsck`), and
+  `make run-test-stage6-crash` kills the VM mid-write three times to check it
+  (D-080). The #1 probe image has no journal.
 - **Stages 7–9:** system tests use the Stage 6 disk root; the shell and Stage 1–5
   regression suites keep their initramfs images.
 - **Stage 10:** disk image / ISO with an existing bootloader (GRUB, Limine or similar —
@@ -46,7 +50,11 @@ boots the Stage 6 #5b initramfs with `getty ttyS0` and `login` (D-048). The Stag
 ext4 image (`make run-test-stage6-system`) uses the same getty/login but keeps `/etc` and
 `/var` across boots; the console is a login prompt and never a root shell without
 credentials. `slopctl` controls services and shutdown at runtime; `sloplog` queries the
-persistent journal under `/var/log/slop/` (D-053).
+persistent journal under `/var/log/slop/` (D-053). The kernel command-line word
+`slop.rescue` makes slopinit start a root Slopsh on the console after the mounts and
+before any unit or account file is read, to repair a broken account database; exiting
+it ends whatever the shell left running and continues the normal boot (D-077, procedure
+in §9).
 
 ## 3. Kernel
 
@@ -308,7 +316,8 @@ getty and the alice `userdemo` service), `/etc/slop/sloplog.conf`, `/var/log/slo
 `/var/lib/slop`, `/home/alice` and `/root`. Boot 1 adds bob and his home through
 `slopuser`; the image itself contains only fixed fixture accounts and is reproducible.
 The test-only `/bin/stage6-journal-record` writes a managed record for the two-boot
-suite and is not part of a production layout.
+suite, and the test-only `/bin/stage6-crash-writer` appends fsynced records for the
+unclean power-off suite; neither is part of a production layout.
 
 ## 8. Build system
 
@@ -344,7 +353,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-login` / `run-test-login` | Boot the login image interactively / drive the serial login, logout, failure, lock, journal and `passwd` checks | 6 |
 | `make slopnet` / `slopnet-test` / `slopnet-parser-test` / `slopnet-unit` / `slopnet-fuzz` | Build/audit slopnet; run its host suite; build the UBSan trap netlink/DHCP parser test and run its hand-made cases or 12,000 generated inputs per parser (all run by `make check`) | 9 |
 | `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-074) | 9 |
-| `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` | Host tests for the journal forwarder, the newc writer and the QEMU runner (part of `make check`) | 3 |
+| `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` / `console-image-test` | Host tests for the journal forwarder, the newc writer, the QEMU runner and the image each console suite boots (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
 | `make run` / `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
 | `make run-slophello` | Boot the Stage 1 image interactively | 1 |
@@ -358,8 +367,11 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make run-tests` | Run every QEMU suite; fails if any suite fails | 2 |
 | `make stage6-disk-test` / `stage6-disk-image` / `run-test-stage6-disk` | Build/audit the ext4 persistence probe, build its image and boot it twice | 6 |
 | `make stage6-journal-record` | Build/audit the test-only managed-record writer used by the two-boot suite | 6 |
-| `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image with fixed UUID/hash seed and mtimes | 6 |
+| `make stage6-crash-writer` | Build/audit the test-only fsync writer/verifier used by the unclean power-off suite | 6 |
+| `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |
+| `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
+| `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |
 | `make image` | Bootable disk image | 10 |
 | `make iso` | Bootable ISO | 10 |
 | `make clean` | Remove `build/` | 0 |
@@ -377,14 +389,19 @@ and command symlinks in `/bin`; Stage 5 adds `slopsh` and the interactive
 `slopsh-initramfs.cpio` image; Stage 9 adds `slopnet` and the two network test images. `scripts/make-slopinit-initramfs.sh`
 assembles the test root filesystem; the device node `/dev/console` is written directly by
 `scripts/mkcpio.py`, so the build does not need root. `scripts/run-qemu.sh` boots an archive and writes
-`build/reports/qemu-test-*.txt`. `make check` runs the host suites (each writes a report),
+`build/reports/qemu-test-*.txt`. Every QEMU start, there and in the suites that start QEMU
+themselves, passes `-accel kvm` or `-accel tcg` as `scripts/qemu-accel.sh` chooses, and
+every suite prints `qemu-timing:` lines with the accelerator, each boot's duration and
+its deadline (D-081). `make check` runs the host suites (each writes a report),
 builds twice through `scripts/tests/repro-test.sh` with different `BUILD=` directories and
 compares every runtime/test binary, both Stage 6 disk images and all ten initramfs
 archives byte for byte (the console-login archive included). Stage 6 #5b adds `getty`,
 `login`, the setuid `passwd`, `passwd-test`, `slopuser-auth-test` and
 `login-initramfs.cpio` to those comparisons; #9 adds `stage6-journal-record`,
-`stage6-root.img` and the #1 probe image. The network images are not compared:
-they contain the booting kernel's modules and are built only by `make run-tests` (D-071).
+`stage6-root.img` and the #1 probe image; #64 adds `stage6-crash-writer` (the root
+image now carries the ext4 journal and stays byte-identical). The network images are
+not compared: they contain the booting kernel's modules and are built only by
+`make run-tests` (D-071).
 
 - All outputs under `build/` (`build/obj`, `build/bin`, `build/rootfs`, `build/reports`,
   `build/logs`). Nothing is written elsewhere.
@@ -392,7 +409,8 @@ they contain the booting kernel's modules and are built only by `make run-tests`
   output in `build/logs/` and, on failure, prints the command, the log path and the log
   before stopping the build (`V=1` shows logs of successful steps).
 - `make check-env` is `scripts/check-env.sh`: it names every missing required tool and exits
-  non-zero; optional tools are reported without failing. It honours `CC` and `PYTHON` from
+  non-zero, and fails the same way for a non-root user with no supplementary group
+  (`passwd-test`'s ownership check needs one, D-083); optional tools are reported without failing. It honours `CC` and `PYTHON` from
   make (including command arguments) and also verifies the static host C runtime files
   (`crt1.o`, `libgcc.a`, `libc.a`) that `make check` needs to build its known-bad audit
   fixture.
@@ -423,11 +441,19 @@ they contain the booting kernel's modules and are built only by `make run-tests`
   before dropping privileges. `slopuser` is root-only. `passwd` is the only setuid-root
   binary (D-045, D-048): it checks the real uid, re-authenticates non-root users, refuses
   symlinked/hard-linked or group/world-writable shadow files, writes a temporary file in
-  `/etc` with mode 0600, `fsync`s and renames it, drops privileges and runs no external
-  command. The console `getty` unit (`console = interactive`) hands its controlling
+  `/etc` with mode 0600, `fsync`s and renames it, drops privileges after a successful
+  write and runs no external command. It reads every password before taking
+  `/etc/.slopuser.lock` and re-checks the account and the stored hash under it, and it
+  waits two seconds after a wrong old password, as `login` does (friction only, not a
+  limit on guessing). Its real uid stays the caller's, so the caller can signal it,
+  also while it holds the lock; other edits then give up after 10 s (D-083). The
+  console `getty` unit (`console = interactive`) hands its controlling
   terminal to `/bin/getty`; `login` constructs the user environment from scratch and
   never execs the shell while still root. Neither getty nor login is setuid. Login and
-  `slopuser` never become setuid.
+  `slopuser` never become setuid. Passwords are read with `read(2)`, never through
+  stdio; `login`, `passwd` and `slopuser` wipe every plaintext copy, derived key and its
+  hex encoding with `slop_wipe` on every path, before a failure delay, a journal record
+  or the shell (D-082). The buffers are not `mlock`ed (images have no swap).
 - **Persistent root:** the Stage 6 #9 image keeps `/etc` and `/var` on ext4. The console
   runs `getty`/`login`; a command typed at the login prompt is treated as a user name and
   cannot reach a shell. Boot 1 is driven through a root login with the fixed test
@@ -435,6 +461,49 @@ they contain the booting kernel's modules and are built only by `make run-tests`
   salts are public test data and not a deployment recipe (D-054). The test-only
   `/bin/stage6-journal-record` uses the root-only ingest socket and is not installed by a
   normal image target.
+- **Account databases (D-047, D-075, D-076, D-077, D-083):** a malformed line anywhere
+  in `/etc/passwd`, `/etc/group` or `/etc/shadow` fails every lookup in that file
+  (`EINVAL`); it is never skipped. A lookup that finds nothing returns NULL and leaves
+  `errno` alone (POSIX). A process whose effective uid is 0 (PID 1, `login`, the setuid
+  `passwd`, `slopuser`) reads the databases only if the opened file is root-owned, not
+  group/world-writable and has one hard link, and `/etc/shadow` must grant group and
+  others no access at all (0600 or stricter); a refused file fails with `EPERM`, never
+  as "no such user". The check is on the descriptor (`fstat`), so it cannot race with
+  the open; the containing directory and symlinks are not checked by the library
+  (`login` and `passwd` refuse them with their own path checks). Unprivileged callers
+  (`id`, `whoami`) read without it. `slopuser` and `passwd` are the only supported
+  writers: every new file is checked with the readers' parser before it is published
+  (temporary file in `/etc`, `fsync`, `rename`, `fsync` of `/etc`), so they never publish
+  a file the readers reject; shadow is always written 0600, and `make-disk-image.sh`
+  refuses an image whose `/etc/shadow` is not root:root without group or other access.
+  An edit waits at most 10 s for the lock and defers SIGINT/SIGTERM and job-control
+  signals while it holds it; it first finishes an interrupted multi-file change (the
+  intent record `/etc/.slopuser.intent`, renamed into place after all new files are
+  staged and their names fsynced, before the first file is replaced) and removes stale
+  `NAME.tmp.PID.RANDOM` files; `slopuser repair` does only that (D-083).
+  `slopuser check` reports every problem as `FILE:LINE: REASON` (exit status 1),
+  including a pending intent record or a leftover temporary file, slopinit names the
+  line when a unit's `user`/`group` cannot be resolved, and `login` journals it while
+  the console only says `Login incorrect`. The test builds' fault hooks
+  (`SLOPUSER_TEST_*`) and `passwd-test`'s identity options never reach an image: the
+  audit of the installed tools fails if their names are in the binary.
+- **Recovering a broken account database:** add the word `slop.rescue` to the kernel
+  command line (QEMU: `-append "... slop.rescue"`; a boot loader: edit the entry for one
+  boot). slopinit mounts `/dev`, `/proc`, `/sys`, `/run` and `/tmp` and starts a root
+  Slopsh on the console, without a login and before any unit or account file is read.
+  Find the problem with `slopuser check`, repair the file with the tools in the image,
+  for example
+  `grep -v '^broken:' /etc/passwd > /etc/passwd.new; chmod 644 /etc/passwd.new;
+  mv /etc/passwd.new /etc/passwd` (`chmod 600` for `/etc/shadow`; `chown 0` and `chmod`
+  for an ownership or permission problem; `rm` for a stray hard link;
+  `mount -o remount,rw /` if the root is read-only), and run `slopuser check` again
+  until it reports no problems. `exit` continues the normal boot to the login prompt,
+  after slopinit has ended everything the shell left running (SIGTERM, then SIGKILL
+  after 3 s; at most 8 s), so no root process from the rescue shell outlives it;
+  `kill -TERM 1` (power off) or `kill -INT 1` (reboot) before `exit` stops instead,
+  without starting any unit. The option grants nothing new: whoever can change the kernel
+  command line can already boot `init=/bin/slopsh` as root. Protecting the boot loader
+  and the console is physical security, out of scope for now (see above).
 - **Init sockets:** `/run/slop/control.sock`, `/run/slop/log.sock` and
   `/run/slop/logq.sock` are created mode 0600 under `/run/slop` (0755).
   `/run/slop/notify/` is root-owned 0711 (traversable, not listable); each readiness
@@ -443,11 +512,14 @@ they contain the booting kernel's modules and are built only by `make run-tests`
   service-facing datagram socket (Stage 6 #7), owned root:root mode 0666: `sloplogd`
   reads `SCM_CREDENTIALS` with `SO_PASSCRED`, records the kernel-supplied uid/gid and a
   sanitized self-declared ident, rejects records over 4 KiB and rate-limits per uid
-  (default 100/s, burst 200). The ident is not a managed service name: only a root-only
-  writer on `/run/slop/log.sock` (PID 1 forwarding and the fixed `login` writer) can
-  assign one, so a local sender cannot make a record appear to come from `sloplogd` or
-  another unit. `sloplogd` accepts up to four concurrent ingest connections and never
-  drops PID 1's connection to make room for another writer (D-053). The enabled-unit
+  (default 100/s, burst 200). The 64-slot rate table never refuses a uid because it
+  is full: a new uid takes a free slot, else a slot whose bucket has refilled, else
+  the least recently used one (D-078). The ident is not a managed service name: only a
+  root-only writer on `/run/slop/log.sock` (PID 1 forwarding and the fixed `login`
+  writer) can assign one, so a local sender cannot make a record appear to come from
+  `sloplogd` or another unit. `sloplogd` accepts up to four concurrent ingest
+  connections and never drops PID 1's connection to make room for another writer
+  (D-053). The enabled-unit
   symlink is
   validated to point at `../available/<name>.conf`; a wrong target is reported and does
   not enable the unit. Unit files are trusted root-owned input for now; the package
@@ -457,11 +529,16 @@ they contain the booting kernel's modules and are built only by `make run-tests`
   paths or symlink escapes).
 - **Network:** no listening services by default. Any listener needs a security review entry
   in DECISIONS.md. Name lookup and outgoing TCP (sloplibc `slopresolv.h`, D-074) work for
-  ordinary users: the resolver reads `/etc/hosts` and `/etc/resolv.conf` only if they are
-  regular files of at most 64 KiB, owned by root or the caller and not group- or
-  world-writable, never blocks opening them, reads no environment variables and keeps
-  no global state; DNS replies need the random ID, the connected source address and port
-  and the repeated question. Changing interfaces, addresses and routes needs root.
+  ordinary users: the resolver reads its hosts file and resolv.conf only if they are
+  regular files of at most 64 KiB and not group- or world-writable; a file the caller
+  names must also be owned by root or the caller, while the system's `/etc/hosts` and
+  `/etc/resolv.conf` may have any owner, because only root can put them or a symlink
+  there (D-084). That trusts wherever root's symlinks lead: root must never point
+  them into a directory ordinary users can write, such as `/tmp`, or any user can
+  supply the file once its target is gone (D-086; the directories are not checked).
+  It never blocks opening them, reads no environment variables and keeps no global
+  state; DNS replies need the random ID, the connected source address and port and
+  the repeated question. Changing interfaces, addresses and routes needs root.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Not independently

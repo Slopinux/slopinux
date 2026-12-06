@@ -13,6 +13,7 @@ Every tool or component Slopinux uses, at build, test or run time.
 | CPU threads | 12 |
 | RAM | 15 GiB |
 | Free disk (repo filesystem) | 342 GiB |
+| Test user | `make check` runs as a non-root user that has at least one supplementary group (`passwd-test`'s ownership check, D-083; `make check-env` enforces it). Root needs none (CI's root job, D-087), but `make check` as root is only for a throw-away container, never a developer host (AGENTS.md §7) |
 
 ## Runtime (inside a Slopinux image)
 
@@ -36,7 +37,8 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
 | GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
 | GNU awk (`awk`) | 5.4.1 | QEMU serial-line checks and disk-test reports | yes | yes 2026-12-04 |
-| `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
+| `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080) | yes, from Stage 6 | yes 2026-12-05 |
+| `debugfs` (e2fsprogs) | 1.47.4 | Reads `/etc/shadow`'s mode and owner back from each built tree-mode disk image; the build fails unless it is root:root with no group or other access (D-076) | yes | yes 2026-12-06 |
 | `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
@@ -44,7 +46,7 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
 | GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
-| qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests | yes, from Stage 1 | yes 2026-12-01 |
+| qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests; `-accel kvm` where KVM starts, `-accel tcg` otherwise (`scripts/qemu-accel.sh`, D-081) | yes, from Stage 1 | yes 2026-12-01; with KVM 2026-12-06 in CI (runs 47644461746, 47646208347) |
 | rustc and Clippy (rustup) | **pinned 1.96.0** (`~/.cargo/bin`, rustup `stable` on 2026-12-05; install elsewhere with `rustup toolchain install 1.96.0 --component clippy`). The Arch `/usr/bin/rustc` (1.100.1) is not used; Cargo is not used (D-065) | Rust components: SPAM, from Stage 8 #1 | yes from Stage 8 #1 | yes 2026-12-05 (`rustc --version`) |
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
@@ -65,7 +67,7 @@ not on `main`.
 
 | Name | Version | Purpose | Verified |
 |---|---|---|---|
-| GitHub-hosted runner | `ubuntu-24.04`, x86_64 | Runs the CI container; `/dev/kvm` is passed in | yes 2026-12-05 (run 47577471456, `/dev/kvm` present) |
+| GitHub-hosted runner | `ubuntu-24.04`, x86_64 | Runs the CI container; `/dev/kvm` is passed in, and `make run-tests` requires QEMU to use it (`QEMU_ACCEL=kvm`, D-081) | yes 2026-12-05 (run 47577471456, `/dev/kvm` present) |
 | `archlinux` container image | `base-20261129.0.632636` (Docker Hub) | Base of the CI build host | yes 2026-12-05 |
 | Arch Linux Archive | snapshot 2026/12/05 | The only package source in CI: the versions in the build-host table above, plus `linux-zen` 7.3.6-zen1-2 and `rustup` 1.29.3 | yes 2026-12-05 (snapshot databases, and `pacman -Q` in run 47577471456) |
 | rustup toolchain | 1.96.0, profile `minimal`, `clippy` | Rust in CI (D-065) | yes 2026-12-05 (`check-env` in run 47577471456) |

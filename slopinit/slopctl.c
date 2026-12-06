@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "control.h"
+#include "util.h"
 
 static void usage(void)
 {
@@ -138,7 +139,7 @@ int main(int argc, char **argv)
                       CONTROL_SOCKET, errno);
         return 1;
     }
-    if (write(fd, request, (size_t)n) != (ssize_t)n) {
+    if (slop_write_all(fd, request, (size_t)n) != 0) {
         (void)fprintf(stderr, "slopctl: cannot send the request: errno %d\n", errno);
         (void)close(fd);
         return 1;
@@ -182,7 +183,11 @@ int main(int argc, char **argv)
             if (end != NULL)
                 end[1] = '\0';
         }
-        (void)write(1, body, strlen(body));
+        if (slop_write_all(1, body, strlen(body)) != 0) {
+            (void)fprintf(stderr, "slopctl: cannot write the output: errno %d\n",
+                          errno);
+            return 1;
+        }
     }
     return 0;
 }
