@@ -113,8 +113,9 @@ no UBSan trap, whole run 75.8 s, PBKDF2 steps 5.25-5.68 s. On x86_64 at head
 runner 1.58x slower overall than the earlier TCG run) UBSan steps 13.8-17.2 s against
 40 s and the whole run 160.6 s against 540 s. By the rule (4x the slowest recorded TCG
 time) that needs 70 s per UBSan PBKDF2 step and 660 s for the UBSan console-login run,
-so both were too short (the PR #90 review's concern about the 40 s steps, confirmed);
-see the next commit and TESTING.md for the per-deadline list.
+so both were too short (the PR #90 review's concern about the 40 s steps, confirmed)
+and are now 70 s and 660 s; every other deadline holds with that run included
+(per-deadline list in TESTING.md). The changed deadlines have not had a CI run yet.
 **Builds:** `make check` PASS 2026-12-05 (environment, slophello, the libc test suite with
 the default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes now scanning every `*-ubsan` binary,
@@ -256,7 +257,7 @@ normal login image, not the UBSan one, see the 2026-12-06 correction under D-056
 kernel panic. The UBSan build is slower because the dummy PBKDF2 work on a failed login is
 instrumented; the UBSan stage6 suite uses 60 s for the failure and 90 s for a login
 prompt, while the normal suite keeps 15 s/30 s. (Since D-081 every console suite
-bounds one PBKDF2 step by 25 s, 40 s in the UBSan images, from measurements.)
+bounds one PBKDF2 step by 25 s, 70 s in the UBSan images, from measurements.)
 **Stage 6 #9:** `make run-test-stage6-system KERNEL=/usr/lib/modules/7.3.6-zen1-2-zen/vmlinuz
 TIMEOUT=180` PASS 2026-12-05 (33 checks; report
 `build/reports/stage6-system-20261205T005641Z-2215287.txt`). The image is the real

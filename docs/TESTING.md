@@ -375,7 +375,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
   `sloplogd-ubsan`, booted through its own target `make run-login-ubsan`
   (`RUN_TARGET`); all 40 login/passwd checks must pass, including that QEMU got the
-  UBSan image. Both UBSan console suites get 40 s per PBKDF2 step instead of 25 s (see
+  UBSan image. Both UBSan console suites get 70 s per PBKDF2 step instead of 25 s (see
   "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
   run-login`, whose recipe sets the normal image itself, so it booted the normal login
   image (found by the PR #101 review; D-056 correction).
@@ -601,33 +601,35 @@ never end up in a runtime image, and the ELF audit enforces that.
   0.8-1.0 s against 40 s, whole run 23.2 s against 540 s; the two-boot UBSan steps 0.8
   s, its boots 5.2 and 10.4 s; every other suite as in set C (largest share 11 %,
   `run-test-slopsh` 13.4 of 120 s).
-- Deadlines, by the rule over sets A, B and D (governing measurement → value):
+- Deadlines, by the rule over every recorded TCG run, sets A, B, D, E and F
+  (governing measurement → value; KVM sets C and G do not count):
   - 60 s, the Makefile's default `TIMEOUT`: `run-test`, both libc suites,
     `-slopinit-nolog`, `run-test-rust`, `run-test-spam-unit`, both slopnet suites and
-    each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`), and A's 20 s for
-    both disk boots, 10 s a boot by D's equal split → 60. Holds.
+    each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`; F at most 11 s,
+    `run-test-slopnet`), and A's 20 s for both disk boots, 11 s a boot by F's 56 %
+    share → 60. Holds.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
-    (D alone: 17 s → 90). Holds.
-  - 360 s `run-test-login` (A 84 s → 360; D 44.4 s → 180). Holds.
-  - 540 s `run-test-login-ubsan`: set from A's 128 s, which was the normal image. The
-    real image's slowest run is F's 160.6 s (E: 75.8 s), and 4 x 160.6 = 642 → 660:
-    too short by the rule (changed in the next commit).
-  - Per PBKDF2 step, 25 s in normal images (A 6.1 s → 25; D 3.2 s → 15). Holds.
-  - Per PBKDF2 step, 40 s in UBSan images: the slowest real UBSan step is F's 17.2 s
-    (console login; the two-boot suite 14.0 s; E 5.7 s; D 5.2 s), and 4 x 17.2 = 68.9
-    → 70: too short by the rule (changed in the next commit). This is the PR #90
-    review's worry confirmed: the 40 s, lowered from 60/90 s on emulated numbers that
-    turned out to include the normal image, does not hold on a slow x86_64 runner by
-    the rule's margin (17.2 s is 43 % of it).
+    (F alone: 21 s → 90). Holds.
+  - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.
+  - 660 s `run-test-login-ubsan` (was 540 s, set from A's 128 s, which was the normal
+    image): the real image's slowest run is F's 160.6 s (E 75.8 s), 4 x 160.6 = 642 →
+    660.
+  - Per PBKDF2 step, 25 s in normal images: A 6.1 s and F 5.0 s both → 25. Holds (F at
+    20 %).
+  - Per PBKDF2 step, 70 s in UBSan images (was 40 s): the slowest real UBSan step is
+    F's 17.2 s (console login; the two-boot suite 14.0 s; E 5.7 s; D 5.2 s), 4 x 17.2 =
+    68.9 → 70. This confirms the PR #90 review's worry: the 40 s, lowered from 60/90 s
+    on emulated numbers that turned out to include the normal image, did not hold on a
+    slow x86_64 runner by the rule's margin (17.2 s was 43 % of it).
   - Per boot, `run-test-stage6-system`: A 66 s for two boots x 67 % = 44.4 s → 180
-    (B 46 s x 67 % → 150; D 22.2 s → 90). Now 180 s; the earlier 150 s came from A's
-    even split (33 s a boot) and was too short by the rule.
-  - Per boot, `run-test-stage6-system-ubsan`: B 102 s x 65 % = 66.4 s → 270 (A 73 s x
-    65 % → 210; D 29.8 s → 120). Now 270 s; the earlier 210 s came from B's even split
-    (51 s a boot) and no longer follows from the rule now that the split is measured.
-  - Per boot, `run-test-stage6-crash`: A 351 s for four boots on a busy machine x 33 % =
-    117 s → 480 (A idle 77 s x 33 % → 120; D 13.3 s → 60). Now 480 s; the earlier
-    360 s came from A's even split (88 s a boot) and was too short.
+    (F 30.6 s → 150; D 22.2 s → 90). 180 s since the previous change; the earlier
+    150 s came from A's even split (33 s a boot) and was too short by the rule.
+  - Per boot, `run-test-stage6-system-ubsan`: F 66.3 s → 270 (4 x 66.3 = 265), and B
+    102 s x 65 % = 66.4 s → 270 (A 73 s x 65 % → 210). Holds narrowly; the earlier
+    210 s came from B's even split (51 s a boot).
+  - Per boot, `run-test-stage6-crash`: A 351 s for four boots on a busy machine x 34 %
+    (F's boot-4 share) = 118 s → 480 (F 18.5 s → 90). Holds; the earlier 360 s came
+    from A's even split (88 s a boot).
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
