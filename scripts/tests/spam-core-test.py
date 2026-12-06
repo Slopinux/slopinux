@@ -8,6 +8,7 @@ import json
 import os
 import resource
 import signal
+import stat
 from pathlib import Path
 import shutil
 import subprocess
@@ -96,6 +97,49 @@ def snapshot(path):
     return entries
 
 
+def metadata(path):
+    """lstat metadata of every entry under `path` (type and mode, owner, size,
+    modification and change times, link text). Nothing is opened or read, and
+    entries this user may not list are recorded as unlistable, so a non-root run
+    works beside a real, root-owned /var/lib/spam and still sees any change made
+    where it can look."""
+    try:
+        top = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    entries = []
+
+    def entry(p, st):
+        link = ""
+        if os.path.islink(p):
+            try:
+                link = os.readlink(p)
+            except OSError as e:
+                link = f"unreadable link: {e.errno}"
+        return (str(p), st.st_mode, st.st_uid, st.st_gid, st.st_size, st.st_mtime_ns, st.st_ctime_ns, link)
+
+    def walk(directory):
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError as e:
+            entries.append((str(directory), f"unlistable: {e.errno}"))
+            return
+        for name in names:
+            p = directory / name
+            try:
+                st = os.lstat(p)
+            except OSError as e:
+                entries.append((str(p), f"unexaminable: {e.errno}"))
+                continue
+            entries.append(entry(p, st))
+            if stat.S_ISDIR(st.st_mode):
+                walk(p)
+    entries.append(entry(path, top))
+    if stat.S_ISDIR(top.st_mode):
+        walk(path)
+    return entries
+
+
 def names():
     return {p["name"] for p in value("list")}
 
@@ -113,7 +157,7 @@ def skip(what, why):
 
 ROOT_HOME = ("root without a scope flag uses the system scope (/var/lib/spam) and --user is "
              "refused for root (D-093 question J); QEMU covers the user scope as uid 1000")
-system_before = snapshot(system_state)
+system_before = metadata(system_state)
 try:
     payload = (build / "bin/slophello").read_bytes()
     result = subprocess.run([fixture, "key"], capture_output=True, timeout=10)
@@ -348,7 +392,7 @@ try:
     runpy.run_path(str(root / "scripts/tests/spam-versions-test.py"))["test"](globals())
     runpy.run_path(str(root / "scripts/tests/spam-profiles-test.py"))["test"](globals())
     # No host suite may create or change the system scope's state.
-    assert snapshot(system_state) == system_before, "a host suite changed /var/lib/spam"
+    assert metadata(system_state) == system_before, "a host suite changed /var/lib/spam"
     note = f"; skipped as uid 0: {', '.join(skipped)}" if skipped else ""
     report.write_text(f"test: spam-core\nresult: PASS\nchecks: {checks}\n" + "\n".join(matrix) + "\n" + note + "\n")
     print(f"spam-core: PASS ({checks} commands; {'; '.join(matrix)}{note}); report: {report}")
