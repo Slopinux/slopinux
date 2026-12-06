@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "auth.h"
@@ -34,6 +35,15 @@
 #endif
 
 static const char *program = "passwd";
+
+/*
+ * Seconds to wait after a wrong old password before reporting it, as login does after
+ * a failed login (D-083). This is friction for someone typing guesses at the prompt,
+ * not a limit on guessing: parallel passwd runs are not slowed, and a right guess is
+ * visible as soon as PBKDF2 finishes (the "New password:" prompt appears), so a
+ * program can end a wrong attempt without waiting. PBKDF2 is the cost per guess.
+ */
+#define WRONG_PASSWORD_DELAY 2
 
 #ifdef SLOPPASSWD_TEST
 static const char *root = "/etc";
@@ -106,6 +116,16 @@ static int secure_standard_fds(void)
         standard_fd_guard[fd] = opened;
     }
     return 0;
+}
+
+static void wrong_password_delay(void)
+{
+    struct timespec remaining;
+
+    remaining.tv_sec = WRONG_PASSWORD_DELAY;
+    remaining.tv_nsec = 0;
+    while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR)
+        ;
 }
 
 static void usage(void)
@@ -296,6 +316,7 @@ static int verify_old_password(const char *hash, const char *name)
         return -1;
     }
     if (status > 0) {
+        wrong_password_delay();
         (void)fprintf(stderr, "%s: authentication failure\n", program);
         return -1;
     }

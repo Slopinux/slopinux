@@ -385,6 +385,23 @@ else
 fi
 reset_database
 
+# D-083: a wrong old password is reported only after a fixed two-second delay, as
+# login does. The PBKDF2 check itself can take seconds under emulation, so the delay
+# is measured against a run that verifies the right old password and then stops at the
+# next prompt.
+reset_database
+started=$(date +%s%N)
+printf 'secret\n' | run_user alice
+right=$((($(date +%s%N) - started) / 1000000))
+started=$(date +%s%N)
+printf 'wrong\n' | run_user alice
+wrong=$((($(date +%s%N) - started) / 1000000))
+echo "old password: right one checked in $right ms, wrong one refused after $wrong ms" >>"$log"
+if [ $((wrong - right)) -lt 1400 ]; then
+    fail "a wrong old password was refused after $wrong ms, a right one checked in $right ms: no 2 s delay"
+fi
+reset_database
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -395,7 +412,7 @@ fi
     echo "test: passwd on a scratch /etc (Stage 6 #5b)"
     echo "when: $stamp"
     echo "root: $ETC"
-    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock"
+    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
