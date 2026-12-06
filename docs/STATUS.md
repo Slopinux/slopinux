@@ -579,7 +579,9 @@ Target list in `docs/ROADMAP.md` Stage 2.
   `libc-test`, `slopcrypto`, `slopinit`, `slopctl`, `slopbox`, `slopuser`, `passwd`,
   `login`, Slopsh and `sloplogd` PASS 2026-12-05 (D-056). The UBSan binaries are
   exercised by the host suites and by `run-test-slopinit-ubsan`, `run-test-login-ubsan`
-  and `run-test-stage6-system-ubsan` (until 2026-12-06 this suite booted the normal login image, see the correction under D-056); `repro-check` compares all of them. `passwd` has an
+  (until 2026-12-06 this suite booted the normal login image; see the correction under
+  D-056) and `run-test-stage6-system-ubsan` (unaffected by that wiring bug).
+  `repro-check` compares all of them. `passwd` has an
   attributed partial independent review (D-059); a full review is a D-048
   production-readiness requirement, not a criterion-8 gate.
 - [x] 9. Two-user integration boot PASS 2026-12-05 (33 checks): boot-1 bob logs in on
