@@ -99,6 +99,13 @@
 #define SLOP_SYS_clock_gettime 228L
 #define SLOP_SYS_exit_group 231L
 #define SLOP_SYS_tgkill     234L
+#define SLOP_SYS_openat       257L
+#define SLOP_SYS_mkdirat      258L
+#define SLOP_SYS_newfstatat   262L
+#define SLOP_SYS_unlinkat     263L
+#define SLOP_SYS_renameat     264L
+#define SLOP_SYS_symlinkat    266L
+#define SLOP_SYS_readlinkat   267L
 #define SLOP_SYS_accept4    288L
 #define SLOP_SYS_signalfd4  289L
 #define SLOP_SYS_utimensat  280L

@@ -1,9 +1,12 @@
 //! Stage 8 #3: hand-made cases for SPAM's JSON, TOML-subset and version parsers.
 //!
+//! Stage 8 #4 adds gzip/DEFLATE, signed containers and scratch-root extraction.
+//! Run via the test runner, which confines host writes to build/test/spam-unit.
+//!
 //! Every malformed input must give its defined error, and the line and column where
 //! that is part of the contract. Prints one line per failed check and
 //! `spam-unit: PASS (N checks)` or `spam-unit: FAIL (...)`; exit 0 or 1. As PID 1 it
-//! powers the VM off afterwards. Harmless on the host.
+//! powers the VM off afterwards. Host use requires the scratch-directory runner.
 
 #![no_std]
 #![no_main]
@@ -22,6 +25,13 @@ use spam::version::{ReqError, Version, VersionError, VersionReq};
 
 sloplibc::entry!(spam_unit);
 
+#[path = "gzip-cases.rs"]
+mod gzip_cases;
+#[path = "package-fixture.rs"]
+mod package_fixture;
+#[path = "package-cases.rs"]
+mod package_cases;
+
 struct Checks {
     run: u32,
     failed: u32,
@@ -39,6 +49,8 @@ impl Checks {
 
 fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     let mut c = Checks { run: 0, failed: 0 };
+    gzip_cases::run(&mut c);
+    package_cases::run(&mut c);
     json_cases(&mut c);
     toml_cases(&mut c);
     version_cases(&mut c);

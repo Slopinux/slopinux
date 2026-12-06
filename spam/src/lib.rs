@@ -3,12 +3,21 @@
 //! files people write, JSON for generated metadata, and versions with constraints.
 //!
 //! `#![no_std]` with `alloc` only (D-065); system access goes through the `sloplibc`
-//! crate, which this library does not need yet.
+//! crate. Stage 8 #4 adds the signed package container, gzip and verified extraction;
+//! crypto is supplied by C slopcrypto through the same FFI layer.
 
 #![no_std]
 
 extern crate alloc;
+extern crate sloplibc;
 
 pub mod json;
 pub mod toml;
 pub mod version;
+
+mod deflate;
+mod deflate_write;
+pub mod gzip;
+
+pub mod extract;
+pub mod package;

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Stage 8 #3 (criterion 3): generated-input test of SPAM's JSON, TOML-subset, version
-# and constraint parsers. A fixed seed keeps the run reproducible; SPAM_FUZZ_SEED and
+# Stage 8 #3/#4 (criterion 3): generated inputs for metadata, gzip and packages.
+# A fixed seed keeps the run reproducible; SPAM_FUZZ_SEED and
 # SPAM_FUZZ_COUNT override it. A crash, a panic (SIGABRT), a broken invariant or a
 # timeout fails the run. Harmless on the host.
 set -u
@@ -41,10 +41,10 @@ else
 fi
 
 {
-    echo "test: spam-fuzz (Stage 8 #3, criterion 3)"
+    echo "test: spam-fuzz (Stage 8 #3/#4, criterion 3)"
     echo "when: $stamp"
     echo "seed: $SEED"
-    echo "inputs per parser: $COUNT (json, toml, version, constraint)"
+    echo "inputs per parser: $COUNT (json, toml, version, constraint, gzip/DEFLATE, package)"
     echo "exit status: $status"
     echo "result: $result"
     echo "log: $log"

@@ -16,6 +16,9 @@
 //! - Constraints: `>=V` and `<V` agree with the version order for SemVer versions, no
 //!   pre-release (SemVer `-pre` or generic `~`) matches `*`, and matching never panics.
 //!
+//! Stage 8 #4 also checks bounded gzip/DEFLATE decoding and signed/unsigned
+//! containers, including deterministic refusal and verify/rebuild invariants.
+//!
 //! Prints `spam-fuzz: PASS (...)` or the first failing input in hex; exit 0 or 1.
 
 #![no_std]
@@ -34,6 +37,8 @@ use spam::toml;
 use spam::version::{Version, VersionReq};
 
 sloplibc::entry!(spam_fuzz);
+#[path = "package-fuzz.rs"]
+mod package_fuzz;
 
 /// xorshift64*: fast, deterministic, good enough to drive generators.
 struct Rng(u64);
@@ -86,16 +91,18 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         return 2;
     };
     let mut rng = Rng(seed | 1);
-    let mut stats = [0usize; 4];
+    let mut stats = [0usize; 6];
     let result = fuzz_json(&mut rng, count, &mut stats[0])
         .and_then(|()| fuzz_toml(&mut rng, count, &mut stats[1]))
         .and_then(|()| fuzz_versions(&mut rng, count, &mut stats[2]))
-        .and_then(|()| fuzz_reqs(&mut rng, count, &mut stats[3]));
+        .and_then(|()| fuzz_reqs(&mut rng, count, &mut stats[3]))
+        .and_then(|()| fuzz_gzip(&mut rng, count, &mut stats[4]))
+        .and_then(|()| package_fuzz::run(&mut rng, count, &mut stats[5]));
     match result {
         Ok(()) => {
             let printed = outln!(
-                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {})",
-                seed, count, stats[0], stats[1], stats[2], stats[3]
+                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {})",
+                seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5]
             );
             i32::from(printed.is_err())
         }
@@ -423,6 +430,48 @@ fn fuzz_reqs(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), Stri
                 if ge.matches(&v) != expected || lt.matches(&v) == expected {
                     return Err(format!(">=/< disagree with the order: {} vs {}", v, bound));
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn fuzz_gzip(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    const DYNAMIC: &[u8] = &[
+        31, 139, 8, 0, 0, 0, 0, 0, 0, 3, 237, 202, 203, 17, 130, 48, 20, 0, 192, 187, 85, 188, 10,
+        172, 38, 13, 160, 6, 84, 208, 72, 0, 63, 84, 15, 109, 56, 179, 231, 221, 116, 205, 49, 46,
+        183, 115, 31, 167, 90, 62, 207, 104, 203, 55, 238, 203, 227, 53, 69, 121, 231, 26, 243,
+        206, 67, 179, 254, 226, 82, 186, 227, 33, 201, 178, 44, 203, 178, 44, 203, 178, 44, 203,
+        178, 44, 203, 178, 44, 203, 178, 44, 203, 178, 44, 203, 178, 44, 203, 242, 127, 230, 13, 4,
+        198, 89, 24, 40, 35, 0, 0,
+    ];
+    for i in 0..count {
+        let len = rng.below(512);
+        let alphabet = 1 + rng.below(256);
+        let plain: Vec<u8> = (0..len).map(|_| rng.below(alphabet) as u8).collect();
+        let encoded = spam::gzip::encode(&plain);
+        if spam::gzip::decode(&encoded, plain.len()) != Ok(plain.clone()) {
+            return Err(format!("gzip round trip {}: {}", i, hex(&plain)));
+        }
+        let mut input = if i % 4 == 0 {
+            DYNAMIC.to_vec()
+        } else {
+            encoded
+        };
+        if i % 2 == 0 {
+            mutate(rng, &mut input);
+        }
+        let limit = if i % 3 == 0 { rng.below(1024) } else { 4096 };
+        let first = spam::gzip::decode(&input, limit);
+        if first != spam::gzip::decode(&input, limit) {
+            return Err(format!("gzip nondeterministic: {}", hex(&input)));
+        }
+        if let Ok(value) = first {
+            *accepted += 1;
+            if value.len() > limit
+                || spam::gzip::decode(&spam::gzip::encode(&value), limit) != Ok(value)
+            {
+                return Err(format!("gzip bound/re-encode: {}", hex(&input)));
             }
         }
     }

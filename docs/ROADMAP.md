@@ -426,7 +426,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 1 | Rust in the build (D-065): `rustc` without Cargo, audit Rust rules, Clippy, `repro-check`, FFI crate, panic handler, allocator; a Rust test program in QEMU | done 2026-12-05 (`sloplibc/rust/`, `rust-test`) |
 | 2 | slopcrypto: SHA-512, Ed25519 | done 2026-12-05 (D-066) |
 | 3 | SPAM foundations: TOML subset, JSON, semantic versions and constraints | done 2026-12-05 (D-067, rules in SPAM.md) |
-| 4 | `.slpkg` format version 1: reader, writer, gzip, safe extraction | planned |
+| 4 | `.slpkg` format version 1: reader, writer, gzip, safe extraction | done 2026-12-06 (D-086; host/QEMU evidence in STATUS.md) |
 | 5 | Phase 1 — core: CLI, local install/remove, database, installation reasons, file ownership and verification | planned |
 | 6 | Phase 2 — dependency resolver, virtual packages, conflicts, `deps`/`rdeps`/`graph`, `autoremove` | planned |
 | 7 | Phase 3 — versioned store, aliases, version selection and pinning | planned |
