@@ -2082,8 +2082,8 @@ run-test-login-ubsan: $(LOGIN_UBSAN_INITRAMFS)
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(LOGIN_UBSAN_INITRAMFS)" \
 	    RUN_TARGET=run-login-ubsan \
-	    TIMEOUT="$(call qemu_timeout,540)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),40)" \
-	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),40)" \
+	    TIMEOUT="$(call qemu_timeout,660)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),70)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),70)" \
 	    LABEL="UBSan console login on ttyS0 (make run-test-login-ubsan)" \
 	    $(PYTHON) scripts/tests/login-console-test.py "$(MAKE_COMMAND)"
 
@@ -2128,8 +2128,8 @@ run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE_UBSAN)" \
-	    TIMEOUT="$(call qemu_timeout,270)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),40)" \
-	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),40)" \
+	    TIMEOUT="$(call qemu_timeout,270)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),70)" \
+	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),70)" \
 	    LABEL="Stage 6 #9 two-boot system integration (UBSan binaries)" \
 	    $(PYTHON) scripts/tests/stage6-system-test.py
 

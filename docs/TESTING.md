@@ -442,7 +442,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
   `sloplogd-ubsan`, booted through its own target `make run-login-ubsan`
   (`RUN_TARGET`); all 46 login/passwd checks must pass, including that QEMU got the
-  UBSan image. Both UBSan console suites get 40 s per PBKDF2 step instead of 25 s (see
+  UBSan image. Both UBSan console suites get 70 s per PBKDF2 step instead of 25 s (see
   "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
   run-login`, whose recipe sets the normal image itself, so it booted the normal login
   image (found by the PR #101 review; D-056 correction).
@@ -530,9 +530,13 @@ never end up in a runtime image, and the ELF audit enforces that.
 - Deadlines are failure detectors, so they are set from measurements, not guessed:
   **a deadline is 4x the slowest measured TCG time of what it bounds, rounded up**
   (to 30 s and at least 60 s for a whole run or boot, to 5 s for one PBKDF2 step).
-  The slowest supported host governs: every host with TCG measurements counts (so far
-  the emulated arm64 Mac of D-070, the slowest, and GitHub's x86_64 runners), and a
-  deadline must hold on all of them. A `qemu-timing:` line measures one boot, run or
+  Every recorded TCG run counts, on every host (so far the emulated arm64 Mac of D-070
+  and GitHub's x86_64 runners), not only the latest, and the slowest governs: a
+  deadline must hold on all of them. No host is the slowest for everything: the Mac
+  was slower for most suites, but one x86_64 runner (set F) was 2.5-3x slower than the
+  Mac for UBSan code. Shared runners vary from run to run: between two TCG runs of the
+  same binaries (sets D and F) normal code took 1.1-1.75x longer and UBSan code up to
+  2.7x, so one run is not enough to trust a margin. A `qemu-timing:` line measures one boot, run or
   step directly. Where a host has only a total over several boots (sets A and B below
   for the two-boot and crash suites), a boot is taken as that total times the largest
   share that boot has in any per-boot TCG measurement (set D: boot 2 of the two-boot
@@ -573,7 +577,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   normal login image. Its 128 s is the normal image under the UBSan suite's step
   deadlines on a busier machine, and the "UBSan" step ranges above mix that suite
   (normal image) with the UBSan two-boot suite (real UBSan binaries); which run gave
-  the 9.6 s maximum was not recorded. Set E has the first real numbers.
+  the 9.6 s maximum was not recorded. Sets E, F and G have the first real numbers.
 - Measurements B, x86_64 TCG on GitHub's runners: the six `make run-tests` CI jobs
   before this change (QEMU had no `-accel` and ran under TCG, `TIMEOUT=120`): runs
   47584222800 and 47584160699 on `main`, 47581240349 (PR #91), 47593420448,
@@ -642,49 +646,93 @@ never end up in a runtime image, and the ELF audit enforces that.
   arm64 Mac of D-070 (dev container, another agent's QEMU VM running at the same time):
   PASS, 40 checks, booted `login-ubsan-initramfs.cpio`, no UBSan trap or kernel panic
   in the serial log. Whole run 75.8 s; PBKDF2 steps 5.25-5.68 s (failed logins 5.27
-  and 5.45, successful login 5.25, `passwd` 5.26, 5.28 and 5.68). Corrected KVM and
-  x86_64 TCG numbers for this suite come from the next CI runs. The same run on the
+  and 5.45, successful login 5.25, `passwd` 5.26, 5.28 and 5.68). The same run on the
   account-database branch (merge `f01c12e`, with that branch's `login` and `passwd`:
   wipes, passwords read before the lock, the wrong-old-password delay, trusted reads),
   same setup, 2026-12-06: PASS, 46 checks, booted `login-ubsan-initramfs.cpio`, no UBSan
   trap or kernel panic; whole run 78.3 s; PBKDF2 steps 5.24-5.67 s, and 7.29 s for
   `passwd`'s wrong old password, which is timed to `authentication failure`, printed
   after that branch's 2 s delay.
-- Deadlines, by the rule over sets A, B and D (governing measurement → value):
+- Measurements F, x86_64 **TCG**, second manual CI run, 2026-12-06: run 47652664524 on
+  the fork (`qemu_accel=tcg`, head `4e8e9e2`, the first x86_64 run of the real UBSan
+  console-login image), GitHub's `ubuntu-24.04` runner in the CI container. Both jobs
+  passed with the deadlines as committed then (`make check` 10 min 39 s with
+  `console-image-test: PASS (4 cases)` and `check: PASS`; `make run-tests` 11 min 27 s,
+  all twenty suites); all 51 `qemu-timing:` lines say `accel=tcg`. Duration / deadline
+  then, in seconds: `run-test` 5/60, `run-test-libc` 6/60, `-libc-ubsan` 7/60,
+  `run-test-slopinit` 18/120, `-reboot` 18/120, `-sigterm` 18/120, `-sigint` 18/120,
+  `-nolog` 5/60, `-ubsan` 21/120, `run-test-slopsh` 17.2/120, `run-test-login`
+  61.3/360, **`run-test-login-ubsan` 160.6/540** (whole runs), `run-test-slopnet` 11/60,
+  `-dhcp` 8/60, `run-test-stage6-disk` 5 and 4/60, `run-test-stage6-system` 15.2 and
+  30.6/180, `-ubsan` 35.7 and 66.3/270, `run-test-stage6-crash` 10.9, 12.2, 13.4 and
+  18.5/480, `run-test-rust` 5/60, `run-test-spam-unit` 4/60. PBKDF2 steps: normal
+  images 2.6-5.0 s against 25 s (15 steps); **UBSan images 13.8-17.2 s against 40 s**
+  (10 steps: the console login 13.8-17.2 s, its slowest the unknown-user failed login;
+  the two-boot suite 13.8-14.0 s). The largest share of a deadline is 43 % (17.2 of 40
+  s).
+- Spread between the two x86_64 TCG runs D and F (same runner image, same binaries
+  apart from the console harnesses): `make run-tests` 7 min 14 s → 11 min 27 s (1.58x);
+  normal boots and runs 1.1-1.67x (`run-test-slopinit` 15 → 18 s, `run-test-login`
+  44.4 → 61.3 s, two-boot boot 2 22.2 → 30.6 s, crash boot 4 13.3 → 18.5 s); normal
+  PBKDF2 steps 1.5-1.75x (3.2 → 4.8-5.0 s, 1.6 → 2.6-2.8 s); UBSan code up to 2.7x
+  (two-boot UBSan steps 5.2 → 13.8-14.0 s, its boot 2 29.8 → 66.3 s; slopinit-UBSan
+  17 → 21 s). The job logs do not record the runner's CPU model, so the cause is not
+  established.
+- Measurements G, x86_64 **KVM**, CI run 47652671170 on `Slopinux/slopinux` (head
+  `4e8e9e2`, tested as the merge `55c7562`), 2026-12-06: both jobs passed (`make check`
+  11 min 15 s with `console-image-test: PASS (4 cases)`; `make run-tests` 4 min 13 s);
+  all 51 `qemu-timing:` lines `accel=kvm`. The real UBSan console login: PBKDF2 steps
+  0.8-1.0 s against 40 s, whole run 23.2 s against 540 s; the two-boot UBSan steps 0.8
+  s, its boots 5.2 and 10.4 s; every other suite as in set C (largest share 11 %,
+  `run-test-slopsh` 13.4 of 120 s).
+- Deadlines, by the rule over every recorded TCG run, sets A, B, D, E and F
+  (governing measurement → value; KVM sets C and G do not count):
   - 60 s, the Makefile's default `TIMEOUT`: `run-test`, both libc suites,
     `-slopinit-nolog`, `run-test-rust`, `run-test-spam-unit`, both slopnet suites and
-    each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`), and A's 20 s for
-    both disk boots, 10 s a boot by D's equal split → 60. Holds.
+    each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`; F at most 11 s,
+    `run-test-slopnet`), and A's 20 s for both disk boots, 11 s a boot by F's 56 %
+    share → 60. Holds.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
-    (D alone: 17 s → 90). Holds.
-  - 360 s `run-test-login` (A 84 s → 360; D 44.4 s → 180). Holds.
-  - 540 s `run-test-login-ubsan`: it was set from A's 128 s, which turned out to be the
-    normal image; the real measurements, E's 75.8 and 78.3 s, give 330. 540 s holds; whether
-    it should come down waits for the corrected x86_64 numbers.
-  - Per PBKDF2 step, 25 s in normal images (A 6.1 s → 25; D 3.2 s → 15). Holds.
-  - Per PBKDF2 step, 40 s in UBSan images: A's 9.6 s maximum (→ 40) may come from the
-    normal image (see the set A correction); the real UBSan steps measured so far are
-    E's 5.24-5.68 s on the Mac (→ 25; 7.29 s → 30 for the wrong old password on the
-    account-database branch, which includes its 2 s delay) and D's 5.2 s in the
-    two-boot suite (→ 25). 40 s
-    holds; the PR #90 review's question about these steps is answered for the two-boot
-    suite (x86_64: 5.2 s under TCG, 0.8-1.2 s under KVM) and, for the console login,
-    only on the Mac so far.
+    (F alone: 21 s → 90). Holds.
+  - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.
+  - 660 s `run-test-login-ubsan` (was 540 s, set from A's 128 s, which was the normal
+    image): the real image's slowest run is F's 160.6 s (E 75.8 s), 4 x 160.6 = 642 →
+    660.
+  - Per PBKDF2 step, 25 s in normal images: A 6.1 s and F 5.0 s both → 25. Holds (F at
+    20 %).
+  - Per PBKDF2 step, 70 s in UBSan images (was 40 s): the slowest real UBSan step is
+    F's 17.2 s (console login; the two-boot suite 14.0 s; E 5.7 s; D 5.2 s), 4 x 17.2 =
+    68.9 → 70. This confirms the PR #90 review's worry: the 40 s, lowered from 60/90 s
+    on emulated numbers that turned out to include the normal image, did not hold on a
+    slow x86_64 runner by the rule's margin (17.2 s was 43 % of it).
   - Per boot, `run-test-stage6-system`: A 66 s for two boots x 67 % = 44.4 s → 180
-    (B 46 s x 67 % → 150; D 22.2 s → 90). Now 180 s; the earlier 150 s came from A's
-    even split (33 s a boot) and was too short by the rule.
-  - Per boot, `run-test-stage6-system-ubsan`: B 102 s x 65 % = 66.4 s → 270 (A 73 s x
-    65 % → 210; D 29.8 s → 120). Now 270 s; the earlier 210 s came from B's even split
-    (51 s a boot) and no longer follows from the rule now that the split is measured.
-  - Per boot, `run-test-userdb-recovery` (five boots; per-boot times exist only from the
-    Mac, set A): slowest boot A 46.3 s (boot 1 with six PBKDF2 logins; 43.6-45.9 s in
-    the two runs of 2026-12-06, whose other boots took 8.9-21.9 s) → 210. Holds; not in
-    sets B-D. Its step deadlines: 25 s for a successful login (A 2.4 s in this suite,
-    5.2 s in the console suites), 30 s for a refused one (A 6.6 s, for a refusal timed
-    up to `login`'s exit and so including its 2 s delay, see set A) → 30. Hold.
-  - Per boot, `run-test-stage6-crash`: A 351 s for four boots on a busy machine x 33 % =
-    117 s → 480 (A idle 77 s x 33 % → 120; D 13.3 s → 60). Now 480 s; the earlier
-    360 s came from A's even split (88 s a boot) and was too short.
+    (F 30.6 s → 150; D 22.2 s → 90). 180 s since the previous change; the earlier
+    150 s came from A's even split (33 s a boot) and was too short by the rule.
+  - Per boot, `run-test-stage6-system-ubsan`: F 66.3 s → 270 (4 x 66.3 = 265), and B
+    102 s x 65 % = 66.4 s → 270 (A 73 s x 65 % → 210). Holds narrowly; the earlier
+    210 s came from B's even split (51 s a boot).
+  - Per boot, `run-test-stage6-crash`: A 351 s for four boots on a busy machine x 34 %
+    (F's boot-4 share) = 118 s → 480 (F 18.5 s → 90). Holds; the earlier 360 s came
+    from A's even split (88 s a boot).
+  - Per boot, `run-test-userdb-recovery` (five boots of the normal Stage 6 root image,
+    no UBSan binaries; per-boot times exist only from the Mac, set A): slowest boot A
+    46.3 s (boot 1 with six PBKDF2 logins; 43.6-45.9 s in the two runs of 2026-12-06,
+    whose other boots took 8.9-21.9 s) → 210. Its step deadlines: 25 s for a successful
+    login (A 2.4 s in this suite, 6.1 s in the console suites), 30 s for a refused one
+    (A 6.6 s, for a refusal timed up to `login`'s exit and so including its 2 s delay,
+    see set A) → 30. They hold, but **no x86_64 TCG measurement of this suite exists
+    yet** (it was not on the branches of sets B, D and F); set F shows x86_64 TCG
+    runners can be slower than the Mac for some code. A manual `qemu_accel=tcg` run of
+    the account-database branch is to supply it.
+  - Account-database branch, UBSan console login: its `passwd` waits 2 s after a wrong
+    old password before printing `authentication failure`, and the suite times that
+    step to that line, so the step is about 2 s longer than #101's. Measured on the Mac
+    (set E): 7.29 s → 30, within 70 s. No x86_64 TCG run of that version exists; if the
+    step scaled like F's slowest UBSan step (17.2 s) plus the unscaled 2 s, about
+    19.2 s, the rule would need 80 s. 70 s holds on every measurement so far; a first
+    x86_64 TCG run of this branch with the step above 17.5 s raises the UBSan step
+    deadline to 4x that, rounded up to 5 s. The whole run (E 78.3 s) adds about 2 s to
+    #101's runs; F's 160.6 s plus 2 s would still give 660 s (4 x 162.6 = 650.4).
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
