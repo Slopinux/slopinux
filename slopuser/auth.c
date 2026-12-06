@@ -573,8 +573,10 @@ const char *auth_tty_label(char *buffer, size_t size)
     return buffer;
 }
 
-int auth_login_path(const char *home, char *out, size_t size)
+int auth_login_path(const char *home, uid_t uid, char *out, size_t size)
 {
+    char directory[4096];
+    struct stat st;
     size_t length = 0;
     size_t i;
     int usable;
@@ -591,6 +593,18 @@ int auth_login_path(const char *home, char *out, size_t size)
         }
         while (length > 0 && home[length - 1] == '/')
             length--;
+        /* The root directory is nobody's home for PATH purposes. */
+        if (length == 0 || length >= sizeof directory)
+            usable = 0;
+    }
+    if (usable) {
+        /* Only a real directory (not followed) that the account owns; without
+         * the trailing slashes, which would make the stat follow a link. */
+        memcpy(directory, home, length);
+        directory[length] = '\0';
+        if (fstatat(AT_FDCWD, directory, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+            !S_ISDIR(st.st_mode) || st.st_uid != uid)
+            usable = 0;
     }
     if (usable)
         written = snprintf(out, size, "%.*s/.local/bin:%s:/bin", (int)length, home,

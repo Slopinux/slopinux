@@ -76,8 +76,11 @@ const char *auth_tty_label(char *buffer, size_t size);
 /* The login PATH (D-093 decision 11): HOME/.local/bin, then the system SPAM
  * profile's bin directory, then /bin. The user part is left out when `home` is
  * not absolute or contains ':' or a control character, so PATH never gains a
- * relative or split entry. Returns 0, or -1 (errno E2BIG) when `out` is too small. */
-int auth_login_path(const char *home, char *out, size_t size);
+ * relative or split entry, and (owner answer d) when `home` is "/" or is not a
+ * directory owned by `uid`: a no-follow stat of the home itself, where a home
+ * that is missing or cannot be examined counts as not owned. Returns 0, or -1
+ * (errno E2BIG) when `out` is too small. */
+int auth_login_path(const char *home, uid_t uid, char *out, size_t size);
 
 #ifdef SLOPPASSWD_TEST
 /* Test-only privilege-drop failure injection (1 setgroups, 2 setgid, 3 setuid). */

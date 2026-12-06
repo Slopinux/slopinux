@@ -296,7 +296,7 @@ int main(int argc, char **argv)
         set_env(logname_env, sizeof logname_env, "LOGNAME", account.pw_name) != 0 ||
         set_env(term_env, sizeof term_env, "TERM", term_value) != 0 ||
         set_env(pwd_env, sizeof pwd_env, "PWD", home) != 0 ||
-        auth_login_path(home, path_value, sizeof path_value) != 0 ||
+        auth_login_path(home, account.pw_uid, path_value, sizeof path_value) != 0 ||
         set_env(path_env, sizeof path_env, "PATH", path_value) != 0) {
         (void)fputs("login: environment too long\n", stderr);
         return 1;
