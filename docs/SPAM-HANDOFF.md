@@ -45,8 +45,9 @@ owners before it starts).
 
 ## 3. How to work on it
 
-**Toolchain.** rustc **1.96.0** (rustup) with its Clippy is pinned; `make check-env`
-rejects anything else, including the Arch `/usr/bin/rustc` 1.100. No Cargo, no crates.
+**Toolchain.** stable rustc **1.96.0 or newer**, with matching Clippy (D-089).
+`make check-env` verifies the minimum version and the selected toolchain's rlibs.
+CI uses 1.96.0 to test the minimum. No Cargo, no crates.
 
 **Adding Rust code.**
 - Library code goes in `spam/src/` (the `spam` crate; `#![no_std]` + `alloc`). The

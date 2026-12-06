@@ -3660,3 +3660,21 @@ one and mark the old one `Superseded by D-NNN`.
 - **Validation:** fake-QEMU regression for both aliases; boot configuration and
   gateway echo in the standard console suite; opt-in live kernel.org DNS, echo and
   TCP test. Session results and environment limitations are in STATUS.md.
+
+
+## D-089 — Rust 1.96.0 is a minimum, with matching Clippy (amends D-065)
+
+- **Date:** 2026-12-06
+- **Problem:** the exact Rust 1.96.0 requirement rejects newer stable compilers,
+  including the owner's installed 1.99.1 despite its passing build and runtime tests.
+- **Owner decision:** accept Rust 1.96.0 or above.
+- **Choice:** `RUST_VERSION` is the minimum stable release. Compare major, minor
+  and patch numerically; reject older, malformed and prerelease version strings.
+  Check Clippy against the selected compiler's release series rather than the
+  minimum. Keep the target rlib checks and the complete ELF audit unchanged.
+- **CI:** continue installing 1.96.0 to exercise the minimum supported compiler;
+  builds on newer compilers must pass the same checks. Reproducibility means two
+  builds with the same toolchain, not identical output across compiler versions.
+- **Validation:** `rust-version-test` exercises the minimum, newer patch/minor and
+  three-digit minor versions, old/malformed/prerelease strings and mismatched
+  Clippy. See STATUS.md for this session's full host check result.

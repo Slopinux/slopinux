@@ -20,8 +20,8 @@ Every tool or component Slopinux uses, at build, test or run time.
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
 | Linux kernel | the host's Arch `linux-zen` via `/boot/vmlinuz-linux-zen` (7.3.6-zen1-2-zen on 2026-12-03); each QEMU report records the booted version | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-03 (D-010) |
-| Linux kernel modules `virtio_net`, `failover`, `net_failover` | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | Network card driver in the Stage 9 network test images only | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
-| Rust `core` / `alloc` / `compiler_builtins` | the pinned toolchain's prebuilt rlibs (1.96.0) | Language runtime for Rust components only (D-003, D-065) | yes, Rust components only | yes 2026-12-05 (`check-env`, ELF audit of `rust-test`) |
+| Linux kernel modules `virtio_net`, `failover`, `net_failover` | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | Network card driver in the network test and development images (D-088) | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
+| Rust `core` / `alloc` / `compiler_builtins` | the selected toolchain's prebuilt rlibs (Rust >= 1.96.0, D-089) | Language runtime for Rust components only (D-003, D-065) | yes, Rust components only | yes 2026-12-05 (`check-env`, ELF audit of `rust-test`) |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
@@ -47,7 +47,7 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
 | qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests; `-accel kvm` where KVM starts, `-accel tcg` otherwise (`scripts/qemu-accel.sh`, D-081) | yes, from Stage 1 | yes 2026-12-01; with KVM 2026-12-06 in CI (runs 47644461746, 47646208347) |
-| rustc and Clippy (rustup) | **pinned 1.96.0** (`~/.cargo/bin`, rustup `stable` on 2026-12-05; install elsewhere with `rustup toolchain install 1.96.0 --component clippy`). The Arch `/usr/bin/rustc` (1.100.1) is not used; Cargo is not used (D-065) | Rust components: SPAM, from Stage 8 #1 | yes from Stage 8 #1 | yes 2026-12-05 (`rustc --version`) |
+| rustc and Clippy (rustup) | **stable 1.96.0 or newer**, with Clippy matching the selected compiler (D-089). Defaults use `~/.cargo/bin`; override `RUSTC`/`CLIPPY` to select another toolchain. CI installs the minimum 1.96.0. Cargo is not used (D-065) | Rust components: SPAM, from Stage 8 #1 | yes from Stage 8 #1 | yes 2026-12-05 (1.96.0); 2026-12-06 (1.99.1, D-089) |
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
 

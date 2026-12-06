@@ -154,11 +154,11 @@ map attributes to a host file or to `compiler_builtins`, an unlisted or file-loc
 helper, and a probe without its `memcpy` (which must not link).
 
 Rust (D-065, first used by SPAM): `#![no_std]`, `#![no_main]`, `panic = "abort"`,
-overflow checks on, pinned `rustc` 1.96.0 called by `make` without Cargo, target
+overflow checks on, stable `rustc` >= 1.96.0 (D-089) called by `make` without Cargo, target
 `x86_64-unknown-linux-gnu` with the toolchain's prebuilt `core`/`alloc`/
 `compiler_builtins` only, linked by GNU `ld -static -nostdlib`. Rust programs start in
 sloplibc's `_start` and call the C sloplibc and slopcrypto through hand-written
-`extern "C"` declarations. The audit admits exactly those three rlibs of the pinned
+`extern "C"` declarations. The audit admits exactly those three rlibs of the selected compiler
 sysroot and requires `memcpy` & co. to come from `build/` (D-065).
 
 The Rust interface to sloplibc is the crate `sloplibc/rust/` (crate name `sloplibc`,

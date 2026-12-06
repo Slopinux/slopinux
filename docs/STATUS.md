@@ -444,6 +444,20 @@ host has Rust 1.99.1; no version check was weakened and no toolchain installed
 failed local socket/netlink/group-permission tests; those passed in the
 unrestricted run. Results built with 1.99.1 do not certify the pinned toolchain.
 
+**Rust minimum version (2026-12-06, D-089):** at the owner's request,
+`RUST_VERSION=1.96.0` is now the minimum stable compiler release rather than an
+exact pin. `check-env` compares versions numerically, checks Clippy against the
+selected compiler's release series, and retains the target rlib checks. CI still
+installs 1.96.0 to exercise the lower bound. `make rust-version-test` passes all
+11 cases, including 1.96.0, 1.96.1, 1.99.1, 1.100.0 and rejection of older,
+malformed/prerelease versions and mismatched Clippy; the suite failed before the
+change on 1.96.1. `make -j4 check` PASS with Rust 1.99.1 outside the tool sandbox
+(`build/make-check-rust-minimum.log`): all host suites, dependency audit self-tests,
+189 C sources and 6 Rust crates in static analysis, and byte-identical
+reproducibility builds. This resolves the version-only aggregate failure recorded
+in the development networking entry above. No runtime or QEMU path changed in this
+follow-up, so QEMU suites were not rerun here.
+
 ## In progress
 
 | Agent / model | Since | Task |

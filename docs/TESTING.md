@@ -824,3 +824,12 @@ prompt before the shell acceptance session. It needs no internet.
 `make run-test-slopsh RUN_INTERNET_TEST=1` additionally checks live DNS, ICMP echo
 and TCP port 443 at `www.kernel.org`. The live test is opt-in because it depends
 on host internet access, ping socket permissions and the remote service.
+
+### Rust minimum version
+
+`make rust-version-test` (part of `make check`) drives the real environment check
+with scratch Rust/Clippy executables and rlib files. It checks acceptance of stable
+Rust 1.96.0 and newer, numeric version ordering (including 1.100.0), rejection of
+older, malformed and prerelease versions, and rejection of mismatched Clippy.
+The real compiler, its rlibs and the resulting binaries still pass the ordinary
+build, Clippy, dependency audit and reproducibility checks (D-089).

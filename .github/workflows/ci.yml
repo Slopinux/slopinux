@@ -102,9 +102,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # The Rust version is the Makefile's RUST_VERSION, the one `make check-env`
-      # requires, so the two cannot drift apart.
-      - name: Read the pinned Rust version
+      # CI pins the minimum supported Rust version from the Makefile's RUST_VERSION.
+      # This exercises the lower bound accepted by make check-env (D-089).
+      - name: Read the minimum Rust version
         run: |
           set -euo pipefail
           version=$(sed -n 's/^RUST_VERSION := *//p' Makefile)

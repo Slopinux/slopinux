@@ -52,7 +52,7 @@ UBSAN_FLAGS := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
 # #![no_std], only the prebuilt core, alloc and compiler_builtins are linked, and GNU ld
 # is called directly so that no compiler driver adds CRT objects or libraries.
 # Overflow checks stay on in every build: an overflow is a bug and ends the process.
-# check-env requires the pinned version (RUST_VERSION).
+# check-env requires this stable release or newer (RUST_VERSION, D-089).
 RUST_VERSION := 1.96.0
 RUST_TARGET  := x86_64-unknown-linux-gnu
 RUST_SYSROOT := $(shell $(RUSTC) --print sysroot 2>/dev/null)
@@ -2194,8 +2194,12 @@ run-qemu-test:
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" KERNEL_DEFAULT="$(KERNEL)" \
 	    scripts/tests/run-qemu-test.sh
 
+# Check the supported Rust versions using scratch compiler executables.
+.PHONY: rust-version-test run-network-test
+rust-version-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/rust-version-test.py
+
 # Check the default runner network options without booting a guest.
-.PHONY: run-network-test
 run-network-test:
 	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" $(PYTHON) scripts/tests/run-network-test.py
 
@@ -2291,7 +2295,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopinit-initramfs-test.py \
 	    $(SLOPINIT_INITRAMFS) $(SLOPINIT) $(SLOPINIT_CONFIG)
 
-check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
+check: check-env rust-version-test all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
