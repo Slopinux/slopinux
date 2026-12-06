@@ -84,7 +84,10 @@ void check_hkdf(const char *name, const char *ikm_hex, const char *salt_hex,
     size_t salt_length = hex(name, salt_hex, salt, sizeof salt);
     size_t info_length = hex(name, info_hex, info, sizeof info);
 
-    slop_hkdf_sha256_extract(salt, salt_length, ikm, ikm_length, prk);
+    if (slop_hkdf_sha256_extract(salt, salt_length, ikm, ikm_length, prk) != 0) {
+        fail("HKDF extract", name);
+        return;
+    }
     expect("HKDF PRK", name, prk, sizeof prk, prk_hex);
     if (length > sizeof okm ||
         slop_hkdf_sha256_expand(prk, sizeof prk, info, info_length, okm, length) != 0) {
@@ -176,4 +179,27 @@ void test_hkdf(void)
         fail("HKDF", "NULL output accepted");
     if (slop_hkdf_sha256_expand(prk, sizeof prk, NULL, 0, out, 32) != 0)
         fail("HKDF", "NULL empty info refused");
+
+    /* Extract: NULL pointers with a length are refused and nothing is written; an
+     * empty IKM may be NULL. */
+    memset(out, 0xa5, sizeof out);
+    errno = 0;
+    if (slop_hkdf_sha256_extract(salt, sizeof salt, "ikm", 3, NULL) != -1 || errno != EINVAL)
+        fail("HKDF", "NULL PRK output accepted");
+    errno = 0;
+    if (slop_hkdf_sha256_extract(NULL, 1, "ikm", 3, out) != -1 || errno != EINVAL)
+        fail("HKDF", "NULL salt with a length accepted");
+    errno = 0;
+    if (slop_hkdf_sha256_extract(salt, sizeof salt, NULL, 3, out) != -1 || errno != EINVAL)
+        fail("HKDF", "NULL IKM with a length accepted");
+    for (length = 0; length < sizeof out; length++) {
+        if (out[length] != 0xa5) {
+            fail("HKDF", "refused extract wrote its output");
+            break;
+        }
+    }
+    if (slop_hkdf_sha256_extract(salt, sizeof salt, NULL, 0, out) != 0 ||
+        slop_hkdf_sha256_extract(salt, sizeof salt, "", 0, prk) != 0 ||
+        memcmp(out, prk, sizeof prk) != 0)
+        fail("HKDF", "NULL empty IKM");
 }

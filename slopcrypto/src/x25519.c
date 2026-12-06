@@ -141,9 +141,14 @@ int slop_x25519(unsigned char out[32], const unsigned char scalar[32],
     return 0;
 }
 
-void slop_x25519_public_key(unsigned char public_key[32], const unsigned char scalar[32])
+int slop_x25519_public_key(unsigned char public_key[32], const unsigned char scalar[32])
 {
     static const unsigned char base[32] = {9};
 
+    if (public_key == NULL || scalar == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
     scalarmult(public_key, scalar, base);
+    return 0;
 }

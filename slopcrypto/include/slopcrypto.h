@@ -91,10 +91,11 @@ void slop_sha384(const void *data, size_t length,
                  unsigned char out[SLOP_SHA384_DIGEST_SIZE]);
 
 /* HKDF-Extract with HMAC-SHA256 (RFC 5869 section 2.2). An empty salt means 32 zero
- * bytes. `prk` may overlap the inputs. */
-void slop_hkdf_sha256_extract(const void *salt, size_t salt_length, const void *ikm,
-                              size_t ikm_length,
-                              unsigned char prk[SLOP_SHA256_DIGEST_SIZE]);
+ * bytes. EINVAL for a NULL `prk`, or a NULL salt or IKM with a non-zero length. `prk`
+ * may overlap the salt, the IKM or both. */
+int slop_hkdf_sha256_extract(const void *salt, size_t salt_length, const void *ikm,
+                             size_t ikm_length,
+                             unsigned char prk[SLOP_SHA256_DIGEST_SIZE]);
 
 /* HKDF-Expand with HMAC-SHA256 (RFC 5869 section 2.3): `out_length` bytes of output
  * keying material. EINVAL for a PRK shorter than 32 bytes, an output length of 0 or
@@ -161,8 +162,8 @@ int slop_x25519(unsigned char out[SLOP_X25519_SIZE],
                 const unsigned char scalar[SLOP_X25519_SIZE],
                 const unsigned char point[SLOP_X25519_SIZE]);
 /* public_key = X25519(scalar, 9), the value sent to the peer. */
-void slop_x25519_public_key(unsigned char public_key[SLOP_X25519_SIZE],
-                            const unsigned char scalar[SLOP_X25519_SIZE]);
+int slop_x25519_public_key(unsigned char public_key[SLOP_X25519_SIZE],
+                           const unsigned char scalar[SLOP_X25519_SIZE]);
 
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);

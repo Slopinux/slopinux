@@ -53,14 +53,14 @@ void test_cross_checks(void)
         snprintf(name, sizeof name, "OpenSSL case %zu", i);
         hex(name, x25519_cases[i].a, a, sizeof a);
         hex(name, x25519_cases[i].b, b, sizeof b);
-        slop_x25519_public_key(public_a, a);
+        if (slop_x25519_public_key(public_a, a) != 0)
+            fail("X25519 public key refused", name);
         expect("X25519 public key", name, public_a, sizeof public_a,
                x25519_cases[i].public_a);
         if (slop_x25519(out, b, public_a) != 0)
             fail("X25519 shared secret refused", name);
         expect("X25519 shared secret", name, out, sizeof out, x25519_cases[i].shared);
-        slop_x25519_public_key(b, b);
-        if (slop_x25519(out, a, b) != 0)
+        if (slop_x25519_public_key(b, b) != 0 || slop_x25519(out, a, b) != 0)
             fail("X25519 shared secret refused", name);
         expect("X25519 shared secret, other side", name, out, sizeof out,
                x25519_cases[i].shared);

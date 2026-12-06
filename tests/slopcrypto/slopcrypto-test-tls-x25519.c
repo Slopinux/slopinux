@@ -89,14 +89,16 @@ void test_x25519(void)
         alice, sizeof alice);
     hex("RFC 7748 6.1", "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
         bob, sizeof bob);
-    slop_x25519_public_key(u, alice);
+    if (slop_x25519_public_key(u, alice) != 0)
+        fail("X25519", "RFC 7748 6.1 Alice's public key refused");
     expect("X25519", "RFC 7748 6.1 Alice's public key", u, sizeof u,
            "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
     if (slop_x25519(out, bob, u) != 0)
         fail("X25519", "RFC 7748 6.1 Bob's shared secret refused");
     expect("X25519", "RFC 7748 6.1 shared secret (Bob)", out, sizeof out,
            "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
-    slop_x25519_public_key(u, bob);
+    if (slop_x25519_public_key(u, bob) != 0)
+        fail("X25519", "RFC 7748 6.1 Bob's public key refused");
     expect("X25519", "RFC 7748 6.1 Bob's public key", u, sizeof u,
            "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
     if (slop_x25519(out, alice, u) != 0)
@@ -117,13 +119,12 @@ void test_x25519(void)
     /* A non-canonical u (u + p for u = 9) gives the result of the canonical one. */
     hex("X25519", "f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", u,
         sizeof u);
-    memset(other, 0, sizeof other);
-    other[0] = 9;
-    slop_x25519_public_key(out, alice);
-    if (slop_x25519(other, alice, u) != 0 || memcmp(other, out, 32) != 0)
+    if (slop_x25519_public_key(out, alice) != 0 || slop_x25519(other, alice, u) != 0 ||
+        memcmp(other, out, 32) != 0)
         fail("X25519", "u + p differs from u");
 
-    /* Small-order peer values: the all-zero result is refused (RFC 8446 7.4.2). */
+    /* Small-order peer values: the all-zero result is refused (RFC 8446 7.4.2) with
+     * EBADMSG, the peer's error, not EINVAL, the caller's. */
     for (i = 0; i < COUNT(small_order); i++) {
         for (j = 0; j < 2; j++) {
             hex("X25519", small_order[i], u, sizeof u);
@@ -139,6 +140,8 @@ void test_x25519(void)
         }
     }
 
+    /* Bad arguments: EINVAL, and nothing is written. */
+    memset(out, 0xa5, sizeof out);
     errno = 0;
     if (slop_x25519(NULL, scalar, u) != -1 || errno != EINVAL)
         fail("X25519", "NULL output accepted");
@@ -148,4 +151,16 @@ void test_x25519(void)
     errno = 0;
     if (slop_x25519(out, scalar, NULL) != -1 || errno != EINVAL)
         fail("X25519", "NULL point accepted");
+    errno = 0;
+    if (slop_x25519_public_key(NULL, scalar) != -1 || errno != EINVAL)
+        fail("X25519", "NULL public key output accepted");
+    errno = 0;
+    if (slop_x25519_public_key(out, NULL) != -1 || errno != EINVAL)
+        fail("X25519", "NULL public key scalar accepted");
+    for (i = 0; i < sizeof out; i++) {
+        if (out[i] != 0xa5) {
+            fail("X25519", "refused call wrote its output");
+            break;
+        }
+    }
 }
