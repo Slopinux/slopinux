@@ -389,17 +389,30 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` (D-085) runs `make check` and `make run-tests` as two
-parallel jobs on every pull request and every push to `main`, on GitHub's x86_64
-Linux runners, in an Arch Linux container pinned to one Arch Linux Archive snapshot
-(the versions in DEPENDENCIES.md). The suites run as an ordinary user (a root job is
-proposed in #93), and `make run-tests` uses `TIMEOUT=120` until CI's QEMU uses KVM.
-Each run uploads
-`build/reports/` and `build/logs/` as an artifact named `check-reports` or
-`run-tests-reports`.
+`.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
+request and every push to `main`, on GitHub's x86_64 Linux runners, in an Arch Linux
+container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIES.md):
+
+| Job | Runs | As | Artifact |
+|---|---|---|---|
+| `make check` | `make -j all`, then `make check` | ordinary user `slop` | `check-reports` |
+| `make run-tests` | `make -j all`, then `make run-tests TIMEOUT=120` | ordinary user `slop` | `run-tests-reports` |
+| `make check (root)` | `make -j all`, then `make check` | root, Docker's default capabilities | `check-root-reports` |
+
+The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The
+root job runs those root-only branches (D-087) and in turn reports SKIP for the checks
+that only hold for an ordinary user (a mode-0 file is readable by root; the cases that
+expect the kernel to refuse a network or module change are never tried as root,
+`scripts/tests/hostcaps.py`). It is safe only because the container is thrown away:
+do not run `make check` as root on a developer host (AGENTS.md §7). `make run-tests`
+is not repeated as root because the QEMU suites already run as root inside the guest.
+`TIMEOUT=120` stays until CI's QEMU uses KVM.
+Each job uploads `build/reports/` and `build/logs/` as its artifact.
 
 - A green run is evidence for the commit it ran on, like a local run, and STATUS.md may
-  cite it by its run URL. Read the reports for SKIP lines before claiming a test ran.
+  cite it by its run URL. Read the reports for SKIP lines before claiming a test ran;
+  a check skipped in one job may run in the other (`check-reports` and
+  `check-root-reports` together cover both users).
 - A red run is a failing test (AGENTS.md §5): find the cause, do not re-run until it
   passes. A failure that only happens in CI is still a failure; record it in STATUS.md
   if it is not fixed in the same PR.

@@ -3026,3 +3026,145 @@ one and mark the old one `Superseded by D-NNN`.
   First run on `Slopinux/slopinux`: the push of the merge commit `b35cab0`, run
   https://github.com/Slopinux/slopinux/actions/runs/47579883604, both jobs PASS (jobs
   8 min 17 s and 9 min 3 s).
+
+## D-087 — CI runs `make check` a second time, as root (amends D-085)
+
+- **Date:** 2026-12-06 · **Status:** implemented (issue #93); the root job's first
+  result comes from the CI run on its pull request (see Evidence).
+- **Problem:** D-085's jobs run every suite as the ordinary user `slop`, so the test
+  branches that need root never run in CI: the `geteuid() == 0` branches of
+  `tests/sloplibc/libc-test-identity.c` against the host kernel and the host's
+  `/etc/group`, the foreign-owner case of `tests/sloplibc/resolv_test.py`, and a
+  meaningful owner/group-preservation check in `scripts/tests/passwd-test.sh` (as
+  `slop` in CI it has no supplementary group, so the check compares a file with itself).
+  Some suites had never run as root on a host at all.
+- **Options considered:**
+  - Run every job as root. Rejected: the non-root checks (EPERM from the kernel,
+    unreadable files, the production `passwd`/`slopuser` refusing a non-root caller)
+    would stop running, and they are the ones that model a developer host.
+  - Repeat `make run-tests` as root too. Rejected: the QEMU suites already run their
+    checks as root inside the guest: the guest kernel starts each suite's `/init` (a
+    test binary such as libc-test, rust-test or spam-unit, or `slopinit`) as root, and
+    the login suites additionally log in as the ordinary user `alice`. As root on the
+    host only the harness (`scripts/run-qemu.sh` and its Python serial readers) would
+    change user.
+  - A separate workflow or a copied job. Rejected: the step list would exist twice and
+    drift.
+  - One more entry in the existing job's matrix. Chosen.
+- **Choices:**
+  - The matrix lists its three jobs with `include:` and a `user` field: `check` and
+    `run-tests` as `slop`, and `check` as `root`. The ordinary-user jobs keep their
+    names (`make check`, `make run-tests`) and artifact names; the new one is
+    `make check (root)` with the artifact `check-root-reports`. Their steps and what
+    they test are unchanged.
+  - The root job builds and tests as the container's root with Docker's default
+    capability set (CHOWN, DAC_OVERRIDE, FSETID, FOWNER, MKNOD, NET_RAW, SETGID,
+    SETUID, SETFCAP, SETPCAP, NET_BIND_SERVICE, SYS_CHROOT, KILL, AUDIT_WRITE; not
+    SYS_ADMIN, NET_ADMIN, SYS_MODULE, SYS_BOOT, SYSLOG, DAC_READ_SEARCH) and
+    Docker's default seccomp profile, which GitHub's container jobs use. Every job
+    prints its `Cap*` lines into the log.
+  - The root job `chown -R root:root`s the checkout (the slop jobs give it to `slop`),
+    so the workspace directory, created by the runner as another uid, does not trip
+    git's "dubious ownership" check in `scripts/tests/analyze-test.sh` (`git ls-files`).
+    It creates no `slop` account: the root-only branches switch to numeric ids
+    (65534, gid 1 or 2), never to a named user.
+- **AGENTS.md §7:** the rule forbids running Slopinux system components on a developer
+  host. A CI container is created for one job and thrown away, so root there can harm
+  nothing that outlives the run; the rule is unchanged for developer hosts, and the
+  workflow and TESTING.md say not to run `make check` as root there. The audit below
+  was still done first, so that a mistake in a suite cannot reach the runner either.
+- **Safety audit of `make check` as uid 0** (every prerequisite of `check` and every
+  script and test binary it runs, read on 2026-12-06):
+  - No suite boots QEMU (`run-qemu-test` uses a fake `qemu-system-x86_64` and kernel
+    files it writes), mounts, loads a module, reboots, sets the time or changes the
+    network.
+  - Reboot: libc-test, rust-test, slopcrypto-test and spam-unit call `reboot(2)` only
+    as PID 1, `stage6-disk-test` refuses to run unless it is PID 1, and no suite runs
+    `slopinit`. On the host the tests are never PID 1 (CI's `--init` is).
+  - Network: `slopnet-test`'s changing cases (`addr add/del`, `link set`, `route`,
+    `up`) run only when `scripts/tests/hostcaps.py` says the process is not root and
+    holds neither `CAP_NET_ADMIN` in `CapEff` nor in `CapAmb`; uid 0 is always
+    "skip". The cases that run as root name the missing interface `slop-none0` (the
+    kernel answers ENODEV before changing anything), `up` only with `-n` (print the
+    plan), and `dhcp` only on `slop-none0`, an over-long name or, when
+    `/etc/slop/slopnet` does not exist, no interface; all fail at the interface or
+    configuration lookup, before any link change or DHCP packet. `ping` sends one
+    echo to 192.0.2.1 (TEST-NET-1), as it does for `slop`. `slopnet`'s resolv.conf
+    writer is tested on a scratch path.
+  - Modules and kernel log: `slopbox insmod`'s refusal case is guarded by the same
+    helper (`sys_module`); the cases that run fail on usage, a missing file or an
+    over-long parameter before `finit_module`. libc-test calls `finit_module` on the
+    host only when not root. `slopbox dmesg`, `mount` and `umount` are tested for usage
+    errors only, which are decided before any syscall; libc-test's `klogctl` calls are
+    an invalid action and the size query.
+  - Host files: the production `passwd` and `slopuser` would edit the host's `/etc`
+    as root; both suites run them only when `id -u` is not 0 (now with a SKIP line).
+    The test builds (`passwd-test`, `slopuser-test`) are always given `--root` on a
+    scratch directory under `build/`; without it they would default to `/etc`, which
+    is a risk only if a future test line forgets the option. `sloplogd` unlinks and
+    binds its socket paths at start; `sloplog-test` always sets all four
+    `SLOPLOG_*` overrides to its scratch directory, so the host's `/dev/log` and
+    `/run/slop` are never touched. Every other write is under `build/` or a
+    `tempfile` directory; `make-initramfs.sh` and `make-disk-image.sh` refuse a rootfs
+    outside `build/`, and `initramfs-test` checks that refusal with paths that do not
+    exist.
+  - Processes: `kill` is sent only to the suites' own children and shells, `kill -0`
+    to `$$`, and `kill -0 2147483647`. As root a stale pid could reach a foreign
+    process where an ordinary user would get EPERM; the suites wait for their children
+    before signalling them, so this is not expected, but it is one more reason not to
+    run `make check` as root on a developer host.
+  - Identity: libc-test's root branches change ids only in forked children.
+    `fakeroot` (disk images, also in `repro-check`) really chowns files under `build/`
+    when the caller is root.
+  - With the full capability set (`sudo make check` on a developer host) the same
+    guards hold; the extra capabilities (NET_ADMIN, SYS_MODULE, SYS_ADMIN, SYS_BOOT,
+    SYSLOG) are not reached by any case that runs as root. The leftovers are a
+    root-owned `build/` and the pid point above.
+- **Root behaviour audit and fixes:**
+  - `scripts/tests/slopuser-test.sh`: "a read-only `/etc` must fail" chmods the
+    scratch directory to 0555, which root's CAP_DAC_OVERRIDE ignores, so the add
+    succeeded and the suite failed as root. The case now runs only where a probe file
+    cannot be created in the 0555 directory, and reports
+    `SKIP: read-only database` otherwise. The existing root SKIP for the production
+    binary is now printed too, not only logged. Same for `slopuser-test-ubsan-run`.
+  - `scripts/tests/passwd-test.sh`: as root the shadow file gets gid 1 (2 if the
+    primary group is 1) before the first change, so the owner/group-preservation check
+    compares against a group the process does not have, as it does for a user with a
+    supplementary group (the same choice as the open PR #90). The two cases that were
+    skipped silently as root (production setuid refusal, unreadable shadow file) print
+    SKIP lines.
+  - `scripts/tests/libc-test.sh`: libc-test leaves out its `finit_module` EPERM case
+    as root on the host; its output is compared byte for byte, so the script prints
+    the SKIP line.
+  - `tests/slopsh/test_slopsh.py`: three checks were left out silently as root (a
+    pattern in a mode-0 directory, `[ -r ]`/`[ -w ]` on a mode-0 file, `.` of a mode-0
+    file). Each is now a `subTest` that calls `skipTest` as root, and the suite prints
+    one `SKIP:` line per skipped check after its result line.
+  - Already correct as root, by reading: `elf-audit-test` (unreadable map) and
+    `run-qemu-test` (unreadable kernel) probe with `[ -r ]` and SKIP; `slopnet-test`
+    and `slopbox-test` SKIP their EPERM cases through `hostcaps.py`;
+    `resolv_test.py` runs its foreign-owner case only as root; the identity and
+    `access()` checks of libc-test have root branches; slopsh's EACCES cases use files
+    with no execute bit, which root cannot execute either.
+- **Consequences:**
+  - A check skipped in one job may run in the other: `check-reports` and
+    `check-root-reports` together are the evidence for both users.
+  - One more job of about the length of `make check` runs in parallel with the others.
+  - Root-only checks added later (PR #90's D-076 and D-083 cases) run in this job
+    once they are on `main`; a failure there is a failing test like any other.
+- **Evidence (2026-12-06):** local, on the arm64 Mac: the workflow parses (Ruby's
+  YAML loader: three matrix entries, the job and artifact name expressions), every
+  `run:` script passes `bash -n`, the changed shell scripts pass `sh -n` and the
+  Python file parses. In the test VM (x86_64 Linux under QEMU TCG), as root with the
+  bounding set cut to Docker's defaults by `setpriv` (`CapEff: 00000000a80425fb`, uid 0,
+  groups 0): the previous `slopuser-test.sh` failed with "add succeeded on a read-only
+  database" and "read-only add left a passwd entry"; the new `make slopuser-test-run`
+  passed with `SKIP: read-only database` and `SKIP: production non-root check`. As
+  `slop` in the same VM, `make slopuser-test-run` passed and ran the read-only case
+  (its log shows `slopuser: cannot add charlie: Permission denied`, no SKIP). The VM
+  does not apply Docker's seccomp profile.
+  The full root `make check`, a full-capability root run, and the other changed suites
+  (`passwd-test`, `libc-test`, `slopsh-test`, as root and as `slop`) were not run
+  locally (owner decision: CI runs them). **[To be filled in after the push: the run URL and
+  the result of the `make check (root)`, `make check` and `make run-tests` jobs on the
+  pull request.]**
