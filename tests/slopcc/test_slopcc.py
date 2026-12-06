@@ -10,10 +10,16 @@ build build/bin/slopcc-ubsan, and compared with:
   NAME.tok   the same preprocessing tokens (white space ignored), status 0
   NAME.err   exact standard error, exit status 1, nothing on standard output
 
-The C17 6.10.3.5 examples use .tok files holding the standard's own results. Further
-cases are generated here: command-line usage, -o, bytes phases 1-2 reject, limits
-(file size, #include depth, #if depth, argument nesting, expression depth, runaway
-expansion, error count) and include sources that are not regular files.
+The C17 6.10.3.5 examples use .tok files holding the standard's own results. Every
+case that is accepted is also read back: its `slopcc -E` output (with line markers),
+preprocessed again, must give the same tokens (the -E output is re-readable). Further
+cases are generated here: command-line usage, -o, bytes phases 1-2 reject, the limits
+(file size, #include depth, #include count, #if depth, macro parameters, argument
+nesting, expression depth, runaway expansion, error count) and include sources that
+are not regular files. Two limits cannot be reached through the command line and are
+tested in-process by slopcc-pp-fuzz instead: the macro expansion count (the 256 MiB
+memory cap stops every input first) and "macro replacement list too long" (see
+docs/SLOPCC.md, "Memory and limits").
 """
 
 import os
@@ -210,6 +216,17 @@ def generated(binary):
     p = os.path.join(d, "if-depth.c")
     write(p, "#if 1\n" * 300 + "#endif\n" * 300)
     expect("#if depth", ["-E", p], 1, err="%s:257: error: #if nested too deeply (limit 256)\n" % p)
+    write(os.path.join(d, "empty.h"), "")
+    p = os.path.join(d, "includes.c")
+    write(p, '#include "empty.h"\n' * 4097)
+    expect("#include count", ["-E", p], 1,
+           err="%s:4097: error: more than 4096 #include directives executed\n" % p)
+    p = os.path.join(d, "params.c")
+    names = ["p%d" % i for i in range(257)]
+    write(p, "#define ok(%s) p255\nok(%s)\n#define m(%s) p0\n" % (
+        ", ".join(names[:256]), ",".join(str(i) for i in range(256)), ", ".join(names)))
+    expect("macro parameters", ["-E", p], 1,
+           err="%s:3: error: more than 256 macro parameters\n" % p)
     p = os.path.join(d, "arg-depth.c")
     write(p, "#define f(x) x\n" + "f(" * 300 + "1" + ")" * 300 + "\n")
     expect("argument nesting", ["-E", p], 1,
