@@ -40,8 +40,11 @@ IMAGE = Path(os.environ.get("IMAGE", BUILD / "stage6-root.img"))
 if not IMAGE.is_absolute():
     IMAGE = ROOT / IMAGE
 # Deadlines (D-081): TIMEOUT bounds each boot; LOGIN_TIMEOUT one PBKDF2 step (a
-# password check), FAILED_LOGIN_TIMEOUT a refused login with its fixed 2 s delay
-# (measured up to 6.6 s, so 30 s by the rule). Empty values mean the default.
+# password check), FAILED_LOGIN_TIMEOUT a refused login. login prints "Login
+# incorrect" before its fixed 2 s delay: a refusal at the getty prompt is timed to
+# that line (without the delay), one run from the shell to login's exit status (with
+# it; measured up to 6.6 s on the Mac, so 30 s by the rule). Empty values mean the
+# default.
 TIMEOUT = float(os.environ.get("TIMEOUT") or "210")
 FAILED_LOGIN_TIMEOUT = float(os.environ.get("FAILED_LOGIN_TIMEOUT") or "30")
 LOGIN_TIMEOUT = float(os.environ.get("LOGIN_TIMEOUT") or "25")

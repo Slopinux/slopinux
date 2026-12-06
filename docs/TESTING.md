@@ -546,10 +546,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   `run-test-login-ubsan` 128, `run-test-stage6-system` 66 and `-ubsan` 73 (two boots),
   `run-test-stage6-crash` 351 for four boots on a busy machine (71-77 when idle),
   `run-test-userdb-recovery` 105-108 for five boots (two runs; the slowest boot, boot 1
-  with six PBKDF2 logins, 44.7-46.3 s; a refused login from the shell, including the
-  fixed 2 s delay, 2.4-6.6 s). Two more runs on 2026-12-06 on the account-database
-  branch, same setup: boot 1 43.6-45.9 s, refused logins
-  2.4-4.6 s.
+  with six PBKDF2 logins, 44.7-46.3 s; refused logins 2.4-6.6 s). The suite times
+  its refused logins two ways: the five `echo PW | /bin/login root` runs from the root
+  shell up to `login`'s exit status, so after its 2 s delay, and boot 2's refusal at the
+  getty prompt up to the `Login incorrect` line, so before it. Two more runs on
+  2026-12-06 on the account-database branch, same setup: boot 1 43.6-45.9 s, refusals
+  from the shell 4.3-4.6 s (with the delay), at the getty prompt 2.4-2.9 s (without).
 - Measurements B, x86_64 TCG on GitHub's runners: the six `make run-tests` CI jobs
   before this change (QEMU had no `-accel` and ran under TCG, `TIMEOUT=120`): runs
   47584222800 and 47584160699 on `main`, 47581240349 (PR #91), 47593420448,
