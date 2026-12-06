@@ -15,8 +15,8 @@ struct text_file {
 int db_read(const char *path, struct text_file *file);
 /* Replace `path` with `data`: a temporary file in the same directory, full write,
  * fsync, rename, fsync of the directory. No content check; the edit functions below
- * validate every new passwd/group/shadow file with the libc parser before calling it,
- * and only a rollback restores a snapshot through it directly. */
+ * validate every new passwd/group/shadow file with the libc parser before calling it.
+ * When only the directory fsync fails, the file is replaced and db_strerror() says so. */
 int db_write_atomic(const char *path, const char *data, size_t length, mode_t mode);
 /* strerror(), except that the EINVAL of a refused (invalid) database write is
  * explained as "refusing to write an invalid database: FILE:LINE: REASON" and the
@@ -24,8 +24,9 @@ int db_write_atomic(const char *path, const char *data, size_t length, mode_t mo
 const char *db_strerror(int error);
 /* What db_lock() repaired before returning (D-083). */
 struct db_recovery {
-    int completed;          /* an interrupted multi-file change was finished */
-    unsigned long removed;  /* stale temporary files removed */
+    unsigned long published; /* staged files of an interrupted change published now */
+    int record_removed;      /* an intent record was found and removed */
+    unsigned long removed;   /* stale temporary files removed */
 };
 
 /* Take the exclusive slopuser lock in `root`, waiting at most 10 seconds (ETIMEDOUT),

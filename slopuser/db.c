@@ -260,8 +260,26 @@ static void test_step(const char *step, const char *path)
     if (term_at != NULL && strcmp(term_at, name) == 0)
         (void)kill(getpid(), SIGTERM);
 }
+
+/*
+ * Test builds only: SLOPUSER_TEST_FAIL_SYNC=WHAT makes the directory fsync after WHAT
+ * fail with EIO: FILE (passwd, shadow, group or .slopuser.intent) for the fsync that
+ * follows renaming FILE into place, "staged" for the fsync that follows staging the
+ * files of a multi-file change. The file system is not touched by the failure.
+ */
+static int test_sync_fails(const char *what)
+{
+    const char *fail_at = getenv("SLOPUSER_TEST_FAIL_SYNC");
+
+    if (fail_at != NULL && strcmp(fail_at, what) == 0) {
+        errno = EIO;
+        return 1;
+    }
+    return 0;
+}
 #else
 #define test_step(step, path) ((void)0)
+#define test_sync_fails(what) ((void)(what), 0)
 #endif
 
 /* fsync the directory that contains `path`. */
@@ -416,14 +434,21 @@ static int stage_file(const char *path, const char *data, size_t length, mode_t 
     return 0;
 }
 
-/* Rename a staged file over `path` and flush the directory. A failed rename leaves the
- * staged file for the caller. A failed directory fsync is reported: the new contents
- * are in place, but the caller must not claim they are durable. */
-static int publish_file(const char *temporary, const char *path)
+/*
+ * Rename a staged file over `path` and flush the directory. `*renamed` says whether the
+ * rename happened: a failed rename leaves the staged file for the caller; after a
+ * failed directory fsync the new contents are in place, but the caller must not claim
+ * they are durable, nor treat the change as not made.
+ */
+static int publish_file(const char *temporary, const char *path, int *renamed)
 {
+    const char *base = strrchr(path, '/');
+
+    *renamed = 0;
     if (rename(temporary, path) != 0)
         return -1;
-    if (sync_parent(path) != 0)
+    *renamed = 1;
+    if (sync_parent(path) != 0 || test_sync_fails(base == NULL ? path : base + 1))
         return -1;
     test_step("renamed", path);
     return 0;
@@ -432,13 +457,23 @@ static int publish_file(const char *temporary, const char *path)
 int db_write_atomic(const char *path, const char *data, size_t length, mode_t mode)
 {
     char temporary[4096];
+    int renamed;
 
     if (stage_file(path, data, length, mode, temporary, sizeof temporary) != 0)
         return -1;
-    if (publish_file(temporary, path) != 0) {
+    if (publish_file(temporary, path, &renamed) != 0) {
         int saved = errno;
 
-        (void)unlink(temporary);
+        if (renamed) {
+            /* The new file is in place: say so instead of a bare error (D-083). */
+            (void)snprintf(explanation, sizeof explanation,
+                           "%s was replaced, but its directory could not be flushed "
+                           "to disk (%s); the change may not survive a crash", path,
+                           strerror(saved));
+            explained = saved;
+        } else {
+            (void)unlink(temporary);
+        }
         errno = saved;
         return -1;
     }
@@ -657,23 +692,28 @@ static const char *basename_of(const char *path)
 
 /*
  * Replace several database files as one change (D-083). The new files are written
- * and fsynced under their temporary names first. Then the intent record
+ * and fsynced under their temporary names first, and the directory is fsynced so their
+ * names are durable before anything refers to them. Then the intent record
  * ".slopuser.intent", which names every staged file and its target in the order they
- * are published, is published atomically: that is the commit point. The staged files
- * are renamed into place in array order and the record is removed. A crash before the
- * commit leaves only temporary files, which the next locked edit removes; a crash after
- * it is finished by the next locked edit, which publishes whatever is still staged
- * (recover_intent). Nothing is ever rolled back. `*committed` tells the caller which
- * side of the commit point a failure happened on.
+ * are published, is renamed into place: that rename is the commit point. The staged
+ * files are renamed into place in array order and the record is removed. A crash or
+ * failure before the commit leaves only temporary files, which are removed (now, or by
+ * the next locked edit after a crash); after it, the staged files are never discarded,
+ * so the next locked edit publishes whatever is still staged (recover_intent), even
+ * when only the directory fsync after the record's rename failed. Nothing is ever
+ * rolled back. `*committed` tells the caller which side of the commit point a failure
+ * happened on.
  */
 static int commit_files(const char *root, struct staged_file *files, size_t count,
                         int *committed)
 {
     char intent_path[4096];
+    char intent_temporary[4096];
     char record[512];
     size_t used;
     size_t staged = 0;
     size_t i;
+    int renamed;
 
     *committed = 0;
     if (db_etc_path(intent_path, sizeof intent_path, root, DB_INTENT_NAME) != 0) {
@@ -694,6 +734,9 @@ static int commit_files(const char *root, struct staged_file *files, size_t coun
             goto unstage;
         staged++;
     }
+    /* The staged names must be durable before the record that names them. */
+    if (sync_parent(intent_path) != 0 || test_sync_fails("staged"))
+        goto unstage;
     used = (size_t)snprintf(record, sizeof record, "%s", DB_INTENT_HEADER);
     for (i = 0; i < count; i++) {
         int length = snprintf(record + used, sizeof record - used, "%s %s\n",
@@ -705,17 +748,42 @@ static int commit_files(const char *root, struct staged_file *files, size_t coun
         }
         used += (size_t)length;
     }
-    if (db_write_atomic(intent_path, record, used, 0600) != 0)
+    if (stage_file(intent_path, record, used, 0600, intent_temporary,
+                   sizeof intent_temporary) != 0)
         goto unstage;
+    if (publish_file(intent_temporary, intent_path, &renamed) != 0) {
+        int saved = errno;
+
+        if (!renamed) {
+            (void)unlink(intent_temporary);
+            errno = saved;
+            goto unstage;
+        }
+        /*
+         * The record is in place, so the change is committed even though the directory
+         * fsync failed. The staged files must not be discarded now, or the record
+         * would outlive them and the next edit would report a change as finished that
+         * was never applied. Stop here; the next locked edit publishes them.
+         */
+        *committed = 1;
+        (void)snprintf(explanation, sizeof explanation,
+                       "the change is committed but %s could not be flushed to disk "
+                       "(%s); `slopuser repair` or the next edit completes it",
+                       intent_path, strerror(saved));
+        explained = saved;
+        errno = saved;
+        return -1;
+    }
     *committed = 1;
     for (i = 0; i < count; i++) {
-        if (publish_file(files[i].temporary, files[i].target) != 0) {
+        if (publish_file(files[i].temporary, files[i].target, &renamed) != 0) {
             int saved = errno;
 
             (void)snprintf(explanation, sizeof explanation,
-                           "the change is committed but %s could not be replaced "
-                           "(%s); `slopuser repair` or the next edit completes it",
-                           files[i].target, strerror(saved));
+                           "the change is committed but %s could not be %s (%s); "
+                           "`slopuser repair` or the next edit completes it",
+                           files[i].target,
+                           renamed ? "flushed to disk" : "replaced", strerror(saved));
             explained = saved;
             errno = saved;
             return -1;
@@ -725,8 +793,9 @@ static int commit_files(const char *root, struct staged_file *files, size_t coun
         int saved = errno;
 
         (void)snprintf(explanation, sizeof explanation,
-                       "the change is complete but %s could not be removed (%s); "
-                       "`slopuser repair` or the next edit removes it", intent_path,
+                       "the change is complete but %s could not be removed, or its "
+                       "removal flushed to disk (%s); `slopuser repair` or the next "
+                       "edit removes it", intent_path,
                        strerror(saved));
         explained = saved;
         errno = saved;
@@ -758,13 +827,18 @@ static int bad_intent(const char *path, const char *reason)
 /*
  * Finish an interrupted multi-file change (D-083): with the exclusive lock held,
  * publish, in the recorded order, every staged file the intent record names that still
- * exists, then remove the record. A file that no longer exists was already published.
+ * exists, then remove the record. A file that no longer exists was already published:
+ * commit_files() makes the staged names durable before the record exists and never
+ * discards a staged file once the record is in place. `*published` counts the files
+ * published now and `*record_removed` says a record was found and removed, so the
+ * caller can tell a change finished now from one that was already complete.
  * The record and each staged file must pass the same checks as the database files
  * (regular, not a symlink; owned by root and not group/world-writable in the installed
  * tools) and each staged file is validated with the readers' parser before it is
  * renamed. Anything unexpected fails closed: no edit runs until it is repaired by hand.
  */
-static int recover_intent(const char *root, int *completed)
+static int recover_intent(const char *root, unsigned long *published,
+                          int *record_removed)
 {
     char intent_path[4096];
     struct text_file record;
@@ -773,8 +847,10 @@ static int recover_intent(const char *root, int *completed)
     size_t count = 0;
     const char *line;
     size_t i;
+    int renamed;
 
-    *completed = 0;
+    *published = 0;
+    *record_removed = 0;
     if (db_etc_path(intent_path, sizeof intent_path, root, DB_INTENT_NAME) != 0) {
         errno = ENAMETOOLONG;
         return -1;
@@ -869,12 +945,13 @@ static int recover_intent(const char *root, int *completed)
             return -1;
         }
         file_free(&contents);
-        if (publish_file(staged, target) != 0)
+        if (publish_file(staged, target, &renamed) != 0)
             return -1;
+        (*published)++;
     }
     if (unlink(intent_path) != 0 || sync_parent(intent_path) != 0)
         return -1;
-    *completed = 1;
+    *record_removed = 1;
     return 0;
 }
 
@@ -987,23 +1064,27 @@ int db_lock(const char *root, struct db_recovery *recovery)
     }
     lock_blocked_signals = 1;
     if (recovery != NULL) {
-        recovery->completed = 0;
+        recovery->published = 0;
+        recovery->record_removed = 0;
         recovery->removed = 0;
     }
     {
         unsigned long removed = 0;
-        int completed = 0;
+        unsigned long published = 0;
+        int record_removed = 0;
 
         /* First finish a committed change: its staged files look like leftovers. */
-        if (recover_intent(root, &completed) != 0) {
+        if (recover_intent(root, &published, &record_removed) != 0) {
             int saved = errno;
 
             db_unlock();
             errno = saved;
             return -1;
         }
-        if (recovery != NULL)
-            recovery->completed = completed;
+        if (recovery != NULL) {
+            recovery->published = published;
+            recovery->record_removed = record_removed;
+        }
         if (remove_leftovers(root, &removed) != 0) {
             int saved = errno;
 

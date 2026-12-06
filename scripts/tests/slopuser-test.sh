@@ -680,8 +680,9 @@ for step in staged:passwd staged:shadow staged:group staged:.slopuser.intent \
     esac
 done
 
-# `slopuser repair` finishes a committed change without another edit.
-SLOPUSER_TEST_KILL_AT=renamed:group "$BIN" --root "$ETC" del crash >>"$log" 2>&1
+# `slopuser repair` finishes a committed change without another edit (killed after
+# the first of the three files was published).
+SLOPUSER_TEST_KILL_AT=renamed:passwd "$BIN" --root "$ETC" del crash >>"$log" 2>&1
 if "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1; then :; else
     fail "repair failed: $(cat "$WRITE_OUT")"
 fi
@@ -694,6 +695,69 @@ if has_line passwd crash || [ -n "$(leftovers)" ]; then
 fi
 if ! run groupdel crash; then
     fail "groupdel crash"
+fi
+
+# The directory fsync after the intent record was renamed into place fails: the record
+# is the commit point, so the change must be finished by the next edit. Before the
+# PR #90 review fix the staged files were discarded while the record stayed, and the
+# next edit reported a completed change that had never been applied (D-083).
+SLOPUSER_TEST_FAIL_SYNC=.slopuser.intent "$BIN" --root "$ETC" add synced 3800 3800 \
+    >"$WRITE_OUT" 2>&1
+status=$?
+cat "$WRITE_OUT" >>"$log"
+if [ "$status" -eq 0 ]; then
+    fail "add reported success although the intent record was not flushed"
+fi
+if ! grep -qF 'the change is committed but' "$WRITE_OUT"; then
+    fail "a committed but unflushed add was not explained: $(cat "$WRITE_OUT")"
+fi
+if "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1; then :; else
+    fail "repair after an unflushed commit failed: $(cat "$WRITE_OUT")"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF 'slopuser: repair: completed an interrupted account change' "$WRITE_OUT"; then
+    fail "repair did not report finishing the unflushed add: $(cat "$WRITE_OUT")"
+elif ! has_line passwd synced || ! grep -q '^synced:!:' "$ETC/shadow" ||
+        ! grep -q '^synced:x:3800:$' "$ETC/group"; then
+    fail "repair reported a completed add that was never applied"
+fi
+if [ -n "$(leftovers)" ]; then
+    fail "repair after an unflushed commit left $(leftovers)"
+fi
+if ! run del synced || ! run groupdel synced; then
+    fail "cannot remove the account of the unflushed add"
+fi
+
+# The directory fsync after staging fails: nothing is committed, so nothing changes
+# and nothing is left behind.
+snapshot_db
+if SLOPUSER_TEST_FAIL_SYNC=staged "$BIN" --root "$ETC" add unsynced 3900 3900 \
+        >>"$log" 2>&1; then
+    fail "add reported success although its staged files were not flushed"
+fi
+if ! db_unchanged || [ -e "$ETC/home/unsynced" ] || [ -n "$(leftovers)" ]; then
+    fail "an add whose staged files were not flushed changed the database or left $(leftovers)"
+fi
+
+# Killed after the last file was published, before the record was removed: the change
+# is complete, and repair says it only removed the record.
+if ! run add crash 3700 3700; then
+    fail "add crash for the record-only repair"
+fi
+SLOPUSER_TEST_KILL_AT=renamed:group "$BIN" --root "$ETC" del crash >>"$log" 2>&1
+if "$BIN" --root "$ETC" repair >"$WRITE_OUT" 2>&1; then :; else
+    fail "repair of a record-only change failed: $(cat "$WRITE_OUT")"
+fi
+cat "$WRITE_OUT" >>"$log"
+if ! grep -qF 'slopuser: repair: removed the record of an account change that was already complete' \
+        "$WRITE_OUT"; then
+    fail "repair did not report the record-only change truthfully: $(cat "$WRITE_OUT")"
+fi
+if has_line passwd crash || [ -n "$(leftovers)" ]; then
+    fail "repair did not clear the record of the complete del"
+fi
+if ! run groupdel crash; then
+    fail "groupdel crash after the record-only repair"
 fi
 
 # A damaged intent record stops every edit until it is repaired by hand.

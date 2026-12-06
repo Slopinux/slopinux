@@ -54,9 +54,14 @@ static void print_leftover(void *context, const char *path, const char *reason)
 static void report_recovery(const struct db_recovery *recovery, FILE *stream,
                             const char *prefix)
 {
-    if (recovery->completed)
-        (void)fprintf(stream, "%s: %scompleted an interrupted account change\n",
-                      program, prefix);
+    if (recovery->published > 0)
+        (void)fprintf(stream,
+                      "%s: %scompleted an interrupted account change (%lu file(s) "
+                      "published)\n", program, prefix, recovery->published);
+    else if (recovery->record_removed)
+        (void)fprintf(stream,
+                      "%s: %sremoved the record of an account change that was already "
+                      "complete\n", program, prefix);
     if (recovery->removed > 0)
         (void)fprintf(stream, "%s: %sremoved %lu stale temporary file(s)\n", program,
                       prefix, recovery->removed);
@@ -382,7 +387,8 @@ int main(int argc, char **argv)
     if (strcmp(command, "repair") == 0) {
         /* Taking the lock did the repair; say what it was. */
         db_unlock();
-        if (recovery.completed == 0 && recovery.removed == 0)
+        if (recovery.published == 0 && !recovery.record_removed &&
+            recovery.removed == 0)
             printf("%s: repair: nothing to repair\n", program);
         report_recovery(&recovery, stdout, "repair: ");
         return 0;
