@@ -592,7 +592,11 @@ all 22 QEMU suites PASS under KVM (`build/pr-run-tests-final.log`), including
 52 default network-console checks and the new SPAM core suite. Both commands ran
 outside the tool sandbox with Rust 1.99.1 and kernel 7.3.7-zen1-1-zen. The GIF
 has 177 frames, 22.13 s duration and 711,714 bytes; it was decoded and visually
-inspected. GIF replacement files were staged before the final host check because
+inspected.
+[PR #113](https://github.com/Slopinux/slopinux/pull/113) is open against `main`
+with the GIF embedded in its description. Its public GitHub page was checked in
+a browser: the GIF loads at 1440×900. Local validation is complete; CI results
+are separate from the local evidence above. GIF replacement files were staged before the final host check because
 its tracked-tree copy otherwise tries to copy deleted tracked media files.
 
 ## In progress
