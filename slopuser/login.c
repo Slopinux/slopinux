@@ -125,7 +125,7 @@ static int authenticate(const char *user, const char *password,
         *reason = "unsafe identity database";
         return -1;
     }
-    /* Not found leaves errno alone (POSIX, D-NEW-C3): clear it to tell an unknown
+    /* Not found leaves errno alone (POSIX, D-075): clear it to tell an unknown
      * user from an unreadable or malformed database. */
     errno = 0;
     pw = getpwnam(user);

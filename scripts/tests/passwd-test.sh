@@ -185,7 +185,7 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # A missing account is "does not exist", never an errno text such as "Success" or
-# "No such file or directory" (POSIX not-found leaves errno alone, D-NEW-C3).
+# "No such file or directory" (POSIX not-found leaves errno alone, D-075).
 reset_database
 if printf 'new\nnew\n' | "$BIN" --root "$ETC" --uid 0 --euid 0 ghost \
         >"$BUILD/test/passwd/ghost.out" 2>&1; then

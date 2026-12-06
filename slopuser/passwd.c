@@ -168,7 +168,7 @@ static int valid_name(const char *name)
 
 /*
  * Report a failed lookup. A lookup that finds nothing leaves errno alone (POSIX,
- * D-NEW-C3); the callers clear errno first, so 0 here means "no such entry" and
+ * D-075); the callers clear errno first, so 0 here means "no such entry" and
  * anything else is a database that could not be read.
  */
 static void lookup_failed(const char *what, int error)
