@@ -24,6 +24,11 @@ def body(n: int) -> bytes:
     return bytes(((i * 31) ^ (i >> 7)) & 0xFF for i in range(n))
 
 
+def wrong(n: int) -> bytes:
+    """Content of length n that differs from body(n) in every byte."""
+    return bytes(b ^ 0x55 for b in body(n))
+
+
 def chunked(data: bytes) -> bytes:
     sizes = [1, 7, 4096, 13, 1000]
     out = []
@@ -42,10 +47,15 @@ def chunked(data: bytes) -> bytes:
 class _Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 64
+
+
+class _Server6(_Server):
+    address_family = socket.AF_INET6
 
 
 class Fixture:
-    def __init__(self, servers: int = 2):
+    def __init__(self, servers: int = 2, ipv6: bool = False):
         self.lock = threading.Lock()
         self.log: list[tuple[int, bytes]] = []
         self.active: dict[str, int] = {}
@@ -57,8 +67,11 @@ class Fixture:
             def handle(self):
                 fixture.serve(self.request, self.server.server_address[1])
 
-        for _ in range(servers):
-            server = _Server(("127.0.0.1", 0), Handler)
+        for i in range(servers):
+            if ipv6 and i == servers - 1:
+                server = _Server6(("::1", 0), Handler)
+            else:
+                server = _Server(("127.0.0.1", 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
             self.servers.append(server)
         self.ports = [s.server_address[1] for s in self.servers]
@@ -110,6 +123,8 @@ class Fixture:
         send = conn.sendall
         rng = headers.get("range", "")
         start = int(rng[6:-1]) if rng.startswith("bytes=") and rng.endswith("-") else None
+        k = start or 0
+        partial = b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%s\r\n"
         if kind == "plain":
             send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nContent-Type: application/octet-stream\r\n\r\n" % arg + body(arg))
         elif kind == "chunked":
@@ -180,6 +195,40 @@ class Fixture:
             else:
                 send(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\nContent-Length: %d\r\n\r\n"
                      % (start + 1, arg - 1, arg, arg - start - 1) + body(arg)[start + 1:])
+        elif kind == "wrong":
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + wrong(arg))
+        elif kind == "wrongcut":
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + wrong(arg // 3))
+        elif kind == "overlen-wrong":
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % (arg + 1) + wrong(arg))
+        elif kind == "flood":
+            # Endless 1-byte chunks behind 1,000-byte extensions: always readable.
+            send(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+            piece = b"1;x=" + b"y" * 1000 + b"\r\nz\r\n"
+            stop = time.monotonic() + 30
+            while time.monotonic() < stop:
+                send(piece * 32)
+        elif kind == "gzipped":
+            send(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n" % arg + body(arg))
+        elif kind == "partial-always":
+            send(partial % (0, arg - 1, b"%d" % arg) + b"Content-Length: %d\r\n\r\n" % arg + body(arg))
+        elif kind == "range-cl-long":
+            send(partial % (k, arg - 1, b"%d" % arg) + b"Content-Length: %d\r\n\r\n" % (arg - k + 1) + body(arg + 1)[k:])
+        elif kind == "range-close-long":
+            send(partial % (k, arg - 1, b"%d" % arg) + b"\r\n" + body(arg + 5)[k:])
+        elif kind == "range-close-short":
+            send(partial % (k, arg - 1, b"%d" % arg) + b"\r\n" + body(arg - 5)[k:])
+        elif kind == "range-chunked-short":
+            send(partial % (k, arg - 1, b"%d" % arg) + b"Transfer-Encoding: chunked\r\n\r\n" + chunked(body(arg - 5)[k:]))
+        elif kind == "range-star":
+            send(partial % (k, arg - 1, b"*") + b"Content-Length: %d\r\n\r\n" % (arg - k) + body(arg)[k:])
+        elif kind == "range-total":
+            send(partial % (k, arg - 1, b"%d" % (arg + 10)) + b"Content-Length: %d\r\n\r\n" % (arg - k) + body(arg)[k:])
+        elif kind == "redirect-range":
+            send(b"HTTP/1.1 302 Found\r\nLocation: /range/%d\r\nContent-Length: 0\r\n\r\n" % arg)
+        elif kind == "redirect-port":
+            other = int(parts[2])
+            send(b"HTTP/1.1 307 Moved\r\nLocation: http://127.0.0.1:%d/plain/%d\r\nContent-Length: 0\r\n\r\n" % (other, arg))
         elif kind == "cut":
             send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + body(arg // 3))
         elif kind == "slow":

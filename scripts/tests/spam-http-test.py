@@ -10,6 +10,7 @@ open. Nothing leaves loopback; nothing needs root; all files are under
 BUILD/test/spam-http. Time limits are small so that the suite stays fast.
 """
 
+import hashlib
 import os
 import shutil
 import socket
@@ -56,7 +57,7 @@ class Run:
             elif words[0] == "result":
                 self.results[int(words[1])] = words[2:]
             elif words[0] == "fds":
-                self.fds = (int(words[1]), int(words[2]))
+                self.fds = (int(words[1]), int(words[2]), int(words[3]))
             elif words[0] == "run":
                 self.error = words[2]
 
@@ -72,16 +73,35 @@ class Run:
         return [e for e in self.events if e[0] == kind and e[1] == str(job)]
 
 
-def run(jobs, concurrency=1, connect=2000, idle=1000, total=10000, hosts=None, what=""):
-    """jobs: (file name, max, resume, [urls]). Checks the descriptor count."""
+def known(n):
+    """The SPEC of a job that must end as exactly body(n)."""
+    return f"sha256:{hashlib.sha256(body(n)).hexdigest()}:{n}"
+
+
+def run(jobs, concurrency=1, connect=2000, idle=1000, total=10000, hosts=None, resolv=None,
+        dns_port=None, write_only=False, sink=None, what=""):
+    """jobs: (file name, SPEC, resume, [urls][, copies]); an int SPEC is `max:N`.
+    Checks the exit status and that no descriptor is left open; a hang is a failure."""
     args = [str(BIN), "--concurrency", str(concurrency), "--connect", str(connect),
             "--idle", str(idle), "--total", str(total)]
-    if hosts:
-        args += ["--hosts", str(hosts)]
-    for name, maximum, resume, urls in jobs:
-        args += ["--job", str(SCRATCH / name), str(maximum), "1" if resume else "0", str(len(urls)), *urls]
+    for flag, value in (("--hosts", hosts), ("--resolv", resolv), ("--dns-port", dns_port)):
+        if value is not None:
+            args += [flag, str(value)]
+    if write_only:
+        args.append("--write-only")
+    for job in jobs:
+        name, spec, resume, urls = job[:4]
+        spec = f"max:{spec}" if isinstance(spec, int) else spec
+        path = sink if sink is not None else str(SCRATCH / name)
+        args += ["--job", path, spec, "1" if resume else "0", str(len(urls)), *urls]
+        if len(job) > 4:
+            args += ["--copies", str(job[4])]
     start = time.monotonic()
-    result = subprocess.run(args, capture_output=True, timeout=60, cwd=SCRATCH)
+    try:
+        result = subprocess.run(args, capture_output=True, timeout=60, cwd=SCRATCH)
+    except subprocess.TimeoutExpired:
+        check(f"{what}: finished within 60 s", False, "spam-http-test hung and was killed")
+        return Run("", time.monotonic() - start)
     r = Run(result.stdout.decode(errors="replace"), time.monotonic() - start)
     check(f"{what}: exit status 0", result.returncode == 0, result.stderr.decode(errors="replace"))
     check(f"{what}: no descriptor left open", r.fds is not None and r.fds[0] == r.fds[1], str(r.fds))
@@ -99,10 +119,12 @@ def prefill(name, data):
     path.chmod(0o600)
 
 
-def closed_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def refusing_port():
+    """A port bound but never listened on: connects are refused, and nothing else can
+    take the port while the socket stays open (the caller keeps it)."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    return s
 
 
 def main():
@@ -117,6 +139,8 @@ def main():
     m1, m2 = f"http://127.0.0.1:{p1}", f"http://127.0.0.1:{p2}"
     try:
         cases(fx, m1, m2, p1, p2)
+        verified_cases(fx, m1, m2, p1, p2)
+        review_cases(fx, m1, m2, p1, p2)
     finally:
         fx.close()
     return 0 if failures == 0 else 1
@@ -194,11 +218,13 @@ def cases(fx, m1, m2, p1, p2):
         check(f"{code} then second mirror: ok", r.ok() and r.results[0][2] == "1" and content(f"mirror{code}") == body(2000), r.results)
         check(f"{code} then second mirror: first failure reported",
               r.events_of("failed") == [["failed", "0", "0", f"status:{code}"]], r.events)
-    dead = closed_port()
+    dead_socket = refusing_port()
+    dead = dead_socket.getsockname()[1]
     r = run([("allfail", 1 << 20, False, [f"http://127.0.0.1:{dead}/x", f"{m1}/status/500", f"{m2}/tohttps"])],
             what="all mirrors failing")
     check("all mirrors failing: each attempt reported",
           r.failure() == "0:connect:111,1:status:500,2:https-unsupported", r.results)
+    dead_socket.close()
 
     # Resume.
     n = 90000
@@ -213,7 +239,7 @@ def cases(fx, m1, m2, p1, p2):
     r = run([("resume", 1 << 20, True, [f"{m1}/range/{n}"])], what="resume a partial file")
     check("resume a partial file: ok", r.ok() and content("resume") == body(n), r.results)
     check("resume a partial file: Range", b"Range: bytes=1234-\r\n" in b"".join(fx.requests()), fx.requests())
-    prefill("restart", b"\xff" * 1234)
+    prefill("restart", b"\xff" * (n + 5000))
     r = run([("restart", 1 << 20, True, [f"{m1}/ignore-range/{n}"])], what="resume answered with 200")
     check("resume answered with 200: restarted from zero", r.ok() and content("restart") == body(n), r.results)
     prefill("badrange", body(1234))
@@ -237,7 +263,7 @@ def cases(fx, m1, m2, p1, p2):
           r.ok() and content("oversink") == body(1000) and b"Range:" not in b"".join(fx.requests()), r.results)
 
     # Parallel downloads: the limit is what the server sees.
-    for limit, count in ((3, 8), (1, 3)):
+    for limit, count in ((3, 8), (1, 3), (16, 16)):
         fx.clear()
         jobs = [(f"par{limit}-{i}", 1 << 20, False, [f"{m1 if i % 2 else m2}/slow/{2000 + i}"]) for i in range(count)]
         r = run(jobs, concurrency=limit, what=f"{count} downloads, {limit} at a time")
@@ -259,8 +285,226 @@ def cases(fx, m1, m2, p1, p2):
     # Invalid arguments are refused before anything happens.
     for bad in (0, 17):
         r = run([("bad", 100, False, [f"{m1}/plain/10"])], concurrency=bad, what=f"concurrency {bad}")
-        check(f"concurrency {bad}: refused", r.error == "invalid" and not r.results, (r.error, r.results))
+        check(f"concurrency {bad}: refused", r.error == "invalid:concurrency-out-of-range" and not r.results,
+              (r.error, r.results))
 
+
+
+def last_progress(r, job=0):
+    progress = r.events_of("progress", job)
+    return progress[-1][2] if progress else None
+
+
+def verified_cases(fx, m1, m2, p1, p2):
+    """D-092 owner answer 1: a job with a known size and SHA-256 succeeds only with
+    exactly that file; a wrong file fails that mirror, empties the sink and the next
+    mirror starts from zero."""
+    n = 60000
+    r = run([("v-plain", known(n), False, [f"{m1}/plain/{n}"])], what="verified plain")
+    check("verified plain: ok", r.ok() and content("v-plain") == body(n), r.results)
+    r = run([("v-chunked", known(n), False, [f"{m1}/chunked/{n}"])], what="verified chunked")
+    check("verified chunked: ok", r.ok() and content("v-chunked") == body(n), r.results)
+    # Wrong bytes, then a cut; an honest mirror resumes the wrong prefix; the result
+    # is caught and the third (honest) mirror starts again from zero.
+    fx.clear()
+    r = run([("v-mixed", known(n), False, [f"{m1}/wrongcut/{n}", f"{m2}/range/{n}", f"{m1}/range/{n}"])],
+            what="wrong prefix resumed")
+    check("wrong prefix resumed: caught, third mirror ok",
+          r.ok() and r.results[0][2] == "2" and content("v-mixed") == body(n), r.results)
+    check("wrong prefix resumed: failures reported",
+          [e[3] for e in r.events_of("failed")] == ["protocol:Truncated", "mismatch"], r.events_of("failed"))
+    reqs = fx.requests(p1)
+    check("wrong prefix resumed: third mirror asked for the whole file",
+          len(reqs) == 2 and b"Range:" not in reqs[1], reqs)
+    # Exactly `size` wrong bytes under Content-Length: size + 1 and a cut: refused at
+    # the head now (size bound), so the next mirror's answer is the whole file.
+    r = run([("v-overlen", known(n), False, [f"{m1}/overlen-wrong/{n}", f"{m2}/range/{n}"])],
+            what="over-long wrong file")
+    check("over-long wrong file: refused, second mirror ok",
+          r.ok() and r.results[0][2] == "1" and content("v-overlen") == body(n)
+          and [e[3] for e in r.events_of("failed")] == ["too-large"], (r.results, r.events_of("failed")))
+    # A wrong complete partial file and "416 bytes */size": verified, refused, refetched.
+    prefill("v-416", httpfixture.wrong(n))
+    r = run([("v-416", known(n), True, [f"{m1}/range/{n}", f"{m2}/plain/{n}"])], what="416 over a wrong file")
+    check("416 over a wrong file: mismatch, second mirror ok",
+          r.ok() and r.results[0][2] == "1" and content("v-416") == body(n)
+          and [e[3] for e in r.events_of("failed")] == ["mismatch"], (r.results, r.events_of("failed")))
+    # A wrong file outright.
+    r = run([("v-wrong", known(n), False, [f"{m1}/wrong/{n}", f"{m2}/plain/{n}"])], what="wrong file")
+    check("wrong file: mismatch, second mirror ok",
+          r.ok() and r.results[0][2] == "1" and content("v-wrong") == body(n), r.results)
+    # Every mirror wrong: a defined failure, the sink left empty.
+    r = run([("v-allwrong", known(n), False, [f"{m1}/wrong/{n}", f"{m2}/wrong/{n}"])], what="all mirrors wrong")
+    check("all mirrors wrong: failure", r.failure() == "0:mismatch,1:mismatch", r.results)
+    check("all mirrors wrong: sink empty", content("v-allwrong") == b"")
+    check("all mirrors wrong: progress reports the cut", last_progress(r) == "0", r.events_of("progress")[-2:])
+    # A 200 answer to a Range request is verified too.
+    prefill("v-restart", b"\xff" * (n + 5000))
+    r = run([("v-restart", known(n + 5000 + 1), True, [f"{m1}/ignore-range/{n}"])], what="verified 200 restart")
+    check("verified 200 restart: wrong size is a mismatch", r.failure() == "0:mismatch", r.results)
+    prefill("v-restart2", b"\xff" * 5000)
+    r = run([("v-restart2", known(n), True, [f"{m1}/ignore-range/{n}"])], what="verified 200 restart ok")
+    check("verified 200 restart ok", r.ok() and content("v-restart2") == body(n), r.results)
+    # A verified job needs a sink it can read back.
+    r = run([("v-wo", known(10), False, [f"{m1}/plain/10"])], write_only=True, what="write-only verified sink")
+    check("write-only verified sink: refused",
+          r.error == "invalid:sink-must-be-open-for-reading-and-writing", (r.error, r.results))
+
+
+def blackhole(address, port):
+    """A listener whose accept queue is full, so new SYNs are dropped and a connect
+    hangs; None if the kernel does not behave so here."""
+    lst = socket.socket()
+    try:
+        lst.bind((address, port))
+        lst.listen(0)
+    except OSError:
+        lst.close()
+        return None
+    fillers = []
+    for _ in range(4):
+        c = socket.socket()
+        c.setblocking(False)
+        c.connect_ex((address, port))
+        fillers.append(c)
+    probe = socket.socket()
+    probe.settimeout(0.5)
+    try:
+        probe.connect((address, port))
+        hangs = False
+    except socket.timeout:
+        hangs = True
+    except OSError:
+        hangs = False
+    probe.close()
+    if not hangs:
+        for c in fillers:
+            c.close()
+        lst.close()
+        return None
+    return [lst, *fillers]
+
+
+def review_cases(fx, m1, m2, p1, p2):
+    n = 40000
+    # A: a peer that keeps the socket readable cannot outlive the total limit.
+    r = run([("flood", 1 << 30, False, [f"{m1}/flood"])], idle=1000, total=1500, what="flooding server")
+    check("flooding server: total limit", r.failure() == "0:total-timeout", r.results)
+    check("flooding server: ends in bounded time", r.elapsed < 6.0, r.elapsed)
+
+    # C: a lookup gets no more than the total time left.
+    silent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    silent.bind(("127.0.0.1", 0))
+    resolv = SCRATCH / "resolv-silent"
+    resolv.write_text("nameserver 127.0.0.1\n")
+    resolv.chmod(0o644)
+    empty_hosts = SCRATCH / "hosts-empty"
+    empty_hosts.write_text("")
+    empty_hosts.chmod(0o644)
+    r = run([("slowdns", 1000, False, [f"http://silent.test:{p1}/plain/10"])], connect=5000, total=600,
+            hosts=empty_hosts, resolv=resolv, dns_port=silent.getsockname()[1], what="lookup past the total")
+    # The lookup ends at the total limit; which of the two errors is reported depends
+    # on whether it returns just before or just after that moment.
+    check("lookup past the total: stopped", r.failure() in ("0:total-timeout", "0:resolve"), r.results)
+    check("lookup past the total: bounded by the total", r.elapsed < 3.0, r.elapsed)
+    silent.close()
+
+    # D: a local resolver failure (an unsafe hosts file) is final and reported once.
+    unsafe = SCRATCH / "hosts-unsafe"
+    unsafe.write_text(f"127.0.0.1 local.test\n")
+    unsafe.chmod(0o666)
+    r = run([("localerr", 1000, False, [f"http://local.test:{p1}/plain/10", f"{m2}/plain/10"])],
+            hosts=unsafe, what="unsafe hosts file")
+    check("unsafe hosts file: one final local error",
+          r.failure() is not None and r.failure().startswith("0:local:") and "," not in r.failure(), r.results)
+
+    # E: the observer learns the cut-back length after a failed attempt.
+    r = run([("rollback", 1 << 20, False, [f"{m1}/badchunk"])], what="rollback event")
+    check("rollback event: progress back to 0 after the failure",
+          r.events_of("failed") and last_progress(r) == "0", r.events_of("progress"))
+
+    # F: a close-delimited 206 cut short keeps its bytes like a cut Content-Length
+    # body; a chunked 206 that ends early contradicts its Content-Range.
+    for kind, expected, kept in (("range-close-short", "0:protocol:Truncated", n - 5),
+                                 ("range-chunked-short", "0:length-mismatch", 1000),
+                                 ("range-close-long", "0:length-mismatch", 1000),
+                                 ("range-cl-long", "0:bad-content-range", 1000),
+                                 ("range-total", "0:bad-content-range", 1000)):
+        prefill(kind, body(1000))
+        r = run([(kind, 1 << 20, True, [f"{m1}/{kind}/{n}"])], what=kind)
+        check(f"{kind}: {expected}", r.failure() == expected, r.results)
+        check(f"{kind}: sink holds {kept} bytes", content(kind) == body(kept), len(content(kind) or b""))
+    prefill("star", body(1000))
+    r = run([("star", known(n), True, [f"{m1}/range-star/{n}"])], what="206 with an unknown total")
+    check("206 with an unknown total: ok", r.ok() and content("star") == body(n), r.results)
+
+    # H: further cases.
+    r = run([("gz", 1 << 20, False, [f"{m1}/gzipped/100"])], what="Content-Encoding")
+    check("Content-Encoding: refused", r.failure() == "0:content-coding", r.results)
+    r = run([("unasked", 1 << 20, False, [f"{m1}/partial-always/100"])], what="206 without Range")
+    check("206 without Range: refused", r.failure() == "0:unexpected-partial", r.results)
+    prefill("redir-range", body(777))
+    fx.clear()
+    r = run([("redir-range", known(n), True, [f"{m1}/redirect-range/{n}"])], what="redirect after a resume")
+    check("redirect after a resume: ok", r.ok() and content("redir-range") == body(n), r.results)
+    reqs = fx.requests()
+    check("redirect after a resume: Range carried", len(reqs) == 2 and all(b"Range: bytes=777-\r\n" in q for q in reqs), reqs)
+    fx.clear()
+    r = run([("redir-port", known(50), False, [f"{m1}/redirect-port/50/{p2}"])], what="redirect to another port")
+    check("redirect to another port: ok", r.ok() and content("redir-port") == body(50)
+          and len(fx.requests(p2)) == 1, (r.results, fx.requests()))
+    r = run([("fdpeak", 1 << 20, False, [f"{m1}/plain/100000"])], what="descriptor peak")
+    check("descriptor peak: the socket was seen during the run",
+          r.fds is not None and r.fds[2] > r.fds[0], r.fds)
+
+    # Connect time-out and the per-address share (a full accept queue drops SYNs).
+    holes = blackhole("127.0.0.3", p1)
+    if holes is None:
+        skip_line("connect time-out and per-address share: SYNs to a full queue are not dropped here")
+    else:
+        r = run([("cto", 1000, False, [f"http://127.0.0.3:{p1}/plain/10"])], connect=1000, what="connect time-out")
+        check("connect time-out: error", r.failure() == "0:connect-timeout", r.results)
+        check("connect time-out: about the limit", 0.8 < r.elapsed < 3.0, r.elapsed)
+        hosts = SCRATCH / "hosts-share"
+        hosts.write_text("127.0.0.3 share.test\n127.0.0.1 share.test\n")
+        hosts.chmod(0o644)
+        r = run([("share", known(10), False, [f"http://share.test:{p1}/plain/10"])], connect=2000, hosts=hosts,
+                what="per-address share")
+        check("per-address share: second address used", r.ok() and content("share") == body(10), r.results)
+        check("per-address share: first address got half", 0.8 < r.elapsed < 1.9, r.elapsed)
+        for sock in holes:
+            sock.close()
+
+    # An IPv6 literal on loopback.
+    try:
+        fx6 = httpfixture.Fixture(servers=1, ipv6=True)
+    except OSError as error:
+        skip_line(f"IPv6 literal: no ::1 here ({error})")
+    else:
+        r = run([("v6", known(10), False, [f"http://[::1]:{fx6.ports[0]}/plain/10"])], what="IPv6 literal")
+        check("IPv6 literal: ok", r.ok() and content("v6") == body(10), r.results)
+        check("IPv6 literal: Host field", f"Host: [::1]:{fx6.ports[0]}\r\n".encode() in b"".join(fx6.requests()),
+              fx6.requests())
+        fx6.close()
+
+    # Argument bounds.
+    urls16 = [f"{m1}/status/404"] * 15 + [f"{m2}/plain/10"]
+    r = run([("m16", known(10), False, urls16)], what="16 mirrors")
+    check("16 mirrors: the 16th is used", r.ok() and r.results[0][2] == "15", r.results)
+    r = run([("m17", known(10), False, urls16 + [f"{m2}/plain/10"])], what="17 mirrors")
+    check("17 mirrors: refused", r.error == "invalid:mirror-count-out-of-range", r.error)
+    r = run([("jobs", 10, False, [f"{m1}/plain/10"], 4097)], what="4097 jobs")
+    check("4097 jobs: refused", r.error == "invalid:too-many-downloads", r.error)
+    r = run([("shared", 10, False, [f"{m1}/plain/10"], 2)], what="shared sink")
+    check("shared sink: refused", r.error == "invalid:two-downloads-share-a-sink", r.error)
+    r = run([("devnull", 10, False, [f"{m1}/plain/10"])], sink="/dev/null", what="non-regular sink")
+    check("non-regular sink: refused", r.error == "invalid:sink-is-not-a-regular-file", r.error)
+
+
+def skip_line(what):
+    line = f"{NAME}: SKIP: {what}"
+    print(line)
+    lines.append(line)
 
 if __name__ == "__main__":
     status = main()
