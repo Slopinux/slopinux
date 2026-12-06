@@ -97,7 +97,7 @@ fn test(c: &mut Checks) -> Result<()> {
     let input = fs::absolute("/input", true)?;
     let payload = fs::read_external("/bin/slophello", 1024 * 1024, false)?;
     let mut entries = fixture::entries();
-    entries[1].content = package::Content::File(payload);
+    entries[1].content = package::Content::File(payload.clone());
     let raw = package::build(fixture::METADATA, &entries, &fixture::SEED)?;
     input.write_new("package.slpkg", &raw)?;
     input.write_new("key.pub", &package::public_key(&fixture::SEED))?;
@@ -135,6 +135,7 @@ fn test(c: &mut Checks) -> Result<()> {
         spam::database::hex(&package::sha256(&raw)),
         spam::database::hex(&package::sha256(&second)),
     ];
+    let engines = alias_fixtures(&input, &payload)?;
     input.mode(0o755)?;
     // Reproduce PR #100's CI mount: uid 1001 owns a searchable 0755 ancestor
     // above uid 1000's private directory. Neither state nor keys may trust it.
@@ -380,6 +381,7 @@ fn test(c: &mut Checks) -> Result<()> {
         "graph and generation consistent after autoremove",
     );
     versions(c, &digests)?;
+    alias_trees(c, &engines)?;
     let path = fs::cstr("/var/lib/spam")?;
     let mut stat = core::mem::MaybeUninit::uninit();
     // SAFETY: fixed read-only lookup in the disposable guest.
@@ -437,6 +439,82 @@ fn versions(c: &mut Checks, digests: &[alloc::string::String; 2]) -> Result<()> 
         spawn("/home/guest/state/current/aliases/fixture@2/bin/hello", &[])? == 127 << 8,
         "removed versions are no longer reachable through aliases",
     );
+    Ok(())
+}
+/// The PR #106 review shape: engine provides lib/engine (the original ELF), launch
+/// depends on it and provides bin/launch -> ../lib/engine. Two versions of each;
+/// launch 1.0.0 needs engine < 2, launch 2.0.0 needs engine >= 2. Returns the
+/// engine archive digests.
+fn alias_fixtures(input: &fs::Fd, payload: &[u8]) -> Result<[alloc::string::String; 2]> {
+    use alloc::string::ToString;
+    let mut digests = [alloc::string::String::new(), alloc::string::String::new()];
+    for (n, version) in ["1.0.0", "2.0.0"].iter().enumerate() {
+        let meta = |name: &str, runtime: &str| {
+            fixture::METADATA
+                .replace("name = 'fixture'", &alloc::format!("name = '{}'", name))
+                .replace("version = '1.2.3'", &alloc::format!("version = '{}'", version))
+                .replace("runtime = []", runtime)
+        };
+        let engine = package::build(
+            &meta("engine", "runtime = []"),
+            &[
+                package::Entry { path: "lib".to_string(), mode: 0o755, content: package::Content::Directory },
+                package::Entry {
+                    path: "lib/engine".to_string(),
+                    mode: 0o755,
+                    content: package::Content::File(payload.to_vec()),
+                },
+            ],
+            &fixture::SEED,
+        )?;
+        let edge = if n == 0 { "<2.0.0" } else { ">=2.0.0" };
+        let launch = package::build(
+            &meta("launch", &alloc::format!("runtime = ['engine@{}']", edge)),
+            &[
+                package::Entry { path: "bin".to_string(), mode: 0o755, content: package::Content::Directory },
+                package::Entry {
+                    path: "bin/launch".to_string(),
+                    mode: 0o777,
+                    content: package::Content::Symlink("../lib/engine".to_string()),
+                },
+            ],
+            &fixture::SEED,
+        )?;
+        digests[n] = spam::database::hex(&package::sha256(&engine));
+        for (name, bytes) in [(alloc::format!("engine{}.slpkg", n + 1), engine), (alloc::format!("launch{}.slpkg", n + 1), launch)] {
+            input.write_new(&name, &bytes)?;
+            input.open(&name, 0)?.mode(0o644)?;
+        }
+    }
+    Ok(digests)
+}
+/// Where an alias path's lib/engine link points, read as root without following it.
+fn engine_link(alias: &str) -> Option<alloc::string::String> {
+    fs::Fd(ffi::AT_FDCWD)
+        .readlink(&alloc::format!("/home/guest/state/current/aliases/{}/lib/engine", alias))
+        .ok()
+}
+/// PR #106 review regression as uid/gid 1000: a link from one package into its
+/// dependency runs through every alias, default or not, and each launch version
+/// reaches the engine version its dependency names.
+fn alias_trees(c: &mut Checks, engines: &[alloc::string::String; 2]) -> Result<()> {
+    let key = "/input/key.pub";
+    command(c, &["install", "/input/launch1.slpkg", "--with", "/input/engine1.slpkg", "--key", key], 0, "install launch with its engine dependency");
+    for path in ["tree/bin/launch", "aliases/launch/bin/launch", "aliases/launch@1.0.0/bin/launch"] {
+        let path = alloc::format!("/home/guest/state/current/{}", path);
+        c.check(spawn(&path, &[])? == 0, "a link into a dependency runs through the alias tree");
+    }
+    command(c, &["install", "/input/launch2.slpkg", "--with", "/input/engine2.slpkg", "--key", key], 0, "install second launch with a second engine");
+    for alias in ["launch@1.0.0", "launch@1", "launch@2.0.0", "launch"] {
+        let path = alloc::format!("/home/guest/state/current/aliases/{}/bin/launch", alias);
+        c.check(spawn(&path, &[])? == 0, "each launch version runs through its alias");
+    }
+    c.check(
+        engine_link("launch@1.0.0").is_some_and(|l| l.contains(engines[0].as_str()))
+            && engine_link("launch@2.0.0").is_some_and(|l| l.contains(engines[1].as_str())),
+        "each launch version reaches the engine version its dependency names",
+    );
+    command(c, &["check"], 0, "check passes with alias trees");
     Ok(())
 }
 fn selftest(_args: sloplibc::args::Args) -> i32 {
