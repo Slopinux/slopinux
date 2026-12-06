@@ -438,7 +438,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | planned |
 | 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | planned |
 | 13 | HTTPS: original TLS 1.3 client with certificate validation | planned |
-| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [SLOPCC.md](SLOPCC.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor) |
+| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [SLOPCC.md](SLOPCC.md)); sub-items 14a–14n below | in progress (14a: lexer and preprocessor; 14b: parser) |
 
 Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 
@@ -486,7 +486,7 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 12. The compiler is original Slopinux code (D-064). Its criteria follow the owner's
     decisions and answers of 2026-12-06 (D-095, [SLOPCC.md](SLOPCC.md) §1), which are
     **owner-approved**; wording marked *(proposed)* was added by the agents to make a
-    criterion testable and **awaits the owner's confirmation** (SLOPCC.md §7).
+    criterion testable and **awaits the owner's confirmation** (SLOPCC.md §8).
     1. *Originality and build.* `slopcc` (preprocessor, compiler and driver), `slopas`
        (assembler), `slopld` (static linker) and the archiver (its own command; name
        *(proposed)* `slopar`) are original C17 code in `slopcc/` without GCC
@@ -509,7 +509,7 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
        cannot match is listed with its reason in SLOPCC.md and accepted by the owner.
        Every directive and every macro rule of C17 6.10, including the standard's
        examples, has a case with exact expected output (`make slopcc-test`); the table
-       in SLOPCC.md §5 maps each paragraph of 6.10 to its cases.
+       in SLOPCC.md §6 maps each paragraph of 6.10 to its cases.
     3. *Language and ABI.* Every C source of every component is accepted, including the
        GCC constructs they use — `__attribute__`, the `__builtin_*` functions,
        `__int128` and the subset of `__asm__` the sources need — with no source
@@ -559,7 +559,7 @@ acceptance test in full. The scope comes from the owner's answers (D-095).
 | # | Sub-item | Acceptance test (summary) | State |
 |---|---|---|---|
 | 14a | Criteria and plan; component; lexer and preprocessor | `slopcc-test` (every C17 6.10 rule), `slopcc-diff` (token-identical to `gcc -E` with the build's options), `slopcc-fuzz` (12,000 inputs) | in review (PR #108) |
-| 14b | Parser and syntax tree, with the GCC syntax the sources use | all sources of all components parse; exact syntax-tree dumps; ≥ 10,000 generated inputs | planned |
+| 14b | Parser and syntax tree, with the GCC syntax the sources use | all sources of all components parse; exact syntax-tree dumps; ≥ 10,000 generated inputs | in review (stacked on PR #108) |
 | 14c | Semantic analysis, types, struct layout | `-fsyntax-only` on all sources; layouts equal GCC's; constraint cases | planned |
 | 14d | Code generation, integer and pointer code | run-test corpus equal to GCC builds; calls both ways | planned |
 | 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | planned |

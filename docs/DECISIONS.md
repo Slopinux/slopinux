@@ -3734,7 +3734,7 @@ purpose and is not renumbered.*
   The engineering design is the agents' (within those decisions). ROADMAP.md Stage 8
   criterion 12 and sub-items 14a–14n follow the answers; the wording the agents added
   to make them testable is **proposed and awaits the owner's confirmation** (listed
-  in docs/SLOPCC.md §7).
+  in docs/SLOPCC.md §8).
 - **Problem:** D-064 put an original compiler into Stage 8 and left its scope and
   criteria to the owners. ROADMAP criterion 12 requires them before the work starts.
 - **Owner decisions (2026-12-06):**
@@ -3824,7 +3824,7 @@ purpose and is not renumbered.*
   `libsloplibc.a` the self-hosting stages link, how the optimisation gain is
   measured, the diagnostics without a location, the C17 6.10.8.3 feature macros, the
   order of the sub-items) are proposals awaiting the owner's confirmation, listed with
-  the current state and the alternatives in docs/SLOPCC.md §7.
+  the current state and the alternatives in docs/SLOPCC.md §8.
 - **Consequences:** sloplibc's sources stay as they are (answer 10: slopcc supports
   what they use). `make check` gains `slopcc-test`, `slopcc-diff` and `slopcc-fuzz`;
   `repro-check` and `make analyze` cover slopcc. The 14a differential test uses the
@@ -3996,3 +3996,77 @@ purpose and is not renumbered.*
   [rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html) and
   [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html); no implementation
   source from another userspace was copied.
+
+## D-099 — slopcc's parser and syntax tree (Stage 8 #14b)
+
+*Numbers D-090 to D-094 and D-098 are allocated to parallel branches; this entry is
+D-099 on purpose and is not renumbered.*
+
+- **Date:** 2026-12-06 · **Status:** agent decision (engineering design inside the
+  owner's decisions of D-095; the owner decided on 2026-12-06 that slopcc supports the
+  GCC constructs the sources use).
+- **Problem:** sub-item 14b needs a parser for C17 and the GCC syntax of Slopinux's
+  sources, a tree the later stages consume, a way to test it exactly, and bounds that
+  hold on hostile input.
+- **Options considered:** a parser generator (no: no third-party tool in the
+  compiler, and C's typedef ambiguity needs the symbol table inside the parser anyway);
+  recursive descent with scopes kept while parsing (chosen); parsing first and
+  resolving names in a later pass (impossible for C: `T * x;` cannot be parsed without
+  knowing whether `T` is a typedef in scope); error recovery that resynchronises at `;`
+  and `}` (more messages per run, but cascades and loops that must be proven to
+  progress on any input) against stopping at the first syntax error (chosen).
+- **Choice:**
+  - Recursive descent, precedence climbing for binary operators; the token source is
+    the preprocessor's `pp_next()` with up to three tokens of lookahead; keywords are
+    marked on the shared identifier table, pragmas leave the stream there (unknown
+    ones are ignored, `#pragma STDC` is "not supported yet").
+  - Scopes while parsing (C17 6.2.1): each identifier has a stack of bindings for the
+    ordinary name space and one for tags; a scope is the list of its bindings, popped
+    in O(bindings). The parser binds every declaration from the end of its declarator,
+    tags at their first appearance, enumeration constants after their enumerator, and
+    re-opens a function's prototype scope as the outermost scope of its body. So every
+    identifier node points to its declaration and every struct type to one `struct
+    tag`; the parser reports what it finds while binding (undeclared identifier, tag
+    redefinition and kind mismatch); everything else is 14c (SLOPCC.md §5).
+  - Declarators are collected as a list of derivations and applied inside out:
+    pointers, then suffixes right to left, then the nested declarator's derivations.
+    Types are values (qualifying or naming one copies it; a typedef name is a copy
+    that records the typedef for printing), struct and union identity is the tag.
+  - Tree: one `struct node` with a kind, file, line and generic operand slots; no
+    conversions are inserted and operands stay as written (14c adds explicit
+    conversion nodes, so the operand types before conversion stay available for the
+    trap-on-undefined-behaviour instrumentation of 14k). Struct, union and enum
+    definitions become `N_TAGDEF` items of the enclosing block or translation unit at
+    the point they are completed, so a dump lists them flat.
+  - Memory: everything comes from the translation unit's capped arena (256 MiB).
+    Bounds: one combined recursion limit of 512 for every recursive parsing function;
+    a depth limit of 1024 for expression and type trees, where array sizes and
+    parameter types count into a type's depth, so no later recursive walk over the
+    tree can exhaust the stack; counts of parameters, arguments, members,
+    enumerators, tokens and string length.
+  - Errors: a syntax error is fatal (after it the token source returns end of input, so
+    every loop ends); errors that leave the grammar intact are reported and parsing
+    goes on (at most 20). "Not supported yet" diagnostics are separate (their own
+    limit of 200, not counted in the 20) and only cover GCC syntax no source uses.
+  - GCC constructs (owner, 2026-12-06): `__attribute__` in specifier lists, after
+    declarators, after `struct`/`union`/`enum` and their lists, and as a statement;
+    the attributes `noreturn`, `noinline`, `fallthrough`, `format`, `packed`,
+    `aligned` are kept in the tree, any other is an error. `__builtin_*` calls from a
+    fixed table (`va_arg` takes a type name, `offsetof` a type name and a member
+    designator) with their signatures for 14c; `__builtin_va_list` is a predefined
+    typedef for `struct __va_list_tag [1]` as in the x86-64 SysV ABI. `__int128` is an
+    integer type. `__asm__` statements with operands and clobbers.
+  - Test form: `slopcc --dump-tree` writes the tree as stable text (types in words,
+    every identifier with the line of its declaration), the oracle of hand-written
+    cases. The whole-source test checks the declared types against GCC with
+    `__builtin_types_compatible_p` on the preprocessed sources.
+- **Why:** a C parser cannot be correct without the scopes, so keeping them in the
+  parser is the smallest correct design; stopping at the first syntax error makes
+  termination on hostile input easy to show and the diagnostics exact; one combined
+  recursion limit and a tree-depth limit bound the C stack of this and every later
+  stage with two numbers.
+- **Consequences:** 14c works on a tree whose names are resolved and whose declarations
+  are typed, and adds expression types, conversions and constant values. A file with
+  several syntax errors reports only the first. Recursion over the tree in later
+  stages stays bounded by CC_MAX_NEST plus CC_MAX_TREE_DEPTH levels. `make check` gains
+  `slopcc-parse-test`, `slopcc-parse` and `slopcc-parse-fuzz`.
