@@ -164,6 +164,38 @@ int slop_x25519(unsigned char out[SLOP_X25519_SIZE],
 void slop_x25519_public_key(unsigned char public_key[SLOP_X25519_SIZE],
                             const unsigned char scalar[SLOP_X25519_SIZE]);
 
+/*
+ * Public-key primitives for the TLS 1.3 client and X.509 (Stage 8 #13 part 2, D-098):
+ * P-256 key pairs and ECDH, ECDSA verification over P-256/SHA-256 and P-384/SHA-384,
+ * RSA PKCS#1 v1.5 and PSS verification. Verified against the vectors named in
+ * slopcrypto-test-pubkey.c; not independently reviewed and not to be described as
+ * secure. All return 0 or -1 with errno; pointers must not be NULL, except `message`
+ * when `length` is 0. Verification has no signing counterpart and never touches a
+ * private key; its inputs are public and it is not constant time.
+ */
+#define SLOP_P256_PRIVATE_KEY_SIZE 32
+#define SLOP_P256_PUBLIC_KEY_SIZE 65   /* 0x04 || X || Y (SEC 1 uncompressed form) */
+#define SLOP_P256_SHARED_SIZE 32
+#define SLOP_P384_PUBLIC_KEY_SIZE 97
+#define SLOP_ECDSA_P256_SIGNATURE_SIZE 64 /* r || s, 32 big-endian bytes each */
+#define SLOP_ECDSA_P384_SIGNATURE_SIZE 96 /* r || s, 48 big-endian bytes each */
+
+/* The public key of a P-256 private key: 32 big-endian bytes, which must be in
+ * [1, n - 1]. Make one with slop_getrandom; if this returns EINVAL for it (a chance
+ * below 2^-32), draw new bytes. On EINVAL `public_key` is zeroed. Constant time in the
+ * private key. `public_key` may overlap the private key. */
+int slop_p256_public_key(unsigned char public_key[SLOP_P256_PUBLIC_KEY_SIZE],
+                         const unsigned char private_key[SLOP_P256_PRIVATE_KEY_SIZE]);
+
+/* P-256 ECDH (SEC 1 3.3.1; RFC 8446 7.4.2): `shared` = the x-coordinate of
+ * private_key * peer_public_key. The peer's key must be the uncompressed form of a
+ * point on the curve with coordinates below p; anything else, or a private key outside
+ * [1, n - 1], gives EINVAL with `shared` zeroed. Constant time in the private key.
+ * `shared` may overlap the inputs. */
+int slop_p256_ecdh(unsigned char shared[SLOP_P256_SHARED_SIZE],
+                   const unsigned char private_key[SLOP_P256_PRIVATE_KEY_SIZE],
+                   const unsigned char peer_public_key[SLOP_P256_PUBLIC_KEY_SIZE]);
+
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);
 
