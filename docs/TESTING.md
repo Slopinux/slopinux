@@ -808,3 +808,19 @@ Each job uploads `build/reports/` and `build/logs/` as its artifact.
 
 A failing test is never deleted or weakened to pass a gate. If a test is wrong, fix it in its
 own commit explaining why.
+
+### Development network regression
+
+`make run-network-test` uses a fake QEMU to check that both `make run` and its
+`run-slopsh` alias pass the requested image and `-nic user,model=virtio-net-pci`,
+without port forwarding. It is part of `make check`, requires no kernel modules,
+and failed on the previous runner/image wiring.
+`console-image-test` selects the plain shell archive explicitly so this host check
+still needs no kernel module tree or real guest.
+
+`make run-test-slopsh`, part of `make run-tests`, boots the actual development
+network image and checks `slopnet check` and a gateway echo at the interactive
+prompt before the shell acceptance session. It needs no internet.
+`make run-test-slopsh RUN_INTERNET_TEST=1` additionally checks live DNS, ICMP echo
+and TCP port 443 at `www.kernel.org`. The live test is opt-in because it depends
+on host internet access, ping socket permissions and the remote service.

@@ -414,6 +414,36 @@ then logs in as root and returns the boot-1 record with `sloplog -u stage6boot` 
 service record with `sloplog -u userdemo`. Both boots power off cleanly with no kernel
 panic. The test-only `stage6-journal-record` writer is audited and in `repro-check`.
 
+**Default development networking (2026-12-06, D-088):** `make run` and
+`make run-slopsh` now boot `run-initramfs.cpio` with slopnet, the selected kernel's
+virtio modules, and a static IPv4 address, gateway and DNS proxy on QEMU user NAT.
+The network is applied before the interactive shell. No host configuration or
+inbound port forwarding is added. The plain shell archive remains available for
+kernel-independent host checks. On native x86_64 with kernel
+`7.3.7-zen1-1-zen`, the live console suite
+`make run-test-slopsh RUN_INTERNET_TEST=1` passed all 55 checks under KVM:
+`www.kernel.org` resolved to `146.75.117.55`, ICMP received 3/3 replies, and TCP
+port 443 connected (no TLS test). Report:
+`build/reports/slopsh-console-20261206T211232Z-170183.txt`.
+The standard console suite passed all 52 checks under TCG (16.58 s), including
+boot network configuration and gateway echo. The fake-QEMU `run-network-test`
+passed for both aliases (it failed before the wiring change), and
+`console-image-test` passed all 4 cases. External DNS was blocked in the tool
+sandbox; the live test above was run outside it.
+
+Validation on this tree outside the tool sandbox: `make run-tests` exited 0,
+all 21 QEMU suites PASS under KVM, including the default network console,
+static/DHCP networking and all UBSan images
+(`build/make-run-tests-network-unrestricted.log`). `make check` was attempted
+and `make -k -j4 check` completed all its prerequisites: every test target PASS,
+including the ELF audits (51 self-test cases), 189 C sources and 6 Rust crates
+in static analysis, and byte-identical reproducibility builds. The aggregate
+check remains FAIL solely because `check-env` requires Rust 1.96.0 and this
+host has Rust 1.99.1; no version check was weakened and no toolchain installed
+(`build/make-check-network-unrestricted.log`). Initial sandboxed runs also
+failed local socket/netlink/group-permission tests; those passed in the
+unrestricted run. Results built with 1.99.1 do not certify the pinned toolchain.
+
 ## In progress
 
 | Agent / model | Since | Task |
@@ -1108,4 +1138,4 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    overlap D-087's.
 6. Stage 9 follow-ups: confirm `make check` and `make run-tests` on a native x86_64
    host (D-070); port `scripts/dev-container/` to `main` so the emulated setup is
-   reproducible; consider a network card for `make run`.
+   reproducible. `make run` now has networking (D-088).

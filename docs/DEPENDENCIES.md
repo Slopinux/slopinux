@@ -79,9 +79,9 @@ not on `main`.
 |---|---|---|---|---|
 | qemu-system-x86_64 | 11.1.4 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
-| Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network images | yes 2026-12-05 |
-| kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of the network card modules (D-071) | for `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
-| QEMU user networking (slirp) and `virtio-net-pci` | built into qemu-system-x86_64 | Network for the QEMU network tests: guest 10.0.2.15, gateway 10.0.2.2 (the host's 127.0.0.1), DNS 10.0.2.3, built-in DHCP server; no internet needed | for the network tests | yes 2026-12-05 (QEMU 11.1.4) |
+| Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network and development images | yes 2026-12-05 |
+| kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of the network card modules (D-071) | for `make run` and `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
+| QEMU user networking (slirp) and `virtio-net-pci` | built into qemu-system-x86_64 | Network for `make run` and the QEMU network tests: guest 10.0.2.15, gateway 10.0.2.2 (the host's 127.0.0.1), DNS 10.0.2.3, built-in DHCP server; deterministic tests need no internet | for `make run` and the network tests | yes 2026-12-05 (QEMU 11.1.4) |
 | static host C runtime | `crt1.o`, `libgcc.a`, `libc.a` via `$(CC) -static -print-file-name=…` | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
 | host `/bin/sh` | POSIX shell interface | Build/test scripts; also Slopsh's Phase 1 compatibility reference on the host | yes | yes 2026-12-03 |
 | host devpts and procfs | Linux provided | Slopsh PTY and `/proc/self/fd` inheritance tests; `/proc/PID/smaps_rollup` for the optional RSS benchmark | yes for Slopsh tests | yes 2026-12-03 |

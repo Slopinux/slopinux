@@ -3636,3 +3636,27 @@ one and mark the old one `Superseded by D-NNN`.
   check jobs printed `console-image-test: PASS (4 cases)`, and the root job printed
   `run-qemu-test: SKIP: accel kvm-no-access: root can read and write every device
   (running as root)` and `check: PASS`.
+
+
+## D-088 — Internet access in the default development boot
+
+- **Date:** 2026-12-06
+- **Problem:** the owner wants `make run` to have internet access and ping
+  `www.kernel.org`; only the Stage 9 test images configured a network card.
+- **Choice:** build a separate `run-initramfs.cpio` with the existing Slopinux
+  slopnet, kernel-matched virtio modules and a small development overlay. Load the
+  driver and apply a static IPv4 configuration before starting the shell; QEMU
+  user networking provides NAT, gateway and DNS. No DHCP daemon is necessary for
+  QEMU's fixed development subnet. Keep the kernel-independent shell archive for
+  host archive checks and reproducibility. The network units report failure while
+  leaving the shell available to diagnose it.
+- **Alternatives:** attaching a card alone leaves the driver and configuration
+  missing; TAP/bridging requires host configuration and privileges; reusing the
+  network test image runs test services and shuts the VM down.
+- **Boundary:** no third-party userspace is added to the guest, no ports are
+  forwarded, and the runner does not change host configuration. Internet echo
+  depends on host ping socket permissions and remote ICMP policy. Ping takes a
+  hostname; TCP port 443 reachability does not imply HTTPS/TLS support.
+- **Validation:** fake-QEMU regression for both aliases; boot configuration and
+  gateway echo in the standard console suite; opt-in live kernel.org DNS, echo and
+  TCP test. Session results and environment limitations are in STATUS.md.

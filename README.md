@@ -81,6 +81,21 @@ The kernel image defaults to the build host's `/boot/vmlinuz-linux-zen` (D-010);
 it with `make run-tests KERNEL=/path/to/vmlinuz`. Each QEMU report records the kernel
 version that booted.
 
+`make run` includes a virtio network card on QEMU user networking (NAT), with
+address, default route and DNS configured before the prompt. Inside Slopinux:
+
+```sh
+slopnet lookup www.kernel.org
+slopnet ping -c 3 www.kernel.org
+```
+
+Use a hostname for ping, without `https://` or the trailing `/`. This checks ICMP,
+not HTTPS. `slopnet connect -W 5 www.kernel.org 443` checks TCP reachability to the
+HTTPS port; it does not perform TLS. The image needs the selected kernel's matching
+module tree (as the network test images do). No root privileges or host network
+changes are needed. Internet ping also depends on the host's ping socket permissions
+and the destination accepting ICMP; see [SLOPNET.md](docs/SLOPNET.md#development-boot).
+
 Every pull request and every push to `main` runs `make check` and `make run-tests` on
 GitHub Actions (`.github/workflows/ci.yml`, D-085).
 

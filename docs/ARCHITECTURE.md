@@ -44,7 +44,7 @@ initial process state the kernel sets up (stack with argc, argv, envp, auxv).
 Sequence: firmware → bootloader or QEMU `-kernel` → kernel → `/init` (PID 1, slopinit) →
 mount `/proc` `/sys` `/dev` `/run` `/tmp` → open `/dev/console` and set the environment →
 start enabled units in `after`/`requires` order → sloplogd receives service output →
-Slopsh or login. `make run` (also `make run-slopsh`) boots the development initramfs whose
+Slopsh or login. `make run` (also `make run-slopsh`) boots the development initramfs with networking (D-088), whose
 `shell` unit (`console = interactive`, D-025) gives a root Slopsh prompt; `make run-login`
 boots the Stage 6 #5b initramfs with `getty ttyS0` and `login` (D-048). The Stage 6 #9
 ext4 image (`make run-test-stage6-system`) uses the same getty/login but keeps `/etc` and
@@ -355,7 +355,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make resolv-test` / `resolv-unit` / `resolv-fuzz` / `resolv-host-test` | Build/audit the UBSan trap test of sloplibc's resolver (`slopresolv.h`); run its DNS and API cases, 12,000 generated DNS replies, and the lookup/TCP connect suite against a scripted DNS server on loopback (all run by `make check`, D-074) | 9 |
 | `make logfwd-test-run` / `mkcpio-test` / `run-qemu-test` / `console-image-test` | Host tests for the journal forwarder, the newc writer, the QEMU runner and the image each console suite boots (part of `make check`) | 3 |
 | `make slopsh-initramfs` | Assemble the interactive image: journal plus a `console = interactive` Slopsh unit | 5 |
-| `make run` / `make run-slopsh` | Boot slopinit with an interactive Slopsh prompt on the console (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
+| `make run` / `make run-slopsh` | Boot slopinit with a configured virtio network card on QEMU NAT and an interactive Slopsh prompt (quit with `slopctl poweroff` or Ctrl-A X) | 5 |
 | `make run-slophello` | Boot the Stage 1 image interactively | 1 |
 | `make run-test` | Boot the slophello image and check the serial result | 1 |
 | `make run-test-libc` | Boot the sloplibc test suite as `/init` in QEMU | 2 |
@@ -386,7 +386,9 @@ uncompressed newc cpio (`build/slopinux-initramfs.cpio`) whose only file is `/in
 Stage 3 adds `slopinit`, `slopctl`, `sloplogd` and `sloplog`; Stage 4 adds the
 multi-call `slopbox` (filesystem, text, system, process, disk and kernel-log commands)
 and command symlinks in `/bin`; Stage 5 adds `slopsh` and the interactive
-`slopsh-initramfs.cpio` image; Stage 9 adds `slopnet` and the two network test images. `scripts/make-slopinit-initramfs.sh`
+`slopsh-initramfs.cpio` image; the default interactive boot uses
+`run-initramfs.cpio` with slopnet, virtio modules and static QEMU NAT configuration
+(D-088); Stage 9 adds `slopnet` and the two network test images. `scripts/make-slopinit-initramfs.sh`
 assembles the test root filesystem; the device node `/dev/console` is written directly by
 `scripts/mkcpio.py`, so the build does not need root. `scripts/run-qemu.sh` boots an archive and writes
 `build/reports/qemu-test-*.txt`. Every QEMU start, there and in the suites that start QEMU
