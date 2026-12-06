@@ -328,9 +328,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   deleting and re-adding a route, address and link state. A `usercheck` unit with
   `user = sloptest` repeats the DNS, `/etc/hosts` and TCP checks as uid 1000 and checks
   that the account cannot add an address (D-074). `/etc/resolv.conf` is then pointed
-  at a mode 0644 file owned by a third account: root and, through the `stubcheck`
-  unit, `sloptest` resolve through it, both are refused the same file when it is
-  named with `-c`, and a group-writable one is refused (D-084). `slopnet up` under
+  at a mode 0644 file owned by a third account, in systemd-resolved's layout
+  (`/run/stub` root's, `/run/stub/resolve` the third account's, both mode 0755;
+  D-086): root and, through the `stubcheck` unit, `sloptest` resolve through it,
+  `sloptest` cannot create a file in that directory, both are refused the same file
+  when it is named with `-c`, and a group-writable one is refused (D-084). `slopnet up` under
   umask 000 and 077 must leave a root-owned mode 0644 `/etc/resolv.conf` and no
   temporary file. The host side checks that the guest
   really reached both servers. Needs the booting kernel's module tree (D-071).
