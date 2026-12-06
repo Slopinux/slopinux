@@ -71,6 +71,11 @@ not on `main`.
 | rustup toolchain | 1.96.0, profile `minimal`, `clippy` | Rust in CI (D-065) | yes 2026-12-05 (`check-env` in run 47577471456) |
 | `actions/checkout`, `actions/cache`, `actions/upload-artifact` | v7, v6, v7 | Checkout, package and toolchain cache, report upload | yes 2026-12-05 |
 
+CI builds/tests a copy of the repository under `/home/slop/slopinux` (D-088),
+using the existing `cp`/`chown` tools. The shared `/__w` ancestors belong to uid
+1001 while `slop` is uid 1000; their numeric ownership is logged before copying.
+Reports/logs are uploaded from the copied checkout's `build/` directory.
+
 ## Test time
 
 | Name | Version | Purpose | Required | Verified |

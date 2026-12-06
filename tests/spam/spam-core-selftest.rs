@@ -109,6 +109,39 @@ fn test(c: &mut Checks) -> Result<()> {
         input.open(name, 0)?.mode(0o644)?;
     }
     input.mode(0o755)?;
+    // Reproduce PR #100's CI mount: uid 1001 owns a searchable 0755 ancestor
+    // above uid 1000's private directory. Neither state nor keys may trust it.
+    let foreign = fs::absolute("/foreign-workspace", true)?;
+    let private = foreign.mkdir("private")?;
+    private.write_new("key.pub", &package::public_key(&fixture::SEED))?;
+    private.open("key.pub", 0)?.mode(0o644)?;
+    // SAFETY: change only disposable fixture directories in this QEMU guest.
+    fs::cvt(unsafe { ffi::fchown(private.0, 1000, 1000) })?;
+    // SAFETY: the foreign uid models the CI workspace owner, not the test caller.
+    fs::cvt(unsafe { ffi::fchown(foreign.0, 1001, 1001) })?;
+    foreign.mode(0o755)?;
+    c.check(
+        spawn(
+            "/bin/spam",
+            &["list", "--json", "--root", "/foreign-workspace/private/state"],
+        )? == 1 << 8,
+        "foreign-owned workspace ancestor is refused despite a private leaf",
+    );
+    command(
+        c,
+        &[
+            "install",
+            "/input/package.slpkg",
+            "--key",
+            "/foreign-workspace/private/key.pub",
+        ],
+        1,
+        "foreign-owned key ancestor is refused",
+    );
+    c.check(
+        private.children()? == ["key.pub"],
+        "foreign workspace refusal creates no package state",
+    );
     command(
         c,
         &["list", "--json"],

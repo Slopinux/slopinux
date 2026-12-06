@@ -3191,3 +3191,33 @@ one and mark the old one `Superseded by D-NNN`.
   [rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html) and
   [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html); no implementation
   source from another userspace was copied.
+
+## D-088 — Run CI from a checkout under the test user's trusted home
+
+- **Date:** 2026-12-06. **Status:** implemented for PR #100; inspect that PR's
+  latest checks for CI validation of its current head.
+- **Problem:** Stage 8 #5's first host CLI command failed with `unsafe state path
+  ancestor`. Diagnostic run [47612710533](https://github.com/Slopinux/slopinux/actions/runs/47612710533)
+  printed the actual container layout: `slop` is uid/gid 1000, the checkout was
+  chowned to 1000, but `/__w` and `/__w/slopinux` are uid/gid 1001, mode 0755.
+  Chowning the checkout leaves foreign-owned state and key ancestors. Production
+  SPAM correctly refuses them under D-087.
+- **Choice:** copy the checked-out repository, including Git metadata, to
+  `/home/slop/slopinux`, chown that copy to `slop`, and run both build and tests
+  there. Build output stays inside that repository's ignored `build/`. Upload
+  reports/logs from the copied checkout. Retain numeric ancestor diagnostics and
+  add a quick real-CLI empty-state probe before the long suites.
+- **Why:** the existing trust rules then apply to CI just as on a developer host.
+  Do not allowlist UID 1001, exempt CI paths, skip the suite, run tests as root,
+  change shared mount ownership, or relax the production filesystem boundary.
+  The toolchain, runtime and dependency rules remain unchanged; `cp`/`chown` are
+  already build dependencies.
+- **Regression:** host cases refuse writable ancestors even above private state
+  leaves. QEMU alone creates a uid-1001 0755 directory containing a uid-1000
+  private leaf; the real uid-1000 CLI refuses both state and trusted-key paths
+  through it without creating state, then installs through safe paths. The old
+  CI layout fails the existing empty-state test; the fixed workflow must pass
+  that same test and its new early probe.
+- **Local evidence:** `make check` PASS (539 core commands and previous suites),
+  targeted core QEMU PASS (27 checks), Clippy and ELF audit of the modified
+  selftest PASS. Full QEMU/reproducibility evidence is recorded in STATUS.md.

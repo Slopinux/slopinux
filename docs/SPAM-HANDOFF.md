@@ -13,7 +13,7 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
    installation reasons (§3), dependency resolution (§9) and transactions (§10).
 3. Read decisions D-064–D-067, D-086 and D-087. Do not re-ask settled choices below.
 4. Check the actual branch, working tree, PRs and latest CI before starting. Claim
-   one task in STATUS.md. **Resolve PR #100's host CI failure before starting #6.**
+   one task in STATUS.md. **Confirm PR #100's latest CI is green before starting #6.**
 
 ## Branches and review status
 
@@ -22,45 +22,41 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
   test fix `bc8a1ea`; that is not a fix for an existing open issue.
 - Core CLI: PR #100, branch `codex/spam-core`, implementation commit `af3cb1a`.
   It is stacked on PR #98, with base `codex/spam-slpkg-format`, so its review shows
-  only item #5. Both PRs were open when this handoff was written.
+  only item #5. Both PRs were open when this handoff was written; #100 is draft
+  while its CI fix is verified.
 - The owner merges protected `main`. Merge #98 first, then retarget #100 to `main`
   **before deleting its base branch**. Never rewrite pushed history; merge updates.
 - This handoff is a documentation follow-up in #100; inspect its current head rather
   than assuming `af3cb1a` is still the branch tip.
 
-## Immediate blocker: PR #100 host CI is red
+## PR #100 CI workspace fix (D-088)
 
-Live result checked 2026-12-06 for
-[run 47600656714](https://github.com/Slopinux/slopinux/actions/runs/47600656714):
+The original host failure was `unsafe state path ancestor` on the first empty
+`list --json` under `/__w/slopinux/slopinux/build/test/spam-core/state`.
+[Diagnostic run 47612710533](https://github.com/Slopinux/slopinux/actions/runs/47612710533)
+printed actual container ownership: `slop` has uid/gid 1000, the checkout was
+chowned to 1000, but `/__w` and `/__w/slopinux` both belong to uid/gid 1001,
+mode 0755. SPAM correctly refuses these foreign-owned ancestors.
 
-- [`make check` job](https://github.com/Slopinux/slopinux/actions/runs/47600656714/job/145927858125):
-  **FAILURE** at `spam-core-run`, first empty-state `list --json` check.
-- [`make run-tests` job](https://github.com/Slopinux/slopinux/actions/runs/47600656714/job/145927858296):
-  **SUCCESS**.
+CI now copies the repository to `/home/slop/slopinux`, owned by `slop`, then runs
+both the build and tests there. Artifacts come from that checkout's `build/`.
+It neither changes the shared mount's ancestors nor weakens production checks.
+A real-CLI empty-state probe checks the new path before the longer suites.
+Host tests retain writable-ancestor refusal; the QEMU selftest recreates the
+uid-1001 ancestor above uid 1000's private leaf, checks state/key refusal without
+state creation, then verifies ordinary installation on a trusted path.
 
-The failing command uses state under
-`/__w/slopinux/slopinux/build/test/spam-core/state`. The CLI exits 1 with:
-
-```json
-{"error":{"code":"invalid","message":"unsafe state path ancestor"}}
-```
-
-This is the ancestor trust check in `spam/src/fs.rs::absolute`, reached by the host
-runner `scripts/tests/spam-core-test.py`. The log does **not** identify which
-ancestor or owner/mode caused the refusal; that root cause is not yet established.
-Inspect every component's ownership and permissions inside the actual CI container,
-and the workspace/user setup in `.github/workflows/ci.yml`. Do not guess, skip the
-test, allowlist an unsafe UID/path, or weaken production trust checks to get green.
-A safe test/workspace setup may be appropriate, but is not a decision already made.
-Reproduce the observed condition, retain a regression, and rerun the failing job
-and relevant checks before describing the PR as ready to merge.
-
-The same run had already passed static analysis, clean-build reproducibility,
-Rust probes, `spam-unit` (2,875), all eight fuzz parsers (12,000 inputs each), codec
-checks (1,113) and archive/extraction checks (1,071). That does not make the overall
-host job green. A copy of the fetched failure log is locally available at
-`build/spam-core-ci-failure.log`; build artifacts are ignored and may be absent in
-another checkout, so use the linked CI log as the durable evidence.
+Local validation this session: full `make check` PASS (539 core commands, 2,875
+unit checks, previous analysis/audit/fuzz/codec/extraction suites); targeted
+`run-test-spam-core` PASS (27 checks). Full `make run-tests` PASS (all 20 suites,
+including the expanded core image), final `make repro-check` PASS (two clean
+builds including the modified image), Clippy/ELF audit PASS. Logs are
+`build/pr100-check.log`, `build/pr100-qemu.log` and `build/pr100-repro.log`.
+The local sandbox maps `/home` to uid 65534 and denies socket binds/fakeroot
+fixture ownership; these full checks passed outside it, still confined to BUILD. The diagnostic run used the **old** workflow setup;
+inspect the latest [PR #100 checks](https://github.com/Slopinux/slopinux/pull/100/checks)
+before review/merge or starting #6. Earlier local passes are not evidence of a
+CI pass for a different head. The PR remains draft for the owner's review.
 
 ## What exists
 
@@ -128,7 +124,7 @@ The archive bounds are 128 MiB compressed, 256 MiB unpacked and a 1 MiB index.
 
 ## Next implementation: item #6
 
-After the CI blocker is resolved, implement recursive dependencies, constraints,
+After confirming the CI fix passes, implement recursive dependencies, constraints,
 virtual packages/capabilities, conflicts/cycles, `deps`, `rdeps`, `graph` and
 `autoremove`, using a complete profile-aware graph. Preserve other profiles and
 installation reasons; do not infer reachability from timestamps or flags alone.
@@ -171,7 +167,7 @@ Last **local** implementation validation, 2026-12-06 on `af3cb1a`:
   premature-publication copy was caught. Do not reuse a baseline with a retained
   target object: it skips store creation; the suite now asserts all 14 checkpoints.
 
-These earlier local passes do not resolve the CI failure above. Do not report them
+These earlier local passes predate the CI workspace fix above. Do not report them
 as tests run in a new session. Logs are under `build/` and are not committed.
 Useful targeted commands are `make spam-core-run`, `make spam-unit-run`,
 `make spam-fuzz-run`, `make clippy-spam-library clippy-spam`, and

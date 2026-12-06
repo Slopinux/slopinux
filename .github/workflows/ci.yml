@@ -110,7 +110,6 @@ jobs:
         run: |
           set -euo pipefail
           useradd -m -U slop
-          chown -R slop:slop "$GITHUB_WORKSPACE"
           # SPAM checks the complete state/key directory chain, including ancestors
           # outside the checkout. Keep their numeric ownership visible in CI logs.
           id slop
@@ -120,12 +119,30 @@ jobs:
               [ "$ancestor" != / ] || break
               ancestor=$(dirname "$ancestor")
           done
+          # Build in a repository beneath the test user's home so state and
+          # signing-key ancestors meet the same trust rules as a developer host.
+          # Keep GitHub's shared workspace mount and its ancestors unchanged.
+          cp -a "$GITHUB_WORKSPACE" /home/slop/slopinux
+          chown -R slop:slop /home/slop/slopinux
           if [ -c /dev/kvm ]; then chmod 666 /dev/kvm; echo "KVM available"; fi
 
       - name: Build
+        working-directory: /home/slop/slopinux
         run: runuser -u slop -- env HOME=/home/slop PATH="$PATH" make -j"$(nproc)" all
 
+      - name: Check the test workspace trust boundary
+        working-directory: /home/slop/slopinux
+        run: |
+          set -euo pipefail
+          # This read-only CLI probe must work before the longer suites start.
+          # It reproduced PR #100's unsafe-ancestor failure in the original path.
+          result=$(runuser -u slop -- env HOME=/home/slop PATH="$PATH" \
+              build/bin/spam list --json --root "$PWD/build/ci-state-probe")
+          test "$result" = '[]'
+          test ! -e build/ci-state-probe
+
       - name: make ${{ matrix.target }}
+        working-directory: /home/slop/slopinux
         run: |
           # 120 s per QEMU boot (local default 60 s) while CI runs QEMU under TCG; back to
           # the default once KVM is used, after PR #90 (D-085).
@@ -139,7 +156,7 @@ jobs:
         with:
           name: ${{ matrix.target }}-reports
           path: |
-            build/reports/
-            build/logs/
+            /home/slop/slopinux/build/reports/
+            /home/slop/slopinux/build/logs/
           if-no-files-found: ignore
           retention-days: 14

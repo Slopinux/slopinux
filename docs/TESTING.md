@@ -416,6 +416,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   were reached. A deliberately broken isolated build that published a generation
   before writing its database was rejected by the fault matrix. Production does not read the test fault environment variables.
   The versioned database and argument parsers join `spam-fuzz` (12,000 inputs each).
+  Ancestor regressions retain refusal of group/other-writable paths above private
+  state leaves, including a non-root caller's own sticky directory (D-088).
 - `make run-test-spam-core` boots a QEMU-only PID 1 selftest that creates a test
   home/key/package, drops CLI children to uid/gid 1000, installs a signed package,
   executes an installed original ELF, checks queries, reasons, protection, dry-run,
@@ -424,6 +426,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   a 180-second budget. The CLI, fixture, fault and selftest binaries plus their
   initramfs join the ELF audits, Clippy and two-clean-build comparisons. The host
   never runs the PID 1 selftest or changes account IDs; that happens only in QEMU.
+  The QEMU suite also recreates PR #100's foreign uid-1001, mode-0755 workspace
+  ancestor above a uid-1000 private leaf: state and key reads must be refused,
+  no state may be created, and ordinary installs on a trusted path must succeed.
 
 ## Continuous integration
 
@@ -432,6 +437,10 @@ parallel jobs on every pull request and every push to `main`, on GitHub's x86_64
 Linux runners, in an Arch Linux container pinned to one Arch Linux Archive snapshot
 (the versions in DEPENDENCIES.md). The suites run as an ordinary user (a root job is
 proposed in #93), and `make run-tests` uses `TIMEOUT=120` until CI's QEMU uses KVM.
+The repository is copied beneath `/home/slop/slopinux` before building (D-088),
+so both state and signing keys have trusted directory ancestors. A real-CLI
+empty-state probe checks this before the longer suites; numeric ownership and
+modes of the original workspace ancestors remain in the setup log.
 Each run uploads
 `build/reports/` and `build/logs/` as an artifact named `check-reports` or
 `run-tests-reports`.

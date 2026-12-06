@@ -111,6 +111,26 @@ try:
     linkfirst = package("linkfirst", path="x", target="a/../outside")
     linksecond = package("linksecond", path="a", target=".")
 
+    # A private leaf cannot make a writable ancestor trustworthy (the CI workspace
+    # failure in PR #100). Only root-owned sticky ancestors have an exception.
+    state_parent = scratch / "state-ancestor"
+    state_parent.mkdir(mode=0o700)
+    private = state_parent / "private"
+    private.mkdir(mode=0o700)
+    modes = [0o775, 0o757] + ([0o1777] if os.geteuid() != 0 else [])
+    for mode in modes:
+        state_parent.chmod(mode)
+        try:
+            rejected = run("list", "--root", private / "state",
+                           add_root=False, status=1)
+            assert json.loads(rejected.stderr)["error"] == {
+                "code": "invalid", "message": "unsafe state path ancestor"}
+            assert not (private / "state").exists()
+        finally:
+            state_parent.chmod(0o700)
+    assert value("list", "--root", private / "state", add_root=False) == []
+    assert not (private / "state").exists()
+
     assert value("list") == [] and not state.exists()
     assert value("install", alpha, "--key", key, "--dry-run")["dry_run"]
     assert not state.exists()
