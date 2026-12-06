@@ -128,13 +128,13 @@ pub(super) fn run(c: &mut Checks) {
         graph.reachable(&[0]) == [true, false, true, false],
         "resolver: autoremove reachability keeps only the chosen version",
     );
-    let pinned = vec![
+    let installed_other = vec![
         pkg("app", "1.0.0", &["lib@<2.0.0"]),
         pkg("lib", "2.0.0", &[]),
         pkg("lib", "1.0.0", &[]),
     ];
     c.check(
-        resolver::solve(&pinned, 0, &[1]).ok() == Some(vec![0, 1, 2]),
+        resolver::solve(&installed_other, 0, &[1]).ok() == Some(vec![0, 1, 2]),
         "resolver: an installed non-matching version does not block a matching one",
     );
     let p = vec![
