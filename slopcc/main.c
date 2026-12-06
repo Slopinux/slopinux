@@ -167,7 +167,7 @@ static int run(struct pp *pp, int argc, char **argv)
         } else if (strcmp(a, "-E") == 0 || strcmp(a, "--dump-tree") == 0 ||
                    strcmp(a, "-fsyntax-only") == 0 || strcmp(a, "--dump-types") == 0) {
             int m = a[1] == 'E' ? MODE_PREPROCESS : a[1] == 'f' ? MODE_SYNTAX
-                  : a[7] == 'r' ? MODE_DUMP_TREE : MODE_DUMP_TYPES;
+                  : strcmp(a, "--dump-tree") == 0 ? MODE_DUMP_TREE : MODE_DUMP_TYPES;
 
             if (mode != MODE_NONE && mode != m) {
                 char both[64];
