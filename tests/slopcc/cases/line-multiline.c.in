@@ -1,0 +1,19 @@
+/* __LINE__ in the replacement of an invocation that spans several lines is the line
+   of the macro name; __LINE__ in an argument is its own line (both as GCC 16). */
+#define f(x) x __LINE__
+f(
+1
+)
+#define g(x) x
+g(
+__LINE__
+)
+#define h(x) f(x)
+h(
+a
+)
+#define k f
+k
+(
+b
+)
