@@ -42,30 +42,139 @@ for bin in "$BUILD/bin/slopcrypto-test" "$BUILD/bin/slopcrypto-test-ubsan"; do
     fi
 done
 
-# Constant time (review of #76): in the production objects, the field select has no
-# conditional branch at all, and the scalar multiplication has exactly one (its loop
-# over the 256 scalar bits). A compiler that turned the masked select back into a
-# branch, or a change that branches on a scalar bit, fails here.
-# Stage 8 #13 (D-094) adds: the X25519 ladder has one (its loop over the 255 bits),
-# the computed AES S-box none, and the GHASH multiplication one (its loop over the
-# 128 bits).
+# Constant time (review of #76; Stage 8 #13, D-094): the compiled code of the functions
+# whose branch-freedom is claimed. Each function of the table below must have exactly
+# the number of conditional branches given (the non-zero numbers are loops over public
+# counts, read from the disassembly when the table was written), and every call or jump
+# that leaves it must go to another function of the table, which is checked the same
+# way, or to a function named in its last column. So a static helper the compiler keeps
+# out of line is inspected too, and an unlisted callee, an indirect call or a missing
+# function fails. A "helper" may be absent: then it is inlined and its branches are
+# counted in its callers. What this does not prove: which branch is which (a loop
+# branch replaced by a secret-dependent one keeps the count), memory indexing, and the
+# timing of the instructions themselves (D-094, "Not guaranteed").
+#   object       function              branches  kind    callees allowed besides the table
+branch_table='
+    fe25519.o    fe25519_cmov          0         main    -
+    fe25519.o    fe25519_from_int      0         main    -
+    fe25519.o    fe25519_add           0         main    -
+    fe25519.o    fe25519_sub           0         main    -
+    fe25519.o    fe25519_mul           0         main    -
+    fe25519.o    fe25519_square        0         main    -
+    fe25519.o    carry                 0         helper  -
+    ge25519.o    ge25519_scalarmult    1         main    slop_wipe
+    ge25519.o    ge25519_add           0         main    -
+    ge25519.o    ge25519_double        0         main    -
+    x25519.o     x25519_ladder         1         main    slop_wipe
+    x25519.o     cswap                 0         helper  -
+    aes128.o     slop_aes_sub_bytes64  0         main    -
+    aes128.o     gf256_mul64           0         helper  -
+    aes128.o     xtime64               0         helper  -
+    aes128.o     rotl8x8               0         helper  -
+    aes128.o     slop_aes128_encrypt   2         main    slop_wipe
+    aes128.o     sub_bytes             4         helper  -
+    aes128.o     shift_rows            0         helper  -
+    aes128.o     xtime                 0         helper  -
+    aes128gcm.o  slop_gf128_mul        1         main    -
+    poly1305.o   slop_poly1305_final   1         main    memset,slop_wipe
+    poly1305.o   block                 0         helper  -
+    poly1305.o   carry_all             0         helper  -
+    poly1305.o   store_le32            0         helper  -
+'
+# The ladder's branch is its loop over the 255 bits, scalarmult's the loop over 256,
+# GHASH's the loop over 128; slop_poly1305_final branches only on the public length of
+# the last block. slop_aes128_encrypt's two are the round loop and the column loop of
+# mix_columns (inlined, with xtime); sub_bytes's four are the byte loops of loading and
+# storing its two 64-bit words.
+
+# Lines "F object function branches" and "E object function callee" ("*": indirect)
+# from objdump -dr of one object: a call or jump leaves the function when its target,
+# or the symbol of its relocation, is another function.
+branch_scan='
+function flush() {
+    if (pending != "") { if (pending != cur) print "E", obj, cur, pending; pending = "" }
+}
+/^[0-9a-f]+ <[^>]+>:$/ {
+    flush()
+    if (cur != "") print "F", obj, cur, n + 0
+    cur = $2; sub(/^</, "", cur); sub(/>:$/, "", cur); n = 0; next
+}
+cur == "" { next }
+/^\t+[0-9a-f]+: R_X86_64_/ {
+    if (pending != "") { sym = $3; sub(/[-+]0x[0-9a-f]+$/, "", sym); pending = sym; flush() }
+    next
+}
+/^ +[0-9a-f]+:\t/ {
+    flush()
+    split($0, part, "\t"); split(part[2], word, " "); op = word[1]
+    if (op ~ /^(j|loop)/ && op != "jmp") n++
+    if (op ~ /^(j|loop|call)/) {
+        if (word[2] ~ /^\*/) { print "E", obj, cur, "*"; next }
+        target = $0
+        if (!sub(/.*</, "", target)) { print "E", obj, cur, "*"; next }
+        sub(/>.*/, "", target); sub(/\+0x[0-9a-f]+$/, "", target); pending = target
+    }
+}
+END { flush(); if (cur != "") print "F", obj, cur, n + 0 }
+'
+
+# Reads the table, then the scan lines; prints one line per problem.
+branch_judge='
+FNR == NR { if (NF == 5) { want[$2] = $3; kind[$2] = $4; home[$2] = $1; allow[$2] = "," $5 "," } next }
+$1 == "F" {
+    if (($3 in found) && found[$3] != $2) dup[$3] = 1
+    found[$3] = $2; count[$3] = $4; next
+}
+$1 == "E" { edges[++m] = $3 SUBSEP $4; next }
+END {
+    for (f in want) {
+        if (f in dup) { print f ": defined in more than one checked object"; continue }
+        if (!(f in found)) {
+            if (kind[f] != "helper") print f ": not found in " home[f]
+            continue
+        }
+        if (found[f] != home[f]) print f ": found in " found[f] ", expected in " home[f]
+        else if (count[f] != want[f])
+            print f " has " count[f] " conditional branch(es), expected " want[f]
+    }
+    for (i = 1; i <= m; i++) {
+        split(edges[i], e, SUBSEP)
+        if (!(e[1] in want)) continue
+        if (e[2] == "*") print e[1] ": indirect call or jump"
+        else if (!(e[2] in want) && index(allow[e[1]], "," e[2] ",") == 0)
+            print e[1] " calls " e[2] ", which is neither checked nor allowed"
+    }
+}
+'
+
 obj=$BUILD/obj/slopcrypto/src
-for check in "fe25519.o fe25519_cmov 0" "ge25519.o ge25519_scalarmult 1" \
-             "x25519.o x25519_ladder 1" "aes128.o slop_aes_sub_bytes64 0" \
-             "aes128gcm.o slop_gf128_mul 1"; do
-    set -- $check
-    if [ ! -f "$obj/$1" ]; then
-        fail "missing object $obj/$1"
+scan=$LOGS/slopcrypto-branches-$stamp.txt
+: >"$scan"
+for object in $(printf '%s\n' "$branch_table" | awk 'NF == 5 { print $1 }' | sort -u); do
+    if [ ! -f "$obj/$object" ]; then
+        fail "missing object $obj/$object"
         continue
     fi
-    count=$(objdump -d --no-show-raw-insn "$obj/$1" 2>>"$log" |
-        awk -v f="<$2>:" '$2 == f { inside = 1; next } inside && /^$/ { exit } inside' |
-        grep -E '[[:space:]]j[a-z]+[[:space:]]' | grep -vc '[[:space:]]jmp[[:space:]]')
-    echo "$2: $count conditional branch(es)" >>"$log"
-    if [ "$count" -ne "$3" ]; then
-        fail "$2 has $count conditional branch(es), expected $3"
+    if ! objdump -dr --no-show-raw-insn "$obj/$object" 2>>"$log" >"$scan.dis"; then
+        fail "objdump failed on $object"
+        continue
     fi
+    awk -v obj="$object" "$branch_scan" "$scan.dis" >>"$scan"
 done
+rm -f "$scan.dis"
+printf '%s\n' "$branch_table" | awk 'NF == 5 { print $2 }' | while read -r f; do
+    awk -v f="$f" '$1 == "F" && $3 == f { print f ": " $4 " conditional branch(es)" }' \
+        "$scan"
+done >>"$log"
+problems=$(printf '%s\n' "$branch_table" | awk "$branch_judge" - "$scan" | sort -u)
+if [ -n "$problems" ]; then
+    printf '%s\n' "$problems" | while read -r line; do
+        echo "slopcrypto-test: FAIL: $line" >&2
+        echo "FAIL: $line" >>"$log"
+    done
+    failures=$((failures + $(printf '%s\n' "$problems" | wc -l)))
+fi
+rm -f "$scan"
 
 if [ "$failures" -eq 0 ]; then
     result=PASS
