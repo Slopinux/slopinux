@@ -13,7 +13,8 @@
  * Secret: the private key (seed), its SHA-512 expansion, the clamped scalar, the nonce
  * prefix and nonce, and every intermediate point of a scalar multiplication by them.
  * They are wiped after use. Public: the public key, R, S, the challenge k, messages
- * and the results of verification; they are not wiped.
+ * and the results of verification; they need not be wiped (slop_ed25519_sign still
+ * wipes its local copy of R and S, which is cheap and leaves no copy of the signature).
  */
 
 /* A field element: five limbs of 51 bits, value = sum v[i] * 2^(51 i). Every function

@@ -416,52 +416,6 @@ int supervise_notify_event(struct service *svc)
     }
 }
 
-/*
- * Child side: open the tty behind the console. Linux never makes /dev/console itself
- * a controlling terminal (it is opened as if O_NOCTTY), so open the active console
- * device named in /sys/class/tty/console/active (the last entry is the primary one,
- * e.g. "ttyS0"). Falls back to /dev/console, which works without job-control signals.
- */
-static int open_console_tty(void)
-{
-    char active[128];
-    char path[160];
-    int fd = open("/sys/class/tty/console/active", O_RDONLY | O_CLOEXEC);
-
-    if (fd >= 0) {
-        ssize_t n = read(fd, active, sizeof active - 1);
-        int closed = close(fd);
-
-        if (n > 0 && closed == 0) {
-            size_t end = (size_t)n;
-            size_t start;
-            int valid = 1;
-
-            while (end > 0 && (active[end - 1] == '\n' || active[end - 1] == ' '))
-                end--;
-            start = end;
-            while (start > 0 && active[start - 1] != ' ')
-                start--;
-            for (size_t i = start; i < end; i++) {
-                char c = active[i];
-
-                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                      (c >= '0' && c <= '9')))
-                    valid = 0;
-            }
-            active[end] = '\0';
-            if (valid && end > start &&
-                snprintf(path, sizeof path, "/dev/%s", active + start) > 0) {
-                int tty = open(path, O_RDWR);
-
-                if (tty >= 0)
-                    return tty;
-            }
-        }
-    }
-    return open("/dev/console", O_RDWR);
-}
-
 static void child_fail(struct service *svc, const char *what, int error)
 {
     char message[512];
@@ -525,7 +479,7 @@ static void child_exec_interactive(struct service *svc)
     if (sigemptyset(&empty) != 0 ||
         sigprocmask(SIG_SETMASK, &empty, NULL) != 0)
         child_fail(svc, "sigprocmask", errno);
-    console = open_console_tty();
+    console = slop_open_console_tty();
     if (console < 0)
         child_fail(svc, "open the console", errno);
     if (dup2(console, 0) != 0)
@@ -1061,28 +1015,38 @@ static int requires_service(const struct service *svc, const char *name)
     return 0;
 }
 
+/* Returned up the required-unit recursion when it is deeper than the table can be
+ * without a loop (#59); each unit on the chain is failed, the root logs once. */
+#define START_TOO_DEEP (-2)
+
+static int start_unit_depth(struct service_table *table, int index,
+                            int with_requires, int depth,
+                            supervise_start_fn start);
+
 static int start_requirements(struct service_table *table, struct service *svc,
-                              int depth)
+                              int depth, supervise_start_fn start)
 {
     int i;
 
-    if (depth > SLOP_MAX_SERVICES)
-        return -1;
     for (i = 0; i < svc->requires_count; i++) {
         int index = service_find(table, svc->requires[i]);
+        int ret;
 
         if (index < 0)
             return -1;
         if (supervise_satisfies(&table->services[index]))
             continue;
-        if (supervise_start_unit(table, index, 1) != 0)
-            return -1;
+        ret = start_unit_depth(table, index, 1, depth + 1, start);
+        if (ret != 0)
+            return ret;
     }
     return 0;
 }
 
-int supervise_start_unit(struct service_table *table, int index,
-                         int with_requires)
+/* DEPTH counts the units above this one on the requires chain being started. */
+static int start_unit_depth(struct service_table *table, int index,
+                            int with_requires, int depth,
+                            supervise_start_fn start)
 {
     struct service *svc;
 
@@ -1093,11 +1057,29 @@ int supervise_start_unit(struct service_table *table, int index,
         return -1;
     if (svc->pid > 0 || svc->state == SERVICE_RUNNING)
         return 0;
-    if (with_requires && start_requirements(table, svc, 0) != 0) {
+    /* A chain of distinct units ends at depth SLOP_MAX_SERVICES - 1. Going deeper
+     * means requires loop back, which cycle detection should have marked. Each unit
+     * on the chain fails and takes its active dependents down, as on any failure. */
+    if (depth >= SLOP_MAX_SERVICES) {
         svc->state = SERVICE_FAILED;
-        slop_log("slopinit: %s: a required unit is not available\n", svc->name);
         supervise_fail_dependents(table, svc->name);
-        return -1;
+        return START_TOO_DEEP;
+    }
+    if (with_requires) {
+        int ret = start_requirements(table, svc, depth, start);
+
+        if (ret == START_TOO_DEEP) {
+            svc->state = SERVICE_FAILED;
+            supervise_fail_dependents(table, svc->name);
+            return START_TOO_DEEP;
+        }
+        if (ret != 0) {
+            svc->state = SERVICE_FAILED;
+            slop_log("slopinit: %s: a required unit is not available\n",
+                     svc->name);
+            supervise_fail_dependents(table, svc->name);
+            return -1;
+        }
     }
     if (!supervise_satisfies(svc)) {
         int i;
@@ -1115,7 +1097,27 @@ int supervise_start_unit(struct service_table *table, int index,
         }
     }
     svc->restart_attempts = 0;
-    return supervise_start(table, svc, svc->type != SERVICE_SIMPLE);
+    return start(table, svc, svc->type != SERVICE_SIMPLE);
+}
+
+int supervise_start_unit_with(struct service_table *table, int index,
+                              int with_requires, supervise_start_fn start)
+{
+    int ret = start_unit_depth(table, index, with_requires, 0, start);
+
+    if (ret == START_TOO_DEEP) {
+        slop_log("slopinit: %s: required units nest deeper than %d, a requires "
+                 "loop; not started\n", table->services[index].name,
+                 SLOP_MAX_SERVICES);
+        return -1;
+    }
+    return ret;
+}
+
+int supervise_start_unit(struct service_table *table, int index,
+                         int with_requires)
+{
+    return supervise_start_unit_with(table, index, with_requires, supervise_start);
 }
 
 int supervise_start_enabled(struct service_table *table, const int *order,
@@ -1180,20 +1182,20 @@ static int stop_dependents(struct service_table *table, const char *name,
     return 0;
 }
 
-static int fail_dependents(struct service_table *table, const char *name,
-                           int depth)
+/* SEEN marks the units this cascade has entered, so a requires loop is crossed once
+ * and the recursion is at most table->count deep. */
+static void fail_dependents(struct service_table *table, const char *name,
+                            unsigned char seen[SLOP_MAX_SERVICES])
 {
     int i;
 
-    if (depth > SLOP_MAX_SERVICES)
-        return -1;
     for (i = 0; i < table->count; i++) {
         struct service *svc = &table->services[i];
 
-        if (!requires_service(svc, name))
+        if (seen[i] || !requires_service(svc, name))
             continue;
-        if (fail_dependents(table, svc->name, depth + 1) != 0)
-            return -1;
+        seen[i] = 1;
+        fail_dependents(table, svc->name, seen);
         if (!service_is_active(svc))
             continue;
         slop_log("slopinit: %s: required unit '%s' is down, stopping\n",
@@ -1204,13 +1206,17 @@ static int fail_dependents(struct service_table *table, const char *name,
         svc->manual_stop = 1;
         svc->state = SERVICE_FAILED;
     }
-    return 0;
 }
 
 void supervise_fail_dependents(struct service_table *table, const char *name)
 {
-    if (fail_dependents(table, name, 0) != 0)
-        slop_log("slopinit: %s: dependent failure cascade too deep\n", name);
+    unsigned char seen[SLOP_MAX_SERVICES];
+    int self = service_find(table, name);
+
+    memset(seen, 0, sizeof seen);
+    if (self >= 0)
+        seen[self] = 1;
+    fail_dependents(table, name, seen);
 }
 
 int supervise_stop_unit(struct service_table *table, int index)
