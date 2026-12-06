@@ -503,12 +503,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (the twenty-one above: `run-test`,
+- `make run-tests` — runs every QEMU suite (twenty-two: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
-  `run-test-rust`,
-  `run-test-spam-unit` and the three UBSan images); it fails if any suite fails.
+  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core` and the three UBSan
+  images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -776,6 +776,32 @@ never end up in a runtime image, and the ELF audit enforces that.
   Never execute these extraction probes directly in an arbitrary host directory;
   use the runners, which confine their writes to `build/test/`.
 
+- Stage 8 #5 adds `make spam-core-run` (part of `make check`). It runs the real
+  CLI only under its BUILD scratch directory: local install/update/remove,
+  manifests/ownership, reasons/protection, independent roots, dry-run, executable
+  launch, tampering, malformed state, unsafe keys/locks/paths, nonblocking FIFOs,
+  dirty/user-data preservation, merged symlink attacks, and a real EFBIG write
+  failure. A separate audited `spam-fault` program injects errors and SIGKILL at
+  14 fresh-install and 9 remove/reason checkpoints; after every cut, `check` must
+  accept a complete old/new state and a normal retry must recover safely. The
+  baseline is rebuilt fresh and the suite asserts all store-creation checkpoints
+  were reached. A deliberately broken isolated build that published a generation
+  before writing its database was rejected by the fault matrix. Production does not read the test fault environment variables.
+  The versioned database and argument parsers join `spam-fuzz` (12,000 inputs each).
+  Ancestor regressions retain refusal of group/other-writable paths above private
+  state leaves, including a non-root caller's own sticky directory (D-088).
+- `make run-test-spam-core` boots a QEMU-only PID 1 selftest that creates a test
+  home/key/package, drops CLI children to uid/gid 1000, installs a signed package,
+  executes an installed original ELF, checks queries, reasons, protection, dry-run,
+  tampering and removal, refuses system scope, and asserts no system package state
+  exists. It joins all earlier suites in `make run-tests` (20 suites total) and uses
+  a 180-second budget. The CLI, fixture, fault and selftest binaries plus their
+  initramfs join the ELF audits, Clippy and two-clean-build comparisons. The host
+  never runs the PID 1 selftest or changes account IDs; that happens only in QEMU.
+  The QEMU suite also recreates PR #100's foreign uid-1001, mode-0755 workspace
+  ancestor above a uid-1000 private leaf: state and key reads must be refused,
+  no state may be created, and ordinary installs on a trusted path must succeed.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
@@ -801,7 +827,13 @@ log lists the accelerator and every margin. A manual run can choose TCG instead,
 is how x86_64 TCG times are measured for the deadline rule (sets D and F above came
 from such runs): `gh workflow run ci.yml --ref BRANCH -f qemu_accel=tcg` (pushes and
 pull requests always use KVM; the input changes only the `make run-tests` job).
-Each job uploads `build/reports/` and `build/logs/` as its artifact.
+Each job first copies the repository to a directory below its test user's home,
+`/home/slop/slopinux` or `/root/slopinux`, owned by that user (D-088), and builds and
+tests there, so SPAM's state and signing keys have trusted directory ancestors (the
+runner's `/__w` workspace belongs to another uid). A real-CLI empty-state probe checks
+this before the longer suites; numeric ownership and modes of the original workspace
+ancestors and of the copy's ancestors remain in the setup log. Each job uploads that
+copy's `build/reports/` and `build/logs/` as its artifact.
 
 - A green run is evidence for the commit it ran on, like a local run, and STATUS.md may
   cite it by its run URL. Read the reports for SKIP lines before claiming a test ran;

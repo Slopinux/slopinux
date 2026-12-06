@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Core CLI/transaction tests. All writes are under BUILD/test/spam-core.
+Fault and SIGKILL checkpoints run only in the separately audited test binary.
+"""
+import fcntl
+import hashlib
+import json
+import os
+import resource
+import signal
+from pathlib import Path
+import shutil
+import subprocess
+import time
+
+root = Path(__file__).resolve().parents[2]
+build = Path(os.environ.get("BUILD", root / "build")).resolve()
+cli = build / "bin/spam"
+fault = build / "bin/spam-fault"
+fixture = build / "bin/spam-core-fixture"
+scratch = build / "test/spam-core"
+if scratch.exists():
+    shutil.rmtree(scratch)
+scratch.mkdir(parents=True, mode=0o700)
+state = scratch / "state"
+home = scratch / "home"
+home.mkdir(mode=0o700)
+env = dict(os.environ, HOME=str(home))
+reports = build / "reports"
+reports.mkdir(parents=True, exist_ok=True)
+stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + f"-{os.getpid()}"
+report = reports / f"spam-core-{stamp}.txt"
+checks = 0
+matrix = []
+
+
+def invoke(args, *, executable=cli, status=0, environment=env, add_root=True, setup=None):
+    global checks
+    command = [str(executable), *map(str, args)]
+    if add_root:
+        command += ["--root", str(state)]
+    result = subprocess.run(command, cwd=scratch, env=environment,
+                            capture_output=True, timeout=30, preexec_fn=setup)
+    checks += 1
+    assert result.returncode == status, (command, result.returncode, result.stdout, result.stderr)
+    return result
+
+
+def run(*args, **kwargs):
+    return invoke([*args, "--json"], **kwargs)
+
+
+def value(*args, **kwargs):
+    return json.loads(run(*args, **kwargs).stdout)
+
+
+def package(name, version="1.0.0", path=None, target="", dependency="", architecture="x86_64", mode="755"):
+    global checks
+    path = path or f"bin/{name}"
+    result = subprocess.run([fixture, "build", name, version, path, target,
+                             dependency, architecture, mode], input=payload, capture_output=True, timeout=10)
+    checks += 1
+    assert result.returncode == 0, result.stderr
+    dest = scratch / f"{name}-{version}-{checks}.slpkg"
+    dest.write_bytes(result.stdout)
+    return dest
+
+
+def install(archive, **kwargs):
+    return value("install", archive, "--key", key, **kwargs)
+
+
+def snapshot(path):
+    if not path.exists():
+        return None
+    entries = []
+    for p in sorted(path.rglob("*")):
+        rel = str(p.relative_to(path))
+        if p.is_symlink():
+            entries.append((rel, "link", os.readlink(p)))
+        elif p.is_dir():
+            entries.append((rel, "dir", p.stat().st_mode & 0o7777))
+        else:
+            entries.append((rel, "file", p.stat().st_mode & 0o7777, hashlib.sha256(p.read_bytes()).hexdigest()))
+    return entries
+
+
+def names():
+    return {p["name"] for p in value("list")}
+
+
+def restore():
+    if state.exists():
+        shutil.rmtree(state)
+    shutil.copytree(backup, state, symlinks=True)
+
+
+try:
+    payload = (build / "bin/slophello").read_bytes()
+    result = subprocess.run([fixture, "key"], capture_output=True, timeout=10)
+    assert result.returncode == 0 and len(result.stdout) == 32
+    key = scratch / "key.pub"
+    key.write_bytes(result.stdout)
+    alpha = package("alpha")
+    beta = package("beta")
+    collision = package("other", path="bin/alpha")
+    upgrade = package("alpha", "2.0.0")
+    dependency = package("needs", dependency="missing")
+    wrongarch = package("wrongarch", architecture="aarch64")
+    unreadable = package("unreadable", mode="000")
+    linkfirst = package("linkfirst", path="x", target="a/../outside")
+    linksecond = package("linksecond", path="a", target=".")
+
+    # A private leaf cannot make a writable ancestor trustworthy (the CI workspace
+    # failure in PR #100). Only root-owned sticky ancestors have an exception.
+    state_parent = scratch / "state-ancestor"
+    state_parent.mkdir(mode=0o700)
+    private = state_parent / "private"
+    private.mkdir(mode=0o700)
+    modes = [0o775, 0o757] + ([0o1777] if os.geteuid() != 0 else [])
+    for mode in modes:
+        state_parent.chmod(mode)
+        try:
+            rejected = run("list", "--root", private / "state",
+                           add_root=False, status=1)
+            assert json.loads(rejected.stderr)["error"] == {
+                "code": "invalid", "message": "unsafe state path ancestor"}
+            assert not (private / "state").exists()
+        finally:
+            state_parent.chmod(0o700)
+    assert value("list", "--root", private / "state", add_root=False) == []
+    assert not (private / "state").exists()
+
+    assert value("list") == [] and not state.exists()
+    assert value("install", alpha, "--key", key, "--dry-run")["dry_run"]
+    assert not state.exists()
+    assert value("check")["ok"] and not state.exists()
+    before = snapshot(scratch)
+    assert install(alpha, add_root=False)["changed"]  # Default user root is under test HOME.
+    assert (home / ".local/share/spam/current/tree/bin/alpha").exists()
+    # The explicit root remains independent of the default root.
+    assert not state.exists()
+    assert install(alpha, add_root=True)["changed"]
+    assert names() == {"alpha"}
+    assert value("info", "alpha")["reason"] == "explicit"
+    assert value("owns", "bin/alpha") == ["alpha"]
+    assert value("owns", state / "current/tree/bin/alpha") == ["alpha"]
+    assert str(state / "current/tree/bin/alpha") in value("files", "alpha")
+    assert value("verify", "alpha")["ok"] and value("check")["ok"]
+    result = subprocess.run([state / "current/tree/bin/alpha"], capture_output=True, timeout=10)
+    assert result.returncode == 0 and b"Slopinux" in result.stdout
+    old = os.readlink(state / "current")
+    assert not install(alpha)["changed"] and os.readlink(state / "current") == old
+    before = snapshot(state)
+    assert install(beta, environment=env)["changed"]
+    assert names() == {"alpha", "beta"}
+    for command in ["mark-dependency", "protect", "unprotect", "mark-explicit"]:
+        value(command, "alpha")
+    value("mark-dependency", "alpha")
+    value("protect", "alpha")
+    info = value("info", "alpha")
+    assert info["reason"] == "dependency" and info["protected"]
+    assert {p["name"] for p in value("list", "--dependencies")} == {"alpha"}
+    value("unprotect", "alpha")
+    assert value("info", "alpha")["reason"] == "dependency"
+    install(alpha)
+    assert value("info", "alpha")["reason"] == "explicit"
+    before = snapshot(state)
+    for args in [("install", upgrade, "--key", key), ("remove", "alpha"), ("protect", "alpha")]:
+        assert value(*args, "--dry-run")["dry_run"]
+        assert snapshot(state) == before
+    for archive in [collision, dependency, wrongarch, unreadable]:
+        run("install", archive, "--key", key, status=1)
+        assert snapshot(state) == before
+    install(linkfirst)
+    merged_before = snapshot(state)
+    run("install", linksecond, "--key", key, status=1)
+    assert snapshot(state) == merged_before
+    value("remove", "linkfirst")
+    install(upgrade)
+    assert value("info", "alpha")["version"] == "2.0.0"
+    assert value("check")["ok"]
+    value("remove", "beta")
+    assert names() == {"alpha"} and not (state / "current/tree/bin/beta").exists()
+    # Original data and old generations remain available; remove publishes a new tree.
+    assert len(list((state / "generations").iterdir())) > 1
+    value("remove", "alpha")
+    assert value("list") == [] and value("check")["ok"]
+    install(alpha)
+    shutil.rmtree(state)
+    install(alpha)
+    backup = scratch / "baseline"
+    shutil.copytree(state, backup, symlinks=True)
+
+    # Modified payloads, unexpected files and changed active links block mutations.
+    db = json.loads((state / "current/database.json").read_text())
+    stored = state / "store" / db["packages"][0]["archive"] / "root/bin/alpha"
+    stored.write_bytes(b"user modification")
+    run("verify", "alpha", status=1)
+    run("remove", "alpha", status=1)
+    assert stored.read_bytes() == b"user modification"
+    restore()
+    extra = state / "current/tree/bin/user-data"
+    extra.write_bytes(b"preserve me")
+    run("check", status=1)
+    run("remove", "alpha", status=1)
+    assert extra.read_bytes() == b"preserve me" and names() == {"alpha"}
+    restore()
+    link = state / "current/tree/bin/alpha"
+    link.unlink(); link.symlink_to(scratch / "outside")
+    run("verify", "alpha", status=1)
+    run("install", beta, "--key", key, status=1)
+    assert os.readlink(link) == str(scratch / "outside")
+    restore()
+    with (state / ".lock").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert json.loads(run("list", status=1).stderr)["error"]["code"] == "busy"
+    before = snapshot(state)
+    bad = scratch / "tampered.slpkg"
+    bad.write_bytes(alpha.read_bytes()[:-1] + bytes([alpha.read_bytes()[-1] ^ 1]))
+    run("install", bad, "--key", key, status=1)
+    assert snapshot(state) == before
+    fifo = scratch / "fifo"
+    os.mkfifo(fifo)
+    run("install", fifo, "--key", key, status=1)
+    run("install", alpha, "--key", fifo, status=1)
+    assert snapshot(state) == before
+    unsafe_parent = scratch / "unsafe-keys"
+    unsafe_parent.mkdir(mode=0o777)
+    unsafe_parent.chmod(0o777)
+    swapped_key = unsafe_parent / "key.pub"
+    swapped_key.write_bytes(key.read_bytes())
+    swapped_key.chmod(0o600)
+    run("install", beta, "--key", swapped_key, status=1)
+    assert snapshot(state) == before
+    public_link = scratch / "key-link"; public_link.symlink_to(key)
+    run("install", beta, "--key", public_link, status=1)
+    key.chmod(0o666)
+    run("install", beta, "--key", key, status=1)
+    key.chmod(0o600)
+    corrupt = state / "current/database.json"
+    corrupt.write_bytes(b"{corrupt")
+    run("list", status=1); run("install", beta, "--key", key, status=1)
+    assert corrupt.read_bytes() == b"{corrupt"
+    restore()
+    # A user-created source or lock symlink must never redirect writes.
+    outside = scratch / "outside"; outside.write_bytes(b"unchanged")
+    (state / ".lock").unlink(); (state / ".lock").symlink_to(outside)
+    run("install", beta, "--key", key, status=1)
+    assert outside.read_bytes() == b"unchanged"
+    restore()
+    for args in [[], ["unknown"], ["install", alpha], ["remove"], ["list", "extra"],
+                 ["list", "--bogus"], ["list", "--key", key], ["list", "--dry-run"],
+                 ["list", "--profile", "other"], ["check", "--system"]]:
+        result = run(*args, status=2)
+        assert json.loads(result.stderr)["error"]["code"] == "usage"
+    invoke(["--help"], add_root=False)
+    invoke(["--version"], add_root=False)
+    run("files", "missing", status=1)
+    run("owns", "missing", status=1)
+    run("verify", "missing", status=1)
+
+    # A real write syscall failure, not just a callback error, must not publish.
+    def no_file_writes():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    current_before = os.readlink(state / "current")
+    run("install", beta, "--key", key, status=1, setup=no_file_writes)
+    assert os.readlink(state / "current") == current_before and value("check")["ok"]
+    install(beta)
+    assert value("check")["ok"]
+    restore()
+
+    # Determine checkpoints from a successful test-binary run, then inject failure
+    # AND SIGKILL at each one. Every surviving current points to one complete state.
+    for label, args in [("install", ["install", beta, "--key", key]),
+                        ("remove", ["remove", "alpha"]),
+                        ("reason", ["mark-dependency", "alpha"])]:
+        restore()
+        calibration = run(*args, executable=fault)
+        steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
+        assert steps
+        if label == "install":
+            assert len(steps) == 14 and all(any(name in line for line in steps) for name in
+                ["store-created", "store-extracted", "archive-written", "store-published"])
+        print(f"spam-core: testing {label}, {len(steps)} checkpoints", flush=True)
+        for number in range(1, len(steps) + 1):
+            for killed in [False, True]:
+                restore()
+                injected = dict(env, SPAM_TEST_STEP=str(number), SPAM_TEST_KILL="1" if killed else "0")
+                run(*args, executable=fault, status=-9 if killed else 1, environment=injected)
+                assert value("check")["ok"], (label, number, killed)
+                current = names()
+                allowed = [{"alpha"}, {"alpha", "beta"}] if label == "install" else ([{"alpha"}, set()] if label == "remove" else [{"alpha"}])
+                assert current in allowed, (label, number, current)
+                if "alpha" in current:
+                    assert value("verify", "alpha")["ok"]
+                # A normal retry must recover a stale pending pointer/object safely.
+                if label == "install":
+                    install(beta)
+                    assert names() == {"alpha", "beta"}
+                elif label == "remove":
+                    if "alpha" in current:
+                        value("remove", "alpha")
+                    assert names() == set()
+                else:
+                    value("mark-dependency", "alpha")
+                    assert value("info", "alpha")["reason"] == "dependency"
+                assert value("check")["ok"]
+        matrix.append(f"{label}: {len(steps)} checkpoints, error and SIGKILL at each")
+    report.write_text(f"test: spam-core\nresult: PASS\nchecks: {checks}\n" + "\n".join(matrix) + "\n")
+    print(f"spam-core: PASS ({checks} commands; {'; '.join(matrix)}); report: {report}")
+except Exception as error:
+    report.write_text(f"test: spam-core\nresult: FAIL\nchecks: {checks}\nerror: {error}\n" + "\n".join(matrix) + "\n")
+    raise

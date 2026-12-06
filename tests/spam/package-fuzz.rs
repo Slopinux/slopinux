@@ -11,8 +11,7 @@ use spam::{
     json::{self, Json},
     package,
 };
-#[path = "package-fixture.rs"]
-mod fixture;
+use super::package_fixture as fixture;
 fn sign(bytes: &mut Vec<u8>) {
     bytes.truncate(bytes.len() - 64);
     let mut message = b"Slopinux .slpkg v1\0".to_vec();

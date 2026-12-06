@@ -16,10 +16,14 @@ decision that the owners accepted. Change the specification only on the owners' 
 
 ## Implementation notes
 
-**State:** work items #1–#4 are done: Rust integration, crypto, metadata parsers,
-and the native `.slpkg` v1 reader/writer, gzip/DEFLATE and verified extraction
-(D-096). Host checks, reproducibility and all nineteen QEMU suites pass. There is
-no `spam` command yet; that starts with work item #5 (see `docs/STATUS.md`).
+**State:** work items #1–#5 are done: Rust/crypto foundations, parsers, signed
+`.slpkg` packages, and the local `spam` CLI with atomic generations, installation
+reasons, ownership and verification (D-097). Full host checks, reproducibility and
+all 20 QEMU suites passed before `main` was merged in; with `main`'s unclean
+power-off and account-recovery suites the merged tree has 22, which CI verifies.
+Dependency resolution/autoremove is next (#6); the core supports only the default
+user profile and packages without runtime dependencies.
+See `docs/STATUS.md` for evidence and remaining limits.
 
 ### Fixed by decisions
 
@@ -81,6 +85,123 @@ Items 13 and 14 are the last of the stage. The compiler is original Slopinux cod
 (D-064), so the dependency rule (AGENTS.md §3) stays as it is; its scope (language
 subset, assembler, linker) is agreed with the owners before item 14 starts.
 
+
+### Local CLI and atomic database (Stage 8 #5, D-097)
+
+Implemented on `codex/spam-core`, stacked on package-format PR #98 while that PR
+is unmerged. Full host validation, reproducibility and all 20 QEMU suites pass. Current
+evidence belongs in STATUS.md. The core command is `build/bin/spam`, freestanding and audited.
+
+Examples (use a key obtained through a trusted channel):
+
+```sh
+spam install ./example.slpkg --key ./publisher.pub
+spam list --json
+spam info example
+spam files example
+spam owns bin/example
+spam verify example
+spam check
+spam mark-dependency example
+spam mark-explicit example
+spam protect example
+spam unprotect example
+spam remove example --dry-run
+spam remove example
+```
+
+Local install requires `--key FILE`: raw 32-byte Ed25519 public key or 64 lowercase
+hex digits, optionally followed by LF. The key must be a single-link regular file,
+owned by root or the caller, without group/other write permission. Its directory
+chain must also be protected against other users and is walked without following
+symlinks (root-owned sticky ancestors are allowed). Parent components in key paths
+are refused; `./key.pub` works. No key is implicitly trusted or downloaded, and
+no signing secret is generated/stored by the installer. Repository keyrings,
+revocation and rotation are future work item #9.
+
+The default state is `$HOME/.local/share/spam`; `--root /absolute/private/state`
+selects another independent state directory. Normal commands support `--user`,
+`--profile default`, `--json`, `--verbose`, and `--yes` (commands are noninteractive).
+`--dry-run` previews mutations without creating state or publishing a generation.
+Other profiles/system scope are not implemented yet; they are refused explicitly.
+State paths must be absolute UTF-8 without `.`/`..` components. State/managed
+folders must belong to the caller and have no group/other permission bits.
+Ancestors must belong to root or the caller and not allow group/other writes,
+except root-owned sticky directories. The owner is responsible for same-uid
+concurrent changes. `HOME` is required unless an explicit root is supplied.
+
+The initial layout is:
+
+```text
+STATE/
+├── .lock
+├── current -> generations/g-<32 hex digits>
+├── store/<archive SHA-256>/
+│   ├── package.slpkg
+│   └── root/                     extracted package contents
+└── generations/g-<32 hex digits>/
+    ├── database.json
+    └── tree/                     merged directories and file/symlink entries
+```
+
+Run installed programs through `STATE/current/tree/bin/PROGRAM` (or its packaged
+relative location). Install/remove print the active tree root. Stable ~/.local/bin
+integration and named/system profiles arrive with #8; core does not alter them.
+Regular active file links refer to the matching package-store path. Directories
+can be shared only when their permissions agree; other file conflicts are refused.
+Package symlinks keep their original relative targets, and the complete merged
+link graph is checked before activation. Installing another local version of the
+same package atomically replaces its active version; old contents remain stored.
+Multiple selectable versions and aliases are #7.
+
+Every database generation contains version 1 JSON with its ID, sorted package
+records (`name`, `version`, `archive`, accepted public `key`, `reason`, `protected`,
+`files`) and complete manifests. File records have `path`, `kind`, decimal `mode`,
+`size`, lowercase `sha256` and `target`. Base reason is `explicit` or `dependency`;
+protection is independent and survives mark/replacement operations. Explicitly
+installing an already installed dependency promotes it to explicit. Protection
+prevents future automatic removal; explicit `remove` is permitted. Runtime
+dependencies are refused until #6 implements resolution/autoremove. Build and
+optional metadata is retained. Bounds: 8 MiB database, 256 packages and 4,096
+manifest entries across active packages, plus the archive bounds below.
+
+Under a nonblocking lock, prepare and sync store objects, the complete new database
+and the active tree. `current.next` is synced and atomically renamed over `current`;
+that pointer rename is the commit point. Sync its parent after renaming. Queries
+read a complete old or new database/tree; writers do not edit the active generation.
+A failure after the rename has an explicit `commit-uncertain` result: inspect
+`spam check` before retrying. Retry validates the actual pointer, removes a checked
+stale pending pointer under the lock and can adopt a fully prepared store object.
+Incomplete staging directories and historical data are retained and never activated.
+Rollback/history/cleanup UI is #12, not part of this core command set.
+
+`verify NAME` checks the original archive signature, database manifest, stored
+bytes/types/modes/links and that package's active paths. `check` additionally
+validates the complete active tree, including missing and unmanaged entries.
+Every mutation first requires a clean state; modified/unmanaged user files cause
+refusal, never automatic deletion, overwriting or hiding. Remove deactivates files
+without deleting old store data/generations. By owner decision, user-profile regular
+files must be owner-readable and directories owner-readable/searchable, so later
+checks do not need to change permissions or gain privilege. Other archive modes
+remain valid at the format layer but are refused for initial user-profile install.
+
+`owns` accepts a relative package path or an absolute path beneath the selected
+active tree; it reports every owner of a shared directory. `files` returns active
+absolute paths. `list --explicit` and `list --dependencies` filter base reasons.
+JSON output uses deterministic JSON; mutation results include `ok`, `changed`,
+`dry_run`, `would_change`, `generation`, and `path`. Errors go to stderr (JSON when
+requested, with `error.code` and `error.message`). Exit status is 0 for success,
+1 for operational/verification failures (including commit uncertainty), 2 for usage
+errors/unavailable commands or options. Input filenames/arguments must be UTF-8;
+archives, keys and state files are bounded and nonblocking, so a FIFO cannot hang.
+
+Testing: `make spam-core-run` exercises the real CLI in its private directory under
+`build/test/`; `make run-test-spam-core` boots a separate integration image and runs
+the CLI as uid/gid 1000. Test-only fixture/signing keys and the fault CLI are never
+trusted or selected by production. Host test helpers must be run through their
+runners; never use the default user root when testing installation on the host.
+
+Current continuation notes and PR/CI status are in [SPAM-HANDOFF.md](SPAM-HANDOFF.md).
 
 ### Development workflow
 
