@@ -171,6 +171,9 @@ test VM under TCG): `make -j4 all` and Clippy for the `spam` library, `spam`,
 exactly 10 checkpoints each, install 15); `run-test-spam-core` PASS, 64 checks,
 no panic. `spam-fuzz` was not rerun. Open questions A, B, C and E await the owner;
 D, F, G and H were confirmed as implemented on 2026-12-06 (D-090). Next #8.
+**PR #106 CI (read 2026-12-06 with `gh pr checks 106`):** the original head `95ddef3` passed
+both jobs (run 47669804966). The current head `41fe185` (run 47671844813) was still
+running when read: `make check` and `make run-tests` both pending; not waited for.
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
@@ -376,7 +379,7 @@ panic. The test-only `stage6-journal-record` writer is audited and in `repro-che
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 | 2026-12-06 | Stage 8 #8: user and system scopes, named profiles, `~/.local/bin` integration (branch `stage8-8-profiles`, based on PR #106) |
 
 ## Components
 
