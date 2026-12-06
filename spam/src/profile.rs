@@ -122,8 +122,24 @@ pub fn remove(target: &Target, name: &str, yes: bool, dry: bool, hook: Hook) -> 
         return Err(Error::Invalid("the default profile cannot be removed"));
     }
     let named = with(target, name);
+    let policy = named.policy();
+    // Take the scope lock BEFORE looking at the profile and decide everything
+    // under it (exists, database, audit, package count): a profile that looked
+    // empty must not be retired after another process installed into it.
+    let root = store::open_root(&named.state, policy, false, named.public)?
+        .ok_or_else(|| store::no_profile(name))?;
+    let lock = match store::lock(&root, false) {
+        Err(Error::Io(ffi::ENOENT)) => return Err(store::no_profile(name)),
+        other => other?,
+    };
+    hook("locked")?;
     let access = if dry { Access::Read } else { Access::Write };
-    let store = Store::open(&named, access)?;
+    // Both stay alive (holding the lock) until the commit.
+    let (store, _lock) = match store::presence(&root, name)? {
+        Presence::Absent => return Err(store::no_profile(name)),
+        Presence::Inactive => (None, Some(lock)),
+        Presence::Active => (Some(Store::locked(&named, root.dir(".")?, lock, access)?), None),
+    };
     let packages = match &store {
         Some(s) => {
             s.audit()?;
@@ -140,21 +156,8 @@ pub fn remove(target: &Target, name: &str, yes: bool, dry: bool, hook: Hook) -> 
     if dry {
         return Ok(packages);
     }
-    // Keep the lock held by the open store; take it only for an inactive profile.
-    let (root, _lock) = match &store {
-        Some(s) => (s.root_dir()?, None),
-        None => {
-            let root = store::open_root(&named.state, named.policy(), false, named.public)?
-                .ok_or_else(|| store::no_profile(name))?;
-            let lock = store::lock(&root, true)?;
-            (root, Some(lock))
-        }
-    };
-    if store::presence(&root, name)? == Presence::Absent {
-        return Err(store::no_profile(name));
-    }
-    let profiles = root.managed_dir("profiles", false, named.policy())?;
-    hook("locked")?;
+    hook("checked")?;
+    let profiles = root.managed_dir("profiles", false, policy)?;
     let retired = format!(".removed-{}-{}", name, &fs::random_name("")?);
     hook("before-commit")?;
     commit(&profiles, name, &retired, hook)?;

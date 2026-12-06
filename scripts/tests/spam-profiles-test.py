@@ -12,6 +12,66 @@ import shutil
 import subprocess
 
 
+def held(c, args, label, environment=None):
+    """Start the fault CLI with `args` and hold it at the first checkpoint `label`.
+    Returns the process; release it with release()."""
+    command = [str(c["fault"]), *map(str, args)]
+    proc = subprocess.Popen(command, cwd=c["scratch"], env=dict(environment or c["env"], SPAM_TEST_HOLD=label),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    seen = []
+    while True:
+        line = proc.stderr.readline()
+        assert line, (command, seen, proc.wait(timeout=30))
+        seen.append(line)
+        if line.strip() == f"fault-hold: {label}".encode():
+            return proc
+
+
+def release(proc):
+    out, err = proc.communicate(b"x", timeout=30)
+    return proc.returncode, out, err
+
+
+def concurrent_profile_remove(c):
+    """PR #110 review (ZBager, P2): `profile remove` of a profile that looks empty
+    must not retire it after another process installed into it. The remover is
+    held right after its emptiness check; a second spam installs into the
+    profile; then the remover resumes without --yes. Either the install is
+    refused while the remover holds the scope lock, or the remover refuses: a
+    profile with packages is never retired without --yes."""
+    invoke, package, key = c["invoke"], c["package"], c["key"]
+    state = c["scratch"] / "profiles-race"
+
+    def at(*args, status=0):
+        return invoke([*args, "--json", "--root", state], status=status, add_root=False)
+    at("profile", "create", "race")
+    remover = held(c, ["profile", "remove", "race", "--json", "--root", state], "checked")
+    try:
+        installed = invoke(["install", package("racer"), "--key", key, "--profile", "race", "--json",
+                            "--root", state], status=None, add_root=False)
+    finally:
+        status, out, err = release(remover)
+    retired = [p for p in (state / "profiles").iterdir() if p.name.startswith(".removed-race-")]
+    populated = [p for p in retired if (p / "current").is_symlink()]
+    assert not populated, ("a profile with packages was retired without --yes",
+                           installed.returncode, installed.stderr, status, err)
+    assert installed.returncode == 1 and json.loads(installed.stderr)["error"]["code"] == "busy", installed
+    assert status == 0 and len(retired) == 1, (status, err)
+    # And the other order: the installer holds the lock, the remover is busy.
+    at("profile", "create", "race")
+    installer = held(c, ["install", package("racer"), "--key", key, "--profile", "race", "--json",
+                         "--root", state], "locked")
+    try:
+        r = at("profile", "remove", "race", status=1)
+        assert json.loads(r.stderr)["error"]["code"] == "busy", r.stderr
+    finally:
+        status, out, err = release(installer)
+    assert status == 0, err
+    r = at("profile", "remove", "race", status=1)
+    assert json.loads(r.stderr)["error"]["code"] == "confirm", r.stderr
+    at("profile", "remove", "race", "--yes")
+
+
 def test(c):
     run, invoke, package = c["run"], c["invoke"], c["package"]
     key, env, fault, scratch = c["key"], c["env"], c["fault"], c["scratch"]
@@ -280,6 +340,7 @@ def test(c):
     val("profile", "create", "work")  # a removed name can be created again, empty
     assert val("list", profile="work") == [] and names() == {("xyz", "1.2.3"), ("xyz", "2.0.0")}
     val("profile", "remove", "work")  # empty and never activated
+    concurrent_profile_remove(c)
 
     # --- Fault matrices: error and self-SIGKILL at every checkpoint.
     def matrix(label, args, observe, allowed, retry, steps, state_root, environment):
@@ -355,7 +416,7 @@ def test(c):
         if old:
             fat("profile", "remove", "work", "--yes")
     matrix("profile remove", ["profile", "remove", "work", "--yes", "--root", froot],
-           profiles_state, [("default", "work"), ("default",)], remove_profile_retry, 4, froot, fenv)
+           profiles_state, [("default", "work"), ("default",)], remove_profile_retry, 5, froot, fenv)
 
     def home_state():
         # --- ~/.local/bin integration (HOME-based default user state).

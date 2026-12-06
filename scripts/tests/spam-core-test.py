@@ -53,7 +53,7 @@ def invoke(args, *, executable=cli, status=0, environment=env, add_root=True, se
     result = subprocess.run(command, cwd=scratch, env=environment,
                             capture_output=True, timeout=30, preexec_fn=setup)
     checks += 1
-    assert result.returncode == status, (command, result.returncode, result.stdout, result.stderr)
+    assert status is None or result.returncode == status, (command, result.returncode, result.stdout, result.stderr)
     return result
 
 

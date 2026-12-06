@@ -195,6 +195,15 @@ impl Store {
             _ => {}
         }
         let lock = lock(&root, write)?;
+        Self::locked(target, root, lock, access).map(Some)
+    }
+    /// Open a profile under a scope lock the caller already holds (`lock` is
+    /// kept by the store). Everything is read after the lock was taken.
+    pub fn locked(target: &Target, root: Fd, lock: Fd, access: Access) -> Result<Self> {
+        let create = access == Access::Create;
+        let write = access != Access::Read;
+        let policy = target.policy();
+        let named = target.profile != scope::DEFAULT;
         let missing = |what: &'static str| {
             move |e: Error| {
                 if create {
@@ -235,7 +244,7 @@ impl Store {
             store.home.sync()?;
             store.root.sync()?;
         }
-        Ok(Some(store))
+        Ok(store)
     }
     fn policy(&self) -> Policy {
         self.target.policy()
