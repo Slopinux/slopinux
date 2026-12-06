@@ -3638,7 +3638,7 @@ one and mark the old one `Superseded by D-NNN`.
   (running as root)` and `check: PASS`.
 
 
-## D-088 — Internet access in the default development boot
+## D-098 — Internet access in the default development boot
 
 - **Date:** 2026-12-06
 - **Problem:** the owner wants `make run` to have internet access and ping
@@ -3662,7 +3662,7 @@ one and mark the old one `Superseded by D-NNN`.
   TCP test. Session results and environment limitations are in STATUS.md.
 
 
-## D-089 — Rust 1.96.0 is a minimum, with matching Clippy (amends D-065)
+## D-099 — Rust 1.96.0 is a minimum, with matching Clippy (amends D-065)
 
 - **Date:** 2026-12-06
 - **Problem:** the exact Rust 1.96.0 requirement rejects newer stable compilers,

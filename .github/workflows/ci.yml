@@ -103,7 +103,7 @@ jobs:
           persist-credentials: false
 
       # CI pins the minimum supported Rust version from the Makefile's RUST_VERSION.
-      # This exercises the lower bound accepted by make check-env (D-089).
+      # This exercises the lower bound accepted by make check-env (D-099).
       - name: Read the minimum Rust version
         run: |
           set -euo pipefail

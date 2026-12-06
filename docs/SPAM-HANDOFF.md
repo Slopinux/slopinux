@@ -45,7 +45,7 @@ owners before it starts).
 
 ## 3. How to work on it
 
-**Toolchain.** stable rustc **1.96.0 or newer**, with matching Clippy (D-089).
+**Toolchain.** stable rustc **1.96.0 or newer**, with matching Clippy (D-099).
 `make check-env` verifies the minimum version and the selected toolchain's rlibs.
 CI uses 1.96.0 to test the minimum. No Cargo, no crates.
 

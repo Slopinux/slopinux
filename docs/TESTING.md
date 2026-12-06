@@ -832,4 +832,4 @@ with scratch Rust/Clippy executables and rlib files. It checks acceptance of sta
 Rust 1.96.0 and newer, numeric version ordering (including 1.100.0), rejection of
 older, malformed and prerelease versions, and rejection of mismatched Clippy.
 The real compiler, its rlibs and the resulting binaries still pass the ordinary
-build, Clippy, dependency audit and reproducibility checks (D-089).
+build, Clippy, dependency audit and reproducibility checks (D-099).

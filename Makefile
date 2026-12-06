@@ -52,7 +52,7 @@ UBSAN_FLAGS := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
 # #![no_std], only the prebuilt core, alloc and compiler_builtins are linked, and GNU ld
 # is called directly so that no compiler driver adds CRT objects or libraries.
 # Overflow checks stay on in every build: an overflow is a bug and ends the process.
-# check-env requires this stable release or newer (RUST_VERSION, D-089).
+# check-env requires this stable release or newer (RUST_VERSION, D-099).
 RUST_VERSION := 1.96.0
 RUST_TARGET  := x86_64-unknown-linux-gnu
 RUST_SYSROOT := $(shell $(RUSTC) --print sysroot 2>/dev/null)

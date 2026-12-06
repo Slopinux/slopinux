@@ -414,7 +414,7 @@ then logs in as root and returns the boot-1 record with `sloplog -u stage6boot` 
 service record with `sloplog -u userdemo`. Both boots power off cleanly with no kernel
 panic. The test-only `stage6-journal-record` writer is audited and in `repro-check`.
 
-**Default development networking (2026-12-06, D-088):** `make run` and
+**Default development networking (2026-12-06, D-098):** `make run` and
 `make run-slopsh` now boot `run-initramfs.cpio` with slopnet, the selected kernel's
 virtio modules, and a static IPv4 address, gateway and DNS proxy on QEMU user NAT.
 The network is applied before the interactive shell. No host configuration or
@@ -444,7 +444,7 @@ host has Rust 1.99.1; no version check was weakened and no toolchain installed
 failed local socket/netlink/group-permission tests; those passed in the
 unrestricted run. Results built with 1.99.1 do not certify the pinned toolchain.
 
-**Rust minimum version (2026-12-06, D-089):** at the owner's request,
+**Rust minimum version (2026-12-06, D-099):** at the owner's request,
 `RUST_VERSION=1.96.0` is now the minimum stable compiler release rather than an
 exact pin. `check-env` compares versions numerically, checks Clippy against the
 selected compiler's release series, and retains the target rlib checks. CI still
@@ -457,6 +457,15 @@ change on 1.96.1. `make -j4 check` PASS with Rust 1.99.1 outside the tool sandbo
 reproducibility builds. This resolves the version-only aggregate failure recorded
 in the development networking entry above. No runtime or QEMU path changed in this
 follow-up, so QEMU suites were not rerun here.
+
+**Networking PR presentation (2026-12-06):** a fresh `make run` recording
+resolved `www.kernel.org`, received 5/5 ICMP echo replies from `146.75.117.55`,
+and powered off cleanly with `slopctl poweroff`. The original timed serial output
+is `docs/media/slopinux-kernel-org.cast`; its real-time 22.17 s H.264 presentation
+is `docs/media/slopinux-kernel-org.mp4` (1440×900, 12 fps, 338,187 bytes), with a
+preview PNG. The preview was visually inspected and ffprobe verified the video.
+No runtime code changed for this recording. Before publication the two unpublished
+decisions were renumbered D-098/D-099 because remote main has allocated D-088/D-089.
 
 ## In progress
 
@@ -1152,4 +1161,4 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    overlap D-087's.
 6. Stage 9 follow-ups: confirm `make check` and `make run-tests` on a native x86_64
    host (D-070); port `scripts/dev-container/` to `main` so the emulated setup is
-   reproducible. `make run` now has networking (D-088).
+   reproducible. `make run` now has networking (D-098).

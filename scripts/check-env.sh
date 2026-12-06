@@ -83,7 +83,7 @@ check_static_file() {
 }
 
 check_rust() {
-    # D-089: a stable rustc at least RUST_VERSION, its matching Clippy, and prebuilt core,
+    # D-099: a stable rustc at least RUST_VERSION, its matching Clippy, and prebuilt core,
     # alloc and compiler_builtins (the only Rust libraries a Slopinux binary may link).
     if ! command -v "$RUSTC" >/dev/null 2>&1; then
         printf '  %-22s MISSING (Rust %s; rustup toolchain install %s --component clippy)\n' \
@@ -104,7 +104,7 @@ check_rust() {
         }
         exit 0
     }'; then
-        printf '  %-22s WRONG VERSION: %s (need stable rustc >= %s, D-089)\n' \
+        printf '  %-22s WRONG VERSION: %s (need stable rustc >= %s, D-099)\n' \
             "$RUSTC" "$version" "$RUST_VERSION" >&2
         missing="$missing rustc->=$RUST_VERSION"
         return 1
