@@ -520,14 +520,14 @@ def test_write_resolv():
     a scratch file through `slopnet-parser-test write-resolv` (issue #86)."""
     text = b"# Written by slopnet\nnameserver 192.0.2.1\nnameserver 2001:db8::1\n"
 
-    def write(path, *addrs, umask=0o022, setup=None):
+    def write(path, *addrs, umask=0o022, setup=None, cwd=None):
         def child():
             os.umask(umask)
             if setup is not None:
                 setup()
         result = subprocess.run([str(PARSER_TEST), "write-resolv", str(path), *addrs],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
-                                preexec_fn=child)
+                                preexec_fn=child, cwd=cwd)
         return result.returncode, result.stderr.decode(errors="replace")
 
     def mode(path):
@@ -543,6 +543,12 @@ def test_write_resolv():
             check(f"resolv.conf is written with mode 0644 under umask {umask:03o}",
                   code == 0 and target.read_bytes() == text and mode(target) == 0o644 and
                   not temp.exists(), f"{code} {err!r} {os.listdir(tmp)}")
+        # A name without a slash is in the current directory, which is synced (D-086).
+        target.unlink()
+        code, err = write("resolv.conf", "192.0.2.1", "2001:db8::1", cwd=tmp)
+        check("a name without a directory is written in the current directory",
+              code == 0 and target.read_bytes() == text and not temp.exists(),
+              f"{code} {err!r} {os.listdir(tmp)}")
         # A file left by an interrupted run, or planted, is replaced and never followed.
         target.write_bytes(b"nameserver 198.51.100.9\n")
         temp.write_bytes(b"stale " * 200)
@@ -599,6 +605,37 @@ def test_write_resolv():
         check("more text than the writer's buffer holds is refused and changes nothing",
               code == 1 and "Invalid argument" in err and not temp.exists() and
               target.read_bytes() == text, f"{code} {err!r}")
+
+        # The directory sync after the rename (D-086). The fsync itself cannot be
+        # observed, but its failure can: in a directory the writer may create and
+        # rename in (write and search) but not open for reading, only that last step
+        # fails. The error is reported although the new file is already in place and
+        # the temporary name is gone. Root, or a process that may read any directory,
+        # opens it anyway, so the case runs only if this process cannot.
+        locked = Path(tmp) / "locked"
+        locked.mkdir()
+        (locked / "resolv.conf").write_bytes(b"nameserver 198.51.100.9\n")
+        locked.chmod(0o300)
+        try:
+            try:
+                os.close(os.open(locked, os.O_RDONLY | os.O_DIRECTORY))
+                readable = True
+            except PermissionError:
+                readable = False
+            if readable:
+                log_lines.append(f"{NAME}: SKIP: a failed directory sync (this process "
+                                 "can read a mode 0300 directory)")
+                print(log_lines[-1])
+            else:
+                code, err = write(locked / "resolv.conf", "192.0.2.1", "2001:db8::1")
+                locked.chmod(0o700)
+                check("a failed directory sync is reported, with the new file in place",
+                      code == 1 and "Permission denied" in err and
+                      (locked / "resolv.conf").read_bytes() == text and
+                      not (locked / "resolv.conf.slopnet").exists(),
+                      f"{code} {err!r} {os.listdir(locked)}")
+        finally:
+            locked.chmod(0o700)
 
 
 def test_unprivileged():

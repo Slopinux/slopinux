@@ -1,11 +1,12 @@
 #!/bin/slopsh
 # slopsh-version: 1
 # The resolver's file-owner rule as an ordinary user (issue #85, D-084). slopnet-selftest
-# (root) has pointed /etc/resolv.conf at /tmp/stub-resolv.conf, a mode 0644 file owned
-# by the account slopfail (uid 1001), the way root points it at a resolver service's
-# file on other distributions. The `stubcheck` unit runs this as sloptest (uid 1000),
-# to whom that owner is neither root nor itself. Results go to /tmp/stubcheck.log,
-# then /tmp/stubcheck.done is created.
+# (root) has pointed /etc/resolv.conf at /run/stub/resolve/stub-resolv.conf, a mode
+# 0644 file owned by the account slopfail (uid 1001) in a mode 0755 directory of that
+# account, the way root points it at systemd-resolved's file on other distributions
+# (D-086, issue #95). The `stubcheck` unit runs this as sloptest (uid 1000), to whom
+# that owner is neither root nor itself. Results go to /tmp/stubcheck.log, then
+# /tmp/stubcheck.done is created.
 
 log=/tmp/stubcheck.log
 failures=0
@@ -38,6 +39,13 @@ if slopbox stat /etc/resolv.conf >/tmp/stubcheck.out 2>/tmp/stubcheck.err && \
 else
     fail "/etc/resolv.conf leads to a mode 0644 file owned by uid 1001"
 fi
+# The layout the system-file rule relies on: sloptest cannot put a file of its own
+# where root's symlink leads.
+if touch /run/stub/resolve/planted >/tmp/stubcheck.out 2>/tmp/stubcheck.err; then
+    fail "sloptest cannot create a file in the stub's directory"
+else
+    pass "sloptest cannot create a file in the stub's directory"
+fi
 # The system's file: any owner (it is where root put it).
 if slopnet lookup -p "$dnsport" a.test >/tmp/stubcheck.out 2>/tmp/stubcheck.err && \
         grep -F -q 'a.test inet 192.0.2.1' /tmp/stubcheck.out; then
@@ -46,7 +54,7 @@ else
     fail "sloptest resolves through a system resolv.conf owned by another account"
 fi
 # The same file named by the caller: only root or the caller may own it.
-if slopnet lookup -c /tmp/stub-resolv.conf -p "$dnsport" a.test \
+if slopnet lookup -c /run/stub/resolve/stub-resolv.conf -p "$dnsport" a.test \
         >/tmp/stubcheck.out 2>/tmp/stubcheck.err; then
     fail "sloptest is refused a named resolv.conf owned by another account"
 elif grep -F -q 'Permission denied' /tmp/stubcheck.err; then

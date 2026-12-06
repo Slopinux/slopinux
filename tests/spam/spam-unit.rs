@@ -21,7 +21,7 @@ use core::cmp::Ordering;
 use sloplibc::{errln, ffi, outln};
 use spam::json::{self, Json};
 use spam::toml::{self, Value};
-use spam::version::{ReqError, Version, VersionError, VersionReq};
+use spam::version::{ReqError, SemverFault, Version, VersionError, VersionReq};
 
 sloplibc::entry!(spam_unit);
 
@@ -427,6 +427,7 @@ fn version_cases(c: &mut Checks) {
     }
     c.check(v("1.0.0+build.1").precedence(&v("1.0.0+build.2")) == Ordering::Equal, "version: build metadata ignored");
     c.check(v("1.0.0+a") < v("1.0.0+b"), "version: different spellings ordered by text");
+    c.check(v("2.0.0~rc2") < v("2.0.0-rc.1"), "version: SemVer pre-release text above generic text (#82)");
     c.check(v("1.0.0+a") != v("1.0.0"), "version: equality is by text");
     c.check(v("1.01").precedence(&v("1.1")) == Ordering::Equal, "version: generic leading zeros");
     c.check(v("1.2.3").is_semver() && !v("1.2").is_semver() && !v("01.2.3").is_semver(), "version: SemVer detection");
@@ -447,10 +448,20 @@ fn version_cases(c: &mut Checks) {
         ("1.", VersionError::EmptySegment),
         ("1.0-", VersionError::EmptySegment),
         // Starts like SemVer but is not: never reread as a generic post-release.
-        ("1.0.0-rc_1", VersionError::BadSemver),
-        ("1.0.0-01", VersionError::BadSemver),
-        ("1.02.3-rc", VersionError::BadSemver),
-        ("1.0.0+b_1", VersionError::BadSemver),
+        ("1.0.0-rc_1", VersionError::BadSemver(SemverFault::BadIdentifier)),
+        ("1.0.0-01", VersionError::BadSemver(SemverFault::PreLeadingZero)),
+        ("1.02.3-rc", VersionError::BadSemver(SemverFault::CoreLeadingZero)),
+        ("1.0.0+b_1", VersionError::BadSemver(SemverFault::BadIdentifier)),
+        // A zero-padded calendar version with a suffix (#80), and a leading zero in
+        // each of the three numbers.
+        ("2024.01.15-1", VersionError::BadSemver(SemverFault::CoreLeadingZero)),
+        ("01.2.3-1", VersionError::BadSemver(SemverFault::CoreLeadingZero)),
+        ("1.02.3-1", VersionError::BadSemver(SemverFault::CoreLeadingZero)),
+        ("1.2.03-1", VersionError::BadSemver(SemverFault::CoreLeadingZero)),
+        ("1.2.03+b", VersionError::BadSemver(SemverFault::CoreLeadingZero)),
+        ("1.0.0-rc.01", VersionError::BadSemver(SemverFault::PreLeadingZero)),
+        ("18446744073709551616.0.0-1", VersionError::BadSemver(SemverFault::TooLarge)),
+        ("1.0.0-18446744073709551616", VersionError::BadSemver(SemverFault::TooLarge)),
         ("1.0.0-rc..1", VersionError::EmptySegment),
     ];
     for (text, error) in bad {
@@ -459,6 +470,41 @@ fn version_cases(c: &mut Checks) {
     }
     let long: String = core::iter::repeat_n('1', 129).collect();
     c.check(Version::parse(&long).err() == Some(VersionError::TooLong), "version: too long");
+
+    // Text that starts like SemVer but is not SemVer: the message names the cause,
+    // the leftmost one if there are several (#80).
+    const CORE_ZERO: &str =
+        "leading zero in a semantic version number (for 2024.01.15-1 write 2024.1.15-1, or use a fourth part: 2024.01.15.1)";
+    const PRE_ZERO: &str = "leading zero in a numeric pre-release identifier (1.0.0-1, not 1.0.0-01)";
+    const TOO_LARGE: &str = "number in a semantic version does not fit in 64 bits";
+    const BAD_ID: &str =
+        "looks like a semantic version but is not one (pre-release and build identifiers are letters, digits and '-')";
+    let messages: &[(&str, &str)] = &[
+        ("2024.01.15-1", CORE_ZERO),
+        ("01.2.3-1", CORE_ZERO),
+        ("1.02.3-rc", CORE_ZERO),
+        ("1.2.03+b", CORE_ZERO),
+        ("1.02.3-rc_1", CORE_ZERO),
+        ("1.0.0-01", PRE_ZERO),
+        ("1.0.0-rc.01", PRE_ZERO),
+        ("1.0.0-01_a", BAD_ID),
+        ("1.0.0-rc_1", BAD_ID),
+        ("1.0.0+b_1", BAD_ID),
+        ("1.0.0-rc~1", BAD_ID),
+        ("18446744073709551616.0.0-1", TOO_LARGE),
+        ("1.0.0-18446744073709551616", TOO_LARGE),
+    ];
+    for (text, message) in messages {
+        let got = Version::parse(text).err().map(|e| format!("{}", e));
+        c.check(got.as_deref() == Some(*message), &format!("version: {:?} message: got {:?}", text, got));
+    }
+    let got = VersionReq::parse("=2024.01.15-1").err().map(|e| format!("{}", e));
+    c.check(got.as_deref() == Some(CORE_ZERO), &format!("req: \"=2024.01.15-1\" message: got {:?}", got));
+    // Still accepted: the generic spelling, a fourth part, and leading zeros in build
+    // metadata (SemVer allows them there).
+    for text in ["2024.01.15", "2024.01.15.1", "2024.1.15-1", "1.0.0+01"] {
+        c.check(Version::parse(text).is_ok(), &format!("version: {:?} accepted", text));
+    }
 }
 
 fn req(text: &str) -> Option<VersionReq> {
@@ -499,6 +545,11 @@ fn req_cases(c: &mut Checks) {
         (">=9.6p1", &["9.6p1", "9.6p2", "9.7"], &["9.6"]),
         ("2024", &["2024.1", "2024.10.2"], &["2023.12", "2025.1"]),
         ("1.2", &["1.2.3.4"], &["1.3.0.0"]),
+        // A pre-release constraint works in the style of the package's versions; across
+        // styles the single order decides, where SemVer pre-release text ranks above
+        // generic text, so 2.0.0~rc2 < 2.0.0-rc.1 (#82, D-067).
+        (">=2.0.0-rc.1", &["2.0.0-rc.2", "2.0.0"], &["2.0.0~rc2"]),
+        (">=2.0.0~rc1", &["2.0.0~rc2", "2.0.0-rc.1", "2.0.0"], &["2.0.0~beta1"]),
     ];
     for (text, yes, no) in cases {
         let Some(r) = req(text) else {
@@ -519,8 +570,9 @@ fn req_cases(c: &mut Checks) {
         (">=", ReqError::BadVersion(VersionError::Empty)),
         ("> 1.2 x", ReqError::BadVersion(VersionError::BadCharacter(' '))),
         ("^9.6p1", ReqError::NeedsSemver),
-        ("^1.0.0-rc_1", ReqError::BadVersion(VersionError::BadSemver)),
-        ("=1.0.0-01", ReqError::BadVersion(VersionError::BadSemver)),
+        ("^1.0.0-rc_1", ReqError::BadVersion(VersionError::BadSemver(SemverFault::BadIdentifier))),
+        ("=1.0.0-01", ReqError::BadVersion(VersionError::BadSemver(SemverFault::PreLeadingZero))),
+        ("=2024.01.15-1", ReqError::BadVersion(VersionError::BadSemver(SemverFault::CoreLeadingZero))),
         ("~2024.1.1.1", ReqError::NeedsSemver),
         ("!1", ReqError::BadVersion(VersionError::BadCharacter('!'))),
         ("1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1", ReqError::TooManyComparators),

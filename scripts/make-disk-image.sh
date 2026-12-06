@@ -12,6 +12,12 @@
 # The device node and ownership are created inside fakeroot, so the build needs no
 # root; mke2fs copies that metadata into the image. UUID, hash seed and mtimes are
 # fixed, so two builds are byte-identical (D-046).
+#
+# The tree image is a real root and gets the ext4 journal, so an unclean power-off is
+# repaired by the kernel's journal replay at mount (Slopinux has no fsck), and
+# errors=remount-ro as its default error behaviour. The probe image powers off cleanly
+# after a sync and keeps no journal (D-080). The journal superblock takes the fixed
+# filesystem UUID and E2FSPROGS_FAKE_TIME, so the journaled image stays reproducible.
 set -eu
 
 # A direct invocation must produce the same image as the Makefile target.
@@ -81,7 +87,11 @@ else
     fi
 fi
 
-for tool in mke2fs fakeroot truncate; do
+tools="mke2fs fakeroot truncate"
+if [ "$mode" = tree ]; then
+    tools="$tools debugfs"
+fi
+for tool in $tools; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "make-disk-image: missing tool: $tool" >&2
         exit 2
@@ -109,6 +119,12 @@ fi
 # Fixed mtimes and modes; ownership is applied inside fakeroot below.
 find "$rootfs" -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
 
+if [ "$mode" = probe ]; then
+    fs_options="-O ^has_journal"
+else
+    fs_options="-O has_journal -e remount-ro"
+fi
+
 rm -f "$image"
 truncate -s "$image_size" "$image"
 
@@ -119,6 +135,7 @@ E2FSPROGS_FAKE_TIME="${SOURCE_DATE_EPOCH}" fakeroot sh -c '
     set -eu
     rootfs=$1
     image=$2
+    fs_options=$3
     mkdir -p "$rootfs/dev"
     if [ ! -e "$rootfs/dev/console" ]; then
         mknod "$rootfs/dev/console" c 5 1
@@ -134,10 +151,32 @@ E2FSPROGS_FAKE_TIME="${SOURCE_DATE_EPOCH}" fakeroot sh -c '
     if [ -e "$rootfs/bin/passwd" ]; then
         chmod 4755 "$rootfs/bin/passwd"
     fi
-    mke2fs -q -F -t ext4 -b 4096 -I 256 -O ^has_journal \
+    # shellcheck disable=SC2086
+    mke2fs -q -F -t ext4 -b 4096 -I 256 $fs_options \
         -U 11111111-2222-3333-4444-555555555555 \
         -E root_owner=0:0,hash_seed=11111111-2222-3333-4444-555555555555 \
         -d "$rootfs" "$image"
-' sh "$rootfs" "$image"
+' sh "$rootfs" "$image" "$fs_options"
+
+# A privileged reader refuses an /etc/shadow that is not root-owned or grants its
+# group or others any access, which would lock every login (D-076). Check what the
+# image really holds, not what the tree was meant to hold.
+if [ "$mode" = tree ] && [ -e "$rootfs/etc/shadow" ]; then
+    shadow_stat=$(debugfs -R "stat /etc/shadow" "$image" 2>/dev/null) || shadow_stat=""
+    shadow_mode=$(printf '%s\n' "$shadow_stat" |
+        sed -n 's/.*Type: regular .*Mode: *\([0-7]*\).*/\1/p' | head -n 1)
+    shadow_owner=$(printf '%s\n' "$shadow_stat" |
+        sed -n 's/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\1:\2/p' | head -n 1)
+    case "$shadow_mode" in
+        ""|*[!0-7]*) shadow_ok=no ;;
+        *) if [ $((0$shadow_mode & 077)) -eq 0 ]; then shadow_ok=yes; else shadow_ok=no; fi
+           ;;
+    esac
+    if [ "$shadow_ok" != yes ] || [ "$shadow_owner" != "0:0" ]; then
+        echo "make-disk-image: /etc/shadow in $image has mode '${shadow_mode:-?}' and owner '${shadow_owner:-?}'; it must be root:root with no group or other access (D-076)" >&2
+        rm -f "$image"
+        exit 1
+    fi
+fi
 
 echo "make-disk-image: built $image (ext4, virtio, Stage 6, $mode mode)"

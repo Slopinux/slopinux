@@ -50,7 +50,9 @@ EOF
 
 # 1. Explicit root, as used by the self-test hook.
 bad_source "$TMP/bad.c"
-if ANALYZE_ROOTS="$TMP" BUILD="$BUILD" CC="$CC" CFLAGS="$CFLAGS" \
+# Its own BUILD: `make analyze` may run at the same time under make -j and writes the
+# same $BUILD/test/analyze/stdlib-debug.o and libc-test-debug.o (#68).
+if ANALYZE_ROOTS="$TMP" BUILD="$BUILD/test/analyze-root" CC="$CC" CFLAGS="$CFLAGS" \
         scripts/analyze.sh >"$log" 2>&1; then
     fail "analyze accepted a scratch source with a NULL dereference"
 else
