@@ -31,12 +31,14 @@
 #define FD_CLOEXEC 1
 #define AT_FDCWD (-100)
 #define AT_SYMLINK_NOFOLLOW 0x100
+#define AT_REMOVEDIR 0x200
 
 /*
  * Open `path`. A third argument (mode_t) is read only when `flags` contains O_CREAT.
  * Returns a file descriptor, or -1 with errno set.
  */
 int open(const char *path, int flags, ...);
+int openat(int dirfd, const char *path, int flags, ...);
 
 /* fcntl(2); the third argument is an int for every command Slopinux uses. */
 int fcntl(int fd, int cmd, ...);
