@@ -189,7 +189,7 @@ struct pp {
     size_t nincdirs;
     size_t capincdirs;
 
-    struct lexer *files;   /* include stack, PP_MAX_INCLUDE_DEPTH + 2 entries */
+    struct lexer *files;   /* include stack, PP_MAX_INCLUDE_DEPTH entries */
     unsigned depth;
     unsigned includes;
     struct srcfile *cache;
@@ -257,7 +257,7 @@ int pp_skipping(const struct pp *pp);
 /* ppexpr.c: evaluates an expanded #if line; 1 true, 0 false (also after an error). */
 int pp_eval_if(struct pp *pp, struct tok *line, const struct tok *where);
 
-/* Public interface (pp.c via directive.c). */
+/* Public interface (directive.c). */
 int pp_init(struct pp *pp, size_t memory_limit, FILE *diag);
 int pp_add_include_dir(struct pp *pp, const char *dir);
 int pp_push_file(struct pp *pp, const char *path);

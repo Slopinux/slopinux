@@ -772,7 +772,7 @@ int pp_init(struct pp *pp, size_t memory_limit, FILE *diag)
     pp->eof.kind = TK_EOF;
     pp->eof.text = "";
     pp->main.source = 1;
-    pp->files = pp_alloc(pp, (PP_MAX_INCLUDE_DEPTH + 1) * sizeof *pp->files);
+    pp->files = pp_alloc(pp, PP_MAX_INCLUDE_DEPTH * sizeof *pp->files);
     pp->conds = pp_alloc(pp, PP_MAX_IF_DEPTH * sizeof *pp->conds);
     if (pp->files == NULL || pp->conds == NULL)
         return -1;
