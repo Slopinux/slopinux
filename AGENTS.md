@@ -177,6 +177,7 @@ only when a topic outgrows its section, and link it from here.
 | `docs/SLOPSH.md` | Slopsh language reference and per-phase implementation reports |
 | `docs/SLOPNET.md` | slopnet commands, output formats, configuration files and limits |
 | `docs/SPAM.md` | SPAM package manager: the owners' specification and the implementation notes |
+| `docs/SLOPCC.md` | slopcc C compiler: owner decisions, plan and sub-items, design, supported language, tests, handoff |
 | `docs/SPAM-HANDOFF.md` | Temporary: handoff for the next SPAM session (state, workflow, next steps, open items); folded into SPAM.md/STATUS.md and deleted once out of date |
 
 These files were derived from an original project brief that is no longer kept in the

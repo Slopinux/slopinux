@@ -438,7 +438,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | planned |
 | 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | planned |
 | 13 | HTTPS: original TLS 1.3 client with certificate validation | planned |
-| 14 | An original Slopinux compiler, so packages build from source on Slopinux (D-064) | planned |
+| 14 | An original Slopinux compiler, `slopcc`, so packages build from source on Slopinux (D-064, D-095, [SLOPCC.md](SLOPCC.md)); sub-items 14a–14m below | in progress (14a: lexer and preprocessor) |
 
 Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
 
@@ -483,11 +483,68 @@ Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):
     vectors of each primitive it uses, connects to a test server on the host with a
     test certificate authority, and rejects a wrong host name, an expired or
     untrusted certificate and a downgrade.
-12. The compiler is original Slopinux code (D-064). Its measurable criteria (language
-    subset, assembler and linker, what it must compile) are written with the owners
-    before work item 14 starts.
+12. The compiler is original Slopinux code (D-064). Its measurable criteria are
+    written with the owners before work item 14 starts. **Draft of 2026-12-06 from the
+    owner's decisions of that day (D-095); proposed, awaiting the owner's
+    confirmation** (the open questions are in the 14a pull request and STATUS.md):
+    1. *Originality and build.* `slopcc` (preprocessor, compiler, assembler, static
+       linker) is original C17 code in `slopcc/` without GCC extensions; built by the
+       Makefile like every C component it passes the ELF audit, `make analyze` and
+       `repro-check`. Every parser of external input in it (preprocessor, C parser,
+       assembler, linker/archive reader) has a generated-input test of at least
+       10,000 cases in `make check` with no crash, UBSan trap or timeout, and
+       malformed input gives a `FILE:LINE` diagnostic and a non-zero exit.
+    2. *Preprocessor.* `slopcc -E` output is token-identical to `gcc -E` (same
+       include paths and definitions) for every C source of sloplibc, slopbox, slopsh
+       and slopcc (`make slopcc-diff`); any file that cannot match is listed with its
+       reason in SLOPCC.md and accepted by the owners. Every directive and every
+       macro rule of C17 6.10, including the standard's examples, has a case with
+       exact expected output (`make slopcc-test`).
+    3. *Language and ABI.* Every C source of sloplibc, slopbox, slopsh and slopcc is
+       accepted; struct layouts equal GCC's; a run-test corpus and an ABI matrix
+       (every argument class, variadic calls, structures by value) give the same
+       results as GCC in calls in both directions.
+    4. *Building Slopinux.* sloplibc, slopbox and slopsh built with slopcc alone (no
+       GCC, `as` or `ld` in the build) pass `libc-test` (normal and debug-allocator
+       builds), `slopbox-test` and `slopsh-test` on the host, and the QEMU suites
+       that boot these binaries. The UBSan trap builds are not required (they need
+       GCC's sanitizer).
+    5. *Self-hosting.* slopcc built by GCC (stage 1) builds slopcc (stage 2), which
+       builds slopcc (stage 3); stages 2 and 3 are byte-identical and stage 2 passes
+       every slopcc test.
+    6. *Basic optimisation.* With optimisation on, slopcc performs at least constant
+       folding and propagation, dead-code elimination and register allocation, each
+       with tests showing the transformation; and the slopcc-built slopcc (stage 2)
+       preprocesses and compiles the sloplibc sources at least twice as fast, with at
+       least 25% less code, than the same compiler built with optimisation off.
+       (The definition and the thresholds are the owner's open question 1.)
+    7. *Delivery.* A `slopcc` SPAM package (compiler, headers, sloplibc archive) is
+       built by `spam build`; a test recipe that declares it as a build dependency
+       builds a C program in QEMU and the program runs. slopcc is not in the base
+       image.
 13. `make check` and `make run-tests` pass, including every earlier suite, and the
     evidence is recorded in STATUS.md.
+
+### Work item 14 — slopcc sub-items (proposed, awaiting the owner's confirmation)
+
+One pull request each, in this order; [SLOPCC.md](SLOPCC.md) §2 gives each one's
+acceptance test in full.
+
+| # | Sub-item | Acceptance test (summary) | State |
+|---|---|---|---|
+| 14a | Criteria and plan; component; lexer and preprocessor | `slopcc-test`, `slopcc-diff` (token-identical to `gcc -E`), `slopcc-fuzz` (12,000 inputs) | in review (PR of 2026-12-06) |
+| 14b | Parser and syntax tree | all sources parse; exact syntax-tree dumps; ≥ 10,000 generated inputs | planned |
+| 14c | Semantic analysis, types, struct layout | `-fsyntax-only` on all sources; layouts equal GCC's; constraint cases | planned |
+| 14d | Code generation, integer and pointer code | run-test corpus equal to GCC builds; calls both ways | planned |
+| 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | planned |
+| 14f | Variadics, structs by value, rest of the ABI, supported GCC constructs | ABI matrix against GCC | planned |
+| 14g | Assembler (ELF64 objects), sloplibc's `.S` files | same sections, symbols, relocations as GNU `as`; ≥ 10,000 inputs | planned |
+| 14h | Static linker and archiver | ELF audit passes; programs run; ≥ 10,000 inputs | planned |
+| 14i | sloplibc built by slopcc | libc-test passes (host, QEMU) | planned |
+| 14j | slopbox and slopsh built by slopcc | `slopbox-test`, `slopsh-test`, their QEMU suites | planned |
+| 14k | Basic optimisation | criterion 12.6 | planned |
+| 14l | Self-hosting | stage 2 = stage 3 byte for byte | planned |
+| 14m | SPAM package | `spam build` recipe with slopcc as build dependency, in QEMU (needs item 11) | planned |
 
 ## Stage 9 — Networking
 
