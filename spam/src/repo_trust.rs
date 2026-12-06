@@ -251,7 +251,10 @@ impl TrustedState {
         }
         self.root = new;
         if let Some(current) = self.current.take() {
-            self.current = check_current(&self.root.doc, current.timestamp.bytes, current.snapshot.bytes, current.targets.bytes, self).ok();
+            let root = &self.root.doc;
+            self.current = check_current(root, current.timestamp.bytes, current.snapshot.bytes, current.targets.bytes, self)
+                .and_then(|c| c.check_signatures(root).map(|()| c))
+                .ok();
         }
     }
 
@@ -313,9 +316,6 @@ impl TrustedState {
         let root_bytes = text(members, "root", Role::Root)?.as_bytes().to_vec();
         let envelope = Envelope::parse(&root_bytes, Role::Root)?;
         let doc = Root::parse(&envelope.document)?;
-        if !envelope.meets(Role::Root, &doc.root) {
-            return Err(Error::State);
-        }
         let floors = exact(members.get("floors").ok_or(Error::State)?, &["timestamp", "snapshot", "targets"], Role::Root)?;
         let floor = |name: &str| -> Result<Floor, Error> {
             let f = exact(floors.get(name).ok_or(Error::State)?, &["version", "issued"], Role::Root)?;
@@ -350,38 +350,65 @@ impl TrustedState {
             }
             None => return Err(Error::State),
         }
+        // Signatures last: every cheaper structural check has passed by now.
+        if !envelope.meets(Role::Root, &state.root.doc.root) {
+            return Err(Error::State);
+        }
+        if let Some(current) = &state.current {
+            current.check_signatures(&state.root.doc)?;
+        }
         Ok(state)
     }
 }
 
-/// Re-verifies a set of current files under `root` and against the floors of `state`.
+/// Checks a set of current files' structure, bindings and floors against `root` and
+/// `state`; the caller then checks their signatures (`Current::check_signatures`).
 fn check_current(root: &Root, timestamp: Vec<u8>, snapshot: Vec<u8>, targets: Vec<u8>, state: &TrustedState) -> Result<Current, Error> {
-    let name = &root.header.repository;
-    let timestamp: Verified<Timestamp> = verify(timestamp, &root.timestamp, name)?;
-    let snapshot_ref = timestamp.doc.snapshot;
-    if !snapshot_ref.matches(&snapshot) {
-        return Err(Error::Binding(Role::Snapshot));
-    }
-    let snapshot: Verified<Snapshot> = verify(snapshot, &root.snapshot, name)?;
-    let targets_ref = snapshot.doc.targets;
-    if !targets_ref.matches(&targets) {
-        return Err(Error::Binding(Role::Targets));
-    }
-    let targets: Verified<Targets> = verify(targets, &root.targets, name)?;
+    let current = Current {
+        timestamp: unverified(timestamp, &root.header.repository)?,
+        snapshot: unverified(snapshot, &root.header.repository)?,
+        targets: unverified(targets, &root.header.repository)?,
+    };
+    let snapshot_ref = current.timestamp.doc.snapshot;
+    let targets_ref = current.snapshot.doc.targets;
     let consistent = |doc: &Header, floor: Floor| doc.version == floor.version && doc.issued <= floor.issued;
-    if snapshot.doc.header.version != snapshot_ref.version
-        || targets.doc.header.version != targets_ref.version
-        || !consistent(&timestamp.doc.header, state.timestamp)
-        || !consistent(&snapshot.doc.header, state.snapshot)
-        || !consistent(&targets.doc.header, state.targets)
+    if !snapshot_ref.matches(&current.snapshot.bytes)
+        || !targets_ref.matches(&current.targets.bytes)
+        || current.snapshot.doc.header.version != snapshot_ref.version
+        || current.targets.doc.header.version != targets_ref.version
+        || !consistent(&current.timestamp.doc.header, state.timestamp)
+        || !consistent(&current.snapshot.doc.header, state.snapshot)
+        || !consistent(&current.targets.doc.header, state.targets)
     {
         return Err(Error::State);
     }
-    Ok(Current {
-        timestamp,
-        snapshot,
-        targets,
-    })
+    Ok(current)
+}
+
+/// Parses a stored file without checking its signatures yet.
+fn unverified<T: Document>(bytes: Vec<u8>, repository: &str) -> Result<Verified<T>, Error> {
+    let envelope = Envelope::parse(&bytes, T::ROLE)?;
+    let doc = T::parse(&envelope.document)?;
+    if doc.header().repository != repository {
+        return Err(Error::Repository(T::ROLE));
+    }
+    Ok(Verified { bytes, doc })
+}
+
+impl Current {
+    fn check_signatures(&self, root: &Root) -> Result<(), Error> {
+        let ok = |bytes: &[u8], role: Role| Envelope::parse(bytes, role).map(|e| e.meets(role, root.keys(role)));
+        for (bytes, role) in [
+            (&self.timestamp.bytes, Role::Timestamp),
+            (&self.snapshot.bytes, Role::Snapshot),
+            (&self.targets.bytes, Role::Targets),
+        ] {
+            if !ok(bytes, role)? {
+                return Err(Error::Signature(role));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One update cycle. On success the returned state holds the newest root and the
