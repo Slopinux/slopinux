@@ -42,6 +42,7 @@ version_of() {
     # $1 is a command line and is deliberately word-split: CC may be "ccache gcc".
     case "$1" in
         mke2fs|mke2fs\ *) mke2fs -V 2>&1 | head -n 1 ;;
+        debugfs) debugfs -V 2>&1 | head -n 1 ;;
         # shellcheck disable=SC2086
         *) $1 --version 2>/dev/null | head -n 1 ;;
     esac
