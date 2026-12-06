@@ -37,6 +37,8 @@ mod database_cases;
 mod resolver_cases;
 #[path = "versions-cases.rs"]
 mod versions_cases;
+#[path = "scope-cases.rs"]
+mod scope_cases;
 
 struct Checks {
     run: u32,
@@ -60,6 +62,7 @@ fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     database_cases::run(&mut c);
     resolver_cases::run(&mut c);
     versions_cases::run(&mut c);
+    scope_cases::run(&mut c);
     json_cases(&mut c);
     toml_cases(&mut c);
     version_cases(&mut c);

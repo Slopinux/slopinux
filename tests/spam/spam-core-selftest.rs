@@ -12,6 +12,9 @@ use spam::{
 #[path = "package-fixture.rs"]
 mod fixture;
 sloplibc::entry!(selftest);
+/// Linux errno values not declared by the sloplibc FFI crate.
+const EACCES: i32 = 13;
+const ENOTDIR: i32 = 20;
 struct Checks {
     run: usize,
     failed: usize,
@@ -34,6 +37,27 @@ impl Checks {
     }
 }
 fn spawn(program: &str, arguments: &[&str]) -> Result<i32> {
+    spawn_with(Some(1000), program, arguments, &["HOME=/home/guest", "PATH=/bin"], None)
+}
+/// Run a program as `uid` (gid = uid; None keeps root) with `environment`. With
+/// `search`, `program` is a bare name looked up in that PATH like execvp: each
+/// entry in order, skipping entries where it is missing.
+fn spawn_with(
+    uid: Option<u32>,
+    program: &str,
+    arguments: &[&str],
+    environment: &[&str],
+    search: Option<&str>,
+) -> Result<i32> {
+    let mut candidates: Vec<CString> = Vec::new();
+    match search {
+        Some(path) => {
+            for dir in path.split(':') {
+                candidates.push(fs::cstr(&alloc::format!("{}/{}", dir, program))?);
+            }
+        }
+        None => candidates.push(fs::cstr(program)?),
+    }
     let mut strings: Vec<CString> = Vec::new();
     strings.push(fs::cstr(program)?);
     for arg in arguments {
@@ -41,27 +65,34 @@ fn spawn(program: &str, arguments: &[&str]) -> Result<i32> {
     }
     let mut pointers: Vec<*const ffi::c_char> = strings.iter().map(|s| s.as_ptr()).collect();
     pointers.push(core::ptr::null());
-    let environment = [fs::cstr("HOME=/home/guest")?, fs::cstr("PATH=/bin")?];
-    let env = [
-        environment[0].as_ptr(),
-        environment[1].as_ptr(),
-        core::ptr::null(),
-    ];
+    let environment: Vec<CString> = environment
+        .iter()
+        .map(|e| fs::cstr(e))
+        .collect::<Result<_>>()?;
+    let mut env: Vec<*const ffi::c_char> = environment.iter().map(|s| s.as_ptr()).collect();
+    env.push(core::ptr::null());
     // SAFETY: single-threaded test process; argv/env allocations stay alive in both processes.
     let pid = unsafe { ffi::fork() };
     if pid < 0 {
         return Err(Error::Io(ffi::errno()));
     }
     if pid == 0 {
-        // SAFETY: this is a disposable QEMU child; drop group then user before exec.
-        if unsafe { ffi::setgid(1000) } != 0 || unsafe { ffi::setuid(1000) } != 0 {
-            // SAFETY: terminate only this failed test child, without parent cleanup.
-            unsafe { ffi::_exit(126) };
+        if let Some(uid) = uid {
+            // SAFETY: this is a disposable QEMU child; drop group then user before exec.
+            if unsafe { ffi::setgid(uid) } != 0 || unsafe { ffi::setuid(uid) } != 0 {
+                // SAFETY: terminate only this failed test child, without parent cleanup.
+                unsafe { ffi::_exit(126) };
+            }
         }
-        // SAFETY: program/argv/env strings are terminated, pointer arrays end in NULL.
-        let rc = unsafe { ffi::execve(strings[0].as_ptr(), pointers.as_ptr(), env.as_ptr()) };
+        for candidate in &candidates {
+            // SAFETY: program/argv/env strings are terminated, pointer arrays end in NULL.
+            unsafe { ffi::execve(candidate.as_ptr(), pointers.as_ptr(), env.as_ptr()) };
+            if !matches!(ffi::errno(), ffi::ENOENT | ENOTDIR | EACCES) {
+                break;
+            }
+        }
         // SAFETY: exec failed; end only this test child.
-        unsafe { ffi::_exit(if rc < 0 { 127 } else { 126 }) };
+        unsafe { ffi::_exit(127) };
     }
     let mut status = 0;
     loop {
@@ -388,6 +419,7 @@ fn test(c: &mut Checks) -> Result<()> {
         rc == -1 && ffi::errno() == ffi::ENOENT,
         "user operations did not create system package state",
     );
+    system(c)?;
     Ok(())
 }
 /// The active tree's link for bin/hello, read as root without following it.
@@ -437,6 +469,241 @@ fn versions(c: &mut Checks, digests: &[alloc::string::String; 2]) -> Result<()> 
         spawn("/home/guest/state/current/aliases/fixture@2/bin/hello", &[])? == 127 << 8,
         "removed versions are no longer reachable through aliases",
     );
+    Ok(())
+}
+/// The PATH `login` gives guest (D-093 decision 11, slopuser/auth.c).
+const LOGIN_PATH: &str =
+    "/home/guest/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin";
+const ROOT_ENV: [&str; 2] = ["HOME=/root-home-unused", "PATH=/bin"];
+const GUEST_ENV: [&str; 2] = ["HOME=/home/guest", "PATH=/bin"];
+fn status(code: i32) -> i32 {
+    code << 8
+}
+/// Run /bin/spam as root (uid None) or guest with that account's environment.
+fn spam_as(c: &mut Checks, uid: Option<u32>, args: &[&str], expected: i32, label: &str) {
+    let env: &[&str] = if uid.is_some() { &GUEST_ENV } else { &ROOT_ENV };
+    let got = spawn_with(uid, "/bin/spam", args, env, None);
+    let ok = matches!(got, Ok(s) if s == status(expected));
+    c.check(ok, label);
+    if !ok {
+        let _ = errln!("spam-core-selftest: status {:?}", got);
+    }
+}
+fn mode_of(path: &str) -> Option<(u32, u32)> {
+    let path = fs::cstr(path).ok()?;
+    let mut st = core::mem::MaybeUninit::<ffi::Stat>::zeroed();
+    // SAFETY: terminated path, st has the C stat layout; no-follow lookup.
+    if unsafe { ffi::fstatat(ffi::AT_FDCWD, path.as_ptr(), st.as_mut_ptr(), 0x100) } != 0 {
+        return None;
+    }
+    // SAFETY: fstatat succeeded.
+    let st = unsafe { st.assume_init() };
+    Some((st.st_uid, st.st_mode & 0o7777))
+}
+/// A recursive listing of /var/lib/spam (path, mode, link text) as root, to
+/// prove an ordinary user's operations change nothing there.
+fn system_snapshot(dir: &fs::Fd, prefix: &str, out: &mut Vec<alloc::string::String>) -> Result<()> {
+    for name in dir.children()? {
+        let st = fs::lstat(dir, &name)?;
+        let path = alloc::format!("{}/{}", prefix, name);
+        let link = if st.st_mode & ffi::S_IFMT == ffi::S_IFLNK {
+            dir.readlink(&name)?
+        } else {
+            alloc::string::String::new()
+        };
+        out.push(alloc::format!("{} {:o} {} {}", path, st.st_mode, st.st_uid, link));
+        if st.st_mode & ffi::S_IFMT == ffi::S_IFDIR {
+            system_snapshot(&dir.dir(&name)?, &path, out)?;
+        }
+    }
+    Ok(())
+}
+fn snapshot_var() -> Result<Vec<alloc::string::String>> {
+    let mut out = Vec::new();
+    system_snapshot(&fs::absolute("/var/lib/spam", false)?, "", &mut out)?;
+    Ok(out)
+}
+/// A child as guest tries to create an entry in a system state directory.
+fn guest_can_write(dir: &str) -> Result<bool> {
+    // SAFETY: disposable QEMU child; it only drops privileges and tries one mkdir.
+    let pid = unsafe { ffi::fork() };
+    if pid < 0 {
+        return Err(Error::Io(ffi::errno()));
+    }
+    if pid == 0 {
+        let path = fs::cstr(&alloc::format!("{}/intruder", dir)).unwrap_or_default();
+        // SAFETY: drop to guest, then one mkdir; the child ends with _exit.
+        let code = unsafe {
+            if ffi::setgid(1000) != 0 || ffi::setuid(1000) != 0 {
+                126
+            } else if ffi::mkdirat(ffi::AT_FDCWD, path.as_ptr(), 0o777) == 0 {
+                0
+            } else {
+                1
+            }
+        };
+        // SAFETY: end only this child.
+        unsafe { ffi::_exit(code) };
+    }
+    let mut st = 0;
+    // SAFETY: wait for our child.
+    while unsafe { ffi::waitpid(pid, &mut st, 0) } != pid {
+        if ffi::errno() != ffi::EINTR {
+            return Err(Error::Io(ffi::errno()));
+        }
+    }
+    Ok(st == 0)
+}
+/// Stage 8 #8 (D-093): the system scope as root, used by an ordinary user
+/// through login's PATH; the user's own install shadows it and changes nothing
+/// outside the user's home.
+fn system(c: &mut Checks) -> Result<()> {
+    let input = fs::absolute("/input", false)?;
+    let meta = |name: &str, version: &str| {
+        fixture::METADATA
+            .replace("name = 'fixture'", &alloc::format!("name = '{}'", name))
+            .replace("version = '1.2.3'", &alloc::format!("version = '{}'", version))
+    };
+    let hello = fs::read_external("/bin/slophello", 1024 * 1024, false)?;
+    let spam_binary = fs::read_external("/bin/spam", 8 * 1024 * 1024, false)?;
+    let tool = |payload: &[u8], file_mode: u32, dir_mode: u32| {
+        let mut e = fixture::entries();
+        e.truncate(3); // bin, bin/hello, bin/link: no owner-only "empty" file
+        e[0].mode = dir_mode;
+        e[1].mode = file_mode;
+        e[1].content = package::Content::File(payload.to_vec());
+        e
+    };
+    for (file, name, version, entries) in [
+        ("sys.slpkg", "tool", "1.0.0", tool(&hello, 0o755, 0o755)),
+        ("sys2.slpkg", "other", "1.0.0", {
+            let mut e = tool(&hello, 0o755, 0o755);
+            e.truncate(2);
+            e[1].path = "bin/other".into();
+            e
+        }),
+        ("private.slpkg", "private", "1.0.0", tool(&hello, 0o700, 0o755)),
+        ("privdir.slpkg", "privdir", "1.0.0", tool(&hello, 0o755, 0o750)),
+        ("writable.slpkg", "writable", "1.0.0", tool(&hello, 0o775, 0o755)),
+        ("usertool.slpkg", "tool", "2.0.0", tool(&spam_binary, 0o755, 0o755)),
+        ("needsother.slpkg", "needsother", "1.0.0", {
+            let mut e = tool(&hello, 0o755, 0o755);
+            e.truncate(2);
+            e[1].path = "bin/needsother".into();
+            e
+        }),
+    ] {
+        let metadata = meta(name, version);
+        let metadata = if name == "needsother" {
+            metadata.replace("runtime = []", "runtime = ['other']")
+        } else {
+            metadata
+        };
+        input.write_new(file, &package::build(&metadata, &entries, &fixture::SEED)?)?;
+        input.open(file, 0)?.mode(0o644)?;
+    }
+    let key = "/input/key.pub";
+    // As root: --system installs for every user under /var/lib/spam.
+    spam_as(c, None, &["install", "/input/sys.slpkg", "--key", key, "--system"], 0,
+        "root installs into the system scope with --system");
+    spam_as(c, None, &["install", "/input/sys2.slpkg", "--key", key], 0,
+        "root without a scope flag uses the system scope");
+    spam_as(c, None, &["list", "--json"], 0, "root lists the system scope");
+    spam_as(c, None, &["check", "--system"], 0, "system state is consistent");
+    spam_as(c, None, &["verify", "tool"], 0, "system package verifies");
+    c.check(mode_of("/root-home-unused").is_none(), "the system scope does not use root's HOME");
+    for (path, expected) in [
+        ("/var", (0, 0o755)),
+        ("/var/lib", (0, 0o755)),
+        ("/var/lib/spam", (0, 0o755)),
+        ("/var/lib/spam/.lock", (0, 0o600)),
+        ("/var/lib/spam/store", (0, 0o755)),
+        ("/var/lib/spam/profiles", (0, 0o755)),
+        ("/var/lib/spam/profiles/default", (0, 0o755)),
+        ("/var/lib/spam/profiles/default/generations", (0, 0o755)),
+        ("/var/lib/spam/profiles/default/current/tree", (0, 0o755)),
+        ("/var/lib/spam/profiles/default/current/aliases", (0, 0o755)),
+        ("/var/lib/spam/profiles/default/current/database.json", (0, 0o644)),
+    ] {
+        c.check(mode_of(path) == Some(expected), "system state is root-owned, readable, writable only by root");
+    }
+    let digest = spam::database::hex(&package::sha256(&fs::read_external(
+        "/input/sys.slpkg",
+        package::MAX_PACKAGE,
+        false,
+    )?));
+    c.check(
+        mode_of(&alloc::format!("/var/lib/spam/store/{}/root", digest)) == Some((0, 0o755))
+            && mode_of(&alloc::format!("/var/lib/spam/store/{}/package.slpkg", digest)) == Some((0, 0o644)),
+        "system store objects are searchable and readable by everyone",
+    );
+    c.check(mode_of("/home/guest/.local/bin/hello").is_none(), "system installs link nothing into a home");
+    // Decision 10: entries not readable by everyone (or writable by others) are refused.
+    let before = snapshot_var()?;
+    for (file, label) in [
+        ("/input/private.slpkg", "a system package with an owner-only file is refused"),
+        ("/input/privdir.slpkg", "a system package with a non-searchable directory is refused"),
+        ("/input/writable.slpkg", "a system package with a group-writable file is refused"),
+    ] {
+        spam_as(c, None, &["install", file, "--key", key, "--system"], 1, label);
+    }
+    spam_as(c, None, &["install", "/input/sys.slpkg", "--key", key, "--user"], 1,
+        "--user is refused for root (owner question pending)");
+    c.check(snapshot_var()? == before, "refused system installs change nothing");
+    spam_as(c, None, &["profile", "create", "tools"], 0, "root creates a named system profile");
+    c.check(
+        mode_of("/var/lib/spam/profiles/tools") == Some((0, 0o755)),
+        "a system profile directory is 0755 root",
+    );
+    // As an ordinary user: the program is found through login's PATH.
+    let guest_path = alloc::format!("PATH={}", LOGIN_PATH);
+    let env = ["HOME=/home/guest", guest_path.as_str()];
+    let run_hello = || spawn_with(Some(1000), "hello", &[], &env, Some(LOGIN_PATH));
+    c.check(run_hello()? == 0, "an ordinary user runs the system program through login's PATH");
+    c.check(
+        spawn_with(Some(1000), "other", &[], &env, Some(LOGIN_PATH))? == 0,
+        "the root-without-flag install is on everyone's PATH too",
+    );
+    let before = snapshot_var()?;
+    spam_as(c, Some(1000), &["install", "/input/sys.slpkg", "--key", key, "--system"], 1,
+        "--system is refused for an ordinary user");
+    spam_as(c, Some(1000), &["list", "--system", "--json"], 1,
+        "even system queries need root (conservative; owner question pending)");
+    spam_as(c, Some(1000), &["remove", "tool", "--system"], 1,
+        "an ordinary user cannot remove a system package");
+    for dir in ["/var/lib/spam", "/var/lib/spam/profiles/default", "/var/lib/spam/store",
+                "/var/lib/spam/profiles/default/current/tree/bin"] {
+        c.check(!guest_can_write(dir)?, "an ordinary user cannot write system state");
+    }
+    // The user's own install lands in their home and shadows the system one.
+    spam_as(c, Some(1000), &["install", "/input/usertool.slpkg", "--key", key], 0,
+        "an ordinary user installs into their own scope (no flag, no --root)");
+    c.check(
+        fs::Fd(ffi::AT_FDCWD).readlink("/home/guest/.local/bin/hello").ok().as_deref()
+            == Some("/home/guest/.local/share/spam/profiles/default/current/tree/bin/hello"),
+        "the user's program is linked into ~/.local/bin",
+    );
+    c.check(
+        mode_of("/home/guest/.local/bin").is_some_and(|(uid, _)| uid == 1000),
+        "~/.local/bin belongs to the user",
+    );
+    // The user's hello is a copy of spam: with no arguments it exits 2 (usage);
+    // the system's hello is slophello and exits 0.
+    c.check(run_hello()? == status(2), "~/.local/bin shadows the system profile on PATH");
+    c.check(
+        spawn_with(Some(1000), "/var/lib/spam/profiles/default/current/tree/bin/hello", &[], &env, None)? == 0,
+        "the system program is still there",
+    );
+    spam_as(c, Some(1000), &["list", "--json"], 0, "the user's scope lists only their package");
+    spam_as(c, Some(1000), &["remove", "other"], 1,
+        "a system package is not visible in the user scope (decision 8)");
+    spam_as(c, Some(1000), &["install", "/input/needsother.slpkg", "--key", key], 1,
+        "a requirement satisfied only in the system scope is not satisfied (decision 8)");
+    spam_as(c, Some(1000), &["check"], 0, "user scope consistent");
+    spam_as(c, Some(1000), &["remove", "tool"], 0, "the user removes their package");
+    c.check(mode_of("/home/guest/.local/bin/hello").is_none(), "the user's link is removed");
+    c.check(run_hello()? == 0, "the system program is found again");
+    c.check(snapshot_var()? == before, "nothing in /var/lib/spam changed during the user's operations");
     Ok(())
 }
 fn selftest(_args: sloplibc::args::Args) -> i32 {

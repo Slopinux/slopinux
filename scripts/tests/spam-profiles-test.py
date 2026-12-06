@@ -1,0 +1,468 @@
+"""Stage 8 #8 integration (D-093), invoked only by the BUILD-confined spam-core runner.
+Scopes, named profiles, the per-profile layout, the old layout refusal, profile
+create/list/remove, independence of profiles (criterion 6), the scope lock,
+~/.local/bin links and fault matrices. Every path is under BUILD/test/spam-core;
+HOME always points there, never at the real home or /var/lib/spam.
+"""
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+
+
+def test(c):
+    run, invoke, package = c["run"], c["invoke"], c["package"]
+    key, env, fault, scratch = c["key"], c["env"], c["fault"], c["scratch"]
+    snapshot = c["snapshot"]
+    matrix_report = c["matrix"]
+
+    root = scratch / "profiles-state"
+    home = scratch / "profiles-home"
+    home.mkdir(mode=0o700)
+    henv = dict(env, HOME=str(home))
+    bindir = home / ".local/bin"
+    hstate = home / ".local/share/spam"
+    hdefault = hstate / "profiles/default"
+
+    def at(*args, status=0, profile=None, environment=env, executable=None):
+        """Run against the explicit --root state (no ~/.local/bin)."""
+        extra = ["--profile", profile] if profile else []
+        kw = {"executable": executable} if executable else {}
+        return invoke([*args, *extra, "--json", "--root", root], status=status,
+                      environment=environment, add_root=False, **kw)
+
+    def val(*args, **kw):
+        return json.loads(at(*args, **kw).stdout)
+
+    def human(*args, status=0, profile=None):
+        extra = ["--profile", profile] if profile else []
+        return invoke([*args, *extra, "--root", root], status=status, add_root=False).stdout.decode()
+
+    def mine(*args, status=0, executable=None, environment=None, json_output=True):
+        """Run in the HOME-based default user state (with ~/.local/bin)."""
+        kw = {"executable": executable} if executable else {}
+        return invoke([*args, *(["--json"] if json_output else [])], status=status,
+                      environment=environment or henv, add_root=False, **kw)
+
+    def mval(*args, **kw):
+        return json.loads(mine(*args, **kw).stdout)
+
+    def error(result):
+        return json.loads(result.stderr)["error"]
+
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def names(profile=None):
+        return {(p["name"], p["version"]) for p in val("list", profile=profile)}
+
+    def everything():
+        return (snapshot(root), snapshot(home))
+
+    def links():
+        if not bindir.exists():
+            return {}
+        return {p.name: (os.readlink(p) if p.is_symlink() else ("file", p.read_bytes()))
+                for p in sorted(bindir.iterdir())}
+
+    def ours(name):
+        return f"{hdefault}/current/tree/bin/{name}"
+
+    def record():
+        path = hdefault / "links.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    x110 = package("xyz", "1.1.0")
+    x123 = package("xyz", "1.2.3")
+    x200 = package("xyz", "2.0.0")
+    leaf = package("leaf")
+    lib = package("lib", dependency="leaf")
+    app = package("app", dependency="lib")
+    needs_leaf = package("needsleaf", dependency="leaf")
+    alpha = package("alpha")
+    beta = package("beta")
+    gamma = package("gamma")
+    delta = package("delta")
+    multi1 = package("multi", "1.0.0", path="bin/m1")
+    multi2 = package("multi", "2.0.0", path="bin/m2")
+
+    # --- Layout: the default profile under profiles/, the store shared at the top.
+    assert val("profile", "list") == [{"name": "default", "packages": 0, "active": True,
+                                       "path": f"{root}/profiles/default/current/tree"}]
+    assert not root.exists()
+    val("install", x123, "--key", key)
+    assert (root / "profiles/default/current/tree/bin/xyz").is_symlink()
+    assert (root / "store" / digest(x123) / "root/bin/xyz").exists()
+    for old in ["current", "generations", "current.next"]:
+        assert not (root / old).exists()
+    assert (root / "profiles").stat().st_mode & 0o777 == 0o700
+    assert (root / "profiles/default").stat().st_mode & 0o777 == 0o700
+    result = val("install", x200, "--key", key)
+    assert result["profile"] == "default" and result["scope"] == "user"
+    assert result["path"] == f"{root}/profiles/default/current/tree"
+    # An explicit --root never touches ~/.local/bin (only the HOME state does).
+    assert not bindir.exists()
+
+    # --- The pre-profile layout is refused with one explicit error, unchanged.
+    for name, make in [("current", lambda d: (d / "current").symlink_to("generations/g-" + "0" * 32)),
+                       ("generations", lambda d: (d / "generations").mkdir(mode=0o700)),
+                       ("current.next", lambda d: (d / "current.next").symlink_to("x"))]:
+        old = scratch / f"old-layout-{name}"
+        old.mkdir(mode=0o700)
+        make(old)
+        before = snapshot(old)
+        for args in [["list"], ["install", x123, "--key", key], ["check"], ["profile", "list"],
+                     ["profile", "create", "work"], ["remove", "xyz"], ["--profile", "work", "list"]]:
+            r = invoke([*args, "--json", "--root", old], status=1, add_root=False)
+            e = error(r)
+            assert e["code"] == "unsupported-layout", (args, e)
+            assert f"{old}/{name}" in e["message"] and "neither reads nor migrates" in e["message"], e
+        assert snapshot(old) == before
+        r = invoke(["list", "--root", old], status=1, add_root=False)
+        assert b"unsupported state layout" in r.stderr
+
+    # --- Profile commands: success, usage errors and failures, human and JSON.
+    before = everything()
+    plan = val("profile", "create", "work", "--dry-run")
+    assert plan["dry_run"] and not plan["changed"] and plan["would_change"]
+    assert plan["plan"] == [{"action": "create-profile", "name": "work", "packages": 0}]
+    assert everything() == before
+    created = val("profile", "create", "work")
+    assert created["changed"] and created["profile"] == "work"
+    assert created["path"] == f"{root}/profiles/work/current/tree"
+    assert (root / "profiles/work/generations").is_dir()
+    assert not (root / "profiles/work/current").exists()
+    out = human("profile", "create", "other")
+    assert "profile create other complete" in out and "plan:" in out
+    assert human("profile", "list") == "default 2 package(s) active\nother 0 package(s)\nwork 0 package(s)\n"
+    assert [(p["name"], p["packages"], p["active"]) for p in val("profile", "list")] == [
+        ("default", 2, True), ("other", 0, False), ("work", 0, False)]
+    for args, code in [(["profile", "create", "work"], "exists"),
+                       (["profile", "create", "default"], "exists"),
+                       (["profile", "create", "work", "--dry-run"], "exists"),
+                       (["profile", "remove", "default"], "invalid"),
+                       (["profile", "remove", "missing"], "not-found"),
+                       (["list"], "not-found")]:
+        before = everything()
+        profile = "missing" if args == ["list"] else None
+        assert error(at(*args, status=1, profile=profile))["code"] == code, args
+        assert everything() == before
+    for args in [["profile"], ["profile", "bogus"], ["profile", "create"], ["profile", "remove"],
+                 ["profile", "list", "extra"], ["profile", "create", "a", "b"],
+                 ["profile", "create", "../x"], ["profile", "create", ".hidden"],
+                 ["profile", "create", "x" * 65], ["profile", "create", "a/b"],
+                 ["profile", "create", "work", "--profile", "work"],
+                 ["profile", "list", "--dry-run"], ["list", "--profile", "a", "--profile", "b"],
+                 ["list", "--profile", ""], ["list", "--profile", "-x"], ["list", "--profile"],
+                 ["list", "--user", "--system"], ["profile", "list", "--key", key]]:
+        before = everything()
+        r = invoke([*args, "--json", "--root", root], status=2, add_root=False)
+        assert error(r)["code"] == "usage", (args, r.stderr)
+        assert everything() == before
+    r = invoke(["profile", "bogus", "--root", root], status=2, add_root=False)
+    assert b"profile needs list, create NAME or remove NAME" in r.stderr
+    # Every ordinary command accepts --profile NAME and --user as a normal user.
+    assert val("list", "--user", profile="work") == []
+    assert val("check", profile="work")["ok"]
+    if os.geteuid() != 0:
+        before = everything()
+        for args in [["install", x123, "--key", key, "--system"], ["profile", "list", "--system"],
+                     ["list", "--system"], ["profile", "create", "x", "--system"]]:
+            e = error(at(*args, status=1))
+            assert e["code"] == "permission" and "--system requires root" in e["message"], e
+        assert everything() == before
+
+    # --- Criterion 6: independent databases, defaults, pins, reasons and graphs.
+    # default: 1.2.3 then 2.0.0 (default 2.0.0), pinned. work: 2.0.0 then 1.2.3
+    # (default 1.2.3), 2.0.0 marked dependency, plus app -> lib -> leaf.
+    val("pin", "xyz")
+    val("install", x200, "--key", key, profile="work")
+    val("install", x123, "--key", key, profile="work")
+    val("mark-dependency", "xyz@2.0.0", profile="work")
+    val("install", app, "--with", lib, "--with", leaf, "--key", key, profile="work")
+    assert val("current", "xyz") == {"name": "xyz", "version": "2.0.0", "pinned": True,
+                                      "path": f"{root}/profiles/default/current/aliases/xyz"}
+    assert val("current", "xyz", profile="work") == {
+        "name": "xyz", "version": "1.2.3", "pinned": False,
+        "path": f"{root}/profiles/work/current/aliases/xyz"}
+    assert val("info", "xyz@2.0.0")["reason"] == "explicit"
+    assert val("info", "xyz@2.0.0", profile="work")["reason"] == "dependency"
+    assert digest(x200) in os.readlink(root / "profiles/default/current/tree/bin/xyz")
+    assert digest(x123) in os.readlink(root / "profiles/work/current/tree/bin/xyz")
+    assert names() == {("xyz", "1.2.3"), ("xyz", "2.0.0")}
+    assert names("work") == {("xyz", "1.2.3"), ("xyz", "2.0.0"), ("app", "1.0.0"),
+                             ("lib", "1.0.0"), ("leaf", "1.0.0")}
+    assert val("rdeps", "leaf", profile="work") == ["app@1.0.0", "lib@1.0.0"]
+    assert val("graph", "app", profile="work")["profile"] == "work"
+    assert error(at("rdeps", "leaf", status=1))["code"] == "not-found"
+    assert val("versions", "xyz", profile="work")["aliases"][0]["path"].startswith(f"{root}/profiles/work/")
+    assert val("files", "xyz", profile="work")[-1] == f"{root}/profiles/work/current/tree/bin/xyz"
+    assert val("owns", f"{root}/profiles/work/current/tree/bin/xyz", profile="work") == ["xyz"]
+    # One shared store object per archive, used by both profiles.
+    assert sorted(p.name for p in (root / "store").iterdir()) == sorted(
+        {digest(p) for p in [x123, x200, app, lib, leaf]})
+    # Pins and use are per profile: work can switch while default is pinned.
+    val("use", "xyz@2", profile="work")
+    assert error(at("use", "xyz@1", status=1))["code"] == "pinned"
+    assert val("current", "xyz")["version"] == "2.0.0"
+    val("use", "xyz@1.2.3", profile="work")
+    # Autoremove in work never touches default.
+    val("remove", "app", profile="work")
+    removed = val("autoremove", profile="work")
+    assert {(p["name"], p["action"]) for p in removed["plan"]} >= {("lib", "remove"), ("leaf", "remove")}
+    assert names() == {("xyz", "1.2.3"), ("xyz", "2.0.0")}
+    for profile in [None, "work"]:
+        assert val("check", profile=profile)["ok"]
+        assert val("verify", "xyz", profile=profile)["ok"]
+
+    # --- Decision 8: a requirement satisfied only by another profile is not satisfied.
+    val("install", leaf, "--key", key, profile="other")
+    before = everything()
+    e = error(at("install", needs_leaf, "--key", key, status=1))
+    assert e["code"] == "dependency", e
+    assert everything() == before
+    val("install", needs_leaf, "--with", leaf, "--key", key)
+    assert ("leaf", "1.0.0") in names() and names("other") == {("leaf", "1.0.0")}
+    val("remove", "needsleaf")
+    val("autoremove")
+    # Removing in one profile leaves the other's record of the same name@version.
+    assert names("other") == {("leaf", "1.0.0")} and val("verify", "leaf", profile="other")["ok"]
+
+    # --- One scope-wide lock: another profile of the same scope is busy too.
+    with (root / ".lock").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        before = everything()
+        for args, profile in [(["list"], "work"), (["install", x110, "--key", key], "work"),
+                              (["profile", "create", "third"], None), (["profile", "list"], None),
+                              (["profile", "remove", "other", "--yes"], None), (["list"], None)]:
+            assert error(at(*args, status=1, profile=profile))["code"] == "busy", args
+        assert everything() == before
+
+    # --- profile remove: --yes required while packages remain; data retained.
+    before = everything()
+    e = error(at("profile", "remove", "work", status=1))
+    assert e["code"] == "confirm" and "--yes" in e["message"], e
+    assert everything() == before
+    r = invoke(["profile", "remove", "work", "--root", root], status=1, add_root=False)
+    assert b"pass --yes to remove it" in r.stderr
+    assert error(at("profile", "remove", "work", "--dry-run", status=1))["code"] == "confirm"
+    plan = val("profile", "remove", "work", "--dry-run", "--yes")
+    # work keeps xyz@1.2.3; autoremove dropped lib, leaf and the dependency 2.0.0.
+    assert plan["plan"] == [{"action": "remove-profile", "name": "work", "packages": 1}]
+    assert everything() == before
+    removed = val("profile", "remove", "work", "--yes")
+    assert removed["changed"] and removed["profile"] == "work"
+    assert [p["name"] for p in val("profile", "list")] == ["default", "other"]
+    assert error(at("list", status=1, profile="work"))["code"] == "not-found"
+    retired = [p.name for p in (root / "profiles").iterdir() if p.name.startswith(".removed-work-")]
+    assert len(retired) == 1 and (root / "profiles" / retired[0] / "current").is_symlink()
+    # Dirty profile state refuses removal like every other mutation.
+    unmanaged = root / "profiles/other/current/tree/unmanaged"
+    unmanaged.write_text("keep")
+    before = everything()
+    assert error(at("profile", "remove", "other", "--yes", status=1))["code"] == "modified"
+    assert everything() == before and unmanaged.read_text() == "keep"
+    unmanaged.unlink()
+    val("remove", "leaf", profile="other")
+    out = human("profile", "remove", "other")  # now empty: no --yes needed
+    assert "profile remove other complete" in out
+    val("profile", "create", "work")  # a removed name can be created again, empty
+    assert val("list", profile="work") == [] and names() == {("xyz", "1.2.3"), ("xyz", "2.0.0")}
+    val("profile", "remove", "work")  # empty and never activated
+
+    # --- ~/.local/bin integration (HOME-based default user state).
+    mval("install", alpha, "--key", key)
+    assert links() == {"alpha": ours("alpha")}
+    assert record() == {"directory": str(bindir), "format": 1, "links": ["alpha"]}
+    assert (bindir.stat().st_mode & 0o777) == 0o700
+    ran = subprocess.run([bindir / "alpha"], capture_output=True, timeout=10)
+    assert ran.returncode == 0 and b"Slopinux" in ran.stdout
+    user_file = bindir / "notes"
+    user_file.write_text("the user's own file")
+    plan = mval("install", beta, "--key", key, "--dry-run")["plan"]
+    assert {"action": "link", "name": "beta", "path": f"{bindir}/beta"} in plan
+    assert "beta" not in links()
+    mval("install", beta, "--key", key)
+    assert links()["beta"] == ours("beta")
+    plan = mval("remove", "beta", "--dry-run")["plan"]
+    assert {"action": "unlink", "name": "beta", "path": f"{bindir}/beta"} in plan
+    out = mine("remove", "beta", json_output=False).stdout.decode()
+    assert '"action":"unlink"' in out
+    assert "beta" not in links() and record()["links"] == ["alpha"]
+    # A version switch keeps the stable link and relinks only changed names.
+    mval("install", multi1, "--key", key)
+    assert links()["m1"] == ours("m1")
+    plan = mval("install", multi2, "--key", key)["plan"]
+    assert {"action": "unlink", "name": "m1", "path": f"{bindir}/m1"} in plan
+    assert "m1" not in links() and links()["m2"] == ours("m2")
+    mval("use", "multi@1")
+    assert links()["m1"] == ours("m1") and "m2" not in links()
+    mval("install", package("alpha", "2.0.0"), "--key", key)
+    assert links()["alpha"] == ours("alpha")  # same text, now version 2.0.0
+    # Foreign entries refuse the install before anything changes on disk.
+    for label, make in [("file", lambda p: p.write_text("mine")),
+                        ("other link", lambda p: p.symlink_to(scratch / "elsewhere")),
+                        ("directory", lambda p: p.mkdir()),
+                        ("identical but unrecorded link", lambda p: p.symlink_to(ours("gamma")))]:
+        make(bindir / "gamma")
+        before = everything()
+        e = error(mine("install", gamma, "--key", key, status=1))
+        assert e["code"] == "conflict" and f"{bindir}/gamma" in e["message"], (label, e)
+        assert everything() == before, label
+        target = bindir / "gamma"
+        shutil.rmtree(target) if target.is_dir() and not target.is_symlink() else target.unlink()
+    # A link SPAM created that someone replaced is never deleted; mutations refuse.
+    mval("install", delta, "--key", key)
+    (bindir / "delta").unlink()
+    (bindir / "delta").write_text("replaced by the user")
+    for args in [("remove", "delta"), ("install", gamma, "--key", key), ("mark-dependency", "alpha")]:
+        before = everything()
+        e = error(mine(*args, status=1))
+        assert e["code"] == "modified" and "a link created by spam was changed" in e["message"], (args, e)
+        assert everything() == before
+    assert error(mine("check", status=1))["code"] == "modified"
+    assert (bindir / "delta").read_text() == "replaced by the user"
+    (bindir / "delta").unlink()
+    # check repairs a missing link and reports it.
+    repaired = mval("check")
+    assert repaired["ok"] and repaired["repaired"] == ["add delta"]
+    assert links()["delta"] == ours("delta")
+    (bindir / "alpha").unlink()
+    out = mine("check", json_output=False).stdout.decode()
+    assert "check: PASS\nrepaired executable links: add alpha\n" == out, out
+    assert mval("check")["repaired"] == []
+    mval("remove", "delta")
+    assert "delta" not in links() and user_file.read_text() == "the user's own file"
+    # Named profiles and explicit roots in the same HOME never link.
+    mval("profile", "create", "work")
+    before_links = links()
+    mval("install", gamma, "--key", key, "--profile", "work")
+    mval("install", gamma, "--key", key, "--root", scratch / "profiles-other-root")
+    assert links() == before_links
+    # An unsafe link directory refuses before any change.
+    bindir.chmod(0o770)
+    before = everything()
+    e = error(mine("install", gamma, "--key", key, status=1))
+    assert e["code"] == "invalid" and "~/.local/bin" in e["message"], e
+    assert everything() == before
+    bindir.chmod(0o700)
+    assert mval("check")["ok"] and links() == before_links
+
+    # --- Fault matrices: error and self-SIGKILL at every checkpoint.
+    def matrix(label, args, observe, allowed, retry, steps, state_root, environment):
+        base = scratch / ("profiles-base-" + "".join(ch if ch.isalnum() else "-" for ch in label))
+        dirs = [state_root] + ([bindir] if state_root == hstate else [])
+        saved = []
+        for i, d in enumerate(dirs):
+            copy = base / str(i)
+            shutil.copytree(d, copy, symlinks=True)
+            saved.append((d, copy))
+
+        def restore():
+            for d, copy in saved:
+                shutil.rmtree(d)
+                shutil.copytree(copy, d, symlinks=True)
+        calibration = invoke([*args, "--json"], executable=fault, environment=environment, add_root=False)
+        found = [l for l in calibration.stderr.decode().splitlines() if l.startswith("fault-step:")]
+        assert len(found) == steps, (label, found)
+        new_state = observe()
+        restore()
+        old_state = observe()
+        assert old_state in allowed and new_state in allowed and old_state != new_state, label
+        print(f"spam-core: testing {label}, {steps} checkpoints", flush=True)
+        for number in range(1, steps + 1):
+            for killed in [False, True]:
+                restore()
+                injected = dict(environment, SPAM_TEST_STEP=str(number),
+                                SPAM_TEST_KILL="1" if killed else "0")
+                invoke([*args, "--json"], executable=fault, environment=injected,
+                       status=-9 if killed else 1, add_root=False)
+                seen = observe()
+                assert seen in [old_state, new_state], (label, number, killed, seen)
+                retry(seen == old_state)
+                assert observe() == new_state, (label, number, killed)
+        restore()
+        shutil.rmtree(base)
+        matrix_report.append(f"{label}: {steps} checkpoints, error and SIGKILL at each")
+
+    # 1. Install into a named profile (explicit root): the 15 install checkpoints.
+    froot = scratch / "profiles-fault"
+    fenv = dict(env)
+
+    def fat(*args, status=0):
+        return json.loads(invoke([*args, "--json", "--root", froot], status=status,
+                                 environment=fenv, add_root=False).stdout)
+    fat("profile", "create", "work")
+    fat("install", alpha, "--key", key, "--profile", "work")
+    fat("install", gamma, "--key", key)
+
+    def named_state():
+        assert fat("check", "--profile", "work")["ok"] and fat("check")["ok"]
+        assert {p["name"] for p in fat("list")} == {"gamma"}
+        return {p["name"] for p in fat("list", "--profile", "work")}
+
+    def named_retry(old):
+        if old:
+            fat("install", beta, "--key", key, "--profile", "work")
+    matrix("install into a named profile",
+           ["install", beta, "--key", key, "--profile", "work", "--root", froot],
+           named_state, [{"alpha"}, {"alpha", "beta"}], named_retry, 15, froot, fenv)
+
+    # A package never installed in this state, so its store object is staged.
+    zeta = package("zeta")
+
+    # 2./3. Install that adds a link and remove that deletes one (HOME state):
+    # the generation checkpoints plus links-intent, links-removed, links-added
+    # and links-recorded. check repairs a link left out by an interruption.
+    repairs = []
+
+    def link_state():
+        listed = {p["name"] for p in mval("list")}
+        checked = mval("check")
+        repairs.extend(checked["repaired"])
+        expected = {"zeta"} & listed
+        assert {n for n in links() if n in {"zeta"}} == expected, (listed, links(), checked)
+        for name in expected:
+            assert links()[name] == ours(name)
+        assert record()["links"] == sorted(n for n, t in links().items() if t == ours(n)), record()
+        assert user_file.read_text() == "the user's own file"
+        return ("zeta" in listed, tuple(sorted(links())))
+
+    def add_retry(old):
+        if old:
+            mval("install", zeta, "--key", key)
+    matrix("install that adds a ~/.local/bin link", ["install", zeta, "--key", key],
+           link_state, [(False, tuple(sorted(links()))),
+                        (True, tuple(sorted(set(links()) | {"zeta"})))],
+           add_retry, 19, hstate, henv)
+    # An interruption after the commit and before the link step leaves the link
+    # missing; check detected and repaired it.
+    assert "add zeta" in repairs, repairs
+    repairs.clear()
+    mval("install", zeta, "--key", key)
+
+    def remove_retry(old):
+        if old:
+            mval("remove", "zeta")
+    matrix("remove that deletes a ~/.local/bin link", ["remove", "zeta"], link_state,
+           [(True, tuple(sorted(links()))), (False, tuple(sorted(set(links()) - {"zeta"})))],
+           remove_retry, 14, hstate, henv)
+    assert "remove zeta" in repairs, repairs
+
+    # 4./5. profile create and profile remove (a profile with packages, --yes).
+    def profiles_state():
+        return tuple(p["name"] for p in fat("profile", "list"))
+
+    def create_retry(old):
+        if old:
+            fat("profile", "create", "spare")
+    matrix("profile create", ["profile", "create", "spare", "--root", froot], profiles_state,
+           [("default", "work"), ("default", "spare", "work")], create_retry, 6, froot, fenv)
+
+    def remove_profile_retry(old):
+        if old:
+            fat("profile", "remove", "work", "--yes")
+    matrix("profile remove", ["profile", "remove", "work", "--yes", "--root", froot],
+           profiles_state, [("default", "work"), ("default",)], remove_profile_retry, 4, froot, fenv)

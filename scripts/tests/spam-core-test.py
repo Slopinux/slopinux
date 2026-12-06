@@ -326,6 +326,7 @@ try:
     import runpy
     runpy.run_path(str(root / "scripts/tests/spam-resolver-test.py"))["test"](globals())
     runpy.run_path(str(root / "scripts/tests/spam-versions-test.py"))["test"](globals())
+    runpy.run_path(str(root / "scripts/tests/spam-profiles-test.py"))["test"](globals())
     report.write_text(f"test: spam-core\nresult: PASS\nchecks: {checks}\n" + "\n".join(matrix) + "\n")
     print(f"spam-core: PASS ({checks} commands; {'; '.join(matrix)}); report: {report}")
 except Exception as error:
