@@ -127,7 +127,7 @@ else
     alt_group=$(id -G | tr ' ' '\n' | awk -v primary="$(id -g)" '$1 != primary { print; exit }')
 fi
 if [ -z "$alt_group" ]; then
-    fail "the ownership check needs the test user in a supplementary group (id -G: $(id -G))"
+    fail "the ownership check needs the test user in a supplementary group (id -G: $(id -G)); make check-env names this requirement (D-083)"
 elif ! chgrp "$alt_group" "$ETC/shadow"; then
     fail "cannot give the scratch shadow file the group $alt_group"
 fi
