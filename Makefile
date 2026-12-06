@@ -79,9 +79,10 @@ RUST_AUDIT := $(PYTHON) scripts/elf-audit.py --rust-sysroot "$(RUST_SYSROOT)"
 # stable name Arch's mkinitcpio keeps current across linux-zen upgrades; every QEMU
 # report records the version that actually booted.
 KERNEL  ?= /boot/vmlinuz-linux-zen
-# D-081: QEMU deadlines are 4x the suite's slowest measured TCG duration (on the
-# arm64 Mac of D-070 and on GitHub's x86_64 CI runners), rounded up to 30 s, at
-# least 60 s (docs/TESTING.md has the measurements). 60 s is the value for
+# D-081: QEMU deadlines are 4x the slowest measured TCG duration of what they bound
+# (the slowest supported host governs: the arm64 Mac of D-070, GitHub's x86_64 CI
+# runners), rounded up to 30 s, at least 60 s (docs/TESTING.md has the measurements
+# and how a multi-boot total maps to one boot). 60 s is the value for
 # the short single-boot suites; a longer suite passes its own value through
 # qemu_timeout. TIMEOUT=N on the command line or in the environment overrides every
 # suite. The accelerator (KVM when usable, else TCG; QEMU_ACCEL forces it) is chosen
@@ -2048,7 +2049,7 @@ run-test-stage6-system: stage6-root-image
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
-	    TIMEOUT="$(call qemu_timeout,150)" $(PYTHON) scripts/tests/stage6-system-test.py
+	    TIMEOUT="$(call qemu_timeout,180)" $(PYTHON) scripts/tests/stage6-system-test.py
 
 run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	@if [ -z "$(KERNEL)" ]; then \
@@ -2056,7 +2057,7 @@ run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE_UBSAN)" \
-	    TIMEOUT="$(call qemu_timeout,210)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),40)" \
+	    TIMEOUT="$(call qemu_timeout,270)" LOGIN_TIMEOUT="$(or $(LOGIN_TIMEOUT),40)" \
 	    FAILED_LOGIN_TIMEOUT="$(or $(FAILED_LOGIN_TIMEOUT),40)" \
 	    LABEL="Stage 6 #9 two-boot system integration (UBSan binaries)" \
 	    $(PYTHON) scripts/tests/stage6-system-test.py
@@ -2068,7 +2069,7 @@ run-test-stage6-crash: stage6-root-image
 	    exit 1; \
 	fi
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
-	    TIMEOUT="$(call qemu_timeout,360)" $(PYTHON) scripts/tests/stage6-crash-test.py
+	    TIMEOUT="$(call qemu_timeout,480)" $(PYTHON) scripts/tests/stage6-crash-test.py
 
 # Every QEMU suite. Fails if any suite fails; new suites are added here.
 run-tests:

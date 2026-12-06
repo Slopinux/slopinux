@@ -95,8 +95,9 @@ PBKDF2 steps 1.6-5.2 s against 40 s and the normal ones 1.6-3.2 s against 25 s. 
 step and whole-run deadlines hold by the rule on both hosts (the Mac's numbers
 govern). The per-boot times show the later boots take more than an even share of a
 multi-boot suite, so the per-boot deadlines derived from even splits of older totals
-were too short by the rule: 180 s (two-boot), 270 s (its UBSan build) and 480 s
-(crash suite) instead of 150, 210 and 360 s (tables in TESTING.md, D-081).
+were too short by the rule and are now 180 s (two-boot), 270 s (its UBSan build) and
+480 s (crash suite) instead of 150, 210 and 360 s; that change has not had a CI run yet
+(tables in TESTING.md, D-081).
 **Builds:** `make check` PASS 2026-12-05 (environment, slophello, the libc test suite with
 the default and debug allocator, each with and without UBSan traps, including 16,962
 generated maths cases, UBSan trap probes now scanning every `*-ubsan` binary,

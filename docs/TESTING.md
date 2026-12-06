@@ -534,7 +534,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   s for the `passwd`/`slopuser passwd` steps), 1.6-5.2 s against 40 s in the UBSan
   images (10 steps: 1.6-3.2 s in the console login, 5.2 s for each of the four in the
   two-boot suite). The same resolution limits as in set C apply.
-- Deadlines, by the rule over sets A, B and D (governing value → rule → committed):
+- Deadlines, by the rule over sets A, B and D (governing measurement → value):
   - 60 s, the Makefile's default `TIMEOUT`: `run-test`, both libc suites,
     `-slopinit-nolog`, `run-test-rust`, `run-test-spam-unit`, both slopnet suites and
     each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`), and A's 20 s for
@@ -548,14 +548,14 @@ never end up in a runtime image, and the ELF audit enforces that.
     PR #90 review's question on the UBSan steps lowered from the unmeasured 60/90 s to
     40 s: on x86_64 they take 1.6-5.2 s under TCG and 0.4-1.2 s under KVM.
   - Per boot, `run-test-stage6-system`: A 66 s for two boots x 67 % = 44.4 s → 180
-    (B 46 s x 67 % → 150; D 22.2 s → 90). The committed 150 s came from A's even split
-    (33 s a boot) and is too short by the rule.
+    (B 46 s x 67 % → 150; D 22.2 s → 90). Now 180 s; the earlier 150 s came from A's
+    even split (33 s a boot) and was too short by the rule.
   - Per boot, `run-test-stage6-system-ubsan`: B 102 s x 65 % = 66.4 s → 270 (A 73 s x
-    65 % → 210; D 29.8 s → 120). The committed 210 s came from B's even split (51 s a
-    boot), so it does not follow from the rule now that the split is measured: too short.
+    65 % → 210; D 29.8 s → 120). Now 270 s; the earlier 210 s came from B's even split
+    (51 s a boot) and no longer follows from the rule now that the split is measured.
   - Per boot, `run-test-stage6-crash`: A 351 s for four boots on a busy machine x 33 % =
-    117 s → 480 (A idle 77 s x 33 % → 120; D 13.3 s → 60). The committed 360 s came
-    from A's even split (88 s a boot): too short.
+    117 s → 480 (A idle 77 s x 33 % → 120; D 13.3 s → 60). Now 480 s; the earlier
+    360 s came from A's even split (88 s a boot) and was too short.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
