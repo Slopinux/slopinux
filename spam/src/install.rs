@@ -29,7 +29,11 @@ struct Candidate {
     raw: Option<Vec<u8>>,
 }
 pub struct Prepared {
+    /// The opened profile; None when it is missing or has no generation yet.
+    /// Nothing is created while planning: a refusal (including a foreign
+    /// ~/.local/bin entry) changes nothing, also on a first install (D-093).
     pub store: Option<Store>,
+    target: Target,
     pub db: Database,
     candidates: Vec<Candidate>,
     selected: Vec<usize>,
@@ -145,15 +149,10 @@ impl Prepared {
                 .then(a.record.name.cmp(&b.record.name))
                 .then(a.record.archive.cmp(&b.record.archive))
         });
-        // A NAME@SPEC request without archives can only choose an installed
-        // version, so it never creates a missing state directory.
-        let access = if dry {
-            Access::Read
-        } else if file.is_some() || !supplied.is_empty() {
-            Access::Create
-        } else {
-            Access::Write
-        };
+        // Planning never creates anything: a missing or inactive profile is
+        // planned as empty and created only by commit, after every check that
+        // can refuse the install has passed.
+        let access = if dry { Access::Read } else { Access::Write };
         let store = Store::open(target, access)?;
         let mut installed = Vec::new();
         if let Some(s) = &store {
@@ -224,6 +223,7 @@ impl Prepared {
         db.id = id;
         Ok(Self {
             store,
+            target: target.clone(),
             db,
             candidates,
             selected,
@@ -235,6 +235,17 @@ impl Prepared {
         })
     }
     pub fn commit(&mut self, hook: Hook) -> Result<()> {
+        if self.store.is_none() {
+            // Planned against a missing or inactive profile: create it now and
+            // take the lock. If another process installed in between, the plan
+            // is stale; nothing of this install was written, so try again.
+            let s = Store::open(&self.target, Access::Create)?
+                .ok_or(Error::Invalid("missing writable store"))?;
+            if !s.db.packages.is_empty() || !s.db.selections.is_empty() {
+                return Err(Error::Busy);
+            }
+            self.store = Some(s);
+        }
         let s = self
             .store
             .as_mut()

@@ -422,6 +422,7 @@ fn test(c: &mut Checks) -> Result<()> {
     system(c)?;
     root_user_scope(c)?;
     setuid_copies(c)?;
+    foreign_homes(c)?;
     Ok(())
 }
 /// The active tree's link for bin/hello, read as root without following it.
@@ -837,6 +838,38 @@ fn setuid_copies(c: &mut Checks) -> Result<()> {
     c.check(snapshot_var()? == before, "the setuid and setgid copies changed nothing");
     c.check(mode_of("/home/guest/.local/share/spam/profiles/default/current").is_some(), "guest state untouched");
     guest_home(c, "/bin/spam", "/home/guest", &["--version"], 0, "the ordinary binary still runs");
+    Ok(())
+}
+fn chown_dir(dir: &fs::Fd, uid: u32) -> Result<()> {
+    // SAFETY: disposable fixture directory in this QEMU guest.
+    fs::cvt(unsafe { ffi::fchown(dir.0, uid, uid) }).map(|_| ())
+}
+/// PR #110 review items 4 and 8 and answer (c): a ~/.local/bin owned by another
+/// user is never used and a refused first install creates no state; a HOME
+/// inside another user's home is refused and nothing is created there.
+fn foreign_homes(c: &mut Checks) -> Result<()> {
+    let key = "/input/key.pub";
+    let homes = fs::absolute("/home", false)?;
+    let other = homes.mkdir("guest2")?;
+    chown_dir(&other, 1000)?;
+    let local = other.mkdir(".local")?;
+    chown_dir(&local, 1000)?;
+    let bin = local.mkdir("bin")?;
+    bin.mode(0o755)?;
+    chown_dir(&bin, 1001)?;
+    guest_home(c, "/bin/spam", "/home/guest2", &["install", "/input/usertool.slpkg", "--key", key], 1,
+        "an install that would link into another user's ~/.local/bin is refused");
+    c.check(mode_of("/home/guest2/.local/bin/hello").is_none(), "nothing is linked into a foreign ~/.local/bin");
+    c.check(mode_of("/home/guest2/.local/share").is_none(), "the refused first install created no state");
+    guest_home(c, "/bin/spam", "/home/guest2", &["check"], 0, "check with a foreign ~/.local/bin and no state");
+    // Item 8: HOME pointing into another user's home is refused, nothing created.
+    let foreign = homes.mkdir("foreign")?;
+    foreign.mode(0o755)?;
+    chown_dir(&foreign, 1001)?;
+    guest_home(c, "/bin/spam", "/home/foreign", &["install", "/input/usertool.slpkg", "--key", key], 1,
+        "HOME inside another user's home: install refused");
+    guest_home(c, "/bin/spam", "/home/foreign", &["list"], 1, "HOME inside another user's home: list refused");
+    c.check(mode_of("/home/foreign/.local").is_none(), "nothing created in another user's home");
     Ok(())
 }
 fn selftest(_args: sloplibc::args::Args) -> i32 {

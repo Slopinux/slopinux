@@ -72,6 +72,73 @@ def concurrent_profile_remove(c):
     at("profile", "remove", "race", "--yes")
 
 
+class Home:
+    """A fresh HOME-based default user state with ~/.local/bin (as uid 0 through
+    --user, D-093 answer J). Every path is under BUILD/test/spam-core."""
+
+    def __init__(self, c, label):
+        self.c = c
+        self.home = c["scratch"] / f"home-{label}"
+        self.home.mkdir(mode=0o700)
+        self.env = dict(c["env"], HOME=str(self.home))
+        self.bindir = self.home / ".local/bin"
+        self.state = self.home / ".local/share/spam"
+        self.default = self.state / "profiles/default"
+        self.user = ["--user"] if c["ROOT"] else []
+
+    def run(self, *args, status=0, json_output=True, executable=None):
+        kw = {"executable": executable} if executable else {}
+        return self.c["invoke"]([*args, *self.user, *(["--json"] if json_output else [])], status=status,
+                                environment=self.env, add_root=False, **kw)
+
+    def val(self, *args, **kw):
+        return json.loads(self.run(*args, **kw).stdout)
+
+    def error(self, *args):
+        return json.loads(self.run(*args, status=1).stderr)["error"]
+
+    def install(self, archive, **kw):
+        return self.val("install", archive, "--key", self.c["key"], **kw)
+
+    def links(self):
+        if not self.bindir.is_dir():
+            return {}
+        return {p.name: (os.readlink(p) if p.is_symlink() else ("file", p.read_bytes()))
+                for p in sorted(self.bindir.iterdir())}
+
+    def ours(self, name):
+        return f"{self.default}/current/tree/bin/{name}"
+
+    def record(self):
+        path = self.default / "links.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def snapshot(self):
+        return self.c["snapshot"](self.home)
+
+    def entry(self, action, name, reason=None):
+        e = {"action": action, "name": name, "path": f"{self.bindir}/{name}"}
+        if reason:
+            e["reason"] = reason
+        return e
+
+
+def first_install_refusal(c):
+    """Item 4: a first install refused for a foreign ~/.local/bin entry creates
+    no state at all (the owner's rule: refused before anything changes)."""
+    h = Home(c, "first-refusal")
+    h.bindir.mkdir(parents=True, mode=0o700)
+    (h.bindir / "firstfoo").write_text("the user's own program")
+    before = h.snapshot()
+    e = h.error("install", c["package"]("firstfoo"), "--key", c["key"])
+    assert e["code"] == "conflict" and f"{h.bindir}/firstfoo" in e["message"], e
+    assert not (h.home / ".local/share").exists(), "a refused first install created state"
+    assert h.snapshot() == before
+    # A named profile that does not exist is refused before anything too.
+    e = h.error("install", c["package"]("firstbar"), "--key", c["key"], "--profile", "work")
+    assert e["code"] == "not-found" and h.snapshot() == before, e
+
+
 def test(c):
     run, invoke, package = c["run"], c["invoke"], c["package"]
     key, env, fault, scratch = c["key"], c["env"], c["fault"], c["scratch"]
@@ -544,3 +611,4 @@ def test(c):
 
 
     home_state()
+    first_install_refusal(c)
