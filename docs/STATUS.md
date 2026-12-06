@@ -36,6 +36,11 @@ only the left operand (16 of 172); `slopcc-diff` passed with both, because Slopi
 sources neither self-reference macros nor paste in code they preprocess. The full
 `make check` (including `make analyze` and `repro-check` with slopcc) and `make
 run-tests` were not run locally (owner decision); they run in the pull request's CI.
+CI run 47678500747 (head `8564a6d`) failed `make check` in `make analyze`: the case
+inputs `tests/slopcc/cases/*.c` were discovered as program sources. They are now
+`NAME.c.in` (naming rule in SLOPCC.md §5); `slopcc-test` fails on a `*.c` case. After
+the rename (test VM, 2026-12-06) the three suites pass again with 172 checks, 168 runs
+and 12,000 inputs, and `analyze.sh` over `slopcc` and `tests/slopcc` passes (10 C files).
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for

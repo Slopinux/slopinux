@@ -211,9 +211,17 @@ neither hang nor flood it); files are opened with `O_NONBLOCK|O_NOCTTY|O_CLOEXEC
 
 | Target | What |
 |---|---|
-| `slopcc-test` | `tests/slopcc/test_slopcc.py`: every `tests/slopcc/cases/*.c` with exact expected output (`.out`), expected tokens (`.tok`, used for the standard's examples) or exact diagnostics and status 1 (`.err`), plus generated cases (usage errors, `-o`, phase 1-2 bytes, every limit, FIFO and directory includes); all run on `slopcc` and on its UBSan trap build `slopcc-ubsan` |
+| `slopcc-test` | `tests/slopcc/test_slopcc.py`: every `tests/slopcc/cases/*.c.in` with exact expected output (`.out`), expected tokens (`.tok`, used for the standard's examples) or exact diagnostics and status 1 (`.err`), plus generated cases (usage errors, `-o`, phase 1-2 bytes, every limit, FIFO and directory includes); all run on `slopcc` and on its UBSan trap build `slopcc-ubsan` |
 | `slopcc-diff` | `tests/slopcc/diff_gcc.py`: every C source of sloplibc (and `stdlib.c` with `-DSLOP_MALLOC_DEBUG=1`), slopbox, slopsh and slopcc — and, beyond what 14a requires, slophello, slopinit, sloplog, slopcrypto, slopuser and slopnet with their test `-D` variants — preprocessed by `$(CC) -E` and `slopcc -E` with the Makefile's include paths and options, compared as token sequences (white space and line markers ignored); the first difference is printed |
 | `slopcc-fuzz` | `build/bin/slopcc-pp-fuzz` (UBSan traps, preprocessor in-process): every input file first preprocesses without error; then 12,000 generated inputs (token soup with directives, macro definitions, broken literals and comments, splices, trigraphs, stray bytes, exponential expansions, deep nesting; and real sources with random mutations) under an 8 MiB arena; checks the cap is never exceeded and that every 97th input gives the same result when run again; a hang fails by `timeout 600` |
+
+**Naming rule for test inputs.** A C file that is test data (a case, a parser or
+code-generator input, deliberately invalid code) is named `NAME.c.in`, never `NAME.c`:
+`make analyze` (`scripts/analyze.sh`) compiles every `*.c` in the tree with the project's
+warnings as a program source. Headers included by cases keep `.h` (nothing discovers
+`*.h`, and C17 6.10.3.5 example 4 builds the name `vers2.h`); real programs such as
+`tests/slopcc/pp-fuzz.c` keep `.c` and are analysed. `slopcc-test` fails on a `*.c` under
+`tests/slopcc/cases/`.
 
 The C17 examples typed in from the standard: 6.10.3.3 (`hash_hash`), 6.10.3.4 (`f(2)(9)`),
 6.10.3.5 examples 1-7 (example 4 with its `#include`), and 6.10.9 (`_Pragma` from a
@@ -246,6 +254,8 @@ differential test, is what guards them.
 - **Next step:** 14b, the parser. Start from the sources it must parse (sloplibc,
   slopbox, slopsh, slopcc); `slopcc-diff`'s file list is the corpus. Keep the source
   rules of section 3 for the compiler's own code.
+- **Test inputs:** name C test data `NAME.c.in` (section 5, naming rule); only real
+  test programs are `*.c`.
 - **Build and test on the owner's Mac:** build in the `slopinux-dev:issues` container
   (`make -j4 slopcc`); run `slopcc` only in the x86-64 test VM (QEMU TCG in the
   container, the repository over 9p; see docs/DEPENDENCIES.md D-070 and the

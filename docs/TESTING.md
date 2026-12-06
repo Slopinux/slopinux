@@ -292,7 +292,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   broken JSON writer made it fail.
 - `make slopcc-test`, `make slopcc-diff`, `make slopcc-fuzz` (all part of `make check`;
   Stage 8 #14a, docs/SLOPCC.md §5) — the slopcc preprocessor. `slopcc-test` runs every
-  `tests/slopcc/cases/*.c` through `slopcc -E` and its UBSan trap build
+  `tests/slopcc/cases/*.c.in` through `slopcc -E` and its UBSan trap build
   `slopcc-ubsan` against exact expected output (`.out`), the standard's expected
   tokens (`.tok`, the C17 6.10.3.3/6.10.3.4/6.10.3.5/6.10.9 examples) or exact
   diagnostics with exit status 1 (`.err`), plus generated cases: usage errors (status
@@ -308,7 +308,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   inputs (token soup, runaway expansions, deep nesting, mutated sources) under an
   8 MiB arena must not crash, exceed the arena or differ when run twice; a hang fails
   by `timeout 600`. slopcc cannot run under Rosetta: on the arm64 Mac of D-070 these
-  run in the test VM.
+  run in the test VM. C files that are test data (cases, parser and code-generator
+  inputs) are named `NAME.c.in`, never `NAME.c`: `make analyze` compiles every `*.c` as
+  a program source, and `slopcc-test` fails on a `*.c` under `tests/slopcc/cases/`.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.
