@@ -97,6 +97,68 @@ void check_hkdf(const char *name, const char *ikm_hex, const char *salt_hex,
     expect("HKDF OKM", name, okm, length, okm_hex);
 }
 
+/* HKDF-Extract with the PRK written over its inputs (the header allows it): over the
+ * start of the salt, over the start of the IKM, inside the IKM, and over both when salt
+ * and IKM share one buffer. Each must give the result computed from separate buffers. */
+static void test_hkdf_extract_overlap(void)
+{
+    unsigned char salt[48], ikm[80], expected[32], buffer[160];
+
+    pattern(salt, sizeof salt, 51);
+    pattern(ikm, sizeof ikm, 52);
+    if (slop_hkdf_sha256_extract(salt, sizeof salt, ikm, sizeof ikm, expected) != 0) {
+        fail("HKDF extract overlap", "setup");
+        return;
+    }
+
+    memcpy(buffer, salt, sizeof salt);
+    if (slop_hkdf_sha256_extract(buffer, sizeof salt, ikm, sizeof ikm, buffer) != 0 ||
+        memcmp(buffer, expected, sizeof expected) != 0)
+        fail("HKDF extract overlap", "PRK over the salt");
+    memcpy(buffer, ikm, sizeof ikm);
+    if (slop_hkdf_sha256_extract(salt, sizeof salt, buffer, sizeof ikm, buffer) != 0 ||
+        memcmp(buffer, expected, sizeof expected) != 0)
+        fail("HKDF extract overlap", "PRK over the IKM");
+    memcpy(buffer, ikm, sizeof ikm);
+    if (slop_hkdf_sha256_extract(salt, sizeof salt, buffer, sizeof ikm, buffer + 40) != 0 ||
+        memcmp(buffer + 40, expected, sizeof expected) != 0)
+        fail("HKDF extract overlap", "PRK inside the IKM");
+    memcpy(buffer, salt, sizeof salt);
+    memcpy(buffer + sizeof salt, ikm, sizeof ikm);
+    if (slop_hkdf_sha256_extract(buffer, sizeof salt, buffer + sizeof salt, sizeof ikm,
+                                 buffer + 30) != 0 ||
+        memcmp(buffer + 30, expected, sizeof expected) != 0)
+        fail("HKDF extract overlap", "PRK over the salt and the IKM");
+}
+
+/* HKDF-Expand with a PRK longer than 32 bytes (RFC 5869 allows any PRK of at least
+ * HashLen bytes). HMAC replaces a key longer than its 64-byte block by its SHA-256
+ * (RFC 2104), so a 100-byte PRK must give the output of its 32-byte hash; at most
+ * 64 bytes the key is used as it is, so a 33- or 64-byte PRK must differ from its
+ * 32-byte prefix. OpenSSL's values for long PRKs are in tls-cases.h. */
+static void test_hkdf_long_prk(void)
+{
+    unsigned char prk[100], hashed[32], out[80], other[80];
+
+    pattern(prk, sizeof prk, 53);
+    /* A zero last byte would equal the zero padding of the shorter key. */
+    prk[32] |= 1;
+    prk[63] |= 1;
+    slop_sha256(prk, sizeof prk, hashed);
+    if (slop_hkdf_sha256_expand(prk, sizeof prk, "info", 4, out, sizeof out) != 0 ||
+        slop_hkdf_sha256_expand(hashed, sizeof hashed, "info", 4, other, sizeof other) != 0 ||
+        memcmp(out, other, sizeof out) != 0)
+        fail("HKDF expand", "100-byte PRK differs from its hash");
+    if (slop_hkdf_sha256_expand(prk, 33, "info", 4, out, sizeof out) != 0 ||
+        slop_hkdf_sha256_expand(prk, 32, "info", 4, other, sizeof other) != 0 ||
+        memcmp(out, other, sizeof out) == 0)
+        fail("HKDF expand", "33-byte PRK ignored its last byte");
+    if (slop_hkdf_sha256_expand(prk, 64, "info", 4, out, sizeof out) != 0 ||
+        slop_hkdf_sha256_expand(prk, 63, "info", 4, other, sizeof other) != 0 ||
+        memcmp(out, other, sizeof out) == 0)
+        fail("HKDF expand", "64-byte PRK ignored its last byte");
+}
+
 void test_hkdf(void)
 {
     static unsigned char longest[255 * 32];
@@ -132,10 +194,13 @@ void test_hkdf(void)
 
     /* An empty salt is 32 zero bytes (RFC 5869 section 2.2). */
     memset(salt, 0, sizeof salt);
-    slop_hkdf_sha256_extract(salt, sizeof salt, "ikm", 3, out);
-    slop_hkdf_sha256_extract(NULL, 0, "ikm", 3, prk);
-    if (memcmp(out, prk, sizeof prk) != 0)
+    if (slop_hkdf_sha256_extract(salt, sizeof salt, "ikm", 3, out) != 0 ||
+        slop_hkdf_sha256_extract(NULL, 0, "ikm", 3, prk) != 0 ||
+        memcmp(out, prk, sizeof prk) != 0)
         fail("HKDF", "empty salt differs from 32 zero bytes");
+
+    test_hkdf_extract_overlap();
+    test_hkdf_long_prk();
 
     /* Every output length is a prefix of the longest one (255 blocks), and the
      * longest length is accepted. */

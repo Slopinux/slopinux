@@ -242,37 +242,77 @@ void aead_round_trips(const struct aead *aead)
     }
 }
 
+/* After a refused call: errno EINVAL, and the output and tag buffers still hold the
+ * fill patterns 0xa5 and 0x5a. */
+void expect_einval(const struct aead *aead, const char *what, int result,
+                   const unsigned char *out, const unsigned char *tag)
+{
+    size_t i;
+
+    if (result != -1 || errno != EINVAL) {
+        fail(aead->name, what);
+        return;
+    }
+    for (i = 0; i < 16; i++) {
+        if ((out != NULL && out[i] != 0xa5) || (tag != NULL && tag[i] != 0x5a)) {
+            fail(aead->name, "a refused call wrote its output or tag");
+            return;
+        }
+    }
+}
+
 /* Argument errors give EINVAL and touch nothing; `max_length` + 1 is refused. */
 void aead_errors(const struct aead *aead, unsigned long max_length)
 {
-    unsigned char key[32] = {0}, nonce[12] = {0}, tag[16] = {0}, text[16] = {0};
+    unsigned char key[32] = {0}, nonce[12] = {0}, tag[16], text[16], out[16];
 
+    pattern(text, sizeof text, 807);
+    memset(out, 0xa5, sizeof out);
+    memset(tag, 0x5a, sizeof tag);
     errno = 0;
-    if (aead->seal(key, nonce, NULL, 0, text, (size_t)max_length + 1U, text, tag) != -1 ||
-        errno != EINVAL)
-        fail(aead->name, "over-long plaintext accepted");
+    expect_einval(aead, "over-long plaintext accepted",
+                  aead->seal(key, nonce, NULL, 0, text, (size_t)max_length + 1U, out, tag),
+                  out, tag);
     errno = 0;
-    if (aead->open(key, nonce, NULL, 0, text, (size_t)max_length + 1U, tag, text) != -1 ||
-        errno != EINVAL)
-        fail(aead->name, "over-long ciphertext accepted");
+    expect_einval(aead, "over-long ciphertext accepted",
+                  aead->open(key, nonce, NULL, 0, text, (size_t)max_length + 1U, tag, out),
+                  out, tag);
     errno = 0;
-    if (aead->seal(NULL, nonce, NULL, 0, text, 1, text, tag) != -1 || errno != EINVAL)
-        fail(aead->name, "NULL key accepted");
+    expect_einval(aead, "NULL key accepted",
+                  aead->seal(NULL, nonce, NULL, 0, text, 1, out, tag), out, tag);
     errno = 0;
-    if (aead->seal(key, NULL, NULL, 0, text, 1, text, tag) != -1 || errno != EINVAL)
-        fail(aead->name, "NULL nonce accepted");
+    expect_einval(aead, "NULL key accepted by open",
+                  aead->open(NULL, nonce, NULL, 0, text, 1, tag, out), out, tag);
     errno = 0;
-    if (aead->seal(key, nonce, NULL, 0, text, 1, text, NULL) != -1 || errno != EINVAL)
-        fail(aead->name, "NULL tag accepted");
+    expect_einval(aead, "NULL nonce accepted",
+                  aead->seal(key, NULL, NULL, 0, text, 1, out, tag), out, tag);
     errno = 0;
-    if (aead->seal(key, nonce, NULL, 1, text, 1, text, tag) != -1 || errno != EINVAL)
-        fail(aead->name, "NULL AAD with a length accepted");
+    expect_einval(aead, "NULL nonce accepted by open",
+                  aead->open(key, NULL, NULL, 0, text, 1, tag, out), out, tag);
     errno = 0;
-    if (aead->open(key, nonce, NULL, 0, NULL, 1, tag, text) != -1 || errno != EINVAL)
-        fail(aead->name, "NULL ciphertext accepted");
+    expect_einval(aead, "NULL tag accepted",
+                  aead->seal(key, nonce, NULL, 0, text, 1, out, NULL), out, NULL);
     errno = 0;
-    if (aead->open(key, nonce, NULL, 0, text, 1, tag, NULL) != -1 || errno != EINVAL)
-        fail(aead->name, "NULL plaintext accepted");
+    expect_einval(aead, "NULL tag accepted by open",
+                  aead->open(key, nonce, NULL, 0, text, 1, NULL, out), out, NULL);
+    errno = 0;
+    expect_einval(aead, "NULL AAD with a length accepted",
+                  aead->seal(key, nonce, NULL, 1, text, 1, out, tag), out, tag);
+    errno = 0;
+    expect_einval(aead, "NULL AAD with a length accepted by open",
+                  aead->open(key, nonce, NULL, 1, text, 1, tag, out), out, tag);
+    errno = 0;
+    expect_einval(aead, "NULL plaintext accepted by seal",
+                  aead->seal(key, nonce, NULL, 0, NULL, 1, out, tag), out, tag);
+    errno = 0;
+    expect_einval(aead, "NULL ciphertext output accepted",
+                  aead->seal(key, nonce, NULL, 0, text, 1, NULL, tag), NULL, tag);
+    errno = 0;
+    expect_einval(aead, "NULL ciphertext accepted",
+                  aead->open(key, nonce, NULL, 0, NULL, 1, tag, out), out, tag);
+    errno = 0;
+    expect_einval(aead, "NULL plaintext accepted",
+                  aead->open(key, nonce, NULL, 0, text, 1, tag, NULL), NULL, tag);
     /* Empty text and AAD: the tag alone authenticates the nonce. */
     if (aead->seal(key, nonce, NULL, 0, NULL, 0, NULL, tag) != 0 ||
         aead->open(key, nonce, NULL, 0, NULL, 0, tag, NULL) != 0)

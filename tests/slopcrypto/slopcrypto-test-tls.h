@@ -44,6 +44,10 @@ void aead_bit_flips(const struct aead *aead, const char *key_hex, const char *no
                     const char *aad_hex, const char *pt_hex);
 void aead_round_trips(const struct aead *aead);
 void aead_errors(const struct aead *aead, unsigned long max_length);
+/* Fail unless `result` is -1 with errno EINVAL and the 16 bytes of `out` and `tag`
+ * (either may be NULL) still hold the fill patterns 0xa5 and 0x5a. */
+void expect_einval(const struct aead *aead, const char *what, int result,
+                   const unsigned char *out, const unsigned char *tag);
 
 void check_hkdf(const char *name, const char *ikm_hex, const char *salt_hex,
                 const char *info_hex, size_t length, const char *prk_hex,

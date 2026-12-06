@@ -162,13 +162,21 @@ void test_aes128_gcm(void)
     aead_round_trips(&aes128_gcm);
     aead_errors(&aes128_gcm, SLOP_AES128_GCM_MAX_LENGTH);
     {
-        unsigned char key[16] = {0}, nonce[12] = {0}, tag[16];
+        unsigned char key[16] = {0}, nonce[12] = {0}, tag[16], out[16];
 
+        memset(tag, 0x5a, sizeof tag);
+        memset(out, 0xa5, sizeof out);
         errno = 0;
-        if (slop_aes128_gcm_seal(key, nonce, aad,
-                                 (size_t)SLOP_AES128_GCM_MAX_AAD_LENGTH + 1U, NULL, 0, NULL,
-                                 tag) != -1 ||
-            errno != EINVAL)
-            fail("AES-128-GCM", "AAD of 2^61 bytes accepted");
+        expect_einval(&aes128_gcm, "AAD of 2^61 bytes accepted",
+                      slop_aes128_gcm_seal(key, nonce, aad,
+                                           (size_t)SLOP_AES128_GCM_MAX_AAD_LENGTH + 1U, NULL,
+                                           0, NULL, tag),
+                      NULL, tag);
+        errno = 0;
+        expect_einval(&aes128_gcm, "AAD of 2^61 bytes accepted by open",
+                      slop_aes128_gcm_open(key, nonce, aad,
+                                           (size_t)SLOP_AES128_GCM_MAX_AAD_LENGTH + 1U, out,
+                                           16, tag, out),
+                      out, tag);
     }
 }
