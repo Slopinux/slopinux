@@ -476,7 +476,9 @@ never end up in a runtime image, and the ELF audit enforces that.
 parallel jobs on every pull request and every push to `main`, on GitHub's x86_64
 Linux runners, in an Arch Linux container pinned to one Arch Linux Archive snapshot
 (the versions in DEPENDENCIES.md). The suites run as an ordinary user (a root job is
-proposed in #93), and `make run-tests` uses `TIMEOUT=120` until CI's QEMU uses KVM.
+proposed in #93). `make run-tests` runs with `QEMU_ACCEL=kvm`: a boot fails instead of
+falling back to TCG when KVM does not start, and each suite keeps its own deadline
+(D-081); `grep qemu-timing:` over the job log lists the accelerator and every margin.
 Each run uploads
 `build/reports/` and `build/logs/` as an artifact named `check-reports` or
 `run-tests-reports`.

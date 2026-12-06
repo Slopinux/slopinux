@@ -2953,6 +2953,7 @@ one and mark the old one `Superseded by D-NNN`.
   - **Rule:** a deadline is 4x the slowest measured TCG time of what it bounds, rounded up: to 30 s with a 60 s minimum for a whole run or boot, and to 5 s for one PBKDF2 step. The factor leaves room for a busy shared host while a hang is still reported within minutes.
   - `TIMEOUT=N` (command line or environment) overrides every suite. Otherwise each Makefile rule passes its own value through `qemu_timeout`, and `TIMEOUT ?= 60` stays for the short suites and for rules that pass `$(TIMEOUT)`. `LOGIN_TIMEOUT` and `FAILED_LOGIN_TIMEOUT` override the step deadlines, now also in the UBSan rules. Empty values mean the default.
   - **Values** (docs/TESTING.md has the table and the measurements): 60 s for the short single-boot suites and the #1 disk probe per boot; 120 s for the slopinit suites, slopinit-UBSan and slopsh; 360 s for `run-test-login`; 540 s for `run-test-login-ubsan`; 150 s per boot for the two-boot suite and its UBSan build; 360 s per boot for `run-test-stage6-crash`; PBKDF2 steps 25 s for normal images and 40 s for UBSan images.
+  - **CI (D-085):** the `run-tests` job sets `QEMU_ACCEL=kvm`, so every boot fails instead of falling back to TCG when KVM does not start, and a passing run shows that KVM was used; the job no longer passes `TIMEOUT=120`, so each suite runs with its own deadline. The `check` job does not set it (it boots nothing real).
   - **Iteration count:** checked from outside `slopuser/auth.c`. `run-test-login` reads `/etc/shadow` as root after alice's `passwd` change and requires `$pbkdf2-sha256$600000$` on root, alice and locked, plus a non-fixture salt for alice. `run-test-stage6-system` does the same for root, alice and bob after `slopuser passwd bob`, in the normal and UBSan images.
 - **Why:** one decision point makes every suite fast where KVM exists and identical where it does not, and reporting the choice keeps results comparable. Deadlines are failure detectors; they should follow measurements, with a rule a later agent can reapply.
 - **Evidence (2026-12-05, measured on PR #90's branch, which first carried this change):**
@@ -3031,6 +3032,10 @@ one and mark the old one `Superseded by D-NNN`.
 
 - **Date:** 2026-12-05 · **Status:** implemented; passes on `Slopinux/slopinux` and
   on the fork (see Evidence). (D-075 to D-084 are taken by the open PRs #90 and #91.)
+  **Update (D-081):** the TCG period below has ended in the change that brought
+  `scripts/qemu-accel.sh`: `make run-tests` runs with `QEMU_ACCEL=kvm` and each suite's
+  own deadline, without the `TIMEOUT=120` override. The bullets below describe the
+  first version.
 - **Problem:** a full `make check` and `make run-tests` takes 50 to 75 minutes on the
   arm64 Mac (D-070), where every host suite runs in an emulated test VM, and only an
   agent with the right machine can run them at all. PRs were merged on the evidence of
