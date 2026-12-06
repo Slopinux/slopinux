@@ -588,6 +588,7 @@ fn system(c: &mut Checks) -> Result<()> {
         ("private.slpkg", "private", "1.0.0", tool(&hello, 0o700, 0o755)),
         ("privdir.slpkg", "privdir", "1.0.0", tool(&hello, 0o755, 0o750)),
         ("writable.slpkg", "writable", "1.0.0", tool(&hello, 0o775, 0o755)),
+        ("writabledir.slpkg", "writabledir", "1.0.0", tool(&hello, 0o755, 0o775)),
         ("sys3.slpkg", "third", "1.0.0", {
             let mut e = tool(&hello, 0o755, 0o755);
             e.truncate(2);
@@ -653,6 +654,7 @@ fn system(c: &mut Checks) -> Result<()> {
         ("/input/private.slpkg", "a system package with an owner-only file is refused"),
         ("/input/privdir.slpkg", "a system package with a non-searchable directory is refused"),
         ("/input/writable.slpkg", "a system package with a group-writable file is refused"),
+        ("/input/writabledir.slpkg", "a system package with a group-writable directory is refused"),
     ] {
         spam_as(c, None, &["install", file, "--key", key, "--system"], 1, label);
     }
