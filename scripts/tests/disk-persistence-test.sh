@@ -52,6 +52,9 @@ kernel_version=unknown
 image_hash=unavailable
 mke2fs_version=unavailable
 qemu_version=unavailable
+accel_line="not chosen"
+# One "qemu-timing:" line per boot (D-081), for the report and the console.
+timing_lines=""
 
 KERNEL_HINT="set KERNEL=/path/to/vmlinuz, e.g. make run-tests KERNEL=/boot/vmlinuz-linux"
 
@@ -63,7 +66,11 @@ elif [ ! -f "$IMAGE" ]; then
     reason="disk image not found: $IMAGE"
 elif ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
     reason="qemu-system-x86_64 not found"
+elif ! accel_line=$(scripts/qemu-accel.sh 2>"$log1"); then
+    reason="no usable accelerator: $(cat "$log1")"
+    accel_line="not chosen"
 else
+    accel=${accel_line%% *}
     if v=$($PYTHON -I scripts/kernel-version.py "$KERNEL" 2>&1); then
         kernel_version=$v
     else
@@ -81,7 +88,9 @@ else
         expected=$3
         qemu_status=not-run
 
+        started=$(date +%s)
         timeout "$TIMEOUT" qemu-system-x86_64 \
+            -accel "$accel" \
             -kernel "$KERNEL" \
             -drive "file=$IMAGE,format=raw,if=virtio,cache=writethrough" \
             -nographic \
@@ -90,6 +99,8 @@ else
             -append "root=/dev/vda rw rootfstype=ext4 rootwait init=/init console=ttyS0 panic=1" \
             >"$log" 2>&1
         qemu_status=$?
+        timing_lines="${timing_lines}qemu-timing: accel=$accel duration=$(($(date +%s) - started))s deadline=${TIMEOUT}s Stage 6 #1 ext4 persistence, boot $label
+"
 
         banner=$(awk -v want="$expected" '
             { line = $0; sub(/\r$/, "", line); if (line == want) count++ }
@@ -161,6 +172,8 @@ fi
     echo "mke2fs: $mke2fs_version"
     echo "qemu: $qemu_version"
     echo "timeout: ${TIMEOUT}s"
+    echo "accelerator: $accel_line"
+    printf '%s' "$timing_lines"
     echo "boot 1 qemu exit: $qemu1"
     echo "boot 1 phase markers: $phase1"
     echo "boot 1 power-down lines: $powerdown1"
@@ -176,6 +189,7 @@ fi
     echo "log 2: $log2"
 } >"$report"
 
+printf '%s' "$timing_lines"
 if [ "$result" = PASS ]; then
     echo "Stage 6 #1 disk persistence: PASS (marker survived two boots); log: $log1 $log2"
     exit 0

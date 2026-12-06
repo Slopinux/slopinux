@@ -2248,6 +2248,19 @@ one and mark the old one `Superseded by D-NNN`.
   The UBSan host reports are `slopbox-20261205T022730Z-2444538.txt`,
   `slopuser-20261205T022812Z-2470576.txt`, `passwd-20261205T022834Z-2474295.txt` and
   `sloplog-20261205T022730Z-2443802.txt` under `build/reports/`.
+- **Correction (2026-12-06, found by the review of PR #101):** `run-test-login-ubsan`
+  never booted the UBSan console-login image. Its harness checked that
+  `login-ubsan-initramfs.cpio` existed and then started `make run-login`, whose recipe
+  sets `INITRAMFS` to the normal `login-initramfs.cpio` itself, so the inherited
+  selection was lost; this wiring dates from this decision's own commit (`0ddfc55`).
+  Every `run-test-login-ubsan` result recorded before 2026-12-06 (the 35 checks above,
+  later 39, and the timings in D-081) comes from the normal login image with the
+  UBSan suite's longer step deadlines. In QEMU, the UBSan `login` and `slopuser` ran
+  only in `run-test-stage6-system-ubsan`, which starts QEMU itself and was not
+  affected; the UBSan setuid `passwd` did not run in QEMU at all (that suite does not
+  call it), and `getty` has no UBSan build. The fix gives the UBSan image its own target
+  (`run-login-ubsan`), makes the harness check the image it actually booted, and adds
+  `console-image-test` to `make check` (D-081).
 
 ## D-057 — Setuid `passwd` security review (self-review only)
 
@@ -2325,7 +2338,8 @@ one and mark the old one `Superseded by D-NNN`.
   review requirement stays open. The residuals join the Stage 7 list; an independent
   reviewer should re-check the same checklist and the setuid image path. The existing
   host suite, its UBSan build, `run-test-login`, `run-test-login-ubsan` and
-  `run-test-stage6-system-ubsan` are the behavioural evidence.
+  `run-test-stage6-system-ubsan` are the behavioural evidence. (2026-12-06:
+  `run-test-login-ubsan` booted the normal login image until then; see D-056.)
 - **Superseded in part by D-059:** the update below names no reviewer, so it does not
   count as the independent review; D-059 records an attributed review and a defect this
   one missed.
@@ -2348,7 +2362,8 @@ one and mark the old one `Superseded by D-NNN`.
   `passwd-20261205T022834Z-2474295.txt`); `run-test-login` and `run-test-login-ubsan`
   PASS 2026-12-05 (35 checks each, reports
   `login-console-20261205T014159Z-2315360.txt` and
-  `login-console-20261205T014426Z-2317487.txt`); `run-test-stage6-system-ubsan` PASS
+  `login-console-20261205T014426Z-2317487.txt`; the second booted the normal login
+  image, see the 2026-12-06 correction under D-056); `run-test-stage6-system-ubsan` PASS
   2026-12-05 (33 checks, report `stage6-system-20261205T014533Z-2318360.txt`).
 
 ## D-058 — A deterministic journal-record fuzz suite
@@ -2965,6 +2980,101 @@ one and mark the old one `Superseded by D-NNN`.
   - A misconfigured loop now fails cleanly instead of crashing PID 1, and its units' dependents fail with it. `service_order()` cycle marking is still the first line of defence.
   - #68 (same change set, no decision needed): the regular and UBSan variants of the slopuser, passwd, Slopbox and sloplog suites, and `analyze`/`analyze-test`, no longer share scratch paths, and `passwd-test-run` has its prerequisites. The racing pairs failed 11 of 12 `make -j2` runs before and passed 12 of 12 after (PR #90 branch, 2026-12-05).
 
+## D-080 — The real root image has the ext4 journal; an unclean power-off is tested
+
+- **Date:** 2026-12-05 · **Status:** implemented (#64). Amends D-046 and D-054.
+- **Problem:** `scripts/make-disk-image.sh` built every image with `mke2fs -O ^has_journal`. That suited the Stage 6 #1 probe, which writes one marker, syncs and powers off cleanly. But the real root (`build/stage6-root.img`, D-054) went through the same command, although it holds `/etc/passwd`, `/etc/shadow` and the persistent system journal, and Slopinux has no `fsck`. An unclean end (QEMU killed, a hang ending in a timeout, a host crash) could leave the filesystem inconsistent with nothing to repair it, and nothing tested that case.
+- **Options considered:**
+  - Keep the root unjournaled and record a recovery path. Rejected: without a journal the only repair is `fsck`, and the kill test showed real damage.
+  - Write a Slopinux `fsck`. Rejected for now: it is a large component, and the kernel's journal replay covers an interrupted power-off without new code.
+  - Journal every image or only the root. Chosen: only the root image. The #1 probe keeps `^has_journal` as a minimal, clean-power-off regression of the virtio/ext4 path.
+  - Keep mke2fs's default error behaviour `continue`, or record `remount-ro`. Chosen: `remount-ro` (`mke2fs -e remount-ro`), the usual choice for a root filesystem. Once the kernel finds an inconsistency it stops writing instead of building on it, and without `fsck` nothing would repair the added damage later. Setting it in the superblock leaves the kernel command lines unchanged.
+- **Choices:**
+  - `make-disk-image.sh --tree` runs `mke2fs -O has_journal -e remount-ro`: a 16 MiB internal journal in inode 8. Probe mode keeps `-O ^has_journal`. The fixed UUID and hash seed, `root_owner=0:0`, `E2FSPROGS_FAKE_TIME`, `SOURCE_DATE_EPOCH=0`, the fixed mtimes and fakeroot are unchanged. The journal superblock takes the filesystem UUID and the fake time, so nothing new needs pinning; two builds are byte-identical (`cmp`, `repro-check`).
+  - Mounting is unchanged: `root=/dev/vda rw rootfstype=ext4 rootwait`, no `rootflags`. `/` is mounted read-write directly with `data=ordered` and the superblock's `errors=remount-ro`.
+  - After an unclean end, the needs-recovery flag is still set. At mount, the kernel (jbd2) replays every committed transaction, drops the uncommitted one, processes the orphan list and logs `EXT4-fs (vda): recovery complete` before the mount completes. No userspace step is involved.
+  - If the replay or the mount fails, there is no fallback: root cannot be mounted, the kernel panics, and with `panic=1` and `-no-reboot` the VM ends.
+  - The suite `run-test-stage6-crash` (`scripts/tests/stage6-crash-test.py`, in `run-tests`) uses the test-only writer `stage6-crash-writer` (`tests/stage6/crash-writer.c`; audited, in the normal and UBSan root images, in `repro-check`).
+    - **Writer:** appends 64-byte records that depend only on tag and index. Every 16 records it fsyncs the log, replaces a state file (temporary file, fsync, rename, directory fsync), and only then prints `durable N`.
+    - **Image check:** the suite checks the superblock (journal present, `remount-ro`) and boots a scratch copy four times.
+    - **Every boot** must reach the login prompt. As root, `dmesg` must show `/dev/vda` mounted read-write and, after a kill, `recovery complete`. It must show no ext4 error, "mounting unchecked fs", "fs with errors", read-only remount or root-mount failure. `/` must be writable. The verifier must accept every earlier cycle with at least as many valid records, and a state count at least as large, as the last `durable` line the host saw before the kill. `sloplogd` must accept a record that `sloplog` returns.
+    - **Boots 1-3** then start the writer and SIGKILL QEMU after 1, 4 and 12 `durable` lines plus 0, 0.5 and 1.5 s, while it is still writing; the suite checks that the writer had not finished or failed.
+    - **Boot 4** also logs in as alice and must power off cleanly.
+    - The actions are fixed; the exact cut point varies with timing.
+- **Why:** the journal turns an interrupted write into a replay the kernel already performs, which is the only recovery available without `fsck`. The kill test shows that it works, and its negative run shows that the risk was real.
+- **Evidence (2026-12-05, measured on PR #90's branch, which first carried this change; TCG under Rosetta on an arm64 Mac; kernel 7.3.6-zen1-2-zen; QEMU 11.1.4; mke2fs 1.47.4):**
+  - `make run-test-stage6-crash` PASS, 93 checks, four times in the change's own runs: three with `TIMEOUT=300`, one with the default deadline.
+  - Boots 2-4 always logged `recovery complete` and kept every acknowledged record, with no bytes after the last valid one (for example, acknowledged/found/state 224/240/224, 1104/1120/1104, 2240/2256/2240). There was no ext4 error line, and both users logged in.
+  - **Negative:** the same suite against the same tree imaged by the previous script (no journal, `errors=continue`) failed 22/90, 19/89 and 21/88 checks:
+    - every later boot logged "mounting unchecked fs, running e2fsck is recommended";
+    - "failed to insert inode 89: doubly allocated?", "iget: checksum invalid" and "extent tree corrupted" appeared;
+    - reading the writer's logs failed with EIO or EUCLEAN;
+    - fsynced data was lost: cycle 1 had 256 records verified intact after the first kill and 0 valid records after the second; later state files were missing.
+    - The unjournaled system still booted and accepted logins, so the journal-replay, error-line and data checks, not "boots and logs in", are what separate the two cases.
+  - `repro-check` PASS with the journaled image and `stage6-crash-writer`.
+  - In the re-delivery: `make run-test-stage6-crash TIMEOUT=300` PASS (93 checks) on 2026-12-06 in the dev container (TCG; records acknowledged/found 96/96, 1792/1808, 5680/5680). On x86_64 with KVM, CI runs 47644461746 and 47646208347 (2026-12-06) passed it with the default deadline, together with `repro-check` in `make check`: the writer got further before each kill (acknowledged 352 and 432, 2192 and 2640, 7792 and 7888 records in cycles 1-3), every later boot replayed the journal and kept every acknowledged record.
+- **Consequences:**
+  - The root image carries a 16 MiB journal out of 256 MiB, and the recorded root-image hash changes (STATUS.md has the current one).
+  - **Still not covered:**
+    - damage the journal cannot repair stays, because there is no `fsck`;
+    - a corrupted or unreadable journal makes the root unmountable (kernel panic at boot);
+    - media errors are untested; with `errors=remount-ro`, `/` would turn read-only and the system would run without persistence until the next boot;
+    - data written but not fsynced may be lost, because `data=ordered` journals only metadata. The suite reports trailing bytes, which were 0 in every journaled run.
+    - three cut points per run, not every possible one;
+    - QEMU runs with `cache=writethrough`, so a real disk's write cache is not modelled.
+
+## D-081 — QEMU uses KVM when usable; suite deadlines come from measurements
+
+- **Date:** 2026-12-05 · **Status:** implemented (#65). Builds on D-010, D-045 and D-056.
+- **Problem:** no QEMU invocation asked for KVM, so every suite ran under TCG, and each login, failed login or `passwd` costs a 600,000-iteration PBKDF2-HMAC-SHA256. Deadlines were not derived from anything: one `TIMEOUT ?= 60` for every suite (the console suites needed `TIMEOUT=180` by hand), hard-coded 20/30 s waits in the login suite, and unmeasured 60/90 s for the UBSan two-boot suite. Nothing checked that the shipped iteration count stays 600,000.
+- **Options considered:**
+  - `-machine accel=kvm:tcg`, or several `-accel` options, so QEMU falls back itself. Rejected: QEMU then prints KVM warnings into the captured serial log on every host without KVM, and the report could not say what actually ran.
+  - Probe `/dev/kvm` in every script. Rejected: several copies to keep in step.
+  - One helper used everywhere. Chosen.
+  - Pin `-cpu` (for example `host` under KVM). Rejected: QEMU's default x86_64 model is the same under both accelerators, and the images target the x86-64 baseline, so leaving `-cpu` out keeps the guest CPU identical; no test depends on a CPU feature.
+  - Lower the PBKDF2 iteration count in test images. Rejected: the measurements show every suite finishes in minutes with 600,000, so no image uses a lower count.
+- **Choices:**
+  - `scripts/qemu-accel.sh` prints `kvm (...)` when `/dev/kvm` (or `QEMU_KVM_DEVICE`) is a character device the user can read and write **and** a probe QEMU starts KVM with it (`qemu-system-x86_64 -machine none -accel kvm -nodefaults -display none -monitor stdio`, fed `quit`: it opens the device and creates a VM without running anything; libvirt probes QEMU the same way). Otherwise it prints `tcg (...)` with the reason, for a failed probe QEMU's last error line. `QEMU_ACCEL=tcg` forces TCG and runs no probe. `QEMU_ACCEL=kvm` forces KVM and is refused (exit 2, QEMU's message quoted) when the device is not usable or the probe fails. Any other value is refused.
+  - Why the probe (added after the PR #90 review, which asked for the KVM branch to be read with care before its first real run): with systemd, `/dev/kvm` is a static device node of mode 0666 whenever the `kvm` module exists, even where KVM cannot run (VT-x/AMD-V off, a VM without nested virtualization). The device test alone chose `kvm` there, and every boot then failed with QEMU exit status 1. Checked in the dev container (no KVM): with `QEMU_KVM_DEVICE=/dev/null` the real QEMU 11.1.4 probe fails with "failed to initialize kvm: No such file or directory" and the choice is `tcg (...)`; forced `kvm` is refused; the same probe command with `-accel tcg` exits 0, so the command line and the `quit` path work. The successful KVM probe first ran in CI on 2026-12-06 (see the evidence below).
+  - Every QEMU start (`run-qemu.sh` in both modes, which also covers the slopnet suites, `disk-persistence-test.sh`, and the Python suites that start QEMU themselves) passes `-accel <choice>`.
+  - Every report has an `accelerator:` line. Run mode prints `run: accelerator: ...`, which the console suites copy into their reports. `make check-env` prints the choice for information only.
+  - Every suite also prints, and writes into its report, one line per measured interval: `qemu-timing: accel=<kvm|tcg> duration=<seconds>s deadline=<seconds>s <what>`. The intervals are each QEMU boot (`run-qemu.sh` test mode, so also the slopnet suites; each boot of `run-test-stage6-disk`, `run-test-stage6-system` and its UBSan build, and `run-test-stage6-crash`), the whole run of the two console suites (from starting `make run`/`run-login` until QEMU has ended), and each PBKDF2 step of the login, two-boot and crash suites, each with the deadline that bounded it. `grep qemu-timing:` over a CI log or the uploaded `build/reports/` gives the accelerator and every margin, so the rule below can be reapplied from any run without reading serial logs (added after the PR #90 review).
+  - `run-qemu-test` uses a fake QEMU that records its arguments, with `QEMU_KVM_DEVICE` stand-ins: `/dev/null` as usable; a missing path, a regular file and, where present, a character device without access as unusable. The fake also answers the probe, succeeding or failing on request. It checks `-accel kvm|tcg`, forcing, the refusals (QEMU not started), the report and run-mode lines, no `-cpu`, identical arguments apart from the accelerator, exactly one probe when KVM is a candidate and none otherwise, and a usable device whose probe fails: TCG with QEMU's message in the report and run-mode line, and a refused `QEMU_ACCEL=kvm`. The test unsets `QEMU_ACCEL` and `QEMU_KVM_DEVICE` first, so the caller's environment cannot change it.
+  - **Rule:** a deadline is 4x the slowest measured TCG time of what it bounds, rounded up: to 30 s with a 60 s minimum for a whole run or boot, and to 5 s for one PBKDF2 step. The slowest supported host governs: every host with TCG measurements counts (the emulated Mac of D-070, the slowest, and GitHub's x86_64 runners so far), and a deadline must hold on all of them. Where a host has only a total over several boots, a boot is taken as that total times the largest share that boot has in any per-boot TCG measurement (wording made explicit on 2026-12-06, after the first per-boot TCG run showed that the even split used until then underestimated the later boots). The factor leaves room for a busy shared host while a hang is still reported within minutes. Re-deriving a value needs only the `qemu-timing:` lines of a TCG run (`QEMU_ACCEL=tcg` on a KVM host): the largest `duration=` of that kind, times 4, rounded up. KVM timings show CI's margin but do not set deadlines, because a deadline must also hold on a host without KVM.
+  - `TIMEOUT=N` (command line or environment) overrides every suite. Otherwise each Makefile rule passes its own value through `qemu_timeout`, and `TIMEOUT ?= 60` stays for the short suites and for rules that pass `$(TIMEOUT)`. `LOGIN_TIMEOUT` and `FAILED_LOGIN_TIMEOUT` override the step deadlines, now also in the UBSan rules. Empty values mean the default.
+  - **Values** (docs/TESTING.md has the table and the measurements): 60 s for the short single-boot suites and the #1 disk probe per boot; 120 s for the slopinit suites, slopinit-UBSan and slopsh; 360 s for `run-test-login`; 660 s for `run-test-login-ubsan` (540 s until 2026-12-06); 180 s per boot for the two-boot suite and 270 s per boot for its UBSan build; 480 s per boot for `run-test-stage6-crash` (150, 210 and 360 s until 2026-12-06, from even splits of whole-suite totals); PBKDF2 steps 25 s for normal images and 70 s for UBSan images (40 s until 2026-12-06).
+  - **CI (D-085):** the `run-tests` job sets `QEMU_ACCEL=kvm`, so every boot fails instead of falling back to TCG when KVM does not start, and a passing run shows that KVM was used; the job no longer passes `TIMEOUT=120`, so each suite runs with its own deadline. Neither `make check` job, as `slop` or as root (D-087), sets it: they boot nothing real. A manual run (`workflow_dispatch`) has the input `qemu_accel`, `kvm` (default) or `tcg`: with `tcg` the `run-tests` job runs every suite under TCG on an x86_64 runner, with the deadlines as committed, and its `qemu-timing:` lines are the x86_64 TCG measurements the rule needs. Pushes and pull requests always use `kvm`. The value reaches the shell only through an environment variable and is checked against `kvm|tcg` before use.
+  - **Iteration count:** checked from outside `slopuser/auth.c`. `run-test-login` reads `/etc/shadow` as root after alice's `passwd` change and requires `$pbkdf2-sha256$600000$` on root, alice and locked, plus a non-fixture salt for alice. `run-test-stage6-system` does the same for root, alice and bob after `slopuser passwd bob`, in the normal and UBSan images.
+- **Why:** one decision point makes every suite fast where KVM exists and identical where it does not, and reporting the choice keeps results comparable. Deadlines are failure detectors; they should follow measurements, with a rule a later agent can reapply.
+- **Evidence (2026-12-05, measured on PR #90's branch, which first carried this change):**
+  - Measured on an arm64 Mac with QEMU 11.1.4 TCG in an x86_64 container under Rosetta, while other VMs ran. This is an upper bound for the slow path, not the x86_64 build host's numbers (D-060 measured 0.23 s natively for 600,000 iterations).
+  - PBKDF2 steps, seconds from sending the password to the result (normal / UBSan): successful login 4.2-5.2 / 4.2-6.6; failed login (to the `Login incorrect` line, printed before the fixed 2 s delay, which is therefore not included) 4.4-6.1 / 4.4-9.6; `passwd` wrong old password 2.4-3.0 / 2.4-3.6; old-password check 2.4-2.8 / 2.4-3.4; new hash and write 3.2 / 3.0-4.0; `slopuser passwd` 2.6-3.0 / 5.2-5.8.
+  - Whole runs: `run-test` 11 s, libc 12, libc-UBSan 14, slopinit 28, reboot 29, SIGTERM 27, SIGINT 25, nolog 13, slopinit-UBSan 27, slopsh 25, disk probe 20 (two boots), rust 9, spam-unit 10, login 84, login-UBSan 128, two-boot 66, UBSan two-boot 73, crash suite 351 (four boots, busy machine) and 70-77 (idle).
+  - The UBSan PBKDF2 steps here are 1.0-1.6x the normal ones, not the large factor D-056 assumed.
+  - `run-qemu-test` failed 20 checks against the previous runner. It now passes 25 cases in the container and 27 in the test VM.
+  - At that time the KVM branch had not run for real: no host used for the change had `/dev/kvm`. It first ran in CI on 2026-12-06, below.
+- **Evidence added in the re-delivery (2026-12-06, after the PR #90 review):**
+  - x86_64 TCG whole-suite times from the six CI `make run-tests` jobs that ran before this change (no `-accel`, so TCG; `TIMEOUT=120`): runs 47584222800 and 47584160699 on `main`, 47581240349, 47593420448, 47590064953 and 47613751542 on pull requests. Each time is the job log's timestamp of the suite's PASS line minus the second-resolution start stamp in its report or log name. Every suite is within its deadline by at least the factor 4 except the UBSan two-boot suite: 40-102 s for two boots, so up to about 51 s a boot by the half-total convention used for the Mac numbers, which gives 4 x 51 = 204, rounded up to 210 s per boot (the Mac alone gave 150 s); superseded on 2026-12-06 by the measured per-boot split, below. The full table is in TESTING.md.
+  - Those jobs' reports had no step timings, so no x86_64 TCG PBKDF2 step time exists yet. In the same jobs the whole login suites took 40-61 s against the Mac's 84 and 128 s, which suggests the x86_64 TCG steps are faster than the Mac's, not slower; the 25 s and 40 s step deadlines stand on the Mac numbers until a TCG run on x86_64 records `qemu-timing:` step lines.
+  - `run-qemu-test` with the probe and timing-line cases: 28 cases PASS in the dev container on 2026-12-06 (one SKIP: no character device without access there); against the previous `qemu-accel.sh` the new probe cases fail (14 failure lines).
+- **CI evidence (2026-12-06, x86_64 with KVM on GitHub's runners):** runs 47644461746 (head `6391f76`, tested as the merge `f50dc6f` into `main` `e8c8dc4`) and 47646208347 (head `e7b6584`, the same tree with signed-off commits, tested as the merge `00ee8db`).
+  - Both jobs passed in both runs with the deadlines exactly as committed and no `TIMEOUT` override: `make check` printed `check: PASS` (8 min 27 s and 8 min 18 s), `make run-tests` passed all twenty suites (4 min 30 s and 4 min 23 s).
+  - The KVM path ran for real: `check-env` in the `check` job printed `QEMU accelerator       kvm (/dev/kvm is usable and QEMU starts KVM)`, the first successful probe, and all 51 `qemu-timing:` lines of each `run-tests` job say `accel=kvm` (a plain `grep qemu-timing:` finds 53 because the job log also echoes the workflow's own comment twice) (that job forces `QEMU_ACCEL=kvm`, so a TCG fallback would have failed it).
+  - Margins: no boot or console run used more than 11 % of its deadline (`run-test-slopsh`, 13.4 of 120 s); the UBSan two-boot boots took at most 11.0 of 210 s. The ten UBSan PBKDF2 steps took 0.4-1.2 s against 40 s, the fifteen normal ones 0.4-0.6 s against 25 s. TESTING.md has the per-suite table ("measurements C").
+  - These are KVM times; they do not set deadlines. The x86_64 TCG times follow.
+- **x86_64 TCG evidence (2026-12-06):** manual CI run 47648592442 on the fork `diffiii/slopinux` (`qemu_accel=tcg`, head `8360c0e`, GitHub's `ubuntu-24.04` runner in the CI container). Both jobs passed with the deadlines as committed and no `TIMEOUT` override (`make check` 10 min 58 s, `make run-tests` 7 min 14 s, all twenty suites); all 51 `qemu-timing:` lines say `accel=tcg`.
+  - No boot or run used more than 15 % of its deadline (two-boot boot 2: 22.2 of 150 s; UBSan two-boot boot 2: 29.8 of 210 s; slopinit UBSan 17 of 120 s). The fifteen normal PBKDF2 steps took 1.6-3.2 s against 25 s, the ten UBSan steps 1.6-5.2 s against 40 s. TESTING.md has the table ("measurements D").
+  - The PR #90 review asked for the UBSan step deadlines (60/90 s lowered to 40 s) to be checked against CI timings: on x86_64 they take 1.6-5.2 s under TCG and 0.4-1.2 s under KVM. By the rule x86_64 TCG alone would give 25 s; the Mac's 9.6 s gives 40 s and governs, so 40 s stays. Likewise 25 s for the normal steps (x86_64 alone: 15 s), and every whole-run deadline (each is set by the Mac's numbers, which are slower than x86_64's).
+  - Per-boot times show the two boots of the two-boot suites are not equal: boot 2 takes 67 % of the total (65 % in the UBSan build) under TCG, and about the same share under KVM; the crash suite's boot 4 takes 33 % of four. The 150 s, 210 s and 360 s per-boot deadlines had been derived from even splits of whole-suite totals (A: 66 s, B: 102 s, A: 351 s). With the measured shares the rule gives 180 s for `run-test-stage6-system`, 270 s for its UBSan build and 480 s for `run-test-stage6-crash`, so those three were too short and were raised to these values. x86_64 TCG alone would give 90, 120 and 60 s.
+  - Still not measured: per-boot times on the Mac (the multi-boot suites have only totals there, so the share estimate stands in for them), and `run-test-spam-unit` with the Stage 8 PRs (71-73 s under CI's TCG in set B).
+- **Rule wording (2026-12-06):** every recorded TCG run counts, on every host, not only the latest. GitHub's shared runners varied from run to run: two TCG runs of the same binaries (TESTING.md sets D and F) differed by 1.1-1.75x for normal code and up to 2.7x for UBSan code, and in the slower one UBSan code ran 2.5-3x slower than on the Mac, so "the Mac is the slowest host" holds for most suites but not all. The factor 4 is kept; a slower run recorded later can raise a deadline again.
+- **Correction (2026-12-06, found by the review of PR #101):** `run-test-login-ubsan` had always booted the normal login image (its harness started `make run-login`, whose recipe sets `INITRAMFS` itself; see the D-056 correction). Every "UBSan console login" number above and in TESTING.md sets A-D is therefore the normal image: the Mac's 128 s whole run, the console-login part of set A's UBSan step ranges, set B's 42-61 s, set C's 19.2 s and 0.4-0.6 s steps and set D's 44.4 s and 1.6-3.2 s steps. The real UBSan steps in those sets are only the two-boot suite's (C 0.8-1.2 s, D 5.2 s).
+  - Fix: the UBSan image has its own target, `make run-login-ubsan`; `run-test-login-ubsan` passes `RUN_TARGET=run-login-ubsan` to the harness, which starts that target. Both console harnesses read the image QEMU was given from run-qemu.sh's `run: booting` line, record it as `initramfs booted:` and check it is the requested file. `make console-image-test` (in `make check`) runs the three console suites through their real targets with a fake QEMU and checks each `-initrd`; against the previous wiring it fails (the UBSan suite's `-initrd` was the normal image).
+  - Audit of the same kind of fault: only the two console suites start QEMU through a nested make. `run-test-slopsh` starts `make run`, which boots the same image the harness requests (no variant; now checked too). Every other QEMU suite passes its image to `run-qemu.sh` or starts QEMU itself with it: the slopinit, libc, slophello, rust, spam-unit and slopnet suites (`INITRAMFS` set by the suite's own recipe), and the disk, two-boot (and its UBSan build) and crash suites (`IMAGE`). The environment the harness passes on does reach the nested make's `run-qemu.sh`: `QEMU_ACCEL`, `KERNEL` and `BUILD` are inherited (the x86_64 TCG run's console suites report `accel=tcg` although auto mode would have chosen KVM there); `TIMEOUT`, `LOGIN_TIMEOUT` and `FAILED_LOGIN_TIMEOUT` are read by the harness itself.
+  - First real run (set E in TESTING.md): `make run-test-login-ubsan TIMEOUT=300` on the Mac (TCG), PASS with 40 checks, no trap; whole run 75.8 s, PBKDF2 steps 5.25-5.68 s. By itself that gives 330 s and 25 s.
+  - x86_64 runs of the real image (head `4e8e9e2`, 2026-12-06), both jobs green with the deadlines as committed then: KVM, CI run 47652671170: steps 0.8-1.0 s, whole run 23.2 s; TCG, manual run 47652664524 on the fork: steps 13.8-17.2 s, whole run 160.6 s, and the two-boot UBSan steps 13.8-14.0 s (5.2 s in the earlier TCG run 47648592442; that job was 1.58x faster overall). By the rule the TCG run gives 70 s per UBSan PBKDF2 step (4 x 17.2) and 660 s for the UBSan console-login run (4 x 160.6), so the 40 s and 540 s deadlines were too short and were raised to 70 s and 660 s. CI run 47656035045 (2026-12-06, head `7c4cbfe`, tested as the merge `699af73` into `main` `04db648`) ran them: all three jobs PASS, the UBSan steps 0.8-1.0 s against `deadline=70s`, the UBSan console-login run 23.2 s against `deadline=660s`, all 51 `qemu-timing:` lines `accel=kvm`. Every other deadline still follows from the rule with the slower run included (TESTING.md has the per-deadline list); the UBSan two-boot suite's 270 s per boot holds narrowly (4 x 66.3 = 265).
+- **Consequences:** on a KVM host every suite gets faster without a change. A host where `/dev/kvm` is accessible but KVM cannot start runs under TCG and says why in every report; `QEMU_ACCEL=kvm` turns that into a failure where KVM is required (CI). The UBSan PBKDF2 step limits went down from 60/90 s to 40 s on the Mac's numbers; the first x86_64 TCG run of the real UBSan console-login image showed that was too low by the rule (17.2 s, needing 70 s), which is the PR #90 review's concern. The iteration count in shipped and test images stays 600,000, and both console suites fail if any stored hash does not carry it.
+
 ## D-084 — Follow-ups to the PR #67 re-review: resolver file owner, resolv.conf writer, host test guard
 
 - **Date:** 2026-12-05 · **Status:** implemented (issues #84–#88).
@@ -3032,6 +3142,10 @@ one and mark the old one `Superseded by D-NNN`.
 
 - **Date:** 2026-12-05 · **Status:** implemented; passes on `Slopinux/slopinux` and
   on the fork (see Evidence). (D-075 to D-084 are taken by the open PRs #90 and #91.)
+  **Update (D-081):** the TCG period below has ended in the change that brought
+  `scripts/qemu-accel.sh`: `make run-tests` runs with `QEMU_ACCEL=kvm` and each suite's
+  own deadline, without the `TIMEOUT=120` override. The bullets below describe the
+  first version.
 - **Problem:** a full `make check` and `make run-tests` takes 50 to 75 minutes on the
   arm64 Mac (D-070), where every host suite runs in an emulated test VM, and only an
   agent with the right machine can run them at all. PRs were merged on the evidence of
@@ -3361,3 +3475,15 @@ one and mark the old one `Superseded by D-NNN`.
   (`passwd-test`, `libc-test`, `slopsh-test`, as root and as `slop`) were not run
   locally (owner decision: CI runs them). The pull request's CI run is the evidence for
   those (STATUS.md, *CI*).
+- **Addendum (2026-12-06, when D-081 met this job):** three parts of `make check` from
+  D-081 run as root here and were not in the audit above. `check-env` starts a real
+  QEMU once to probe KVM (`-machine none -accel kvm`, quit through its monitor: it
+  creates a VM with no machine and runs nothing). `console-image-test` runs the console
+  suites' make targets with a fake QEMU. `run-qemu-test`'s accelerator case for a
+  device the user cannot read and write cannot be built as root and reports SKIP
+  ("running as root"), following the convention above. Checked in the dev container as
+  root (on a copy of the tree) and as uid 1000: `run-qemu-test` PASS (28 cases) and
+  `console-image-test` PASS (4 cases) both ways. In CI run 47656035045 (2026-12-06, head `7c4cbfe`, tested as the merge `699af73` into `main` `04db648`) both
+  check jobs printed `console-image-test: PASS (4 cases)`, and the root job printed
+  `run-qemu-test: SKIP: accel kvm-no-access: root can read and write every device
+  (running as root)` and `check: PASS`.
