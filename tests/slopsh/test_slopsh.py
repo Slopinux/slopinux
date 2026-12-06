@@ -810,7 +810,9 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
         (root / "04096").unlink()
         (root / "04095").unlink()
         self.command(": many/*; printf '%s' \"$?\"", output=b"0")
-        if os.geteuid() != 0:
+        with self.subTest("a pattern in an unreadable directory stays as written"):
+            if os.geteuid() == 0:
+                self.skipTest("running as root, a mode-0 directory is still readable")
             locked = self.make_files("g", "locked/x.c") / "locked"
             locked.chmod(0)
             self.addCleanup(locked.chmod, 0o700)
@@ -1315,7 +1317,9 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
             "[ data -ef hard ]", "[ data -ef link ]", "[ data -ef empty ]",
             "[ data -ef missing ]", "[ data -nt data ]", cwd=root),
             "01010101100111")
-        if os.getuid() != 0:
+        with self.subTest("-r and -w are false for a mode-0 file"):
+            if os.geteuid() == 0:
+                self.skipTest("running as root, a mode-0 file is readable and writable")
             (root / "data").chmod(0)
             self.assertEqual(self.statuses("[ -r data ]", "[ -w data ]", "[ -e data ]",
                                            cwd=root), "110")
@@ -2099,7 +2103,9 @@ END' >out; cat out; eval "exit 4"; printf no""",
             with self.subTest(text=text):
                 self.command(f"{text}; printf 'after %s' \"$?\"", status=status, output=output,
                              diagnostic=message)
-        if os.geteuid() != 0:
+        with self.subTest(". of an unreadable file fails"):
+            if os.geteuid() == 0:
+                self.skipTest("running as root, a mode-0 file is readable")
             (self.work / "secret").write_bytes(b"printf no\n")
             (self.work / "secret").chmod(0)
             self.command(". ./secret; printf '%s' \"$?\"", output=b"1",
@@ -2708,6 +2714,9 @@ if __name__ == "__main__":
         )
     print(f"slopsh-test{SUFFIX}: {'PASS' if result.wasSuccessful() else 'FAIL'} "
           f"({result.testsRun} tests); report: {report}")
+    # Checks that cannot hold for this user (e.g. mode-0 files as root) are named.
+    for test, reason in result.skipped:
+        print(f"slopsh-test{SUFFIX}: SKIP: {test}: {reason}")
     if not result.wasSuccessful():
         print(report.read_text(), end="")
         raise SystemExit(1)

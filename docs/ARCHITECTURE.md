@@ -460,11 +460,16 @@ they contain the booting kernel's modules and are built only by `make run-tests`
   paths or symlink escapes).
 - **Network:** no listening services by default. Any listener needs a security review entry
   in DECISIONS.md. Name lookup and outgoing TCP (sloplibc `slopresolv.h`, D-074) work for
-  ordinary users: the resolver reads `/etc/hosts` and `/etc/resolv.conf` only if they are
-  regular files of at most 64 KiB, owned by root or the caller and not group- or
-  world-writable, never blocks opening them, reads no environment variables and keeps
-  no global state; DNS replies need the random ID, the connected source address and port
-  and the repeated question. Changing interfaces, addresses and routes needs root.
+  ordinary users: the resolver reads its hosts file and resolv.conf only if they are
+  regular files of at most 64 KiB and not group- or world-writable; a file the caller
+  names must also be owned by root or the caller, while the system's `/etc/hosts` and
+  `/etc/resolv.conf` may have any owner, because only root can put them or a symlink
+  there (D-084). That trusts wherever root's symlinks lead: root must never point
+  them into a directory ordinary users can write, such as `/tmp`, or any user can
+  supply the file once its target is gone (D-086; the directories are not checked).
+  It never blocks opening them, reads no environment variables and keeps no global
+  state; DNS replies need the random ID, the connected source address and port and
+  the repeated question. Changing interfaces, addresses and routes needs root.
 - **Crypto:** standard algorithms only, verified against official test vectors, randomness
   from the kernel (sloplibc's `getrandom` wrapper, the only one, D-074). The first increment (Stage 6 #5a) is SHA-256, HMAC and
   PBKDF2-HMAC-SHA256 for login; package signatures arrive in Stage 8. Not independently

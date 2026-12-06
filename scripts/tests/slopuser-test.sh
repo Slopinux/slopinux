@@ -316,14 +316,23 @@ expect_ok test "$(stat -c %a "$ETC/group")" = 644
 expect_ok test "$(stat -c %a "$ETC/shadow")" = 600
 expect_ok test "$(stat -c %a "$ETC/.slopuser.lock")" = 600
 
-# A read-only /etc must fail without leaving a partial entry.
+# A read-only /etc must fail without leaving a partial entry. Root (CAP_DAC_OVERRIDE)
+# writes into a mode-0555 directory anyway, so the case runs only where a probe file
+# cannot be created there.
 chmod 0555 "$ETC"
-if run add charlie; then
-    fail "add succeeded on a read-only database"
-fi
-chmod 0755 "$ETC"
-if grep -q '^charlie:' "$ETC/passwd"; then
-    fail "read-only add left a passwd entry"
+if (: >"$ETC/.write-probe") 2>/dev/null; then
+    rm -f "$ETC/.write-probe"
+    chmod 0755 "$ETC"
+    echo "slopuser-test: SKIP: read-only database (a mode-0555 directory is writable here; running as root?)"
+    echo "SKIP: read-only database (a mode-0555 directory is writable here)" >>"$log"
+else
+    if run add charlie; then
+        fail "add succeeded on a read-only database"
+    fi
+    chmod 0755 "$ETC"
+    if grep -q '^charlie:' "$ETC/passwd"; then
+        fail "read-only add left a passwd entry"
+    fi
 fi
 
 # The production binary must refuse a non-root caller without touching /etc.
@@ -340,6 +349,8 @@ elif [ "$(id -u)" -ne 0 ]; then
         *) fail "production slopuser did not report the exact root check: $output" ;;
     esac
 else
+    # As root the production binary would edit the host's /etc: never run it here.
+    echo "slopuser-test: SKIP: production non-root check (running as root)"
     echo "slopuser-test: SKIP production non-root check (running as root)" >>"$log"
 fi
 
