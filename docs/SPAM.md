@@ -277,6 +277,163 @@ or protected package in the selected profile, retaining their full dependency
 closures and removing only unreachable dependency records together. It deactivates
 files without deleting retained store objects or old generations; cleanup is #12.
 
+### Repository metadata (Stage 8 #9 part 1, D-091)
+
+Library only (`spam/src/{repo_metadata,repo_sign,repo_trust,repository}.rs`); no
+`spam` command uses it yet. The owner's decisions are in D-091: TUF-style roles
+with M-of-N key lists, package trust needs both the signed targets entry and the
+package's own signature by a publisher key that entry names, the first trusted root
+key always comes from the caller, configuration is per scope, signing keys are
+caller-chosen files never read by the library, expired metadata or an obviously wrong
+clock always fails, and the first configured repository that has a package name wins
+entirely. Targets entries carry an explicit kind; `recipe` is reserved for #11.
+
+**Layout.** Below a repository root (a local directory now, an HTTP base URL in #10):
+
+| File | Role | Specification §11 name |
+|---|---|---|
+| `repository.json` | timestamp: identity, repository version, the snapshot it points to; the only unversioned file and the entry point of every update | `repository.json` |
+| `metadata/root/N.json` | root version N = 1, 2, …: identity, role keys and thresholds | `metadata/` |
+| `metadata/snapshot/N.json` | snapshot version N: the exact targets file of this repository version | `metadata/` |
+| `metadata/targets/N.json` | targets version N: packages, versions, architectures, download locations, checksums, publisher keys, dependency information | `packages.json` |
+| anywhere a targets entry points | `.slpkg` archives (relative path or HTTP(S) URL; may be hosted separately) | — |
+
+Signatures are embedded in every file instead of a separate `signatures/` directory,
+so a file and its signatures can never be read from two different repository
+versions. Snapshot and targets files are named by version (TUF's consistent
+snapshots, always on), so a reader never mixes versions while a repository is
+being replaced.
+
+**Envelope and signed bytes.** Every metadata file is the JSON object
+`{"signatures":[{"key":HEX64,"sig":HEX128},…],"signed":DOCUMENT}` with exactly these
+fields; the generator writes it compactly with a final LF. `signed` is the document's
+JSON text as a JSON string. The signed bytes are that string's decoded UTF-8 bytes,
+exactly; nothing is re-serialised, so there is no canonical-JSON step. Each signature
+is RFC 8032 Ed25519 (not Ed25519ph) over the ASCII bytes `Slopinux repository
+metadata v1`, NUL, the role name (`root`, `timestamp`, `snapshot` or `targets`), NUL,
+and the 32-byte SHA-256 of the signed bytes. Keys are raw Ed25519 public keys written as
+64 lowercase hex digits (the key is its own identifier). A role's threshold counts
+distinct listed keys with at least one valid signature: a key counts once however
+often it appears, unlisted keys are ignored, an invalid signature by a listed key does
+not count. At most 64 signatures per file; a key may not sign one file twice.
+
+**Documents.** All numbers are JSON integers (no fraction or exponent) that fit in
+64 bits. Every object has exactly the fields listed; unknown or missing fields are
+errors. Every document has:
+
+| Field | Meaning |
+|---|---|
+| `type` | the role name; must match the role the file is read as |
+| `spec` | 1 |
+| `repository` | repository identity: 1–128 ASCII characters, alphanumeric first, then alphanumerics and `._+-`; equal in every document of the repository |
+| `version` | ≥ 1 |
+| `issued` | seconds since the Unix epoch (UTC) when signed; `issued < expires` |
+| `expires` | the document is valid while `now < expires` |
+
+- **root** adds `roles`: exactly `root`, `timestamp`, `snapshot` and `targets`, each
+  `{"keys":[HEX64,…],"threshold":M}` with 1–32 distinct keys and 1 ≤ M ≤ keys.
+  The same key may serve several roles.
+- **timestamp** adds `snapshot`, **snapshot** adds `targets`:
+  `{"version":V,"length":L,"sha256":HEX64}`, the exact version, byte length (1 up to
+  the referenced role's file bound) and SHA-256 of the referenced file.
+- **targets** adds `packages`, at most 16,384 entries. Each entry has `kind`. Kind
+  `package` (a binary `.slpkg`) has exactly: `kind`, `name` (the package-name rule),
+  `version` (a valid SPAM version), `architecture` (1–32 distinct identifiers of the
+  `.slpkg` rule), `url` (a relative path under the package path rules, or an
+  `http://`/`https://` URL of at most 2,048 printable ASCII bytes with a host and a
+  path, without spaces, quotes, `<>\^`{|}` or `#`), `length` (1 to 128 MiB),
+  `sha256`, `keys` (1–8 distinct publisher keys allowed to sign the archive), and the
+  arrays `runtime`, `build`, `optional`, `provides`, `conflicts` (each at most 4,096
+  strings, nonempty, ≤ 1,024 bytes, no control characters; 131,072 strings per
+  document). Two entries may share name and version only for disjoint
+  architectures. Kind `recipe` is reserved for signed build recipes (#11) and any
+  other kind is unknown: both are refused with `TargetKind` until a work item
+  defines them.
+
+Bounds on whole files: root 64 KiB, timestamp and snapshot 16 KiB, targets 8 MiB.
+
+**Bootstrap.** The caller supplies one root public key (decision 3). Root versions
+are read from `metadata/root/1.json` upward; the first one that lists the key in its
+root role, carries a valid signature by it and meets its own root threshold is the
+trust anchor (earlier ones are only read to find it). No anchor within 1,024
+versions is `Anchor` (or `TooManyRoots`). Bootstrap trusts only that root.
+
+**Update** (TUF client workflow, from its specification):
+
+1. `now + 300 s` must not be earlier than the latest `issued` of trusted metadata
+   (`Clock`). The 300-second tolerance is the only clock slack.
+2. Root: read `metadata/root/N+1.json` until it is missing. Each new root must meet
+   the previous root's root threshold (`RootRotation`), its own (`Signature(Root)`),
+   be exactly version N+1 (`Version(Root)`) and keep the repository name
+   (`Repository(Root)`). If a new root changes the timestamp or snapshot key set, the
+   trusted timestamp, snapshot and targets versions are forgotten (recovery from a
+   fast-forward attack after key compromise). The final root must not be expired
+   (`Expired(Root)`). At most 1,024 roots per update.
+3. Timestamp: `repository.json` must exist (`Missing`), meet the timestamp threshold
+   (`Signature`), name the repository, not be older than the trusted timestamp
+   (`Rollback(Timestamp)`), list a snapshot not older than the trusted one
+   (`Rollback(Snapshot)`), and be unexpired. An equal version is accepted.
+4. Snapshot: `metadata/snapshot/V.json` of the listed version must have exactly the
+   listed length and SHA-256 (`Binding`), meet its threshold, be exactly version V
+   (`Version`), list targets not older than the trusted ones (`Rollback(Targets)`)
+   and be unexpired. 5. Targets: the same against the snapshot's listing.
+
+Every accepted document must also satisfy `issued ≤ now + 300 s` (`Clock`) and
+`now < expires` (`Expired(role)`); there is no override (decision 6). Checks run in
+the order above, so each input has exactly one defined result. On success the new
+state holds the newest root, the three current files and the new floors. A failure
+after new roots were accepted also returns that progress, which the caller should
+persist like TUF persists each new root, so a revocation stays in effect.
+
+**Trusted state** (`TrustedState::to_bytes`/`load`, at most 24 MiB, JSON):
+`{"type":"spam-repository-state","spec":1,"root":ROOTFILE,"floors":{"timestamp":F,
+"snapshot":F,"targets":F},"current":null|{"timestamp":FILE,"snapshot":FILE,
+"targets":FILE}}` where each file is the exact metadata file as a JSON string and
+`F = {"version":V,"issued":T}` (version 0 = none, then issued 0). Loading re-checks
+everything except expiry: the root must meet its own threshold; current files must
+verify under that root, bind to each other and match the floors (`State` otherwise).
+`TrustedState::targets(now)` returns the current targets only while the clock is
+plausible and root, timestamp, snapshot and targets are all unexpired.
+
+**Packages.** `repository::check_package` accepts an archive only if its length and
+SHA-256 equal the entry (`PackageLength`, `PackageDigest`), its `.slpkg` signature
+verifies with one of the entry's publisher keys (`PackageKey`), and its signed
+package metadata repeats the entry's name, version, architectures, dependency
+arrays, `provides` and `conflicts` exactly (`PackageMismatch`). A malformed archive
+signed by a named key gives `Package(error)`. `fetch_package` reads a relative
+location through the transport (bounded by the listed length); an absolute URL is
+`Location` until HTTP (#10). `repository::describe` builds an entry from a signed
+archive for repository tooling.
+
+**Selection** (decision 7): `repository::select` takes verified targets in
+configuration order; the first repository with any entry of that name wins entirely
+(all its entries for the name, newest first) and later repositories are not
+consulted for it, even if they have other versions or architectures.
+
+**Transport.** `Transport::fetch(path, max)` returns bytes, `NotFound`, `TooLarge`,
+`Refused` or `Io(errno)`. `LocalDirectory` opens an absolute path and every file path
+component by component with `O_NOFOLLOW`, refuses `.`/`..` components, symlinks and
+non-regular or multiply linked files, and reads at most `max` bytes. Repository files
+need no particular owner: trust comes only from signatures.
+
+**Generation.** `repo_sign::sign(document, seeds)` writes a signed file from a
+document value and caller-supplied Ed25519 seeds, refusing any document the reader
+would refuse; `repo_sign::add_signature` adds one more key holder's signature. The
+library never generates, stores or looks for private keys (decision 5).
+
+**Still for the integration PR:** `spam repo add NAME URL --key ROOTKEY`, `repo
+list/remove/update`, `search`, install from repositories, per-scope configuration and
+state files (decision 4), persisting progress after a failed update, repository
+tooling commands and key files (mode 0600, outside state and repository
+directories), HTTP (#10) and recipes (#11).
+
+Tests: `spam-unit` has named cases for every role's valid and malformed input,
+thresholds, and each acceptance criterion 9 result above; `spam-fuzz` adds 12,000
+generated inputs per role document, 12,000 trusted states, 12,000 update scenarios
+checked against an independent oracle written over the scenario parameters, and one
+bit flipped in every byte of every role file of a repository in which each signature
+is needed.
+
 ### Development workflow
 
 The pinned Rust toolchain is 1.96.0 with Clippy, no Cargo and no external crates.

@@ -3723,6 +3723,90 @@ one and mark the old one `Superseded by D-NNN`.
   provider expansion failed its dedicated regression (one check). No working
   source was changed by the mutation experiments. Logs are listed in STATUS.md.
 
+## D-091 — Signed repository metadata: TUF roles, embedded signatures, caller-supplied trust
+
+- **Date:** 2026-12-06. **Status:** owner decisions 1–8 below accepted by the owner
+  (2026-12-06, owner-approved); the concrete format and library are the agent's
+  design within them and within D-064 (JSON metadata; Ed25519 over SHA-256; local
+  directory first, then HTTP). Part 1 of Stage 8 #9 is the library only; the
+  `spam repo …` and `search` integration is a later PR.
+- **Problem:** repositories need signed metadata with key rotation, expiry and
+  rollback protection (specification §11, §12; ROADMAP Stage 8 item 9, criterion 9),
+  trust that never comes from the transport, and a format HTTP (#10) can reuse.
+- **Owner decisions (2026-12-06):**
+  1. Roles carry key lists with M-of-N thresholds, as in The Update Framework (TUF),
+     with the roles root, targets, snapshot and timestamp.
+  2. A package is trusted only if both hold: its SHA-256 and size are in signed
+     targets metadata, AND its own `.slpkg` signature verifies with a publisher key
+     that this metadata names.
+  3. First trust: a repository is added with an explicitly supplied root key
+     (`spam repo add NAME URL --key ROOTKEY` later); no trust on first use. The
+     initial trusted root always comes from the caller, never from the repository.
+  4. Repositories are configured per scope (an integration concern; the library
+     assumes no global location).
+  5. Signing keys are plain key files the user chooses (mode 0600), never inside state
+     or repository directories. The library never generates, stores or looks for
+     private keys; signing takes key material from the caller.
+  6. Expired metadata or an obviously wrong clock always fails; no override.
+  7. With the same package in several repositories, configuration order decides and
+     the first repository that has the name wins entirely (versions never mix).
+  8. Repositories can also carry signed build recipes (for `spam install --build
+     NAME`, #11). Targets entries therefore have an explicit kind: `package` now;
+     `recipe` is reserved for #11; an unknown kind is a defined error for now.
+- **Format (agent design, full reference in SPAM.md "Repository metadata"):**
+  `repository.json` is the timestamp role (the only unversioned file, the entry
+  point); `metadata/root/N.json`, `metadata/snapshot/N.json` and
+  `metadata/targets/N.json` are versioned (TUF consistent snapshots, always on).
+  Every file is `{"signatures":[{"key","sig"}],"signed":DOCUMENT}`: the document's
+  JSON text is carried as a JSON string and its decoded UTF-8 bytes are exactly what
+  is signed, so no canonical-JSON step exists. Ed25519 signs the domain
+  `Slopinux repository metadata v1`, NUL, the role name, NUL and SHA-256 of those
+  bytes, as the `.slpkg` signature signs a domain and a digest (D-096). Keys are raw
+  public keys in lowercase hex and are their own identifiers. Documents carry
+  `type`, `spec` 1, the repository name, `version`, `issued` and `expires` (integer
+  Unix seconds); snapshot and timestamp references fix version, length and SHA-256;
+  targets entries carry kind, name, version, architectures, location (relative path
+  or HTTP(S) URL), length, SHA-256, publisher keys and the dependency, provides and
+  conflicts arrays. Unknown fields are errors. Signatures are embedded rather than in
+  a `signatures/` directory so a file can never be paired with another version's
+  signatures; SPAM.md maps the §11 suggested names onto this layout.
+- **Workflow:** TUF's client workflow implemented from the specification text, not
+  from any implementation: root chain walk (each new root meets the old and its own
+  threshold and is exactly N+1), fast-forward recovery when timestamp or snapshot
+  keys rotate, timestamp → snapshot → targets with version, length and hash binding,
+  rollback refusal for every role, expiry of every role, and a threshold that counts
+  distinct listed keys once and ignores unlisted ones. Time is a parameter. To make
+  decision 6's "obviously wrong clock" checkable, every document has an `issued`
+  time and the client fails when `now + 300 s` is earlier than the newest `issued` it
+  trusts or accepts (a 300-second tolerance for ordinary clock drift). The trusted
+  state is the root file, per-role (version, issued) floors and the current files;
+  loading it re-verifies everything but expiry. A failure after new roots were
+  accepted returns that progress so a revocation persists (TUF persists each root).
+  Bootstrap takes the caller's root key and anchors at the first root version that
+  lists it, is signed by it and meets its own threshold, then updates forward.
+- **Packages and selection:** `check_package` enforces decision 2 and also requires
+  the package's signed metadata to repeat the entry's name, version, architectures
+  and dependency information, so resolution from metadata cannot differ from what is
+  installed. `select` implements decision 7 over verified targets in configuration
+  order: the first repository having the name returns all its entries for it.
+- **Bounds:** files: root 64 KiB, timestamp/snapshot 16 KiB, targets 8 MiB; 32 keys per
+  role, 64 signatures per file, 8 publisher keys and 32 architectures per entry,
+  16,384 entries, 4,096 strings per array and 131,072 per targets document, 2,048-byte
+  URLs, 1,024 root versions per bootstrap or update, 24 MiB trusted state. Every
+  violation is a defined error; nothing panics.
+- **Transport:** a `Transport` trait returning bytes or `NotFound`/`TooLarge`/
+  `Refused`/`Io`, and `LocalDirectory`, which opens every path component without
+  following symlinks and reads only bounded single-link regular files. Repository
+  files need no particular owner. HTTP is #10; an absolute URL location is refused
+  with `Location` until then.
+- **Not decided here (open questions for the owner, see the PR):** delegated targets
+  roles (TUF delegations: one targets role signs everything now; per-package
+  publisher keys already let others sign packages), and whether decision 7 should
+  skip a repository that has the name only for other architectures.
+- **Testing:** see STATUS.md; hand-made cases for every role, thresholds and each
+  criterion 9 result, generated inputs for every parser, an update oracle and
+  exhaustive single-bit mutation of signed metadata.
+
 ## D-096 — SPAM's native indexed `.slpkg` v1 container and bounded gzip
 
 - Renumbered from D-086 on 2026-12-06: `main` had taken that number for a different decision.
