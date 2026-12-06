@@ -2299,7 +2299,7 @@ slopcc-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_slopcc.py
 
 slopcc-diff: $(BUILD)/.audit-slopcc
-	@BUILD="$(BUILD)" CC="$(CC)" $(PYTHON) tests/slopcc/diff_gcc.py
+	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/diff_gcc.py
 
 slopcc-fuzz: $(BUILD)/.audit-slopcc-pp-fuzz $(BUILD)/.audit-slopcc
 	@mkdir -p $(BUILD)/test/slopcc/fuzz

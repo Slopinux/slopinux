@@ -1,19 +1,36 @@
 #!/usr/bin/env python3
 """Differential test of `slopcc -E` against the build compiler (make slopcc-diff).
 
-Every C source of sloplibc, slopbox, slopsh and slopcc (and, beyond what Stage 8 #14
-requires, of the other C components: slopinit, sloplog, slopcrypto, slopuser,
-slopnet, slophello) is preprocessed twice with the include paths and -D options the
-Makefile builds it with: by `$CC -E` (GCC, with the project's -std=c17 -ffreestanding
--fno-builtin -nostdinc -U_FORTIFY_SOURCE) and by `slopcc -E`. The two outputs must be
-the same sequence of preprocessing tokens; white space and line markers are ignored
-(tests/slopcc/pptokens.py). The first difference of each file is printed and the test
-fails. Files that cannot match are listed in EXCEPTIONS with the reason; that list is
-also in docs/SLOPCC.md ("Differential test") and is empty today.
+The preprocessing runs are taken from the real build, not from a hand-kept list:
+`make -n -B` (a dry run that executes nothing) of every ELF-audit stamp of the
+Makefile prints the compile command of every C object of every audited binary --
+sloplibc in all its variants, every component, every test program, the UBSan builds.
+For each command, the source is preprocessed twice:
+
+  - by `$CC -E` with all the options of that compile command except the ones that
+    write files (-c, -o FILE, -MMD, -MP), so that -O2, -fno-pie, -fno-stack-protector
+    and the rest give GCC the same predefined macros as in the real build;
+  - by `slopcc -E` with the command's -I, -D and -U options in their order (the only
+    preprocessing options slopcc has; it defines no macros for -O2 and the like).
+
+The two outputs must be the same sequence of preprocessing tokens; white space and
+line markers are ignored (tests/slopcc/pptokens.py). Commands that differ only in
+options that leave GCC's predefined macros unchanged (compared with `$CC -dM -E`) are
+run once. The first difference of each run is printed and the test fails.
+
+What it does not cover: C sources that no audited binary compiles (NOT_BUILT below,
+each with its reason; the test fails on any other such file), and assembler sources
+(.S, compiled by GCC; slopcc's assembler is sub-item 14g). Files that cannot match are
+listed in EXCEPTIONS with the reason; that list is also in docs/SLOPCC.md and is empty.
+
+The number of runs must be at least MIN_RUNS, so the test cannot shrink silently:
+raise MIN_RUNS when sources are added, and lower it only deliberately, with the
+reason in the commit, when sources are removed.
 """
 
-import glob
 import os
+import re
+import shlex
 import subprocess
 import sys
 
@@ -24,45 +41,141 @@ import pptokens  # noqa: E402
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 CC = os.environ.get("CC", "gcc")
+MAKE = os.environ.get("MAKE", "make")
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
 TIMEOUT = 300
 
-BASE_INCLUDES = ["-Isloplibc/include", "-Isloplibc/arch/x86_64", "-Islopinit", "-Isloplog"]
-GCC_FLAGS = ["-std=c17", "-ffreestanding", "-fno-builtin", "-nostdinc", "-U_FORTIFY_SOURCE"]
+# Directories whose C sources must all be compiled by some audited binary. The four
+# that Stage 8 #14 names (D-095) must each contribute runs.
+COMPONENTS = ["sloplibc", "slopbox", "slopsh", "slopcc", "slophello", "slopinit",
+              "sloplog", "slopcrypto", "slopuser", "slopnet", "tests"]
+REQUIRED = ["sloplibc/", "slopbox/", "slopsh/", "slopcc/"]
+NOT_BUILT = {
+    "tests/toolchain/probe.c": "toolchain-check compiles it with its own flags to probe the compiler",
+    "tests/toolchain/audit/dynamic.c": "a deliberately non-conforming ELF-audit fixture",
+    "tests/toolchain/audit/large-symbol.c": "a deliberately non-conforming ELF-audit fixture",
+    "tests/toolchain/audit/static-libgcc.c": "a deliberately non-conforming ELF-audit fixture",
+}
+MIN_RUNS = 223
 
 # file -> reason; a listed file is compiled but its comparison is skipped.
 EXCEPTIONS = {}
 
+WRITES_FILES = {"-c", "-MMD", "-MP"}
+
+
+def make_env():
+    env = dict(os.environ)
+    for k in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES"):
+        env.pop(k, None)
+    return env
+
+
+def compile_commands():
+    """The compile commands of every audited binary, from a dry run of make."""
+    db = subprocess.run([MAKE, "-pq"], cwd=ROOT, env=make_env(),
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=TIMEOUT)
+    stamp = re.compile(r"^(%s/\.audit-[^:\s$]+):" % re.escape(BUILD), re.M)
+    stamps = sorted(set(stamp.findall(db.stdout.decode("utf-8", "replace"))))
+    if not stamps:
+        raise SystemExit("slopcc-diff: FAIL: make -pq lists no ELF-audit stamps under %s" % BUILD)
+    dry = subprocess.run([MAKE, "-n", "-B"] + stamps, cwd=ROOT,
+                         env=make_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         timeout=TIMEOUT)
+    if dry.returncode != 0:
+        raise SystemExit("slopcc-diff: FAIL: make -n -B of the audit stamps failed:\n" +
+                         dry.stderr.decode("utf-8", "replace"))
+    text = dry.stdout.decode("utf-8", "replace").replace("\\\n", " ")
+    cmds = []
+    for line in text.splitlines():
+        if " -c " not in line or not line.rstrip().endswith(".c"):
+            continue
+        words = shlex.split(line)
+        if CC not in words:
+            raise SystemExit("slopcc-diff: FAIL: compile command without %s: %s" % (CC, line))
+        words = words[words.index(CC) + 1:]
+        src = words[-1]
+        opts, i = [], 0
+        while i < len(words) - 1:
+            w = words[i]
+            if w == "-o" or w == "-MF":
+                i += 2
+                continue
+            if w not in WRITES_FILES:
+                opts.append(w)
+            i += 1
+        cmds.append((src, opts))
+    return cmds
+
+
+def preprocessor_options(opts):
+    """The -I/-D/-U options of `opts` in order (both spellings), and the others."""
+    pp, other, i = [], [], 0
+    while i < len(opts):
+        w = opts[i]
+        if w in ("-I", "-D", "-U"):
+            pp.append(w + opts[i + 1])
+            i += 2
+            continue
+        (pp if w[:2] in ("-I", "-D", "-U") else other).append(w)
+        i += 1
+    return pp, other
+
+
+_predef_cache = {}
+
+
+def predefined(other):
+    key = tuple(other)
+    if key not in _predef_cache:
+        p = subprocess.run([CC] + other + ["-dM", "-E", "-x", "c", "/dev/null"], cwd=ROOT,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
+        if p.returncode != 0:
+            raise SystemExit("slopcc-diff: FAIL: %s -dM -E failed: %s" %
+                             (CC, p.stderr.decode("utf-8", "replace")))
+        _predef_cache[key] = "\n".join(sorted(p.stdout.decode("utf-8", "replace").splitlines()))
+    return _predef_cache[key]
+
 
 def jobs():
-    """(label, source, extra options) for every preprocessing run, as in the Makefile."""
-    out = []
-
-    def add(pattern, extra=(), label_suffix=""):
-        for src in sorted(glob.glob(os.path.join(ROOT, pattern))):
-            rel = os.path.relpath(src, ROOT)
-            out.append((rel + label_suffix, rel, list(extra)))
-
-    # Required by Stage 8 #14 (D-095).
-    add("sloplibc/src/*.c")
-    add("sloplibc/src/stdlib.c", ["-DSLOP_MALLOC_DEBUG=1"], " (-DSLOP_MALLOC_DEBUG=1)")
-    add("slopbox/*.c")
-    add("slopsh/*.c")
-    add("slopcc/*.c")
-    # The rest of Slopinux's C components, with their Makefile options.
-    add("slophello/*.c")
-    add("slopinit/*.c")
-    add("slopinit/logfwd.c", ["-DSLOPLOG_TEST=1"], " (-DSLOPLOG_TEST=1)")
-    add("sloplog/*.c")
-    add("sloplog/journal.c", ["-DSLOPLOG_TEST=1"], " (-DSLOPLOG_TEST=1)")
-    add("slopcrypto/src/*.c", ["-Islopcrypto/include"])
-    add("slopuser/*.c", ["-Islopuser", "-Islopcrypto/include"])
-    add("slopuser/*.c", ["-DSLOPUSER_TEST=1", "-Islopuser", "-Islopcrypto/include"],
-        " (-DSLOPUSER_TEST=1)")
-    add("slopuser/*.c", ["-DSLOPPASSWD_TEST=1", "-Islopuser", "-Islopcrypto/include",
-                         "-Isloplibc/src"], " (-DSLOPPASSWD_TEST=1)")
-    add("slopnet/*.c", ["-Islopnet"])
+    """(label, source, gcc options, slopcc options) for every distinct run."""
+    out, seen = [], set()
+    for src, opts in compile_commands():
+        pp, other = preprocessor_options(opts)
+        key = (src, tuple(pp), predefined(other))
+        if key in seen:
+            continue
+        seen.add(key)
+        defs = [o for o in pp if not o.startswith("-I")]
+        label = src + (" (%s)" % " ".join(defs) if defs else "")
+        out.append((label, src, opts, pp))
     return out
+
+
+def coverage(runs):
+    """Problems with the set of compiled sources (empty if none)."""
+    problems = []
+    compiled = {src for _, src, _, _ in runs}
+    for comp in COMPONENTS:
+        found = []
+        for dirpath, _, names in os.walk(os.path.join(ROOT, comp)):
+            for n in names:
+                if n.endswith(".c"):
+                    found.append(os.path.relpath(os.path.join(dirpath, n), ROOT))
+        if not found:
+            problems.append("no C sources under %s/" % comp)
+        for f in sorted(found):
+            if f not in compiled and f not in NOT_BUILT:
+                problems.append("%s is compiled by no audited binary" % f)
+    for f in NOT_BUILT:
+        if f in compiled:
+            problems.append("%s is listed in NOT_BUILT but is compiled" % f)
+    for prefix in REQUIRED:
+        if not any(src.startswith(prefix) for src in compiled):
+            problems.append("no preprocessing run for %s" % prefix)
+    if len(runs) < MIN_RUNS:
+        problems.append("only %d preprocessing runs, expected at least %d" % (len(runs), MIN_RUNS))
+    return problems
 
 
 def preprocess(cmd):
@@ -75,16 +188,19 @@ def main():
     if not os.access(SLOPCC, os.X_OK):
         print("slopcc-diff: FAIL: %s is missing; run make slopcc" % SLOPCC)
         return 1
+    runs = jobs()
     failures = 0
+    for problem in coverage(runs):
+        print("slopcc-diff: FAIL: " + problem)
+        failures += 1
     compared = 0
     tokens = 0
-    for label, src, extra in jobs():
+    for label, src, gcc_opts, pp_opts in runs:
         if src in EXCEPTIONS:
             print("slopcc-diff: SKIP %s: %s" % (label, EXCEPTIONS[src]))
             continue
-        options = extra + BASE_INCLUDES
-        grc, gout, gerr = preprocess([CC, "-E"] + GCC_FLAGS + options + [src])
-        src_rc, sout, serr = preprocess([SLOPCC, "-E", "-U_FORTIFY_SOURCE"] + options + [src])
+        grc, gout, gerr = preprocess([CC, "-E"] + gcc_opts + [src])
+        src_rc, sout, serr = preprocess([SLOPCC, "-E"] + pp_opts + [src])
         if grc != 0:
             print("slopcc-diff: FAIL %s: %s -E failed (%d):\n%s" % (label, CC, grc, gerr))
             failures += 1
@@ -103,11 +219,11 @@ def main():
         else:
             tokens += len(g)
     if failures:
-        print("slopcc-diff: FAIL (%d of %d preprocessing runs differ or fail)" %
-              (failures, len(jobs())))
+        print("slopcc-diff: FAIL (%d problems; %d preprocessing runs)" % (failures, len(runs)))
         return 1
-    print("slopcc-diff: PASS (%d preprocessing runs, %d tokens, identical to %s -E; "
-          "%d exceptions)" % (compared, tokens, CC, len(EXCEPTIONS)))
+    print("slopcc-diff: PASS (%d preprocessing runs from the build's compile commands, %d "
+          "sources, %d tokens, identical to %s -E; %d exceptions)" %
+          (compared, len({r[1] for r in runs}), tokens, CC, len(EXCEPTIONS)))
     return 0
 
 
