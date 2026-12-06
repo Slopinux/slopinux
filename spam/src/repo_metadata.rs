@@ -274,6 +274,11 @@ impl Targets {
         self.packages.iter().any(|t| t.name == name)
     }
 
+    /// Whether an entry for `name` is usable on `architecture`.
+    pub fn lists(&self, name: &str, architecture: &str) -> bool {
+        self.packages.iter().any(|t| t.name == name && t.usable_on(architecture))
+    }
+
     /// Every entry for `name` usable on `architecture`, newest version first.
     pub fn versions_for(&self, name: &str, architecture: &str) -> Vec<&Target> {
         let mut found = self.versions(name);

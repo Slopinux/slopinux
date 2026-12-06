@@ -274,10 +274,12 @@ pub enum Selection<'a> {
     Unavailable(usize, Error),
 }
 
-/// Whether an unavailable repository blocks `name` for the repositories after it.
-/// Open owner question (D-091). Current, conservative policy: it blocks every name.
-fn unavailable_blocks(_last: Option<&Targets>, _name: &str) -> bool {
-    true
+/// Whether an unavailable repository blocks `name` for the repositories after it
+/// (owner decision, D-091): it blocks the names its last trusted targets listed for
+/// `architecture`, which are used only to learn the names, never to install from.
+/// Without last trusted targets its names are unknown, so it blocks every name.
+fn unavailable_blocks(last: Option<&Targets>, name: &str, architecture: &str) -> bool {
+    last.is_none_or(|targets| targets.lists(name, architecture))
 }
 
 /// Decision 7 of D-091 with the owner's architecture rule: over the configured
@@ -298,7 +300,7 @@ pub fn select<'a>(repositories: &[Source<'a>], name: &str, architecture: &str) -
                 }
             }
             Source::Unavailable { reason, last } => {
-                if unavailable_blocks(*last, name) {
+                if unavailable_blocks(*last, name, architecture) {
                     return Selection::Unavailable(i, *reason);
                 }
             }

@@ -1270,6 +1270,23 @@ fn packages(c: &mut Checks, keys: &Keys) {
         repository::select(&order, "absent", "x86_64") == Selection::Unavailable(1, Error::Expired(Role::Timestamp)),
         "repo: an unavailable repository without last metadata blocks an absent name",
     );
+    // Owner decision (D-091): with last trusted metadata, an unavailable repository
+    // blocks only the names it listed (for the architecture); it never supplies them.
+    let down_old = Source::Unavailable { reason: Error::Missing(Role::Targets), last: Some(&old) };
+    let order = [down_old, Source::Verified(&b)];
+    c.check(
+        repository::select(&order, "fixture", "x86_64") == Selection::Unavailable(0, Error::Missing(Role::Targets)),
+        "repo: an unavailable repository blocks a name its last metadata listed",
+    );
+    c.check(
+        matches!(repository::select(&order, "world", "x86_64"), Selection::Found(1, _)),
+        "repo: an unavailable repository lets a later one supply a name it never listed",
+    );
+    let order = [Source::Unavailable { reason: Error::Expired(Role::Targets), last: Some(&arm) }, Source::Verified(&new)];
+    c.check(
+        matches!(repository::select(&order, "fixture", "x86_64"), Selection::Found(1, _)),
+        "repo: an unavailable repository that listed the name only for another architecture does not block it",
+    );
     let order = [Source::Verified(&a), down];
     c.check(matches!(repository::select(&order, "fixture", "x86_64"), Selection::Found(0, _)), "repo: an unavailable repository after the winner is not consulted");
     // describe() reproduces the entry the fixture listed.
