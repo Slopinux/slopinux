@@ -11,8 +11,10 @@ and root cannot log in (generic message). Nobody can log in, so the test cuts th
 power, as an administrator would have to: an unclean end of the journaled ext4 root
 (D-080), so the kernel replays the ext4 journal when boot 3 mounts it.
 Boot 3 (slop.rescue): a root shell without login; the file is repaired with grep, chmod
-and mv from the image, `slopuser check` passes, the shell exits and the boot continues
-to the login prompt; root logs in, the journal holds login's FILE:LINE record.
+and mv from the image, `slopuser check` passes. Two background jobs are left running
+(one ignores SIGTERM and SIGHUP); the shell exits, slopinit stops both (SIGTERM, then
+SIGKILL) and the boot continues to the login prompt; root logs in, neither job is
+still running, and the journal holds login's FILE:LINE record.
 Boot 4 (normal): root and alice log in and the per-user unit runs.
 Boot 5 (slop.rescue): `kill -TERM 1` then exit powers off without starting units.
 """
@@ -366,6 +368,16 @@ def boot_two(image, log_path):
     finish(process, console, log_path, "boot 2", expect_powerdown=False)
 
 
+def background_pid(console, command):
+    """Start `command` (ending in &) in the shell; return the job's PID or None."""
+    console.type(command + b"\n")
+    console.wait_for(SHELL_PROMPT, 15)
+    console.type(b"echo bg=$!\n")
+    match = console.wait_for_regex(re.compile(rb"bg=(\d+)\r\n"), 15)
+    console.wait_for(SHELL_PROMPT, 15)
+    return int(match.group(1)) if match else None
+
+
 def boot_three(image, log_path):
     process, console = start_qemu(image, "slop.rescue")
     check("rescue mode is announced", console.wait_for(b"slopinit: rescue mode", 120))
@@ -385,11 +397,37 @@ def boot_three(image, log_path):
     run(console, b"mv /etc/passwd.new /etc/passwd", SHELL_PROMPT, 15)
     status, out = run_status(console, b"/bin/slopuser check", b"check", 30)
     check("slopuser check passes after the repair", status == 0 and b"are valid" in out)
+    # Root processes started from the rescue shell must not outlive it (D-077): a plain
+    # background job, and one that ignores SIGTERM and SIGHUP, so only SIGKILL ends it.
+    # (The image links no `sleep` applet; Slopbox runs it by name.)
+    plain = background_pid(console, b"/bin/slopbox sleep 1001 &")
+    stubborn = background_pid(console, b"trap '' TERM HUP; /bin/slopbox sleep 1003 &")
+    running = plain is not None and stubborn is not None
+    for pid in (plain, stubborn):
+        if pid is not None:
+            status, out = run_status(console, b"test -d /proc/%d" % pid, b"alive", 15)
+            running = running and status == 0
+    check("both background jobs run before the rescue shell exits", running)
     console.type(b"exit\n")
     check("the boot continues when the rescue shell exits",
           console.wait_for(b"rescue shell exited with status 0; continuing the boot", 30))
+    check("slopinit stops the processes the rescue shell left",
+          console.wait_for(b"slopinit: rescue: stopping the processes the rescue shell "
+                           b"left running", 15))
+    check("a job that ignores SIGTERM gets SIGKILL",
+          console.wait_for(b"sending SIGKILL", 15))
+    ended = console.wait_for_regex(re.compile(rb"rescue: (\d+) leftover process\(es\) "
+                                              rb"ended"), 15)
+    check("slopinit reports both leftover jobs ended",
+          ended is not None and int(ended.group(1)) >= 2)
     check("the login prompt follows the rescue shell", console.wait_for(LOGIN_PROMPT, 120))
     if check("root logs in after the repair", login(console, b"root", b"rootpw")):
+        for label, pid in (("plain", plain), ("SIGTERM-ignoring", stubborn)):
+            if pid is None:
+                continue
+            status, out = run_status(console, b"test -d /proc/%d" % pid, b"gone", 15)
+            check(f"the {label} rescue job is not running in the normal boot",
+                  status == 1)
         ok, out = run(console, b"/bin/sloplog -u login -n 20", BAD_LINE, 20)
         check("the journal holds login's FILE:LINE record from boot 2", ok)
         ok, out = run(console, b"/bin/slopctl status userdemo", b"state=", 20)

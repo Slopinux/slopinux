@@ -5,8 +5,11 @@
  * on the console after it has mounted /dev, /proc, /sys, /run and /tmp and before it
  * reads any unit or account database. The shell needs no login, so a broken
  * /etc/passwd, /etc/group or /etc/shadow can be repaired with the tools in the image.
- * When the shell exits, the normal boot continues: units are loaded from the repaired
- * files and the login prompt appears. A SIGTERM or SIGINT sent to PID 1 from the
+ * When the shell exits, every process it left running (background jobs, daemons
+ * started by hand; all of them root) is stopped first: SIGTERM and SIGCONT to every
+ * process, at most RESCUE_TERM_WAIT_MS to exit, then SIGKILL and at most
+ * RESCUE_KILL_WAIT_MS. Only then does the normal boot continue: units are loaded from
+ * the repaired files and the login prompt appears. A SIGTERM or SIGINT sent to PID 1 from the
  * shell (kill -TERM 1 / kill -INT 1) is acted on when the shell exits instead: power
  * off or reboot without starting any unit.
  *
@@ -22,6 +25,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "logfwd.h"
@@ -31,6 +35,11 @@
 #define RESCUE_OPTION "slop.rescue"
 #define RESCUE_SHELL "/bin/slopsh"
 #define CMDLINE_MAX 4096
+/* How long the processes left by the rescue shell get to exit after SIGTERM, and how
+ * long PID 1 waits for them after SIGKILL, in milliseconds. */
+#define RESCUE_TERM_WAIT_MS 3000L
+#define RESCUE_KILL_WAIT_MS 5000L
+#define RESCUE_POLL_MS 50L
 
 int rescue_requested(void)
 {
@@ -111,6 +120,71 @@ fail:
 }
 #pragma GCC diagnostic pop
 
+/*
+ * Reap children until PID 1 has none left (1) or `wait_ms` milliseconds have passed
+ * (0). Nothing else runs yet, so every process left is a child of PID 1: the shell's
+ * orphans are reparented to it, and their own children when they die.
+ */
+static int reap_all(long wait_ms, unsigned long *reaped)
+{
+    long waited = 0;
+
+    for (;;) {
+        int status;
+        pid_t done = waitpid(-1, &status, WNOHANG);
+        struct timespec pause;
+
+        if (done > 0) {
+            (*reaped)++;
+            continue;
+        }
+        if (done < 0) {
+            if (errno == EINTR)
+                continue;
+            if (errno == ECHILD)
+                return 1;
+            slop_log("slopinit: rescue: waitpid failed: errno %d\n", errno);
+            return 0;
+        }
+        if (waited >= wait_ms)
+            return 0;
+        pause.tv_sec = 0;
+        pause.tv_nsec = RESCUE_POLL_MS * 1000000L;
+        (void)nanosleep(&pause, NULL);
+        waited += RESCUE_POLL_MS;
+    }
+}
+
+/*
+ * Stop everything the rescue shell left running before the normal boot starts units:
+ * those processes run as root with no login, and nothing would ever stop them
+ * (D-077). kill(-1, ...) from PID 1 reaches every process but PID 1 itself; kernel
+ * threads ignore it. Bounded by RESCUE_TERM_WAIT_MS + RESCUE_KILL_WAIT_MS.
+ */
+static void stop_leftovers(void)
+{
+    unsigned long reaped = 0;
+
+    if (reap_all(0, &reaped))
+        return;
+    slop_log("slopinit: rescue: stopping the processes the rescue shell left running\n");
+    if (kill(-1, SIGTERM) != 0 && errno != ESRCH)
+        slop_log("slopinit: rescue: SIGTERM to all failed: errno %d\n", errno);
+    /* A stopped process acts on SIGTERM only once it is continued. */
+    if (kill(-1, SIGCONT) != 0 && errno != ESRCH)
+        slop_log("slopinit: rescue: SIGCONT to all failed: errno %d\n", errno);
+    if (!reap_all(RESCUE_TERM_WAIT_MS, &reaped)) {
+        slop_log("slopinit: rescue: processes still running %ld ms after SIGTERM; "
+                 "sending SIGKILL\n", RESCUE_TERM_WAIT_MS);
+        if (kill(-1, SIGKILL) != 0 && errno != ESRCH)
+            slop_log("slopinit: rescue: SIGKILL to all failed: errno %d\n", errno);
+        if (!reap_all(RESCUE_KILL_WAIT_MS, &reaped))
+            slop_log("slopinit: rescue: processes still running %ld ms after SIGKILL; "
+                     "continuing the boot\n", RESCUE_KILL_WAIT_MS);
+    }
+    slop_log("slopinit: rescue: %lu leftover process(es) ended\n", reaped);
+}
+
 void rescue_run(void)
 {
     pid_t pid;
@@ -148,4 +222,5 @@ void rescue_run(void)
     else
         slop_log("slopinit: rescue shell ended by signal %d; continuing the boot\n",
                  WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+    stop_leftovers();
 }
