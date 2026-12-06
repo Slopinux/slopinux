@@ -210,19 +210,27 @@ SLOPINIT_OBJS := $(OBJ)/slopinit/main.o $(OBJ)/slopinit/util.o \
 SLOPINIT       := $(BIN)/slopinit
 SLOPINIT_AUDIT := $(BUILD)/.audit-slopinit
 SLOPCTL        := $(BIN)/slopctl
-SLOPCTL_OBJ    := $(OBJ)/slopinit/slopctl.o
+SLOPCTL_OBJ    := $(OBJ)/slopinit/slopctl.o $(OBJ)/slopinit/util.o
 SLOPCTL_AUDIT  := $(BUILD)/.audit-slopctl
 SLOPLOGD       := $(BIN)/sloplogd
 SLOPLOGD_OBJ   := $(OBJ)/sloplog/logd.o $(OBJ)/sloplog/config.o \
-                  $(OBJ)/sloplog/journal.o
+                  $(OBJ)/sloplog/journal.o $(OBJ)/sloplog/ratelimit.o
 SLOPLOGD_AUDIT := $(BUILD)/.audit-sloplogd
 SLOPLOG        := $(BIN)/sloplog
-SLOPLOG_OBJ    := $(OBJ)/sloplog/sloplog.o
+SLOPLOG_OBJ    := $(OBJ)/sloplog/sloplog.o $(OBJ)/slopinit/util.o
 SLOPLOG_AUDIT  := $(BUILD)/.audit-sloplog
 JOURNAL_TEST       := $(BIN)/journal-test
 JOURNAL_TEST_OBJ   := $(OBJ)/tests/sloplog/journal-test.o
 JOURNAL_TEST_IMPL  := $(OBJ)/tests/sloplog/journal-test-impl.o
 JOURNAL_TEST_AUDIT := $(BUILD)/.audit-journal-test
+# #69: unit test of the /dev/log rate limiter, regular and UBSan; never installed.
+RATELIMIT_TEST       := $(BIN)/ratelimit-test
+RATELIMIT_TEST_OBJS  := $(OBJ)/tests/sloplog/ratelimit-test.o $(OBJ)/sloplog/ratelimit.o
+RATELIMIT_TEST_AUDIT := $(BUILD)/.audit-ratelimit-test
+RATELIMIT_TEST_UBSAN := $(BIN)/ratelimit-test-ubsan
+RATELIMIT_TEST_UBSAN_OBJS := $(OBJ)/ubsan/tests/sloplog/ratelimit-test.o \
+                             $(OBJ)/ubsan/sloplog/ratelimit.o
+RATELIMIT_TEST_UBSAN_AUDIT := $(BUILD)/.audit-ratelimit-test-ubsan
 JOURNAL_FUZZ       := $(BIN)/journal-fuzz
 JOURNAL_FUZZ_OBJ   := $(OBJ)/tests/sloplog/journal-fuzz.o
 JOURNAL_FUZZ_AUDIT := $(BUILD)/.audit-journal-fuzz
@@ -237,7 +245,8 @@ JOURNAL_FUZZ_UBSAN_AUDIT := $(BUILD)/.audit-journal-fuzz-ubsan
 SLOPINIT_TEST  := $(BIN)/slopinit-test
 SLOPINIT_TEST_OBJS := $(OBJ)/tests/slopinit/service-test.o \
                       $(OBJ)/slopinit/service.o $(OBJ)/slopinit/reload.o \
-                      $(OBJ)/slopinit/util.o
+                      $(OBJ)/slopinit/util.o $(OBJ)/slopinit/supervise.o \
+                      $(OBJ)/slopinit/logfwd.o
 SLOPINIT_TEST_AUDIT := $(BUILD)/.audit-slopinit-test
 LOGFWD_TEST       := $(BIN)/logfwd-test
 LOGFWD_TEST_OBJ   := $(OBJ)/tests/slopinit/logfwd-test.o
@@ -319,7 +328,7 @@ SLOPSH_UBSAN_AUDITS := $(BUILD)/.audit-slopsh-ubsan $(BUILD)/.audit-slopsh-fault
 SLOPINIT_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPINIT_OBJS))
 SLOPINIT_UBSAN := $(BIN)/slopinit-ubsan
 SLOPINIT_UBSAN_AUDIT := $(BUILD)/.audit-slopinit-ubsan
-SLOPCTL_UBSAN_OBJ := $(OBJ)/ubsan/slopinit/slopctl.o
+SLOPCTL_UBSAN_OBJ := $(OBJ)/ubsan/slopinit/slopctl.o $(OBJ)/ubsan/slopinit/util.o
 SLOPCTL_UBSAN := $(BIN)/slopctl-ubsan
 SLOPCTL_UBSAN_AUDIT := $(BUILD)/.audit-slopctl-ubsan
 SLOPLOGD_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPLOGD_OBJ))
@@ -476,7 +485,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         libc-test-run libc-test-debug libc-test-ubsan libc-test-ubsan-debug \
         malloc-debug-ubsan ubsan-trap ubsan-trap-run \
         malloc-debug malloc-debug-run analyze analyze-test mkcpio-test hostcaps-test \
-        slopinit slopctl sloplogd sloplog journal-test journal-fuzz journal-fuzz-run \
+        slopinit slopctl sloplogd sloplog journal-test ratelimit-test journal-fuzz \
+        journal-fuzz-run \
         slopinit-test slopinit-selftest \
         slopinit-test-service slopbox slopbox-test slopbox-guard-test slopbox-ps-race-test \
         slopsh slopsh-test slopsh-ubsan slopsh-test-ubsan slopsh-fuzz slopsh-bench \
@@ -508,7 +518,8 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
 
 all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
-     $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) $(SLOPNET_AUDIT) \
+     $(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT) $(SLOPBOX_AUDIT) $(SLOPSH_AUDIT) \
+     $(SLOPNET_AUDIT) \
      $(SLOPCRYPTO_TEST_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
@@ -848,7 +859,7 @@ slopuser-auth-test: $(SLOPUSER_AUTH_TEST_AUDIT)
 slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopuser-auth-test.sh
 
-passwd-test-run: $(PASSWD_TEST_AUDIT)
+passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/passwd-test.sh
 
 # ---------------------------------------------------------------------------
@@ -1221,6 +1232,26 @@ $(JOURNAL_TEST_AUDIT): $(JOURNAL_TEST)
 
 journal-test: $(JOURNAL_TEST_AUDIT)
 
+$(RATELIMIT_TEST): $(RATELIMIT_TEST_OBJS) $(SLOPLIBC_START) $(SLOPLIBC_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-ratelimit-test.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(RATELIMIT_TEST_UBSAN): $(RATELIMIT_TEST_UBSAN_OBJS) $(SLOPLIBC_UBSAN_START) \
+                         $(SLOPLIBC_UBSAN_LIB)
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/link-ratelimit-test-ubsan.log \
+	    $(CC) $(LDFLAGS) -Wl,-Map=$@.map -o $@ $^
+
+$(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT): $(BUILD)/.audit-%: $(BIN)/% \
+                                                       scripts/elf-audit.py
+	@$(BUILD_STEP) $(LOGS)/audit-$*.log \
+	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	@touch $@
+	@echo "$*: audited"
+
+ratelimit-test: $(RATELIMIT_TEST_AUDIT) $(RATELIMIT_TEST_UBSAN_AUDIT)
+
 # Stage 6 #7/#8: journal record parser fuzz harness in the default, debug and UBSan
 # builds. The corpus is generated deterministically by tests/sloplog/gen.
 $(OBJ)/tests-debug/sloplog/%.o: tests/sloplog/%.c
@@ -1550,7 +1581,7 @@ slopbox-test-ubsan: $(SLOPBOX_UBSAN_AUDIT) $(SLOPBOX_GUARD_TEST_AUDIT) \
 	@mkdir -p $(BUILD)/test/ubsan-bin
 	@ln -sf $(SLOPBOX_UBSAN) $(BUILD)/test/ubsan-bin/slopbox
 	@BUILD="$(BUILD)" BOX="$(BUILD)/test/ubsan-bin/slopbox" PYTHON="$(PYTHON)" \
-	    scripts/tests/slopbox-test.sh
+	    SLOPBOX_TEST_WORK="$(BUILD)/test/slopbox-ubsan" scripts/tests/slopbox-test.sh
 
 slopuser-test-ubsan-run: $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" PROD="$(SLOPUSER_UBSAN)" \
@@ -1561,8 +1592,10 @@ passwd-test-ubsan-run: $(PASSWD_UBSAN_AUDIT) $(PASSWD_TEST_UBSAN_AUDIT) \
 	@BUILD="$(BUILD)" PROD="$(PASSWD_UBSAN)" \
 	    PASSWD_TEST_BIN="$(PASSWD_TEST_UBSAN)" scripts/tests/passwd-test.sh
 
-sloplog-test-ubsan: $(SLOPLOGD_UBSAN_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT)
+sloplog-test-ubsan: $(SLOPLOGD_UBSAN_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
+                    $(RATELIMIT_TEST_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" SLOPLOG_LOGD="$(SLOPLOGD_UBSAN)" \
+	    SLOPLOG_RATELIMIT_TEST="$(RATELIMIT_TEST_UBSAN)" \
 	    $(PYTHON) scripts/tests/sloplog-test.py
 
 $(OBJ)/tests/slopbox/%.o: tests/slopbox/%.c
@@ -2141,7 +2174,8 @@ slopnet-unit: $(SLOPNET_PARSER_TEST_AUDIT)
 slopnet-fuzz: $(SLOPNET_PARSER_TEST_AUDIT)
 	@timeout 600 $(SLOPNET_PARSER_TEST) fuzz $(SLOPNET_FUZZ_CASES)
 
-sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT)
+sloplog-test: $(SLOPLOGD_AUDIT) $(SLOPLOG_AUDIT) $(JOURNAL_TEST_AUDIT) \
+              $(RATELIMIT_TEST_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/sloplog-test.py
 
 slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
@@ -2197,6 +2231,9 @@ clean:
          $(SLOPBOX_GUARD_TEST_OBJ:.o=.d) $(SLOPBOX_PS_RACE_TEST_OBJ:.o=.d) \
          $(SLOPSH_OBJS:.o=.d) $(SLOPSH_FAULT_OBJ:.o=.d) \
          $(LOGFWD_TEST_OBJ:.o=.d) $(LOGFWD_TEST_IMPL:.o=.d)
+
+-include $(RATELIMIT_TEST_OBJS:.o=.d) $(RATELIMIT_TEST_UBSAN_OBJS:.o=.d) \
+         $(SLOPLOGD_UBSAN_OBJS:.o=.d)
 
 -include $(SLOPCRYPTO_OBJS:.o=.d) $(SLOPCRYPTO_TEST_OBJ:.o=.d) \
          $(SLOPCRYPTO_UBSAN_OBJS:.o=.d) $(SLOPCRYPTO_TEST_UBSAN_OBJ:.o=.d)

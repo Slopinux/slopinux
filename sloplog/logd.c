@@ -26,8 +26,8 @@
 #include "config.h"
 #include "journal.h"
 #include "protocol.h"
+#include "ratelimit.h"
 
-#define RATE_SLOTS 64
 #define KNOWN_SERVICES 64
 
 struct log_ingest {
@@ -44,13 +44,6 @@ struct log_ingest {
     char payload[SLOPLOG_ENTRY_MAX];
 };
 
-struct rate_slot {
-    int used;
-    uid_t uid;
-    unsigned long long tokens;
-    unsigned long long last_ns;
-};
-
 struct emit_context {
     int fd;
     unsigned long long skip;
@@ -63,7 +56,7 @@ static struct journal_store journal;
 static struct sloplog_config configuration;
 #define SLOPLOG_INGEST_CLIENTS 4
 static struct log_ingest ingest_clients[SLOPLOG_INGEST_CLIENTS];
-static struct rate_slot rate_slots[RATE_SLOTS];
+static struct rate_table rate_limits;
 static char known_services[KNOWN_SERVICES][JOURNAL_SERVICE_MAX];
 static unsigned int known_service_count;
 static unsigned long long oversized_datagrams;
@@ -217,48 +210,6 @@ static int is_known_service(const char *ident)
             return 1;
     }
     return 0;
-}
-
-static int rate_allow(uid_t uid)
-{
-    struct rate_slot *slot = NULL;
-    struct rate_slot *free_slot = NULL;
-    unsigned long long now;
-    unsigned long long elapsed;
-    unsigned long long added;
-    unsigned int i;
-
-    for (i = 0; i < RATE_SLOTS; i++) {
-        if (rate_slots[i].used && rate_slots[i].uid == uid) {
-            slot = &rate_slots[i];
-            break;
-        }
-        if (!rate_slots[i].used && free_slot == NULL)
-            free_slot = &rate_slots[i];
-    }
-    now = monotonic_ns();
-    if (slot == NULL) {
-        if (free_slot == NULL)
-            return 0;
-        slot = free_slot;
-        slot->used = 1;
-        slot->uid = uid;
-        slot->tokens = configuration.burst;
-        slot->last_ns = now;
-    }
-
-    elapsed = now > slot->last_ns ? now - slot->last_ns : 0;
-    if (elapsed > 1000000000000ULL)
-        elapsed = 1000000000000ULL;
-    added = elapsed * (unsigned long long)configuration.rate / 1000000000ULL;
-    slot->tokens += added;
-    if (slot->tokens > configuration.burst)
-        slot->tokens = configuration.burst;
-    slot->last_ns = now;
-    if (slot->tokens == 0)
-        return 0;
-    slot->tokens--;
-    return 1;
 }
 
 static void add_entry(unsigned int origin, unsigned long long timestamp,
@@ -465,7 +416,7 @@ static void devlog_read(int fd)
             missing_credentials++;
             continue;
         }
-        if (!rate_allow(credentials.uid)) {
+        if (!rate_allow(&rate_limits, credentials.uid, monotonic_ns())) {
             rate_limited_datagrams++;
             continue;
         }
@@ -775,6 +726,7 @@ int main(void)
     devlog_path = environment_or(SLOPLOG_DEV_LOG_ENV, SLOPLOG_DEV_LOG);
     config_path = environment_or(SLOPLOG_CONFIG_ENV, SLOPLOG_CONFIG);
     sloplog_config_load(config_path, &configuration);
+    rate_init(&rate_limits, configuration.rate, configuration.burst);
 
     (void)sigemptyset(&empty);
     (void)sigprocmask(SIG_SETMASK, &empty, NULL);
