@@ -18,6 +18,7 @@
 //!
 //! Stage 8 #4 also checks bounded gzip/DEFLATE decoding and signed/unsigned
 //! containers, including deterministic refusal and verify/rebuild invariants.
+//! Stage 8 #10 adds URLs and HTTP responses (http-fuzz.rs).
 //!
 //! Prints `spam-fuzz: PASS (...)` or the first failing input in hex; exit 0 or 1.
 
@@ -45,6 +46,10 @@ mod database_fuzz;
 mod resolver_fuzz;
 #[path = "package-fixture.rs"]
 mod package_fixture;
+#[path = "http-fixture.rs"]
+mod http_fixture;
+#[path = "http-fuzz.rs"]
+mod http_fuzz;
 
 /// xorshift64*: fast, deterministic, good enough to drive generators.
 struct Rng(u64);
@@ -97,7 +102,7 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         return 2;
     };
     let mut rng = Rng(seed | 1);
-    let mut stats = [0usize; 9];
+    let mut stats = [0usize; 11];
     let result = fuzz_json(&mut rng, count, &mut stats[0])
         .and_then(|()| fuzz_toml(&mut rng, count, &mut stats[1]))
         .and_then(|()| fuzz_versions(&mut rng, count, &mut stats[2]))
@@ -106,12 +111,14 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         .and_then(|()| package_fuzz::run(&mut rng, count, &mut stats[5]))
         .and_then(|()| database_fuzz::run(&mut rng, count, &mut stats[6]))
         .and_then(|()| database_fuzz::arguments(&mut rng, count, &mut stats[7]))
-        .and_then(|()| resolver_fuzz::run(&mut rng, count, &mut stats[8]));
+        .and_then(|()| resolver_fuzz::run(&mut rng, count, &mut stats[8]))
+        .and_then(|()| http_fuzz::urls(&mut rng, count, &mut stats[9]))
+        .and_then(|()| http_fuzz::responses(&mut rng, count, &mut stats[10]));
     match result {
         Ok(()) => {
             let printed = outln!(
-                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {})",
-                seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8]
+                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {}, url {}, http response {})",
+                seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8], stats[9], stats[10]
             );
             i32::from(printed.is_err())
         }

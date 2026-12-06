@@ -35,6 +35,10 @@ mod package_cases;
 mod database_cases;
 #[path = "resolver-cases.rs"]
 mod resolver_cases;
+#[path = "http-fixture.rs"]
+mod http_fixture;
+#[path = "http-cases.rs"]
+mod http_cases;
 
 struct Checks {
     run: u32,
@@ -57,6 +61,7 @@ fn spam_unit(_args: sloplibc::args::Args) -> i32 {
     package_cases::run(&mut c);
     database_cases::run(&mut c);
     resolver_cases::run(&mut c);
+    http_cases::run(&mut c);
     json_cases(&mut c);
     toml_cases(&mut c);
     version_cases(&mut c);
