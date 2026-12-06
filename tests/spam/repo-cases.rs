@@ -1,0 +1,1020 @@
+//! Stage 8 #9 part 1 (D-091): repository metadata parsing, thresholds, the update
+//! workflow's defined results (acceptance criterion 9), trusted state, the local
+//! transport, package trust (decision 2) and repository selection (decision 7).
+use super::repo_fixture::{self as fx, Keys, Release, Repo, DAY, NAME, NOW, T0};
+use super::Checks;
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+use spam::{
+    json::{self, Json},
+    package,
+    repo_metadata::{
+        hex, Document, Error, Location, MetaRef, Role, Root, Snapshot, Targets, Timestamp,
+        MAX_SIGNATURES, MAX_SNAPSHOT, MAX_TARGETS, MAX_TIMESTAMP,
+    },
+    repo_sign::{self, Envelope},
+    repo_trust::{self, Failure, TrustedState, CLOCK_SKEW},
+    repository::{self, FetchError, LocalDirectory, Transport},
+};
+
+pub(super) fn run(c: &mut Checks) {
+    let keys = Keys::new();
+    documents(c, &keys);
+    envelopes(c, &keys);
+    thresholds(c, &keys);
+    workflow(c, &keys);
+    rollback(c, &keys);
+    rotation(c, &keys);
+    clock(c, &keys);
+    state(c, &keys);
+    packages(c, &keys);
+    mutations(c, &keys);
+    local(c, &keys);
+}
+
+fn error(result: &Result<TrustedState, Failure>) -> Option<Error> {
+    result.as_ref().err().map(|f| f.error)
+}
+
+/// A trusted state bootstrapped from root key 0 and updated once.
+fn trusted(keys: &Keys, repo: &mut Repo) -> TrustedState {
+    let state = repo_trust::bootstrap(&keys.key(0), repo, NOW).unwrap();
+    repo_trust::update(&state, repo, NOW).unwrap()
+}
+
+// ------------------------------------------------------------------ documents
+
+/// Sets (or removes, with `None`) the member at `path`; numeric parts index arrays.
+fn edit(text: &str, path: &[&str], value: Option<Json>) -> String {
+    fn walk(node: &mut Json, path: &[&str], value: Option<Json>) {
+        let Some((first, rest)) = path.split_first() else {
+            return;
+        };
+        match node {
+            Json::Object(members) if rest.is_empty() => {
+                match value {
+                    Some(v) => members.insert(first.to_string(), v),
+                    None => members.remove(*first),
+                };
+            }
+            Json::Object(members) => {
+                if let Some(child) = members.get_mut(*first) {
+                    walk(child, rest, value);
+                }
+            }
+            Json::Array(items) => {
+                let i: usize = first.parse().unwrap();
+                if rest.is_empty() {
+                    match value {
+                        Some(v) => items[i] = v,
+                        None => {
+                            items.remove(i);
+                        }
+                    }
+                } else {
+                    walk(&mut items[i], rest, value);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut root = json::parse(text.as_bytes()).unwrap();
+    walk(&mut root, path, value);
+    json::to_string(&root)
+}
+
+fn s(text: &str) -> Option<Json> {
+    Some(Json::String(text.to_string()))
+}
+
+fn n(text: &str) -> Option<Json> {
+    Some(Json::Number(json::Number::parse(text).unwrap()))
+}
+
+fn malformed<T: Document>(c: &mut Checks, text: &str, cases: &[(&[&str], Option<Json>, &str)]) {
+    for (path, value, what) in cases {
+        let changed = edit(text, path, value.clone());
+        c.check(
+            T::parse(&changed).err() == Some(Error::Malformed(T::ROLE)),
+            &format!("repo: {} document {} is Malformed", T::ROLE.name(), what),
+        );
+    }
+}
+
+fn common_cases(role: Role) -> Vec<(&'static [&'static str], Option<Json>, &'static str)> {
+    let other = if role == Role::Snapshot { "targets" } else { "snapshot" };
+    vec![
+        (&["type"][..], s(other), "with another role's type"),
+        (&["spec"], n("2"), "of an unknown spec"),
+        (&["version"], n("0"), "with version 0"),
+        (&["version"], n("-1"), "with a negative version"),
+        (&["version"], s("1"), "with a string version"),
+        (&["version"], n("1.0"), "with a fractional version"),
+        (&["version"], n("18446744073709551616"), "with a version beyond 64 bits"),
+        (&["issued"], n("1800002592000"), "issued after expiry"),
+        (&["repository"], s("../x"), "with an invalid repository name"),
+        (&["repository"], s(""), "with an empty repository name"),
+        (&["expires"], None, "without expires"),
+        (&["mirror"], s("x"), "with an unknown field"),
+    ]
+}
+
+fn documents(c: &mut Checks, keys: &Keys) {
+    let mut repo = Repo::default();
+    let root = fx::standard_root(keys, 1);
+    let release = Release::new(3, fx::packages(keys, &mut repo));
+    let targets = release.targets_doc();
+    let snapshot = Snapshot {
+        header: fx::header(3, T0, T0 + DAY),
+        targets: MetaRef::describe(3, b"targets"),
+    };
+    let timestamp = Timestamp {
+        header: fx::header(3, T0, T0 + DAY),
+        snapshot: MetaRef::describe(3, b"snapshot"),
+    };
+    let texts = [
+        root.document().unwrap(),
+        timestamp.document().unwrap(),
+        snapshot.document().unwrap(),
+        targets.document().unwrap(),
+    ];
+    c.check(Root::parse(&texts[0]).as_ref() == Ok(&root), "repo: root document round trip");
+    c.check(Timestamp::parse(&texts[1]).as_ref() == Ok(&timestamp), "repo: timestamp document round trip");
+    c.check(Snapshot::parse(&texts[2]).as_ref() == Ok(&snapshot), "repo: snapshot document round trip");
+    c.check(Targets::parse(&texts[3]).as_ref() == Ok(&targets), "repo: targets document round trip");
+    c.check(
+        texts.iter().all(|t| json::to_string(&json::parse(t.as_bytes()).unwrap()) == *t),
+        "repo: documents are deterministic compact JSON",
+    );
+    let issued_after = format!("{}", T0 + 400 * DAY);
+    for (role, text) in [Role::Root, Role::Timestamp, Role::Snapshot, Role::Targets].iter().zip(&texts) {
+        let mut cases = common_cases(*role);
+        for case in cases.iter_mut() {
+            if case.2 == "issued after expiry" {
+                case.1 = n(&issued_after);
+            }
+        }
+        match role {
+            Role::Root => malformed::<Root>(c, text, &cases),
+            Role::Timestamp => malformed::<Timestamp>(c, text, &cases),
+            Role::Snapshot => malformed::<Snapshot>(c, text, &cases),
+            Role::Targets => malformed::<Targets>(c, text, &cases),
+        }
+    }
+    let k = |i: usize| Json::String(hex(&keys.key(i)));
+    let many_keys = Some(Json::Array((0..33).map(|i| Json::String(format!("{:064x}", i + 1))).collect()));
+    malformed::<Root>(
+        c,
+        &texts[0],
+        &[
+            (&["roles", "root", "threshold"], n("0"), "with threshold 0"),
+            (&["roles", "root", "threshold"], n("4"), "with a threshold above its key count"),
+            (&["roles", "timestamp", "keys"], Some(Json::Array(vec![])), "with a role without keys"),
+            (&["roles", "targets", "keys"], Some(Json::Array(vec![k(5), k(5)])), "with a duplicate role key"),
+            (&["roles", "snapshot", "keys", "0"], s(&hex(&keys.key(4)).to_uppercase()), "with an uppercase key"),
+            (&["roles", "snapshot", "keys", "0"], s(&hex(&keys.key(4))[2..]), "with a short key"),
+            (&["roles", "targets"], None, "without the targets role"),
+            (&["roles", "mirror"], Some(Json::Object(Default::default())), "with an unknown role"),
+            (&["roles", "root", "keys"], many_keys, "with 33 keys in a role"),
+            (&["roles", "root", "extra"], n("1"), "with an unknown role field"),
+        ],
+    );
+    let meta_cases = |field: &'static str, max: usize| -> Vec<(&'static [&'static str], Option<Json>, &'static str)> {
+        vec![
+            (if field == "snapshot" { &["snapshot", "length"][..] } else { &["targets", "length"][..] }, n("0"), "listing length 0"),
+            (if field == "snapshot" { &["snapshot", "length"][..] } else { &["targets", "length"][..] }, Some(Json::from_u64(max as u64 + 1)), "listing a file above its bound"),
+            (if field == "snapshot" { &["snapshot", "sha256"][..] } else { &["targets", "sha256"][..] }, s("xyz"), "listing a malformed digest"),
+            (if field == "snapshot" { &["snapshot", "version"][..] } else { &["targets", "version"][..] }, n("0"), "listing version 0"),
+            (if field == "snapshot" { &["snapshot", "url"][..] } else { &["targets", "url"][..] }, s("x"), "listing an unknown field"),
+        ]
+    };
+    malformed::<Timestamp>(c, &texts[1], &meta_cases("snapshot", MAX_SNAPSHOT));
+    malformed::<Snapshot>(c, &texts[2], &meta_cases("targets", MAX_TARGETS));
+    let entry = json::parse(texts[3].as_bytes()).unwrap();
+    let first = entry.get("packages").and_then(Json::as_array).unwrap()[0].clone();
+    let nine_keys = Some(Json::Array((0..9).map(k).collect()));
+    malformed::<Targets>(
+        c,
+        &texts[3],
+        &[
+            (&["packages", "0", "name"], s("-bad"), "with an invalid package name"),
+            (&["packages", "0", "version"], s("1..2"), "with an invalid version"),
+            (&["packages", "0", "url"], s("../escape.slpkg"), "with a parent-directory location"),
+            (&["packages", "0", "url"], s("/absolute.slpkg"), "with an absolute path location"),
+            (&["packages", "0", "url"], s("ftp://host/x.slpkg"), "with an unsupported URL scheme"),
+            (&["packages", "0", "url"], s("http://host"), "with a URL without a path"),
+            (&["packages", "0", "url"], s("http://host/a b.slpkg"), "with a space in a URL"),
+            (&["packages", "0", "length"], n("0"), "with length 0"),
+            (&["packages", "0", "length"], Some(Json::from_u64(package::MAX_PACKAGE as u64 + 1)), "with a length above the archive bound"),
+            (&["packages", "0", "sha256"], s(&"a".repeat(63)), "with a short digest"),
+            (&["packages", "0", "keys"], Some(Json::Array(vec![])), "without publisher keys"),
+            (&["packages", "0", "keys"], nine_keys, "with nine publisher keys"),
+            (&["packages", "0", "architecture"], Some(Json::Array(vec![])), "without architectures"),
+            (&["packages", "0", "architecture"], Some(Json::Array(vec![Json::String("x86 64".to_string())])), "with an invalid architecture"),
+            (&["packages", "0", "runtime"], Some(Json::Array(vec![Json::String(String::new())])), "with an empty dependency"),
+            (&["packages", "0", "provides"], Some(Json::Array(vec![Json::String("a\u{1}".to_string())])), "with a control character in provides"),
+            (&["packages", "0", "conflicts"], None, "without conflicts"),
+            (&["packages", "0", "mirror"], s("x"), "with an unknown entry field"),
+            (&["packages", "1"], Some(first), "with a duplicate name, version and architecture"),
+        ],
+    );
+    for (kind, expected, what) in [
+        (s("recipe"), Error::TargetKind, "the reserved recipe kind gives TargetKind"),
+        (s("binary"), Error::TargetKind, "an unknown kind gives TargetKind"),
+        (None, Error::Malformed(Role::Targets), "a missing kind is Malformed"),
+        (n("5"), Error::Malformed(Role::Targets), "a non-string kind is Malformed"),
+    ] {
+        let changed = edit(&texts[3], &["packages", "1", "kind"], kind);
+        c.check(Targets::parse(&changed).err() == Some(expected), &format!("repo: targets entry with {}", what));
+    }
+    c.check(texts[3].contains("\"kind\":\"package\""), "repo: binary package entries carry kind package");
+    let url = edit(&texts[3], &["packages", "0", "url"], s("https://example.org/pkg/fixture-1.0.0.slpkg"));
+    let parsed = Targets::parse(&url);
+    c.check(
+        parsed.as_ref().map(|t| t.packages[0].location()) == Ok(Location::Url("https://example.org/pkg/fixture-1.0.0.slpkg")),
+        "repo: targets accept an absolute HTTPS archive URL",
+    );
+    let mut aarch = targets.clone();
+    let mut other = aarch.packages[0].clone();
+    other.architecture = vec!["aarch64".to_string()];
+    aarch.packages.push(other);
+    c.check(Targets::parse(&aarch.document().unwrap()).is_ok(), "repo: one version may have entries for disjoint architectures");
+    c.check(
+        targets.versions("fixture").iter().map(|t| t.version.as_str()).collect::<Vec<_>>() == ["1.2.3", "1.0.0"],
+        "repo: versions are listed newest first",
+    );
+    let mut bad = root.clone();
+    bad.root.threshold = 0;
+    c.check(bad.document() == Err(Error::Malformed(Role::Root)), "repo: generation refuses an invalid document");
+    c.check(Targets::parse("[]").err() == Some(Error::Malformed(Role::Targets)), "repo: a non-object document is Malformed");
+    c.check(Targets::parse("{").err() == Some(Error::Malformed(Role::Targets)), "repo: invalid JSON document is Malformed");
+}
+
+// ------------------------------------------------------------------ envelopes
+
+fn envelopes(c: &mut Checks, keys: &Keys) {
+    let doc = Timestamp {
+        header: fx::header(1, T0, T0 + DAY),
+        snapshot: MetaRef::describe(1, b"snapshot"),
+    };
+    let bytes = fx::sign(&doc, &[3]);
+    let envelope = Envelope::parse(&bytes, Role::Timestamp).unwrap();
+    c.check(envelope.document == doc.document().unwrap(), "repo: envelope carries the exact document text");
+    c.check(envelope.to_bytes() == bytes, "repo: envelope re-encodes to the same bytes");
+    c.check(bytes.ends_with(b"}\n"), "repo: metadata files end with a newline");
+    let sig = hex(&envelope.signatures[0].sig);
+    let key = hex(&envelope.signatures[0].key);
+    let text = core::str::from_utf8(&bytes).unwrap().to_string();
+    let doc_json = Json::String(envelope.document.clone());
+    let cases: Vec<(Vec<u8>, &str)> = vec![
+        (Vec::new(), "empty input"),
+        (b"not json".to_vec(), "not JSON"),
+        (b"[]".to_vec(), "an array"),
+        (text.replacen("{\"signatures\"", "{\"extra\":1,\"signatures\"", 1).into_bytes(), "an extra field"),
+        (format!("{{\"signatures\":[],\"signed\":{}}}", 5).into_bytes(), "a non-string document"),
+        (format!("{{\"signatures\":{{}},\"signed\":{}}}", json::to_string(&doc_json)).into_bytes(), "signatures as an object"),
+        (format!("{{\"signatures\":[{{\"key\":\"{}\"}}],\"signed\":{}}}", key, json::to_string(&doc_json)).into_bytes(), "a signature without sig"),
+        (text.replace(&sig, &sig[2..]).into_bytes(), "a short signature"),
+        (text.replace(&key, &key.to_uppercase()).into_bytes(), "an uppercase key"),
+        (text.replace(&key, &format!("{}00", key)).into_bytes(), "a long key"),
+        ({
+            let mut b = bytes.clone();
+            b.insert(1, 0xff);
+            b
+        }, "non-UTF-8 bytes"),
+        ({
+            let mut b = bytes.clone();
+            b.resize(MAX_TIMESTAMP + 1, b' ');
+            b
+        }, "a file above the role's bound"),
+        ({
+            let entry = format!("{{\"key\":\"{}\",\"sig\":\"{}\"}}", key, sig);
+            let list = vec![entry; MAX_SIGNATURES + 1].join(",");
+            format!("{{\"signatures\":[{}],\"signed\":{}}}", list, json::to_string(&doc_json)).into_bytes()
+        }, "65 signatures"),
+    ];
+    for (input, what) in cases {
+        c.check(
+            Envelope::parse(&input, Role::Timestamp).err() == Some(Error::Malformed(Role::Timestamp)),
+            &format!("repo: envelope with {} is Malformed", what),
+        );
+    }
+    let two = repo_sign::add_signature(&bytes, Role::Timestamp, &fx::seed(8)).unwrap();
+    let parsed = Envelope::parse(&two, Role::Timestamp).unwrap();
+    c.check(
+        parsed.signatures.len() == 2 && parsed.signed_by(Role::Timestamp, &keys.key(8)) && parsed.signed_by(Role::Timestamp, &keys.key(3)),
+        "repo: add_signature appends a second valid signature",
+    );
+    c.check(
+        repo_sign::add_signature(&two, Role::Timestamp, &fx::seed(8)).err() == Some(Error::Malformed(Role::Timestamp)),
+        "repo: a key cannot sign the same file twice",
+    );
+    c.check(
+        repo_sign::sign(&doc, &[fx::seed(3), fx::seed(3)]).err() == Some(Error::Malformed(Role::Timestamp)),
+        "repo: generation refuses a repeated signing key",
+    );
+    let message = repo_sign::message(Role::Timestamp, &envelope.document);
+    let mut expected = b"Slopinux repository metadata v1\0timestamp\0".to_vec();
+    expected.extend_from_slice(&package::sha256(envelope.document.as_bytes()));
+    c.check(message == expected, "repo: signed message is domain, role and SHA-256 of the document");
+}
+
+// ------------------------------------------------------------------ thresholds
+
+fn thresholds(c: &mut Checks, keys: &Keys) {
+    let doc = fx::Release::new(1, Vec::new()).targets_doc();
+    let role = |idx: &[usize], t: u64| keys.role(idx, t);
+    let signed = |signers: &[usize]| Envelope::parse(&fx::sign(&doc, signers), Role::Targets).unwrap();
+    let both = signed(&[5, 6]);
+    let one = signed(&[5]);
+    c.check(both.meets(Role::Targets, &role(&[5, 6], 2)), "repo: threshold met by two distinct keys");
+    c.check(!one.meets(Role::Targets, &role(&[5, 6], 2)), "repo: M-1 valid signatures fail the threshold");
+    let mut dup = one.clone();
+    dup.signatures.push(dup.signatures[0].clone());
+    c.check(!dup.meets(Role::Targets, &role(&[5, 6], 2)), "repo: a duplicate key is counted once");
+    c.check(signed(&[9, 5]).meets(Role::Targets, &role(&[5, 6], 1)), "repo: an unknown key is ignored");
+    c.check(!signed(&[9]).meets(Role::Targets, &role(&[5, 6], 1)), "repo: only unknown keys fail the threshold");
+    c.check(signed(&[9, 5, 6]).meets(Role::Targets, &role(&[5, 6], 2)), "repo: unknown keys do not disturb counting");
+    let mut corrupt = both.clone();
+    corrupt.signatures[1].sig[10] ^= 1;
+    c.check(!corrupt.meets(Role::Targets, &role(&[5, 6], 2)), "repo: an invalid signature by a listed key does not count");
+    c.check(corrupt.meets(Role::Targets, &role(&[5, 6], 1)), "repo: one valid listed signature meets threshold 1");
+    let mut retry = one.clone();
+    retry.signatures.insert(0, corrupt.signatures[1].clone());
+    retry.signatures[0].key = keys.key(5);
+    c.check(retry.meets(Role::Targets, &role(&[5], 1)), "repo: a key with one invalid and one valid signature counts");
+    c.check(!both.meets(Role::Snapshot, &role(&[5, 6], 1)), "repo: a signature for one role is invalid for another");
+    // Through the workflow: targets threshold 2, release signed by one targets key.
+    let mut repo = Repo::default();
+    let mut root = fx::standard_root(keys, 1);
+    root.targets.threshold = 2;
+    fx::put_root(&mut repo, &root, &fx::ROOT_SIGNERS);
+    let mut release = Release::new(1, fx::packages(keys, &mut repo));
+    release.publish(&mut repo);
+    let state = repo_trust::bootstrap(&keys.key(1), &mut repo, NOW).unwrap();
+    c.check(
+        error(&repo_trust::update(&state, &mut repo, NOW)) == Some(Error::Signature(Role::Targets)),
+        "repo: update refuses targets one signature short of the threshold",
+    );
+    release.signers[2] = vec![5, 6];
+    release.publish(&mut repo);
+    c.check(repo_trust::update(&state, &mut repo, NOW).is_ok(), "repo: update accepts targets meeting threshold 2");
+    release.signers[2] = vec![5, 9, 6];
+    release.publish(&mut repo);
+    c.check(repo_trust::update(&state, &mut repo, NOW).is_ok(), "repo: update ignores an unknown key among valid ones");
+    let mut fewer = Repo::default();
+    fx::put_root(&mut fewer, &fx::standard_root(keys, 1), &[0]);
+    c.check(
+        repo_trust::bootstrap(&keys.key(0), &mut fewer, NOW).err() == Some(Error::Signature(Role::Root)),
+        "repo: bootstrap refuses a root below its own threshold",
+    );
+}
+
+// ------------------------------------------------------------------ workflow
+
+fn workflow(c: &mut Checks, keys: &Keys) {
+    let (mut repo, release) = fx::standard(keys);
+    c.check(
+        repo_trust::bootstrap(&keys.key(2), &mut repo, NOW).err() == Some(Error::Anchor),
+        "repo: a listed root key that did not sign is no anchor",
+    );
+    let state = repo_trust::bootstrap(&keys.key(1), &mut repo, NOW).unwrap();
+    c.check(state.current().is_none() && state.repository() == NAME, "repo: bootstrap trusts only the root");
+    c.check(state.targets(NOW).err() == Some(Error::NoMetadata), "repo: no targets before the first update");
+    let updated = repo_trust::update(&state, &mut repo, NOW);
+    c.check(updated.is_ok(), "repo: update of a valid repository succeeds");
+    let Ok(updated) = updated else {
+        return;
+    };
+    let targets = updated.targets(NOW);
+    c.check(
+        targets.map(|t| t.packages == release.packages).unwrap_or(false),
+        "repo: updated state lists the signed packages",
+    );
+    c.check(
+        [Role::Timestamp, Role::Snapshot, Role::Targets].iter().all(|r| updated.floor(*r).version == 1),
+        "repo: floors record the accepted versions",
+    );
+    c.check(
+        repo_trust::bootstrap(&keys.key(9), &mut repo, NOW).err() == Some(Error::Anchor),
+        "repo: bootstrap with an unknown key finds no anchor",
+    );
+    c.check(
+        repo_trust::bootstrap(&keys.key(0), &mut Repo::default(), NOW).err() == Some(Error::Anchor),
+        "repo: bootstrap of an empty repository finds no anchor",
+    );
+    let check = |c: &mut Checks, repo: &Repo, expected: Error, what: &str| {
+        let mut repo = repo.clone();
+        let got = error(&repo_trust::update(&updated, &mut repo, NOW));
+        c.check(got == Some(expected), &format!("repo: {} gives {:?} (got {:?})", what, expected, got));
+    };
+    // Tampered metadata (criterion 9).
+    for (role, path) in [
+        (Role::Timestamp, repository::TIMESTAMP_PATH.to_string()),
+        (Role::Snapshot, repository::snapshot_path(1)),
+        (Role::Targets, repository::targets_path(1)),
+    ] {
+        let mut bad = repo.clone();
+        let bytes = bad.files[&path].clone();
+        bad.files.insert(path.clone(), fx::tamper(&bytes, role, |d| d.replace("slopinux-test", "slopinux-tesu")));
+        let expected = if role == Role::Timestamp { Error::Signature(role) } else { Error::Binding(role) };
+        check(c, &bad, expected, &format!("tampered {} metadata", role.name()));
+    }
+    // A tampered targets file re-listed by holders of the snapshot and timestamp keys.
+    let mut relisted = repo.clone();
+    let bytes = relisted.files[&repository::targets_path(1)].clone();
+    let forged = fx::tamper(&bytes, Role::Targets, |d| d.replace("1.2.3", "9.9.9"));
+    relist(&mut relisted, forged, 1);
+    check(c, &relisted, Error::Signature(Role::Targets), "tampered targets with a valid snapshot listing");
+    // Expired metadata for each role.
+    for (i, role) in [Role::Timestamp, Role::Snapshot, Role::Targets].iter().enumerate() {
+        let mut bad = repo.clone();
+        let mut r = release.clone();
+        r.timestamp = 2;
+        r.snapshot = 2;
+        r.targets = 2;
+        r.expires[i] = NOW;
+        r.publish(&mut bad);
+        check(c, &bad, Error::Expired(*role), &format!("expired {} metadata", role.name()));
+        // A trusted state whose only document to expire first is this role's.
+        let mut short = release.clone();
+        short.expires = [T0 + 30 * DAY; 3];
+        short.expires[i] = T0 + DAY;
+        let mut own = Repo::default();
+        fx::put_root(&mut own, &fx::standard_root(keys, 1), &fx::ROOT_SIGNERS);
+        own.files.extend(repo.files.iter().filter(|(p, _)| p.starts_with("packages/")).map(|(p, b)| (p.clone(), b.clone())));
+        short.publish(&mut own);
+        let held = trusted(keys, &mut own);
+        c.check(
+            held.targets(T0 + DAY - 1).is_ok() && held.targets(T0 + DAY).err() == Some(Error::Expired(*role)),
+            &format!("repo: trusted {} metadata is unusable from its expiry on", role.name()),
+        );
+    }
+    let mut old_root = Repo::default();
+    let mut root = fx::standard_root(keys, 1);
+    root.header.expires = NOW;
+    fx::put_root(&mut old_root, &root, &fx::ROOT_SIGNERS);
+    release.publish(&mut old_root);
+    let anchored = repo_trust::bootstrap(&keys.key(0), &mut old_root, NOW).unwrap();
+    c.check(
+        error(&repo_trust::update(&anchored, &mut old_root, NOW)) == Some(Error::Expired(Role::Root)),
+        "repo: expired root metadata gives Expired(Root)",
+    );
+    // Unknown key: every role file signed only by a key the root does not list.
+    for (i, role) in [Role::Timestamp, Role::Snapshot, Role::Targets].iter().enumerate() {
+        let mut bad = repo.clone();
+        let mut r = release.clone();
+        r.timestamp = 2;
+        r.snapshot = 2;
+        r.targets = 2;
+        r.signers[i] = vec![9];
+        r.publish(&mut bad);
+        check(c, &bad, Error::Signature(*role), &format!("{} signed by an unknown key", role.name()));
+    }
+    // Missing files, wrong versions and names.
+    let mut bad = repo.clone();
+    bad.files.remove(repository::TIMESTAMP_PATH);
+    check(c, &bad, Error::Missing(Role::Timestamp), "a missing timestamp");
+    let mut bad = repo.clone();
+    bad.files.remove(&repository::snapshot_path(1));
+    check(c, &bad, Error::Missing(Role::Snapshot), "a missing snapshot");
+    let mut bad = repo.clone();
+    bad.files.remove(&repository::targets_path(1));
+    check(c, &bad, Error::Missing(Role::Targets), "a missing targets file");
+    let mut bad = repo.clone();
+    let snap = Snapshot {
+        header: fx::header(3, T0, T0 + DAY),
+        targets: MetaRef::describe(1, &repo.files[&repository::targets_path(1)]),
+    };
+    let snap_bytes = fx::sign(&snap, &[4]);
+    bad.files.insert(repository::snapshot_path(2), snap_bytes.clone());
+    let ts = Timestamp {
+        header: fx::header(2, T0, T0 + DAY),
+        snapshot: MetaRef::describe(2, &snap_bytes),
+    };
+    bad.files.insert(repository::TIMESTAMP_PATH.to_string(), fx::sign(&ts, &[3]));
+    check(c, &bad, Error::Version(Role::Snapshot), "a snapshot whose version differs from its listing");
+    let mut bad = repo.clone();
+    let mut other = release.targets_doc();
+    other.header.repository = "another".to_string();
+    other.header.version = 2;
+    relist(&mut bad, fx::sign(&other, &[5]), 2);
+    check(c, &bad, Error::Repository(Role::Targets), "targets of another repository");
+    let mut bad = repo.clone();
+    let mut big = release.clone();
+    big.timestamp = 2;
+    big.snapshot = 2;
+    big.targets = 2;
+    big.publish(&mut bad);
+    let path = repository::snapshot_path(2);
+    let mut longer = bad.files[&path].clone();
+    longer.push(b' ');
+    bad.files.insert(path, longer);
+    check(c, &bad, Error::Binding(Role::Snapshot), "a snapshot longer than its listing");
+    // Repeating the same metadata is not a rollback.
+    let mut same = repo.clone();
+    c.check(repo_trust::update(&updated, &mut same, NOW).is_ok(), "repo: an unchanged repository updates again");
+}
+
+/// Writes `targets` as targets version `version` with matching snapshot and
+/// timestamp version `version` signed by their legitimate keys.
+fn relist(repo: &mut Repo, targets: Vec<u8>, version: u64) {
+    let snapshot = fx::sign(
+        &Snapshot {
+            header: fx::header(version, T0, T0 + DAY),
+            targets: MetaRef::describe(version, &targets),
+        },
+        &[4],
+    );
+    let timestamp = fx::sign(
+        &Timestamp {
+            header: fx::header(version, T0, T0 + DAY),
+            snapshot: MetaRef::describe(version, &snapshot),
+        },
+        &[3],
+    );
+    repo.files.insert(repository::targets_path(version), targets);
+    repo.files.insert(repository::snapshot_path(version), snapshot);
+    repo.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp);
+}
+
+// ------------------------------------------------------------------ rollback
+
+fn rollback(c: &mut Checks, keys: &Keys) {
+    let (mut repo, release) = fx::standard(keys);
+    let mut r2 = release.clone();
+    r2.timestamp = 2;
+    r2.snapshot = 2;
+    r2.targets = 2;
+    let old = repo.clone();
+    r2.publish(&mut repo);
+    let state = trusted(keys, &mut repo);
+    c.check(state.floor(Role::Targets).version == 2, "repo: rollback fixture trusts version 2");
+    let mut back = old.clone();
+    c.check(
+        error(&repo_trust::update(&state, &mut back, NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        "repo: an older timestamp gives Rollback(Timestamp)",
+    );
+    let mut r = release.clone();
+    r.timestamp = 3;
+    let mut bad = old.clone();
+    r.publish(&mut bad);
+    c.check(
+        error(&repo_trust::update(&state, &mut bad, NOW)) == Some(Error::Rollback(Role::Snapshot)),
+        "repo: a newer timestamp listing an older snapshot gives Rollback(Snapshot)",
+    );
+    let mut r = release.clone();
+    r.timestamp = 3;
+    r.snapshot = 3;
+    let mut bad = old.clone();
+    r.publish(&mut bad);
+    c.check(
+        error(&repo_trust::update(&state, &mut bad, NOW)) == Some(Error::Rollback(Role::Targets)),
+        "repo: a newer snapshot listing older targets gives Rollback(Targets)",
+    );
+    // An older root served as the next root version.
+    let mut bad = repo.clone();
+    let v1 = bad.files[&repository::root_path(1)].clone();
+    bad.files.insert(repository::root_path(2), v1);
+    c.check(
+        error(&repo_trust::update(&state, &mut bad, NOW)) == Some(Error::Version(Role::Root)),
+        "repo: an older root served as the next version gives Version(Root)",
+    );
+    let mut r3 = release.clone();
+    r3.timestamp = 3;
+    r3.snapshot = 3;
+    r3.targets = 3;
+    let mut fwd = repo.clone();
+    r3.publish(&mut fwd);
+    let newer = repo_trust::update(&state, &mut fwd, NOW);
+    c.check(
+        newer.as_ref().map(|s| s.floor(Role::Timestamp).version) == Ok(3),
+        "repo: newer versions are accepted after a rollback attempt",
+    );
+}
+
+// ------------------------------------------------------------------ rotation and revocation
+
+fn rotation(c: &mut Checks, keys: &Keys) {
+    let (repo, release) = fx::standard(keys);
+    let mut base = repo.clone();
+    let state = trusted(keys, &mut base);
+    // Successful rotation: root keys {0,1,2} -> {1,2,8}, timestamp 3 -> 10.
+    let mut v2 = fx::standard_root(keys, 2);
+    v2.root = keys.role(&[1, 2, 8], 2);
+    v2.timestamp = keys.role(&[10], 1);
+    let mut rotated = repo.clone();
+    fx::put_root(&mut rotated, &v2, &[0, 1, 8]);
+    let mut r2 = release.clone();
+    r2.timestamp = 2;
+    r2.snapshot = 2;
+    r2.targets = 2;
+    r2.signers[0] = vec![10];
+    r2.publish(&mut rotated);
+    let result = repo_trust::update(&state, &mut rotated, NOW);
+    c.check(
+        result.as_ref().map(|s| s.root().header.version) == Ok(2),
+        "repo: a key rotation signed by the old and new thresholds is accepted",
+    );
+    let Ok(after) = result else {
+        return;
+    };
+    // Revoked keys: timestamp key 3 and root key 0 no longer count.
+    let mut revoked = rotated.clone();
+    let mut r3 = r2.clone();
+    r3.timestamp = 3;
+    r3.signers[0] = vec![3];
+    r3.publish(&mut revoked);
+    c.check(
+        error(&repo_trust::update(&after, &mut revoked, NOW)) == Some(Error::Signature(Role::Timestamp)),
+        "repo: a timestamp signed by a revoked key gives Signature(Timestamp)",
+    );
+    let mut v3 = v2.clone();
+    v3.header.version = 3;
+    let mut bad = rotated.clone();
+    fx::put_root(&mut bad, &v3, &[0, 1]);
+    c.check(
+        error(&repo_trust::update(&after, &mut bad, NOW)) == Some(Error::RootRotation),
+        "repo: a root signed with a revoked root key misses the old threshold",
+    );
+    // Rotation missing the old threshold, or its own.
+    let mut v2b = fx::standard_root(keys, 2);
+    v2b.root = keys.role(&[8, 11], 2);
+    let mut bad = repo.clone();
+    fx::put_root(&mut bad, &v2b, &[8, 11]);
+    let got = repo_trust::update(&state, &mut bad, NOW);
+    c.check(
+        error(&got) == Some(Error::RootRotation) && got.as_ref().err().map(|f| f.progress.is_none()) == Some(true),
+        "repo: a rotation without the old root threshold gives RootRotation and no progress",
+    );
+    let mut bad = repo.clone();
+    fx::put_root(&mut bad, &v2b, &[0, 1, 8]);
+    c.check(
+        error(&repo_trust::update(&state, &mut bad, NOW)) == Some(Error::Signature(Role::Root)),
+        "repo: a rotation without its own threshold gives Signature(Root)",
+    );
+    let mut bad = repo.clone();
+    let mut renamed = fx::standard_root(keys, 2);
+    renamed.header.repository = "another".to_string();
+    fx::put_root(&mut bad, &renamed, &fx::ROOT_SIGNERS);
+    c.check(
+        error(&repo_trust::update(&state, &mut bad, NOW)) == Some(Error::Repository(Role::Root)),
+        "repo: a root naming another repository gives Repository(Root)",
+    );
+    // Bootstrap with the new key anchors at root v2.
+    let mut fresh = rotated.clone();
+    let anchored = repo_trust::bootstrap(&keys.key(8), &mut fresh, NOW);
+    c.check(
+        anchored.as_ref().map(|s| s.root().header.version) == Ok(2),
+        "repo: bootstrap with a rotated-in key anchors at the root that lists it",
+    );
+    // Progress survives a later failure: the new root is kept.
+    let mut partial = rotated.clone();
+    partial.files.remove(repository::TIMESTAMP_PATH);
+    let failed = repo_trust::update(&state, &mut partial, NOW);
+    let progress = failed.as_ref().err().and_then(|f| f.progress.as_deref());
+    c.check(
+        error(&failed) == Some(Error::Missing(Role::Timestamp))
+            && progress.map(|p| p.root().header.version) == Some(2)
+            && progress.map(|p| p.floor(Role::Timestamp).version) == Some(0),
+        "repo: a failure after rotation returns the new root as progress with reset floors",
+    );
+    // Fast-forward recovery: an attacker with timestamp key 3 published version 50.
+    let mut attack = repo.clone();
+    let mut evil = release.clone();
+    evil.timestamp = 50;
+    evil.publish(&mut attack);
+    let attacked = repo_trust::update(&state, &mut attack, NOW).unwrap();
+    c.check(attacked.floor(Role::Timestamp).version == 50, "repo: fast-forwarded timestamp was trusted");
+    let mut stuck = repo.clone();
+    r2.signers[0] = vec![3];
+    r2.publish(&mut stuck);
+    c.check(
+        error(&repo_trust::update(&attacked, &mut stuck, NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        "repo: without a key rotation the fast-forwarded version blocks updates",
+    );
+    let mut recovered = rotated.clone();
+    let got = repo_trust::update(&attacked, &mut recovered, NOW);
+    c.check(
+        got.as_ref().map(|s| s.floor(Role::Timestamp).version) == Ok(2),
+        "repo: rotating the timestamp key recovers from a fast-forward attack",
+    );
+    // Rotating only the targets keys keeps the floors.
+    let mut v2t = fx::standard_root(keys, 2);
+    v2t.targets = keys.role(&[11], 1);
+    let mut tgt = repo.clone();
+    fx::put_root(&mut tgt, &v2t, &fx::ROOT_SIGNERS);
+    let mut back = release.clone();
+    back.signers[2] = vec![11];
+    back.publish(&mut tgt);
+    c.check(
+        error(&repo_trust::update(&attacked, &mut tgt, NOW)) == Some(Error::Rollback(Role::Timestamp)),
+        "repo: rotating only the targets keys keeps the rollback floors",
+    );
+}
+
+// ------------------------------------------------------------------ clock
+
+fn clock(c: &mut Checks, keys: &Keys) {
+    let (mut repo, release) = fx::standard(keys);
+    let state = trusted(keys, &mut repo);
+    let early = T0 - CLOCK_SKEW - 1;
+    let got = repo_trust::update(&state, &mut repo.clone(), early);
+    c.check(
+        error(&got) == Some(Error::Clock) && got.as_ref().err().map(|f| f.progress.is_none()) == Some(true),
+        "repo: a clock before trusted time gives Clock",
+    );
+    c.check(state.targets(early).err() == Some(Error::Clock), "repo: trusted targets refuse a clock before trusted time");
+    c.check(state.targets(T0 - CLOCK_SKEW).is_ok(), "repo: a clock within the skew tolerance is accepted");
+    let mut future = repo.clone();
+    let mut r = release.clone();
+    r.timestamp = 2;
+    r.issued = NOW + CLOCK_SKEW + 1;
+    r.expires = [NOW + 2 * DAY; 3];
+    r.publish(&mut future);
+    c.check(
+        error(&repo_trust::update(&state, &mut future, NOW)) == Some(Error::Clock),
+        "repo: metadata issued after now plus the tolerance gives Clock",
+    );
+    let fresh = repo_trust::bootstrap(&keys.key(0), &mut repo, NOW).unwrap();
+    c.check(
+        repo_trust::bootstrap(&keys.key(0), &mut repo, T0 - 20 * DAY).err() == Some(Error::Clock),
+        "repo: bootstrap refuses a clock before the root was issued",
+    );
+    c.check(
+        error(&repo_trust::update(&fresh, &mut repo, T0 - 20 * DAY)) == Some(Error::Clock),
+        "repo: update refuses a clock before the trusted root was issued",
+    );
+}
+
+// ------------------------------------------------------------------ trusted state
+
+fn state(c: &mut Checks, keys: &Keys) {
+    let (mut repo, _) = fx::standard(keys);
+    let root_only = repo_trust::bootstrap(&keys.key(0), &mut repo, NOW).unwrap();
+    let full = repo_trust::update(&root_only, &mut repo, NOW).unwrap();
+    for (state, what) in [(&root_only, "root-only"), (&full, "complete")] {
+        let bytes = state.to_bytes();
+        let loaded = TrustedState::load(&bytes);
+        c.check(loaded.as_ref() == Ok(state), &format!("repo: {} trusted state round trip", what));
+        c.check(loaded.map(|s| s.to_bytes()) == Ok(bytes), &format!("repo: {} trusted state re-serialises identically", what));
+    }
+    let bytes = full.to_bytes();
+    let text = core::str::from_utf8(&bytes).unwrap();
+    let value = json::parse(&bytes).unwrap();
+    let mut variants: Vec<(String, &str)> = vec![
+        (String::new(), "empty input"),
+        (text.replace("spam-repository-state", "spam-repository-stat"), "a wrong type"),
+        (edit(text, &["spec"], n("2")), "an unknown spec"),
+        (edit(text, &["floors", "timestamp", "version"], n("2")), "a floor not matching current"),
+        (edit(text, &["floors", "snapshot", "issued"], n("1")), "an issued floor below current"),
+        (edit(text, &["current", "targets"], s("{}")), "a malformed current file"),
+        (edit(text, &["extra"], n("1")), "an unknown field"),
+        (edit(text, &["current"], None), "a missing current field"),
+    ];
+    let root_text = value.get("root").and_then(Json::as_str).unwrap().to_string();
+    let snapshot_text = value.get("current").and_then(|c| c.get("snapshot")).and_then(Json::as_str).unwrap().to_string();
+    variants.push((edit(text, &["root"], s(&root_text.replacen("slopinux-test", "slopinux-tesu", 1))), "a tampered root"));
+    variants.push((edit(text, &["current", "targets"], s(&snapshot_text)), "swapped current files"));
+    variants.push((
+        edit(&root_only.to_bytes().iter().map(|&b| b as char).collect::<String>(), &["floors", "targets", "issued"], n("5")),
+        "an issued time without a version",
+    ));
+    for (input, what) in variants {
+        c.check(
+            TrustedState::load(input.as_bytes()).err() == Some(Error::State),
+            &format!("repo: trusted state with {} gives State", what),
+        );
+    }
+    let mut huge = bytes.clone();
+    huge.resize(repo_trust::MAX_STATE + 1, b' ');
+    c.check(TrustedState::load(&huge).err() == Some(Error::State), "repo: trusted state above its bound gives State");
+}
+
+// ------------------------------------------------------------------ packages and selection
+
+fn packages(c: &mut Checks, keys: &Keys) {
+    let (mut repo, _) = fx::standard(keys);
+    let state = trusted(keys, &mut repo);
+    let targets = state.targets(NOW).unwrap();
+    let entry = targets.versions("fixture")[0].clone();
+    let archive = repo.files[&fx::package_path("1.2.3")].clone();
+    let ok = repository::check_package(&entry, &archive);
+    c.check(
+        ok.as_ref().map(|(p, k)| p.metadata().contains("1.2.3") && *k == keys.key(fx::PUBLISHER)).unwrap_or(false),
+        "repo: a listed archive signed by its publisher key is trusted",
+    );
+    c.check(repository::fetch_package(&mut repo, &entry).is_ok(), "repo: fetch_package reads and checks an archive");
+    let mut flipped = archive.clone();
+    let at = flipped.len() / 2;
+    flipped[at] ^= 1;
+    c.check(
+        repository::check_package(&entry, &flipped).err() == Some(Error::PackageDigest),
+        "repo: a tampered package (digest mismatch) gives PackageDigest",
+    );
+    let mut longer = archive.clone();
+    longer.push(0);
+    c.check(
+        repository::check_package(&entry, &longer).err() == Some(Error::PackageLength),
+        "repo: a tampered package (size mismatch) gives PackageLength",
+    );
+    let mut bigger = repo.clone();
+    bigger.files.insert(fx::package_path("1.2.3"), longer);
+    c.check(
+        repository::fetch_package(&mut bigger, &entry).err() == Some(Error::PackageLength),
+        "repo: fetching an oversized archive gives PackageLength",
+    );
+    let foreign = fx::archive("1.2.3", 9);
+    let mut listed = entry.clone();
+    listed.length = foreign.len() as u64;
+    listed.sha256 = package::sha256(&foreign);
+    c.check(
+        repository::check_package(&listed, &foreign).err() == Some(Error::PackageKey),
+        "repo: a package signed by a key the metadata does not name gives PackageKey",
+    );
+    let mut two = listed.clone();
+    two.keys = vec![keys.key(fx::PUBLISHER), keys.key(9)];
+    c.check(repository::check_package(&two, &foreign).is_ok(), "repo: any of the named publisher keys may sign");
+    let mut mismatch = entry.clone();
+    mismatch.runtime = vec!["libgreet@>=2.0.0".to_string()];
+    c.check(
+        repository::check_package(&mismatch, &archive).err() == Some(Error::PackageMismatch),
+        "repo: dependency information differing from the package gives PackageMismatch",
+    );
+    let mut renamed = entry.clone();
+    renamed.version = "1.2.4".to_string();
+    c.check(
+        repository::check_package(&renamed, &archive).err() == Some(Error::PackageMismatch),
+        "repo: a version differing from the package gives PackageMismatch",
+    );
+    let mut garbage = vec![0u8; 200];
+    garbage[..8].copy_from_slice(package::MAGIC);
+    let mut junk = entry.clone();
+    junk.length = 200;
+    junk.sha256 = package::sha256(&garbage);
+    c.check(
+        matches!(repository::check_package(&junk, &garbage), Err(Error::Package(_)) | Err(Error::PackageKey)),
+        "repo: a listed but invalid archive is refused",
+    );
+    let mut remote = entry.clone();
+    remote.url = "https://example.org/pkg/fixture.slpkg".to_string();
+    c.check(
+        repository::fetch_package(&mut repo, &remote).err() == Some(Error::Location),
+        "repo: a path transport refuses an absolute URL with Location",
+    );
+    let mut missing = entry.clone();
+    missing.url = "packages/none.slpkg".to_string();
+    c.check(
+        repository::fetch_package(&mut repo, &missing).err() == Some(Error::PackageTransport(FetchError::NotFound)),
+        "repo: a missing archive gives PackageTransport(NotFound)",
+    );
+    // Decision 7: the first repository with the name wins entirely.
+    let mut a = targets.clone();
+    a.packages.retain(|t| t.version == "1.0.0");
+    let mut b = targets.clone();
+    let mut world = b.packages[0].clone();
+    world.name = "world".to_string();
+    b.packages.push(world);
+    let empty = Targets {
+        header: targets.header.clone(),
+        packages: Vec::new(),
+    };
+    let order = [&empty, &a, &b];
+    let picked = repository::select(&order, "fixture");
+    c.check(
+        picked.as_ref().map(|(i, v)| (*i, v.iter().map(|t| t.version.as_str()).collect::<Vec<_>>())) == Some((1, vec!["1.0.0"])),
+        "repo: the first repository with the name wins and versions are not mixed",
+    );
+    c.check(repository::select(&order, "world").map(|(i, _)| i) == Some(2), "repo: a name only a later repository has comes from it");
+    c.check(repository::select(&order, "absent").is_none(), "repo: an absent name selects no repository");
+    // describe() reproduces the entry the fixture listed.
+    let described = repository::describe(&archive, &entry.url, &entry.keys);
+    c.check(described.as_ref() == Ok(&entry), "repo: describe builds the listed entry from the archive");
+    c.check(
+        repository::describe(&archive, &entry.url, &[keys.key(9)]).err() == Some(Error::PackageKey),
+        "repo: describe refuses an archive the keys did not sign",
+    );
+}
+
+// ------------------------------------------------------------------ mutation
+
+/// Single-bit mutation of signed metadata never verifies: every 7th byte here (the
+/// generated-input program flips one bit in every byte of every role's file).
+fn mutations(c: &mut Checks, keys: &Keys) {
+    let (repo, release) = fx::standard(keys);
+    let mut base = repo.clone();
+    let state = trusted(keys, &mut base);
+    let mut next = repo.clone();
+    let mut r2 = release.clone();
+    r2.timestamp = 2;
+    r2.snapshot = 2;
+    r2.targets = 2;
+    r2.publish(&mut next);
+    let mut v2 = fx::standard_root(keys, 2);
+    v2.timestamp = keys.role(&[3, 8], 2);
+    fx::put_root(&mut next, &v2, &fx::ROOT_SIGNERS);
+    let mut r2b = r2.clone();
+    r2b.signers[0] = vec![3, 8];
+    r2b.publish(&mut next);
+    c.check(repo_trust::update(&state, &mut next.clone(), NOW).is_ok(), "repo: mutation fixture verifies");
+    let paths = [
+        repository::root_path(2),
+        repository::TIMESTAMP_PATH.to_string(),
+        repository::snapshot_path(2),
+        repository::targets_path(2),
+    ];
+    let mut accepted = 0;
+    let mut tried = 0;
+    for path in &paths {
+        let original = next.files[path].clone();
+        for at in (0..original.len()).step_by(7) {
+            let mut bad = next.clone();
+            let mut bytes = original.clone();
+            bytes[at] ^= 1 << (at % 8);
+            bad.files.insert(path.clone(), bytes);
+            tried += 1;
+            if repo_trust::update(&state, &mut bad, NOW).is_ok() {
+                accepted += 1;
+            }
+        }
+    }
+    c.check(accepted == 0 && tried > 100, &format!("repo: {} single-bit mutations of signed metadata, {} verified", tried, accepted));
+}
+
+// ------------------------------------------------------------------ local directory
+
+fn local(c: &mut Checks, keys: &Keys) {
+    let (repo, _) = fx::standard(keys);
+    let mut cwd = [0u8; 4096];
+    // SAFETY: the buffer is writable for exactly its length; getcwd terminates it.
+    if unsafe { sloplibc::ffi::getcwd(cwd.as_mut_ptr().cast(), cwd.len()) }.is_null() {
+        c.check(false, "repo: getcwd for the local repository test");
+        return;
+    }
+    let end = cwd.iter().position(|&b| b == 0).unwrap_or(0);
+    let cwd = core::str::from_utf8(&cwd[..end]).unwrap().trim_end_matches('/').to_string();
+    let top = format!("{}/repo-local", cwd);
+    let dot = spam::fs::cstr(".").unwrap();
+    // SAFETY: dot is terminated; the descriptor is owned by the Fd below.
+    let fd = unsafe { sloplibc::ffi::openat(sloplibc::ffi::AT_FDCWD, dot.as_ptr(), sloplibc::ffi::O_DIRECTORY) };
+    if fd < 0 {
+        c.check(false, "repo: open the scratch directory");
+        return;
+    }
+    let scratch = spam::fs::Fd(fd);
+    let root = scratch.mkdir("repo-local").unwrap();
+    for (path, bytes) in &repo.files {
+        let mut dir = root.dir(".").unwrap();
+        let mut parts: Vec<&str> = path.split('/').collect();
+        let leaf = parts.pop().unwrap();
+        for part in parts {
+            dir = match dir.dir(part) {
+                Ok(d) => d,
+                Err(_) => dir.mkdir(part).unwrap(),
+            };
+        }
+        dir.write_new(leaf, bytes).unwrap();
+    }
+    let mut local = match LocalDirectory::open(&top) {
+        Ok(l) => l,
+        Err(e) => {
+            c.check(false, &format!("repo: open a local repository directory ({:?})", e));
+            return;
+        }
+    };
+    let state = repo_trust::bootstrap(&keys.key(0), &mut local, NOW);
+    let updated = state.and_then(|s| repo_trust::update(&s, &mut local, NOW).map_err(|f| f.error));
+    c.check(updated.is_ok(), "repo: bootstrap and update from a local directory");
+    if let Ok(s) = &updated {
+        let entry = s.targets(NOW).unwrap().versions("fixture")[0].clone();
+        c.check(repository::fetch_package(&mut local, &entry).is_ok(), "repo: local archive fetch and check");
+    }
+    c.check(local.fetch("absent.json", 10).err() == Some(FetchError::NotFound), "repo: local missing file is NotFound");
+    c.check(local.fetch("metadata/none/1.json", 10).err() == Some(FetchError::NotFound), "repo: local missing directory is NotFound");
+    c.check(local.fetch("../repo-local/repository.json", 1 << 20).err() == Some(FetchError::Refused), "repo: local parent path is Refused");
+    c.check(local.fetch("/etc/passwd", 1 << 20).err() == Some(FetchError::Refused), "repo: local absolute path is Refused");
+    c.check(local.fetch("repository.json", 10).err() == Some(FetchError::TooLarge), "repo: local file above the bound is TooLarge");
+    c.check(local.fetch("metadata", 1 << 20).err() == Some(FetchError::Refused), "repo: local directory as file is Refused");
+    root.link("linked.json", "repository.json").unwrap();
+    c.check(local.fetch("linked.json", 1 << 20).err() == Some(FetchError::Refused), "repo: local final symlink is Refused");
+    root.link("meta", "metadata").unwrap();
+    c.check(local.fetch("meta/root/1.json", 1 << 20).err() == Some(FetchError::Refused), "repo: local directory symlink is Refused");
+    scratch.link("repo-link", "repo-local").unwrap();
+    c.check(
+        LocalDirectory::open(&format!("{}/repo-link", cwd)).err() == Some(FetchError::Refused),
+        "repo: a symlink in the repository path is Refused",
+    );
+    c.check(LocalDirectory::open("repo-local").err() == Some(FetchError::Refused), "repo: a relative repository path is Refused");
+    c.check(
+        LocalDirectory::open(&format!("{}/../repo-local", cwd)).err() == Some(FetchError::Refused),
+        "repo: a repository path with .. is Refused",
+    );
+    c.check(
+        LocalDirectory::open(&format!("{}/absent", cwd)).err() == Some(FetchError::NotFound),
+        "repo: a missing repository directory is NotFound",
+    );
+}
