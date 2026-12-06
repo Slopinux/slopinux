@@ -71,7 +71,8 @@ pub enum Event<'a> {
     Attempt { job: usize, mirror: usize, url: &'a Url },
     /// A redirect is being followed.
     Redirect { job: usize, url: &'a Url },
-    /// The sink now holds `done` bytes; `total` once the response tells it.
+    /// The sink now holds `done` bytes; `total` once the response tells it. Also
+    /// sent after a failed attempt, with the length the sink was cut back to.
     Progress { job: usize, done: u64, total: Option<u64> },
     /// An attempt failed; another mirror may follow.
     MirrorFailed { job: usize, mirror: usize, error: &'a Error },
@@ -217,6 +218,9 @@ impl Runner<'_, '_> {
     fn failed(&mut self, mut active: Active, error: Error) -> Option<Active> {
         (self.observer)(Event::MirrorFailed { job: active.job, mirror: active.mirror, error: &error });
         let kept = active.transfer.fail(&error);
+        if let Ok(done) = kept {
+            (self.observer)(Event::Progress { job: active.job, done, total: None });
+        }
         let last = error.is_final();
         active.attempts.push((active.mirror, error));
         match kept {
