@@ -29,3 +29,9 @@ pub mod cli;
 pub mod resolver;
 
 mod install;
+
+pub mod url;
+pub mod http_response;
+pub mod net;
+pub mod http;
+pub mod download;
