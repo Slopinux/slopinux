@@ -125,14 +125,24 @@ static void carry_all(unsigned long h[5])
     c = h[4] >> 26; h[4] &= MASK26; h[0] += c * 5UL;
 }
 
+/* Store the low 32 bits of `w` little-endian. */
+static void store_le32(unsigned char *p, unsigned long w)
+{
+    p[0] = (unsigned char)w;
+    p[1] = (unsigned char)(w >> 8);
+    p[2] = (unsigned char)(w >> 16);
+    p[3] = (unsigned char)(w >> 24);
+}
+
 void slop_poly1305_final(slop_poly1305_ctx *ctx, unsigned char tag[16])
 {
     unsigned long *h = ctx->h;
     unsigned long g[5];
     unsigned long c, mask, w0, w1, w2, w3, sum;
-    unsigned int i;
 
-    /* The last partial block: append 0x01, pad with zeros, no 2^128 term. */
+    /* The last partial block: append 0x01, pad with zeros, no 2^128 term. The block
+     * count and the length are public; this is the function's only branch
+     * (slopcrypto-test.sh). */
     if (ctx->used > 0) {
         ctx->block[ctx->used] = 1;
         memset(ctx->block + ctx->used + 1, 0, 16U - ctx->used - 1U);
@@ -147,17 +157,20 @@ void slop_poly1305_final(slop_poly1305_ctx *ctx, unsigned char tag[16])
     carry_all(h);
 
     /* g = h + 5 - 2^130 = h - p. If h >= p, adding 5 carries out of bit 130, and the
-     * result is h - p; otherwise keep h. */
+     * result is h - p; otherwise keep h. Written out without loops, so the compiled
+     * select has no branch at all. */
     g[0] = h[0] + 5UL;
     c = g[0] >> 26; g[0] &= MASK26;
-    for (i = 1; i < 5; i++) {
-        g[i] = h[i] + c;
-        c = g[i] >> 26;
-        g[i] &= MASK26;
-    }
+    g[1] = h[1] + c; c = g[1] >> 26; g[1] &= MASK26;
+    g[2] = h[2] + c; c = g[2] >> 26; g[2] &= MASK26;
+    g[3] = h[3] + c; c = g[3] >> 26; g[3] &= MASK26;
+    g[4] = h[4] + c; c = g[4] >> 26; g[4] &= MASK26;
     mask = 0UL - c;
-    for (i = 0; i < 5; i++)
-        h[i] = (h[i] & ~mask) | (g[i] & mask);
+    h[0] = (h[0] & ~mask) | (g[0] & mask);
+    h[1] = (h[1] & ~mask) | (g[1] & mask);
+    h[2] = (h[2] & ~mask) | (g[2] & mask);
+    h[3] = (h[3] & ~mask) | (g[3] & mask);
+    h[4] = (h[4] & ~mask) | (g[4] & mask);
 
     /* tag = (h + s) mod 2^128, little-endian. */
     w0 = (h[0] | (h[1] << 26)) & 0xffffffffUL;
@@ -172,12 +185,10 @@ void slop_poly1305_final(slop_poly1305_ctx *ctx, unsigned char tag[16])
     w2 = sum & 0xffffffffUL;
     sum = w3 + ctx->s[3] + (sum >> 32);
     w3 = sum & 0xffffffffUL;
-    for (i = 0; i < 4; i++) {
-        tag[i] = (unsigned char)(w0 >> (8 * i));
-        tag[4 + i] = (unsigned char)(w1 >> (8 * i));
-        tag[8 + i] = (unsigned char)(w2 >> (8 * i));
-        tag[12 + i] = (unsigned char)(w3 >> (8 * i));
-    }
+    store_le32(tag, w0);
+    store_le32(tag + 4, w1);
+    store_le32(tag + 8, w2);
+    store_le32(tag + 12, w3);
 
     slop_wipe(g, sizeof g);
     slop_wipe(ctx, sizeof *ctx);
