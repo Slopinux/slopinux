@@ -12,8 +12,13 @@
 #   a regular file or a device without access, QEMU_ACCEL=tcg|kvm forcing, a refused
 #   QEMU_ACCEL=kvm without a usable device or an unknown value, the choice in the
 #   report and in run mode, and identical QEMU arguments apart from the accelerator.
+#   The fake QEMU also answers the KVM start probe ("-machine none -accel kvm"): a
+#   usable device whose probe fails gives TCG with QEMU's message, and a forced
+#   QEMU_ACCEL=kvm is refused; TCG choices run no probe.
 # The runner's own reports go to a scratch BUILD so they do not mix with real QEMU runs.
 set -u
+# The caller's accelerator settings must not change the cases below.
+unset QEMU_ACCEL QEMU_KVM_DEVICE
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 1
@@ -164,6 +169,20 @@ fake_bin=$TMP/fake-bin
 mkdir -p "$fake_bin" || exit 1
 cat >"$fake_bin/qemu-system-x86_64" <<'FAKEQEMU'
 #!/bin/sh
+# The KVM start probe of qemu-accel.sh: FAKE_KVM_PROBE=fail makes KVM fail to start.
+case " $* " in
+    *" -machine none "*)
+        if [ -n "${FAKE_QEMU_PROBES:-}" ]; then
+            printf '%s\n' "$*" >>"$FAKE_QEMU_PROBES"
+        fi
+        cat >/dev/null
+        if [ "${FAKE_KVM_PROBE:-ok}" = fail ]; then
+            echo "qemu-system-x86_64: -accel kvm: failed to initialize kvm: No such device" >&2
+            exit 1
+        fi
+        exit 0
+        ;;
+esac
 if [ -n "${FAKE_QEMU_ARGS:-}" ]; then
     printf '%s\n' "$@" >"$FAKE_QEMU_ARGS"
 fi
@@ -226,32 +245,52 @@ fake_kvm_file=$TMP/kvm-regular-file
 : >"$fake_kvm_file"
 chmod 666 "$fake_kvm_file"
 
-# run_accel <name> <device> <QEMU_ACCEL> <expected accel|refuse> [mode]
+# run_accel <name> <device> <QEMU_ACCEL> <expected accel|refuse> [mode] [probe]
+# probe: ok (default) or fail, the fake KVM start probe's outcome.
 run_accel() {
     name=$1
     device=$2
     forced=$3
     want=$4
     mode=${5:-test}
+    probe=${6:-ok}
     cases=$((cases + 1))
     args=$TMP/accel-$name.args
+    probes=$TMP/accel-$name.probes
     out=$TMP/accel-$name.out
-    rm -f "$args"
+    rm -f "$args" "$probes"
     env PATH="$fake_bin:$PATH" FAKE_QEMU_LOG="$fake_pass" FAKE_QEMU_ARGS="$args" \
+        FAKE_QEMU_PROBES="$probes" FAKE_KVM_PROBE="$probe" \
         QEMU_KVM_DEVICE="$device" QEMU_ACCEL="$forced" \
         BUILD="$TMP/accel-build-$name" KERNEL="$fake_kernel" INITRAMFS="$initramfs" \
         TIMEOUT=5 PYTHON="$PYTHON" BANNER="slopinit-selftest: PASS" \
         BANNER_PREFIX="[selftest] " BANNER_WHOLE=1 EXPECT=poweroff \
         scripts/run-qemu.sh "$mode" </dev/null >"$out" 2>&1
     status=$?
-    echo "accel $name ($mode, device $device, QEMU_ACCEL='$forced'): exit $status" >>"$log"
+    echo "accel $name ($mode, device $device, QEMU_ACCEL='$forced', probe $probe): exit $status" >>"$log"
     sed 's/^/    /' "$out" >>"$log"
     r=$(ls "$TMP/accel-build-$name"/reports/qemu-test-*.txt 2>/dev/null | head -n 1)
+    # The probe runs exactly when KVM is a candidate (QEMU_ACCEL empty or kvm) and the
+    # device is usable, and it asks for the same accelerator option the boot would get.
+    if { [ -z "$forced" ] || [ "$forced" = kvm ]; } &&
+       [ -c "$device" ] && [ -r "$device" ] && [ -w "$device" ]; then
+        if [ ! -f "$probes" ] || [ "$(wc -l <"$probes")" -ne 1 ]; then
+            fail "accel $name: expected one KVM start probe"
+        elif ! grep -q -- '-machine none -accel kvm ' "$probes"; then
+            fail "accel $name: the probe is not '-machine none -accel kvm': $(cat "$probes")"
+        fi
+    elif [ -e "$probes" ]; then
+        fail "accel $name: a KVM start probe ran although KVM was not a candidate"
+    fi
     if [ "$want" = refuse ]; then
         [ "$status" -ne 0 ] || fail "accel $name: runner exited 0"
         [ ! -e "$args" ] || fail "accel $name: QEMU was started"
         grep -q 'QEMU_ACCEL' "$out" ${r:+"$r"} ||
             fail "accel $name: the refusal does not name QEMU_ACCEL"
+        if [ "$probe" = fail ]; then
+            grep -q 'failed to initialize kvm' "$out" ${r:+"$r"} ||
+                fail "accel $name: the refusal does not quote QEMU's KVM error"
+        fi
         return
     fi
     [ "$status" -eq 0 ] || fail "accel $name: exit $status, expected 0"
@@ -273,6 +312,10 @@ run_accel() {
     else
         grep -q "^accelerator: $want (" "$r" ||
             fail "accel $name: the report does not record accelerator $want"
+        if [ "$probe" = fail ]; then
+            grep -q "^accelerator: tcg (.*cannot start KVM: .*failed to initialize kvm" "$r" ||
+                fail "accel $name: the report does not say why KVM was not used"
+        fi
     fi
 }
 
@@ -285,6 +328,10 @@ run_accel forced-kvm-unusable "$TMP/no-such-kvm" kvm refuse
 run_accel unknown-accel /dev/null hvf refuse
 run_accel run-mode-kvm /dev/null "" kvm run
 run_accel run-mode-tcg "$TMP/no-such-kvm" "" tcg run
+# /dev/kvm usable by its mode, but KVM does not start (no VT-x/AMD-V, no nesting).
+run_accel kvm-probe-fails /dev/null "" tcg test fail
+run_accel run-mode-kvm-probe-fails /dev/null "" tcg run fail
+run_accel forced-kvm-probe-fails /dev/null kvm refuse test fail
 # A character device this user cannot write (e.g. /dev/kmsg, root-writable only).
 noaccess=""
 for candidate in /dev/kmsg /dev/mem /dev/port; do
@@ -339,7 +386,7 @@ fi
 {
     echo "test: QEMU runner kernel handling (no boot)"
     echo "when: $stamp"
-    echo "checks: missing and unset KERNEL refused in run and test mode (also without QEMU), naming KERNEL=; report records FAIL and an unknown version; fake-QEMU logs reject a final selftest FAIL and accept a final PASS; accelerator selection with a usable, missing, regular-file and no-access KVM device, QEMU_ACCEL=tcg|kvm forcing and refusals, the choice in the report and run-mode output, no -cpu and otherwise identical QEMU arguments; bzImage version parser unit tests and exit status 0/1/2; default kernel version readable when it is a readable bzImage, skipped otherwise"
+    echo "checks: missing and unset KERNEL refused in run and test mode (also without QEMU), naming KERNEL=; report records FAIL and an unknown version; fake-QEMU logs reject a final selftest FAIL and accept a final PASS; accelerator selection with a usable, missing, regular-file and no-access KVM device, a usable device whose KVM start probe fails, QEMU_ACCEL=tcg|kvm forcing and refusals, the choice in the report and run-mode output, no -cpu and otherwise identical QEMU arguments; bzImage version parser unit tests and exit status 0/1/2; default kernel version readable when it is a readable bzImage, skipped otherwise"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

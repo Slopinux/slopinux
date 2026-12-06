@@ -124,7 +124,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   `-accel tcg` as expected, `QEMU_ACCEL=tcg|kvm` forcing, a refused `QEMU_ACCEL=kvm`
   without a usable device and a refused unknown value (QEMU not started), the choice
   in the report and in run mode's output, no `-cpu`, and otherwise identical QEMU
-  arguments for both accelerators (D-081).
+  arguments for both accelerators (D-081). The fake QEMU also answers the KVM start
+  probe (`-machine none -accel kvm`): it must run exactly once when KVM is a candidate
+  and never otherwise, and a usable device whose probe fails must give `-accel tcg`
+  with QEMU's error in the report and run-mode line, or a refusal under
+  `QEMU_ACCEL=kvm`.
 - `make run-test` — boots the image in QEMU and runs the system tests over serial. Every
   QEMU report records the kernel path and the version read from its header.
 - `make run-test-libc` — boots `libc-test` as `/init` and runs the libc unit/error tests
@@ -420,11 +424,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 - Every QEMU invocation (`scripts/run-qemu.sh` in run and test mode, and the suites
   that start QEMU themselves: `disk-persistence-test.sh`, `stage6-system-test.py` and
   `stage6-crash-test.py`) takes its accelerator from `scripts/qemu-accel.sh`: `kvm` when
-  `/dev/kvm` is a character device the current user can read and write, `tcg`
-  otherwise, passed as `-accel kvm|tcg`. QEMU is never asked to fall back by itself, so a
-  host without KVM gets no KVM warning in the serial log. `QEMU_ACCEL=tcg` forces TCG
-  (to reproduce the slow path on a KVM host); `QEMU_ACCEL=kvm` forces KVM and fails the
-  run if the device is not usable. Every report has an `accelerator:` line (the console
+  `/dev/kvm` is a character device the current user can read and write and a probe QEMU
+  (`-machine none -accel kvm`, which runs nothing) starts KVM, `tcg` otherwise, passed
+  as `-accel kvm|tcg`. QEMU is never asked to fall back by itself, so a host without KVM
+  gets no KVM warning in the serial log. `QEMU_ACCEL=tcg` forces TCG (to reproduce the
+  slow path on a KVM host); `QEMU_ACCEL=kvm` forces KVM and fails the run if the device
+  is not usable or KVM does not start. Every report has an `accelerator:` line (the console
   suites read it from run mode's `run: accelerator:` line); `make check-env` prints the
   choice for information. No suite passes `-cpu`: QEMU's default x86_64 model is the
   same under both accelerators, and the images are built for the x86-64 baseline, so no
