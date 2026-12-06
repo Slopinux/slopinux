@@ -84,6 +84,7 @@ Reports/logs are uploaded from the copied checkout's `build/` directory.
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
 | Python `fcntl`, `resource`, `signal` | standard library, Python 3.14 | SPAM CLI lock and real-write-error tests; test-only process limits/signals | from Stage 8 #5 | yes 2026-12-06 |
 | Python `zlib`, `gzip`, `hashlib`, `json` | standard library (zlib runtime 1.4) | Independent SPAM gzip/DEFLATE, container layout and checksum cross-checks; never linked into an image | yes from Stage 8 #4 | yes 2026-12-06 |
+| Python `socketserver`, `socket`, `threading` | standard library, Python 3.14 | Loopback HTTP fixture server for the SPAM HTTP client suite (`tests/spam/httpfixture.py`, `make spam-http-run`); bound to 127.0.0.1 only, never linked into an image | from Stage 8 #10 | yes 2026-12-06 |
 | Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network images | yes 2026-12-05 |
 | kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of the network card modules (D-071) | for `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
 | QEMU user networking (slirp) and `virtio-net-pci` | built into qemu-system-x86_64 | Network for the QEMU network tests: guest 10.0.2.15, gateway 10.0.2.2 (the host's 127.0.0.1), DNS 10.0.2.3, built-in DHCP server; no internet needed | for the network tests | yes 2026-12-05 (QEMU 11.1.4) |

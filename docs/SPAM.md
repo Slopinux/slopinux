@@ -303,6 +303,100 @@ pieces were taken in #75. The competing C sloppkg PR #78 is closed without mergi
 #4 did not reuse its implementation. Non-blocking follow-ups #79–#82 are recorded
 in STATUS.md.
 
+### HTTP client (Stage 8 #10 part 1, D-092)
+
+A library only (`spam/src/{url,http_response,net,http,download}.rs`); no `spam`
+command uses it yet. Owner decisions: at most **5 redirects** per request, mirrors
+tried **in the configured order**, parallel downloads **in one process** on
+non-blocking sockets with a validated concurrency (1–16) whose default the
+integration chooses. Trust never comes from the transport: the caller verifies
+every downloaded byte; the client only bounds what it writes.
+
+**Supported subset.** `http://host[:port]/path?query` URLs (DNS names, dotted IPv4,
+bracketed IPv6; no user information; RFC 3986 characters and `%HH` escapes; dot
+segments removed; a fragment is checked and dropped); `https://` fails with "HTTPS
+is not supported yet", every other scheme with "unsupported URL scheme". `GET` with
+`Host`, `User-Agent: spam`, `Accept-Encoding: identity`, `Range: bytes=N-` when
+resuming and `Connection: close`; one connection per request. Responses: HTTP/1.x
+status lines, `Content-Length`, a single `Transfer-Encoding: chunked`
+(extensions and trailers checked and ignored), close-delimited bodies, no body for
+1xx/204/304, interim 1xx responses skipped.
+
+**Limits and time-outs.** Head 16 KiB, 64 fields, 4 interim responses, chunk-size
+line 1 KiB, trailer 4 KiB and 16 fields, URL 4 KiB. The sink never grows beyond the
+caller's `max_size`. Per attempt on a mirror (monotonic clock): connect limit for
+the lookup and all addresses (each address gets an equal share of what is left),
+idle limit for any period without a byte sent or received, total limit for the
+attempt including redirects; each 1 ms–24 h, defaults 15 s / 30 s / 1 h
+(`http::Limits::DEFAULT`). The resolver's 64 KiB buffer is allocated once on the
+heap. Lookups are synchronous and block the loop for at most the connect limit.
+
+**Redirects.** 301, 302, 303, 307, 308 with exactly one `Location`, resolved per
+RFC 3986 §5.2 (absolute, `//host`, `/path`, relative and `?query` forms); other
+hosts are allowed. A target already visited in the chain is `redirect-loop`; the
+6th redirect is `too-many-redirects`; `https://` is `https-unsupported`.
+
+**Resume.** `resume` keeps the sink's content (unless it is longer than
+`max_size`) and asks for the rest with `Range`. A 206 must carry exactly one
+`Content-Range: bytes N-LAST/COMPLETE` starting at N and reaching the end, with a
+matching length; a 200 restarts the file from zero; a 416 `bytes */N` with N equal
+to the sink's length completes the download without data, any other 416 fetches
+the whole file once more. No `If-Range`: mixed content is caught by the caller's
+verification.
+
+**Mirrors.** Each job lists 1–16 URLs (`Url::child` joins a mirror base URL and a
+relative path). Failures that belong to a mirror move to the next one: lookup,
+connect, time-outs, HTTP status, malformed response, redirect errors, size bound,
+range errors, content coding. Local failures end the job at once: sink I/O,
+`socket`/`poll`/clock errors, invalid arguments. After a cut connection (I/O
+error, time-out, early close) the received bytes are kept and the next mirror
+resumes them; after any other failure the sink is cut back to its length before
+that attempt. A failure lists every attempt's mirror and error.
+
+**Progress.** `download::run` reports `Attempt`, `Redirect`, `Progress { done,
+total }` (bytes in the sink, total once known), `MirrorFailed` and `Finished`
+events; it renders nothing.
+
+**Errors** (`http::Error`, stable `code()` names):
+
+| Code | Meaning | Next mirror? |
+|---|---|---|
+| `bad-url` / `https-unsupported` | invalid mirror URL or redirect target; HTTPS | yes |
+| `resolve` | the name did not resolve (`slop_resolve` status) | yes |
+| `connect` / `connect-timeout` | every address refused or the connect limit passed | yes |
+| `io` | `send`/`recv` failed (e.g. reset) | yes, partial kept |
+| `idle-timeout` / `total-timeout` | idle or total limit | yes, partial kept |
+| `protocol` | malformed response or early close (a `ParseError`) | yes; partial kept only for `Truncated` |
+| `status` | any other status (404, 500, a 416 not handled above, …) | yes |
+| `missing-location` / `too-many-redirects` / `redirect-loop` | redirect errors | yes |
+| `too-large` | the file would exceed `max_size` | yes |
+| `bad-content-range` / `unexpected-partial` / `length-mismatch` | range errors | yes |
+| `content-coding` | a `Content-Encoding` other than identity | yes |
+| `sink` / `local` / `invalid` | local failure or invalid arguments | no |
+
+`ParseError` distinguishes: no response, truncated, head too large, too many fields
+or interim responses, bare CR/LF, bad status line, unsupported version, bad status
+code, 101, obs-fold, missing colon, bad field name, whitespace before a colon, bad
+field value, bad or duplicate `Content-Length`, `Content-Length` with
+`Transfer-Encoding`, unsupported transfer coding, `Transfer-Encoding` in HTTP/1.0,
+bad chunk size, chunk line too long, bad chunk extension, bad chunk end, trailer
+too large.
+
+**Deliberately not implemented:** HTTPS (#13), proxies, cookies, authentication,
+content codings, keep-alive/pooling, pipelining, HTTP/2, conditional requests and
+`If-Range`, retries on the same mirror, IDNs, IPv6 zone identifiers.
+
+**Still to do in the integration PR:** use the client for HTTP repositories and
+`spam install`, choose the concurrency default and cache/`.part` paths, render
+progress, and add the QEMU end-to-end test of criterion 7 (HTTP repository served
+by the test host).
+
+**Tests.** `spam-unit` (URLs, joins, request bytes, the response parser whole and
+byte by byte, every `ParseError`, `Content-Range`); `spam-fuzz` URL and HTTP response
+families (12,000 inputs each, results independent of how the input is split, an
+oracle for unmutated generated responses); `make spam-http-run` drives
+`spam-http-test` against the loopback fixture server `tests/spam/httpfixture.py`.
+
 ### Package format version 1 (Stage 8 #4, D-086)
 
 The owner chose a native indexed container with each regular file compressed

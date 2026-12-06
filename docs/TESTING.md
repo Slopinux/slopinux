@@ -444,6 +444,30 @@ never end up in a runtime image, and the ELF audit enforces that.
   image also tests recursive install, deps/rdeps/graph, removal refusal, retained
   dependency verification, and dry-run/real autoremove.
 
+- Stage 8 #10 part 1 (D-092, HTTP client library). `spam-unit` adds URL parsing and
+  RFC 3986 joins, exact request bytes, the response parser over valid and malformed
+  inputs (each with its `ParseError`, parsed whole and byte by byte with identical
+  results), the head/field/interim/chunk-line/trailer bounds at and one past each
+  limit, and `Content-Range`. `spam-fuzz` adds two 12,000-input families: URLs
+  (round trip, no injected CR/LF/space in the request) and HTTP responses (whole,
+  bytewise and randomly split inputs must agree; unmutated generated responses must
+  yield exactly the framed body; oversized heads end in `HeadTooLarge`).
+  `make spam-http-run` (part of `make check`) runs the audited `spam-http-test`
+  program against `tests/spam/httpfixture.py`, a Python standard-library server on
+  127.0.0.1 with scripted responses: plain, chunked and close-delimited downloads,
+  the size bound exactly and one byte over (nothing kept), wrong `Content-Length`,
+  truncated chunked bodies, malformed chunks, oversized headers, `Content-Length`
+  with `chunked`, stalled/silent/dripping servers (idle and total limits), 5 and 6
+  redirects in all `Location` forms, loops, `https://` and missing `Location`, 404
+  and 500 then a second mirror, all mirrors failing, resume after a cut connection
+  on the next mirror (206), resume of a partial file, a 200 answer to `Range`, a
+  bad `Content-Range`, 416 for complete and too-long files, 8 downloads 3 at a time
+  and 3 one at a time (the server's observed peak must equal the limit), a hosts-file
+  name with its `Host` field, invalid concurrency, and no descriptor left open after
+  any run. It needs only loopback, no root and no network; time limits are 0.5–2 s.
+  Report in `build/reports/spam-http-*.txt`. Isolated mutants that ignore the size
+  bound or accept `Content-Length` with `chunked` make it (and `spam-unit`) fail.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085) runs `make check` and `make run-tests` as two
