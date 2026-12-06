@@ -23,7 +23,6 @@
 #define PASSWD_FILE "/etc/passwd"
 #define SHADOW_FILE "/etc/shadow"
 #define DEFAULT_SHELL "/bin/slopsh"
-#define DEFAULT_PATH "/bin"
 #define FAILURE_DELAY 2
 
 static const char *program = "login";
@@ -177,6 +176,8 @@ int main(int argc, char **argv)
     char term_env[80];
     char term_value[64];
     char pwd_env[4200];
+    char path_value[4300];
+    char path_env[4320];
     char *envp[8];
     char *shell_argv[2];
     const char *term;
@@ -226,7 +227,9 @@ int main(int argc, char **argv)
         set_env(user_env, sizeof user_env, "USER", account.pw_name) != 0 ||
         set_env(logname_env, sizeof logname_env, "LOGNAME", account.pw_name) != 0 ||
         set_env(term_env, sizeof term_env, "TERM", term_value) != 0 ||
-        set_env(pwd_env, sizeof pwd_env, "PWD", home) != 0) {
+        set_env(pwd_env, sizeof pwd_env, "PWD", home) != 0 ||
+        auth_login_path(home, path_value, sizeof path_value) != 0 ||
+        set_env(path_env, sizeof path_env, "PATH", path_value) != 0) {
         (void)fputs("login: environment too long\n", stderr);
         return 1;
     }
@@ -234,7 +237,7 @@ int main(int argc, char **argv)
     envp[1] = shell_env;
     envp[2] = user_env;
     envp[3] = logname_env;
-    envp[4] = (char *)"PATH=" DEFAULT_PATH;
+    envp[4] = path_env;
     envp[5] = term_env;
     envp[6] = pwd_env;
     envp[7] = NULL;
