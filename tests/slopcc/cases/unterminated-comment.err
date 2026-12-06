@@ -1,0 +1,1 @@
+tests/slopcc/cases/unterminated-comment.c:2: error: unterminated comment

@@ -1,0 +1,4 @@
+tests/slopcc/cases/std-6.10.3.5-ex6-invalid.c:4: error: "OBJ_LIKE" redefined (previous definition at tests/slopcc/cases/std-6.10.3.5-ex6-invalid.c:2)
+tests/slopcc/cases/std-6.10.3.5-ex6-invalid.c:5: error: "OBJ_LIKE" redefined (previous definition at tests/slopcc/cases/std-6.10.3.5-ex6-invalid.c:2)
+tests/slopcc/cases/std-6.10.3.5-ex6-invalid.c:6: error: "FUNC_LIKE" redefined (previous definition at tests/slopcc/cases/std-6.10.3.5-ex6-invalid.c:3)
+tests/slopcc/cases/std-6.10.3.5-ex6-invalid.c:7: error: "FUNC_LIKE" redefined (previous definition at tests/slopcc/cases/std-6.10.3.5-ex6-invalid.c:3)

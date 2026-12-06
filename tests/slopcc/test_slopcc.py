@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""slopcc preprocessor cases (make slopcc-test; docs/SLOPCC.md "Tests").
+
+Every tests/slopcc/cases/NAME.c is preprocessed with `slopcc -E -P` (no -P when
+NAME.args contains @markers; other words of NAME.args are extra arguments, split like
+a shell would) from the repository root, by build/bin/slopcc and by its UBSan trap
+build build/bin/slopcc-ubsan, and compared with:
+
+  NAME.out   exact standard output, exit status 0, nothing on standard error
+  NAME.tok   the same preprocessing tokens (white space ignored), status 0
+  NAME.err   exact standard error, exit status 1, nothing on standard output
+
+The C17 6.10.3.5 examples use .tok files holding the standard's own results. Further
+cases are generated here: command-line usage, -o, bytes phases 1-2 reject, limits
+(file size, #include depth, #if depth, argument nesting, expression depth, runaway
+expansion, error count) and include sources that are not regular files.
+"""
+
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import pptokens  # noqa: E402
+
+BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
+BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "slopcc-ubsan")]
+CASES = os.path.join("tests", "slopcc", "cases")
+SCRATCH = os.path.join(BUILD, "test", "slopcc")
+TIMEOUT = 300
+USAGE = "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+
+checks = 0
+failures = 0
+
+
+def check(ok, what, detail=""):
+    global checks, failures
+    checks += 1
+    if not ok:
+        failures += 1
+        print("slopcc-test: FAIL: %s" % what)
+        if detail:
+            print("    " + detail.replace("\n", "\n    "))
+
+
+def run(binary, args):
+    p = subprocess.run([binary] + args, cwd=ROOT, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=TIMEOUT)
+    return (p.returncode, p.stdout.decode("utf-8", "replace"),
+            p.stderr.decode("utf-8", "replace"))
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def write(path, data):
+    mode = "wb" if isinstance(data, bytes) else "w"
+    with open(path, mode) as f:
+        f.write(data)
+
+
+def case_files(binary):
+    names = sorted(n[:-2] for n in os.listdir(os.path.join(ROOT, CASES)) if n.endswith(".c"))
+    for name in names:
+        base = os.path.join(CASES, name)
+        tag = "%s %s" % (os.path.basename(binary), name)
+        args = []
+        markers = False
+        if os.path.exists(os.path.join(ROOT, base + ".args")):
+            for word in shlex.split(read(base + ".args")):
+                if word == "@markers":
+                    markers = True
+                else:
+                    args.append(word)
+        cmd = ["-E"] + ([] if markers else ["-P"]) + args + [base + ".c"]
+        rc, out, err = run(binary, cmd)
+        if os.path.exists(os.path.join(ROOT, base + ".out")):
+            want = read(base + ".out")
+            check(rc == 0 and err == "" and out == want, tag,
+                  "status %d\n--- stderr:\n%s--- stdout:\n%s--- expected:\n%s" % (rc, err, out, want))
+        elif os.path.exists(os.path.join(ROOT, base + ".tok")):
+            want = pptokens.tokens(read(base + ".tok"))
+            got = pptokens.tokens(out)
+            i = pptokens.first_difference(got, want)
+            check(rc == 0 and err == "" and i is None, tag,
+                  "status %d, stderr %r\n%s" % (rc, err, "" if i is None else
+                                                 pptokens.describe(got, want, i, "slopcc", "expected")))
+        elif os.path.exists(os.path.join(ROOT, base + ".err")):
+            want = read(base + ".err")
+            check(rc == 1 and out == "" and err == want, tag,
+                  "status %d\n--- stdout:\n%s--- stderr:\n%s--- expected:\n%s" % (rc, out, err, want))
+        else:
+            check(False, tag, "no .out, .tok or .err file")
+    return len(names)
+
+
+def generated(binary):
+    name = os.path.basename(binary)
+    d = os.path.join(SCRATCH, name)
+    os.makedirs(d, exist_ok=True)
+
+    def expect(tag, args, status, out=None, err=None, err_contains=None):
+        rc, o, e = run(binary, args)
+        ok = rc == status
+        if out is not None:
+            ok = ok and o == out
+        if err is not None:
+            ok = ok and e == err
+        if err_contains is not None:
+            ok = ok and err_contains in e
+        check(ok, "%s %s" % (name, tag), "status %d\n--- stdout:\n%s--- stderr:\n%s" % (rc, o, e))
+        return rc, o, e
+
+    ok_c = os.path.join(d, "ok.c")
+    write(ok_c, "#define V 7\nint v = V;\n")
+
+    # Command line.
+    expect("no arguments", [], 2,
+           err="slopcc: only preprocessing (-E) is implemented; compiling, assembling and "
+               "linking are not (docs/SLOPCC.md)\n" + USAGE)
+    expect("no -E", [ok_c], 2, err_contains="only preprocessing (-E) is implemented")
+    expect("no input", ["-E"], 2, err="slopcc: no input file\n" + USAGE)
+    expect("unknown option", ["-E", "-c", ok_c], 2, err="slopcc: unknown option: -c\n" + USAGE)
+    expect("unknown long option", ["-E", "-std=c17", ok_c], 2, err_contains="unknown option: -std=c17")
+    expect("two inputs", ["-E", ok_c, ok_c], 2, err_contains="more than one input file")
+    expect("two -o", ["-E", "-o", "a", "-o", "b", ok_c], 2, err_contains="more than one -o")
+    expect("bad -D", ["-E", "-D", "3x", ok_c], 2, err_contains="-D needs a macro name: 3x")
+    expect("bad -U", ["-E", "-U", "a=b", ok_c], 2, err_contains="-U takes a single identifier: a=b")
+    expect("-I without value", ["-E", ok_c, "-I"], 2, err_contains="missing value for option: -I")
+    expect("standard input", ["-E", "-"], 2, err_contains="reading standard input is not supported")
+    expect("missing input", ["-E", os.path.join(d, "missing.c")], 1,
+           err="slopcc: error: cannot open %s: No such file or directory\n" % os.path.join(d, "missing.c"))
+    expect("ok", ["-E", "-P", ok_c], 0, out="int v = 7;\n", err="")
+    expect("ok with markers", ["-E", ok_c], 0, out='#line 2 "%s"\nint v = 7;\n' % ok_c, err="")
+
+    # -o writes the file; an input error leaves no output file.
+    out_file = os.path.join(d, "out.i")
+    if os.path.exists(out_file):
+        os.remove(out_file)
+    expect("-o", ["-E", "-P", "-o", out_file, ok_c], 0, out="", err="")
+    check(os.path.exists(out_file) and open(out_file).read() == "int v = 7;\n",
+          name + " -o file content")
+    bad_c = os.path.join(d, "bad.c")
+    write(bad_c, "#error stop\n")
+    os.remove(out_file)
+    expect("-o after an error", ["-E", "-o", out_file, bad_c], 1,
+           err="%s:1: error: #error stop\n" % bad_c, out="")
+    check(not os.path.exists(out_file), name + " no output file after an error")
+
+    # Phases 1-2.
+    p = os.path.join(d, "nul.c")
+    write(p, b"int a;\n\0\n")
+    expect("NUL byte", ["-E", p], 1, err="%s:2: error: null character in source file\n" % p)
+    p = os.path.join(d, "cr.c")
+    write(p, b"a\rb\n")
+    expect("lone CR", ["-E", p], 1,
+           err="%s:1: error: carriage return not followed by a new-line\n" % p)
+    p = os.path.join(d, "crlf.c")
+    write(p, b"#define X 1\r\nX \\\r\nY\r\n")
+    expect("CR LF", ["-E", "-P", p], 0, out="1 Y\n", err="")
+    p = os.path.join(d, "nonl.c")
+    write(p, b"#define X 2\nX")
+    expect("no final new-line", ["-E", "-P", p], 0, out="2\n", err="")
+    p = os.path.join(d, "splice-eof.c")
+    write(p, b"a \\\n")
+    expect("backslash-newline at EOF", ["-E", p], 1,
+           err="%s:1: error: backslash-newline at end of file\n" % p)
+    p = os.path.join(d, "empty.c")
+    write(p, b"")
+    expect("empty file", ["-E", p], 0, out="", err="")
+
+    # Limits and hostile input.
+    p = os.path.join(d, "huge.c")
+    write(p, b"\n" * (16 * 1024 * 1024 + 1))
+    expect("file over 16 MiB", ["-E", p], 1,
+           err="slopcc: error: %s: larger than the limit of 16777216 bytes\n" % p)
+    os.remove(p)
+    p = os.path.join(d, "if-depth.c")
+    write(p, "#if 1\n" * 300 + "#endif\n" * 300)
+    expect("#if depth", ["-E", p], 1, err="%s:257: error: #if nested too deeply (limit 256)\n" % p)
+    p = os.path.join(d, "arg-depth.c")
+    write(p, "#define f(x) x\n" + "f(" * 300 + "1" + ")" * 300 + "\n")
+    expect("argument nesting", ["-E", p], 1,
+           err="%s:2: error: macro arguments nested too deeply (limit 256)\n" % p)
+    p = os.path.join(d, "expr-depth.c")
+    write(p, "#if " + "(" * 300 + "1" + ")" * 300 + "\n#endif\n")
+    expect("expression depth", ["-E", p], 1,
+           err="%s:1: error: expression nested too deeply in #if expression\n" % p)
+    p = os.path.join(d, "blowup.c")
+    write(p, "".join("#define m%d m%d m%d\n" % (i, i + 1, i + 1) for i in range(60)) + "m0\n")
+    start = time.monotonic()
+    expect("runaway expansion", ["-E", p], 1, err_contains="error: memory limit of 268435456 bytes exceeded")
+    print("slopcc-test: %s runaway expansion stopped after %.1f s" % (name, time.monotonic() - start))
+    p = os.path.join(d, "many-errors.c")
+    write(p, "#error x\n" * 30)
+    rc, o, e = run(binary, ["-E", p])
+    lines = e.splitlines()
+    check(rc == 1 and len(lines) == 21 and lines[-1] == "slopcc: error: too many errors (20), stopping",
+          name + " error limit", e)
+
+    # Include sources that are not regular files: no hang, a diagnostic.
+    fifo = os.path.join(d, "fifo.h")
+    if not os.path.exists(fifo):
+        os.mkfifo(fifo)
+    os.makedirs(os.path.join(d, "dir.h"), exist_ok=True)
+    p = os.path.join(d, "special.c")
+    write(p, '#include "fifo.h"\n')
+    expect("FIFO include", ["-E", p], 1, err="%s:1: error: %s: not a regular file\n" % (p, fifo))
+    write(p, '#include "dir.h"\n')
+    expect("directory include", ["-E", p], 1,
+           err="%s:1: error: %s: not a regular file\n" % (p, os.path.join(d, "dir.h")))
+
+
+def main():
+    for b in BINARIES:
+        if not os.access(b, os.X_OK):
+            print("slopcc-test: FAIL: %s is missing; run make slopcc" % b)
+            return 1
+    ncases = 0
+    for b in BINARIES:
+        ncases = case_files(b)
+        generated(b)
+    if failures:
+        print("slopcc-test: FAIL (%d of %d checks)" % (failures, checks))
+        return 1
+    print("slopcc-test: PASS (%d checks: %d case files and the generated cases, each on "
+          "slopcc and slopcc-ubsan)" % (checks, ncases))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

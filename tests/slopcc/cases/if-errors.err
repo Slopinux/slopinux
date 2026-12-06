@@ -1,0 +1,19 @@
+tests/slopcc/cases/if-errors.c:1: error: division by zero in #if expression
+tests/slopcc/cases/if-errors.c:3: error: integer overflow in #if expression
+tests/slopcc/cases/if-errors.c:5: error: integer overflow in #if expression
+tests/slopcc/cases/if-errors.c:7: error: shift count out of range in #if expression
+tests/slopcc/cases/if-errors.c:9: error: left shift of a negative value in #if expression
+tests/slopcc/cases/if-errors.c:11: error: missing ')' in #if expression
+tests/slopcc/cases/if-errors.c:13: error: missing operand in #if expression
+tests/slopcc/cases/if-errors.c:15: error: #if with no expression
+tests/slopcc/cases/if-errors.c:17: error: floating constant in #if expression
+tests/slopcc/cases/if-errors.c:19: error: invalid token in #if expression
+tests/slopcc/cases/if-errors.c:21: error: multi-character character constant not supported in #if expression
+tests/slopcc/cases/if-errors.c:23: error: integer constant too large in #if expression
+tests/slopcc/cases/if-errors.c:25: error: decimal constant too large for intmax_t in #if expression
+tests/slopcc/cases/if-errors.c:27: error: unexpected "2" in #if expression
+tests/slopcc/cases/if-errors.c:29: error: operator "defined" requires an identifier
+tests/slopcc/cases/if-errors.c:31: error: missing ')' after "defined"
+tests/slopcc/cases/if-errors.c:33: error: comma operator in #if expression
+tests/slopcc/cases/if-errors.c:35: error: unexpected "=" in #if expression
+tests/slopcc/cases/if-errors.c:37: error: invalid digit in octal constant in #if expression

@@ -1,0 +1,5 @@
+tests/slopcc/cases/include-bad.c:1: error: #include expects "FILENAME" or <FILENAME>
+tests/slopcc/cases/include-bad.c:2: error: #include expects "FILENAME" or <FILENAME>
+tests/slopcc/cases/include-bad.c:3: error: extra tokens at end of #include directive
+tests/slopcc/cases/include-bad.c:4: error: empty file name in #include
+tests/slopcc/cases/include-bad.c:6: error: #include expects "FILENAME" or <FILENAME>

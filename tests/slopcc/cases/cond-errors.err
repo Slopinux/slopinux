@@ -1,0 +1,10 @@
+tests/slopcc/cases/cond-errors.c:1: error: #else without #if
+tests/slopcc/cases/cond-errors.c:2: error: #endif without #if
+tests/slopcc/cases/cond-errors.c:3: error: #elif without #if
+tests/slopcc/cases/cond-errors.c:6: error: #elif after #else
+tests/slopcc/cases/cond-errors.c:7: error: #else after #else
+tests/slopcc/cases/cond-errors.c:8: error: extra tokens at end of #endif directive
+tests/slopcc/cases/cond-errors.c:9: error: no macro name given in #ifdef directive
+tests/slopcc/cases/cond-errors.c:11: error: macro names must be identifiers
+tests/slopcc/cases/cond-errors.c:13: error: extra tokens at end of #ifndef directive
+tests/slopcc/cases/cond-errors.c:16: error: extra tokens at end of #else directive

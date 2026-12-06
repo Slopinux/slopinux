@@ -1,0 +1,1 @@
+tests/slopcc/cases/args-directive.c:3: error: preprocessing directive inside the arguments of macro "f"

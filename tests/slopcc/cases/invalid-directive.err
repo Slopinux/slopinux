@@ -1,0 +1,5 @@
+tests/slopcc/cases/invalid-directive.c:1: error: invalid preprocessing directive "#warning"
+tests/slopcc/cases/invalid-directive.c:2: error: invalid preprocessing directive "#include_next"
+tests/slopcc/cases/invalid-directive.c:3: error: invalid preprocessing directive "#ident"
+tests/slopcc/cases/invalid-directive.c:4: error: invalid preprocessing directive "#33"
+tests/slopcc/cases/invalid-directive.c:5: error: invalid preprocessing directive "#foo"

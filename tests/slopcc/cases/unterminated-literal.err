@@ -1,0 +1,2 @@
+tests/slopcc/cases/unterminated-literal.c:1: error: missing terminating " character
+tests/slopcc/cases/unterminated-literal.c:2: error: missing terminating ' character

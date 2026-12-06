@@ -1,0 +1,3 @@
+tests/slopcc/cases/pragma-bad.c:1: error: _Pragma takes a parenthesized string literal
+tests/slopcc/cases/pragma-bad.c:1: error: #pragma once is not supported; use an include guard
+tests/slopcc/cases/pragma-bad.c:1: error: _Pragma takes a parenthesized string literal

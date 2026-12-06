@@ -1,0 +1,3 @@
+__INT64_C(5) __UINT64_C(7) __UINT32_C(9) __INT8_C(1) __SIZE_TYPE__ __PTRDIFF_TYPE__
+__INT8_TYPE__ __UINT16_TYPE__ __INT64_MAX__ __SIZE_MAX__ __LONG_MAX__ __CHAR_BIT__
+__x86_64__ __x86_64 __LP64__ _LP64 __GNUC__ __linux__ linux unix __STDC_IEC_559__
