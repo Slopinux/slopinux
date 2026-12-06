@@ -546,10 +546,15 @@ def test(c):
     r = invoke(["profile", "bogus", "--root", root], status=2, add_root=False)
     assert b"profile needs list, create NAME or remove NAME" in r.stderr
     # Every ordinary command accepts --profile NAME and --user as a normal user.
-    # --user is root's own user scope too (D-093 answer J).
-    assert val("list", "--user", profile="work") == []
+    # --user is root's own user scope too (D-093 answer J). As root this --root
+    # state was made under the system rules (0755), which the private user-scope
+    # rules refuse.
     if ROOT:
+        e = error(at("list", "--user", status=1, profile="work"))
+        assert e == {"code": "invalid", "message": "state root must be private and owned by the caller"}, e
         assert val("profile", "list", "--system")[0]["name"] == "default"
+    else:
+        assert val("list", "--user", profile="work") == []
     assert val("check", profile="work")["ok"]
     if not ROOT:
         # Changes to the system scope need root (D-093 answer I: read-only

@@ -40,10 +40,10 @@ def test(c):
     # The original core suite installed alpha in a separate default HOME root.
     # This profile must not borrow it or change its explicit reason.
     default_alpha = c["home"] / ".local/share/spam/profiles/default/current/tree/bin/alpha"
-    assert default_alpha.exists() != c["ROOT"]  # as uid 0 the HOME install was skipped
+    assert default_alpha.exists()  # as uid 0 through --user (D-093 answer J)
     cross = package("cross-profile", dependency="alpha")
     refused("install", cross, "--key", key)
-    assert default_alpha.exists() != c["ROOT"]
+    assert default_alpha.exists()
     plan = value("install", app, "--with", lib, "--with", leaf, "--key", key, "--dry-run")
     assert {p["name"] for p in plan["plan"]} == {"app", "lib", "leaf"}
     assert not (profile / "current").exists()
