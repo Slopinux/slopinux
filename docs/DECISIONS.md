@@ -3975,3 +3975,92 @@ one and mark the old one `Superseded by D-NNN`.
   stamp and archives untouched. Python's existing build-only hashlib does the
   fingerprinting; no hashing library or cache data enters the guest. Tests replace
   direct/transitive modules and both metadata files at their old timestamps.
+
+## D-101 — Slopsh prompt configuration: data, not a startup script
+
+- Renumbered from D-086 on 2026-12-07 because `main` allocated it to the resolver.
+- **Date:** 2026-12-06 · **Status:** implemented (owner request; Slopsh improvement).
+- **Problem:** the interactive prompt was the fixed `slopsh$ `. A command's status and
+  running time could only be found by typing `echo $?` or `times`, and the owner asked
+  for a configurable left/right prompt with optional colours, without turning Slopsh
+  into a heavy `oh-my-zsh`-style startup framework.
+- **Options considered:**
+  - `PS1`/`PS2` expansion and an executable `~/.slopshrc`. Rejected: Slopsh has no
+    `PS1`, and sourcing an arbitrary script at startup is exactly the slow/plugin path
+    D-042 avoided; it would also need command substitution in the prompt.
+  - A new executable configuration language. Rejected: more parser surface, slower and
+    harder to audit than the existing trusted `key = value` file.
+  - Extend the existing `$HOME/.slopsh.conf` with declarative prompt settings. Chosen.
+- **Choices:**
+  - `~/.slopsh.conf` gains `prompt` and `prompt_right` templates, `prompt_status`
+    (`nonzero`, `always`, `never`), `prompt_duration` (`on`/`off`),
+    `prompt_duration_min_ms` (0 to 86,400,000, default 1000) and `prompt_colors`
+    (`auto`, `on`, `off`). Unquoted values keep the old `#` comment rule; a quoted
+    `"..."` value keeps spaces and `#` and accepts only `\\` and `\"` escapes.
+  - Tokens are `{user}`, `{cwd}`, `{mark}`, `{status}`, `{duration}` and the style
+    tokens `{bold}`, `{dim}`, `{red}`, `{green}`, `{yellow}`, `{blue}`, `{magenta}`,
+    `{cyan}`, `{reset}`. `{{` and `}}` are literal braces. Unknown tokens and control
+    bytes make the whole file invalid, as any other bad setting does; defaults return.
+  - The built-in default stays `slopsh$ ` and the right prompt is empty, so scripts,
+    `TERM=dumb` and existing users see no change. Prompt settings are read only when
+    the editor starts, with the existing trusted-file checks.
+  - `{cwd}` shortens `$HOME` to `~` and keeps the tail of a long path (up to 120
+    cells) with a leading `...`. Dynamic values are copied cell by cell: a control
+    byte or a non-narrow UTF-8 sequence becomes `?`, so a hostile directory name
+    cannot move the cursor or change colours.
+  - The right prompt is drawn at the right edge only when it fits; the editable row
+    shrinks by its width plus one gap. It disappears when the terminal is narrow, when
+    it has no visible semantic token, and on the `> ` continuation line. It never
+    shows on `TERM=dumb`, scripts or pipes.
+  - `{status}` is red when non-zero and green at zero; `{duration}` is yellow; `{user}`
+    is bold, `{cwd}` blue and `{mark}` red for root and green otherwise. `auto` obeys
+    `NO_COLOR` (any value, including empty) and `TERM=dumb`; `on` forces colours and
+    `off` removes every prompt SGR sequence.
+  - Duration is measured with `CLOCK_MONOTONIC` around `sh_execute`; it covers
+    builtins, pipelines, foreground waits and command substitution, but not prompt
+    drawing. It formats as `123ms`, `1.2s` or `1m02s`. Status and duration describe the
+    last command that ran; a blank line does not replace them.
+  - The prompt is rebuilt once per command, not per keystroke, into fixed buffers; it
+    allocates nothing and starts no process. The user name is resolved once when the
+    editor starts, the directory once per prompt, and `clock_gettime` is called twice
+    per executed command. The editor recomputes no prompt during typing apart from the
+    existing row redraw.
+  - `slopsh/display.c` now owns the narrow-UTF-8 cell rules shared by the editor and
+    the prompt, so ANSI SGR sequences consume zero cursor columns and a UTF-8 prompt
+    keeps the cursor aligned. A prompt wider than 200 cells is cut off. The PR #99 review fix also bounds
+    it by the real terminal width (capped at 240), minus 11 editing cells and
+    one unused final column. The directory keeps its tail inside that budget,
+    and UTF-8/SGR sequences remain whole. The editor never increases the
+    reported width to fit a prompt; a too-small terminal or a shrink between
+    prompt building and editor entry uses the plain reader.
+  - `config/slop/slopsh-root.conf` is a documented example for `/root/.slopsh.conf`;
+    it is not installed automatically by any image.
+- **Why:** this gives the requested `user@directory`, status and duration display with
+  one small parser extension and one fixed-buffer renderer. It keeps startup fast,
+  makes the prompt data rather than code, and leaves the existing default, scripts and
+  dumb terminals untouched.
+- **Consequences:** `PS1`/`PS2` and executable startup files remain unsupported; the
+  prompt configuration is not a shell script. The right prompt reserves space, so a
+  very wide left prompt can hide it. A command killed between `sh_execute` and its
+  clock read loses its duration for that prompt. The editor still reads the file once
+  at startup, so a change needs a new shell.
+- **Evidence (2026-12-06):** `make slopsh-test` PASS 169 tests and
+  `make slopsh-test-ubsan` PASS 169 tests (report names in STATUS.md). The new cases
+  cover the shipped root example, left/right rendering, `nonzero`/`always`/`never`,
+  the one-second duration threshold, colours and `NO_COLOR`, invalid templates,
+  a narrow terminal, a long UTF-8 directory, a quoted `#` and the reproducibility of
+  `build/bin/slopsh`. `make analyze` PASS (187 C sources), `run-test-slopsh` PASS 49
+  checks, `run-test-login` PASS 35 checks and `run-test-slopinit` PASS. The full
+  `make check` could not run locally because the host has rustc 1.100.1 and the project
+  pins 1.96.0 (D-065); CI run 47592728603 (2026-12-06) PASS both jobs: `make check`
+  in 7 min 42 s and `make run-tests` in 6 min 26 s.
+
+- **PR #99 review follow-up (2026-12-07):** merge `main` without rewriting shared
+  history and keep the resolver's D-086 under its existing identifier. Prompt
+  expectations derive the mark from the effective UID for ordinary-user/root CI.
+  The geometry regression failed four cases before the width fix; it now verifies
+  initial cell budgets, in-range cursor addresses, insertion, horizontal scrolling
+  and the executed value on 20/80/240-column PTYs with narrow UTF-8 and colours.
+  Tiny 1/11/12-column terminals are tested too. `make -j4 check` PASS, including
+  171 tests in each shell build, analysis, audits, fuzzing and reproducibility.
+  Final QEMU and CI evidence is recorded in STATUS.md.

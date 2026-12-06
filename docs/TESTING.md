@@ -861,6 +861,14 @@ copy's `build/reports/` and `build/logs/` as its artifact.
 
 ## Quality gates
 
+PR #99 prompt regressions in `tests/slopsh/test_slopsh.py` run in both shell
+builds through `make check`, including CI's ordinary-user and isolated root jobs.
+Expected privilege marks use the effective UID. Long directory and literal UTF-8
+prompts on 20-, 80- and 240-column PTYs must leave editing space, keep all cursor
+addresses within the real width, and support insertion and horizontal scrolling
+with the correct executed argument. Tiny 1-, 11- and 12-column terminals are
+also exercised. The long-prompt regression failed four cases before the fix.
+
 | To reach state | Required evidence |
 |---|---|
 | COMPILED | Builds with `-Werror` and passes the ELF audit |

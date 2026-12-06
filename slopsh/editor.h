@@ -2,6 +2,7 @@
 #define SLOPSH_EDITOR_H
 
 #include "shell.h"
+#include "prompt.h"
 
 enum line_result {
     LINE_OK, LINE_EOF, LINE_IO_ERROR, LINE_TOO_LONG, LINE_NUL, LINE_INTERRUPTED,
@@ -9,6 +10,8 @@ enum line_result {
 };
 
 enum { SH_HISTORY_MAX = 100 };
+/* A single visible editing row, with its final column left unused. */
+enum { SH_EDIT_MIN_WIDTH = 11, SH_EDIT_MAX_COLUMNS = 240 };
 
 enum sh_edit_style {
     SH_STYLE_PLAIN, SH_STYLE_QUOTE, SH_STYLE_OPERATOR, SH_STYLE_DIM
@@ -17,6 +20,12 @@ enum sh_edit_style {
 struct sh_editor_config {
     int highlight;
     int suggestions;
+    char prompt[SH_PROMPT_TEXT_MAX];
+    char prompt_right[SH_PROMPT_RIGHT_MAX];
+    enum sh_prompt_status prompt_status;
+    enum sh_prompt_duration prompt_duration;
+    enum sh_prompt_colors prompt_colors;
+    unsigned long prompt_duration_min_ms;
 };
 
 struct sh_history {
@@ -31,6 +40,7 @@ struct sh_editor {
     size_t length, cursor;
     size_t draft_cursor, history_index;
     int overflow;
+    char user[64];
     struct sh_editor_config config;
     struct sh_history history;
 };
@@ -44,7 +54,7 @@ void sh_history_init(struct sh_history *history, const char *home);
 void sh_history_add(struct sh_history *history, const char *text);
 void sh_history_free(struct sh_history *history);
 enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,
-                              const char *prompt);
+                              const char *prompt, const char *right);
 void sh_edit_reset(struct sh_editor *edit);
 /* Append a parser-requested physical newline. Returns -1 if already at the bound. */
 int sh_edit_continue(struct sh_editor *edit);
