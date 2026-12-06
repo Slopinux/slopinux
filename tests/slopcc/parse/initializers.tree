@@ -1,0 +1,36 @@
+define 2: struct @2
+  member 2 z: int
+define 2: struct P@2
+  member 2 x: int
+  member 2 y: int
+  member 2 a: array[3] of int
+  member 2 in: struct @2
+declaration 2: struct P@2
+var 3 a: array[] of int
+  = {1, 2, 3}
+var 4 b: array[5] of int
+  = {[2] = 1, [4] = 2, 3}
+var 5 p: struct P@2
+  = {.y = 1, .a = {1, 2}, .a[2] = 3, .in.z = 4, 5}
+var 6 q: array[2] of struct P@2
+  = {[1].x = 1, [0] = {.y = 2}}
+var 7 s: array[] of char
+  = "abc"
+var 8 t: array[2] of array[3] of char
+  = {"ab", {'99'}}
+var 9 n: int
+  = {7}
+definition 10 f: function(void) returning void
+  block 11
+    var 12 x: int
+      = 1
+    var 12 y: int
+      = (x@12 + 1)
+    var 12 z: pointer to int
+      = (&y@12)
+    var 13 r: struct P@2
+      = {x@12, y@12}
+    var 14 pp: pointer to struct P@2
+      = (&(struct P@2){.x = x@12})
+    var 15 ip: pointer to int
+      = (array[] of int){[0] = 1, [1] = 2}

@@ -1,0 +1,36 @@
+/* Statements (C17 6.8). */
+int g(int);
+int f(int n)
+{
+    int i, sum = 0;
+    ;
+    {}
+    { int inner; inner = 1; }
+    while (n > 0)
+        n--;
+    do
+        n++;
+    while (n < 10);
+    do { continue; } while (0);
+    for (;;)
+        break;
+    for (i = 0; i < n; i++)
+        sum += i;
+    for (int j = 0, k = 1; j < k; j++, k--) {
+        if (j)
+            continue;
+        sum -= g(j);
+    }
+    switch (n) {
+    case 0:
+        return 0;
+    default:
+        break;
+    }
+    switch (n) ;
+    goto out;
+out:
+    if (sum)
+        return sum;
+    return;
+}

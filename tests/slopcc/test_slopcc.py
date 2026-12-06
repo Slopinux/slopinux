@@ -38,7 +38,8 @@ BINARIES = [os.path.join(BUILD, "bin", "slopcc"), os.path.join(BUILD, "bin", "sl
 CASES = os.path.join("tests", "slopcc", "cases")
 SCRATCH = os.path.join(BUILD, "test", "slopcc")
 TIMEOUT = 300
-USAGE = "usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+USAGE = ("usage: slopcc -E [-P] [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n"
+         "       slopcc --dump-tree [-I dir] [-D name[=value]] [-U name] [-o out] file.c\n")
 
 checks = 0
 failures = 0
@@ -147,9 +148,9 @@ def generated(binary):
 
     # Command line.
     expect("no arguments", [], 2,
-           err="slopcc: only preprocessing (-E) is implemented; compiling, assembling and "
-               "linking are not (docs/SLOPCC.md)\n" + USAGE)
-    expect("no -E", [ok_c], 2, err_contains="only preprocessing (-E) is implemented")
+           err="slopcc: only -E (preprocess) and --dump-tree (parse) are implemented; "
+               "compiling is not (docs/SLOPCC.md)\n" + USAGE)
+    expect("no -E", [ok_c], 2, err_contains="only -E (preprocess) and --dump-tree (parse) are implemented")
     expect("no input", ["-E"], 2, err="slopcc: no input file\n" + USAGE)
     expect("unknown option", ["-E", "-c", ok_c], 2, err="slopcc: unknown option: -c\n" + USAGE)
     expect("unknown long option", ["-E", "-std=c17", ok_c], 2, err_contains="unknown option: -std=c17")
@@ -266,7 +267,7 @@ def main():
             print("slopcc-test: FAIL: %s is missing; run make slopcc" % b)
             return 1
     # Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the
-    # tree as a program source, and this runner would skip the file (docs/SLOPCC.md §5).
+    # tree as a program source, and this runner would skip the file (docs/SLOPCC.md §6).
     for dirpath, _, files in sorted(os.walk(os.path.join(ROOT, CASES))):
         for n in sorted(f for f in files if f.endswith(".c")):
             check(False, "case input named *.c",

@@ -1,0 +1,4 @@
+/* _Generic (C17 6.5.1.1). */
+int x;
+int g = _Generic(x, int: 1, char *: 2, default: 3);
+int h = _Generic(1.0, double: 1, float: 2);

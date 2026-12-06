@@ -1,0 +1,29 @@
+/* Function declarations and definitions (C17 6.7.6.3, 6.9.1). */
+int proto(int, char *);
+int named(int a, char *b);
+int variadic(const char *fmt, ...);
+void nothing(void);
+static int recursive(int n)
+{
+    return n ? recursive(n - 1) + n : 0;
+}
+int params(int a, int b[], int c[static 2], int (*d)(int), register int e)
+{
+    return a + b[0] + c[1] + d(e);
+}
+const char *name(void)
+{
+    return __func__;
+}
+int (*pick(int which))(int)
+{
+    return which ? 0 : 0;
+}
+extern inline int ext(int x) { return x; }
+_Noreturn void stop(void);
+struct T { int t; } maker(struct T in);
+void tag_in_params(struct Q { int q; } *p)
+{
+    struct Q local;
+    p->q = local.q;
+}

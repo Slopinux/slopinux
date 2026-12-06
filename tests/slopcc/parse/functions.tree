@@ -1,0 +1,29 @@
+function 2 proto: function(int, pointer to char) returning int
+function 3 named: function(a: int, b: pointer to char) returning int
+function 4 variadic: function(fmt: pointer to const char, ...) returning int
+function 5 nothing: function(void) returning void
+definition 6 recursive: static function(n: int) returning int
+  block 7
+    return 8: (n@6 ? (recursive@6((n@6 - 1)) + n@6) : 0)
+definition 10 params: function(a: int, b: array[] of int, c: array[static 2] of int, d: pointer to function(int) returning int, register e: int) returning int
+  block 11
+    return 12: (((a@10 + b@10[0]) + c@10[1]) + d@10(e@10))
+definition 14 name: function(void) returning pointer to const char
+  block 15
+    return 16: __func__@15
+definition 18 pick: function(which: int) returning pointer to function(int) returning int
+  block 19
+    return 20: (which@18 ? 0 : 0)
+definition 22 ext: extern inline function(x: int) returning int
+  block 22
+    return 22: x@22
+function 23 stop: _Noreturn function(void) returning void
+define 24: struct T@24
+  member 24 t: int
+function 24 maker: function(in: struct T@24) returning struct T@24
+define 25: struct Q@25
+  member 25 q: int
+definition 25 tag_in_params: function(p: pointer to struct Q@25) returning void
+  block 26
+    var 27 local: struct Q@25
+    expr 28: (p@25->q = local@27.q)

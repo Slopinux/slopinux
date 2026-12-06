@@ -1,0 +1,32 @@
+typedef 2 T: int
+var 3 x: int
+var 4 a: long
+  = sizeof(T@2)
+var 5 b: long
+  = (sizeof x@3)
+var 6 c: long
+  = ((sizeof x@3) + 1)
+var 7 d: long
+  = (sizeof (-x@3))
+var 8 e: long
+  = (sizeof (T@2){1})
+var 9 f: long
+  = (sizeof (T@2){1}.x)
+var 10 g: long
+  = (sizeof(pointer to T@2) * 2)
+var 11 h: long
+  = (sizeof (sizeof x@3))
+var 12 i: long
+  = _Alignof(T@2)
+var 13 j: long
+  = ((T@2) (-1))
+var 14 k: long
+  = (x@3 - 1)
+var 15 l: long
+  = ((T@2) ((T@2) x@3))
+var 16 m: pointer to int
+  = (array[] of T@2){1, 2, 3}
+var 17 n: long
+  = (T@2){4}
+var 18 o: long
+  = (((long) (sizeof x@3)) + ((unsigned int) (-x@3)))

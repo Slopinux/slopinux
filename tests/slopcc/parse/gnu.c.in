@@ -1,0 +1,52 @@
+/* The GCC constructs Slopinux's sources use (owner decision of 2026-12-06). */
+typedef __builtin_va_list va_list;
+typedef unsigned __int128 u128;
+void exit(int status) __attribute__((noreturn));
+int printf(const char *format, ...) __attribute__((format(printf, 1, 2)));
+int vprintf(const char *format, va_list ap) __attribute__((__format__(__printf__, 1, 0)));
+__attribute__((noinline)) static int helper(int x) { return x; }
+struct __attribute__((packed)) Packed { char c; int i; } __attribute__((aligned(8)));
+struct Hdr { int a; long b; };
+int sum(int n, ...)
+{
+    va_list ap, copy;
+    int total = 0;
+
+    __builtin_va_start(ap, n);
+    __builtin_va_copy(copy, ap);
+    while (n-- > 0)
+        total += __builtin_va_arg(ap, int);
+    __builtin_va_end(copy);
+    __builtin_va_end(ap);
+    return total;
+}
+double maths(double x, long double y)
+{
+    unsigned long v = 3;
+    int over;
+    switch ((int)x) {
+    case 1:
+        x = __builtin_huge_val();
+        __attribute__((fallthrough));
+    case 2:
+        y = __builtin_huge_vall() + __builtin_nanl("") + __builtin_inff();
+        break;
+    default:
+        __builtin_unreachable();
+    }
+    over = __builtin_mul_overflow(v, v, &v) + __builtin_add_overflow(1, 2, &over);
+    return __builtin_isnan(x) + __builtin_isinf(y) + __builtin_clzl(v) +
+           __builtin_bswap32(1u) + __builtin_bswap16(1) +
+           __builtin_fpclassify(0, 1, 2, 3, 4, x) + __builtin_signbit(y) +
+           __builtin_offsetof(struct Hdr, b) + __builtin_offsetof(struct Hdr, a);
+}
+double root(double x)
+{
+    double r;
+    __asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x));
+    __asm__ volatile("" ::: "memory");
+    __asm__ __volatile__("nop");
+    __asm__ volatile("syscall" : "=a"(r) : "a"(1L), [named] "D"((long)x) : "rcx", "r11", "memory");
+    return r;
+}
+u128 wide(u128 a) { return a * a; }

@@ -1,0 +1,56 @@
+define 6: struct inner@6
+  member 6 x: char
+define 7: union @7
+  member 7 u1: int
+  member 7 u2: float
+define 8: struct @8
+  member 8 s1: int
+define 2: struct S@2
+  member 3 a: int
+  member 3 b: pointer to int
+  member 4 c: unsigned int : 3
+  member 4 (anonymous): unsigned int : 0
+  member 4 d: unsigned int : 5
+  member 5 next: pointer to struct S@2
+  member 6 in: struct inner@6
+  member 7 (anonymous): union @7
+  member 8 (anonymous): struct @8
+  static_assert 9: 1, "in a member list"
+  member 10 flex: array[] of char
+declaration 2: struct S@2
+define 12: union U@12
+  member 12 i: int
+  member 12 d: double
+var 12 u1: union U@12
+var 12 u2: pointer to union U@12
+define 13: enum E@13
+  enumerator 13 A
+  enumerator 13 B = 5
+  enumerator 13 C
+  enumerator 13 D = (B@13 + C@13)
+declaration 13: enum E@13
+define 14: enum @14
+  enumerator 14 ANON = 1
+var 14 anon: enum @14
+var 15 s: struct S@2
+var 16 in: struct inner@6
+var 17 fp: pointer to struct Fwd@17
+define 18: struct Fwd@17
+  member 18 z: int
+declaration 18: struct Fwd@17
+definition 19 tags: function(void) returning void
+  block 20
+    var 21 p1: pointer to struct S@2
+    declaration 22: struct S@22
+    var 23 p2: pointer to struct S@22
+    define 24: struct S@22
+      member 24 q: long
+    var 24 s2: struct S@22
+    var 25 e: enum E@13
+      = C@13
+    block 26
+      define 27: enum E@27
+        enumerator 27 X
+      var 27 e2: enum E@27
+      declaration 28: union U@28
+function 31 later: function(void) returning pointer to struct Later@31

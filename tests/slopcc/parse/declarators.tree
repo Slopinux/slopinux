@@ -1,0 +1,25 @@
+var 2 a: int
+var 2 b: pointer to int
+var 2 c: pointer to pointer to int
+var 2 d: array[3] of int
+var 2 e: array[3] of pointer to int
+var 2 f: pointer to array[3] of int
+var 2 g: array[2] of array[3] of int
+function 3 h: function(void) returning int
+function 3 i: function(int) returning pointer to int
+var 3 j: pointer to function(int) returning int
+var 3 k: array[4] of pointer to function(pointer to char, ...) returning int
+function 4 l: function(int) returning pointer to function(char) returning pointer to int
+var 5 m: pointer to function(int) returning pointer to array[5] of int
+function 6 signal: function(sig: int, handler: pointer to function(int) returning void) returning pointer to function(int) returning void
+var 7 n: const pointer to char
+  = 0
+var 7 o: pointer to volatile pointer to char
+var 7 p: restrict pointer to char
+var 8 q: pointer to const pointer to const int
+var 9 r: int
+var 10 s: pointer to array[2] of int
+var 11 t: long
+  = (((sizeof(pointer to array[3] of int) + sizeof(array[3] of pointer to int)) + sizeof(pointer to function(void) returning int)) + sizeof(pointer to function(int) returning pointer to array[2] of char))
+function 12 u: function(array[] of int, array[static 3] of int, array[const 4] of int, array[restrict 5] of const pointer to int) returning void
+function 13 v: function(pointer to function(int) returning int, function(int) returning int, array[2] of pointer to function(void) returning int) returning void
