@@ -439,8 +439,9 @@ class SlopshTests(unittest.TestCase):
         return terminal
 
     def test_prompt_configuration_status_and_duration(self):
+        mark = "#" if os.geteuid() == 0 else "$"
         user = pwd.getpwuid(os.getuid()).pw_name
-        left = f"{user}@~ $ ".encode()
+        left = f"{user}@~ {mark} ".encode()
         session = self.prompt_terminal(
             'prompt = "{user}@{cwd} {mark} "\n'
             'prompt_right = "{status} {duration}"\n'
@@ -462,6 +463,7 @@ class SlopshTests(unittest.TestCase):
         self.assertTrue(output.endswith(left + b"1.0s"), output)
 
     def test_prompt_colours_and_auto_disabled(self):
+        mark = "#" if os.geteuid() == 0 else "$"
         user = pwd.getpwuid(os.getuid()).pw_name
         config = ('prompt = "{user}@{cwd} {mark} "\n'
                   'prompt_right = "{duration}"\n'
@@ -481,10 +483,11 @@ class SlopshTests(unittest.TestCase):
         output = plain.read_for(0.4)
         self.assertNotIn(b"\x1b[1m", output)
         self.assertNotIn(b"\x1b[34m", output)
-        left = f"{user}@~ $ ".encode()
+        left = f"{user}@~ {mark} ".encode()
         self.assertTrue(visible(output).endswith(left), output)
 
     def test_prompt_status_always_and_never(self):
+        mark = "#" if os.geteuid() == 0 else "$"
         common = ('prompt = "{mark} "\n'
                   'prompt_right = "{status} {duration}"\n'
                   'prompt_duration = off\n'
@@ -492,16 +495,16 @@ class SlopshTests(unittest.TestCase):
                   'highlight = off\nsuggestions = off\n')
         always = self.prompt_terminal(common + 'prompt_status = always\n')
         output = visible(always.read_for(0.4))
-        self.assertTrue(output.endswith(b"$ 0"), output)
+        self.assertTrue(output.endswith(f"{mark} 0".encode()), output)
         always.send(b"true\n")
         output = visible(always.read_for(0.5))
-        self.assertTrue(output.endswith(b"$ 0"), output)
+        self.assertTrue(output.endswith(f"{mark} 0".encode()), output)
 
         never = self.prompt_terminal(common + 'prompt_status = never\n')
         never.read_for(0.3)
         never.send(b"false\n")
         output = visible(never.read_for(0.5))
-        self.assertTrue(output.endswith(b"$ "), output)
+        self.assertTrue(output.endswith(f"{mark} ".encode()), output)
 
     def test_prompt_configuration_is_validated(self):
         env = dict(self.env, HOME=str(self.work), TERM="xterm")
@@ -520,17 +523,18 @@ class SlopshTests(unittest.TestCase):
                 self.assertTrue(visible(output).endswith(b"slopsh$ "), output)
 
     def test_right_prompt_hidden_on_a_narrow_terminal(self):
+        mark = "#" if os.geteuid() == 0 else "$"
         session = self.prompt_terminal(
             'prompt = "{mark} "\n'
             'prompt_right = "{status} {duration}"\n'
             'prompt_status = always\n'
             'prompt_duration_min_ms = 0\n'
             'prompt_colors = off\n'
-            'highlight = off\nsuggestions = off\n', columns=12)
+            'highlight = off\nsuggestions = off\n', columns=14)
         session.read_for(0.3)
         session.send(b"false\n")
         output = visible(session.read_for(0.5))
-        self.assertTrue(output.endswith(b"$ "), output)
+        self.assertTrue(output.endswith(f"{mark} ".encode()), output)
         self.assertNotIn(b"1 0ms", output)
 
     def test_prompt_quoted_comment_and_utf8_directory(self):
@@ -540,10 +544,24 @@ class SlopshTests(unittest.TestCase):
         output = visible(session.read_for(0.4))
         self.assertTrue(output.endswith("~/żółć # ".encode()), output)
 
+    def test_prompt_on_tiny_terminal(self):
+        for columns in (1, 11, 12):
+            with self.subTest(columns=columns):
+                session = self.prompt_terminal(
+                    'prompt = "{mark} "\nprompt_right = "{status}"\n'
+                    'prompt_status = always\nprompt_colors = off\n'
+                    'highlight = off\nsuggestions = off\n', columns=columns)
+                self.assertEqual(session.read_for(0.2), b"")
+                session.send(b"printf tiny\n")
+                output = session.read_for(0.3)
+                self.assertIn(b"tiny", output)
+                self.assertNotIn(b"\x1b[", output)
+
     def test_prompt_quoted_escapes(self):
+        mark = "#" if os.geteuid() == 0 else "$"
         session = self.prompt_terminal('prompt = "a\\\\b \\"q\\" {mark} "\n')
         output = visible(session.read_for(0.4))
-        self.assertTrue(output.endswith(b'a\\b "q" $ '), output)
+        self.assertTrue(output.endswith(f'a\\b "q" {mark} '.encode()), output)
 
     def test_prompt_long_directory_keeps_its_tail(self):
         nested = self.work
@@ -558,14 +576,54 @@ class SlopshTests(unittest.TestCase):
         self.assertIn(b"directory-19", output)
 
     def test_shipped_root_prompt_example(self):
+        mark = "#" if os.geteuid() == 0 else "$"
         example = (ROOT / "config/slop/slopsh-root.conf").read_text()
         session = self.prompt_terminal(example)
         user = pwd.getpwuid(os.getuid()).pw_name
         output = visible(session.read_for(0.4))
-        self.assertTrue(output.endswith(f"{user}@~ $ ".encode()), output)
+        self.assertTrue(output.endswith(f"{user}@~ {mark} ".encode()), output)
         session.send(b"false\n")
         output = visible(session.read_for(0.5))
-        self.assertTrue(output.endswith(f"{user}@~ $ 1".encode()), output)
+        self.assertTrue(output.endswith(f"{user}@~ {mark} 1".encode()), output)
+
+    def test_long_prompt_respects_terminal_geometry(self):
+        nested = self.work
+        for number in range(20):
+            nested = nested / f"żółć-directory-{number:02d}"
+            nested.mkdir()
+        for columns in (20, 80, 240):
+            for template in ('{cwd} {mark} ', '{blue}' + 'ż' * 200 + '{reset} '):
+                with self.subTest(columns=columns, template=template):
+                    session = self.prompt_terminal(
+                        f'prompt = "{template}"\nprompt_colors = on\n'
+                        'highlight = off\nsuggestions = off\n',
+                        columns=columns, cwd=nested)
+                    initial = session.read_for(0.2)
+                    left = visible(initial).decode()
+                    # Every glyph here is a supported one-cell UTF-8 letter.
+                    # Leave 11 editing cells plus the unused final column.
+                    self.assertLessEqual(len(left), columns - 12, initial)
+                    self.assertNotIn(b"\r", initial)
+                    self.assertNotIn(b"\n", initial)
+                    if '{cwd}' in template:
+                        self.assertIn(b"...", initial)
+                    session.send(b"abc\x1b[DZ")
+                    edited = session.read_for(0.2)
+                    positions = [int(value) for value in
+                                 re.findall(rb"\x1b\[([0-9]+)G", edited)]
+                    self.assertTrue(positions, edited)
+                    self.assertTrue(all(1 <= col <= columns for col in positions), edited)
+                    self.assertEqual(positions[-1], len(left) + 4, edited)
+                    # Read the actual edited value back, including a long row
+                    # that must scroll within the terminal rather than wrap.
+                    session.send(b"\x01printf '<%s>\\n' \x05" + b"x" * (columns + 10))
+                    scrolling = session.read_for(0.2)
+                    positions = [int(value) for value in
+                                 re.findall(rb"\x1b\[([0-9]+)G", scrolling)]
+                    self.assertTrue(all(1 <= col <= columns for col in positions), scrolling)
+                    session.send(b"\n")
+                    result = session.read_for(0.3)
+                    self.assertIn(b"\r\n<abZc" + b"x" * (columns + 10) + b">\r\n", result)
 
     def test_editor_dumb_and_nonterminal_have_no_escapes(self):
         env = dict(self.env, TERM="dumb", HOME=str(self.work))
@@ -974,7 +1032,9 @@ export also-invalid=2''', status=2, diagnostic=b"also-invalid: invalid variable 
         (root / "04096").unlink()
         (root / "04095").unlink()
         self.command(": many/*; printf '%s' \"$?\"", output=b"0")
-        if os.geteuid() != 0:
+        with self.subTest("a pattern in an unreadable directory stays as written"):
+            if os.geteuid() == 0:
+                self.skipTest("running as root, a mode-0 directory is still readable")
             locked = self.make_files("g", "locked/x.c") / "locked"
             locked.chmod(0)
             self.addCleanup(locked.chmod, 0o700)
@@ -1479,7 +1539,9 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
             "[ data -ef hard ]", "[ data -ef link ]", "[ data -ef empty ]",
             "[ data -ef missing ]", "[ data -nt data ]", cwd=root),
             "01010101100111")
-        if os.getuid() != 0:
+        with self.subTest("-r and -w are false for a mode-0 file"):
+            if os.geteuid() == 0:
+                self.skipTest("running as root, a mode-0 file is readable and writable")
             (root / "data").chmod(0)
             self.assertEqual(self.statuses("[ -r data ]", "[ -w data ]", "[ -e data ]",
                                            cwd=root), "110")
@@ -2263,7 +2325,9 @@ END' >out; cat out; eval "exit 4"; printf no""",
             with self.subTest(text=text):
                 self.command(f"{text}; printf 'after %s' \"$?\"", status=status, output=output,
                              diagnostic=message)
-        if os.geteuid() != 0:
+        with self.subTest(". of an unreadable file fails"):
+            if os.geteuid() == 0:
+                self.skipTest("running as root, a mode-0 file is readable")
             (self.work / "secret").write_bytes(b"printf no\n")
             (self.work / "secret").chmod(0)
             self.command(". ./secret; printf '%s' \"$?\"", output=b"1",
@@ -2872,6 +2936,9 @@ if __name__ == "__main__":
         )
     print(f"slopsh-test{SUFFIX}: {'PASS' if result.wasSuccessful() else 'FAIL'} "
           f"({result.testsRun} tests); report: {report}")
+    # Checks that cannot hold for this user (e.g. mode-0 files as root) are named.
+    for test, reason in result.skipped:
+        print(f"slopsh-test{SUFFIX}: SKIP: {test}: {reason}")
     if not result.wasSuccessful():
         print(report.read_text(), end="")
         raise SystemExit(1)

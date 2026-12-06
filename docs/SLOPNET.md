@@ -166,14 +166,23 @@ root can put a file or a symlink at `/etc/resolv.conf`, and on some distribution
 root points it at a file that a resolver service writes under its own account
 (systemd-resolved's `stub-resolv.conf` is owned by `systemd-resolve`). A file the
 caller names (`lookup -c`, `check -c`, `resolv_path`) must also be owned by root or
-the calling user (D-084). A missing
-file means no nameservers. `nameserver ADDR` (the first 3 are used) and `options timeout:N` (1–30 s, default 5)
+the calling user (D-084). The system's file is trusted wherever root's symlinks
+lead; the directories on the way are not checked. Root must therefore never point
+`/etc/resolv.conf` or `/etc/hosts`, directly or through further symlinks, into a
+directory that ordinary users can write, such as `/tmp`: once the target is gone
+(a temp cleaner, a reboot), any user could create a mode 0644 file of their own
+under that name and so choose the nameservers of every process, root's included.
+systemd-resolved's `/run/systemd/resolve` (owned by `systemd-resolve`, mode 0755)
+is safe (D-086). A missing file means no nameservers. `nameserver ADDR` (the first 3 are used) and `options timeout:N` (1–30 s, default 5)
 and `attempts:N` (1–5, default 2) are read. `search`, `domain`, `sortlist` and other
 options are ignored. `slopnet up` and `slopnet dhcp` replace the file with their
 nameservers. They create `/etc/resolv.conf.slopnet` with mode 0644 whatever the
-umask, write it, `fsync` it and rename it into place, so a reader never sees a
-half-written file, the file is never writable by group or others, and a crash does
-not leave an empty one.
+umask, write it, `fsync` it, rename it into place and `fsync` `/etc`, so a reader
+never sees a half-written file, the file is never writable by group or others, a
+crash does not leave an empty one, and once the file is written without an error
+the rename is on disk too, so a crash right after does not bring back the old one
+(as far as the disk honours `fsync`). If only that last directory `fsync` fails,
+the error is reported although the new file is already in place (D-086).
 
 ### `/etc/hosts`
 
@@ -299,5 +308,40 @@ int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
 - `make run-test-slopnet` and `make run-test-slopnet-dhcp`: QEMU boots with a virtio
   card on QEMU user networking, configured statically or by DHCP. Lookups and TCP
   connections run as root and again as the test account `sloptest` (uid 1000), also
-  through a system `resolv.conf` that a third account owns. See
-  [TESTING.md](TESTING.md).
+  through a system `resolv.conf` that a third account owns, in a directory laid out
+  like systemd-resolved's (`/run/stub/resolve`). See [TESTING.md](TESTING.md).
+
+## Development boot
+
+`make run` (and `make run-slopsh`) builds `build/run-initramfs.cpio`, containing
+slopnet and the selected kernel's virtio PCI/network drivers (D-100). The `modules` oneshot
+loads them, then `network` runs `slopnet up`, before the interactive root shell.
+The configuration in `config/slop/run/etc/slop/slopnet/eth0.conf` sets IPv4
+10.0.2.15/24, gateway 10.0.2.2 and nameserver 10.0.2.3. QEMU supplies NAT and a DNS
+proxy with `-nic user,model=virtio-net-pci`. No inbound ports are forwarded.
+Network failure is reported by the units; the shell remains available for diagnosis.
+
+At the prompt, use `slopnet lookup www.kernel.org` and
+`slopnet ping -c 3 www.kernel.org`. Ping accepts hostnames or IP addresses, not URLs.
+`slopnet connect -W 5 www.kernel.org 443` tests the TCP connection only, without TLS.
+
+[QEMU's networking documentation](https://www.qemu.org/docs/master/system/devices/net.html)
+explains that internet ICMP echo needs permission to open ping sockets on the host.
+On Linux, `/proc/sys/net/ipv4/ping_group_range` must include one of the QEMU user's
+groups. A blocked ICMP path or a server refusing echo can prevent ping even when
+DNS and TCP work. Slopinux's build and runner never change the host's sysctls.
+
+The plain `slopsh-initramfs.cpio` remains kernel-independent for host image tests
+and reproducibility checks. The default development image, like the network test
+images, requires `/usr/lib/modules/RELEASE` (or `/lib/modules/RELEASE`) matching
+`KERNEL`, and Python 3.14 when those modules use zstd compression.
+
+The packager requests `virtio_pci` and `virtio_net` with their dependencies, skips
+drivers listed in `modules.builtin`, and permits an empty load order when both are
+built in. A content-based selection stamp refreshes the staged modules and images
+when `KERNEL` changes, including a switch to an older-dated image or a new symlink
+target. The stamp stays on the host and is never packaged. An unchanged selection
+does not rebuild the archive. The stamp also fingerprints selected module sources
+and modules.dep/modules.builtin, so in-place updates within the same release
+refresh the archive even when file timestamps are preserved. Missing drivers are
+build errors.

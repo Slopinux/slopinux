@@ -43,7 +43,7 @@ if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
-        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs slopnet-parser-test resolv-test \
+        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs slopnet-parser-test resolv-test \
         >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
@@ -54,7 +54,7 @@ if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
-        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs slopnet-parser-test resolv-test \
+        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs slopnet-parser-test resolv-test \
         >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
@@ -92,6 +92,9 @@ compare_pair "slopctl" "$B1/bin/slopctl" "$B2/bin/slopctl"
 compare_pair "sloplogd" "$B1/bin/sloplogd" "$B2/bin/sloplogd"
 compare_pair "sloplog" "$B1/bin/sloplog" "$B2/bin/sloplog"
 compare_pair "journal-test" "$B1/bin/journal-test" "$B2/bin/journal-test"
+compare_pair "ratelimit-test" "$B1/bin/ratelimit-test" "$B2/bin/ratelimit-test"
+compare_pair "ratelimit-test-ubsan" \
+    "$B1/bin/ratelimit-test-ubsan" "$B2/bin/ratelimit-test-ubsan"
 compare_pair "journal-fuzz" "$B1/bin/journal-fuzz" "$B2/bin/journal-fuzz"
 compare_pair "journal-fuzz-debug" \
     "$B1/bin/journal-fuzz-debug" "$B2/bin/journal-fuzz-debug"
@@ -107,6 +110,7 @@ compare_pair "slopsh-ubsan" "$B1/bin/slopsh-ubsan" "$B2/bin/slopsh-ubsan"
 compare_pair "stage6-disk-test" "$B1/bin/stage6-disk-test" "$B2/bin/stage6-disk-test"
 compare_pair "stage6 disk image" "$B1/stage6-disk.img" "$B2/stage6-disk.img"
 compare_pair "stage6-journal-record" "$B1/bin/stage6-journal-record" "$B2/bin/stage6-journal-record"
+compare_pair "stage6-crash-writer" "$B1/bin/stage6-crash-writer" "$B2/bin/stage6-crash-writer"
 compare_pair "stage6 root image" "$B1/stage6-root.img" "$B2/stage6-root.img"
 compare_pair "slopcrypto-test" "$B1/bin/slopcrypto-test" "$B2/bin/slopcrypto-test"
 compare_pair "slopcrypto-test-ubsan" "$B1/bin/slopcrypto-test-ubsan" "$B2/bin/slopcrypto-test-ubsan"
@@ -150,6 +154,13 @@ compare_pair "login initramfs" \
 compare_pair "rust-test" "$B1/bin/rust-test" "$B2/bin/rust-test"
 compare_pair "spam-unit" "$B1/bin/spam-unit" "$B2/bin/spam-unit"
 compare_pair "spam-fuzz" "$B1/bin/spam-fuzz" "$B2/bin/spam-fuzz"
+compare_pair "spam-codec" "$B1/bin/spam-codec" "$B2/bin/spam-codec"
+compare_pair "spam-package" "$B1/bin/spam-package" "$B2/bin/spam-package"
+compare_pair "spam" "$B1/bin/spam" "$B2/bin/spam"
+compare_pair "spam-fault" "$B1/bin/spam-fault" "$B2/bin/spam-fault"
+compare_pair "spam-core-fixture" "$B1/bin/spam-core-fixture" "$B2/bin/spam-core-fixture"
+compare_pair "spam-core-selftest" "$B1/bin/spam-core-selftest" "$B2/bin/spam-core-selftest"
+compare_pair "spam-core initramfs" "$B1/spam-core-initramfs.cpio" "$B2/spam-core-initramfs.cpio"
 compare_pair "spam-unit initramfs" \
     "$B1/spam-unit-initramfs.cpio" "$B2/spam-unit-initramfs.cpio"
 compare_pair "rust-test initramfs" \
@@ -165,7 +176,7 @@ fi
     echo "test: build reproducibility"
     echo "when: $stamp"
     echo "builds: $B1, $B2"
-    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images, rust-test (Stage 8 #1), spam-unit and spam-fuzz (Stage 8 #3) and all twelve initramfs archives are byte-identical"
+    echo "checks: slophello, libc-test, libc-test-debug, libc-test-ubsan, libc-test-ubsan-debug, malloc-debug, malloc-debug-ubsan, ubsan-trap, slopinit, slopctl, sloplogd, sloplog, journal-test, ratelimit-test (default/UBSan), journal-fuzz (default/debug/UBSan), the slopinit test binaries, slopbox, slopsh, slopcrypto-test, slopcrypto-test-ubsan, slopuser, slopuser-test, getty, login, passwd, passwd-test, slopuser-auth-test, slopinit/slopctl/sloplogd/slopbox/slopuser/login/passwd and the slopuser/passwd test builds with UBSan traps, stage6-disk-test, stage6-journal-record, stage6-crash-writer, slopnet, slopnet-parser-test, resolv-test, the Stage 6 disk and root images (the root image with its ext4 journal), rust-test (Stage 8 #1), spam-unit, spam-fuzz, spam-codec and spam-package (Stage 8 #3/#4), the spam CLI/core test programs and all thirteen initramfs archives are byte-identical"
     echo "result: $result"
     if [ -s "$NOTES" ]; then
         sed 's/^/failure: /' "$NOTES"

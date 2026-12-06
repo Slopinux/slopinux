@@ -44,8 +44,22 @@ pub enum VersionError {
     EmptySegment,
     /// Starts like SemVer (`N.N.N-` or `N.N.N+`) but is not valid SemVer: rejected
     /// rather than read as a generic version, where `1.0.0-rc_1` would sort after
-    /// `1.0.0` (review of #77).
-    BadSemver,
+    /// `1.0.0` (review of #77). The fault is the leftmost cause (#80).
+    BadSemver(SemverFault),
+}
+
+/// Why text that starts like SemVer is not valid SemVer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SemverFault {
+    /// A leading zero in MAJOR, MINOR or PATCH (`2024.01.15-1`, `1.02.3-rc`).
+    CoreLeadingZero,
+    /// A leading zero in a numeric pre-release identifier (`1.0.0-01`).
+    PreLeadingZero,
+    /// A number in the version or a numeric pre-release identifier beyond 64 bits.
+    TooLarge,
+    /// A pre-release or build identifier with a character other than a letter, digit
+    /// or `-` (`1.0.0-rc_1`, `1.0.0+b~1`).
+    BadIdentifier,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,10 +86,25 @@ impl fmt::Display for VersionError {
             }
             VersionError::BadStart => f.write_str("a version starts with a letter or digit"),
             VersionError::EmptySegment => f.write_str("empty part in a version"),
-            VersionError::BadSemver => f.write_str(
-                "looks like a semantic version but is not one (check the pre-release and build parts)",
-            ),
+            VersionError::BadSemver(fault) => write!(f, "{}", fault),
         }
+    }
+}
+
+impl fmt::Display for SemverFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            SemverFault::CoreLeadingZero => {
+                "leading zero in a semantic version number (for 2024.01.15-1 write 2024.1.15-1, or use a fourth part: 2024.01.15.1)"
+            }
+            SemverFault::PreLeadingZero => {
+                "leading zero in a numeric pre-release identifier (1.0.0-1, not 1.0.0-01)"
+            }
+            SemverFault::TooLarge => "number in a semantic version does not fit in 64 bits",
+            SemverFault::BadIdentifier => {
+                "looks like a semantic version but is not one (pre-release and build identifiers are letters, digits and '-')"
+            }
+        })
     }
 }
 
@@ -309,6 +338,40 @@ fn looks_like_semver(text: &str) -> bool {
     core.len() == 3 && core.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Why `text`, for which `looks_like_semver` holds and `parse_semver` failed, is not
+/// SemVer: the first fault from the left. Checks the same rules as `parse_semver`.
+fn semver_fault(text: &str) -> SemverFault {
+    let number = |part: &str, leading_zero: SemverFault| {
+        if part.len() > 1 && part.starts_with('0') {
+            Some(leading_zero)
+        } else if part.parse::<u64>().is_err() {
+            Some(SemverFault::TooLarge)
+        } else {
+            None
+        }
+    };
+    let identifiers = |part: Option<&str>, numeric_rules: bool| {
+        part?.split('.').find_map(|ident| {
+            if !ident.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                Some(SemverFault::BadIdentifier)
+            } else if numeric_rules && ident.bytes().all(|b| b.is_ascii_digit()) {
+                number(ident, SemverFault::PreLeadingZero)
+            } else {
+                None
+            }
+        })
+    };
+    let (rest, build) = text.split_once('+').map_or((text, None), |(r, b)| (r, Some(b)));
+    let (core, pre) = rest.split_once('-').map_or((rest, None), |(c, p)| (c, Some(p)));
+    core.split('.')
+        .find_map(|part| number(part, SemverFault::CoreLeadingZero))
+        .or_else(|| identifiers(pre, true))
+        .or_else(|| identifiers(build, false))
+        // Not reached: every way `parse_semver` fails on such text is one of the above
+        // (empty identifiers are rejected earlier by `check_text`).
+        .unwrap_or(SemverFault::BadIdentifier)
+}
+
 /// SemVer precedence of `a` against the first `b.parts` numbers of `b`; pre-releases
 /// count only when `b` is complete.
 fn semver_cmp(a: &Semver, b: &Semver) -> Ordering {
@@ -344,7 +407,7 @@ impl Version {
         check_text(text)?;
         let semver = parse_semver(text, false);
         if semver.is_none() && looks_like_semver(text) {
-            return Err(VersionError::BadSemver);
+            return Err(VersionError::BadSemver(semver_fault(text)));
         }
         let segments = match &semver {
             Some(s) => semver_segments(s),
@@ -596,7 +659,7 @@ fn parse_comparator(text: &str) -> Result<Comparator, ReqError> {
     check_text(rest).map_err(ReqError::BadVersion)?;
     let semver = parse_semver(rest, true);
     if semver.is_none() && looks_like_semver(rest) {
-        return Err(ReqError::BadVersion(VersionError::BadSemver));
+        return Err(ReqError::BadVersion(VersionError::BadSemver(semver_fault(rest))));
     }
     let bound = match semver {
         Some(semver) => Bound::Semver(semver),

@@ -10,6 +10,8 @@ enum line_result {
 };
 
 enum { SH_HISTORY_MAX = 100 };
+/* A single visible editing row, with its final column left unused. */
+enum { SH_EDIT_MIN_WIDTH = 11, SH_EDIT_MAX_COLUMNS = 240 };
 
 enum sh_edit_style {
     SH_STYLE_PLAIN, SH_STYLE_QUOTE, SH_STYLE_OPERATOR, SH_STYLE_DIM

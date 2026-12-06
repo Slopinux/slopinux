@@ -456,8 +456,108 @@ static void test_module(void)
     expect(unlink(path) == 0, "remove the non-module file");
 }
 
+
+static void test_fdopendir(void)
+{
+    int fd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR *dir;
+    struct dirent *entry;
+    int found = 0;
+    expect(fd >= 0, "fdopendir opens a readable directory fd");
+    if (fd < 0)
+        return;
+    dir = fdopendir(fd);
+    expect(dir != NULL, "fdopendir adopts a directory fd");
+    if (dir != NULL) {
+        errno = 0;
+        while ((entry = readdir(dir)) != NULL) {
+            if (strcmp(entry->d_name, ".") == 0)
+                found = 1;
+        }
+        expect(errno == 0 && found, "fdopendir lists to clean EOF");
+        expect(closedir(dir) == 0, "fdopendir stream closes");
+        errno = 0;
+        expect(fcntl(fd, F_GETFD) == -1 && errno == EBADF,
+               "closedir closes the adopted fd");
+    } else {
+        (void)close(fd);
+    }
+    errno = 0;
+    expect(fdopendir(-1) == NULL && errno == EBADF, "fdopendir bad fd");
+    fd = open(FS_FILE, O_CREAT | O_EXCL | O_RDWR, 0600);
+    expect(fd >= 0, "fdopendir create non-directory fixture");
+    if (fd >= 0) {
+        errno = 0;
+        expect(fdopendir(fd) == NULL && errno == ENOTDIR, "fdopendir rejects non-directory");
+        expect(fcntl(fd, F_GETFD) >= 0, "failed fdopendir retains caller ownership");
+        expect(close(fd) == 0, "close failed fdopendir fixture");
+        expect(unlink(FS_FILE) == 0, "remove fdopendir fixture");
+    }
+}
+
+static void test_at_calls(void)
+{
+    int dir, fd;
+    struct stat st;
+    char buf[8] = {0};
+    expect(mkdirat(AT_FDCWD, "slop-at", 0700) == 0, "mkdirat AT_FDCWD");
+    dir = open("slop-at", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    expect(dir >= 0, "at calls open directory");
+    if (dir < 0)
+        return;
+    expect(mkdirat(dir, "sub", 0700) == 0, "mkdirat relative to fd");
+    fd = openat(dir, "file", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    expect(fd >= 0, "openat creates relative file");
+    if (fd >= 0) {
+        expect(write(fd, "data", 4) == 4, "openat file is writable");
+        expect(close(fd) == 0, "close openat file");
+    }
+    expect(symlinkat("file", dir, "link") == 0, "symlinkat relative to fd");
+    expect(readlinkat(dir, "link", buf, sizeof buf) == 4 && memcmp(buf, "file", 4) == 0,
+           "readlinkat returns target bytes");
+    expect(fstatat(dir, "link", &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode),
+           "fstatat does not follow final link");
+    expect(fstatat(dir, "link", &st, 0) == 0 && S_ISREG(st.st_mode) && st.st_size == 4,
+           "fstatat follows link when requested");
+    errno = 0;
+    fd = openat(dir, "link", O_RDONLY | O_NOFOLLOW);
+    expect(fd == -1 && errno == ELOOP, "openat O_NOFOLLOW refuses symlink");
+    if (fd >= 0)
+        (void)close(fd);
+    fd = openat(dir, "file", O_RDONLY);
+    expect(fd >= 0, "openat without O_CREAT needs no mode");
+    if (fd >= 0)
+        expect(close(fd) == 0, "close non-creating openat");
+    expect(renameat(dir, "file", dir, "renamed") == 0, "renameat relative to fd");
+    expect(unlinkat(dir, "renamed", 0) == 0, "unlinkat removes file");
+    expect(unlinkat(dir, "link", 0) == 0, "unlinkat removes link");
+    expect(unlinkat(dir, "sub", AT_REMOVEDIR) == 0, "unlinkat removes directory");
+    expect(close(dir) == 0, "close at directory");
+    expect(unlinkat(AT_FDCWD, "slop-at", AT_REMOVEDIR) == 0, "unlinkat AT_FDCWD");
+    errno = 0;
+    fd = openat(-1, "missing", O_RDONLY);
+    expect(fd == -1 && errno == EBADF, "openat bad directory fd");
+    if (fd >= 0)
+        (void)close(fd);
+    errno = 0;
+    expect(mkdirat(-1, "missing", 0700) == -1 && errno == EBADF, "mkdirat bad fd");
+    errno = 0;
+    expect(fstatat(-1, "missing", &st, 0) == -1 && errno == EBADF, "fstatat bad fd");
+    errno = 0;
+    expect(renameat(-1, "a", -1, "b") == -1 && errno == EBADF, "renameat bad fd");
+    errno = 0;
+    expect(unlinkat(-1, "missing", 0) == -1 && errno == EBADF, "unlinkat bad fd");
+    errno = 0;
+    expect(symlinkat("a", -1, "b") == -1 && errno == EBADF, "symlinkat bad fd");
+    errno = 0;
+    expect(readlinkat(-1, "missing", buf, sizeof buf) == -1 && errno == EBADF,
+           "readlinkat bad fd");
+}
+
 void test_filesystem(void)
 {
+    test_at_calls();
+    test_fdopendir();
     test_access();
     test_mkdir_chdir();
     test_getcwd();

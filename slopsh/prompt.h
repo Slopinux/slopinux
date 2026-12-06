@@ -4,7 +4,7 @@
 #include <stddef.h>
 
 /*
- * Interactive prompt configuration (Stage 5 #9 follow-up, D-086).
+ * Interactive prompt configuration (Stage 5 #9 follow-up, D-101).
  *
  * The prompt is data, not a script: `.slopsh.conf` templates contain tokens that
  * the shell expands without running commands. This keeps startup fast and gives

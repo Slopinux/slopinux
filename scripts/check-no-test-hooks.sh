@@ -1,0 +1,35 @@
+#!/bin/sh
+# Fail if an account tool that goes into an image contains a test-only hook (D-083).
+#
+# The test builds of slopuser and passwd (-DSLOPUSER_TEST, -DSLOPPASSWD_TEST) read
+# fault-injection variables (SLOPUSER_TEST_KILL_AT, _TERM_AT, _LOCK_WAIT, _FAIL_WRITE,
+# _FAIL_SYNC) and passwd-test accepts --euid and --fail-drop to simulate identities and
+# failed privilege drops. None of that may reach an installed binary. The Makefile runs
+# this on slopuser, passwd and login (and their UBSan builds) as part of their audit
+# step, so a build that would ship a hook fails; the auth suite runs it on the test
+# builds and requires it to fail there.
+#
+# usage: check-no-test-hooks.sh BINARY...   exit 0 clean, 1 hook found, 2 usage/IO error
+set -u
+
+if [ "$#" -eq 0 ]; then
+    echo "usage: check-no-test-hooks.sh BINARY..." >&2
+    exit 2
+fi
+status=0
+for binary in "$@"; do
+    if [ ! -f "$binary" ] || [ ! -r "$binary" ]; then
+        echo "check-no-test-hooks: $binary: not a readable file" >&2
+        status=2
+        continue
+    fi
+    found=$(LC_ALL=C grep -a -o -e 'SLOPUSER_TEST_[A-Z_]*' -e '--euid' -e '--fail-drop' \
+        "$binary" | LC_ALL=C sort -u | tr '\n' ' ')
+    if [ -n "$found" ]; then
+        echo "check-no-test-hooks: $binary contains test-only hooks: $found" >&2
+        [ "$status" -eq 0 ] && status=1
+    else
+        echo "check-no-test-hooks: $binary: no test-only hooks"
+    fi
+done
+exit "$status"

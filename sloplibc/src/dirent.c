@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "slop_syscall.h"
@@ -96,4 +97,35 @@ int closedir(DIR *dir)
         return -1;
     }
     return 0;
+}
+
+/* fdopendir takes ownership only on success (POSIX). */
+DIR *fdopendir(int fd)
+{
+    struct stat st;
+    DIR *dir;
+    int flags;
+
+    if (fstat(fd, &st) != 0)
+        return NULL;
+    if (!S_ISDIR(st.st_mode)) {
+        errno = ENOTDIR;
+        return NULL;
+    }
+    flags = fcntl(fd, F_GETFL);
+    if (flags < 0)
+        return NULL;
+    if ((flags & O_ACCMODE) == O_WRONLY) {
+        errno = EBADF;
+        return NULL;
+    }
+    dir = malloc(sizeof *dir);
+    if (dir == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    dir->fd = fd;
+    dir->pos = 0;
+    dir->len = 0;
+    return dir;
 }

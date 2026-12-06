@@ -2,6 +2,7 @@
 """Drive the Stage 5 acceptance session on `make run`'s QEMU serial console."""
 
 import os
+import re
 import select
 import signal
 import subprocess
@@ -15,15 +16,23 @@ BUILD = Path(os.environ.get("BUILD", ROOT / "build"))
 if not BUILD.is_absolute():
     BUILD = ROOT / BUILD
 KERNEL = os.environ.get("KERNEL", "")
-INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "slopsh-initramfs.cpio"))
-TIMEOUT = float(os.environ.get("TIMEOUT", "120"))
+INITRAMFS = Path(os.environ.get("INITRAMFS", BUILD / "run-initramfs.cpio"))
+# The whole boot's deadline; an empty value means the default (D-081).
+TIMEOUT = float(os.environ.get("TIMEOUT") or "120")
 PROMPT = b"slopsh$ "
 STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}"
-REPORT = BUILD / "reports" / f"slopsh-console-{STAMP}.txt"
-LOG = BUILD / "logs" / f"slopsh-console-{STAMP}.log"
+# Where the report and log go; the console-image regression test points it elsewhere.
+OUT = Path(os.environ.get("CONSOLE_TEST_OUT") or BUILD)
+REPORT = OUT / "reports" / f"slopsh-console-{STAMP}.txt"
+LOG = OUT / "logs" / f"slopsh-console-{STAMP}.log"
 
 checks = 0
 failures = 0
+console_output = b""
+# Seconds from starting make run until QEMU has ended (bounded by TIMEOUT, D-081).
+run_seconds = None
+# The initramfs QEMU was started with, from run-qemu.sh's "run: booting" line.
+booted = None
 
 
 def check(name, condition):
@@ -83,6 +92,7 @@ def run(make):
     if not INITRAMFS.is_file():
         check(f"initramfs not found: {INITRAMFS}", False)
         return 1
+    started = time.monotonic()
     try:
         process = subprocess.Popen(
             [make, "--no-print-directory", "run"], cwd=ROOT, start_new_session=True,
@@ -92,10 +102,36 @@ def run(make):
         return 1
     console = Console(process, time.monotonic() + TIMEOUT)
     try:
+        # The image under test is the one QEMU gets, not the one requested (#101 review).
+        global booted
+        console.wait_for(b"(Ctrl-A X quits QEMU)", 60)
+        booted = booted_image(console.output)
+        check(f"make run boots the requested image {INITRAMFS} (got {booted})",
+              same_file(booted, INITRAMFS))
         prompt = console.wait_for(PROMPT, 60)
         check("make run reaches the interactive prompt", prompt)
         if not prompt:
             return 1
+
+        # Test the development image's real boot configuration at the prompt.
+        # The fake-QEMU image check deliberately supplies the offline shell archive.
+        commands = [
+            ("network is configured at the prompt", "slopnet check"),
+            ("the gateway replies", "slopnet ping -c 1 -W 2 10.0.2.2"),
+        ]
+        if os.environ.get("RUN_INTERNET_TEST") == "1":
+            commands += [
+                ("kernel.org resolves through QEMU DNS", "slopnet lookup -4 www.kernel.org"),
+                ("kernel.org replies to ping", "slopnet ping -c 3 -W 2 www.kernel.org"),
+                ("kernel.org accepts TCP on port 443", "slopnet connect -W 5 www.kernel.org 443"),
+            ]
+        for name, command in commands:
+            # Split the success marker in the input, so terminal echo cannot pass it.
+            before = console.seen
+            console.type((command + " && printf 'net-%s\\n' ok\n").encode())
+            returned = console.wait_for(PROMPT)
+            check(name, returned and b"net-ok\r\n" in
+                  console.output[before:console.seen])
 
         # The output differs from the echoed input, so a match proves the shell ran it.
         console.type(b'X=con; slopbox echo "${X}sole-ok"\n')
@@ -235,9 +271,33 @@ def run(make):
             process.stdin.close()
         except BrokenPipeError:
             pass
+        global console_output, run_seconds
+        run_seconds = time.monotonic() - started
         LOG.parent.mkdir(parents=True, exist_ok=True)
         LOG.write_bytes(console.output)
+        console_output = console.output
     return 0 if failures == 0 else 1
+
+
+def booted_image(output):
+    """The initramfs run-qemu.sh passed to QEMU, from its "run: booting" line, or None."""
+    match = re.search(rb"run: booting \S+ with (\S+) \(Ctrl-A X", output)
+    return match.group(1).decode("utf-8", "replace") if match else None
+
+
+def same_file(a, b):
+    return a is not None and os.path.realpath(a) == os.path.realpath(b)
+
+
+def accelerator(output):
+    """The accelerator line run-qemu.sh printed before starting QEMU."""
+    marker = b"run: accelerator: "
+    index = output.find(marker)
+    if index < 0:
+        return "unknown (no accelerator line from run-qemu.sh)"
+    end = output.find(b"\n", index)
+    line = output[index + len(marker):end if end >= 0 else len(output)]
+    return line.decode("ascii", "replace").strip()
 
 
 def main():
@@ -248,14 +308,25 @@ def main():
             stderr=subprocess.DEVNULL, text=True, timeout=5).strip()
     except (OSError, subprocess.SubprocessError):
         kernel_version = "unknown"
+    accel = accelerator(console_output).split()[0]
+    lines = []
+    if run_seconds is not None:
+        lines.append(f"qemu-timing: accel={accel} duration={run_seconds:.2f}s "
+                     f"deadline={TIMEOUT:g}s QEMU boot (slopsh console), whole run")
+    for line in lines:
+        print(line)
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(
         "test: interactive Slopsh on the QEMU console (make run)\n"
         f"when: {STAMP}\n"
         f"kernel: {KERNEL}\n"
         f"kernel version: {kernel_version}\n"
-        f"initramfs: {INITRAMFS}\n"
-        "checks: prompt, typed and multiline commands, history recall, redirected pipeline, "
+        f"initramfs requested: {INITRAMFS}\n"
+        f"initramfs booted: {booted or 'unknown (no run: booting line)'}\n"
+        f"accelerator: {accelerator(console_output)}\n"
+        f"timeout: {TIMEOUT:g}s\n"
+        + "".join(line + "\n" for line in lines) +
+        "checks: boot network configuration, gateway ping, optional kernel.org DNS/ping/TCP, prompt, typed and multiline commands, history recall, redirected pipeline, "
         "glob, function with here-document, Ctrl-C at the prompt and on a foreground job, "
         "INT trap, background job stopped by terminal input and fg, "
         "Ctrl-Z and fg, slopctl status, slopctl poweroff\n"

@@ -13,14 +13,15 @@ Every tool or component Slopinux uses, at build, test or run time.
 | CPU threads | 12 |
 | RAM | 15 GiB |
 | Free disk (repo filesystem) | 342 GiB |
+| Test user | `make check` runs as a non-root user that has at least one supplementary group (`passwd-test`'s ownership check, D-083; `make check-env` enforces it). Root needs none (CI's root job, D-087), but `make check` as root is only for a throw-away container, never a developer host (AGENTS.md §7) |
 
 ## Runtime (inside a Slopinux image)
 
 | Name | Version | Purpose | Permitted | Verified |
 |---|---|---|---|---|
 | Linux kernel | the host's Arch `linux-zen` via `/boot/vmlinuz-linux-zen` (7.3.6-zen1-2-zen on 2026-12-03); each QEMU report records the booted version | The kernel | yes — the only pre-existing runtime component | yes, booted in QEMU 2026-12-03 (D-010) |
-| Linux kernel modules `virtio_net`, `failover`, `net_failover` | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | Network card driver in the Stage 9 network test images only | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
-| Rust `core` / `alloc` / `compiler_builtins` | the pinned toolchain's prebuilt rlibs (1.96.0) | Language runtime for Rust components only (D-003, D-065) | yes, Rust components only | yes 2026-12-05 (`check-env`, ELF audit of `rust-test`) |
+| Linux kernel drivers `virtio_pci`, `virtio_net` and their module dependencies | copied from `/usr/lib/modules/RELEASE` of the booting kernel (D-071) | Network card driver in the network test and development images (D-098) | yes — part of the Linux kernel | yes, loaded in QEMU 2026-12-05 (7.3.6-zen1-2-zen) |
+| Rust `core` / `alloc` / `compiler_builtins` | the selected toolchain's prebuilt rlibs (Rust >= 1.96.0, D-099) | Language runtime for Rust components only (D-003, D-065) | yes, Rust components only | yes 2026-12-05 (`check-env`, ELF audit of `rust-test`) |
 
 Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 
@@ -36,7 +37,8 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | git | 2.56.1 | Version control | yes | yes 2026-12-01 |
 | GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
 | GNU awk (`awk`) | 5.4.1 | QEMU serial-line checks and disk-test reports | yes | yes 2026-12-04 |
-| `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
+| `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080) | yes, from Stage 6 | yes 2026-12-05 |
+| `debugfs` (e2fsprogs) | 1.47.4 | Reads `/etc/shadow`'s mode and owner back from each built tree-mode disk image; the build fails unless it is root:root with no group or other access (D-076) | yes | yes 2026-12-06 |
 | `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |
@@ -44,8 +46,8 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GNU sed | 4.10 | Test logs | yes | yes 2026-12-01 |
 | GNU awk (`gawk`) | 5.4.1 | `passwd-test` shadow fixtures | yes | yes 2026-12-05 |
 | `cpio` | 2.15 | `analyze-test` scratch-tree copy; initramfs images now use `scripts/mkcpio.py` (D-020) | yes | yes 2026-12-01 |
-| qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests | yes, from Stage 1 | yes 2026-12-01 |
-| rustc and Clippy (rustup) | **pinned 1.96.0** (`~/.cargo/bin`, rustup `stable` on 2026-12-05; install elsewhere with `rustup toolchain install 1.96.0 --component clippy`). The Arch `/usr/bin/rustc` (1.100.1) is not used; Cargo is not used (D-065) | Rust components: SPAM, from Stage 8 #1 | yes from Stage 8 #1 | yes 2026-12-05 (`rustc --version`) |
+| qemu-system-x86_64 | 11.1.4 | Kernel/initramfs boot tests; `-accel kvm` where KVM starts, `-accel tcg` otherwise (`scripts/qemu-accel.sh`, D-081) | yes, from Stage 1 | yes 2026-12-01; with KVM 2026-12-06 in CI (runs 47644461746, 47646208347) |
+| rustc and Clippy (rustup) | **stable 1.96.0 or newer**, with Clippy matching the selected compiler (D-099). Defaults use `~/.cargo/bin`; override `RUSTC`/`CLIPPY` to select another toolchain. CI installs the minimum 1.96.0. Cargo is not used (D-065) | Rust components: SPAM, from Stage 8 #1 | yes from Stage 8 #1 | yes 2026-12-05 (1.96.0); 2026-12-06 (1.99.1, D-099) |
 
 Clang 23.1.5 is also installed but is not used; the project builds with GCC (D-009).
 
@@ -65,11 +67,16 @@ not on `main`.
 
 | Name | Version | Purpose | Verified |
 |---|---|---|---|
-| GitHub-hosted runner | `ubuntu-24.04`, x86_64 | Runs the CI container; `/dev/kvm` is passed in | yes 2026-12-05 (run 47577471456, `/dev/kvm` present) |
+| GitHub-hosted runner | `ubuntu-24.04`, x86_64 | Runs the CI container; `/dev/kvm` is passed in, and `make run-tests` requires QEMU to use it (`QEMU_ACCEL=kvm`, D-081) | yes 2026-12-05 (run 47577471456, `/dev/kvm` present) |
 | `archlinux` container image | `base-20261129.0.632636` (Docker Hub) | Base of the CI build host | yes 2026-12-05 |
 | Arch Linux Archive | snapshot 2026/12/05 | The only package source in CI: the versions in the build-host table above, plus `linux-zen` 7.3.6-zen1-2 and `rustup` 1.29.3 | yes 2026-12-05 (snapshot databases, and `pacman -Q` in run 47577471456) |
 | rustup toolchain | 1.96.0, profile `minimal`, `clippy` | Rust in CI (D-065) | yes 2026-12-05 (`check-env` in run 47577471456) |
 | `actions/checkout`, `actions/cache`, `actions/upload-artifact` | v7, v6, v7 | Checkout, package and toolchain cache, report upload | yes 2026-12-05 |
+
+CI builds/tests a copy of the repository under `/home/slop/slopinux` (D-088),
+using the existing `cp`/`chown` tools. The shared `/__w` ancestors belong to uid
+1001 while `slop` is uid 1000; their numeric ownership is logged before copying.
+Reports/logs are uploaded from the copied checkout's `build/` directory.
 
 ## Test time
 
@@ -77,9 +84,11 @@ not on `main`.
 |---|---|---|---|---|
 | qemu-system-x86_64 | 11.1.4 | Boot tests from Stage 1 | yes, from Stage 1 | yes 2026-12-01 |
 | `cpio` | 2.15 | Copying the source tree for the `analyze-test` case (images use `scripts/mkcpio.py`) | yes | yes 2026-12-01 |
-| Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network images | yes 2026-12-05 |
-| kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of the network card modules (D-071) | for `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
-| QEMU user networking (slirp) and `virtio-net-pci` | built into qemu-system-x86_64 | Network for the QEMU network tests: guest 10.0.2.15, gateway 10.0.2.2 (the host's 127.0.0.1), DNS 10.0.2.3, built-in DHCP server; no internet needed | for the network tests | yes 2026-12-05 (QEMU 11.1.4) |
+| Python `fcntl`, `resource`, `signal` | standard library, Python 3.14 | SPAM CLI lock and real-write-error tests; test-only process limits/signals | from Stage 8 #5 | yes 2026-12-06 |
+| Python `zlib`, `gzip`, `hashlib`, `json` | standard library (zlib runtime 1.4) | Independent SPAM gzip/DEFLATE, container layout and checksum cross-checks; hashlib/json also fingerprint network module build inputs (D-100); never linked into an image | yes from Stage 8 #4 | yes 2026-12-06 |
+| Python `compression.zstd` | standard library, Python 3.14 | `scripts/kernel-module.py` decompresses `.ko.zst` kernel modules (xz and gzip use `lzma`/`gzip`) | for the network and development images | yes 2026-12-05 |
+| kernel module tree `/usr/lib/modules/RELEASE` | must match `KERNEL` | Source of driver modules and modules.dep/modules.builtin metadata (D-071, D-100) | for `make run` and `make run-test-slopnet[-dhcp]` | yes 2026-12-05 |
+| QEMU user networking (slirp) and `virtio-net-pci` | built into qemu-system-x86_64 | Network for `make run` and the QEMU network tests: guest 10.0.2.15, gateway 10.0.2.2 (the host's 127.0.0.1), DNS 10.0.2.3, built-in DHCP server; deterministic tests need no internet | for `make run` and the network tests | yes 2026-12-05 (QEMU 11.1.4) |
 | static host C runtime | `crt1.o`, `libgcc.a`, `libc.a` via `$(CC) -static -print-file-name=…` | Builds the known-bad static binary for the audit self-test | yes | yes 2026-12-01 |
 | host `/bin/sh` | POSIX shell interface | Build/test scripts; also Slopsh's Phase 1 compatibility reference on the host | yes | yes 2026-12-03 |
 | host devpts and procfs | Linux provided | Slopsh PTY and `/proc/self/fd` inheritance tests; `/proc/PID/smaps_rollup` for the optional RSS benchmark | yes for Slopsh tests | yes 2026-12-03 |
@@ -88,6 +97,7 @@ not on `main`.
 
 | Name | Version | Purpose | Verified |
 |---|---|---|---|
+| rustfmt | 1.9.0-stable (pinned rustc 1.96.0 toolchain) | Formatting Rust sources; not required by the build | yes 2026-12-06 |
 | gdb | 18.1 | Debugging, including QEMU `-s` | yes 2026-12-01 |
 | host glibc `libm.so.6` (through Python `ctypes`) | glibc 2.44 | Independent cross-check when regenerating the maths tables by hand (D-015, D-016, D-018); never linked into Slopinux, not used by `make` | yes 2026-12-03 |
 | GCC `-fanalyzer` | 16.2.1 | Static analysis from Stage 2 | yes (part of GCC) |
@@ -97,3 +107,15 @@ not on `main`.
 | cppcheck | — | Static analysis from Stage 2 | **not installed** |
 
 Missing optional tools do not block the build; `make check-env` reports them.
+
+### PR demonstration recording (optional, 2026-12-06)
+
+The GIF presentation in PR #113 renders a fresh QEMU serial recording at its
+original speed. Presentation media are not included in the proposed source tree.
+These host tools produced the presentation and are never included in the guest:
+
+| Tool | Version | Purpose | Verified |
+|---|---|---|---|
+| FFmpeg / ffprobe | 9.1 | Encode the animated GIF from recorded frames and inspect the media | yes 2026-12-06 |
+| Python Pillow | 13.0.0 | Render the recorded terminal text and presentation captions | yes 2026-12-06 |
+| Noto Sans Mono / fontconfig | installed host font | Monospace presentation text; locate the font | yes 2026-12-06 (rendered and visually inspected) |

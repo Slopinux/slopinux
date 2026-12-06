@@ -162,8 +162,13 @@ prompt SGR sequence. The editor's own highlighting is separate. `{user}`,
 a dynamic user name or directory are shown as `?` and never reach the terminal.
 
 A prompt is at most 200 screen cells and the right prompt at most 120; the
-longest configurable value is 2,048 and 1,024 bytes. If a configured prompt does
-not fit, the editor falls back to the plain line reader, as before. The prompt
+longest configurable values are 2,048 and 1,024 bytes respectively. The left
+prompt is further shortened to fit the terminal width, reserving 11 editing
+cells and leaving the last column unused to avoid wrapping. Long directory
+paths keep their tail within that budget; literal text is cut at a whole glyph.
+The editor uses at most 240 columns. If even the minimum editing row cannot
+fit (or the terminal shrinks between prompt building and editor entry), it
+uses the plain line reader instead of issuing cursor moves outside the row. The prompt
 is rebuilt once per command into fixed buffers, without starting a process or
 allocating memory; the user name is resolved once at startup, the directory once
 per prompt, and `clock_gettime` is called twice around an executed command. The
@@ -866,7 +871,7 @@ Each is checked by `test_documented_deviations` unless another test is named.
   variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`; the invocation options
   `-i` and `-s`. Each gives a syntax error or "not found" (127) rather than doing
   something else. `PS1`/`PS2` stay unsupported; the prompt is configured in
-  `~/.slopsh.conf` instead (D-086).
+  `~/.slopsh.conf` instead (D-101).
 - **A usage error in a special builtin other than `exit`** (for example
   `export bad-name=1`), or a failure such as `unset` of a readonly variable,
   `shift` past `$#` or a `.` file that is not found,
@@ -1327,7 +1332,7 @@ The 2026-12-04 host benchmark (warm median of 60): 166,432-byte ELF, 0.231 ms
 startup, 0.472 ms for one Slopbox command, 2.507 ms for the 1,000-line script,
 12.658 ms for the 4.25 MB `cat | wc` pipeline, and 200 KiB RSS.
 
-### Prompt configuration (2026-12-06, D-086)
+### Prompt configuration (2026-12-06, D-101)
 
 The prompt is configured in `~/.slopsh.conf` as described in
 [editor and prompt configuration](#editor-and-prompt-configuration). The

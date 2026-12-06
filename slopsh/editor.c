@@ -18,7 +18,8 @@ struct search {
 };
 
 /* The longest prompt the editor draws; longer ones use the plain line reader. */
-enum { PROMPT_MAX = 200, MIN_WIDTH = 11, MAX_COLUMNS = 240 };
+enum { PROMPT_MAX = SH_PROMPT_LEFT_CELLS_MAX,
+       MIN_WIDTH = SH_EDIT_MIN_WIDTH, MAX_COLUMNS = SH_EDIT_MAX_COLUMNS };
 /* At most MAX_COLUMNS - 1 cells, each rendered as at most 3 bytes (a UTF-8
  * glyph) or as 4 bytes in 4 cells (a \xNN escape). */
 enum { ROW_BYTES = 3 * MAX_COLUMNS };
@@ -566,7 +567,13 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,
 {
     struct termios saved;
     size_t prompt_length = sh_prompt_cells(prompt);
-    if (prompt_length > PROMPT_MAX || set_mode(&saved) < 0)
+    unsigned columns = sh_terminal_columns();
+    if (columns > MAX_COLUMNS)
+        columns = MAX_COLUMNS;
+    /* Never invent columns: tiny terminals (or a resize since prompt building)
+     * use the plain reader instead of issuing cursor moves beyond the row. */
+    if (prompt_length > PROMPT_MAX || columns < prompt_length + 1 + MIN_WIDTH ||
+        set_mode(&saved) < 0)
         return LINE_NO_EDITOR;
     int active = 1;
     int literal = 0;
@@ -575,14 +582,8 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,
     struct search search = {0};
     struct display display = {
         .prompt = prompt, .prompt_cells = prompt_length,
-        .columns = sh_terminal_columns()
+        .columns = columns
     };
-    /* Clamp so a row fits ROW_BYTES and always leaves MIN_WIDTH cells to edit in;
-     * on a terminal narrower than that the row wraps, but memory stays in bounds. */
-    if (display.columns > MAX_COLUMNS)
-        display.columns = MAX_COLUMNS;
-    if (display.columns < prompt_length + 1 + MIN_WIDTH)
-        display.columns = (unsigned)(prompt_length + 1 + MIN_WIDTH);
     if (right != NULL) {
         size_t right_length = sh_prompt_cells(right);
         if (right_length != 0 &&

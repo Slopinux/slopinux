@@ -394,6 +394,13 @@ void sh_prompt_build(const struct sh_editor_config *config, const struct sh_stat
         .text = prompt->left, .capacity = sizeof prompt->left,
         .max_cells = SH_PROMPT_LEFT_CELLS_MAX
     };
+    unsigned columns = sh_terminal_columns();
+    if (columns > SH_EDIT_MAX_COLUMNS)
+        columns = SH_EDIT_MAX_COLUMNS;
+    size_t available = columns > SH_EDIT_MIN_WIDTH + 1 ?
+        columns - SH_EDIT_MIN_WIDTH - 1 : 0;
+    if (left.max_cells > available)
+        left.max_cells = available;
     int has_semantic = 0, shown_semantic = 0;
     build_text(config->prompt, &left, &context, &has_semantic, &shown_semantic);
     if (context.colors && left.length != 0)

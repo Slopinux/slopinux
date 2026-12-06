@@ -112,6 +112,7 @@ int auth_verify_password(const char *password, const char *hash)
     unsigned char salt_bytes[SLOP_PBKDF2_SALT_SIZE];
     unsigned char expected[SLOP_SHA256_DIGEST_SIZE];
     unsigned char derived[SLOP_SHA256_DIGEST_SIZE];
+    int result = -1;
 
     if (password == NULL || hash == NULL)
         return -1;
@@ -131,16 +132,22 @@ int auth_verify_password(const char *password, const char *hash)
     digest = salt_end + 1;
     if (strchr(digest, '$') != NULL)
         return -1;
+    /* From here on the buffers may hold key material: one exit wipes them (D-082). */
     if (hex_decode_exact(salt, (size_t)(salt_end - salt), salt_bytes,
                          sizeof salt_bytes) != 0)
-        return -1;
+        goto done;
     if (hex_decode_exact(digest, strlen(digest), expected, sizeof expected) != 0)
-        return -1;
+        goto done;
     if (slop_pbkdf2_sha256((const unsigned char *)password, strlen(password),
                            salt_bytes, sizeof salt_bytes, count, derived,
                            sizeof derived) != 0)
-        return -1;
-    return slop_constant_time_equal(expected, derived, sizeof expected);
+        goto done;
+    result = slop_constant_time_equal(expected, derived, sizeof expected);
+done:
+    slop_wipe(derived, sizeof derived);
+    slop_wipe(expected, sizeof expected);
+    slop_wipe(salt_bytes, sizeof salt_bytes);
+    return result;
 }
 
 void auth_waste_time(const char *password)
@@ -152,6 +159,7 @@ void auth_waste_time(const char *password)
     (void)slop_pbkdf2_sha256((const unsigned char *)password, strlen(password),
                              dummy_salt, sizeof dummy_salt, PBKDF2_ITERATIONS,
                              derived, sizeof derived);
+    slop_wipe(derived, sizeof derived);
 }
 
 int auth_hash_password(const char *password, char *out, size_t size)
@@ -161,26 +169,43 @@ int auth_hash_password(const char *password, char *out, size_t size)
     char salt_hex[SLOP_PBKDF2_SALT_SIZE * 2 + 1];
     char hash_hex[SLOP_SHA256_DIGEST_SIZE * 2 + 1];
     int length;
+    int result = -1;
+    int saved = 0;
 
-    if (password == NULL || out == NULL) {
+    if (password == NULL || out == NULL || size == 0) {
         errno = EINVAL;
         return -1;
     }
-    if (slop_getrandom(salt, sizeof salt) != 0)
-        return -1;
+    if (slop_getrandom(salt, sizeof salt) != 0) {
+        saved = errno;
+        goto done;
+    }
     if (slop_pbkdf2_sha256((const unsigned char *)password, strlen(password), salt,
                            sizeof salt, PBKDF2_ITERATIONS, derived,
-                           sizeof derived) != 0)
-        return -1;
+                           sizeof derived) != 0) {
+        saved = errno;
+        goto done;
+    }
     hex_encode(salt, sizeof salt, salt_hex);
     hex_encode(derived, sizeof derived, hash_hex);
     length = snprintf(out, size, "%s%lu$%s$%s", PBKDF2_PREFIX,
                       PBKDF2_ITERATIONS, salt_hex, hash_hex);
     if (length < 0 || (size_t)length >= size) {
-        errno = E2BIG;
-        return -1;
+        saved = E2BIG;
+        goto done;
     }
-    return 0;
+    result = 0;
+done:
+    slop_wipe(hash_hex, sizeof hash_hex);
+    slop_wipe(salt_hex, sizeof salt_hex);
+    slop_wipe(derived, sizeof derived);
+    slop_wipe(salt, sizeof salt);
+    if (result != 0) {
+        /* A truncated hash is still key material. */
+        slop_wipe(out, size);
+        errno = saved;
+    }
+    return result;
 }
 
 static int write_all(int fd, const void *data, size_t length)
@@ -204,26 +229,31 @@ int auth_read_line(int fd, const char *prompt, char *out, size_t size)
 {
     size_t used = 0;
     int overflow = 0;
+    int result = -1;
+    int saved = 0;
+    char c = 0;
 
     if (out == NULL || size == 0) {
         errno = EINVAL;
         return -1;
     }
-    if (prompt != NULL && write_all(2, prompt, strlen(prompt)) != 0)
-        return -1;
+    if (prompt != NULL && write_all(2, prompt, strlen(prompt)) != 0) {
+        saved = errno;
+        goto done;
+    }
     for (;;) {
-        char c;
         ssize_t got = read(fd, &c, 1);
 
         if (got < 0) {
             if (errno == EINTR)
                 continue;
-            return -1;
+            saved = errno;
+            goto done;
         }
         if (got == 0) {
             if (used == 0 && !overflow) {
-                errno = 0;
-                return -1;
+                saved = 0;
+                goto done;
             }
             break;
         }
@@ -238,11 +268,19 @@ int auth_read_line(int fd, const char *prompt, char *out, size_t size)
         out[used++] = c;
     }
     out[used] = '\0';
-    if (overflow) {
-        errno = E2BIG;
-        return -1;
+    if (overflow)
+        saved = E2BIG;
+    else
+        result = 0;
+done:
+    /* The line may be a password: a failed read leaves nothing of it behind, and the
+     * one-byte read buffer is cleared on every path (D-082). */
+    slop_wipe(&c, sizeof c);
+    if (result != 0) {
+        slop_wipe(out, size);
+        errno = saved;
     }
-    return 0;
+    return result;
 }
 
 int auth_read_password(int fd, const char *prompt, char *out, size_t size)
@@ -262,6 +300,41 @@ int auth_read_password(int fd, const char *prompt, char *out, size_t size)
     if (hidden) {
         (void)tcsetattr(fd, TCSANOW, &old);
         (void)write_all(2, "\n", 1);
+    }
+    return result;
+}
+
+int auth_read_new_password(int fd, char *hash, size_t size)
+{
+    char first[AUTH_PASSWORD_MAX + 1];
+    char second[AUTH_PASSWORD_MAX + 1];
+    int result;
+
+    if (hash == NULL || size == 0) {
+        errno = EINVAL;
+        return AUTH_NEW_UNREADABLE;
+    }
+    if (auth_read_password(fd, "New password: ", first, sizeof first) != 0 ||
+        auth_read_password(fd, "Retype new password: ", second, sizeof second)
+            != 0)
+        result = AUTH_NEW_UNREADABLE;
+    else if (first[0] == '\0')
+        result = AUTH_NEW_EMPTY;
+    else if (strcmp(first, second) != 0)
+        result = AUTH_NEW_MISMATCH;
+    else if (auth_hash_password(first, hash, size) != 0)
+        result = AUTH_NEW_UNHASHED;
+    else
+        result = AUTH_NEW_OK;
+    {
+        int saved = errno;
+
+        /* Both plaintext copies end here, on every path (D-082). */
+        slop_wipe(first, sizeof first);
+        slop_wipe(second, sizeof second);
+        if (result != AUTH_NEW_OK)
+            slop_wipe(hash, size);
+        errno = saved;
     }
     return result;
 }

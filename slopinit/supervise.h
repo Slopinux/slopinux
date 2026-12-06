@@ -12,6 +12,15 @@ int supervise_start(struct service_table *table, struct service *svc,
 int supervise_start_unit(struct service_table *table, int index,
                          int with_requires);
 
+/* How supervise_start_unit_with starts one unit's process (supervise_start in PID 1). */
+typedef int (*supervise_start_fn)(struct service_table *table, struct service *svc,
+                                  int wait_ready);
+
+/* supervise_start_unit with START in place of supervise_start. The host unit test
+ * uses it to walk the required-unit recursion without forking (#59). */
+int supervise_start_unit_with(struct service_table *table, int index,
+                              int with_requires, supervise_start_fn start);
+
 /* Start every enabled unit in the supplied topological order. Returns the number of
  * units that could not start. */
 int supervise_start_enabled(struct service_table *table, const int *order,
