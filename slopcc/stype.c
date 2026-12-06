@@ -585,6 +585,11 @@ int check_type(struct sema *s, struct type *t, const char *file, unsigned line)
                     type_str(s, t->base));
             return -1;
         }
+        if (is_struct_union(t->base) && t->base->tag->has_flex) {
+            serr_at(s, file, line, "array of '%s', which has a flexible array member "
+                    "(C17 6.7.2.1p3)", type_str(s, t->base));
+            return -1;
+        }
         if (!t->alen_known && array_length(s, t, file, line) < 0)
             return -1;
         break;

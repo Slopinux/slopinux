@@ -371,7 +371,7 @@ void function_definition(struct sema *s, struct node *n)
     if (d->storage != SC_NONE && d->storage != SC_EXTERN && d->storage != SC_STATIC) {
         serr_decl(s, d, "invalid storage class in the definition of function '%s' "
                   "(C17 6.9.1p4)", d->name->name);
-        ok = 0;
+        return;
     }
     declare(s, d, 1);
     if (is_error(d->type) || d->type->kind != TY_FUNC)

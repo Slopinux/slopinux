@@ -105,7 +105,8 @@ static int bit_width(struct sema *s, struct decl *m, unsigned type_bits, unsigne
         return -1;
     }
     if (v.hi != 0 || v.lo > type_bits) {
-        serr(s, e, "width of bit-field exceeds the width of its type (%u bits)", type_bits);
+        serr(s, e, "width of bit-field exceeds the width of its type (%u bit%s)", type_bits,
+             type_bits == 1 ? "" : "s");
         return -1;
     }
     if (v.lo == 0 && m->name != NULL) {
@@ -367,6 +368,13 @@ static void layout_record(struct sema *s, struct tag *tag)
             int flexible = m->type->kind == TY_ARRAY && !m->type->alen_known &&
                            m->next == NULL && is_complete(m->type->base);
 
+            if (m->type->kind == TY_ARRAY && !m->type->alen_known && m->next != NULL &&
+                is_complete(m->type->base)) {
+                serr_decl(s, m, "flexible array member '%s' is not the last member "
+                          "(C17 6.7.2.1p18)", m->name ? m->name->name : "(anonymous)");
+                ok = 0;
+                continue;
+            }
             if (!flexible || tag->kind == TY_UNION || !named) {
                 if (flexible)
                     serr_decl(s, m, tag->kind == TY_UNION

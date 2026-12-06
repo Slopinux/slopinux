@@ -425,6 +425,7 @@ void check_initializer(struct sema *s, struct decl *d, int is_static)
     struct target t;
     struct node *init = d->init;
     struct type *type = d->type;
+    int errors = s->pp->errors;
 
     if (init == NULL || is_error(type))
         return;
@@ -455,6 +456,9 @@ void check_initializer(struct sema *s, struct decl *d, int is_static)
             ;
         } else if (is_string_init(type, init)) {
             string_init(&c, &t, init, 1);
+        } else if (type->kind == TY_ARRAY && init->kind == N_STRING) {
+            serr(s, init, "cannot initialize an array of '%s' from a string literal with this "
+                 "prefix (C17 6.7.9p14-15)", type_str(s, type->base));
         } else if (type->kind == TY_ARRAY) {
             serr(s, init, "array initialized from an expression that is not a string literal "
                  "or a braced list (C17 6.7.9p16)");
@@ -466,7 +470,8 @@ void check_initializer(struct sema *s, struct decl *d, int is_static)
     }
     if (type->kind == TY_ARRAY && !type->alen_known) {
         if (c.top_len == 0) {
-            serr_decl(s, d, "array of unknown size with an empty initializer");
+            if (s->pp->errors == errors)
+                serr_decl(s, d, "array of unknown size with an empty initializer");
         } else {
             uint64_t esize;
 
