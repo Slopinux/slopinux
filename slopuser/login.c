@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <pwd.h>
 #include <shadow.h>
+#include <slopuserdb.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +20,7 @@
 #include <unistd.h>
 
 #include "auth.h"
+#include "slopcrypto.h"
 
 #define PASSWD_FILE "/etc/passwd"
 #define SHADOW_FILE "/etc/shadow"
@@ -93,11 +95,23 @@ static int read_user_name(char *name, size_t size)
 static char database_reason[200];
 
 /* A journal reason for a database that could not be read, as opposed to an account
- * that does not exist. The console never sees it (D-048). */
+ * that does not exist: "identity database error: /etc/passwd:3: REASON" (D-077).
+ * The console never sees it (D-048). */
 static const char *database_failure(const char *path, int error)
 {
+    char where[160];
+
+    if (slop_userdb_error(where, sizeof where) != 0)
+        (void)snprintf(where, sizeof where, "%s: %s", path, strerror(error));
     (void)snprintf(database_reason, sizeof database_reason,
-                   "identity database error: %s: %s", path, strerror(error));
+                   "identity database error: %s", where);
+    return database_reason;
+}
+
+static const char *unsafe_database(const char *path, int error)
+{
+    (void)snprintf(database_reason, sizeof database_reason,
+                   "unsafe identity database: %s: %s", path, strerror(error));
     return database_reason;
 }
 
@@ -118,11 +132,9 @@ static int authenticate(const char *user, const char *password,
         *reason = "invalid user name";
         return 0;
     }
-    if (auth_dir_is_safe("/etc", 0) != 0 ||
-        auth_file_is_safe(PASSWD_FILE, 0) != 0 ||
-        auth_file_is_safe(SHADOW_FILE, 0) != 0) {
+    if (auth_dir_is_safe("/etc", 0) != 0) {
+        *reason = unsafe_database("/etc", errno);
         auth_waste_time(password);
-        *reason = "unsafe identity database";
         return -1;
     }
     /* Not found leaves errno alone (POSIX, D-075): clear it to tell an unknown
@@ -150,6 +162,18 @@ static int authenticate(const char *user, const char *password,
         }
         *reason = "missing shadow entry";
         return 0;
+    }
+    /* The lookups checked the opened files (D-076); these path checks also refuse a
+     * symlinked database (D-048). */
+    if (auth_file_is_safe(PASSWD_FILE, 0) != 0) {
+        *reason = unsafe_database(PASSWD_FILE, errno);
+        auth_waste_time(password);
+        return -1;
+    }
+    if (auth_file_is_safe(SHADOW_FILE, 0) != 0) {
+        *reason = unsafe_database(SHADOW_FILE, errno);
+        auth_waste_time(password);
+        return -1;
     }
     if (auth_locked(sp->sp_pwdp)) {
         auth_waste_time(password);
@@ -195,7 +219,7 @@ int main(int argc, char **argv)
     const char *reason = NULL;
     struct passwd account;
     char name[AUTH_NAME_MAX + 1];
-    char password[AUTH_PASSWORD_MAX + 1];
+    int authenticated = 0;
     char home[4096];
     char shell[4096];
     char home_env[4200];
@@ -217,6 +241,11 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
+    /* login runs as root and reads only root-owned, safe databases (D-076). */
+    if (slop_userdb_require_trusted(0) != 0) {
+        (void)fputs("login: cannot enable trusted database reads\n", stderr);
+        return 1;
+    }
     if (argc == 2)
         user = argv[1];
     if (user == NULL) {
@@ -224,12 +253,23 @@ int main(int argc, char **argv)
             return 1;
         user = name;
     }
-    if (auth_read_password(0, "Password: ", password, sizeof password) != 0) {
-        (void)fputs("Login incorrect\n", stderr);
-        return 1;
+    {
+        char password[AUTH_PASSWORD_MAX + 1];
+        int read_status;
+
+        read_status = auth_read_password(0, "Password: ", password, sizeof password);
+        if (read_status == 0)
+            authenticated = authenticate(user, password, &account, &reason);
+        /* The plaintext ends here on every path: before the journal record, the
+         * failure delay and the shell (D-082). */
+        slop_wipe(password, sizeof password);
+        if (read_status != 0) {
+            (void)fputs("Login incorrect\n", stderr);
+            return 1;
+        }
     }
 
-    if (authenticate(user, password, &account, &reason) != 1) {
+    if (authenticated != 1) {
         (void)auth_journal_failure(valid_name(user) ? user : "(invalid)", reason);
         (void)fputs("Login incorrect\n", stderr);
         failure_delay();

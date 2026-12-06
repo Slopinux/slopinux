@@ -416,52 +416,6 @@ int supervise_notify_event(struct service *svc)
     }
 }
 
-/*
- * Child side: open the tty behind the console. Linux never makes /dev/console itself
- * a controlling terminal (it is opened as if O_NOCTTY), so open the active console
- * device named in /sys/class/tty/console/active (the last entry is the primary one,
- * e.g. "ttyS0"). Falls back to /dev/console, which works without job-control signals.
- */
-static int open_console_tty(void)
-{
-    char active[128];
-    char path[160];
-    int fd = open("/sys/class/tty/console/active", O_RDONLY | O_CLOEXEC);
-
-    if (fd >= 0) {
-        ssize_t n = read(fd, active, sizeof active - 1);
-        int closed = close(fd);
-
-        if (n > 0 && closed == 0) {
-            size_t end = (size_t)n;
-            size_t start;
-            int valid = 1;
-
-            while (end > 0 && (active[end - 1] == '\n' || active[end - 1] == ' '))
-                end--;
-            start = end;
-            while (start > 0 && active[start - 1] != ' ')
-                start--;
-            for (size_t i = start; i < end; i++) {
-                char c = active[i];
-
-                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                      (c >= '0' && c <= '9')))
-                    valid = 0;
-            }
-            active[end] = '\0';
-            if (valid && end > start &&
-                snprintf(path, sizeof path, "/dev/%s", active + start) > 0) {
-                int tty = open(path, O_RDWR);
-
-                if (tty >= 0)
-                    return tty;
-            }
-        }
-    }
-    return open("/dev/console", O_RDWR);
-}
-
 static void child_fail(struct service *svc, const char *what, int error)
 {
     char message[512];
@@ -525,7 +479,7 @@ static void child_exec_interactive(struct service *svc)
     if (sigemptyset(&empty) != 0 ||
         sigprocmask(SIG_SETMASK, &empty, NULL) != 0)
         child_fail(svc, "sigprocmask", errno);
-    console = open_console_tty();
+    console = slop_open_console_tty();
     if (console < 0)
         child_fail(svc, "open the console", errno);
     if (dup2(console, 0) != 0)

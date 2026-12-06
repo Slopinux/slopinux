@@ -87,7 +87,11 @@ else
     fi
 fi
 
-for tool in mke2fs fakeroot truncate; do
+tools="mke2fs fakeroot truncate"
+if [ "$mode" = tree ]; then
+    tools="$tools debugfs"
+fi
+for tool in $tools; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "make-disk-image: missing tool: $tool" >&2
         exit 2
@@ -153,5 +157,26 @@ E2FSPROGS_FAKE_TIME="${SOURCE_DATE_EPOCH}" fakeroot sh -c '
         -E root_owner=0:0,hash_seed=11111111-2222-3333-4444-555555555555 \
         -d "$rootfs" "$image"
 ' sh "$rootfs" "$image" "$fs_options"
+
+# A privileged reader refuses an /etc/shadow that is not root-owned or grants its
+# group or others any access, which would lock every login (D-076). Check what the
+# image really holds, not what the tree was meant to hold.
+if [ "$mode" = tree ] && [ -e "$rootfs/etc/shadow" ]; then
+    shadow_stat=$(debugfs -R "stat /etc/shadow" "$image" 2>/dev/null) || shadow_stat=""
+    shadow_mode=$(printf '%s\n' "$shadow_stat" |
+        sed -n 's/.*Type: regular .*Mode: *\([0-7]*\).*/\1/p' | head -n 1)
+    shadow_owner=$(printf '%s\n' "$shadow_stat" |
+        sed -n 's/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\1:\2/p' | head -n 1)
+    case "$shadow_mode" in
+        ""|*[!0-7]*) shadow_ok=no ;;
+        *) if [ $((0$shadow_mode & 077)) -eq 0 ]; then shadow_ok=yes; else shadow_ok=no; fi
+           ;;
+    esac
+    if [ "$shadow_ok" != yes ] || [ "$shadow_owner" != "0:0" ]; then
+        echo "make-disk-image: /etc/shadow in $image has mode '${shadow_mode:-?}' and owner '${shadow_owner:-?}'; it must be root:root with no group or other access (D-076)" >&2
+        rm -f "$image"
+        exit 1
+    fi
+fi
 
 echo "make-disk-image: built $image (ext4, virtio, Stage 6, $mode mode)"

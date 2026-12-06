@@ -86,6 +86,26 @@ never end up in a runtime image, and the ELF audit enforces that.
   per-user service, passwd-backed `id`/`whoami`, a persistent journal record, and a
   login prompt with no shell before credentials); it joins `make run-tests` with the #1
   disk probe.
+- The account-database issues #61 and #62 add `run-test-userdb-recovery` (part of
+  `run-tests`), five boots of a copy of the Stage 6 root image: root-owned files that
+  are group-writable, hard-linked or not owned by root (passwd) or group-readable or
+  hard-linked (shadow) are refused by `login` and by a reload of the `user = alice` unit,
+  each with its reason in the journal or on the console, and by `slopuser check`; a
+  truncated `/etc/passwd` line is reported as `FILE:LINE` by `slopuser check`, refused by
+  `slopuser add`, named by slopinit at the next boot where root cannot log in; after
+  that boot's power cut, a `slop.rescue` boot replays the ext4 journal, gives a root
+  shell, the file is repaired with `grep -v`/`chmod`/`mv`, two background jobs are
+  left running (one ignores SIGTERM and SIGHUP), and when the shell exits slopinit must
+  log that it stops them, that it sent SIGKILL, and that both ended; the boot then
+  continues to a working login, neither job's `/proc` entry exists, and the journal
+  holds login's `FILE:LINE` record (D-077); a final normal boot logs in root and alice,
+  and `kill -TERM 1` in a rescue shell powers off without starting units. Each boot
+  has the per-boot deadline of D-081 (210 s), and the suite prints `qemu-timing:` lines
+  for every boot and PBKDF2 step. On the host the libc suite covers POSIX
+  not-found `errno`, the trust rules (in a child that opts in with
+  `slop_userdb_require_trusted`, and as root in `run-test-libc`), `slop_userdb_error`,
+  the validator and the file check; `slopuser-test` covers `slopuser check` and refused
+  writes of a damaged database.
 - Stage 6 #8 adds readiness, reload and `enable --now` coverage. On the host,
   `slopinit-test-run` (137 checks on 2026-12-06) parses `type = notify` and
   `ready_timeout` (default, explicit, duplicate, wrong-type and invalid values), checks
@@ -185,14 +205,31 @@ never end up in a runtime image, and the ELF audit enforces that.
   uid/gid 0), root/primary-gid/group-gid-0 deletion refusal, a held-`flock`
   contention case, exact 4 KiB and over-long database lines, and missing-user
   `passwd`/lock/unlock failures on a scratch `/etc` under `build/`. The test build's
-  `SLOPUSER_TEST_FAIL_WRITE=N` hook fails the Nth database write with `ENOSPC` once,
-  so the suite can check that add and delete restore every already-replaced file;
-  the production binary must refuse a non-root caller with the exact diagnostic.
-  Report in `build/reports/slopuser-*.txt`, rollback limits in D-051 (#3).
+  `SLOPUSER_TEST_FAIL_WRITE=N` hook fails the Nth staged write with `ENOSPC` once,
+  so the suite can check that a failed add or delete changes nothing and leaves no
+  file; the production binary must refuse a non-root caller with the exact diagnostic.
+  Since D-083 it also checks the 10 s lock wait limit (`SLOPUSER_TEST_LOCK_WAIT`),
+  that `slopuser passwd` prompts before locking, the removal of stale temporary files
+  (exact names, regular files only), SIGTERM deferred until a change is complete, and
+  `add`/`del` killed at every step (`SLOPUSER_TEST_KILL_AT=staged:FILE|renamed:FILE`):
+  the files parse, the account is absent or complete, `check` reports the interrupted
+  edit and the next edit or `slopuser repair` finishes or discards it, saying which
+  (files published, or only an already-complete change's record removed). After the
+  PR #90 review: a directory fsync that fails right after the intent record's rename
+  (`SLOPUSER_TEST_FAIL_SYNC=.slopuser.intent`) leaves a committed change that `repair`
+  really applies (before the fix the staged files were discarded and `repair` reported
+  a change that was never applied); one that fails after staging
+  (`SLOPUSER_TEST_FAIL_SYNC=staged`) changes nothing and leaves nothing; and the usage
+  text explains exit status 143. Report in `build/reports/slopuser-*.txt` (#3).
 - `make slopuser-auth-test-run` (part of `make check`) — the D-045 hash format against
   fixed PBKDF2 vectors, malformed iteration/salt/digest fields, the `!`/`*` lock
   convention, a hash round trip with a maximum-length password and the CR/LF/over-long
-  line reader. Report in `build/reports/slopuser-auth-*.txt` (#5b).
+  line reader; the output buffers wiped after failed reads and hashes, and an `objdump`
+  check that every function holding a password or derived key in `login`, `passwd`,
+  `slopuser` and their UBSan builds still calls `slop_wipe` (D-082); and
+  `scripts/check-no-test-hooks.sh`, which the audit of those six binaries runs, passing
+  on them and failing on `slopuser-test`, `passwd-test` and their UBSan builds (D-083).
+  Report in `build/reports/slopuser-auth-*.txt` (#5b).
 - `make passwd-test-run` (part of `make check`) — `passwd` on a scratch `/etc`: the
   production binary's setuid refusal, wrong and correct old passwords, old-password
   revocation after a change, cross-user refusal, root changing another account, a
@@ -200,7 +237,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   0600 and no temporary file, injected `setgroups`/`setgid`/`setuid` failures, and a
   change with stdout, stderr or both closed that must not write into the lock file
   (D-059), and a missing user or uid reported as "does not exist", not as an `errno`
-  text (D-075).
+  text (D-075); that no prompt holds the lock, the lock wait limit, the stored hash
+  re-checked under the lock, the two-second delay after a wrong old password (measured
+  against a right one), stale-temporary-file removal and SIGTERM deferral, and a
+  `passwd` stopped while it holds the lock (`SLOPUSER_TEST_STOP_AT=staged:shadow`):
+  another change gives up after the lock wait and writes nothing, the caller kills it
+  and the next change removes its staged file, or continues it and the change
+  completes (D-083). The shadow-ownership check needs a group other than the test
+  user's primary one: a supplementary group, or root; without one the suite fails and
+  says so, and `make check-env` (the first step of `make check`) already fails for such
+  a user and says how to add a group. CI's test user has the supplementary group
+  `slopextra` for this (D-083).
   Report in `build/reports/passwd-*.txt` (#5b).
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
@@ -388,10 +435,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   wrong-old-password refusals, a password change, logout back to the login prompt,
   old/new password verification, root login, `/etc/shadow` read as root (every hash,
   the fixtures and the one `passwd` just wrote, carries `$pbkdf2-sha256$600000$`; the
-  shipped count, D-045), the `login` failure records in `sloplog`, and a clean poweroff
-  (D-048). The report records the accelerator, the deadlines and the time of each
-  PBKDF2 step (D-081), and the requested and booted image; the first check is that
-  they are the same file (40 checks).
+  shipped count, D-045), a wrong old password refused only after at least 1.8 s and,
+  after alice's `passwd`, `/etc/shadow` root:root, mode 0600, one link, with no
+  temporary file or intent record left in `/etc` (D-083), the `login` failure records
+  in `sloplog`, and a clean poweroff (D-048). The report records the accelerator, the
+  deadlines and the time of each PBKDF2 step (D-081), and the requested and booted
+  image; the first check is that they are the same file (46 checks).
 - `make run-test-slopinit-ubsan` (part of `run-tests`) — the slopinit self-test image
   rebuilt with `slopinit-ubsan`, `slopctl-ubsan`, `sloplogd-ubsan`, `slopbox-ubsan` and
   `slopsh-ubsan`; it must print the normal 144-check `slopinit-selftest: PASS` banner,
@@ -399,13 +448,13 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-login-ubsan` (part of `run-tests`) — the console-login image with
   `login-ubsan`, `passwd-ubsan`, `slopbox-ubsan`, `slopsh-ubsan`, `slopinit-ubsan` and
   `sloplogd-ubsan`, booted through its own target `make run-login-ubsan`
-  (`RUN_TARGET`); all 40 login/passwd checks must pass, including that QEMU got the
+  (`RUN_TARGET`); all 46 login/passwd checks must pass, including that QEMU got the
   UBSan image. Both UBSan console suites get 70 s per PBKDF2 step instead of 25 s (see
   "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
   run-login`, whose recipe sets the normal image itself, so it booted the normal login
   image (found by the PR #101 review; D-056 correction).
 - `make run-test-stage6-system-ubsan` (part of `run-tests`) — the two-boot ext4 root
-  rebuilt with the UBSan binaries; the same 36 checks must pass across both boots
+  rebuilt with the UBSan binaries; the same 46 checks must pass across both boots
   (D-056).
 - `make run-test-stage6-disk` (part of `run-tests`) — builds the Stage 6 #1 ext4 image
   (no journal: it only writes one marker and syncs before a clean power-off) with a
@@ -429,7 +478,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   `id`/`whoami`, reads the per-user service's alice identity, logs in as root, returns
   the boot-1 record with `sloplog -u stage6boot` and the service record with
   `sloplog -u userdemo`, and powers off. Boot 1 also reads `/etc/shadow` after
-  `slopuser passwd bob`: root, alice and bob must all carry `$pbkdf2-sha256$600000$`. It requires QEMU exit 0 and no `Kernel panic`
+  `slopuser passwd bob`: root, alice and bob must all carry `$pbkdf2-sha256$600000$`.
+  In boot 2 bob changes his own password with the setuid `passwd`, and root then finds
+  `/etc/shadow` root:root, mode 0600, one link, with no temporary file or intent record
+  in `/etc` (D-083). It requires QEMU exit 0 and no `Kernel panic`
   on both boots; the report records the base image SHA-256, checks, failures and both
   serial logs (D-054).
 - `make run-test-stage6-crash` (part of `run-tests`) — unclean power-off on the real
@@ -451,18 +503,19 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (the twenty above: `run-test`,
+- `make run-tests` — runs every QEMU suite (the twenty-one above: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
-  `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-rust`,
+  `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
+  `run-test-rust`,
   `run-test-spam-unit` and the three UBSan images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
 
 - Every QEMU invocation (`scripts/run-qemu.sh` in run and test mode, and the suites
-  that start QEMU themselves: `disk-persistence-test.sh`, `stage6-system-test.py` and
-  `stage6-crash-test.py`) takes its accelerator from `scripts/qemu-accel.sh`: `kvm` when
+  that start QEMU themselves: `disk-persistence-test.sh`, `stage6-system-test.py`,
+  `stage6-crash-test.py` and `userdb-recovery-test.py`) takes its accelerator from `scripts/qemu-accel.sh`: `kvm` when
   `/dev/kvm` is a character device the current user can read and write and a probe QEMU
   (`-machine none -accel kvm`, which runs nothing) starts KVM, `tcg` otherwise, passed
   as `-accel kvm|tcg`. QEMU is never asked to fall back by itself, so a host without KVM
@@ -519,7 +572,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   `-sigterm` 27, `-sigint` 25, `-ubsan` 27, `run-test-slopsh` 25, `run-test-login` 84,
   `run-test-login-ubsan` 128 (the normal login image, see below), `run-test-stage6-system`
   66 and `-ubsan` 73 (two boots),
-  `run-test-stage6-crash` 351 for four boots on a busy machine (71-77 when idle).
+  `run-test-stage6-crash` 351 for four boots on a busy machine (71-77 when idle),
+  `run-test-userdb-recovery` 105-108 for five boots (two runs; the slowest boot, boot 1
+  with six PBKDF2 logins, 44.7-46.3 s; refused logins 2.4-6.6 s). The suite times
+  its refused logins two ways: the five `echo PW | /bin/login root` runs from the root
+  shell up to `login`'s exit status, so after its 2 s delay, and boot 2's refusal at the
+  getty prompt up to the `Login incorrect` line, so before it. Two more runs on
+  2026-12-06 on the account-database branch, same setup: boot 1 43.6-45.9 s, refusals
+  from the shell 4.3-4.6 s (with the delay), at the getty prompt 2.4-2.9 s (without).
   Correction (2026-12-06, PR #101 review): until then `run-test-login-ubsan` booted the
   normal login image. Its 128 s is the normal image under the UBSan suite's step
   deadlines on a busier machine, and the "UBSan" step ranges above mix that suite
@@ -593,7 +653,13 @@ never end up in a runtime image, and the ELF audit enforces that.
   arm64 Mac of D-070 (dev container, another agent's QEMU VM running at the same time):
   PASS, 40 checks, booted `login-ubsan-initramfs.cpio`, no UBSan trap or kernel panic
   in the serial log. Whole run 75.8 s; PBKDF2 steps 5.25-5.68 s (failed logins 5.27
-  and 5.45, successful login 5.25, `passwd` 5.26, 5.28 and 5.68).
+  and 5.45, successful login 5.25, `passwd` 5.26, 5.28 and 5.68). The same run on the
+  account-database branch (merge `f01c12e`, with that branch's `login` and `passwd`:
+  wipes, passwords read before the lock, the wrong-old-password delay, trusted reads),
+  same setup, 2026-12-06: PASS, 46 checks, booted `login-ubsan-initramfs.cpio`, no UBSan
+  trap or kernel panic; whole run 78.3 s; PBKDF2 steps 5.24-5.67 s, and 7.29 s for
+  `passwd`'s wrong old password, which is timed to `authentication failure`, printed
+  after that branch's 2 s delay.
 - Measurements F, x86_64 **TCG**, second manual CI run, 2026-12-06: run 47652664524 on
   the fork (`qemu_accel=tcg`, head `4e8e9e2`, the first x86_64 run of the real UBSan
   console-login image), GitHub's `ubuntu-24.04` runner in the CI container. Both jobs
@@ -633,7 +699,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   suite's boots 4.4 and 8.6 s against 180 s, its UBSan build's 6.8 and 10.2 s against
   270 s, the crash suite's 2.7-5.3 s against 480 s; largest share of any deadline 11 %
   (`run-test-slopsh`, 13.4 of 120 s).
-- Deadlines, by the rule over every recorded TCG run, sets A, B, D, E and F
+- Measurements I, x86_64 **TCG**, manual CI run 47654474178 on the fork
+  `diffiii/slopinux` (`workflow_dispatch`, `qemu_accel=tcg`, head `b9dc8db` of the
+  account-database branch), 2026-12-06: both jobs passed with the deadlines committed
+  there (UBSan step 40 s, UBSan console-login run 540 s); 65 `qemu-timing:` lines, all
+  `accel=tcg`. `run-test-userdb-recovery` (first x86_64 TCG run): PASS, 86 checks;
+  boots 43.74, 15.02, 15.51, 16.11 and 4.86 s against 210 s; successful login 2.80 s
+  against 25 s; refused logins 2.80 s (getty, without the delay) and 4.81-5.01 s (from
+  the shell, with it) against 30 s. `run-test-login-ubsan` with the account-database
+  `login`/`passwd`: PASS, 46 checks; PBKDF2 steps 13.62-14.02 s and 15.82 s for the
+  wrong old password (with the 2 s delay) against 40 s; whole run 158.58 s against
+  540 s.
+- Deadlines, by the rule over every recorded TCG run, sets A, B, D, E, F and I
   (governing measurement → value; KVM sets C and G do not count):
   - 60 s, the Makefile's default `TIMEOUT`: `run-test`, both libc suites,
     `-slopinit-nolog`, `run-test-rust`, `run-test-spam-unit`, both slopnet suites and
@@ -662,6 +739,19 @@ never end up in a runtime image, and the ELF audit enforces that.
   - Per boot, `run-test-stage6-crash`: A 351 s for four boots on a busy machine x 34 %
     (F's boot-4 share) = 118 s → 480 (F 18.5 s → 90). Holds; the earlier 360 s came
     from A's even split (88 s a boot).
+  - Per boot, `run-test-userdb-recovery` (five boots of the normal Stage 6 root image,
+    no UBSan binaries): slowest boot A 46.3 s on the Mac (boot 1 with six PBKDF2
+    logins; 43.6-45.9 s in the two runs of 2026-12-06) and I 43.7 s on x86_64 → 210.
+    Holds. Its step deadlines: 25 s for a successful login (this suite: A 2.4 s, I
+    2.8 s; the normal-image login step of the console suites, A 6.1 s, sets the shared
+    25 s), 30 s for a refused one (A 6.6 s, I 5.0 s, for a refusal timed up to `login`'s
+    exit and so including its 2 s delay, see set A) → 30. Hold.
+  - Account-database branch, UBSan console login: its `passwd` waits 2 s after a wrong
+    old password before printing `authentication failure`, and the suite times that
+    step to that line, so the step is about 2 s longer than #101's. Slowest: I's
+    15.82 s on x86_64 (E 7.29 s on the Mac) → 4 x 15.82 = 63.3 → 65, within 70 s. The
+    whole run: I 158.6 s → 660 (4 x 158.6 = 634.3, rounded up to 30 s), equal to the
+    deadline. Both hold.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -677,8 +767,8 @@ container pinned to one Arch Linux Archive snapshot (the versions in DEPENDENCIE
 
 | Job | Runs | As | Artifact |
 |---|---|---|---|
-| `make check` | `make -j all`, then `make check` | ordinary user `slop` | `check-reports` |
-| `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` | `run-tests-reports` |
+| `make check` | `make -j all`, then `make check` | ordinary user `slop` (with the supplementary group `slopextra`, D-083) | `check-reports` |
+| `make run-tests` | `make -j all`, then `make run-tests` with `QEMU_ACCEL=kvm` | ordinary user `slop` (with `slopextra`) | `run-tests-reports` |
 | `make check (root)` | `make -j all`, then `make check` | root, Docker's default capabilities | `check-root-reports` |
 
 The ordinary-user jobs run as on a developer host: root-only checks report SKIP. The

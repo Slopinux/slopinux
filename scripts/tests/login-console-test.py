@@ -156,6 +156,20 @@ def shadow_hashes(console):
     return hashes
 
 
+def check_shadow_metadata(console, when):
+    """As root: /etc/shadow is root:root, mode 0600, one link; no temporary file is left."""
+    start = len(console.output)
+    console.type(b"stat /etc/shadow; ls -a /etc; printf '%s-%s\\n' meta end\n")
+    done = console.wait_for(b"meta-end\r\n", 15)
+    out = console.output[start:console.seen]
+    check(f"/etc/shadow is owned root:root {when}", done and b"Uid: 0 Gid: 0\r\n" in out)
+    check(f"/etc/shadow has mode 0600 {when}", done and b"Mode: (0600)" in out)
+    check(f"/etc/shadow has one link {when}", done and b"Links: 1\r\n" in out)
+    check(f"no temporary database file is left in /etc {when}",
+          done and b".tmp." not in out and b".slopuser.intent" not in out)
+    check(f"the shell survives the metadata check {when}", console.wait_for(SHELL_PROMPT))
+
+
 def accelerator(output):
     """The accelerator line run-qemu.sh printed before starting QEMU."""
     marker = b"run: accelerator: "
@@ -263,10 +277,12 @@ def run(make):
         sent = time.monotonic()
         console.type(b"wrong-old\n")
         refused = console.wait_for(b"authentication failure", FAILED_LOGIN_TIMEOUT)
+        elapsed = time.monotonic() - sent
         if refused:
-            timings.append(("passwd wrong old password", time.monotonic() - sent,
-                            FAILED_LOGIN_TIMEOUT))
+            timings.append(("passwd wrong old password", elapsed, FAILED_LOGIN_TIMEOUT))
         check("a wrong old password is refused", refused)
+        check("a wrong old password takes at least two seconds to fail (D-083)",
+              refused and elapsed >= 1.8)
         check("the shell survives the wrong old password",
               console.wait_for(SHELL_PROMPT))
         console.type(b"passwd\n")
@@ -320,6 +336,8 @@ def run(make):
         check("alice's hash is the one passwd wrote, not the fixture",
               ALICE_FIXTURE_SALT not in hashes.get(b"alice", ALICE_FIXTURE_SALT))
         check("the shell survives reading /etc/shadow", console.wait_for(SHELL_PROMPT))
+        # The shadow file the setuid passwd replaced (D-057 residual, D-083).
+        check_shadow_metadata(console, "after alice's passwd")
         console.type(b"sloplog -u login -n 20\n")
         check("the journal records the unknown user",
               console.wait_for(b"unknown user for 'nosuchuser'", 10))
@@ -392,7 +410,9 @@ def main():
         + "".join(line + "\n" for line in lines) +
         "checks: login prompt, unknown user, wrong password and two-second delay, "
         "locked account, correct login environment and passwd-backed id/whoami, "
-        "terminal, setuid passwd and cross-user refusal, password change, logout, "
+        "terminal, setuid passwd and cross-user refusal, two-second wrong-old-password "
+        "delay, password change, root:root 0600 single-link "
+        "shadow after passwd, logout, "
         "old/new password, root login, 600,000-iteration hashes in /etc/shadow, "
         "failure journal, poweroff\n"
         f"result: {'PASS' if result == 0 else 'FAIL'}\n"

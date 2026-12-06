@@ -50,7 +50,11 @@ boots the Stage 6 #5b initramfs with `getty ttyS0` and `login` (D-048). The Stag
 ext4 image (`make run-test-stage6-system`) uses the same getty/login but keeps `/etc` and
 `/var` across boots; the console is a login prompt and never a root shell without
 credentials. `slopctl` controls services and shutdown at runtime; `sloplog` queries the
-persistent journal under `/var/log/slop/` (D-053).
+persistent journal under `/var/log/slop/` (D-053). The kernel command-line word
+`slop.rescue` makes slopinit start a root Slopsh on the console after the mounts and
+before any unit or account file is read, to repair a broken account database; exiting
+it ends whatever the shell left running and continues the normal boot (D-077, procedure
+in §9).
 
 ## 3. Kernel
 
@@ -367,6 +371,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make stage6-root-image` | Build the real 256 MiB ext4 root tree and image (with the ext4 journal) with fixed UUID/hash seed and mtimes | 6 |
 | `make run-test-stage6-system` | Boot the root image twice: create bob and a journal record, then log in as bob/alice, check the per-user service and read the record with `sloplog` | 6 |
 | `make run-test-stage6-crash` | Kill the VM with SIGKILL during fsynced writes three times; every next boot must replay the journal, mount `/` read-write, log in and keep every acknowledged record | 6 |
+| `make run-test-userdb-recovery` | Boot a copy of the root image five times: unsafe account files refused by login and a `user =` unit, a damaged `/etc/passwd` reported as `FILE:LINE`, repaired from a `slop.rescue` shell, then normal logins | 6 |
 | `make image` | Bootable disk image | 10 |
 | `make iso` | Bootable ISO | 10 |
 | `make clean` | Remove `build/` | 0 |
@@ -404,7 +409,8 @@ not compared: they contain the booting kernel's modules and are built only by
   output in `build/logs/` and, on failure, prints the command, the log path and the log
   before stopping the build (`V=1` shows logs of successful steps).
 - `make check-env` is `scripts/check-env.sh`: it names every missing required tool and exits
-  non-zero; optional tools are reported without failing. It honours `CC` and `PYTHON` from
+  non-zero, and fails the same way for a non-root user with no supplementary group
+  (`passwd-test`'s ownership check needs one, D-083); optional tools are reported without failing. It honours `CC` and `PYTHON` from
   make (including command arguments) and also verifies the static host C runtime files
   (`crt1.o`, `libgcc.a`, `libc.a`) that `make check` needs to build its known-bad audit
   fixture.
@@ -435,11 +441,19 @@ not compared: they contain the booting kernel's modules and are built only by
   before dropping privileges. `slopuser` is root-only. `passwd` is the only setuid-root
   binary (D-045, D-048): it checks the real uid, re-authenticates non-root users, refuses
   symlinked/hard-linked or group/world-writable shadow files, writes a temporary file in
-  `/etc` with mode 0600, `fsync`s and renames it, drops privileges and runs no external
-  command. The console `getty` unit (`console = interactive`) hands its controlling
+  `/etc` with mode 0600, `fsync`s and renames it, drops privileges after a successful
+  write and runs no external command. It reads every password before taking
+  `/etc/.slopuser.lock` and re-checks the account and the stored hash under it, and it
+  waits two seconds after a wrong old password, as `login` does (friction only, not a
+  limit on guessing). Its real uid stays the caller's, so the caller can signal it,
+  also while it holds the lock; other edits then give up after 10 s (D-083). The
+  console `getty` unit (`console = interactive`) hands its controlling
   terminal to `/bin/getty`; `login` constructs the user environment from scratch and
   never execs the shell while still root. Neither getty nor login is setuid. Login and
-  `slopuser` never become setuid.
+  `slopuser` never become setuid. Passwords are read with `read(2)`, never through
+  stdio; `login`, `passwd` and `slopuser` wipe every plaintext copy, derived key and its
+  hex encoding with `slop_wipe` on every path, before a failure delay, a journal record
+  or the shell (D-082). The buffers are not `mlock`ed (images have no swap).
 - **Persistent root:** the Stage 6 #9 image keeps `/etc` and `/var` on ext4. The console
   runs `getty`/`login`; a command typed at the login prompt is treated as a user name and
   cannot reach a shell. Boot 1 is driven through a root login with the fixed test
@@ -447,6 +461,49 @@ not compared: they contain the booting kernel's modules and are built only by
   salts are public test data and not a deployment recipe (D-054). The test-only
   `/bin/stage6-journal-record` uses the root-only ingest socket and is not installed by a
   normal image target.
+- **Account databases (D-047, D-075, D-076, D-077, D-083):** a malformed line anywhere
+  in `/etc/passwd`, `/etc/group` or `/etc/shadow` fails every lookup in that file
+  (`EINVAL`); it is never skipped. A lookup that finds nothing returns NULL and leaves
+  `errno` alone (POSIX). A process whose effective uid is 0 (PID 1, `login`, the setuid
+  `passwd`, `slopuser`) reads the databases only if the opened file is root-owned, not
+  group/world-writable and has one hard link, and `/etc/shadow` must grant group and
+  others no access at all (0600 or stricter); a refused file fails with `EPERM`, never
+  as "no such user". The check is on the descriptor (`fstat`), so it cannot race with
+  the open; the containing directory and symlinks are not checked by the library
+  (`login` and `passwd` refuse them with their own path checks). Unprivileged callers
+  (`id`, `whoami`) read without it. `slopuser` and `passwd` are the only supported
+  writers: every new file is checked with the readers' parser before it is published
+  (temporary file in `/etc`, `fsync`, `rename`, `fsync` of `/etc`), so they never publish
+  a file the readers reject; shadow is always written 0600, and `make-disk-image.sh`
+  refuses an image whose `/etc/shadow` is not root:root without group or other access.
+  An edit waits at most 10 s for the lock and defers SIGINT/SIGTERM and job-control
+  signals while it holds it; it first finishes an interrupted multi-file change (the
+  intent record `/etc/.slopuser.intent`, renamed into place after all new files are
+  staged and their names fsynced, before the first file is replaced) and removes stale
+  `NAME.tmp.PID.RANDOM` files; `slopuser repair` does only that (D-083).
+  `slopuser check` reports every problem as `FILE:LINE: REASON` (exit status 1),
+  including a pending intent record or a leftover temporary file, slopinit names the
+  line when a unit's `user`/`group` cannot be resolved, and `login` journals it while
+  the console only says `Login incorrect`. The test builds' fault hooks
+  (`SLOPUSER_TEST_*`) and `passwd-test`'s identity options never reach an image: the
+  audit of the installed tools fails if their names are in the binary.
+- **Recovering a broken account database:** add the word `slop.rescue` to the kernel
+  command line (QEMU: `-append "... slop.rescue"`; a boot loader: edit the entry for one
+  boot). slopinit mounts `/dev`, `/proc`, `/sys`, `/run` and `/tmp` and starts a root
+  Slopsh on the console, without a login and before any unit or account file is read.
+  Find the problem with `slopuser check`, repair the file with the tools in the image,
+  for example
+  `grep -v '^broken:' /etc/passwd > /etc/passwd.new; chmod 644 /etc/passwd.new;
+  mv /etc/passwd.new /etc/passwd` (`chmod 600` for `/etc/shadow`; `chown 0` and `chmod`
+  for an ownership or permission problem; `rm` for a stray hard link;
+  `mount -o remount,rw /` if the root is read-only), and run `slopuser check` again
+  until it reports no problems. `exit` continues the normal boot to the login prompt,
+  after slopinit has ended everything the shell left running (SIGTERM, then SIGKILL
+  after 3 s; at most 8 s), so no root process from the rescue shell outlives it;
+  `kill -TERM 1` (power off) or `kill -INT 1` (reboot) before `exit` stops instead,
+  without starting any unit. The option grants nothing new: whoever can change the kernel
+  command line can already boot `init=/bin/slopsh` as root. Protecting the boot loader
+  and the console is physical security, out of scope for now (see above).
 - **Init sockets:** `/run/slop/control.sock`, `/run/slop/log.sock` and
   `/run/slop/logq.sock` are created mode 0600 under `/run/slop` (0755).
   `/run/slop/notify/` is root-owned 0711 (traversable, not listable); each readiness

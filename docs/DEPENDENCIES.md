@@ -13,6 +13,7 @@ Every tool or component Slopinux uses, at build, test or run time.
 | CPU threads | 12 |
 | RAM | 15 GiB |
 | Free disk (repo filesystem) | 342 GiB |
+| Test user | `make check` runs as a non-root user that has at least one supplementary group (`passwd-test`'s ownership check, D-083; `make check-env` enforces it). Root needs none (CI's root job, D-087), but `make check` as root is only for a throw-away container, never a developer host (AGENTS.md §7) |
 
 ## Runtime (inside a Slopinux image)
 
@@ -37,6 +38,7 @@ Nothing else. Any other entry here is a rule violation (AGENTS.md §3).
 | GNU coreutils (`timeout`, `sort`, `cp`, `date`, `realpath`, `truncate`, `mknod`, `mkfifo`, `sha256sum`, …) | 9.12 | Test runner, initramfs and disk-image assembly | yes | yes 2026-12-01 |
 | GNU awk (`awk`) | 5.4.1 | QEMU serial-line checks and disk-test reports | yes | yes 2026-12-04 |
 | `mke2fs` (e2fsprogs) | 1.47.4 | Stage 6 ext4 probe and real root images (D-046, D-054; the root with the ext4 journal, D-080) | yes, from Stage 6 | yes 2026-12-05 |
+| `debugfs` (e2fsprogs) | 1.47.4 | Reads `/etc/shadow`'s mode and owner back from each built tree-mode disk image; the build fails unless it is root:root with no group or other access (D-076) | yes | yes 2026-12-06 |
 | `fakeroot` | 1.37.2 | `/dev/console`, root ownership and fixed test-account homes in the disk images without root (D-046, D-054) | yes, from Stage 6 | yes 2026-12-05 |
 | GNU findutils (`find`) | 4.11.0 | Initramfs file list | yes | yes 2026-12-01 |
 | GNU diffutils (`cmp`) | 3.12 | Exact-output and reproducibility tests | yes | yes 2026-12-01 |

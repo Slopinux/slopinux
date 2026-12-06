@@ -66,11 +66,12 @@ make run-test-slopnet    # boot with a virtio card: addresses, routes, ping, TCP
 make run-tests   # every QEMU suite (slophello, libc and its UBSan build, slopinit
                  # poweroff/reboot/signals/no journal, the Slopsh console, console
                  # login, the #1 disk probe, the two-boot Stage 6 root, the
-                 # unclean power-off suite and slopnet with a static
-                 # configuration and with DHCP)
+                 # unclean power-off suite, account recovery and slopnet with a
+                 # static configuration and with DHCP)
 make stage6-root-image    # the real ext4 root image
 make run-test-stage6-system  # two-boot user/journal persistence suite
 make run-test-stage6-crash   # kill the VM mid-write, boot again (ext4 journal replay)
+make run-test-userdb-recovery  # unsafe/damaged account files and the rescue boot
 make run-test    # Stage 1 slophello regression boot
 make run-slophello       # interactive Stage 1 image
 make clean
@@ -82,6 +83,12 @@ version that booted.
 
 Every pull request and every push to `main` runs `make check` and `make run-tests` on
 GitHub Actions (`.github/workflows/ci.yml`, D-085).
+
+If `/etc/passwd`, `/etc/group` or `/etc/shadow` is damaged or has unsafe permissions,
+nobody can log in. Boot once with `slop.rescue` added to the kernel command line: slopinit
+starts a root shell on the console without a login, `slopuser check` names each problem
+as `FILE:LINE`, and `exit` continues the normal boot after the repair. The procedure and
+its security trade-off are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §9.
 
 ## Components
 

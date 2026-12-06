@@ -140,7 +140,9 @@ jobs:
           if [ "$TEST_USER" = root ]; then
               chown -R root:root "$GITHUB_WORKSPACE"
           else
-              useradd -m -U "$TEST_USER"
+              # passwd-test's ownership check needs a supplementary group (D-083).
+              groupadd slopextra
+              useradd -m -U -G slopextra "$TEST_USER"
               chown -R "$TEST_USER:$TEST_USER" "$GITHUB_WORKSPACE"
               if [ -c /dev/kvm ]; then chmod 666 /dev/kvm; fi
           fi

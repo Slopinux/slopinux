@@ -26,9 +26,10 @@ struct spwd {
  * Look up an entry in /etc/shadow. Returns a pointer to static storage, or NULL.
  * NULL with errno unchanged means "no such entry"; set errno = 0 before the call to
  * tell it from a failure. A real failure sets errno: ENOENT for a missing file,
- * EINVAL for a malformed entry or an invalid name, EOVERFLOW for an over-long line,
- * E2BIG for an over-large database, ENOMEM, EISDIR for a directory, or the error
- * from open/read/close.
+ * EINVAL for a malformed entry or an invalid name, EPERM for a file refused by the
+ * trust check (effective uid 0: the file must also grant group and others no access,
+ * see <slopuserdb.h>), EOVERFLOW for an over-long line, E2BIG for an over-large
+ * database, ENOMEM, EISDIR for a directory, or the error from open/read/close.
  */
 struct spwd *getspnam(const char *name);
 

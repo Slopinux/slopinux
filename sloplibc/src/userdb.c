@@ -6,6 +6,18 @@
  * user/group name syntax, numeric range and absolute home/shell paths. A malformed
  * entry anywhere in the file fails the lookup with EINVAL instead of being skipped:
  * a damaged identity database must not silently change who a name or uid maps to.
+ * The location and reason of the first problem are kept for slop_userdb_error();
+ * the library itself never prints (D-077).
+ *
+ * A lookup that finds nothing returns NULL and leaves errno unchanged (POSIX,
+ * D-075); only a real failure sets errno.
+ *
+ * Trusted mode (D-076): a process whose effective uid is 0, or one that called
+ * slop_userdb_require_trusted(), reads a database only if the opened file (fstat on
+ * the descriptor, not the path) is owned by the trusted owner (root), is not
+ * writable by group or others, has exactly one hard link and, for shadow, grants no
+ * access at all to group or others. A refused file fails with EPERM, never as "not
+ * found". The containing directory and a symlink in the path are not checked here.
  *
  * Each database has its own static buffer, so a passwd result stays valid across a
  * group or shadow lookup; the next lookup in the same database invalidates it. The
@@ -18,7 +30,9 @@
 #include <grp.h>
 #include <pwd.h>
 #include <shadow.h>
+#include <slopuserdb.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -34,6 +48,7 @@
 #define USERDB_ID_MAX 4294967294UL
 #define USERDB_SHADOW_MAX 2147483647UL
 #define USERDB_NAME_MAX 256
+#define USERDB_PATH_MAX 256
 
 static char *passwd_data;
 static size_t passwd_size;
@@ -47,25 +62,151 @@ static char *gr_members[USERDB_MAX_MEMBERS + 1];
 static char *gr_found_members[USERDB_MAX_MEMBERS + 1];
 static struct spwd sp_entry;
 
+/* Trusted mode, see slop_userdb_require_trusted(). */
+static int trust_requested;
+static uid_t trust_owner;
+
+/* The last failure, for slop_userdb_error(). `reason` is a fixed string or NULL,
+ * in which case the text for `error` is used. */
+static struct {
+    int set;
+    unsigned long line;
+    const char *reason;
+    int error;
+    char path[USERDB_PATH_MAX];
+} last_failure;
+
+static void forget_failure(void)
+{
+    last_failure.set = 0;
+}
+
+/* Record a failure in `path` and set errno to `error`. The path is copied (and
+ * truncated if needed) because it may point into a buffer the next load frees. */
+static void record_failure(const char *path, unsigned long line, const char *reason,
+                           int error)
+{
+    size_t length = path == NULL ? 0 : strlen(path);
+
+    if (length >= sizeof last_failure.path)
+        length = sizeof last_failure.path - 1;
+    if (length > 0)
+        memcpy(last_failure.path, path, length);
+    last_failure.path[length] = '\0';
+    last_failure.set = 1;
+    last_failure.line = line;
+    last_failure.reason = reason;
+    last_failure.error = error;
+    errno = error;
+}
+
+int slop_userdb_error(char *buffer, size_t size)
+{
+    const char *reason;
+    int length;
+
+    if (buffer == NULL || size == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    buffer[0] = '\0';
+    if (!last_failure.set)
+        return -1;
+    reason = last_failure.reason != NULL ? last_failure.reason
+                                         : strerror(last_failure.error);
+    if (last_failure.line > 0)
+        length = snprintf(buffer, size, "%s:%lu: %s", last_failure.path,
+                          last_failure.line, reason);
+    else
+        length = snprintf(buffer, size, "%s: %s", last_failure.path, reason);
+    if (length < 0) {
+        buffer[0] = '\0';
+        return -1;
+    }
+    return 0;
+}
+
+/* Copy a database path for failure records; `path` may alias a buffer that the next
+ * load frees, and an over-long path is truncated. */
+static void copy_path(char *where, const char *path)
+{
+    size_t length;
+
+    if (path == NULL)
+        path = "(null)";
+    length = strlen(path);
+    if (length >= USERDB_PATH_MAX)
+        length = USERDB_PATH_MAX - 1;
+    memcpy(where, path, length);
+    where[length] = '\0';
+}
+
+int slop_userdb_require_trusted(uid_t owner)
+{
+    /* A privileged process always trusts only root's files; a relaxed owner can only
+     * ever apply to an unprivileged (test) process. */
+    if (geteuid() == 0 && owner != 0) {
+        errno = EPERM;
+        return -1;
+    }
+    trust_requested = 1;
+    trust_owner = owner;
+    return 0;
+}
+
+/* Return 1 with the required owner when the trust check applies to this load. */
+static int trust_mode(int forced, uid_t *owner)
+{
+    if (geteuid() == 0) {
+        *owner = 0;
+        return 1;
+    }
+    if (trust_requested) {
+        *owner = trust_owner;
+        return 1;
+    }
+    *owner = 0;
+    return forced;
+}
+
+/* NULL when the opened file may be trusted, otherwise the reason it may not. */
+static const char *trust_problem(int kind, const struct stat *st, uid_t owner)
+{
+    if (st->st_uid != owner)
+        return owner == 0 ? "untrusted file: not owned by root"
+                          : "untrusted file: not owned by the trusted owner";
+    if ((st->st_mode & (S_IWGRP | S_IWOTH)) != 0)
+        return "untrusted file: writable by group or others";
+    if (kind == SLOP_USERDB_SHADOW && (st->st_mode & (S_IRWXG | S_IRWXO)) != 0)
+        return "untrusted file: shadow is accessible by group or others";
+    if (st->st_nlink != 1)
+        return "untrusted file: more than one hard link";
+    return NULL;
+}
+
 /*
  * Read the whole regular file into *slot, NUL-terminated, replacing the previous
  * buffer. At most USERDB_MAX_FILE bytes. Non-regular files fail without blocking.
+ * `where` is the copy of the path used in the failure record. `forced` applies the
+ * trust check even to an unprivileged process (initgroups).
  */
-static int load_file(const char *path, char **slot, size_t *slot_size,
-                     int trusted)
+static int load_file(int kind, const char *path, const char *where, char **slot,
+                     size_t *slot_size, int forced)
 {
+    uid_t owner;
     int fd;
     struct stat st;
     char *data = NULL;
     size_t cap = 0;
     size_t size = 0;
+    const char *reason = NULL;
     int saved;
 
     if (path == NULL) {
         free(*slot);
         *slot = NULL;
         *slot_size = 0;
-        errno = EINVAL;
+        record_failure(where, 0, "no database path", EINVAL);
         return -1;
     }
 
@@ -75,22 +216,32 @@ static int load_file(const char *path, char **slot, size_t *slot_size,
     free(*slot);
     *slot = NULL;
     *slot_size = 0;
-    if (fd < 0)
+    if (fd < 0) {
+        record_failure(where, 0, NULL, errno);
         return -1;
+    }
 
     if (fstat(fd, &st) != 0)
         goto fail;
     if (!S_ISREG(st.st_mode)) {
-        errno = S_ISDIR(st.st_mode) ? EISDIR : EINVAL;
+        if (S_ISDIR(st.st_mode)) {
+            errno = EISDIR;
+        } else {
+            errno = EINVAL;
+            reason = "not a regular file";
+        }
         goto fail;
     }
-    if (trusted && (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
-                    st.st_nlink != 1)) {
-        errno = EPERM;
-        goto fail;
+    if (trust_mode(forced, &owner)) {
+        reason = trust_problem(kind, &st, owner);
+        if (reason != NULL) {
+            errno = EPERM;
+            goto fail;
+        }
     }
     if (st.st_size > (off_t)USERDB_MAX_FILE) {
         errno = E2BIG;
+        reason = "larger than 1 MiB";
         goto fail;
     }
 
@@ -105,6 +256,7 @@ static int load_file(const char *path, char **slot, size_t *slot_size,
                 newcap = USERDB_MAX_FILE + 2;
             if (newcap <= cap) {
                 errno = E2BIG;
+                reason = "larger than 1 MiB";
                 goto fail;
             }
             grown = realloc(data, newcap);
@@ -125,6 +277,7 @@ static int load_file(const char *path, char **slot, size_t *slot_size,
         size += (size_t)got;
         if (size > USERDB_MAX_FILE) {
             errno = E2BIG;
+            reason = "larger than 1 MiB";
             goto fail;
         }
     }
@@ -144,15 +297,17 @@ fail:
     if (fd >= 0)
         (void)close(fd);
     free(data);
-    errno = saved;
+    record_failure(where, 0, reason, saved);
     return -1;
 }
 
 /*
- * Return 1 with the next line, 0 at end of file, -1 on a malformed or over-long line.
- * The newline and an optional preceding CR are replaced with NUL bytes.
+ * Return 1 with the next line, 0 at end of file, -1 on a malformed or over-long line
+ * with errno and *reason set. The newline and an optional preceding CR are replaced
+ * with NUL bytes.
  */
-static int next_line(char **cursor, char **line, const char *base, size_t size)
+static int next_line(char **cursor, char **line, const char *base, size_t size,
+                     const char **reason)
 {
     char *start = *cursor;
     char *end;
@@ -171,10 +326,12 @@ static int next_line(char **cursor, char **line, const char *base, size_t size)
     }
 
     if (length > USERDB_MAX_LINE) {
+        *reason = "line longer than 4096 bytes";
         errno = EOVERFLOW;
         return -1;
     }
     if (memchr(start, '\0', length) != NULL) {
+        *reason = "NUL byte in line";
         errno = EINVAL;
         return -1;
     }
@@ -297,22 +454,25 @@ static int parse_shadow_long(const char *text, long *out)
     return 0;
 }
 
-static int parse_passwd_line(char *line, struct passwd *entry)
+/* The line parsers return NULL for a valid entry or a fixed reason for the record. */
+static const char *parse_passwd_line(char *line, struct passwd *entry)
 {
     char *field[7];
     unsigned long uid;
     unsigned long gid;
 
     if (split_fields(line, field, 7) != 0)
-        return -1;
+        return "expected 7 colon-separated fields";
     if (!valid_name(field[0]))
-        return -1;
+        return "invalid user name";
     if (parse_u32(field[2], USERDB_ID_MAX, &uid) != 0)
-        return -1;
+        return "invalid uid";
     if (parse_u32(field[3], USERDB_ID_MAX, &gid) != 0)
-        return -1;
-    if (!valid_path(field[5]) || !valid_path(field[6]))
-        return -1;
+        return "invalid gid";
+    if (!valid_path(field[5]))
+        return "invalid home directory";
+    if (!valid_path(field[6]))
+        return "invalid shell";
 
     entry->pw_name = field[0];
     entry->pw_passwd = field[1];
@@ -321,10 +481,11 @@ static int parse_passwd_line(char *line, struct passwd *entry)
     entry->pw_gecos = field[4];
     entry->pw_dir = field[5];
     entry->pw_shell = field[6];
-    return 0;
+    return NULL;
 }
 
-static int parse_group_line(char *line, struct group *entry)
+/* `members` has room for USERDB_MAX_MEMBERS names and the terminating NULL. */
+static const char *parse_group_line(char *line, struct group *entry, char **members)
 {
     char *field[4];
     unsigned long gid;
@@ -332,15 +493,15 @@ static int parse_group_line(char *line, struct group *entry)
     size_t count = 0;
 
     if (split_fields(line, field, 4) != 0)
-        return -1;
+        return "expected 4 colon-separated fields";
     if (!valid_name(field[0]))
-        return -1;
+        return "invalid group name";
     if (parse_u32(field[2], USERDB_ID_MAX, &gid) != 0)
-        return -1;
+        return "invalid gid";
 
     member = field[3];
     if (*member == '\0') {
-        gr_members[0] = NULL;
+        members[0] = NULL;
     } else {
         for (;;) {
             char *comma = strchr(member, ',');
@@ -348,37 +509,42 @@ static int parse_group_line(char *line, struct group *entry)
             if (comma != NULL)
                 *comma = '\0';
             if (!valid_name(member))
-                return -1;
+                return "invalid member name";
             if (count == USERDB_MAX_MEMBERS)
-                return -1;
-            gr_members[count++] = member;
+                return "more than 256 members";
+            members[count++] = member;
             if (comma == NULL)
                 break;
             member = comma + 1;
         }
-        gr_members[count] = NULL;
+        members[count] = NULL;
     }
 
     entry->gr_name = field[0];
     entry->gr_passwd = field[1];
     entry->gr_gid = (gid_t)gid;
-    entry->gr_mem = gr_members;
-    return 0;
+    entry->gr_mem = members;
+    return NULL;
 }
 
-static int parse_shadow_line(char *line, struct spwd *entry)
+static const char *parse_shadow_line(char *line, struct spwd *entry)
 {
+    static const char *const day_fields[7] = {
+        "invalid last-change day", "invalid minimum age", "invalid maximum age",
+        "invalid warning period", "invalid inactivity period", "invalid expiry day",
+        "invalid flag field"
+    };
     char *field[9];
     long values[7];
     size_t i;
 
     if (split_fields(line, field, 9) != 0)
-        return -1;
+        return "expected 9 colon-separated fields";
     if (!valid_name(field[0]))
-        return -1;
+        return "invalid user name";
     for (i = 0; i < 7; i++) {
         if (parse_shadow_long(field[i + 2], &values[i]) != 0)
-            return -1;
+            return day_fields[i];
     }
 
     entry->sp_namp = field[0];
@@ -390,7 +556,7 @@ static int parse_shadow_line(char *line, struct spwd *entry)
     entry->sp_inact = values[4];
     entry->sp_expire = values[5];
     entry->sp_flag = values[6];
-    return 0;
+    return NULL;
 }
 
 static int is_ignored_line(const char *line)
@@ -416,252 +582,311 @@ static int copy_lookup_name(const char *name, char *buffer)
     return 0;
 }
 
-struct passwd *slop_getpwnam_file(const char *path, const char *name)
+/*
+ * Lookup names are checked before any file is read: a name the parser would reject
+ * cannot be in a valid database. Records the failure against `path`.
+ */
+static int prepare_lookup_name(const char *path, const char *name, char *buffer)
 {
-    char lookup[USERDB_NAME_MAX + 1];
+    if (copy_lookup_name(name, buffer) != 0 || !valid_name(buffer)) {
+        record_failure(path, 0, "invalid lookup name", EINVAL);
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ * One parsed entry is in the database's static entry (pw_entry, gr_entry with
+ * gr_members, sp_entry) while the visitor runs. A visitor returns 0 to continue or -1
+ * with errno set to fail the scan.
+ */
+typedef int (*visit_fn)(void *context);
+
+/*
+ * Load `path` into the buffer of database `kind` and parse every line. Fails on the
+ * first malformed line, recording its 1-based number: a damaged file is never used,
+ * even when the wanted entry comes before the damage.
+ */
+static int scan_database(int kind, const char *path, int forced, visit_fn visit,
+                         void *context)
+{
+    char where[USERDB_PATH_MAX];
+    char **slot;
+    size_t *slot_size;
     char *cursor;
     char *line;
-    struct passwd found;
-    int have = 0;
-    int saved_errno = errno;
+    unsigned long number = 0;
 
-    if (copy_lookup_name(name, lookup) != 0)
-        return NULL;
-    if (!valid_name(lookup)) {
-        errno = EINVAL;
-        return NULL;
+    switch (kind) {
+    case SLOP_USERDB_PASSWD:
+        slot = &passwd_data;
+        slot_size = &passwd_size;
+        break;
+    case SLOP_USERDB_GROUP:
+        slot = &group_data;
+        slot_size = &group_size;
+        break;
+    default:
+        slot = &shadow_data;
+        slot_size = &shadow_size;
+        break;
     }
-    if (load_file(path, &passwd_data, &passwd_size, 0) != 0)
-        return NULL;
+    /* `path` may alias *slot, which load_file() replaces: records use the copy. */
+    copy_path(where, path);
+    if (load_file(kind, path, where, slot, slot_size, forced) != 0)
+        return -1;
 
-    cursor = passwd_data;
+    cursor = *slot;
     for (;;) {
-        int status = next_line(&cursor, &line, passwd_data, passwd_size);
+        const char *reason = NULL;
+        int status = next_line(&cursor, &line, *slot, *slot_size, &reason);
 
-        if (status < 0)
-            return NULL;
         if (status == 0)
             break;
+        number++;
+        if (status < 0) {
+            record_failure(where, number, reason, errno);
+            return -1;
+        }
         if (is_ignored_line(line))
             continue;
-        if (parse_passwd_line(line, &pw_entry) != 0) {
-            errno = EINVAL;
-            return NULL;
+        if (kind == SLOP_USERDB_PASSWD)
+            reason = parse_passwd_line(line, &pw_entry);
+        else if (kind == SLOP_USERDB_GROUP)
+            reason = parse_group_line(line, &gr_entry, gr_members);
+        else
+            reason = parse_shadow_line(line, &sp_entry);
+        if (reason != NULL) {
+            record_failure(where, number, reason, EINVAL);
+            return -1;
         }
-        if (!have && strcmp(pw_entry.pw_name, lookup) == 0) {
-            found = pw_entry;
-            have = 1;
+        if (visit(context) != 0) {
+            record_failure(where, 0, NULL, errno);
+            return -1;
         }
     }
-    if (!have) {
+    return 0;
+}
+
+struct passwd_match {
+    const char *name;
+    uid_t uid;
+    int by_uid;
+    int have;
+    struct passwd found;
+};
+
+static int visit_passwd(void *context)
+{
+    struct passwd_match *match = context;
+
+    if (!match->have &&
+        (match->by_uid ? pw_entry.pw_uid == match->uid
+                       : strcmp(pw_entry.pw_name, match->name) == 0)) {
+        match->found = pw_entry;
+        match->have = 1;
+    }
+    return 0;
+}
+
+struct group_match {
+    const char *name;
+    gid_t gid;
+    int by_gid;
+    int have;
+    struct group found;
+};
+
+static int visit_group(void *context)
+{
+    struct group_match *match = context;
+
+    if (!match->have &&
+        (match->by_gid ? gr_entry.gr_gid == match->gid
+                       : strcmp(gr_entry.gr_name, match->name) == 0)) {
+        size_t i;
+
+        /* gr_members is rewritten for every line; keep the match's own copy. */
+        for (i = 0; gr_members[i] != NULL; i++)
+            gr_found_members[i] = gr_members[i];
+        gr_found_members[i] = NULL;
+        match->found = gr_entry;
+        match->found.gr_mem = gr_found_members;
+        match->have = 1;
+    }
+    return 0;
+}
+
+struct shadow_match {
+    const char *name;
+    int have;
+    struct spwd found;
+};
+
+static int visit_shadow(void *context)
+{
+    struct shadow_match *match = context;
+
+    if (!match->have && strcmp(sp_entry.sp_namp, match->name) == 0) {
+        match->found = sp_entry;
+        match->have = 1;
+    }
+    return 0;
+}
+
+static struct passwd *passwd_lookup(const char *path, struct passwd_match *match)
+{
+    int saved_errno = errno;
+
+    if (scan_database(SLOP_USERDB_PASSWD, path, 0, visit_passwd, match) != 0)
+        return NULL;
+    if (!match->have) {
         /* POSIX: no entry is not an error; errno keeps the caller's value. */
         errno = saved_errno;
         return NULL;
     }
-    pw_entry = found;
+    pw_entry = match->found;
     return &pw_entry;
+}
+
+struct passwd *slop_getpwnam_file(const char *path, const char *name)
+{
+    char lookup[USERDB_NAME_MAX + 1];
+    struct passwd_match match;
+
+    forget_failure();
+    if (prepare_lookup_name(path, name, lookup) != 0)
+        return NULL;
+    memset(&match, 0, sizeof match);
+    match.name = lookup;
+    return passwd_lookup(path, &match);
 }
 
 struct passwd *slop_getpwuid_file(const char *path, uid_t uid)
 {
-    char *cursor;
-    char *line;
-    struct passwd found;
-    int have = 0;
+    struct passwd_match match;
+
+    forget_failure();
+    memset(&match, 0, sizeof match);
+    match.uid = uid;
+    match.by_uid = 1;
+    return passwd_lookup(path, &match);
+}
+
+static struct group *group_lookup(const char *path, struct group_match *match)
+{
     int saved_errno = errno;
 
-    if (load_file(path, &passwd_data, &passwd_size, 0) != 0)
+    if (scan_database(SLOP_USERDB_GROUP, path, 0, visit_group, match) != 0)
         return NULL;
-
-    cursor = passwd_data;
-    for (;;) {
-        int status = next_line(&cursor, &line, passwd_data, passwd_size);
-
-        if (status < 0)
-            return NULL;
-        if (status == 0)
-            break;
-        if (is_ignored_line(line))
-            continue;
-        if (parse_passwd_line(line, &pw_entry) != 0) {
-            errno = EINVAL;
-            return NULL;
-        }
-        if (!have && pw_entry.pw_uid == uid) {
-            found = pw_entry;
-            have = 1;
-        }
-    }
-    if (!have) {
-        /* POSIX: no entry is not an error; errno keeps the caller's value. */
+    if (!match->have) {
         errno = saved_errno;
         return NULL;
     }
-    pw_entry = found;
-    return &pw_entry;
+    gr_entry = match->found;
+    gr_entry.gr_mem = gr_found_members;
+    return &gr_entry;
 }
 
 struct group *slop_getgrnam_file(const char *path, const char *name)
 {
     char lookup[USERDB_NAME_MAX + 1];
-    char *cursor;
-    char *line;
-    struct group found;
-    int have = 0;
-    int saved_errno = errno;
+    struct group_match match;
 
-    if (copy_lookup_name(name, lookup) != 0)
+    forget_failure();
+    if (prepare_lookup_name(path, name, lookup) != 0)
         return NULL;
-    if (!valid_name(lookup)) {
-        errno = EINVAL;
-        return NULL;
-    }
-    if (load_file(path, &group_data, &group_size, 0) != 0)
-        return NULL;
-
-    cursor = group_data;
-    for (;;) {
-        int status = next_line(&cursor, &line, group_data, group_size);
-
-        if (status < 0)
-            return NULL;
-        if (status == 0)
-            break;
-        if (is_ignored_line(line))
-            continue;
-        if (parse_group_line(line, &gr_entry) != 0) {
-            errno = EINVAL;
-            return NULL;
-        }
-        if (!have && strcmp(gr_entry.gr_name, lookup) == 0) {
-            size_t i;
-
-            for (i = 0; gr_members[i] != NULL; i++)
-                gr_found_members[i] = gr_members[i];
-            gr_found_members[i] = NULL;
-            found = gr_entry;
-            found.gr_mem = gr_found_members;
-            have = 1;
-        }
-    }
-    if (!have) {
-        /* POSIX: no entry is not an error; errno keeps the caller's value. */
-        errno = saved_errno;
-        return NULL;
-    }
-    gr_entry = found;
-    gr_entry.gr_mem = gr_found_members;
-    return &gr_entry;
+    memset(&match, 0, sizeof match);
+    match.name = lookup;
+    return group_lookup(path, &match);
 }
 
 struct group *slop_getgrgid_file(const char *path, gid_t gid)
 {
-    char *cursor;
-    char *line;
-    struct group found;
-    int have = 0;
+    struct group_match match;
+
+    forget_failure();
+    memset(&match, 0, sizeof match);
+    match.gid = gid;
+    match.by_gid = 1;
+    return group_lookup(path, &match);
+}
+
+struct spwd *slop_getspnam_file(const char *path, const char *name)
+{
+    char lookup[USERDB_NAME_MAX + 1];
+    struct shadow_match match;
     int saved_errno = errno;
 
-    if (load_file(path, &group_data, &group_size, 0) != 0)
+    forget_failure();
+    if (prepare_lookup_name(path, name, lookup) != 0)
         return NULL;
-
-    cursor = group_data;
-    for (;;) {
-        int status = next_line(&cursor, &line, group_data, group_size);
-
-        if (status < 0)
-            return NULL;
-        if (status == 0)
-            break;
-        if (is_ignored_line(line))
-            continue;
-        if (parse_group_line(line, &gr_entry) != 0) {
-            errno = EINVAL;
-            return NULL;
-        }
-        if (!have && gr_entry.gr_gid == gid) {
-            size_t i;
-
-            for (i = 0; gr_members[i] != NULL; i++)
-                gr_found_members[i] = gr_members[i];
-            gr_found_members[i] = NULL;
-            found = gr_entry;
-            found.gr_mem = gr_found_members;
-            have = 1;
-        }
-    }
-    if (!have) {
-        /* POSIX: no entry is not an error; errno keeps the caller's value. */
+    memset(&match, 0, sizeof match);
+    match.name = lookup;
+    if (scan_database(SLOP_USERDB_SHADOW, path, 0, visit_shadow, &match) != 0)
+        return NULL;
+    if (!match.have) {
         errno = saved_errno;
         return NULL;
     }
-    gr_entry = found;
-    gr_entry.gr_mem = gr_found_members;
-    return &gr_entry;
+    sp_entry = match.found;
+    return &sp_entry;
+}
+
+struct grouplist_state {
+    const char *user;
+    gid_t *list;
+    int max;
+    int count;
+};
+
+static int visit_grouplist(void *context)
+{
+    struct grouplist_state *state = context;
+    size_t i;
+    int found = 0;
+
+    for (i = 0; gr_entry.gr_mem[i] != NULL; i++) {
+        if (strcmp(gr_entry.gr_mem[i], state->user) == 0) {
+            found = 1;
+            break;
+        }
+    }
+    if (!found)
+        return 0;
+    for (i = 0; i < (size_t)state->count; i++) {
+        if (state->list[i] == gr_entry.gr_gid)
+            return 0;
+    }
+    if (state->count == state->max) {
+        errno = E2BIG;
+        return -1;
+    }
+    state->list[state->count++] = gr_entry.gr_gid;
+    return 0;
 }
 
 static int grouplist(const char *path, const char *user, gid_t base,
-                     gid_t *list, int max, int trusted)
+                     gid_t *list, int max, int forced)
 {
     char lookup[USERDB_NAME_MAX + 1];
-    char *cursor;
-    char *line;
-    int count = 0;
+    struct grouplist_state state;
 
+    forget_failure();
     if (user == NULL || list == NULL || max <= 0) {
-        errno = EINVAL;
+        record_failure(path, 0, "invalid argument", EINVAL);
         return -1;
     }
-    if (copy_lookup_name(user, lookup) != 0)
+    if (prepare_lookup_name(path, user, lookup) != 0)
         return -1;
-    if (!valid_name(lookup)) {
-        errno = EINVAL;
+    state.user = lookup;
+    state.list = list;
+    state.max = max;
+    state.count = 0;
+    list[state.count++] = base;
+    if (scan_database(SLOP_USERDB_GROUP, path, forced, visit_grouplist, &state) != 0)
         return -1;
-    }
-    if (load_file(path, &group_data, &group_size, trusted) != 0)
-        return -1;
-
-    list[count++] = base;
-    cursor = group_data;
-    for (;;) {
-        int status = next_line(&cursor, &line, group_data, group_size);
-        size_t i;
-        int found = 0;
-        int duplicate = 0;
-
-        if (status < 0)
-            return -1;
-        if (status == 0)
-            break;
-        if (is_ignored_line(line))
-            continue;
-        if (parse_group_line(line, &gr_entry) != 0) {
-            errno = EINVAL;
-            return -1;
-        }
-        for (i = 0; gr_entry.gr_mem[i] != NULL; i++) {
-            if (strcmp(gr_entry.gr_mem[i], lookup) == 0) {
-                found = 1;
-                break;
-            }
-        }
-        if (!found)
-            continue;
-        for (i = 0; i < (size_t)count; i++) {
-            if (list[i] == gr_entry.gr_gid) {
-                duplicate = 1;
-                break;
-            }
-        }
-        if (duplicate)
-            continue;
-        if (count == max) {
-            errno = E2BIG;
-            return -1;
-        }
-        list[count++] = gr_entry.gr_gid;
-    }
-    return count;
+    return state.count;
 }
 
 int slop_getgrouplist_file(const char *path, const char *user, gid_t base,
@@ -674,52 +899,6 @@ int slop_getgrouplist_checked_file(const char *path, const char *user, gid_t bas
                                    gid_t *list, int max)
 {
     return grouplist(path, user, base, list, max, 1);
-}
-
-struct spwd *slop_getspnam_file(const char *path, const char *name)
-{
-    char lookup[USERDB_NAME_MAX + 1];
-    char *cursor;
-    char *line;
-    struct spwd found;
-    int have = 0;
-    int saved_errno = errno;
-
-    if (copy_lookup_name(name, lookup) != 0)
-        return NULL;
-    if (!valid_name(lookup)) {
-        errno = EINVAL;
-        return NULL;
-    }
-    if (load_file(path, &shadow_data, &shadow_size, 0) != 0)
-        return NULL;
-
-    cursor = shadow_data;
-    for (;;) {
-        int status = next_line(&cursor, &line, shadow_data, shadow_size);
-
-        if (status < 0)
-            return NULL;
-        if (status == 0)
-            break;
-        if (is_ignored_line(line))
-            continue;
-        if (parse_shadow_line(line, &sp_entry) != 0) {
-            errno = EINVAL;
-            return NULL;
-        }
-        if (!have && strcmp(sp_entry.sp_namp, lookup) == 0) {
-            found = sp_entry;
-            have = 1;
-        }
-    }
-    if (!have) {
-        /* POSIX: no entry is not an error; errno keeps the caller's value. */
-        errno = saved_errno;
-        return NULL;
-    }
-    sp_entry = found;
-    return &sp_entry;
 }
 
 struct passwd *getpwnam(const char *name)
@@ -766,4 +945,114 @@ int slop_initgroups_file(const char *path, const char *user, gid_t group)
 int initgroups(const char *user, gid_t group)
 {
     return slop_initgroups_file("/etc/group", user, group);
+}
+
+/*
+ * Validate a private, writable copy of a whole file with the lookups' own line
+ * splitter and parsers, but check and report every line. Local entries keep the
+ * lookups' static results intact.
+ */
+static long validate_buffer(int kind, const char *where, char *data, size_t length,
+                            slop_userdb_report_fn report, void *context)
+{
+    char *members[USERDB_MAX_MEMBERS + 1];
+    struct passwd pw;
+    struct group gr;
+    struct spwd sp;
+    char *cursor = data;
+    char *line = NULL;
+    unsigned long number = 0;
+    long problems = 0;
+
+    for (;;) {
+        const char *reason = NULL;
+        int error = EINVAL;
+        int status = next_line(&cursor, &line, data, length, &reason);
+
+        if (status == 0)
+            break;
+        number++;
+        if (status < 0)
+            error = errno;
+        else if (is_ignored_line(line))
+            continue;
+        else if (kind == SLOP_USERDB_PASSWD)
+            reason = parse_passwd_line(line, &pw);
+        else if (kind == SLOP_USERDB_GROUP)
+            reason = parse_group_line(line, &gr, members);
+        else
+            reason = parse_shadow_line(line, &sp);
+        if (reason == NULL)
+            continue;
+        if (problems == 0)
+            record_failure(where, number, reason, error);
+        problems++;
+        if (report != NULL)
+            report(context, where, number, reason);
+    }
+    return problems;
+}
+
+static int valid_kind(int kind)
+{
+    return kind == SLOP_USERDB_PASSWD || kind == SLOP_USERDB_GROUP ||
+           kind == SLOP_USERDB_SHADOW;
+}
+
+long slop_userdb_validate(int kind, const char *path, const char *data, size_t length,
+                          slop_userdb_report_fn report, void *context)
+{
+    char where[USERDB_PATH_MAX];
+    char *copy;
+    long problems;
+
+    forget_failure();
+    copy_path(where, path);
+    if (!valid_kind(kind) || (data == NULL && length > 0)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (length > USERDB_MAX_FILE) {
+        record_failure(where, 0, "larger than 1 MiB", E2BIG);
+        if (report != NULL)
+            report(context, where, 0, "larger than 1 MiB");
+        return 1;
+    }
+    copy = malloc(length + 1);
+    if (copy == NULL)
+        return -1;
+    if (length > 0)
+        memcpy(copy, data, length);
+    copy[length] = '\0';
+    problems = validate_buffer(kind, where, copy, length, report, context);
+    free(copy);
+    return problems;
+}
+
+long slop_userdb_check_file(int kind, const char *path,
+                            slop_userdb_report_fn report, void *context)
+{
+    char where[USERDB_PATH_MAX];
+    char *data = NULL;
+    size_t size = 0;
+    long problems;
+
+    forget_failure();
+    copy_path(where, path);
+    if (!valid_kind(kind) || path == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (load_file(kind, path, where, &data, &size, 0) != 0) {
+        if (last_failure.error == ENOMEM)
+            return -1;
+        if (report != NULL)
+            report(context, where, 0,
+                   last_failure.reason != NULL ? last_failure.reason
+                                               : strerror(last_failure.error));
+        return 1;
+    }
+    problems = validate_buffer(kind, where, data, size, report, context);
+    free(data);
+    return problems;
 }

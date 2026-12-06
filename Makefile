@@ -215,7 +215,7 @@ SLOPHELLO_AUDIT := $(BUILD)/.audit-slophello
 SLOPINIT_OBJS := $(OBJ)/slopinit/main.o $(OBJ)/slopinit/util.o \
                  $(OBJ)/slopinit/service.o $(OBJ)/slopinit/supervise.o \
                  $(OBJ)/slopinit/logfwd.o $(OBJ)/slopinit/control.o \
-                 $(OBJ)/slopinit/reload.o
+                 $(OBJ)/slopinit/reload.o $(OBJ)/slopinit/rescue.o
 SLOPINIT       := $(BIN)/slopinit
 SLOPINIT_AUDIT := $(BUILD)/.audit-slopinit
 SLOPCTL        := $(BIN)/slopctl
@@ -366,6 +366,15 @@ UBSAN_COMPONENT_AUDITS := $(SLOPINIT_UBSAN_AUDIT) $(SLOPCTL_UBSAN_AUDIT) \
                           $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
                           $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
                           $(PASSWD_TEST_UBSAN_AUDIT)
+# D-083: the account tools that go into images must not contain the test builds'
+# fault hooks or identity options. Their audit step also runs
+# scripts/check-no-test-hooks.sh, so a build that would ship one fails;
+# slopuser-auth-test requires the check to fail on the test builds.
+ACCOUNT_TOOL_AUDITS := $(SLOPUSER_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                       $(SLOPUSER_UBSAN_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT)
+no_test_hooks = $(if $(filter $@,$(ACCOUNT_TOOL_AUDITS)),@$(BUILD_STEP) \
+                $(LOGS)/test-hooks-$(notdir $<).log scripts/check-no-test-hooks.sh $<)
+$(ACCOUNT_TOOL_AUDITS): scripts/check-no-test-hooks.sh
 
 SLOPINIT_SELFTEST  := $(BIN)/slopinit-selftest
 SLOPINIT_SELFTEST_OBJ := $(OBJ)/tests/slopinit/selftest.o
@@ -526,6 +535,7 @@ ROOTFS_TEST_UBSAN         := $(BUILD)/rootfs-libc-test-ubsan
         run-qemu-test stage6-disk-test stage6-disk-image run-test-stage6-disk \
         stage6-journal-record stage6-crash-writer run-test-stage6-crash \
         stage6-root-image stage6-root-image-ubsan run-test-stage6-system \
+        run-test-userdb-recovery \
         math-consts-check clean \
         rust-test rust-test-run rust-test-initramfs run-test-rust elf-audit-test \
         spam-unit-run spam-fuzz-run spam-unit-initramfs run-test-spam-unit
@@ -784,6 +794,7 @@ $(SLOPUSER): $(SLOPUSER_OBJS) $(SLOPCRYPTO_LIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB
 $(SLOPUSER_AUDIT): $(SLOPUSER)
 	@$(BUILD_STEP) $(LOGS)/audit-slopuser.log \
 	    $(PYTHON) scripts/elf-audit.py --map $(SLOPUSER).map $(SLOPUSER)
+	$(no_test_hooks)
 	@touch $@
 	@echo "slopuser: audited"
 
@@ -861,6 +872,7 @@ $(GETTY_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) \
 $(SLOPUSER_AUTH_TEST_AUDIT): $(BUILD)/.audit-%: $(BIN)/% scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*.log \
 	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	$(no_test_hooks)
 	@touch $@
 	@echo "$*: audited"
 
@@ -870,7 +882,12 @@ passwd: $(PASSWD_AUDIT)
 passwd-test: $(PASSWD_TEST_AUDIT)
 slopuser-auth-test: $(SLOPUSER_AUTH_TEST_AUDIT)
 
-slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT)
+# The wipe check (D-082) disassembles the tools that handle passwords.
+slopuser-auth-test-run: $(SLOPUSER_AUTH_TEST_AUDIT) $(LOGIN_AUDIT) $(PASSWD_AUDIT) \
+                        $(SLOPUSER_AUDIT) $(LOGIN_UBSAN_AUDIT) $(PASSWD_UBSAN_AUDIT) \
+                        $(SLOPUSER_UBSAN_AUDIT) $(SLOPUSER_TEST_AUDIT) \
+                        $(PASSWD_TEST_AUDIT) $(SLOPUSER_TEST_UBSAN_AUDIT) \
+                        $(PASSWD_TEST_UBSAN_AUDIT)
 	@BUILD="$(BUILD)" scripts/tests/slopuser-auth-test.sh
 
 passwd-test-run: $(PASSWD_TEST_AUDIT) $(PASSWD_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)
@@ -1594,6 +1611,7 @@ $(PASSWD_TEST_UBSAN): $(PASSWD_TEST_UBSAN_OBJS) $(SLOPCRYPTO_UBSAN_LIB) \
 $(UBSAN_COMPONENT_AUDITS): $(BUILD)/.audit-%-ubsan: $(BIN)/%-ubsan scripts/elf-audit.py
 	@$(BUILD_STEP) $(LOGS)/audit-$*-ubsan.log \
 	    $(PYTHON) scripts/elf-audit.py --map $<.map $<
+	$(no_test_hooks)
 	@touch $@
 	@echo "$*-ubsan: audited"
 
@@ -2092,6 +2110,18 @@ run-test-stage6-system: stage6-root-image
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
 	    TIMEOUT="$(call qemu_timeout,180)" $(PYTHON) scripts/tests/stage6-system-test.py
 
+# The account databases on the real root (#61, #62): unsafe files refused by login and a
+# user = unit, a damaged passwd reported as FILE:LINE and repaired from a slop.rescue
+# boot (D-076, D-077). Five boots of a copy of the Stage 6 image; the deadline is per
+# boot (D-081).
+run-test-userdb-recovery: stage6-root-image
+	@if [ -z "$(KERNEL)" ]; then \
+	    echo "run-test-userdb-recovery: KERNEL is not set (make run-test-userdb-recovery KERNEL=...)" >&2; \
+	    exit 1; \
+	fi
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" IMAGE="$(STAGE6_ROOT_IMAGE)" \
+	    TIMEOUT="$(call qemu_timeout,210)" $(PYTHON) scripts/tests/userdb-recovery-test.py
+
 run-test-stage6-system-ubsan: stage6-root-image-ubsan
 	@if [ -z "$(KERNEL)" ]; then \
 	    echo "run-test-stage6-system-ubsan: KERNEL is not set (make run-test-stage6-system-ubsan KERNEL=...)" >&2; \
@@ -2129,6 +2159,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-stage6-disk
 	@$(MAKE) --no-print-directory run-test-stage6-system
 	@$(MAKE) --no-print-directory run-test-stage6-crash
+	@$(MAKE) --no-print-directory run-test-userdb-recovery
 	@$(MAKE) --no-print-directory run-test-rust
 	@$(MAKE) --no-print-directory run-test-spam-unit
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan

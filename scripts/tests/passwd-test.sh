@@ -79,19 +79,67 @@ run_user() {
     "$BIN" --root "$ETC" --uid 1000 --euid 0 "$@" >>"$log" 2>&1
 }
 
+# A process that holds the slopuser lock until the release file appears (at most 60 s).
+start_holder() {
+    rm -f "$SCRATCH/holder.ready" "$SCRATCH/holder.release"
+    python3 - "$ETC/.slopuser.lock" "$SCRATCH/holder.ready" "$SCRATCH/holder.release" <<'PY' &
+import fcntl
+import os
+import sys
+import time
+
+lock = open(sys.argv[1], "a+")
+fcntl.flock(lock, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+deadline = time.monotonic() + 60
+while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:
+    time.sleep(0.05)
+PY
+    holder=$!
+    tries=0
+    while [ ! -e "$SCRATCH/holder.ready" ] && [ "$tries" -lt 200 ]; do
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+    [ -e "$SCRATCH/holder.ready" ]
+}
+
+stop_holder() {
+    : >"$SCRATCH/holder.release"
+    wait "$holder" 2>/dev/null
+}
+
+# wait_for_text FILE TEXT SECONDS
+wait_for_text() {
+    tries=0
+    while ! grep -qF "$2" "$1" 2>/dev/null; do
+        if [ "$tries" -ge $(($3 * 20)) ]; then
+            return 1
+        fi
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+}
+
 reset_database
-original_owner=$(stat -c %u:%g "$ETC/shadow")
-# Use a group different from the process's egid when a supplementary group exists,
-# so the ownership-preservation assertion fails on the old code. Root may give the
-# file any other gid (D-087).
+# The shadow file gets a group other than the process's egid, so a writer that does
+# not copy the owner (a new file gets the egid) fails the ownership assertion below.
+# A supplementary group serves; root may use any other gid (D-087). Without either the check
+# would prove nothing, so it fails instead of passing silently (D-083).
 if [ "$(id -u)" -eq 0 ]; then
     alt_group=$(awk -v primary="$(id -g)" 'BEGIN { print (primary == 1 ? 2 : 1) }')
 else
     alt_group=$(id -G | tr ' ' '\n' | awk -v primary="$(id -g)" '$1 != primary { print; exit }')
 fi
-if [ -n "$alt_group" ] && chgrp "$alt_group" "$ETC/shadow" 2>/dev/null; then
-    original_owner=$(stat -c %u:%g "$ETC/shadow")
+if [ -z "$alt_group" ]; then
+    fail "the ownership check needs the test user in a supplementary group (id -G: $(id -G)); make check-env names this requirement (D-083)"
+elif ! chgrp "$alt_group" "$ETC/shadow"; then
+    fail "cannot give the scratch shadow file the group $alt_group"
 fi
+original_owner=$(stat -c %u:%g "$ETC/shadow")
+case "$original_owner" in
+    *:"$(id -g)") fail "the scratch shadow file still has the primary group" ;;
+esac
 
 # The production binary without its setuid mode must refuse a non-root caller.
 if [ "$(id -u)" -ne 0 ]; then
@@ -226,6 +274,11 @@ printf 'corrupt-line\n' >>"$ETC/shadow"
 if printf 'new\nnew\n' | run_root alice; then
     fail "a corrupt shadow file was accepted"
 fi
+# The diagnostic names the file and line of the damage (D-077).
+if ! grep -qF "passwd: cannot look up the shadow entry for alice: $ETC/shadow:4: expected 9 colon-separated fields" \
+        "$log"; then
+    fail "a corrupt shadow file was not reported as FILE:LINE"
+fi
 reset_database
 
 # Every privilege-drop stage is checked; the test build injects the failure.
@@ -267,6 +320,226 @@ for closed in 2 1 12; do
 done
 reset_database
 
+# D-083: every password is read before the lock is taken. A passwd left waiting at
+# its first prompt must not hold up another change.
+reset_database
+rm -f "$ETC/.slopuser.lock" "$SCRATCH/stdin.fifo"
+mkfifo "$SCRATCH/stdin.fifo" || exit 1
+# Hold the FIFO open for writing without ever writing, so the reader just waits.
+exec 7<>"$SCRATCH/stdin.fifo"
+: >"$SCRATCH/prompt.err"
+"$BIN" --root "$ETC" --uid 1000 --euid 0 alice <"$SCRATCH/stdin.fifo" \
+    >/dev/null 2>"$SCRATCH/prompt.err" &
+prompting=$!
+if ! wait_for_text "$SCRATCH/prompt.err" 'Current password: ' 10; then
+    fail "passwd did not reach its first prompt"
+fi
+if ! printf 'other\nother\n' |
+        SLOPUSER_TEST_LOCK_WAIT=5 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+            locked >>"$log" 2>&1; then
+    fail "a passwd waiting at its prompt blocked another password change"
+elif [ "$(hash_of locked)" = "!$LOCKED" ]; then
+    fail "the second password change did not write the shadow file"
+fi
+kill "$prompting" 2>/dev/null
+wait "$prompting" 2>/dev/null
+exec 7>&-
+rm -f "$SCRATCH/stdin.fifo"
+
+# A lock that stays held makes passwd give up with a clear message instead of waiting
+# forever, and nothing is written.
+reset_database
+if ! start_holder; then
+    fail "the lock-holder process did not start"
+else
+    before=$(hash_of alice)
+    printf 'rootset\nrootset\n' |
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+            alice >"$SCRATCH/busy.out" 2>&1
+    status=$?
+    stop_holder
+    cat "$SCRATCH/busy.out" >>"$log"
+    if [ "$status" -ne 1 ]; then
+        fail "passwd did not give up on a held lock (status $status)"
+    fi
+    if ! grep -qF 'cannot lock the database: another passwd or slopuser has held the account database lock for 1 seconds' \
+            "$SCRATCH/busy.out"; then
+        fail "a lock timeout was not explained: $(cat "$SCRATCH/busy.out")"
+    fi
+    if [ "$(hash_of alice)" != "$before" ]; then
+        fail "passwd wrote the shadow file without the lock"
+    fi
+fi
+
+# Under the lock the stored hash is read again: if root changed it while this passwd
+# waited, the old-password check no longer applies and nothing is written.
+reset_database
+if ! start_holder; then
+    fail "the lock-holder process did not start"
+else
+    : >"$SCRATCH/race.err"
+    printf 'secret\nraced\nraced\n' |
+        SLOPUSER_TEST_LOCK_WAIT=60 "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+            >>"$log" 2>"$SCRATCH/race.err" &
+    racer=$!
+    if wait_for_text "$SCRATCH/race.err" 'Current password: ' 10; then
+        awk -F: -v hash="$LOCKED" 'BEGIN { OFS=":" } $1 == "alice" { $2 = hash } { print }' \
+            "$ETC/shadow" >"$ETC/shadow.new" && mv "$ETC/shadow.new" "$ETC/shadow"
+        chmod 0600 "$ETC/shadow"
+    else
+        fail "passwd did not prompt while another process held the lock"
+    fi
+    stop_holder
+    wait "$racer"
+    status=$?
+    cat "$SCRATCH/race.err" >>"$log"
+    if [ "$status" -eq 0 ]; then
+        fail "passwd overwrote a password that changed while it waited for the lock"
+    fi
+    if ! grep -qF 'passwd: the password of alice was changed while passwd was running; nothing was written' \
+            "$SCRATCH/race.err"; then
+        fail "a changed stored hash was not reported: $(cat "$SCRATCH/race.err")"
+    fi
+    if [ "$(hash_of alice)" != "$LOCKED" ]; then
+        fail "the hash set while passwd waited was not kept"
+    fi
+fi
+reset_database
+
+# D-083: a wrong old password is reported only after a fixed two-second delay, as
+# login does. The PBKDF2 check itself can take seconds under emulation, so the delay
+# is measured against a run that verifies the right old password and then stops at the
+# next prompt.
+reset_database
+started=$(date +%s%N)
+printf 'secret\n' | run_user alice
+right=$((($(date +%s%N) - started) / 1000000))
+started=$(date +%s%N)
+printf 'wrong\n' | run_user alice
+wrong=$((($(date +%s%N) - started) / 1000000))
+echo "old password: right one checked in $right ms, wrong one refused after $wrong ms" >>"$log"
+if [ $((wrong - right)) -lt 1400 ]; then
+    fail "a wrong old password was refused after $wrong ms, a right one checked in $right ms: no 2 s delay"
+fi
+reset_database
+
+# D-083: a passwd killed between writing and renaming the new shadow file leaves its
+# temporary file; the next change removes it. A SIGTERM at the same point waits until
+# the change is complete and the lock released, so no temporary file is left.
+reset_database
+printf 'secret\nkilled\nkilled\n' |
+    SLOPUSER_TEST_KILL_AT=staged:shadow "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+        >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 137 ]; then
+    fail "the test seam did not kill passwd before the rename (status $status)"
+fi
+if [ "$(find "$ETC" -name 'shadow.tmp.*' | wc -l)" -ne 1 ]; then
+    fail "a passwd killed before the rename did not leave its temporary file"
+fi
+expect_password alice secret
+if ! printf 'secret\nafter\nafter\n' | run_user alice; then
+    fail "the change after a killed passwd failed"
+fi
+expect_password alice after
+if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "the next change did not remove the stale temporary shadow file"
+fi
+reset_database
+printf 'secret\ntermed\ntermed\n' |
+    SLOPUSER_TEST_TERM_AT=staged:shadow "$BIN" --root "$ETC" --uid 1000 --euid 0 alice \
+        >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 143 ]; then
+    fail "a SIGTERM before the rename did not wait for the change (status $status)"
+fi
+expect_password alice termed
+if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+    fail "a SIGTERM during the change left a temporary shadow file"
+fi
+reset_database
+
+# D-083 residual (no shield since the PR #90 review): the caller may stop its own
+# passwd, also while it holds the account lock; the setuid passwd keeps the caller's
+# real uid, so kill(2) allows it. The test build stops itself at that point with
+# SLOPUSER_TEST_STOP_AT. While it is stopped the flock stays held: another change gives
+# up after the lock wait with a clear message and writes nothing. The caller can then
+# continue it (the change completes) or kill it (the kernel releases the flock; the
+# staged file is removed by the next change and the stored hash is unchanged).
+# state_of PID: the process state letter from /proc (T = stopped), empty when gone.
+state_of() {
+    awk '{ print $3 }' "/proc/$1/stat" 2>/dev/null
+}
+# start_stopped NEW: a passwd for alice that stops itself after staging the new shadow.
+start_stopped() {
+    printf 'secret\n%s\n%s\n' "$1" "$1" |
+        SLOPUSER_TEST_STOP_AT=staged:shadow "$BIN" --root "$ETC" --uid 1000 --euid 0 \
+            alice >>"$log" 2>&1 &
+    stopped=$!
+    tries=0
+    while [ "$(state_of "$stopped")" != T ] && [ "$tries" -lt 400 ]; do
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+    [ "$(state_of "$stopped")" = T ]
+}
+reset_database
+if ! start_stopped stopped; then
+    fail "passwd did not stop while holding the lock (state $(state_of "$stopped"))"
+    kill -KILL "$stopped" 2>/dev/null
+    wait "$stopped" 2>/dev/null
+else
+    before=$(hash_of alice)
+    printf 'rootset\nrootset\n' |
+        SLOPUSER_TEST_LOCK_WAIT=1 timeout 15 "$BIN" --root "$ETC" --uid 0 --euid 0 \
+            alice >"$SCRATCH/stopped.out" 2>&1
+    status=$?
+    cat "$SCRATCH/stopped.out" >>"$log"
+    if [ "$status" -ne 1 ] ||
+            ! grep -qF 'cannot lock the database: another passwd or slopuser has held the account database lock for 1 seconds' \
+                "$SCRATCH/stopped.out"; then
+        fail "a change did not give up on a stopped lock holder (status $status): $(cat "$SCRATCH/stopped.out")"
+    fi
+    if [ "$(hash_of alice)" != "$before" ]; then
+        fail "the shadow file changed while the lock holder was stopped"
+    fi
+    if [ "$(find "$ETC" -name 'shadow.tmp.*' | wc -l)" -ne 1 ]; then
+        fail "the stopped passwd did not leave exactly its staged shadow file"
+    fi
+    kill -KILL "$stopped"
+    wait "$stopped"
+    status=$?
+    if [ "$status" -ne 137 ]; then
+        fail "the caller could not kill its stopped passwd (status $status)"
+    fi
+    expect_password alice secret
+    if ! printf 'secret\nafterstop\nafterstop\n' | run_user alice; then
+        fail "the change after a killed, stopped passwd failed"
+    fi
+    expect_password alice afterstop
+    if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+        fail "the change after a killed, stopped passwd left a temporary shadow file"
+    fi
+fi
+reset_database
+if ! start_stopped continued; then
+    fail "passwd did not stop while holding the lock (state $(state_of "$stopped"))"
+    kill -KILL "$stopped" 2>/dev/null
+    wait "$stopped" 2>/dev/null
+else
+    kill -CONT "$stopped"
+    wait "$stopped"
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        fail "a continued passwd did not finish its change (status $status)"
+    fi
+    expect_password alice continued
+    if find "$ETC" -name 'shadow.tmp.*' | grep -q .; then
+        fail "a continued passwd left a temporary shadow file"
+    fi
+fi
+reset_database
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
@@ -277,7 +550,7 @@ fi
     echo "test: passwd on a scratch /etc (Stage 6 #5b)"
     echo "when: $stamp"
     echo "root: $ETC"
-    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr"
+    echo "checks: setuid refusal, wrong/correct old password, atomic mode-0600 write, old-password revocation, cross-user refusal, root change, locked account, symlink/hard-link/mode/unreadable/corrupt shadow, setgroups/setgid/setuid failure injection, closed stdout/stderr, no lock while prompting, lock wait limit, stored hash re-checked under the lock, 2 s wrong-password delay, stale temporary file removed by the next change, SIGTERM deferred until the change is complete, a stopped lock holder: waiters give up, the caller kills or continues it"
     echo "result: $result"
     echo "log: $log"
 } >"$report"

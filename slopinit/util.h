@@ -24,4 +24,14 @@ int slop_valid_name(const char *name);
 /* Create an absolute directory path and its parents; EEXIST is success. */
 int slop_mkdir_p(const char *path);
 
+/*
+ * Open the tty behind the console, for an interactive unit or the rescue shell.
+ * Linux never makes /dev/console itself a controlling terminal (it is opened as if
+ * O_NOCTTY), so this opens the active console device named in
+ * /sys/class/tty/console/active (the last entry is the primary one, e.g. "ttyS0").
+ * Falls back to /dev/console, which works without job-control signals. Returns the
+ * descriptor, or -1 with errno set.
+ */
+int slop_open_console_tty(void);
+
 #endif

@@ -11,6 +11,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <slopuserdb.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -111,6 +112,9 @@ static int userdb_fuzz(const char *directory)
         (void)slop_getpwnam_file(path, "alice");
         (void)slop_getgrnam_file(path, "users");
         (void)slop_getspnam_file(path, "alice");
+        (void)slop_userdb_check_file(SLOP_USERDB_PASSWD, path, NULL, NULL);
+        (void)slop_userdb_check_file(SLOP_USERDB_GROUP, path, NULL, NULL);
+        (void)slop_userdb_check_file(SLOP_USERDB_SHADOW, path, NULL, NULL);
         files++;
     }
     if (closedir(dir) != 0 || files == 0)
