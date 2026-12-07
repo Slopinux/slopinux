@@ -292,7 +292,8 @@ class RepoServer:
     bytes, whatever the path), dripcut (SECONDS, CUT[, PATH]) (the full Content-Length of
     the file (or of PATH's file),
     then one byte every SECONDS, closed after CUT seconds: each attempt stays
-    inside the idle and total limits).
+    inside the idle and total limits), dripall SECONDS (the whole file in 20
+    pieces over SECONDS).
 
     Every request (path and headers) is logged; `peak` is the largest number of
     `delay` requests waiting at the same time (from the request until just before
@@ -447,6 +448,15 @@ class RepoServer:
                     break
                 time.sleep(pause)
                 send(bytes([b]))
+            return
+        if kind == "dripall":
+            # The whole file in 20 pieces spread over `arg` seconds: delivered, slowly,
+            # inside the idle limit.
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(data))
+            step = max(1, -(-len(data) // 20))
+            for at in range(0, len(data), step):
+                time.sleep(arg / 20)
+                send(data[at:at + step])
             return
         if kind == "tamper":
             data = data[:len(data) // 2] + bytes([data[len(data) // 2] ^ 1]) + data[len(data) // 2 + 1:]
