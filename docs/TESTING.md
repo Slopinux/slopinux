@@ -63,6 +63,43 @@ never end up in a runtime image, and the ELF audit enforces that.
   kills any run that exceeds 60 s. It also runs host-only modes for `exit`/`atexit` and
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
+- `make malloc-test-run` (`scripts/tests/malloc-test.sh`, D-121) tests the allocator's
+  cost and correctness by counting work, never by timing it. `stdlib.c` is compiled a
+  fifth way, with `-DSLOP_MALLOC_TEST=1`, for each of the four library variants and
+  linked ahead of that library into `malloc-test`, `malloc-test-debug`,
+  `malloc-test-ubsan`, `malloc-test-ubsan-debug` and the Rust `malloc-scale-rust`. That
+  build counts every block header, list node and class-bitmap word the allocator
+  examines (`slop_malloc_test_visits`) and every freed byte the debug build re-checks,
+  can refuse `brk(2)` above a set heap size, and has a checker that walks the whole
+  heap and every free list (boundary tags, no adjacent free blocks in the default
+  build, each free block on exactly one list of its class, links both ways, the class
+  bitmap). The script first checks with `nm` that none of the four libraries contains
+  these symbols. Then:
+  - seven workloads (`fifo`, `lifo`, `random`: small blocks freed in order, reverse and
+    shuffled; `vector`: SPAM's metadata pattern, a realloc-doubled vector with strings,
+    records and temporary lines; `steady`: 1,024 live blocks of mixed sizes replaced at
+    random; `frag`: every second block freed, then larger requests; `large`: 1–4 MiB
+    blocks among small ones) run at 4,000 and 64,000 in the default build: at most 32
+    visits per call (checked after every call, so a quadratic allocator fails within
+    about 130 calls) and visits growing at most 1.5 times as fast as calls; the
+    `steady` heap must stay within 4,997,120 bytes (1.25 times D-013's on that trace);
+  - `malloc-scale-rust` builds 1,024, 2,048, 16,384 and 131,072 package-metadata-like
+    entries through Rust's global allocator: at most 128 visits per entry, growing at
+    most 1.5 times as fast as the entries;
+  - eight probes in the default and UBSan builds: an invalid free, a double free and a
+    `realloc` of either must stay silent (EINVAL for `realloc`); five overwrites of a
+    header or a free block's links must end in `sloplibc: heap corruption detected` and
+    status 134;
+  - every workload once in the UBSan and both debug builds (contents and consistency);
+  - differential traces of `malloc`/`calloc`/`realloc`/`free` (sizes 1 byte to 4 MiB,
+    up to 256 live blocks, with and without an 8 MiB heap limit) against a model of
+    every live block: alignment, inside the arena, no overlap, contents kept across
+    `realloc` and untouched by a failed one, `calloc` zeroed, `malloc(0)`,
+    `realloc(NULL, n)`, `realloc(p, 0)`, ENOMEM only when no free block fits and the
+    heap cannot grow by the request plus one header and one page, and the heap checker
+    every 512 calls. About 1.08 million calls in the default build, 360,000 in its UBSan
+    build and 72,000 in each debug build (smaller sizes there: every debug call
+    re-checks every freed byte).
 - Stage 6 adds `tests/sloplibc/libc-test-userdb.c` (the `/etc/passwd`, `/etc/group` and
   `/etc/shadow` parsers on files under `build/`, never the host's `/etc`) and
   `libc-test-identity.c` (the identity, supplementary-group and terminal helpers).

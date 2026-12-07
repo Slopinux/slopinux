@@ -193,6 +193,16 @@ has no Clippy target.
   `slopconfig.h` (the configuration parser, D-049), `slopresolv.h` (name resolution and
   TCP connect with a time limit, re-entrant, for C callers and Rust through FFI, D-074)
   and `slopcursor.h` (the bounds-checked reader the network parsers use).
+- The heap (`sloplibc/src/stdlib.c`, D-013 as amended by D-121): one arena grown with
+  `brk(2)`, 32-byte headers with boundary tags (own size, previous block's size), free
+  blocks on 240 size-class lists with a bitmap, links inside the free payload. `free`
+  merges with free neighbours in O(1); `malloc` is O(1) except for one stated worst
+  case; blocks of 64 KiB or more are cut from the top of a free block. Every header and
+  link is checked against the arena and its neighbours before use; detected corruption
+  ends the process with a diagnostic and status 134. `-DSLOP_MALLOC_DEBUG=1` adds
+  canaries, poisoning and per-call re-checks (64-byte headers); `-DSLOP_MALLOC_TEST=1`
+  adds the visit counter and consistency checker that only the `malloc-test` programs
+  link.
 
 ## 6. Slopinux System Interface (SSI) — draft conventions
 
@@ -333,6 +343,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make analyze` | GCC `-fanalyzer` over the C sources (part of `make check`) | 2 |
 | `make libc-test-debug` | Build and audit the libc test suite against the debug allocator (run by `make check`) | 2 |
 | `make malloc-debug` / `make malloc-debug-run` | Build and audit / run the allocator debug-mode probes (run by `make check`) | 2 |
+| `make malloc-test` / `make malloc-test-run` | Build and audit / run the allocator scaling, differential and corruption tests in all four allocator builds and through Rust (D-121, run by `make check`) | 2 |
 | `make libc-test-ubsan` / `make libc-test-ubsan-debug` / `make malloc-debug-ubsan` | Build and audit the libc test suite (default or debug allocator) and the allocator probes with sloplibc built with UBSan traps, D-017 (run by `make check`) | 2 |
 | `make ubsan-trap` / `make ubsan-trap-run` | Build and audit / run the UBSan trap probes (run by `make check`) | 2 |
 | `make math-consts-check` | Regenerate the maths constant tables and compare with the committed file, D-018 (run by `make check`) | 2 |
