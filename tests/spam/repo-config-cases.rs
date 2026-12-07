@@ -292,9 +292,9 @@ fn targets(packages: Vec<Target>) -> Targets {
     }
 }
 
-fn found(offers: &Result<Vec<repo_install::Offer>, Stop>) -> Vec<(usize, String)> {
+fn found(offers: &Result<repo_install::Found, Stop>) -> Vec<(usize, String)> {
     match offers {
-        Ok(list) => list.iter().map(|o| (o.repository, format!("{}@{}", o.target.name, o.target.version))).collect(),
+        Ok(f) => f.offers.iter().map(|o| (o.repository, format!("{}@{}", o.target.name, o.target.version))).collect(),
         Err(_) => Vec::new(),
     }
 }
@@ -334,7 +334,7 @@ fn discovery(c: &mut Checks) {
         "repo install: a repository with the name only for another architecture is skipped",
     );
     let offers = repo_install::discover(&sources, "nothing", x86, &[], false);
-    c.check(offers.as_ref().map(Vec::len) == Ok(0), "repo install: a name no repository has gives no offer");
+    c.check(offers.as_ref().map(|f| f.offers.len()).ok() == Some(0), "repo install: a name no repository has gives no offer");
     let offers = repo_install::discover(&sources, "solo", x86, &[], false);
     c.check(found(&offers) == pairs(&[(1, "solo@1.0.0")]), "repo install: a requirement no repository has is left to the resolver");
     let offers = repo_install::discover(&sources, "app", x86, &[installed("lib", "2.5.0")], false);
@@ -347,6 +347,32 @@ fn discovery(c: &mut Checks) {
         found(&offers).len() == 5,
         "repo install: an installed version that does not satisfy a requirement does not stop the lookup",
     );
+    // Review of PR #124, item 1: an installed package that only provides a name
+    // does not stop its lookup, and every name a repository lists is claimed.
+    let mut provider = installed("libfoo", "9.0.0");
+    provider.provides.push(spam::resolver::Capability {
+        name: "lib".to_string(),
+        version: Version::parse("9.0.0").unwrap(),
+    });
+    let offers = repo_install::discover(&sources, "app", x86, &[provider], false);
+    c.check(
+        found(&offers).len() == 5,
+        "repo install: an installed provider of a name does not stop that name's lookup",
+    );
+    c.check(
+        offers.as_ref().map(|f| f.claimed.iter().cloned().collect::<Vec<_>>()).ok()
+            == Some(vec!["app".to_string(), "leaf".to_string(), "lib".to_string()]),
+        "repo install: every name found in a repository is claimed",
+    );
+    let wide = targets((0..511).map(|i| target("wide", &format!("1.0.{}", i), &["x86_64"], &[])).collect());
+    let bounded = repo_install::discover(
+        &[Source::Verified(&wide)],
+        "wide",
+        x86,
+        &[installed("wide", "0.9.0"), installed("other", "1.0.0")],
+        false,
+    );
+    c.check(bounded.err() == Some(Stop::Limit), "repo install: installed versions count toward the 512-candidate bound");
     // D-091 decision 11 through discovery: an unavailable earlier repository.
     let listed = Source::Unavailable { reason: Error::Expired(Role::Targets), last: Some(&two) };
     let blocked = repo_install::discover(&[listed, Source::Verified(&one)], "app", x86, &[], false);
@@ -425,7 +451,7 @@ fn discovery(c: &mut Checks) {
     );
     let fits = targets((0..512).map(|i| target("wide", &format!("1.0.{}", i), &["x86_64"], &[])).collect());
     c.check(
-        repo_install::discover(&[Source::Verified(&fits)], "wide", x86, &[], false).map(|o| o.len()) == Ok(512),
+        repo_install::discover(&[Source::Verified(&fits)], "wide", x86, &[], false).map(|f| f.offers.len()).ok() == Some(512),
         "repo install: 512 candidates are accepted",
     );
     // A name listed only as a recipe (a kind this version does not read).

@@ -64,17 +64,30 @@ pub enum Stop {
     Requirement(String),
 }
 
+/// What discovery found: the offers, and the names a repository lists as
+/// packages (`claimed`): a requirement on such a name may be satisfied only by a
+/// package of that name (`resolver::solve_claimed`), never by a capability of
+/// another package from any repository or installed (D-091 decision 7; D-114
+/// open question A, conservative reading).
+pub struct Found<'a> {
+    pub offers: Vec<Offer<'a>>,
+    pub claimed: BTreeSet<String>,
+}
+
 /// Every repository entry that the install of `name` may need: the winning
 /// repository's entries for `name` and, recursively, for each name a candidate
 /// requires (runtime; optional too with `optional`) that no installed package
-/// satisfies. Entries are usable on `architecture`, newest first per name.
+/// *of that name* satisfies (an installed package that only provides it does
+/// not count). Entries are usable on `architecture`, newest first per name. The
+/// installed versions and the offers together are at most `MAX_CANDIDATES`.
 pub fn discover<'a>(
     sources: &[Source<'a>],
     name: &str,
     architecture: &str,
     installed: &[Package],
     optional: bool,
-) -> core::result::Result<Vec<Offer<'a>>, Stop> {
+) -> core::result::Result<Found<'a>, Stop> {
+    let mut claimed: BTreeSet<String> = BTreeSet::new();
     let mut offers: Vec<Offer<'a>> = Vec::new();
     let mut looked: BTreeSet<String> = BTreeSet::new();
     let mut queue: Vec<String> = alloc::vec![name.to_string()];
@@ -88,13 +101,16 @@ pub fn discover<'a>(
             return Err(Stop::Limit);
         }
         let found = match repository::select(sources, &wanted, architecture) {
-            Selection::Found(i, entries) => entries.into_iter().map(move |t| Offer { repository: i, target: t }),
+            Selection::Found(i, entries) => {
+                claimed.insert(wanted.clone());
+                entries.into_iter().map(move |t| Offer { repository: i, target: t })
+            }
             Selection::Absent => continue,
             Selection::Unavailable(i, reason) => return Err(Stop::Unavailable(i, reason, wanted)),
             Selection::Unsupported(i) => return Err(Stop::Unsupported(i, wanted)),
         };
         for offer in found {
-            if offers.len() >= MAX_CANDIDATES {
+            if offers.len() + installed.len() >= MAX_CANDIDATES {
                 return Err(Stop::Limit);
             }
             let wants = offer
@@ -104,14 +120,15 @@ pub fn discover<'a>(
                 .chain(offer.target.optional.iter().filter(|_| optional));
             for text in wants {
                 let req = Requirement::parse(text).map_err(|_| Stop::Requirement(text.clone()))?;
-                if !installed.iter().any(|p| p.satisfies(&req)) && !looked.contains(&req.name) {
+                let named = installed.iter().any(|p| p.name == req.name && req.constraint.matches(&p.version));
+                if !named && !looked.contains(&req.name) {
                     queue.push(req.name);
                 }
             }
             offers.push(offer);
         }
     }
-    Ok(offers)
+    Ok(Found { offers, claimed })
 }
 
 /// The CLI error for a discovery stop.
@@ -129,7 +146,7 @@ pub fn stopped(stop: Stop, loaded: &Loaded) -> Error {
         Stop::Limit => repos::error(
             "invalid",
             format!(
-                "the repositories offer more than {} candidate packages for this install (the resolver's bound)",
+                "more than {} candidate packages for this install (installed versions and repository entries together; the resolver's bound)",
                 MAX_CANDIDATES
             ),
         ),

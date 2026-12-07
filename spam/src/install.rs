@@ -184,6 +184,7 @@ impl Prepared {
                 });
             }
         }
+        let mut claimed = alloc::collections::BTreeSet::new();
         let repositories = match (&scope_root, request) {
             (Some(root), Request::Package(spec)) if by_name => {
                 let repos = Repos::open(root, target.policy(), false)?;
@@ -192,7 +193,7 @@ impl Prepared {
                 } else {
                     let loaded = Loaded::load(&repos, fs::now()?)?;
                     let metadata: Vec<Package> = installed.iter().map(|c| c.metadata.clone()).collect();
-                    let offers = repo_install::discover(
+                    let found = repo_install::discover(
                         &loaded.sources(),
                         &spec.name,
                         repos::ARCHITECTURE,
@@ -200,7 +201,8 @@ impl Prepared {
                         optional,
                     )
                     .map_err(|stop| repo_install::stopped(stop, &loaded))?;
-                    for offer in &offers {
+                    claimed = found.claimed;
+                    for offer in &found.offers {
                         supplied.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
                     }
                     Some((loaded, Cache::open(root, &target.shown_state(), target.policy(), false)?))
@@ -249,7 +251,7 @@ impl Prepared {
         let root_index = candidates.len();
         candidates.push(root);
         let metadata: Vec<_> = candidates.iter().map(|c| c.metadata.clone()).collect();
-        let selected = resolver::solve(&metadata, root_index, &keep)?;
+        let selected = resolver::solve_claimed(&metadata, root_index, &keep, &claimed)?;
         // Fetch the chosen repository archives (cache or repository), check each
         // against its signed entry and replace the placeholder by the real record.
         let mut fetched = 0usize;
