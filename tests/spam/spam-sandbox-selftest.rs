@@ -240,10 +240,12 @@ const LIMITS: Limits = Limits {
     open_files: None,
     address_space: None,
 };
-const INPUTS: [Bind<'static>; 3] = [
+const INPUTS: [Bind<'static>; 4] = [
     Bind { host: "/bin", inside: "/bin" },
     Bind { host: "/src", inside: "/src" },
     Bind { host: "/deps", inside: "/deps" },
+    // Owned by the user, so only the read-only mount can refuse a write.
+    Bind { host: "/home/guest/mine", inside: "/mine" },
 ];
 const BUILD: Bind<'static> = Bind { host: "/home/guest/build", inside: "/build" };
 const LOG: &str = "/home/guest/output.log";
@@ -492,6 +494,8 @@ fn prepare() -> Result<(), String> {
     mkdir("/home/guest/build", 0o755, USER)?;
     write_file("/home/guest/secret", b"top secret\n", 0o644, USER)?;
     write_file("/src/input.txt", b"input data\n", 0o644, 0)?;
+    mkdir("/home/guest/mine", 0o755, USER)?;
+    write_file("/home/guest/mine/mine.txt", b"mine\n", 0o644, USER)?;
     mkdir("/deps/sub", 0o755, 0)?;
     let probe = read_file("/bin/sandbox-probe").ok_or("read probe")?;
     write_file("/deps/setuid-probe", &probe, 0o4755, 0)?;
@@ -522,6 +526,7 @@ fn before_switch(c: &mut Checks) -> Result<(), String> {
     mount("devtmpfs", "/dev", "devtmpfs", ffi::MS_NOSUID | ffi::MS_NOEXEC)?;
     mkdir("/home/guest", 0o700, USER)?;
     mkdir("/home/guest/build", 0o755, USER)?;
+    mkdir("/home/guest/mine", 0o755, USER)?;
     let p = sh("echo ran > /build/marker");
     let got = run_as(Some(USER), &p);
     c.check(
@@ -561,7 +566,7 @@ fn checks(c: &mut Checks) -> Result<(), String> {
         == Some(b"fd\nfull\nnull\nrandom\nstderr\nstdin\nstdout\nurandom\nzero\n"),
         "/dev holds exactly null, zero, full, random, urandom and the fd links");
     expect(c, &sh("ls / > /build/out.txt"), &exited(0), "ls /");
-    c.check(read_file("/home/guest/build/out.txt").as_deref() == Some(b"bin\nbuild\ndeps\ndev\nproc\nsrc\n"),
+    c.check(read_file("/home/guest/build/out.txt").as_deref() == Some(b"bin\nbuild\ndeps\ndev\nmine\nproc\nsrc\n"),
         "the root holds only the binds, /dev and /proc");
     refused(c, &["read", "/sys/kernel/uevent_seqnum"], &[ENOENT], "there is no /sys");
     expect(c, &probe(&["hostname", "spam-build"]), &exited(0), "the host name is spam-build");
@@ -612,6 +617,14 @@ fn checks(c: &mut Checks) -> Result<(), String> {
     refused(c, &["unlink", "/src/input.txt"], &[EROFS, EACCES], "an input file cannot be removed");
     refused(c, &["mkdir", "/src/d"], &[EROFS, EACCES], "an input directory cannot gain entries");
     refused(c, &["chmod", "/src/input.txt"], &[EROFS, ffi::EPERM], "an input file's mode cannot change");
+    refused(c, &["write", "/mine/mine.txt"], &[EROFS], "an input the user owns cannot be overwritten (read-only mount)");
+    refused(c, &["unlink", "/mine/mine.txt"], &[EROFS], "an input the user owns cannot lose files");
+    refused(c, &["mkdir", "/mine/d"], &[EROFS], "an input the user owns cannot gain entries");
+    refused(c, &["chmod", "/mine/mine.txt"], &[EROFS], "an input file the user owns keeps its mode");
+    c.check(read_file("/home/guest/mine/mine.txt").as_deref() == Some(b"mine\n")
+        && lstat("/home/guest/mine/mine.txt").is_some_and(|s| s.st_mode & 0o7777 == 0o644)
+        && !exists("/home/guest/mine/d"),
+        "the user's own input is unchanged");
     c.check(read_file("/src/input.txt").as_deref() == Some(b"input data\n")
         && lstat("/src/input.txt").is_some_and(|s| s.st_mode & 0o7777 == 0o644),
         "the input file is unchanged");
