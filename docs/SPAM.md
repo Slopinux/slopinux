@@ -547,7 +547,7 @@ total }` (bytes in the sink, total once known; also after a failed attempt),
 | `bad-url` | invalid mirror URL or redirect target | yes |
 | `no-trust-anchors` / `https-downgrade` / `tls-name` | an `https://` redirect target without trust anchors; `https://` → `http://`; a host TLS cannot verify (D-119) | yes |
 | `tls-handshake-timeout` | the TLS handshake passed the connect or idle limit | yes |
-| `tls-certificate` | the server's certificate was refused (D-119 open question 1) | **no**: the job stops |
+| `tls-certificate` | the server's certificate was refused, on the mirror or a redirect target | yes (owners' answer of 2026-12-07); nothing kept |
 | `tls-truncated` | the connection ended without close_notify before the response was complete | yes, partial kept |
 | `tls` | any other TLS failure (an alert from the server, a record that fails authentication, TLS 1.2 only, …); also a failing random source (final) | yes, nothing kept |
 | `resolve` | the name did not resolve (`slop_resolve` status) | yes |
@@ -631,8 +631,11 @@ fatal alert there still fails the attempt (the agent's reading of the answer).
 mirror: the whole run is refused, "https:// needs trusted CA certificates, and none
 were given (pass the CA file)"; a redirect target: that mirror fails, before the
 target's lookup); a mirror list that mixes `http://` and `https://`. **Refused during a download:** a redirect from
-`https://` to `http://`, on any hop of a redirect chain (that mirror fails); a refused certificate stops the job
-(open question 1 of D-119: the conservative choice).
+`https://` to `http://`, on any hop of a redirect chain (that mirror fails); a refused
+certificate, on the mirror or on a redirect target: that mirror fails and the next
+one is tried (owners' answer of 2026-12-07); the refusal is reported as itself (never
+as a socket error, even when the server resets before the client's alert) and the
+refused server is not contacted again for that file.
 
 **Limits.** The limits of the HTTP client hold unchanged above TLS. The connect limit
 covers the lookup, the TCP connect and the TLS handshake; the idle limit applies to
@@ -657,17 +660,16 @@ redirect from https:// to http://".
 handshake), session resumption, HTTPS proxies, client certificates, a system CA
 store.
 
-**Open questions (D-119), implemented conservatively, with what that costs** (from
-the review of PR #127): (1) a refused certificate stops the job: an attacker on the
-path to one mirror, or one mirror with an expired certificate, blocks the download
-from every mirror; (2) mixed `http://`/`https://` lists refused: no `http://`
-fallback next to `https://` mirrors; (3) https → http redirects refused, on every hop:
-mirrors that redirect to plain-HTTP CDNs fail; (4) `Range` resume across schemes
-allowed: no cost; (5) no trust anchors, refused before any connection: no cost; (6) a
-TLS failure after a complete response fails the attempt: the next attempt starts
-from byte 0; (7) no connection reuse or resumption: one full handshake per file; (8)
-alerts named by RFC name and number: no cost; (9) a refused certificate on a
-redirect target also stops the job (alternative: fail only that mirror).
+**Owners' answers of 2026-12-07 (D-119)**, with the review's costs: a refused
+certificate, on a mirror or a redirect target, fails that mirror only (changed;
+before, the job stopped); mixed `http://`/`https://` lists refused (as built; no
+`http://` fallback next to `https://` mirrors); https → http redirects refused, on
+every hop (as built; mirrors that redirect to plain-HTTP CDNs fail); kept as built:
+`Range` resume across schemes, no trust anchors refused before any connection, a TLS
+failure after a complete response fails the attempt (the next one starts from byte
+0), a fresh connection and full handshake per file. Still open: the wording per
+alert. Points for the owners to confirm (D-119): whether a mirror refused for one
+file is tried again for the next (it is, as for every per-mirror failure).
 
 **Known property of the HTTP design (D-092):** a body cut on one mirror and resumed
 with `Range` from a mirror that serves different content is accepted when the caller
@@ -679,11 +681,17 @@ download (D-119 names the repository code's cases).
 add NAME URL --ca FILE` and stored for that repository; mirrors as `--mirror URL`
 (owners' answer 3). Part 6 reads the stored CA file (at most 4 MiB), calls
 `sloptls::TrustAnchors::from_pem(&bytes)` (an `AnchorError { kind, line }` gives the
-user `kind.message()` and the line; never the file's content) and passes the result
-to the library:
+user `kind.message()` and the line; never the file's content), shows every skipped
+certificate as a warning (`FILE:LINE: certificate skipped: REASON`; sloptls fix round
+2: certificates the parser refuses are skipped, never dropped silently) and passes
+the anchors to the library:
 
 ```rust
-let anchors = Rc::new(TrustAnchors::from_pem(&ca_file_bytes)?);
+let (anchors, skipped) = TrustAnchors::from_pem(&ca_file_bytes)?.into_parts();
+for s in &skipped {
+    warn!("{}:{}: certificate skipped: {}", ca_path, s.line, s.kind.message());
+}
+let anchors = Rc::new(anchors);
 let options = download::Options {
     concurrency: 5, limits: http::Limits::DEFAULT,
     hosts: None, resolv: None, dns_port: 0,
@@ -699,7 +707,10 @@ job without anchors and `Err(Error::Invalid("mirrors mix http:// and https://"))
 a mixed list, before anything is downloaded. Failures print with `Display` (the texts
 above); `Error::code()` is stable for `--json`. One `TrustAnchors` per repository
 (jobs of several repositories with different CA files go in separate `run` calls).
-The QEMU system test (ROADMAP criterion 11: an HTTPS server on the test host with a
+A refused certificate is a mirror failure since the owners' answer of 2026-12-07:
+`Event::MirrorFailed` with `Error::Tls { error: TlsError::Certificate(_), .. }` (code
+`tls-certificate`) is the warning to show for that mirror when a later one succeeds,
+and a failure lists each mirror's own error. The QEMU system test (ROADMAP criterion 11: an HTTPS server on the test host with a
 test CA; wrong host name, expired and untrusted certificates and a downgrade refused)
 is part 6's.
 

@@ -1303,7 +1303,7 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 - Stage 8 #13 part 5 (D-119, HTTPS in the download library). `make spam-https-run`
   (part of `make check`; loopback only, no root):
-  - `spam-https-test unit` and `spam-https-test-ubsan unit` (39 checks each):
+  - `spam-https-test unit` and `spam-https-test-ubsan unit` (41 checks each):
     `spam::transport::TlsStream` over a fake socket against the scripted TLS 1.3
     server of `tests/spam/https-server.rs` (built only from the sloptls test server's
     independent `tls-proto.rs` and the Ed25519 chain of `tls-certs.rs`; the client is
@@ -1356,7 +1356,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     connection open (`Content-Length` with close_notify, chunked without it,
     close-delimited with it): each must succeed, which needs the read right after
     the request is sent.
-  - `scripts/tests/spam-https-test.py` drives `spam-http-test --ca FILE` (185
+  - `scripts/tests/spam-https-test.py` drives `spam-http-test --ca FILE` (246
     checks). Certificates are made with the `openssl` command (a P-256 CA in the
     anchor file, an unrelated CA, leaves for mirror.test, second.test, wrong.test and
     the IP 127.0.0.1, an expired leaf, a chain whose intermediate is signed with
@@ -1364,8 +1364,9 @@ never end up in a runtime image, and the ELF audit enforces that.
     download, a 20 MiB + 12,345-byte body with size and SHA-256 checked, a server
     without ALPN (used), a TLS 1.2-only server (`tls:PeerAlert(70)`, "does not
     support TLS 1.3", next mirror used), and each certificate failure (wrong name,
-    unknown CA, expired, SHA-1, small RSA key: the stated error and message, the job
-    stopped before the second mirror, nothing written). Against the plain suite's
+    unknown CA, expired, SHA-1, small RSA key, a bad signature: the stated error and
+    message for the first mirror, and since the owners' answer of 2026-12-07 the file
+    from the second mirror). Against the plain suite's
     fixture behind Python's `ssl` (TLS 1.3 only; paths under `/nonotify/` end without
     close_notify): the exact request bytes, a host name in capitals, a trailing dot
     refused; every end of a response (`Content-Length` and chunked with and without
@@ -1417,6 +1418,23 @@ never end up in a runtime image, and the ELF audit enforces that.
     limit (loopback change_cipher_spec case: 8.1 s); the closing wait unbounded
     (loopback "server keeps the connection open": 5.02 s); an authentication failure
     after a complete response accepted (fuzz GarbageAfter, loopback damaged record).
+  - Fix round 2 (the maintainer's P2 findings and the owners' answers of
+    2026-12-07), each test committed before its fix (`82d69a5`) and failing on
+    `75fc1d5`: the seam harness reports readiness at the connect limit during the
+    handshake and expects `tls-handshake-timeout` (before: `Ok`; deterministic); the
+    loopback CCS flood keeps the handshake's socket readable and must end within 0.5 s
+    of a 1.5 s connect limit (before: 2.26 s, now 1.51 s; not deterministic alone,
+    since the timer path also runs whenever the socket is momentarily empty); a fake
+    socket whose send fails after the ClientHello must give the certificate failure,
+    not `Io(32)` (unit, wrong name and unknown CA); a raw server that sends its
+    certificate and resets at once, for expired, wrong name, unknown issuer and bad
+    signature, must give `tls-certificate:KIND` (before: `io:104`), then the second
+    mirror, with one connection to the refused server; the owners' answer: a refused
+    certificate on the first mirror, on a redirect target, and on every mirror (each
+    mirror's own failure listed), with one connection to the refused server; PR
+    #111's 64-bit edge cases (`Content-Range` at 2^64−1, `Content-Length:
+    18446744073709551615`, maximal chunk sizes) and two jobs writing one file, over
+    TLS. `spam-unit`: a refused certificate is no longer final.
   - Mutants of fix round 1 (the independent review's survivors, rebuilt from its
     descriptions in a scratch copy; all 8 now caught): the downgrade refused only on
     the first hop (loopback "redirect https -> https -> http" and "http -> https ->

@@ -5361,9 +5361,9 @@ one and mark the old one `Superseded by D-NNN`.
 - **Date:** 2026-12-07 · **Status:** implemented as a library (branch
   `stage8-13e-https-download`, stacked on PR #125 with PR #111 merged in); no `spam`
   command uses it yet (part 6, D-120). The owners' decisions and answers below are
-  binding; the implementation choices are the agent's, inside them; the open
-  questions at the end await the owners, each implemented as the most conservative
-  behaviour. (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-119.)
+  binding; the implementation choices are the agent's, inside them; the owners
+  answered the open questions on 2026-12-07 (below; question 1 changed the
+  behaviour). (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-119.)
 - **Problem:** `https://` URLs in the download library of D-092, using the TLS 1.3
   client of D-117 (sans-I/O) under the one-process, non-blocking `poll` loop, without
   ever fetching an `https://` URL in plaintext or from an unverified server, and with
@@ -5520,48 +5520,93 @@ one and mark the old one `Superseded by D-NNN`.
     closes the socket and drops the client, which wipes its buffers and keys; the
     transfer drops its stream on every path (completion, failure, redirect, restart).
     A failing kernel random source is `TlsError::Random`: a final, local error.
-- **Open questions awaiting the owners** (each implemented as (a), the most
-  conservative; tests pin (a)):
-  Cost of (a), from the independent review of PR #127 (2026-12-07), after each.
-  1. A refused server certificate on one mirror: (a) stops the whole download (a
-     final error; the next mirror is not tried, because it may mean an attack on the
-     path); (b) a mirror failure like the others, and the next mirror is tried.
-     *Cost:* an attacker on the path to any one mirror, or one mirror with an expired
-     certificate, blocks the download from every mirror, whereas a TCP reset only moves
-     on to the next.
-  2. A mirror list that mixes `http://` and `https://`: (a) refused before anything is
-     downloaded ("mirrors mix http:// and https://"); (b) allowed, each mirror fetched
-     with its own scheme (then question 4 matters). *Cost:* no `http://` fallback next
-     to `https://` mirrors.
-  3. A redirect from `https://` to `http://`: (a) refused as a downgrade, a mirror
-     failure (the next mirror is tried), on every hop of a redirect chain; (b) refused
-     and final; (c) followed. *Cost:* mirrors that redirect to plain-HTTP CDNs fail.
-  4. `Range` resume across an `https://` and an `http://` attempt (possible today only
-     through a redirect chain): (a) allowed, because the sink holds only bytes the
-     earlier transport delivered and the size and SHA-256 decide; (b) start from zero
-     whenever the scheme changes. *Cost:* none.
-  5. `https://` without trust anchors: (a) refused before any connection (the whole
-     run for a mirror URL; that mirror for a redirect target, before its lookup),
-     never a plaintext fallback; (b) a configured default CA file (none is shipped,
-     D-094). *Cost:* none.
-  6. A fatal TLS error after a complete response: (a) the attempt fails (the agent's
-     reading of answer 1); (b) accepted, since the response was complete. *Cost:* the
-     next attempt downloads the file again from byte 0.
-  7. Connection reuse and session resumption: (a) none, every request is a new TCP
-     connection with a full handshake (cost per file: the handshake's round trip, an
-     X25519 exchange, the chain validation and the CertificateVerify check; not
-     measured on real hardware);
-     (b) keep-alive, (c) resumption (owners' answer 7 of D-115/D-117 excludes it).
-     *Cost:* one full handshake per file.
-  8. What the user sees for each alert: (a) the alert's RFC name and number ("the
-     server ended the TLS connection with the alert handshake_failure (40)") and, for
-     protocol_version, "does not support TLS 1.3"; (b) more specific advice per alert.
-     *Cost:* none.
-  9. (From the review.) A refused certificate on a *redirect target*, not on the
-     mirror itself: (a) stops the whole job, as question 1 (implemented); (b) fails
-     only that mirror, so one mirror's redirect cannot block all other mirrors.
-     *Cost of (a):* a mirror that redirects to a host with a bad certificate stops the
-     download from every mirror.
+- **Owners' answers of 2026-12-07 to the open questions** (relayed by the project
+  member who forwards the owners' decisions; costs from the independent review of PR
+  #127):
+  1. and 9. A refused server certificate, on a mirror or on a server a mirror
+     redirects to: **changed: only that mirror fails; the next one is tried** (was:
+     the whole download stops). The refusal is still never transient: it is not
+     retried on that server for that file, it is never relabelled as a socket error
+     (see the fixes below), and it is what the report names for that mirror; when
+     every mirror fails, each mirror's own reason is listed. Implemented:
+     `Error::is_final` no longer includes `TlsError::Certificate`. *Not covered by the
+     answer, kept as for every other permanent per-mirror failure (404, a refused
+     redirect): for the next file of the same run the mirror is tried again; there is
+     no memory of bad mirrors across jobs.* Cost of the old behaviour, for the record:
+     an attacker on the path to one mirror, or one expired certificate, blocked every
+     mirror.
+  2. A mirror list that mixes `http://` and `https://`: **refused (as built).** Cost:
+     no `http://` fallback next to `https://` mirrors. Pinned by loopback "a mirror
+     list mixing http:// and https:// is refused".
+  3. A redirect from `https://` to `http://`: **refused (as built)**, a mirror
+     failure, on every hop. Cost: mirrors that redirect to plain-HTTP CDNs fail.
+     Pinned by loopback "redirect https -> http" and the two-hop cases.
+  4. `Range` resume across an `https://` and an `http://` attempt: **kept (as
+     built)**: allowed; size and SHA-256 decide.
+  5. `https://` without trust anchors: **kept (as built)**: refused before any
+     connection. Pinned by loopback "https without trust anchors: refused before any
+     connection" and "… redirect … the target saw no connection".
+  6. A fatal TLS error after a complete response: **kept (as built)**: that attempt
+     fails. Cost: the next attempt starts from byte 0. Pinned by loopback "a damaged
+     record after a complete response" and the fuzz GarbageAfter cases.
+  7. Connection reuse and session resumption: **kept (as built)**: none; every file
+     uses a fresh connection and a full handshake.
+  8. What the user sees for each alert (the alert's RFC name and number): not part
+     of the answers; still open, implemented as described.
+- **Fix round 2 (the maintainer's two P2 findings of 2026-12-07)**, each with a test
+  committed before its fix that failed on `75fc1d5`:
+  - *The connect limit on the ready path.* `download::run` handles a ready descriptor
+    before an expired deadline, and `on_ready` checked only the total limit, so a
+    server that keeps the handshake's socket readable (for example with
+    change_cipher_spec records, which the TLS client drops without a count before the
+    server's Finished) outlived the connect limit. Now `on_ready` ends the attempt
+    with `ConnectTimeout` (TCP connect) or `HandshakeTimeout` once the connect limit
+    has passed. Tests: the seam harness reports readiness at the limit
+    (deterministic; failed before with `Ok`), and the loopback CCS flood (ended at
+    2.26 s before, at 1.51 s now with a 1.5 s limit; tolerance 0.5 s for one receive
+    step and process start-up under emulation). The deadlines audited, one row each:
+    | Deadline | Before | Now |
+    |---|---|---|
+    | connect limit, handshake, ready socket | timer path only | both paths |
+    | connect limit, TCP connect, ready socket | timer path only (a connect completes in one readiness event, so it could only be late, never prolonged) | both paths |
+    | handshake write side (server never reads) | the ClientHello and Finished (< 1 KiB) never fill the send buffer; if they did, POLLOUT is not ready and the timer path runs | both paths |
+    | after a HelloRetryRequest | same phase as the handshake | both paths |
+    | idle limit while sending or receiving, plain and TLS | "no byte for idle_ms" (D-092): a ready socket brings bytes, so it is right that it resets the limit | unchanged |
+    | total limit, every phase, plain and TLS | both paths | unchanged |
+    | closing wait after a complete response | both paths (`closing_step` checks it first) | unchanged |
+  - *A certificate failure must survive a failed alert.* After the TLS client refused
+    the certificate, `TlsStream::handshake` flushed the queued alert with `?`; a reset
+    from the server turned the refusal into `Error::Io`. Now the TLS failure the
+    client recorded wins over every socket error of the same step, and sending the
+    alert is best effort; the same ordering now holds when receiving (a step's socket
+    error is reported only after what the client already holds was read) and in the
+    closing wait (a fatal alert or failed record received before the error wins).
+    Tests: a fake socket whose send fails after the ClientHello (unit; failed before
+    with `Io(32)`), and a server that sends its certificate and resets at once, for
+    each certificate class reported differently (expired, wrong name, unknown issuer,
+    bad signature; loopback; failed before with `io:104`). The other places where a
+    later socket error could replace an earlier, more specific error: other handshake
+    failures and a fatal alert received during the handshake (same path, fixed); a
+    fatal alert or `Truncated` while receiving (read before the socket error, fixed);
+    errors while sending close_notify (best effort, fixed); a fatal alert the server
+    sent just before resetting while the request is being written: still `io`, since
+    nothing reads it before the write fails (a mirror failure either way; a point for
+    the owners below); dropping a stream (errors ignored).
+  - *`KeyExhausted` while receiving* (new in the TLS client: 2^24 records under one
+    AES-128-GCM key): `read` returns `TlsError::Fatal(Reason::KeyExhausted)`, which
+    the transfer reports as `tls` ("the connection's key usage limit was reached",
+    internal_error sent): a mirror failure that keeps nothing, so the next mirror
+    starts again from the attempt's start. Reachable with full records only after
+    about 256 GiB, but a server that sends 1-byte records reaches it after 16 MiB of
+    body. Not tested at this layer (only the TLS client's test hook can reach it).
+- **Points for the owners to confirm** (decided by nobody yet; the code does (a)):
+  - The next file of the same run after a refused certificate: (a) the mirror is
+    tried again (as for every other per-mirror failure); (b) remembered as bad for
+    the run.
+  - A fatal alert sent by the server just before a reset, while the request is being
+    written: (a) reported as `io`; (b) read what was received and report the alert.
+  - `KeyExhausted` while receiving: (a) a failure that keeps nothing; (b) keep the
+    authenticated bytes for `Range`, since the server did nothing wrong.
 - **A known property of D-092, not of this decision** (recorded after the review): a
   body cut on one mirror and resumed with `Range` from another mirror that serves
   different content is accepted when the caller gives no expected hash

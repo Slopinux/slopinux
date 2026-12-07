@@ -801,4 +801,13 @@ so callers can only test their mapping of `TlsError::Random`, not the path; (2)
 that words its messages differently (SPAM: "closed the connection during the TLS
 handshake" versus "possible truncation") has to track the phase itself; (3)
 `close()` before the handshake is complete fails the connection with `Canceled`, so
-`error()` after an orderly drop is not a server failure.
+`error()` after an orderly drop is not a server failure; (4, fix round 2 of D-119)
+after the client records a failure, sending its alert may fail (a server that resets
+at once): a caller must take `error()` before reporting a socket error, or a
+certificate refusal reads as a network failure; (5) the client drops
+change_cipher_spec records before the server's Finished without a count, so a server
+can keep a handshake's socket readable indefinitely: the caller's connect limit has
+to hold on its ready path too (SPAM's does since fix round 2); a count limit would be
+the TLS client's decision (not changed here, reported); (6) the anchor file now gives
+`LoadedAnchors`: SPAM's test program prints every skipped certificate as
+`FILE:LINE: certificate skipped: REASON`.

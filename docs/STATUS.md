@@ -627,8 +627,8 @@ a TCP close without close_notify accepted only after a response complete by its
 framing; an authentication failure after it still fails), sends close_notify after a
 complete response and waits at most 2 s; the connect limit covers the handshake;
 `download::Options::anchors` (no anchors: `https://` refused before any connection);
-https → http refused; a refused certificate stops the job; mixed mirror lists refused
-(the last three conservative, open questions 1–8 of D-119). The URL parser takes
+https → http refused; a refused certificate stopped the job; mixed mirror lists
+refused (the last three conservative, open questions of D-119, answered later). The URL parser takes
 `https://` (port 443). Evidence (container `slopinux-dev:issues`, 2026-12-07, final
 tree): `make -j6 all` with every ELF audit; Clippy clean on the spam library and the
 changed programs; `spam-unit` PASS 3,563 checks; `spam-fuzz` PASS (url 3,972 and HTTP
@@ -652,8 +652,21 @@ on D-092's `Range` resume without a hash. Evidence (container, final tree): `spa
 3,561 checks; `spam-http-run` 256; `spam-https-run` PASS (39 transport checks in both
 builds, the fixed cases and 400 + 100 fuzz cases, 185 loopback checks);
 `sloptls-test-run` PASS; `ubsan-trap-run` PASS; Clippy clean; the review's 8 surviving
-or fuzz-only mutants all caught. Next: part 6, `https://` repositories in the `spam
-repo` commands with `--ca FILE` (D-120; SPAM.md "For part 6").
+or fuzz-only mutants all caught. **Fix round 2 (2026-12-07):** merged the moved bases
+(`stage8-13d-tls13` at `a54dca4`: `TrustAnchors::from_pem` returns `LoadedAnchors`,
+skipped anchors are shown as warnings by `spam-http-test`; no test expectation of
+this branch changed with the new X.509 rules; `stage8-10a-http-client` at `ecbe6c0`:
+the checked `Content-Range` and length arithmetic is the code the HTTPS path runs,
+and its edge cases now also run over TLS). The maintainer's two P2s fixed with tests
+committed first: the connect limit now holds on the ready path (a server keeping the
+handshake's socket readable ended at 2.26 s instead of 1.5 s), and a TLS failure wins
+over a socket error of the same step (a certificate refusal followed by a reset was
+`io:104`). The owners' answers recorded in D-119: a refused certificate (also on a
+redirect target) now fails that mirror only. Evidence (container): `spam-unit` 3,576;
+`spam-http-run` 299; `spam-https-run` PASS (41 transport checks in both builds,
+fixed and 400 + 100 fuzz cases, 246 loopback checks); Clippy clean. Next: part 6,
+`https://` repositories in the `spam repo` commands with `--ca FILE` (D-120;
+SPAM.md "For part 6").
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
@@ -1590,8 +1603,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Known issues
 
-- HTTPS in the download library (D-119): nine open questions await the owners, each
-  implemented conservatively (a refused certificate stops the job; mixed http/https
+- HTTPS in the download library (D-119): the owners answered the open questions on
+  2026-12-07 (a refused certificate now fails that mirror only; the rest as built;
+  the wording per alert and three new points in D-119 still to confirm). Before that,
+  each was implemented conservatively (a refused certificate stopped the job; mixed http/https
   mirror lists refused; https → http redirects refused; no anchors: refused; a TLS
   failure after a complete response fails; no connection reuse or resumption). Not
   used by any command until part 6. The loopback suite's certificate cases use OpenSSL
@@ -1919,7 +1934,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    client, D-117) is on `stage8-13d-tls13`, stacked on PR #123; the owners' answers
    to its questions are recorded in D-117. Part 5 (`https://` in the download
    library, D-119) is on `stage8-13e-https-download`, stacked on PR #125 and
-   containing PR #111; ask the owners D-119's open questions 1 to 8. Next part 6
+   containing PR #111; the owners answered D-119's questions on 2026-12-07. Next part 6
    (D-120): `https://` repositories in the `spam repo` commands with `spam repo add
    NAME URL --ca FILE` and `--mirror URL` (owners' answer 3), stacked on part 5 and
    on `stage8-10b-http-repos` (HTTP repositories, another agent), calling
