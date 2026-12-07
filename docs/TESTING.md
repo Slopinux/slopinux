@@ -1066,7 +1066,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   installed provider stopping the lookup, the bound ignoring installed versions,
   the state SHA-256 unchecked, controls-only escaping, no manifest comparison, the
   cache trusting any archive of the publisher, dependencies taken from the last
-  repository, an unavailable repository skipped for dependencies).
+  repository, an unavailable repository skipped for dependencies). After PR #109's
+  architecture rule, `arch_variants` installs `hello 1.0.0` published for three
+  disjoint architectures with a dependency published for two, and checks that only
+  the x86_64 archives are fetched and cached.
 
 ## Continuous integration
 

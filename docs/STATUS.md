@@ -502,6 +502,19 @@ longer list entries shift the later inputs; 5,591 metadata mutations refused);
 while measuring: trusted-metadata loading is quadratic in the number of targets
 entries because of sloplibc's allocator (Known issues).
 
+**Merged PR #109's architecture-overlap fix (2026-12-07, `5ec9dca`):** for one
+name and version the targets entries' architecture sets must be disjoint (`any`
+overlaps everything), so on one architecture a repository offers at most one entry
+per version; discovery, the claimed-name rule and the 512 bound needed no change,
+and no fixture published overlapping sets. New CLI case `arch_variants` (three
+variants of `hello 1.0.0`, two of its dependency; only the x86_64 archives fetched,
+the others deleted from the directory after signing) and a mutant that stops
+filtering by architecture, killed. Evidence after the merge: `make -j6 all` and
+Clippy (11 SPAM targets) clean; `spam-unit` 3,947 checks PASS (VM); `spam-fuzz`
+seed 0x5a3 × 12,000 PASS (VM, targets architecture sets 3,775 accepted); `spam-core`
+8,231 commands as `slop` PASS (VM; not rerun as root for the merge); QEMU
+`run-test-spam-repo` 45 checks PASS (11 s).
+
 **Stage 8 #13 part 1 (D-094, 2026-12-06):** the owners fixed the TLS scope (suites
 TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, X25519 and P-256, RSA/ECDSA/
 Ed25519 certificates, no shipped CAs, no revocation, TLS 1.3 only). slopcrypto now has
