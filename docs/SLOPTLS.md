@@ -416,7 +416,8 @@ c.receive_eof()                // transport ended (after every received byte was
 c.close();                     // connected: close_notify; handshaking: user_canceled +
                                // close_notify, the connection fails with Canceled
 c.status()                     // Handshaking | Connected | Failed
-c.negotiated()                 // suite, group, signature scheme, ALPN, hello_retry
+c.negotiated()                 // suite, group, signature scheme, hello_retry,
+                               // alpn: Alpn::Confirmed(b"http/1.1") | Alpn::NotConfirmed
 c.error(), c.alert_sent(), c.delivered(), c.is_read_closed(), c.is_write_closed()
 TlsError::{Fatal(Reason), Certificate(Error), PeerAlert(u8), Truncated, Canceled, NotReady, Random}
     .alert() / .message()
@@ -428,11 +429,17 @@ library; tests inject bytes through `hooks::Random`); `TlsError::alert_sent()` i
 `TlsError::alert()` (what the failure calls for) and `Client::alert_sent()` says what
 was actually queued; `TlsError::Canceled` and `Client::delivered()` are new; `read`
 returns data received before a failure or the end of the transport first, then the
-error; `receive` returns `NotReady` after `receive_eof`.
+error; `receive` returns `NotReady` after `receive_eof`. T-3 round (owners' answer of
+2026-12-07): `Negotiated::alpn` is now `Alpn` (`Confirmed(protocol)` or `NotConfirmed`)
+instead of `Option<Vec<u8>>`, and a server without an ALPN reply is accepted
+(`NotConfirmed`; the connection is used for HTTP/1.1 anyway); `Reason::NoApplicationProtocol`
+is gone.
 
 **Reading to the end.** Call `read` until it returns `Ok(0)` with `is_read_closed()`
 (the server closed with close_notify: the data is complete) or an error. The three
-outcomes part 5 must tell apart (D-117 T-8):
+outcomes part 5 must tell apart (D-117 T-8, answered 2026-12-07: "an error only if the
+HTTP response was not complete by its own stated length; a complete response is
+accepted" — the TLS library reports, the HTTP layer decides; `Truncated` is unchanged):
 
 | Outcome | `read` after the last data | `error()` | data |
 |---|---|---|---|
@@ -542,7 +549,7 @@ unless another place is named.
 | 7.1–7.3 | key schedule and traffic keys | `keyschedule.rs` | unit RFC 8448 §3/§5 values, trace |
 | 7.2 | traffic secret update | `next_traffic_secret` | "data under the server's updated key", loopback `K` |
 | 9.2 | mandatory extensions sent; SNI for DNS names only (RFC 6066 3) | `Client::new` | "ClientHello server_name", "ClientHello for an IP address has no server_name" |
-| RFC 7301 | ALPN reply: exactly one offered protocol (T-3) | `on_encrypted_extensions` | four ALPN cases, loopback |
+| RFC 7301 | no ALPN reply: accepted, `Alpn::NotConfirmed` (T-3, owners' answer); a reply names exactly one offered protocol: not offered illegal_parameter, several or malformed decode_error | `on_encrypted_extensions` | "no ALPN reply" (3 cases, data both ways), "ALPN protocol not offered", "ALPN naming http/1.0", "ALPN with two protocols", "... http/1.1 twice", "... an empty name/list", "... no list", "... list/name length too long", "... a trailing byte", "duplicate ALPN", loopback "server without ALPN" |
 | RFC 6066 3 | server_name reply empty; not for an IP host | same | "server_name with data", "server_name acknowledged for an IP host" |
 
 Not implemented (owners' decisions or by design): PSK, resumption and 0-RTT (4.2.9–
@@ -600,19 +607,19 @@ record_size_limit (T-5).
 
 ### 10.7 Open questions (D-117)
 
-Each implemented as (a); alternatives in D-117. Cost of (a), from the review of
-2026-12-07:
+Each implemented as (a) unless answered; alternatives in D-117. Cost of (a), from the
+review of 2026-12-07. T-3 and T-8 were answered on 2026-12-07:
 
 | Question | (a), implemented | Cost |
 |---|---|---|
 | T-1 middlebox compatibility mode | off | rare failures behind old middleboxes |
 | T-2 key shares in the first ClientHello | X25519 only | one extra round trip with servers that only offer P-256 |
-| T-3 ALPN not confirmed | refused (no_application_protocol) | refuses RFC 7301-compliant servers that ignore ALPN; probably the costliest |
+| T-3 ALPN not confirmed | **answered**: accepted, `Alpn::NotConfirmed`, used as HTTP/1.1 | — |
 | T-4 signature schemes advertised | the D-117 lists | none known |
 | T-5 record_size_limit and padding | neither | record sizes visible to traffic analysis |
 | T-6 KeyUpdate initiation, AEAD limits | never initiated; the connection ends at the limit | none in practice (2^24 records ≈ 256 GiB per AES key) |
 | T-7 limits on server messages | §10.4 | none known |
-| T-8 end of the transport without close_notify | `Truncated` (an error; data and `delivered()` kept, §10.3) | every server that drops TCP without close_notify fails even when the HTTP length shows the body is complete; common |
+| T-8 end of the transport without close_notify | **answered**: the client reports `Truncated` (data and `delivered()` kept, §10.3); the HTTP layer accepts a response complete by its stated length | — |
 | T-9 half-close | writes refused after the server's close_notify | none for HTTP/1.1 |
 | T-10 CertificateRequest | empty Certificate | strictly better than aborting |
 | T-11 alert edge cases | D-117 | diagnostics only |
@@ -626,8 +633,9 @@ the same `poll` loop (POLLOUT while `output()` is non-empty, POLLIN otherwise), 
 `Connected`; the response is read through `read`. `now` comes from
 `clock_gettime(CLOCK_REALTIME)`; `Rc<TrustAnchors>` from the `--ca FILE` of `spam repo
 add` (if the owners confirm that form). The host name from the URL goes through
-`ServerName::parse`. `read` until `Ok(0)` with `is_read_closed()` or an error; a
-`Truncated` error is a transfer failure under T-8 (a), but the data and `delivered()`
-let part 5 compare with the HTTP length if the owners choose T-8 (b). Acceptance (ROADMAP criterion 11): a QEMU system test against an HTTPS
+`ServerName::parse`. `read` until `Ok(0)` with `is_read_closed()` or an error. Under
+T-8 (answered): after `Err(Truncated)` the response is accepted if the bytes read
+(`delivered()`) complete it by its stated length, else the transfer fails; any other
+error fails it. Under T-3 (answered): `Alpn::NotConfirmed` is not an error. Acceptance (ROADMAP criterion 11): a QEMU system test against an HTTPS
 server on the test host with a test CA, which must also reject a wrong host name, an
 expired or untrusted certificate and a downgrade.

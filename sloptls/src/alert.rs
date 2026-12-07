@@ -123,9 +123,6 @@ pub enum Reason {
     Downgrade,
     /// The server's Finished does not verify (decrypt_error, 4.4.4).
     BadFinished,
-    /// The server did not confirm the offered application protocol (D-117 open
-    /// question; no_application_protocol).
-    NoApplicationProtocol,
     /// A handshake message over the size limit of [`crate::limits`] (illegal_parameter).
     MessageTooLarge,
     /// More post-handshake messages in a row, or more NewSessionTickets in all, than
@@ -158,7 +155,6 @@ impl Reason {
             Reason::MissingExtension(_) => A::MissingExtension,
             Reason::OldVersion => A::ProtocolVersion,
             Reason::BadFinished => A::DecryptError,
-            Reason::NoApplicationProtocol => A::NoApplicationProtocol,
             Reason::KeyExhausted | Reason::Crypto => A::InternalError,
             Reason::ClosedDuringHandshake => A::CloseNotify,
         }
@@ -177,7 +173,6 @@ impl Reason {
             Reason::OldVersion => "the server does not support TLS 1.3 (only TLS 1.3 is accepted)",
             Reason::Downgrade => "the server selected TLS 1.2 or older although it supports TLS 1.3 (possible downgrade attack)",
             Reason::BadFinished => "the server's Finished message does not verify",
-            Reason::NoApplicationProtocol => "the server did not agree to http/1.1 (ALPN)",
             Reason::MessageTooLarge => "a handshake message from the server is too large",
             Reason::TooManyPostHandshakeMessages => "the server sent too many post-handshake messages",
             Reason::TooManyEmptyRecords => "the server sent too many empty records",

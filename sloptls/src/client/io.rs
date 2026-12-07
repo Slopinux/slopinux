@@ -57,7 +57,7 @@ impl Client {
             suite: self.suite?,
             group: self.group?,
             signature_scheme: self.scheme,
-            alpn: self.alpn.clone(),
+            alpn: self.alpn.clone().map_or(Alpn::NotConfirmed, Alpn::Confirmed),
             hello_retry: self.hello_retry.is_some(),
         })
     }

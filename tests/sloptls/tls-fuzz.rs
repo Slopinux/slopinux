@@ -1,9 +1,10 @@
 //! Stage 8 #13 part 4 (D-117): generated-input test of the sloptls TLS 1.3 client.
 //!
-//! Every input uses one of 12 setups of the scripted server (`tls-server.rs`): both
+//! Every input uses one of 16 setups of the scripted server (`tls-server.rs`): both
 //! cipher suites; X25519 (no HelloRetryRequest), P-256 (a HelloRetryRequest, since the
 //! client sends only an X25519 share) and P-256 with a cookie; with and without a
-//! CertificateRequest. (The server signs with Ed25519 only: slopcrypto has no RSA or
+//! CertificateRequest; and X25519 with a server that sends no ALPN extension (accepted,
+//! D-117 T-3: the reference result then reports `Alpn::NotConfirmed`). (The server signs with Ed25519 only: slopcrypto has no RSA or
 //! ECDSA signing. The OpenSSL loopback test covers RSA, P-256, P-384 and Ed25519
 //! server keys.) A server stream is the handshake, application data and close_notify;
 //! the client is always created with the same fixed random bytes.
@@ -51,7 +52,7 @@ use alloc::vec::Vec;
 
 use sloptls::crypto::Secret;
 use sloptls::suite::{CipherSuite, NamedGroup};
-use sloptls::{Client, TlsError};
+use sloptls::{Alpn, Client, TlsError};
 
 use crate::tls_server::proto::{self, content, kind, Keys};
 use crate::tls_server::{self as ts, plain, Options, Server};
@@ -64,6 +65,8 @@ struct Setup {
     group: NamedGroup,
     cookie: bool,
     request: bool,
+    /// Whether the server confirms ALPN.
+    alpn: bool,
 }
 
 fn setups() -> Vec<Setup> {
@@ -71,15 +74,18 @@ fn setups() -> Vec<Setup> {
     for suite in [CipherSuite::ChaCha20Poly1305Sha256, CipherSuite::Aes128GcmSha256] {
         for (group, cookie) in [(NamedGroup::X25519, false), (NamedGroup::Secp256r1, false), (NamedGroup::Secp256r1, true)] {
             for request in [false, true] {
-                out.push(Setup { suite, group, cookie, request });
+                out.push(Setup { suite, group, cookie, request, alpn: true });
             }
+        }
+        for request in [false, true] {
+            out.push(Setup { suite, group: NamedGroup::X25519, cookie: false, request, alpn: false });
         }
     }
     out
 }
 
 fn options(s: Setup) -> Options {
-    Options { suite: s.suite, group: s.group, cookie: s.cookie.then(|| alloc::vec![1, 2, 3]), request_certificate: s.request, ..Options::default() }
+    Options { suite: s.suite, group: s.group, cookie: s.cookie.then(|| alloc::vec![1, 2, 3]), request_certificate: s.request, alpn: s.alpn.then(|| b"http/1.1".to_vec()), ..Options::default() }
 }
 
 const SEED: u8 = 77;
@@ -252,6 +258,8 @@ struct Outcome {
     closed: bool,
     error: Option<TlsError>,
     output: Vec<u8>,
+    /// The ALPN result when the handshake completed and nothing failed.
+    alpn: Option<Alpn>,
 }
 
 /// Delivers `stream` in a random call order (or all at once when `simple`).
@@ -302,7 +310,7 @@ fn deliver(rng: &mut Rng, client: &mut Client, stream: &[u8], simple: bool) -> O
             break Err(TlsError::NotReady);
         }
     };
-    Outcome { data, last, closed: client.is_read_closed(), error: client.error(), output: client.output().to_vec() }
+    Outcome { data, last, closed: client.is_read_closed(), error: client.error(), output: client.output().to_vec(), alpn: client.negotiated().map(|n| n.alpn) }
 }
 
 /// The description of the alert in the client's last record: plaintext, or protected
@@ -590,7 +598,7 @@ impl Counts {
         let per: Vec<String> = setups
             .iter()
             .zip(&self.per_setup)
-            .map(|(s, n)| format!("{}/{}{}{}: {}", if s.suite == CipherSuite::Aes128GcmSha256 { "AES" } else { "ChaCha" }, if s.group == NamedGroup::X25519 { "X25519" } else { "P-256+HRR" }, if s.cookie { "+cookie" } else { "" }, if s.request { "+CR" } else { "" }, n))
+            .map(|(s, n)| format!("{}/{}{}{}{}: {}", if s.suite == CipherSuite::Aes128GcmSha256 { "AES" } else { "ChaCha" }, if s.group == NamedGroup::X25519 { "X25519" } else { "P-256+HRR" }, if s.cookie { "+cookie" } else { "" }, if s.request { "+CR" } else { "" }, if s.alpn { "" } else { "+noALPN" }, n))
             .collect();
         let harmless: Vec<String> = HARMLESS.iter().zip(&self.harmless).map(|(n, c)| format!("{} {}", n, c)).collect();
         let post: Vec<String> = POST.iter().zip(&self.post).map(|(n, c)| format!("{} {}", n, c)).collect();
@@ -674,7 +682,8 @@ fn handshake_family(rng: &mut Rng, count: usize, counts: &mut Counts) -> Result<
             let st = build(rng, s, m, &original, false, false);
             let (mut client, _) = ts::client(SEED);
             let o = deliver(rng, &mut client, &st.bytes(), true);
-            if o.error.is_some() || !o.closed || o.data != st.data() {
+            let alpn = if s.alpn { Alpn::Confirmed(b"http/1.1".to_vec()) } else { Alpn::NotConfirmed };
+            if o.error.is_some() || !o.closed || o.data != st.data() || o.alpn != Some(alpn) {
                 return Err(crate::fail(&format!("tls: reference handshake for {:?}: {:?}", s, o.error), &st.bytes()));
             }
             references[si] = Some(o);
@@ -832,7 +841,8 @@ fn post_handshake_family(rng: &mut Rng, count: usize, counts: &mut Counts) -> Re
         let bytes = st.bytes();
         let o = deliver(rng, &mut client, &bytes, false);
         let full = [DATA_A, DATA_B].concat();
-        let reference_ok = o.error.is_none() && o.closed && o.last == Ok(0) && o.data == full && o.output.is_empty();
+        let alpn = if s.alpn { Alpn::Confirmed(b"http/1.1".to_vec()) } else { Alpn::NotConfirmed };
+        let reference_ok = o.error.is_none() && o.closed && o.last == Ok(0) && o.data == full && o.output.is_empty() && o.alpn == Some(alpn);
         match (class, record_class) {
             (_, Some(Class::Harmful(k, name))) => {
                 check_failed(&o, s, &m, &st.prefix(k), &format!("post-handshake harmful record mutation ({} at record {})", name, k), &bytes)?;

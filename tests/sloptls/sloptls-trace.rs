@@ -190,7 +190,7 @@ fn section3(t: &mut Tally) {
             n.suite == CipherSuite::Aes128GcmSha256
                 && n.group == NamedGroup::X25519
                 && n.signature_scheme == Some(SignatureScheme::RsaPssRsaeSha256)
-                && n.alpn.is_none()
+                && n.alpn == sloptls::Alpn::NotConfirmed
                 && !n.hello_retry
         }),
         "RFC 8448 3: negotiated TLS_AES_128_GCM_SHA256, x25519, rsa_pss_rsae_sha256",

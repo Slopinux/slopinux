@@ -5167,10 +5167,20 @@ one and mark the old one `Superseded by D-NNN`.
   - T-2. Key shares in the first ClientHello. (a) X25519 only; a server that wants
     P-256 sends a HelloRetryRequest (one extra round trip) (implemented); (b) X25519 and
     P-256 (one P-256 key generation per connection, no retry).
-  - T-3. ALPN. (a) a server that does not confirm "http/1.1" is refused with
-    no_application_protocol; another protocol is illegal_parameter (implemented);
-    (b) accept a missing ALPN answer and assume HTTP/1.1 (many servers without ALPN
-    support would then work).
+  - T-3. ALPN. **Answered 2026-12-07** (relayed by the project member who forwards the
+    owners' decisions): "a server that completes the handshake without confirming the
+    offered ALPN protocol "http/1.1" is accepted; the connection is used for HTTP/1.1
+    anyway." Implemented: the client still offers `http/1.1`; EncryptedExtensions
+    without an ALPN extension is accepted and `Negotiated::alpn` is
+    `Alpn::NotConfirmed` (an enum, so a caller cannot read the missing answer as a
+    confirmation); an ALPN extension naming exactly `http/1.1` gives
+    `Alpn::Confirmed(b"http/1.1")`; a protocol the client did not offer is
+    illegal_parameter, and more than one name or a malformed extension is decode_error
+    (RFC 7301 names no alert for these; RFC 8446 6.2 gives decode_error for a message
+    that does not follow the syntax and illegal_parameter for a well-formed but wrong
+    value), all as before; the no_application_protocol refusal and
+    `Reason::NoApplicationProtocol` are gone. (Before: (a) refuse with
+    no_application_protocol; (b) accept, which was chosen.)
   - T-4. Signature schemes advertised. (a) `signature_algorithms`: ecdsa_secp256r1_sha256,
     ecdsa_secp384r1_sha384, rsa_pss_rsae_sha256/384/512, ed25519 (what a
     CertificateVerify may use); `signature_algorithms_cert`: the same plus
@@ -5197,9 +5207,18 @@ one and mark the old one `Superseded by D-NNN`.
     servers a few, so 16 leaves room and costs nothing (they are dropped); RFC 8446
     5.1 allows empty records but no TLS 1.3 server is known to send them routinely, and
     each costs a decryption for nothing.
-  - T-8. The transport ends without close_notify. (a) `Truncated`, an error, during
-    and after the handshake (implemented); (b) after the handshake, report end of data
-    and leave truncation to the HTTP layer (Content-Length).
+  - T-8. The transport ends without close_notify. **Answered 2026-12-07** (relayed by
+    the project member who forwards the owners' decisions): "an error only if the HTTP
+    response was not complete by its own stated length; a complete response is
+    accepted." The TLS library reports and the HTTP layer decides: nothing changes in
+    the client, which still reports `Truncated` (no alert) after every buffered record
+    was processed, with every authenticated byte returned by `read` before the error
+    and counted by `delivered()`; the HTTP layer (part 5, `spam`) compares the body
+    with its stated length and accepts a complete response. That every delivered byte
+    comes before `Err(Truncated)` in every call order is tested in `tls-io-cases.rs`,
+    "order independence (Nothing)" and "order independence (Partial)" (228 call-order
+    combinations each), and by the fuzz's truncation mutations (exact prefix, final
+    read `Err(Truncated)`).
   - T-9. Half-close. (a) after the server's close_notify the client refuses further
     writes (it may still send its own close_notify) (implemented); (b) allow writing
     until the client closes (RFC 8446 6.1 permits it).
@@ -5214,7 +5233,8 @@ one and mark the old one `Superseded by D-NNN`.
     change_cipher_spec inside a fragmented handshake message is unexpected_message
     (implemented); (b) treat a warning-level user_canceled as a closure; accept a
     plaintext alert after ServerHello for diagnostics.
-- **Cost of each (a)** (the review of 2026-12-07, for the owners): T-1 rare failures
+- **Cost of each (a)** (the review of 2026-12-07, for the owners; T-3 and T-8 have
+  since been answered, above): T-1 rare failures
   behind old middleboxes; T-2 one extra round trip with servers that only offer P-256;
   T-3 refuses RFC 7301-compliant servers that ignore ALPN, probably the costliest; T-4
   none known; T-5 record sizes are visible to traffic analysis; T-6 none in practice

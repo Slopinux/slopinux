@@ -57,7 +57,7 @@ pub mod verify;
 
 pub use alert::{AlertDescription, Reason, TlsError};
 pub use anchors::{AnchorError, AnchorErrorKind, TrustAnchors};
-pub use client::{Client, Config, Negotiated, Status};
+pub use client::{Alpn, Client, Config, Negotiated, Status};
 pub use cert::Certificate;
 pub use error::{Alert, Error, ErrorKind, Position};
 pub use host::ServerName;
