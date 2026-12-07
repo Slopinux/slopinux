@@ -2,8 +2,10 @@
 //! certificates are shipped; `--ca FILE` in the package manager, part 5).
 //!
 //! The file format is RFC 7468's textual encoding of certificates, read strictly:
-//! - Lines end in LF or CRLF. A line outside a block that does not start with `-----`
-//!   is explanatory text and is ignored (RFC 7468 section 2).
+//! - Lines end in LF or CRLF. Outside a block, every line that is not a well-formed
+//!   `-----BEGIN LABEL-----` or `-----END LABEL-----` boundary is explanatory text and is
+//!   ignored (RFC 7468 section 2), separators of dashes or `=` and `#` comments included;
+//!   a well-formed END line there is an error. Inside a block the rules are strict.
 //! - A block is `-----BEGIN CERTIFICATE-----`, base64 lines, `-----END CERTIFICATE-----`,
 //!   each boundary exactly so (no leading or trailing blanks).
 //! - Any other label refuses the whole file: a private key label (any label ending in
@@ -36,7 +38,7 @@ pub enum AnchorErrorKind {
     PrivateKey,
     /// A PEM block with a label other than CERTIFICATE.
     UnexpectedLabel,
-    /// A line starting with "-----" that is not a well-formed boundary.
+    /// Inside a block, a line starting with "-----" that is not a well-formed boundary.
     BadBoundary,
     EndWithoutBegin,
     BeginInsideBlock,
@@ -173,14 +175,13 @@ impl TrustAnchors {
             let line = raw.strip_suffix(b"\r").unwrap_or(raw);
             match &mut block {
                 None => {
-                    if !line.starts_with(DASHES) {
-                        continue;
-                    }
-                    if line.starts_with(END) {
+                    // Outside a block only a well-formed boundary line counts; anything
+                    // else, dashed separators included, is text (RFC 7468 section 2).
+                    if boundary_label(line, END).is_some() {
                         return fail(AnchorErrorKind::EndWithoutBegin, line_no);
                     }
                     let Some(label) = boundary_label(line, BEGIN) else {
-                        return fail(AnchorErrorKind::BadBoundary, line_no);
+                        continue;
                     };
                     if label.ends_with(b"PRIVATE KEY") {
                         return fail(AnchorErrorKind::PrivateKey, line_no);
