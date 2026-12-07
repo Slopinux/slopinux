@@ -226,6 +226,20 @@ static void test_group_law(enum ec_curve_id id, const char *name)
         ec_point_double(&curve, &x, &pa);
         if (!same_point(&curve, &x, &y))
             fail(name, "a G + a G");
+        /* Q = -G: the precomputed G + Q is the point at infinity, so the sum passes
+         * through it whenever both bits are set. a G + b (-G) = (a - b) G, and a G +
+         * a (-G) = O. */
+        z = curve.g;
+        bn_mod_sub(z.y, zero, curve.g.y, &curve.p);
+        ec_double_scalarmult_public(&curve, &y, ab, bb, &z);
+        bn_mod_sub(t, a, b, &curve.n);
+        bn_to_bytes(tb, curve.bytes, t, curve.limbs);
+        ec_scalarmult(&curve, &x, tb, &curve.g);
+        if (!same_point(&curve, &x, &y))
+            fail(name, "a G + b (-G) != (a - b) G");
+        ec_double_scalarmult_public(&curve, &y, ab, ab, &z);
+        if (ec_point_is_infinity(&curve, &y) == 0)
+            fail(name, "a G + a (-G) != O");
         /* Encoding round trip. */
         encode_point(&curve, encoded, &pa);
         if (ec_point_decode(&curve, &x, encoded, 1U + 2U * curve.bytes) != EC_DECODE_OK ||

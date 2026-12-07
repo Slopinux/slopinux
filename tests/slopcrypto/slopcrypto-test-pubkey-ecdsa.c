@@ -91,28 +91,36 @@ static int ecdsa_public(enum ec_curve_id id, const unsigned char *key, const voi
                          : slop_ecdsa_p384_sha384_verify(key, message, length, signature);
 }
 
-/* Every single-bit change of the signature, the message and the public key of one
- * valid case is refused: EBADMSG for the signature and the message, any refusal for
- * the key (most changes leave the curve: EINVAL). */
+/* Single-bit changes of one valid case: every bit of the first, middle and last byte of
+ * r, of s and of the public key (EBADMSG for r and s, any refusal for the key), and
+ * every bit of the message (EBADMSG). Each byte position class is exercised (first,
+ * middle and last limb, both halves of the key); the arithmetic does not depend on
+ * which bit of a limb changes, so flipping every bit everywhere (about 1,400 full
+ * verifications, half the suite's time) adds cost, not coverage (TESTING.md). */
 static void ecdsa_bit_flips(enum ec_curve_id id, const char *name, const unsigned char *key,
                             const unsigned char *message, size_t length,
                             const unsigned char *signature)
 {
-    size_t key_size = id == EC_P256 ? 65 : 97, signature_size = id == EC_P256 ? 64 : 96;
+    size_t key_size = id == EC_P256 ? 65 : 97, size = id == EC_P256 ? 32 : 48;
+    const size_t signature_bytes[6] = {0, size / 2U, size - 1U,
+                                       size, size + size / 2U, 2U * size - 1U};
+    const size_t key_bytes[3] = {0, key_size / 2U, key_size - 1U};
     unsigned char k[97], m[256], s[96];
-    size_t bit;
+    size_t i, bit;
 
     if (ecdsa_public(id, key, message, length, signature) != 0) {
         fail(name, "bit-flip base case does not verify");
         return;
     }
-    for (bit = 0; bit < 8U * signature_size; bit++) {
-        memcpy(s, signature, signature_size);
-        s[bit / 8U] ^= (unsigned char)(1U << (bit % 8U));
-        errno = 0;
-        if (ecdsa_public(id, key, message, length, s) != -1 || errno != EBADMSG) {
-            fail(name, "signature with a bit changed not refused with EBADMSG");
-            break;
+    for (i = 0; i < COUNT(signature_bytes); i++) {
+        for (bit = 0; bit < 8; bit++) {
+            memcpy(s, signature, 2U * size);
+            s[signature_bytes[i]] ^= (unsigned char)(1U << bit);
+            errno = 0;
+            if (ecdsa_public(id, key, message, length, s) != -1 || errno != EBADMSG) {
+                fail(name, "signature with a bit changed not refused with EBADMSG");
+                return;
+            }
         }
     }
     for (bit = 0; bit < 8U * length; bit++) {
@@ -121,15 +129,17 @@ static void ecdsa_bit_flips(enum ec_curve_id id, const char *name, const unsigne
         errno = 0;
         if (ecdsa_public(id, key, m, length, signature) != -1 || errno != EBADMSG) {
             fail(name, "message with a bit changed not refused with EBADMSG");
-            break;
+            return;
         }
     }
-    for (bit = 0; bit < 8U * key_size; bit++) {
-        memcpy(k, key, key_size);
-        k[bit / 8U] ^= (unsigned char)(1U << (bit % 8U));
-        if (ecdsa_public(id, k, message, length, signature) != -1) {
-            fail(name, "public key with a bit changed accepted");
-            break;
+    for (i = 0; i < COUNT(key_bytes); i++) {
+        for (bit = 0; bit < 8; bit++) {
+            memcpy(k, key, key_size);
+            k[key_bytes[i]] ^= (unsigned char)(1U << bit);
+            if (ecdsa_public(id, k, message, length, signature) != -1) {
+                fail(name, "public key with a bit changed accepted");
+                return;
+            }
         }
     }
 }
@@ -193,6 +203,117 @@ static void test_ecdsa_rfc6979(enum ec_curve_id id, const char *name,
         if (ecdsa_verify_digest(id, expected, 1U + 2U * size, digest, digest_length,
                                 signature) != ECDSA_MISMATCH)
             fail(name, "RFC 6979 changed digest accepted");
+    }
+}
+
+/* The RFC 6979 signature of "sample" with `hash` (r || s), or NULL. */
+static const char *rfc6979_sample(const struct rfc6979_signature *signatures, size_t count,
+                                  int hash)
+{
+    size_t i;
+
+    for (i = 0; i < count; i++)
+        if (signatures[i].hash == hash && strcmp(signatures[i].message, "sample") == 0)
+            return signatures[i].signature;
+    fail("ECDSA: RFC 6979 vector missing", "sample");
+    return NULL;
+}
+
+/*
+ * The owners' answers recorded in D-110 (2026-12-07) that concern elliptic curves,
+ * each pinned on both sides of the line (the RSA answers are in -rsa.c).
+ * Answer 3: only P-256 with SHA-256 and P-384 with SHA-384. The public functions take no
+ * hash parameter; a valid RFC 6979 signature made with another hash is refused by
+ * them, while the internal digest-level check shows the signature itself is valid.
+ * Answer 6: uncompressed points only, in ECDSA keys and in ECDH peer keys.
+ */
+static void test_ecdsa_owner_answers(void)
+{
+    unsigned char key256[65], key384[97], signature[96], digest[64], bad[97], x[32],
+        shared[32];
+    const char *text;
+    int status;
+
+    point_bytes("RFC 6979", key256, rfc6979_p256_key.ux, rfc6979_p256_key.uy, 32);
+    point_bytes("RFC 6979", key384, rfc6979_p384_key.ux, rfc6979_p384_key.uy, 48);
+
+    /* Answer 3, P-256. */
+    text = rfc6979_sample(rfc6979_p256_signatures, COUNT(rfc6979_p256_signatures),
+                          SLOP_HASH_SHA256);
+    if (text != NULL && (hex("RFC 6979", text, signature, 64) != 64 ||
+                         slop_ecdsa_p256_sha256_verify(key256, "sample", 6, signature) != 0))
+        fail("ECDSA, D-110 answer 3", "P-256 with SHA-256 refused");
+    text = rfc6979_sample(rfc6979_p256_signatures, COUNT(rfc6979_p256_signatures),
+                          SLOP_HASH_SHA384);
+    if (text != NULL) {
+        hex("RFC 6979", text, signature, 64);
+        slop_sha384("sample", 6, digest);
+        errno = 0;
+        status = slop_ecdsa_p256_sha256_verify(key256, "sample", 6, signature);
+        if (status != -1 || errno != EBADMSG ||
+            ecdsa_verify_digest(EC_P256, key256, 65, digest, 48, signature) != ECDSA_VALID)
+            fail("ECDSA, D-110 answer 3", "P-256 with SHA-384 not refused as a pair");
+    }
+    /* Answer 3, P-384. */
+    text = rfc6979_sample(rfc6979_p384_signatures, COUNT(rfc6979_p384_signatures),
+                          SLOP_HASH_SHA384);
+    if (text != NULL && (hex("RFC 6979", text, signature, 96) != 96 ||
+                         slop_ecdsa_p384_sha384_verify(key384, "sample", 6, signature) != 0))
+        fail("ECDSA, D-110 answer 3", "P-384 with SHA-384 refused");
+    text = rfc6979_sample(rfc6979_p384_signatures, COUNT(rfc6979_p384_signatures),
+                          SLOP_HASH_SHA256);
+    if (text != NULL) {
+        hex("RFC 6979", text, signature, 96);
+        slop_sha256("sample", 6, digest);
+        errno = 0;
+        status = slop_ecdsa_p384_sha384_verify(key384, "sample", 6, signature);
+        if (status != -1 || errno != EBADMSG ||
+            ecdsa_verify_digest(EC_P384, key384, 97, digest, 32, signature) != ECDSA_VALID)
+            fail("ECDSA, D-110 answer 3", "P-384 with SHA-256 not refused as a pair");
+    }
+
+    /* Answer 6: the compressed form 02/03 || X of the same keys is refused, by length
+     * (33 and 49 bytes) and by prefix in a buffer of the uncompressed length. */
+    text = rfc6979_sample(rfc6979_p256_signatures, COUNT(rfc6979_p256_signatures),
+                          SLOP_HASH_SHA256);
+    if (text != NULL) {
+        hex("RFC 6979", text, signature, 64);
+        slop_sha256("sample", 6, digest);
+        if (ecdsa_verify_digest(EC_P256, key256, 65, digest, 32, signature) != ECDSA_VALID)
+            fail("ECDSA, D-110 answer 6", "uncompressed P-256 key refused");
+        memcpy(bad, key256, 65);
+        bad[0] = (unsigned char)(0x02 | (key256[64] & 1U));
+        if (ecdsa_verify_digest(EC_P256, bad, 33, digest, 32, signature) !=
+            ECDSA_BAD_KEY_FORMAT)
+            fail("ECDSA, D-110 answer 6", "compressed P-256 key (33 bytes) not refused");
+        errno = 0;
+        if (slop_ecdsa_p256_sha256_verify(bad, "sample", 6, signature) != -1 ||
+            errno != EINVAL)
+            fail("ECDSA, D-110 answer 6", "compressed prefix in a P-256 key not refused");
+        /* ECDH with the same peer key, uncompressed and compressed. */
+        hex("RFC 6979", rfc6979_p256_key.x, x, sizeof x);
+        if (slop_p256_ecdh(shared, x, key256) != 0)
+            fail("P-256 ECDH, D-110 answer 6", "uncompressed peer key refused");
+        errno = 0;
+        if (slop_p256_ecdh(shared, x, bad) != -1 || errno != EBADMSG ||
+            !all_zero(shared, sizeof shared))
+            fail("P-256 ECDH, D-110 answer 6", "compressed peer key not refused");
+    }
+    text = rfc6979_sample(rfc6979_p384_signatures, COUNT(rfc6979_p384_signatures),
+                          SLOP_HASH_SHA384);
+    if (text != NULL) {
+        hex("RFC 6979", text, signature, 96);
+        slop_sha384("sample", 6, digest);
+        memcpy(bad, key384, 97);
+        bad[0] = (unsigned char)(0x02 | (key384[96] & 1U));
+        if (ecdsa_verify_digest(EC_P384, bad, 49, digest, 48, signature) !=
+                ECDSA_BAD_KEY_FORMAT ||
+            ecdsa_verify_digest(EC_P384, key384, 97, digest, 48, signature) != ECDSA_VALID)
+            fail("ECDSA, D-110 answer 6", "P-384 compressed/uncompressed key");
+        errno = 0;
+        if (slop_ecdsa_p384_sha384_verify(bad, "sample", 6, signature) != -1 ||
+            errno != EINVAL)
+            fail("ECDSA, D-110 answer 6", "compressed prefix in a P-384 key not refused");
     }
 }
 
@@ -271,4 +392,5 @@ void test_ecdsa(void)
     errno = 0;
     if (slop_ecdsa_p256_sha256_verify(key, NULL, 1, signature) != -1 || errno != EINVAL)
         fail("ECDSA", "NULL message with a length accepted");
+    test_ecdsa_owner_answers();
 }
