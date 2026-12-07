@@ -17,7 +17,7 @@ than the real output.
 | **Regression** | One test per fixed bug, failing before the fix | Wherever the bug was | Always |
 | **Static analysis** | Compiler warnings as errors; plus `-fanalyzer`, `clang --analyze`, `cppcheck` — whichever are available (see DEPENDENCIES.md) | Host | Stage 2 |
 | **Memory safety** | Bounds/overflow tests; UBSan/ASan-style builds where possible without host runtimes (e.g. `-fsanitize=undefined -fsanitize-trap`), sloplibc malloc debug mode (canaries, poisoning) | Host and QEMU | Stage 2 |
-| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), user/group/shadow database, shell parser, config parser, journal records, `.slpkg` archives, network replies (netlink, DNS, DHCP since Stage 9) | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 6 (identity/config/journal), Stage 8 (packages), Stage 9 (network) |
+| **Fuzz** | Parsers of external input: printf formats, TZif zone files (in `libc-test` since Stage 2), user/group/shadow database, shell parser, config parser, journal records, `.slpkg` archives, network replies (netlink, DNS, DHCP since Stage 9), X.509 certificates, trust-anchor files and host names (Stage 8 #13) | Host, as build-time harness, or inside the test suite | Stage 5 (shell), Stage 6 (identity/config/journal), Stage 8 (packages), Stage 9 (network) |
 | **Crypto vectors** | Official test vectors (NIST, RFC) for every algorithm | Host and QEMU | Stage 6 (login KDF), Stage 8 (package signatures) |
 
 Fuzzing and sanitizer harnesses are build-time tools and may use existing software; they must
@@ -343,6 +343,48 @@ never end up in a runtime image, and the ELF audit enforces that.
   and relocations) is missing; ECDSA and RSA verification (public data) are not in it.
   `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
   contains the test-only RSA entry.
+- `make sloptls-test-run` (part of `make check`, Stage 8 #13 part 3, D-115) — runs
+  `sloptls-test` twice, linked with the normal and with the UBSan-trap slopcrypto
+  (`scripts/tests/sloptls-test.sh`, report `build/reports/sloptls-test-*.txt`). It only
+  computes, so it runs on the host. Contents (`tests/sloptls/`): the DER reader (lengths
+  and their minimal forms, INTEGER, BOOLEAN, NULL, BIT STRING, OID arcs and limits) and
+  time values (UTCTime/GeneralizedTime, calendar, leap years, the 2050 switch, epoch
+  conversions); names (SET OF order, limits); every extension rule and limit; signature
+  algorithm identifiers and RSA-PSS parameters; public keys and the key policy on both
+  sides of each line (D-110); ECDSA-Sig-Value conversion; the certificate structure
+  rules and the 64 KiB size limit at and past the limit; host name tables (DNS, IPv4,
+  IPv6 text forms, wildcard positions, case, A-labels, trailing dots, NUL, overlong
+  labels, mixed entry types); the PEM trust-anchor parser (several blocks, text around
+  them, CRLF, private-key and other labels, broken boundaries, bad base64, headers, blank
+  lines, a byte order mark, bad certificates, the anchor, file and block limits); the
+  109 generated chains of `x509-cases.rs`, each also compared with the verdict
+  `openssl verify` gave when the generator ran (`gen/gen-x509-cases.py`: OpenSSL agreed on
+  84, the 25 others are named exception classes where the owners' policy or a D-115
+  open question is stricter); `ServerKey` CertificateVerify checks for every key type and
+  scheme; and the official certificates of RFC 5280 appendix C.1–C.3 and RFC 8448
+  (`rfc-certs.rs` from `gen/extract-rfc-certs.py`). Every owner answer of D-115 is pinned
+  on both sides of its line.
+- `make sloptls-fuzz-run` (part of `make check`; Stage 8 criterion 3) — `sloptls-fuzz`
+  with seed `0x5115` and 12,000 inputs per family (`SLOPTLS_FUZZ_SEED`,
+  `SLOPTLS_FUZZ_COUNT`): mutations of the generated certificates (bits, bytes, a TLV's
+  tag, length or contents, truncation, insertion, splicing) with the oracle that a mutant
+  whose signature still verifies with its real issuer's key has the original
+  tbsCertificate; chain mutations (dropped, repeated, swapped, mutated or extra
+  certificates, random anchors, hosts and times; unchanged cases keep their verdict;
+  validation is deterministic); PEM files mutated as text; host strings and presented
+  names, with IPv4/IPv6 round trips through every text form. A panic aborts and fails
+  the run; the runner allows 600 s.
+- sloptls mutation check (D-115, 2026-12-07; scratch copy under `build/mutants/`, not
+  committed): eleven single-change mutants, each failing `sloptls-test`: the server
+  certificate's signature not checked (10 failed checks), the CA flag not checked (4),
+  notAfter compared with the wrong sign (136), a wildcard standing for several labels
+  (3), a wildcard allowed in any label (13), a Common Name fallback when there is no
+  subjectAltName (2), the inner/outer algorithm comparison dropped (2), the path length
+  not decremented (2), extendedKeyUsage not required on the server certificate (3),
+  SHA-1 taken as SHA-256 (10), a non-minimal DER length accepted (1).
+- No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
+  executes the same static binary a VM would (D-115). The TLS client gets system tests
+  with part 5 (Stage 8 criteria 7 and 11).
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated
