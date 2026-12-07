@@ -18,7 +18,11 @@
 //! entry `rsa_verify_test_entry` (rsa-test-entry.o, linked into this program only).
 //!
 //! Also here, because they need the test hooks: the sequence-number and AES-GCM usage
-//! limits. Prints `sloptls-trace: PASS (N checks)` or FAIL lines; exit 0 or 1.
+//! limits, and every test of the client against the scripted server (`tls-server.rs`,
+//! which creates clients with fixed random bytes): the handshake and its failure paths
+//! (`tls-cases.rs`), the caller-facing behaviour (`tls-io-cases.rs`) and every limit at
+//! its boundary (`tls-limit-cases.rs`). Prints `sloptls-trace: PASS (N checks)` or FAIL
+//! lines; exit 0 or 1.
 
 #![no_std]
 #![no_main]
@@ -44,6 +48,12 @@ mod support;
 mod rfc8448;
 #[path = "tls-server.rs"]
 mod tls_server;
+#[path = "tls-cases.rs"]
+mod tls_cases;
+#[path = "tls-io-cases.rs"]
+mod tls_io_cases;
+#[path = "tls-limit-cases.rs"]
+mod tls_limit_cases;
 
 use support::Tally;
 use rfc8448::trace::{SECTION_3, SECTION_5};
@@ -283,7 +293,7 @@ fn limits(t: &mut Tally) {
         t.eq(client.write(b"last"), Ok(4), &alloc::format!("{}: the last data record", what));
         t.eq(client.write(b"more"), Err(TlsError::Fatal(Reason::KeyExhausted)), &alloc::format!("{}: data refused at the limit", what));
         if let Some(r) = server.read.as_mut() {
-            r.set_sequence(limit - 1);
+            r.seq = limit - 1;
         }
         let opened = server.open_client(client.output());
         t.eq(
@@ -311,6 +321,9 @@ fn sloptls_trace(_args: sloplibc::args::Args) -> i32 {
     section3(&mut t);
     section5(&mut t);
     limits(&mut t);
+    tls_cases::run(&mut t);
+    tls_io_cases::run(&mut t);
+    tls_limit_cases::run(&mut t);
     if t.failures == 0 {
         outln!("sloptls-trace: PASS ({} checks)", t.checks).ok();
         0

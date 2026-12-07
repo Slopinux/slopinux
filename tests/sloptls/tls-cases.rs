@@ -8,16 +8,15 @@ use alloc::vec::Vec;
 
 use sloptls::alert::{AlertDescription as A, Reason, TlsError};
 use sloptls::codec::Writer;
-use sloptls::message::{self, kind};
-use sloptls::record::content;
 use sloptls::suite::{CipherSuite, NamedGroup};
 use sloptls::{Client, Status};
 
 use crate::support::{unhex, Tally};
+use crate::tls_server::proto::{self, content, kind};
 use crate::tls_server::{self as ts, certs, plain, Options, Server};
 
 /// The alert the client queued last, decrypted with `read` if it is protected.
-fn last_alert(client: &Client, server: &mut Server) -> Option<(u8, u8)> {
+pub fn last_alert(client: &Client, server: &mut Server) -> Option<(u8, u8)> {
     let recs = ts::records(client.output());
     let (ty, body) = recs.last()?.clone();
     if ty == content::ALERT {
@@ -30,16 +29,17 @@ fn last_alert(client: &Client, server: &mut Server) -> Option<(u8, u8)> {
 
 /// Checks that the client failed with `alert` and that its output ends with that alert
 /// (fatal, or warning for close_notify), readable by the server.
-fn fails(t: &mut Tally, what: &str, client: &Client, server: &mut Server, alert: A) {
+pub fn fails(t: &mut Tally, what: &str, client: &Client, server: &mut Server, alert: A) {
     t.eq(client.status(), Status::Failed, &alloc::format!("{}: status", what));
-    t.eq(client.error().and_then(|e| e.alert_sent()), Some(alert), &alloc::format!("{}: alert", what));
+    t.eq(client.error().and_then(|e| e.alert()), Some(alert), &alloc::format!("{}: alert", what));
+    t.eq(client.alert_sent(), Some(alert), &alloc::format!("{}: alert_sent", what));
     let level = if alert == A::CloseNotify { 1 } else { 2 };
     t.eq(last_alert(client, server), Some((level, alert.code())), &alloc::format!("{}: alert on the wire", what));
 }
 
 /// A client and a server after the server read the first ClientHello (no retry).
-fn begin_with(opts: Options, host: &str, anchor: &str, now: i64) -> (Client, Server) {
-    let mut client = Client::new(ts::config(host, anchor, now), &mut ts::FixedRandom::new(3)).unwrap_or_else(|_| panic!("client"));
+pub fn begin_with(opts: Options, host: &str, anchor: &str, now: i64) -> (Client, Server) {
+    let mut client = Client::with_random(ts::config(host, anchor, now), &mut ts::FixedRandom::new(3)).unwrap_or_else(|_| panic!("client"));
     let hello = ts::handshake_from_records(client.output());
     let n = client.output().len();
     client.consume_output(n);
@@ -48,12 +48,12 @@ fn begin_with(opts: Options, host: &str, anchor: &str, now: i64) -> (Client, Ser
     (client, server)
 }
 
-fn begin(opts: Options) -> (Client, Server) {
+pub fn begin(opts: Options) -> (Client, Server) {
     begin_with(opts, "test.example", certs::CA, ts::NOW)
 }
 
 /// begin() and a correct ServerHello, fed to the client.
-fn after_server_hello(opts: Options) -> (Client, Server) {
+pub fn after_server_hello(opts: Options) -> (Client, Server) {
     let (mut client, mut server) = begin(opts);
     let sh = server.server_hello();
     server.accept_server_hello(&sh);
@@ -70,7 +70,7 @@ fn server_hello_case(t: &mut Tally, what: &str, alert: A, make: impl Fn(&Server)
     fails(t, what, &client, &mut server, alert);
 }
 
-fn exts(list: &[(u16, &[u8])]) -> Vec<u8> {
+pub fn exts(list: &[(u16, &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut w = Writer::new(&mut out);
     for (ty, data) in list {
@@ -93,7 +93,7 @@ fn flight_case(t: &mut Tally, what: &str, opts: Options, alert: A, edit: impl Fn
 
 fn set_body(msg: &mut Vec<u8>, body: &[u8]) {
     let ty = msg[0];
-    *msg = message::handshake(ty, body);
+    *msg = proto::handshake(ty, body);
 }
 
 fn successes(t: &mut Tally) {
@@ -162,7 +162,7 @@ fn successes(t: &mut Tally) {
         t.check(h.ext(21).is_none() && h.ext(28).is_none() && h.ext(49).is_none(), "ClientHello: no padding, record_size_limit, post_handshake_auth");
     }
     // An IP address host: no server_name (RFC 6066 3).
-    let c = Client::new(ts::config("192.0.2.1", certs::CA, ts::NOW), &mut ts::FixedRandom::new(1));
+    let c = Client::with_random(ts::config("192.0.2.1", certs::CA, ts::NOW), &mut ts::FixedRandom::new(1));
     let h = c.ok().and_then(|c| ts::Hello::parse(&ts::handshake_from_records(c.output())));
     t.check(h.is_some_and(|h| h.ext(0).is_none()), "ClientHello for an IP address has no server_name");
     // The certificate's iPAddress entry matches an IP host; no server_name comes back.
@@ -235,17 +235,14 @@ fn post_handshake(t: &mut Tally) {
     let Some((mut client, mut server)) = ts::connect(Options::default(), 6) else {
         return t.check(false, "post-handshake: connect");
     };
-    let nst = message::handshake(kind::NEW_SESSION_TICKET, &[0, 0, 0, 30, 1, 2, 3, 4, 1, 9, 0, 3, 7, 7, 7, 0, 0]);
+    let nst = proto::handshake(kind::NEW_SESSION_TICKET, &[0, 0, 0, 30, 1, 2, 3, 4, 1, 9, 0, 3, 7, 7, 7, 0, 0]);
     let rec = server.seal(content::HANDSHAKE, &nst);
     t.eq(client.receive(&rec), Ok(rec.len()), "NewSessionTicket ignored");
-    let ku = message::handshake(kind::KEY_UPDATE, &[1]);
+    let ku = proto::handshake(kind::KEY_UPDATE, &[1]);
     let rec = server.seal(content::HANDSHAKE, &ku);
     t.eq(client.receive(&rec), Ok(rec.len()), "KeyUpdate(update_requested) accepted");
     // The server's next records use the next secret.
-    let next = server.s_ap.as_ref().and_then(|s| sloptls::keyschedule::next_traffic_secret(s).ok());
-    let aead = server.opts.suite.aead();
-    server.write = next.as_ref().and_then(|s| sloptls::record::Protection::new(aead, s).ok());
-    server.s_ap = next;
+    server.update_write();
     let rec = server.seal(content::APPLICATION_DATA, b"after update");
     client.receive(&rec).ok();
     let mut buf = [0u8; 32];
@@ -255,9 +252,8 @@ fn post_handshake(t: &mut Tally) {
     let out = client.output().to_vec();
     client.consume_output(out.len());
     let first = server.open_client(&ts::records(&out).first().map(|r| plain(23, &r.1)).unwrap_or_default());
-    t.eq(first, Some(alloc::vec![(content::HANDSHAKE, message::handshake(kind::KEY_UPDATE, &[0]))]), "client answers with KeyUpdate(update_not_requested)");
-    let next = server.c_ap.as_ref().and_then(|s| sloptls::keyschedule::next_traffic_secret(s).ok());
-    server.read = next.as_ref().and_then(|s| sloptls::record::Protection::new(aead, s).ok());
+    t.eq(first, Some(alloc::vec![(content::HANDSHAKE, proto::handshake(kind::KEY_UPDATE, &[0]))]), "client answers with KeyUpdate(update_not_requested)");
+    server.update_read();
     let second = server.open_client(&ts::records(&out).get(1).map(|r| plain(23, &r.1)).unwrap_or_default());
     t.eq(second, Some(alloc::vec![(content::APPLICATION_DATA, b"x".to_vec())]), "client data under its updated key");
 
@@ -320,15 +316,9 @@ fn post_handshake(t: &mut Tally) {
 
 fn hello_failures(t: &mut Tally) {
     let ok_exts = |s: &Server| s.server_hello_extensions();
-    server_hello_case(t, "ServerHello legacy_version 0x0300", A::ProtocolVersion, |s| {
-        let mut m = s.server_hello();
-        m[4] = 3;
-        m[5] = 0;
-        m
-    });
     server_hello_case(t, "TLS 1.2 ServerHello", A::ProtocolVersion, |s| Server::hello_message(&[1; 32], &s.hello.session_id, 0xc02f, &[]));
-    server_hello_case(t, "TLS 1.2 ServerHello without extensions", A::ProtocolVersion, |_| message::handshake(kind::SERVER_HELLO, &[&[3u8, 3][..], &[1; 32], &[0, 0xc0, 0x2f, 0]].concat()));
-    for (tail, what) in [(message::DOWNGRADE_TLS12, "TLS 1.2 downgrade sentinel"), (message::DOWNGRADE_TLS11, "TLS 1.1 downgrade sentinel")] {
+    server_hello_case(t, "TLS 1.2 ServerHello without extensions", A::ProtocolVersion, |_| proto::handshake(kind::SERVER_HELLO, &[&[3u8, 3][..], &[1; 32], &[0, 0xc0, 0x2f, 0]].concat()));
+    for (tail, what) in [(proto::DOWNGRADE_TLS12, "TLS 1.2 downgrade sentinel"), (proto::DOWNGRADE_TLS11, "TLS 1.1 downgrade sentinel")] {
         server_hello_case(t, what, A::IllegalParameter, move |s| {
             let mut random = [1u8; 32];
             random[24..].copy_from_slice(&tail);
@@ -373,14 +363,14 @@ fn hello_failures(t: &mut Tally) {
     server_hello_case(t, "duplicate supported_versions", A::IllegalParameter, |s| Server::hello_message(&[1; 32], &[], 0x1303, &[&ok_exts(s)[..], &exts(&[(43, &[3, 4])])].concat()));
     server_hello_case(t, "ServerHello truncated", A::DecodeError, |s| {
         let m = s.server_hello();
-        message::handshake(kind::SERVER_HELLO, &m[4..m.len() - 3])
+        proto::handshake(kind::SERVER_HELLO, &m[4..m.len() - 3])
     });
     server_hello_case(t, "ServerHello with trailing byte", A::DecodeError, |s| {
         let m = s.server_hello();
-        message::handshake(kind::SERVER_HELLO, &[&m[4..], &[0][..]].concat())
+        proto::handshake(kind::SERVER_HELLO, &[&m[4..], &[0][..]].concat())
     });
     server_hello_case(t, "EncryptedExtensions instead of ServerHello", A::UnexpectedMessage, |s| s.encrypted_extensions());
-    server_hello_case(t, "ClientHello from the server", A::UnexpectedMessage, |_| message::handshake(kind::CLIENT_HELLO, &[0; 40]));
+    server_hello_case(t, "ClientHello from the server", A::UnexpectedMessage, |_| proto::handshake(kind::CLIENT_HELLO, &[0; 40]));
     server_hello_case(t, "handshake message over the size limit", A::IllegalParameter, |_| alloc::vec![2, 0x7f, 0xff, 0xff]);
 
     // ServerHello and the next message in one record: the key change is not aligned.
@@ -435,7 +425,7 @@ fn hello_failures(t: &mut Tally) {
 }
 
 fn hello_retry_failures(t: &mut Tally) {
-    let hrr_with = |exts_: &[u8], suite: u16| -> Vec<u8> { Server::hello_message(&message::HRR_RANDOM, &[], suite, exts_) };
+    let hrr_with = |exts_: &[u8], suite: u16| -> Vec<u8> { Server::hello_message(&proto::HRR_RANDOM, &[], suite, exts_) };
     let cases: [(&str, A, Vec<u8>); 8] = [
         ("HelloRetryRequest for X25519 (already shared)", A::IllegalParameter, hrr_with(&exts(&[(43, &[3, 4]), (51, &[0, 0x1d])]), 0x1303)),
         ("HelloRetryRequest for secp384r1 (not offered)", A::IllegalParameter, hrr_with(&exts(&[(43, &[3, 4]), (51, &[0, 0x18])]), 0x1303)),
@@ -465,7 +455,7 @@ fn hello_retry_failures(t: &mut Tally) {
         (client, server)
     };
     let (mut client, mut server) = retry();
-    let hrr2 = Server::hello_message(&message::HRR_RANDOM, &[], 0x1303, &exts(&[(43, &[3, 4]), (44, &[0, 1, 9])]));
+    let hrr2 = Server::hello_message(&proto::HRR_RANDOM, &[], 0x1303, &exts(&[(43, &[3, 4]), (44, &[0, 1, 9])]));
     let _ = client.receive(&plain(content::HANDSHAKE, &hrr2));
     fails(t, "second HelloRetryRequest", &client, &mut server, A::UnexpectedMessage);
     let (mut client, mut server) = retry();
@@ -492,7 +482,7 @@ fn flight_failures(t: &mut Tally) {
     // EncryptedExtensions (4.3.1, RFC 7301, RFC 6066).
     let ee = |list: &[(u16, &[u8])]| -> Vec<u8> {
         let e = exts(list);
-        message::handshake(kind::ENCRYPTED_EXTENSIONS, &[&(e.len() as u16).to_be_bytes()[..], &e].concat())
+        proto::handshake(kind::ENCRYPTED_EXTENSIONS, &[&(e.len() as u16).to_be_bytes()[..], &e].concat())
     };
     let alpn = [&[0u8, 9, 8][..], b"http/1.1"].concat();
     let h2 = [&[0u8, 3, 2][..], b"h2"].concat();
@@ -527,12 +517,12 @@ fn flight_failures(t: &mut Tally) {
     flight_case(t, "no Certificate", d(), A::UnexpectedMessage, |f, _| {
         f.remove(1);
     });
-    flight_case(t, "NewSessionTicket during the handshake", d(), A::UnexpectedMessage, |f, _| f.insert(1, message::handshake(kind::NEW_SESSION_TICKET, &[0; 13])));
-    flight_case(t, "KeyUpdate during the handshake", d(), A::UnexpectedMessage, |f, _| f.insert(1, message::handshake(kind::KEY_UPDATE, &[0])));
-    flight_case(t, "EndOfEarlyData from the server", d(), A::UnexpectedMessage, |f, _| f.insert(1, message::handshake(kind::END_OF_EARLY_DATA, &[])));
-    flight_case(t, "unknown handshake type", d(), A::UnexpectedMessage, |f, _| f.insert(1, message::handshake(99, &[])));
+    flight_case(t, "NewSessionTicket during the handshake", d(), A::UnexpectedMessage, |f, _| f.insert(1, proto::handshake(kind::NEW_SESSION_TICKET, &[0; 13])));
+    flight_case(t, "KeyUpdate during the handshake", d(), A::UnexpectedMessage, |f, _| f.insert(1, proto::handshake(kind::KEY_UPDATE, &[0])));
+    flight_case(t, "EndOfEarlyData from the server", d(), A::UnexpectedMessage, |f, _| f.insert(1, proto::handshake(kind::END_OF_EARLY_DATA, &[])));
+    flight_case(t, "unknown handshake type", d(), A::UnexpectedMessage, |f, _| f.insert(1, proto::handshake(99, &[])));
     // CertificateRequest (4.3.2).
-    let cr = |body: &[u8]| message::handshake(kind::CERTIFICATE_REQUEST, body);
+    let cr = |body: &[u8]| proto::handshake(kind::CERTIFICATE_REQUEST, body);
     flight_case(t, "CertificateRequest with a context", d(), A::IllegalParameter, move |f, _| f.insert(1, cr(&[1, 7, 0, 8, 0, 13, 0, 4, 0, 2, 8, 7])));
     flight_case(t, "CertificateRequest without signature_algorithms", d(), A::MissingExtension, move |f, _| f.insert(1, cr(&[0, 0, 4, 0x77, 0x77, 0, 0])));
     flight_case(t, "CertificateRequest with key_share", d(), A::IllegalParameter, move |f, _| f.insert(1, cr(&[0, 0, 14, 0, 13, 0, 4, 0, 2, 8, 7, 0, 51, 0, 2, 0, 0x1d])));
@@ -639,7 +629,7 @@ fn flight_failures(t: &mut Tally) {
         s.transcript.update(b"x");
         f[3] = s.finished();
     });
-    flight_case(t, "Finished followed by data in its record", d(), A::UnexpectedMessage, |f, _| f.push(message::handshake(kind::NEW_SESSION_TICKET, &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0])));
+    flight_case(t, "Finished followed by data in its record", d(), A::UnexpectedMessage, |f, _| f.push(proto::handshake(kind::NEW_SESSION_TICKET, &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0])));
 }
 
 fn record_failures(t: &mut Tally) {
@@ -692,13 +682,13 @@ fn record_failures(t: &mut Tally) {
 fn post_handshake_failures(t: &mut Tally) {
     let connected = || ts::connect(Options::default(), 8);
     let cases: [(&str, A, Vec<u8>); 7] = [
-        ("KeyUpdate request_update 2", A::IllegalParameter, message::handshake(kind::KEY_UPDATE, &[2])),
-        ("KeyUpdate of 2 bytes", A::DecodeError, message::handshake(kind::KEY_UPDATE, &[0, 0])),
-        ("KeyUpdate not at the end of its record", A::UnexpectedMessage, [message::handshake(kind::KEY_UPDATE, &[0]), message::handshake(kind::KEY_UPDATE, &[0])].concat()),
-        ("CertificateRequest after the handshake", A::UnexpectedMessage, message::handshake(kind::CERTIFICATE_REQUEST, &[0, 0, 8, 0, 13, 0, 4, 0, 2, 8, 7])),
-        ("NewSessionTicket with an empty ticket", A::DecodeError, message::handshake(kind::NEW_SESSION_TICKET, &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
-        ("NewSessionTicket with key_share", A::IllegalParameter, message::handshake(kind::NEW_SESSION_TICKET, &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 6, 0, 51, 0, 2, 0, 0x1d])),
-        ("Finished after the handshake", A::UnexpectedMessage, message::handshake(kind::FINISHED, &[0; 32])),
+        ("KeyUpdate request_update 2", A::IllegalParameter, proto::handshake(kind::KEY_UPDATE, &[2])),
+        ("KeyUpdate of 2 bytes", A::DecodeError, proto::handshake(kind::KEY_UPDATE, &[0, 0])),
+        ("KeyUpdate not at the end of its record", A::UnexpectedMessage, [proto::handshake(kind::KEY_UPDATE, &[0]), proto::handshake(kind::KEY_UPDATE, &[0])].concat()),
+        ("CertificateRequest after the handshake", A::UnexpectedMessage, proto::handshake(kind::CERTIFICATE_REQUEST, &[0, 0, 8, 0, 13, 0, 4, 0, 2, 8, 7])),
+        ("NewSessionTicket with an empty ticket", A::DecodeError, proto::handshake(kind::NEW_SESSION_TICKET, &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
+        ("NewSessionTicket with key_share", A::IllegalParameter, proto::handshake(kind::NEW_SESSION_TICKET, &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 6, 0, 51, 0, 2, 0, 0x1d])),
+        ("Finished after the handshake", A::UnexpectedMessage, proto::handshake(kind::FINISHED, &[0; 32])),
     ];
     for (what, alert, msg) in cases {
         let Some((mut client, mut server)) = connected() else { return t.check(false, what) };
@@ -706,30 +696,7 @@ fn post_handshake_failures(t: &mut Tally) {
         let _ = client.receive(&rec);
         fails(t, what, &client, &mut server, alert);
     }
-    // 33 tickets in a row (limit 32, T-7); data in between resets the count.
-    let nst = message::handshake(kind::NEW_SESSION_TICKET, &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0]);
-    let Some((mut client, mut server)) = connected() else { return };
-    let mut ok = true;
-    for i in 0..64 {
-        let rec = server.seal(content::HANDSHAKE, &nst);
-        ok &= client.receive(&rec).is_ok();
-        if i % 16 == 15 {
-            let rec = server.seal(content::APPLICATION_DATA, b"d");
-            ok &= client.receive(&rec).is_ok();
-            let mut b = [0u8; 4];
-            ok &= client.read(&mut b) == Ok(1);
-        }
-    }
-    t.check(ok, "64 tickets in runs of 16 accepted");
-    let Some((mut client, mut server)) = connected() else { return };
-    for _ in 0..32 {
-        let rec = server.seal(content::HANDSHAKE, &nst);
-        client.receive(&rec).ok();
-    }
-    t.eq(client.status(), Status::Connected, "32 tickets in a row accepted");
-    let rec = server.seal(content::HANDSHAKE, &nst);
-    let _ = client.receive(&rec);
-    fails(t, "33 tickets in a row", &client, &mut server, A::UnexpectedMessage);
+    // The post-handshake limits (T-7) are tested at their boundaries in tls-limit-cases.rs.
     // End of transport without close_notify after the handshake (T-8).
     let Some((mut client, _)) = connected() else { return };
     t.eq(client.receive_eof(), Err(TlsError::Truncated), "end of transport without close_notify");
@@ -745,8 +712,82 @@ fn post_handshake_failures(t: &mut Tally) {
     t.check(client.negotiated().is_none(), "no parameters after a failure");
 }
 
+/// Cases a review found untested (mutants m11, m12, m13 of fix round 1) and RFC 8446
+/// 4.2.1's rule on legacy_version.
+fn review_cases(t: &mut Tally) {
+    // m11: change_cipher_spec after the server's Finished is unexpected_message (5).
+    let Some((mut client, mut server)) = ts::connect(Options::default(), 21) else { return t.check(false, "CCS after Finished: connect") };
+    let _ = client.receive(&plain(content::CHANGE_CIPHER_SPEC, &[1]));
+    fails(t, "change_cipher_spec after the handshake", &client, &mut server, A::UnexpectedMessage);
+    let (mut client, mut server) = after_server_hello(Options::default());
+    let flight = server.flight().concat();
+    let rec = server.seal(content::HANDSHAKE, &flight);
+    let _ = client.receive(&[&rec[..], &plain(content::CHANGE_CIPHER_SPEC, &[1])].concat());
+    t.eq(client.error(), Some(TlsError::Fatal(Reason::Unexpected("change_cipher_spec"))), "change_cipher_spec right after the server's Finished");
+    // m12: application data inside a fragmented post-handshake message (5.1).
+    for (what, msg) in [
+        ("application data inside a fragmented NewSessionTicket", proto::handshake(kind::NEW_SESSION_TICKET, &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0])),
+        ("application data inside a fragmented KeyUpdate", proto::handshake(kind::KEY_UPDATE, &[0])),
+    ] {
+        let Some((mut client, mut server)) = ts::connect(Options::default(), 22) else { return t.check(false, what) };
+        let mut stream = server.seal(content::HANDSHAKE, &msg[..3]);
+        stream.extend_from_slice(&server.seal(content::APPLICATION_DATA, b"data"));
+        stream.extend_from_slice(&server.seal(content::HANDSHAKE, &msg[3..]));
+        let _ = client.receive(&stream);
+        fails(t, what, &client, &mut server, A::UnexpectedMessage);
+        let mut b = [0u8; 8];
+        t.eq(client.read(&mut b), Err(TlsError::Fatal(Reason::Unexpected("application data inside a handshake message"))), &alloc::format!("{}: nothing delivered", what));
+    }
+    // m13: the additional data is the received record header (5.2), whose
+    // legacy_record_version is otherwise ignored (5.1).
+    let Some((mut client, mut server)) = ts::connect(Options::default(), 23) else { return t.check(false, "AAD: connect") };
+    let rec = server.write.as_mut().map(|w| w.seal_with(content::APPLICATION_DATA, b"v0301", 0, 0x0301)).unwrap_or_default();
+    t.eq(client.receive(&rec), Ok(rec.len()), "protected record with legacy_record_version 0x0301 (authenticated as received)");
+    let mut b = [0u8; 8];
+    t.eq(client.read(&mut b).map(|n| b[..n].to_vec()), Ok(b"v0301".to_vec()), "its data is delivered");
+    let mut rec = server.seal(content::APPLICATION_DATA, b"x");
+    rec[2] = 1;
+    let _ = client.receive(&rec);
+    fails(t, "record header changed after sealing (version 0x0301)", &client, &mut server, A::BadRecordMac);
+    let Some((mut client, mut server)) = ts::connect(Options::default(), 24) else { return };
+    let mut rec = server.seal(content::APPLICATION_DATA, b"x");
+    rec[1] = 0;
+    let _ = client.receive(&rec);
+    fails(t, "record header changed after sealing (version 0x0003)", &client, &mut server, A::BadRecordMac);
+    // A plaintext record's legacy_record_version is ignored too (5.1).
+    let (mut client, mut server) = begin(Options::default());
+    let sh = server.server_hello();
+    server.accept_server_hello(&sh);
+    let mut rec = plain(content::HANDSHAKE, &sh);
+    rec[1..3].copy_from_slice(&[0x03, 0x01]);
+    client.receive(&rec).ok();
+    let flight = server.flight().concat();
+    let rec = server.seal(content::HANDSHAKE, &flight);
+    client.receive(&rec).ok();
+    t.eq(client.status(), Status::Connected, "ServerHello in a record with version 0x0301");
+    // RFC 8446 4.2.1: with supported_versions present, legacy_version is ignored.
+    for v in [0x0300u16, 0x0000, 0x0304, 0xffff] {
+        let (mut client, mut server) = begin(Options::default());
+        let mut sh = server.server_hello();
+        sh[4..6].copy_from_slice(&v.to_be_bytes());
+        server.accept_server_hello(&sh);
+        client.receive(&plain(content::HANDSHAKE, &sh)).ok();
+        let flight = server.flight().concat();
+        let rec = server.seal(content::HANDSHAKE, &flight);
+        client.receive(&rec).ok();
+        t.eq(client.status(), Status::Connected, &alloc::format!("ServerHello legacy_version {:#06x} with supported_versions: ignored", v));
+    }
+    // Without supported_versions it decides: TLS 1.2 or older is refused.
+    server_hello_case(t, "ServerHello legacy_version 0x0300 without supported_versions", A::ProtocolVersion, |s| {
+        let mut m = Server::hello_message(&[1; 32], &s.hello.session_id, 0x1303, &[]);
+        m[4..6].copy_from_slice(&[3, 0]);
+        m
+    });
+}
+
 pub fn run(t: &mut Tally) {
     successes(t);
+    review_cases(t);
     hello_failures(t);
     hello_retry_failures(t);
     flight_failures(t);
