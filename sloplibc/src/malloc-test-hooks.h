@@ -8,6 +8,65 @@
 #ifndef SLOP_MALLOC_TEST_HOOKS_H
 #define SLOP_MALLOC_TEST_HOOKS_H
 
+/*
+ * Visits of one outermost call: slop_malloc_test_call_last for the latest call,
+ * slop_malloc_test_call_max for the largest since the counters were last cleared.
+ */
+unsigned long slop_malloc_test_call_last;
+unsigned long slop_malloc_test_call_max;
+
+#undef malloc
+#undef free
+#undef calloc
+#undef realloc
+
+static unsigned long test_call_start(void)
+{
+    return slop_malloc_test_visits;
+}
+
+static void test_call_end(unsigned long start)
+{
+    slop_malloc_test_call_last = slop_malloc_test_visits - start;
+    if (slop_malloc_test_call_last > slop_malloc_test_call_max)
+        slop_malloc_test_call_max = slop_malloc_test_call_last;
+}
+
+void *malloc(size_t size)
+{
+    unsigned long start = test_call_start();
+    void *result = heap_malloc(size);
+
+    test_call_end(start);
+    return result;
+}
+
+void free(void *ptr)
+{
+    unsigned long start = test_call_start();
+
+    heap_free(ptr);
+    test_call_end(start);
+}
+
+void *calloc(size_t nmemb, size_t size)
+{
+    unsigned long start = test_call_start();
+    void *result = heap_calloc(nmemb, size);
+
+    test_call_end(start);
+    return result;
+}
+
+void *realloc(void *ptr, size_t size)
+{
+    unsigned long start = test_call_start();
+    void *result = heap_realloc(ptr, size);
+
+    test_call_end(start);
+    return result;
+}
+
 /* The arena: from the break at the first allocation to the end of the last block. */
 void slop_malloc_test_heap(unsigned long *base, unsigned long *end)
 {

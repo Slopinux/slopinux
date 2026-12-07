@@ -114,6 +114,16 @@ unsigned long slop_malloc_test_poison_bytes;
 unsigned long slop_malloc_test_brk_limit;
 static unsigned long test_brk_base;
 #define TEST_VISIT() (slop_malloc_test_visits++)
+/*
+ * The four entry points are compiled under other names; malloc-test-hooks.h defines
+ * the public ones around them and records the most visits any single outermost call
+ * made (a realloc that calls malloc and free inside counts once). Function-like macros
+ * leave the `free` field of the header alone.
+ */
+#define malloc(size) heap_malloc(size)
+#define free(ptr) heap_free(ptr)
+#define calloc(nmemb, size) heap_calloc(nmemb, size)
+#define realloc(ptr, size) heap_realloc(ptr, size)
 #else
 #define TEST_VISIT() ((void)0)
 #endif
