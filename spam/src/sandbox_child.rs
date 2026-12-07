@@ -10,7 +10,7 @@
 //! the script runs.
 
 use crate::sandbox::{
-    Error, Identity, Spec, Step, MESSAGE, REPORT_LOST, REPORT_OUTPUT, REPORT_SETUP, REPORT_STATUS,
+    Error, Identity, Spec, Step, BUILD_GID, BUILD_UID, MESSAGE, REPORT_LOST, REPORT_OUTPUT, REPORT_SETUP, REPORT_STATUS,
     TMPFS_MAGIC,
 };
 use alloc::{ffi::CString, string::String, vec::Vec};
@@ -32,14 +32,6 @@ pub const DEV_LINKS: [(&str, &str); 4] = [
     ("stdout", "/proc/self/fd/1"),
     ("stderr", "/proc/self/fd/2"),
 ];
-
-/// The user and group IDs the script has inside its user namespace. OPEN OWNER
-/// QUESTION (D-112): the most conservative choice is used, the caller's own IDs
-/// mapped to themselves (nothing else is mapped, so no other ID, root included,
-/// exists inside); a fixed build ID would make builds by different users more alike.
-pub fn inside_ids(id: Identity) -> (u32, u32) {
-    (id.uid, id.gid)
-}
 
 const SIGKILL: u64 = 9;
 const ECHILD: i32 = 10;
@@ -87,7 +79,6 @@ fn c(s: &str) -> Result<CString, Error> {
 
 impl Prepared {
     pub(crate) fn new(spec: &Spec, id: Identity) -> Result<Self, Error> {
-        let (inside_uid, inside_gid) = inside_ids(id);
         let mut binds = Vec::new();
         let all = spec.inputs.iter().map(|b| (b, false)).chain([(&spec.build, true)]);
         for (bind, writable) in all {
@@ -126,8 +117,9 @@ impl Prepared {
         env.push(null());
         let l = spec.limits;
         Ok(Self {
-            uid_map: c(&alloc::format!("{} {} 1\n", inside_uid, id.uid))?,
-            gid_map: c(&alloc::format!("{} {} 1\n", inside_gid, id.gid))?,
+            // Only the fixed build ID exists inside, mapped to the caller's own IDs.
+            uid_map: c(&alloc::format!("{} {} 1\n", BUILD_UID, id.uid))?,
+            gid_map: c(&alloc::format!("{} {} 1\n", BUILD_GID, id.gid))?,
             binds,
             devices,
             dev_links,

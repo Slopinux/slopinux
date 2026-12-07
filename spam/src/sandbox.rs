@@ -166,6 +166,15 @@ pub(crate) const TMPFS_MAGIC: i64 = 0x0102_1994;
 const SIGKILL: i32 = 9;
 const POLLIN: i16 = 1;
 
+/// The user and group ID every build script has inside the sandbox, on every machine
+/// and for every caller (owner's answer, D-112): reproducible builds see the same
+/// owner everywhere. Not 0 (root), not 65534 (the kernel's overflow ID, which every
+/// unmapped owner shows as), not 1000 (the usual first user, so it can never be
+/// mistaken for the caller's own ID). Fixed forever: changing it changes build output
+/// that records owners.
+pub const BUILD_UID: u32 = 7000;
+pub const BUILD_GID: u32 = 7000;
+
 /// The caller's identity; refused if any part of it is root.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Identity {
