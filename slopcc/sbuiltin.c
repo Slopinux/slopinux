@@ -79,11 +79,12 @@ static struct node *va_start_call(struct sema *s, struct node *n)
     if (last != NULL)
         n->a->next = expr(s, last);
     n->ety = basic_type(s, TY_VOID);
-    if (s->func == NULL || !s->func->type->variadic) {
+    /* the parameters the body sees (deftype), not the composite type's copies */
+    if (s->func == NULL || s->func->deftype == NULL || !s->func->deftype->variadic) {
         serr(s, n, "'va_start' used in a function with fixed arguments (C17 7.16.1.4p1)");
         return bad(s, n);
     }
-    for (p = s->func->type->params; p != NULL; p = p->next)
+    for (p = s->func->deftype->params; p != NULL; p = p->next)
         lastp = p;
     last = n->a->next;
     if (last == NULL || last->kind != N_IDENT || last->decl == NULL || last->decl != lastp) {

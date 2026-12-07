@@ -6,3 +6,9 @@ int h(void) { return g(1, 2, 3); }
 void f(void) { extern int a[3]; }
 int a[];
 int *p = a;
+### va-start-qualified-parameter-redeclared
+void f(int n, ...);
+void f(const int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); }
+### va-start-const-pointer-parameter-redeclared
+void lg(const char *fmt, ...);
+void lg(const char *const fmt, ...) { __builtin_va_list ap; __builtin_va_start(ap, fmt); __builtin_va_end(ap); }
