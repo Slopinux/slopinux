@@ -918,6 +918,54 @@ def two_cas():
                   "archive no second repository's run starts (one archive request in all)")
 
 
+# ------------------------------------------------------------------ awaiting the owners
+def certificate_visibility(digest):
+    """AWAITING THE OWNERS (fix round 1 of PR #130, R1; D-120 open question K).
+    This pins TODAY'S behaviour so that a change to it is seen; it does not say
+    the behaviour is right. A failed fetch is stored with the class of the last
+    attempt (D-118), and a refused certificate has no precedence: when the main
+    server's certificate is refused and the mirror cannot be reached, the stored
+    code and the rows say "could not be reached" and tls_warnings is empty; with
+    the servers in the other order the stored code is the certificate's. The
+    owners choose between (a) a certificate refusal outranking transport
+    failures, (b) each server's reason stored and shown, (c) a separate field."""
+    bad = serve(s.base, "untrusted")
+    observed = {}
+    for case in ["refused, unreachable", "unreachable, refused", "refused, 404"]:
+        good = serve(s.base)
+        first, second = (good, bad) if case.startswith("unreachable") else (bad, good)
+        st = s.state("visibility-" + case.replace(", ", "-"))
+        s.value(st, "repo", "add", "secure", f"{first.url}/repo-secure", "--root-sha256", digest,
+                "--ca", CA, "--mirror", f"{second.url}/repo-secure")
+        if case.endswith("404"):
+            good.rule("/repo-secure/", "status", 404)
+        else:
+            good.stop()
+        result = invoke(["update", "--json", "--root", st], add_root=False, status=None)
+        [row] = json.loads(result.stdout)
+        listed_row = s.value(st, "repo", "list")[0]
+        human = invoke(["repo", "list", "--root", st], add_root=False).stdout.decode()
+        error = json.loads(result.stderr)["error"]
+        stored = {"refused, unreachable": "transport:root:net-connect",
+                  "unreachable, refused": "transport:root:net-tls-unknown-ca",
+                  "refused, 404": "missing:timestamp"}[case]
+        shown = {"refused, unreachable": "the server could not be reached",
+                 "unreachable, refused": "not issued by a CA of the repository's CA file (unknown CA)",
+                 "refused, 404": "timestamp metadata is missing from the repository"}[case]
+        # Today: the stored code, the rows of update and repo list, and the human
+        # list follow the last attempt; the refused certificate is only in the
+        # update's error text (each server's reason) and never in tls_warnings.
+        assert result.returncode == 1 and error["code"] == "repository", (case, result)
+        assert row["last_update"] == row["reason"] == stored and row["tls_warnings"] == [], (case, row)
+        assert listed_row["last_update"] == listed_row["reason"] == stored, (case, listed_row)
+        assert "unavailable: " in human and shown in human, (case, human)
+        assert f"127.0.0.1:{bad.port}: unknown CA" in error["message"], (case, error)
+        observed[case] = stored
+        good.stop()
+    matrix.append("AWAITING THE OWNERS (R1, D-120 K): a refused certificate with an unreachable or 404 mirror pinned as "
+                  f"today ({'; '.join(f'{k}: {v}' for k, v in observed.items())})")
+
+
 # ------------------------------------------------------------------ fault matrices
 def faults(digest):
     """Error and SIGKILL at every checkpoint of repo add, repo remove and the
@@ -1097,7 +1145,8 @@ try:
                 ("transfers", lambda: transfers(digest)), ("server_rules", server_rules), ("lifecycle", lambda: lifecycle(digest)),
                 ("certificate_change", lambda: certificate_change(digest)), ("damaged_ca", lambda: damaged_ca(digest)),
                 ("two_cas", two_cas), ("faults", lambda: faults(digest)), ("user_scope", lambda: user_scope(digest)),
-                ("three_transports", three_transports)]
+                ("three_transports", three_transports),
+                ("certificate_visibility", lambda: certificate_visibility(digest))]
     for name, section in sections:
         if not only or name in only:
             section()
