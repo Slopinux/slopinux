@@ -12,8 +12,11 @@ pub struct Bind<'a> {
 }
 
 /// Limits of one run. `seconds` bounds the whole run, setup included; the others are
-/// resource limits (setrlimit(2), soft = hard) for every process of the sandbox, or
-/// None to keep the caller's own limit. Core dumps are always disabled.
+/// resource limits (setrlimit(2), soft = hard) set in the script's process just before
+/// its exec, so they bind the script and everything it starts but not the sandbox's
+/// init, which copies the output (a file-size limit does not cut the build log); None
+/// keeps the caller's own limit. `processes` counts every process of the sandbox's
+/// user namespace, the init included. Core dumps are always disabled (D-112).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub seconds: u32,
@@ -38,8 +41,12 @@ pub struct Spec<'a> {
     pub inputs: &'a [Bind<'a>],
     /// The one writable directory (build and output area); also the working directory.
     pub build: Bind<'a>,
-    /// The descriptor that becomes the script's stdout and stderr. Must not be a
-    /// terminal. Stdin is always /dev/null.
+    /// Where the script's stdout and stderr go: a regular file or a pipe, open with
+    /// `O_WRONLY` or `O_RDWR` (not `O_PATH`). The script never holds it: it writes into
+    /// a pipe of the sandbox's own, which the sandbox's init copies into this
+    /// descriptor. A write error on it (EFBIG, ENOSPC, EPIPE, ...) stops the run with
+    /// `Error::Output(errno)`; a non-blocking descriptor is waited on, never dropped
+    /// from, and its flags are not changed. Stdin is always /dev/null.
     pub output: i32,
     pub limits: Limits,
 }
@@ -202,6 +209,7 @@ pub fn check(spec: &Spec) -> Result<(), &'static str> {
     ] {
         check_limit(value)?;
     }
+    // 0-2 are all the script needs to start; 4 leaves it at least one file to open.
     if spec.limits.open_files.is_some_and(|n| n < 4) {
         return Err("fewer than 4 open files");
     }

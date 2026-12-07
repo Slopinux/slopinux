@@ -1,11 +1,13 @@
 //! The sandbox's own side (D-112): everything that runs in the child created by
 //! `sandbox::run`, which is PID 1 of a new PID namespace inside a new user namespace.
-//! It builds the root, locks itself down, starts the script and reports its status.
+//! It builds the root, locks itself down, starts the script, copies the script's
+//! output into the caller's output and reports the script's status.
 //!
 //! Every string the child needs is prepared by the parent in `Prepared`; the child
-//! allocates only the short ancestor lists of the overlap check. Each step is
-//! checked; on failure it reports the step and errno to the
-//! parent and exits, before the script runs.
+//! allocates only for the overlap check (the ancestor lists, mountinfo of at most
+//! 1 MiB and the in-filesystem paths), before the script starts. Each step is
+//! checked; on failure it reports the step and errno to the parent and exits, before
+//! the script runs.
 
 use crate::sandbox::{
     Error, Identity, Spec, Step, MESSAGE, REPORT_LOST, REPORT_OUTPUT, REPORT_SETUP, REPORT_STATUS,
@@ -674,7 +676,9 @@ pub(crate) fn main(p: &Prepared, report_fd: i32, life: i32) -> ! {
     if script == 0 {
         exec_script(p, fd, relay[1]);
     }
-    // From here on nothing reports a setup failure: the script may be running.
+    // From here on the init reports no setup failure: the script may be running. (The
+    // script's own process reports its steps before its exec, when nothing of the
+    // script has run yet.)
     // SAFETY: the script holds the write end now.
     unsafe { ffi::close(relay[1]) };
     let status = relay_and_wait(fd, script, relay[0], output);

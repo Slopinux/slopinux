@@ -5,7 +5,8 @@
 //! no_new_privs and no network, and returns when every process of the sandbox is gone.
 //!
 //! Every setup step is checked; a failure aborts before the script runs and names the
-//! step. There is no fallback to weaker isolation (owner decision 2).
+//! step. There is no fallback to weaker isolation (owner decision 2). Once the script
+//! runs, a write error on the output ends the sandbox at once (`Error::Output`).
 
 use crate::sandbox_child;
 pub use crate::sandbox_spec::{check, Bind, Limits, Spec};
@@ -221,8 +222,9 @@ pub fn user_namespace_refusal(step: Step, errno: i32) -> bool {
 
 const EACCES: i32 = 13;
 
-/// The output descriptor must be a regular file or a pipe, open for writing, and not
-/// an O_PATH descriptor. The script never receives it (the sandbox's init copies the
+/// The output descriptor must be a regular file or a pipe, open with O_WRONLY or
+/// O_RDWR (Linux's special access mode 3 allows neither read nor write), and not an
+/// O_PATH descriptor. The script never receives it (the sandbox's init copies the
 /// script's output into it), but it must be something writing to cannot misuse.
 fn check_output(fd: i32) -> Result<(), Error> {
     let mut st = core::mem::MaybeUninit::<ffi::Stat>::zeroed();
