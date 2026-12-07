@@ -13,13 +13,22 @@
 //!
 //! Name resolution (`slop_resolve`) blocks the loop while it runs, bounded by the
 //! connect limit; numeric addresses and /etc/hosts names do not wait.
+//!
+//! `https://` URLs (Stage 8 #13 part 5, D-119) need [`Options::anchors`]: without
+//! them a job with an `https://` mirror is refused before anything is downloaded, and
+//! a redirect to `https://` fails that mirror. Every TLS connection is verified for
+//! the host of the URL it fetches; a refused server certificate stops the job (the
+//! conservative answer to D-119 open question 1).
 
 use alloc::ffi::CString;
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use sloplibc::ffi;
 use sloplibc::net::{self as c, Pollfd};
+
+use sloptls::TrustAnchors;
 
 use crate::http::{Error, Limits, Transfer};
 use crate::net::{self, Resolver};
@@ -31,7 +40,8 @@ pub const MAX_CONCURRENCY: usize = 16;
 pub const MAX_MIRRORS: usize = 16;
 /// The most jobs in one call.
 pub const MAX_JOBS: usize = 4096;
-/// The `recv` buffer shared by all transfers.
+/// The `recv` buffer shared by all transfers (over TLS, half of it receives and half
+/// takes the decrypted data).
 const RECV_BUFFER: usize = 32 * 1024;
 /// The longest single `poll` wait; deadlines are rechecked after it.
 const MAX_POLL_MS: u64 = 60_000;
@@ -95,6 +105,10 @@ pub struct Options {
     pub hosts: Option<CString>,
     pub resolv: Option<CString>,
     pub dns_port: u16,
+    /// The CA certificates that `https://` servers are verified against (from the
+    /// file the user names; no CA certificates are shipped, D-094). Shared by every
+    /// connection. `None`: `https://` is refused.
+    pub anchors: Option<Rc<TrustAnchors>>,
 }
 
 /// What [`run`] reports while it works. `job` is an index into the jobs.
@@ -164,6 +178,15 @@ fn validate(jobs: &[Job], options: &Options) -> Result<(), Error> {
         if size == 0 || i64::try_from(size).is_err() {
             return Err(Error::Invalid("maximum size out of range"));
         }
+        // D-119 open questions, conservative answers: never https:// without trust
+        // anchors, and no mirror list that mixes http:// and https://.
+        let https = job.urls.iter().filter(|url| url.is_https()).count();
+        if https > 0 && options.anchors.is_none() {
+            return Err(Error::NoTrustAnchors);
+        }
+        if https > 0 && https < job.urls.len() {
+            return Err(Error::Invalid("mirrors mix http:// and https://"));
+        }
         if jobs[..i].iter().any(|other| other.sink == job.sink) {
             return Err(Error::Invalid("two downloads share a sink"));
         }
@@ -220,6 +243,7 @@ fn prepare_sink(job: &Job) -> Result<u64, Error> {
 struct Runner<'a, 'o> {
     jobs: &'a [Job],
     limits: Limits,
+    anchors: Option<Rc<TrustAnchors>>,
     resolver: Resolver,
     results: Vec<Option<Outcome>>,
     observer: &'o mut dyn FnMut(Event<'_>),
@@ -240,6 +264,7 @@ impl Runner<'_, '_> {
                     spec.content.max_size(),
                     spec.content.sha256(),
                     self.limits,
+                    self.anchors.clone(),
                     &mut self.resolver,
                     now,
                 )
@@ -328,6 +353,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
     let mut runner = Runner {
         jobs,
         limits: options.limits,
+        anchors: options.anchors.clone(),
         resolver: Resolver::new(options.hosts.clone(), options.resolv.clone(), options.dns_port),
         results: (0..jobs.len()).map(|_| None).collect(),
         observer,
