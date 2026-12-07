@@ -557,7 +557,16 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
                     other => other,
                 })?;
                 if archives.iter().any(|(t, _): &(crate::repo_metadata::Target, Vec<u8>)| publish::clash(t, &entry)) {
-                    return Err(Error::Repo("exists", format!("{}: {} {} is given twice", path, entry.name, entry.version)));
+                    return Err(Error::Repo(
+                        "exists",
+                        format!(
+                            "{}: {} {} ({}) overlaps another archive of this command (one version, build metadata aside, once per architecture; any overlaps every architecture)",
+                            path,
+                            entry.name,
+                            entry.version,
+                            entry.architecture.join(", ")
+                        ),
+                    ));
                 }
                 archives.push((entry, bytes));
             }

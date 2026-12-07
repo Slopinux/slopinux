@@ -755,6 +755,15 @@ pub fn entry_for(archive: &[u8], keys: &[Key]) -> Result<Target> {
     let path = publish::archive_path(&package::sha256(archive));
     for key in keys {
         match repository::describe(archive, &path, core::slice::from_ref(key)) {
+            Ok(entry) if !publish::own_architectures_valid(&entry) => {
+                return Err(refuse(
+                    "invalid",
+                    format!(
+                        "the archive's architecture list ({}) names an architecture twice or any together with others, which repository metadata does not allow",
+                        entry.architecture.join(", ")
+                    ),
+                ))
+            }
             Ok(entry) => return Ok(entry),
             Err(MetaError::PackageKey) => continue,
             Err(e) => return Err(refuse("untrusted", repo_config::describe(e))),
@@ -778,10 +787,13 @@ pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)
             return Err(refuse(
                 "exists",
                 format!(
-                    "{} {} is already in the repository for an architecture this archive also lists ({}); a published version is never replaced (D-116 open question)",
+                    "{} {} is already in the repository for {} and this archive is {} {} for {}: one version (build metadata aside) may be published once per architecture, any overlaps every architecture; a published version is never replaced (D-116 open question)",
                     old.name,
                     old.version,
-                    old.architecture.join(", ")
+                    old.architecture.join(", "),
+                    entry.name,
+                    entry.version,
+                    entry.architecture.join(", ")
                 ),
             ));
         }
