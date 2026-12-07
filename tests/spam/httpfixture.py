@@ -199,6 +199,13 @@ class Fixture:
                      % (start + 1, arg - 1, arg, arg - start - 1) + body(arg)[start + 1:])
         elif kind == "wrong":
             send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + wrong(arg))
+        elif kind == "wrong-range":
+            # Wrong bytes both ways: 206 with the rest of a wrong file, or all of it.
+            if start is None or start >= arg:
+                send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + wrong(arg))
+            else:
+                send(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\nContent-Length: %d\r\n\r\n"
+                     % (start, arg - 1, arg, arg - start) + wrong(arg)[start:])
         elif kind == "wrongcut":
             send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + wrong(arg // 3))
         elif kind == "overlen-wrong":
@@ -280,7 +287,12 @@ class RepoServer:
     the whole file), bad-range (206 starting one byte late), endless (no length, an
     endless stream), close (HTTP/1.0 without a length), chunked, gzip
     (Content-Encoding: gzip), delay SECONDS (then the normal answer), tamper
-    (one byte flipped, same length), serve PATH (another file's bytes).
+    (one byte flipped, same length), serve PATH (another file's bytes), junkprefix K
+    (the file's full Content-Length, K junk bytes, close), junk N (200 with N junk
+    bytes, whatever the path), dripcut (SECONDS, CUT[, PATH]) (the full Content-Length of
+    the file (or of PATH's file),
+    then one byte every SECONDS, closed after CUT seconds: each attempt stays
+    inside the idle and total limits).
 
     Every request (path and headers) is logged; `peak` is the largest number of
     `delay` requests waiting at the same time (from the request until just before
@@ -409,15 +421,32 @@ class RepoServer:
         if kind == "silent":
             time.sleep(arg or 20)
             return
+        if kind == "junk":
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + b"J" * arg)
+            return
         if kind == "endless":
             send(b"HTTP/1.0 200 OK\r\n\r\n")
             stop = time.monotonic() + 30
             while time.monotonic() < stop:
                 send(b"\0" * 65536)
             return
-        data = self._file(arg if kind == "serve" else path)
+        source = arg if kind == "serve" else arg[2] if kind == "dripcut" and len(arg) > 2 else path
+        data = self._file(source)
         if data is None:
             send(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            return
+        if kind == "junkprefix":
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(data) + b"J" * arg)
+            return
+        if kind == "dripcut":
+            pause, cut = arg[0], arg[1]
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(data))
+            stop = time.monotonic() + cut
+            for b in data:
+                if time.monotonic() + pause > stop:
+                    break
+                time.sleep(pause)
+                send(bytes([b]))
             return
         if kind == "tamper":
             data = data[:len(data) // 2] + bytes([data[len(data) // 2] ^ 1]) + data[len(data) // 2 + 1:]
