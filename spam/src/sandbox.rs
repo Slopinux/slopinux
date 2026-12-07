@@ -149,14 +149,14 @@ impl core::fmt::Display for Error {
 }
 
 /// Report messages from the sandbox to `run`: kind, step code, little-endian value.
-pub(crate) const MESSAGE: usize = 6;
-pub(crate) const REPORT_SETUP: u8 = 1;
-pub(crate) const REPORT_STATUS: u8 = 2;
+pub const MESSAGE: usize = 6;
+pub const REPORT_SETUP: u8 = 1;
+pub const REPORT_STATUS: u8 = 2;
 /// The sandbox's init could not wait for the script any more (errno); the script
 /// may have run.
-pub(crate) const REPORT_LOST: u8 = 3;
+pub const REPORT_LOST: u8 = 3;
 /// Writing the script's output failed (errno); the sandbox ends at once.
-pub(crate) const REPORT_OUTPUT: u8 = 4;
+pub const REPORT_OUTPUT: u8 = 4;
 
 /// proc(5) and tmpfs filesystem types (statfs(2) f_type).
 pub(crate) const PROC_SUPER_MAGIC: i64 = 0x9fa0;
