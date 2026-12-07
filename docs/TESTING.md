@@ -1196,6 +1196,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   as a failure line after 60 s. On the merged branch the `spam-unit` and
   `spam-fuzz` runners allow 300 s and 2,400 s (the larger of the merged values);
   the scripts give the emulated timings these are derived from.
+  After the maintainer's review of PR #111: `spam-unit` checks `Content-Range`
+  values at the 64-bit edges (`bytes N-18446744073709551615/*` refused, ...614
+  accepted); the HTTP response fuzz family puts edge values (0, 1, 2^63-1, 2^63,
+  2^64-2, 2^64-1, 2^64, 20+ digits, long leading zeros; the same in hex for chunk
+  sizes) into `Content-Length`, chunk sizes and a generated `Content-Range`, which
+  it checks against a 128-bit oracle; the loopback suite sends those ranges,
+  `Content-Length: 18446744073709551615` and maximal chunk sizes through the real
+  downloader (which must end the attempt with an error, not abort), and refuses
+  two jobs writing one file through one path opened twice, a hard link, a `dup`,
+  and a first and third job, leaving every file's old content untouched.
 
 - Stage 8 #10 part 2 (D-118, HTTP repositories in the commands). `spam-unit`
   (`http-repo-cases`): repository URL rules (stored forms, 16 refusals, the 4,095-byte

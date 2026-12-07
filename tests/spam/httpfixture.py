@@ -226,6 +226,20 @@ class Fixture:
             send(partial % (k, arg - 1, b"*") + b"Content-Length: %d\r\n\r\n" % (arg - k) + body(arg)[k:])
         elif kind == "range-total":
             send(partial % (k, arg - 1, b"%d" % (arg + 10)) + b"Content-Length: %d\r\n\r\n" % (arg - k) + body(arg)[k:])
+        elif kind == "range-max":
+            # PR #111 review (P1): an inclusive last byte of 2^64-1 and an unknown total,
+            # close-delimited ("range-max") or with a Content-Length ("range-max-cl").
+            send(partial % (k, 2**64 - 1, b"*") + b"\r\n" + body(100))
+        elif kind == "range-max-cl":
+            send(partial % (k, 2**64 - 1, b"*") + b"Content-Length: %d\r\n\r\n" % (2**64 - k) + body(100))
+        elif kind == "range-beyond":
+            send(partial % (k, k + 5, b"%d" % k) + b"Content-Length: 6\r\n\r\n" + body(6))
+        elif kind == "cl-max":
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551615\r\n\r\n" + body(100))
+        elif kind == "chunk-max":
+            send(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n" + body(2000))
+        elif kind == "chunk-over":
+            send(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000000000000000\r\n" + body(10))
         elif kind == "redirect-range":
             send(b"HTTP/1.1 302 Found\r\nLocation: /range/%d\r\nContent-Length: 0\r\n\r\n" % arg)
         elif kind == "redirect-port":

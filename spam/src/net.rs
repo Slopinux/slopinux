@@ -207,7 +207,7 @@ pub fn send(fd: &Fd, bytes: &[u8]) -> Result<usize, i32> {
         let errno = ffi::errno();
         return if errno == ffi::EAGAIN || errno == ffi::EINTR { Ok(0) } else { Err(errno) };
     }
-    Ok(usize::try_from(n).unwrap_or(0))
+    Ok(usize::try_from(n).unwrap_or(0).min(bytes.len()))
 }
 
 /// `recv` without blocking: `Some(n)` bytes (0 at the end of the stream), `None` if it

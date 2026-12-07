@@ -4219,6 +4219,17 @@ one and mark the old one `Superseded by D-NNN`.
     the connect time left; a `socket()` failure other than descriptor or memory
     exhaustion (`EMFILE`, `ENFILE`, `ENOBUFS`, `ENOMEM`, which end the job) fails
     only that address, for example `EAFNOSUPPORT` on a kernel without IPv6.
+  - Numbers from the network are never used in unchecked arithmetic: lengths,
+    chunk sizes and `Content-Range` values are parsed with overflow checks (any
+    number of leading zeros, refused above 2^64-1), the range end and length are
+    derived with checked operations, writes check `written + n` against the bound,
+    and deadlines use saturating additions; a value that cannot be represented ends
+    that attempt with a protocol error, never an abort or a wrap.
+  - Sinks: a regular file each (pipes, devices and sockets are refused: they cannot
+    be truncated, resumed or verified), and no two jobs may write the same file:
+    the same descriptor or distinct descriptors with the same device and inode
+    (opened twice, a hard link, a `dup`) refuse the whole run before any sink is
+    truncated or written (review of PR #111).
   - Jobs: `Content::Known { size, sha256 }` for everything signed metadata
     describes (packages, every file a snapshot lists); the sink must be open
     read-write so the file can be hashed. `Content::Bounded { max_size }` exists
@@ -4255,7 +4266,8 @@ one and mark the old one `Superseded by D-NNN`.
     and `200`-restart paths; `Content::Bounded` relies on the caller's check.
   - Resume: the sink's present length N is requested with `Range: bytes=N-`. A 206
     must have one `Content-Range: bytes N-L/C` with `L+1 = C` (or `C = *`) and a
-    matching `Content-Length`. A 200 restarts the file from zero. A 416 with `bytes
+    matching `Content-Length`; `L+1` must fit in 64 bits (review of PR #111: `L =
+    2^64-1` with `C = *` used to overflow and abort the program). A 200 restarts the file from zero. A 416 with `bytes
     */N` equal to the sink's length completes the download (verified as above);
     any other 416 fetches the whole file once. A sink longer than the bound is
     truncated first. There is no `If-Range`; verification catches mixed content.

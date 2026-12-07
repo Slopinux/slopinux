@@ -622,12 +622,15 @@ impl Transfer {
                     let Some(ContentRange::Range { first, last, complete }) = parse_content_range(value) else {
                         return Err(Error::BadContentRange);
                     };
-                    let length = last - first + 1;
-                    let ends_at_end = complete.is_none_or(|c| last + 1 == c);
+                    // The exclusive end and the length come from the network: checked,
+                    // an unrepresentable value is a bad range, never an abort.
+                    let end = last.checked_add(1).ok_or(Error::BadContentRange)?;
+                    let length = end.checked_sub(first).ok_or(Error::BadContentRange)?;
+                    let ends_at_end = complete.is_none_or(|c| end == c);
                     if first != self.range || !ends_at_end || body.is_some_and(|n| n != length) {
                         return Err(Error::BadContentRange);
                     }
-                    self.total = Some(last + 1);
+                    self.total = Some(end);
                 }
                 if self.total.is_some_and(|total| total > self.max_size) {
                     return Err(Error::TooLarge);

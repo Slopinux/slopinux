@@ -608,6 +608,20 @@ every ELF audit and Clippy on `sloplibc`, `spam`, the `spam` program, `spam-unit
 `spam-fuzz` and `spam-http-test` PASS; every intermediate commit of the round
 builds. Not run locally: `make check`, `make check (root)`, `make run-tests`, `make
 analyze`, `repro-check` (CI).
+**PR #111 maintainer review (2026-12-07):** (P1) `Content-Range: bytes
+N-18446744073709551615/*` made `Transfer` compute `last + 1` and abort with an
+overflow panic; the parser now refuses an unrepresentable range end and the range
+end and length are derived with checked arithmetic; the other network-derived
+arithmetic was audited (D-092). (P2) two jobs whose sinks are the same file (one path
+opened twice, a hard link, a `dup`) now refuse the run before any sink is touched.
+**Local results (test VM under TCG):** before the fixes, `spam-unit` failed 4
+checks, `spam-fuzz` stopped on `bytes 2-18446744073709551615/*` (the extended
+generator finds it), and the loopback suite failed 6 checks (two aborts with
+`attempt to add with overflow` at `http.rs:630`) and then 8 for P2; after the fixes
+`spam-unit` PASS 3,520 checks (67 s), `spam-fuzz` PASS 15 families × 12,000 inputs
+(125 s), the loopback suite PASS 299 checks as uid 1000 and as root (26 s each), and
+Clippy 1.96.0 on `sloplibc`, `spam`, the `spam` program, `spam-unit`, `spam-fuzz`
+and `spam-http-test` PASS. Clippy 1.99.1 is not installed here and was not run.
 
 **Stage 8 #10 part 2 (D-118, 2026-12-07, branch `stage8-10b-http-repos`, stacked on
 PR #126 and containing PR #111):** `http://` repositories in the commands. `spam repo

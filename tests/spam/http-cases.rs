@@ -99,7 +99,7 @@ fn url_cases(c: &mut Checks) {
     ];
     for (text, error) in bad {
         let got = Url::parse(text).err();
-        c.check(got == Some(*error), &format!("url: {:?} rejected as {:?}: got {:?}", &text[..text.len().min(60)], error, got));
+        c.check(got == Some(*error), &format!("url: {:?} rejected as {:?}: got {:?}", text.get(..60).unwrap_or(text), error, got));
     }
     c.check(U::HttpsUnsupported.text() == "HTTPS is not supported yet", "url: HTTPS error text");
     // 253 characters is the longest name.
@@ -391,6 +391,11 @@ fn content_range_cases(c: &mut Checks) {
         (b"BYTES 0-0/1", ContentRange::Range { first: 0, last: 0, complete: Some(1) }),
         (b"bytes */5", ContentRange::Unsatisfied { complete: 5 }),
         (b"bytes 0-9999999999999999998/9999999999999999999", ContentRange::Range { first: 0, last: 9_999_999_999_999_999_998, complete: Some(9_999_999_999_999_999_999) }),
+        // The largest range whose exclusive end (last + 1) is still a u64.
+        (b"bytes 0-18446744073709551614/*", ContentRange::Range { first: 0, last: u64::MAX - 1, complete: None }),
+        (b"bytes 1-18446744073709551614/18446744073709551615", ContentRange::Range { first: 1, last: u64::MAX - 1, complete: Some(u64::MAX) }),
+        (b"bytes 000000000000000000000001-2/3", ContentRange::Range { first: 1, last: 2, complete: Some(3) }),
+        (b"bytes */18446744073709551615", ContentRange::Unsatisfied { complete: u64::MAX }),
     ];
     for (text, expected) in good {
         let got = parse_content_range(text);
@@ -400,6 +405,15 @@ fn content_range_cases(c: &mut Checks) {
         &b"bytes 5-4/10"[..], b"bytes 0-5/5", b"items 0-1/2", b"bytes 0-1", b"bytes -1/5", b"bytes  0-1/5",
         b"bytes 0-1/", b"bytes */*", b"bytes 1-/5", b"bytes", b"", b"bytes 0-1/5 ", b"bytes 0x1-2/3",
         b"bytes 0-1/99999999999999999999",
+        // PR #111 review (P1): an inclusive last byte of u64::MAX has no representable
+        // exclusive end; with an unknown total it used to abort the downloader.
+        b"bytes 0-18446744073709551615/*", b"bytes 1-18446744073709551615/*",
+        b"bytes 18446744073709551615-18446744073709551615/*",
+        b"bytes 18446744073709551614-18446744073709551615/*",
+        b"bytes 0-18446744073709551615/18446744073709551615", b"bytes 0-18446744073709551616/*",
+        b"bytes 18446744073709551616-18446744073709551617/*", b"bytes */18446744073709551616",
+        // first beyond the complete length; complete length below the range.
+        b"bytes 10-12/10", b"bytes 1000-1999/500",
     ] {
         c.check(parse_content_range(bad).is_none(), &format!("content-range: {:?} refused", String::from_utf8_lossy(bad)));
     }

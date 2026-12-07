@@ -94,8 +94,10 @@ def run(jobs, concurrency=1, connect=2000, idle=1000, total=10000, hosts=None, r
         spec = f"max:{spec}" if isinstance(spec, int) else spec
         path = sink if sink is not None else str(SCRATCH / name)
         args += ["--job", path, spec, "1" if resume else "0", str(len(urls)), *urls]
-        if len(job) > 4:
+        if len(job) > 4 and job[4] is not None:
             args += ["--copies", str(job[4])]
+        if len(job) > 5:
+            args += ["--dup-of", str(job[5])]
     start = time.monotonic()
     try:
         result = subprocess.run(args, capture_output=True, timeout=60, cwd=SCRATCH)
@@ -141,6 +143,8 @@ def main():
         cases(fx, m1, m2, p1, p2)
         verified_cases(fx, m1, m2, p1, p2)
         review_cases(fx, m1, m2, p1, p2)
+        arithmetic_cases(fx, m1)
+        shared_file_cases(m1)
     finally:
         fx.close()
     return 0 if failures == 0 else 1
@@ -500,6 +504,51 @@ def review_cases(fx, m1, m2, p1, p2):
     r = run([("devnull", 10, False, [f"{m1}/plain/10"])], sink="/dev/null", what="non-regular sink")
     check("non-regular sink: refused", r.error == "invalid:sink-is-not-a-regular-file", r.error)
 
+
+
+def arithmetic_cases(fx, m1):
+    """PR #111 review (P1): numbers at the edge of 64 bits from a hostile server end
+    the attempt with an error; the test program must never abort."""
+    for kind, resume, expected in (("range-max", True, "0:bad-content-range"),
+                                   ("range-max-cl", True, "0:bad-content-range"),
+                                   ("range-beyond", True, "0:bad-content-range"),
+                                   ("cl-max", False, "0:too-large"),
+                                   ("chunk-max", False, "0:too-large"),
+                                   ("chunk-over", False, "0:protocol:BadChunkSize")):
+        prefill(f"edge-{kind}", body(1000))
+        r = run([(f"edge-{kind}", 1500, resume, [f"{m1}/{kind}/1000"])], what=f"edge {kind}")
+        check(f"edge {kind}: {expected}", r.failure() == expected, r.results)
+        kept = 1000 if resume else 0
+        check(f"edge {kind}: sink holds {kept} bytes", content(f"edge-{kind}") == body(kept),
+              len(content(f"edge-{kind}") or b""))
+
+
+def shared_file_cases(m1):
+    """PR #111 review (P2): two jobs must never write the same file, however their
+    descriptors were obtained. The run is refused before any sink is touched."""
+    url = [f"{m1}/plain/10"]
+    old = b"old content that must survive"
+
+    def refused(what, jobs, files):
+        for name in files:
+            prefill(name, old)
+        r = run(jobs, what=what)
+        check(f"{what}: refused", r.error == "invalid:two-downloads-write-the-same-file" and not r.results,
+              (r.error, r.results))
+        check(f"{what}: no file touched", all(content(name) == old for name in files),
+              [content(name) for name in files])
+
+    refused("one path opened twice", [("same", 100, False, url), ("same", 100, False, url)], ["same"])
+    prefill("hl-a", old)
+    (SCRATCH / "hl-b").unlink(missing_ok=True)
+    os.link(SCRATCH / "hl-a", SCRATCH / "hl-b")
+    refused("a hard link", [("hl-a", 100, False, url), ("hl-b", 100, False, url)], ["hl-a"])
+    refused("a duplicated descriptor", [("dup", 100, False, url), ("dup-ignored", 100, False, url, None, 0)], ["dup"])
+    refused("first and third job", [("c3-a", 100, False, url), ("c3-b", 100, False, url), ("c3-a", 100, False, url)],
+            ["c3-a", "c3-b"])
+    r = run([("dist-a", known(10), False, url), ("dist-b", known(10), False, url)], what="distinct files")
+    check("distinct files: both ok", r.ok(0) and r.ok(1) and content("dist-a") == body(10)
+          and content("dist-b") == body(10), r.results)
 
 def skip_line(what):
     line = f"{NAME}: SKIP: {what}"
