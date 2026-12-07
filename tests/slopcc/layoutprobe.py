@@ -1,4 +1,4 @@
-"""GCC as the oracle for what `slopcc --dump-types` computed (tests/slopcc, D-101).
+"""GCC as the oracle for what `slopcc --dump-types` computed (tests/slopcc, D-113).
 
 From the dump of a translation unit (slopcc/tdump.c) this module builds probes that
 the build compiler checks on the same translation unit:

@@ -1,5 +1,5 @@
 /*
- * Semantic analysis (Stage 8 #14c, docs/SLOPCC.md §6, D-101): the entry point, the
+ * Semantic analysis (Stage 8 #14c, docs/SLOPCC.md §6, D-113): the entry point, the
  * walk over the translation unit, diagnostics and the GCC attributes' placement.
  *
  * The translation unit's items are analysed in source order: N_TAGDEF items lay out

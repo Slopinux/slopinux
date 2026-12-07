@@ -2380,7 +2380,7 @@ slopcc-parse-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 slopcc-parse: $(BUILD)/.audit-slopcc
 	@BUILD="$(BUILD)" CC="$(CC)" MAKE="$(MAKE)" $(PYTHON) tests/slopcc/parse_sources.py
 
-# slopcc semantic analysis (14c, D-101): analysed-tree cases and constraint cases on
+# slopcc semantic analysis (14c, D-113): analysed-tree cases and constraint cases on
 # slopcc and slopcc-ubsan.
 slopcc-sema-test: $(BUILD)/.audit-slopcc $(BUILD)/.audit-slopcc-ubsan
 	@BUILD="$(BUILD)" $(PYTHON) tests/slopcc/test_sema.py
