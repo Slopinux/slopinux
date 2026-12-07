@@ -656,10 +656,11 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
             }
             // The scope's repositories and cache: a writer removes interrupted
             // `.tmp-` writes; damaged entries fail the check (D-114).
-            for removed in repo_cli::check(&target, !reader)? {
-                report.repaired.push(format!("remove {}", removed));
-            }
+            let removed = repo_cli::check(&target, !reader)?;
             let mut human = "check: PASS".to_string();
+            if !removed.is_empty() {
+                human = format!("{}\nremoved interrupted writes: {}", human, removed.join(", "));
+            }
             if !report.repaired.is_empty() {
                 human = format!("{}\nrepaired executable links: {}", human, report.repaired.join(", "));
             }
@@ -693,6 +694,7 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
                     ("ok", Json::Bool(true)),
                     ("packages", Json::from_u64(db.packages.len() as u64)),
                     ("repaired", Json::Array(report.repaired.iter().map(|r| text(r)).collect())),
+                    ("removed", Json::Array(removed.iter().map(|r| text(r)).collect())),
                     (
                         "released",
                         Json::Array(

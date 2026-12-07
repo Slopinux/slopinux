@@ -51,6 +51,25 @@ fn writer(target: &Target, create: bool) -> Result<Option<(Fd, Fd)>> {
     Ok(Some((root, lock)))
 }
 
+/// The configured repositories and their states for a read-only command, which
+/// takes no lock: the list is read once and the states it names are immutable.
+/// A named state that is missing may have been retired by a writer that
+/// committed a newer list in between (none deletes states today; cleanup #12
+/// may), so the list is read again, up to three times, before such a state is
+/// reported as damaged.
+fn snapshot(target: &Target, now: u64) -> Result<(Repos, Loaded)> {
+    let missing = repos::Unusable::Missing.text();
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let repos = reader(target)?;
+        let loaded = Loaded::load(&repos, now);
+        if tries >= 3 || !loaded.states.iter().any(|s| s.as_ref().err().is_some_and(|w| w == missing)) {
+            return Ok((repos, loaded));
+        }
+    }
+}
+
 /// The configured repositories for a read-only command (no lock).
 fn reader(target: &Target) -> Result<Repos> {
     let policy = target.policy();
@@ -150,14 +169,14 @@ fn damaged_row(entry: &Entry, message: &str) -> (Json, String) {
 
 /// `spam repo list`.
 pub fn list(target: &Target) -> Result<Answer> {
-    let repos = reader(target)?;
     let now = fs::now()?;
+    let (repos, loaded) = snapshot(target, now)?;
     let mut rows = Vec::new();
     let mut lines = Vec::new();
-    for entry in &repos.list.entries {
-        let (value, human) = match repos.load_state(entry) {
-            Ok(state) => row(entry, &state, now),
-            Err(why) => damaged_row(entry, &repos.damaged(entry, &why)),
+    for (entry, state) in repos.list.entries.iter().zip(&loaded.states) {
+        let (value, human) = match state {
+            Ok(state) => row(entry, state, now),
+            Err(why) => damaged_row(entry, &repos.damaged(entry, why)),
         };
         rows.push(value);
         lines.push(human);
@@ -373,8 +392,7 @@ fn matches(haystack: &str, needle: &str) -> bool {
 /// scope in list order. A repository that is unavailable now (failed update,
 /// expired, incomplete) is skipped and reported (open question 8 of D-114).
 pub fn search(target: &Target, query: &str) -> Result<Answer> {
-    let repos = reader(target)?;
-    let loaded = Loaded::load(&repos, fs::now()?);
+    let (repos, loaded) = snapshot(target, fs::now()?)?;
     let needle = query.to_lowercase();
     let mut results = Vec::new();
     let mut lines = Vec::new();
@@ -440,8 +458,7 @@ fn newest<'a>(offers: &[&'a Offer]) -> Option<&'a Offer> {
 /// `install` would choose, from the repository selection would use (the first
 /// that has the name; open question 6 of D-114), with every available version.
 pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
-    let repos = reader(target)?;
-    let loaded = Loaded::load(&repos, fs::now()?);
+    let (_repos, loaded) = snapshot(target, fs::now()?)?;
     let sources = loaded.sources();
     let not_found = || {
         Error::Missing(format!(

@@ -290,7 +290,13 @@ def damaged_states(s):
     plain = st / "cache" / (".tmp-" + "c" * 32)
     plain.write_bytes(b"partial")
     plain.chmod(0o644 if s.c["ROOT"] else 0o600)
-    assert s.value(st, "check")["ok"] and not plain.exists()
+    checked = s.value(st, "check")
+    assert checked["ok"] and checked["removed"] == [f"cache/{plain.name}"] and checked["repaired"] == [], checked
+    assert not plain.exists()
+    plain.write_bytes(b"partial")
+    plain.chmod(0o644 if s.c["ROOT"] else 0o600)
+    out, _ = human(s, st, "check")
+    assert f"removed interrupted writes: cache/{plain.name}" in out and "executable links" not in out, out
 
 
 def limits(s):
