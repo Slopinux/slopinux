@@ -1292,6 +1292,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   sloplibc's first-fit allocator slows down as long-lived blocks accumulate, and a
   cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
   19 s after, same results).
+  Child references (PR #109 review, TUF 5.4.3.2/5.5.5) have named cases for an
+  update interrupted after accepting a timestamp or a snapshot (child missing,
+  unreadable, failing its hash, failing its signature threshold), the state saved
+  and reloaded, then a replay naming the older snapshot or targets (refused); a
+  newer reference (accepted); the same reference again (accepted, child fetched
+  again); the same version naming another file (refused); an expired retained
+  parent (still refuses); a root adding a timestamp key (still refuses) or removing
+  it (recovery reset, accepted). The multi-update fuzz oracle models the rule from
+  the specification over the scenario parameters, releases reuse files of any
+  earlier release, and an interruption is injected after the timestamp or snapshot
+  step in one update of three; that oracle failed the unfixed library at scenario
+  1,314.
   The architecture rule (PR #109 re-review) has named cases for both orders of
   `any` against a concrete architecture, `any` twice, the first and third of three
   entries overlapping, `any` with others inside one entry, an architecture twice in
@@ -1377,6 +1389,36 @@ never end up in a runtime image, and the ELF audit enforces that.
   architecture rule, `arch_variants` installs `hello 1.0.0` published for three
   disjoint architectures with a dependency published for two, and checks that only
   the x86_64 archives are fetched and cached.
+  Round 2 (PR #124, 2026-12-07) adds, each committed before its change and failing
+  on the previous head: `version_discovery` (maintainer finding P2: an unavailable
+  repository holding a dependency only of a version that cannot be chosen, for an
+  exact version, a series, the newest pick and one level down, each with and
+  without `--dry-run`, must not block; the chosen version's own dependency and an
+  admitted dependency version still block; `info` unaffected); the owners'
+  answers of 2026-12-07 through the CLI: `cache_rules` (another archive, a longer
+  and a shorter file in the cache are deleted and fetched again, a dry run changes
+  nothing, the repository's copy failing too is the ordinary refusal with the
+  cached file gone, unsafe entries still refused and left), `readd` (remove keeps
+  the state; a replayed older release is refused at the add; a newer one resumes;
+  another root fingerprint starts fresh and keeps the retained state; a retained
+  state that cannot be used fails `check` and makes the add start fresh with a
+  note), `state_cleanup` (one state file after each successful update, two after
+  a failed update that saved progress, a foreign symbolic link never removed, one
+  kept after remove) and `owner_answers` (local archives never consult
+  repositories, release preferred over pre-release, remove and add again after a
+  damaged state). The repository matrices gain `repo add of a removed repository`
+  (7 checkpoints) and `repo update` becomes 7 (`repo-state-removed`); after every
+  injected error or kill and the retry, the state files are a superset of what the
+  list names, and after one more successful update exactly those. Unit cases cover
+  discovery from a chosen version (another version's dependency, one level down,
+  a later admitting requirement, a cycle back to the requested name), list format
+  2 (`retained`; format 1 still read; every collision refused), retained state
+  loading, `remove_unnamed` and the cache's `Lookup`; the list fuzz family also
+  generates retained states, colliding ones and format 1 files. Mutants, each
+  killed: discovery following every version; a stale cached file not deleted;
+  never resuming; a retained state found by name alone; no cleanup; cleanup of
+  named states; cleanup of foreign entries; a damaged state retained; cleanup after
+  a failed update.
 
 - Stage 8 #9 part 3 (repository publishing, D-116) adds to `spam-unit`
   `publish-cases` (with `publish-fixture.rs`, shared with `spam-fuzz`): the date
@@ -1451,6 +1493,42 @@ never end up in a runtime image, and the ELF audit enforces that.
   and /srv changes (45 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
   run 23 s, see the deadline list). Eleven single-change mutants
   aimed at the security properties are each caught by named cases (STATUS.md).
+  Review round 2 (D-116) adds: `tampered_plans` (a pending timestamp, snapshot and
+  targets rotation whose plan is cut to root alone with its other files removed:
+  refused by the plan-shape check, no root 2, a fresh client still adds and an
+  existing client still updates), `pending_changes` (`repository.json` replaced under
+  a pending release; a pending targets file that expires before the last holder
+  signs: refused with code `expired` naming targets, nothing in place),
+  `lost_keys` (for timestamp, snapshot and targets: no root key refused with
+  nothing written; with the root and new keys root 2 commits; an existing client
+  updates across it, a fresh client adds the repository, and metadata signed later
+  with the lost key is refused by both), `answered` (the owners' answers kept as
+  built: one key per role, giving up a release by removing `pending/`, versions +1,
+  and the seed container's fixed capacity) and each of the six group/other bits on
+  a private key file. The sequence oracle adds lost-key rotations (root without its
+  old key must stay pending), edits of a pending release left by an interruption
+  just after `pending-written` (plan roles, base, a removed file, a flipped byte;
+  `repo sign` must commit an acceptable release, refuse, or keep waiting) and a
+  fresh client after every step. The host suite adds a failed `key generate` under
+  a zero file-size limit (no file left, retry works), a targets key replaced
+  without the lost key through the CLI (install afterwards, a fresh client, a
+  release signed in a copy with the lost key refused) and `--signing-key` from
+  `/dev/stdin` or `-` refused.
+  Review round 3 adds two interaction cases. `lost_key_references` (spam-unit, for
+  timestamp, snapshot and targets): before a lost-key rotation one client is
+  interrupted after accepting the new timestamp and another after the new snapshot;
+  the rotation stops at `timestamp-written` (new `repository.json`, no root 2); in
+  that moment the existing, both interrupted and a fresh client are refused with a
+  signature error of the rotated role (never a rollback) and persist what they
+  accepted; after `repo sign` finishes, each continues from its persisted state to
+  root 2 with both releases, and its version floors are reset exactly when a
+  timestamp or snapshot key was removed. `retained` (host suite): a client removes
+  the repository and adds it again, resuming its retained state, across a release,
+  a targets key rotation and a lost timestamp key rotation (each `resumed`, no
+  warning, update ok, the new package seen); the resumed state refuses an older
+  `repository.json` (rollback); during a lost snapshot key rotation held at
+  `timestamp-written` the update and the re-add are refused cleanly, and once the
+  rotation finishes the retained state resumes at root 4.
 
 - Stage 8 #10 part 1 (D-092, HTTP client library). `spam-unit` adds URL parsing and
   RFC 3986 joins, exact request bytes, the response parser over valid and malformed
@@ -1494,6 +1572,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   as a failure line after 60 s. On the merged branch the `spam-unit` and
   `spam-fuzz` runners allow 300 s and 2,400 s (the larger of the merged values);
   the scripts give the emulated timings these are derived from.
+  After the maintainer's review of PR #111: `spam-unit` checks `Content-Range`
+  values at the 64-bit edges (`bytes N-18446744073709551615/*` refused, ...614
+  accepted); the HTTP response fuzz family puts edge values (0, 1, 2^63-1, 2^63,
+  2^64-2, 2^64-1, 2^64, 20+ digits, long leading zeros; the same in hex for chunk
+  sizes) into `Content-Length`, chunk sizes and a generated `Content-Range`, which
+  it checks against a 128-bit oracle; the loopback suite sends those ranges,
+  `Content-Length: 18446744073709551615` and maximal chunk sizes through the real
+  downloader (which must end the attempt with an error, not abort), and refuses
+  two jobs writing one file through one path opened twice, a hard link, a `dup`,
+  and a first and third job, leaving every file's old content untouched.
 
 - Stage 8 #10 part 2 (D-118, HTTP repositories in the commands). `spam-unit`
   (`http-repo-cases`): repository URL rules (stored forms, 16 refusals, the 4,095-byte
@@ -1666,6 +1754,69 @@ never end up in a runtime image, and the ELF audit enforces that.
     run, and the host suites run the same static binaries a VM would. The HTTPS system
     test (ROADMAP criterion 11, a server on the test host with a test CA) comes with
     the `spam repo` commands in part 6 (D-120).
+- Stage 8 #10 part 2, review of PR #129 and the owners' answers of 2026-12-07
+  (D-118). The download library suite (`make spam-http-run`) changed in five checks
+  of PR #111 that encoded the old resume rules, each now pinning D-118's rule: a cut
+  file with a known SHA-256 still continues with `Range` on the next mirror, an
+  unpinned one starts there from zero (and a cut on the last mirror keeps that
+  mirror's own bytes); a continued file that does not match makes that same mirror
+  fetch it again from zero (the wrong-prefix case now succeeds on the second
+  mirror, the 416 case on the first), only once (`wrong-range` fixture kind), and a
+  200 answer to `Range` is not retried. New: `--stop-after-failure` (one and two at
+  a time: no job starts after a failure, the running one finishes, queued sinks
+  untouched; a control without the option) and `--job-limit` (a stalled then a
+  dripping mirror, each within its own limits, end in `job-timeout` at the job's
+  1.5 s, the third mirror never asked); `0x7f.1`, `2130706433` and
+  `127.000.000.001` are looked up in DNS (the silent nameserver receives the query)
+  and nothing connects to 127.0.0.1. `spam-unit` adds the URL forms (escaped
+  unreserved characters and dot segments refused, `%2f` kept upper-cased, RFC 5952
+  IPv6, IPv4-mapped and zone ids refused, number-like names kept as names), the
+  next-server table (15 classes), the per-file limit's arithmetic and the
+  test-only concurrency's clamp; two checks that encoded refused rules changed
+  (archives at a full URL are now refused in both kinds of repository; a download
+  never started is `ECANCELED`). `spam-fuzz`'s HTTP transport family now runs
+  COUNT/16 scenarios (750 by default; the count, how many had 2 to 4 servers and
+  how many were accepted are printed) on 1 to 4 forked servers, each with its own
+  release (stale, fresh, rotated) and its own behaviour per file (adding junk then
+  a closed connection, silence at most once per scenario under 1.5 s limits, and
+  empty servers), honest answers honouring `Range`, through `repo_cli::update_over`
+  and the pinned bootstrap, against an in-memory model that states the rules
+  separately (which server's copy each file comes from, how failures are classed,
+  which failures start a pass on the next server). The host suite adds
+  `scripts/tests/spam-http-repo-servers.py` (loaded by `spam-http-repo-test.py`):
+  a junk prefix and two honest releases of `repository.json` with a cut, and a junk
+  archive prefix continued by the last server; no download after a failed archive
+  for 1, 2 and 5 at a time with the failing archive first, in the middle and last
+  (requests counted exactly by the server, duration bounded; the test-only
+  `SPAM_TEST_CONCURRENCY`); 2 × 70 MiB of signed lengths refused before any
+  request; no stale 404 detail, the 1,024-version probe bound, each server's own
+  reason; each next-server row (rollback, expired, signature, malformed: next
+  server; transport, missing, binding: the update ends) and a rotation with a stale
+  mirror; the next root (main URL's 404 final, 503 asks the mirror) and the freeze
+  bound (503 + 404, 503 + 503, expiry); the pinned root on a later server, after an
+  endless body, and on none; the per-file limit (three servers dripping within every
+  per-attempt limit, with redirects, end at 11 s); full archive URLs (`location`;
+  no request from a local repository); `repo set-mirrors` (validation, state kept,
+  error and SIGKILL at its 5 checkpoints); and the "as built" answers by name
+  (`lock`, `redirects-not-remembered`, `dry-run-downloads`, `proxies-ignored`,
+  `sequential-update`, `redirect-to-private`, `no-metadata-progress`). The
+  existing host-suite cases changed where they encoded answered questions (the
+  mirrors are not asked for the next root; a stale first mirror now moves on; at
+  most 10 archive requests after a failure); the timestamp misbehaviour cases also
+  assert the trusted versions. The libc test of `memfd_create` deliberately has no
+  container skip: Docker's default seccomp profile allows the call, and a failure
+  there would be a real signal (the project's rule: skip only on positive
+  detection). After merging #126 with #124's round 2 (2026-12-07): `spam-unit`'s
+  list cases check format 2 (#124's `retained`) for local-only lists and format 3
+  for lists with an HTTP repository (retained states kept, without mirrors), format
+  1 and 2 with an `http://` URL refused, format 3 without one refused, format 4
+  unknown; the host suite checks that `repo set-mirrors` keeps `retained` and works
+  without touching a state that does not load, that a repository removed and added
+  again resumes its state and takes only the newly given mirrors (this test found a
+  merge bug: `repo add`'s pre-write size check still counted the retained entry,
+  so every resumed add failed as "damaged"; fixed in the merge), and that a stale
+  cached archive is left by a dry run and deleted and fetched again over HTTP by an
+  install (a 503 then fails it with nothing installed).
 
 ## Continuous integration
 

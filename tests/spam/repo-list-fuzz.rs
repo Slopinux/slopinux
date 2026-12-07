@@ -11,7 +11,7 @@ use alloc::{
 };
 use spam::{
     json::{self, Json},
-    repo_config::{self, Entry, List},
+    repo_config::{self, Entry, List, Retained},
     repo_metadata,
 };
 
@@ -45,7 +45,61 @@ fn entry(rng: &mut Rng, i: usize) -> Entry {
     }
 }
 
+/// A retained state: often one that collides with a configured entry (same name
+/// and root, or the same state file), which the list must refuse.
+fn retained(rng: &mut Rng, entries: &[Entry], i: usize) -> Retained {
+    let base = if entries.is_empty() || rng.chance(70) { None } else { Some(&entries[rng.below(entries.len())]) };
+    let mut root = [0u8; 32];
+    for b in root.iter_mut() {
+        *b = rng.next() as u8;
+    }
+    Retained {
+        name: match base {
+            Some(e) if rng.chance(70) => e.name.clone(),
+            _ if rng.chance(95) => format!("gone{}", i),
+            _ => rng.pick(NAMES).to_string(),
+        },
+        root_sha256: match base {
+            Some(e) if rng.chance(30) => e.root_sha256,
+            _ => root,
+        },
+        state: match base {
+            Some(e) if rng.chance(20) => e.state.clone(),
+            _ if rng.chance(98) => format!("s-{:032x}", rng.next() as u128 | (((i + 64) as u128) << 64)),
+            _ => "s-0".to_string(),
+        },
+        state_sha256: [root[1] ^ 0x5a; 32],
+    }
+}
+
+fn retained_json(r: &Retained) -> Json {
+    Json::Object(
+        [
+            ("name", Json::String(r.name.clone())),
+            ("root_sha256", Json::String(repo_metadata::hex(&r.root_sha256))),
+            ("state", Json::String(r.state.clone())),
+            ("state_sha256", Json::String(repo_metadata::hex(&r.state_sha256))),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect(),
+    )
+}
+
 fn invariants(list: &List) -> Result<(), String> {
+    if list.retained.len() > repo_config::MAX_RETAINED {
+        return Err("more than 16 retained states accepted".to_string());
+    }
+    for (i, r) in list.retained.iter().enumerate() {
+        if !repo_metadata::valid_name(&r.name) || !repo_config::valid_state(&r.state) {
+            return Err(format!("invalid retained state accepted: {:?}", r));
+        }
+        if list.entries.iter().any(|e| e.state == r.state || (e.name == r.name && e.root_sha256 == r.root_sha256))
+            || list.retained[..i].iter().any(|o| o.state == r.state || (o.name == r.name && o.root_sha256 == r.root_sha256))
+        {
+            return Err("a retained state colliding with another entry accepted".to_string());
+        }
+    }
     if list.entries.len() > repo_config::MAX_REPOSITORIES {
         return Err("more than 16 repositories accepted".to_string());
     }
@@ -69,7 +123,10 @@ fn invariants(list: &List) -> Result<(), String> {
 pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
     for i in 0..count {
         let n = if rng.chance(5) { 16 + rng.below(2) } else { rng.below(6) };
-        let list = List { entries: (0..n).map(|k| entry(rng, k)).collect() };
+        let entries: Vec<Entry> = (0..n).map(|k| entry(rng, k)).collect();
+        let kept = if rng.chance(5) { 16 + rng.below(2) } else { rng.below(4) };
+        let retained = (0..kept).map(|k| self::retained(rng, &entries, k)).collect();
+        let list = List { entries, retained };
         let mut bytes = match list.encode() {
             Ok(b) => {
                 if List::parse(&b).as_ref() != Ok(&list) {
@@ -79,10 +136,15 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
             }
             Err(_) => {
                 invariants(&list).err().ok_or_else(|| format!("valid list not encoded {}", i))?;
-                // Write it anyway, as hostile input.
-                let value = Json::Object(
+                // Write it anyway, as hostile input (format 1 has no retained states).
+                let old = rng.chance(20);
+                let mut value = Json::Object(
                     [
-                        ("format".to_string(), Json::from_u64(1)),
+                        ("format".to_string(), Json::from_u64(if old { 1 } else { 2 })),
+                        (
+                            if old { "x-retained" } else { "retained" }.to_string(),
+                            Json::Array(list.retained.iter().map(retained_json).collect()),
+                        ),
                         (
                             "repositories".to_string(),
                             Json::Array(
@@ -111,6 +173,9 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                     .into_iter()
                     .collect(),
                 );
+                if let Json::Object(top) = &mut value {
+                    top.remove("x-retained");
+                }
                 json::to_string(&value).into_bytes()
             }
         };
@@ -129,10 +194,29 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                             _ => Json::String("s-00000000000000000000000000000000".to_string()),
                         };
                         if rng.chance(30) {
-                            let key = ["format", "repositories", "extra"][rng.below(3)];
-                            // Format 2 (D-118) as often as any other value.
-                            let field = if key == "format" && rng.chance(50) { Json::from_u64(2) } else { field };
-                            top.insert(key.to_string(), field);
+                            let key = ["format", "repositories", "retained", "extra"][rng.below(4)];
+                            // Formats 1, 2 and 3 (D-118) as often as any other value.
+                            let field = if key == "format" && rng.chance(50) {
+                                Json::from_u64(1 + rng.below(3) as u64)
+                            } else {
+                                field
+                            };
+                            if rng.chance(20) {
+                                top.remove(key);
+                            } else {
+                                top.insert(key.to_string(), field);
+                            }
+                        } else if rng.chance(30) {
+                            if let Some(Json::Array(items)) = top.get_mut("retained") {
+                                if let Some(Json::Object(r)) = items.first_mut() {
+                                    let key = ["name", "root_sha256", "state", "state_sha256", "x"][rng.below(5)];
+                                    if rng.chance(20) {
+                                        r.remove(key);
+                                    } else {
+                                        r.insert(key.to_string(), field);
+                                    }
+                                }
+                            }
                         } else if let Some(Json::Array(items)) = top.get_mut("repositories") {
                             if let Some(Json::Object(e)) = items.first_mut() {
                                 let key = ["name", "url", "root_sha256", "state", "state_sha256", "checked", "result", "x", "mirrors", "ca"][rng.below(10)];

@@ -14,7 +14,7 @@ use crate::{
     fs::{self, Error, Fd, Result},
     json::Json,
     query::Answer,
-    repo_config::{self, Entry},
+    repo_config::{self, Entry, Retained},
     repo_metadata::{Error as MetaError, Role, Target as Offer},
     repo_trust::{self, TrustedState},
     repos::{self, Loaded, Repos},
@@ -106,21 +106,105 @@ fn transport(
     RepoTransport::open(url, mirrors, anchors).map_err(|e| MetaError::Transport(Role::Root, e))
 }
 
-/// A CA file given to `repo add --ca` (D-120): its bytes as read and the CA
-/// certificates they parse to. `cli.rs` reads it with the `--key` path rules.
+/// A CA file given to `repo add --ca` (D-120), read by `cli.rs` under the
+/// `--key` path rules: its bytes as read (stored as the repository's copy), the
+/// CA certificates they yield, and one line per certificate sloptls skipped
+/// (`FILE:LINE: certificate skipped: REASON`), shown as warnings.
 pub struct CaFile {
     pub bytes: Vec<u8>,
     pub anchors: Rc<TrustAnchors>,
+    pub skipped: Vec<String>,
 }
 
-/// A metadata error in words; when the last file fetched over HTTP failed (the
-/// transport keeps that failure until its next fetch), also every server tried
-/// and why, in words (D-118).
+/// A metadata error in words; for an error a failed transfer caused (a
+/// transport failure, a missing file, a file above its bound or not matching its
+/// listing), also every server tried and why (D-118). Other errors never carry a
+/// transfer's detail: the 404 that ends the walk over root versions is the
+/// transport's last failure, yet unrelated to, say, an expired root.
 fn reason(e: MetaError, transport: Option<&RepoTransport>) -> String {
     let text = repo_config::describe(e);
+    let caused = matches!(
+        e,
+        MetaError::Transport(..) | MetaError::Missing(_) | MetaError::Binding(_) | MetaError::Malformed(_)
+    );
     match transport.and_then(RepoTransport::failure) {
-        Some(detail) => format!("{} ({})", text, detail),
-        None => text,
+        Some(detail) if caused => format!("{} ({})", text, detail),
+        _ => text,
+    }
+}
+
+/// Whether a failed update passes to the next server (owners' answer of
+/// 2026-12-07, D-118): the copy of a file that one server delivered failed a
+/// check that another server's copy could pass (an older or expired release, a
+/// signature, version or name check, a malformed file, a root that does not
+/// chain). Failures every remaining server already had their turn for (a
+/// transport failure, a missing file, a wrong length or SHA-256: the download
+/// library tried each server for those) and local ones (the clock, the state)
+/// end the update.
+pub fn next_server(e: MetaError) -> bool {
+    matches!(
+        e,
+        MetaError::Signature(_)
+            | MetaError::Repository(_)
+            | MetaError::Version(_)
+            | MetaError::Rollback(_)
+            | MetaError::Expired(_)
+            | MetaError::Malformed(_)
+            | MetaError::RootRotation
+    )
+}
+
+/// An HTTP repository's archives come only from its own servers (owners' answer
+/// of 2026-12-07): verified targets that name an archive by a full URL fail the
+/// update (`location`), like any other entry this version refuses to use.
+fn own_servers(transport: &RepoTransport, state: &TrustedState) -> core::result::Result<(), MetaError> {
+    let full = state.last_targets().is_some_and(|t| {
+        t.packages.iter().any(|p| matches!(p.location(), crate::repo_metadata::Location::Url(_)))
+    });
+    match transport {
+        RepoTransport::Http(_) if full => Err(MetaError::Location),
+        _ => Ok(()),
+    }
+}
+
+/// One `repo update` of one repository (D-091 workflow), over its servers
+/// (D-118): a pass starts at server `k`; when a server's copy of a file fails a
+/// check (`next_server`), a new pass starts at the next server after it, from
+/// the state the failed pass persisted (each pass is a complete, safe update by
+/// itself). Returns the state to persist, the result, and the reasons in words,
+/// one per server whose copy failed.
+pub fn update_over(
+    old: &TrustedState,
+    transport: &mut RepoTransport,
+    now: u64,
+) -> (TrustedState, core::result::Result<(), MetaError>, String) {
+    let mut state = old.clone();
+    let mut k = 0;
+    let mut reasons: Vec<String> = Vec::new();
+    loop {
+        if let RepoTransport::Http(h) = transport {
+            h.start_at(k);
+        }
+        let u = repo_trust::update(&state, transport, now);
+        state = u.state;
+        let e = match u.result.and_then(|()| own_servers(transport, &state)) {
+            Ok(()) => return (state, Ok(()), String::new()),
+            Err(e) => e,
+        };
+        let why = reason(e, Some(transport));
+        if let RepoTransport::Http(h) = transport {
+            if next_server(e) {
+                let from = h.delivered().unwrap_or(k).max(k);
+                reasons.push(format!("{}: {}", h.server(from), why));
+                if from + 1 < h.servers() {
+                    k = from + 1;
+                    continue;
+                }
+                return (state, Err(e), reasons.join("; "));
+            }
+        }
+        reasons.push(why);
+        return (state, Err(e), reasons.join("; "));
     }
 }
 
@@ -209,8 +293,8 @@ fn ca_sha256(entry: &Entry) -> Json {
     entry.ca.as_ref().map_or(Json::Null, |ca| text(&crate::repo_metadata::hex(&ca.sha256)))
 }
 
-/// ` (mirrors: A, B)` when the repository has mirrors, and ` (CA file
-/// sha256 HEX)` for an `https://` repository.
+/// ` (mirrors: A, B)` when the repository has mirrors, and ` (CA file sha256
+/// HEX)` for an `https://` repository.
 fn mirrors_text(entry: &Entry) -> String {
     let mut out = String::new();
     if !entry.mirrors.is_empty() {
@@ -246,17 +330,20 @@ pub fn list(target: &Target) -> Result<Answer> {
 /// bootstrap trust from the root metadata file with that SHA-256 (D-091
 /// decision 3), run a complete first update and only then record the
 /// repository (open question 1 of D-114: a failure adds nothing and creates
-/// nothing). Checkpoints: `locked`, `repo-state-written`, `repo-ca-written`
+/// nothing). A removed repository of the same name and root fingerprint resumes
+/// from its retained trusted state instead of the root file (owners' answer of
+/// 2026-12-07). Checkpoints: `locked`, `repo-state-written`, `repo-ca-written`
 /// (`https://` only), `repo-list-written`, `before-commit`, `committed`,
 /// `commit-synced`.
 ///
 /// `url` and `mirrors` are in their stored form (repo_config::location and
 /// mirrors). Over HTTP every metadata file is fetched from the URL, then each
 /// mirror in order (D-118); nothing is written before the first update passed.
-/// `ca` is given exactly for an `https://` URL (cli.rs checks it): its
-/// certificates verify the first update, and its bytes are stored for the
-/// repository and named by the list with their SHA-256 (D-120).
-#[allow(clippy::too_many_arguments)]
+/// `ca` is given exactly for an `https://` URL (owners' answer of 2026-12-07:
+/// there is no default): its certificates verify every connection of the first
+/// update, and its bytes are stored for the repository, named by the list with
+/// their SHA-256, for every later command (D-120). Nothing is taken from a
+/// retained entry but its trusted state.
 pub fn add(
     target: &Target,
     name: &str,
@@ -273,9 +360,33 @@ pub fn add(
     }
     // A name already configured is refused before the repository is read
     // (checked again under the lock below).
-    if reader(target)?.list.find(name).is_some() {
+    let before = reader(target)?;
+    if before.list.find(name).is_some() {
         return Err(exists(name));
     }
+    // A removed repository of this name and root fingerprint resumes from its
+    // retained trusted state, so its rollback protection is kept (owners'
+    // answer of 2026-12-07). A retained state that cannot be used never blocks
+    // the add: it starts fresh, says why, and the retained entry is dropped.
+    let kept = before
+        .list
+        .retained_for(name, root_sha256)
+        .map(|i| before.list.retained[i].clone());
+    let (resume, warning) = match &kept {
+        None => (None, None),
+        Some(k) => match before.load_retained(k) {
+            Ok(state) => (Some(state), None),
+            Err(why) => (
+                None,
+                Some(format!(
+                    "the retained trusted metadata state of {} ({}) cannot be used: {}; it starts fresh, so its rollback protection is forgotten",
+                    name,
+                    before.shown(&k.state),
+                    why
+                )),
+            ),
+        },
+    };
     // The repository is verified before anything is created or locked, so a
     // refused `repo add` leaves no trace (not even a new state directory).
     let now = fs::now()?;
@@ -288,20 +399,46 @@ pub fn add(
     if repo_config::is_https(url) != ca.is_some() {
         return Err(Error::Invalid("--ca is given exactly for an https:// repository"));
     }
-    let anchors = ca.map(|c| c.anchors.clone());
-    let mut transport = transport(url, mirrors, anchors).map_err(|e| refused(e, None))?;
-    let anchored = match repo_trust::bootstrap(name, root_sha256, &mut transport, now) {
-        Ok(anchored) => anchored,
-        Err(e) => return Err(refused(e, Some(&transport))),
+    let mut transport = transport(url, mirrors, ca.map(|c| c.anchors.clone())).map_err(|e| refused(e, None))?;
+    let start = match &resume {
+        Some(state) => state.clone(),
+        None => {
+            // Every server is asked for a root file until one has the pinned
+            // SHA-256 (review of PR #129).
+            if let RepoTransport::Http(h) = &mut transport {
+                h.pin_root(Some(*root_sha256));
+            }
+            let anchored = repo_trust::bootstrap(name, root_sha256, &mut transport, now);
+            if let RepoTransport::Http(h) = &mut transport {
+                h.pin_root(None);
+            }
+            match anchored {
+                Ok(anchored) => anchored,
+                // At `repo add` this means no root file among the versions read had
+                // the given SHA-256 (D-091 bootstrap reads at most 1,024 versions).
+                Err(MetaError::TooManyRoots) => {
+                    return Err(repos::error(
+                        "repository",
+                        format!(
+                            "repository {} was not added: none of root metadata versions 1 to {} has the given SHA-256 (check --root-sha256 and the repository)",
+                            name,
+                            repo_trust::MAX_ROOT_STEPS
+                        ),
+                    ))
+                }
+                Err(e) => return Err(refused(e, Some(&transport))),
+            }
+        }
     };
-    let update = repo_trust::update(&anchored, &mut transport, now);
-    if let Err(e) = update.result {
+    let (state, result, why) = update_over(&start, &mut transport, now);
+    if result.is_err() {
         return Err(repos::error(
             "repository",
             format!(
-                "repository {} was not added: its first update failed: {}",
+                "repository {} was not added: its first update failed{}: {}",
                 name,
-                reason(e, Some(&transport))
+                if resume.is_some() { " (resumed from its retained trusted state)" } else { "" },
+                why
             ),
         ));
     }
@@ -310,6 +447,13 @@ pub fn add(
     let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), true)?;
     if repos.list.find(name).is_some() {
         return Err(exists(name));
+    }
+    let at = repos.list.retained_for(name, root_sha256);
+    if at.map(|i| &repos.list.retained[i]) != kept.as_ref() {
+        return Err(repos::error(
+            "changed",
+            format!("the repository list changed while repository {} was added; run spam repo add again", name),
+        ));
     }
     if repos.list.entries.len() >= repo_config::MAX_REPOSITORIES {
         return Err(repos::error(
@@ -328,7 +472,7 @@ pub fn add(
                 .map(|p| format!("{}{}", p, "f".repeat(34 - p.len())))
                 .find(|f| repos.list.entries.iter().all(|e| e.ca.as_ref().is_none_or(|x| &x.file != f)))
                 .unwrap_or_default(),
-            sha256: package_sha256(&c.bytes),
+            sha256: crate::package::sha256(&c.bytes),
         }),
         root_sha256: *root_sha256,
         // A placeholder no other entry names, until the state is written.
@@ -343,41 +487,63 @@ pub fn add(
     };
     // The list must fit its bound (64 KiB) with this repository's URLs; checked
     // before the state is written, so a refusal leaves nothing behind.
-    let mut next = repos.list.clone();
-    next.entries.push(entry.clone());
-    next.encode().map_err(|m| {
+    let list = |entry: &Entry| {
+        let mut next = repos.list.clone();
+        next.entries.push(entry.clone());
+        if let Some(i) = at {
+            next.retained.remove(i);
+        }
+        next
+    };
+    list(&entry).encode().map_err(|m| {
         repos::error("invalid", format!("repository {} was not added: {}", name, m))
     })?;
-    let state = update.state;
     (entry.state, entry.state_sha256) = repos.write_state(&state, hook)?;
     if let Some(ca) = ca {
         entry.ca = Some(repos.write_ca(&ca.bytes, hook)?);
     }
-    let mut next = repos.list.clone();
-    next.entries.push(entry.clone());
+    let next = list(&entry);
     repos.commit(next, hook)?;
+    repos.remove_unnamed(hook).map_err(repos::cleanup_failed)?;
     let (value, human) = row(&entry, &state, now);
+    let resumed = resume.is_some();
+    let mut lines = Vec::new();
+    if let Some(w) = &warning {
+        lines.push(format!("note: {}", w));
+    }
+    let skipped: Vec<String> = ca.map(|c| c.skipped.clone()).unwrap_or_default();
+    for s in &skipped {
+        lines.push(format!("warning: {}", s));
+    }
+    lines.push(format!(
+        "repository added{}: {}",
+        if resumed { " (resumed from its retained trusted state; its rollback protection is kept)" } else { "" },
+        human
+    ));
     Ok((
         database::object(&[
             ("ok", Json::Bool(true)),
             ("changed", Json::Bool(true)),
             ("repository", value),
+            ("resumed", Json::Bool(resumed)),
+            ("warning", warning.as_deref().map_or(Json::Null, text)),
+            ("ca_skipped", Json::Array(skipped.iter().map(|s| text(s)).collect())),
             ("scope", text(target.kind.text())),
         ]),
-        format!("repository added: {}", human),
+        lines.join("\n"),
     ))
 }
 
-fn package_sha256(bytes: &[u8]) -> [u8; 32] {
-    crate::package::sha256(bytes)
-}
-
-/// `spam repo remove NAME`: drop it from the list (its retained state file is
-/// no longer read) and then delete its stored CA file, if it has one (D-120; a
-/// kill in between leaves a CA file no list names, which `spam check` removes).
-/// Installed packages stay installed (owner decision 10 of D-114).
-/// Checkpoints: `locked`, `repo-list-written`, `before-commit`, `committed`,
-/// `commit-synced`, `repo-ca-removed` (`https://` only).
+/// `spam repo remove NAME`: drop it from the list and keep its trusted state as
+/// retained, so `repo add` of the same name and root fingerprint resumes from
+/// it (owners' answer of 2026-12-07); when 16 states are already retained, the
+/// oldest is dropped and said so. Installed packages stay installed (owner
+/// decision 10 of D-114). An `https://` repository's stored CA file is deleted
+/// after the commit (D-120: a later `repo add` uses only the CA file it is
+/// given; a kill in between leaves a CA file no list names, which `spam check`
+/// and the next successful update remove). Checkpoints: `locked`,
+/// `repo-list-written`, `before-commit`, `committed`, `commit-synced`,
+/// `repo-ca-removed` (`https://` only).
 pub fn remove(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
     let (root, _lock) = writer(target, false)?.ok_or_else(|| missing(name))?;
     hook("locked")?;
@@ -385,36 +551,112 @@ pub fn remove(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
     let at = repos.list.find(name).ok_or_else(|| missing(name))?;
     let mut next = repos.list.clone();
     let gone = next.entries.remove(at);
+    // Only a state that can be used is kept: a damaged one protects nothing,
+    // and keeping it would leave `check` failing after the documented recovery
+    // (remove and add again).
+    let unusable = repos.load_state_only(&gone).err();
+    let mut dropped = None;
+    if unusable.is_none() {
+        if next.retained.len() >= repo_config::MAX_RETAINED {
+            dropped = Some(next.retained.remove(0));
+        }
+        next.retained.push(Retained {
+            name: gone.name.clone(),
+            root_sha256: gone.root_sha256,
+            state: gone.state.clone(),
+            state_sha256: gone.state_sha256,
+        });
+    }
     repos.commit(next, hook)?;
     if let Some(ca) = &gone.ca {
-        // The repository is removed (committed); a failure here only leaves the
-        // file behind, so it is reported as uncertain like a failure after a commit.
+        // The removal is committed; a failure here leaves only the file behind.
         repos.remove_ca(ca, hook).map_err(|e| match e {
             Error::Io(n) => Error::CommitUncertain(n),
             other => other,
         })?;
+    }
+    let mut human = match &unusable {
+        None => format!(
+            "repository {} removed; packages installed from it stay installed. Its trusted metadata state is kept: repo add of {} with the same root fingerprint (--root-sha256) resumes from it, so its rollback protection is not forgotten",
+            name, name
+        ),
+        Some(why) => format!(
+            "repository {} removed; packages installed from it stay installed. Its trusted metadata state ({}) cannot be used ({}), so nothing is kept: adding it again starts fresh and trusts any unexpired release its directory then serves, even an older one",
+            name,
+            repos.shown(&gone.state),
+            why
+        ),
+    };
+    if gone.ca.is_some() {
+        human.push_str("; its stored CA file is deleted: repo add of it needs --ca FILE again");
+    }
+    if let Some(d) = &dropped {
+        human.push_str(&format!(
+            "; at most {} removed repositories are kept, so the retained state of {} (the oldest) was dropped and its rollback protection forgotten",
+            repo_config::MAX_RETAINED,
+            d.name
+        ));
     }
     Ok((
         database::object(&[
             ("ok", Json::Bool(true)),
             ("changed", Json::Bool(true)),
             ("repository", text(name)),
+            ("retained", Json::Bool(unusable.is_none())),
+            ("dropped", dropped.as_ref().map_or(Json::Null, |d| text(&d.name))),
             ("scope", text(target.kind.text())),
         ]),
-        format!(
-            "repository {} removed; packages installed from it stay installed. Its rollback protection is forgotten: adding it again trusts any unexpired release its directory then serves, even an older one",
-            name
-        ),
+        human,
+    ))
+}
+
+/// `spam repo set-mirrors NAME [--mirror URL …]` (owners' answer of 2026-12-07,
+/// D-118): replaces the stored mirrors of a configured repository (none clears
+/// them) and nothing else: its URL, root fingerprint, trusted state and version
+/// floors stay, so rollback protection is kept. The mirrors follow `repo add`'s
+/// rules. Checkpoints: `locked`, `repo-list-written`, `before-commit`,
+/// `committed`, `commit-synced`.
+pub fn set_mirrors(target: &Target, name: &str, given: &[String], hook: Hook) -> Result<Answer> {
+    let (root, _lock) = writer(target, false)?.ok_or_else(|| missing(name))?;
+    hook("locked")?;
+    let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
+    let at = repos.list.find(name).ok_or_else(|| missing(name))?;
+    let mirrors = repo_config::mirrors(&repos.list.entries[at].url, given).map_err(|r| match r {
+        repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => {
+            repos::error("invalid", format!("the mirrors of repository {} were not changed: {}", name, m))
+        }
+    })?;
+    let mut next = repos.list.clone();
+    next.entries[at].mirrors = mirrors;
+    next.encode().map_err(|m| {
+        repos::error("invalid", format!("the mirrors of repository {} were not changed: {}", name, m))
+    })?;
+    let entry = next.entries[at].clone();
+    repos.commit(next, hook)?;
+    let (value, human) = match repos.load_state(&entry) {
+        Ok(state) => row(&entry, &state, fs::now()?),
+        Err(why) => damaged_row(&entry, &repos.damaged(&entry, &why)),
+    };
+    Ok((
+        database::object(&[
+            ("ok", Json::Bool(true)),
+            ("changed", Json::Bool(true)),
+            ("repository", value),
+            ("scope", text(target.kind.text())),
+        ]),
+        format!("mirrors changed: {}", human),
     ))
 }
 
 /// `spam repo update [NAME]` and `spam update [NAME]`: run the TUF update of
 /// each (or the named) repository and persist every resulting state, also
 /// after a failure (D-091 "Persisting"), together with each result, in one
-/// list commit. Returns the report and, when an update failed, the error the
-/// command ends with (exit 1) after the report is printed. Checkpoints:
-/// `locked`, one `repo-state-written` per changed state, `repo-list-written`,
-/// `before-commit`, `committed`, `commit-synced`.
+/// list commit; when at least one update succeeded, every state file the
+/// committed list no longer names is then deleted. Returns the report and, when
+/// an update failed, the error the command ends with (exit 1) after the report
+/// is printed. Checkpoints: `locked`, one `repo-state-written` per changed
+/// state, `repo-list-written`, `before-commit`, `committed`, `commit-synced`,
+/// one `repo-state-removed` per deleted state.
 pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer, Option<Error>)> {
     let Some((root, _lock)) = writer(target, false)? else {
         return match name {
@@ -466,11 +708,7 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
         };
         let (state, result, detail) = match transport(&entry.url, &entry.mirrors, anchors) {
             Err(e) => (old.clone(), Err(e), String::new()),
-            Ok(mut t) => {
-                let u = repo_trust::update(&old, &mut t, now);
-                let detail = u.result.err().map(|e| reason(e, Some(&t))).unwrap_or_default();
-                (u.state, u.result, detail)
-            }
+            Ok(mut t) => update_over(&old, &mut t, now),
         };
         if state != old {
             (entry.state, entry.state_sha256) = repos.write_state(&state, hook)?;
@@ -487,6 +725,10 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
         report.push((entry.clone(), state));
     }
     repos.commit(next, hook)?;
+    // Owners' answer of 2026-12-07: superseded states go after a successful update.
+    if report.iter().any(|(e, _)| e.result == repo_config::OK) {
+        repos.remove_unnamed(hook).map_err(repos::cleanup_failed)?;
+    }
     let mut rows = Vec::new();
     let mut lines = Vec::new();
     for (value, human) in damaged {

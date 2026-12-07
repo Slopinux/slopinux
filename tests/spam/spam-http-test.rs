@@ -4,7 +4,8 @@
 //!
 //! Usage: spam-http-test [--concurrency N] [--connect MS] [--idle MS] [--total MS]
 //!        [--hosts FILE] [--resolv FILE] [--dns-port N] [--write-only] [--ca FILE]
-//!        --job FILE SPEC RESUME(0|1) COUNT URL... [--copies N] [--job ...]
+//!        [--stop-after-failure] [--job-limit MS]
+//!        --job FILE SPEC RESUME(0|1) COUNT URL... [--copies N] [--dup-of K] [--job ...]
 //!
 //! `--ca FILE` (Stage 8 #13 part 5, D-119): the PEM trust anchors for `https://`
 //! (sloptls `TrustAnchors::from_pem`); without it `Options::anchors` is `None`.
@@ -12,6 +13,8 @@
 //! SPEC is `max:N` (Content::Bounded) or `sha256:HEX:SIZE` (Content::Known). Sinks are
 //! opened read-write (`--write-only`: write-only). `--copies N` makes the preceding
 //! job appear N times in total, sharing its sink (for the argument bounds).
+//! `--dup-of K` gives the preceding job a duplicate of job K's descriptor (its FILE is
+//! then ignored), for the shared-output-file check.
 //!
 //! Prints one line per event and per result, then `fds BEFORE AFTER PEAK` (entries in
 //! /proc/self/fd before the sinks are opened, after they are closed, and the most
@@ -136,7 +139,11 @@ struct Spec {
     resume: bool,
     urls: Vec<Url>,
     copies: usize,
+    dup_of: Option<usize>,
 }
+
+/// `F_DUPFD_CLOEXEC` (fcntl.h).
+const F_DUPFD_CLOEXEC: i32 = 1030;
 
 fn parse_content(text: &str) -> Option<Content> {
     if let Some(max) = text.strip_prefix("max:") {
@@ -157,7 +164,16 @@ fn parse_content(text: &str) -> Option<Content> {
 fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>, bool), String> {
     let _ = args.next();
     let mut options =
-        Options { concurrency: 1, limits: Limits::DEFAULT, hosts: None, resolv: None, dns_port: 0, anchors: None };
+        Options {
+            concurrency: 1,
+            limits: Limits::DEFAULT,
+            hosts: None,
+            resolv: None,
+            dns_port: 0,
+            stop_after_failure: false,
+            job_limit_ms: None,
+            anchors: None,
+        };
     let mut specs: Vec<Spec> = Vec::new();
     let mut write_only = false;
     while let Some(arg) = args.next() {
@@ -184,9 +200,15 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>, boo
                     .map_err(|e| format!("{}: line {}: {}", path, e.line, e.kind.message()))?;
                 options.anchors = Some(Rc::new(anchors));
             }
+            b"--stop-after-failure" => options.stop_after_failure = true,
+            b"--job-limit" => options.job_limit_ms = Some(number(args.next()).ok_or_else(bad)?),
             b"--copies" => {
                 let n = number(args.next()).ok_or_else(bad)? as usize;
                 specs.last_mut().ok_or_else(bad)?.copies = n;
+            }
+            b"--dup-of" => {
+                let k = number(args.next()).ok_or_else(bad)? as usize;
+                specs.last_mut().ok_or_else(bad)?.dup_of = Some(k);
             }
             b"--job" => {
                 let path = text(args.next()).ok_or_else(bad)?;
@@ -198,7 +220,7 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>, boo
                     let url = text(args.next()).ok_or_else(bad)?;
                     urls.push(Url::parse(url).map_err(|e| format!("{}: {}", url, e))?);
                 }
-                specs.push(Spec { path, content, resume, urls, copies: 1 });
+                specs.push(Spec { path, content, resume, urls, copies: 1, dup_of: None });
             }
             _ => return Err(bad()),
         }
@@ -220,9 +242,13 @@ fn main_http(args: sloplibc::args::Args) -> i32 {
     let access = if write_only { ffi::O_WRONLY } else { ffi::O_RDWR };
     for spec in specs {
         let Ok(path) = CString::new(spec.path) else { return 2 };
-        // SAFETY: a NUL-terminated path; the mode is passed for O_CREAT.
-        let fd = unsafe {
-            ffi::openat(ffi::AT_FDCWD, path.as_ptr(), access | ffi::O_CREAT | ffi::O_CLOEXEC, 0o600u32)
+        let fd = match spec.dup_of.and_then(|k| sinks.get(k).copied()) {
+            // SAFETY: duplicating an open descriptor of this program.
+            Some(original) => unsafe { ffi::fcntl(original, F_DUPFD_CLOEXEC, 0) },
+            // SAFETY: a NUL-terminated path; the mode is passed for O_CREAT.
+            None => unsafe {
+                ffi::openat(ffi::AT_FDCWD, path.as_ptr(), access | ffi::O_CREAT | ffi::O_CLOEXEC, 0o600u32)
+            },
         };
         if fd < 0 {
             let _ = errln!("spam-http-test: cannot open {}: errno {}", spec.path, ffi::errno());

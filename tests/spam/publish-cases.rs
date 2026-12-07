@@ -19,6 +19,7 @@ use spam::{
     publish::{self, Plan, Release, ORDER},
     publish_cli,
     repo_metadata::{Document, Error as MetaError, Role},
+    repo_trust::{self, TrustedState},
     repository,
 };
 
@@ -32,6 +33,11 @@ pub(super) fn run(c: &mut Checks) {
     flows(c);
     thresholds(c);
     hostile(c);
+    tampered_plans(c);
+    pending_changes(c);
+    lost_keys(c);
+    lost_key_references(c);
+    answered(c);
 }
 
 fn dates(c: &mut Checks) {
@@ -306,6 +312,17 @@ fn key_files(c: &mut Checks) {
     // Refusals of unsafe private key files.
     dir.write_new_mode("loose", &private, 0o640).unwrap();
     c.check(matches!(keyfile::read_private(&format!("{}/loose", path), None), Err(Error::Repo("invalid", m)) if m.contains("chmod 600")), "key files: a group-readable key is refused");
+    // Each of the six group and other permission bits on its own (review round 2).
+    for bit in [0o040, 0o020, 0o010, 0o004, 0o002, 0o001] {
+        let name = format!("bit{:o}", bit);
+        dir.write_new_mode(&name, &private, 0o600 | bit).unwrap();
+        c.check(
+            matches!(keyfile::read_private(&format!("{}/{}", path, name), None), Err(Error::Repo("invalid", m)) if m.contains("chmod 600")),
+            &format!("key files: a key of mode {:04o} is refused", 0o600 | bit),
+        );
+    }
+    dir.write_new_mode("readonly", &private, 0o400).unwrap();
+    c.check(keyfile::read_private(&format!("{}/readonly", path), None).is_ok(), "key files: a key of mode 0400 is read");
     dir.link("link", "a").unwrap();
     c.check(matches!(keyfile::read_private(&format!("{}/link", path), None), Err(Error::Repo("invalid", m)) if m.contains("symbolic link")), "key files: a symbolic link is refused");
     let wrong = b"slopinux-ed25519-private-key-v1\nzz";
@@ -438,11 +455,11 @@ fn flows(c: &mut Checks) {
     c.check(matches!(pf::sign(&dir, &anchor, &[], &[], now), Err(Error::Repo("usage", _))), "flows: sign with nothing to do is refused");
     let past = {
         let repo = spam::publish_repo::open(&dir, false).unwrap();
-        pf::run_with(&[3], |s| spam::publish_repo::sign(&repo, &anchor, &pf::expires(&[Role::Timestamp], now), s, now, pf::hook))
+        pf::run_with(&[3], |s| spam::publish_repo::sign(&repo, &anchor, &spam::publish_repo::Signing { expires: &pf::expires(&[Role::Timestamp], now), seeds: s, now, hook: pf::hook }))
     };
     c.check(matches!(past, Err(Error::Repo("invalid", m)) if m.contains("not in the future")), "flows: an expiry that is not in the future is refused");
     // Rotate the targets key: old clients and new clients follow.
-    let rotated = pf::rotate(&dir, &anchor, Role::Targets, 5, 6, &[Role::Root, Role::Targets, Role::Snapshot, Role::Timestamp], &[0, 5, 6, 4, 3], now + 20);
+    let rotated = pf::rotate(&dir, &anchor, pf::Change { role: Role::Targets, old: 5, new: 6 }, &[Role::Root, Role::Targets, Role::Snapshot, Role::Timestamp], &[0, 5, 6, 4, 3], now + 20);
     c.check(rotated.as_ref().is_ok_and(|r| r.committed && r.root_version == 2), "flows: rotate-key targets writes root 2");
     let state = state.and_then(|s| pf::client(&dir, &anchor, Some(&s), now + 20).map(|x| x.0));
     c.check(state.as_ref().is_ok_and(|s| s.root().targets.keys == vec![pf::key(6)]), "flows: the client walks to the new root");
@@ -458,7 +475,7 @@ fn flows(c: &mut Checks) {
     let fresh = pf::client(&dir, &anchor, None, now + 30);
     c.check(fresh.as_ref().is_ok_and(|(_, n)| n.len() == 6), "flows: a new client from the first fingerprint follows the chain");
     // Rotate a root key: root 3 must meet the old and the new root threshold.
-    let half = pf::rotate(&dir, &anchor, Role::Root, 0, 1, &[Role::Root], &[1], now + 40);
+    let half = pf::rotate(&dir, &anchor, pf::Change { role: Role::Root, old: 0, new: 1 }, &[Role::Root], &[1], now + 40);
     c.check(half.as_ref().is_ok_and(|r| !r.committed && r.status[0].thresholds.len() == 2), "flows: a root rotation signed only by the new key stays pending");
     c.check(top.read("repo/metadata/root/3.json", 1 << 20, false).is_err(), "flows: the half-signed root 3 is not in place");
     c.check(pf::client(&dir, &anchor, state.as_ref().ok(), now + 40).is_ok_and(|(s, _)| s.root().header.version == 2), "flows: clients stay on root 2 meanwhile");
@@ -596,5 +613,357 @@ fn hostile(c: &mut Checks) {
     }
     let unread: BTreeMap<u8, u8> = BTreeMap::new();
     let _ = (unread, MetaError::NoMetadata, FAR);
+    pf::remove_tree(&top, "repo");
+}
+
+/// Review round 2, R1: a writer of the directory, with no key, edits a pending key
+/// rotation (plan roles reduced to root, the other pending files removed). The next
+/// holder's `repo sign` must refuse and change nothing; a fresh client can still add
+/// the repository and an existing one can still update. For each role a rotation of
+/// timestamp, snapshot and targets.
+fn tampered_plans(c: &mut Checks) {
+    for (role, old, new) in [(Role::Targets, 5, 9), (Role::Snapshot, 4, 10), (Role::Timestamp, 3, 11)] {
+        let label = format!("publish-tamper-{}", role.name());
+        let Some((top, path)) = pf::scratch(&label) else {
+            c.check(false, "tampered plans: scratch directory");
+            return;
+        };
+        let dir = format!("{}/repo", path);
+        let now = T + 60;
+        let mut keys = Keys::single();
+        keys.root = vec![0, 1];
+        keys.thresholds[0] = 2;
+        let Ok(created) = pf::create(&dir, &keys, &[0, 1, 3, 4, 5], now) else {
+            c.check(false, "tampered plans: create");
+            return;
+        };
+        let anchor = created.root_sha256;
+        let Ok((state, _)) = pf::client(&dir, &anchor, None, now) else {
+            c.check(false, "tampered plans: client");
+            return;
+        };
+        let roles = publish::closure(&[Role::Root, role]);
+        let mut seeds = vec![0, new];
+        seeds.extend(roles.iter().filter(|r| **r != Role::Root).map(|r| keys.of(*r)[0]));
+        let half = pf::rotate(&dir, &anchor, pf::Change { role, old, new }, &roles, &seeds, now + 1);
+        c.check(half.as_ref().is_ok_and(|r| !r.committed), &format!("tampered plans ({}): the rotation waits for the second root key", role.name()));
+        let pending = top.dir("repo/pending").unwrap();
+        let plan = Plan::parse(&pending.read("plan.json", 4096, false).unwrap_or_default());
+        let Some(mut plan) = plan else {
+            c.check(false, "tampered plans: plan.json");
+            return;
+        };
+        plan.roles = vec![Role::Root];
+        pending.unlink("plan.json").unwrap();
+        pending.write_new_mode("plan.json", &plan.to_bytes(), 0o644).unwrap();
+        for other in [Role::Targets, Role::Snapshot, Role::Timestamp] {
+            let _ = pending.unlink(&format!("{}.json", other.name()));
+        }
+        let signed = pf::sign(&dir, &anchor, &[], &[1], now + 2);
+        c.check(
+            matches!(&signed, Err(Error::Repo("repository", m)) if m.contains("no publisher command")),
+            &format!("tampered plans ({}): repo sign refuses the edited release (its plan is not the rotation's)", role.name()),
+        );
+        c.check(top.read("repo/metadata/root/2.json", 1 << 20, false).is_err(), &format!("tampered plans ({}): no root 2 is put in place", role.name()));
+        c.check(pf::client(&dir, &anchor, None, now + 2).is_ok(), &format!("tampered plans ({}): a fresh client still adds the repository", role.name()));
+        c.check(pf::client(&dir, &anchor, Some(&state), now + 2).is_ok(), &format!("tampered plans ({}): an existing client still updates", role.name()));
+        pf::remove_tree(&top, "repo");
+    }
+}
+
+/// The live repository and the clock change under a pending release: a replaced
+/// `repository.json` (review round 2) and a pending document that expires before
+/// the last signature (the maintainer's P2) are refused before anything is put in
+/// place.
+fn pending_changes(c: &mut Checks) {
+    let Some((top, path)) = pf::scratch("publish-pending-changes") else {
+        c.check(false, "pending changes: scratch directory");
+        return;
+    };
+    let dir = format!("{}/repo", path);
+    let now = T + 60;
+    let mut keys = Keys::single();
+    keys.targets = vec![5, 6];
+    keys.thresholds[3] = 2;
+    let Ok(created) = pf::create(&dir, &keys, &[0, 3, 4, 5, 6], now) else {
+        c.check(false, "pending changes: create");
+        return;
+    };
+    let anchor = created.root_sha256;
+    let repo = top.dir("repo").unwrap();
+    let older = repo.read("repository.json", 1 << 16, false).unwrap();
+    let _ = pf::sign(&dir, &anchor, &[Role::Timestamp], &[3], now + 1);
+    let current = repo.read("repository.json", 1 << 16, false).unwrap();
+    let first = pf::publish(&dir, &anchor, &[pf::archive("tool", "1.0.0", "")], &[Role::Targets], &[5], now + 2);
+    c.check(first.is_ok_and(|r| !r.committed), "pending changes: a release waits for the second targets key");
+    repo.unlink("repository.json").unwrap();
+    repo.write_new_mode("repository.json", &older, 0o644).unwrap();
+    c.check(
+        matches!(pf::sign(&dir, &anchor, &[], &[6], now + 3), Err(Error::Repo("repository", m)) if m.contains("changed since")),
+        "pending changes: repository.json replaced under a pending release is refused",
+    );
+    repo.unlink("repository.json").unwrap();
+    repo.write_new_mode("repository.json", &current, 0o644).unwrap();
+    pf::remove_tree(&repo, "pending");
+    // A pending targets file dated to expire before the last holder signs.
+    let soon = {
+        let opened = spam::publish_repo::open(&dir, false).unwrap();
+        let archive = pf::archive("late", "1.0.0", "");
+        let entry = spam::publish_repo::entry_for(&archive, &[pf::key(super::repo_fixture::PUBLISHER)]).unwrap();
+        pf::run_with(&[5], |s| spam::publish_repo::publish(&opened, &anchor, vec![(entry, archive)], &spam::publish_repo::Signing { expires: &pf::expires(&[Role::Targets], now + 100), seeds: s, now: now + 10, hook: pf::hook }))
+    };
+    c.check(soon.is_ok_and(|r| !r.committed), "pending changes: a release whose targets expire soon waits for a second key");
+    c.check(pf::sign(&dir, &anchor, &[], &[6], now + 20).is_ok_and(|r| !r.committed), "pending changes: the second targets key completes targets in time");
+    let late = pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[4, 3], now + 200);
+    c.check(
+        matches!(&late, Err(Error::Repo("expired", m)) if m.contains("targets") && m.contains("pending")),
+        "pending changes: a pending targets file that has expired is not committed; the message names targets and the way out",
+    );
+    c.check(repo.read("metadata/targets/2.json", 1 << 20, false).is_err(), "pending changes: nothing of the expired release is in place");
+    c.check(pf::client(&dir, &anchor, None, now + 200).is_ok_and(|(_, n)| n.is_empty()), "pending changes: clients still see the previous release");
+    pf::remove_tree(&top, "repo");
+}
+
+/// Owner answer (2026-12-07): a role key that is lost is replaced by a new root
+/// signed under the root threshold; the role's metadata is re-signed with the new
+/// key only. Checked against the reader: an existing client updates across the
+/// rotation (with recovery for timestamp and snapshot), a fresh client adds the
+/// repository, metadata signed afterwards with the lost (stolen) key is refused,
+/// and an attempt without a root key changes nothing. For each of timestamp,
+/// snapshot and targets.
+fn lost_keys(c: &mut Checks) {
+    use spam::repo_metadata::{Header, MetaRef, Snapshot, Targets, Timestamp};
+    for (role, lost, new) in [(Role::Targets, 5, 9), (Role::Snapshot, 4, 10), (Role::Timestamp, 3, 11)] {
+        let what = role.name();
+        let Some((top, path)) = pf::scratch(&format!("publish-lost-{}", what)) else {
+            c.check(false, "lost keys: scratch directory");
+            return;
+        };
+        let dir = format!("{}/repo", path);
+        let now = T + 60;
+        let keys = Keys::single();
+        let Ok(created) = pf::create(&dir, &keys, &[0, 3, 4, 5], now) else {
+            c.check(false, "lost keys: create");
+            return;
+        };
+        let anchor = created.root_sha256;
+        let _ = pf::publish(&dir, &anchor, &[pf::archive("tool", "1.0.0", "")], &[Role::Targets, Role::Snapshot, Role::Timestamp], &[5, 4, 3], now + 1);
+        let Ok((state, _)) = pf::client(&dir, &anchor, None, now + 1) else {
+            c.check(false, "lost keys: client");
+            return;
+        };
+        let roles = publish::closure(&[Role::Root, role]);
+        let others: Vec<usize> = roles.iter().filter(|r| **r != Role::Root && **r != role).map(|r| keys.of(*r)[0]).collect();
+        // Without any root key: refused, nothing changes.
+        let mut no_root = vec![new];
+        no_root.extend(&others);
+        c.check(
+            matches!(pf::rotate(&dir, &anchor, pf::Change { role, old: lost, new }, &roles, &no_root, now + 2), Err(Error::Repo("usage", _))),
+            &format!("lost keys ({}): without a root key the rotation is refused", what),
+        );
+        c.check(top.dir("repo/pending").is_err() && top.read("repo/metadata/root/2.json", 1 << 20, false).is_err(), &format!("lost keys ({}): the refused attempt wrote nothing", what));
+        // With the root key and the new key, not the lost one.
+        let mut seeds = vec![0, new];
+        seeds.extend(&others);
+        let rotated = pf::rotate(&dir, &anchor, pf::Change { role, old: lost, new }, &roles, &seeds, now + 3);
+        c.check(rotated.as_ref().is_ok_and(|r| r.committed && r.root_version == 2), &format!("lost keys ({}): the rotation without the lost key commits root 2", what));
+        let followed = pf::client(&dir, &anchor, Some(&state), now + 3);
+        c.check(
+            followed.as_ref().is_ok_and(|(s, n)| s.root().keys(role).keys == vec![pf::key(new)] && n.len() == 1),
+            &format!("lost keys ({}): an existing client updates across the rotation", what),
+        );
+        c.check(pf::client(&dir, &anchor, None, now + 3).is_ok(), &format!("lost keys ({}): a fresh client adds the repository", what));
+        // The thief signs a newer release with the lost key (and the other keys,
+        // which it might also hold): refused by an existing and by a fresh client.
+        let Ok((after, _)) = followed else { continue };
+        let Some(cur) = after.current() else { continue };
+        let header = |v: u64| Header { repository: pf::NAME.to_string(), version: v, issued: now + 4, expires: FAR };
+        let signer = |r: Role| if r == role { lost } else { keys.of(r)[0] };
+        let tg = cur.targets.doc.header.version + 1;
+        let targets = super::repo_fixture::sign(&Targets { header: header(tg), packages: cur.targets.doc.packages.clone(), unread: Vec::new() }, &[signer(Role::Targets)]);
+        let sn = cur.snapshot.doc.header.version + 1;
+        let snapshot = super::repo_fixture::sign(&Snapshot { header: header(sn), targets: MetaRef::describe(tg, &targets) }, &[signer(Role::Snapshot)]);
+        let timestamp = super::repo_fixture::sign(&Timestamp { header: header(cur.timestamp.doc.header.version + 1), snapshot: MetaRef::describe(sn, &snapshot) }, &[signer(Role::Timestamp)]);
+        let repo = top.dir("repo").unwrap();
+        let entry = repo.read("repository.json", 1 << 16, false).unwrap();
+        repo.dir("metadata/targets").unwrap().write_new_mode(&format!("{}.json", tg), &targets, 0o644).unwrap();
+        repo.dir("metadata/snapshot").unwrap().write_new_mode(&format!("{}.json", sn), &snapshot, 0o644).unwrap();
+        repo.unlink("repository.json").unwrap();
+        repo.write_new_mode("repository.json", &timestamp, 0o644).unwrap();
+        let expected = MetaError::Signature(role);
+        c.check(pf::client(&dir, &anchor, Some(&after), now + 5).err() == Some(expected), &format!("lost keys ({}): metadata signed by the lost key is refused by an existing client", what));
+        c.check(pf::client(&dir, &anchor, None, now + 5).err() == Some(expected), &format!("lost keys ({}): and by a fresh client", what));
+        repo.unlink("repository.json").unwrap();
+        repo.write_new_mode("repository.json", &entry, 0o644).unwrap();
+        pf::remove_tree(&top, "repo");
+    }
+}
+
+/// A transport that cannot read one path (an interrupted transfer).
+struct Cut {
+    inner: repository::LocalDirectory,
+    path: String,
+}
+
+impl repository::Transport for Cut {
+    fn fetch(&mut self, path: &str, max: usize) -> Result<Vec<u8>, repository::FetchError> {
+        if path == self.path {
+            return Err(repository::FetchError::Io(5));
+        }
+        self.inner.fetch(path, max)
+    }
+}
+
+/// One update from `state` that cannot read `path`; returns the state to persist.
+fn cut_update(dir: &str, path: &str, state: &TrustedState, now: u64) -> (TrustedState, Result<(), MetaError>) {
+    let Ok(inner) = repository::LocalDirectory::open(dir) else {
+        return (state.clone(), Err(MetaError::Missing(Role::Root)));
+    };
+    let update = repo_trust::update(state, &mut Cut { inner, path: path.to_string() }, now);
+    (update.state, update.result)
+}
+
+/// Whether every version floor of `state` is zero (nothing trusted below root).
+fn floors_reset(state: &TrustedState) -> bool {
+    [Role::Timestamp, Role::Snapshot, Role::Targets].iter().all(|r| state.floor(*r).version == 0)
+}
+
+/// Review round 3, interaction (a): a lost-key rotation together with the
+/// parent-reference rule (#109). Before the rotation one client is interrupted
+/// with the new timestamp accepted and its snapshot not read, another with the
+/// new snapshot accepted and its targets not read. The rotation then stops at
+/// `timestamp-written`: the new repository.json is in place, root 2 is not.
+/// In that moment every client (existing, both interrupted ones, a fresh one) is
+/// refused with a signature error of the rotated role, never a rollback, and
+/// persists what it accepted. After `repo sign` finishes the rotation each one,
+/// continuing from what it persisted, is accepted at root 2. Removing the
+/// timestamp or snapshot key resets the version floors (fast-forward recovery);
+/// removing the targets key does not.
+fn lost_key_references(c: &mut Checks) {
+    for (role, lost, new) in [(Role::Targets, 5, 9), (Role::Snapshot, 4, 10), (Role::Timestamp, 3, 11)] {
+        let what = role.name();
+        let Some((top, path)) = pf::scratch(&format!("publish-lostref-{}", what)) else {
+            c.check(false, "lost-key references: scratch directory");
+            return;
+        };
+        let dir = format!("{}/repo", path);
+        let now = T + 60;
+        let keys = Keys::single();
+        let Ok(created) = pf::create(&dir, &keys, &[0, 3, 4, 5], now) else {
+            c.check(false, "lost-key references: create");
+            return;
+        };
+        let anchor = created.root_sha256;
+        let release = [Role::Targets, Role::Snapshot, Role::Timestamp];
+        let first = pf::publish(&dir, &anchor, &[pf::archive("tool", "1.0.0", "")], &release, &[5, 4, 3], now + 1);
+        let Ok((existing, _)) = pf::client(&dir, &anchor, None, now + 1) else {
+            c.check(false, "lost-key references: client");
+            return;
+        };
+        let second = pf::publish(&dir, &anchor, &[pf::archive("tool", "2.0.0", "")], &release, &[5, 4, 3], now + 2);
+        c.check(
+            first.is_ok_and(|r| r.committed) && second.is_ok_and(|r| r.committed && r.status.iter().all(|s| s.version == 3)),
+            &format!("lost-key references ({}): two releases before the rotation", what),
+        );
+        let (no_snapshot, cut) = cut_update(&dir, &repository::snapshot_path(3), &existing, now + 2);
+        c.check(
+            cut.is_err() && no_snapshot.floor(Role::Timestamp).version == 3 && no_snapshot.floor(Role::Snapshot).version == 2,
+            &format!("lost-key references ({}): a client interrupted after the timestamp keeps it", what),
+        );
+        let (no_targets, cut) = cut_update(&dir, &repository::targets_path(3), &existing, now + 2);
+        c.check(
+            cut.is_err() && no_targets.floor(Role::Snapshot).version == 3 && no_targets.floor(Role::Targets).version == 2,
+            &format!("lost-key references ({}): a client interrupted after the snapshot keeps it", what),
+        );
+        // The rotation without the lost key, stopped once repository.json is written.
+        let roles = publish::closure(&[Role::Root, role]);
+        let mut seeds = vec![0, new];
+        seeds.extend(roles.iter().filter(|r| **r != Role::Root && **r != role).map(|r| keys.of(*r)[0]));
+        pf::arm_after_timestamp();
+        let stopped = pf::rotate(&dir, &anchor, pf::Change { role, old: lost, new }, &roles, &seeds, now + 3);
+        pf::arm(0);
+        c.check(
+            stopped.is_err() && top.dir("repo/pending").is_ok() && top.read("repo/metadata/root/2.json", 1 << 20, false).is_err(),
+            &format!("lost-key references ({}): the rotation stopped between repository.json and root 2", what),
+        );
+        let mut clients: Vec<(&str, Option<TrustedState>)> =
+            vec![("existing", Some(existing)), ("interrupted before its snapshot", Some(no_snapshot)), ("interrupted before its targets", Some(no_targets)), ("fresh", None)];
+        for (label, state) in clients.iter_mut() {
+            let (kept, result) = pf::client_persisting(&dir, &anchor, state.as_ref(), now + 3);
+            c.check(
+                result == Err(MetaError::Signature(role)),
+                &format!("lost-key references ({}): the {} client is refused in the moment with a signature error", what, label),
+            );
+            *state = kept;
+        }
+        let finished = pf::sign(&dir, &anchor, &[], &[], now + 4);
+        c.check(
+            finished.is_ok_and(|r| r.committed && r.root_version == 2),
+            &format!("lost-key references ({}): repo sign finishes the stopped rotation", what),
+        );
+        for (label, state) in &clients {
+            if let Some(s) = state {
+                // Only the root chain: repository.json cannot be read.
+                let (walked, result) = cut_update(&dir, repository::TIMESTAMP_PATH, s, now + 4);
+                c.check(
+                    result.is_err() && walked.root().header.version == 2 && floors_reset(&walked) == (role != Role::Targets || floors_reset(s)),
+                    &format!("lost-key references ({}): the {} client's floors are reset exactly when a timestamp or snapshot key was removed", what, label),
+                );
+            }
+            let updated = pf::client(&dir, &anchor, state.as_ref(), now + 4);
+            c.check(
+                updated.is_ok_and(|(s, n)| {
+                    let mut n = names(&n);
+                    n.sort();
+                    s.root().header.version == 2 && s.root().keys(role).keys == vec![pf::key(new)] && n == vec!["tool 1.0.0", "tool 2.0.0"]
+                }),
+                &format!("lost-key references ({}): the {} client is accepted at root 2 after the rotation", what, label),
+            );
+        }
+        pf::remove_tree(&top, "repo");
+    }
+}
+
+/// The owners' answers kept as built (2026-12-07), each pinned here or in the
+/// host suite: one key per role, giving up a pending release by removing
+/// `pending`, versions always +1, and the seed container's fixed capacity.
+fn answered(c: &mut Checks) {
+    let Some((top, path)) = pf::scratch("publish-answered") else {
+        c.check(false, "answered: scratch directory");
+        return;
+    };
+    let dir = format!("{}/repo", path);
+    let now = T + 60;
+    let mut shared = Keys::single();
+    shared.timestamp = vec![4];
+    c.check(
+        matches!(pf::create(&dir, &shared, &[0, 4, 5], now), Err(Error::Repo("invalid", m)) if m.contains("several roles")),
+        "answered: create refuses one key in two roles",
+    );
+    pf::remove_tree(&top, "repo");
+    let mut keys = Keys::single();
+    keys.targets = vec![5, 6];
+    keys.thresholds[3] = 2;
+    let Ok(created) = pf::create(&dir, &keys, &[0, 3, 4, 5, 6], now) else {
+        c.check(false, "answered: create");
+        return;
+    };
+    let anchor = created.root_sha256;
+    c.check(created.status.iter().all(|s| s.version == 1), "answered: create writes version 1 of every role");
+    let waiting = pf::publish(&dir, &anchor, &[pf::archive("gone", "1.0.0", "")], &[Role::Targets], &[5], now + 1);
+    c.check(waiting.is_ok_and(|r| !r.committed), "answered: a half-signed release waits in pending/");
+    pf::remove_tree(&top.dir("repo").unwrap(), "pending");
+    let next = pf::publish(&dir, &anchor, &[pf::archive("kept", "1.0.0", "")], &[Role::Targets, Role::Snapshot, Role::Timestamp], &[5, 6, 4, 3], now + 2);
+    c.check(
+        next.as_ref().is_ok_and(|r| r.committed && r.status.iter().all(|s| s.version == 2)),
+        "answered: after removing pending/ by hand the next release works, each version the previous plus one",
+    );
+    c.check(pf::client(&dir, &anchor, None, now + 2).is_ok_and(|(_, n)| names(&n) == vec!["kept 1.0.0"]), "answered: the given-up release never reached clients");
+    let mut seeds = keyfile::Seeds::with_capacity(2);
+    let capacity = seeds.capacity();
+    let ok = seeds.push(pf::seed(1)).is_ok() && seeds.push(pf::seed(2)).is_ok();
+    c.check(ok && seeds.capacity() == capacity && seeds.len() == 2, "answered: the seed container keeps its capacity while seeds are added");
+    c.check(capacity > 2 || seeds.push(pf::seed(3)).is_err(), "answered: a seed beyond the capacity is refused, never reallocated");
+    c.check(seeds.capacity() == capacity, "answered: the capacity never changed");
     pf::remove_tree(&top, "repo");
 }

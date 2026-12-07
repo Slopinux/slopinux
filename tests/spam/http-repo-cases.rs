@@ -33,6 +33,41 @@ pub(super) fn run(c: &mut Checks) {
     renderer(c);
     unreachable(c);
     signature_first(c);
+    server_rules(c);
+}
+
+/// D-118, owners' answers of 2026-12-07: which update failures pass to the next
+/// server, the overall limit per file, and the test-only concurrency bound.
+fn server_rules(c: &mut Checks) {
+    use spam::repo_cli::next_server;
+    use spam::repo_metadata::{Error as E, Role};
+    for (e, next, what) in [
+        (E::Rollback(Role::Timestamp), true, "an older release"),
+        (E::Expired(Role::Timestamp), true, "an expired file"),
+        (E::Signature(Role::Timestamp), true, "a bad signature"),
+        (E::Malformed(Role::Timestamp), true, "a malformed file"),
+        (E::Version(Role::Snapshot), true, "the wrong version"),
+        (E::Repository(Role::Targets), true, "another repository's file"),
+        (E::RootRotation, true, "a root that does not chain"),
+        (E::Transport(Role::Timestamp, FetchError::Io(5)), false, "a transport failure (every server tried)"),
+        (E::Missing(Role::Timestamp), false, "a missing file (every server tried)"),
+        (E::Binding(Role::Snapshot), false, "a wrong length or SHA-256 (every server tried)"),
+        (E::Clock, false, "the local clock"),
+        (E::State, false, "the local state"),
+        (E::Location, false, "an archive by a full URL (the same signed files everywhere)"),
+        (E::TooManyRoots, false, "too many root versions"),
+        (E::RepositoryName, false, "the anchor's repository name"),
+    ] {
+        c.check(next_server(e) == next, &format!("next server: {} {}", what, if next { "moves on" } else { "ends the update" }));
+    }
+    // 3,600 s + 8 x (15 s + 30 s) for 9 servers; one server: the per-attempt total.
+    c.check(repo_http::job_limit_ms(spam::http::Limits::DEFAULT, 9) == 3_960_000, "overall limit: 3,960 s for 9 servers");
+    c.check(repo_http::job_limit_ms(spam::http::Limits::DEFAULT, 1) == 3_600_000, "overall limit: the total for 1 server");
+    c.check(repo_http::concurrency() == repo_http::CONCURRENCY, "concurrency: 5 unless the test CLI lowers it");
+    repo_http::set_concurrency(0);
+    c.check(repo_http::concurrency() == 1, "concurrency: 0 is clamped to 1");
+    repo_http::set_concurrency(9);
+    c.check(repo_http::concurrency() == repo_http::CONCURRENCY, "concurrency: above 5 is clamped to 5");
 }
 
 fn urls(c: &mut Checks) {
@@ -45,7 +80,19 @@ fn urls(c: &mut Checks) {
         ("http://example.org:8080/a/b", "http://example.org:8080/a/b"),
         ("http://10.0.2.2:8000/srv/repo", "http://10.0.2.2:8000/srv/repo"),
         ("http://[::1]:8000/r", "http://[::1]:8000/r"),
-        ("http://h/%7Euser/repo", "http://h/%7Euser/repo"),
+        // Escapes of other characters stay, in upper case (one stored form).
+        ("http://h/a%2fb/repo", "http://h/a%2Fb/repo"),
+        ("http://h/%20x", "http://h/%20x"),
+        // IPv6 in its RFC 5952 form.
+        ("http://[0:0:0:0:0:0:0:1]:8000/r", "http://[::1]:8000/r"),
+        ("http://[2001:DB8:0:0:1:0:0:1]/r", "http://[2001:db8::1:0:0:1]/r"),
+        ("http://[2001:db8:0000:0:0:0:0:01]/r", "http://[2001:db8::1]/r"),
+        ("http://[fe80::]/r", "http://[fe80::]/r"),
+        // Numbers that some programs read as IPv4 addresses are DNS names here: the
+        // URL parser accepts only four decimal parts as an address (D-118 K).
+        ("http://0x7f.1/r", "http://0x7f.1/r"),
+        ("http://2130706433/r", "http://2130706433/r"),
+        ("http://127.000.000.001/r", "http://127.000.000.001/r"),
     ] {
         let got = repo_config::location(given);
         c.check(got.as_deref() == Ok(stored), &format!("http repo: {} is stored as {}", given, stored));
@@ -71,12 +118,59 @@ fn urls(c: &mut Checks) {
         ("http://h/a b", "a space"),
         ("http://h/a\nb", "a line feed"),
         ("http://h/a%zz", "a bad escape"),
+        // RFC 3986 §2.3: an escaped unreserved character equals the plain one, so
+        // escapes of letters, digits, -._~ are refused (one stored form per place).
+        ("http://h/%72epo", "an escaped letter"),
+        ("http://h/re%70o", "an escaped letter inside a segment"),
+        ("http://h/%7Euser/repo", "an escaped tilde"),
+        ("http://h/a%2Db", "an escaped hyphen"),
+        ("http://h/a%5fb", "an escaped underscore"),
+        ("http://h/v%31", "an escaped digit"),
+        ("http://h/x/%2e%2e/r", "an escaped .. segment"),
+        ("http://h/x/%2E/r", "an escaped . segment"),
+        ("http://h/x/.%2e/r", "a half-escaped .. segment"),
+        ("http://[::ffff:127.0.0.1]/r", "an IPv4-mapped IPv6 address"),
+        ("http://[::ffff:7f00:1]/r", "an IPv4-mapped IPv6 address in hex"),
+        ("http://[0:0:0:0:0:ffff:7f00:1]/r", "an IPv4-mapped IPv6 address written out"),
+        ("http://[fe80::1%25eth0]/r", "an IPv6 zone id"),
+        ("http://[fe80::1%eth0]/r", "an unescaped IPv6 zone id"),
+        ("http://[1:2:3:4:5:6:7:8:9]/r", "nine IPv6 groups"),
+        ("http://[1::2::3]/r", "two :: in an IPv6 address"),
+        ("http://[12345::1]/r", "a five-digit IPv6 group"),
     ] {
         c.check(
             matches!(repo_config::location(url), Err(Refused::Invalid(_))),
             &format!("http repo: a URL with {} is refused", what),
         );
     }
+    // The parsed host of a number-like name is the name itself, never an address
+    // (the resolver then looks it up as a name; spam-http-test checks that no
+    // connection is made to 127.0.0.1).
+    for name in ["0x7f.1", "2130706433", "127.000.000.001"] {
+        let url = Url::parse(&format!("http://{}:8000/r", name));
+        c.check(
+            url.as_ref().is_ok_and(|u| u.host() == name && u.authority() == format!("{}:8000", name)),
+            &format!("http repo: {} stays a host name", name),
+        );
+    }
+    // Mirrors that differ from the repository URL only in an escape or an
+    // address spelling are refused, not stored as another server.
+    for (mirror, what) in [
+        ("http://127.0.0.1:8000/%72epo", "an escaped letter"),
+        ("http://[::ffff:127.0.0.1]:8000/repo", "an IPv4-mapped address"),
+    ] {
+        c.check(
+            matches!(repo_config::mirrors("http://127.0.0.1:8000/repo", &strings(&[mirror])), Err(Refused::Invalid(_))),
+            &format!("mirrors: {} is refused", what),
+        );
+    }
+    c.check(
+        matches!(
+            repo_config::mirrors("http://[::1]:8000/repo", &strings(&["http://[0:0::1]:8000/repo/"])),
+            Err(Refused::Invalid(_))
+        ),
+        "mirrors: the repository URL in another IPv6 spelling is a duplicate",
+    );
     let long = format!("http://h/{}", "a".repeat(repo_config::MAX_URL - 9));
     c.check(long.len() == repo_config::MAX_URL && repo_config::location(&long).is_ok(), "http repo: a 4,095-byte URL is accepted");
     c.check(repo_config::location(&format!("{}a", long)).is_err(), "http repo: a 4,096-byte URL is refused");
@@ -165,31 +259,41 @@ fn edited(list: &List, f: impl FnOnce(&mut alloc::collections::BTreeMap<String, 
 }
 
 fn lists(c: &mut Checks) {
-    let local = List { entries: vec![entry("main", "/srv/main", &[], 1)] };
+    let local = List { entries: vec![entry("main", "/srv/main", &[], 1)], retained: Vec::new() };
     let text = String::from_utf8(local.encode().unwrap()).unwrap();
     c.check(
-        text.starts_with("{\"format\":1,") && !text.contains("mirrors") && !text.contains("\"ca\""),
-        "list format: only local directories stay format 1, unchanged",
+        text.starts_with("{\"format\":2,") && !text.contains("mirrors") && !text.contains("\"ca\""),
+        "list format: only local directories stay format 2 (#124's), unchanged",
     );
     let remote = List {
         entries: vec![
             entry("web", "http://h/r", &["http://m1/r", "http://m2/r"], 1),
             entry("main", "/srv/main", &[], 2),
         ],
+        retained: vec![spam::repo_config::Retained {
+            name: "old".to_string(),
+            root_sha256: [7; 32],
+            state: format!("s-{}", "e".repeat(32)),
+            state_sha256: [8; 32],
+        }],
     };
     let bytes = remote.encode().unwrap();
     let text = String::from_utf8(bytes.clone()).unwrap();
-    c.check(text.starts_with("{\"format\":2,"), "list format: an http:// repository makes format 2");
+    c.check(text.starts_with("{\"format\":3,"), "list format: an http:// repository makes format 3");
     c.check(
         text.contains("\"mirrors\":[\"http://m1/r\",\"http://m2/r\"]") && text.contains("\"ca\":null") && text.contains("\"mirrors\":[]"),
-        "list format: format 2 has mirrors (empty for a directory) and the reserved ca",
+        "list format: format 3 has mirrors (empty for a directory) and the reserved ca",
     );
-    c.check(List::parse(&bytes).as_ref() == Ok(&remote), "list format: format 2 reads back");
-    c.check(remote.encode().unwrap() == bytes, "list format: format 2 is deterministic");
-    let plain_http = List { entries: vec![entry("web", "http://h/r", &[], 1)] };
     c.check(
-        String::from_utf8(plain_http.encode().unwrap()).unwrap().starts_with("{\"format\":2,"),
-        "list format: an http:// repository without mirrors is format 2 too",
+        text.contains("\"retained\":[{") && !text[text.find("\"retained\"").unwrap_or(0)..].contains("mirrors"),
+        "list format: format 3 keeps format 2's retained states, without mirrors",
+    );
+    c.check(List::parse(&bytes).as_ref() == Ok(&remote), "list format: format 3 reads back");
+    c.check(remote.encode().unwrap() == bytes, "list format: format 3 is deterministic");
+    let plain_http = List { entries: vec![entry("web", "http://h/r", &[], 1)], retained: Vec::new() };
+    c.check(
+        String::from_utf8(plain_http.encode().unwrap()).unwrap().starts_with("{\"format\":3,"),
+        "list format: an http:// repository without mirrors is format 3 too",
     );
     // A format 1 file with an http:// URL is what an older version cannot have
     // written: refused.
@@ -200,6 +304,11 @@ fn lists(c: &mut Checks) {
                 e.insert("url".to_string(), Json::String("http://h/r".to_string()));
             }
         }
+    }
+    c.check(List::parse(json::to_string(&v1).as_bytes()).is_err(), "list format: format 2 with an http:// URL is refused");
+    if let Json::Object(top) = &mut v1 {
+        top.insert("format".to_string(), Json::from_u64(1));
+        top.remove("retained");
     }
     c.check(List::parse(json::to_string(&v1).as_bytes()).is_err(), "list format: format 1 with an http:// URL is refused");
     let s = |t: &str| Json::String(t.to_string());
@@ -222,7 +331,7 @@ fn lists(c: &mut Checks) {
         ("url", Some(s("https://h/r"))),
     ];
     for (field, value) in cases {
-        let what = format!("list format: format 2 field {} = {:?} is refused", field, value);
+        let what = format!("list format: format 3 field {} = {:?} is refused", field, value);
         let text = edited(&remote, |e| match value {
             Some(v) => {
                 e.insert(field.to_string(), v);
@@ -254,6 +363,7 @@ fn lists(c: &mut Checks) {
                 e
             })
             .collect(),
+        retained: Vec::new(),
     };
     c.check(big.encode().is_err(), "list format: a list above 64 KiB is not written");
 }
@@ -292,7 +402,9 @@ fn classes(c: &mut Checks) {
         (vec![(0, H::Local(24))], FetchError::Io(24), "a local failure"),
         (vec![(0, H::Sink(0))], FetchError::Io(5), "a sink failure without errno"),
         (vec![(0, H::Invalid("x"))], FetchError::Io(22), "invalid arguments"),
-        (Vec::new(), FetchError::Io(5), "no attempt"),
+        // A download stopped or never started because another one failed first
+        // (D-118 O): ECANCELED, never mistaken for the failure itself.
+        (Vec::new(), FetchError::Io(repo_http::STOPPED), "no attempt"),
     ];
     for (attempts, expected, what) in cases {
         c.check(repo_http::classify(&failure(attempts)) == expected, &format!("http class: {}", what));
@@ -303,7 +415,10 @@ fn classes(c: &mut Checks) {
         text == "a.example:80: server answered 503; [::1]:8080: connection failed (errno 111)",
         &format!("http class: a failure names every server and reason: {}", text),
     );
-    c.check(repo_http::describe(&urls, &failure(Vec::new())) == "no server was tried", "http class: no attempt in words");
+    c.check(
+        repo_http::describe(&urls, &failure(Vec::new())) == "not downloaded: another download failed first",
+        "http class: no attempt in words",
+    );
 }
 
 fn target(url: &str) -> Target {
@@ -345,19 +460,20 @@ fn sources(c: &mut Checks) {
         matches!(archive_source(&local, &relative), ArchiveSource::Local("packages/hello-1.0.0.slpkg")),
         "archive source: a relative path in a local directory",
     );
-    let absolute = target("http://cdn.example/pool/hello.slpkg");
-    c.check(
-        texts(archive_source(&web, &absolute)) == strings(&["http://cdn.example/pool/hello.slpkg"]),
-        "archive source: an absolute URL is that URL only (no mirrors)",
-    );
-    c.check(
-        texts(archive_source(&local, &absolute)) == strings(&["http://cdn.example/pool/hello.slpkg"]),
-        "archive source: a local repository's absolute http:// URL is downloaded",
-    );
-    c.check(
-        matches!(archive_source(&web, &target("https://cdn.example/h.slpkg")), ArchiveSource::Unsupported(m) if m.contains("HTTPS")),
-        "archive source: an https:// URL is unsupported until HTTPS exists",
-    );
+    // Archives come only from the repository's own servers (owners' answer of
+    // 2026-12-07) and a local directory causes no network request (review of PR
+    // #129, item 7 M): a full URL of any scheme is refused in both kinds.
+    for full in ["http://cdn.example/pool/hello.slpkg", "https://cdn.example/h.slpkg"] {
+        let absolute = target(full);
+        c.check(
+            matches!(archive_source(&web, &absolute), ArchiveSource::Unsupported(m) if m.contains("full URL")),
+            &format!("archive source: {} in an HTTP repository is refused", full),
+        );
+        c.check(
+            matches!(archive_source(&local, &absolute), ArchiveSource::Unsupported(m) if m.contains("full URL")),
+            &format!("archive source: {} in a local repository is refused, no request", full),
+        );
+    }
     c.check(
         matches!(archive_source(&web, &target("packages/a%zz.slpkg")), ArchiveSource::Unsupported(_)),
         "archive source: a path that is no URL path is unsupported over HTTP",

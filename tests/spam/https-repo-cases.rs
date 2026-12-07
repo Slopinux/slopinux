@@ -164,6 +164,7 @@ fn lists(c: &mut Checks) {
         "ca file names: c- and 32 lowercase hex digits only",
     );
     let list = List {
+        retained: Vec::new(),
         entries: vec![
             entry("secure", "https://h/r", &["https://m1/r"], 1, Some(ca(1))),
             entry("web", "http://w/r", &[], 2, None),
@@ -173,7 +174,7 @@ fn lists(c: &mut Checks) {
     };
     let bytes = list.encode().unwrap();
     let text = String::from_utf8(bytes.clone()).unwrap();
-    c.check(text.starts_with("{\"format\":2,"), "https list: format 2 (no format change, D-120)");
+    c.check(text.starts_with("{\"format\":3,"), "https list: format 3 of D-118 (no new format, D-120)");
     c.check(
         text.contains(&format!(
             "\"ca\":{{\"file\":\"c-{:032x}\",\"sha256\":\"{}\"}}",
@@ -185,24 +186,24 @@ fn lists(c: &mut Checks) {
     c.check(List::parse(&bytes).as_ref() == Ok(&list), "https list: reads back");
     c.check(list.encode().unwrap() == bytes, "https list: deterministic");
     // Only an https:// repository makes format 2 by itself too.
-    let only = List { entries: vec![entry("secure", "https://h/r", &[], 1, Some(ca(1)))] };
+    let only = List { entries: vec![entry("secure", "https://h/r", &[], 1, Some(ca(1)))], retained: Vec::new() };
     c.check(
-        String::from_utf8(only.encode().unwrap()).unwrap().starts_with("{\"format\":2,"),
-        "https list: one https:// repository is format 2",
+        String::from_utf8(only.encode().unwrap()).unwrap().starts_with("{\"format\":3,"),
+        "https list: one https:// repository is format 3",
     );
-    // A list of format 1 (D-114, local only) still loads, unchanged.
-    let local = List { entries: vec![entry("main", "/srv/main", &[], 3, None)] };
+    // A list of format 2 (local only) still loads, unchanged.
+    let local = List { entries: vec![entry("main", "/srv/main", &[], 3, None)], retained: Vec::new() };
     let v1 = local.encode().unwrap();
     c.check(
-        v1.starts_with(b"{\"format\":1,") && List::parse(&v1).as_ref() == Ok(&local),
-        "https list: format 1 still loads",
+        v1.starts_with(b"{\"format\":2,") && List::parse(&v1).as_ref() == Ok(&local),
+        "https list: format 2 (local directories only) still loads",
     );
-    // A list of #129's format 2 with "ca": null still loads.
-    let v2 = List { entries: vec![entry("web", "http://w/r", &["http://m/r"], 2, None)] };
+    // A list of D-118's format 3 with "ca": null still loads.
+    let v2 = List { entries: vec![entry("web", "http://w/r", &["http://m/r"], 2, None)], retained: Vec::new() };
     let v2b = v2.encode().unwrap();
     c.check(
         String::from_utf8(v2b.clone()).unwrap().contains("\"ca\":null") && List::parse(&v2b).as_ref() == Ok(&v2),
-        "https list: format 2 with ca null (D-118) still loads",
+        "https list: format 3 with ca null (D-118) still loads",
     );
     let s = |t: &str| Json::String(t.to_string());
     let obj = |pairs: &[(&str, Json)]| Json::Object(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect());
@@ -239,7 +240,7 @@ fn lists(c: &mut Checks) {
         });
         c.check(List::parse(&text).is_err(), &format!("https list: {} is refused", what));
     }
-    // An https:// entry in a format 1 list is what no version writes: refused.
+    // An https:// entry in a format 2 list is what no version writes: refused.
     let mut v1 = json::parse(&local.encode().unwrap()).unwrap();
     if let Json::Object(top) = &mut v1 {
         if let Some(Json::Array(items)) = top.get_mut("repositories") {
@@ -248,7 +249,7 @@ fn lists(c: &mut Checks) {
             }
         }
     }
-    c.check(List::parse(json::to_string(&v1).as_bytes()).is_err(), "https list: format 1 with an https:// URL is refused");
+    c.check(List::parse(json::to_string(&v1).as_bytes()).is_err(), "https list: format 2 with an https:// URL is refused");
     // Mixed-scheme mirrors in a stored list are refused like at repo add.
     let mixed = edited(&list, 0, |e| {
         e.insert("mirrors".to_string(), Json::Array(vec![s("http://m1/r")]));

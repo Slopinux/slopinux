@@ -312,6 +312,36 @@ pub(super) fn run(c: &mut Checks) {
     ] {
         c.check(d(files) == expected, label);
     }
+    // PR #110 re-review (P3): one budget for the whole lookup of
+    // ~/.local/bin/NAME. With bin -> c01 -> ... -> sbin (20 links) and
+    // sbin/tool -> u01 -> ... -> real (k links) the kernel follows 20 + k links in
+    // the tree plus 3 outside it (the generated link, `current`, the file's link
+    // into the store): k = 17 is 40 and runs, k = 18 is 41 and fails with ELOOP.
+    let budget = |leaf_links: usize| {
+        let mut files = Vec::new();
+        let bins: Vec<String> = core::iter::once("bin".to_string())
+            .chain((1..20).map(|i| alloc::format!("c{:02}", i)))
+            .chain(core::iter::once("sbin".to_string()))
+            .collect();
+        for w in bins.windows(2) {
+            files.push(link(&w[0], &w[1]));
+        }
+        files.push(dir("sbin"));
+        let leaf: Vec<String> = core::iter::once("tool".to_string())
+            .chain((1..leaf_links).map(|i| alloc::format!("u{:02}", i)))
+            .chain(core::iter::once("real".to_string()))
+            .collect();
+        for w in leaf.windows(2) {
+            files.push(link(&alloc::format!("sbin/{}", w[0]), &w[1]));
+        }
+        files.push(f("sbin/real"));
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        d(files)
+    };
+    c.check(budget(17) == Some(set(&["real", "tool", "u01", "u02", "u03", "u04", "u05", "u06", "u07", "u08", "u09", "u10", "u11", "u12", "u13", "u14", "u15", "u16"])),
+        "links: 37 links in the tree (40 in all) are linked");
+    c.check(budget(18).is_some_and(|names| !names.contains("tool") && names.contains("u01") && names.contains("real")),
+        "links: 38 links in the tree (41 in all) are not linked; shorter names are");
 
     // The pre-profile layout is refused with the defined error (in this
     // runner's scratch directory, or the QEMU initramfs).

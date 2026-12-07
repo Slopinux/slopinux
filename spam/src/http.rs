@@ -111,6 +111,9 @@ pub enum Error {
     IdleTimeout,
     /// The attempt took longer than the total limit.
     TotalTimeout,
+    /// The job took longer than its overall limit across all mirrors
+    /// (`download::Options::job_limit_ms`); final: no further mirror is tried.
+    JobTimeout,
     /// The response is malformed or ended early (see [`ParseError`]).
     Protocol(ParseError),
     /// The server answered with this status (not 2xx, redirect or a handled 416).
@@ -154,6 +157,7 @@ impl Error {
             Self::Sink(_)
                 | Self::Local(_)
                 | Self::Invalid(_)
+                | Self::JobTimeout
                 | Self::Tls { error: TlsError::Certificate(_) | TlsError::Random, .. }
         )
     }
@@ -191,6 +195,7 @@ impl Error {
             Self::Io(_) => "io",
             Self::IdleTimeout => "idle-timeout",
             Self::TotalTimeout => "total-timeout",
+            Self::JobTimeout => "job-timeout",
             Self::Protocol(_) => "protocol",
             Self::Status(_) => "status",
             Self::MissingLocation => "missing-location",
@@ -226,6 +231,7 @@ impl fmt::Display for Error {
             Self::Io(errno) => write!(f, "connection error (errno {})", errno),
             Self::IdleTimeout => f.write_str("no data received in time"),
             Self::TotalTimeout => f.write_str("download took too long"),
+            Self::JobTimeout => f.write_str("the file took longer than its overall limit over all servers"),
             Self::Protocol(e) => write!(f, "invalid response: {}", e),
             Self::Status(code) => write!(f, "server answered {}", code),
             Self::MissingLocation => f.write_str("redirect without a single Location"),
@@ -424,24 +430,26 @@ pub struct Transfer {
     total_deadline: u64,
 }
 
+/// What one attempt fetches, and where to (the arguments of [`Transfer::start`]).
+pub struct Fetch {
+    pub url: Url,
+    /// The sink, holding `written` valid bytes (resumed with `Range` if above 0)
+    /// and positioned after them.
+    pub sink: i32,
+    pub written: u64,
+    pub max_size: u64,
+    /// With a SHA-256, the finished file must be exactly `max_size` bytes with it,
+    /// and `sink` must be open for reading too.
+    pub expect: Option<[u8; 32]>,
+    /// The CA certificates `https://` URLs are verified against (none: `https://`
+    /// fails with [`Error::NoTrustAnchors`]).
+    pub anchors: Option<Rc<TrustAnchors>>,
+}
+
 impl Transfer {
-    /// Starts fetching `url` into `sink`, which holds `written` valid bytes (resumed
-    /// with `Range` if above 0) and is positioned after them. With `expect`, the
-    /// finished file must be exactly `max_size` bytes with that SHA-256, and `sink`
-    /// must be open for reading too. `anchors`: the CA certificates `https://` URLs
-    /// are verified against (none: `https://` fails with [`Error::NoTrustAnchors`]).
-    #[allow(clippy::too_many_arguments)]
-    pub fn start(
-        url: Url,
-        sink: i32,
-        written: u64,
-        max_size: u64,
-        expect: Option<[u8; 32]>,
-        limits: Limits,
-        anchors: Option<Rc<TrustAnchors>>,
-        resolver: &mut Resolver,
-        now: u64,
-    ) -> Result<Transfer, Error> {
+    /// Starts fetching `fetch.url` into `fetch.sink` (see [`Fetch`]).
+    pub fn start(fetch: Fetch, limits: Limits, resolver: &mut Resolver, now: u64) -> Result<Transfer, Error> {
+        let Fetch { url, sink, written, max_size, expect, anchors } = fetch;
         let mut transfer = Transfer {
             visited: alloc::vec![url.clone()],
             url,
@@ -481,6 +489,12 @@ impl Transfer {
     /// The current sink length.
     pub fn written(&self) -> u64 {
         self.written
+    }
+
+    /// The sink holds bytes this attempt did not fetch: it continued an earlier
+    /// file with `Range` and was not answered with the whole file (D-118).
+    pub fn continued(&self) -> bool {
+        self.base > 0
     }
 
     /// The final length, once known.
@@ -984,12 +998,15 @@ impl Transfer {
                     let Some(ContentRange::Range { first, last, complete }) = parse_content_range(value) else {
                         return Err(Error::BadContentRange);
                     };
-                    let length = last - first + 1;
-                    let ends_at_end = complete.is_none_or(|c| last + 1 == c);
+                    // The exclusive end and the length come from the network: checked,
+                    // an unrepresentable value is a bad range, never an abort.
+                    let end = last.checked_add(1).ok_or(Error::BadContentRange)?;
+                    let length = end.checked_sub(first).ok_or(Error::BadContentRange)?;
+                    let ends_at_end = complete.is_none_or(|c| end == c);
                     if first != self.range || !ends_at_end || body.is_some_and(|n| n != length) {
                         return Err(Error::BadContentRange);
                     }
-                    self.total = Some(last + 1);
+                    self.total = Some(end);
                 }
                 if self.total.is_some_and(|total| total > self.max_size) {
                     return Err(Error::TooLarge);

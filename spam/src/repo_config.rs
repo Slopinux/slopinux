@@ -5,23 +5,25 @@
 //! `spam repo add|remove|update` (owner decision 3 of D-114) and is untrusted
 //! input when read: exact fields, bounded, every value checked.
 //!
-//! `STATE/repositories/list.json` (format 1):
-//! `{"format":1,"repositories":[{"name":N,"url":U,"root_sha256":H,"state":S,"state_sha256":D,
-//! "checked":T,"result":R},…]}`, where S names `STATE/repositories/S.json`.
+//! `STATE/repositories/list.json` (format 2, #124's round, owners' answer of
+//! 2026-12-07): `{"format":2,"repositories":[{"name":N,"url":U,"root_sha256":H,
+//! "state":S,"state_sha256":D,"checked":T,"result":R},…],"retained":[{"name":N,
+//! "root_sha256":H,"state":S,"state_sha256":D},…]}`, where S names
+//! `STATE/repositories/S.json`; format 1 (no `retained`) is still read.
 //!
-//! Format 2 (Stage 8 #10 part 2, D-118) is written only when a repository is
-//! reached over HTTP or HTTPS: every entry then also has `"mirrors":[URL,…]` (in
-//! the order to try them after `url`) and `"ca"`. A list with only local
-//! directories stays format 1, byte for byte what Stage 8 #9 wrote, so older
-//! versions keep reading it; they refuse format 2 as unsupported.
+//! Format 3 (Stage 8 #10 part 2, D-118) is written only when a repository is
+//! reached over HTTP or HTTPS: format 2, and every entry also has
+//! `"mirrors":[URL,…]` (in the order to try them after `url`) and `"ca"`. A list
+//! with only local directories stays format 2, so versions without HTTP keep
+//! reading it; they refuse format 3 as unsupported.
 //!
 //! `ca` (Stage 8 #13 part 6, D-120) is `null` except for an `https://`
 //! repository, where it is `{"file":F,"sha256":D}`: F names
 //! `STATE/repositories/F.pem` (`c-` and 32 lowercase hex digits), the copy of the
 //! CA file given to `repo add --ca`, and D its SHA-256, checked on every use, so
 //! the list names one exact set of CA certificates (as `state_sha256` names one
-//! state). The version of D-118 refuses a non-null `ca` with a message naming
-//! the CA file, so no format change was needed.
+//! state). D-118's version refuses a non-null `ca` as a CA file it does not
+//! support, so filling the reserved field needs no new format number.
 use crate::{
     json::{self, Json},
     repo_metadata::{self, Error, Role},
@@ -35,9 +37,17 @@ use alloc::{
     vec::Vec,
 };
 
-pub const FORMAT: u64 = 1;
-/// The list format once a repository is reached over HTTP (D-118).
-pub const FORMAT_REMOTE: u64 = 2;
+/// The list format written: 2 adds `retained` (owners' answer of 2026-12-07:
+/// `repo remove` keeps the trusted state for a later `repo add`).
+pub const FORMAT: u64 = 2;
+/// The format before `retained`; still read (as having no retained states).
+pub const FORMAT_1: u64 = 1;
+/// The list format once a repository is reached over HTTP (D-118): format 2 plus
+/// `mirrors` and the reserved `ca` in every entry.
+pub const FORMAT_REMOTE: u64 = 3;
+/// Retained states of removed repositories per scope; the oldest is dropped
+/// (its rollback protection forgotten) when a removal would exceed it.
+pub const MAX_RETAINED: usize = 16;
 /// Mirrors per repository, besides its URL (D-118: the download library takes
 /// at most 16 URLs per file; 8 keeps a full list of long URLs readable).
 pub const MAX_MIRRORS: usize = 8;
@@ -82,7 +92,9 @@ pub struct Entry {
 }
 
 /// The CA certificates stored for an `https://` repository at `repo add`
-/// (D-120): the file `STATE/repositories/{file}.pem` and its SHA-256.
+/// (D-120): the file `STATE/repositories/{file}.pem` and its SHA-256. A removed
+/// repository's CA file is deleted with it; a `retained` state has none (the
+/// owners' answer: a new `repo add` uses only the CA file it is given).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ca {
     /// `c-` and 32 lowercase hex digits.
@@ -90,9 +102,23 @@ pub struct Ca {
     pub sha256: [u8; 32],
 }
 
+/// The trusted state of a removed repository, kept so that `repo add` of the
+/// same name with the same root fingerprint resumes from it (its rollback
+/// protection is not forgotten).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Retained {
+    pub name: String,
+    /// The `root_sha256` of the removed entry: `repo add` must give the same.
+    pub root_sha256: [u8; 32],
+    pub state: String,
+    pub state_sha256: [u8; 32],
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct List {
     pub entries: Vec<Entry>,
+    /// Oldest removal first.
+    pub retained: Vec<Retained>,
 }
 
 /// A state file name: `s-` and 32 lowercase hex digits.
@@ -109,9 +135,9 @@ pub fn valid_ca(name: &str) -> bool {
         && name[2..].bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Why a repository URL is refused. `Unavailable` names what this command does
-/// not support (publishing over HTTP); it is refused, never treated as a path
-/// (owner decision 10 of D-114).
+/// Why a repository URL is refused. `Unavailable` names what a command does not
+/// support (publishing over the network); it is refused, never treated as a
+/// path (owner decision 10 of D-114).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
     Unavailable(&'static str),
@@ -178,13 +204,18 @@ pub fn directory(url: &str) -> Result<String, Refused> {
     location(url)
 }
 
-/// An `http://` (D-118) or `https://` (D-120) repository URL: the HTTP
-/// client's URL rules (D-092: a DNS name, dotted IPv4 or bracketed IPv6
-/// address, an optional port, no user information), and a path that is a
-/// directory of the repository: no query or fragment (they could not be
-/// combined with the file paths below it), no `.`, `..` or empty segments.
-/// Stored as the client writes it (scheme and host in lower case, the default
-/// port omitted) without a trailing slash, except the root path `http://host/`.
+/// An `http://` (D-118) or `https://` (D-120) repository URL, under the same
+/// rules (the default port, 80 or 443, left out): the HTTP client's URL rules (D-092: a
+/// DNS name, dotted IPv4 or bracketed IPv6 address, an optional port, no user
+/// information), and a path that is a directory of the repository: no query or
+/// fragment (they could not be combined with file paths below it), no `.`, `..`
+/// or empty segments. One stored form per location (review of PR #129): scheme
+/// and host in lower case, port 80 left out, no trailing slash except the root
+/// path (`http://host/`), `%`-escapes in upper case, and a %-escape of a letter,
+/// digit or `-._~` refused (RFC 3986 §2.3 makes it the same as the plain
+/// character, so `%2e%2e` would be a hidden `..`); an IPv6 address written in its
+/// RFC 5952 form, an IPv4-mapped one (`::ffff:a.b.c.d`) refused, since its IPv4
+/// spelling names the same address.
 fn web(url: &str) -> Result<String, Refused> {
     use crate::url::{Url, UrlError};
     if url.len() > MAX_URL {
@@ -204,20 +235,31 @@ fn web(url: &str) -> Result<String, Refused> {
             other => other.text(),
         })
     })?;
-    let path = parsed.target();
+    // The raw text is checked: the client removes dot segments when parsing.
+    let https = is_https(url);
+    let raw = url.get(if https { 8 } else { 7 }..).unwrap_or("");
+    let raw_path = raw.find('/').map_or("", |at| &raw[at..]);
+    if raw_path.split('/').any(|c| c == "." || c == "..") {
+        return Err(Refused::Invalid("a repository URL path must not contain . or .. segments"));
+    }
+    let path = escapes(&parsed.target())?;
     let inner = path.strip_prefix('/').unwrap_or(&path);
     let inner = inner.strip_suffix('/').unwrap_or(inner);
     if !inner.is_empty() && inner.split('/').any(|c| c.is_empty()) {
         return Err(Refused::Invalid("a repository URL path must not contain empty segments (//)"));
     }
-    // The raw text is checked too: the client removes dot segments when parsing.
-    let scheme = if is_https(url) { 8 } else { 7 };
-    let raw = url.get(scheme..).unwrap_or("");
-    let raw_path = raw.find('/').map_or("", |at| &raw[at..]);
-    if raw_path.split('/').any(|c| c == "." || c == "..") {
-        return Err(Refused::Invalid("a repository URL path must not contain . or .. segments"));
+    let host = match parsed.authority().strip_prefix('[') {
+        Some(rest) => {
+            let address = rest.split(']').next().unwrap_or("");
+            format!("[{}]", ipv6(address)?)
+        }
+        None => parsed.host().to_string(),
+    };
+    let mut text = format!("{}://{}", if https { "https" } else { "http" }, host);
+    if parsed.port() != if https { 443 } else { 80 } {
+        text.push_str(&format!(":{}", parsed.port()));
     }
-    let mut text = parsed.to_text();
+    text.push_str(&path);
     if text.ends_with('/') && path != "/" {
         text.pop();
     }
@@ -227,20 +269,113 @@ fn web(url: &str) -> Result<String, Refused> {
     Ok(text)
 }
 
+/// The path with each `%HH` in upper case; a %-escape of an unreserved
+/// character (RFC 3986 §2.3: letters, digits, `-._~`) is refused.
+fn escapes(path: &str) -> Result<String, Refused> {
+    let mut out = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let hex = rest.get(at + 1..at + 3).ok_or(Refused::Invalid("a repository URL has a bad %-escape"))?;
+        let byte = u8::from_str_radix(hex, 16).map_err(|_| Refused::Invalid("a repository URL has a bad %-escape"))?;
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            return Err(Refused::Invalid(
+                "a repository URL must not %-encode letters, digits or -._~ (write them plainly)",
+            ));
+        }
+        out.push('%');
+        out.push_str(&hex.to_ascii_uppercase());
+        rest = &rest[at + 3..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// An IPv6 address in its RFC 5952 text form (lower case, no leading zeros, the
+/// longest run of two or more zero groups as `::`, the first if tied); an
+/// IPv4-mapped address is refused.
+fn ipv6(text: &str) -> Result<String, Refused> {
+    const BAD: Refused = Refused::Invalid("a repository URL has an invalid IPv6 address");
+    let mut groups: Vec<u16> = Vec::new();
+    let (head, tail) = match text.split_once("::") {
+        Some((h, t)) => (h, Some(t)),
+        None => (text, None),
+    };
+    let parse = |part: &str, out: &mut Vec<u16>| -> Result<(), Refused> {
+        if part.is_empty() {
+            return Ok(());
+        }
+        let pieces: Vec<&str> = part.split(':').collect();
+        for (i, piece) in pieces.iter().enumerate() {
+            if piece.contains('.') && i + 1 == pieces.len() {
+                let octets: Vec<u8> = piece.split('.').map(|o| o.parse::<u8>()).collect::<Result<_, _>>().map_err(|_| BAD)?;
+                if octets.len() != 4 || piece.split('.').any(|o| o.len() > 1 && o.starts_with('0')) {
+                    return Err(BAD);
+                }
+                out.push(u16::from(octets[0]) << 8 | u16::from(octets[1]));
+                out.push(u16::from(octets[2]) << 8 | u16::from(octets[3]));
+            } else {
+                if piece.is_empty() || piece.len() > 4 {
+                    return Err(BAD);
+                }
+                out.push(u16::from_str_radix(piece, 16).map_err(|_| BAD)?);
+            }
+        }
+        Ok(())
+    };
+    parse(head, &mut groups)?;
+    match tail {
+        Some(t) => {
+            let mut back = Vec::new();
+            parse(t, &mut back)?;
+            if groups.len() + back.len() > 7 {
+                return Err(BAD);
+            }
+            groups.resize(8 - back.len(), 0);
+            groups.extend(back);
+        }
+        None if groups.len() != 8 => return Err(BAD),
+        None => {}
+    }
+    if groups[..5].iter().all(|&g| g == 0) && groups[5] == 0xffff {
+        return Err(Refused::Invalid(
+            "a repository URL must not use an IPv4-mapped IPv6 address: write the IPv4 address",
+        ));
+    }
+    // The longest run of zero groups (at least two), the first if tied.
+    let (mut best, mut best_len, mut i) = (8, 0, 0);
+    while i < 8 {
+        let start = i;
+        while i < 8 && groups[i] == 0 {
+            i += 1;
+        }
+        if i - start > best_len && i - start >= 2 {
+            best = start;
+            best_len = i - start;
+        }
+        i += 1;
+    }
+    let hex = |gs: &[u16]| gs.iter().map(|g| format!("{:x}", g)).collect::<Vec<_>>().join(":");
+    Ok(if best_len == 0 {
+        hex(&groups)
+    } else {
+        format!("{}::{}", hex(&groups[..best]), hex(&groups[best + best_len..]))
+    })
+}
+
 /// A mirror of an HTTP or HTTPS repository (D-118, D-120): a URL of the
 /// repository URL's scheme (`https`) under the same rules; never a local
 /// directory (the download library fetches only over the network), and never
-/// the other scheme: an `https://` repository is reached only over TLS, and an
-/// `http://` one has no CA certificates (the conservative answer to D-119 open
-/// question 2, kept at `repo add`).
+/// the other scheme (owners' answer of 2026-12-07: a repository whose URL and
+/// mirrors mix `http://` and `https://` is refused).
 pub fn mirror(url: &str, https: bool) -> Result<String, Refused> {
     match (is_http(url), is_https(url), https) {
         (true, _, false) | (_, true, true) => web(url),
         (true, _, true) => Err(Refused::Invalid(
-            "a mirror of an https:// repository must be an https:// URL (no plain-HTTP mirror of an HTTPS repository)",
+            "a mirror of an https:// repository must be an https:// URL (a repository may not mix http:// and https://)",
         )),
         (_, true, false) => Err(Refused::Invalid(
-            "a mirror of an http:// repository must be an http:// URL (it has no CA file, so it cannot use https://)",
+            "a mirror of an http:// repository must be an http:// URL (a repository may not mix http:// and https://)",
         )),
         _ if https => Err(Refused::Invalid("a mirror must be an https:// URL")),
         _ => Err(Refused::Invalid("a mirror must be an http:// URL")),
@@ -481,9 +616,7 @@ fn tls_text(t: Tls) -> &'static str {
         Tls::HostName => "the server's certificate does not match the host name",
         Tls::Expired => "the server's certificate has expired (or a certificate it chains to)",
         Tls::NotYetValid => "the server's certificate is not yet valid (check the system clock)",
-        Tls::CaExpired => {
-            "a CA certificate of the repository's CA file has expired (remove the repository and add it again with a current --ca FILE)"
-        }
+        Tls::CaExpired => "a CA certificate of the repository's CA file has expired",
         Tls::CaNotYetValid => {
             "a CA certificate of the repository's CA file is not yet valid (check the system clock)"
         }
@@ -547,7 +680,7 @@ pub fn describe(e: Error) -> String {
         Error::Package(p) => format!("the archive is invalid: {}", p.text()),
         Error::PackageTransport(f) => format!("reading the archive failed: {}", fetch_text(f)),
         Error::Location => {
-            "the archive location is an absolute URL, which this transport cannot read".to_string()
+            "the targets metadata names an archive by a full URL; archives come only from the repository's own servers".to_string()
         }
     }
 }
@@ -562,11 +695,12 @@ fn string<'a>(members: &'a BTreeMap<String, Json>, key: &str) -> Option<&'a str>
 }
 
 const FIELDS: [&str; 7] = ["name", "url", "root_sha256", "state", "state_sha256", "checked", "result"];
-/// Format 2 (D-118): format 1's fields, `mirrors` and `ca` (D-120).
+/// Format 3 (D-118): format 2's fields, `mirrors` and `ca` (D-120).
 const FIELDS_REMOTE: [&str; 9] =
     ["name", "url", "mirrors", "ca", "root_sha256", "state", "state_sha256", "checked", "result"];
+const RETAINED_FIELDS: [&str; 4] = ["name", "root_sha256", "state", "state_sha256"];
 
-/// A format-2 entry's `ca`: `null`, or exactly `{"file":F,"sha256":D}` with a
+/// A format-3 entry's `ca`: `null`, or exactly `{"file":F,"sha256":D}` with a
 /// valid file name and digest. The outer None means the value is invalid.
 fn ca_of(value: Option<&Json>) -> Option<Option<Ca>> {
     match value? {
@@ -589,11 +723,16 @@ impl List {
             return Err("the repository list exceeds 64 KiB");
         }
         let value = json::parse(bytes).map_err(|_| BAD)?;
-        let top = exact(&value, &["format", "repositories"]).ok_or(BAD)?;
-        let format = top.get("format").and_then(Json::as_u64);
-        if format != Some(FORMAT) && format != Some(FORMAT_REMOTE) {
-            return Err("unsupported repository list format");
-        }
+        let format = value
+            .as_object()
+            .and_then(|m| m.get("format"))
+            .and_then(Json::as_u64);
+        let top = match format {
+            Some(FORMAT | FORMAT_REMOTE) => exact(&value, &["format", "repositories", "retained"]).ok_or(BAD)?,
+            Some(FORMAT_1) => exact(&value, &["format", "repositories"]).ok_or(BAD)?,
+            Some(_) => return Err("unsupported repository list format"),
+            None => return Err(BAD),
+        };
         let remote = format == Some(FORMAT_REMOTE);
         let items = top.get("repositories").and_then(Json::as_array).ok_or(BAD)?;
         if items.len() > MAX_REPOSITORIES {
@@ -647,11 +786,43 @@ impl List {
                 result: result.to_string(),
             });
         }
-        Ok(List { entries })
+        let kept = match top.get("retained") {
+            None => &[][..],
+            Some(v) => v.as_array().ok_or(BAD)?,
+        };
+        if kept.len() > MAX_RETAINED {
+            return Err("the repository list has more than 16 retained states");
+        }
+        let mut retained: Vec<Retained> = Vec::with_capacity(kept.len());
+        for item in kept {
+            let m = exact(item, &RETAINED_FIELDS).ok_or(BAD)?;
+            let name = string(m, "name").ok_or(BAD)?;
+            let state = string(m, "state").ok_or(BAD)?;
+            let root_sha256 = string(m, "root_sha256").and_then(digest).ok_or(BAD)?;
+            let state_sha256 = string(m, "state_sha256").and_then(digest).ok_or(BAD)?;
+            if !repo_metadata::valid_name(name)
+                || !valid_state(state)
+                || entries.iter().any(|e| e.state == state || (e.name == name && e.root_sha256 == root_sha256))
+                || retained.iter().any(|r| r.state == state || (r.name == name && r.root_sha256 == root_sha256))
+            {
+                return Err(BAD);
+            }
+            retained.push(Retained {
+                name: name.to_string(),
+                root_sha256,
+                state: state.to_string(),
+                state_sha256,
+            });
+        }
+        // Format 3 is the stored form only of a list with a network repository.
+        if remote && !entries.iter().any(|e| is_remote(&e.url)) {
+            return Err(BAD);
+        }
+        Ok(List { entries, retained })
     }
 
     /// The deterministic file text. Refuses a list `parse` would refuse.
-    /// Format 1 while every repository is a local directory, else format 2.
+    /// Format 2 while every repository is a local directory, else format 3.
     pub fn encode(&self) -> Result<Vec<u8>, &'static str> {
         let remote = self.entries.iter().any(|e| is_remote(&e.url) || !e.mirrors.is_empty());
         let items = self
@@ -689,10 +860,28 @@ impl List {
                 Json::Object(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
             })
             .collect();
+        let kept = self
+            .retained
+            .iter()
+            .map(|r| {
+                Json::Object(
+                    [
+                        ("name", Json::String(r.name.clone())),
+                        ("root_sha256", Json::String(repo_metadata::hex(&r.root_sha256))),
+                        ("state", Json::String(r.state.clone())),
+                        ("state_sha256", Json::String(repo_metadata::hex(&r.state_sha256))),
+                    ]
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v))
+                    .collect(),
+                )
+            })
+            .collect();
         let value = Json::Object(
             [
                 ("format".to_string(), Json::from_u64(if remote { FORMAT_REMOTE } else { FORMAT })),
                 ("repositories".to_string(), Json::Array(items)),
+                ("retained".to_string(), Json::Array(kept)),
             ]
             .into_iter()
             .collect(),
@@ -708,5 +897,20 @@ impl List {
 
     pub fn find(&self, name: &str) -> Option<usize> {
         self.entries.iter().position(|e| e.name == name)
+    }
+
+    /// The retained state of a removed repository with this name and root.
+    pub fn retained_for(&self, name: &str, root_sha256: &[u8; 32]) -> Option<usize> {
+        self.retained
+            .iter()
+            .position(|r| r.name == name && r.root_sha256 == *root_sha256)
+    }
+
+    /// Every state file name the list refers to (configured and retained).
+    pub fn states(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .iter()
+            .map(|e| e.state.as_str())
+            .chain(self.retained.iter().map(|r| r.state.as_str()))
     }
 }

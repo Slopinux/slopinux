@@ -152,7 +152,7 @@ def basics():
     error = s.error(state, "repo", "add", "web", str(directory), "--root-sha256", digest, "--mirror", url, status=2)
     assert "mirrors need an http:// repository URL" in error["message"], error
     error = s.error(state, "repo", "list", "--mirror", url, status=2)
-    assert "--mirror is only valid for repo add" in error["message"], error
+    assert "--mirror is only valid for repo add and repo set-mirrors" in error["message"], error
     assert not state.exists()
     # A missing repository at the URL: a defined error naming the server; nothing added.
     error = s.error(state, "repo", "add", "web", f"{server.url}/missing", "--root-sha256", digest)
@@ -169,7 +169,7 @@ def basics():
     headers = server.requests()[0][1]
     assert headers.get("user-agent") == "spam" and "range" not in headers, headers
     listed = json.loads((state / "repositories/list.json").read_text())
-    assert listed["format"] == 2 and listed["repositories"][0]["ca"] is None, listed
+    assert listed["format"] == 3 and listed["repositories"][0]["ca"] is None, listed
     # Read-only commands use no network: nothing reaches the server.
     server.clear()
     assert [r["name"] for r in s.value(state, "repo", "list")] == ["web"]
@@ -271,11 +271,9 @@ def mirrors(digest):
         assert added["repository"]["url"] == primary.url + "/", added
         assert added["repository"]["mirrors"] == [mirror1.url + "/", mirror2.url + "/"], added
         assert added["repository"]["versions"]["targets"] == 2
-        # The primary answered every file; only the probe for a next root version,
-        # which the primary answers with 404, was also asked of each mirror in
-        # order (a 404 fails that server, D-092).
-        assert mirror1.paths() == ["/metadata/root/2.json"] and mirror2.paths() == ["/metadata/root/2.json"], \
-            (mirror1.paths(), mirror2.paths())
+        # The primary answered every file, the probe for a next root version too:
+        # its 404 is final, the mirrors are not asked (owners' answer, 2026-12-07).
+        assert mirror1.paths() == [] and mirror2.paths() == [], (mirror1.paths(), mirror2.paths())
         mirror1.clear()
         mirror2.clear()
         human = invoke(["repo", "list", "--root", st], add_root=False).stdout.decode()
@@ -296,7 +294,8 @@ def mirrors(digest):
         s.value(st, "remove", "hello@1.0.0")
         s.value(st, "autoremove")
         shutil.rmtree(st / "cache")
-        # A cut on mirror 1: mirror 2 continues with Range from the bytes received.
+        # A cut on mirror 1: mirror 2 continues with Range from the bytes received
+        # (an archive has a signed SHA-256, so a splice cannot pass unnoticed).
         mirror1.clear()
         mirror2.clear()
         mirror1.rule("/packages/hello", "truncate", 700)
@@ -353,7 +352,7 @@ def mirrors(digest):
         s.value(s2, "repo", "add", "mir", primary2.url, "--root-sha256", anchor, "--mirror", stale.url)
         stale.clear()
         assert [r["last_update"] for r in s.value(s2, "update")] == ["ok"]
-        assert stale.paths() == ["/metadata/root/2.json"], stale.paths()  # only the 404 probe
+        assert stale.paths() == [], stale.paths()  # the fresh server's 404 for root 2 is final
         # Fresh server down, stale mirror answers: release 1 is older than the
         # trusted release 3 (rollback refused); the trusted state stays at 3.
         primary2.stop()
@@ -361,23 +360,26 @@ def mirrors(digest):
         row = s.value(s2, "repo", "list")[0]
         assert row["last_update"] == "rollback:timestamp" and row["versions"]["targets"] == 3, (error, row)
         # A stale mirror first in the list, before a fresh one: the stale timestamp
-        # is what the client sees first, so the update fails as a rollback too.
+        # is refused as a rollback and the next server is asked (owners' answer,
+        # 2026-12-07); its release 3 is no change.
         s3 = s.state("stale-first")
         primary3 = httpfixture.RepoServer(fresh_dir)
         servers.append(primary3)
         s.value(s3, "repo", "add", "mir", primary3.url, "--root-sha256", anchor, "--mirror", stale.url,
                 "--mirror", mirror2.url)
         primary3.stop()
-        error = s.error(s3, "update")
+        mirror2.clear()
+        rows = s.value(s3, "update")
         row = s.value(s3, "repo", "list")[0]
-        assert row["last_update"] == "rollback:timestamp" and row["versions"]["targets"] == 3, (error, row)
+        assert rows[0]["last_update"] == "ok" and row["versions"]["targets"] == 3, (rows, row)
+        assert "/repository.json" in mirror2.paths(), mirror2.paths()
         # Freeze: a client that trusts release 1 sees the stale (equal) release as
         # no change; only expiry ends that (TUF's freeze bound, D-091 decision 6).
         s4 = s.state("stale-freeze")
         s.value(s4, "repo", "add", "mir", stale.url, "--root-sha256", anchor)
         assert s.value(s4, "repo", "list")[0]["versions"]["targets"] == 1
         assert [r["last_update"] for r in s.value(s4, "update")] == ["ok"]
-        matrix.append("stale mirrors: second never used, first refused as rollback, freeze until expiry")
+        matrix.append("stale mirrors: second never used, first refused as rollback then the next server, freeze until expiry")
     finally:
         for srv in servers:
             srv.stop()
@@ -391,6 +393,7 @@ def misbehaviour(url, directory, digest):
     s.publish(directory, "web", packages=[(s.archive("hello", "3.0.0", description="Says Hello"),
                                            "packages/hello-3.0.0.slpkg")], version=2)
     ts = "/repo-web/repository.json"
+    trusted = s.value(st, "repo", "list")[0]["versions"]
     cases = [
         ("status", 500, "transport:timestamp:net-status-500", "server answered 500"),
         ("status", 404, "missing:timestamp", "missing"),
@@ -413,6 +416,8 @@ def misbehaviour(url, directory, digest):
         assert kind != "endless" or time.monotonic() - started < 15, (kind, time.monotonic() - started)
         row = s.value(st, "repo", "list")[0]
         assert row["last_update"] in (code if isinstance(code, tuple) else (code,)) and row["status"] == "unavailable", (kind, row, error)
+        # The trusted state is the one before the failed update (review item 6).
+        assert row["versions"] == trusted, (kind, row["versions"], trusted)
         if kind != "status" or arg != 404:
             assert text in error["message"] and f"127.0.0.1:{server.port}" in error["message"], (kind, error)
         assert "{" not in error["message"].replace("{}", ""), error
@@ -552,7 +557,8 @@ def mixed_order():
 # ------------------------------------------------------------------ parallel downloads
 def parallel():
     """An install of 10 archives: at most 5 transfers at once and more than 1;
-    one failing archive fails the transaction and installs nothing."""
+    one failing archive fails the transaction and installs nothing; after it no
+    further download starts (counted exactly in spam-http-repo-servers.py)."""
     d = s.base / "wide"
     if d.exists():
         shutil.rmtree(d)
@@ -574,7 +580,7 @@ def parallel():
     assert error["code"] == "fetch" and "lib7" in error["message"], error
     assert snapshot(st) == before and not (st / "cache").exists()
     assert 1 < server.peak <= 5, server.peak
-    assert len([p for p in server.paths() if p.startswith("/wide/p/")]) == 10, server.paths()
+    assert len([p for p in server.paths() if p.startswith("/wide/p/")]) <= 10, server.paths()
     server.clear()
     server.rule("/wide/p/", "delay", 0.3)
     s.value(st, "install", "meta")
@@ -700,6 +706,9 @@ try:
     parallel()
     mixed_order()
     criterion9_over_http()
+    runpy.run_path(str(root / "scripts/tests/spam-http-repo-servers.py"))["run"](dict(
+        s=s, server=server, httpfixture=httpfixture, invoke=invoke, fault=fault, env=env, snapshot=snapshot,
+        matrix=matrix, scratch=scratch, fault_error=fault_error, tmp_leftovers=tmp_leftovers, R=R, root=root))
     clean_dir, clean_digest, _ = standard(s, "matrix")
     faults(clean_dir, clean_digest)
     after_system = snapshot(outside) if os.access(outside, os.R_OK | os.X_OK) or not outside.exists() else "unreadable"

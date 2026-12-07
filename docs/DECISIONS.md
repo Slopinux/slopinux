@@ -4100,6 +4100,21 @@ one and mark the old one `Superseded by D-NNN`.
     an earlier update accepted new roots and then failed; storing it means such a
     failure (or an expired final root) cannot make a later update miss a removal.
     A key removed and re-added within one walk is therefore no removal.
+  - *Child references (TUF 5.4.3.2, 5.5.5; PR #109 review, 2026-12-07):* a new
+    timestamp's snapshot reference and a new snapshot's targets reference must not go
+    backward from the reference the trusted parent names, from the stored child or
+    from the child's floor; backward is a lower version or the same version naming
+    another file (length or SHA-256 differs). The first implementation compared only
+    with the downloaded child's version: after an update kept timestamp 2 (naming
+    snapshot 2) but snapshot 2 never arrived, a newer timestamp naming snapshot 1
+    again was accepted, so an attacker who can interrupt one refresh could move the
+    reference back; the same for targets. The trusted parent counts even if expired
+    (TUF uses the trusted file for this check whatever its expiry). The references
+    live in the stored files, so the state format is unchanged. A stored file
+    dropped after a root change takes its reference with it (as TUF, which would no
+    longer load that file), while the floors stay; the recovery reset (key removal)
+    forgets files and floors alike, as TUF 5.3.11 deletes the trusted timestamp and
+    snapshot.
   - *Equal timestamp version (TUF 5.4.3):* a timestamp with the trusted version is no
     change: the new file is discarded and the trusted one is used (its expiry still
     applies, so an expired trusted timestamp cannot be refreshed under the same
@@ -4219,6 +4234,17 @@ one and mark the old one `Superseded by D-NNN`.
     the connect time left; a `socket()` failure other than descriptor or memory
     exhaustion (`EMFILE`, `ENFILE`, `ENOBUFS`, `ENOMEM`, which end the job) fails
     only that address, for example `EAFNOSUPPORT` on a kernel without IPv6.
+  - Numbers from the network are never used in unchecked arithmetic: lengths,
+    chunk sizes and `Content-Range` values are parsed with overflow checks (any
+    number of leading zeros, refused above 2^64-1), the range end and length are
+    derived with checked operations, writes check `written + n` against the bound,
+    and deadlines use saturating additions; a value that cannot be represented ends
+    that attempt with a protocol error, never an abort or a wrap.
+  - Sinks: a regular file each (pipes, devices and sockets are refused: they cannot
+    be truncated, resumed or verified), and no two jobs may write the same file:
+    the same descriptor or distinct descriptors with the same device and inode
+    (opened twice, a hard link, a `dup`) refuse the whole run before any sink is
+    truncated or written (review of PR #111).
   - Jobs: `Content::Known { size, sha256 }` for everything signed metadata
     describes (packages, every file a snapshot lists); the sink must be open
     read-write so the file can be hashed. `Content::Bounded { max_size }` exists
@@ -4255,7 +4281,8 @@ one and mark the old one `Superseded by D-NNN`.
     and `200`-restart paths; `Content::Bounded` relies on the caller's check.
   - Resume: the sink's present length N is requested with `Range: bytes=N-`. A 206
     must have one `Content-Range: bytes N-L/C` with `L+1 = C` (or `C = *`) and a
-    matching `Content-Length`. A 200 restarts the file from zero. A 416 with `bytes
+    matching `Content-Length`; `L+1` must fit in 64 bits (review of PR #111: `L =
+    2^64-1` with `C = *` used to overflow and abort the program). A 200 restarts the file from zero. A 416 with `bytes
     */N` equal to the sink's length completes the download (verified as above);
     any other 416 fetches the whole file once. A sink longer than the bound is
     truncated first. There is no `If-Range`; verification catches mixed content.
@@ -4526,6 +4553,28 @@ one and mark the old one `Superseded by D-NNN`.
   2026-12-07 (relayed the same way). Alias trees derive no `bin/` names. A `bin` provided
   differently by two packages (a directory and a link, or two links) was and is a
   path conflict refused by the merge. No checkpoint count changed.
+- **PR #110 second re-review fix (2026-12-07, P3, implementation; the owner's
+  rules are unchanged):** the lookup above resolved `bin` and then the expanded
+  prefix plus NAME, each with a fresh budget of 40 links, so a chain within the
+  limit in each segment but over it end to end was linked and the link then
+  failed with ELOOP. Starting a program as `~/.local/bin/NAME` is one kernel
+  lookup with one budget of 40 links (Linux `MAXSYMLINKS`), and it follows
+  exactly: (1) the generated link `~/.local/bin/NAME`; (2) the profile's
+  `current -> generations/g-HEX`; (3) every link of the merged tree from
+  `tree/bin` to the file (`bin` and any chain it starts, NAME and any chain it
+  starts); (4) the tree's entry for a regular file, a link into
+  `STATE/store/DIGEST/root/PATH`. No other link is on the path: SPAM refuses
+  symbolic links in every component of `~/.local/bin` and of the state path, and
+  generations, `tree/`, its directories and store objects are real directories
+  with regular files. So `links::desired` now checks each name with one lookup of
+  `bin/NAME` from the tree root (`database::resolve_within`) allowing at most
+  40 − 3 = 37 links in the tree; a longer lookup is not a name, like any lookup
+  that does not end at a regular file. Verified in the test VM: 37 links in the
+  tree (40 in all) are linked and execute; 38 (41 in all, 20 + 18 per segment)
+  are not linked, and a link with SPAM's text to them fails with ELOOP. The
+  bound applies to `~/.local/bin` names only; programs run through
+  `current/tree/bin` or alias trees are not linked by SPAM. No checkpoint count
+  changed.
 - **PR #110 review fixes (implementation, within the decisions above):**
   - One rule for `~/.local/bin` (review items 2, 3, 5; answers a–c). `links.json`
     (format 1, never released before) holds `directory`, sorted `links` (names
@@ -5077,8 +5126,10 @@ one and mark the old one `Superseded by D-NNN`.
   part 2 on 2026-12-07 (decisions 1–11 below, relayed by the project member who
   forwards the owner's decisions); implemented on `stage8-9b-repo-commands`, stacked
   on PR #110 (scopes and profiles) and PR #109 (repository metadata, D-091). The
-  open questions at the end await the owner; each is implemented with the most
-  conservative behaviour. Validation is recorded in STATUS.md.
+  owners answered the open questions 1–9 and A–D on 2026-12-07 (relayed by the
+  project member who forwards the owners' decisions); three answers changed the
+  behaviour (7, B, D: "Round 2" below). The questions at the very end are new and
+  await the owners. Validation is recorded in STATUS.md.
 - **Problem:** D-091 built the repository metadata library (TUF roles, trust state,
   selection, local transport) with no command using it. Specification §11 and §15
   require `spam repo add|list|remove|update`, `spam update`, `spam search`, `spam
@@ -5134,12 +5185,14 @@ one and mark the old one `Superseded by D-NNN`.
     once under a new random name before the list that names it. `repo add`,
     `repo remove` and `repo update` therefore each have one commit point, like a
     generation switch (D-097). Why: a kill at any step leaves the old list and the
-    states it names or the new ones; no recovery logic is needed. States no list
-    names any more are retained, like old generations, until cleanup (#12); an
-    update that changes nothing writes no new state.
+    states it names or the new ones; no recovery logic is needed. An update that
+    changes nothing writes no new state. (Round 2: after a commit that ends a
+    successful update, states no list names are deleted; `repo remove` keeps the
+    removed repository's state in the list as retained.)
   - *List format 1:* `{"format":1,"repositories":[{"name","url","root_sha256",
     "state","state_sha256","checked","result"}]}` (`state_sha256` since review round
-    1), exact fields, at most 16 repositories and 64 KiB;
+    1), exact fields, at most 16 repositories and 64 KiB (format 2, round 2, adds
+    `retained`);
     `result` is `ok` or a stable code of the error that ended the last update
     (`expired:timestamp`, `transport:root:not-found`, …), which reads back to the
     same error. Why: the code lets selection report the real reason and keeps the
@@ -5167,7 +5220,8 @@ one and mark the old one `Superseded by D-NNN`.
     decisions 7, 11 and 14. Discovery looks up the requested name and, recursively,
     every runtime (and with `--with-optional` optional) requirement name that no
     installed package satisfies; a stop at an unavailable or recipe-only repository
-    ends the install. The resolver (D-089/D-090) chooses among installed packages
+    ends the install (round 2: it starts from the chosen version and follows only
+    admitted versions). The resolver (D-089/D-090) chooses among installed packages
     and the discovered entries from their signed metadata alone
     (`Package::from_lists`, the arrays the package must repeat), so only the chosen
     archives are fetched. Each is accepted only by `repository::check_package`
@@ -5178,8 +5232,8 @@ one and mark the old one `Superseded by D-NNN`.
   - *Cache.* Content-addressed by the signed SHA-256; only verified archives are
     written, at commit time before staging (checkpoint `cache-written` per archive),
     and a cached file is verified again before every use. A dry run reads archives
-    into memory and writes nothing. A cached file that fails is refused and left in
-    place (open question 7).
+    into memory and writes nothing. A cached file that fails was refused and left
+    in place (open question 7); round 2: deleted and fetched again.
   - *Database format 4.* Each record has `repository` (the repository name, or
     `null` for a local archive); format 3 databases are still read (their records
     have no repository) and are written back as format 4. `info` shows it.
@@ -5204,47 +5258,59 @@ one and mark the old one `Superseded by D-NNN`.
     cached archive against the SHA-256 in its name; it removes `.tmp-` files of
     interrupted writes (reported in `repaired`). Damaged entries fail it; nothing
     else is repaired.
-- **Open questions awaiting the owner** (implemented as the first option, the most
-  conservative):
+- **Questions answered by the owners on 2026-12-07** (asked as open questions,
+  each implemented with the first, most conservative option; the answer, relayed by
+  the project member who forwards the owners' decisions, follows each):
   1. `repo add` when the first update fails: (a) nothing is added and nothing is
      created (implemented); (b) add it anyway and record the failed update (it is
      then unavailable and, by decision 11, blocks every name of later
      repositories); (c) register only, without contacting the repository, and let
-     the first `repo update` bootstrap it.
+     the first `repo update` bootstrap it. **Answer: (a), current**; pinned by
+     `criterion9` (expired metadata at add: nothing created).
   2. A repository whose last update failed while its previous metadata is still
      complete and unexpired: (a) unavailable until an update succeeds, blocking the
      names its last metadata listed (implemented); (b) keep using the previous
-     metadata until it expires, reporting the failed update.
+     metadata until it expires, reporting the failed update. **Answer: (a),
+     current**; pinned by `criterion9` (unknown key) and `selection`.
   3. `install NAME` when the version it would choose is already installed: (a) no
      change and exit 0, except that an explicit install makes that version the
      default and promotes a dependency to explicit, as for local archives (D-090;
-     implemented); (b) an error "already installed".
+     implemented); (b) an error "already installed". **Answer: (a), current**;
+     pinned by `basics` (`install hello@2` twice; the default move).
   4. Repositories together with local archives: (a) `install FILE` and `install NAME
      --with FILE` never consult repositories, exactly as before (implemented);
      (b) take missing dependencies of local archives from repositories; (c) refuse
-     `--with` while repositories are configured.
+     `--with` while repositories are configured. **Answer: (a), current**;
+     pinned by `owner_answers` (a local archive installs while every repository
+     name is blocked).
   5. Pre-release versions in "newest": (a) the existing rule for installed
      versions: a bare NAME takes the newest release, a pre-release only when the
      repository has no release of the name; a series takes the newest member, a
      release preferred; dependency constraints follow `VersionReq` (implemented);
-     (b) the newest including pre-releases; (c) pre-releases only when named exactly.
+     (b) the newest including pre-releases; (c) pre-releases only when named
+     exactly. **Answer: (a), current**; pinned by `owner_answers`.
   6. Which repository `info` shows when several have the name: (a) only the first
      repository that has it, the one install would use, with the entry install
      would choose and the list of its versions (implemented); (b) every
-     repository's entries in order, marking the one install would use.
+     repository's entries in order, marking the one install would use. **Answer:
+     (a), current**; pinned by `selection`.
   7. A cached archive that fails its check: (a) refuse the install, leave the file in
      place, `spam check` reports it; it is fetched again once removed (implemented);
      (b) move it aside and fetch the archive again automatically; (c) delete it and
-     fetch it again.
+     fetch it again. **Answer: changed to (c)** ("deleted and fetched again; the
+     fetched copy is verified anyway"); implemented in round 2.
   8. `search` and unavailable repositories (failed last update, expired or
      incomplete): (a) skip them and report each as skipped with its reason
      (implemented); (b) also show their last trusted entries, marked stale.
+     **Answer: (a), current**; pinned by `criterion9` and `selection`.
   9. A dependency naming a capability (`provides`) that no package of that name
      offers: (a) repositories are searched by package name only (D-091 decision 7:
      `provides` never counts), so the capability must come from an installed package
      or from a package already among the install's candidates, otherwise the
      install fails `dependency` (implemented); (b) also look providers up in the
-     repositories (a rule for which repository wins would be needed).
+     repositories (a rule for which repository wins would be needed). **Answer:
+     (a), current**; pinned by `provides_rule` (route 6) and the unit discovery
+     cases.
 - **Review round 1 (PR #124, 2026-12-07; independent review relayed by the managing
   agent; implementation choices, the owner's decisions unchanged):**
   1. *First repository wins against `provides`.* Discovery assigned each name to its
@@ -5315,7 +5381,7 @@ one and mark the old one `Superseded by D-NNN`.
   9. *Smaller fixes:* `check` reports removed interrupted writes in its own JSON
      field `removed` and human line; comments cite the right open questions; the
      test fixture lost a needless borrow inside `format!`.
-- **Further open questions awaiting the owner (review round 1):**
+- **Further questions of review round 1, answered by the owners on 2026-12-07:**
   - A. (For confirmation; implemented as (a), which decision 7 requires.) May a
     capability (`provides`) from one repository satisfy a requirement on a name an
     earlier repository lists as a package? (a) No: only that repository's package of
@@ -5324,17 +5390,102 @@ one and mark the old one `Superseded by D-NNN`.
     package (implemented: the repository's package is installed beside it, and an
     unavailable winning repository fails the install); (b) satisfies it, as
     installed packages satisfy requirements elsewhere. Reproduction in
-    `scripts/tests/spam-repo-rules-test.py` (`provides_rule`).
+    `scripts/tests/spam-repo-rules-test.py` (`provides_rule`). **Answer: (a)**
+    ("only the first repository's package of that name"), pinned by `provides_rule`
+    (seven routes) and its mutants.
   - B. `repo add` of a previously removed name: (a) starts fresh, rollback floors
     reset, documented (implemented); (b) reuses the retained floors when the name and
     root hash match; (c) refused unless an explicit flag says to forget the old
-    state. Reproduction: `readd` in the same file.
+    state. Reproduction: `readd` in the same file. **Answer: changed to (b)**
+    ("the earlier state is reused when name and root fingerprint match");
+    implemented in round 2.
   - C. Recovering from a damaged state file: (a) remove and add again (implemented;
     resets rollback protection); (b) `spam check` falls back to the newest retained
-    state of that repository.
+    state of that repository. **Answer: (a), current**; pinned by
+    `damaged_states` and `owner_answers`.
   - D. Superseded trusted-state files (each up to 24 MiB, one per changing update):
     (a) kept until the cleanup command of a later item (implemented); (b) deleted
-    after each commit; (c) the last N kept.
+    after each commit; (c) the last N kept. **Answer: changed** ("deleted after
+    each successful update"); implemented in round 2.
+- **Round 2 (PR #124, 2026-12-07): the maintainer's finding P2 and the owners'
+  three changed answers:**
+  1. *Discovery follows only versions that can be chosen (finding P2).* Discovery
+     received only the requested name and followed the dependencies of every
+     version, so an unavailable repository holding a dependency of another version
+     (or of a dependency version no requirement admits) blocked a valid install.
+     Now `install` selects the requested name's entries (`repo_install::requested`),
+     chooses the version first (the existing rule with the installed ones:
+     exact, series or newest, a release preferred), and discovery starts from that
+     version's requirements; an entry of a required name is followed (becomes a
+     candidate and has its own requirements looked up) only when its version
+     satisfies a requirement on that name made by the chosen version or by an entry
+     already followed. Every required name is still looked up, so an unavailable
+     repository that may list it still stops the install (decision 11); a
+     dependency of a version that can be chosen still blocks. The bound counts the
+     installed versions, all entries of the requested name and the followed
+     entries (512, unchanged for the cases `limits` pins). The same path serves
+     `--dry-run`; `info` does no dependency discovery; there is no upgrade command
+     yet (#12). One consequence: an entry no requirement admits by version is no
+     longer a candidate, so it cannot supply a capability (`provides`) either
+     (question E below).
+  2. *A cached archive that fails its check is deleted and fetched again.* A
+     plain single-link regular file of the scope's owner and file mode whose
+     length, SHA-256, signature or metadata fails is deleted (one `unlink`, then a
+     directory sync) by an install that will commit, under the scope lock, before
+     the archive is fetched from the repository and verified as always; a second
+     failure is the ordinary refusal (`untrusted`), with no retry. A dry run does
+     not delete it and reads the repository's copy. Anything else under the name
+     (a symbolic link, a hard link, a device, a socket, another owner or mode) is
+     still refused and left in place: it is not spam's file. A concurrent process
+     only ever uses a cached file after verifying what it opened. `spam check`
+     still reports a bad cached file and does not delete it (question F).
+  3. *`repo remove` keeps the state; `repo add` resumes from it.* The list format
+     becomes 2: `{"format":2,"repositories":[…],"retained":[{"name","root_sha256",
+     "state","state_sha256"}]}` (format 1 is still read, as having none retained;
+     at most 16 retained; a retained (name, root) never equals a configured one and
+     no state file is named twice). `repo remove` moves the entry's state into
+     `retained` in the same list commit when the state loads (owner, mode, SHA-256,
+     format, repository name); a damaged state is not kept, since it protects
+     nothing and would leave `check` failing after the documented recovery (answer
+     C). `repo add NAME URL --root-sha256 HEX` with a retained state of that name
+     and root fingerprint loads it (validated like any state) and runs the first
+     update from it instead of the root file, so a replayed older release is
+     refused (`rollback`); another root fingerprint starts fresh and leaves the
+     retained state alone; a retained state that cannot be used never blocks the
+     add: the add starts fresh, says why (`warning`, a `note:` line) and drops the
+     retained entry. The output says what is kept (`retained`, `resumed`). When a
+     17th state would be retained, the oldest is dropped and the output says so
+     (question G). `spam check` validates retained states like configured ones
+     (question H).
+  4. *Superseded states are deleted after each successful update.* After the list
+     commit (and its directory sync) of a `repo update`/`update` in which at least
+     one repository updated successfully, and of every `repo add`, every
+     `s-<32 hex>.json` that the committed list (configured and retained) does not
+     name and that is a single-link regular file of the scope's owner and mode is
+     deleted (checkpoint `repo-state-removed` per file); anything else is left for
+     `check` to report. A kill or error before or during the deletion leaves
+     unnamed files, which the next successful update deletes; an error there ends
+     the command with code `cleanup` ("the change is committed"). A failed update
+     deletes nothing, so a state it persisted and the one before both stay until
+     an update succeeds. Lockless readers (`repo list`, `search`, `info`) read the
+     list again when a named state is gone (review round 1 point 7).
+- **New open questions (round 2), each implemented with the most conservative
+  reading:**
+  - E. A capability from a dependency version no requirement admits: (a) such an
+    entry is not a candidate (implemented: discovery follows only admitted
+    versions); (b) every entry of a looked-up name stays a candidate for
+    capabilities, which brings back finding P2's blocking for its dependencies.
+  - F. `spam check` and a bad cached archive: (a) reports it, deletes nothing; the
+    next install deletes and fetches it again (implemented); (b) `check` deletes it
+    too.
+  - G. Retained states of removed repositories: (a) at most 16, the oldest dropped
+    with a message (implemented); (b) no bound beyond the list's 64 KiB; (c) refuse
+    `repo remove` when full.
+  - H. A retained state that cannot be used: (a) `spam check` fails naming it, and
+    `repo add` of that name and root starts fresh and drops it (implemented);
+    (b) `check` only reports it as a warning.
+  - I. A way to really forget a removed repository (its retained state): (a) none
+    (implemented); (b) a flag or command for it, e.g. `repo remove --forget`.
 - **Testing:** unit cases for the list format (valid, malformed, boundaries), the
   result codes (every error reads back), URLs, discovery over several repositories
   and the list, state and cache files; three fuzz families (lists, result codes,
@@ -5359,8 +5510,9 @@ one and mark the old one `Superseded by D-NNN`.
   #9 part 3 on 2026-12-07 (decisions 1–3 below, relayed by the project member who
   forwards the owner's decisions); implemented on `stage8-9c-repo-publish`, stacked on
   `stage8-9b-repo-commands` (PR #124, D-114), which contains PR #110 and PR #109
-  (D-091). The open questions at the end await the owner; each is implemented with
-  the most conservative behaviour. Validation is recorded in STATUS.md.
+  (D-091). The owners answered the thirteen open questions on 2026-12-07 (below:
+  eleven kept as built, two changed); review round 2 added three questions. Validation
+  is recorded in STATUS.md.
 - **Problem:** D-091 built signed repository metadata and D-114 the consumer commands,
   but a repository could only be written by a test fixture. Specification §11 ("users
   must be able to create and host their own repositories") and §12 (key management,
@@ -5402,7 +5554,8 @@ one and mark the old one `Superseded by D-NNN`.
   - Exit statuses 0/1/2 as before; new error codes `incomplete` (a release was kept
     pending; the report on stdout says what is missing), `pending` (another command
     refused because a release is pending), `busy` (the repository lock), `clock`
-    (this computer's clock is more than 300 s behind the newest metadata), and the
+    (this computer's clock is more than 300 s behind the newest metadata), `expired`
+    (review round 2: clients would refuse the result because a role has expired), and the
     existing `usage`, `invalid`, `exists`, `untrusted`, `repository`, `io`.
   - Output: what each role of the release is (version, issued, expires, every
     threshold with the signatures present), the added entries, the SHA-256 and
@@ -5462,9 +5615,11 @@ one and mark the old one `Superseded by D-NNN`.
   each the base version plus one; version 1 for `create`), closed under references
   (new targets need a new snapshot, a new snapshot a new timestamp). Every file is
   written through `repo_sign` (so the reader accepts it) and must meet its role's
-  threshold under the new root; when the release changes a role's keys it must also
-  meet that role's threshold under the old root (a new root as TUF requires; a
-  timestamp, snapshot or targets file of a rotated role signed by old and new keys).
+  threshold under the new root; a new root must also meet the old root's root
+  threshold (TUF). A rotated timestamp, snapshot or targets role's file needs only
+  its new threshold (the root role delegates those keys; owner answer of
+  2026-12-07, so a lost key can be replaced); its old keys may sign it too, and
+  when they do the transition is seamless (see "Lost keys" below).
   A release whose thresholds are not all met is kept in `DIR/pending/` (`plan.json`
   with exact fields `format`, `repository`, `base` (SHA-256 of the `repository.json`
   it extends, null for `create`), `root` (the root version it extends), `roles`;
@@ -5475,7 +5630,9 @@ one and mark the old one `Superseded by D-NNN`.
   documents that are not complete, so a complete document never changes. Before
   adding anything to a pending release, `sign` re-verifies it against the verified
   base: the plan matches, every file has its role's next version and the repository
-  name, a root changes keys only as `rotate-key` does, a targets file keeps every
+  name, a root changes keys only as `rotate-key` does and the plan is exactly the
+  one its command makes (a key change of role R: `closure([root, R])`; review round
+  2), a targets file keeps every
   base entry unchanged and adds only entries whose archive is in `packages/` and
   passes `check_package`, a snapshot or timestamp references exactly the release's
   complete files, and every file already carries a valid signature of a key of its
@@ -5525,55 +5682,101 @@ one and mark the old one `Superseded by D-NNN`.
   must finish or refuse), the host suite `spam-publish-test.py` through the real
   binary (inside `spam-core`), the QEMU suite `run-test-spam-publish`, and eleven
   single-change mutants (STATUS.md).
-- **Open questions awaiting the owner** (each implemented as (a), the most
-  conservative):
-  1. `create` into an existing directory: (a) only a new or empty directory
-     (implemented); (b) any directory without repository files.
-  2. One key in several roles: (a) refused by `create` and `rotate-key` (implemented;
-     the reader still accepts such repositories, D-091); (b) allowed when asked
-     explicitly; (c) allowed.
-  3. `publish` of a name and version that the repository already has for an
-     overlapping architecture (`any` overlaps all): (a) refused, whether the bytes
-     are the same or not (implemented); (b) the same bytes are no change; (c)
-     different bytes replace the entry. "Overlapping" is exactly the targets rule
-     of the metadata library (`repo_metadata::disjoint_architectures`, from PR
-     #109's fix, merged 2026-12-07): versions equal in precedence (build metadata
-     aside) are one version, and `any` overlaps every architecture; `publish` checks
-     it with that function before signing, and an archive whose own list repeats
-     an architecture or puts `any` beside others is refused as `invalid`.
-  4. Removing packages from a repository: (a) not possible (implemented); (b) a
-     `repo unpublish` that drops the entry from new targets (clients that installed it
-     keep it).
-  5. `publish` and the snapshot and timestamp: (a) `publish` signs them in the same
-     run when given their dates and keys, otherwise the release waits for `repo
-     sign` (implemented; one command per release for a single holder); (b) `publish`
-     never signs them and `sign` always must.
-  6. Thresholds and key counts in `rotate-key`: (a) unchanged; `rotate-key` replaces
-     exactly one key of one role (implemented); (b) also change thresholds and add or
-     remove keys.
-  7. Revocation: (a) a key is revoked by rotating away from it: a new root no longer
-     lists it, so clients that walked to that root ignore its signatures, and a
-     removed timestamp or snapshot key makes clients forget their trusted files
-     (fast-forward recovery, D-091) (implemented); (b) a separate `revoke` that only
-     removes a key.
-  8. Rotation away from a lost key: (a) not possible: the transition files must be
-     signed by the old role threshold too, so that no client sees an unacceptable
-     intermediate state (implemented: the release stays pending); (b) allowed without
-     the old signatures, accepting that clients fail until the new root and timestamp
-     are both in place.
-  9. `key generate` and existing files: (a) never replaces (implemented); (b) with
-     `--force`.
-  10. Private keys from standard input: (a) only from files (implemented); (b) also
-      from standard input.
-  11. Expiry dates in the past or now: (a) refused (implemented); (b) allowed. Far
-      future dates are allowed (D-091 decision 13, up to 9999-12-31T23:59:59Z).
-  12. Metadata versions: (a) always the previous version plus one (implemented); (b)
-      chosen by the publisher.
-  13. Abandoning a pending release: (a) by removing `DIR/pending` by hand before its
-      commit started (documented; no command) (implemented); (b) a `--discard`
-      option.
+- **The owners' answers to the thirteen questions (received 2026-12-07, relayed by
+  the project member who forwards the owners' decisions):** kept as built: `create`
+  writes only into a new or empty directory (1); one key in several roles is
+  refused, every role needs its own key (2); publishing a name and version the
+  repository already has is refused, even with identical bytes (3); `publish` signs
+  snapshot and timestamp in the same run when given their keys and dates, otherwise
+  the release waits for `repo sign` (5); `rotate-key` replaces exactly one key and
+  cannot change thresholds (6); revoking a key means rotating away from it (7);
+  `key generate` never overwrites (9); private keys only from files (10); an expiry
+  date must be in the future (11); each version is the previous plus one (12);
+  giving up a half-signed release only by deleting `pending` by hand (13). Changed:
+  **removing a package from a repository gets a command** (4): decided, its meaning
+  still to be decided by the owners, not built in this PR; **replacing a role's key
+  when the old key is lost is allowed when the root keys sign the change, as in
+  TUF; clients that update follow the new root** (8): built in review round 2.
+  Each kept answer is pinned by a named test (STATUS.md, TESTING.md).
   A client offline across several root rotations is not an open question: it walks
   every root in turn (D-091), since root files are never removed; tested.
+- **Review round 2 (PR #126, 2026-12-07; an independent reviewer and the
+  maintainer; agent design within the answers above):**
+  1. *The commit step trusted stored pending state (R1, P1; the maintainer's P2).*
+     Someone who can write the directory, with no key, could reduce a pending key
+     rotation's plan to `["root"]` and delete its other files; the next holder's
+     `repo sign` committed root N+1 alone, the old role file no longer verified, and
+     every command and every new client refused the repository from then on. A
+     pending release could also expire while waiting and be committed anyway. Two
+     independent guards now hold: (a) structural: a pending root that changes the
+     keys of role R is accepted only in the plan `closure([root, R])` that
+     `rotate-key` makes; a root with unchanged keys only in a closed plan
+     containing root (a renewal); (b) final: before anything of a complete release
+     is written or put in place (a fresh command's archives and pending files, or a
+     pending release's commit), the repository as it will be is read with the
+     client's own `repo_trust::update` at the current time by a client that
+     trusted the base release (bootstrapped at the base root and updated over the
+     base as it was when issued; it walks to the new root, applies recovery and
+     every rollback rule, including #109's parent-reference rule) and by a fresh
+     client added with the publisher's fingerprint (for `create`, its own root).
+     Both must accept it and get usable, unexpired targets; otherwise the command
+     refuses and changes nothing. Together with the plan's base binding (a plan
+     replayed from another release, or files swapped in from one, do not match the
+     base), the version, reference, kept-entry and signer checks, no content of the
+     pending area can make a command put in place anything but a complete release
+     the reader accepts and that the holders' own invocations made; the other
+     outcome is a refusal, or a release that keeps waiting (a deleted document is
+     simply still to be created). An expired role is reported as code `expired`,
+     naming the role and date; a pending document cannot be re-dated, so the way
+     out is the owners' answer 13 (remove `pending/` and run the command again); a
+     role the release does not renew must be given a date too.
+  2. *A failed key file write left the file (R2).* Every failure after the
+     exclusive open (permissions, a short write, no space, a failed sync, close)
+     now removes the file the call created, by name in the same directory
+     descriptor, so a retry works and no partial key stays on disk. The other files
+     the publisher writes are temporary names renamed into place only after a full
+     write; leftovers are removed by the next command.
+  3. *Seeds in freed heap blocks (R3).* `keyfile::Seeds` holds the signing seeds of
+     one command in a vector whose capacity (64, the command-line maximum) is fixed
+     before the first seed is read; `push` refuses instead of growing, so no
+     reallocation ever copies a seed and frees the old block unwiped. Audit of
+     every buffer that holds key material: `Seeds` (the seeds of a command: fixed
+     capacity, each `Seed` wipes itself on drop); `Seed` (32 bytes inline, wiped on
+     drop; moves are stack copies, outside the program's control, as stated);
+     `read_private`'s buffer (98-byte stack array, wiped on every path);
+     `generate`'s file image (97-byte stack array, wiped after the write);
+     `Seed::random` (fills the `Seed` in place); signatures in progress are public
+     data (`repo_sign` passes a reference to the seed to C, whose internal buffers
+     slopcrypto wipes, #79). No `Vec`, `String` or other growable container holds
+     seed or key-file bytes.
+  4. *Lost keys (owner answer 8).* `rotate-key --role R` for timestamp, snapshot or
+     targets needs the root threshold (old and new root keys, TUF) and the new
+     role key; the old key's signature is optional. With it the rotation is
+     seamless as before. Without it, a client that updates in the moment between
+     the new `repository.json` and the new root file (or after an interruption
+     there, until `repo sign` finishes it) gets a signature error for that role and
+     succeeds on its next update: no write order avoids that, since files signed
+     only by the new key need the new root and the old root's clients must not
+     accept them. A lost root key is replaced only under the threshold of the
+     remaining current root keys; a root of threshold 1 whose key is lost cannot be
+     recovered (TUF; nothing new is granted).
+  5. *Tests that killed surviving mutants:* each of the six group and other mode
+     bits on a private key file; `repository.json` replaced under a pending release.
+- **Questions for the owners (review round 2):**
+  1. Lost-key rotation: (a) implicit: the old key signs when given, otherwise it is
+     not needed (implemented); (b) the old key's absence must be confirmed with an
+     explicit option, so that a mistyped key path cannot silently give up the
+     seamless transition.
+  2. A pending release whose stored document expired: (a) given up by removing
+     `pending/` and run again (implemented, from answer 13); (b) a way to re-date
+     it, which means collecting every signature again.
+  3. Recovering a repository damaged before this fix (root N+1 committed alone
+     after a plan edit): today no command recovers it (every command first
+     verifies the current metadata, which no longer verifies); (a) leave it
+     (re-create the repository and hand out a new fingerprint; implemented); (b) a
+     recovery command that accepts targets, snapshot and timestamp verified under
+     the previous root when they fail under the newest, and re-signs them with the
+     root and new role keys.
 
 ## D-118 — HTTP repositories in the `spam` commands: transport, mirrors, progress
 
@@ -5581,9 +5784,10 @@ one and mark the old one `Superseded by D-NNN`.
   #10 part 2), stacked on `stage8-9c-repo-publish` (PR #126, D-116) and containing
   `stage8-10a-http-client` (PR #111, D-092) until that is merged. The owner answered
   two questions of this item on 2026-12-07 (decisions 4 and 5, relayed by the
-  project member who forwards the owner's decisions); the open questions at the end
-  await the owner, each implemented with the most conservative behaviour.
-  Validation is recorded in STATUS.md.
+  project member who forwards the owner's decisions) and the open questions A–O
+  later the same day (decisions 7–17, relayed the same way), after the independent
+  review of PR #129. The questions still open are at the end, each implemented with
+  the smallest literal reading. Validation is recorded in STATUS.md.
 - **Problem:** the HTTP/1.1 download library (D-092) and the repository commands
   (D-114, D-116) existed separately; `repo add` refused `http://` URLs and an
   install refused archives at a URL. Stage 8 work item 10 and acceptance criterion 7
@@ -5613,20 +5817,54 @@ one and mark the old one `Superseded by D-NNN`.
      terminal; nothing when output is not a terminal; `--json` unaffected.
   6. (2026-12-07, for the HTTPS integration, not implemented here) `spam repo add
      NAME URL --ca FILE` stores a CA file for that repository.
+  7. **Changing mirrors (A, 2026-12-07):** a command changes the mirrors and keeps
+     the state: `spam repo set-mirrors NAME [--mirror URL …]` (spelling to be
+     confirmed, question 1 below).
+  8. **A stale copy (E):** the next server is tried (table below).
+  9. **The next root (F):** a not-found from the main URL is final; the mirrors are
+     not asked.
+  10. **An overall limit (review question):** one limit per file across all its
+      servers (derivation below).
+  11. **Archives named by a full URL in an HTTP repository's metadata (M):**
+      refused; archives come only from the repository's own servers.
+  12. **Answered "as built" (each pinned by a named test, `as-built:NAME` in
+      `spam-http-repo-servers.py` unless another place is given):** the scope lock
+      is held for the whole command (`lock`); the progress display as built
+      (`progress()` in the host suite); `install --dry-run` downloads the archives
+      to check them (`dry-run-downloads`); a redirect into a loopback or private
+      address is followed like any other (`redirect-to-private`).
+  13. **Kept (B, C, D, G, H, I, J, K, N, O and two review questions):** mirrors of
+      an `http://` repository are `http://` only (`basics()`); duplicate mirrors
+      are refused (`basics()`, unit `mirror_rules`); `spam update` contacts
+      repositories one after another (`sequential-update`); an interrupted
+      download is not kept (`misbehaviour()`: the whole test directory unchanged);
+      redirects are not remembered (`redirects-not-remembered`); proxy variables
+      are ignored (`proxies-ignored`); numeric addresses are accepted
+      (`basics()`, unit `urls`; number-like names such as `2130706433` are DNS
+      names, `spam-http-test`); no progress for metadata
+      (`no-metadata-progress`); a file without a known SHA-256 is never resumed
+      across servers (`splice()`); after a failed archive no further download
+      starts (`stop_after_failure()`).
 - **Choices (agent engineering within the decisions; reference in SPAM.md "HTTP
   repositories"):**
   - **One selection point.** `repo_transport.rs` alone turns a stored URL into a
     transport (`RepoTransport::open`: local directory or `repo_http::HttpRepository`)
     and a targets entry into an archive source (`archive_source`). Why: the HTTPS
-    integration changes these two functions and `repo_config::location`, nothing
-    else in the repository code.
+    integration changes these two functions, `repo_config::location`/`is_http` and
+    the list format's `is_http` tests (`List::parse`/`encode`); this round changed
+    none of their signatures (`archive_source` now refuses every full URL).
   - **URL rules.** The library's URL rules (D-092: DNS name, dotted IPv4 or bracketed
     IPv6, optional port, no user information) plus: no query or fragment (they could
     not be combined with file paths below the URL), no `.`, `..` or empty segments
-    (as for directories). Stored as the library writes it (scheme and host lower
+    (as for directories, in every spelling: `%2e`, `%2E.` are refused too), no
+    %-escape of a letter, digit or `-._~` (RFC 3986 §2.3: equal to the plain
+    character; refused rather than decoded), other escapes in upper case, IPv6 in
+    its RFC 5952 form, no IPv4-mapped IPv6 address (`::ffff:a.b.c.d` in any
+    spelling) and no zone id. Stored as the library writes it (scheme and host lower
     case, port 80 omitted), without a trailing slash except the root path
     (`http://host/`). Why: one stored form per location, so duplicates are found and
-    `repo list` is stable.
+    `repo list` is stable (review of PR #129, item 5). Number-like host names
+    (`0x7f.1`, `2130706433`, `127.000.000.001`) are DNS names, never addresses.
   - **Metadata over HTTP.** The TUF client workflow of D-091 is unchanged; each file
     is one download with a fixed bound before any byte is parsed:
     `metadata/root/N.json` at most 64 KiB and `repository.json` at most 16 KiB (their
@@ -5639,11 +5877,28 @@ one and mark the old one `Superseded by D-NNN`.
     exactly as a wrong file read locally (`binding:ROLE`). Files are fetched one at a
     time, never in parallel: each is read only after the file that lists it.
   - **"Missing".** A file is missing (`NotFound`, which ends the root walk or gives
-    `missing:ROLE`) when any server answered 404 or 410; otherwise the last
-    attempt's failure decides. Why: a reachable server saying a file does not exist
-    is an answer; trust does not depend on it (a server can always withhold files),
-    and requiring every mirror to answer 404 would make one dead mirror fail every
-    update at the probe for the next root version.
+    `missing:ROLE`) when a server asked for it answered 404 or 410 and no server
+    delivered it; otherwise the last attempt's failure decides. Why: a reachable
+    server saying a file does not exist is an answer; trust does not depend on it.
+  - **The next root (decision 9).** An update asks for `metadata/root/N+1.json`
+    from the first server of the pass only (the main URL in the first pass; see
+    "passes" below). A 404 or 410 from it is final: the walk ends at N and no
+    mirror is asked. Any other failure of that server (no connection, a time limit,
+    another status, a malformed or oversized answer, a redirect failure) asks the
+    other servers in order; among them the first copy wins, and when all fail one
+    404/410 among them makes the result "not found" (today's rule for "main URL
+    unreachable, a mirror says not found": question 4). The freeze this allows is
+    bounded by expiry (table under question 4).
+  - **The pinned root at `repo add` (maintainer's finding, review of PR #129).**
+    Bootstrap asks every server in turn for each root version until one copy has
+    the given SHA-256; a different copy, an error or a body above 64 KiB (cut at the
+    bound) moves on to the next server for the same version; when no server has a
+    matching copy, the first copy received is used so bootstrap continues with the
+    next version, and after at most 1,024 versions (D-091's bootstrap bound: 64 MiB
+    of root files at most per server, and the version numbers of a real
+    repository's root rotations are small) the error says that none of root
+    versions 1 to 1,024 has the given SHA-256. Requests: at most 1,024 × the
+    number of servers (9,216 with 8 mirrors); not under the scope lock.
   - **In-memory download files.** Every download goes into an anonymous in-memory
     file (`memfd_create`, added to sloplibc for this) that is in no directory and
     disappears with the process; the bytes are then read once and handed to the same
@@ -5652,46 +5907,120 @@ one and mark the old one `Superseded by D-NNN`.
     a dry run writes nothing; a kill at any moment leaves nothing behind, so there is
     nothing for `spam check` to remove. Archives still become cache entries only at
     commit, after `repository::check_package` (the read-once trust path of D-114).
-    Cost: an archive briefly exists twice in memory while it is read; an install's
-    archives are bounded by 128 MiB together (checked from the signed lengths before
-    any download starts).
+    Cost: an install's archives are bounded by 128 MiB together (checked from the
+    signed lengths before any download starts: no request is made otherwise). Each
+    archive is read into one buffer allocated once at its size; its in-memory file
+    is closed right after, so the peak while reading is all archives once plus the
+    largest one twice: at most 128 MiB + 128 MiB = 256 MiB for an install at the
+    bound (for 5 archives of 25.6 MiB: 128 + 25.6 MiB). Running out of memory aborts
+    the process before anything is committed; that was not tested (in-memory file
+    pages do not count against `ulimit -v`, so the limit cannot isolate it).
   - **Archives.** All archives of one install that are not in the cache and not in a
     local directory are downloaded in one run of the library, at most 5 at a time,
-    each with its signed length and SHA-256; relative locations from the
-    repository's URL and then each mirror, an absolute `http://` location in signed
-    metadata (any repository) from that URL only (mirrors are base URLs of the
-    repository's own files); `https://` locations are `unsupported`. One failure
-    fails the install with nothing installed (downloads already running finish
-    first). Checkpoints `download-started` (an archive's first attempt) and
-    `download-finished` (its end, success or not) join the transaction matrices.
+    each with its signed length and SHA-256, from the repository's URL and then each
+    mirror. A full URL (any scheme) as an archive location is refused (decision 11):
+    in an HTTP repository the update that reads such targets fails (`location`,
+    like any other entry this version refuses: the whole update, the trusted state
+    stays usable only through a later good release); in a local directory the
+    install of that package is `unsupported` and no request is made (review item 7,
+    M). `repo publish` writes only `packages/<SHA-256>.slpkg` (publish.rs), never a
+    full URL. A redirect of an archive's own URL to another host is still followed
+    (decision 12). After the first archive failed on every server, no further
+    download starts (decision 13, the maintainer's finding): the running ones
+    finish, the queued ones fail with no attempt (`FetchError::Io(ECANCELED)`, "not
+    downloaded: another download failed first"), the install reports the archive
+    that failed and installs and caches nothing. The library hook is
+    `download::Options::stop_after_failure`. Checkpoints `download-started` (an
+    archive's first attempt) and `download-finished` (its end, success or not) join
+    the transaction matrices.
+  - **One server's bytes never spoil another's (review item 1).** A file without a
+    known SHA-256 (`repository.json`, root files: `Content::Bounded`) is never
+    continued on another server: the next one is asked for the whole file (the
+    bytes stay in the in-memory file only if no other server is asked). For a file
+    with a signed length and SHA-256, a cut transfer continues on the next server
+    with `Range`; when such a continued attempt ends in a mismatch, that says
+    nothing about the server, so the same server is asked once more for the whole
+    file (a 200 answer to a `Range` request is that server's own file and is not
+    retried). Attempts per file: a pinned file at most 1 + 2 × (servers − 1) = 17
+    with 8 mirrors (2 × servers if a caller passes a partial file; SPAM never
+    does), an unpinned one at most one per server (9); up to 5 redirects within
+    each attempt. This is this record's reading of D-092's "resume across mirrors",
+    which was decided for archives; the owners confirmed it on 2026-12-07.
   - **Errors.** A transfer failure is stored in the repository's `result` as
     `transport:ROLE:CODE` with `CODE` one of `net-resolve`, `net-connect`,
     `net-connection`, `net-timeout`, `net-status-NNN`, `net-protocol`,
     `net-redirect`, `net-https`, `mismatch` (each reads back). Messages add every
-    server tried and why, in words (`10.0.2.2:8000: connection failed (errno 101)`);
-    no internal value is printed with `{:?}`. Archive failures are `fetch` (transfer)
-    or `untrusted` (a wrong length or SHA-256 on every server).
-  - **Time limits.** Fixed per attempt, the library's defaults: 15 s for lookup and
+    server tried and why, in words (`10.0.2.2:8000: connection failed (errno 101)`),
+    only for an error a transfer caused (a transport failure, a missing file, a file
+    above its bound or not matching its listing): the 404 that ends the root walk is
+    never appended to, say, an expired root. No internal value is printed with
+    `{:?}`. Archive failures are `fetch` (transfer) or `untrusted` (the last server
+    gave a wrong length or SHA-256), naming each server with its own reason.
+  - **Time limits.** Per attempt, the library's defaults: 15 s for lookup and
     connect, 30 s without data, 1 h per attempt (`http::Limits::DEFAULT`); no
-    option. Only the test-only `spam-fault` program reads `SPAM_TEST_HTTP_LIMITS`, so
-    the host suite tests slow servers in seconds.
-  - **Mirrors (decision 4).** At most 8 per repository (9 URLs per file within the
-    library's 16), only for an `http://` repository, each an `http://` URL under the
-    same rules, none equal to the URL or another mirror (after normalisation). The
-    URL is tried first, then the mirrors in the order given, for metadata and
-    archives alike: any server may serve any file, because trust comes from
-    signatures. A mirror that serves older, validly signed metadata cannot roll the
-    client back: the workflow refuses an older timestamp (`rollback:timestamp`) and
-    keeps the newer trusted state; one that serves the trusted version again is "no
-    change" (a freeze, bounded by expiry, as for a local directory).
-  - **List format.** `list.json` stays format 1, byte for byte as D-114 wrote it,
-    while every repository is a local directory; a list with an `http://` repository
-    is format 2: every entry also has `mirrors` (in order; empty for a directory) and
-    `"ca": null`, reserved for decision 6 (this version refuses any other value with
-    a message naming the CA file). Why: older versions keep reading lists that use no
-    new feature and refuse the others as an unsupported format; the HTTPS
-    integration adds the CA file without another format change. The 64 KiB bound
-    stays; `repo add` checks that the list still fits before it writes anything.
+    option. **Per file (decision 10):** one deadline over all its servers, attempts
+    and redirects, counted from its first attempt (`download::Options::job_limit_ms`,
+    error `job-timeout`, "the file took longer than its overall limit over all
+    servers"): total + (servers − 1) × (connect + idle) = 3,600 s + 8 × (15 s +
+    30 s) = 3,960 s (66 min) with 8 mirrors. Why this number: the largest accepted
+    file at the slowest speed the per-attempt limits accept takes exactly the
+    per-attempt total, and every other server can fail (unreachable or silent) in at
+    most connect + idle, so a healthy last server is never cut after the others
+    failed that way; a server that drips within the limits for the full hour does
+    use up the others' share, which is the point. With one server no separate
+    deadline is set (its one attempt has the same bound). No option (question 3).
+    Only the test-only `spam-fault` program reads `SPAM_TEST_HTTP_LIMITS` and
+    `SPAM_TEST_CONCURRENCY`, so the host suite tests slow servers in seconds and
+    the scheduling at 1, 2 and 5 downloads.
+  - **Mirrors (decisions 4 and 7).** At most 8 per repository (9 URLs per file
+    within the library's 16), only for an `http://` repository, each an `http://`
+    URL under the same rules, none equal to the URL or another mirror (after
+    normalisation). The URL is tried first, then the mirrors in the order given, for
+    metadata and archives alike: any server may serve any file, because trust comes
+    from signatures. `spam repo set-mirrors NAME [--mirror URL …]` replaces the
+    stored mirrors (none: clears them) with the same checks, under the scope lock,
+    through the same crash-safe list commit as `repo add`/`remove` (checkpoints
+    `locked`, `repo-list-written`, `before-commit`, `committed`, `commit-synced`),
+    and changes nothing else: URL, root fingerprint, trusted state and version
+    floors stay, so a replayed older release is still refused. The main URL cannot
+    be changed (question 2).
+  - **Passes over the servers (decision 8).** An update is a sequence of passes;
+    pass k fetches every file from servers k, k + 1, … only. When the copy one
+    server delivered fails a check that another server's copy could pass, a new
+    pass starts after that server, from the state the failed pass left (only fully
+    verified metadata is ever kept, so each pass is a complete, safe update by
+    itself; nothing weaker is accepted). At most one pass per server. The failure
+    message names each server whose copy failed, with its reason.
+
+    | The failure (stored result) | What happens |
+    |---|---|
+    | `rollback:ROLE` (older than trusted), `expired:ROLE`, `signature:ROLE`, `version:ROLE`, `repository:ROLE` (another repository's file), `malformed:ROLE` (including a file above its bound), `root-rotation` (a new root that does not chain) | next server (a new pass) |
+    | `transport:ROLE:…`, `missing:ROLE`, `binding:ROLE` (snapshot or targets of the wrong length or SHA-256) | ends the update: the download library already asked every remaining server for that file |
+    | `clock`, `state` (local), `location` (a full archive URL: every server serves the same signed targets), the bootstrap bounds | ends the update |
+
+    How this fits the splice fix: every pass fetches whole files, and a file without
+    a known SHA-256 never continues on another server; snapshot and targets are
+    taken only with the length and SHA-256 that the verified timestamp lists, so
+    files of one release can come from several servers only when their bytes are
+    exactly the signed ones. After a key rotation a stale mirror's timestamp fails
+    as `signature:timestamp` (signed by the rotated-away key) and the recovery
+    reset leaves no usable timestamp; the next pass from the next server then
+    restores a usable state (reviewer's P2d, now `ok`).
+  - **List format.** `list.json` stays in the format the local-only code writes
+    (format 2 since #124's round: `retained` states of removed repositories) while
+    every repository is a local directory; a list with an `http://` repository is
+    **format 3**: format 2, and every entry also has `mirrors` (in order; empty for a
+    directory) and `"ca": null`, reserved for decision 6 (this version refuses any
+    other value with a message naming the CA file). A format 3 list without an HTTP
+    repository is refused (not its stored form). Why: versions without HTTP keep
+    reading lists that use no HTTP feature and refuse the others as an unsupported
+    format; the HTTPS integration adds the CA file without another format change.
+    Before #124's round was merged (2026-12-07) this branch called the HTTP form
+    "format 2"; both branches had used that number, and this record's reading is to
+    keep #124's format 2 and number the HTTP form 3 (question 10). `repo
+    set-mirrors` and `repo add` carry `retained` through unchanged. The 64 KiB bound
+    stays; `repo add` checks that the list it will commit still fits before it
+    writes anything.
   - **Progress (decision 5).** Drawn on standard error, only when it is a terminal
     (`isatty`) and `--json` is not given; command output on standard output is the
     same byte for byte either way. Slopinux programs move the cursor only within one
@@ -5710,40 +6039,68 @@ one and mark the old one `Superseded by D-NNN`.
     file per archive of the install (at most the resolver's 512 candidates), the
     library's 32 KiB receive buffer and 64 KiB resolver buffer; downloaded bytes at
     most the 128 MiB install bound (metadata: one file at a time, at most 8 MiB).
+  - **Descriptors and memory, once more:** each job has its own in-memory file
+    (`memfd_create` makes a new inode each time), so the library's shared-sink
+    refusal (PR #111: two jobs on one device and inode refuse the run) can never be
+    reached from SPAM.
   - **Not supported:** HTTPS (#13), proxies (environment variables are ignored),
     content codings, resuming across runs, authentication.
+- **Worst cases with these limits** (8 mirrors, 9 servers; recorded for the owner,
+  review of PR #129, item 8): one file at most 66 min; an update at most one pass
+  per server, each reading at least the next root, the timestamp, snapshot and
+  targets: Σ over passes of 4 × (3,600 s + (8 − k) × 45 s) ≈ 38 h for one
+  repository (36 h before, with no per-file limit but no passes), so `spam update`
+  of 16 repositories ≈ 25 days; an install of up to 512 archives, 5 at a time,
+  ≈ 4.7 days (39 days before); the `repo add` root probe at most 9,216 requests
+  (above), not under the lock. All but `repo add` hold the scope lock throughout
+  (decision 12); others fail at once with `busy`; `repo list`, `search` and `info`
+  of uninstalled packages are unaffected. A silent last mirror no longer delays
+  every update (the main URL's 404 for the next root is final).
+- **The 404 rule's bound (question 4's background).** The root walk stops at N on a
+  not-found. A hostile mirror gains nothing while the main URL answers; with the
+  main URL unreachable (which an attacker on a plain-HTTP path can arrange), a
+  mirror's 404 holds the client at root N. It then accepts only metadata signed by
+  root N's keys, for as long as expiry allows: with no rotated-away key, until the
+  trusted timestamp expires; with the old timestamp key, until snapshot and targets
+  expire; with the old timestamp and snapshot keys, until targets expire; with all
+  old online keys, until root N expires, and meanwhile packages signed by them can
+  be installed. That is TUF's inherent bound and the same as for a hostile local
+  directory. Tested: freeze (503 + 404: `ok`, versions unchanged), control (503 +
+  503: `transport:root:net-status-503`), expiry ends it (`expired:timestamp`).
 - **Open questions awaiting the owner** (the first option of each is implemented):
-  - A. Changing mirrors: (a) only at `repo add`; to change them, remove and add the
-    repository again, which forgets its rollback protection; (b) a `spam repo
-    mirrors NAME [URL …]` command that replaces them, keeping the trusted state.
-  - B. Kinds of mirror: (a) only `http://` mirrors of an `http://` repository; (b)
-    also local directories, and mirrors of a local repository.
-  - C. `https://` mirrors before HTTPS exists: (a) refused at `repo add`; (b) stored
-    and skipped until HTTPS exists.
-  - D. A mirror given twice or equal to the URL: (a) refused; (b) silently dropped.
-  - E. A stale mirror before a fresh one: (a) the first server that answers gives
-    the timestamp; when the URL is down and the first mirror is stale, the update
-    fails as a rollback although a later mirror is fresh; (b) after a rollback or
-    expired timestamp from one server, try the next server for `repository.json`.
-  - F. "Missing" with several servers: (a) one 404 or 410 from any server; (b) only
-    when every server answers so.
-  - G. `repo update` of several repositories: (a) one after another; (b) in parallel.
-  - H. An interrupted archive download: (a) not kept across runs (in-memory files;
-    the next run starts again, resuming only within a run, across mirrors); (b) kept
-    as a partial file in the cache and resumed by the next run.
-  - I. Redirects of the repository URL: (a) never remembered; (b) a permanent
-    redirect (301/308) updates the stored URL.
-  - J. Proxy environment variables (`http_proxy`, …): (a) ignored; (b) honoured.
-  - K. IP literals and IPv6 in repository URLs: (a) accepted as the D-092 library
-    accepts them (a redirect may lead to any address anyway, D-092); (b) refused.
-  - L. Time limits: (a) fixed defaults; (b) per-scope settings or options.
-  - M. Archives at an absolute `http://` URL in signed metadata: (a) downloaded from
-    that URL only, also for local repositories; (b) refused in local repositories;
-    (c) also tried below each mirror.
-  - N. Progress for metadata files during `repo add`/`update`: (a) none (small
-    files); (b) the same lines as for archives.
-  - O. After one archive failed: (a) the other running downloads finish, then the
-    install fails; (b) they are stopped at once.
+  1. The command's spelling: (a) `spam repo set-mirrors NAME [--mirror URL …]`,
+     like `--mirror` at `repo add`; (b) `spam repo mirrors NAME [URL …]`; (c)
+     `spam repo edit NAME --mirror …`.
+  2. Changing the main URL too: (a) no (remove and add); (b) a command that changes
+     it and keeps the state, like the mirrors.
+  3. The per-file limit: (a) 3,960 s with 8 mirrors by the formula above, no
+     option; (b) an option or scope setting.
+  4. The main URL unreachable (or failing otherwise) and a mirror answering 404 for
+     the next root: (a) "not found", the walk ends (today's rule); (b) the update
+     fails unless a server delivers the file, so only the main URL's 404 can end
+     the walk.
+  5. A full archive URL in an HTTP repository's targets: (a) the whole update fails
+     (`location`), as for other entries this version refuses; (b) only that
+     package is unavailable.
+  6. Later passes: (a) the first server of the pass is asked for the next root and
+     its 404 is final there; (b) only the main URL's 404 is ever final, so in
+     later passes every server is asked.
+  7. An authentic copy equal to the trusted release (not older) while a later
+     server may have a newer one: (a) "no change", no further server is asked
+     (bounded by expiry); (b) ask the remaining servers for a newer timestamp.
+  8. Time limits per attempt (L, not covered by the answers): (a) fixed defaults;
+     (b) per-scope settings or options.
+  9. Progress (the owners accepted what was built): moving the cursor up between
+     lines would need a terminal model Slopinux does not have yet (cursor-up,
+     redraw of N lines, width changes); (a) as built; (b) one updating line per
+     download once the shell's terminal handling can do it.
+  10. The list format number of a list with an HTTP repository: (a) 3, on top of
+      #124's format 2 (implemented); (b) one format 2 that always has `retained`,
+      `mirrors` and `ca`, so local-only lists also carry the HTTP fields.
+  11. Mirrors of a removed repository added again with the same name and root
+      fingerprint (#124 resumes its trusted state): (a) the mirrors given to the new
+      `repo add` (none if none; implemented); (b) the retained mirrors unless new
+      ones are given.
 - **Evidence:** STATUS.md (Stage 8 #10 part 2) and TESTING.md list the suites, their
   numbers and the mutants.
 

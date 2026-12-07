@@ -8,7 +8,10 @@
 //! fails for a reason that is the mirror's (network, HTTP status, malformed
 //! response, time limit, size bound), the next mirror is tried in order (owner
 //! decision). A local failure (the sink, `socket`, `poll`, invalid arguments) ends
-//! the job at once. Progress is reported through [`Event`]s; drawing it is the
+//! the job at once. A cut transfer of a file with a known SHA-256 continues on the
+//! next mirror with `Range`; one without a known SHA-256 starts there from zero, and
+//! a mirror whose continued attempt ends in a mismatch is retried once from zero
+//! (D-118). Progress is reported through [`Event`]s; drawing it is the
 //! caller's job.
 //!
 //! Name resolution (`slop_resolve`) blocks the loop while it runs, bounded by the
@@ -30,7 +33,7 @@ use sloplibc::net::{self as c, Pollfd};
 
 use sloptls::TrustAnchors;
 
-use crate::http::{Error, Limits, Transfer};
+use crate::http::{Error, Fetch, Limits, Transfer};
 use crate::net::{self, Resolver};
 use crate::url::Url;
 
@@ -57,7 +60,9 @@ pub enum Content {
     Known { size: u64, sha256: [u8; 32] },
     /// A file whose size and digest nobody can know beforehand (for example
     /// repository timestamp metadata, which a size bound protects): at most
-    /// `max_size` bytes, and the caller verifies the content itself.
+    /// `max_size` bytes, and the caller verifies the content itself. Since nothing
+    /// could detect a splice, such a file is never continued on another mirror:
+    /// each mirror is asked for the whole file (D-118).
     Bounded { max_size: u64 },
 }
 
@@ -84,7 +89,7 @@ pub struct Job {
     /// [`MAX_MIRRORS`]). [`Url::child`] builds them from mirror base URLs.
     pub urls: Vec<Url>,
     /// An open, writable regular file that receives the bytes (readable too for
-    /// [`Content::Known`]). The caller owns it.
+    /// [`Content::Known`]). The caller owns it. No two jobs may use the same file.
     pub sink: i32,
     /// The expected file; its size (1 to `i64::MAX`) bounds the sink.
     pub content: Content,
@@ -109,6 +114,13 @@ pub struct Options {
     /// file the user names; no CA certificates are shipped, D-094). Shared by every
     /// connection. `None`: `https://` is refused.
     pub anchors: Option<Rc<TrustAnchors>>,
+    /// After the first failed job start no further job (D-118, review of PR #129):
+    /// the running ones finish, the queued ones fail with no attempt.
+    pub stop_after_failure: bool,
+    /// One deadline per job across all its mirrors, attempts and redirects, in
+    /// milliseconds from its first attempt (owners' answer, D-118); the
+    /// per-attempt limits still apply. `None`: no such deadline.
+    pub job_limit_ms: Option<u64>,
 }
 
 /// What [`run`] reports while it works. `job` is an index into the jobs.
@@ -160,8 +172,16 @@ struct Active {
     transfer: Transfer,
     attempts: Vec<(usize, Error)>,
     revents: i16,
+    /// This attempt is the one retry from zero of a mirror whose resumed attempt
+    /// ended in a mismatch.
+    retried: bool,
 }
 
+/// Checks every argument before any sink is touched. Each sink must be a regular
+/// file (a pipe, device or socket is refused: it cannot be truncated, resumed or
+/// verified), and no two jobs may write the same file: the same descriptor, or
+/// distinct descriptors on the same device and inode (opened twice, a hard link, a
+/// `dup`) would let one job truncate or overwrite another's output.
 fn validate(jobs: &[Job], options: &Options) -> Result<(), Error> {
     options.limits.validate()?;
     if !(1..=MAX_CONCURRENCY).contains(&options.concurrency) {
@@ -170,6 +190,7 @@ fn validate(jobs: &[Job], options: &Options) -> Result<(), Error> {
     if jobs.len() > MAX_JOBS {
         return Err(Error::Invalid("too many downloads"));
     }
+    let mut files: Vec<(u64, u64)> = Vec::with_capacity(jobs.len());
     for (i, job) in jobs.iter().enumerate() {
         if job.urls.is_empty() || job.urls.len() > MAX_MIRRORS {
             return Err(Error::Invalid("mirror count out of range"));
@@ -200,6 +221,10 @@ fn validate(jobs: &[Job], options: &Options) -> Result<(), Error> {
         if st.st_mode & ffi::S_IFMT != ffi::S_IFREG {
             return Err(Error::Invalid("sink is not a regular file"));
         }
+        if files.contains(&(st.st_dev, st.st_ino)) {
+            return Err(Error::Invalid("two downloads write the same file"));
+        }
+        files.push((st.st_dev, st.st_ino));
         if job.content.sha256().is_some() {
             // SAFETY: F_GETFL takes no further argument.
             let flags = unsafe { ffi::fcntl(job.sink, ffi::F_GETFL) };
@@ -240,6 +265,19 @@ fn prepare_sink(job: &Job) -> Result<u64, Error> {
     Ok(keep)
 }
 
+/// Truncates a sink to nothing and positions it at the start.
+fn empty_sink(sink: i32) -> Result<(), Error> {
+    // SAFETY: plain integer arguments.
+    if unsafe { c::ftruncate(sink, 0) } != 0 {
+        return Err(Error::Sink(ffi::errno()));
+    }
+    // SAFETY: plain integer arguments.
+    if unsafe { c::lseek(sink, 0, c::SEEK_SET) } < 0 {
+        return Err(Error::Sink(ffi::errno()));
+    }
+    Ok(())
+}
+
 struct Runner<'a, 'o> {
     jobs: &'a [Job],
     limits: Limits,
@@ -247,30 +285,65 @@ struct Runner<'a, 'o> {
     resolver: Resolver,
     results: Vec<Option<Outcome>>,
     observer: &'o mut dyn FnMut(Event<'_>),
+    /// A job has failed (acted on only with `Options::stop_after_failure`).
+    failed: bool,
+    /// `Options::job_limit_ms`, and each job's deadline once it has started.
+    job_limit_ms: Option<u64>,
+    job_deadlines: Vec<Option<u64>>,
 }
 
 impl Runner<'_, '_> {
     /// Starts an attempt on `mirror` or later mirrors of `job`, from a sink holding
     /// `written` bytes. Records the job's result if no attempt could start.
-    fn start(&mut self, job: usize, mut mirror: usize, written: u64, mut attempts: Vec<(usize, Error)>) -> Option<Active> {
+    /// `retried`: the first attempt is the retry from zero of `mirror` (D-118).
+    /// `owner`: the mirror whose bytes the sink holds (the first one for bytes the
+    /// caller kept from an earlier run).
+    fn start(
+        &mut self,
+        job: usize,
+        mut mirror: usize,
+        mut written: u64,
+        mut attempts: Vec<(usize, Error)>,
+        mut retried: bool,
+        owner: usize,
+    ) -> Option<Active> {
         let spec = &self.jobs[job];
+        if self.job_deadlines[job].is_none() {
+            if let (Some(limit), Ok(now)) = (self.job_limit_ms, net::now_ms()) {
+                self.job_deadlines[job] = Some(now.saturating_add(limit));
+            }
+        }
         while let Some(url) = spec.urls.get(mirror) {
+            if self.job_deadlines[job].is_some_and(|d| net::now_ms().is_ok_and(|now| now >= d)) {
+                attempts.push((mirror, Error::JobTimeout));
+                break;
+            }
+            // A file nobody can check is never continued on another server: that
+            // server is asked for the whole file (D-118). The bytes stay in the sink
+            // until another server is really asked, so a job that ends here keeps
+            // them as before.
+            if written > 0 && mirror != owner && spec.content.sha256().is_none() {
+                if let Err(e) = empty_sink(spec.sink) {
+                    attempts.push((mirror, e));
+                    break;
+                }
+                written = 0;
+                (self.observer)(Event::Progress { job, done: 0, total: None });
+            }
             (self.observer)(Event::Attempt { job, mirror, url });
             let started = net::now_ms().map_err(Error::Local).and_then(|now| {
-                Transfer::start(
-                    url.clone(),
-                    spec.sink,
+                let fetch = Fetch {
+                    url: url.clone(),
+                    sink: spec.sink,
                     written,
-                    spec.content.max_size(),
-                    spec.content.sha256(),
-                    self.limits,
-                    self.anchors.clone(),
-                    &mut self.resolver,
-                    now,
-                )
+                    max_size: spec.content.max_size(),
+                    expect: spec.content.sha256(),
+                    anchors: self.anchors.clone(),
+                };
+                Transfer::start(fetch, self.limits, &mut self.resolver, now)
             });
             match started {
-                Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, revents: 0 }),
+                Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, revents: 0, retried }),
                 Err(error) => {
                     (self.observer)(Event::MirrorFailed { job, mirror, error: &error });
                     let last = error.is_final();
@@ -279,6 +352,7 @@ impl Runner<'_, '_> {
                         break;
                     }
                     mirror += 1;
+                    retried = false;
                 }
             }
         }
@@ -286,34 +360,54 @@ impl Runner<'_, '_> {
         None
     }
 
+    /// The earlier of an attempt's own deadline and its job's.
+    fn deadline(&self, a: &Active) -> u64 {
+        self.job_deadlines[a.job].map_or(a.transfer.deadline(), |d| d.min(a.transfer.deadline()))
+    }
+
     fn finish(&mut self, job: usize, outcome: Outcome) {
+        self.failed |= outcome.is_err();
         self.results[job] = Some(outcome);
         (self.observer)(Event::Finished { job });
     }
 
     /// Handles a failed attempt: the next mirror, or the end of the job.
+    ///
+    /// Two rules keep one server's bytes from spoiling another's (D-118, review of
+    /// PR #129): a file without a known SHA-256 (`Content::Bounded`) is never
+    /// continued on another server, the next one is asked for the whole file (see
+    /// [`Runner::start`]); and when an attempt whose sink held bytes it did not
+    /// fetch itself ends in a mismatch, that says nothing about this server, so it
+    /// is asked once more for the whole file before the next one. A retry starts
+    /// from zero, so it is never retried again: a job makes at most `2 x mirrors`
+    /// attempts.
     fn failed(&mut self, mut active: Active, error: Error) -> Option<Active> {
         (self.observer)(Event::MirrorFailed { job: active.job, mirror: active.mirror, error: &error });
+        let job = active.job;
+        let retry = error == Error::Mismatch && active.transfer.continued() && !active.retried;
         let kept = active.transfer.fail(&error);
         if let Ok(done) = kept {
-            (self.observer)(Event::Progress { job: active.job, done, total: None });
+            (self.observer)(Event::Progress { job, done, total: None });
         }
         let last = error.is_final();
         active.attempts.push((active.mirror, error));
         match kept {
             Err(sink_error) => {
                 active.attempts.push((active.mirror, sink_error));
-                self.finish(active.job, Err(Failure { attempts: active.attempts }));
+                self.finish(job, Err(Failure { attempts: active.attempts }));
                 None
             }
             Ok(_) if last => {
-                self.finish(active.job, Err(Failure { attempts: active.attempts }));
+                self.finish(job, Err(Failure { attempts: active.attempts }));
                 None
             }
             Ok(written) => {
-                let job = active.job;
                 drop(active.transfer);
-                self.start(job, active.mirror + 1, written, active.attempts)
+                if retry {
+                    self.start(job, active.mirror, written, active.attempts, true, active.mirror)
+                } else {
+                    self.start(job, active.mirror + 1, written, active.attempts, false, active.mirror)
+                }
             }
         }
     }
@@ -357,17 +451,23 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
         resolver: Resolver::new(options.hosts.clone(), options.resolv.clone(), options.dns_port),
         results: (0..jobs.len()).map(|_| None).collect(),
         observer,
+        failed: false,
+        job_limit_ms: options.job_limit_ms,
+        job_deadlines: vec![None; jobs.len()],
     };
     let mut buffer = vec![0u8; RECV_BUFFER];
     let mut active: Vec<Active> = Vec::new();
     let mut next_job = 0;
     loop {
-        while active.len() < options.concurrency && next_job < jobs.len() {
+        while !(options.stop_after_failure && runner.failed)
+            && active.len() < options.concurrency
+            && next_job < jobs.len()
+        {
             let job = next_job;
             next_job += 1;
             match prepare_sink(&jobs[job]) {
                 Ok(written) => {
-                    if let Some(a) = runner.start(job, 0, written, Vec::new()) {
+                    if let Some(a) = runner.start(job, 0, written, Vec::new(), false, 0) {
                         active.push(a);
                     }
                 }
@@ -381,7 +481,7 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
         let mut fds: Vec<Pollfd> = Vec::with_capacity(active.len());
         let mut wait = MAX_POLL_MS;
         for a in &active {
-            wait = wait.min(a.transfer.deadline().saturating_sub(now));
+            wait = wait.min(runner.deadline(a).saturating_sub(now));
             let (fd, events) = a.transfer.interest().unwrap_or((-1, 0));
             fds.push(Pollfd { fd, events, revents: 0 });
         }
@@ -408,6 +508,8 @@ pub fn run(jobs: &[Job], options: &Options, observer: &mut dyn FnMut(Event<'_>))
                 let revents = a.revents;
                 a.revents = 0;
                 a.transfer.on_ready(revents, now, &mut buffer, &mut runner.resolver)
+            } else if runner.job_deadlines[a.job].is_some_and(|d| now >= d) {
+                Err(Error::JobTimeout)
             } else if now >= a.transfer.deadline() {
                 a.transfer.on_timer(now)
             } else {

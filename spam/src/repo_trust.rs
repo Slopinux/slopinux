@@ -15,12 +15,16 @@
 //!    snapshot and targets files and versions are forgotten. Adding keys resets nothing.
 //! 3. Timestamp: signed by the root's timestamp threshold, not older than the trusted
 //!    timestamp, not expired. A version equal to the trusted one means no change: the
-//!    new file is discarded and the trusted timestamp is used. Otherwise it must list
-//!    a snapshot not older than the trusted one.
+//!    new file is discarded and the trusted timestamp is used. Otherwise the snapshot
+//!    it names must not go backward (`forward`): not below the snapshot the trusted
+//!    timestamp names, the trusted snapshot or the snapshot floor, and at an equal
+//!    version the very same file.
 //! 4. Snapshot: if the trusted snapshot is exactly the file the timestamp lists, it is
 //!    used; otherwise the listed file is fetched and must have exactly the listed
 //!    length and SHA-256, be signed, be exactly the listed version, not be older than
-//!    trusted and list targets not older than trusted. It must not be expired.
+//!    trusted, and name targets that do not go backward from the targets the trusted
+//!    snapshot names, the trusted targets or the targets floor (`forward`). It must
+//!    not be expired.
 //!    5. Targets likewise against the snapshot's listing.
 //!
 //! Every newly accepted document's `issued` time must be at most `now + CLOCK_SKEW`.
@@ -534,9 +538,9 @@ fn update_into<T: Transport + ?Sized>(kept: &mut TrustedState, transport: &mut T
         // An equal version is no change: the trusted file stays (TUF 5.4.3).
         Some(trusted) if equal => fresh(now, &trusted.doc.header, Role::Timestamp)?,
         _ => {
-            if new.doc.snapshot.version < kept.snapshot.version {
-                return Err(Error::Rollback(Role::Snapshot));
-            }
+            let parent = kept.timestamp_file.as_ref().map(|t| &t.doc.snapshot);
+            let child = kept.snapshot_file.as_ref().map(|f| &f.reference);
+            forward(&new.doc.snapshot, parent, child, kept.snapshot, Role::Snapshot)?;
             clock(now, new.doc.header.issued)?;
             fresh(now, &new.doc.header, Role::Timestamp)?;
             kept.timestamp = raise(kept.timestamp, &new.doc.header);
@@ -553,9 +557,9 @@ fn update_into<T: Transport + ?Sized>(kept: &mut TrustedState, transport: &mut T
             if new.doc.header.version < kept.snapshot.version {
                 return Err(Error::Rollback(Role::Snapshot));
             }
-            if new.doc.targets.version < kept.targets.version {
-                return Err(Error::Rollback(Role::Targets));
-            }
+            let parent = kept.snapshot_file.as_ref().map(|s| &s.doc.targets);
+            let child = kept.targets_file.as_ref().map(|f| &f.reference);
+            forward(&new.doc.targets, parent, child, kept.targets, Role::Targets)?;
             clock(now, new.doc.header.issued)?;
             fresh(now, &new.doc.header, Role::Snapshot)?;
             kept.snapshot = raise(kept.snapshot, &new.doc.header);
@@ -577,6 +581,21 @@ fn update_into<T: Transport + ?Sized>(kept: &mut TrustedState, transport: &mut T
             kept.targets = raise(kept.targets, &new.doc.header);
             kept.targets_file = Some(new);
         }
+    }
+    Ok(())
+}
+
+/// TUF 5.4.3.2 and 5.5.5: the child reference a new parent names (`new`) must not go
+/// backward from the reference the trusted parent names (`parent`, used even if that
+/// parent has expired or its child never arrived), from the trusted child itself
+/// (`child`) or from the child's version floor (`floor`, which survives a child file
+/// dropped after a root change). Backward is a lower version, or the same version
+/// naming another file (length or SHA-256 differs): one version of a role is one file.
+/// `Rollback(role)` of the child's role otherwise.
+fn forward(new: &MetaRef, parent: Option<&MetaRef>, child: Option<&MetaRef>, floor: Floor, role: Role) -> Result<(), Error> {
+    let backward = |old: &MetaRef| new.version < old.version || (new.version == old.version && new != old);
+    if new.version < floor.version || parent.is_some_and(backward) || child.is_some_and(backward) {
+        return Err(Error::Rollback(role));
     }
     Ok(())
 }

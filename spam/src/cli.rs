@@ -27,7 +27,7 @@ Profiles: profile list, profile create NAME, profile remove NAME [--yes].
 Repositories (per scope, in the order added; the first that has a name wins):
           repo add NAME DIRECTORY|http://URL --root-sha256 HEX [--mirror http://URL ...],
           repo add NAME https://URL --root-sha256 HEX --ca FILE [--mirror https://URL ...],
-          repo list, repo remove NAME,
+          repo list, repo remove NAME, repo set-mirrors NAME [--mirror URL ...],
           repo update [NAME] (also: update [NAME]), search TEXT; info NAME shows a
           repository's entry for a package that is not installed. install NAME
           (without --with) takes NAME and its dependencies from the repositories.
@@ -206,11 +206,11 @@ fn parse<'a>(mut args: impl Iterator<Item = &'a [u8]>) -> core::result::Result<O
         "search" => Some(true),
         "repo" => match o.sub.as_deref() {
             Some("list") => Some(false),
-            Some("add" | "remove") => Some(true),
+            Some("add" | "remove" | "set-mirrors") => Some(true),
             Some("update") => None,
             _ => {
                 return Err(
-                    "repo needs list, add NAME URL --root-sha256 HEX, remove NAME or update [NAME]"
+                    "repo needs list, add NAME URL --root-sha256 HEX, remove NAME, set-mirrors NAME [--mirror URL ...] or update [NAME]"
                         .to_string(),
                 )
             }
@@ -275,8 +275,31 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
     if o.root_sha256.is_some() && !add {
         return Err("--root-sha256 is only valid for repo add".to_string());
     }
-    if !o.mirrors.is_empty() && !add {
-        return Err("--mirror is only valid for repo add".to_string());
+    let set_mirrors = o.command == "repo" && o.sub.as_deref() == Some("set-mirrors");
+    if !o.mirrors.is_empty() && !add && !set_mirrors {
+        return Err("--mirror is only valid for repo add and repo set-mirrors".to_string());
+    }
+    if set_mirrors {
+        // The repository URL is known only from the list: here each mirror's own
+        // rules and duplicates among them; the rest when the command runs.
+        let mut seen: Vec<String> = Vec::new();
+        for m in &o.mirrors {
+            let m = repo_config::mirror(m, repo_config::is_https(m)).map_err(|r| match r {
+                repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => m.to_string(),
+            })?;
+            if seen.contains(&m) {
+                return Err("a mirror is given twice".to_string());
+            }
+            seen.push(m);
+        }
+        if seen.len() > repo_config::MAX_MIRRORS {
+            return Err("at most 8 mirrors per repository".to_string());
+        }
+        // D-120: one scheme per repository (checked against its URL when the
+        // command runs).
+        if seen.iter().any(|m| repo_config::is_https(m)) && seen.iter().any(|m| repo_config::is_http(m)) {
+            return Err("mirrors may not mix http:// and https://".to_string());
+        }
     }
     if o.ca.is_some() && !add {
         return Err("--ca is only valid for repo add (to change a repository's CA file, remove the repository and add it again)".to_string());
@@ -412,7 +435,7 @@ fn read_ca(path: &str) -> Result<repo_cli::CaFile> {
         })
     })?;
     let anchors = sloptls::TrustAnchors::from_pem(&bytes).map_err(|e| refused(repos::ca_error(&e)))?;
-    Ok(repo_cli::CaFile { bytes, anchors: alloc::rc::Rc::new(anchors) })
+    Ok(repo_cli::CaFile { bytes, anchors: alloc::rc::Rc::new(anchors), skipped: Vec::new() })
 }
 fn trusted_key(path: &str) -> Result<[u8; 32]> {
     let raw = fs::read_external(path, 128, true)?;
@@ -567,6 +590,7 @@ fn repositories(o: &Options, target: &Target, hook: Hook) -> Result<()> {
             (repo_cli::add(target, argument.unwrap_or(""), &url, &mirrors, ca.as_ref(), &digest, hook)?, None)
         }
         ("repo", Some("remove")) => (repo_cli::remove(target, argument.unwrap_or(""), hook)?, None),
+        ("repo", Some("set-mirrors")) => (repo_cli::set_mirrors(target, argument.unwrap_or(""), &o.mirrors, hook)?, None),
         _ => repo_cli::update(target, argument, hook)?,
     };
     output(o, answer.0, &answer.1)?;

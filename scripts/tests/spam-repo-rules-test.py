@@ -179,19 +179,39 @@ def cache_rules(s):
     in place (item 3)."""
     lib = s.archive("libgreet", "1.0.0", path="lib/greet", description="Greeting library")
     d = repo(s, "cache", [(lib, "p/libgreet.slpkg")])
+    good = lib.read_bytes()
     st = s.state("cache-rules")
     add(s, st, "cache", *d)
     s.value(st, "install", "libgreet")
     (cached,) = list((st / "cache").iterdir())
-    good = cached.read_bytes()
+    assert cached.read_bytes() == good
     s.value(st, "remove", "libgreet")
     other = s.archive("libgreet", "1.0.0", path="lib/other", description="Greeting library")
     assert other.read_bytes() != good
+    # Owners' answer (2026-12-07): a cached archive that fails its check is
+    # deleted and fetched again; the fetched copy is verified as always. A dry
+    # run changes nothing (it reads the repository's copy instead).
+    for label, content in [("another archive", other.read_bytes()), ("a longer file", good + b"x"),
+                           ("a shorter file", good[:-1])]:
+        cached.write_bytes(content)
+        dry = s.value(st, "install", "libgreet", "--dry-run")
+        assert dry["dry_run"] and cached.read_bytes() == content, label
+        s.value(st, "install", "libgreet")
+        assert cached.read_bytes() == good, label
+        assert s.names(st) == {("libgreet", "1.0.0")}, label
+        s.value(st, "remove", "libgreet")
+    # The repository's copy fails too: the ordinary verification failure, once.
+    served = d[0] / "p/libgreet.slpkg"
     cached.write_bytes(other.read_bytes())
+    served.write_bytes(other.read_bytes())
     before = s.snapshot(st / "profiles")
     error = s.error(st, "install", "libgreet")
-    assert error["code"] == "untrusted" and "SHA-256 differs" in error["message"], error
-    assert s.snapshot(st / "profiles") == before and cached.read_bytes() == other.read_bytes()
+    assert error["code"] == "untrusted" and "nothing was installed" in error["message"], error
+    assert s.snapshot(st / "profiles") == before and not cached.exists()
+    served.write_bytes(good)
+    s.value(st, "install", "libgreet")
+    assert cached.read_bytes() == good
+    s.value(st, "remove", "libgreet")
     outside = s.base / "cache-outside.slpkg"
     outside.write_bytes(good)
     variants = [("a symbolic link", lambda: cached.symlink_to(outside)),
@@ -224,13 +244,15 @@ def damaged_states(s):
     base = s.state("damaged-base")
     add(s, base, "dmg", *first)
     add(s, base, "okr", *second)
+    # The repository's own older state, kept aside: a successful update deletes
+    # it (owners' answer of 2026-12-07).
+    listed = json.loads((base / "repositories/list.json").read_text())["repositories"]
+    older = (base / "repositories" / f"{listed[0]['state']}.json").read_bytes()
     s.publish(first[0], "dmg", packages=[(lib, "p/libgreet.slpkg")], version=2)
     s.value(base, "update", "dmg")
     listed = json.loads((base / "repositories/list.json").read_text())["repositories"]
     named = base / "repositories" / f"{listed[0]['state']}.json"
-    current = {f"{e['state']}.json" for e in listed}
-    older = [p for p in (base / "repositories").iterdir() if p.name.startswith("s-") and p.name not in current]
-    assert s.value(base, "repo", "list")[0]["versions"]["targets"] == 2 and older, older
+    assert s.value(base, "repo", "list")[0]["versions"]["targets"] == 2 and named.read_bytes() != older
     copy = s.base / "damaged-copy"
 
     def variant(label, damage):
@@ -255,7 +277,9 @@ def damaged_states(s):
         assert error["code"] == "repository" and "dmg" in error["message"], (label, error)
         assert s.value(st, "repo", "list")[1]["last_update"] == "ok"
         removed = s.value(st, "repo", "remove", "dmg")
-        assert removed["changed"]
+        # A damaged state protects nothing and is not retained.
+        assert removed["changed"] and removed["retained"] is False, removed
+        assert json.loads((st / "repositories/list.json").read_text())["retained"] == []
         if state_file.is_symlink():
             # No longer named, a foreign entry under a state's name is reported.
             error = s.error(st, "check")
@@ -268,7 +292,7 @@ def damaged_states(s):
     variant("symlink", lambda f, st: (f.unlink(), f.symlink_to(copy)))
     # An older retained state of the same repository copied over the named file:
     # the list records each state's SHA-256, so this is detected (suspicion a).
-    variant("replaced", lambda f, st: f.write_bytes(older[0].read_bytes()))
+    variant("replaced", lambda f, st: f.write_bytes(older))
     variant("garbage", lambda f, st: f.write_bytes(b"{}"))
     # Leftovers that are not plain files are never removed by check.
     st = s.state("damaged-tmp")
@@ -348,10 +372,25 @@ def terminal_text(s):
     assert b"\xe2\x80\xa8" not in raw and json.loads(raw)["error"]["code"] == "usage", raw
 
 
+def listing(st):
+    return json.loads((st / "repositories/list.json").read_text())
+
+
+def state_files(st):
+    return sorted(p.name for p in (st / "repositories").iterdir() if p.name.startswith("s-"))
+
+
+def named_states(st):
+    data = listing(st)
+    return sorted(r["state"] + ".json" for r in data["repositories"] + data.get("retained", []))
+
+
 def readd(s):
-    """`repo remove` then `repo add` starts fresh: the rollback floors are
-    forgotten (today's behaviour, open question B awaiting the owner), and
-    `repo remove` says so."""
+    """Owners' answer (2026-12-07): `repo remove` keeps the repository's trusted
+    state, and `repo add` with the same name and root fingerprint resumes from
+    it, so a replayed older release is refused; another root fingerprint starts
+    fresh and keeps the retained state; a retained state that cannot be used never
+    blocks `repo add` (it starts fresh, says so and drops it)."""
     lib = s.archive("libgreet", "1.0.0", path="lib/greet")
     pk = [(lib, "p/libgreet.slpkg")]
     d, digest = repo(s, "rb", pk)
@@ -359,12 +398,77 @@ def readd(s):
     add(s, st, "rb", d, digest)
     s.publish(d, "rb", packages=pk, version=2)
     assert s.value(st, "update")[0]["versions"]["targets"] == 2
-    s.publish(d, "rb", packages=pk, version=1)
-    assert "rollback" in s.error(st, "update")["message"]
     out, _ = human(s, st, "repo", "remove", "rb")
-    assert "rollback protection" in out, out
+    assert "trusted metadata state is kept" in out and "same root" in out, out
+    assert [(r["name"], r["root_sha256"]) for r in listing(st)["retained"]] == [("rb", digest)]
+    assert state_files(st) == named_states(st) and len(state_files(st)) == 1
+    # The directory replays release 1: the retained floors refuse it.
+    s.publish(d, "rb", packages=pk, version=1)
+    before = s.snapshot(st)
+    error = s.error(st, "repo", "add", "rb", d, "--root-sha256", digest)
+    assert error["code"] == "repository" and "rollback" in error["message"], error
+    assert s.snapshot(st) == before
+    # A newer release: the add resumes from the retained state.
+    s.publish(d, "rb", packages=pk, version=3)
     added = s.value(st, "repo", "add", "rb", d, "--root-sha256", digest)
-    assert added["repository"]["versions"]["targets"] == 1, added  # open question B: (a)
+    assert added["resumed"] is True and added["repository"]["versions"]["targets"] == 3, added
+    assert listing(st)["retained"] == [] and state_files(st) == named_states(st)
+    # Another root fingerprint for the same name starts fresh; the retained state
+    # of the first root stays.
+    s.value(st, "repo", "remove", "rb")
+    other_dir = s.base / "r-rb-other"
+    if other_dir.exists():
+        shutil.rmtree(other_dir)
+    other = s.publish(other_dir, "rb", roots=[s.root(expires=s.now() + 400 * DAY)], packages=pk)["1"]
+    assert other != digest
+    added = s.value(st, "repo", "add", "rb", other_dir, "--root-sha256", other)
+    assert added["resumed"] is False and added["repository"]["versions"]["targets"] == 1, added
+    assert [(r["name"], r["root_sha256"]) for r in listing(st)["retained"]] == [("rb", digest)]
+    s.value(st, "repo", "remove", "rb")
+    assert sorted(r["root_sha256"] for r in listing(st)["retained"]) == sorted([digest, other])
+    # A retained state that cannot be used: check reports it; repo add with its
+    # root starts fresh, says why, and drops it.
+    kept = next(r for r in listing(st)["retained"] if r["root_sha256"] == digest)
+    path = st / "repositories" / (kept["state"] + ".json")
+    path.write_bytes(b"garbage")
+    checked = s.error(st, "check")
+    assert checked["code"] == "invalid" and kept["state"] in checked["message"], checked
+    out, _ = human(s, st, "repo", "add", "rb", d, "--root-sha256", digest)
+    assert "starts fresh" in out and "cannot be used" in out, out
+    assert [r["root_sha256"] for r in listing(st)["retained"]] == [other]
+    assert s.value(st, "check")["ok"] and state_files(st) == named_states(st)
+
+
+def state_cleanup(s):
+    """Owners' answer (2026-12-07): older copies of a repository's trusted state
+    are deleted after each successful update, after the list naming the new one
+    is committed, and only spam's own state files no list names."""
+    lib = s.archive("libgreet", "1.0.0", path="lib/greet")
+    pk = [(lib, "p/libgreet.slpkg")]
+    d, digest = repo(s, "sc", pk)
+    st = s.state("cleanup")
+    add(s, st, "sc", d, digest)
+    assert state_files(st) == named_states(st) and len(state_files(st)) == 1
+    s.publish(d, "sc", packages=pk, version=2)
+    s.value(st, "update")
+    assert state_files(st) == named_states(st) and len(state_files(st)) == 1
+    # A failed update that saved progress keeps the older copy until an update
+    # succeeds.
+    s.publish(d, "sc", packages=pk, version=3, roles=["timestamp", "snapshot"])
+    s.error(st, "update")
+    assert len(state_files(st)) == 2 and len(named_states(st)) == 1
+    assert s.value(st, "check")["ok"]
+    # Not spam's: a symbolic link with a state name is never removed.
+    foreign = st / "repositories" / ("s-" + "0" * 32 + ".json")
+    foreign.symlink_to(st / "repositories/list.json")
+    s.publish(d, "sc", packages=pk, version=4)
+    s.value(st, "update")
+    assert foreign.is_symlink()
+    foreign.unlink()
+    assert state_files(st) == named_states(st) and len(state_files(st)) == 1
+    # After repo remove the one current state is kept, nothing else.
+    s.value(st, "repo", "remove", "sc")
+    assert state_files(st) == named_states(st) and len(state_files(st)) == 1
 
 
 def format3(s):
@@ -442,6 +546,104 @@ def arch_variants(s):
     assert s.value(st, "check")["ok"]
 
 
+def version_discovery(s):
+    """Maintainer finding P2 (PR #124): discovery must follow only the versions
+    that can be chosen. An unavailable repository that holds a dependency of
+    another version of the requested package (exact, series or newest pick), or of
+    a dependency version that no requirement admits, must not block the install;
+    a dependency of a version that can be chosen still blocks it."""
+    a_pkgs = [
+        # hello: the exact and series picks; 2.0.0 needs the unavailable libnew.
+        (s.archive("hello", "1.0.0", description="hello one"), "p/hello-1.slpkg"),
+        (s.archive("hello", "2.0.0", dependency="libnew", description="hello two"), "p/hello-2.slpkg"),
+        # greet: the newest pick has no dependency; an older one needs libnew.
+        (s.archive("greet", "1.0.0", path="bin/greet", dependency="libnew"), "p/greet-1.slpkg"),
+        (s.archive("greet", "2.0.0", path="bin/greet"), "p/greet-2.slpkg"),
+        # One level down: app admits only libmid 1.x; libmid 2.0.0 needs libnew.
+        (s.archive("app", "1.0.0", path="bin/app", dependency="libmid@<2.0.0"), "p/app.slpkg"),
+        (s.archive("anyapp", "1.0.0", path="bin/anyapp", dependency="libmid"), "p/anyapp.slpkg"),
+        (s.archive("libmid", "1.0.0", path="lib/mid"), "p/libmid-1.slpkg"),
+        (s.archive("libmid", "2.0.0", path="lib/mid", dependency="libnew"), "p/libmid-2.slpkg"),
+    ]
+    a = repo(s, "va", a_pkgs)
+    b = repo(s, "vb", [(s.archive("libnew", "1.0.0", path="lib/new"), "p/libnew.slpkg")])
+    base = s.state("version-base")
+    add(s, base, "va", *a)
+    add(s, base, "vb", *b)
+    # vb becomes unavailable: its last update failed, and it listed libnew.
+    s.publish(b[0], "vb", packages=[], version=2, signers=([9], [4], [5]))
+    s.error(base, "update")
+    assert {r["name"]: r["status"] for r in s.value(base, "repo", "list")} == {"va": "ok", "vb": "unavailable"}
+
+    def fresh(label):
+        st = s.state(label)
+        shutil.copytree(base, st, symlinks=True)
+        return st
+
+    rows = []
+    for label, args, installed in [
+        ("exact", ["hello@1.0.0"], {("hello", "1.0.0")}),
+        ("series", ["hello@1"], {("hello", "1.0.0")}),
+        ("newest", ["greet"], {("greet", "2.0.0")}),
+        ("level-down", ["app"], {("app", "1.0.0"), ("libmid", "1.0.0")}),
+    ]:
+        st = fresh(f"version-{label}")
+        before = s.snapshot(st)
+        dry = s.spam(st, "install", *args, "--dry-run", status=None)
+        rows.append((label, "dry-run", dry.returncode == 0, dry.stderr.decode()[-300:]))
+        assert s.snapshot(st) == before
+        done = s.spam(st, "install", *args, status=None)
+        rows.append((label, "install", done.returncode == 0, done.stderr.decode()[-300:]))
+        if done.returncode == 0:
+            rows.append((label, "installed", s.names(st) == installed, sorted(s.names(st))))
+    failed = [r for r in rows if r[2] is not True]
+    assert not failed, failed
+    # A dependency of a version that can be chosen still blocks (decision 11).
+    for label, args in [("exact-own", ["hello@2.0.0"]), ("level-down-own", ["anyapp"])]:
+        st = fresh(f"version-{label}")
+        before = s.snapshot(st)
+        error = s.error(st, "install", *args)
+        assert error["code"] == "unavailable" and "repository vb is unavailable" in error["message"], (label, error)
+        assert s.snapshot(st) == before, label
+    # info of a package that is not installed does no dependency discovery.
+    assert s.value(fresh("version-info"), "info", "hello")["version"] == "2.0.0"
+
+
+def owner_answers(s):
+    """The owners' answers of 2026-12-07 that confirm current behaviour and had
+    no named test yet: local installs never consult repositories; a release is
+    preferred over a pre-release when picking the newest; a damaged state is
+    recovered by remove and add again."""
+    lib = s.archive("libgreet", "1.0.0", path="lib/greet")
+    rc = s.archive("tool", "2.0.0-rc.1", path="bin/tool")
+    rel = s.archive("tool", "1.0.0", path="bin/tool")
+    d = repo(s, "oa", [(lib, "p/libgreet.slpkg"), (rc, "p/tool-rc.slpkg"), (rel, "p/tool.slpkg")])
+    st = s.state("answers")
+    add(s, st, "oa", *d)
+    # Pre-releases: the newest pick prefers the release; an exact pick gets the
+    # pre-release.
+    s.value(st, "install", "tool")
+    assert s.names(st) == {("tool", "1.0.0")}, s.names(st)
+    s.value(st, "install", "tool@2.0.0-rc.1")
+    assert ("tool", "2.0.0-rc.1") in s.names(st), s.names(st)
+    # A damaged state blocks every name, but a local archive never consults the
+    # repositories.
+    named = st / "repositories" / (listing(st)["repositories"][0]["state"] + ".json")
+    named.write_bytes(b"{}")
+    error = s.error(st, "install", "libgreet")
+    assert error["code"] == "unavailable", error
+    s.value(st, "install", lib, "--key", s.c["key"])
+    assert ("libgreet", "1.0.0") in s.names(st)
+    s.value(st, "remove", "libgreet")
+    s.value(st, "install", "tool@1", "--with", lib, "--key", s.c["key"])
+    # Recovery: remove and add again (it starts fresh; nothing was retained).
+    assert s.value(st, "repo", "remove", "oa")["retained"] is False
+    added = s.value(st, "repo", "add", "oa", *d[:1], "--root-sha256", d[1])
+    assert added["resumed"] is False and added["warning"] is None, added
+    s.value(st, "install", "libgreet")
+    assert s.value(st, "check")["ok"] and state_files(st) == named_states(st)
+
+
 def test(s):
     provides_rule(s)
     dependency_rules(s)
@@ -451,5 +653,8 @@ def test(s):
     limits(s)
     terminal_text(s)
     readd(s)
+    state_cleanup(s)
+    owner_answers(s)
     format3(s)
     arch_variants(s)
+    version_discovery(s)

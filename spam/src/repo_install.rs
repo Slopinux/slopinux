@@ -1,15 +1,15 @@
 //! Repository candidates for `spam install NAME[@SPEC]` (Stage 8 #9 part 2,
-//! D-114). Discovery is pure: starting from the requested name it looks up
-//! every name a candidate requires in the configured repositories (D-091
-//! decision 7: the first repository that has the name wins entirely; only
-//! package names count, never `provides`), and stops at an unavailable
-//! repository (decision 11). A requirement an installed package already
-//! satisfies is not looked up (D-090: any installed version satisfies a
-//! dependency). The resolver then chooses among installed packages and these
+//! D-114). Discovery is pure: the requested name's entries are selected first
+//! (`requested`) and the install chooses one version; from that version it
+//! looks up every name a followed candidate requires in the configured
+//! repositories (D-091 decision 7: the first repository that has the name wins
+//! entirely; only package names count, never `provides`), and stops at an
+//! unavailable repository (decision 11). A requirement an installed package of
+//! that name already satisfies is not looked up (D-090). The resolver then chooses among installed packages and these
 //! entries using their signed metadata alone; only the chosen archives are
 //! fetched, and each is installed only after `repository::check_package`.
 use crate::{
-    cache::{Archive, Cache},
+    cache::{Archive, Cache, Lookup},
     download::{Content, Event},
     fs::{Error, Result},
     package,
@@ -24,14 +24,14 @@ use crate::{
     store::Hook,
     version::Version,
 };
+use sloptls::TrustAnchors;
 use alloc::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     format,
     rc::Rc,
     string::{String, ToString},
     vec::Vec,
 };
-use sloptls::TrustAnchors;
 
 /// One repository entry that may be installed: the repository's position in the
 /// list and its signed targets entry.
@@ -76,49 +76,82 @@ pub enum Stop {
 /// packages (`claimed`): a requirement on such a name may be satisfied only by a
 /// package of that name (`resolver::solve_claimed`), never by a capability of
 /// another package from any repository or installed (D-091 decision 7; D-114
-/// open question A, conservative reading).
+/// review round 1, owners' answer of 2026-12-07).
 pub struct Found<'a> {
     pub offers: Vec<Offer<'a>>,
     pub claimed: BTreeSet<String>,
 }
 
-/// Every repository entry that the install of `name` may need: the winning
-/// repository's entries for `name` and, recursively, for each name a candidate
-/// requires (runtime; optional too with `optional`) that no installed package
-/// *of that name* satisfies (an installed package that only provides it does
-/// not count). Entries are usable on `architecture`, newest first per name. The
-/// installed versions and the offers together are at most `MAX_CANDIDATES`.
+/// The entries of the requested `name` that the install may choose from (D-091
+/// selection: the first repository that has it; an unavailable repository that
+/// may list it stops the install). Empty when no repository lists it.
+pub fn requested<'a>(sources: &[Source<'a>], name: &str, architecture: &str) -> core::result::Result<Vec<Offer<'a>>, Stop> {
+    match repository::select(sources, name, architecture) {
+        Selection::Found(i, entries) => Ok(entries.into_iter().map(|t| Offer { repository: i, target: t }).collect()),
+        Selection::Absent => Ok(Vec::new()),
+        Selection::Unavailable(i, reason) => Err(Stop::Unavailable(i, reason, name.to_string())),
+        Selection::Unsupported(i) => Err(Stop::Unsupported(i, name.to_string())),
+    }
+}
+
+/// Every repository entry the install of the already chosen `root` may need
+/// (PR #124 maintainer finding P2): starting from the root's own requirements
+/// (runtime; optional too with `optional`), each required name that no installed
+/// package *of that name* satisfies is looked up (D-091 selection; an
+/// unavailable repository that may list it stops discovery, decision 11), and an
+/// entry of it is followed (becomes an offer and has its own requirements
+/// looked up) only when its version satisfies a requirement on that name made by
+/// the root or by an entry already followed. So a version that cannot be chosen
+/// (another version of the requested package, or a dependency version no
+/// requirement admits) never blocks the install with its own dependencies.
+/// `considered` (installed versions plus the requested name's entries) and the
+/// offers together are at most `MAX_CANDIDATES`.
 pub fn discover<'a>(
     sources: &[Source<'a>],
-    name: &str,
+    root: &Package,
     architecture: &str,
     installed: &[Package],
     optional: bool,
+    considered: usize,
 ) -> core::result::Result<Found<'a>, Stop> {
     let mut claimed: BTreeSet<String> = BTreeSet::new();
     let mut offers: Vec<Offer<'a>> = Vec::new();
-    let mut looked: BTreeSet<String> = BTreeSet::new();
-    let mut queue: Vec<String> = alloc::vec![name.to_string()];
-    let mut next = 0;
-    while let Some(wanted) = queue.get(next).cloned() {
-        next += 1;
-        if !looked.insert(wanted.clone()) {
-            continue;
+    let mut lists: BTreeMap<String, Vec<Offer<'a>>> = BTreeMap::new();
+    let mut followed: BTreeSet<(String, String)> = BTreeSet::new();
+    followed.insert((root.name.clone(), root.version.as_str().to_string()));
+    let mut lookup = |name: &str, claimed: &mut BTreeSet<String>| -> core::result::Result<Vec<Offer<'a>>, Stop> {
+        if let Some(found) = lists.get(name) {
+            return Ok(found.clone());
         }
-        if looked.len() > MAX_CANDIDATES {
+        if lists.len() >= MAX_CANDIDATES {
             return Err(Stop::Limit);
         }
-        let found = match repository::select(sources, &wanted, architecture) {
-            Selection::Found(i, entries) => {
-                claimed.insert(wanted.clone());
-                entries.into_iter().map(move |t| Offer { repository: i, target: t })
+        let found = requested(sources, name, architecture)?;
+        if !found.is_empty() {
+            claimed.insert(name.to_string());
+        }
+        lists.insert(name.to_string(), found.clone());
+        Ok(found)
+    };
+    lookup(&root.name, &mut claimed)?;
+    let mut queue: Vec<Requirement> = root.runtime.clone();
+    if optional || root.with_optional {
+        queue.extend(root.optional.iter().cloned());
+    }
+    let mut next = 0;
+    while let Some(req) = queue.get(next).cloned() {
+        next += 1;
+        if installed.iter().any(|p| p.name == req.name && req.constraint.matches(&p.version)) {
+            continue;
+        }
+        for offer in lookup(&req.name, &mut claimed)? {
+            let version = Version::parse(&offer.target.version).map_err(|_| Stop::Requirement(offer.target.version.clone()))?;
+            if !req.constraint.matches(&version)
+                || !followed.insert((offer.target.name.clone(), version.as_str().to_string()))
+            {
+                continue;
             }
-            Selection::Absent => continue,
-            Selection::Unavailable(i, reason) => return Err(Stop::Unavailable(i, reason, wanted)),
-            Selection::Unsupported(i) => return Err(Stop::Unsupported(i, wanted)),
-        };
-        for offer in found {
-            if offers.len() + installed.len() >= MAX_CANDIDATES {
+            if offers.len() + considered >= MAX_CANDIDATES {
                 return Err(Stop::Limit);
             }
             let wants = offer
@@ -127,11 +160,7 @@ pub fn discover<'a>(
                 .iter()
                 .chain(offer.target.optional.iter().filter(|_| optional));
             for text in wants {
-                let req = Requirement::parse(text).map_err(|_| Stop::Requirement(text.clone()))?;
-                let named = installed.iter().any(|p| p.name == req.name && req.constraint.matches(&p.version));
-                if !named && !looked.contains(&req.name) {
-                    queue.push(req.name);
-                }
+                queue.push(Requirement::parse(text).map_err(|_| Stop::Requirement(text.clone()))?);
             }
             offers.push(offer);
         }
@@ -176,28 +205,26 @@ pub struct Downloads {
 /// The archives of one install: `wanted[i]` is (the repository's position in
 /// `entries`, its targets entry). Each comes from the cache when it holds a file
 /// with the signed SHA-256 (verified again), else from a local repository
-/// directory (bounded by the signed length, no-follow), else over the network:
-/// the archives of the install in runs of the download library, at most
+/// directory (bounded by the signed length, no-follow), else over HTTP: all HTTP
+/// archives of the install in one run of the download library, at most
 /// `repo_http::CONCURRENCY` at a time, each with its signed length and SHA-256,
-/// into in-memory files (D-118). All archives of `http://` (and local)
-/// repositories share one run; each `https://` repository's archives have a run
-/// of their own, verified against that repository's CA certificates
-/// (`repos.anchors`, loaded once per repository, D-120), never another's. Every
-/// archive is accepted only after `repository::check_package` (D-091 decision
-/// 2). Returns, in order, each verified archive and whether it came from the
-/// cache. One failure fails the whole install (the downloads of its run that
-/// were already running finish first; no later run starts).
+/// into in-memory files (D-118). Every archive is accepted only after
+/// `repository::check_package` (D-091 decision 2). Returns, in order, each
+/// verified archive and whether it came from the cache. One failure fails the
+/// whole install (the downloads already running finish first).
 ///
 /// Checkpoints (D-118): `download-started` when an archive's first attempt
 /// starts and `download-finished` when its download ends, success or not. The
 /// signed lengths together must not exceed 128 MiB (checked before anything is
-/// read). Progress is drawn as `options` says.
+/// read). Progress is drawn as `options` says. `commit`: the install will commit
+/// (a cached archive that fails its check is then deleted and fetched again).
 pub fn fetch_all(
     repos: &Repos,
     entries: &[Entry],
     cache: &Cache,
     wanted: &[(usize, &Target)],
     options: Downloads,
+    commit: bool,
 ) -> Result<Vec<(Archive, bool)>> {
     let Downloads { progress, hook } = options;
     let mut total: u64 = 0;
@@ -210,14 +237,23 @@ pub fn fetch_all(
     let mut slots: Vec<Option<(Archive, bool)>> = wanted.iter().map(|_| None).collect();
     let mut requests: Vec<Request> = Vec::new();
     let mut pending: Vec<usize> = Vec::new();
-    // The run each request belongs to: None for http:// and local repositories,
-    // Some(position) for an https:// repository.
+    // The run each request belongs to (D-120): None for http:// repositories,
+    // Some(position) for an https:// one, whose CA certificates verify that run.
     let mut runs: Vec<Option<usize>> = Vec::new();
     for (i, (position, target)) in wanted.iter().enumerate() {
         let entry = entries.get(*position).ok_or(Error::Invalid("repository position"))?;
-        if let Some(archive) = cache.get(target)? {
-            slots[i] = Some((archive, true));
-            continue;
+        match cache.get(target)? {
+            Lookup::Hit(archive) => {
+                slots[i] = Some((archive, true));
+                continue;
+            }
+            Lookup::Miss => {}
+            // Owners' answer of 2026-12-07 (#124): deleted by an install that will
+            // commit (under the scope lock) and fetched again, like any archive not
+            // in the cache: over HTTP under the same scheduling and per-file limit;
+            // a dry run leaves it and reads the repository's copy.
+            Lookup::Stale(_) if commit => cache.discard(target)?,
+            Lookup::Stale(_) => {}
         }
         match archive_source(entry, target) {
             ArchiveSource::Local(path) => slots[i] = Some((read_local(entry, path, target)?, false)),
@@ -248,22 +284,26 @@ pub fn fetch_all(
                 .anchors(entry)
                 .map_err(|damage| repos::error("unavailable", repos.damaged(entry, &damage)))
         };
-        let results = download(&requests, &runs, &mut anchors, &labels, progress, hook)?;
+        let mut results = download(&requests, &runs, &mut anchors, &labels, progress, hook)?;
+        // After the first failure the other downloads were stopped or never
+        // started (D-118 O): report the archive that failed, not one stopped.
+        let stopped = |r: &repo_http::Fetched| matches!(r, Err((FetchError::Io(repo_http::STOPPED), _)));
+        if let Some(at) = results.iter().position(|r| r.is_err() && !stopped(r)) {
+            results.swap(0, at);
+            pending.swap(0, at);
+        }
         for (k, result) in results.into_iter().enumerate() {
-            let Some(result) = result else {
-                continue;
-            };
             let i = pending[k];
             let (position, target) = wanted[i];
             let entry = entries.get(position).ok_or(Error::Invalid("repository position"))?;
             let bytes = match result {
-                Ok(bytes) => bytes,
+                Ok(got) => got.bytes,
                 Err((FetchError::TooLarge, _)) => return Err(untrusted(entry, &identity(target), MetaError::PackageLength)),
                 Err((FetchError::Mismatch, why)) => {
                     return Err(repos::error(
                         "untrusted",
                         format!(
-                            "{} from repository {} is refused: the archive's length or SHA-256 differs from the signed metadata on every server ({}); nothing was installed",
+                            "{} from repository {} is refused: the archive's length or SHA-256 differs from the signed metadata (servers tried: {}); nothing was installed",
                             identity(target),
                             entry.name,
                             why
@@ -298,6 +338,8 @@ fn identity(target: &Target) -> String {
     format!("{}@{}", target.name, target.version)
 }
 
+/// Download the HTTP archives of an install, reporting the checkpoints and,
+/// with `progress`, drawing progress on standard error.
 /// An event of one run with its job renumbered to the install's request index.
 fn renumber<'a>(event: Event<'a>, index: &[usize]) -> Event<'a> {
     let at = |job: usize| index.get(job).copied().unwrap_or(usize::MAX);
@@ -312,9 +354,10 @@ fn renumber<'a>(event: Event<'a>, index: &[usize]) -> Event<'a> {
 
 /// Download the network archives of an install, reporting the checkpoints and,
 /// with `progress`, drawing progress on standard error. `runs[i]` is the run of
-/// request `i` (see `fetch_all`); `anchors` gives each run's CA certificates.
-/// The runs go one after another in the order of their first request; after a
-/// failed archive no further run starts.
+/// request `i` (see `fetch_all`) and `anchors` gives each run's CA
+/// certificates. The runs go one after another in the order of their first
+/// request; after a run with a failed archive no further run starts (D-118 O),
+/// and its requests fail as stopped (`repo_http::STOPPED`).
 fn download(
     requests: &[Request],
     runs: &[Option<usize>],
@@ -322,7 +365,7 @@ fn download(
     labels: &[String],
     progress: Option<usize>,
     hook: Hook,
-) -> Result<Vec<Option<repo_http::Fetched>>> {
+) -> Result<Vec<repo_http::Fetched>> {
     let sizes: Vec<u64> = requests.iter().map(|r| r.content.max_size()).collect();
     let mut render = progress.map(|width| Progress::new(labels, &sizes, width));
     let mut started = alloc::vec![false; requests.len()];
@@ -362,7 +405,7 @@ fn download(
                 }
             }
         };
-        match repo_http::download_all(&batch, repo_http::CONCURRENCY, trust, &mut observer) {
+        match repo_http::download_all(&batch, repo_http::concurrency(), trust, &mut observer) {
             Ok(fetched) => {
                 for (k, f) in index.iter().zip(fetched) {
                     results[*k] = Some(f);
@@ -386,9 +429,10 @@ fn download(
             ),
         )
     })?;
-    // None: a run that did not start because an archive of an earlier run
-    // failed; the caller reports that failure.
-    Ok(results)
+    Ok(results
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|| Err((FetchError::Io(repo_http::STOPPED), "not started: an earlier archive failed".to_string()))))
+        .collect())
 }
 
 /// Read an archive from a local-directory repository (D-114).

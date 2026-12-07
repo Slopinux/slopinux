@@ -173,6 +173,12 @@ pub fn check_links(paths: &Tree, links_inside: bool) -> core::result::Result<(),
 /// bound is exceeded (40 links, 8,192 components, 128 levels: the bounds of the
 /// link check every merged tree passes). Pure: manifests only, no filesystem.
 pub fn resolve(tree: &Tree, path: &str) -> Option<String> {
+    resolve_within(tree, path, 40)
+}
+/// `resolve` with at most `links` links followed in the whole lookup (every
+/// link counts once, wherever it appears, as in the kernel's one budget per
+/// path lookup).
+pub fn resolve_within(tree: &Tree, path: &str, links: usize) -> Option<String> {
     let mut resolved: Vec<&str> = Vec::new();
     let mut pending: alloc::collections::VecDeque<&str> = path.split('/').collect();
     let (mut hops, mut steps) = (0usize, 0usize);
@@ -195,7 +201,7 @@ pub fn resolve(tree: &Tree, path: &str) -> Option<String> {
                 match f.kind.as_str() {
                     "symlink" => {
                         hops += 1;
-                        if hops > 40 {
+                        if hops > links {
                             return None;
                         }
                         resolved.pop();

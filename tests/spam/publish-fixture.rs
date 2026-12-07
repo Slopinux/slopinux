@@ -17,7 +17,7 @@ use spam::{
     fs::{self, Error, Fd},
     keyfile::Seed,
     package,
-    publish_repo::{self, NewRoles, Report},
+    publish_repo::{self, KeyChange, NewRoles, Report, Signing},
     repo_metadata::{Key, Role, Target},
     repo_trust::{self, TrustedState},
     repository::LocalDirectory,
@@ -29,19 +29,40 @@ pub const FAR: u64 = fx::T0 + 400 * fx::DAY;
 
 static STEP: AtomicUsize = AtomicUsize::new(0);
 static FAIL: AtomicUsize = AtomicUsize::new(0);
+static FAILED_AT_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static FAIL_AFTER_TIMESTAMP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// The hook: counts checkpoints and fails at the armed one (0: never).
 pub fn hook(_label: &str) -> fs::Result<()> {
     let n = STEP.fetch_add(1, Ordering::Relaxed) + 1;
+    if _label == "timestamp-written" && FAIL_AFTER_TIMESTAMP.swap(false, Ordering::Relaxed) {
+        return Err(Error::Invalid("injected failure"));
+    }
     if FAIL.load(Ordering::Relaxed) == n {
+        FAILED_AT_PENDING.store(_label == "pending-written", Ordering::Relaxed);
         return Err(Error::Invalid("injected failure"));
     }
     Ok(())
 }
 
 pub fn arm(at: usize) {
+    FAILED_AT_PENDING.store(false, Ordering::Relaxed);
+    FAIL_AFTER_TIMESTAMP.store(false, Ordering::Relaxed);
     STEP.store(0, Ordering::Relaxed);
     FAIL.store(at, Ordering::Relaxed);
+}
+
+/// Arms one failure at the `timestamp-written` checkpoint: the new
+/// repository.json is in place, a new root file of the release is not yet.
+pub fn arm_after_timestamp() {
+    arm(0);
+    FAIL_AFTER_TIMESTAMP.store(true, Ordering::Relaxed);
+}
+
+/// Whether the armed failure hit right after the pending release was written
+/// (nothing of it is in place yet).
+pub fn failed_at_pending() -> bool {
+    FAILED_AT_PENDING.load(Ordering::Relaxed)
 }
 
 pub fn steps() -> usize {
@@ -151,7 +172,7 @@ pub fn create(dir: &str, keys: &Keys, seeds: &[usize], now: u64) -> fs::Result<R
         roles.insert(role, (keys.of(role).iter().map(|&i| key(i)).collect(), keys.threshold(role)));
     }
     let all = expires(&spam::publish::ORDER, FAR);
-    run_with(seeds, |s| publish_repo::create(&repo, NAME, &NewRoles { keys: roles }, &all, s, now, hook))
+    run_with(seeds, |s| publish_repo::create(&repo, NAME, &NewRoles { keys: roles }, &Signing { expires: &all, seeds: s, now, hook }))
 }
 
 /// A signed archive `NAME VERSION` (publisher seed `fx::PUBLISHER`).
@@ -181,18 +202,28 @@ pub fn publish(dir: &str, anchor: &[u8; 32], archives: &[Vec<u8>], roles: &[Role
     for a in archives {
         entries.push((publish_repo::entry_for(a, &[key(fx::PUBLISHER)])?, a.clone()));
     }
-    run_with(seeds, |s| publish_repo::publish(&repo, anchor, entries, &expires(roles, FAR), s, now, hook))
+    run_with(seeds, |s| publish_repo::publish(&repo, anchor, entries, &Signing { expires: &expires(roles, FAR), seeds: s, now, hook }))
 }
 
 pub fn sign(dir: &str, anchor: &[u8; 32], roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
     let repo = publish_repo::open(dir, false)?;
-    run_with(seeds, |s| publish_repo::sign(&repo, anchor, &expires(roles, FAR), s, now, hook))
+    run_with(seeds, |s| publish_repo::sign(&repo, anchor, &Signing { expires: &expires(roles, FAR), seeds: s, now, hook }))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn rotate(dir: &str, anchor: &[u8; 32], role: Role, old: usize, new: usize, roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
+/// A key change by seed index: in `role`, seed `old`'s key is replaced by seed `new`'s.
+#[derive(Clone, Copy)]
+pub struct Change {
+    pub role: Role,
+    pub old: usize,
+    pub new: usize,
+}
+
+pub fn rotate(dir: &str, anchor: &[u8; 32], change: Change, roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
     let repo = publish_repo::open(dir, false)?;
-    run_with(seeds, |s| publish_repo::rotate(&repo, anchor, role, &key(old), &key(new), &expires(roles, FAR), s, now, hook))
+    run_with(seeds, |s| {
+        let change = KeyChange { role: change.role, old: key(change.old), new: key(change.new) };
+        publish_repo::rotate(&repo, anchor, &change, &Signing { expires: &expires(roles, FAR), seeds: s, now, hook })
+    })
 }
 
 /// The client: bootstraps from `anchor` (or continues from `state`) and updates;
@@ -207,4 +238,22 @@ pub fn client(dir: &str, anchor: &[u8; 32], state: Option<&TrustedState>, now: u
     update.result?;
     let names = update.state.targets(now)?.packages.iter().map(|p: &Target| (p.name.clone(), p.version.clone())).collect();
     Ok((update.state, names))
+}
+
+/// One update as a real client does it: the state to persist is kept whatever
+/// the result (D-091 "Persisting").
+pub fn client_persisting(dir: &str, anchor: &[u8; 32], state: Option<&TrustedState>, now: u64) -> (Option<TrustedState>, Result<(), spam::repo_metadata::Error>) {
+    let Ok(mut t) = LocalDirectory::open(dir) else {
+        return (state.cloned(), Err(spam::repo_metadata::Error::Missing(Role::Root)));
+    };
+    let start = match state {
+        Some(s) => s.clone(),
+        None => match repo_trust::bootstrap(NAME, anchor, &mut t, now) {
+            Ok(s) => s,
+            Err(e) => return (None, Err(e)),
+        },
+    };
+    let update = repo_trust::update(&start, &mut t, now);
+    let result = update.result;
+    (Some(update.state), result)
 }

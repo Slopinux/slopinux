@@ -537,7 +537,9 @@ fn generate(rng: &mut Rng) -> Scenario {
     for r in 0..3 {
         // Mostly the final root's keys; sometimes an earlier root's (rotated away).
         let root = if rng.chance(75) { last.clone() } else { rng.pick(&chain).clone() };
-        let prev = releases.last().cloned();
+        // Reused files come from any earlier release, so a later release can name an
+        // older child again (the replay TUF 5.4.3.2 and 5.5.5 refuse).
+        let prev = if releases.is_empty() { None } else { Some(rng.pick(&releases).clone()) };
         let variant = rng.below(10);
         for (i, v) in versions.iter_mut().enumerate() {
             *v = match variant {
@@ -600,7 +602,7 @@ fn generate(rng: &mut Rng) -> Scenario {
         steps.push(Step {
             roots,
             served: if rng.chance(3) { None } else { Some(rng.below(3)) },
-            missing: match rng.below(12) {
+            missing: match rng.below(6) {
                 0 => Some(Role::Snapshot),
                 1 => Some(Role::Targets),
                 _ => None,
@@ -699,6 +701,17 @@ fn allowed(spec: &[Vec<Option<Error>>], extra: &[Option<Error>]) -> Option<Vec<E
 
 fn when(cond: bool, e: Error) -> Option<Error> {
     cond.then_some(e)
+}
+
+/// TUF 5.4.3.2 and 5.5.5 over the parameters: a reference a new parent names goes
+/// backward if its version is below the floor, below the reference the trusted parent
+/// names or below the trusted child's own version, or equal to one of those two while
+/// naming another file (another file, or the same file with a corrupted hash).
+fn backward<T: PartialEq>(new: &Listing<T>, parent: Option<&Listing<T>>, child: Option<(&T, u64)>, floor: u64) -> bool {
+    let other = |version: u64, file: &T, binding: bool| new.version == version && (new.file != *file || new.binding != binding);
+    new.version < floor
+        || parent.is_some_and(|p| new.version < p.version || other(p.version, &p.file, p.binding))
+        || child.is_some_and(|(f, version)| new.version < version || other(version, f, false))
 }
 
 fn future(now: u64, issued: u64) -> bool {
@@ -817,7 +830,10 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
         }
         _ => {
             let spec = [
-                vec![when(ts.snapshot.version < m.floors[1].0, Error::Rollback(Role::Snapshot))],
+                vec![when(
+                    backward(&ts.snapshot, m.ts.as_ref().map(|t| &t.snapshot), m.sn.as_ref().map(|f| (f, f.head.version)), m.floors[1].0),
+                    Error::Rollback(Role::Snapshot),
+                )],
                 vec![when(now >= ts.head.expires, Error::Expired(Role::Timestamp))],
             ];
             if let Some(e) = allowed(&spec, &[when(future(now, ts.head.issued), Error::Clock)]) {
@@ -847,7 +863,10 @@ fn oracle_update(s: &Scenario, m: &mut Model, files: &View, now: u64) -> Result<
                 vec![when(sn.head.version != listed.version, Error::Version(Role::Snapshot))],
                 vec![
                     when(sn.head.version < m.floors[1].0, Error::Rollback(Role::Snapshot)),
-                    when(sn.targets.version < m.floors[2].0, Error::Rollback(Role::Targets)),
+                    when(
+                        backward(&sn.targets, m.sn.as_ref().map(|t| &t.targets), m.tg.as_ref().map(|f| (f, f.head.version)), m.floors[2].0),
+                        Error::Rollback(Role::Targets),
+                    ),
                 ],
                 vec![when(now >= sn.head.expires, Error::Expired(Role::Snapshot))],
             ];

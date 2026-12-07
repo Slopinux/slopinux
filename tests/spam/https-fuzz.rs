@@ -25,7 +25,7 @@ use sloplibc::ffi;
 use sloplibc::net::{self as c, Pollfd};
 use sloptls::{TlsError, TrustAnchors};
 use spam::fs::Fd;
-use spam::http::{Error, Limits, Transfer};
+use spam::http::{Error, Fetch, Limits, Transfer};
 use spam::net::{self, Resolver};
 use spam::url::Url;
 
@@ -384,7 +384,15 @@ fn run_case(rng: &mut Rng, case: &Case, listener: &Fd, port: u16, sink: i32, res
     let mut conn: Option<Fd> = None;
     let mut offset = 0u64;
     let clock = |offset: u64| net::now_ms().map(|t| t + offset).map_err(|e| format!("clock: errno {}", e));
-    let start = Transfer::start(url, sink, 0, max.max(1), expect.filter(|_| !case.body.is_empty()), limits, Some(anchors.clone()), resolver, clock(offset)?);
+    let fetch = Fetch {
+        url,
+        sink,
+        written: 0,
+        max_size: max.max(1),
+        expect: expect.filter(|_| !case.body.is_empty()),
+        anchors: Some(anchors.clone()),
+    };
+    let start = Transfer::start(fetch, limits, resolver, clock(offset)?);
     let mut transfer = match start {
         Ok(t) => t,
         Err(e) => {
