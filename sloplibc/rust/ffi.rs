@@ -35,6 +35,8 @@ pub const EEXIST: c_int = 17;
 pub const EAGAIN: c_int = 11;
 pub const O_RDWR: c_int = 2;
 pub const O_NONBLOCK: c_int = 0o4000;
+pub const O_ACCMODE: c_int = 0o3;
+pub const F_GETFL: c_int = 3;
 pub const S_IFMT: c_uint = 0o170000;
 pub const S_IFREG: c_uint = 0o100000;
 pub const S_IFDIR: c_uint = 0o040000;
@@ -120,6 +122,7 @@ extern "C" {
     pub fn symlinkat(target: *const c_char, dirfd: c_int, path: *const c_char) -> c_int;
     pub fn fchmod(fd: c_int, mode: c_uint) -> c_int;
     pub fn fsync(fd: c_int) -> c_int;
+    pub fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
 
     pub fn fstat(fd: c_int, st: *mut Stat) -> c_int;
     pub fn fstatat(fd: c_int, path: *const c_char, st: *mut Stat, flags: c_int) -> c_int;

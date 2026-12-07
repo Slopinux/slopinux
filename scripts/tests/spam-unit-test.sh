@@ -29,7 +29,11 @@ result=FAIL
 if [ ! -x "$BIN" ]; then
     echo "spam-unit: FAIL: $BIN is missing; run 'make spam-unit-run'" >"$log"
 else
-    ( (ulimit -c 0; timeout 60 "$BIN") </dev/null >"$log" 2>&1
+    # Time limit: 52 s were measured on 2026-12-06 in the emulated test VM of
+    # D-070 (x86_64 under TCG on an arm64 Mac, 3,355 checks); 180 s leaves more than
+    # three times that for slower emulation and later cases, and matches
+    # SPAM_UNIT_TIMEOUT of the QEMU image. A native host needs a few seconds.
+    ( (ulimit -c 0; timeout 180 "$BIN") </dev/null >"$log" 2>&1
       inner=$?
       exit "$inner" ) 2>>"$log"
     status=$?
