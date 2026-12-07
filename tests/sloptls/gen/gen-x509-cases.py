@@ -477,6 +477,10 @@ def build(keys):
     certificate("leaf-wrongkey", "www.example.test", k["p256-3"], issuer=inter,
                 issuer_key=k["p256-4"])
     case("signed-by-other-key", ["leaf-wrongkey", "inter"], ["root"], "BadSignature@R0")
+    # The anchor is in the received list (pinned intermediate): the link into it is still
+    # verified (round 2: a mutant skipping it was caught only by the fuzz oracle).
+    case("bad-link-into-received-anchor", ["leaf-wrongkey", "inter"], ["inter"],
+         "BadSignature@R0")
     # Outer algorithm differs from the inner one (RFC 5280 4.1.1.2).
     certificate("leaf-algmismatch", "www.example.test", k["p256-3"], issuer=inter,
                 outer_sig=Sig("ecdsa", "sha384"))
