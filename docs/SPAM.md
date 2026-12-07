@@ -25,7 +25,9 @@ system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
 (part 2, D-114): `repo add|list|remove|update`, `update`, `search`, `info` and
 `install NAME` from signed repositories in local directories, with a package cache.
 #9 part 3 (D-116) adds the publisher commands `repo create|publish|sign|rotate-key` and
-`spam key generate`. HTTP (#10), recipes (#11) and the rest remain. See
+`spam key generate`. #10 adds the HTTP/1.1 download library (part 1, D-092) and
+HTTP repositories in the commands with mirrors and download progress (part 2,
+D-118). HTTPS (#13), recipes (#11) and the rest remain. See
 STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
@@ -657,7 +659,7 @@ period, and the first configured repository that lists a package name for the
 architecture wins entirely. Targets entries carry an explicit kind; `recipe` is
 reserved for #11 and, like any kind this version does not read, is skipped.
 
-**Layout.** Below a repository root (a local directory now, an HTTP base URL in #10):
+**Layout.** Below a repository root (a local directory, or an `http://` base URL since D-118):
 
 | File | Role | Specification §11 name |
 |---|---|---|
@@ -814,7 +816,7 @@ package metadata repeats the entry's name, version, architectures, dependency
 arrays, `provides`, `conflicts` and description exactly (`PackageMismatch`). A malformed archive
 signed by a named key gives `Package(error)`. `fetch_package` reads a relative
 location through the transport (bounded by the listed length); an absolute URL is
-`Location` until HTTP (#10). `repository::describe` builds an entry from a signed
+`Location` (the commands download absolute `http://` locations themselves, D-118). `repository::describe` builds an entry from a signed
 archive for repository tooling.
 
 **Selection** (decisions 7, 8 and 11): `repository::select(sources, name,
@@ -853,7 +855,8 @@ library never generates, stores or looks for private keys (decision 5).
 **Integration:** the consumer commands, per-scope configuration and state files
 and the persisting of `Update::state` after every update are in the next section
 (D-114); the publisher commands and key files in "Publishing a repository"
-(D-116). Still missing: HTTP (#10) and recipes (#11).
+(D-116); HTTP repositories in "HTTP repositories" (D-118). Still missing: HTTPS
+(#13) and recipes (#11).
 
 Tests: `spam-unit` has named cases for every role's valid and malformed input,
 thresholds, each acceptance criterion 9 result above, hash bootstrap, persisted
@@ -892,8 +895,9 @@ order of `repo add`; the first repository that has a name wins entirely (D-091
 decisions 7, 11, 14); to reorder, remove and add again (note: that forgets the
 repository's rollback protection, see `repo remove` below). A repository URL is an
 absolute local directory (stored normalised; `.`/`..` components, relative paths and
-other schemes are refused); `http://` (#10) and `https://` (#13) are refused with a
-message saying they are not available yet. At most 16 repositories per scope.
+other schemes are refused) or, since D-118, an `http://` URL ("HTTP repositories"
+below); `https://` (#13) is refused with a message saying it is not available yet.
+At most 16 repositories per scope.
 
 **Layout** (in the scope's state directory, with its owner and modes: user 0700/0600,
 system root 0755/0644):
@@ -924,7 +928,8 @@ scope's profiles and named by the archive's signed SHA-256.
 
 **Commands.**
 
-- `repo add NAME DIR --root-sha256 HEX` (64 lowercase hex digits; required):
+- `repo add NAME DIR|URL --root-sha256 HEX [--mirror URL …]` (64 lowercase hex
+  digits; required; an `http://` URL and mirrors since D-118):
   bootstraps trust from the root metadata file with that SHA-256 (D-091 decision
   3), runs a complete first update, and only then creates the state directory,
   takes the scope lock and commits. Any failure adds nothing and creates nothing
@@ -946,7 +951,7 @@ scope's profiles and named by the archive's signed SHA-256.
   failure. Metadata is refreshed only here (decision 5). Checkpoints: `locked`, one
   `repo-state-written` per changed state, `repo-list-written`, `before-commit`,
   `committed`, `commit-synced`.
-- `repo list`: per repository `name`, `url`, `root_sha256`, `status` (`ok`,
+- `repo list`: per repository `name`, `url`, `mirrors` (D-118), `root_sha256`, `status` (`ok`,
   `unavailable`, or `damaged` when its state file cannot be used), `reason` and `message` (why unavailable), `last_update` (the
   stored result), `checked`, `versions` (`root`, `timestamp`, `snapshot`,
   `targets`), `packages` (entries in the last trusted targets) and `expires` (the
@@ -1040,7 +1045,7 @@ scope's owner is reported (`modified`) and left alone. After an error
 or a kill at any checkpoint the list and the cache are consistent and `check`
 passes (tested at every checkpoint).
 
-**Still missing:** HTTP repositories (#10), HTTPS
+**Still missing:** HTTPS
 (#13), `upgrade`, `outdated`, lockfiles and `spam cache clean` (#12: the cache is
 `STATE/cache/`, files `<SHA-256>.slpkg`, owner and mode of the scope; nothing else
 references them, so removing any file is safe while no `spam` holds the scope
@@ -1362,10 +1367,10 @@ ending in a bare LF are refused (RFC 9112 §2.2 allows accepting them); duplicat
 `Content-Length` fields are refused even when equal (RFC 9110 §8.6 allows
 accepting them).
 
-**Still to do in the integration PR:** use the client for HTTP repositories and
-`spam install` (passing size and SHA-256 from signed metadata), apply the
-concurrency default of 5, choose cache/`.part` paths, render progress, and add the
-QEMU end-to-end test of criterion 7 (HTTP repository served by the test host).
+**Integration:** done in Stage 8 #10 part 2 (D-118, next section): HTTP
+repositories, archives with their signed size and SHA-256, 5 downloads at a time,
+in-memory download files instead of `.part` files, progress, and the QEMU test of
+criterion 7 over HTTP.
 
 **Tests.** `spam-unit` (URLs, joins, request bytes, the response parser whole and
 byte by byte, every `ParseError`, `Content-Range`, error classes); `spam-fuzz` URL
@@ -1373,6 +1378,112 @@ and HTTP response families (12,000 inputs each, results independent of how the
 input is split, an oracle for unmutated generated responses); `make spam-http-run`
 drives `spam-http-test` against the loopback fixture server
 `tests/spam/httpfixture.py` (TESTING.md lists the cases).
+
+### HTTP repositories (Stage 8 #10 part 2, D-118)
+
+`spam repo add` takes an `http://` URL besides a local directory; everything else
+about repositories is unchanged (D-091, D-114): first trust by name and
+`--root-sha256`, refresh only by `repo update`/`update`, installs from the last
+trusted metadata, every archive checked against signed metadata and its publisher
+signature, the first repository that has a name wins, scopes have their own
+repositories. Trust never comes from the transport.
+
+```sh
+spam repo add web http://repo.example.org/slopinux --root-sha256 4c56…858e \
+    --mirror http://mirror1.example.net/slopinux --mirror http://10.0.0.5:8080/repo
+spam update            # metadata from the URL, then each mirror in order
+spam install hello     # archives: 5 downloads at a time; progress on a terminal
+```
+
+**URLs.** `http://host[:port][/path]` with the client's rules (D-092: a DNS name,
+a dotted IPv4 address or a bracketed IPv6 address; a port 1–65535; no `user@`),
+no query or fragment, no `.`, `..` or empty path segments, at most 4,095 bytes.
+Stored and shown as the client writes it: scheme and host in lower case, port 80
+left out, no trailing slash except the root path (`http://host/`). Repository
+files are below it (`URL/repository.json`, `URL/metadata/…`, relative archive
+locations). `https://` is refused ("HTTPS arrives with TLS, Stage 8 work item 13").
+The publisher commands still write only local directories.
+
+**Mirrors** (owner, 2026-12-07): `--mirror URL`, repeatable, only with `repo add`,
+at most 8, only for an `http://` repository, each an `http://` URL under the same
+rules, none equal to the URL or another mirror. For every file the URL is tried
+first, then each mirror in the order given; a server that fails (network, HTTP
+status, malformed answer, time limit, a file larger than its bound, a wrong file)
+passes the file to the next; a cut transfer continues on the next server with
+`Range` from the bytes received; a wrong file (size or SHA-256) restarts from zero
+on the next. Any server may serve any file. A mirror with older but validly
+signed metadata cannot roll a client back (`rollback:timestamp`, the trusted
+state stays); one that serves the trusted release again is "no change" until that
+metadata expires. To change mirrors, remove the repository and add it again
+(which forgets its rollback protection; open question A). `repo list` shows
+`mirrors` (JSON array) and ` (mirrors: A, B)` in the human line.
+
+**What is fetched when.** `repo add`: `metadata/root/1.json` (and following
+versions until one has the given SHA-256), then a complete update. An update (TUF
+workflow, D-091): `metadata/root/N+1.json` until a server answers 404 or 410,
+`repository.json`, then only if they changed `metadata/snapshot/V.json` and
+`metadata/targets/V.json`. One file at a time, each with a bound fixed before any
+byte is read: root files 64 KiB and `repository.json` 16 KiB (their length is
+unknown), snapshot and targets exactly the length and SHA-256 the signed listing
+gives (a wrong file fails that server; a wrong file everywhere is `binding:ROLE`,
+the result a wrong local file gives). `install`: only the chosen archives that are
+not in the cache, all in one run, at most **5 at a time**, each with its signed
+length and SHA-256; the signed lengths of one install together at most 128 MiB,
+checked before the first download. A relative archive location is fetched below
+the URL and then each mirror; an absolute `http://` location in signed metadata
+(of any repository) only from that URL; `https://` locations are `unsupported`.
+One failed archive fails the install and installs nothing.
+
+**Nothing on disk until verified.** Every download goes into an anonymous
+in-memory file (`memfd_create`): not in any directory, gone when SPAM exits, so a
+failure or a kill leaves nothing behind and a hostile server cannot make SPAM
+write anywhere. The bytes are read once and checked exactly as from a local
+directory; verified archives enter `STATE/cache/` at commit (checkpoint
+`cache-written`). A download interrupted by a kill starts again on the next run
+(open question H).
+
+**Time limits** (fixed, per attempt on one server; no overall limit, D-092): 15 s
+for the name lookup and connect, 30 s without any byte received or sent, 1 hour
+for the attempt. A server that drips data, accepts and never answers, or sends
+forever is cut by these and by the file's size bound.
+
+**No network when none is needed.** `repo list`, `search`, `info` and `check` read
+only local state; an `install` whose archives are all cached contacts no server.
+All of them work with the network down.
+
+**Errors.** A failed update stores `transport:ROLE:CODE` with `CODE` one of
+`net-resolve`, `net-connect`, `net-connection`, `net-timeout`, `net-status-NNN`,
+`net-protocol`, `net-redirect` (no single `Location`, a loop, more than 5),
+`net-https` (a redirect to `https://`), `mismatch`; `missing:ROLE` when a server
+answered 404 or 410. Messages name every server tried and the reason
+(`10.0.2.2:8000: connection failed (errno 101)`). An archive that could not be
+downloaded is `fetch`; one with the wrong length or SHA-256 on every server
+`untrusted`. Both say "nothing was installed".
+
+**Progress** (owner, 2026-12-07). On standard error, only when it is a terminal and
+`--json` is not given; standard output is identical either way. Slopinux programs
+do not move the cursor between lines yet, so instead of one updating line per
+download: one line per finished download (`downloaded hello@1.0.0 (5.2 KiB)` or
+`download failed: …`) and one updating line for the download that last made
+progress (`hello@2.0.0: 1.0 KiB of 5.2 KiB (19%), 1 of 3 done`), each cut to the
+terminal's width less one column (80 columns when the width is unknown), names
+escaped as all terminal output. Only archive downloads are shown.
+
+**List format.** `STATE/repositories/list.json` stays format 1 while every
+repository is a local directory. With an `http://` repository it is format 2: each
+entry also has `"mirrors":[…]` (empty for a directory) and `"ca":null` (reserved for
+the HTTPS integration's CA file; this version refuses any other value). Older SPAM
+versions refuse format 2 as an unsupported format.
+
+**Proxies, content codings, authentication, cookies, keep-alive:** not supported
+(proxy variables in the environment are ignored). **HTTPS:** Stage 8 #13.
+
+Tests: `spam-unit` (`http-repo-cases`: URL rules, mirrors, list format 2, failure
+classes and messages, archive sources, the progress renderer, an unreachable
+server), `spam-fuzz` (the HTTP repository transport against a scripted hostile
+server, compared with the local-directory transport; lists and command lines with
+URLs and mirrors), `make spam-http-repo-run` (the real `spam` against a misbehaving
+loopback server) and `run-test-spam-http` (criterion 7 in QEMU); see TESTING.md.
 
 ### Package format version 1 (Stage 8 #4, D-096)
 
