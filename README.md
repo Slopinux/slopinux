@@ -39,8 +39,9 @@ resolves names through `/etc/hosts` and DNS, keeps a DHCPv4 lease, and offers `p
 `connect` and `check`; `make run-tests` boots it with a virtio card on QEMU user
 networking. [SPAM](docs/SPAM.md) now provides signed local package installation/removal,
 atomic database/file-tree generations, installation reasons, protection, ownership
-queries and verification in a default user profile. Dependencies, version selection,
-system/named profiles and repositories remain later work items. See
+queries and verification, dependency resolution with autoremove, and several
+installed versions per package with automatic aliases, `use` and `pin`, in a
+default user profile. System/named profiles and repositories remain later work items. See
 [`docs/STATUS.md`](docs/STATUS.md) for the real, per-component state.
 
 ## Building and running

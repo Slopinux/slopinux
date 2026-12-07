@@ -816,6 +816,58 @@ never end up in a runtime image, and the ELF audit enforces that.
   image also tests recursive install, deps/rdeps/graph, removal refusal, retained
   dependency verification, and dry-run/real autoremove.
 
+- Stage 8 #7 (D-090) adds `versions-cases` to `spam-unit` (alias tables, the
+  default-version policy and pins, `NAME@SPEC`, record lookup) and format-3
+  database cases, including the defined refusal of formats 1 and 2. `spam-fuzz`
+  has three more 12,000-input families: `NAME@SPEC` arguments, alias selection
+  against a brute-force oracle with its own order key, and the multi-version
+  resolver against a subset-enumeration oracle; database inputs converted to an
+  old format must never be accepted. `spam-core-run` runs
+  `scripts/tests/spam-versions-test.py`: versions side by side, aliases on disk and
+  executed through alias paths, `use`/`current`/`versions`/`pin`/`unpin` with
+  success, usage-error and failure cases in human and JSON output, dry runs,
+  file-conflict refusal of a default switch, alias tampering, old databases and
+  fault matrices (error and SIGKILL) at all 15 checkpoints of installing a second
+  version and all 10 of `use`, `pin` and removing one of two versions. Every
+  earlier generation-publishing matrix gained the `aliases-written` checkpoint
+  (install 15, dependency install 25, autoremove/remove/reason 10). The core QEMU
+  image installs two versions of an original ELF as uid/gid 1000, runs both
+  through alias paths, switches with `use`, pins and removes both.; it also checks
+  that a pinned only version cannot be removed. The PR #106 review added
+  regression cases for removing a pinned only version (unit, CLI and QEMU),
+  refused mutations on a missing state creating nothing, normalised displayed
+  paths with `--root DIR//state/`, `autoremove` of a default with the reported
+  default change, `use`/`pin` refused by an unsafe new merged link graph, alias
+  directory mode tampering, and exact remove/reason checkpoint counts (10 each).
+  Local results: `spam-unit` 3,041 checks, `spam-core` 2,548 commands,
+  `run-test-spam-core` 64 checks.
+- The D-090 amendment (2026-12-06, PR #106 review: each exact alias is a tree of
+  its version's files plus its dependency closure) adds `alias-cases` to
+  `spam-unit` (closure with no dependencies, a chain, a diamond, a virtual
+  provider, several installed versions of a dependency and a package in several
+  closures; tree contents and partial links; refusal of a file conflict, of
+  disagreeing directory modes, of a file above another member's path, of an
+  escaping, looping or dangling link, and both bounds at and above their limit).
+  `spam-fuzz` has a thirteenth 12,000-input family: generated package sets with
+  dependencies and several versions planned by `aliases::layout` against a
+  separately written brute-force oracle (closure, paths and owners of every tree,
+  where every link resolves, which alias is refused for which reason).
+  `spam-core-run` runs `scripts/tests/spam-alias-test.py`: the reviewer's
+  reproduction (`engine` provides `lib/engine`; `launch` depends on it and
+  provides `bin/launch -> ../lib/engine`) executed through `current/tree`, every
+  alias, a non-default `launch` version and two `engine` versions reached by the
+  edge each `launch` version names; the new refusals with no change on disk;
+  tampering (missing, extra, changed link text, changed mode) at several depths
+  inside alias trees refusing `check`, `verify` and mutations; `check` failing on
+  a link that does not resolve in its expected alias tree; and fault matrices
+  with an error and a self-SIGKILL at every checkpoint of installing a package
+  with its dependency (22, two alias trees), installing a second version (18,
+  three), `use` (13, three) and removing one of two versions (12, two). The
+  existing matrices now count one `alias-tree-written` per exact alias: install
+  17, remove 10, reason 11, dependency install 28, autoremove 11, and in the
+  versions suite 17, 12, 12 and 11. The core QEMU image runs the reviewer's shape
+  as uid/gid 1000 through every alias with two versions of each package.
+
 - Stage 8 #10 part 1 (D-092, HTTP client library). `spam-unit` adds URL parsing and
   RFC 3986 joins, exact request bytes, the response parser over valid and malformed
   inputs (each with its `ParseError`, parsed whole and byte by byte with identical
