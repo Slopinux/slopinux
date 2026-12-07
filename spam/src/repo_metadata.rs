@@ -679,32 +679,23 @@ fn strings_json(items: &[String]) -> Json {
 /// "Same version" means equal precedence (`Version::precedence`). Within
 /// one entry the same holds: no architecture twice, and `any` only alone. Each entry
 /// is `(name, version, architectures)`. Skipped entries (kinds this version does not
-/// read) take no part. O(n log n) in the number of architectures: one sorted set of
-/// (name, version, architecture) and one sorted map of (name, version) groups.
+/// read) take no part. O(n log n) in the number of architectures listed.
 pub fn disjoint_architectures<'a>(entries: impl IntoIterator<Item = (&'a str, &'a Version, &'a [String])>) -> bool {
-    // Per (name, version): whether an entry of that group listed `any`.
-    let mut groups: BTreeMap<(&str, Precedence), bool> = BTreeMap::new();
-    let mut taken: BTreeSet<(&str, Precedence, &str)> = BTreeSet::new();
+    // One item per (entry, architecture), sorted: an overlap is then between
+    // neighbours of one (name, version) group. One vector, no per-item allocation
+    // (sloplibc's allocator gets slower with every live block).
+    let mut items: Vec<(&str, Precedence, &str)> = Vec::new();
     for (name, version, architectures) in entries {
-        let any = architectures.iter().any(|a| a == ANY_ARCHITECTURE);
-        if any && architectures.len() != 1 {
+        if architectures.len() > 1 && architectures.iter().any(|a| a == ANY_ARCHITECTURE) {
             return false;
         }
-        let version = Precedence(version);
-        match groups.get(&(name, version)) {
-            Some(&group_any) if any || group_any => return false,
-            Some(_) => {}
-            None => {
-                groups.insert((name, version), any);
-            }
-        }
-        for architecture in architectures {
-            if !taken.insert((name, version, architecture)) {
-                return false;
-            }
-        }
+        items.extend(architectures.iter().map(|a| (name, Precedence(version), a.as_str())));
     }
-    true
+    items.sort_unstable();
+    items.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1).all(|group| {
+        // `any` stands alone in its entry, so a second item is another entry.
+        !(group.len() > 1 && group.iter().any(|g| g.2 == ANY_ARCHITECTURE)) && group.windows(2).all(|w| w[0].2 != w[1].2)
+    })
 }
 
 /// A version ordered and compared by precedence only (`Version::precedence`), so two
