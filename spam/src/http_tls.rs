@@ -102,11 +102,15 @@ impl Transfer {
         }
         let (scratch, out) = buffer.split_at_mut(buffer.len() / 2);
         let mut progress = Progress::default();
+        // A socket error of this step is reported only after what the client already
+        // holds was read: data and a TLS failure received before it come first.
+        let mut socket = None;
         if let Some(Stream::Tls(tls)) = self.stream.as_mut() {
             let before = tls.activity();
             if fill {
-                // A reset before the response is complete is a cut (`Error::Io`).
-                tls.flush().and_then(|_| tls.fill(scratch)).map_err(stream_error)?;
+                let sent = tls.flush();
+                let filled = tls.fill(scratch);
+                socket = sent.and(filled).err();
             }
             if tls.activity() != before {
                 self.phase_deadline = now.saturating_add(u64::from(self.limits.idle_ms));
@@ -141,6 +145,10 @@ impl Transfer {
                     return Ok(done);
                 }
             }
+        }
+        if let (Some(error), Phase::Receiving) = (socket, self.phase) {
+            // A reset before the response is complete is a cut (`Error::Io`).
+            judge_tls_end(self.parser.is_done(), end_of(error))?;
         }
         Ok(progress)
     }
@@ -183,10 +191,18 @@ impl Transfer {
         }
         let (scratch, out) = buffer.split_at_mut(buffer.len() / 2);
         let drained = match self.stream.as_mut() {
-            Some(Stream::Tls(tls)) => match tls.flush().and_then(|_| tls.fill(scratch)) {
-                Err(error) => Drained::End(end_of(error)),
-                Ok(()) => drain(tls, out),
-            },
+            Some(Stream::Tls(tls)) => {
+                // Sending the rest of close_notify is best effort; a socket error is
+                // the end only if what was already received shows nothing more
+                // specific (a fatal alert or a record that fails authentication).
+                let sent = tls.flush();
+                let filled = tls.fill(scratch);
+                match (drain(tls, out), sent.and(filled)) {
+                    (Drained::End(end), _) => Drained::End(end),
+                    (_, Err(error)) => Drained::End(end_of(error)),
+                    (drained, Ok(_)) => drained,
+                }
+            }
             _ => Drained::Quiet,
         };
         match drained {

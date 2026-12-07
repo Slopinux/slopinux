@@ -216,18 +216,32 @@ impl<S: Socket> TlsStream<S> {
     /// certificate chain was validated for the configured name, its CertificateVerify
     /// and Finished verified (the client's own Finished may still be queued; it goes
     /// out before any application data).
+    ///
+    /// A TLS failure the client recorded wins over any socket error of this step:
+    /// after a refused certificate, for example, sending the alert may meet a reset,
+    /// and the certificate failure, not the reset, is what failed (the maintainer's P2
+    /// of 2026-12-07). Sending that alert is best effort.
     pub fn handshake(&mut self, scratch: &mut [u8]) -> Result<bool, StreamError> {
-        self.flush()?;
+        let mut socket = self.flush().err();
         if self.client.status() == Status::Handshaking {
-            self.fill(scratch)?;
+            // Received bytes may hold the server's failure even when sending failed.
+            if let Err(e) = self.fill(scratch) {
+                socket = socket.or(Some(e));
+            }
             // Bytes the client left over can only follow the end of the handshake
             // (decrypted data waits); `read` passes them on.
-            self.flush()?;
+            if let Err(e) = self.flush() {
+                socket = socket.or(Some(e));
+            }
         }
-        match self.client.status() {
-            Status::Connected => Ok(true),
-            Status::Handshaking => Ok(false),
-            Status::Failed => Err(StreamError::Tls(self.client.error().unwrap_or(TlsError::NotReady))),
+        match (self.client.status(), socket) {
+            (Status::Failed, _) => {
+                let _ = self.flush();
+                Err(StreamError::Tls(self.client.error().unwrap_or(TlsError::NotReady)))
+            }
+            (_, Some(e)) => Err(e),
+            (Status::Connected, None) => Ok(true),
+            (Status::Handshaking, None) => Ok(false),
         }
     }
 
