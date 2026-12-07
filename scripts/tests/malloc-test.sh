@@ -29,23 +29,86 @@ report="$REPORTS/malloc-test-$stamp.txt"
 log="$LOGS/malloc-test-$stamp.log"
 failures=0
 
-# Most headers the default allocator may examine per call, averaged over a workload,
-# and the sizes each workload runs at: the visits may grow at most 1.5 times as fast
-# as the calls between the two sizes (16 times the calls: a linear allocator stays
-# near 16, a quadratic one near 256).
-BUDGET=32
+# The most headers, list entries and class words any single call of the default
+# allocator may examine (D-121), checked after every call of every workload, the Rust
+# test and the differential traces. The seven workloads also run at two sizes, where
+# the total visits may grow at most 1.5 times as fast as the calls (16 times the calls:
+# a linear allocator stays near 16, a quadratic one near 256).
+BUDGET=64
 SMALL=4000
 LARGE=64000
 WORKLOADS="fifo lifo random vector steady frag large"
-# steady keeps at most 1024 blocks (up to 64 KiB) live; its heap must stay within this
-# many bytes at both sizes: 1.25 times what the first-fit allocator of D-013 needed on
-# the same trace (3,342,336 bytes for 4,000 calls, 3,997,696 bytes for 64,000; peak live
-# payload 2,741,434 and 3,287,762 bytes).
-STEADY_HEAP_MAX=4997120
+# Adversarial workloads (the PR #128 review and D-121's placement rule) at three sizes.
+ADVERSARIAL="scan straddle creep ladder"
+ADV_SIZES="1000 4000 16000"
 # Rust: package-metadata-like entries through the global allocator (D-065 heap shim).
 # Most headers examined per entry, and the entry counts it runs at.
 RUST_BUDGET=128
 RUST_SIZES="1024 2048 16384 131072"
+
+# The heap D-013's first-fit allocator needed on the same trace (measured 2026-12-07
+# with D-013's allocator linked into this test). The heap may be at most 5/4 of it for
+# steady, 3/2 for the other six workloads and 2 times for the adversarial ones.
+old_heap() {
+    case "$1" in
+        fifo-4000|lifo-4000) echo 524288 ;;
+        fifo-64000|lifo-64000) echo 7909376 ;;
+        random-4000) echo 589824 ;;
+        random-64000) echo 8425472 ;;
+        vector-4000) echo 1507328 ;;
+        vector-64000) echo 23330816 ;;
+        steady-4000) echo 3342336 ;;
+        steady-64000) echo 3997696 ;;
+        frag-4000) echo 786432 ;;
+        frag-64000) echo 12099584 ;;
+        large-4000) echo 15118336 ;;
+        large-64000) echo 34455552 ;;
+        scan-1000) echo 3014656 ;;
+        scan-4000) echo 11665408 ;;
+        scan-16000) echo 45395968 ;;
+        straddle-1000) echo 851968 ;;
+        straddle-4000|straddle-16000) echo 1310720 ;;
+        creep-1000) echo 7454720 ;;
+        creep-4000) echo 12046336 ;;
+        creep-16000) echo 12226560 ;;
+        ladder-1000) echo 131072 ;;
+        ladder-4000) echo 196608 ;;
+        ladder-16000) echo 667648 ;;
+        *) echo 0 ;;
+    esac
+}
+
+# heap_factor WORKLOAD: numerator and denominator of the allowed factor.
+heap_factor() {
+    case "$1" in
+        steady) echo "5 4" ;;
+        scan|straddle|creep|ladder) echo "2 1" ;;
+        *) echo "3 2" ;;
+    esac
+}
+
+# check_heap TAG WORKLOAD N LINE: the heap against D-013's on the same trace and, for
+# the bounded live sets, against D-121's bound: live peak + (live blocks + 1) times
+# (the requests' class limit + 48) + 64 KiB.
+check_heap() {
+    heap=$(field heap "$4")
+    old=$(old_heap "$2-$3")
+    set -- "$1" "$2" "$3" "$4" $(heap_factor "$2")
+    if [ "$old" -eq 0 ]; then
+        fail "$1 $2 $3: no reference heap size for this trace"
+    elif [ $((heap * $6)) -gt $((old * $5)) ]; then
+        fail "$1 $2 $3: heap of $heap bytes exceeds $5/$6 of D-013's $old"
+    fi
+    case "$2" in
+        straddle) bound=$(( $(field peak "$4") + 1025 * (1280 + 48) + 65536 )) ;;
+        creep) bound=$(( $(field peak "$4") + 65 * (163840 + 48) + 65536 )) ;;
+        *) bound= ;;
+    esac
+    if [ -n "$bound" ] && [ "$heap" -gt "$bound" ]; then
+        fail "$1 $2 $3: heap of $heap bytes exceeds the bounded-live-set limit $bound"
+    fi
+    echo "$1 $2 $3: heap $heap, D-013 $old${bound:+, limit $bound}" >>"$log"
+}
 
 mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
 : >"$log"
@@ -104,14 +167,17 @@ check_symbols() {
     done
 }
 
-# Default allocator: bounded visits per call and linear growth for every workload.
+# Default allocator: at most $BUDGET visits in any call (the workload stops at the first
+# call over it), linear growth and a bounded heap for every workload.
 check_scaling() {
     for w in $WORKLOADS; do
         run_scale "$BIN" default "$w" "$SMALL" "$BUDGET" || continue
         ops1=$(field ops "$line")
         visits1=$(field visits "$line")
         heap1=$(field heap "$line")
+        check_heap default "$w" "$SMALL" "$line"
         run_scale "$BIN" default "$w" "$LARGE" "$BUDGET" || continue
+        check_heap default "$w" "$LARGE" "$line"
         ops2=$(field ops "$line")
         visits2=$(field visits "$line")
         heap2=$(field heap "$line")
@@ -120,20 +186,23 @@ check_scaling() {
         if [ $((2 * visits2 * ops1)) -gt $((3 * ops2 * visits1)) ]; then
             fail "default $w: visits grew from $visits1 to $visits2 while calls grew from $ops1 to $ops2"
         fi
-        if [ "$w" = steady ]; then
-            for h in "$heap1" "$heap2"; do
-                if [ "$h" -gt "$STEADY_HEAP_MAX" ]; then
-                    fail "default steady: heap of $h bytes exceeds $STEADY_HEAP_MAX"
-                fi
-            done
-        fi
+        : "$heap1" "$heap2"
+    done
+    for w in $ADVERSARIAL; do
+        for n in $ADV_SIZES; do
+            run_scale "$BIN" default "$w" "$n" "$BUDGET" || continue
+            check_heap default "$w" "$n" "$line"
+        done
     done
 }
 
 # Every workload once in the other builds: contents, consistency, no UBSan trap.
 check_other_builds() {
-    for w in $WORKLOADS; do
+    for w in $WORKLOADS $ADVERSARIAL; do
         run_scale "$BIN_UBSAN" ubsan "$w" "$SMALL" "$BUDGET"
+        # The debug builds never merge free blocks, so scan's "every larger free block
+        # used up" does not apply there.
+        [ "$w" = scan ] && continue
         run_scale "$BIN_DEBUG" debug "$w" 2000
         run_scale "$BIN_UBSAN_DEBUG" ubsan-debug "$w" 2000
     done
@@ -160,6 +229,9 @@ check_rust() {
             fail "rust $n: unexpected output '$line'"
             continue
         fi
+        if [ "$(field maxcall "$line")" -gt "$BUDGET" ]; then
+            fail "rust $n: one call examined $(field maxcall "$line") headers, more than $BUDGET"
+        fi
         if [ "$v" -gt $((RUST_BUDGET * n)) ]; then
             # Larger sizes would only take longer: a quadratic allocator needs about
             # 20 minutes for 131,072 entries under emulation.
@@ -174,36 +246,89 @@ check_rust() {
     done
 }
 
-# Default build: misuse the D-013 contract keeps silent (invalid free, double free; a
-# realloc of either fails with EINVAL), and heap overflows into a header or a free
-# block's links end in the allocator's diagnostic with status 134 (D-121), in the plain
-# and the UBSan build (where a trap, 132, would mean undefined behaviour in the check).
+# run_probe BIN MODE [ARG...]: one probe with its own time limit and no core file;
+# leaves the exit status in $status and the output in $out.out and $out.err.
+run_probe() {
+    pb=$1
+    shift
+    out=$TMP/probe-$(basename "$pb")-$(echo "$*" | tr ' ' '-')
+    ( (ulimit -c 0; timeout 20 "$pb" probe "$@") >"$out.out" 2>"$out.err"
+      inner=$?
+      exit "$inner" ) 2>>"$log"
+    status=$?
+    echo "$(basename "$pb") probe $*: exit $status: $(cat "$out.out" "$out.err" | tr '\n' ' ')" >>"$log"
+}
+
+# expect_abort BIN MODE [TEXT]: status 134 and the diagnostic (ending in TEXT if given).
+expect_abort() {
+    eb=$1
+    mode=$2
+    want=${3:-}
+    run_probe "$eb" "$mode"
+    if [ "$status" -ne 134 ]; then
+        fail "$(basename "$eb") probe $mode exited $status, expected 134"
+    elif ! grep -q "^sloplibc: heap corruption detected: $want" "$out.err"; then
+        fail "$(basename "$eb") probe $mode: not the diagnostic expected ('$want')"
+    fi
+}
+
+# Default build (plain and UBSan, where a trap, 132, would mean undefined behaviour in a
+# check). Silent: an invalid free, a double free, calloc shapes (D-013). Detected
+# (status 134 and the diagnostic, D-121): realloc of a freed block (the owner's decision
+# of 2026-12-07); overwrites of a size, a previous size, a list link; a forged size that
+# keeps the magic and stays in its class, taken without a split (exact and near-exact
+# fit: nosplit-exact, nosplit-near), merged by realloc, reaching the end of the arena,
+# or on the last block before the heap grows; sizes just past the arena name the header.
+# Characterised (logged; never a block outside the arena, never a crash): overflows of
+# 1, 8, 16, 17 and 32 bytes of zeros or 'A's into a live or a free block, writes after
+# free over the links, and a consistent forger (forge-*, uaf-forge with heap addresses).
 check_probes() {
     for b in "$BIN" "$BIN_UBSAN"; do
-        for mode in invalid-free double-free realloc-freed; do
-            out=$TMP/probe-$(basename "$b")-$mode
-            "$b" probe "$mode" >"$out.out" 2>"$out.err"
-            status=$?
-            echo "$(basename "$b") probe $mode: exit $status" >>"$log"
+        for mode in invalid-free double-free calloc; do
+            run_probe "$b" "$mode"
             if [ "$status" -ne 0 ] || [ -s "$out.err" ] ||
                 ! grep -qx "malloc-test: probe $mode returned" "$out.out"; then
                 fail "$(basename "$b") probe $mode: exit $status, expected a silent return"
-                sed 's/^/    /' "$out.out" "$out.err" >>"$log"
             fi
         done
-        for mode in size-outside size-inside prev-size link-outside link-inside; do
-            out=$TMP/probe-$(basename "$b")-$mode
-            ( (ulimit -c 0; "$b" probe "$mode") >"$out.out" 2>"$out.err"
-              inner=$?
-              exit "$inner" ) 2>>"$log"
-            status=$?
-            echo "$(basename "$b") probe $mode: exit $status: $(cat "$out.err")" >>"$log"
-            if [ "$status" -ne 134 ]; then
-                fail "$(basename "$b") probe $mode exited $status, expected 134"
-            fi
-            if ! grep -q '^sloplibc: heap corruption detected: ' "$out.err"; then
-                fail "$(basename "$b") probe $mode did not print the heap diagnostic"
-            fi
+        for mode in size-outside size-inside prev-size link-outside link-inside \
+                realloc-freed end-size free-grow nosplit-exact nosplit-near realloc-merge \
+                last-shrink last-grow; do
+            expect_abort "$b" "$mode"
+        done
+        for mode in size-past-end16 size-past-end32 prev-past-start; do
+            expect_abort "$b" "$mode" "block header overwritten"
+        done
+        for mode in size-skip prev-skip; do
+            expect_abort "$b" "$mode" "boundary tags do not match"
+        done
+        for k in 1 8 16 17 32; do
+            for fill in 0 65; do
+                for victim in live free; do
+                    run_probe "$b" ovf "$k" "$fill" "$victim"
+                    case $status in
+                        0|134) ;;
+                        *) fail "$(basename "$b") probe ovf $k $fill $victim exited $status" ;;
+                    esac
+                done
+            done
+        done
+        for args in "uaf-links 0" "uaf-links 65" forge-small; do
+            # shellcheck disable=SC2086
+            run_probe "$b" $args
+            case $status in
+                0|134) ;;
+                *) fail "$(basename "$b") probe $args exited $status" ;;
+            esac
+        done
+        # The residual of D-121: a consistent forger can get an overlapping block, but
+        # only inside the arena.
+        for mode in forge-large uaf-forge; do
+            run_probe "$b" "$mode"
+            case $status in
+                0|3|134) ;;
+                *) fail "$(basename "$b") probe $mode exited $status" ;;
+            esac
         done
     done
 }
@@ -226,6 +351,14 @@ run_diff() {
     fi
     calls=$(sed -n 's/.* calls=\([0-9]*\).*/\1/p' "$out.out")
     diff_calls=$((diff_calls + ${calls:-0}))
+    maxcall=$(sed -n 's/.* maxcall=\([0-9]*\).*/\1/p' "$out.out")
+    case $tag in
+        default|ubsan)
+            if [ "${maxcall:-0}" -gt "$BUDGET" ]; then
+                fail "$tag diff $*: one call examined $maxcall headers, more than $BUDGET"
+            fi
+            ;;
+    esac
 }
 
 # Differential traces: sizes up to 4 MiB with no limit and an 8 MiB heap limit in the
@@ -274,7 +407,7 @@ fi
     echo "test: allocator scaling (headers examined per call) and differential traces"
     echo "when: $stamp"
     echo "binaries: $BIN, $BIN_DEBUG, $BIN_UBSAN, $BIN_UBSAN_DEBUG, $BIN_RUST"
-    echo "checks: no test instrumentation in the four libraries; workloads $WORKLOADS at $SMALL and $LARGE in the default build within $BUDGET visits per call and with visits growing at most 1.5 times as fast as calls; steady-state heap within $STEADY_HEAP_MAX bytes; Rust metadata entries ($RUST_SIZES) within $RUST_BUDGET visits per entry, growing at most 1.5 times as fast as the entries; default build: invalid free and double free silent, realloc of either EINVAL, five header and free-list overwrites end in the diagnostic with status 134 (plain and UBSan); every workload in the UBSan and both debug builds; differential traces against a model of every live block (alignment, arena bounds, no overlap, contents, calloc zeroing, ENOMEM only when nothing fits and the heap cannot grow, heap consistency) in all four builds with and without a brk limit"
+    echo "checks: no test instrumentation in the four libraries; default build: at most $BUDGET headers examined by any single call (checked after every call) in workloads $WORKLOADS at $SMALL and $LARGE and $ADVERSARIAL at $ADV_SIZES, in the Rust test and in the default and UBSan differential traces; total visits growing at most 1.5 times as fast as calls; heap within 5/4 (steady), 3/2 (others) or 2 (adversarial) of D-013's on the same trace and, for the bounded live sets, within D-121's limit; Rust metadata entries ($RUST_SIZES) within $RUST_BUDGET visits per entry, growing at most 1.5 times as fast as the entries; default build: invalid free and double free silent, calloc shapes and overflow boundaries, realloc of a freed block and every header, boundary-tag and free-list corruption probe end in the diagnostic with status 134, overflow and forgery probes characterised (plain and UBSan); every workload in the UBSan and both debug builds; differential traces against a model of every live block (alignment, arena bounds, no overlap, contents, calloc zeroing, ENOMEM only when nothing fits and the heap cannot grow, heap consistency) in all four builds with and without a brk limit"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
@@ -283,5 +416,5 @@ if [ "$failures" -ne 0 ]; then
     echo "malloc-test: FAIL ($failures problem(s)); report: $report" >&2
     exit 1
 fi
-echo "malloc-test: PASS (scaling within $BUDGET visits per call, differential traces in all four builds); report: $report"
+echo "malloc-test: PASS (at most $BUDGET visits in any call, heaps within bounds, probes, differential traces in all four builds); report: $report"
 exit 0

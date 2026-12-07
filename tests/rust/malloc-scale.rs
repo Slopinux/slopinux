@@ -9,8 +9,8 @@
 //!
 //! The program is linked against sloplibc's allocator built with the test-only
 //! instrumentation (-DSLOP_MALLOC_TEST=1) and prints how many block headers, list
-//! nodes and class words the allocator examined; `scripts/tests/malloc-test.sh` bounds
-//! that number per entry at 1,024 to 131,072 entries. Harmless on the host: it only
+//! nodes and class words the allocator examined, in total and at most in one call;
+//! `scripts/tests/malloc-test.sh` bounds both at 1,024 to 131,072 entries. Harmless on the host: it only
 //! computes and writes to its standard streams.
 
 #![no_std]
@@ -25,8 +25,10 @@ use alloc::vec::Vec;
 use sloplibc::{errln, outln};
 
 extern "C" {
-    /// The allocator's count of examined headers (stdlib.c, SLOP_MALLOC_TEST only).
+    /// The allocator's count of examined headers (malloc.c, SLOP_MALLOC_TEST only).
     static mut slop_malloc_test_visits: core::ffi::c_ulong;
+    /// The most headers any single allocator call examined (same build).
+    static mut slop_malloc_test_call_max: core::ffi::c_ulong;
 }
 
 struct Entry {
@@ -43,6 +45,11 @@ fn visits() -> u64 {
     // SAFETY: the program is single-threaded and the allocator only writes this
     // counter inside its own calls; it is read through a raw pointer, no reference.
     unsafe { core::ptr::addr_of!(slop_malloc_test_visits).read_volatile() }
+}
+
+fn max_call() -> u64 {
+    // SAFETY: as in `visits`.
+    unsafe { core::ptr::addr_of!(slop_malloc_test_call_max).read_volatile() }
 }
 
 fn parse(arg: &[u8]) -> Option<usize> {
@@ -101,9 +108,10 @@ fn malloc_scale(mut args: sloplibc::args::Args) -> i32 {
     drop(entries);
     let used = visits() - before;
     let printed = outln!(
-        "malloc-scale-rust: entries={} visits={} {}",
+        "malloc-scale-rust: entries={} visits={} maxcall={} {}",
         n,
         used,
+        max_call(),
         if ok { "ok" } else { "FAILED" }
     );
     i32::from(!ok || printed.is_err())

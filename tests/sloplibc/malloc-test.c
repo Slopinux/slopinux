@@ -7,18 +7,20 @@
  *
  *   malloc-test scale WORKLOAD N [BUDGET]
  *       Runs one workload of size N in a fresh heap, checks every block's contents and
- *       prints one line: calls, visits, re-checked bytes, final heap size and peak live
- *       bytes. With BUDGET, fails as soon as the visits exceed BUDGET per call so far.
- *       scripts/tests/malloc-test.sh runs each workload at two sizes and bounds the
- *       visits per call and their growth.
+ *       prints one line: calls, visits, the most visits of any single call, re-checked
+ *       bytes, final heap size and peak live bytes. With BUDGET, fails as soon as one
+ *       call (malloc, free, calloc or realloc, counted once with the calls it makes
+ *       inside) has examined more than BUDGET headers. scripts/tests/malloc-test.sh
+ *       runs each workload at two or three sizes and bounds the visits per call, their
+ *       growth and the heap.
  *   malloc-test diff SEED OPS MAXSIZE LIMIT SLOTS
  *       A pseudo-random trace of malloc/calloc/realloc/free (sizes 1..MAXSIZE, at most
  *       SLOTS live blocks, brk limited to LIMIT bytes of heap, 0 for none) checked
  *       against a model of every live block: alignment, inside the arena, no overlap,
  *       contents preserved, calloc zeroed, ENOMEM only when no free block fits and the
  *       heap cannot grow, and the allocator's own consistency check every 512 calls.
- *   malloc-test probe MODE   (default builds)
- *       Misuse and heap-overflow probes; see probe() below.
+ *   malloc-test probe MODE [ARG...]   (default builds)
+ *       Misuse and heap-corruption probes: malloc-test-probe.c.
  *
  * Output goes through write(2) only, so the test itself allocates nothing but the
  * blocks it measures. Exit status 0 means every check passed.
@@ -30,13 +32,7 @@
 #include <string.h>
 #include <unistd.h>
 
-/* Test hooks in stdlib.c (SLOP_MALLOC_TEST only). */
-extern unsigned long slop_malloc_test_visits;
-extern unsigned long slop_malloc_test_poison_bytes;
-extern unsigned long slop_malloc_test_brk_limit;
-void slop_malloc_test_heap(unsigned long *base, unsigned long *end);
-size_t slop_malloc_test_largest_free(void);
-int slop_malloc_test_check(void);
+#include "malloc-test.h"
 
 #ifdef SLOP_MALLOC_DEBUG
 #define AREA_EXTRA   32UL   /* guard canaries */
@@ -50,18 +46,19 @@ int slop_malloc_test_check(void);
 
 static int failures;
 static unsigned long ops;
-static unsigned long budget; /* scale: most visits allowed per call, 0 for no limit */
+static unsigned long budget; /* scale: most visits allowed in one call, 0 for none */
+static unsigned long grew;   /* scan: heap growth while serving the fitting requests */
 static unsigned long peak_live;
 static unsigned long live_bytes;
 
 /* ---- output ------------------------------------------------------------------ */
 
-static void out(const char *s)
+void out(const char *s)
 {
     (void)!write(1, s, strlen(s));
 }
 
-static void out_num(unsigned long v)
+void out_num(unsigned long v)
 {
     char buf[24];
     size_t i = sizeof buf;
@@ -173,22 +170,31 @@ static int zeroed(const unsigned char *p, size_t size)
 /* ---- checked wrappers for the scaling workloads ------------------------------------ */
 
 /*
- * Ends the run as soon as the allocator has examined more than `budget` headers per call
- * so far (plus a constant for the first calls), so a quadratic allocator fails in
- * seconds instead of running for hours.
+ * Called after every allocator call of a workload: ends the run as soon as any single
+ * call so far has examined more than `budget` headers, list entries and class words,
+ * so a linear-per-call allocator fails at once instead of running for hours.
  */
 static void check_budget(void)
 {
-    if (budget != 0 && slop_malloc_test_visits > budget * ops + 4096) {
-        out("malloc-test: FAIL: visit budget exceeded: ");
-        out_num(slop_malloc_test_visits);
-        out(" visits after ");
+    if (budget != 0 && slop_malloc_test_call_max > budget) {
+        out("malloc-test: FAIL: per-call budget exceeded: one call examined ");
+        out_num(slop_malloc_test_call_max);
+        out(" headers after ");
         out_num(ops);
         out(" calls, budget ");
         out_num(budget);
-        out(" per call\n");
+        out("\n");
         _exit(1);
     }
+}
+
+static unsigned long heap_size(void)
+{
+    unsigned long base;
+    unsigned long end;
+
+    slop_malloc_test_heap(&base, &end);
+    return end - base;
 }
 
 static unsigned char *t_malloc(size_t size, unsigned long seed)
@@ -256,6 +262,7 @@ static struct item *items_new(unsigned long n)
     struct item *items = calloc(n, sizeof *items);
 
     ops++;
+    check_budget();
     if (items == NULL)
         fail("cannot allocate the item table", n);
     return items;
@@ -269,6 +276,7 @@ static void items_free(struct item *items, unsigned long n)
         t_free(items[i].p, items[i].size, i);
     free(items);
     ops++;
+    check_budget();
 }
 
 /* N small blocks kept live, then freed in allocation order, reverse or shuffled. */
@@ -467,6 +475,124 @@ static void w_large(unsigned long n)
     items_free(items, n);
 }
 
+/*
+ * Adversarial (the PR #128 review): n blocks of 1,264 bytes freed first, then n of 1,024
+ * on top of them, all in the class [1024, 1280) and kept apart by live 16-byte blocks;
+ * every larger free block used up; then n requests of 1,264. An allocator that scans a
+ * class's list examines the n too-small blocks on every request. `grew` records how
+ * much the heap grew while serving them.
+ */
+static void w_scan(unsigned long n)
+{
+    struct item *fit = items_new(n);
+    struct item *small = items_new(n);
+    struct item *sep = items_new(2 * n);
+    struct item *rest = items_new(n);
+    unsigned long used = 0;
+    unsigned long before;
+    unsigned long i;
+    size_t largest;
+
+    if (fit == NULL || small == NULL || sep == NULL || rest == NULL)
+        return;
+    for (i = 0; i < n; i++) {
+        fit[i].size = 1264;
+        fit[i].p = t_malloc(1264, i);
+        sep[i].size = 16;
+        sep[i].p = t_malloc(16, i);
+    }
+    for (i = 0; i < n; i++) {
+        small[i].size = 1024;
+        small[i].p = t_malloc(1024, 2 * n + i);
+        sep[n + i].size = 16;
+        sep[n + i].p = t_malloc(16, n + i);
+    }
+    for (i = 0; i < n; i++) {
+        t_free(fit[i].p, 1264, i);
+        fit[i].p = NULL;
+    }
+    for (i = 0; i < n; i++) {
+        t_free(small[i].p, 1024, 2 * n + i);
+        small[i].p = NULL;
+    }
+    while ((largest = slop_malloc_test_largest_free()) >= 1280) {
+        if (used == n) {
+            fail("too many large free blocks to use up", used);
+            return;
+        }
+        rest[used].size = largest;
+        rest[used].p = t_malloc(largest, used);
+        used++;
+    }
+    before = heap_size();
+    for (i = 0; i < n; i++)
+        fit[i].p = t_malloc(1264, 3 * n + i);
+    grew = heap_size() - before;
+    for (i = 0; i < n; i++)
+        t_free(fit[i].p, 1264, 3 * n + i);
+    while (used-- > 0)
+        t_free(rest[used].p, rest[used].size, used);
+    free(fit);
+    free(small);
+    free(rest);
+    ops += 3;
+    items_free(sep, 2 * n);
+}
+
+/*
+ * A bounded live set (`slots` blocks) replaced at random by `size_of(step)` bytes:
+ * straddle alternates 1,024 and 1,264 (one class, half the requests larger than half
+ * the free blocks), creep asks for 64 KiB to 128 KiB creeping up by 16 bytes.
+ */
+static void w_ring(unsigned long n, unsigned long slots, int creep)
+{
+    struct item *items = items_new(slots);
+    unsigned long i;
+
+    if (items == NULL)
+        return;
+    for (i = 0; i < n; i++) {
+        unsigned long k = rng() % slots;
+
+        t_free(items[k].p, items[k].size, k);
+        if (creep)
+            items[k].size = 65536 + 16 * (i % 4096);
+        else
+            items[k].size = (i & 1) ? 1264 : 1024;
+        items[k].p = t_malloc(items[k].size, k);
+    }
+    items_free(items, slots);
+}
+
+/* One block grown by realloc in 16-byte steps while 16-byte blockers come and go. */
+static void w_ladder(unsigned long n)
+{
+    struct item *blockers = items_new(1024);
+    unsigned char *p;
+    unsigned long i;
+    unsigned long j;
+
+    if (blockers == NULL)
+        return;
+    p = t_malloc(16, 0);
+    for (i = 1; i < n && p != NULL; i++) {
+        p = t_realloc(p, 16 * i, 16 * (i + 1), 0);
+        blockers[i % 1024].size = 16;
+        blockers[i % 1024].p = t_malloc(16, 0);
+        if (i % 1024 == 1023) {
+            for (j = 0; j < 1024; j++) {
+                t_free(blockers[j].p, 16, 0);
+                blockers[j].p = NULL;
+            }
+        }
+    }
+    t_free(p, 16 * i, 0);
+    for (j = 0; j < 1024; j++)
+        t_free(blockers[j].p, 16, 0);
+    free(blockers);
+    ops++;
+}
+
 static int scale(const char *workload, unsigned long n)
 {
     unsigned long base;
@@ -475,6 +601,7 @@ static int scale(const char *workload, unsigned long n)
     rng_state = 0x9e3779b97f4a7c15UL ^ n;
     slop_malloc_test_visits = 0;
     slop_malloc_test_poison_bytes = 0;
+    slop_malloc_test_call_max = 0;
     if (strcmp(workload, "fifo") == 0)
         w_small(n, 0);
     else if (strcmp(workload, "lifo") == 0)
@@ -489,8 +616,17 @@ static int scale(const char *workload, unsigned long n)
         w_frag(n);
     else if (strcmp(workload, "large") == 0)
         w_large(n);
+    else if (strcmp(workload, "scan") == 0)
+        w_scan(n);
+    else if (strcmp(workload, "straddle") == 0)
+        w_ring(n, 1024, 0);
+    else if (strcmp(workload, "creep") == 0)
+        w_ring(n, 64, 1);
+    else if (strcmp(workload, "ladder") == 0)
+        w_ladder(n);
     else
         return 2;
+    check_budget();
     if (slop_malloc_test_check() != 0)
         fail("heap consistency check", (unsigned long)slop_malloc_test_check());
     slop_malloc_test_heap(&base, &end);
@@ -502,6 +638,10 @@ static int scale(const char *workload, unsigned long n)
     out_num(ops);
     out(" visits=");
     out_num(slop_malloc_test_visits);
+    out(" maxcall=");
+    out_num(slop_malloc_test_call_max);
+    out(" grew=");
+    out_num(grew);
     out(" rechecked=");
     out_num(slop_malloc_test_poison_bytes);
     out(" heap=");
@@ -607,7 +747,16 @@ static void d_alloc(unsigned long k, unsigned long maxsize, int zero)
     unsigned char *p;
 
     errno = 0;
-    p = zero ? calloc(1, size) : malloc(size);
+    if (zero) {
+        /* calloc(count, unit) with a unit of 1 to 64 bytes; the size is rounded up. */
+        size_t unit = (size_t)1 << (rng() % 7);
+        size_t count = (size + unit - 1) / unit;
+
+        size = count * unit;
+        p = calloc(count, unit);
+    } else {
+        p = malloc(size);
+    }
     d_calls++;
     if (p == NULL) {
         check_enomem(size);
@@ -655,6 +804,7 @@ static int diff(unsigned long seed, unsigned long n, unsigned long maxsize,
 
     rng_state = 0x9e3779b97f4a7c15UL ^ (seed * 0x100000001b3UL);
     slop_malloc_test_brk_limit = limit;
+    slop_malloc_test_call_max = 0;
     nslots = count;
     slots = calloc(count, sizeof *slots);
     if (slots == NULL) {
@@ -733,95 +883,13 @@ static int diff(unsigned long seed, unsigned long n, unsigned long maxsize,
     out_num(d_calls);
     out(" enomem=");
     out_num(d_enomem);
+    out(" maxcall=");
+    out_num(slop_malloc_test_call_max);
     out(" largest-free=");
     out_num(slop_malloc_test_largest_free());
     out(failures == 0 ? " ok\n" : " FAILED\n");
     return failures == 0 ? 0 : 1;
 }
-
-/* ---- corruption probes (default build) ----------------------------------------------- */
-
-#ifndef SLOP_MALLOC_DEBUG
-/*
- * The default build's 32-byte header (D-121): magic, size, size of the block before,
- * free flag; a free block's list links (next, previous) start its payload. Each probe
- * overwrites one of them as a heap overflow from the block before would, then calls the
- * allocator, which must stop with its diagnostic (status 134), or, for the misuse
- * probes, must do nothing and leave the heap consistent.
- */
-#define H_SIZE 8
-#define H_PREV 16
-
-static unsigned long probe_target;
-
-static void put_word(unsigned char *at, unsigned long value)
-{
-    memcpy(at, &value, sizeof value);
-}
-
-static int probe(const char *mode)
-{
-    unsigned char *p = malloc(64);
-    unsigned char *q = malloc(64);
-    unsigned char *r = malloc(64);
-    unsigned char *t = malloc(64);
-    unsigned char *v = malloc(64); /* keeps t from merging with the free rest */
-    unsigned char *u;
-    int stack_byte = 0;
-
-    if (p == NULL || q == NULL || r == NULL || t == NULL || v == NULL || q != p + 96 ||
-        r != q + 96 || t != r + 96)
-        return 3;
-    if (strcmp(mode, "invalid-free") == 0) {
-        free(&stack_byte);          /* outside the arena */
-        free(&probe_target);        /* outside the arena */
-        free(q + 16);               /* inside a block */
-        free(p + 64 + 32 + 64 + 8); /* in the middle of r's header */
-        errno = 0;
-        if (realloc(q + 16, 10) != NULL || errno != EINVAL)
-            return 4;
-    } else if (strcmp(mode, "double-free") == 0) {
-        free(q);
-        free(q);
-        free(r);                    /* merges into q: r's header is wiped */
-        free(r);
-        free(q);
-    } else if (strcmp(mode, "realloc-freed") == 0) {
-        free(q);
-        errno = 0;
-        if (realloc(q, 32) != NULL || errno != EINVAL)
-            return 4;
-    } else if (strcmp(mode, "size-outside") == 0) {
-        put_word(p + 64 + H_SIZE, 1UL << 40); /* q's size past the arena */
-        free(q);
-    } else if (strcmp(mode, "size-inside") == 0) {
-        put_word(p + 64 + H_SIZE, 128);       /* q's size ends inside r's payload */
-        free(q);
-    } else if (strcmp(mode, "prev-size") == 0) {
-        put_word(q + 64 + H_PREV, 32);        /* r's previous size into q's payload */
-        free(r);
-    } else if (strcmp(mode, "link-outside") == 0) {
-        free(q);                              /* q free: links in its payload */
-        put_word(q, (unsigned long)&probe_target); /* q's next link */
-        u = malloc(64);                       /* takes q off its list */
-        free(u);
-    } else if (strcmp(mode, "link-inside") == 0) {
-        free(q);
-        free(t);                              /* both on the 64-byte list, t first */
-        put_word(t, (unsigned long)(r - 32)); /* next link to r, an allocated block */
-        u = malloc(64);
-        free(u);
-    } else {
-        return 2;
-    }
-    if (slop_malloc_test_check() != 0)
-        return 5;
-    out("malloc-test: probe ");
-    out(mode);
-    out(" returned\n");
-    return 0;
-}
-#endif
 
 int main(int argc, char **argv)
 {
@@ -839,11 +907,9 @@ int main(int argc, char **argv)
         parse_num(argv[3], &b) == 0 && parse_num(argv[4], &c) == 0 && c >= 1 &&
         parse_num(argv[5], &d) == 0 && parse_num(argv[6], &e) == 0 && e >= 1)
         return diff(a, b, c, d, e);
-#ifndef SLOP_MALLOC_DEBUG
-    if (argc == 3 && strcmp(argv[1], "probe") == 0)
-        return probe(argv[2]);
-#endif
+    if (argc >= 3 && strcmp(argv[1], "probe") == 0)
+        return malloc_test_probe(argc, argv);
     out("usage: malloc-test scale WORKLOAD N [BUDGET] | diff SEED OPS MAXSIZE LIMIT SLOTS"
-        " | probe MODE\n");
+        " | probe MODE [ARG...]\n");
     return 2;
 }

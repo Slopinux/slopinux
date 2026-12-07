@@ -479,10 +479,8 @@ MALLOC_DEBUG_AUDIT := $(BUILD)/.audit-malloc-debug
 # ahead of that library, so the libraries themselves never contain it.
 MALLOC_TEST_IMPLS := $(OBJ)/malloc-test/malloc.o $(OBJ)/malloc-test/malloc-debug.o \
                      $(OBJ)/malloc-test/malloc-ubsan.o $(OBJ)/malloc-test/malloc-ubsan-debug.o
-MALLOC_TEST_OBJS  := $(OBJ)/tests/sloplibc/malloc-test.o \
-                     $(OBJ)/tests-debug/sloplibc/malloc-test.o \
-                     $(OBJ)/ubsan/tests/sloplibc/malloc-test.o \
-                     $(OBJ)/ubsan/tests-debug/sloplibc/malloc-test.o
+MALLOC_TEST_OBJS  := $(foreach d,tests tests-debug ubsan/tests ubsan/tests-debug,\
+                       $(OBJ)/$(d)/sloplibc/malloc-test.o $(OBJ)/$(d)/sloplibc/malloc-test-probe.o)
 MALLOC_TEST_AUDITS := $(BUILD)/.audit-malloc-test $(BUILD)/.audit-malloc-test-debug \
                       $(BUILD)/.audit-malloc-test-ubsan $(BUILD)/.audit-malloc-test-ubsan-debug \
                       $(BUILD)/.audit-malloc-scale-rust
@@ -1303,10 +1301,10 @@ $(BUILD)/.audit-$(1): $(BIN)/$(1) scripts/elf-audit.py
 	@echo "$(1): audited"
 endef
 
-$(eval $(call MALLOC_TEST_PROGRAM,malloc-test,$(OBJ)/tests/sloplibc/malloc-test.o,$(OBJ)/malloc-test/malloc.o,$(SLOPLIBC_START),$(SLOPLIBC_LIB)))
-$(eval $(call MALLOC_TEST_PROGRAM,malloc-test-debug,$(OBJ)/tests-debug/sloplibc/malloc-test.o,$(OBJ)/malloc-test/malloc-debug.o,$(SLOPLIBC_START),$(SLOPLIBC_DEBUG_LIB)))
-$(eval $(call MALLOC_TEST_PROGRAM,malloc-test-ubsan,$(OBJ)/ubsan/tests/sloplibc/malloc-test.o,$(OBJ)/malloc-test/malloc-ubsan.o,$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB)))
-$(eval $(call MALLOC_TEST_PROGRAM,malloc-test-ubsan-debug,$(OBJ)/ubsan/tests-debug/sloplibc/malloc-test.o,$(OBJ)/malloc-test/malloc-ubsan-debug.o,$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_DEBUG_LIB)))
+$(eval $(call MALLOC_TEST_PROGRAM,malloc-test,$(OBJ)/tests/sloplibc/malloc-test.o $(OBJ)/tests/sloplibc/malloc-test-probe.o,$(OBJ)/malloc-test/malloc.o,$(SLOPLIBC_START),$(SLOPLIBC_LIB)))
+$(eval $(call MALLOC_TEST_PROGRAM,malloc-test-debug,$(OBJ)/tests-debug/sloplibc/malloc-test.o $(OBJ)/tests-debug/sloplibc/malloc-test-probe.o,$(OBJ)/malloc-test/malloc-debug.o,$(SLOPLIBC_START),$(SLOPLIBC_DEBUG_LIB)))
+$(eval $(call MALLOC_TEST_PROGRAM,malloc-test-ubsan,$(OBJ)/ubsan/tests/sloplibc/malloc-test.o $(OBJ)/ubsan/tests/sloplibc/malloc-test-probe.o,$(OBJ)/malloc-test/malloc-ubsan.o,$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB)))
+$(eval $(call MALLOC_TEST_PROGRAM,malloc-test-ubsan-debug,$(OBJ)/ubsan/tests-debug/sloplibc/malloc-test.o $(OBJ)/ubsan/tests-debug/sloplibc/malloc-test-probe.o,$(OBJ)/malloc-test/malloc-ubsan-debug.o,$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_DEBUG_LIB)))
 
 malloc-test: $(MALLOC_TEST_AUDITS)
 
