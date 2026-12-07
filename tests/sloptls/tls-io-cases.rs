@@ -420,7 +420,53 @@ fn alert_sent(t: &mut Tally) {
     t.eq(client.alert_sent(), None, "after the end of the transport: none");
 }
 
+/// The maintainer's P2 (2026-12-07): sealing a record must not leave plaintext in freed
+/// storage. Shown with the test build's observation of `Protection::seal`: for every
+/// starting capacity around the record size, the buffer already has room for the whole
+/// record when the plaintext is copied into it, so it cannot grow (and so cannot move)
+/// before the plaintext is encrypted in place; and on the failure path the span the
+/// plaintext occupied is zero before it is truncated away. This holds whatever the
+/// allocator does (sloplibc's realloc often grows in place, so watching the pointer
+/// would prove less). Not shown (cannot be from inside the program): what the
+/// allocator does with memory freed before the plaintext was copied (it held only
+/// ciphertext), and copies the compiler makes in registers or on the stack.
+fn record_storage(t: &mut Tally) {
+    use sloptls::crypto::{Aead, Secret};
+    use sloptls::record::Protection;
+    let secret = Secret::from_slice(&[0x42; 32]);
+    for aead in [Aead::ChaCha20Poly1305, Aead::Aes128Gcm] {
+        let Ok(mut p) = Protection::new(aead, &secret) else { return t.check(false, "record storage: key") };
+        let mut moved = Vec::new();
+        for len in [1usize, 100, 16_384] {
+            let content = alloc::vec![0xabu8; len];
+            for capacity in (0..8).chain(len..len + 30) {
+                let mut out = Vec::with_capacity(capacity);
+                out.extend_from_slice(&[7u8; 3][..capacity.min(3)]);
+                if p.seal(23, &content, &mut out).is_err() || p.grew_with_plaintext() {
+                    moved.push((len, capacity));
+                }
+            }
+        }
+        t.check(moved.is_empty(), &alloc::format!("{:?}: no record's plaintext sat in a buffer that still had to grow (length, starting capacity: {:?})", aead, moved.get(..moved.len().min(4))));
+        // The failure path: the plaintext span is zero before the truncation.
+        let content = [0xabu8; 100];
+        let mut out = Vec::with_capacity(1000);
+        out.extend_from_slice(b"ciphertext before");
+        let before = out.clone();
+        p.fail_next_seal();
+        t.eq(p.seal(23, &content, &mut out), Err(sloptls::record::RecordError::Crypto), &alloc::format!("{:?}: forced seal failure", aead));
+        t.eq(&out, &before, &alloc::format!("{:?}: the output is as before the failed seal", aead));
+        let span = 5 + content.len() + 1;
+        // SAFETY: `out` has capacity 1000 and the failed seal initialised the `span`
+        // bytes after its current length (header, plaintext, type) before truncating;
+        // they are read as plain bytes and not used beyond this check.
+        let spare = unsafe { core::slice::from_raw_parts(out.as_ptr().add(out.len()), span) };
+        t.check(spare.iter().all(|&b| b == 0), &alloc::format!("{:?}: the failed record's span is wiped before truncation", aead));
+    }
+}
+
 pub fn run(t: &mut Tally) {
+    record_storage(t);
     memory(t);
     order_independence(t);
     close_during_handshake(t);
