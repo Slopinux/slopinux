@@ -317,6 +317,11 @@ absent before and after); `spam-fuzz` binary PASS, fifteen families × 12,000, 1
 `slopuser-auth-test` PASS 53 checks; `run-test-spam-core` PASS 112 checks in 13 s
 of guest time, no panic. CI (three jobs) verifies the complete merged tree.
 
+**Stage 8 #8 PR #110 second re-review fix (2026-12-07, local):** the links of
+`~/.local/bin/NAME` are counted in one budget (D-093 "second re-review fix": the
+generated link, `current`, at most 37 links of the merged tree on `bin/NAME`, the
+file's link into the store; Linux allows 40). Fail-before (test committed first, `086772e`): `spam-unit` failed 1 of 3,247 (the 38-link chain), and the integration test found `tool` linked for a 20 + 18 chain. Pass-after (test VM under TCG): `spam-unit` binary PASS 3,247 as `slop` and root; `executable_link_budget` PASS (37 links in the tree, 40 in all: linked and executes; 38, 41 in all: not linked, a link with SPAM's text fails with ELOOP); `spam-core` PASS 7,563 commands as `slop` and as root (checkpoint counts unchanged: 17, 24, 18, 6, 5, 144 cases; `/var/lib/spam` absent before and after). Not run locally: `make check`, `make run-tests`, `make repro-check`, `make analyze`, Clippy newer than 1.96.0.
+
 **Stage 8 #8 PR #110 re-review fixes (2026-12-07, local):** `~/.local/bin` names
 are now what a lookup of `current/tree/bin/NAME` resolves to in the merged tree
 (`database::resolve` over the validated link graph), so a `bin -> sbin` layout is
@@ -434,8 +439,21 @@ documents; `unhex` uses `as_chunks` (Clippy 1.99.1's `chunks_exact_to_as_chunks`
 Clippy 1.99.1 itself was not run, 1.96.0 is clean). Before the fix 10 named unit
 checks failed; after it `spam-unit` 3,452 checks (runner in the test VM, 103 s) and
 `spam-fuzz` 12,000 per family with the new targets-architecture family (3,759 sets
-accepted; runner in the test VM, 1,076 s under TCG) PASS; a literal-comparison mutant fails 10 unit
-checks and the fuzz oracle. Open owner questions: none;
+accepted; runner in the test VM, 1,076 s under TCG) PASS; **Second re-review fix (2026-12-07, P1):** a
+new timestamp's snapshot reference and a new snapshot's targets reference must not
+go backward from the reference the trusted parent names (TUF 5.4.3.2, 5.5.5), from
+the stored child or from the floor; the same version must name the same file. It
+compared only with the downloaded child, so a refresh interrupted after accepting
+the parent let a replay name the older child. State format unchanged. Before the
+fix 12 named unit checks failed (replays after a missing, unreadable, hash- or
+signature-failing snapshot or targets file, each after save and reload; same version
+naming another file; expired retained parent; root adding a key); the corrected
+fuzz oracle failed the unfixed library at scenario 1,314. After: `spam-unit` 3,488
+checks (test VM, 100 s) and `spam-fuzz` 12,000 per family (4,645 accepted updates; test VM, 1,025 s) PASS. Mutants: child floor only
+fails 12 unit checks and the fuzz oracle (scenario 1,314); no same-file requirement
+2 (fuzz 5,644); no parent comparison 12 (fuzz 1,314); the earlier rollback mutants
+still fail (root-only progress 30, equal-version adoption 2, reset on key addition
+4, reset before expiry 1). Open owner questions: none;
 D-091 decision 14 (a never-updated unavailable repository blocks every name) is an
 agent assumption (confirmed by the owner on 2026-12-07, D-114).
 
@@ -515,6 +533,28 @@ seed 0x5a3 × 12,000 PASS (VM, targets architecture sets 3,775 accepted); `spam-
 8,231 commands as `slop` PASS (VM; not rerun as root for the merge); QEMU
 `run-test-spam-repo` 45 checks PASS (11 s).
 
+**Round 2 on PR #124 (2026-12-07): merges, maintainer finding P2 and the owners'
+answers (D-114 "Round 2"):** merged PR #109 at `4dd05a9` (child references across
+interrupted refreshes; no fixture of this branch published a backward reference)
+and `stage8-8-profiles` at `f5006b5` (one link budget). Finding P2: discovery now
+starts from the chosen version and follows only dependency versions a
+requirement admits, so an unavailable dependency of a version that cannot be
+chosen no longer blocks an install (exact, series, newest and one level down;
+`version_discovery` failed on `6529040`, committed before the fix). The owners
+answered D-114's questions 1–9 and A–D; the "current" answers are pinned by named
+tests, and three changes are implemented, each pinned by a test committed before
+it: a cached archive that fails its check is deleted and fetched again; `repo
+remove` keeps a usable trusted state (list format 2, `retained`) and `repo add`
+of the same name and root fingerprint resumes from it, so a replayed older
+release is refused; superseded trusted states are deleted after each successful
+update. New open questions E–I in D-114. Nine new mutants killed. Evidence
+(2026-12-07, head of the round): `make -j6 all` and Clippy (11 SPAM targets,
+pinned 1.96.0) clean; `spam-unit` 4,009 checks PASS (VM); `spam-fuzz` seed 0x5a3
+× 12,000 PASS (VM; repository lists 2,110 accepted, targets architecture sets
+3,777); `spam-core` 8,556 commands as `slop` PASS (VM) with the repository
+matrices `repo update` 7 and `repo add of a removed repository` 7 checkpoints;
+8,552 as root PASS (VM); QEMU `run-test-spam-repo` 45 checks PASS (10 s).
+
 **Stage 8 #9 part 3 (D-116, 2026-12-07, branch `stage8-9c-repo-publish`, stacked on
 PR #124):** repository publishing. `spam key generate FILE` (kernel randomness,
 `FILE` 0600 created exclusively, `FILE.pub`), `spam repo create`, `repo publish`,
@@ -565,9 +605,44 @@ by the shared Docker VM's memory limit, the rerun passed); `spam-fuzz` seed 0x5a
 3,775; 1,864 publisher operations committed, 77 of them architecture variants,
 129 publishes refused by the rule as the oracle predicted); QEMU
 `run-test-spam-publish` 45 checks PASS in 23 s on the busy Mac, so its deadline is
-now 120 s by D-081's rule. Not run locally:
+now 120 s by D-081's rule. **Review round 2 and the owners' answers
+(2026-12-07):** the commit step no longer trusts stored pending state: a pending
+plan must be the one its root change makes, and every complete release is read with
+the client's own update (as an existing and as a fresh client) before anything is
+written or put in place, so an edited pending rotation (reproduced for timestamp,
+snapshot and targets: it committed a root that made the repository unusable) and a
+pending release that expired while waiting are refused with nothing changed
+(`expired` names the role); a failed `key generate` write removes its file; signing
+seeds live in a fixed-capacity container; a lost timestamp, snapshot or targets key
+can be replaced under the root threshold (owners' answer); eleven other answers kept
+as built and pinned by tests; a remove-package command is decided but not built.
+The new cases failed before the fixes (15 unit checks and the host key-write case).
+Evidence: build and Clippy (11 SPAM targets) clean; test VM as `slop`: `spam-unit`
+4,270 checks PASS, `spam-core` PASS with 8,440 commands (267 publisher commands, no
+private key in any output); `spam-fuzz` seed 0x5a3 × 12,000 PASS in the container
+under Rosetta (223 s; 1,773 publisher operations committed, 69 architecture
+variants, 116 rule refusals, 75 pending releases tampered with); QEMU
+`run-test-spam-publish` 45 checks PASS (15 s). Seven new mutants (plan shape
+unchecked, reader check skipped, failed key write kept, seed container growing, a
+rotated role's old keys required again, mode bits checked as 070, `repository.json`
+changed under a pending release accepted) are each caught by named cases; the
+reviewer's two surviving mutants are among them. Not run locally:
 `make check`, `make run-tests`, `make repro-check`, `make analyze`, `spam-core` as
-root (CI runs them).
+root (CI runs them). **Review round 3 (2026-12-07):** the base's round 2 (retained
+states, the parent-reference rule) merged without code conflicts; the publisher
+commands take their signing inputs as one `Signing` value (and `rotate-key` its key
+change as a `KeyChange`) instead of lint suppressions, with no behaviour change; two
+interaction cases (TESTING.md) show a lost-key rotation against the parent-reference
+rule and interrupted clients, and a removed and re-added repository resuming across
+a release, a rotation and a lost-key rotation, each ending in an accepted update or a
+clean refusal that later resolves. Evidence: build and Clippy (13 SPAM and sloplibc
+targets) clean; test VM as `slop`: `spam-unit` 4,383 checks PASS, `spam-core` PASS
+with 8,789 commands (282 publisher commands, no private key in any output);
+`spam-fuzz` seed 0x5a3 × 12,000 PASS in the container under Rosetta (233 s; 1,734
+publisher operations committed, 76 architecture variants, 130 rule refusals, 99
+pending releases tampered with); QEMU `run-test-spam-publish` 45 checks PASS (14 s).
+Disabling the client's fast-forward recovery reset makes 7 of the new unit checks
+fail. Not run locally: the same four targets as above.
 
 **Stage 8 #10 part 1 (D-092, 2026-12-06):** the HTTP/1.1 client and download
 library is implemented on `stage8-10a-http-client` (library only; no `spam`
@@ -1655,9 +1730,13 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   run would ask for 570 s. The cases #9 part 2 adds take under a second of it
   (`spam-unit` 40 s under Rosetta before and after); not changed here, to be
   re-derived from a quieter or CI TCG run (148 s on 2026-12-07 after review round 1).
-- SPAM publishing (D-116): thirteen open questions implemented conservatively
-  (no packages removed, no threshold changes, one key per role, no rotation away
-  from a lost key, expiry dates only in the future, …); a `repository.json`
+- SPAM publishing (D-116): the owners answered the thirteen questions on
+  2026-12-07 (a remove-package command is decided but its meaning is not, so it is
+  not built; lost keys can now be replaced); three questions from review round 2
+  await them (an explicit option for lost-key rotations, re-dating an expired
+  pending release, recovering a repository damaged by the old plan-edit flaw); a
+  lost-key rotation gives a client that updates between the new `repository.json`
+  and the new root file one signature error; a `repository.json`
   replaced by an older, validly signed one with no newer versioned files is not
   noticed by the publisher (clients refuse it as a rollback); key bytes are wiped
   where the program holds them, not in compiler-made copies; `run-test-spam-publish`
@@ -1997,12 +2076,15 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    the owner should answer D-114's nine open questions and review round 1's A–D;
    record the part 2 PR's (#124) CI result. A faster sloplibc allocator (D-114
    round 1 point 8) is an unclaimed `sloplibc:` task. #9 part 3 (D-116, publisher commands and `spam key generate`) is implemented on
-   `stage8-9c-repo-publish` (stacked on PR #124); the owner should answer its
-   thirteen open questions; record its PR's CI result. Item 10's integration (D-118,
-   HTTP repositories, `stage8-10b-http-repos`, stacked on PR #126) is implemented;
-   the owner should answer D-118's fifteen open questions (A–O); record its PR's CI
-   result. Next on this chain: HTTPS on top of it (#13; SPAM-HANDOFF.md says where
-   TLS plugs in). Start with
+   `stage8-9c-repo-publish` (stacked on PR #124, PR #126); the owners answered its
+   thirteen questions (review round 2 applied them); they should decide the
+   remove-package command's meaning (questions in the round 2 report) and D-116's
+   three round 2 questions; record the PR's CI result. Item 10's integration
+   (D-118, HTTP repositories, `stage8-10b-http-repos`, PR #129, stacked on PR #126)
+   is implemented with the owners' answers of 2026-12-07 and the review fixes; the
+   owners should answer D-118's eleven remaining questions; record its PR's CI result.
+   Next on this chain: HTTPS on top of it (#13; SPAM-HANDOFF.md says where TLS plugs
+   in). Start with
    [SPAM-HANDOFF.md](SPAM-HANDOFF.md); SPAM.md/D-089, D-090 and D-093 describe the
    contracts (D-090 supersedes D-089's v1/v2 readability). #10
    uses the merged resolver/TCP API

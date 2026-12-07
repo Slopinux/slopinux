@@ -14,7 +14,9 @@ BUILD/test/spam-core.
 import hashlib
 import json
 import os
+import resource
 import shutil
+import signal
 import subprocess
 import time
 from runpy import run_path
@@ -148,6 +150,17 @@ def keys(p):
     assert (p.keys / "k2").exists() and rel["private_key"] == "keys/k2"
     human = p.spam("key", "generate", p.keys / "k3").stdout.decode()
     assert "mode 0600" in human and (p.keys / "k3.pub").read_text().strip() in human, human
+    # A failed write (no space, here a zero file-size limit) leaves no file behind,
+    # so the retry works (review round 2, R2).
+    def no_file_writes():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    failed = subprocess.run([str(p.c["cli"]), "key", "generate", str(p.keys / "full"), "--json"], cwd=p.base,
+                            env=p.c["env"], capture_output=True, timeout=60, preexec_fn=no_file_writes)
+    outputs.append(failed.stdout + failed.stderr)
+    assert failed.returncode == 1, failed
+    assert not (p.keys / "full").exists() and not (p.keys / "full.pub").exists(), sorted(os.listdir(p.keys))
+    p.value("key", "generate", p.keys / "full")
     for args in [["key"], ["key", "generate"], ["key", "generate", "a", "b"], ["key", "generate", "k", "--root", "/x"],
                  ["key", "list"], ["key", "generate", "k", "--signing-key", "x"]]:
         assert p.error(*args, status=2)["code"] == "usage", args
@@ -608,6 +621,147 @@ def concurrency(p, directory, digest):
     assert p.cval(state, "update")[0]["last_update"] == "ok"
 
 
+def lost_key(p):
+    """Owner answer (2026-12-07): a lost targets key is replaced under the root key
+    alone. Through the real commands: an existing client updates and installs, a
+    fresh client adds the repository, targets signed with the lost key later are
+    refused, and an attempt without the root key changes nothing."""
+    directory = p.base / "repo-lost"
+    digest = p.create(directory, name="lost", prefix="lk-")
+    p.publish(directory, digest, [p.archive("lostpkg")], prefix="lk-")
+    state = p.client("lost")
+    p.cval(state, "repo", "add", "lost", directory, "--root-sha256", digest)
+    fork = p.base / "repo-lost-fork"
+    if fork.exists():
+        shutil.rmtree(fork)
+    shutil.copytree(directory, fork)
+    every = sum((["--expires", f"{r}={p.far}"] for r in ("root", "targets", "snapshot", "timestamp")), [])
+    rotate = ["repo", "rotate-key", directory, "--root-sha256", digest, "--role", "targets", "--old", p.pub("lk-targets"),
+              "--new", p.pub("lk-targets2"), *every]
+    before = snapshot(directory)
+    assert p.error(*rotate, "--signing-key", p.key("lk-targets2"), "--signing-key", p.key("lk-snapshot"),
+                   "--signing-key", p.key("lk-timestamp"))["code"] == "usage"
+    assert snapshot(directory) == before, "a rotation without the root key changed the directory"
+    done = p.value(*rotate, "--signing-key", p.key("lk-root"), "--signing-key", p.key("lk-targets2"),
+                   "--signing-key", p.key("lk-snapshot"), "--signing-key", p.key("lk-timestamp"))
+    assert done["committed"] and done["root_version"] == 2, done
+    assert p.cval(state, "update")[0]["last_update"] == "ok"
+    assert p.cval(state, "install", "lostpkg")["changed"]
+    fresh = p.client("lost-fresh")
+    assert p.cval(fresh, "repo", "add", "lost", directory, "--root-sha256", digest)["repository"]["versions"]["root"] == 2
+    # Whoever holds the lost key signs a newer release in the copy that still trusts it.
+    for _ in range(3):
+        p.value("repo", "sign", fork, "--root-sha256", digest, *sum((["--expires", f"{r}={p.far}"] for r in ("targets", "snapshot", "timestamp")), []),
+                "--signing-key", p.key("lk-targets"), "--signing-key", p.key("lk-snapshot"), "--signing-key", p.key("lk-timestamp"))
+    p.publish(fork, digest, [p.archive("thief")], prefix="lk-")
+    victim = p.client("lost-victim")
+    p.cval(victim, "repo", "add", "lost", directory, "--root-sha256", digest)
+    for sub in ("metadata/targets", "metadata/snapshot", "packages"):
+        for f in (fork / sub).iterdir():
+            if not (directory / sub / f.name).exists():
+                shutil.copy(f, directory / sub / f.name)
+    shutil.copy(fork / "repository.json", directory / "repository.json")
+    failed = p.cerr(victim, "update")
+    assert failed["code"] == "repository" and "targets metadata lacks" in failed["message"], failed
+    assert p.cerr(p.client("lost-late"), "repo", "add", "lost", directory, "--root-sha256", digest)["code"] == "repository"
+
+
+def retained(p):
+    """Review round 3, interaction (b): a client removes the repository and adds
+    it again, resuming its retained trusted state, across a publisher release, a
+    key rotation and a lost-key rotation, and once while a lost-key rotation is
+    held between repository.json and its root file. Each time the retained state
+    leads to an accepted update; in the held moment the update and the re-add are
+    refused cleanly and the retained state still resumes once the rotation is
+    finished. The resumed state keeps its rollback protection."""
+    helpers = run_path(str(p.c["root"] / "scripts/tests/spam-profiles-test.py"))
+    held, release = helpers["held"], helpers["release"]
+    directory = p.base / "repo-retained"
+    digest = p.create(directory, name="kept", prefix="rt-")
+    signer = {r: f"rt-{r}" for r in ("root", "targets", "snapshot", "timestamp")}
+
+    def k(*names):
+        return sum((["--signing-key", p.key(n)] for n in names), [])
+
+    def expires(*roles):
+        return sum((["--expires", f"{r}={p.far}"] for r in roles), [])
+
+    def publish(name):
+        p.value("repo", "publish", directory, p.archive(name), "--root-sha256", digest, "--publisher-key", p.publisher,
+                *expires("targets", "snapshot", "timestamp"), *k(signer["targets"], signer["snapshot"], signer["timestamp"]))
+
+    def rotate(role, new, lost):
+        closure = {"targets": ("targets", "snapshot", "timestamp"), "snapshot": ("snapshot", "timestamp"),
+                   "timestamp": ("timestamp",)}[role]
+        signers = [signer["root"], new] + [signer[r] for r in closure if r != role]
+        if not lost:
+            signers.append(signer[role])
+        args = ["repo", "rotate-key", directory, "--root-sha256", digest, "--role", role, "--old", p.pub(signer[role]),
+                "--new", p.pub(new), *expires("root", *closure), *k(*signers)]
+        signer[role] = new
+        return args
+
+    def removed():
+        out = p.cval(state, "repo", "remove", "kept")
+        assert out["retained"] and out["dropped"] is None, out
+
+    def resumed(expected, root):
+        added = p.cval(state, "repo", "add", "kept", directory, "--root-sha256", digest)
+        assert added["resumed"] and added["warning"] is None, added
+        assert added["repository"]["versions"]["root"] == root, added
+        assert p.cval(state, "update")[0]["last_update"] == "ok"
+        assert expected in p.names(state), (expected, p.names(state))
+
+    publish("keepone")
+    state = p.client("retained")
+    p.cval(state, "repo", "add", "kept", directory, "--root-sha256", digest)
+    older = (directory / "repository.json").read_bytes()
+    # A release while the repository is removed.
+    removed()
+    publish("keeptwo")
+    resumed("keeptwo 1.0.0", 1)
+    # The resumed state kept its rollback protection: the older repository.json is refused.
+    newest = (directory / "repository.json").read_bytes()
+    (directory / "repository.json").write_bytes(older)
+    failed = p.cerr(state, "update")
+    assert failed["code"] == "repository" and "rollback refused" in failed["message"], failed
+    (directory / "repository.json").write_bytes(newest)
+    # A key rotation (the old key signs too), then a release with the new key.
+    removed()
+    p.value(*rotate("targets", "rt-targets2", lost=False))
+    publish("keepthree")
+    resumed("keepthree 1.0.0", 2)
+    # A lost-key rotation of the timestamp key (the client resets its floors; spam-unit pins that).
+    removed()
+    p.value(*rotate("timestamp", "rt-timestamp2", lost=True))
+    publish("keepfour")
+    resumed("keepfour 1.0.0", 3)
+    # A lost-key rotation of the snapshot key held between repository.json and root 4.
+    proc = held(dict(p.c, scratch=p.base), [*rotate("snapshot", "rt-snapshot2", lost=True), "--json"], "timestamp-written")
+    try:
+        refused = p.cerr(state, "update")
+        assert refused["code"] == "repository" and "snapshot metadata lacks" in refused["message"], refused
+        removed()
+        early = p.cerr(state, "repo", "add", "kept", directory, "--root-sha256", digest)
+        assert early["code"] == "repository" and "retained trusted state" in early["message"], early
+    finally:
+        status, out, err = release(proc)
+        outputs.append(out + err)
+        counted[0] += 1
+    assert status == 0 and json.loads(out)["root_version"] == 4, (status, out, err)
+    resumed("keepfour 1.0.0", 4)
+
+
+def answers(p):
+    """Owner answers kept as built: private keys only from files."""
+    directory = p.base / "repo"
+    digest = hashlib.sha256((directory / "metadata/root/1.json").read_bytes()).hexdigest()
+    for source in ("/dev/stdin", "-"):
+        error = p.error("repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={p.far}",
+                        "--signing-key", source)
+        assert error["code"] in ("invalid", "io", "repository"), (source, error)
+
+
 def secrets(p):
     """No private key byte in any output of the suite."""
     for f in p.keys.iterdir():
@@ -628,6 +782,9 @@ def test(c):
     thresholds(p)
     criterion9(p)
     concurrency(p, directory, digest)
+    lost_key(p)
+    retained(p)
+    answers(p)
     lines = matrices(p, directory, digest)
     n = secrets(p)
     c["matrix"].extend(lines)

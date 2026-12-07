@@ -72,6 +72,47 @@ impl Seed {
     }
 }
 
+/// Seeds held for one command: a vector whose capacity is fixed when it is made
+/// and never grows, so no seed is ever left behind in a freed, unwiped heap
+/// block by a reallocation (review round 2, R3; each `Seed` wipes itself when the
+/// vector drops it). `push` refuses instead of growing.
+pub struct Seeds(Vec<Seed>);
+
+impl Seeds {
+    pub fn with_capacity(n: usize) -> Seeds {
+        Seeds(Vec::with_capacity(n))
+    }
+
+    /// Adds a seed without ever reallocating: refused when the capacity is used.
+    pub fn push(&mut self, seed: Seed) -> Result<()> {
+        if self.0.len() >= self.0.capacity() {
+            return Err(Error::Invalid("too many signing keys"));
+        }
+        self.0.push(seed);
+        Ok(())
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn refs(&self) -> Vec<&Seed> {
+        self.0.iter().collect()
+    }
+
+    pub fn contains_key(&self, key: &Key) -> bool {
+        self.0.iter().any(|s| s.public() == *key)
+    }
+}
+
 impl Drop for Seed {
     fn drop(&mut self) {
         wipe(&mut self.0);
@@ -311,10 +352,20 @@ fn create(dir: &Fd, name: &str, bytes: &[u8], mode: u32) -> Result<()> {
             0o600u32 & mode,
         )
     })?);
-    fd.mode(mode)?;
-    sloplibc::io::write_all(fd.0, bytes).map_err(|e| Error::Io(e.0))?;
-    fd.sync()?;
-    fd.close()
+    // From here on the file is this call's own: any failure (no space, a short
+    // write, a failed sync) removes it, by name in the same directory, so no empty
+    // or partial key file is left to block a retry (review round 2, R2).
+    let written = fd
+        .mode(mode)
+        .and_then(|()| sloplibc::io::write_all(fd.0, bytes).map_err(|e| Error::Io(e.0)))
+        .and_then(|()| fd.sync());
+    let closed = fd.close();
+    if let Err(e) = written.and(closed) {
+        let _ = dir.unlink(name);
+        let _ = dir.sync();
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// `spam key generate FILE`: a new key pair from the kernel's randomness. The

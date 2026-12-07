@@ -545,6 +545,28 @@ def set_mirrors(v):
     s.value(st, "repo", "add", "lc", str(ld), "--root-sha256", la)
     error = s.error(st, "repo", "set-mirrors", "lc", "--mirror", m1.url)
     assert "mirrors need an http:// repository URL" in error["message"], error
+    # #124's retained states pass through untouched; the list is written in its
+    # current format (3: it has an HTTP repository).
+    od = v["fresh_dir"]("setm-other")
+    oa = s.publish(od, "other", roots=[s.root()], packages=tool())["1"]
+    s.value(st, "repo", "add", "other", str(od), "--root-sha256", oa)
+    s.value(st, "repo", "remove", "other")
+    listed = json.loads((st / "repositories/list.json").read_text())
+    kept = listed["retained"]
+    assert [r["name"] for r in kept] == ["other"], listed
+    s.value(st, "repo", "set-mirrors", "sm", "--mirror", m1.url)
+    listed = json.loads((st / "repositories/list.json").read_text())
+    assert listed["format"] == 3 and listed["retained"] == kept, listed
+    # A state that does not load: the mirrors still change, the state is not
+    # touched (no way around a refused or damaged state), and the row says so.
+    entry = [e for e in listed["repositories"] if e["name"] == "sm"][0]
+    state_file = st / "repositories" / (entry["state"] + ".json")
+    good = state_file.read_bytes()
+    state_file.write_bytes(good[: len(good) // 2])
+    changed = s.value(st, "repo", "set-mirrors", "sm", "--mirror", stale.url)
+    assert changed["repository"]["status"] != "ok" and state_file.read_bytes() == good[: len(good) // 2], changed
+    state_file.write_bytes(good)
+    assert row(st)["mirrors"] == [stale.url + "/"]
     # Error and SIGKILL at each checkpoint: the list has the old or the new mirrors.
     base = s.state("setm-matrix-base")
     s.value(base, "repo", "add", "sm", m1.url, "--root-sha256", anchor)
@@ -571,7 +593,50 @@ def set_mirrors(v):
             assert s.value(work, "check")["ok"] and not v["tmp_leftovers"](work), (number, killed)
             s.value(work, "repo", "set-mirrors", "sm", "--mirror", stale.url)
             assert s.value(work, "repo", "list")[0]["mirrors"] == [stale.url + "/"]
-    v["matrix"].append(f"repo set-mirrors: validation, state kept (replayed release 1 refused), {len(steps)} checkpoints x error/SIGKILL")
+    v["matrix"].append(f"repo set-mirrors: validation, state kept (replayed release 1 refused), retained states kept, "
+                       f"a state that does not load untouched, {len(steps)} checkpoints x error/SIGKILL")
+    readd(v)
+
+
+def readd(v):
+    """#124 with D-118: a repository removed and added again with the same name and
+    root fingerprint resumes from its retained state; its mirrors are the ones
+    given to the new `repo add` (nothing about mirrors is retained). A cached
+    archive that fails its check is deleted by a committing install and fetched
+    again over HTTP, under the same scheduling and per-file limit; a dry run leaves
+    it."""
+    s, serve, tool, row = v["s"], v["serve"], v["tool"], v["row"]
+    d = v["fresh_dir"]("readd")
+    anchor = s.publish(d, "ra", roots=[s.root()], packages=tool())["1"]
+    main, a, b = serve(d), serve(d), serve(d)
+    st = s.state("readd")
+    s.value(st, "repo", "add", "ra", main.url, "--root-sha256", anchor, "--mirror", a.url)
+    s.value(st, "repo", "remove", "ra")
+    again = s.value(st, "repo", "add", "ra", main.url, "--root-sha256", anchor, "--mirror", b.url)
+    assert again["resumed"] and again["repository"]["mirrors"] == [b.url + "/"], again
+    again = s.value(st, "repo", "remove", "ra")
+    again = s.value(st, "repo", "add", "ra", main.url, "--root-sha256", anchor)
+    assert again["resumed"] and again["repository"]["mirrors"] == [], again
+    # A stale cached archive.
+    s.value(st, "install", "tool")
+    s.value(st, "remove", "tool@1.0.0")
+    cached = list((st / "cache").iterdir())
+    assert len(cached) == 1, cached
+    data = bytearray(cached[0].read_bytes())
+    data[len(data) // 2] ^= 1
+    cached[0].write_bytes(bytes(data))
+    main.clear()
+    s.value(st, "install", "tool", "--dry-run")
+    assert cached[0].read_bytes() == bytes(data) and [p for p in main.paths() if p.startswith("/p/")], main.paths()
+    # The download fails: nothing is installed; the stale file is gone.
+    main.clear()
+    main.rule("/p/", "status", 503)
+    error = s.error(st, "install", "tool")
+    assert error["code"] == "fetch" and not cached[0].exists() and s.names(st) == set(), (error, s.names(st))
+    main.clear()
+    s.value(st, "install", "tool")
+    assert ("tool", "1.0.0") in s.names(st) and main.paths().count("/p/tool.slpkg") == 1, main.paths()
+    v["matrix"].append("re-add keeps the state and takes the new mirrors; a stale cached archive fetched again over HTTP")
 
 
 # ------------------------------------------------------------------ owners: as built

@@ -169,7 +169,7 @@ def basics():
     headers = server.requests()[0][1]
     assert headers.get("user-agent") == "spam" and "range" not in headers, headers
     listed = json.loads((state / "repositories/list.json").read_text())
-    assert listed["format"] == 2 and listed["repositories"][0]["ca"] is None, listed
+    assert listed["format"] == 3 and listed["repositories"][0]["ca"] is None, listed
     # Read-only commands use no network: nothing reaches the server.
     server.clear()
     assert [r["name"] for r in s.value(state, "repo", "list")] == ["web"]

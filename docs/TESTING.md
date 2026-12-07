@@ -994,6 +994,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   sloplibc's first-fit allocator slows down as long-lived blocks accumulate, and a
   cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
   19 s after, same results).
+  Child references (PR #109 review, TUF 5.4.3.2/5.5.5) have named cases for an
+  update interrupted after accepting a timestamp or a snapshot (child missing,
+  unreadable, failing its hash, failing its signature threshold), the state saved
+  and reloaded, then a replay naming the older snapshot or targets (refused); a
+  newer reference (accepted); the same reference again (accepted, child fetched
+  again); the same version naming another file (refused); an expired retained
+  parent (still refuses); a root adding a timestamp key (still refuses) or removing
+  it (recovery reset, accepted). The multi-update fuzz oracle models the rule from
+  the specification over the scenario parameters, releases reuse files of any
+  earlier release, and an interruption is injected after the timestamp or snapshot
+  step in one update of three; that oracle failed the unfixed library at scenario
+  1,314.
   The architecture rule (PR #109 re-review) has named cases for both orders of
   `any` against a concrete architecture, `any` twice, the first and third of three
   entries overlapping, `any` with others inside one entry, an architecture twice in
@@ -1079,6 +1091,36 @@ never end up in a runtime image, and the ELF audit enforces that.
   architecture rule, `arch_variants` installs `hello 1.0.0` published for three
   disjoint architectures with a dependency published for two, and checks that only
   the x86_64 archives are fetched and cached.
+  Round 2 (PR #124, 2026-12-07) adds, each committed before its change and failing
+  on the previous head: `version_discovery` (maintainer finding P2: an unavailable
+  repository holding a dependency only of a version that cannot be chosen, for an
+  exact version, a series, the newest pick and one level down, each with and
+  without `--dry-run`, must not block; the chosen version's own dependency and an
+  admitted dependency version still block; `info` unaffected); the owners'
+  answers of 2026-12-07 through the CLI: `cache_rules` (another archive, a longer
+  and a shorter file in the cache are deleted and fetched again, a dry run changes
+  nothing, the repository's copy failing too is the ordinary refusal with the
+  cached file gone, unsafe entries still refused and left), `readd` (remove keeps
+  the state; a replayed older release is refused at the add; a newer one resumes;
+  another root fingerprint starts fresh and keeps the retained state; a retained
+  state that cannot be used fails `check` and makes the add start fresh with a
+  note), `state_cleanup` (one state file after each successful update, two after
+  a failed update that saved progress, a foreign symbolic link never removed, one
+  kept after remove) and `owner_answers` (local archives never consult
+  repositories, release preferred over pre-release, remove and add again after a
+  damaged state). The repository matrices gain `repo add of a removed repository`
+  (7 checkpoints) and `repo update` becomes 7 (`repo-state-removed`); after every
+  injected error or kill and the retry, the state files are a superset of what the
+  list names, and after one more successful update exactly those. Unit cases cover
+  discovery from a chosen version (another version's dependency, one level down,
+  a later admitting requirement, a cycle back to the requested name), list format
+  2 (`retained`; format 1 still read; every collision refused), retained state
+  loading, `remove_unnamed` and the cache's `Lookup`; the list fuzz family also
+  generates retained states, colliding ones and format 1 files. Mutants, each
+  killed: discovery following every version; a stale cached file not deleted;
+  never resuming; a retained state found by name alone; no cleanup; cleanup of
+  named states; cleanup of foreign entries; a damaged state retained; cleanup after
+  a failed update.
 
 - Stage 8 #9 part 3 (repository publishing, D-116) adds to `spam-unit`
   `publish-cases` (with `publish-fixture.rs`, shared with `spam-fuzz`): the date
@@ -1153,6 +1195,42 @@ never end up in a runtime image, and the ELF audit enforces that.
   and /srv changes (45 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
   run 23 s, see the deadline list). Eleven single-change mutants
   aimed at the security properties are each caught by named cases (STATUS.md).
+  Review round 2 (D-116) adds: `tampered_plans` (a pending timestamp, snapshot and
+  targets rotation whose plan is cut to root alone with its other files removed:
+  refused by the plan-shape check, no root 2, a fresh client still adds and an
+  existing client still updates), `pending_changes` (`repository.json` replaced under
+  a pending release; a pending targets file that expires before the last holder
+  signs: refused with code `expired` naming targets, nothing in place),
+  `lost_keys` (for timestamp, snapshot and targets: no root key refused with
+  nothing written; with the root and new keys root 2 commits; an existing client
+  updates across it, a fresh client adds the repository, and metadata signed later
+  with the lost key is refused by both), `answered` (the owners' answers kept as
+  built: one key per role, giving up a release by removing `pending/`, versions +1,
+  and the seed container's fixed capacity) and each of the six group/other bits on
+  a private key file. The sequence oracle adds lost-key rotations (root without its
+  old key must stay pending), edits of a pending release left by an interruption
+  just after `pending-written` (plan roles, base, a removed file, a flipped byte;
+  `repo sign` must commit an acceptable release, refuse, or keep waiting) and a
+  fresh client after every step. The host suite adds a failed `key generate` under
+  a zero file-size limit (no file left, retry works), a targets key replaced
+  without the lost key through the CLI (install afterwards, a fresh client, a
+  release signed in a copy with the lost key refused) and `--signing-key` from
+  `/dev/stdin` or `-` refused.
+  Review round 3 adds two interaction cases. `lost_key_references` (spam-unit, for
+  timestamp, snapshot and targets): before a lost-key rotation one client is
+  interrupted after accepting the new timestamp and another after the new snapshot;
+  the rotation stops at `timestamp-written` (new `repository.json`, no root 2); in
+  that moment the existing, both interrupted and a fresh client are refused with a
+  signature error of the rotated role (never a rollback) and persist what they
+  accepted; after `repo sign` finishes, each continues from its persisted state to
+  root 2 with both releases, and its version floors are reset exactly when a
+  timestamp or snapshot key was removed. `retained` (host suite): a client removes
+  the repository and adds it again, resuming its retained state, across a release,
+  a targets key rotation and a lost timestamp key rotation (each `resumed`, no
+  warning, update ok, the new package seen); the resumed state refuses an older
+  `repository.json` (rollback); during a lost snapshot key rotation held at
+  `timestamp-written` the update and the re-add are refused cleanly, and once the
+  rotation finishes the retained state resumes at root 4.
 
 - Stage 8 #10 part 1 (D-092, HTTP client library). `spam-unit` adds URL parsing and
   RFC 3986 joins, exact request bytes, the response parser over valid and malformed

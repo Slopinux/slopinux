@@ -484,6 +484,78 @@ def linked_bin_shapes(c):
     assert h.links() == {"ghost": h.ours("ghost")} and runs(h.bindir / "ghost")
 
 
+def executable_link_budget(c):
+    """PR #110 re-review (ZBager, P3): starting a program as ~/.local/bin/NAME is
+    one kernel lookup with one budget of 40 links: the generated link, the
+    profile's `current`, every link of the merged tree on the way through `bin`
+    to NAME, and the tree's link for a regular file into the store. A chain that
+    is within the limit in each segment (`bin` 20 links, NAME 17 or 18) but over
+    it end to end must not be linked, and the longest accepted chain must run.
+    The boundary is checked by executing, not assumed."""
+    import errno
+    package, key = c["package"], c["key"]
+
+    def runs(path):
+        r = subprocess.run([path], capture_output=True, timeout=10)
+        return r.returncode == 0 and b"Slopinux" in r.stdout
+
+    def chain(h, leaf_links):
+        # bin -> c01 -> ... -> c19 -> sbin: 20 links; sbin/tool -> u01 -> ...
+        # -> real: leaf_links links. Each link is its own package, depending on
+        # the next, so every alias tree's links resolve inside it (D-090).
+        real = package("lreal", path="sbin/real")
+        leaf = ["tool"] + [f"u{i:02d}" for i in range(1, leaf_links)] + ["real"]
+        tools = []
+        for i in range(leaf_links - 1, -1, -1):
+            nxt = "lreal" if i == leaf_links - 1 else f"lu{i + 1:02d}"
+            name = "ltool" if i == 0 else f"lu{i:02d}"
+            tools.append(package(name, path=f"sbin/{leaf[i]}", target=leaf[i + 1], dependency=nxt))
+        withs = [a for p in [real] + tools[:-1] for a in ("--with", p)]
+        h.val("install", tools[-1], *withs, "--key", key)
+        bins = ["bin"] + [f"c{i:02d}" for i in range(1, 20)] + ["sbin"]
+        layout = []
+        for i in range(19, -1, -1):
+            nxt = "lreal" if i == 19 else f"lc{i + 1:02d}"
+            name = "lbin" if i == 0 else f"lc{i:02d}"
+            layout.append(package(name, path=bins[i], target=bins[i + 1], dependency=nxt))
+        withs = [a for p in layout[:-1] for a in ("--with", p)]
+        h.val("install", layout[-1], *withs, "--key", key)
+        return h.default / "current/tree/bin/tool"
+
+    # 20 + 17 = 37 links in the tree, 40 with the three outside it: linked, runs.
+    h = Home(c, "budget-37")
+    tree_tool = chain(h, 17)
+    assert runs(tree_tool)
+    assert h.links().get("tool") == h.ours("tool"), h.links()
+    assert runs(h.bindir / "tool"), "the longest accepted chain must execute"
+    checked = h.val("check")
+    assert checked["ok"] and checked["repaired"] == [] and checked["occupied"] == [], checked
+
+    # 20 + 18 = 38: each segment is within 40, the whole lookup is 41. Not linked.
+    h = Home(c, "budget-38")
+    tree_tool = chain(h, 18)
+    assert runs(tree_tool)  # 40 links through current/tree: still within the limit
+    assert "tool" not in h.links(), h.links()
+    # The same link SPAM would have made fails in the kernel with ELOOP.
+    probe = c["scratch"] / "budget-probe"
+    if probe.is_symlink():
+        probe.unlink()
+    probe.symlink_to(h.ours("tool"))
+    try:
+        subprocess.run([probe], capture_output=True, timeout=10)
+        raise AssertionError("a link one over the budget executed")
+    except OSError as e:
+        assert e.errno == errno.ELOOP, e
+    probe.unlink()
+    checked = h.val("check")
+    assert checked["ok"] and checked["repaired"] == [] and checked["occupied"] == [], checked
+    # A user link with SPAM's exact text is not adopted for that name either.
+    (h.bindir).mkdir(parents=True, exist_ok=True)
+    (h.bindir / "tool").symlink_to(h.ours("tool"))
+    assert h.val("check")["repaired"] == []
+    assert h.record() is None or "tool" not in h.record()["links"]
+
+
 def test(c):
     run, invoke, package = c["run"], c["invoke"], c["package"]
     key, env, fault, scratch = c["key"], c["env"], c["fault"], c["scratch"]
@@ -975,3 +1047,4 @@ def test(c):
     unusable_link_directory(c)
     pending_name_matrix(c)
     linked_bin_shapes(c)
+    executable_link_budget(c)

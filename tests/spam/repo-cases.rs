@@ -31,6 +31,7 @@ pub(super) fn run(c: &mut Checks) {
     rollback(c, &keys);
     rotation(c, &keys);
     persistence(c, &keys);
+    references(c, &keys);
     equal_versions(c, &keys);
     recovery(c, &keys);
     walks(c, &keys);
@@ -1069,6 +1070,200 @@ fn persistence(c: &mut Checks, keys: &Keys) {
     );
 }
 
+// ------------------------------------------------------------------ child references
+
+/// A transport that fails reading one path with an I/O error (an unreadable file).
+struct Failing {
+    repo: Repo,
+    path: String,
+}
+
+impl Transport for Failing {
+    fn fetch(&mut self, path: &str, max: usize) -> Result<Vec<u8>, FetchError> {
+        if path == self.path {
+            return Err(FetchError::Io(5));
+        }
+        self.repo.fetch(path, max)
+    }
+}
+
+/// A timestamp of `version` naming `snapshot` as snapshot version `listed`.
+fn timestamp_naming(version: u64, snapshot: &[u8], listed: u64, expires: u64, signer: usize) -> Vec<u8> {
+    fx::sign(
+        &Timestamp {
+            header: fx::header(version, T0, expires),
+            snapshot: MetaRef::describe(listed, snapshot),
+        },
+        &[signer],
+    )
+}
+
+/// A snapshot of `version` naming `targets` as targets version `listed`.
+fn snapshot_naming(version: u64, targets: &[u8], listed: u64) -> Vec<u8> {
+    fx::sign(
+        &Snapshot {
+            header: fx::header(version, T0, T0 + 7 * DAY),
+            targets: MetaRef::describe(listed, targets),
+        },
+        &[4],
+    )
+}
+
+/// How the child of an accepted parent fails to arrive.
+#[derive(Clone, Copy, Debug)]
+enum Interruption {
+    Missing,
+    Unreadable,
+    Hash,
+    Signature,
+}
+
+/// PR #109 review (P1): TUF 5.4.3.2 and 5.5.5 compare the child reference a new
+/// parent names with the one the TRUSTED parent names, not only with the version of
+/// the last downloaded child. An update interrupted after accepting a parent keeps
+/// that parent (and its reference); a replay naming an older child must then be
+/// refused, also after the state was saved and reloaded.
+fn references(c: &mut Checks, keys: &Keys) {
+    let (mut repo, release) = fx::standard(keys);
+    let v1 = repo.clone();
+    let state = trusted(keys, &mut repo);
+    let sn1 = v1.files[&repository::snapshot_path(1)].clone();
+    let tg1 = v1.files[&repository::targets_path(1)].clone();
+    let floors = |s: &TrustedState| [Role::Timestamp, Role::Snapshot, Role::Targets].map(|r| s.floor(r).version);
+    // Release 2 published, then its snapshot (or targets) does not arrive.
+    let interrupted = |role: Role, how: Interruption| -> (repo_trust::Update, Repo) {
+        let mut r2 = release_at(&release, 2);
+        if let Interruption::Signature = how {
+            r2.signers[if role == Role::Snapshot { 1 } else { 2 }] = vec![9];
+        }
+        let mut repo2 = v1.clone();
+        r2.publish(&mut repo2);
+        let full = repo2.clone();
+        let path = if role == Role::Snapshot { repository::snapshot_path(2) } else { repository::targets_path(2) };
+        let update = match how {
+            Interruption::Missing => {
+                repo2.files.remove(&path);
+                repo_trust::update(&state, &mut repo2, NOW)
+            }
+            Interruption::Unreadable => repo_trust::update(&state, &mut Failing { repo: repo2, path }, NOW),
+            Interruption::Hash => {
+                let bytes = repo2.files[&path].clone();
+                repo2.files.insert(path, fx::tamper(&bytes, role, |d| d.replace("\"version\":2", "\"version\":2 ")));
+                repo_trust::update(&state, &mut repo2, NOW)
+            }
+            Interruption::Signature => repo_trust::update(&state, &mut repo2, NOW),
+        };
+        (update, full)
+    };
+    for role in [Role::Snapshot, Role::Targets] {
+        for how in [Interruption::Missing, Interruption::Unreadable, Interruption::Hash, Interruption::Signature] {
+            let (failed, _) = interrupted(role, how);
+            let want = if role == Role::Snapshot { [2, 1, 1] } else { [2, 2, 1] };
+            c.check(
+                failed.result.is_err() && floors(&failed.state) == want,
+                &format!("repo: {:?} {:?} after its parent was accepted keeps the parent ({:?}, floors {:?})", role, how, failed.result, floors(&failed.state)),
+            );
+            let reloaded = TrustedState::load(&failed.state.to_bytes());
+            c.check(reloaded.as_ref() == Ok(&failed.state), &format!("repo: the state after a {:?} {:?} reloads identically", role, how));
+            let Ok(reloaded) = reloaded else {
+                continue;
+            };
+            // Replay: a newer timestamp naming the old snapshot 1 again.
+            let mut replay = v1.clone();
+            replay.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp_naming(3, &sn1, 1, T0 + DAY, 3));
+            c.check(
+                error(&fx::updated(&reloaded, &mut replay, NOW)) == Some(Error::Rollback(Role::Snapshot)),
+                &format!("repo: after a {:?} {:?}, a newer timestamp naming snapshot 1 gives Rollback(Snapshot)", role, how),
+            );
+            if role == Role::Targets {
+                // Replay: a newer timestamp and snapshot naming the old targets 1 again.
+                let mut replay = v1.clone();
+                let sn3 = snapshot_naming(3, &tg1, 1);
+                replay.files.insert(repository::snapshot_path(3), sn3.clone());
+                replay.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp_naming(3, &sn3, 3, T0 + DAY, 3));
+                c.check(
+                    error(&fx::updated(&reloaded, &mut replay, NOW)) == Some(Error::Rollback(Role::Targets)),
+                    &format!("repo: after a {:?} {:?}, a newer snapshot naming targets 1 gives Rollback(Targets)", role, how),
+                );
+            }
+        }
+    }
+    // Neighbours, from a state that kept timestamp 2 (snapshot 2 missing) or
+    // timestamp and snapshot 2 (targets 2 missing).
+    let (ts_only, full2) = interrupted(Role::Snapshot, Interruption::Missing);
+    let ts_only = ts_only.state;
+    let (ts_sn, _) = interrupted(Role::Targets, Interruption::Missing);
+    let ts_sn = ts_sn.state;
+    let sn2 = full2.files[&repository::snapshot_path(2)].clone();
+    let tg2 = full2.files[&repository::targets_path(2)].clone();
+    // The reference going up further: release 3 is accepted.
+    let mut up = v1.clone();
+    release_at(&release, 3).publish(&mut up);
+    c.check(fx::updated(&ts_only, &mut up, NOW).map(|s| floors(&s)) == Ok([3, 3, 3]), "repo: after an interruption a release naming newer children is accepted");
+    // The same reference again: the child download is retried and succeeds.
+    let mut again = full2.clone();
+    again.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp_naming(3, &sn2, 2, T0 + DAY, 3));
+    c.check(fx::updated(&ts_only, &mut again, NOW).map(|s| floors(&s)) == Ok([3, 2, 2]), "repo: a newer timestamp naming the same snapshot retries its download");
+    let mut again = full2.clone();
+    let sn3 = snapshot_naming(3, &tg2, 2);
+    again.files.insert(repository::snapshot_path(3), sn3.clone());
+    again.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp_naming(3, &sn3, 3, T0 + DAY, 3));
+    c.check(fx::updated(&ts_sn, &mut again, NOW).map(|s| floors(&s)) == Ok([3, 3, 2]), "repo: a newer snapshot naming the same targets retries its download");
+    // The same version with another file is no forward step either.
+    let mut other = full2.clone();
+    let mut doc = Snapshot::parse(&Envelope::parse(&sn2, Role::Snapshot).unwrap().document).unwrap();
+    doc.header.expires += 1;
+    let sn2b = fx::sign(&doc, &[4]);
+    other.files.insert(repository::snapshot_path(2), sn2b.clone());
+    other.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp_naming(3, &sn2b, 2, T0 + DAY, 3));
+    c.check(
+        error(&fx::updated(&ts_only, &mut other, NOW)) == Some(Error::Rollback(Role::Snapshot)),
+        "repo: a newer timestamp naming another file as the same snapshot version gives Rollback(Snapshot)",
+    );
+    let mut other = full2.clone();
+    let mut doc = Targets::parse(&Envelope::parse(&tg2, Role::Targets).unwrap().document).unwrap();
+    doc.header.expires += 1;
+    let tg2b = fx::sign(&doc, &[5]);
+    other.files.insert(repository::targets_path(2), tg2b.clone());
+    let sn3 = snapshot_naming(3, &tg2b, 2);
+    other.files.insert(repository::snapshot_path(3), sn3.clone());
+    other.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp_naming(3, &sn3, 3, T0 + DAY, 3));
+    c.check(
+        error(&fx::updated(&ts_sn, &mut other, NOW)) == Some(Error::Rollback(Role::Targets)),
+        "repo: a newer snapshot naming another file as the same targets version gives Rollback(Targets)",
+    );
+    // An expired retained parent still bounds the references (TUF uses the trusted
+    // file for the rollback check whatever its expiry).
+    let late = T0 + DAY + 1;
+    let mut replay = v1.clone();
+    replay.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp_naming(3, &sn1, 1, T0 + 5 * DAY, 3));
+    c.check(
+        error(&fx::updated(&ts_only, &mut replay, late)) == Some(Error::Rollback(Role::Snapshot)),
+        "repo: an expired retained timestamp still refuses a replay naming snapshot 1",
+    );
+    // A root that only adds a timestamp key keeps the retained parent: still refused.
+    let mut added = v1.clone();
+    let mut root = fx::standard_root(keys, 2);
+    root.timestamp = keys.role(&[3, 10], 1);
+    fx::put_root(&mut added, &root, &fx::ROOT_SIGNERS);
+    added.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp_naming(3, &sn1, 1, T0 + DAY, 10));
+    c.check(
+        error(&fx::updated(&ts_only, &mut added, NOW)) == Some(Error::Rollback(Role::Snapshot)),
+        "repo: after a root that only adds a timestamp key, the replay is still refused",
+    );
+    // A root that removes the timestamp key resets the trusted files and floors (TUF
+    // 5.3.11, D-091 recovery): the old reference is gone and snapshot 1 is accepted.
+    let mut removed = v1.clone();
+    let mut root = fx::standard_root(keys, 2);
+    root.timestamp = keys.role(&[10], 1);
+    fx::put_root(&mut removed, &root, &fx::ROOT_SIGNERS);
+    removed.files.insert(repository::TIMESTAMP_PATH.to_string(), timestamp_naming(3, &sn1, 1, T0 + DAY, 10));
+    c.check(
+        fx::updated(&ts_only, &mut removed, NOW).map(|s| floors(&s)) == Ok([3, 1, 1]),
+        "repo: after a root that removes the timestamp key, the reset lets snapshot 1 be named again",
+    );
+}
+
 // ------------------------------------------------------------------ equal versions
 
 /// TUF 5.4.3: a timestamp with the trusted version is no change; the trusted
@@ -1298,8 +1493,9 @@ fn clock(c: &mut Checks, keys: &Keys) {
     c.check(state.targets(early).err() == Some(Error::Clock), "repo: trusted targets refuse a clock before trusted time");
     c.check(state.targets(T0 - CLOCK_SKEW).is_ok(), "repo: a clock within the skew tolerance is accepted");
     let mut future = repo.clone();
-    let mut r = release.clone();
-    r.timestamp = 2;
+    // All three roles at version 2: naming another file as snapshot 1 would be a
+    // Rollback(Snapshot) before the clock is checked.
+    let mut r = release_at(&release, 2);
     r.issued = NOW + CLOCK_SKEW + 1;
     r.expires = [NOW + 2 * DAY; 3];
     r.publish(&mut future);

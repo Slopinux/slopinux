@@ -185,7 +185,11 @@ impl Prepared {
                 });
             }
         }
+        // NAME from repositories: the requested name's entries are selected and
+        // one version is chosen first (with the installed ones); discovery then
+        // follows only what that version can need (maintainer finding P2).
         let mut claimed = alloc::collections::BTreeSet::new();
+        let mut chosen = None;
         let repositories = match (&scope_root, request) {
             (Some(root), Request::Package(spec)) if by_name => {
                 let repos = Repos::open(root, &target.shown_state(), target.policy(), false)?;
@@ -193,35 +197,45 @@ impl Prepared {
                     None
                 } else {
                     let loaded = Loaded::load(&repos, fs::now()?);
+                    let sources = loaded.sources();
+                    let stop = |stop| repo_install::stopped(stop, &loaded);
+                    let offers = repo_install::requested(&sources, &spec.name, repos::ARCHITECTURE).map_err(stop)?;
+                    let considered = installed.len() + offers.len();
+                    if considered > resolver::MAX_CANDIDATES {
+                        return Err(stop(repo_install::Stop::Limit));
+                    }
+                    let mut pool = Vec::new();
+                    for offer in &offers {
+                        pool.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
+                    }
+                    sort_candidates(&mut pool);
+                    let picked = choose(spec, &installed, &mut pool)?;
                     let metadata: Vec<Package> = installed.iter().map(|c| c.metadata.clone()).collect();
                     let found = repo_install::discover(
-                        &loaded.sources(),
-                        &spec.name,
+                        &sources,
+                        &picked.metadata,
                         repos::ARCHITECTURE,
                         &metadata,
                         optional,
+                        considered,
                     )
-                    .map_err(|stop| repo_install::stopped(stop, &loaded))?;
+                    .map_err(stop)?;
                     claimed = found.claimed;
                     for offer in &found.offers {
                         supplied.push(placeholder(&loaded, offer.repository, offer.target, optional)?);
                     }
+                    chosen = Some(picked);
                     Some((loaded, Cache::open(root, &target.shown_state(), target.policy(), false)?))
                 }
             }
             _ => None,
         };
-        supplied.sort_by(|a, b| {
-            b.metadata
-                .version
-                .cmp(&a.metadata.version)
-                .then(a.record.name.cmp(&b.record.name))
-                .then(a.record.archive.cmp(&b.record.archive))
-        });
-        let mut root = match (file, request) {
-            (Some(c), _) => c,
-            (None, Request::Package(spec)) => choose(spec, &installed, &mut supplied)?,
-            (None, Request::File(_)) => return Err(Error::Invalid("missing archive")),
+        sort_candidates(&mut supplied);
+        let mut root = match (file, chosen, request) {
+            (Some(c), _, _) => c,
+            (None, Some(c), _) => c,
+            (None, None, Request::Package(spec)) => choose(spec, &installed, &mut supplied)?,
+            (None, None, Request::File(_)) => return Err(Error::Invalid("missing archive")),
         };
         // Reason, protection and optional selection belong to one installed
         // record; only a replacement archive of that same name@version inherits.
@@ -268,7 +282,7 @@ impl Prepared {
             };
             let wanted: Vec<(usize, &crate::repo_metadata::Target)> =
                 chosen.iter().map(|(_, position, entry)| (*position, entry)).collect();
-            repo_install::fetch_all(&loaded.entries, cache, &wanted, downloads)?
+            repo_install::fetch_all(&loaded.entries, cache, &wanted, downloads, !dry)?
         };
         let mut fetched = 0usize;
         let indices: Vec<usize> = chosen.iter().map(|c| c.0).collect();
@@ -428,6 +442,16 @@ fn placeholder(
         offer: Some((position, entry.clone())),
         cache: false,
     })
+}
+/// Newest version first; equal versions by name and archive digest.
+fn sort_candidates(list: &mut [Candidate]) {
+    list.sort_by(|a, b| {
+        b.metadata
+            .version
+            .cmp(&a.metadata.version)
+            .then(a.record.name.cmp(&b.record.name))
+            .then(a.record.archive.cmp(&b.record.archive))
+    });
 }
 /// The newest installed or supplied version matching SPEC (exact, or a partial
 /// series by the alias rules; bare NAME: newest, release preferred). An installed

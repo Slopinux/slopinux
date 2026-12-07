@@ -256,31 +256,41 @@ fn edited(list: &List, f: impl FnOnce(&mut alloc::collections::BTreeMap<String, 
 }
 
 fn lists(c: &mut Checks) {
-    let local = List { entries: vec![entry("main", "/srv/main", &[], 1)] };
+    let local = List { entries: vec![entry("main", "/srv/main", &[], 1)], retained: Vec::new() };
     let text = String::from_utf8(local.encode().unwrap()).unwrap();
     c.check(
-        text.starts_with("{\"format\":1,") && !text.contains("mirrors") && !text.contains("\"ca\""),
-        "list format: only local directories stay format 1, unchanged",
+        text.starts_with("{\"format\":2,") && !text.contains("mirrors") && !text.contains("\"ca\""),
+        "list format: only local directories stay format 2 (#124's), unchanged",
     );
     let remote = List {
         entries: vec![
             entry("web", "http://h/r", &["http://m1/r", "http://m2/r"], 1),
             entry("main", "/srv/main", &[], 2),
         ],
+        retained: vec![spam::repo_config::Retained {
+            name: "old".to_string(),
+            root_sha256: [7; 32],
+            state: format!("s-{}", "e".repeat(32)),
+            state_sha256: [8; 32],
+        }],
     };
     let bytes = remote.encode().unwrap();
     let text = String::from_utf8(bytes.clone()).unwrap();
-    c.check(text.starts_with("{\"format\":2,"), "list format: an http:// repository makes format 2");
+    c.check(text.starts_with("{\"format\":3,"), "list format: an http:// repository makes format 3");
     c.check(
         text.contains("\"mirrors\":[\"http://m1/r\",\"http://m2/r\"]") && text.contains("\"ca\":null") && text.contains("\"mirrors\":[]"),
-        "list format: format 2 has mirrors (empty for a directory) and the reserved ca",
+        "list format: format 3 has mirrors (empty for a directory) and the reserved ca",
     );
-    c.check(List::parse(&bytes).as_ref() == Ok(&remote), "list format: format 2 reads back");
-    c.check(remote.encode().unwrap() == bytes, "list format: format 2 is deterministic");
-    let plain_http = List { entries: vec![entry("web", "http://h/r", &[], 1)] };
     c.check(
-        String::from_utf8(plain_http.encode().unwrap()).unwrap().starts_with("{\"format\":2,"),
-        "list format: an http:// repository without mirrors is format 2 too",
+        text.contains("\"retained\":[{") && !text[text.find("\"retained\"").unwrap_or(0)..].contains("mirrors"),
+        "list format: format 3 keeps format 2's retained states, without mirrors",
+    );
+    c.check(List::parse(&bytes).as_ref() == Ok(&remote), "list format: format 3 reads back");
+    c.check(remote.encode().unwrap() == bytes, "list format: format 3 is deterministic");
+    let plain_http = List { entries: vec![entry("web", "http://h/r", &[], 1)], retained: Vec::new() };
+    c.check(
+        String::from_utf8(plain_http.encode().unwrap()).unwrap().starts_with("{\"format\":3,"),
+        "list format: an http:// repository without mirrors is format 3 too",
     );
     // A format 1 file with an http:// URL is what an older version cannot have
     // written: refused.
@@ -291,6 +301,11 @@ fn lists(c: &mut Checks) {
                 e.insert("url".to_string(), Json::String("http://h/r".to_string()));
             }
         }
+    }
+    c.check(List::parse(json::to_string(&v1).as_bytes()).is_err(), "list format: format 2 with an http:// URL is refused");
+    if let Json::Object(top) = &mut v1 {
+        top.insert("format".to_string(), Json::from_u64(1));
+        top.remove("retained");
     }
     c.check(List::parse(json::to_string(&v1).as_bytes()).is_err(), "list format: format 1 with an http:// URL is refused");
     let s = |t: &str| Json::String(t.to_string());
@@ -313,7 +328,7 @@ fn lists(c: &mut Checks) {
         ("url", Some(s("https://h/r"))),
     ];
     for (field, value) in cases {
-        let what = format!("list format: format 2 field {} = {:?} is refused", field, value);
+        let what = format!("list format: format 3 field {} = {:?} is refused", field, value);
         let text = edited(&remote, |e| match value {
             Some(v) => {
                 e.insert(field.to_string(), v);
@@ -345,6 +360,7 @@ fn lists(c: &mut Checks) {
                 e
             })
             .collect(),
+        retained: Vec::new(),
     };
     c.check(big.encode().is_err(), "list format: a list above 64 KiB is not written");
 }

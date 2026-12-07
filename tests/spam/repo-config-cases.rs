@@ -10,11 +10,11 @@ use alloc::{
     vec::Vec,
 };
 use spam::{
-    cache::Cache,
+    cache::{Cache, Lookup},
     fs::{self, Error as FsError, Fd, Policy},
     json::{self, Json},
     package,
-    repo_config::{self, Entry, List, Refused},
+    repo_config::{self, Entry, List, Refused, Retained},
     repo_install::{self, Stop},
     repo_metadata::{Document, Error, Header, Role, Target, Targets},
     repo_trust,
@@ -198,21 +198,45 @@ fn first(value: &mut Json) -> &mut alloc::collections::BTreeMap<String, Json> {
 fn lists(c: &mut Checks) {
     let empty = List::default();
     let bytes = empty.encode().unwrap();
-    c.check(bytes == b"{\"format\":1,\"repositories\":[]}\n", "repo list: the empty list text");
+    c.check(bytes == b"{\"format\":2,\"repositories\":[],\"retained\":[]}\n", "repo list: the empty list text");
+    c.check(List::parse(b"{\"format\":1,\"repositories\":[]}\n") == Ok(List::default()), "repo list: a format 1 list still reads");
+    c.check(List::parse(b"{\"format\":2,\"repositories\":[]}\n").is_err(), "repo list: format 2 requires retained");
+    c.check(List::parse(b"{\"format\":1,\"repositories\":[],\"retained\":[]}\n").is_err(), "repo list: format 1 has no retained");
+    c.check(List::parse(b"{\"format\":4,\"repositories\":[],\"retained\":[]}\n").is_err(), "repo list: an unknown format is refused");
+    c.check(
+        List::parse(b"{\"format\":3,\"repositories\":[],\"retained\":[]}\n").is_err(),
+        "repo list: format 3 (D-118) without an http:// repository is refused",
+    );
+    let gone = |name: &str, root: u8, state: u8| Retained {
+        name: name.to_string(),
+        root_sha256: [root; 32],
+        state: format!("s-{:032x}", 1000 + state as u32),
+        state_sha256: [state; 32],
+    };
+    let kept = List { entries: vec![entry("main", 1)], retained: vec![gone("old", 3, 1), gone("old", 4, 2)] };
+    c.check(kept.encode().ok().and_then(|b| List::parse(&b).ok()) == Some(kept.clone()), "repo list: retained states read back");
+    for (label, list) in [
+        ("the same name and root retained twice", List { entries: Vec::new(), retained: vec![gone("old", 3, 1), gone("old", 3, 2)] }),
+        ("a retained state of a configured name and root", List { entries: vec![entry("main", 1)], retained: vec![Retained { root_sha256: entry("main", 1).root_sha256, ..gone("main", 0, 3) }] }),
+        ("a retained state file also configured", List { entries: vec![entry("main", 1)], retained: vec![Retained { state: entry("main", 1).state, ..gone("old", 3, 1) }] }),
+        ("17 retained states", List { entries: Vec::new(), retained: (0..17).map(|i| gone(&format!("r{}", i), 1, i as u8)).collect() }),
+    ] {
+        c.check(list.encode().is_err(), &format!("repo list: refused: {}", label));
+    }
     c.check(List::parse(&bytes) == Ok(empty), "repo list: the empty list reads back");
-    let mut list = List { entries: vec![entry("main", 1), entry("extra", 2)] };
+    let mut list = List { entries: vec![entry("main", 1), entry("extra", 2)], retained: Vec::new() };
     list.entries[1].result = repo_config::code(Error::Expired(Role::Timestamp));
     let bytes = list.encode().unwrap();
     c.check(List::parse(&bytes).as_ref() == Ok(&list), "repo list: two entries read back in order");
     c.check(list.encode().unwrap() == bytes, "repo list: deterministic encoding");
     c.check(list.find("extra") == Some(1) && list.find("other").is_none(), "repo list: find by name");
-    let full = List { entries: (0..16).map(|i| entry(&format!("r{}", i), i as u8)).collect() };
+    let full = List { entries: (0..16).map(|i| entry(&format!("r{}", i), i as u8)).collect(), retained: Vec::new() };
     c.check(List::parse(&full.encode().unwrap()) == Ok(full.clone()), "repo list: 16 repositories are accepted");
     let mut over = full.clone();
     over.entries.push(entry("r16", 16));
     c.check(over.encode().is_err(), "repo list: 17 repositories are not written");
     let mut text = full.encode().unwrap();
-    let extra = json::to_string(&json::parse(&List { entries: vec![entry("r16", 16)] }.encode().unwrap()).unwrap().get("repositories").unwrap().as_array().unwrap()[0]);
+    let extra = json::to_string(&json::parse(&List { entries: vec![entry("r16", 16)], retained: Vec::new() }.encode().unwrap()).unwrap().get("repositories").unwrap().as_array().unwrap()[0]);
     let at = text.len() - 3;
     text.splice(at..at, format!(",{}", extra).into_bytes());
     c.check(List::parse(&text).is_err(), "repo list: 17 repositories are refused when read");
@@ -264,8 +288,9 @@ fn lists(c: &mut Checks) {
         c.check(List::parse(&text).is_err(), &what);
     }
     for (what, text) in [
-        // Format 2 exists since D-118 (HTTP repositories); 3 does not.
-        ("format 3", br#"{"format":3,"repositories":[]}"#.to_vec()),
+        // Format 2 (retained states, #124) and 3 (HTTP repositories, D-118) exist;
+        // 4 does not.
+        ("format 4", br#"{"format":4,"repositories":[],"retained":[]}"#.to_vec()),
         ("a string format", br#"{"format":"1","repositories":[]}"#.to_vec()),
         ("a missing format", br#"{"repositories":[]}"#.to_vec()),
         ("an unknown top-level field", br#"{"format":1,"repositories":[],"x":1}"#.to_vec()),
@@ -331,6 +356,31 @@ fn installed(name: &str, version: &str) -> Package {
     Package::from_lists::<&str>(name, Version::parse(version).unwrap(), [&[], &[], &[], &[], &[]], false).unwrap()
 }
 
+/// The install's repository planning as `install::run` does it: the requested
+/// name's entries, the newest one chosen (every fixture version here is a
+/// release), then discovery from that version (PR #124 finding P2). The chosen
+/// entry comes first in the result.
+fn discover<'a>(
+    sources: &[Source<'a>],
+    name: &str,
+    architecture: &str,
+    installed: &[Package],
+    optional: bool,
+) -> Result<repo_install::Found<'a>, Stop> {
+    let offers = repo_install::requested(sources, name, architecture)?;
+    let considered = installed.len() + offers.len();
+    if considered > spam::resolver::MAX_CANDIDATES {
+        return Err(Stop::Limit);
+    }
+    let Some(root) = offers.first().cloned() else {
+        return Ok(repo_install::Found { offers: Vec::new(), claimed: Default::default() });
+    };
+    let package = repo_install::package(root.target, optional).map_err(|_| Stop::Requirement(name.to_string()))?;
+    let mut found = repo_install::discover(sources, &package, architecture, installed, optional, considered)?;
+    found.offers.insert(0, root);
+    Ok(found)
+}
+
 fn discovery(c: &mut Checks) {
     let x86 = "x86_64";
     let one = targets(vec![
@@ -347,28 +397,28 @@ fn discovery(c: &mut Checks) {
         target("solo", "1.0.0", &["x86_64"], &["missing-cap"]),
     ]);
     let sources = [Source::Verified(&one), Source::Verified(&two)];
-    let offers = repo_install::discover(&sources, "app", x86, &[], false);
+    let offers = discover(&sources, "app", x86, &[], false);
     c.check(
-        found(&offers) == pairs(&[(0, "app@2.0.0"), (0, "app@1.0.0"), (0, "lib@2.0.0"), (0, "lib@1.0.0"), (0, "leaf@1.0.0")]),
-        "repo install: the first repository with the name wins entirely, dependencies follow recursively",
+        found(&offers) == pairs(&[(0, "app@2.0.0"), (0, "lib@2.0.0"), (0, "leaf@1.0.0")]),
+        "repo install: the first repository with the name wins entirely, dependencies follow recursively, only versions a requirement admits",
     );
-    let offers = repo_install::discover(&sources, "armonly", x86, &[], false);
+    let offers = discover(&sources, "armonly", x86, &[], false);
     c.check(
         found(&offers) == pairs(&[(1, "armonly@2.0.0")]),
         "repo install: a repository with the name only for another architecture is skipped",
     );
-    let offers = repo_install::discover(&sources, "nothing", x86, &[], false);
+    let offers = discover(&sources, "nothing", x86, &[], false);
     c.check(offers.as_ref().map(|f| f.offers.len()).ok() == Some(0), "repo install: a name no repository has gives no offer");
-    let offers = repo_install::discover(&sources, "solo", x86, &[], false);
+    let offers = discover(&sources, "solo", x86, &[], false);
     c.check(found(&offers) == pairs(&[(1, "solo@1.0.0")]), "repo install: a requirement no repository has is left to the resolver");
-    let offers = repo_install::discover(&sources, "app", x86, &[installed("lib", "2.5.0")], false);
+    let offers = discover(&sources, "app", x86, &[installed("lib", "2.5.0")], false);
     c.check(
-        found(&offers) == pairs(&[(0, "app@2.0.0"), (0, "app@1.0.0")]),
+        found(&offers) == pairs(&[(0, "app@2.0.0")]),
         "repo install: a requirement an installed package satisfies is not looked up",
     );
-    let offers = repo_install::discover(&sources, "app", x86, &[installed("lib", "1.0.0")], false);
+    let offers = discover(&sources, "app", x86, &[installed("lib", "1.0.0")], false);
     c.check(
-        found(&offers).len() == 5,
+        found(&offers).len() == 3,
         "repo install: an installed version that does not satisfy a requirement does not stop the lookup",
     );
     // Review of PR #124, item 1: an installed package that only provides a name
@@ -378,9 +428,9 @@ fn discovery(c: &mut Checks) {
         name: "lib".to_string(),
         version: Version::parse("9.0.0").unwrap(),
     });
-    let offers = repo_install::discover(&sources, "app", x86, &[provider], false);
+    let offers = discover(&sources, "app", x86, &[provider], false);
     c.check(
-        found(&offers).len() == 5,
+        found(&offers).len() == 3,
         "repo install: an installed provider of a name does not stop that name's lookup",
     );
     c.check(
@@ -389,7 +439,7 @@ fn discovery(c: &mut Checks) {
         "repo install: every name found in a repository is claimed",
     );
     let wide = targets((0..511).map(|i| target("wide", &format!("1.0.{}", i), &["x86_64"], &[])).collect());
-    let bounded = repo_install::discover(
+    let bounded = discover(
         &[Source::Verified(&wide)],
         "wide",
         x86,
@@ -399,12 +449,12 @@ fn discovery(c: &mut Checks) {
     c.check(bounded.err() == Some(Stop::Limit), "repo install: installed versions count toward the 512-candidate bound");
     // D-091 decision 11 through discovery: an unavailable earlier repository.
     let listed = Source::Unavailable { reason: Error::Expired(Role::Targets), last: Some(&two) };
-    let blocked = repo_install::discover(&[listed, Source::Verified(&one)], "app", x86, &[], false);
+    let blocked = discover(&[listed, Source::Verified(&one)], "app", x86, &[], false);
     c.check(
         blocked.err() == Some(Stop::Unavailable(0, Error::Expired(Role::Targets), "app".to_string())),
         "repo install: an expired earlier repository that listed the name stops the install",
     );
-    let dependency = repo_install::discover(
+    let dependency = discover(
         &[Source::Verified(&one), Source::Unavailable { reason: Error::Signature(Role::Timestamp), last: Some(&one) }],
         "solo",
         x86,
@@ -413,15 +463,15 @@ fn discovery(c: &mut Checks) {
     );
     c.check(found(&dependency).is_empty() && dependency.is_ok(), "repo install: an unavailable repository whose last metadata did not list the name does not block it");
     let unknown = Source::Unavailable { reason: Error::NoMetadata, last: None };
-    let never = repo_install::discover(&[unknown, Source::Verified(&one)], "leaf", x86, &[], false);
+    let never = discover(&[unknown, Source::Verified(&one)], "leaf", x86, &[], false);
     c.check(
         matches!(never, Err(Stop::Unavailable(0, Error::NoMetadata, ref n)) if n == "leaf"),
         "repo install: a never updated earlier repository blocks every name (D-091 decision 14, confirmed)",
     );
     let unrelated = Source::Unavailable { reason: Error::Expired(Role::Timestamp), last: Some(&two) };
-    let through = repo_install::discover(&[unrelated, Source::Verified(&one)], "leaf", x86, &[], false);
+    let through = discover(&[unrelated, Source::Verified(&one)], "leaf", x86, &[], false);
     c.check(found(&through) == pairs(&[(1, "leaf@1.0.0")]), "repo install: an unavailable repository that did not list the name is passed over");
-    let deep = repo_install::discover(
+    let deep = discover(
         &[Source::Verified(&one), Source::Unavailable { reason: Error::Clock, last: None }],
         "solo",
         x86,
@@ -432,7 +482,7 @@ fn discovery(c: &mut Checks) {
         matches!(deep, Err(Stop::Unavailable(1, Error::Clock, ref n)) if n == "solo"),
         "repo install: the root name reaching a blocking repository stops",
     );
-    let chained = repo_install::discover(
+    let chained = discover(
         &[Source::Verified(&two), Source::Unavailable { reason: Error::Clock, last: None }],
         "solo",
         x86,
@@ -443,6 +493,47 @@ fn discovery(c: &mut Checks) {
         matches!(chained, Err(Stop::Unavailable(1, Error::Clock, ref n)) if n == "missing-cap"),
         "repo install: a dependency name reaching a blocking repository stops the install",
     );
+    // PR #124 finding P2: discovery starts from the chosen version and follows a
+    // dependency version only when a followed requirement admits it.
+    let versions = targets(vec![
+        target("hello", "1.0.0", &["x86_64"], &[]),
+        target("hello", "2.0.0", &["x86_64"], &["libnew"]),
+        target("app", "1.0.0", &["x86_64"], &["libmid@<2.0.0"]),
+        target("both", "1.0.0", &["x86_64"], &["libmid@<2.0.0", "late"]),
+        target("late", "1.0.0", &["x86_64"], &["libmid@>=2.0.0"]),
+        target("libmid", "1.0.0", &["x86_64"], &[]),
+        target("libmid", "2.0.0", &["x86_64"], &["libnew"]),
+        target("cyc", "1.0.0", &["x86_64"], &[]),
+        target("cyc", "2.0.0", &["x86_64"], &["back"]),
+        target("back", "1.0.0", &["x86_64"], &["cyc@<2.0.0"]),
+    ]);
+    let gone = Source::Unavailable { reason: Error::Clock, last: None };
+    let vs = [Source::Verified(&versions), gone];
+    let from = |name: &str, version: &str| {
+        let t = versions.packages.iter().find(|t| t.name == name && t.version == version).unwrap();
+        repo_install::discover(&vs, &repo_install::package(t, false).unwrap(), x86, &[], false, 0)
+    };
+    let pick = |r: &Result<repo_install::Found, Stop>| found(r);
+    c.check(
+        matches!(from("hello", "1.0.0"), Ok(ref f) if f.offers.is_empty()),
+        "repo install: an unavailable dependency of another version of the requested package does not block it",
+    );
+    c.check(
+        matches!(from("hello", "2.0.0"), Err(Stop::Unavailable(1, Error::Clock, ref n)) if n == "libnew"),
+        "repo install: an unavailable dependency of the chosen version still blocks it",
+    );
+    c.check(
+        pick(&from("app", "1.0.0")) == pairs(&[(0, "libmid@1.0.0")]),
+        "repo install: a dependency version no requirement admits is not followed",
+    );
+    c.check(
+        matches!(from("both", "1.0.0"), Err(Stop::Unavailable(1, Error::Clock, ref n)) if n == "libnew"),
+        "repo install: a dependency version a later requirement admits is followed",
+    );
+    c.check(
+        pick(&from("cyc", "2.0.0")) == pairs(&[(0, "back@1.0.0"), (0, "cyc@1.0.0")]),
+        "repo install: a requirement back on the requested name follows the version it admits, not the chosen one again",
+    );
     // Optional dependencies only with --with-optional; provides never counts.
     let mut opt = target("opt", "1.0.0", &["x86_64"], &[]);
     opt.optional = vec!["extra".to_string()];
@@ -452,38 +543,45 @@ fn discovery(c: &mut Checks) {
     let three = targets(vec![opt, target("extra", "1.0.0", &["x86_64"], &[]), provider, consumer]);
     let s3 = [Source::Verified(&three)];
     c.check(
-        found(&repo_install::discover(&s3, "opt", x86, &[], false)) == pairs(&[(0, "opt@1.0.0")]),
+        found(&discover(&s3, "opt", x86, &[], false)) == pairs(&[(0, "opt@1.0.0")]),
         "repo install: optional dependencies are not followed by default",
     );
     c.check(
-        found(&repo_install::discover(&s3, "opt", x86, &[], true)) == pairs(&[(0, "opt@1.0.0"), (0, "extra@1.0.0")]),
+        found(&discover(&s3, "opt", x86, &[], true)) == pairs(&[(0, "opt@1.0.0"), (0, "extra@1.0.0")]),
         "repo install: optional dependencies are followed with --with-optional",
     );
     c.check(
-        found(&repo_install::discover(&s3, "consumer", x86, &[], false)) == pairs(&[(0, "consumer@1.0.0")]),
+        found(&discover(&s3, "consumer", x86, &[], false)) == pairs(&[(0, "consumer@1.0.0")]),
         "repo install: a capability is never looked up as a package name (provides never counts)",
     );
-    let bad = targets(vec![target("bad", "1.0.0", &["x86_64"], &["not a name"])]);
+    let bad = targets(vec![
+        target("good", "1.0.0", &["x86_64"], &["bad"]),
+        target("bad", "1.0.0", &["x86_64"], &["not a name"]),
+    ]);
     c.check(
-        matches!(repo_install::discover(&[Source::Verified(&bad)], "bad", x86, &[], false), Err(Stop::Requirement(_))),
+        matches!(discover(&[Source::Verified(&bad)], "good", x86, &[], false), Err(Stop::Requirement(ref t)) if t == "not a name"),
         "repo install: an invalid requirement in signed metadata stops with a defined error",
+    );
+    c.check(
+        repo_install::package(&bad.packages[1], false).is_err(),
+        "repo install: an invalid requirement of the requested entry is refused before discovery",
     );
     let many = targets((0..513).map(|i| target("wide", &format!("1.0.{}", i), &["x86_64"], &[])).collect());
     c.check(
-        repo_install::discover(&[Source::Verified(&many)], "wide", x86, &[], false).err() == Some(Stop::Limit),
+        discover(&[Source::Verified(&many)], "wide", x86, &[], false).err() == Some(Stop::Limit),
         "repo install: more than 512 candidates stop with the resolver's bound",
     );
     let fits = targets((0..512).map(|i| target("wide", &format!("1.0.{}", i), &["x86_64"], &[])).collect());
     c.check(
-        repo_install::discover(&[Source::Verified(&fits)], "wide", x86, &[], false).map(|f| f.offers.len()).ok() == Some(512),
-        "repo install: 512 candidates are accepted",
+        discover(&[Source::Verified(&fits)], "wide", x86, &[], false).map(|f| f.offers.len()).ok() == Some(1),
+        "repo install: 512 entries of the requested name are accepted (one is chosen)",
     );
     // A name listed only as a recipe (a kind this version does not read).
     let text = targets(vec![target("other", "1.0.0", &["x86_64"], &[])]).document().unwrap();
     let text = text.replacen("\"packages\":[", "\"packages\":[{\"kind\":\"recipe\",\"name\":\"cooked\"},", 1);
     let recipe = Targets::parse(&text).unwrap();
     c.check(
-        repo_install::discover(&[Source::Verified(&recipe)], "cooked", x86, &[], false).err() == Some(Stop::Unsupported(0, "cooked".to_string())),
+        discover(&[Source::Verified(&recipe)], "cooked", x86, &[], false).err() == Some(Stop::Unsupported(0, "cooked".to_string())),
         "repo install: a name listed only as a recipe is unsupported",
     );
     // The resolver view of an entry equals the package's own metadata.
@@ -552,7 +650,7 @@ fn files(c: &mut Checks) {
     let mut e = entry(NAME, 9);
     e.state = id;
     e.state_sha256 = digest;
-    let list = List { entries: vec![e.clone()] };
+    let list = List { entries: vec![e.clone()], retained: Vec::new() };
     // A failure before the rename leaves the old (empty) list.
     c.check(repos.commit(list.clone(), fail_at_rename).is_err(), "repo files: an injected failure before the commit");
     c.check(Repos::open(&root, &path, policy, false).map(|r| r.list).ok() == Some(List::default()), "repo files: the old list survives a failed commit");
@@ -611,16 +709,47 @@ fn files(c: &mut Checks) {
     c.check(matches!(back.check(true), Err(FsError::Dirty(_))), "repo files: an unmanaged entry fails the check");
     dir.unlink("unexpected").unwrap();
     c.check(back.check(true).ok() == Some(Vec::new()), "repo files: a clean directory passes the check");
+    // Owners' answers of 2026-12-07: a removed repository's state is retained in
+    // the list; states no list names are deleted after a successful update.
+    let mut repos = Repos::open(&root, &path, policy, false).unwrap();
+    let (spare, spare_digest) = repos.write_state(&state, no_fault).unwrap();
+    let kept = Retained { name: NAME.to_string(), root_sha256: e.root_sha256, state: e.state.clone(), state_sha256: e.state_sha256 };
+    let removed = List { entries: Vec::new(), retained: vec![kept.clone()] };
+    repos.commit(removed.clone(), no_fault).unwrap();
+    let back = Repos::open(&root, &path, policy, false).unwrap();
+    c.check(back.list == removed, "repo files: a retained state reads back");
+    c.check(back.load_retained(&back.list.retained[0]).ok() == Some(state.clone()), "repo files: the retained state loads");
+    c.check(back.list.retained_for(NAME, &e.root_sha256) == Some(0), "repo files: a retained state is found by name and root");
+    c.check(back.list.retained_for(NAME, &[7; 32]).is_none(), "repo files: another root fingerprint finds no retained state");
+    let foreign = format!("s-{}.json", "0".repeat(32));
+    dir.link(&foreign, "/etc/passwd").unwrap();
+    let deleted = back.remove_unnamed(no_fault);
+    c.check(deleted.as_ref().ok() == Some(&1), "repo files: the one unnamed state file is deleted");
+    let names = dir.children().unwrap();
+    c.check(
+        !names.contains(&format!("{}.json", spare)) && names.contains(&format!("{}.json", e.state)) && names.contains(&foreign),
+        "repo files: a named or retained state and a foreign symbolic link are kept",
+    );
+    dir.unlink(&foreign).unwrap();
+    let _ = spare_digest;
+    let damaged = List { entries: Vec::new(), retained: vec![Retained { state_sha256: [0; 32], ..kept.clone() }] };
+    repos.commit(damaged, no_fault).unwrap();
+    let back = Repos::open(&root, &path, policy, false).unwrap();
+    c.check(
+        matches!(back.check(false), Err(FsError::Repo("invalid", ref m)) if m.contains("retained")),
+        "repo files: check reports a retained state that cannot be used",
+    );
+    repos.commit(list.clone(), no_fault).unwrap();
 
     // The cache: only verified archives, re-verified on every read.
     let cache = Cache::open(&root, &path, policy, false).unwrap();
     let release = fx::packages(&keys, &mut fx::Repo::default());
     let t = &release[0];
-    c.check(matches!(cache.get(t), Ok(None)), "repo cache: a missing cache directory holds nothing");
+    c.check(matches!(cache.get(t), Ok(Lookup::Miss)), "repo cache: a missing cache directory holds nothing");
     let cache = Cache::open(&root, &path, policy, true).unwrap();
     let bytes = fx::archive("1.0.0", fx::PUBLISHER);
     cache.put(&bytes, no_fault).unwrap();
-    c.check(matches!(cache.get(t), Ok(Some(ref a)) if a.bytes == bytes), "repo cache: a verified archive reads back");
+    c.check(matches!(cache.get(t), Ok(Lookup::Hit(ref a)) if a.bytes == bytes), "repo cache: a verified archive reads back");
     c.check(cache.check(true).ok() == Some(Vec::new()), "repo cache: a clean cache passes the check");
     let cdir = root.dir("cache").unwrap();
     let file = spam::cache::name(&t.sha256);
@@ -629,20 +758,23 @@ fn files(c: &mut Checks) {
     flipped[last] ^= 1;
     cdir.unlink(&file).unwrap();
     cdir.write_new_mode(&file, &flipped, 0o600).unwrap();
-    c.check(matches!(cache.get(t), Err(FsError::Repo("untrusted", _))), "repo cache: a tampered cached archive is refused");
-    c.check(cdir.read(&file, package::MAX_PACKAGE, true).ok() == Some(flipped.clone()), "repo cache: the tampered file is left in place");
+    c.check(matches!(cache.get(t), Ok(Lookup::Stale(_))), "repo cache: a tampered cached archive is stale, never a hit");
+    c.check(cdir.read(&file, package::MAX_PACKAGE, true).ok() == Some(flipped.clone()), "repo cache: reading a stale file leaves it");
     c.check(matches!(cache.check(true), Err(FsError::Dirty(_))), "repo cache: check reports a file whose digest differs from its name");
     cdir.unlink(&file).unwrap();
     cdir.write_new_mode(&file, &[bytes.clone(), b"x".to_vec()].concat(), 0o600).unwrap();
-    c.check(matches!(cache.get(t), Err(FsError::Repo("untrusted", _))), "repo cache: a longer cached file is refused");
-    cdir.unlink(&file).unwrap();
+    c.check(matches!(cache.get(t), Ok(Lookup::Stale(_))), "repo cache: a longer cached file is stale");
+    c.check(cache.discard(t).is_ok() && matches!(cache.get(t), Ok(Lookup::Miss)), "repo cache: a stale file is discarded");
     cdir.link(&file, "/etc/passwd").unwrap();
-    c.check(cache.get(t).is_err(), "repo cache: a symbolic link in the cache is refused");
+    c.check(matches!(cache.get(t), Err(FsError::Repo("untrusted", _))), "repo cache: a symbolic link in the cache is refused, never discarded");
+    cdir.unlink(&file).unwrap();
+    cdir.write_new_mode(&file, &bytes, 0o644).unwrap();
+    c.check(matches!(cache.get(t), Err(FsError::Repo("untrusted", _))), "repo cache: a cached file of another mode is refused, never discarded");
     cdir.unlink(&file).unwrap();
     let mut wrong = t.clone();
     wrong.keys = vec![keys.key(9)];
     cache.put(&bytes, no_fault).unwrap();
-    c.check(matches!(cache.get(&wrong), Err(FsError::Repo("untrusted", _))), "repo cache: a cached archive whose entry names another key is refused");
+    c.check(matches!(cache.get(&wrong), Ok(Lookup::Stale(_))), "repo cache: a cached archive whose entry names another key is stale");
     // A repository directory read through the local transport refuses symlinks.
     c.check(LocalDirectory::open(&format!("{}/missing", path)).is_err(), "repo files: a missing repository directory is refused");
 }
