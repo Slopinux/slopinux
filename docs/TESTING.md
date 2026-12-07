@@ -419,8 +419,73 @@ never end up in a runtime image, and the ELF audit enforces that.
     equivalent mutant**: path building already chains the names, so the recheck cannot
     fail; it is kept as defence in depth (comment in `path.rs`) and both suites pass
     with it removed.
+- sloptls TLS 1.3 client (Stage 8 #13 part 4, D-117; SLOPTLS.md §10 has the RFC 8446
+  conformance table naming the check for each requirement):
+  - `sloptls-test` (and `sloptls-test-ubsan`) also run `tls-unit-cases.rs` and
+    `tls-cases.rs`: the codec; the key schedule and record layer against RFC 8448
+    §3 and §5 (`rfc8448-trace.rs`, transcribed mechanically from the RFC text by
+    `gen/extract-rfc8448.py`; each value tagged with section and step); and the client
+    against the scripted server of `tls-server.rs` (Ed25519 chain from
+    `gen/gen-tls-certs.py`): successful handshakes for each suite × group (P-256 through
+    a HelloRetryRequest), cookie echo and the second ClientHello's unchanged fields,
+    the first ClientHello's exact extensions, IP hosts, CertificateRequest,
+    re-fragmentation, KeyUpdate both ways, large and 1-byte writes and reads,
+    backpressure, close_notify; and every fatal path with the alert decrypted from the
+    client's output.
+  - `make sloptls-test-run` also runs `sloptls-trace` (test-hooks build of sloptls with
+    slopcrypto's test-only RSA entry): the client replays RFC 8448 §3 and §5 byte for
+    byte (every record it sends, the logged secrets, transcript hashes and verify_data,
+    the decrypted data, the negotiated parameters) and the sequence-number and AES-GCM
+    usage limits. The script checks by symbol that the test hooks and
+    `rsa_verify_test_entry` are absent from `libsloptls.rlib`, `sloptls-test(-ubsan)`,
+    `sloptls-fuzz` and `sloptls-loopback`, and present in the hooks rlib and
+    `sloptls-trace` (so the check is not vacuous).
+  - `sloptls-fuzz` tls family (count/4 handshakes, count/16 post-handshake inputs):
+    message mutations before framing, record mutations after it, random record splits
+    and read sizes; oracles: no panic; connected only with byte-identical handshake
+    messages; otherwise a defined error, with the client's alert as its last record
+    (decrypted where the oracle knows the key); unchanged messages under any split give
+    the reference result.
+  - `make sloptls-loopback-run` (part of `make check`): `scripts/tests/sloptls-loopback-test.py`
+    runs `openssl s_server` on 127.0.0.1 and relays its TCP connection to the standard
+    streams of `sloptls-loopback` (the client opens no socket). Twelve scenarios:
+    ChaCha20/X25519/ECDSA P-256, AES-GCM/X25519/RSA-2048 (RSA-PSS), ChaCha20/P-256 after
+    HelloRetryRequest/ECDSA P-384, AES-GCM/P-256 after HelloRetryRequest/Ed25519, each
+    with an echo, 1 MiB from the client in one write, 200 one-byte writes, 2,000 lines
+    (210 KB) from the server checked by count and FNV-1a hash, and KeyUpdate `K` and
+    `k`; one scenario with `-msg` that sees the client's KeyUpdate answer on the wire;
+    the close by the client (close_notify both ways) and by the server (`Q` drops TCP
+    without close_notify: the client reports `Truncated`); an optional
+    CertificateRequest (empty Certificate, handshake completes) and a required one
+    (the server's certificate_required); ALPN not agreed (no_application_protocol);
+    wrong host name, untrusted CA, expired certificate (s_server reports the client's
+    alert 42, 48, 45 too); a TLS 1.2-only server (it refuses the TLS 1.3-only
+    ClientHello with protocol_version). It needs the `openssl` command (check-env) and
+    fails if it is missing; the client is a harmless test program (only local
+    processes and the loopback interface).
+  - Part 4 mutants (D-117, 2026-12-07, single changes in a scratch copy, each run
+    against `sloptls-test`, `sloptls-trace` and `sloptls-fuzz 0x5115 4000`): fifteen,
+    all detected. First failing named check: Finished not compared ("Finished
+    corrupted"; 6 checks, and the fuzz oracle "connected with changed handshake
+    messages"); CertificateVerify skipped ("CertificateVerify signature wrong"; 12);
+    EncryptedExtensions missing from the transcript (every handshake; 13, trace 32,
+    fuzz); nonce without the sequence number ("RFC 8448 3: server application data
+    record (sequence 1)"; 3, trace 8); sequence number not incremented on send (27,
+    trace 5, fuzz) or on receive (28, trace 10, fuzz); downgrade sentinel ignored ("TLS
+    1.2 downgrade sentinel"; 4); a plaintext handshake record accepted after ServerHello
+    ("plaintext handshake after ServerHello"; 5); the server name not checked in part
+    3's `check_server_role` ("wrong host name" and part 3's chain cases; 30, fuzz); no
+    message_hash after a HelloRetryRequest ("RFC 8448 5: server flight accepted"; 2,
+    trace 15); KeyUpdate not answered ("client answers with
+    KeyUpdate(update_not_requested)"; 5); ALPN protocol not checked ("ALPN protocol not
+    offered"; 2); a second HelloRetryRequest accepted (3); the record length limit
+    unchecked ("plaintext record of 2^14 + 1 bytes"; 6); extensions not offered accepted
+    ("pre_shared_key not offered"; 14). The run found two harness bugs, fixed: a test
+    loop that spun once the client had failed, and a fuzz mutation that indexed an
+    emptied message.
 - No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
-  executes the same static binary a VM would (D-115). The TLS client gets system tests
+  executes the same static binary a VM would (D-115, and for part 4's library D-117;
+  the loopback suite uses only local processes). The TLS client gets system tests
   with part 5 (Stage 8 criteria 7 and 11).
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,

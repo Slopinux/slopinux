@@ -437,7 +437,7 @@ Work items, in planned order. `docs/STATUS.md` and PR titles refer to them as
 | 10 | Phase 5b — HTTP repositories: downloads, mirrors, resume, parallel downloads (needs the sloplibc resolver and connect requested in PR #67) | planned |
 | 11 | Phase 6 — build system: recipes, sources, patches, isolated builds, cache, binary packages, cross-compilation | planned |
 | 12 | Phase 7 — transactions, history, rollback, lockfiles, project environments, export/import, remaining commands | planned |
-| 13 | HTTPS: original TLS 1.3 client with certificate validation | in progress: part 1, TLS primitives in slopcrypto, done 2026-12-06 (D-094); part 2, P-256 ECDH, ECDSA and RSA verification (D-110, PR #114); part 3, `sloptls/` X.509 parsing, chain validation and host names (D-115, stacked on #114); part 4 (TLS 1.3 records and handshake, RFC 8448 traces) and part 5 (`https://` in `spam`, `--ca FILE`) planned |
+| 13 | HTTPS: original TLS 1.3 client with certificate validation | in progress: part 1, TLS primitives in slopcrypto, done 2026-12-06 (D-094); part 2, P-256 ECDH, ECDSA and RSA verification (D-110, PR #114); part 3, `sloptls/` X.509 parsing, chain validation and host names (D-115, stacked on #114); part 4, `sloptls/` TLS 1.3 record layer, key schedule and handshake against the RFC 8448 traces and `openssl s_server` (D-117, stacked on #123); part 5 (`https://` in `spam`, `--ca FILE`, the QEMU HTTPS test) planned |
 | 14 | An original Slopinux compiler, so packages build from source on Slopinux (D-064) | planned |
 
 Acceptance criteria (written 2026-12-05, confirmed by the owner 2026-12-05):

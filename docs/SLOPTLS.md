@@ -10,15 +10,18 @@ production-ready** (AGENTS.md §8a).
 |---|---|---|
 | 1 (D-094) | slopcrypto: SHA-384, HKDF, ChaCha20-Poly1305, AES-128-GCM, X25519 | merged |
 | 2 (D-110) | slopcrypto: P-256 ECDH, ECDSA P-256/P-384, RSA PKCS#1 v1.5/PSS verification | PR #114 |
-| 3 (D-115, this document) | sloptls: DER, X.509 parsing, chain validation, host names, trust anchors | this branch |
-| 4 | sloptls: TLS 1.3 record layer and handshake (RFC 8448 traces) | planned |
+| 3 (D-115, this document) | sloptls: DER, X.509 parsing, chain validation, host names, trust anchors | PR #123 |
+| 4 (D-117, §10 below) | sloptls: TLS 1.3 record layer, key schedule and handshake (RFC 8448 traces) | this branch |
 | 5 | `https://` repositories in `spam` with `--ca FILE` | planned |
 
-Decisions: D-094 (scope), D-110 (key and signature policy), D-115 (this part, including
+Decisions: D-094 (scope), D-110 (key and signature policy), D-115 (part 3, including
 the owners' answers of 2026-12-07 and the **open questions**, each implemented as the
-most conservative choice: refuse).
+most conservative choice: refuse), D-117 (part 4, the TLS 1.3 client, with its open
+questions T-1 to T-11).
 
 ## 1. Modules
+
+Part 3's modules; part 4's are listed in §10.1.
 
 | File | What |
 |---|---|
@@ -264,7 +267,7 @@ small synthetic bundle (not on the host's file) until the owners answer question
 
 ## 8. Not implemented
 
-TLS 1.3 records and handshake (part 4); revocation (CRL, OCSP; owners' decision);
+Revocation (CRL, OCSP; owners' decision);
 name constraints and certificate policy processing (refused when present); client
 certificates; session resumption and 0-RTT (owners' answer 7); IDNA conversion of
 U-labels (callers must pass A-labels); name comparison beyond byte equality; path
@@ -308,8 +311,10 @@ anchor file holds the newer root (O-6). No real server has been tested.
 normal C libraries and again (`sloptls-test-ubsan`) with the UBSan-trap sloplibc, its
 start object and slopcrypto, which `make ubsan-trap-run` checks like every `-ubsan`
 binary; `make sloptls-fuzz-run` runs `sloptls-fuzz`.
-Clippy covers the library and the three programs (`make analyze`), every binary passes
-the ELF audit and is compared by `repro-check`. Details in TESTING.md.
+Clippy covers the library, its test-hooks variant and the five programs (`make
+analyze`; part 4 adds `sloptls-trace` and `sloptls-loopback`), every binary passes the
+ELF audit and is compared by `repro-check`. Part 4's tests are in §10.6. Details in
+TESTING.md.
 
 - `tests/sloptls/der-cases.rs`, `cert-cases.rs`, `host-cases.rs`, `anchor-cases.rs`:
   hand-made valid, malformed and boundary inputs for every parser and every limit.
@@ -334,3 +339,212 @@ the ELF audit and is compared by `repro-check`. Details in TESTING.md.
 
 NIST's PKITS path-validation suite would add the established RFC 5280 test set; it is an
 external download and was not fetched (AGENTS.md §7).
+
+## 10. The TLS 1.3 client (part 4, D-117)
+
+The client side of TLS 1.3 (RFC 8446) for the owners' feature set: TLS 1.3 only;
+TLS_CHACHA20_POLY1305_SHA256 (offered first) and TLS_AES_128_GCM_SHA256; X25519 and
+P-256; certificate authentication through §2–§7; SNI for DNS names; ALPN "http/1.1".
+It has had no independent security review beyond the project's own agents and is **not
+secure or production-ready** (AGENTS.md §8a).
+
+### 10.1 Modules
+
+| File | What |
+|---|---|
+| `client.rs` | the `Client` state machine and its API |
+| `message.rs` | the ClientHello builder; parsers for every message the server sends |
+| `extension.rs` | the extension table of RFC 8446 4.2 and the checks of every received block |
+| `record.rs` | record protection: nonce, inner type and padding, sequence numbers, limits |
+| `keyschedule.rs` | HKDF-Expand-Label, Derive-Secret, the secrets, traffic keys, Finished |
+| `codec.rs` | the presentation language of RFC 8446 §3 (bounded reader, writer) |
+| `crypto.rs` | slopcrypto through FFI: SHA-256, HMAC, HKDF, AEADs, X25519, P-256, wipe, random |
+| `suite.rs` | the offered cipher suites and groups |
+| `alert.rs` | alert descriptions, `Reason` (one alert each), `TlsError` |
+| `hooks.rs` | test builds only (`--cfg sloptls_test_hooks`): RFC 8448 replays, limits |
+
+`crypto.rs` and `verify.rs` hold every `unsafe` block, one SAFETY comment each. The
+new FFI declarations are in `sloplibc/rust/ffi.rs`, written from `slopcrypto.h`
+(`slop_sha256_ctx` mirrored with its size and offsets asserted).
+
+### 10.2 States
+
+```text
+new()                    ClientHello queued                  -> WaitServerHello
+WaitServerHello          HelloRetryRequest (at most once):
+                         ClientHello 2 queued                -> WaitServerHello
+WaitServerHello          ServerHello: ECDHE, handshake keys  -> WaitEncryptedExtensions
+WaitEncryptedExtensions  EncryptedExtensions                 -> WaitCertificateOrRequest
+WaitCertificateOrRequest CertificateRequest                  -> WaitCertificate
+WaitCertificateOrRequest
+  or WaitCertificate     Certificate: chain validated (§5)   -> WaitCertificateVerify
+WaitCertificateVerify    CertificateVerify: signature checked -> WaitFinished
+WaitFinished             Finished verified; [empty Certificate,] Finished queued;
+                         application keys                    -> Connected
+Connected                application data; NewSessionTicket (checked, dropped);
+                         KeyUpdate (followed, answered if requested); close_notify
+any state                any other message, any error        -> Failed
+```
+
+Every message the current state does not expect is unexpected_message. A failure
+queues exactly one alert (plaintext before the handshake keys, protected after),
+drops every key and buffered plaintext, and leaves the client refusing everything.
+
+### 10.3 API for part 5
+
+```rust
+let config = Config { server_name: ServerName, anchors: Rc<TrustAnchors>, now: UnixTime };
+let mut c = Client::new(config, &mut SystemRandom)?;   // queues the ClientHello
+loop {
+    send(c.output()); c.consume_output(sent);           // what the server must get
+    let n = c.receive(&received)?;                       // may take less: read first
+    let m = c.read(&mut buf)?;                           // decrypted application data
+    c.write(&request)?;                                  // only when Connected
+}
+c.close();                                               // close_notify
+c.receive_eof()?;        // transport ended: Ok only after the server's close_notify
+c.status()               // Handshaking | Connected | Failed
+c.negotiated()           // suite, group, signature scheme, ALPN, hello_retry
+c.error(), c.is_read_closed(), c.is_write_closed()
+TlsError::{Fatal(Reason), Certificate(Error), PeerAlert(u8), Truncated, NotReady, Random}
+    .alert_sent() / .message()
+```
+
+The caller owns the socket and both clocks: `now` is wall-clock time for certificate
+validity; timeouts are the caller's. `receive` takes at most what fits one record and
+stops while decrypted data waits to be read; `write` stops while four records of
+output wait to be sent. After a failure `output()` still holds the alert to send.
+
+### 10.4 Limits
+
+| Limit | Value | When exceeded |
+|---|---|---|
+| received record | 2^14 bytes plaintext, 2^14 + 256 protected (RFC 8446 5.1, 5.2) | record_overflow |
+| inner plaintext | 2^14 + 1 bytes (5.4) | record_overflow |
+| handshake message | 524,336 bytes (8 certificates of 64 KiB, §3) | illegal_parameter |
+| certificates in the list | 8 (§3) | certificate_unknown |
+| post-handshake messages in a row without data | 32 (T-7) | unexpected_message |
+| AES-128-GCM records per key | 2^24 (5.5; T-6) | internal_error |
+| sequence number | 2^64 − 1 is never used for data (5.3) | internal_error |
+| buffered: received / decrypted / output for `write` | one record / one record / four records | backpressure |
+
+### 10.5 RFC 8446 conformance
+
+"Test" names checks in `tests/sloptls/tls-cases.rs` (`sloptls-test`), the trace replay
+(`sloptls-trace`), the unit checks (`tls-unit-cases.rs`) and the OpenSSL loopback
+(`sloptls-loopback`).
+
+| Section | Requirement for a client | Where | Test |
+|---|---|---|---|
+| 4.1.2 | legacy_version 0x0303; 32-byte random; session id empty (T-1); one null compression | `message::client_hello` | "ClientHello legacy_version", "... compression", trace §3/§5 |
+| 4.1.2, 4.2.1 | supported_versions with TLS 1.3 only | same | "ClientHello supported_versions" |
+| 4.1.2 | second ClientHello: same except key_share (one share, selected group) and cookie | `on_hello_retry` | "second ClientHello: ..." (4 checks), trace §5 ClientHello 2 |
+| 4.1.3 | HelloRetryRequest recognised by its random first | `on_server_hello` | trace §5, HRR cases |
+| 4.1.3 | downgrade sentinels when TLS 1.2 or older is selected: illegal_parameter | `on_server_hello` | "TLS 1.2/1.1 downgrade sentinel", loopback TLS 1.2 server |
+| 4.1.3, D.1 | a server choosing TLS 1.2 or older: protocol_version | same | "TLS 1.2 ServerHello" (2 cases) |
+| 4.1.3 | session id echo equal, else illegal_parameter | `check_hello_common` | "session id echo differs" |
+| 4.1.3 | cipher suite offered, else illegal_parameter; compression 0 | same | "cipher suite not offered", "compression method 1" |
+| 4.1.4 | second HelloRetryRequest: unexpected_message | `on_hello_retry` | "second HelloRetryRequest" |
+| 4.1.4 | HelloRetryRequest that changes nothing: illegal_parameter | same | "HelloRetryRequest that changes nothing" |
+| 4.1.4 | ServerHello suite equal to the HelloRetryRequest's | `on_server_hello` | "ServerHello suite differs from the HelloRetryRequest" |
+| 4.1.4, 4.2.1 | supported_versions present and 0x0304 | `check_hello_common` | "supported_versions TLS 1.2", "... without supported_versions" |
+| D.5 | legacy_version 0x0300 or lower: protocol_version | same | "ServerHello legacy_version 0x0300" |
+| 4.2 | extensions not offered: unsupported_extension (cookie allowed in HRR) | `extension::parse` | "pre_shared_key not offered", "unknown extension ...", "max_fragment_length not offered", Certificate "status_request" |
+| 4.2 | known extension in the wrong message: illegal_parameter | same | "server_name in ServerHello", "key_share in EncryptedExtensions", HRR server_name |
+| 4.2 | no extension twice | same | "duplicate supported_versions", "duplicate ALPN" |
+| 4.2.2 | cookie echoed in ClientHello 2 | `on_hello_retry` | "HelloRetryRequest: cookie echoed", "empty cookie" |
+| 4.2.3 | signature_algorithms (and _cert, T-4) sent | `Client::new` | "ClientHello signature_algorithms(_cert)" |
+| 4.2.7, 4.2.8 | supported_groups and key_share; share groups offered | same | "ClientHello supported_groups", "one X25519 share" |
+| 4.2.8 | HRR group offered and not already shared, else illegal_parameter | `on_hello_retry` | "HelloRetryRequest for X25519/secp384r1" |
+| 4.2.8 | ServerHello share in a group the client shared (the HRR's) | `on_server_hello` | "key_share for a group without a client share", "... differs from the HelloRetryRequest" |
+| 4.2.8.2, 7.4.2 | X25519 all-zero secret and invalid P-256 points refused (illegal_parameter); uncompressed points sent | `on_server_hello` | "X25519 share of order 1", "P-256 share off the curve", "key_share of 31 bytes" |
+| 4.3.1 | EncryptedExtensions checked for forbidden extensions | `on_encrypted_extensions` | EE cases |
+| 4.3.2 | CertificateRequest context empty; signature_algorithms required; unknown extensions ignored | `on_certificate_request` | three "CertificateRequest ..." cases, loopback `-verify` |
+| 4.4.1 | transcript hash, HRR message_hash substitution | `client.rs` | "transcript hash ..." unit checks, trace §3/§5 |
+| 4.4.2 | server context empty; certificate extensions only if requested | `on_certificate` | "Certificate with a context", "... status_request not offered" |
+| 4.4.2 (client) | requested and no certificate: empty Certificate, then Finished (T-10) | `on_finished` | "CertificateRequest: empty Certificate", loopback `-verify`/`-Verify` |
+| 4.4.2.2, 4.4.2.4 | chain validated (§5, §6); empty list decode_error | `on_certificate` | "empty Certificate", "wrong host name", "untrusted CA", "expired", loopback |
+| 4.4.3 | 64 spaces, context string, 0, transcript hash; scheme offered; scheme fits the key (RSA only PSS); bad signature decrypt_error | `on_certificate_verify` | "CertificateVerify ..." (5 cases), trace §3 RSA-PSS |
+| 4.4.4 | verify_data, compared in constant time; decrypt_error | `on_finished` | "Finished corrupted", "Finished over another transcript", trace §3/§5 |
+| 4.4.4 | client Finished | `on_finished` | trace §3/§5 client Finished records, scripted server check |
+| 4.5 | EndOfEarlyData from a server: unexpected_message | `handle_message` | "EndOfEarlyData from the server" |
+| 4.6.1 | NewSessionTicket checked and ignored | `on_new_session_ticket` | "NewSessionTicket ignored", trace §3 |
+| 4.6.2 | post-handshake CertificateRequest without post_handshake_auth: unexpected_message | `handle_message` | "CertificateRequest after the handshake" |
+| 4.6.3 | KeyUpdate: value 0/1 else illegal_parameter; answered before more data; old key then new | `on_key_update`, `flush_key_update` | "KeyUpdate ...", loopback `K`/`k` |
+| 5 | change_cipher_spec 0x01 dropped before the server's Finished; other values, protected ones unexpected_message | `handle_record` | "change_cipher_spec ..." cases |
+| 5 | unknown record types: unexpected_message | `check_record_type` | "unknown record type 25" |
+| 5.1 | handshake messages not interleaved, not spanning key changes | `handle_handshake_data`, `on_server_hello`, `on_finished`, `on_key_update` | "... not at the end of its record" (3), "alert inside a fragmented ...", "change_cipher_spec inside ..." |
+| 5.1 | record length over 2^14: record_overflow; legacy_record_version ignored | `process_records` | "plaintext record of 2^14 + 1 bytes" |
+| 5.1, 5.4 | zero-length handshake fragments refused | `handle_handshake_data` | "empty handshake record", "empty protected handshake record" |
+| 5.1 | ClientHello 1 record version 0x0301, ClientHello 2 0x0303 | `send_client_hello` | trace §3/§5 records, "second ClientHello record version" |
+| 5.2 | protected records after the handshake keys only; AEAD with the header as AAD; bad_record_mac; 2^14 + 256 | `record.rs` | "record MAC wrong", "ciphertext of 2^14 + 257 bytes", "plaintext handshake after ServerHello", unit "record: ..." |
+| 5.3 | nonce = IV xor sequence number; sequence per key from 0; never wraps | `Protection::nonce` | unit "sequence 0, 1, 2", trace limits |
+| 5.4 | padding removed; all-zero plaintext unexpected_message; inner plaintext 2^14 + 1 | `Protection::open` | unit "padding removed", "all-zero inner plaintext", "inner plaintext 2^14 + 2" |
+| 5.5 | AES-GCM usage limit (T-6) | `Client::write` | trace "data refused at the limit" |
+| 6 | alerts: one per record; every alert but close_notify fatal at any level; no reply to a fatal alert | `handle_alert` | "alert of 3 bytes", "user_canceled (warning) is fatal", "... alert from the server" |
+| 6.1 | close_notify sent on close; data after the server's close_notify ignored | `close`, `handle_alert` | "close_notify", "bytes after close_notify ignored", trace alert records |
+| 6.2 | the RFC's alert for each failure; nothing more after a fatal alert | `abort` | every failure case checks the alert on the wire |
+| 7.1–7.3 | key schedule and traffic keys | `keyschedule.rs` | unit RFC 8448 §3/§5 values, trace |
+| 7.2 | traffic secret update | `next_traffic_secret` | "data under the server's updated key", loopback `K` |
+| 9.2 | mandatory extensions sent; SNI for DNS names only (RFC 6066 3) | `Client::new` | "ClientHello server_name", "ClientHello for an IP address has no server_name" |
+| RFC 7301 | ALPN reply: exactly one offered protocol (T-3) | `on_encrypted_extensions` | four ALPN cases, loopback |
+| RFC 6066 3 | server_name reply empty; not for an IP host | same | "server_name with data", "server_name acknowledged for an IP host" |
+
+Not implemented (owners' decisions or by design): PSK, resumption and 0-RTT (4.2.9–
+4.2.11, 4.5, 8); client certificates and post-handshake authentication (4.4.2.3,
+4.6.2); OCSP and SCT (4.4.2.1); exporters (7.5); FFDHE groups; TLS 1.2 and older;
+initiating a KeyUpdate (T-6); middlebox compatibility mode (T-1); record padding and
+record_size_limit (T-5).
+
+### 10.6 Tests
+
+- `sloptls-test` (with its UBSan twin): the codec; the key schedule and record layer
+  against every derived value of RFC 8448 §3 and §5 (X25519 and P-256 shared secrets,
+  early, derived, handshake, master and four traffic secrets, transcript hashes, finished
+  keys and verify_data, all traffic keys and IVs, every protected record of the traces
+  opened or reproduced byte for byte, sequence numbers 0–2 under one key); the scripted
+  server of `tls-server.rs` (Ed25519 chain of `tls-certs.rs`, made by
+  `gen/gen-tls-certs.py`): every suite × group, HRR with cookie, CertificateRequest,
+  IP hosts, re-fragmentation and byte-by-byte delivery, KeyUpdate both ways, large and
+  1-byte writes and reads, backpressure, close_notify, and every failure path of §10.5
+  with its alert checked on the wire.
+- `sloptls-trace` (test-hooks build): the client replays RFC 8448 §3 and §5 byte for
+  byte (`gen/extract-rfc8448.py` transcribes the RFC text mechanically; each value is
+  tagged with its section and step). Checked: every record the client sends
+  (ClientHello 1 and 2, Finished, application data, close_notify), and the logged shared
+  secret, transcript hashes after ServerHello and after the server's Finished, the
+  handshake and master secrets, the four traffic secrets, both verify_data values; the
+  decrypted server application data; the negotiated parameters. Not checkable with
+  this client's own ClientHello (it offers fewer suites, groups and extensions, so the
+  transcript differs): the RFC's values for a handshake started by `Client::new`; that
+  is why the replay sends the trace's ClientHello. Also the sequence and AES-GCM
+  limits. §4 (resumption, 0-RTT) is out of scope by the owners' decision; §6 and §7
+  (client authentication, compatibility mode) are outside the feature set.
+- `sloptls-fuzz` tls family: mutated, re-framed and re-fragmented server flights from a
+  recorded handshake (oracles in `tls-fuzz.rs`) and mutated post-handshake messages.
+- `sloptls-loopback` with `scripts/tests/sloptls-loopback-test.py`: the client against
+  `openssl s_server` (see TESTING.md).
+
+### 10.7 Open questions (D-117)
+
+T-1 middlebox compatibility mode (off); T-2 key shares in the first ClientHello (X25519
+only); T-3 ALPN not confirmed (refused); T-4 signature schemes advertised; T-5
+record_size_limit and padding (neither); T-6 KeyUpdate initiation and AEAD limits (never
+initiated; connection ends at the limit); T-7 limits on server messages; T-8 end of the
+transport without close_notify (error); T-9 half-close (writes refused after the
+server's close_notify); T-10 CertificateRequest (empty Certificate); T-11 alert edge
+cases. Alternatives in D-117.
+
+### 10.8 For part 5
+
+Part 5 connects `spam`'s non-blocking HTTP client (PR #111, `spam/src/http.rs`,
+`download.rs`) to this API: after the TCP connect, a TLS phase drives the `Client` from
+the same `poll` loop (POLLOUT while `output()` is non-empty, POLLIN otherwise), passes
+`recv` bytes to `receive`, and sends the HTTP request with `write` once `status()` is
+`Connected`; the response is read through `read`. `now` comes from
+`clock_gettime(CLOCK_REALTIME)`; `Rc<TrustAnchors>` from the `--ca FILE` of `spam repo
+add` (if the owners confirm that form). The host name from the URL goes through
+`ServerName::parse`. A `Truncated` error before the response is complete is a transfer
+failure (T-8). Acceptance (ROADMAP criterion 11): a QEMU system test against an HTTPS
+server on the test host with a test CA, which must also reject a wrong host name, an
+expired or untrusted certificate and a downgrade.
