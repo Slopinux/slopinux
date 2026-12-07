@@ -60,6 +60,16 @@ fn reader(target: &Target) -> Result<Repos> {
     }
 }
 
+fn exists(name: &str) -> Error {
+    repos::error(
+        "exists",
+        format!(
+            "repository {} is already configured (to change it, remove it and add it again)",
+            name
+        ),
+    )
+}
+
 fn missing(name: &str) -> Error {
     repos::error("not-found", format!("no repository named {} is configured", name))
 }
@@ -134,27 +144,22 @@ pub fn list(target: &Target) -> Result<Answer> {
 /// `spam repo add NAME URL --root-sha256 HEX`: bootstrap trust from the root
 /// metadata file with that SHA-256 (D-091 decision 3), run a complete first
 /// update and only then record the repository (open question 1 of D-114: a
-/// failure adds nothing). Checkpoints: `locked`, `repo-state-written`,
-/// `repo-list-written`, `before-commit`, `committed`, `commit-synced`.
+/// failure adds nothing and creates nothing). Checkpoints: `locked`,
+/// `repo-state-written`, `repo-list-written`, `before-commit`, `committed`,
+/// `commit-synced`.
 pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook: Hook) -> Result<Answer> {
-    let (root, _lock) = writer(target, true)?.ok_or(Error::Invalid("state directory"))?;
-    hook("locked")?;
-    let mut repos = Repos::open(&root, target.policy(), true)?;
-    if repos.list.find(name).is_some() {
-        return Err(repos::error(
-            "exists",
-            format!(
-                "repository {} is already configured (to change it, remove it and add it again)",
-                name
-            ),
+    if store::reader(target.policy()) {
+        return Err(Error::Permission(
+            "the system scope's repositories can only be changed by root".to_string(),
         ));
     }
-    if repos.list.entries.len() >= repo_config::MAX_REPOSITORIES {
-        return Err(repos::error(
-            "invalid",
-            format!("at most {} repositories can be configured per scope", repo_config::MAX_REPOSITORIES),
-        ));
+    // A name already configured is refused before the repository is read
+    // (checked again under the lock below).
+    if reader(target)?.list.find(name).is_some() {
+        return Err(exists(name));
     }
+    // The repository is verified before anything is created or locked, so a
+    // refused `repo add` leaves no trace (not even a new state directory).
     let now = fs::now()?;
     let refused = |e: MetaError| {
         repos::error(
@@ -173,6 +178,18 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
                 name,
                 repo_config::describe(e)
             ),
+        ));
+    }
+    let (root, _lock) = writer(target, true)?.ok_or(Error::Invalid("state directory"))?;
+    hook("locked")?;
+    let mut repos = Repos::open(&root, target.policy(), true)?;
+    if repos.list.find(name).is_some() {
+        return Err(exists(name));
+    }
+    if repos.list.entries.len() >= repo_config::MAX_REPOSITORIES {
+        return Err(repos::error(
+            "invalid",
+            format!("at most {} repositories can be configured per scope", repo_config::MAX_REPOSITORIES),
         ));
     }
     let state = update.state;
