@@ -32,6 +32,7 @@ pub(super) fn run(c: &mut Checks) {
     sources(c);
     renderer(c);
     unreachable(c);
+    signature_first(c);
 }
 
 fn urls(c: &mut Checks) {
@@ -435,4 +436,28 @@ fn unreachable(c: &mut Checks) {
     );
     let listed = repo.fetch_listed("metadata/targets/1.json", 0, &[0; 32]);
     c.check(listed == Err(FetchError::TooLarge), "http transport: a listed length of 0 is refused before any request");
+}
+
+/// Nothing from a server is interpreted before its signatures are checked: a
+/// `repository.json` whose document is not even JSON and whose signatures do not
+/// match is a signature error, never a parse error (D-091's order; a mutant that
+/// parses first survived every other suite).
+fn signature_first(c: &mut Checks) {
+    use super::repo_fixture::{self as fx, Keys, NAME, NOW};
+    use spam::{repo_metadata::Role, repo_trust};
+    let keys = Keys::new();
+    let (mut repo, _) = fx::standard(&keys);
+    let anchor = fx::anchor(&repo, 1);
+    let Ok(state) = repo_trust::bootstrap(NAME, &anchor, &mut repo, NOW) else {
+        c.check(false, "signature first: fixture bootstrap");
+        return;
+    };
+    let path = spam::repository::TIMESTAMP_PATH.to_string();
+    let forged = fx::tamper(&repo.files[&path], Role::Timestamp, |_| "{not json".to_string());
+    repo.files.insert(path, forged);
+    let update = repo_trust::update(&state, &mut repo, NOW);
+    c.check(
+        update.result == Err(spam::repo_metadata::Error::Signature(Role::Timestamp)),
+        &format!("signature first: a badly signed, malformed timestamp is a signature error: {:?}", update.result),
+    );
 }

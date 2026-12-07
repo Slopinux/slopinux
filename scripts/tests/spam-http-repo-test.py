@@ -483,6 +483,22 @@ def misbehaviour(url, directory, digest):
         assert error["code"] == code and text in error["message"] and "nothing was installed" in error["message"], (kind, error)
         assert snapshot(scratch) == before, kind
         assert kind != "endless" or time.monotonic() - started < 15, (kind, time.monotonic() - started)
+    # An archive with the signed length and SHA-256 but signed by a publisher key
+    # the metadata does not name: refused, and it never enters the cache (which
+    # exists here), so the cache holds only fully verified archives.
+    d = s.base / "unnamed-key"
+    if d.exists():
+        shutil.rmtree(d)
+    good = s.archive("good", "1.0.0", description="Good")
+    bad = s.archive("bad", "1.0.0", description="Bad")
+    roots = s.publish(d, "keys", roots=[s.root()], packages=[(good, "p/good.slpkg"), (bad, "p/bad.slpkg", [s.seeds[9]])])
+    ks = s.state("unnamed-key")
+    s.value(ks, "repo", "add", "keys", d, "--root-sha256", roots["1"])
+    s.value(ks, "install", "good")
+    before = snapshot(scratch)
+    error = s.error(ks, "install", "bad")
+    assert error["code"] == "untrusted" and "publisher key" in error["message"], error
+    assert snapshot(scratch) == before and len(list((ks / "cache").iterdir())) == 1
     # A drip under the short limits: a timeout, then the normal download works.
     server.clear()
     server.rule(arch, "drip", 0.05)
