@@ -463,6 +463,64 @@ def overall_limit(v):
     assert error["code"] == "fetch" and "overall limit" in error["message"], error
     assert 10 < took < 16, took
     v["matrix"].append(f"overall limit per file: 3 servers inside every per-attempt limit, with redirects, ended after {took:.1f} s")
+    root_limits(v)
+
+
+def root_limits(v):
+    """The per-file limit also covers the files fetched one server at a time or
+    again in a later pass (review of PR #130's remark): limits 1 s connect, 1 s
+    idle, 6 s total, so one file over 3 servers gets 6 + 2 x (1 + 1) = 10 s in all.
+    Each server stays inside every per-attempt limit: a root file dripped and cut
+    after 5.5 s, a stale timestamp delivered whole in 4.5 s."""
+    s, serve, tool, row = v["s"], v["serve"], v["tool"], v["row"]
+    limited = dict(v["env"], SPAM_TEST_HTTP_LIMITS="1000,1000,6000")
+    took = {}
+    # The pinned root at `repo add`, asked of each server in turn.
+    d = v["fresh_dir"]("limit-pin")
+    anchor = s.publish(d, "lp", roots=[s.root()], packages=tool())["1"]
+    m0, m1, m2 = serve(d), serve(d), serve(d)
+    for m in (m0, m1, m2):
+        m.rule("/metadata/root/1.json", "dripcut", (0.5, 5.5))
+    st = s.state("limit-pin")
+    started = time.monotonic()
+    error = v["fault_error"](s.spam(st, "repo", "add", "lp", m0.url, "--root-sha256", anchor, "--mirror", m1.url,
+                                    "--mirror", m2.url, executable=v["fault"], environment=limited, status=1))
+    took["pinned root"] = time.monotonic() - started
+    assert "overall limit" in error["message"] and not st.exists(), error
+    assert 9 < took["pinned root"] < 12.5, took
+    # The next root: the main URL fails slowly (not a 404), then each mirror.
+    for m in (m0, m1, m2):
+        m.clear()
+    st = s.state("limit-next-root")
+    s.value(st, "repo", "add", "lp", m0.url, "--root-sha256", anchor, "--mirror", m1.url, "--mirror", m2.url)
+    s.publish(d, "lp", roots=[s.root(version=2)], packages=tool(), version=2)
+    for m in (m0, m1, m2):
+        m.rule("/metadata/root/2.json", "dripcut", (0.5, 5.5))
+    started = time.monotonic()
+    error = v["fault_error"](s.spam(st, "update", executable=v["fault"], environment=limited, status=1))
+    took["next root"] = time.monotonic() - started
+    assert row(st)["last_update"] == "transport:root:net-timeout" and "overall limit" in error["message"], (row(st), error)
+    assert 9 < took["next root"] < 12.5, took
+    # The timestamp, fetched again in each pass: every server delivers a stale
+    # (older) copy in 4.5 s; the third pass has 1 s left of the file's 10 s.
+    t = v["fresh_dir"]("limit-passes")
+    ta = s.publish(t, "lt", roots=[s.root()], packages=tool())["1"]
+    old = v["copy"](t, "limit-passes-r1")
+    s.publish(t, "lt", packages=tool(), version=2)
+    fresh, a, b, c = serve(t), serve(old), serve(old), serve(old)
+    st = s.state("limit-passes")
+    s.value(st, "repo", "add", "lt", fresh.url, "--root-sha256", ta)
+    s.value(st, "repo", "set-mirrors", "lt", "--mirror", b.url, "--mirror", c.url)
+    # The main URL now serves the stale copy too (the fresh server is gone).
+    fresh.root = a.root
+    for m in (fresh, b, c):
+        m.rule("/repository.json", "dripall", 4.5)
+    started = time.monotonic()
+    error = v["fault_error"](s.spam(st, "update", executable=v["fault"], environment=limited, status=1))
+    took["timestamp over passes"] = time.monotonic() - started
+    assert row(st)["last_update"] == "transport:timestamp:net-timeout" and row(st)["versions"]["timestamp"] == 2, (row(st), error)
+    assert 9 < took["timestamp over passes"] < 12.5, took
+    v["matrix"].append("per-file limit over servers and passes: " + ", ".join(f"{k} {t:.1f} s" for k, t in took.items()))
 
 
 # ------------------------------------------------------------------ owners: archives from own servers

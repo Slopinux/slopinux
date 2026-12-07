@@ -1584,7 +1584,9 @@ interrupted by a kill starts again on the next run (answered: kept as built).
 **Time limits.** Per attempt on one server: 15 s for the name lookup and connect,
 30 s without any byte received or sent, 1 hour for the attempt. Per file over all
 its servers, attempts and redirects (answered): 1 hour plus 45 s per further server
-(66 min with 8 mirrors; no extra limit with one server). A server that drips data,
+(66 min with 8 mirrors). The limit belongs to the file: a root file asked of one
+server at a time and a metadata file fetched again from the next server share it;
+each root version is its own file. A server that drips data,
 accepts and never answers, or sends forever is cut by these and by the file's size
 bound. No option.
 
