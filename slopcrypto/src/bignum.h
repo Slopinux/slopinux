@@ -8,10 +8,15 @@
  * part 2, D-110), internal to slopcrypto. A number is an array of 64-bit limbs, least
  * significant first, of a length `n` given with every call (1 to BN_MAX_LIMBS).
  *
- * Every function here runs the same instructions and touches the same memory whatever
- * the limb values are: the loops depend only on `n`, which is public (the size of a
- * curve or an RSA key). The only exception is bn_mont_pow_public, whose sequence of
- * operations depends on the exponent bits; it is used only with public exponents.
+ * Timing: the loops depend only on `n` (and byte lengths), which are public (the size
+ * of a curve or an RSA key); conditional results are chosen with masks. What does
+ * depend on values, and is therefore used only on public values:
+ * - bn_bit_length loops over the value (and bn_mont_init uses it on the modulus);
+ * - bn_mont_pow_public branches on every bit of its exponent (callers pass public
+ *   exponents: RSA's e and the p - 2 or n - 2 of bn_mont_invert_prime);
+ * - bn_mont_init checks the modulus with branches.
+ * The result of bn_from_bytes (fits or not) depends on the value, but it is computed
+ * without a branch on a byte and only returned; callers decide what to do with it.
  *
  * Masks are 0 or all ones (~0UL).
  */

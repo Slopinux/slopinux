@@ -6,10 +6,11 @@
  * unsigned __int128, which GCC compiles to the x86_64 `mul` instruction; there is no
  * division anywhere, so no compiler helper is needed.
  *
- * Constant time: the loops run over the public limb count n only; conditional results
- * are chosen with masks (bn_select), never with a branch on a limb value. The only
- * data-dependent branches are in bn_bit_length and bn_mont_pow_public, which are
- * documented as public-input only.
+ * Constant time: the loops run over the public limb count n (or byte length) only;
+ * conditional results are chosen with masks (bn_select), never with a branch on a limb
+ * value. Branches on values exist only in bn_bit_length (and bn_mont_init, which uses
+ * it and checks the modulus) and bn_mont_pow_public (on the exponent bits); bignum.h
+ * lists them, and they are used on public values only.
  */
 
 #include <stddef.h>
@@ -264,7 +265,9 @@ int bn_mont_init(struct bn_mont *mont, const unsigned long *m, size_t n)
         mod_double(mont->one, mont->one, m, n);
 
     /* rr = R^2 mod m: power = 2^64 in Montgomery form (64 more doublings), then raise it
-     * to the n-th power in Montgomery form: (2^64)^n R = R^2. */
+     * to the n-th power in Montgomery form: (2^64)^n R = R^2. The loop below reads the
+     * eight bits of n. */
+    _Static_assert(BN_MAX_LIMBS < 256, "bn_mont_init reads only 8 bits of the limb count");
     for (i = 0; i < n; i++)
         power[i] = mont->one[i];
     for (i = 0; i < 64; i++)
