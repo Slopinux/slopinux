@@ -63,9 +63,10 @@ pub struct Protection {
     /// Test builds: the next `seal` fails before encrypting (the failure path).
     #[cfg(sloptls_test_hooks)]
     fail_seal: bool,
-    /// Test builds: whether the last `seal` moved the buffer after copying plaintext.
+    /// Test builds: whether the last `seal` held plaintext in a buffer too small for
+    /// the rest of the record.
     #[cfg(sloptls_test_hooks)]
-    plaintext_moved: bool,
+    grew_with_plaintext: bool,
 }
 
 impl Protection {
@@ -85,7 +86,7 @@ impl Protection {
             #[cfg(sloptls_test_hooks)]
             fail_seal: false,
             #[cfg(sloptls_test_hooks)]
-            plaintext_moved: false,
+            grew_with_plaintext: false,
         })
     }
 
@@ -114,11 +115,13 @@ impl Protection {
         self.fail_seal = true;
     }
 
-    /// Whether the last `seal` moved the output buffer to a new allocation after the
-    /// plaintext was copied into it, leaving a copy in the old one (test builds only).
+    /// Whether, in the last `seal`, the output buffer held the plaintext without room
+    /// for the rest of the record, so that it had to grow (and could move, leaving a copy
+    /// in the freed allocation) while the plaintext was in it (test builds only). This
+    /// does not depend on what the allocator then does.
     #[cfg(sloptls_test_hooks)]
-    pub fn plaintext_moved(&self) -> bool {
-        self.plaintext_moved
+    pub fn grew_with_plaintext(&self) -> bool {
+        self.grew_with_plaintext
     }
 
     /// The key and IV (test builds only).
@@ -154,12 +157,10 @@ impl Protection {
         out.extend_from_slice(&[content::APPLICATION_DATA, 0x03, 0x03, (length >> 8) as u8, length as u8]);
         out.extend_from_slice(content);
         #[cfg(sloptls_test_hooks)]
-        let at_copy = out.as_ptr();
-        out.push(content_type);
-        #[cfg(sloptls_test_hooks)]
         {
-            self.plaintext_moved = at_copy != out.as_ptr();
+            self.grew_with_plaintext = out.capacity() < out.len() + 1 + TAG_LEN;
         }
+        out.push(content_type);
         let mut header = [0u8; HEADER_LEN];
         header.copy_from_slice(&out[start..start + HEADER_LEN]);
         let mut tag = [0u8; TAG_LEN];
