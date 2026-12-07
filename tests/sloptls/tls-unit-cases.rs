@@ -11,23 +11,8 @@ use sloptls::crypto::{self, Aead, Secret};
 use sloptls::keyschedule;
 use sloptls::record::{content, Protection, RecordError, MAX_CIPHERTEXT};
 
-use crate::support::{unhex, Tally};
-
-#[path = "rfc8448-trace.rs"]
-pub mod trace;
-
-/// A value of the RFC 8448 trace by section, step and label. A value the extraction
-/// does not have is reported and comes back as one byte 0xee, which equals nothing
-/// the checks compare it with.
-pub fn tv(section: &[trace::Value], step: &str, label: &str) -> Vec<u8> {
-    for v in section {
-        if v.1 == step && v.2 == label {
-            return unhex(v.3);
-        }
-    }
-    sloplibc::errln!("FAIL: RFC 8448 value missing: {} / {}", step, label).ok();
-    alloc::vec![0xee]
-}
+use crate::rfc8448::{trace, tv};
+use crate::support::Tally;
 
 fn secret(bytes: &[u8]) -> Secret<32> {
     let mut s = Secret::<32>::zero();

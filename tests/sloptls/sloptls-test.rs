@@ -32,6 +32,8 @@ mod anchor_cases;
 mod chain_cases;
 #[path = "rfc-cases.rs"]
 mod rfc_cases;
+#[path = "rfc8448.rs"]
+mod rfc8448;
 #[path = "tls-server.rs"]
 mod tls_server;
 #[path = "tls-unit-cases.rs"]
