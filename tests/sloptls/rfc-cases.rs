@@ -104,7 +104,7 @@ pub fn run(t: &mut Tally) {
             }
             Err(e) => t.check(false, &alloc::format!("RFC 8448 ecdsa256 parse: {:?}", e)),
         }
-        t.eq(validate(&[ecdsa], &[ecdsa], b"ecdsa256", 1_514_764_800), Err((ErrorKind::NotServerAuth, Position::Anchor)), "RFC 8448 ecdsa256 pinned: no extendedKeyUsage (D-115)");
+        t.eq(validate(&[ecdsa], &[ecdsa], b"ecdsa256", 1_514_764_800), Err((ErrorKind::NoSubjectAltName, Position::Anchor)), "RFC 8448 ecdsa256 pinned: no extendedKeyUsage is accepted (O-1), no subjectAltName is not");
         t.eq(validate(&[ecdsa], &[ecdsa], b"ecdsa256", 1_800_000_000), Err((ErrorKind::Expired, Position::Anchor)), "RFC 8448 ecdsa256 expired after 2026-07-30");
         t.eq(validate(&[ecdsa], &[rsa], b"ecdsa256", 1_514_764_800), Err((ErrorKind::UnknownIssuer, Position::Received(0))), "RFC 8448 ecdsa256 not trusted");
         t.eq(Certificate::parse(client).and_then(|c| c.public_key()).and_then(|k| k.check_policy()), Err(ErrorKind::RsaKeyTooSmall), "RFC 8448 client: 1024-bit key");

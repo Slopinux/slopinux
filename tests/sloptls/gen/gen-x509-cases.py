@@ -46,29 +46,29 @@ TMP = tempfile.mkdtemp(prefix="gen-x509-")
 EXCEPTIONS = {
     "sha1": "owners' answer 2 (2026-12-07): chains with a SHA-1 signature are refused; "
             "OpenSSL at -auth_level 0 accepts them",
-    "sha1-anchor": "D-115 open question: a trust anchor's own SHA-1 self-signature refuses "
-                   "the chain; OpenSSL never looks at an anchor's self-signature",
     "rsa-size": "owners' answer 2 and D-110 answer 1: RSA keys under 2,048 bits are refused",
     "rsa-exponent": "D-110 answer 2: RSA exponent only 65537",
     "ecdsa-mixed": "D-110 answer 3: ECDSA only P-256/SHA-256 and P-384/SHA-384",
     "pss-params": "D-110 answer 5: PSS salt = hash length, MGF1 hash = message hash",
     "curve": "D-094: EC keys only P-256 and P-384",
     "name-constraints": "owners' answer 3: name constraints refuse the chain",
-    "policy": "D-115 open question: policy extensions that need processing refuse the chain",
-    "chain-length": "owners' answer 4: at most 8 certificates (D-115: counting the anchor)",
-    "extra-certs": "D-115 open question: certificates outside the path are refused",
-    "leaf-eku": "D-115 open question: the server certificate needs extendedKeyUsage serverAuth",
-    "ca-leaf": "D-115 open question: a server certificate with cA TRUE that is not itself "
-               "an anchor is refused",
-    "time-encoding": "D-115 open question / RFC 5280 4.1.2.5: GeneralizedTime before 2050 refused",
+    "policy": "D-115 O-10 (owners, 2026-12-07): policy extensions that need processing "
+              "refuse the chain",
+    "chain-length": "owners' answer 4: at most 8 certificates (D-115 O-12: counting the "
+                    "anchor; the server's list too, ignored certificates included)",
+    "path-order": "D-115 O-5 (owners, 2026-12-07): every certificate before the anchor point "
+                  "is in the path, in the order sent; OpenSSL searches the list",
+    "ca-leaf": "D-115 O-2 (owners, 2026-12-07): a server certificate with cA TRUE that is "
+               "not itself an anchor is refused",
     "ku-tls13": "RFC 8446 4.4.2.2: keyUsage, if present, must have digitalSignature",
-    "name-bytes": "D-115: issuer and subject names are compared as encoded bytes",
-    "serial": "D-115 open question / RFC 5280 4.1.2.2: serial numbers over 20 bytes refused",
+    "name-bytes": "D-115 O-4 (owners, 2026-12-07): issuer and subject names are compared "
+                  "as encoded bytes",
+    "serial": "D-115 O-15 (owners, 2026-12-07) / RFC 5280 4.1.2.2: serial numbers over 20 "
+              "bytes refused",
     "rsa-even": "slopcrypto refuses an RSA key with an even modulus (it can never verify); "
                 "OpenSSL does not look at the server key's modulus when verifying a chain",
-    "anchor-order": "D-115 open question D: the first anchor that matches by name and key ends "
-                    "the path even when it fails its own checks; OpenSSL finds the other one",
-    "der": "strict DER (X.690 11.1, 11.5): an explicitly encoded DEFAULT value is refused",
+    "der": "D-115 F (owners, 2026-12-07), strict DER (X.690 11.1, 11.5): an explicitly "
+           "encoded DEFAULT value is refused",
     "san-strict": "review of PR #123 (P2): every subjectAltName entry must be well formed "
                   "(RFC 5280 4.2.1.6) or the certificate is refused; OpenSSL skips entries "
                   "it does not match against",
@@ -447,9 +447,11 @@ def build(keys):
          host="www.example.test.evil")
     case("unknown-ca", ["leaf", "inter"], ["other-root"], "UnknownIssuer@R1")
     case("missing-intermediate", ["leaf"], ["root"], "UnknownIssuer@R0")
-    case("wrong-order", ["inter", "leaf"], ["root"], "UnusedCertificates@R1")
-    case("extra-cert", ["leaf", "inter", "other-root"], ["root"], "UnusedCertificates@R2",
-         exception="extra-certs")
+    # Owners' answer to O-6 (2026-12-07): certificates after the anchor point are ignored.
+    case("wrong-order", ["inter", "leaf"], ["root"], "LeafIsCa@R0")
+    case("extra-cert", ["leaf", "inter", "other-root"], ["root"], "ok:p256")
+    case("extra-certs-after-root", ["leaf", "inter", "root", "other-root", "leaf"], ["root"],
+         "ok:p256")
     case("pinned-intermediate", ["leaf", "inter"], ["inter"], "ok:p256")
     case("pinned-leaf-only", ["leaf"], ["leaf"], "ok:p256")
 
@@ -478,8 +480,17 @@ def build(keys):
     case("utc-2049", ["leaf-2049", "inter"], ["root"], "ok:p256")
     certificate("leaf-gt-2030", "www.example.test", k["p256-3"], issuer=inter,
                 validity=seq(utc_time(NB), generalized_time(utc(2030, 1, 1))))
-    case("generalized-before-2050", ["leaf-gt-2030", "inter"], ["root"], "Der(BadTime)@R0",
-         exception="time-encoding")
+    # Owners' answer to O-14 (2026-12-07): accepted before 2050, still strictly encoded.
+    case("generalized-before-2050", ["leaf-gt-2030", "inter"], ["root"], "ok:p256")
+    certificate("leaf-gt-nb", "www.example.test", k["p256-3"], issuer=inter,
+                validity=seq(generalized_time(NB), utc_time(NA)))
+    case("generalized-not-before-2026", ["leaf-gt-nb", "inter"], ["root"], "ok:p256")
+    certificate("leaf-gt-fraction", "www.example.test", k["p256-3"], issuer=inter,
+                validity=seq(utc_time(NB), tlv(0x18, b"20300101000000.5Z")))
+    case("generalized-fraction", ["leaf-gt-fraction", "inter"], ["root"], "Der(BadTime)@R0")
+    certificate("leaf-gt-offset", "www.example.test", k["p256-3"], issuer=inter,
+                validity=seq(utc_time(NB), tlv(0x18, b"20300101000000+0000")))
+    case("generalized-offset", ["leaf-gt-offset", "inter"], ["root"], "Der(BadTime)@R0")
 
     # --- signatures
     certificate("leaf-badsig", "www.example.test", k["p256-3"], issuer=inter,
@@ -565,8 +576,10 @@ def build(keys):
                                    san(dns=[HOST]), ski3, aki2])
     case("eku-client-and-server", ["leaf-both-eku", "inter"], ["root"], "ok:p256")
     leaf_variant("leaf-no-eku", [ku("digitalSignature"), san(dns=[HOST]), ski3, aki2])
-    case("eku-absent", ["leaf-no-eku", "inter"], ["root"], "NotServerAuth@R0",
-         exception="leaf-eku")
+    # Owners' answer to O-1 (2026-12-07): no extendedKeyUsage is accepted.
+    case("eku-absent", ["leaf-no-eku", "inter"], ["root"], "ok:p256")
+    leaf_variant("leaf-no-eku-no-ku", [san(dns=[HOST]), ski3, aki2])
+    case("eku-and-key-usage-absent", ["leaf-no-eku-no-ku", "inter"], ["root"], "ok:p256")
     leaf_variant("leaf-no-ku", [eku(SERVER_AUTH), san(dns=[HOST]), ski3, aki2])
     case("key-usage-absent", ["leaf-no-ku", "inter"], ["root"], "ok:p256")
     leaf_variant("leaf-ku-agreement", [ku("keyAgreement"), eku(SERVER_AUTH), san(dns=[HOST]),
@@ -752,8 +765,25 @@ def build(keys):
     r1i = certificate("under-sha1-root", "Under SHA-1 root", k["rsa2048-2"],
                       issuer=CERTS["rsa-sha1-root"], ca=True)
     certificate("leaf-under-sha1-root", "www.example.test", k["p256-3"], issuer=r1i)
+    # Owners' answers to O-16 and G (2026-12-07): an anchor's own signature is never
+    # judged, its algorithm included; its key still is (owners' answer 2).
     case("sha1-anchor-self-signature", ["leaf-under-sha1-root", "under-sha1-root"],
-         ["rsa-sha1-root"], "Sha1Signature@A", exception="sha1-anchor")
+         ["rsa-sha1-root"], "ok:p256")
+    root_sha512 = certificate("root-ecdsa-sha512", "Root A", k["p256"], ca=True,
+                              sig=Sig("ecdsa", "sha512"))
+    case("anchor-self-signature-unsupported-algorithm", ["leaf", "inter"],
+         ["root-ecdsa-sha512"], "ok:p256")
+    case("sha1-root-sent-as-intermediate", ["leaf-under-sha1-root", "under-sha1-root",
+                                            "rsa-sha1-root"], ["rsa-sha1-root"], "ok:p256")
+    certificate("rsa1024-sha1-root", "RSA SHA-1 Root", k["rsa1024"], ca=True,
+                sig=Sig("rsa", "sha1"))
+    certificate("under-rsa1024-sha1-root", "Under SHA-1 root", k["rsa2048-2"],
+                issuer=CERTS["rsa1024-sha1-root"], ca=True)
+    certificate("leaf-under-rsa1024-sha1-root", "www.example.test", k["p256-3"],
+                issuer=CERTS["under-rsa1024-sha1-root"])
+    case("sha1-anchor-with-small-key", ["leaf-under-rsa1024-sha1-root",
+                                        "under-rsa1024-sha1-root"], ["rsa1024-sha1-root"],
+         "RsaKeyTooSmall@A", exception="rsa-size")
     small = certificate("rsa1024-inter", "RSA 1024 Intermediate", k["rsa1024"], issuer=rroot,
                         ca=True)
     certificate("leaf-under-rsa1024", "www.example.test", k["p256-3"], issuer=small)
@@ -864,12 +894,23 @@ def build(keys):
                             ski(k["p256"])])
     case("anchor-unknown-critical", ["leaf", "inter"], ["root-unknown-critical"],
          "UnknownCriticalExtension@A")
-    case("question-b-pinned-leaf-sent-with-chain", ["leaf", "inter"], ["leaf"],
-         "UnusedCertificates@R1", exception="extra-certs")
+    # Owners' answers to B and D (2026-12-07).
+    case("question-b-pinned-leaf-sent-with-chain", ["leaf", "inter"], ["leaf"], "ok:p256")
+    case("question-b-pinned-leaf-sent-with-unrelated", ["leaf", "other-root", "leaf-expired"],
+         ["leaf"], "ok:p256")
     case("question-d-expired-anchor-first", ["leaf", "inter"], ["root-expired", "root"],
-         "Expired@A", exception="anchor-order")
+         "ok:p256")
     case("question-d-expired-anchor-second", ["leaf", "inter"], ["root", "root-expired"],
          "ok:p256")
+    # Every matching anchor fails its own checks: the error of the first whose key
+    # verified; an anchor whose key does not verify or is refused is passed over.
+    case("question-d-all-anchors-fail", ["leaf", "inter"], ["root-expired", "root-nobc"],
+         "Expired@A")
+    case("question-d-all-anchors-fail-other-order", ["leaf", "inter"],
+         ["root-nobc", "root-expired"], "NotCa@A")
+    case("question-d-refused-key-first", ["leaf", "inter"], ["root-even", "root"], "ok:p256")
+    case("question-d-wrong-key-then-failing", ["leaf", "inter"], ["root-even", "root-expired"],
+         "Expired@A")
     certificate("root-p384-sha256", "P-384 Root", k["p384"], ca=True, sig=Sig("ecdsa", "sha256"))
     case("question-g-anchor-self-signature-mixed-pair", ["p384-leaf", "p384-inter"],
          ["root-p384-sha256"], "ok:p384")
@@ -896,7 +937,7 @@ def build(keys):
     certificate("self-signed-no-eku", "www.example.test", k["p256-4"],
                 extensions=[bc(True), san(dns=[HOST]), ski(k["p256-4"])])
     case("question-c-pinned-without-eku", ["self-signed-no-eku"], ["self-signed-no-eku"],
-         "NotServerAuth@A", exception="leaf-eku")
+         "ok:p256")
     case("v1-anchor", ["leaf-under-v1"], ["self-signed-v1"], "UnsupportedVersion@A")
 
     # --- chain length (owners' answer 4: 8 certificates, counting the anchor)
@@ -913,6 +954,25 @@ def build(keys):
     case("chain-9-received", ["len-leaf-8"] + chain_names[-8:], ["len-root"],
          "ChainTooLong@-", exception="chain-length")
     case("chain-8-pinned-top", ["len-leaf-7"] + chain_names[-7:], ["len-inter-1"], "ok:p256")
+    # Ignored certificates still count against the 8 the server may send (O-12).
+    case("chain-9-received-mostly-ignored", ["leaf", "inter"] + ["other-root"] * 7, ["root"],
+         "ChainTooLong@-", exception="chain-length")
+
+    # --- owners' answer to O-6 (2026-12-07): the anchor point, and nothing skipped before it
+    case("ignored-unparseable-after-anchor", ["leaf", "inter", "leaf-serial-21"], ["root"],
+         "ok:p256")
+    case("ignored-bad-san-after-anchor", ["leaf", "inter", "leaf-san-ip-5-bytes"], ["root"],
+         "ok:p256")
+    case("ignored-after-pinned-intermediate", ["leaf", "inter", "leaf-serial-21"], ["inter"],
+         "ok:p256")
+    case("unparseable-before-anchor", ["leaf", "leaf-serial-21", "inter"], ["root"],
+         "Malformed@R1", exception="path-order")
+    case("unrelated-before-anchor", ["leaf", "other-root", "inter"], ["root"],
+         "IssuerMismatch@R1", exception="path-order")
+    case("anchor-point-at-bad-certificate", ["leaf", "inter-expired", "inter"], ["root"],
+         "Expired@R1", exception="path-order")
+    case("anchor-point-before-a-better-anchor", ["leaf", "inter-expired", "root"],
+         ["root", "inter-expired"], "Expired@A")
 
 
 # ------------------------------------------------------------------ OpenSSL oracle

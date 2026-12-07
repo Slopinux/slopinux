@@ -82,7 +82,25 @@ pub fn run(t: &mut Tally) {
     t.eq(verify_server(&[], &anchors, &name, now).map(|_| ()).map_err(|e| (e.kind, e.position)), Err((ErrorKind::EmptyChain, Position::None)), "empty list");
     let leaf = cert("leaf");
     let garbage: &[u8] = &[0x30, 0x00];
-    t.eq(verify_server(&[&leaf, garbage], &anchors, &name, now).map(|_| ()).map_err(|e| (e.kind, e.position)), Err((ErrorKind::Der(sloptls::der::DerError::Truncated), Position::Received(1))), "unparseable second certificate");
+    let vs = |list: &[&[u8]]| verify_server(list, &anchors, &name, now).map(|_| ()).map_err(|e| (e.kind, e.position));
+    t.eq(vs(&[&leaf, garbage]), Err((ErrorKind::Der(sloptls::der::DerError::Truncated), Position::Received(1))), "unparseable second certificate");
+    // Owners' answer to O-6 (2026-12-07): after the anchor point nothing is parsed or
+    // checked; only the count and the size limit hold for those certificates.
+    let inter = cert("inter");
+    let root = cert("root");
+    t.eq(vs(&[&leaf, &inter, garbage]), Ok(()), "unparseable certificate after the anchor point");
+    t.eq(vs(&[&leaf, &inter, &root, garbage, &[], &leaf]), Ok(()), "anything after the anchor point");
+    t.eq(vs(&[&leaf, &inter, garbage, garbage, garbage, garbage, garbage, garbage]), Ok(()), "8 certificates, 6 of them ignored");
+    t.eq(vs(&[&leaf, &inter, garbage, garbage, garbage, garbage, garbage, garbage, garbage]), Err((ErrorKind::ChainTooLong, Position::None)), "9 certificates even if ignored");
+    let oversize = alloc::vec![0x30u8; sloptls::limits::MAX_CERTIFICATE_LEN + 1];
+    let at_limit = alloc::vec![0x30u8; sloptls::limits::MAX_CERTIFICATE_LEN];
+    t.eq(vs(&[&leaf, &inter, &at_limit]), Ok(()), "ignored certificate at the size limit");
+    t.eq(vs(&[&leaf, &inter, &oversize]), Err((ErrorKind::TooLarge(sloptls::error::Limit::CertificateSize), Position::Received(2))), "ignored certificate over the size limit");
+    // Before the anchor point every certificate is in the path (O-5): no skipping.
+    t.eq(vs(&[&leaf, garbage, &inter]), Err((ErrorKind::Der(sloptls::der::DerError::Truncated), Position::Received(1))), "unparseable certificate before the anchor point");
+    // A pinned server certificate ends the path at 0, whatever follows (answer to B).
+    let pinned = TrustAnchors::from_der(&[&leaf]).unwrap_or_default();
+    t.eq(verify_server(&[&leaf, garbage, garbage], &pinned, &name, now).map(|_| ()).map_err(|e| e.kind), Ok(()), "pinned server certificate followed by garbage");
     let empty = TrustAnchors::default();
     t.eq(verify_server(&[&leaf, &cert("inter")], &empty, &name, now).map(|_| ()).map_err(|e| e.kind), Err(ErrorKind::UnknownIssuer), "no anchors");
 

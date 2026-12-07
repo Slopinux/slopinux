@@ -7,7 +7,7 @@ use sloptls::anchors::base64_decode;
 use sloptls::der::DerError;
 use sloptls::error::{ErrorKind, Limit};
 use sloptls::limits::{MAX_ANCHORS, MAX_ANCHOR_FILE};
-use sloptls::{AnchorError, AnchorErrorKind, TrustAnchors};
+use sloptls::{AnchorError, AnchorErrorKind, SkippedAnchor, TrustAnchors};
 
 use crate::support::{cert, int, Tally, Tbs};
 
@@ -41,11 +41,25 @@ pub fn pem(label: &str, der: &[u8], eol: &str) -> String {
     out
 }
 
-fn load(text: &str) -> Result<usize, AnchorError> {
-    TrustAnchors::from_pem(text.as_bytes()).map(|a| a.len())
+/// The number of anchors and the skipped blocks.
+type Loaded = Result<(usize, Vec<SkippedAnchor>), AnchorError>;
+
+fn load(text: &str) -> Loaded {
+    TrustAnchors::from_pem(text.as_bytes()).map(|loaded| {
+        let (anchors, skipped) = loaded.into_parts();
+        (anchors.len(), skipped)
+    })
 }
 
-fn err(kind: AnchorErrorKind, line: usize) -> Result<usize, AnchorError> {
+fn ok(n: usize) -> Loaded {
+    Ok((n, Vec::new()))
+}
+
+fn ok_skipping(n: usize, skipped: &[(usize, ErrorKind)]) -> Loaded {
+    Ok((n, skipped.iter().map(|&(line, kind)| SkippedAnchor { line, kind }).collect()))
+}
+
+fn err(kind: AnchorErrorKind, line: usize) -> Loaded {
     Err(AnchorError { kind, line })
 }
 
@@ -73,13 +87,13 @@ pub fn run(t: &mut Tally) {
     let one = pem("CERTIFICATE", &root, "\n");
     // Lines of one block: BEGIN, the base64 lines, END.
     let n = one.lines().count();
-    t.eq(load(&one), Ok(1), "one certificate");
+    t.eq(load(&one), ok(1), "one certificate");
     let two = alloc::format!("Root A\n{}\nexplanatory text\n\n{}trailing words", one, pem("CERTIFICATE", &inter, "\n"));
-    t.eq(load(&two), Ok(2), "two certificates with text around them");
-    t.eq(load(&pem("CERTIFICATE", &root, "\r\n")), Ok(1), "CRLF line endings");
-    t.eq(load(one.trim_end()), Ok(1), "no final newline");
-    match TrustAnchors::from_pem(two.as_bytes()) {
-        Ok(a) => {
+    t.eq(load(&two), ok(2), "two certificates with text around them");
+    t.eq(load(&pem("CERTIFICATE", &root, "\r\n")), ok(1), "CRLF line endings");
+    t.eq(load(one.trim_end()), ok(1), "no final newline");
+    match TrustAnchors::from_pem(two.as_bytes()).map(|l| l.into_parts()) {
+        Ok((a, _)) => {
             t.eq(a.get(0), Some(&root[..]), "first anchor bytes");
             t.eq(a.get(1), Some(&inter[..]), "second anchor bytes");
             t.eq(a.get(2), None, "no third anchor");
@@ -120,7 +134,7 @@ pub fn run(t: &mut Tally) {
         alloc::format!("-----\n------\n-----BEGIN\n-----END\n{}{}", one, inter_pem),
     ];
     for (i, b) in bundles.iter().enumerate() {
-        t.eq(load(b), Ok(2), &alloc::format!("bundle comment style {}", i));
+        t.eq(load(b), ok(2), &alloc::format!("bundle comment style {}", i));
     }
     t.eq(load(&one.replace("-----BEGIN CERTIFICATE-----", " -----BEGIN CERTIFICATE-----")), err(AnchorErrorKind::EndWithoutBegin, n), "indented BEGIN is text, then END without BEGIN");
     t.eq(load(&alloc::format!("\u{feff}{}", one)), err(AnchorErrorKind::EndWithoutBegin, n), "byte order mark");
@@ -141,42 +155,74 @@ pub fn run(t: &mut Tally) {
     let mut lines: Vec<String> = one.lines().map(String::from).collect();
     lines[1].pop();
     t.eq(load(&(lines.join("\n") + "\n")), err(AnchorErrorKind::BadBase64, lines.len()), "one base64 character missing");
-    // Valid base64, but not a certificate.
+    // Valid base64, but not a certificate the parser accepts: the block is skipped and
+    // reported with its BEGIN line (owners' answer to D-115 question A, 2026-12-07); a
+    // file with nothing else is refused, never an empty trust set.
     let garbage = pem("CERTIFICATE", &[0x30, 0x03, 0x02, 0x01, 0x01], "\n");
-    t.eq(load(&garbage), err(AnchorErrorKind::Certificate(ErrorKind::Der(DerError::UnexpectedTag)), 3), "block that is not a certificate");
+    let unexpected = ErrorKind::Der(DerError::UnexpectedTag);
+    t.eq(load(&garbage), err(AnchorErrorKind::NoUsableCertificate(unexpected), 1), "only a block that is not a certificate");
+    t.check(!AnchorErrorKind::NoUsableCertificate(unexpected).message().is_empty(), "no usable certificate message");
     let mut extra = root.clone();
     extra.push(0);
     let block = pem("CERTIFICATE", &extra, "\n");
-    t.eq(load(&block), err(AnchorErrorKind::Certificate(ErrorKind::Der(DerError::TrailingData)), block.lines().count()), "certificate with a trailing byte");
+    t.eq(load(&block), err(AnchorErrorKind::NoUsableCertificate(ErrorKind::Der(DerError::TrailingData)), 1), "only a certificate with a trailing byte");
     let cut = &root[..root.len() - 1];
     let block = pem("CERTIFICATE", cut, "\n");
-    t.eq(load(&block), err(AnchorErrorKind::Certificate(ErrorKind::Der(DerError::Truncated)), block.lines().count()), "truncated certificate");
-    // One bad block refuses the whole file.
-    t.eq(load(&alloc::format!("{}{}", one, garbage)).map(|_| ()), Err(AnchorError { kind: AnchorErrorKind::Certificate(ErrorKind::Der(DerError::UnexpectedTag)), line: n + 3 }), "good then bad block");
+    t.eq(load(&block), err(AnchorErrorKind::NoUsableCertificate(ErrorKind::Der(DerError::Truncated)), 1), "only a truncated certificate");
+    t.eq(load(&alloc::format!("{}{}", one, garbage)), ok_skipping(1, &[(n + 1, unexpected)]), "good then bad block");
+    t.eq(load(&alloc::format!("{}{}", garbage, one)), ok_skipping(1, &[(1, unexpected)]), "bad then good block");
+    t.eq(load(&alloc::format!("{}{}{}", garbage, garbage, one)), ok_skipping(1, &[(1, unexpected), (4, unexpected)]), "two bad blocks");
+    t.eq(load(&alloc::format!("{}{}", garbage, garbage)), err(AnchorErrorKind::NoUsableCertificate(unexpected), 1), "two bad blocks only");
+    // File-level errors still refuse the whole file, also after a good block and next to
+    // skipped ones: bad base64, a private key (question H), another label.
+    let mut bad64: Vec<String> = one.lines().map(String::from).collect();
+    bad64[1].replace_range(0..1, "*");
+    let bad64 = bad64.join("\n") + "\n";
+    t.eq(load(&alloc::format!("{}{}", garbage, bad64)), err(AnchorErrorKind::BadBase64, 5), "bad base64 is not skipped");
+    t.eq(load(&alloc::format!("{}{}{}", one, garbage, pem("PRIVATE KEY", &root, "\n"))), err(AnchorErrorKind::PrivateKey, n + 4), "private key after a skipped block");
+    t.eq(load(&alloc::format!("{}{}", garbage, pem("X509 CRL", &root, "\n"))), err(AnchorErrorKind::UnexpectedLabel, 4), "other label after a skipped block");
+    // A skipped certificate is never an anchor: a chain that needs it is refused.
+    if let Ok(loaded) = TrustAnchors::from_pem(alloc::format!("{}{}", garbage, pem("CERTIFICATE", &inter, "\n")).as_bytes()) {
+        let (anchors, skipped) = loaded.into_parts();
+        t.eq(anchors.len(), 1, "one anchor kept");
+        t.eq(skipped.len(), 1, "one block skipped");
+        t.eq(anchors.get(0), Some(&inter[..]), "the kept anchor is the good one");
+        t.check(skipped.iter().all(|s| !s.kind.message().is_empty()), "skipped blocks have a message");
+    } else {
+        t.check(false, "file with a skipped block loads");
+    }
 
-    // ---- D-115 open question A (awaiting the owners' answer): a file holding one
-    // certificate sloptls cannot parse is refused as a whole. This pins today's
-    // behaviour on a synthetic bundle (serial number 0, as in six Mozilla roots).
+    // ---- D-115 question A, answered by the owners (2026-12-07): a bundle holding one
+    // certificate sloptls cannot parse (serial number 0, as in six Mozilla roots) loads
+    // the others and reports that one with its BEGIN line.
     let mut zero = Tbs::base();
     zero.serial = int(&[0]);
     let zero_pem = pem("CERTIFICATE", &zero.der(), "\n");
     let bundle = alloc::format!("# Root A\n{}# serial number 0\n{}{}", one, zero_pem, pem("CERTIFICATE", &inter, "\n"));
-    let zero_end = 1 + n + 1 + zero_pem.lines().count();
-    t.eq(load(&bundle), err(AnchorErrorKind::Certificate(ErrorKind::Malformed("serial number not positive")), zero_end), "question A: one unparseable certificate refuses the whole file");
+    let zero_begin = 1 + n + 1 + 1;
+    t.eq(load(&bundle), ok_skipping(2, &[(zero_begin, ErrorKind::Malformed("serial number not positive"))]), "question A: the unparseable certificate is skipped with its line");
 
     // ---- limits: anchors, file size, block size
     let mut many = String::new();
     for _ in 0..MAX_ANCHORS {
         many.push_str(&one);
     }
-    t.eq(load(&many), Ok(MAX_ANCHORS), "anchors at the limit");
+    t.eq(load(&many), ok(MAX_ANCHORS), "anchors at the limit");
     many.push_str(&one);
     t.eq(load(&many).map_err(|e| e.kind), Err(AnchorErrorKind::TooManyCertificates), "anchors past the limit");
+    // Skipped blocks count against the limit too, so the list of them is bounded.
+    let mut many = String::from(&one);
+    for _ in 1..MAX_ANCHORS {
+        many.push_str(&garbage);
+    }
+    t.eq(load(&many).map(|(n, s)| (n, s.len())), Ok((1, MAX_ANCHORS - 1)), "skipped blocks up to the limit");
+    many.push_str(&garbage);
+    t.eq(load(&many).map_err(|e| e.kind), Err(AnchorErrorKind::TooManyCertificates), "skipped blocks past the limit");
     let mut big = one.clone();
     big.push_str(&"x".repeat(MAX_ANCHOR_FILE - big.len() - 1));
     big.push('\n');
     t.eq(big.len(), MAX_ANCHOR_FILE, "padded file size");
-    t.eq(load(&big), Ok(1), "file at the size limit");
+    t.eq(load(&big), ok(1), "file at the size limit");
     big.push('x');
     t.eq(load(&big), err(AnchorErrorKind::FileTooLarge, 0), "file past the size limit");
     let mut huge = String::from("-----BEGIN CERTIFICATE-----\n");
@@ -185,7 +231,13 @@ pub fn run(t: &mut Tally) {
         huge.push('\n');
     }
     huge.push_str("-----END CERTIFICATE-----\n");
-    t.eq(load(&huge).map_err(|e| e.kind), Err(AnchorErrorKind::Certificate(ErrorKind::TooLarge(Limit::CertificateSize))), "block over the certificate size limit");
+    let too_large = ErrorKind::TooLarge(Limit::CertificateSize);
+    t.eq(load(&huge), err(AnchorErrorKind::NoUsableCertificate(too_large), 1), "only a block over the certificate size limit");
+    t.eq(load(&alloc::format!("{}{}", huge, one)), ok_skipping(1, &[(1, too_large)]), "a block over the size limit is skipped");
+    // The lines of a skipped oversized block are still checked as base64.
+    let mut huge_bad = huge.clone();
+    huge_bad.insert(huge_bad.len() - 30, '*');
+    t.eq(load(&huge_bad).map_err(|e| e.kind), Err(AnchorErrorKind::BadBase64), "bad base64 in an oversized block");
 
     // ---- from_der
     t.eq(TrustAnchors::from_der(&[&root, &inter]).map(|a| a.len()), Ok(2), "anchors from DER");
@@ -195,7 +247,7 @@ pub fn run(t: &mut Tally) {
     for kind in [AnchorErrorKind::FileTooLarge, AnchorErrorKind::NoCertificates, AnchorErrorKind::TooManyCertificates,
                  AnchorErrorKind::PrivateKey, AnchorErrorKind::UnexpectedLabel, AnchorErrorKind::BadBoundary,
                  AnchorErrorKind::EndWithoutBegin, AnchorErrorKind::BeginInsideBlock, AnchorErrorKind::LabelMismatch,
-                 AnchorErrorKind::Unterminated, AnchorErrorKind::BadBase64, AnchorErrorKind::Certificate(ErrorKind::Expired)] {
+                 AnchorErrorKind::Unterminated, AnchorErrorKind::BadBase64, AnchorErrorKind::NoUsableCertificate(ErrorKind::Expired)] {
         t.check(!kind.message().is_empty(), "anchor error message");
     }
 }
