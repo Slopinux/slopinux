@@ -380,6 +380,9 @@ def certificate(label, cn, key, issuer=None, issuer_key=None, sig=None, serial=N
     valid_signature = not corrupt_signature and outer_sig is None and \
         (issuer_key is None or issuer is None or issuer_key is issuer.key)
     c.issuer_id = issuer_der.hex() + "|" + signer.label if valid_signature else "-"
+    # The key whose holder signed this tbsCertificate, even when the certificate's
+    # signature or outer algorithm was then damaged (the x509 fuzz oracle).
+    c.signer = signer.label
     CERTS[label] = c
     return c
 
@@ -731,6 +734,10 @@ def build(keys):
                 corrupt_signature=True)
     case("ed25519-bad-signature", ["ed-leaf-badsig", "ed-inter"], ["ed-root"],
          "BadSignature@R0")
+    # An anchor is trusted by being in the file (RFC 5280 6.1.1 (d)): its own signature
+    # is never verified, also when it is bad (fuzz report of 2026-12-07, round 2).
+    case("anchor-own-signature-bad", ["leaf"], ["inter-badsig"], "ok:p256")
+    case("pinned-own-signature-bad", ["ed-leaf-badsig"], ["ed-leaf-badsig"], "ok:ed25519")
     # Mixed hierarchy: RSA root, P-384 intermediate, Ed25519 leaf.
     mi = certificate("mixed-inter", "Mixed Intermediate", k["p384-4"], issuer=rroot, ca=True,
                      sig=Sig("pss", "sha384"))
@@ -913,14 +920,16 @@ def main():
       "    /// Issuer name (hex) and the label of the key that really signed it, or \"-\"\n"
       "    /// when the signature cannot verify (corrupted, wrong key, mismatched algorithm).\n"
       "    pub issuer_id: &'static str,\n"
+      "    /// The label of the key that signed the tbsCertificate (also when the signature\n"
+      "    /// was then damaged).\n    pub signer: &'static str,\n"
       "    pub not_before: i64,\n    pub not_after: i64,\n"
       "    /// subjectAltName dNSName and iPAddress entries as text, comma-separated.\n"
       "    pub names: &'static str,\n    pub der: &'static str,\n}\n\n")
     w("pub const CERTIFICATES: &[Cert] = &[\n")
     for label, cert in CERTS.items():
         w('    Cert { name: "%s", issuer: "%s", subject_id: "%s", issuer_id: "%s", '
-          'not_before: %d, not_after: %d, names: "%s", der: "%s" },\n'
-          % (label, cert.issuer_label, cert.subject_id, cert.issuer_id,
+          'signer: "%s", not_before: %d, not_after: %d, names: "%s", der: "%s" },\n'
+          % (label, cert.issuer_label, cert.subject_id, cert.issuer_id, cert.signer,
              epoch(cert.not_before), epoch(cert.not_after), ",".join(cert.names),
              cert.der.hex()))
     w("];\n\n")
