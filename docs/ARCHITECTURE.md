@@ -345,7 +345,7 @@ runner (`scripts/run-qemu.sh`). Targets, created as the stages need them:
 | `make slopbox` / `slopbox-test` / `slopbox-guard-test` / `slopbox-ps-race-test` | Build/audit slopbox; run its host command suite, the rm path-guard unit test and the ps exit-race unit test | 4 |
 | `make slopsh` / `slopsh-test` / `slopsh-bench` | Build/audit Slopsh; run its host suite (with the fault-injection test shell); optional host benchmark | 5 |
 | `make slopsh-ubsan` / `slopsh-test-ubsan` / `slopsh-fuzz` | Build/audit the host-only UBSan trap shells; run the full host suite or the bounded lexer/parser corpus against them | 5 |
-| `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
+| `make slopcrypto-test` / `slopcrypto-test-ubsan` / `slopcrypto-test-run` | Build/audit the slopcrypto vector suite (SHA-256/HMAC/PBKDF2; SHA-512/Ed25519, D-066; the TLS 1.3 primitives, D-094; P-256 ECDH, ECDSA and RSA verification, D-110) in normal and UBSan-trap builds; run it with the disassembly branch checks | 6 |
 | `make slopuser` / `slopuser-test` / `slopuser-test-run` | Build/audit the account tool and its scratch-root test build; run the host suite | 6 |
 | `make getty` / `login` / `passwd` / `slopuser-auth-test` | Build/audit the console prompt, session login, setuid password tool and hash test binary | 6 |
 | `make passwd-test-run` / `slopuser-auth-test-run` | Run the scratch-root `passwd` suite and the D-045 hash/lock host tests | 6 |

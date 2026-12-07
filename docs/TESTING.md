@@ -319,7 +319,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   a zeroed output; small-order X25519 values refused; streaming against one-shot at
   every split point, seal/open round trips over 0–300 bytes, counter and length
   limits. `slopcrypto-test.sh` also checks the disassembly of the X25519 ladder, the
-  AES S-box and the GHASH multiplication for conditional branches.
+  AES S-box and the GHASH multiplication for conditional branches. Stage 8 #13 part 2
+  (D-110) adds `slopcrypto-test-pubkey*.c`: the bignum core against Python integers
+  (1–64 limbs), the P-256/P-384 constants and group law, P-256 ECDH (RFC 5903 8.1, and
+  8.2 for P-384 through the internal multiplication), ECDSA (RFC 6979 A.2.5/A.2.6) and
+  RSA PKCS#1 v1.5/PSS, with OpenSSL and model cross-checks (`pubkey-cases.h` from
+  `gen-pubkey-cases.py`; RFC values from `extract-rfc-pubkey.py`). Every negative case
+  is checked for its reason (internal result codes) and its public errno; single-bit
+  changes of signatures, messages and keys are refused. The branch table covers the
+  secret-dependent ECDH path from `slop_p256_public_key`/`slop_p256_ecdh` down; ECDSA
+  and RSA verification (public data) are not in it.
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated
