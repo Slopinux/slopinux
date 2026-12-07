@@ -48,15 +48,12 @@ pub(super) fn run(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(),
                 ));
             }
         }
-        let expected = (1..=2).any(|a| {
-            (1..=2).any(|b| {
-                mask & (1 << (a - 1)) != 0
-                    && mask & (1 << (b + 1)) != 0
-                    && a >= lo
-                    && b <= hi
-                    && (!transitive || a == b)
-            })
-        });
+        // Several versions may coexist (Stage 8 #7, D-090): the chosen a needs its
+        // own b@=a when transitive, and the root's b@<=hi may be another b.
+        let a_present = |v: u64| mask & (1 << (v - 1)) != 0;
+        let b_present = |v: u64| mask & (1 << (v + 1)) != 0;
+        let expected = (1..=2u64).any(|a| a_present(a) && a >= lo && (!transitive || b_present(a)))
+            && (1..=2u64).any(|b| b_present(b) && b <= hi);
         let result = resolver::solve(&packages, 0, &[]);
         if result.is_ok() != expected {
             return Err(format!("resolver oracle mismatch {} mask {}", i, mask));

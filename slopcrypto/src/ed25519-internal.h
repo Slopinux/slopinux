@@ -73,6 +73,12 @@ int ge25519_from_bytes(ge25519 *r, const unsigned char s[32]);
 /* 1 if [8] p is the identity (p has order 1, 2, 4 or 8), 0 otherwise. */
 int ge25519_is_small_order(const ge25519 *p);
 
+/* The Montgomery ladder of X25519 (RFC 7748 section 5) for the decoded scalar k and
+ * u-coordinate u, in projective form: the result is x_out / z_out. Constant time
+ * (x25519.c, Stage 8 #13, D-094). */
+void x25519_ladder(fe25519 *x_out, fe25519 *z_out, const unsigned char k[32],
+                   const fe25519 *u);
+
 /* Scalars modulo L = 2^252 + 27742317777372353535851937790883648493, little-endian. */
 /* out = in mod L for an input of at most 68 bytes, in constant time; a longer input is
  * a programming error and aborts. */
