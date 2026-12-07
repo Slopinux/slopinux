@@ -82,6 +82,8 @@ struct sema {
     struct decl **entities;   /* first declarations of file-level objects and functions
                                  with linkage, in order (sdecl.c) */
     size_t nentities, capentities;
+    struct node none;         /* an analysed error expression, when even that cannot be
+                                 allocated (expr() never returns NULL) */
     struct init_frame *frames;/* initializer cursor stack (sinit.c) */
     size_t nframes;
 };

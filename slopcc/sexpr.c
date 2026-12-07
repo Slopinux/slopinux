@@ -954,11 +954,21 @@ static struct node *assignment(struct sema *s, struct node *n)
 
 /* ------------------------------------------------------------ dispatch */
 
-/* Analyses expression n; returns it (its operands may have been wrapped). */
+/* Analyses expression n; returns it (its operands may have been wrapped). A missing
+ * operand (after a parse error) is an error expression: never NULL. */
 struct node *expr(struct sema *s, struct node *n)
 {
-    if (n == NULL)
-        return NULL;
+    if (n == NULL) {
+        n = salloc(s, sizeof *n);
+        if (n == NULL) {
+            s->none.kind = N_ERROR;
+            s->none.ety = s->err;
+            s->none.analysed = 1;
+            s->none.next = NULL;
+            return &s->none;
+        }
+        n->kind = N_ERROR;
+    }
     if (n->analysed)
         return n;
     n->analysed = 1;
