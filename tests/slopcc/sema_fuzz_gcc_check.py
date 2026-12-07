@@ -35,7 +35,7 @@ DIAG = re.compile(r"^[^:]+:\d+: error: (.*)$")
 # Where slopcc rejects and GCC accepts because slopcc follows C17 strictly (owner,
 # docs/SLOPCC.md §1 item 14 and §9): slopcc's message -> class. Each is counted.
 STRICT = [
-    (r"^bit-field .* has type .* \(only _Bool, int, signed int and unsigned int, "
+    (r"^bit-field (?:.* )?has type .* \(only _Bool, int, signed int and unsigned int, "
      r"C17 6\.7\.2\.1p5\)$", "a bit-field of another integer type (6.7.2.1p5)"),
     (r"^floating constant out of the range of the integer type in a constant expression$",
      "an evaluated floating conversion out of range in a constant expression (6.6p4; GCC "
