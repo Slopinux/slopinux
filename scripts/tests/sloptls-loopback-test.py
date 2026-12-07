@@ -58,6 +58,11 @@ class Certs:
             for ca in ("rsa-ca", "ec-ca"):
                 with open(self.path(ca + ".pem")) as f:
                     out.write(f.read())
+        # The same anchors after a block that is not a certificate (a 5-byte SEQUENCE):
+        # the client must load the rest and warn about it.
+        with open(self.path("anchors.pem")) as f, open(self.path("anchors-skip.pem"), "w") as out:
+            out.write("-----BEGIN CERTIFICATE-----\nMAMCAQA=\n-----END CERTIFICATE-----\n")
+            out.write(f.read())
 
     def path(self, name):
         return os.path.join(self.d, name)
@@ -322,10 +327,15 @@ def exchange(r, close_by_server, large=True, msg=False):
         raise Failure("client exit status")
 
 
-def valid_case(binary, certs, server_args, cert, expect, close_by_server=False, large=True):
+def valid_case(binary, certs, server_args, cert, expect, close_by_server=False, large=True, anchors="anchors.pem",
+               warning=None):
     msg = "-msg" in server_args
-    r = Run(binary, certs, server_args + ["-cert", cert + "-chain.pem", "-key", cert + ".key"])
+    r = Run(binary, certs, server_args + ["-cert", cert + "-chain.pem", "-key", cert + ".key"], anchors=anchors)
     try:
+        if warning:
+            w = r.event("WARNING")
+            if warning not in w:
+                raise Failure("expected %r in %r" % (warning, w))
         line = r.event("CONNECTED")
         for k, v in expect.items():
             if "%s=%s" % (k, v) not in line.split():
@@ -397,6 +407,9 @@ def main():
          lambda: failing_case(binary, certs, chacha + x25519 + ["-Verify", "1"], "p256", None, peer="certificate_required")),
         ("server without ALPN: accepted, no protocol confirmed (D-117 T-3), data both ways",
          lambda: valid_case(binary, certs, ["-tls1_3"], "p256", {"alpn": "not-confirmed"}, large=False)),
+        ("anchor file with a block that is not a certificate: warning, then connected",
+         lambda: valid_case(binary, certs, chacha + x25519, "p256", {"suite": suite_c}, large=False,
+                            anchors="anchors-skip.pem", warning="certificate at line 1 skipped")),
         ("wrong host name: bad_certificate",
          lambda: failing_case(binary, certs, chacha, "p256", "bad_certificate", peer_sees=42, host="other.test")),
         ("untrusted CA: unknown_ca",

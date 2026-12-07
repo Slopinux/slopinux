@@ -180,7 +180,15 @@ fn run(args: &[&[u8]]) -> i32 {
         return 2;
     };
     let anchors = match TrustAnchors::from_pem(&pem) {
-        Ok(a) => a,
+        Ok(loaded) => {
+            // Certificates the file holds but that cannot be anchors are reported, never
+            // dropped silently.
+            let (anchors, skipped) = loaded.into_parts();
+            for s in &skipped {
+                report(&format!("WARNING anchor file: certificate at line {} skipped: {}", s.line, s.kind.message()));
+            }
+            anchors
+        }
         Err(e) => {
             report(&format!("ERROR anchors: {} (line {})", e.kind.message(), e.line));
             return 2;

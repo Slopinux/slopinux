@@ -106,8 +106,11 @@ fn rsa_test(padding: c_int, key: &[u8], message: &[u8], signature: &[u8]) -> boo
 /// signature verifies with its own 1,024-bit key through the test entry.
 fn trace_chain(certs: &[&[u8]]) -> Result<(), Error> {
     let bad = |kind| Error::new(kind, Position::Received(0));
+    if certs.is_empty() {
+        return Err(bad(ErrorKind::EmptyChain));
+    }
     if certs.len() != 1 {
-        return Err(bad(ErrorKind::UnusedCertificates));
+        return Err(bad(ErrorKind::ChainTooLong));
     }
     let cert = Certificate::parse(certs[0]).map_err(bad)?;
     if !rsa_test(RSA_PKCS1_V15, certs[0], cert.tbs(), cert.signature()) {

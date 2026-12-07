@@ -353,8 +353,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   (`scripts/tests/sloptls-test.sh`, report `build/reports/sloptls-test-*.txt`). It only
   computes, so it runs on the host. Contents (`tests/sloptls/`): the DER reader (lengths
   and their minimal forms, INTEGER, BOOLEAN, NULL, BIT STRING, OID arcs and limits) and
-  time values (UTCTime/GeneralizedTime, calendar, leap years, the 2050 switch, epoch
-  conversions); names (SET OF order, limits); every extension rule and limit; signature
+  time values (UTCTime/GeneralizedTime, calendar, leap years, GeneralizedTime from year
+  0000 on, fractions and offsets refused, epoch conversions); names (SET OF order,
+  limits); every extension rule and limit, every subjectAltName GeneralName form with
+  its malformed variants next to a matching dNSName, and the unused bits of every BIT
+  STRING (unique identifiers, keyUsage, signature value, subject key); signature
   algorithm identifiers and RSA-PSS parameters; public keys and the key policy on both
   sides of each line (D-110); ECDSA-Sig-Value conversion; the certificate structure
   rules and the 64 KiB size limit at and past the limit; host name tables (DNS, IPv4,
@@ -362,26 +365,37 @@ never end up in a runtime image, and the ELF audit enforces that.
   labels, mixed entry types); the PEM trust-anchor parser (several blocks, text around
   them, CRLF, private-key and other labels, broken boundaries, bad base64, headers, blank
   lines, a byte order mark, comment styles of real bundles (lines of `=` and `-`, `#`
-  comments, OpenSSL's `-text` output), bad certificates, a synthetic bundle with one
-  unparseable root (D-115 question A), the anchor, file and block limits); the 128
-  generated chains of `x509-cases.rs`, each also compared with the verdict `openssl
-  verify` gave when the generator ran (`gen/gen-x509-cases.py`: OpenSSL agreed on 97,
-  the 31 others are named exception classes where the owners' policy or a D-115 choice
-  or open question is stricter); `ServerKey` CertificateVerify checks for every key type
+  comments, OpenSSL's `-text` output), certificates the parser refuses skipped with
+  their BEGIN line and a file of only such blocks refused, bad base64 and other labels
+  still refusing the whole file, a synthetic bundle with one root of serial number 0
+  (D-115 question A), the anchor, file and block limits with skipped blocks counted);
+  certificates after the anchor point (garbage, oversized, more than 8 in all) and
+  before it; the 168 generated chains of `x509-cases.rs`, each also compared with the
+  verdict `openssl verify` gave when the generator ran (`gen/gen-x509-cases.py`:
+  OpenSSL agreed on 125, the 43 others are named exception classes, each backed by an
+  owners' answer or a D-115 decision); `ServerKey` CertificateVerify checks for every key type
   and scheme; and the official certificates of RFC 5280 appendix C.1–C.3 and RFC 8448
   (`rfc-certs.rs` from `gen/extract-rfc-certs.py`). The owners' answers of D-115 and
   where both sides of each line are tested: 1 (SAN only, wildcard, IP entries) in the
   host tables and chain cases; 2 (SHA-1, RSA under 2,048 bits) on received certificates
   and the anchor; 3 (name constraints) on an intermediate only; 4 (8 certificates) with
   7 and 8 received; 5 (validity) at, before and after both ends; 6 (pinned server
-  certificate) alone, with a wrong host and untrusted, and sent with its chain only as
-  question B (refused); 8 (critical extensions, CA flag, path length, key usage,
+  certificate) alone, with a wrong host and untrusted, and sent with its chain
+  (question B, accepted); 8 (critical extensions, CA flag, path length, key usage,
   purpose) on the server certificate, intermediates and, since the review of PR #123,
-  the anchor. Answer 7 names features that are absent. The review questions B, C, D and
-  G are pinned by cases named `question-*`, A and H by `anchor-cases.rs`.
+  the anchor. Answer 7 names features that are absent. The owners' answers to the
+  former open questions (2026-12-07): O-1 (no extendedKeyUsage accepted, clientAuth or
+  anyExtendedKeyUsage only refused), O-6 (cases `extra-cert*`, `ignored-*`,
+  `*-before-anchor`, `anchor-point-*`), O-14 (GeneralizedTime before 2050 accepted,
+  with fractions or offsets refused), O-16 and G (SHA-1, unsupported and mixed
+  self-signatures on anchors accepted, an anchor's small key still refused), B, C and D
+  (cases named `question-*`), A and H (`anchor-cases.rs`); the confirmed ones keep
+  their cases.
 - `make sloptls-fuzz-run` (part of `make check`; Stage 8 criterion 3) — `sloptls-fuzz`
   with seed `0x5115` and 12,000 inputs per family (`SLOPTLS_FUZZ_SEED`,
   `SLOPTLS_FUZZ_COUNT`). Families and oracles:
+  The generator's seed is the one given (until fix round 2 it was `seed | 1`, so an
+  even seed ran the next odd seed's stream).
   - x509: mutations of the generated certificates (bits, bytes, a TLV's tag, length or
     contents, truncation, insertion, splicing with another generated certificate, or a
     whole other generated certificate). Oracle: when the signature verifies under a
@@ -391,30 +405,46 @@ never end up in a runtime image, and the ELF audit enforces that.
     certificate of the same issuer byte for byte (the fuzz report of 2026-12-07 on
     `cfeef70`, seed 0x63, was that false positive).
   - chains: half the inputs start from accepted cases; mutations are dropped, repeated,
-    swapped, changed or extra certificates, a certificate replaced by a sibling the same
-    issuer signed (the near-valid generated variants), anchors added, replaced or set to
-    a certificate refused only for its own signature, other hosts and times. Unchanged
-    cases keep their verdict; validation is deterministic. Oracle: every accepted
-    mutated chain is explained by the generator's metadata, not by sloptls: no changed
-    certificate, each link signed by the real signer, every certificate within its
-    validity, at most 8 certificates, the host among the server certificate's names; no
-    path certificate is one some case refuses for what it is; the anchor follows the
-    anchor rules (SLOPTLS.md §5), so a refusal only for its own signature
-    (`BadSignature`, `AlgorithmKeyMismatch`) does not disqualify it (the 40,000-input
-    report of 2026-12-07 on `9faa5c3`, `inter-badsig` as anchor, was that false
-    positive).
-  - anchor files: PEM files mutated as text; oracle: a loaded file holds only parseable
-    certificates, 1 to `MAX_ANCHORS`, and every refusal has a message.
+    swapped, changed or extra certificates (also changed bytes appended at the end), a
+    certificate replaced by a sibling the same issuer signed (the near-valid generated
+    variants), anchors added, replaced, set to a certificate refused only for its own
+    signature, or preceded by a twin with the same name and key that fails its own
+    checks; other hosts and times. Unchanged cases keep their verdict; validation is
+    deterministic. Oracle (`explained`): every accepted mutated chain is explained by
+    the generator's metadata and the rules, walked independently of sloptls's code: at
+    most 8 received certificates; up to the anchor point only unchanged generated
+    certificates, each link signed by the real signer, each certificate valid at the
+    time and not one some case refuses for what it is; the anchor point is the first
+    certificate that is itself an anchor or whose real issuer (name and key) is an
+    anchor with an accepted key, and one such anchor must pass the anchor rules (any of
+    them, in file order: answer to D; if all fail, the chain must not be accepted); the
+    anchor rules accept refusals of its own signature (`BadSignature`,
+    `AlgorithmKeyMismatch`, `Sha1Signature`, `UnsupportedSignatureAlgorithm`,
+    `PssParameters`: answers to O-16 and G); after the anchor point anything, changed
+    bytes included (answer to O-6); at most 8 certificates in the path with the anchor;
+    the host among the server certificate's names.
+  - anchor files: PEM files built from the generated certificates (some of which the
+    parser refuses) and mutated as text; oracle: a loaded file holds only parseable
+    certificates, 1 to `MAX_ANCHORS`, every CERTIFICATE block is an anchor or a skipped
+    block, and every skipped block is reported at its BEGIN line with a message
+    (answer to A); every refusal has a message.
   - hosts: host strings and presented names; self-match, the wildcard rule, non-LDH
     names never match; IPv4/IPv6 round trips through every text form.
-  - Coverage: the PASS line counts each oracle's use (seed 0x5115, 12,000 per family:
-    4,609 parsed; signature oracle 981 times, 162 over another generated certificate;
-    1,017 unchanged accepted cases; accepted-chain oracle 1,523 times, 1,277 at an anchor
-    the case did not list, 1,127 at an anchor whose own signature is bad; 3,419 anchor
-    files loaded; 4,209 DNS names). From 1,000 inputs on, minimums are asserted
-    (signature oracle ≥ N/30 and ≥ N/200 over another certificate; accepted-chain oracle,
-    other anchor and own-signature-bad anchor each ≥ N/30; loaded files and DNS names ≥
-    N/10), so a change that starves an oracle fails the run.
+  - Coverage: the PASS line counts each oracle's use (seed 0x5115, 12,000 per family,
+    after fix round 2: 4,000 parsed; signature oracle 882 times, 169 over another
+    generated certificate; 1,033 unchanged accepted cases; accepted-chain oracle 2,988
+    times, 1,677 at an anchor the case did not list, 1,176 at an anchor refused for its
+    own signature, 1,656 with certificates ignored after the anchor point, 509 of them
+    with changed bytes there, 134 at a matching anchor after one that failed; 3,755
+    anchor files loaded, 1,067 of them with skipped blocks; 4,231 DNS names). From 1,000
+    inputs on, minimums are asserted (signature oracle ≥ N/30 and ≥ N/200 over another
+    certificate; accepted-chain oracle, other anchor, own-signature anchor and ignored
+    certificates each ≥ N/30, ignored changed bytes ≥ N/100, later matching anchor ≥
+    N/150; loaded files and DNS names ≥ N/10, files with skipped blocks ≥ N/50), so a
+    change that starves an oracle fails the run. Fix round 2 also ran 200,000 inputs per
+    family with seeds 0x5115, 0x2, 0x3, 0x63 and 0x1: all PASS (accepted-chain oracle
+    48,737–49,021 times, 26,990–27,171 with ignored certificates, 2,293–2,404 at a later
+    matching anchor; 17,487–17,570 anchor files with skipped blocks; about 230 s each).
   - A failure prints everything needed to reproduce it: for x509 the original, the
     mutation and the input in hex; for chains the case, each mutation, the certificate
     list (names or changed bytes in hex), the anchors, the host and the time.
@@ -453,6 +483,30 @@ never end up in a runtime image, and the ELF audit enforces that.
     fallback, extendedKeyUsage, anchor role, the eighteenth); it passed the non-minimal
     length, the anchor key position, dashed PEM text and the equivalent issuer-name
     recheck, which `sloptls-test` covers except the last.
+  - Fix round 2, 2026-12-07 (after the owners' answers and the maintainer's P2/P3;
+    `sloptls-test` 1,168 checks, fuzz seed 0x5115 × 12,000): 34 mutants. Kept from the
+    lists above: 15. Rewritten because the answers moved their code: extendedKeyUsage
+    without serverAuth accepted on the server certificate (4 failed checks), the
+    anchor's role not checked (15), an anchor key error blamed on the received
+    certificate (5). New, one or more per change of the round: iPAddress length not
+    checked (14), dNSName syntax not checked (28), otherName contents not checked (2),
+    unique-identifier unused bits not checked (10), ignoring starting one position
+    early (the certificate the anchor issued dropped from the path; 154), ignored
+    certificates not held to the size limit (1), the server's list not limited to 8
+    (3), an unrelated certificate before the anchor point skipped (2), extendedKeyUsage
+    not checked on CA certificates (4), GeneralizedTime with fractional seconds
+    accepted (5), the anchor's own signature algorithm judged again (6), the
+    next-anchor loop accepting on the failing anchor (24), the first error reported
+    instead of the first verifying anchor's (1), the first verifying anchor ending the
+    path even when it fails (2), a skipped anchor still used (12), an oversized block
+    not reported (2). **All 33 non-equivalent mutants fail `sloptls-test`**; the
+    issuer-name recheck is still the one equivalent mutant. `sloptls-fuzz` fails on 25
+    of 34, the accepted-chain oracle catching the new path, anchor, subjectAltName,
+    unique-identifier and time mutants and the anchor-file oracle the skipped anchor
+    still used; it passes SHA-1 taken as SHA-256, the non-minimal length, dashed PEM
+    text, the anchor key position, otherName contents, the size limit of ignored
+    certificates, the error choice of D, the unreported oversized block and the
+    equivalent mutant, which `sloptls-test` covers except the last.
 - sloptls TLS 1.3 client (Stage 8 #13 part 4, D-117; SLOPTLS.md §10 has the RFC 8446
   conformance table naming the check for each requirement):
   - `sloptls-test` (and `sloptls-test-ubsan`, production library) also runs
@@ -613,6 +667,20 @@ never end up in a runtime image, and the ELF audit enforces that.
     (the reply recorded without any check): `sloptls-trace` fails 34 checks, among
     them all ten refusal cases ("ALPN protocol not offered" first) and "handshake ...:
     negotiated, http/1.1 confirmed"; the fuzz fails its reference handshake.
+  - Maintainer's P2s (2026-12-07), tests committed before the fixes and failing on the
+    code of `7889d11` (with only the test-build observation added; 14 failed checks):
+    `receive_limits` in `tls-limit-cases.rs` (AES-128-GCM: received sequence 2^24 − 1
+    accepted, 2^24 refused with internal_error and nothing delivered; a KeyUpdate at
+    2^24 − 1 starts the new key at 0, which then has the same limit; ChaCha20-Poly1305's
+    bound stays the sequence space, `records`); `record_storage` in `tls-io-cases.rs`
+    (both AEADs, contents of 1, 100 and 16,384 bytes, starting capacities 0–7 and the
+    content length to 29 more: the buffer has room for the whole record when the
+    plaintext is copied, which `Protection::grew_with_plaintext` observes in the test
+    build independently of the allocator; after a forced failure,
+    `Protection::fail_next_seal`, the output is as before and the record's span is
+    zero). What this cannot show is in SLOPTLS.md §10.9. The loopback has a 13th
+    scenario: an anchor file whose first block is not a certificate gives a WARNING
+    naming line 1 and the connection still succeeds.
 - No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
   executes the same static binary a VM would (D-115, and for part 4's library D-117;
   the loopback suite uses only local processes). The TLS client gets system tests

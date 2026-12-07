@@ -115,11 +115,8 @@ impl<'a> Certificate<'a> {
                 if version < 2 {
                     return Err(ErrorKind::Malformed(name));
                 }
-                // A BIT STRING with any unused-bits count; not processed (4.1.2.8).
-                match u.content.split_first() {
-                    Some((&unused, rest)) if unused <= 7 && (unused == 0 || !rest.is_empty()) => {}
-                    _ => return Err(ErrorKind::Der(der::DerError::BadBitString)),
-                }
+                // A BIT STRING in DER (unused bits zero); not processed (4.1.2.8).
+                der::bit_string(u.content)?;
             }
         }
         let extensions = match t.optional(tag::context_constructed(3))? {

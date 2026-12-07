@@ -171,9 +171,11 @@ impl Client {
         let client_hs = self.client_hs.take().ok_or(TlsError::Fatal(Reason::Crypto))?;
         let verify = keyschedule::verify_data(&client_hs, &hash).map_err(crypto_failure)?;
         self.note("client finished", &verify);
-        let fin = message::handshake(kind::FINISHED, &verify);
+        let mut fin = message::handshake(kind::FINISHED, &verify);
         self.transcript.update(&fin);
-        self.send_protected_handshake(&fin)?;
+        let sent = self.send_protected_handshake(&fin);
+        crypto::wipe(&mut fin);
+        sent?;
         self.write = Some(Protection::new(aead, &client_ap).map_err(crypto_failure)?);
         self.server_hs = None;
         self.client_ap = Some(client_ap);

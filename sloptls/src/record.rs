@@ -60,6 +60,13 @@ pub struct Protection {
     keys: TrafficKeys,
     seq: u64,
     limit: u64,
+    /// Test builds: the next `seal` fails before encrypting (the failure path).
+    #[cfg(sloptls_test_hooks)]
+    fail_seal: bool,
+    /// Test builds: whether the last `seal` held plaintext in a buffer too small for
+    /// the rest of the record.
+    #[cfg(sloptls_test_hooks)]
+    grew_with_plaintext: bool,
 }
 
 impl Protection {
@@ -71,7 +78,16 @@ impl Protection {
             Aead::Aes128Gcm => AES_GCM_RECORD_LIMIT,
             Aead::ChaCha20Poly1305 => u64::MAX - 1,
         };
-        Ok(Protection { aead, keys, seq: 0, limit })
+        Ok(Protection {
+            aead,
+            keys,
+            seq: 0,
+            limit,
+            #[cfg(sloptls_test_hooks)]
+            fail_seal: false,
+            #[cfg(sloptls_test_hooks)]
+            grew_with_plaintext: false,
+        })
     }
 
     pub fn sequence(&self) -> u64 {
@@ -90,6 +106,22 @@ impl Protection {
     #[cfg(sloptls_test_hooks)]
     pub fn set_sequence(&mut self, seq: u64) {
         self.seq = seq;
+    }
+
+    /// Makes the next `seal` fail before it encrypts (test builds only: the failure
+    /// path cannot be reached otherwise).
+    #[cfg(sloptls_test_hooks)]
+    pub fn fail_next_seal(&mut self) {
+        self.fail_seal = true;
+    }
+
+    /// Whether, in the last `seal`, the output buffer held the plaintext without room
+    /// for the rest of the record, so that it had to grow (and could move, leaving a copy
+    /// in the freed allocation) while the plaintext was in it (test builds only). This
+    /// does not depend on what the allocator then does.
+    #[cfg(sloptls_test_hooks)]
+    pub fn grew_with_plaintext(&self) -> bool {
+        self.grew_with_plaintext
     }
 
     /// The key and IV (test builds only).
@@ -122,15 +154,29 @@ impl Protection {
         }
         let length = content.len() + 1 + TAG_LEN;
         let start = out.len();
+        // Room for the whole record before the plaintext is copied: the buffer cannot
+        // grow (and move, leaving a copy in the freed allocation) while it holds the
+        // plaintext (the maintainer's P2 of 2026-12-07).
+        out.reserve(HEADER_LEN + length);
         out.extend_from_slice(&[content::APPLICATION_DATA, 0x03, 0x03, (length >> 8) as u8, length as u8]);
         out.extend_from_slice(content);
+        #[cfg(sloptls_test_hooks)]
+        {
+            self.grew_with_plaintext = out.capacity() < out.len() + 1 + TAG_LEN;
+        }
         out.push(content_type);
         let mut header = [0u8; HEADER_LEN];
         header.copy_from_slice(&out[start..start + HEADER_LEN]);
         let mut tag = [0u8; TAG_LEN];
         let nonce = self.nonce();
         let text = &mut out[start + HEADER_LEN..];
-        if crypto::seal(self.aead, &self.keys.key.0, &nonce, &header, text, &mut tag).is_err() {
+        #[cfg(sloptls_test_hooks)]
+        let forced = core::mem::take(&mut self.fail_seal);
+        #[cfg(not(sloptls_test_hooks))]
+        let forced = false;
+        if forced || crypto::seal(self.aead, &self.keys.key.0, &nonce, &header, text, &mut tag).is_err() {
+            // The span may still hold plaintext: wiped before it leaves the vector.
+            crypto::wipe(&mut out[start..]);
             out.truncate(start);
             return Err(RecordError::Crypto);
         }
@@ -150,7 +196,14 @@ impl Protection {
         if body.len() < TAG_LEN + 1 {
             return Err(RecordError::TooShort);
         }
-        if self.seq == u64::MAX {
+        // 5.5 and D-117 T-6 on receive too (the maintainer's P2 of 2026-12-07): at most
+        // 2^24 records under one AES-128-GCM key; ChaCha20-Poly1305 is bounded by the
+        // sequence space (5.3).
+        let limit = match self.aead {
+            Aead::Aes128Gcm => AES_GCM_RECORD_LIMIT,
+            Aead::ChaCha20Poly1305 => u64::MAX,
+        };
+        if self.seq >= limit {
             return Err(RecordError::Exhausted);
         }
         let text_len = body.len() - TAG_LEN;

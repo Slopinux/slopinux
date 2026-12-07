@@ -149,6 +149,40 @@ pub fn run(t: &mut Tally) {
     let mut c = Tbs::base();
     c.unique_ids = tlv(0x81, &[8, 1]);
     t.eq(parse(&c), Err(ErrorKind::Der(DerError::BadBitString)), "bad unique ID bit string");
+    // The unused bits of a unique identifier must be zero (X.690 11.2.1; review of PR
+    // #123, P3); no trailing-zero rule, as it is not a named bit list.
+    for (bits, ok, what) in [
+        (&[0u8][..], true, "empty"),
+        (&[0, 0xff], true, "8 bits"),
+        (&[1, 0xfe], true, "7 bits, unused bit zero"),
+        (&[1, 0xff], false, "7 bits, unused bit set"),
+        (&[7, 0x80], true, "1 bit"),
+        (&[7, 0x81], false, "1 bit, lowest unused bit set"),
+        (&[7, 0x00], true, "1 zero bit"),
+        (&[4, 0x12, 0x30], true, "12 bits, trailing zeros kept"),
+        (&[4, 0x12, 0x38], false, "12 bits, an unused bit set"),
+        (&[1], false, "unused bits without bytes"),
+        (&[], false, "no unused-bits byte"),
+    ] {
+        for tag in [0x81u8, 0x82] {
+            let mut c = Tbs::base();
+            c.unique_ids = tlv(tag, bits);
+            let want = if ok { Ok(()) } else { Err(ErrorKind::Der(DerError::BadBitString)) };
+            t.eq(parse(&c), want, &alloc::format!("unique ID [{}] {}", tag & 3, what));
+        }
+    }
+    // The other BIT STRINGs: the signature value and the subject key take whole bytes only.
+    let mut c = Tbs::base();
+    c.unique_ids = Vec::new();
+    let mut der_ = c.der();
+    let len = der_.len();
+    der_[len - c.signature.len() - 1] = 1;
+    t.eq(Certificate::parse(&der_).map(|_| ()), Err(ErrorKind::Der(DerError::BadBitString)), "signature value with an unused bit");
+    let mut c = Tbs::base();
+    let mut point = Vec::from([1u8, 0x04]);
+    point.extend_from_slice(&[0x11; 64]);
+    c.spki = seq(&[&seq(&[&oid_tlv(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]), &oid_tlv(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07])]), &tlv(0x03, &point)]);
+    t.eq(parse(&c), Err(ErrorKind::Der(DerError::BadBitString)), "subjectPublicKey with an unused bit");
     let mut c = Tbs::base();
     c.serial = int(&[0]);
     t.eq(kind_of(parse(&c)), Err("Malformed"), "serial 0");
@@ -292,6 +326,13 @@ pub fn run(t: &mut Tally) {
     t.check(matches!(ext_parse(&[ku(&[7, 0x00, 0x80])]).map(|e| e.key_usage), Ok(Some(256))), "keyUsage decipherOnly");
     t.eq(kind_of(ext_parse(&[ku(&[0])])), Err("Malformed"), "keyUsage without bits");
     t.eq(kind_of(ext_parse(&[ku(&[6, 0x00, 0x40])])), Err("Malformed"), "keyUsage bit 9");
+    // keyUsage is a named bit list: DER removes trailing zero bits (X.690 11.2.2) and the
+    // unused bits are zero (11.2.1).
+    t.eq(ext_parse(&[ku(&[6, 0x80])]).map(|_| ()), Err(ErrorKind::Der(DerError::BadBitString)), "keyUsage with a trailing zero bit");
+    t.eq(ext_parse(&[ku(&[0, 0x80])]).map(|_| ()), Err(ErrorKind::Der(DerError::BadBitString)), "keyUsage with seven trailing zero bits");
+    t.eq(ext_parse(&[ku(&[7, 0x80, 0x00])]).map(|_| ()), Err(ErrorKind::Der(DerError::BadBitString)), "keyUsage with a trailing zero byte");
+    t.eq(ext_parse(&[ku(&[7, 0x81])]).map(|_| ()), Err(ErrorKind::Der(DerError::BadBitString)), "keyUsage with an unused bit set");
+    t.eq(ext_parse(&[ku(&[8, 0x80])]).map(|_| ()), Err(ErrorKind::Der(DerError::BadBitString)), "keyUsage with 8 unused bits");
     let eku = |oids: &[&[u8]]| {
         let list: Vec<Vec<u8>> = oids.iter().map(|o| oid_tlv(o)).collect();
         let refs: Vec<&[u8]> = list.iter().map(|o| o.as_slice()).collect();
@@ -316,7 +357,67 @@ pub fn run(t: &mut Tally) {
     t.eq(ext_parse(&[san(&[tlv(0xa4, &seq(&[&set(&[])]))])]).map(|_| ()), Err(ErrorKind::Malformed("empty relative distinguished name")), "bad directoryName");
     t.eq(ext_parse(&[san(&[tlv(0xa4, &name(&["x"]))])]).map(|_| ()), Ok(()), "directoryName");
     t.eq(ext_parse(&[san(&[tlv(0x88, &[0x2a, 0x80])])]).map(|_| ()), Err(ErrorKind::Der(DerError::BadOid)), "bad registeredID");
-    t.eq(ext_parse(&[san(&[tlv(0x81, b"a@b"), tlv(0x86, b"https://x"), tlv(0xa0, b""), tlv(0xa3, b""), tlv(0xa5, b"")])]).map(|_| ()), Ok(()), "other GeneralName types are not interpreted");
+    // Every GeneralName form is checked when parsing (review of PR #123, P2): a malformed
+    // entry refuses the certificate, also next to a well-formed dNSName.
+    let gn = |entry: Vec<u8>| ext_parse(&[san(&[tlv(0x82, b"www.example.test"), entry])]).map(|_| ());
+    let other_name = |value: &[u8]| tlv(0xa0, &cat(&[&oid_tlv(&[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0xb2, 0x03, 0x07]), value]));
+    t.eq(gn(other_name(&tlv(0xa0, &utf8("x")))), Ok(()), "otherName");
+    t.eq(kind_of(gn(tlv(0xa0, b""))), Err("Der"), "otherName empty");
+    t.eq(kind_of(gn(other_name(b""))), Err("Der"), "otherName without value");
+    t.eq(kind_of(gn(other_name(&tlv(0xa0, b"")))), Err("Der"), "otherName with an empty [0]");
+    t.eq(kind_of(gn(other_name(&tlv(0xa0, &cat(&[&utf8("x"), &utf8("y")]))))), Err("Der"), "otherName with two values");
+    t.eq(kind_of(gn(other_name(&cat(&[&tlv(0xa0, &utf8("x")), &[0x05, 0x00]])))), Err("Der"), "otherName with trailing data");
+    t.eq(gn(tlv(0x81, b"user@example.test")), Ok(()), "rfc822Name");
+    for (bad, what) in [(&b""[..], "empty"), (b"example.test", "without @"), (b"@example.test", "empty local part"), (b"user@", "empty domain"), (b"a@b@c", "two @"), (b"us er@example.test", "space"), (b"user@exa\x01mple", "control byte"), (b"\xc3\xa9@example.test", "non-ASCII")] {
+        t.eq(gn(tlv(0x81, bad)), Err(ErrorKind::Malformed("subjectAltName rfc822Name")), &alloc::format!("rfc822Name {}", what));
+    }
+    for good in [&b"example.test"[..], b"*.example.test", b"*.test", b"xn--bcher-kva.example", b"192.0.2.1", b"A-1.Example.TEST", b"a"] {
+        t.eq(gn(tlv(0x82, good)), Ok(()), &alloc::format!("dNSName {:?}", core::str::from_utf8(good)));
+    }
+    let long_label = [b'a'; 64];
+    let mut long_name = Vec::new();
+    for _ in 0..63 {
+        long_name.extend_from_slice(b"abc.");
+    }
+    long_name.extend_from_slice(b"a");
+    t.eq(long_name.len(), 253, "253-byte name");
+    t.eq(gn(tlv(0x82, &long_name)), Ok(()), "dNSName of 253 bytes");
+    long_name.insert(0, b'b');
+    t.eq(gn(tlv(0x82, &long_name)), Err(ErrorKind::Malformed("subjectAltName dNSName")), "dNSName of 254 bytes");
+    t.eq(gn(tlv(0x82, &long_label[..63])), Ok(()), "dNSName label of 63 bytes");
+    for (bad, what) in [(&b""[..], "empty"), (b" ", "a space"), (b"example.test.", "trailing dot"), (b".example.test", "leading dot"), (b"a..b", "empty label"), (b"w*.example.test", "partial wildcard"), (b"*", "bare wildcard"), (b"*.*.example.test", "two wildcards"), (b"a.*.example.test", "inner wildcard"), (b"*.", "wildcard without labels"), (b"-a.example", "leading hyphen"), (b"a-.example", "trailing hyphen"), (b"a_b.example", "underscore"), (b"exa\x00mple.test", "NUL"), (b"b\xc3\xbccher.example", "non-ASCII"), (&long_label[..], "label of 64 bytes")] {
+        t.eq(gn(tlv(0x82, bad)), Err(ErrorKind::Malformed("subjectAltName dNSName")), &alloc::format!("dNSName {}", what));
+    }
+    t.eq(gn(tlv(0xa3, &seq(&[]))), Ok(()), "x400Address with built-in standard attributes");
+    t.eq(gn(tlv(0xa3, &cat(&[&seq(&[]), &seq(&[]), &set(&[])]))), Ok(()), "x400Address with all components");
+    t.eq(kind_of(gn(tlv(0xa3, b""))), Err("Der"), "x400Address empty");
+    t.eq(kind_of(gn(tlv(0xa3, &set(&[])))), Err("Der"), "x400Address without its SEQUENCE");
+    t.eq(kind_of(gn(tlv(0xa3, &cat(&[&seq(&[]), &set(&[]), &seq(&[])])))), Err("Der"), "x400Address components out of order");
+    t.eq(gn(tlv(0xa4, &name(&["x"]))), Ok(()), "directoryName next to a dNSName");
+    t.eq(gn(tlv(0xa4, &seq(&[]))), Err(ErrorKind::Malformed("subjectAltName directoryName empty")), "directoryName empty Name");
+    t.eq(kind_of(gn(tlv(0xa4, b""))), Err("Der"), "directoryName without a Name");
+    t.eq(kind_of(gn(tlv(0xa4, &cat(&[&name(&["x"]), &name(&["y"])])))), Err("Der"), "directoryName with two Names");
+    t.eq(gn(tlv(0xa5, &tlv(0xa1, &utf8("party")))), Ok(()), "ediPartyName");
+    t.eq(gn(tlv(0xa5, &cat(&[&tlv(0xa0, &tlv(0x13, b"assigner")), &tlv(0xa1, &tlv(0x1e, &[0, 0x41]))]))), Ok(()), "ediPartyName with nameAssigner");
+    t.eq(kind_of(gn(tlv(0xa5, b""))), Err("Der"), "ediPartyName empty");
+    t.eq(kind_of(gn(tlv(0xa5, &tlv(0xa0, &utf8("assigner"))))), Err("Der"), "ediPartyName without partyName");
+    t.eq(gn(tlv(0xa5, &tlv(0xa1, &utf8("")))), Err(ErrorKind::Malformed("subjectAltName ediPartyName")), "ediPartyName empty string");
+    t.eq(gn(tlv(0xa5, &tlv(0xa1, &tlv(0x16, b"ia5")))), Err(ErrorKind::Malformed("subjectAltName ediPartyName")), "ediPartyName IA5String is not a DirectoryString");
+    t.eq(gn(tlv(0x86, b"https://www.example.test/")), Ok(()), "URI");
+    t.eq(gn(tlv(0x86, b"urn:isbn:0451450523")), Ok(()), "URN");
+    for (bad, what) in [(&b""[..], "empty"), (b"www.example.test/", "relative"), (b"https:", "no scheme-specific part"), (b":x", "empty scheme"), (b"1http:x", "scheme starts with a digit"), (b"ht_tp:x", "underscore in the scheme"), (b"https://a b", "space"), (b"https://\xc3\xa9", "non-ASCII")] {
+        t.eq(gn(tlv(0x86, bad)), Err(ErrorKind::Malformed("subjectAltName uniformResourceIdentifier")), &alloc::format!("URI {}", what));
+    }
+    t.eq(gn(tlv(0x87, &[192, 0, 2, 1])), Ok(()), "iPAddress IPv4");
+    t.eq(gn(tlv(0x87, &[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])), Ok(()), "iPAddress IPv6");
+    for n in [0usize, 1, 3, 5, 8, 15, 17, 32] {
+        t.eq(gn(tlv(0x87, &alloc::vec![1u8; n])), Err(ErrorKind::Malformed("subjectAltName iPAddress not 4 or 16 bytes")), &alloc::format!("iPAddress of {} bytes", n));
+    }
+    t.eq(gn(tlv(0x88, &[0x2a, 0x03])), Ok(()), "registeredID");
+    t.eq(gn(tlv(0x88, b"")), Err(ErrorKind::Der(DerError::BadOid)), "registeredID empty");
+    for tag in [0x80u8, 0xa1, 0xa2, 0x83, 0x84, 0x85, 0xa6, 0xa7, 0xa8, 0x89, 0x8a] {
+        t.eq(gn(tlv(tag, b"x")), Err(ErrorKind::Malformed("subjectAltName GeneralName tag")), &alloc::format!("GeneralName tag {:#x}", tag));
+    }
     let n_sans = |n: usize| (0..n).map(|_| tlv(0x82, b"a.example")).collect::<Vec<_>>();
     t.eq(ext_parse(&[san(&n_sans(limits::MAX_SUBJECT_ALT_NAMES))]).map(|_| ()), Ok(()), "SAN entries at the limit");
     t.eq(ext_parse(&[san(&n_sans(limits::MAX_SUBJECT_ALT_NAMES + 1))]).map(|_| ()), Err(ErrorKind::TooLarge(Limit::SubjectAltNames)), "SAN entries past the limit");

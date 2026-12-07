@@ -208,7 +208,8 @@ fn records(t: &mut Tally) {
     let _ = client.receive(&[23u8, 3, 3, ((MAX_CIPHERTEXT + 1) >> 8) as u8, (MAX_CIPHERTEXT + 1) as u8]);
     fails(t, "ciphertext of 2^14 + 257 bytes (refused from the header)", &client, &mut server, A::RecordOverflow);
 
-    // The receiving sequence number: 2^64 - 2 is the last usable one.
+    // The receiving sequence number (ChaCha20-Poly1305, whose only limit is the
+    // sequence space): 2^64 - 2 is the last usable one.
     let Some((mut client, mut server)) = ts::connect(Options::default(), 62) else { return };
     if let Some(r) = client.read_protection() {
         r.set_sequence(u64::MAX - 1);
@@ -222,6 +223,46 @@ fn records(t: &mut Tally) {
     t.eq(client.read(&mut b), Ok(4), "and delivered");
     let rec = server.seal(content::APPLICATION_DATA, b"more");
     t.eq(client.receive(&rec), Err(TlsError::Fatal(Reason::KeyExhausted)), "record at sequence 2^64 - 1 refused");
+}
+
+/// The maintainer's P2 (2026-12-07): the AES-128-GCM usage limit of 2^24 records per key
+/// (RFC 8446 5.5, D-117 T-6) holds for received records too: sequence numbers 0 to
+/// 2^24 - 1 are accepted, 2^24 is refused with internal_error (as on the sending
+/// side); a server KeyUpdate before the limit starts the count again under the new
+/// key. (ChaCha20-Poly1305's limit is the sequence space: `records` above.)
+fn receive_limits(t: &mut Tally) {
+    use sloptls::record::AES_GCM_RECORD_LIMIT as LIMIT;
+    let aes = || Options { suite: sloptls::CipherSuite::Aes128GcmSha256, ..Options::default() };
+    let at = |client: &mut Client, server: &mut Server, seq: u64| {
+        if let Some(r) = client.read_protection() {
+            r.set_sequence(seq);
+        }
+        if let Some(w) = server.write.as_mut() {
+            w.seq = seq;
+        }
+    };
+    let Some((mut client, mut server)) = ts::connect(aes(), 66) else { return t.check(false, "receive limits: connect") };
+    at(&mut client, &mut server, LIMIT - 1);
+    t.check(data(&mut server, &mut client, b"last"), "AES-128-GCM: received record 2^24 (sequence 2^24 - 1) accepted");
+    let rec = server.seal(content::APPLICATION_DATA, b"one more");
+    let _ = client.receive(&rec);
+    fails(t, "AES-128-GCM: received record 2^24 + 1 (sequence 2^24)", &client, &mut server, A::InternalError);
+    t.eq(client.error(), Some(TlsError::Fatal(Reason::KeyExhausted)), "AES-128-GCM: received record past the limit: reason");
+    let mut b = [0u8; 16];
+    t.eq(client.read(&mut b), Err(TlsError::Fatal(Reason::KeyExhausted)), "AES-128-GCM: nothing of it delivered");
+    // A KeyUpdate before the limit: the next key counts from 0 and has the same limit.
+    let Some((mut client, mut server)) = ts::connect(aes(), 67) else { return };
+    at(&mut client, &mut server, LIMIT - 2);
+    t.check(data(&mut server, &mut client, b"old key"), "AES-128-GCM: record at sequence 2^24 - 2 accepted");
+    let rec = key_update(&mut server);
+    t.eq(client.receive(&rec), Ok(rec.len()), "AES-128-GCM: KeyUpdate as the key's last record (sequence 2^24 - 1)");
+    t.check(data(&mut server, &mut client, b"new key"), "AES-128-GCM: next key, record at sequence 0 accepted");
+    t.eq(client.read_protection().map(|r| r.sequence()), Some(1), "AES-128-GCM: the read count started again at the new key");
+    at(&mut client, &mut server, LIMIT - 1);
+    t.check(data(&mut server, &mut client, b"last"), "AES-128-GCM: new key, sequence 2^24 - 1 accepted");
+    let rec = server.seal(content::APPLICATION_DATA, b"one more");
+    let _ = client.receive(&rec);
+    fails(t, "AES-128-GCM: new key, sequence 2^24", &client, &mut server, A::InternalError);
 }
 
 fn buffers(t: &mut Tally) {
@@ -286,6 +327,7 @@ pub fn run(t: &mut Tally) {
     post_handshake(t);
     handshake_message(t);
     records(t);
+    receive_limits(t);
     buffers(t);
     random(t);
 }
