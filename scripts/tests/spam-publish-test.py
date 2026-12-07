@@ -1,0 +1,594 @@
+"""Stage 8 #9 part 3 integration (D-116), invoked only by the BUILD-confined
+spam-core runner. The publisher commands through the real `spam`: key generate,
+repo create, publish, sign and rotate-key, with success, usage and failure cases;
+key file safety; thresholds met by holders who sign separately; acceptance
+criterion 9 built with the real commands only and checked with the real client
+commands (repo add/update, install); criterion 7's local half (install from a
+repository the commands made); error and self-SIGKILL at every checkpoint of
+create, publish, sign and rotate-key, after which a client sees the complete old
+or new release and `repo sign` finishes or refuses cleanly; the repository lock;
+and no private key byte in any output. Packages are made by spam-core-fixture
+(its test seed is the package publisher key). Every path is under
+BUILD/test/spam-core.
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import time
+from runpy import run_path
+
+DAY = 86400
+outputs = []          # every publisher command's stdout and stderr
+counted = [0]
+
+
+def date(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
+
+
+class Pub:
+    def __init__(self, c):
+        self.c = c
+        self.base = c["scratch"] / "publish"
+        if self.base.exists():
+            shutil.rmtree(self.base)
+        self.base.mkdir(mode=0o700)
+        self.keys = self.base / "keys"
+        self.keys.mkdir(mode=0o700)
+        self.far = date(int(time.time()) + 365 * DAY)
+        self.counter = 0
+        # The package publisher key (spam-core-fixture's seed) as a public key file.
+        self.publisher = self.keys / "packages.pub"
+        self.publisher.write_text(c["key"].read_bytes().hex() + "\n")
+        self.publisher.chmod(0o644)
+
+    # ------------------------------------------------------------------ helpers
+    def spam(self, *args, status=0, executable=None, environment=None, cwd=None):
+        """A publisher command (no --root: these commands touch no state)."""
+        command = [str(executable or self.c["cli"]), *map(str, args)]
+        result = subprocess.run(command, cwd=cwd or self.base, env=environment or self.c["env"],
+                                capture_output=True, timeout=120)
+        counted[0] += 1
+        outputs.append(result.stdout + result.stderr)
+        assert status is None or result.returncode == status, (command, result.returncode, result.stdout, result.stderr)
+        return result
+
+    def value(self, *args, **kw):
+        return json.loads(self.spam(*args, "--json", **kw).stdout)
+
+    def error(self, *args, status=1, **kw):
+        return json.loads(self.spam(*args, "--json", status=status, **kw).stderr)["error"]
+
+    def key(self, name):
+        if not (self.keys / name).exists():
+            self.value("key", "generate", self.keys / name)
+        return self.keys / name
+
+    def pub(self, name):
+        self.key(name)
+        return self.keys / f"{name}.pub"
+
+    def archive(self, name, version="1.0.0", dependency="", path=None):
+        self.counter += 1
+        result = subprocess.run([self.c["fixture"], "build", name, version, path or f"bin/{name}", "", dependency,
+                                 "x86_64", "755", "", "", "", f"{name} for publishing tests"],
+                                input=self.c["payload"], capture_output=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+        dest = self.base / f"{name}-{version}-{self.counter}.slpkg"
+        dest.write_bytes(result.stdout)
+        return dest
+
+    def create(self, directory, name="main", prefix="", extra=(), signers=None):
+        roles = {r: self.pub(f"{prefix}{r}") for r in ("root", "timestamp", "snapshot", "targets")}
+        args = ["repo", "create", directory, "--name", name]
+        for r, p in roles.items():
+            args += ["--role-key", f"{r}={p}"]
+        for r in ("root", "targets", "snapshot", "timestamp"):
+            args += ["--expires", f"{r}={self.far}"]
+        for r in signers or ("root", "timestamp", "snapshot", "targets"):
+            args += ["--signing-key", self.key(f"{prefix}{r}")]
+        made = self.value(*args, *extra)
+        return made["root_sha256"]
+
+    def publish(self, directory, digest, archives, prefix="", targets=None, extra=(), **kw):
+        args = ["repo", "publish", directory, *archives, "--root-sha256", digest, "--publisher-key", self.publisher]
+        for r in ("targets", "snapshot", "timestamp"):
+            args += ["--expires", f"{r}={self.far}"]
+        args += ["--signing-key", self.key(targets or f"{prefix}targets"), "--signing-key", self.key(f"{prefix}snapshot"),
+                 "--signing-key", self.key(f"{prefix}timestamp")]
+        return self.value(*args, *extra, **kw)
+
+    # A client state (the real client commands, with --root).
+    def client(self, label):
+        path = self.base / f"client-{label}"
+        if path.exists():
+            shutil.rmtree(path)
+        return path
+
+    def cli(self, state, *args, status=0):
+        return self.c["invoke"]([*args, "--json", "--root", state], status=status, add_root=False)
+
+    def cval(self, state, *args, **kw):
+        return json.loads(self.cli(state, *args, **kw).stdout)
+
+    def cerr(self, state, *args, status=1):
+        return json.loads(self.cli(state, *args, status=status).stderr)["error"]
+
+    def names(self, state):
+        return sorted(r["name"] + " " + r["version"] for r in self.cval(state, "search", "a")["results"]
+                      + self.cval(state, "search", "e")["results"])
+
+
+def flip(path, needle=None):
+    data = bytearray(path.read_bytes())
+    at = data.find(needle) if needle else len(data) // 2
+    data[at] ^= 1
+    path.write_bytes(bytes(data))
+
+
+# ---------------------------------------------------------------------- cases
+def keys(p):
+    """key generate: modes, refusal to replace, unsafe places, usage."""
+    made = p.value("key", "generate", p.keys / "k1")
+    assert made["public_key_file"] == str(p.keys / "k1") + ".pub" and len(made["public_key"]) == 64, made
+    assert (p.keys / "k1").stat().st_mode & 0o777 == 0o600 and (p.keys / "k1.pub").stat().st_mode & 0o777 == 0o644
+    assert (p.keys / "k1.pub").read_text() == made["public_key"] + "\n"
+    private = (p.keys / "k1").read_bytes()
+    assert len(private) == 97 and private.startswith(b"slopinux-ed25519-private-key-v1\n")
+    assert p.error("key", "generate", p.keys / "k1")["code"] == "exists"
+    assert (p.keys / "k1").read_bytes() == private
+    # relative paths are taken from the working directory
+    rel = p.value("key", "generate", "keys/k2")
+    assert (p.keys / "k2").exists() and rel["private_key"] == "keys/k2"
+    human = p.spam("key", "generate", p.keys / "k3").stdout.decode()
+    assert "mode 0600" in human and (p.keys / "k3.pub").read_text().strip() in human, human
+    for args in [["key"], ["key", "generate"], ["key", "generate", "a", "b"], ["key", "generate", "k", "--root", "/x"],
+                 ["key", "list"], ["key", "generate", "k", "--signing-key", "x"]]:
+        assert p.error(*args, status=2)["code"] == "usage", args
+    # Not inside a repository or a SPAM state directory; not where others can write.
+    fake = p.base / "fake-repo"
+    fake.mkdir(mode=0o700)
+    (fake / "repository.json").write_text("{}")
+    assert p.error("key", "generate", fake / "k")["code"] == "invalid" and not (fake / "k").exists()
+    state = p.base / "fake-state"
+    (state / "profiles").mkdir(parents=True, mode=0o700)
+    (state / ".lock").write_text("")
+    assert "SPAM state" in p.error("key", "generate", state / "k")["message"]
+    shared = p.base / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    assert p.error("key", "generate", shared / "k")["code"] == "invalid" and not (shared / "k").exists()
+    link = p.base / "keylink"
+    link.symlink_to(p.keys)
+    assert p.error("key", "generate", link / "k")["code"] == "invalid" and not (p.keys / "k").exists()
+
+
+def usage(p, directory, digest):
+    d, h = p.far, digest
+    k = p.key("root")
+    for args in [
+        ["repo", "create", directory],
+        ["repo", "create", "relative/dir", "--name", "x"],
+        ["repo", "publish", directory, "--root-sha256", h],
+        ["repo", "publish", directory, "a.slpkg", "--publisher-key", p.publisher, "--expires", f"targets={d}", "--signing-key", k],
+        ["repo", "publish", directory, "a.slpkg", "--root-sha256", h, "--publisher-key", p.publisher, "--signing-key", k],
+        ["repo", "sign", directory],
+        ["repo", "sign", directory, "--root-sha256", h.upper()],
+        ["repo", "sign", directory, "--root-sha256", h, "--expires", "timestamp=2030-01-01"],
+        ["repo", "sign", directory, "--root-sha256", h, "--expires", "timestamp=2030-01-01T00:00:00+01:00"],
+        ["repo", "sign", directory, "--root-sha256", h, "--user"],
+        ["repo", "sign", directory, "--root-sha256", h, "--root", "/tmp/x"],
+        ["repo", "sign", directory, "--root-sha256", h, "--profile", "p"],
+        ["repo", "sign", directory, "--root-sha256", h, "--dry-run"],
+        ["repo", "sign", "http://example.org/r", "--root-sha256", h],
+        ["repo", "rotate-key", directory, "--root-sha256", h, "--old", k, "--new", k, "--expires", f"root={d}", "--signing-key", k],
+        ["repo", "rotate-key", directory, "--root-sha256", h, "--role", "root", "--old", k, "--new", k, "--expires", f"root={d}"],
+        ["repo", "rotate-key", directory, "--root-sha256", h, "--role", "targets", "--old", k, "--new", k, "--expires", f"root={d}", "--signing-key", k],
+    ]:
+        assert p.error(*args, status=2)["code"] == "usage", args
+    # Operational refusals (exit 1) before anything is written.
+    before = snapshot(directory)
+    assert p.error("repo", "sign", directory, "--root-sha256", h)["code"] == "usage"   # nothing pending, no date
+    assert p.error("repo", "sign", directory, "--root-sha256", "0" * 64, "--expires", f"timestamp={d}",
+                   "--signing-key", p.key("timestamp"))["code"] == "repository"
+    past = date(int(time.time()) - 10)
+    assert "not in the future" in p.error("repo", "sign", directory, "--root-sha256", h, "--expires", f"timestamp={past}",
+                                          "--signing-key", p.key("timestamp"))["message"]
+    assert p.error("repo", "sign", directory, "--root-sha256", h, "--expires", f"timestamp={d}",
+                   "--signing-key", p.key("root"))["code"] == "usage"   # a key that signs nothing
+    assert p.error("repo", "sign", directory, "--root-sha256", h, "--expires", f"timestamp={d}",
+                   "--signing-key", p.pub("timestamp"))["code"] == "invalid"   # a public key as a private key
+    assert p.error("repo", "sign", p.base / "missing", "--root-sha256", h)["code"] in ("io", "repository")
+    assert snapshot(directory) == before
+
+
+def snapshot(path):
+    out = []
+    for f in sorted(path.rglob("*")):
+        rel = str(f.relative_to(path))
+        if f.is_symlink():
+            out.append((rel, "link", os.readlink(f)))
+        elif f.is_file():
+            out.append((rel, f.stat().st_mode & 0o777, hashlib.sha256(f.read_bytes()).hexdigest()))
+        else:
+            out.append((rel, f.stat().st_mode & 0o777))
+    return out
+
+
+def basics(p):
+    """create, publish, a client installs (criterion 7's local half with no fixture
+    program writing metadata), sign, rotate-key, unsafe signing keys."""
+    directory = p.base / "repo"
+    digest = p.create(directory)
+    assert digest == hashlib.sha256((directory / "metadata/root/1.json").read_bytes()).hexdigest()
+    assert sorted(str(f.relative_to(directory)) for f in directory.rglob("*") if f.is_file()) == [
+        ".lock", "metadata/root/1.json", "metadata/snapshot/1.json", "metadata/targets/1.json", "repository.json"]
+    assert all(f.stat().st_mode & 0o777 == (0o755 if f.is_dir() else 0o644) for f in [directory, *directory.rglob("*")])
+    assert p.error("repo", "create", directory, "--name", "main", *sum((["--role-key", f"{r}={p.pub(r)}"] for r in
+                   ("root", "timestamp", "snapshot", "targets")), []), "--expires", f"root={p.far}", "--expires",
+                   f"targets={p.far}", "--signing-key", p.key("root"))["code"] == "exists"
+    usage(p, directory, digest)
+    lib = p.archive("libgreet", path="lib/greet")
+    h1 = p.archive("hello", dependency="libgreet@>=1.0.0")
+    out = p.publish(directory, digest, [h1, lib])
+    assert out["committed"] and [a["name"] for a in out["added"]] == ["hello", "libgreet"], out
+    assert out["add_command"] == f"spam repo add main {directory} --root-sha256 {digest}"
+    sha = hashlib.sha256(h1.read_bytes()).hexdigest()
+    assert (directory / f"packages/{sha}.slpkg").read_bytes() == h1.read_bytes()
+    human = p.spam("repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={p.far}",
+                   "--signing-key", p.key("timestamp")).stdout.decode()
+    assert "the release is in place" in human and f"--root-sha256 {digest}" in human, human
+    # The client: add by fingerprint, install by name, run.
+    state = p.client("basic")
+    added = p.cval(state, "repo", "add", "main", directory, "--root-sha256", digest)
+    assert added["repository"]["status"] == "ok" and added["repository"]["packages"] == 2, added
+    assert p.cval(state, "install", "hello")["changed"]
+    tree = state / "profiles/default/current/tree"
+    if not p.c.get("no_payload_run"):  # set only by a developer's driver under Rosetta
+        ran = subprocess.run([tree / "bin/hello"], capture_output=True, timeout=10)
+        assert ran.returncode == 0 and b"Slopinux" in ran.stdout, ran
+    # The same name and version again is refused (exists); nothing changes.
+    before = snapshot(directory)
+    assert p.error("repo", "publish", directory, h1, "--root-sha256", digest, "--publisher-key", p.publisher,
+                   "--expires", f"targets={p.far}", "--expires", f"snapshot={p.far}", "--expires", f"timestamp={p.far}",
+                   "--signing-key", p.key("targets"), "--signing-key", p.key("snapshot"),
+                   "--signing-key", p.key("timestamp"))["code"] == "exists"
+    # An archive signed by a key the command was not given.
+    other = p.pub("not-the-publisher")
+    assert p.error("repo", "publish", directory, p.archive("x"), "--root-sha256", digest, "--publisher-key", other,
+                   "--expires", f"targets={p.far}", "--signing-key", p.key("targets"))["code"] == "untrusted"
+    # Unsafe signing key files are refused before anything is read.
+    loose = p.keys / "loose"
+    loose.write_bytes((p.keys / "targets").read_bytes())
+    loose.chmod(0o640)
+    assert "chmod 600" in p.error("repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={p.far}",
+                                  "--signing-key", loose)["message"]
+    inside = directory / "k"
+    inside.write_bytes((p.keys / "timestamp").read_bytes())
+    inside.chmod(0o600)
+    assert "inside" in p.error("repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={p.far}",
+                               "--signing-key", inside)["message"]
+    inside.unlink()
+    assert snapshot(directory) == before
+    # Upgrade: a new version, the client updates and installs it.
+    h2 = p.archive("hello", "2.0.0", dependency="libgreet@>=1.0.0")
+    p.publish(directory, digest, [h2])
+    p.cval(state, "update")
+    assert p.cval(state, "install", "hello@2")["changed"]
+    return directory, digest, state
+
+
+def thresholds(p):
+    """Holders who sign separately; the release stays pending and invisible."""
+    directory = p.base / "repo-threshold"
+    for name in ("ta", "tb", "tc"):
+        p.pub(name)
+    args = ["repo", "create", directory, "--name", "multi", "--role-key", f"root={p.pub('m-root')}",
+            "--role-key", f"timestamp={p.pub('m-timestamp')}", "--role-key", f"snapshot={p.pub('m-snapshot')}",
+            "--role-key", f"targets={p.pub('ta')}", "--role-key", f"targets={p.pub('tb')}", "--role-key",
+            f"targets={p.pub('tc')}", "--threshold", "targets=2"]
+    for r in ("root", "targets", "snapshot", "timestamp"):
+        args += ["--expires", f"{r}={p.far}"]
+    made = p.value(*args, "--signing-key", p.key("m-root"), "--signing-key", p.key("ta"), "--signing-key", p.key("tb"),
+                   "--signing-key", p.key("m-snapshot"), "--signing-key", p.key("m-timestamp"))
+    digest = made["root_sha256"]
+    state = p.client("threshold")
+    p.cval(state, "repo", "add", "multi", directory, "--root-sha256", digest)
+    archive = p.archive("tool")
+    result = p.spam("repo", "publish", directory, archive, "--root-sha256", digest, "--publisher-key", p.publisher,
+                    "--expires", f"targets={p.far}", "--signing-key", p.key("ta"), "--json", status=1)
+    report, error = json.loads(result.stdout), json.loads(result.stderr)["error"]
+    assert error["code"] == "incomplete" and "targets has 1 of 2 signatures" in error["message"], error
+    assert not report["committed"] and report["roles"][0]["thresholds"][0]["signatures"] == 1
+    assert (directory / "pending/targets.json").exists()
+    assert p.cval(state, "update")[0]["last_update"] == "ok" and p.cval(state, "search", "tool")["results"] == []
+    assert p.error("repo", "publish", directory, p.archive("other"), "--root-sha256", digest, "--publisher-key", p.publisher,
+                   "--expires", f"targets={p.far}", "--signing-key", p.key("ta"))["code"] == "pending"
+    human = p.spam("repo", "sign", directory, "--root-sha256", digest, status=1).stdout.decode()
+    assert "NEEDS SIGNATURES" in human and "1 of 2" in human and "still to be created" in human, human
+    second = p.spam("repo", "sign", directory, "--root-sha256", digest, "--signing-key", p.key("tc"), "--json", status=1)
+    assert json.loads(second.stdout)["roles"][0]["complete"], second
+    done = p.value("repo", "sign", directory, "--root-sha256", digest, "--expires", f"snapshot={p.far}", "--expires",
+                   f"timestamp={p.far}", "--signing-key", p.key("m-snapshot"), "--signing-key", p.key("m-timestamp"))
+    assert done["committed"] and not (directory / "pending").exists(), done
+    p.cval(state, "update")
+    assert [r["name"] for r in p.cval(state, "search", "tool")["results"]] == ["tool"]
+
+
+def criterion9(p):
+    """Every case of acceptance criterion 9 with repositories made by the commands."""
+    directory = p.base / "repo-c9"
+    digest = p.create(directory, name="c9", prefix="c9-")
+    ok = p.archive("okpkg")
+    p.publish(directory, digest, [ok], prefix="c9-")
+    state = p.client("c9")
+    p.cval(state, "repo", "add", "c9", directory, "--root-sha256", digest)
+    fork = p.base / "repo-c9-fork"
+    shutil.copytree(directory, fork)
+    # Tampered package: the archive's bytes changed after publishing.
+    victim = p.archive("victim")
+    p.publish(directory, digest, [victim], prefix="c9-")
+    p.cval(state, "update")
+    stored = directory / f"packages/{hashlib.sha256(victim.read_bytes()).hexdigest()}.slpkg"
+    original = stored.read_bytes()
+    flip(stored)
+    assert p.cerr(state, "install", "victim")["code"] == "untrusted"
+    stored.write_bytes(original)
+    # Tampered metadata: a client refuses it, and so does every publisher command.
+    targets = sorted((directory / "metadata/targets").iterdir(), key=lambda f: int(f.stem))[-1]
+    keep = targets.read_bytes()
+    flip(targets, b"victim")
+    fresh = p.client("c9-fresh")
+    assert p.cerr(fresh, "repo", "add", "c9", directory, "--root-sha256", digest)["code"] == "repository"
+    assert p.error("repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={p.far}",
+                   "--signing-key", p.key("c9-timestamp"))["code"] == "repository"
+    targets.write_bytes(keep)
+    # Expired metadata: a timestamp signed to expire in 3 s, refused once expired,
+    # repaired by re-signing.
+    soon = date(int(time.time()) + 3)
+    p.value("repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={soon}",
+            "--signing-key", p.key("c9-timestamp"))
+    p.cval(state, "update")
+    time.sleep(4)
+    failed = p.cerr(state, "update")
+    assert failed["code"] == "repository" and "expired" in failed["message"], failed
+    assert p.cerr(state, "install", "okpkg")["code"] == "unavailable"
+    p.value("repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={p.far}",
+            "--signing-key", p.key("c9-timestamp"))
+    p.cval(state, "update")
+    # An older release (rollback): yesterday's repository.json put back.
+    old = (fork / "repository.json").read_bytes()
+    current = (directory / "repository.json").read_bytes()
+    (directory / "repository.json").write_bytes(old)
+    failed = p.cerr(state, "update")
+    assert failed["code"] == "repository" and "rollback" in failed["message"], failed
+    (directory / "repository.json").write_bytes(current)
+    p.cval(state, "update")
+    # An unknown key: another repository of the same name made with other keys.
+    stranger = p.base / "repo-c9-stranger"
+    p.create(stranger, name="c9", prefix="x9-")
+    (directory / "repository.json").write_bytes((stranger / "repository.json").read_bytes())
+    failed = p.cerr(state, "update")
+    assert failed["code"] == "repository" and "signature" in failed["message"], failed
+    (directory / "repository.json").write_bytes(current)
+    p.cval(state, "update")
+    # Key rotation and revocation of the targets key: root 2, old clients follow,
+    # and targets signed by the removed key (made in the fork, which still trusts
+    # it) are refused once copied in.
+    rotated = p.value("repo", "rotate-key", directory, "--root-sha256", digest, "--role", "targets", "--old",
+                      p.pub("c9-targets"), "--new", p.pub("c9-targets2"), *sum((["--expires", f"{r}={p.far}"] for r in
+                      ("root", "targets", "snapshot", "timestamp")), []), "--signing-key", p.key("c9-root"),
+                      "--signing-key", p.key("c9-targets"), "--signing-key", p.key("c9-targets2"),
+                      "--signing-key", p.key("c9-snapshot"), "--signing-key", p.key("c9-timestamp"))
+    assert rotated["committed"] and rotated["root_version"] == 2, rotated
+    assert p.cval(state, "update")[0]["last_update"] == "ok"
+    assert p.cval(state, "repo", "list")[0]["versions"]["root"] == 2
+    assert p.error("repo", "publish", directory, p.archive("late"), "--root-sha256", digest, "--publisher-key", p.publisher,
+                   "--expires", f"targets={p.far}", "--signing-key", p.key("c9-targets"))["code"] == "usage"
+    evil = p.archive("evil")
+    fork_digest = hashlib.sha256((fork / "metadata/root/1.json").read_bytes()).hexdigest()
+    assert fork_digest == digest
+    # The fork has none of the newer files; advance it past the real versions first.
+    for _ in range(4):
+        p.value("repo", "sign", fork, "--root-sha256", digest, "--expires", f"timestamp={p.far}",
+                "--expires", f"snapshot={p.far}", "--expires", f"targets={p.far}", "--signing-key", p.key("c9-targets"),
+                "--signing-key", p.key("c9-snapshot"), "--signing-key", p.key("c9-timestamp"))
+    p.publish(fork, digest, [evil], prefix="c9-")
+    before_files = {f for f in directory.rglob("*") if f.is_file()}
+    entry_point = (directory / "repository.json").read_bytes()
+    for sub in ("metadata/targets", "metadata/snapshot", "packages"):
+        for f in (fork / sub).iterdir():
+            if not (directory / sub / f.name).exists():
+                shutil.copy(f, directory / sub / f.name)
+    # A client of its own: it keeps the floors of the attacker's timestamp and
+    # snapshot files (signed by keys that are still valid), as TUF requires.
+    victim_client = p.client("c9-revoked")
+    p.cval(victim_client, "repo", "add", "c9", directory, "--root-sha256", digest)
+    (directory / "repository.json").write_bytes((fork / "repository.json").read_bytes())
+    failed = p.cerr(victim_client, "update")
+    assert failed["code"] == "repository" and "targets metadata lacks" in failed["message"], failed
+    assert p.cerr(victim_client, "install", "evil")["code"] in ("unavailable", "not-found")
+    for f in {f for f in directory.rglob("*") if f.is_file()} - before_files:
+        f.unlink()
+    (directory / "repository.json").write_bytes(entry_point)
+    assert p.cval(state, "update")[0]["last_update"] == "ok"
+    # Root rotation: root 3 needs the old and the new root key; signed by the new
+    # key alone it stays pending, and that file put in place is refused by clients.
+    half = p.spam("repo", "rotate-key", directory, "--root-sha256", digest, "--role", "root", "--old",
+                  p.pub("c9-root"), "--new", p.pub("c9-root2"), "--expires", f"root={p.far}", "--signing-key",
+                  p.key("c9-root2"), "--json", status=1)
+    assert json.loads(half.stderr)["error"]["code"] == "incomplete"
+    shutil.copy(directory / "pending/root.json", directory / "metadata/root/3.json")
+    failed = p.cerr(state, "update")
+    assert failed["code"] == "repository" and "root" in failed["message"], failed
+    (directory / "metadata/root/3.json").unlink()
+    done = p.value("repo", "sign", directory, "--root-sha256", digest, "--signing-key", p.key("c9-root"))
+    assert done["committed"] and done["root_version"] == 3
+    assert p.cval(state, "update")[0]["last_update"] == "ok" and p.cval(state, "repo", "list")[0]["versions"]["root"] == 3
+    # A client added with the first fingerprint follows the whole chain.
+    late = p.client("c9-late")
+    assert p.cval(late, "repo", "add", "c9", directory, "--root-sha256", digest)["repository"]["versions"]["root"] == 3
+    assert p.cval(late, "install", "okpkg")["changed"]
+
+
+def matrices(p, directory, digest):
+    """Error and self-SIGKILL at every checkpoint of each publisher command."""
+    c = p.c
+    lines = []
+    work = p.base / "matrix-repo"
+    client = p.base / "matrix-client"
+    base_client = p.client("matrix-base")
+    p.cval(base_client, "repo", "add", "main", directory, "--root-sha256", digest)
+    baseline = p.base / "matrix-baseline"
+    if baseline.exists():
+        shutil.rmtree(baseline)
+    shutil.copytree(directory, baseline)
+    shutil.copytree(base_client, p.base / "matrix-client-baseline")
+    new_pkg = p.archive("matrixpkg")
+    far = p.far
+
+    def reset():
+        for path in (work, client):
+            if path.exists():
+                shutil.rmtree(path)
+        shutil.copytree(baseline, work)
+        shutil.copytree(p.base / "matrix-client-baseline", client)
+        # The client's list names the baseline directory; point it at the copy.
+        listing = client / "repositories/list.json"
+        data = json.loads(listing.read_text())
+        data["repositories"][0]["url"] = str(work)
+        listing.write_text(json.dumps(data, separators=(",", ":")))
+        listing.chmod(0o600 if not c["ROOT"] else 0o644)
+
+    def k(name):
+        return ["--signing-key", p.key(name)]
+
+    every = sum((["--expires", f"{r}={far}"] for r in ("targets", "snapshot", "timestamp")), [])
+    cases = [
+        ("publish", ["repo", "publish", work, new_pkg, "--root-sha256", digest, "--publisher-key", p.publisher, *every,
+                     *k("targets"), *k("snapshot"), *k("timestamp")], 7,
+         lambda names: "matrixpkg 1.0.0" in names),
+        ("sign", ["repo", "sign", work, "--root-sha256", digest, *every, *k("targets"), *k("snapshot"), *k("timestamp")], 6,
+         lambda names: True),
+        ("rotate-key", ["repo", "rotate-key", work, "--root-sha256", digest, "--role", "snapshot", "--old", p.pub("snapshot"),
+                        "--new", p.pub("snapshot2"), "--expires", f"root={far}", "--expires", f"snapshot={far}", "--expires",
+                        f"timestamp={far}", *k("root"), *k("snapshot"), *k("snapshot2"), *k("timestamp")], 6,
+         lambda names: True),
+    ]
+    for label, args, expected, new_seen in cases:
+        reset()
+        calibration = p.spam(*args, executable=c["fault"])
+        steps = [l for l in calibration.stderr.decode().splitlines() if l.startswith("fault-step:")]
+        assert len(steps) == expected, (label, steps)
+        assert steps[-1].endswith(" pending-removed") and any(s.endswith(" pending-written") for s in steps), steps
+        for number in range(1, len(steps) + 1):
+            for killed in (False, True):
+                reset()
+                env = dict(c["env"], SPAM_TEST_STEP=str(number), SPAM_TEST_KILL="1" if killed else "0")
+                p.spam(*args, executable=c["fault"], status=-9 if killed else 1, environment=env)
+                # The client sees the complete old or the complete new release.
+                assert p.cval(client, "repo", "update")[0]["last_update"] == "ok", (label, number, killed)
+                # Finishing: repo sign commits a pending release or has nothing to do.
+                finish = p.spam("repo", "sign", work, "--root-sha256", digest, "--json", status=None)
+                if finish.returncode != 0:
+                    assert json.loads(finish.stderr)["error"]["code"] == "usage", (label, number, killed, finish.stderr)
+                assert not (work / "pending").exists(), (label, number, killed)
+                assert p.cval(client, "repo", "update")[0]["last_update"] == "ok", (label, number, killed)
+                leftovers = [f.name for f in work.iterdir() if f.name.startswith((".tmp-", ".old-"))]
+                if label == "publish" and not new_seen(p.names(client)):
+                    # Interrupted before the commit point: publishing again works.
+                    p.spam(*args)
+                    p.cval(client, "repo", "update")
+                if label == "publish":
+                    assert new_seen(p.names(client)), (label, number, killed)
+                # The next command removes any leftover and works.
+                p.value("repo", "sign", work, "--root-sha256", digest, "--expires", f"timestamp={far}", *k("timestamp"))
+                assert not [f.name for f in work.iterdir() if f.name.startswith((".tmp-", ".old-"))]
+                del leftovers
+        lines.append(f"{label}: {len(steps)} checkpoints, error and SIGKILL at each")
+    # create: before the commit nothing can be added; afterwards everything.
+    target = p.base / "matrix-create"
+
+    def create_args():
+        args = ["repo", "create", target, "--name", "made"]
+        for r in ("root", "timestamp", "snapshot", "targets"):
+            args += ["--role-key", f"{r}={p.pub('mc-' + r)}"]
+        for r in ("root", "targets", "snapshot", "timestamp"):
+            args += ["--expires", f"{r}={far}"]
+        for r in ("root", "timestamp", "snapshot", "targets"):
+            args += k("mc-" + r)
+        return args
+    if target.exists():
+        shutil.rmtree(target)
+    calibration = p.spam(*create_args(), executable=c["fault"])
+    steps = [l for l in calibration.stderr.decode().splitlines() if l.startswith("fault-step:")]
+    assert len(steps) == 7, steps
+    for number in range(1, len(steps) + 1):
+        for killed in (False, True):
+            shutil.rmtree(target)
+            env = dict(c["env"], SPAM_TEST_STEP=str(number), SPAM_TEST_KILL="1" if killed else "0")
+            p.spam(*create_args(), executable=c["fault"], status=-9 if killed else 1, environment=env)
+            fresh = p.client("matrix-create")
+            pending, root1 = target / "pending/root.json", target / "metadata/root/1.json"
+            # The fingerprint of an interrupted create is that of the root file it
+            # signed: pending/root.json until the commit, metadata/root/1.json after.
+            made = hashlib.sha256((pending if pending.exists() else root1).read_bytes()).hexdigest()
+            added = p.cli(fresh, "repo", "add", "made", target, "--root-sha256", made, status=None)
+            if added.returncode != 0:
+                assert not root1.exists() and json.loads(added.stderr)["error"]["code"] == "repository", (number, killed)
+            finish = p.spam("repo", "sign", target, "--root-sha256", made, "--json", status=None)
+            assert finish.returncode == 0 or json.loads(finish.stderr)["error"]["code"] == "usage", finish.stderr
+            assert not (target / "pending").exists(), (number, killed)
+            fresh = p.client("matrix-create")
+            p.cval(fresh, "repo", "add", "made", target, "--root-sha256", made)
+    lines.append(f"create: {len(steps)} checkpoints, error and SIGKILL at each")
+    return lines
+
+
+def concurrency(p, directory, digest):
+    """Two publisher commands on one directory: the second is busy; a client
+    reads the old release meanwhile."""
+    helpers = run_path(str(p.c["root"] / "scripts/tests/spam-profiles-test.py"))
+    held, release = helpers["held"], helpers["release"]
+    state = p.client("concurrent")
+    p.cval(state, "repo", "add", "main", directory, "--root-sha256", digest)
+    args = ["repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={p.far}", "--signing-key",
+            p.key("timestamp"), "--json"]
+    c = dict(p.c, scratch=p.base)
+    for label in ("pending-written", "timestamp-written"):
+        proc = held(c, args, label)
+        try:
+            assert p.error(*args[:-1])["code"] == "busy"
+            assert p.cval(state, "update")[0]["last_update"] == "ok"
+        finally:
+            status, _, err = release(proc)
+        assert status == 0, err
+    assert p.cval(state, "update")[0]["last_update"] == "ok"
+
+
+def secrets(p):
+    """No private key byte in any output of the suite."""
+    for f in p.keys.iterdir():
+        data = f.read_bytes()
+        if f.suffix == ".pub" or not data.startswith(b"slopinux-ed25519-private-key-v1\n"):
+            continue
+        hexed = data[32:96]
+        raw = bytes.fromhex(hexed.decode())
+        for out in outputs:
+            assert hexed not in out and raw not in out, f"private key {f.name} appears in output"
+    return len(outputs)
+
+
+def test(c):
+    p = Pub(c)
+    keys(p)
+    directory, digest, _ = basics(p)
+    thresholds(p)
+    criterion9(p)
+    concurrency(p, directory, digest)
+    lines = matrices(p, directory, digest)
+    n = secrets(p)
+    c["matrix"].extend(lines)
+    c["matrix"].append(f"publishing: {counted[0]} publisher commands, no private key in {n} outputs")

@@ -403,6 +403,7 @@ try:
     runpy.run_path(str(root / "scripts/tests/spam-versions-test.py"))["test"](globals())
     runpy.run_path(str(root / "scripts/tests/spam-profiles-test.py"))["test"](globals())
     runpy.run_path(str(root / "scripts/tests/spam-repo-test.py"))["test"](globals())
+    runpy.run_path(str(root / "scripts/tests/spam-publish-test.py"))["test"](globals())
     alias_suite = runpy.run_path(str(root / "scripts/tests/spam-alias-test.py"))["test"]
     alias_suite(globals())
     alias_suite(globals(), "work")  # the same trees in a named profile (D-093)
