@@ -1143,6 +1143,11 @@ never end up in a runtime image, and the ELF audit enforces that.
     made and served by the host before the boot, outside the deadline): the Mac under
     TCG in the dev container, 11 s (2026-12-07) → 4 x 11 = 44 → 60, the minimum. No
     x86_64 TCG run yet; a slower one raises it by the rule.
+  - 60 s `run-test-spam-https` (Stage 8 #13 part 6, D-120, one boot; the certificates
+    and the repository are made and served by the host before the boot, outside the
+    deadline; release 2 is published during the boot when the guest asks): the Mac
+    under TCG in the dev container, 11 s and 12 s (2026-12-07) → 4 x 12 = 48 → 60, the
+    minimum. No x86_64 TCG run yet; a slower one raises it by the rule.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -1939,6 +1944,91 @@ never end up in a runtime image, and the ELF audit enforces that.
   so every resumed add failed as "damaged"; fixed in the merge), and that a stale
   cached archive is left by a dry run and deleted and fetched again over HTTP by an
   install (a 503 then fails it with nothing installed).
+
+- Stage 8 #13 part 6 (D-120): `https://` repositories in the commands. What
+  terminates TLS on the server side is Python's `ssl` module (OpenSSL) on the test
+  host, in front of `tests/spam/httpfixture.py`'s `RepoServer` (`tls=` an
+  `ssl.SSLContext`, replaceable while it runs; `accepted`, `handshakes`, `refused` and
+  `plaintext` count connections); the client side is always sloptls inside the real
+  `spam`. Test certificates are made with the `openssl` command at test time.
+  - `spam-unit` (`tests/spam/https-repo-cases.rs`): `https://` URL and mirror rules
+    (mixed schemes refused), the list's `ca` field (exact shape, only on `https://`
+    entries, unique files, formats 2 and 3 of D-118 still read), every `net-tls-*`
+    code reads back with its own words, how each library TLS error is classified
+    (an expired CA of the CA file apart from an expired server certificate; a refused
+    certificate is a mirror failure), full archive URLs refused in every repository,
+    `HttpRepository`/`RepoTransport::open` require CA certificates exactly for
+    `https://`, and the CA file's error text with its line.
+  - `spam-fuzz`'s repository-list family generates entries with `ca` values (valid,
+    missing, on `http://` or local entries, shared, hostile names and digests) and
+    hand-written format 3 files with hostile `ca` values; every accepted list must keep
+    the CA invariants.
+  - `make spam-https-repo-run` (`scripts/tests/spam-https-repo-test.py`, part of `make
+    check`): the real `spam` against TLS servers on 127.0.0.1; its sections are listed in
+    the file's docstring. Each rule of the owners' answers has a named check: no
+    connection at all without `--ca` (`accepted == 0`), each certificate failure class
+    (another CA, expired, not yet valid, wrong name) on the first server moving to the
+    mirror with one connection per file to the refused server and a warning naming it,
+    all servers refused listing each one's error, mixed schemes at `repo add` and `repo
+    set-mirrors`, https → http refused on one hop and on a multi-hop chain (the plain
+    server never contacted), a stale first server moving the update on, the first
+    server's root 404 final, no archive download after a failed one, a stale cached
+    archive fetched again, remove and add resuming the trusted state with the new CA
+    copy, the stored copy surviving the deleted original, damaged copies (changed,
+    another CA, missing, mode, symbolic link: damaged, no connection, remove + add
+    repairs, the state is kept), a CA file with a skipped certificate (warning at add,
+    silent later) and with no usable one (refused), two `https://` repositories with
+    different CAs in one install. Error and SIGKILL at every checkpoint of `repo add`
+    (7, with `repo-ca-written`) and `repo remove` (6, with `repo-ca-removed`) of an
+    `https://` repository: the old or the new list, at most one CA copy no list names,
+    none after `spam check`. Acceptance criterion 9 runs from a local directory, over
+    `http://` and over `https://` with every command's exit status, error code and
+    stored result fields recorded; the three records must be equal (40 commands). No
+    TLS port ever receives plain HTTP. `SPAM_HTTPS_REPO_SECTIONS=a,b` runs only those
+    sections (mutation runs). On the Mac it runs in the test VM (it runs installed
+    programs): 520 commands as uid 1000 (2026-12-07).
+  - `make run-test-spam-https` (part of `run-tests`; criterion 11): see
+    `tests/spam/spam-https-selftest.rs`. The test host makes a private CA, a server
+    certificate for `DNS:repo.test` and `IP:10.0.2.2`, one from another CA, one for
+    another name and an expired one (all but the expired one valid from a day before
+    now, so the guest's RTC clock is after their start), publishes a repository with
+    the real publisher commands and serves it over TLS 1.3 on four ports of 127.0.0.1.
+    The guest gets the CA certificate over a plain control port (nothing generated is
+    in the image, so `repro-check` compares an image without it), names 10.0.2.2
+    `repo.test` in its own `/etc/hosts`, and as uid 1000 adds the repository by that
+    DNS name with `--ca`, updates, installs a program with a dependency, runs it,
+    upgrades through a second release published on request, and checks the refusals
+    (another CA, wrong name, expired, tampered archive) by their messages with its
+    state unchanged; offline commands; then root adds it in the system scope by the IP
+    literal. 41 checks, 12 s under TCG on the Mac. A wrong guest clock is not booted
+    (the host suite covers a server certificate not yet valid, which is what a clock
+    behind the certificates gives: `net-tls-not-yet-valid`, "check the system clock").
+  - Cost of a large CA file (2026-12-07, container, Rosetta): a file of 1,024
+    certificates (1,153,151 bytes, RSA-2048) against one certificate: `repo add`
+    0.30 s vs 0.27 s, `repo update` 0.15 s vs 0.11 s, `repo list` 0.02 s vs 0.01 s;
+    peak RSS about 14 MiB either way.
+  - Mutants (D-120, in a scratch copy, each a single change, each killed by the named
+    check): 17 of 17 killed (2026-12-07; the host sections ran in the container with installed programs' runs stubbed, as for iteration; the full suite runs in the test VM).
+
+    | # | Mutant | Killed by |
+    |---|---|---|
+    | M1 | `--ca` not required for `https://` at the command line | host `refusals` (`--ca` missing: usage error, no connection) |
+    | M2 | the first `https://` repository's CA used for every download run | host `two_cas` |
+    | M3 | an `https://` URL stored as `http://` | `spam-unit` (`https repo:` URL forms) |
+    | M4 | the CA copy's SHA-256 not compared with the list | host `damaged_ca` (changed copy) |
+    | M5 | `--ca` accepted and ignored for `http://` | host `refusals` (`--ca with http://`) |
+    | M6 | the CA file read without the `--key` path rules | host `refusals` (unsafe paths) |
+    | M7 | an unreadable CA copy treated as "no CA" | host `damaged_ca` (missing copy) |
+    | M8 | an `http://` mirror of an `https://` repository accepted | `spam-unit` (`https mirrors:`) |
+    | M9 | the CA copy left behind by `repo remove` | host `lifecycle` |
+    | M10 | a refused certificate final again (no next mirror) | host `mirror_moves` |
+    | M11 | no warning for a refused server when another served | host `mirror_moves` |
+    | M12 | skipped CA certificates not reported at `repo add` | host `skipped_certificates` |
+    | M13 | the CA copy written after the list commit | host `basics` |
+    | M14 | an unknown CA stored as another TLS failure | `spam-unit` (`tls class:`) |
+    | M15 | `repo remove` drops the trusted state when the CA copy is damaged | host `damaged_ca` (resumed after remove and add) |
+    | M16 | `spam check` keeps a CA copy no list names | host `damaged_ca` (stray copy) |
+    | M17 | a full archive URL followed in an `https://` repository | `spam-unit` (`archive source:`) |
 
 ## Continuous integration
 
