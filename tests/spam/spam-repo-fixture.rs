@@ -11,7 +11,8 @@
 //! ROOT `{"version":V,"issued":T,"expires":T,"signers":[i…],"roles":{"root":
 //! {"keys":[i…],"threshold":M},"timestamp":…,"snapshot":…,"targets":…}}` and
 //! RELEASE `{"timestamp":V,"snapshot":V,"targets":V,"issued":T,"expires":[T,T,T],
-//! "signers":[[i…],[i…],[i…]],"packages":[{"file":ABS,"url":PATH,"keys":[HEX…]}…],
+//! "signers":[[i…],[i…],[i…]],"packages":[{"file":ABS,"url":PATH,"keys":[HEX…],
+//! "listed":[HEX…]}…],
 //! "recipes":[NAME…],"roles":["timestamp","snapshot","targets"]}` (`roles`: the
 //! files to write; default all three).
 #![no_std]
@@ -189,7 +190,16 @@ fn write() -> Result<String, String> {
                 .map(|k| k.as_str().and_then(unhex::<32>).ok_or_else(|| "bad key".to_string()))
                 .collect::<Result<_, _>>()?;
             let bytes = fs::read_external(file, package::MAX_PACKAGE, false).map_err(|e| format!("read {}: {:?}", file, e))?;
-            packages.push(repository::describe(&bytes, url, &keys).map_err(|e| format!("describe {}: {:?}", file, e))?);
+            let mut entry = repository::describe(&bytes, url, &keys).map_err(|e| format!("describe {}: {:?}", file, e))?;
+            // `listed`: publisher keys the entry names instead (tests of an
+            // archive signed by a key the metadata does not name).
+            if let Some(listed) = p.get("listed").and_then(Json::as_array) {
+                entry.keys = listed
+                    .iter()
+                    .map(|k| k.as_str().and_then(unhex::<32>).ok_or_else(|| "bad listed key".to_string()))
+                    .collect::<Result<_, _>>()?;
+            }
+            packages.push(entry);
             if !url.starts_with("http://") && !url.starts_with("https://") && p.get("copy").and_then(Json::as_bool) != Some(false) {
                 put(&dir, url, &bytes)?;
             }
