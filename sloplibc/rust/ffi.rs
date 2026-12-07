@@ -138,6 +138,7 @@ pub const F_GETFD: c_int = 1;
 
 /// `sys/prctl.h` (D-112).
 pub const PR_SET_PDEATHSIG: c_int = 1;
+pub const PR_GET_DUMPABLE: c_int = 3;
 pub const PR_SET_DUMPABLE: c_int = 4;
 pub const PR_CAPBSET_DROP: c_int = 24;
 pub const PR_SET_SECUREBITS: c_int = 28;

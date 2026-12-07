@@ -231,6 +231,12 @@ fn user_namespaces_errno() -> Option<i32> {
 pub fn run(spec: &Spec) -> Result<Outcome, Error> {
     check(spec).map_err(Error::Invalid)?;
     let id = identity()?;
+    // A process that changed its IDs without exec is not dumpable: its /proc files
+    // belong to root and it could not map its IDs into the user namespace.
+    // SAFETY: prctl with integer arguments only.
+    if unsafe { ffi::prctl(ffi::PR_GET_DUMPABLE, 0, 0, 0, 0) } != 1 {
+        return Err(Error::Unverifiable("the calling process is not dumpable"));
+    }
     if statfs_type("/proc") != Some(PROC_SUPER_MAGIC) {
         return Err(Error::Unverifiable("/proc is not a proc filesystem"));
     }

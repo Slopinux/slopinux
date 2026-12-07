@@ -182,7 +182,8 @@ fn copy_bin(dest: &str) -> Result<(), String> {
 }
 
 /// Moves the root from the initramfs onto a tmpfs, as a booted system's root is a
-/// mount of its own (pivot_root(2) refuses to move the initramfs root).
+/// mount of its own (kernels before about 6.18 refuse pivot_root(2) from the
+/// initramfs root; the sandbox then stops at pivot-root, with no weaker fallback).
 fn switch_root() -> Result<(), String> {
     mkdir("/newroot", 0o755, 0)?;
     mount("tmpfs", "/newroot", "tmpfs", 0)?;
@@ -226,6 +227,8 @@ struct Plan<'a> {
     leak_fd: bool,
     /// Pass /dev/console (a terminal) as the output.
     tty_output: bool,
+    /// Leave the dropped-to-user child non-dumpable.
+    keep_undumpable: bool,
 }
 
 const ENV: [&str; 3] = ["PATH=/bin", "HOME=/build", "SPAM_TEST=1"];
@@ -255,6 +258,7 @@ fn plan<'a>(program: &'a str, args: &[&'a str]) -> Plan<'a> {
         limits: LIMITS,
         leak_fd: false,
         tty_output: false,
+        keep_undumpable: false,
     }
 }
 
@@ -286,6 +290,13 @@ fn run_as(uid: Option<u32>, p: &Plan) -> String {
     if pid == 0 {
         // SAFETY: closes the child's copy of the read end.
         unsafe { ffi::close(pipe[0]) };
+        // The console is root's: open it before dropping to the user.
+        let console = if p.tty_output {
+            // SAFETY: fixed terminated path.
+            unsafe { ffi::openat(ffi::AT_FDCWD, c"/dev/console".as_ptr(), ffi::O_WRONLY | ffi::O_CLOEXEC) }
+        } else {
+            -1
+        };
         if let Some(uid) = uid {
             // SAFETY: a disposable QEMU child drops to the test user.
             let dropped = unsafe { ffi::setgroups(0, core::ptr::null()) } == 0
@@ -297,8 +308,15 @@ fn run_as(uid: Option<u32>, p: &Plan) -> String {
                 // SAFETY: ends this child.
                 unsafe { ffi::_exit(125) };
             }
+            // A user's spam process is started with execve and is dumpable; this child
+            // changed its IDs in place, which made it non-dumpable. The sandbox refuses
+            // a non-dumpable caller (checked once below), so restore the normal state.
+            if !p.keep_undumpable {
+                // SAFETY: prctl with integer arguments only.
+                unsafe { ffi::prctl(ffi::PR_SET_DUMPABLE, 1, 0, 0, 0) };
+            }
         }
-        let text = format!("{:?}", run_here(p));
+        let text = format!("{:?}", run_here(p, console));
         // SAFETY: the text is readable for its length.
         unsafe { ffi::write(pipe[1], text.as_ptr().cast(), text.len()) };
         // SAFETY: ends this child.
@@ -324,11 +342,14 @@ fn run_as(uid: Option<u32>, p: &Plan) -> String {
     String::from_utf8(text).unwrap_or_default()
 }
 
-fn run_here(p: &Plan) -> Result<Outcome, Error> {
-    let log = cs(if p.tty_output { "/dev/console" } else { LOG });
-    let flags = if p.tty_output { ffi::O_WRONLY } else { ffi::O_WRONLY | ffi::O_CREAT | O_TRUNC };
-    // SAFETY: path terminated; mode for O_CREAT.
-    let output = unsafe { ffi::openat(ffi::AT_FDCWD, log.as_ptr(), flags | ffi::O_CLOEXEC, 0o600) };
+fn run_here(p: &Plan, console: i32) -> Result<Outcome, Error> {
+    let log = cs(LOG);
+    let output = if p.tty_output {
+        console
+    } else {
+        // SAFETY: path terminated; mode for O_CREAT.
+        unsafe { ffi::openat(ffi::AT_FDCWD, log.as_ptr(), ffi::O_WRONLY | ffi::O_CREAT | O_TRUNC | ffi::O_CLOEXEC, 0o600) }
+    };
     if p.leak_fd {
         let secret = cs("/home/guest/secret");
         // SAFETY: deliberately inheritable (no O_CLOEXEC): the sandbox must close it.
@@ -472,26 +493,27 @@ fn clean_build() -> Result<(), String> {
     Ok(())
 }
 
-/// Checks that need the initramfs root (before the switch): pivot_root is refused
-/// there, so setup must stop at that step and the script must not run.
+/// Before the system has /tmp: the stage directory is missing, so setup must stop at
+/// that step (no other location is tried) and the script must not run.
 fn before_switch(c: &mut Checks) -> Result<(), String> {
-    mount_system()?;
-    for d in ["/home", "/src", "/deps"] {
+    for d in ["/proc", "/home", "/src", "/deps"] {
         mkdir(d, 0o755, 0)?;
     }
+    mount("proc", "/proc", "proc", ffi::MS_NOSUID | ffi::MS_NODEV | ffi::MS_NOEXEC)?;
+    mount("devtmpfs", "/dev", "devtmpfs", ffi::MS_NOSUID | ffi::MS_NOEXEC)?;
     mkdir("/home/guest", 0o700, USER)?;
     mkdir("/home/guest/build", 0o755, USER)?;
     let p = sh("echo ran > /build/marker");
     let got = run_as(Some(USER), &p);
     c.check(
-        got == setup_error(Step::PivotRoot, ffi::EINVAL),
-        "injected failure: on an initramfs root setup stops at pivot-root (no weaker fallback)",
+        got == setup_error(Step::StageRoot, ENOENT),
+        "injected failure: without /tmp setup stops at stage-root (no other place is tried)",
     );
-    if got != setup_error(Step::PivotRoot, ffi::EINVAL) {
+    if got != setup_error(Step::StageRoot, ENOENT) {
         let _ = errln!("spam-sandbox-selftest: got {}", got);
     }
     c.check(!exists("/home/guest/build/marker"), "the script did not run after the failed step");
-    for m in ["/tmp", "/dev", "/proc"] {
+    for m in ["/dev", "/proc"] {
         umount(m);
     }
     Ok(())
@@ -588,15 +610,15 @@ fn checks(c: &mut Checks) -> Result<(), String> {
     expect(c, &plan("/deps/setgid-probe", &["ids"]), &exited(0), "a set-group-ID root binary gains nothing");
     refused(c, &["mount"], &[ffi::EPERM], "mount fails");
     refused(c, &["chroot"], &[ffi::EPERM], "chroot fails");
-    refused(c, &["setuid"], &[ffi::EPERM], "setuid(0) fails");
-    refused(c, &["setgid"], &[ffi::EPERM], "setgid(0) fails");
+    refused(c, &["setuid"], &[ffi::EPERM, ffi::EINVAL], "setuid(0) fails (uid 0 does not exist inside)");
+    refused(c, &["setgid"], &[ffi::EPERM, ffi::EINVAL], "setgid(0) fails (gid 0 does not exist inside)");
     refused(c, &["userns"], &[ENOSPC], "no nested user namespace can be created");
     refused(c, &["sethostname"], &[ffi::EPERM], "the host name cannot be changed");
 
     // Processes outside, and leftovers.
     let victim_text = format!("{}", victim);
     refused(c, &["kill", &victim_text, "9"], &[ESRCH], "a process outside is invisible to kill");
-    expect(c, &sh("/bin/kill -9 -1; exit 0"), &format!("{:?}", Ok::<Outcome, Error>(Outcome::Signaled(9))),
+    expect(c, &sh("/bin/sandbox-probe kill -1 9; exit 0"), &format!("{:?}", Ok::<Outcome, Error>(Outcome::Signaled(9))),
         "kill -1 inside reaches only the sandbox");
     c.check(alive(victim), "the user's process outside survived");
     expect(c, &sh("/bin/sandbox-probe daemon; /bin/sleep 1000 & exit 0"), &exited(0),
@@ -627,6 +649,10 @@ fn checks(c: &mut Checks) -> Result<(), String> {
     tty.tty_output = true;
     expect(c, &tty, &format!("{:?}", Err::<Outcome, Error>(Error::Invalid("the output must not be a terminal"))),
         "a terminal as output is refused");
+    let mut undumpable = sh(marker_script);
+    undumpable.keep_undumpable = true;
+    expect(c, &undumpable, &format!("{:?}", Err::<Outcome, Error>(Error::Unverifiable("the calling process is not dumpable"))),
+        "a non-dumpable caller is refused before any namespace is made");
     mount("tmpfs", "/deps/sub", "tmpfs", 0)?;
     expect(c, &sh(marker_script), &setup_error(Step::Bind, ffi::EINVAL),
         "injected failure: an input with a submount stops setup at bind");
