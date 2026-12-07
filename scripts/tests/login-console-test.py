@@ -243,6 +243,10 @@ def run(make):
         failed, _ = login(console, b"locked", b"secret")
         check("a locked account is refused", failed is True)
 
+        # An account past its shadow expiry date is refused with the right password.
+        failed, _ = login(console, b"expired", b"secret")
+        check("an expired account is refused", failed is True)
+
         # Successful login: uid/gid, passwd-backed names, environment and tty.
         failed, _ = login(console, b"alice", b"secret", "successful login")
         check("the correct password starts the user's shell", failed is None)
@@ -328,8 +332,8 @@ def run(make):
             return 1
         # The shipped iteration count: the fixtures and the hash passwd just wrote.
         hashes = shadow_hashes(console) or {}
-        check("root can read /etc/shadow with root, alice and locked hashes",
-              set(hashes) == {b"root", b"alice", b"locked"})
+        check("root can read /etc/shadow with root, alice, locked and expired hashes",
+              set(hashes) == {b"root", b"alice", b"locked", b"expired"})
         check("every stored hash uses 600,000 PBKDF2 iterations",
               bool(hashes) and all(h.lstrip(b"!").startswith(SHIPPED_HASH_PREFIX)
                                    for h in hashes.values()))
@@ -345,6 +349,8 @@ def run(make):
               console.wait_for(b"authentication failure for 'alice'", 10))
         check("the journal records the locked account",
               console.wait_for(b"account is locked for 'locked'", 10))
+        check("the journal records the expired account",
+              console.wait_for(b"account expired for 'expired'", 10))
         check("the shell survives sloplog", console.wait_for(SHELL_PROMPT))
 
         console.type(b"slopctl poweroff\n")

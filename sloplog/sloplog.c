@@ -166,6 +166,35 @@ static void print_prefix(unsigned long long timestamp, int pid, unsigned int uid
                      strcmp(stream, "err") == 0 ? "!" : "");
 }
 
+/*
+ * Print a record's message without letting it control the reader's terminal or pose
+ * as another record. Messages come from any local user through /dev/log. Bytes
+ * outside printable ASCII (escape sequences, other C0/C1 controls, DEL and raw
+ * non-ASCII) are shown as \xHH, and a backslash as \\ so the escapes are unambiguous.
+ * A newline inside the message starts an indented continuation line: every record
+ * starts at column 0 with its timestamp, so a message cannot forge a separate record.
+ */
+static void print_payload(const unsigned char *payload, size_t length)
+{
+    size_t i;
+
+    if (length > 0 && payload[length - 1] == '\n')
+        length--;
+    for (i = 0; i < length; i++) {
+        unsigned char c = payload[i];
+
+        if (c == '\n')
+            (void)fputs("\n    ", stdout);
+        else if (c == '\\')
+            (void)fputs("\\\\", stdout);
+        else if (c == '\t' || (c >= 0x20 && c < 0x7f))
+            (void)putchar(c);
+        else
+            (void)printf("\\x%02x", (unsigned int)c);
+    }
+    (void)putchar('\n');
+}
+
 static void print_stats(const struct stats *old, const struct stats *stats)
 {
     if (stats->disk_drops < old->disk_drops ||
@@ -325,10 +354,7 @@ static int query_once(const struct options *options, unsigned long long after,
         }
         print_prefix(timestamp, (int)process, user, group, source, service, ident,
                      stream);
-        if (payload_len > 0)
-            (void)fwrite(payload, 1, payload_len, stdout);
-        if (payload_len == 0 || payload[payload_len - 1] != '\n')
-            (void)putchar('\n');
+        print_payload((const unsigned char *)payload, payload_len);
         *next_seq = seq_number;
     }
 }

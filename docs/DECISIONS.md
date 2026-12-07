@@ -4064,3 +4064,39 @@ one and mark the old one `Superseded by D-NNN`.
   Tiny 1/11/12-column terminals are tested too. `make -j4 check` PASS, including
   171 tests in each shell build, analysis, audits, fuzzing and reproducibility.
   Final QEMU and CI evidence is recorded in STATUS.md.
+
+## D-102 — Apply and review the owner-supplied Stage 7 security patch
+
+- **Date:** 2026-12-07
+- **Scope:** the owner requested application and review of
+  `slopinux-stage7-security.patch`. This is a bounded hardening change, not the
+  start or acceptance of the entire deferred Stage 7 milestone.
+- **Choice:** login checks the account expiry day and the configured password
+  inactivity deadline after password verification. A clock error refuses login.
+  The existing parser bounds each shadow day field at 2147483647, so the sum of
+  three fields fits the supported x86_64 `long`. This does not implement a forced
+  password-change conversation or a complete password-aging policy.
+- **Choice:** sloplog renders message controls and non-ASCII bytes as `\xHH`,
+  doubles literal backslashes and indents embedded newlines. Tabs remain literal.
+  The journal retains the original bytes. Human-readable output therefore changes
+  for Unicode, backslashes and multiline messages; the stored/query-protocol
+  payload does not change.
+- **Choice:** interactive service children explicitly call the original Slopinux
+  `vhangup` syscall wrapper before reopening the console, while ignoring SIGHUP
+  for that operation, then restore its disposition before exec. Any reported
+  setup failure ends the child before a user shell starts.
+- **Review qualification:** a guest-only probe forks an unprivileged descendant
+  which ignores SIGHUP, calls setsid and retains its console descriptors across
+  logout. On this host's kernel, both the original and patched supervisor revoke
+  them: write returns EIO and read returns EOF. Thus this review does not reproduce
+  the pre-patch console leak asserted in the patch comment, and cannot attribute
+  its prevention in that scenario to the new vhangup call. The console change is
+  retained as explicit hardening, with no demonstrated regression in the tested
+  path. A different reproducer is needed to substantiate that vulnerability claim.
+- **Evidence:** the isolated before/after images do reproduce expired-account
+  admission and raw terminal controls/unindented forged journal lines before the
+  patch, and their refusal/escaping afterwards (`build/stage7-review.log`, images
+  and serial captures under `build/stage7-review/`). The new permanent journal
+  regression fails two assertions with the original client and passes all 59
+  checks with the patched client, with both ordinary and UBSan daemons. Full
+  host/QEMU results are recorded in STATUS.md. No dependency was added.

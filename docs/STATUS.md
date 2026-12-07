@@ -2,6 +2,30 @@
 
 Last updated: 2026-12-07. Only verified facts go here (see AGENTS.md §5).
 
+**Owner-supplied Stage 7 security patch (2026-12-07, D-102):** applied and
+reviewed the supplied patch: account-expiry/password-inactivity checks after
+password verification, explicit interactive-console vhangup/reopen, and escaped
+and indented journal message rendering. An expired test account is refused with
+its correct password in both normal and UBSan console suites (48 checks each).
+The original client fails two new journal rendering assertions; the patched client
+passes all 59 checks with each daemon build. Stored hostile payloads remain intact.
+No blocking implementation defect was found in the reviewed paths. The original
+console-leak claim remains unconfirmed: a guest-only descendant ignoring SIGHUP,
+calling setsid and retaining tty fds across logout gets write EIO/read EOF with
+both supervisors. This test supports compatibility, not a newly fixed console
+exploit. D-102 records that qualification and the incomplete password-aging scope.
+`make -j4 check` PASS (exit 0), including audits, static analysis and clean-build
+reproducibility; the additional journal regressions then PASS in both builds.
+`make run-tests` PASS (exit 0), all 22 suites under KVM, kernel 7.3.7-zen1-1-zen,
+including the ext4/recovery/crash suites, network suites and SPAM. Initial sandbox
+attempts were blocked by scratch-file ownership and test sockets; successful full
+runs used elevated permission as the ordinary user, with outputs under `build/`.
+Logs: `build/stage7-patch-check-unrestricted.log`,
+`build/stage7-patch-qemu-unrestricted.log`, `build/stage7-log-before.log`,
+`build/stage7-log-after.log`, `build/stage7-review.log`. The isolated original and
+patched guest images, probe sources and serial captures remain under `build/`.
+The pre-existing penetration-test claim and untracked files were preserved.
+
 **Slopsh prompt configuration (owner request, D-101):** `~/.slopsh.conf` now
 configures the left and right prompt (`{user}`, `{cwd}`, `{mark}`, `{status}`,
 `{duration}`, style tokens), with `prompt_status`, `prompt_duration_min_ms` and

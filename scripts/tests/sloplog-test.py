@@ -448,6 +448,25 @@ def main():
               counters is not None and counters["spoofed"] >= 1,
               str(counters))
 
+        # Hostile messages stay intact on disk, but cannot control the terminal or
+        # impersonate a new record in the human-readable client output.
+        hostile = "CONTROL:\x1b[31mred\x1b[0m\r\b\x7f\\x1b\té\nFORGED\n"
+        devlog_send("escapecheck", hostile)
+        wait_until(lambda: has_payload(hostile.encode(), "ident=escapecheck"))
+        entries, _ = raw_query("ident=escapecheck")
+        check("escaping preserves the original journal payload",
+              len(entries) == 1 and entries[0].payload == hostile.encode())
+        result = query("-i", "escapecheck")
+        escaped = (b"CONTROL:\\x1b[31mred\\x1b[0m\\x0d\\x08\\x7f"
+                   b"\\\\x1b\t\\xc3\\xa9\n    FORGED\n")
+        check("sloplog escapes controls, non-ASCII and literal backslashes",
+              result.returncode == 0 and escaped in result.stdout and
+              b"\x1b" not in result.stdout and b"\r" not in result.stdout)
+        check("embedded newlines cannot start an unindented forged record",
+              b"\n    FORGED\n" in result.stdout and
+              b"\nFORGED" not in result.stdout and
+              not result.stdout.endswith(b"\n\n"))
+
         # Oversized datagrams are rejected and counted.
         devlog_send("big", "x" * 5000)
         wait_until(lambda: counter("oversized") >= 1)

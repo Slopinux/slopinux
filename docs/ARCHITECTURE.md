@@ -274,6 +274,12 @@ Common conventions every component follows. Expanded as components appear.
   sends it). `slopctl` is the client.
 - **Packages:** defined in Stage 8.
 
+The D-102 hardening adds account-expiry and password-inactivity checks after
+password verification; forced password changes are not implemented. Interactive
+service startup explicitly hangs up and reopens its console. The journal client
+escapes control/non-ASCII message bytes and literal backslashes and indents
+embedded newlines without changing stored payloads.
+
 ## 7. Filesystem layout (target)
 
 ```
