@@ -50,7 +50,7 @@ fi
     echo "test: spam-fuzz (Stage 8 #3/#4, criterion 3)"
     echo "when: $stamp"
     echo "seed: $SEED"
-    echo "inputs per parser: $COUNT (json, toml, version, constraint, gzip/DEFLATE, package, database, arguments, dependency metadata/resolver, NAME@SPEC, alias selection, multi-version resolver, profile names, link plans, link records, alias trees, repository root/timestamp/snapshot/targets metadata, repository trusted state, multi-update repository workflow oracle, repository selection oracle; plus single-bit mutation of every repository metadata byte, also with re-signed listings)"
+    echo "inputs per parser: $COUNT (json, toml, version, constraint, gzip/DEFLATE, package, database, arguments, dependency metadata/resolver, NAME@SPEC, alias selection, multi-version resolver, profile names, link plans, link records, alias trees, repository root/timestamp/snapshot/targets metadata, repository trusted state, multi-update repository workflow oracle, repository selection oracle, repository lists, repository result codes, repository command lines; plus single-bit mutation of every repository metadata byte, also with re-signed listings)"
     echo "time limit: $LIMIT s"
     echo "exit status: $status"
     echo "result: $result"

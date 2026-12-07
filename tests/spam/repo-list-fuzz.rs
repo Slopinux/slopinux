@@ -1,0 +1,254 @@
+//! Stage 8 #9 part 2 (D-114): generated inputs for the repository list file
+//! (`STATE/repositories/list.json`), its result codes and the repository
+//! command lines. Every accepted list must re-encode to exactly its own bytes
+//! and keep the list's invariants; every accepted code must be canonical; every
+//! accepted command line must keep the repository options' rules.
+use super::{mutate, Rng};
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use spam::{
+    json::{self, Json},
+    repo_config::{self, Entry, List},
+    repo_metadata,
+};
+
+const NAMES: &[&str] = &["main", "extra", "r1", "R.2", "a-b_c+d", "-bad", "", ".hidden", "x y", "main"];
+const URLS: &[&str] = &["/srv/repo", "/srv//repo", "/srv/repo/", "relative", "http://h/p", "https://h/p", "/a/../b", "/", "/srv/re\u{1}po"];
+const RESULTS: &[&str] = &["ok", "expired:targets", "signature:timestamp", "transport:root:not-found", "transport:snapshot:io-5", "no-metadata", "clock", "package", "bogus", "rollback:snapshot", "io-5"];
+
+fn entry(rng: &mut Rng, i: usize) -> Entry {
+    let mut root = [0u8; 32];
+    for b in root.iter_mut() {
+        *b = rng.next() as u8;
+    }
+    Entry {
+        name: if rng.chance(96) { format!("repo{}", i) } else { rng.pick(NAMES).to_string() },
+        url: if rng.chance(96) { format!("/srv/r{}", rng.below(4)) } else { rng.pick(URLS).to_string() },
+        root_sha256: root,
+        state: if rng.chance(98) { format!("s-{:032x}", rng.next() as u128 | ((i as u128) << 64)) } else { "s-bad".to_string() },
+        checked: rng.next() >> rng.below(64),
+        result: if rng.chance(60) { "ok".to_string() } else { rng.pick(RESULTS).to_string() },
+    }
+}
+
+fn invariants(list: &List) -> Result<(), String> {
+    if list.entries.len() > repo_config::MAX_REPOSITORIES {
+        return Err("more than 16 repositories accepted".to_string());
+    }
+    for (i, e) in list.entries.iter().enumerate() {
+        if !repo_metadata::valid_name(&e.name)
+            || repo_config::location(&e.url).ok().as_deref() != Some(e.url.as_str())
+            || !repo_config::valid_state(&e.state)
+            || (e.result != repo_config::OK && repo_config::parse_code(&e.result).is_none())
+        {
+            return Err(format!("invalid entry accepted: {:?}", e));
+        }
+        if list.entries[..i].iter().any(|o| o.name == e.name || o.state == e.state) {
+            return Err("duplicate name or state accepted".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Generated lists, valid or not, then mutated bytes, truncations and edits.
+pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    for i in 0..count {
+        let n = if rng.chance(5) { 16 + rng.below(2) } else { rng.below(6) };
+        let list = List { entries: (0..n).map(|k| entry(rng, k)).collect() };
+        let mut bytes = match list.encode() {
+            Ok(b) => {
+                if List::parse(&b).as_ref() != Ok(&list) {
+                    return Err(format!("encoded list does not read back {}", i));
+                }
+                b
+            }
+            Err(_) => {
+                invariants(&list).err().ok_or_else(|| format!("valid list not encoded {}", i))?;
+                // Write it anyway, as hostile input.
+                let value = Json::Object(
+                    [
+                        ("format".to_string(), Json::from_u64(1)),
+                        (
+                            "repositories".to_string(),
+                            Json::Array(
+                                list.entries
+                                    .iter()
+                                    .map(|e| {
+                                        Json::Object(
+                                            [
+                                                ("name", Json::String(e.name.clone())),
+                                                ("url", Json::String(e.url.clone())),
+                                                ("root_sha256", Json::String(repo_metadata::hex(&e.root_sha256))),
+                                                ("state", Json::String(e.state.clone())),
+                                                ("checked", Json::from_u64(e.checked)),
+                                                ("result", Json::String(e.result.clone())),
+                                            ]
+                                            .into_iter()
+                                            .map(|(k, v)| (k.to_string(), v))
+                                            .collect(),
+                                        )
+                                    })
+                                    .collect(),
+                            ),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                );
+                json::to_string(&value).into_bytes()
+            }
+        };
+        match i % 4 {
+            0 => {}
+            1 => mutate(rng, &mut bytes),
+            2 => bytes.truncate(rng.below(bytes.len() + 1)),
+            _ => {
+                if let Ok(mut value) = json::parse(&bytes) {
+                    if let Json::Object(top) = &mut value {
+                        let field = match rng.below(5) {
+                            0 => Json::Null,
+                            1 => Json::from_u64(rng.next()),
+                            2 => Json::String("/srv/x".to_string()),
+                            3 => Json::Array(Vec::new()),
+                            _ => Json::String("s-00000000000000000000000000000000".to_string()),
+                        };
+                        if rng.chance(30) {
+                            let key = ["format", "repositories", "extra"][rng.below(3)];
+                            top.insert(key.to_string(), field);
+                        } else if let Some(Json::Array(items)) = top.get_mut("repositories") {
+                            if let Some(Json::Object(e)) = items.first_mut() {
+                                let key = ["name", "url", "root_sha256", "state", "checked", "result", "x"][rng.below(7)];
+                                if rng.chance(20) {
+                                    e.remove(key);
+                                } else {
+                                    e.insert(key.to_string(), field);
+                                }
+                            }
+                        }
+                    }
+                    bytes = json::to_string(&value).into_bytes();
+                }
+            }
+        }
+        let first = List::parse(&bytes);
+        if first != List::parse(&bytes) {
+            return Err(format!("list parse nondeterminism {}", i));
+        }
+        if let Ok(parsed) = first {
+            *accepted += 1;
+            invariants(&parsed).map_err(|e| format!("{} ({})", e, i))?;
+            let again = parsed.encode().map_err(|e| format!("accepted list not re-encoded {}: {}", i, e))?;
+            if List::parse(&again).as_ref() != Ok(&parsed) {
+                return Err(format!("accepted list round trip {}", i));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Codes built from code fragments: an accepted code is exactly `code` of its error.
+pub(super) fn codes(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    const PARTS: &[&str] = &[
+        "malformed", "signature", "repository", "version", "rollback", "binding", "expired", "missing",
+        "transport", "package-transport", "root", "timestamp", "snapshot", "targets", "not-found",
+        "too-large", "refused", "io-", "io-5", "io-0", "4095", "clock", "anchor", ":", ":", ":", "-", "x",
+    ];
+    for i in 0..count {
+        let mut text = String::new();
+        for _ in 0..1 + rng.below(5) {
+            text.push_str(rng.pick(PARTS));
+        }
+        if rng.chance(10) {
+            let mut b = text.clone().into_bytes();
+            mutate(rng, &mut b);
+            text = String::from_utf8_lossy(&b).to_string();
+        }
+        if let Some(e) = repo_config::parse_code(&text) {
+            *accepted += 1;
+            if repo_config::code(e) != text {
+                return Err(format!("non-canonical code accepted {}: {:?}", i, text));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Repository command lines: an accepted line keeps the option rules.
+pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    const HEX: &str = "4c56500bca5d84bae950eaedb71cf02ef8e438cda2a58e8d665fb027ab82858e";
+    let tokens: &[&[u8]] = &[
+        b"repo", b"add", b"list", b"remove", b"update", b"search", b"info", b"install", b"main",
+        b"/srv/repo", b"http://h/p", b"https://h/p", b"relative/dir", b"--root-sha256", HEX.as_bytes(),
+        b"4C56", b"--profile", b"work", b"--dry-run", b"--json", b"--system", b"--user", b"--root",
+        b"/tmp/state", b"--key", b"key.pub", b"hello", b"hello@1", b"", b"--", b"-bad", b"--with",
+    ];
+    for i in 0..count {
+        let mut args: Vec<Vec<u8>> = alloc::vec![b"spam".to_vec()];
+        if rng.chance(70) {
+            args.push(b"repo".to_vec());
+        }
+        for _ in 0..1 + rng.below(8) {
+            let mut token = rng.pick(tokens).to_vec();
+            if rng.chance(10) {
+                mutate(rng, &mut token);
+            }
+            args.push(token);
+        }
+        let refs: Vec<&[u8]> = args.iter().map(Vec::as_slice).collect();
+        let first = spam::cli::validate_arguments(&refs);
+        if first != spam::cli::validate_arguments(&refs) {
+            return Err(format!("argument parse nondeterminism {}", i));
+        }
+        if first.is_err() {
+            continue;
+        }
+        *accepted += 1;
+        let end = refs.iter().position(|a| *a == b"--" || *a == b"--help" || *a == b"--version").unwrap_or(refs.len());
+        if refs[end..].first().is_some_and(|a| *a != b"--") {
+            continue;
+        }
+        let mut words: Vec<&[u8]> = Vec::new();
+        let mut k = 1;
+        while k < refs.len() {
+            let a = refs[k];
+            if k >= end {
+                if a != b"--" {
+                    words.push(a);
+                }
+            } else if matches!(a, b"--root" | b"--key" | b"--profile" | b"--with" | b"--root-sha256") {
+                k += 1;
+            } else if !a.starts_with(b"-") {
+                words.push(a);
+            }
+            k += 1;
+        }
+        let options = &refs[..end];
+        let command = words.first().copied().unwrap_or(b"");
+        let add = command == b"repo" && words.get(1).copied() == Some(b"add");
+        let has = |o: &[u8]| options.contains(&o);
+        if has(b"--root-sha256") && !add {
+            return Err(format!("--root-sha256 accepted without repo add {}", i));
+        }
+        if add {
+            let digest = options
+                .windows(2)
+                .find(|p| p[0] == b"--root-sha256")
+                .and_then(|p| core::str::from_utf8(p[1]).ok())
+                .and_then(repo_config::digest);
+            if digest.is_none() {
+                return Err(format!("repo add accepted without a valid --root-sha256 {}", i));
+            }
+            let url = words.get(3).and_then(|u| core::str::from_utf8(u).ok()).unwrap_or("");
+            if repo_config::location(url).is_err() {
+                return Err(format!("repo add accepted with a refused URL {}: {:?}", i, url));
+            }
+        }
+        if matches!(command, b"repo" | b"update" | b"search") && (has(b"--profile") || has(b"--dry-run")) {
+            return Err(format!("--profile or --dry-run accepted for a repository command {}", i));
+        }
+    }
+    Ok(())
+}

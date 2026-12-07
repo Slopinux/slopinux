@@ -49,6 +49,8 @@ mod versions_fuzz;
 mod scope_fuzz;
 #[path = "alias-fuzz.rs"]
 mod alias_fuzz;
+#[path = "repo-list-fuzz.rs"]
+mod repo_list_fuzz;
 #[path = "package-fixture.rs"]
 mod package_fixture;
 #[path = "repo-fixture.rs"]
@@ -110,6 +112,7 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
     let mut stats = [0usize; 16];
     let mut roles = [0usize; 4];
     let (mut states, mut updates, mut selected, mut flips) = (0usize, 0usize, 0usize, 0usize);
+    let (mut lists, mut codes, mut repo_args) = (0usize, 0usize, 0usize);
     let result = fuzz_json(&mut rng, count, &mut stats[0])
         .and_then(|()| fuzz_toml(&mut rng, count, &mut stats[1]))
         .and_then(|()| fuzz_versions(&mut rng, count, &mut stats[2]))
@@ -130,14 +133,17 @@ fn spam_fuzz(mut args: sloplibc::args::Args) -> i32 {
         .and_then(|()| repo_fuzz::state(&mut rng, count, &mut states))
         .and_then(|()| repo_fuzz::workflow(&mut rng, count, &mut updates))
         .and_then(|()| repo_fuzz::select(&mut rng, count, &mut selected))
-        .and_then(|()| repo_fuzz::mutations().map(|n| flips = n));
+        .and_then(|()| repo_fuzz::mutations().map(|n| flips = n))
+        .and_then(|()| repo_list_fuzz::lists(&mut rng, count, &mut lists))
+        .and_then(|()| repo_list_fuzz::codes(&mut rng, count, &mut codes))
+        .and_then(|()| repo_list_fuzz::arguments(&mut rng, count, &mut repo_args));
     match result {
         Ok(()) => {
             let printed = outln!(
-                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {}, name@spec {}, alias entries {}, multi-version resolver {}, profile names {}, link plans {}, link records {}, alias trees {}, repository root {}, timestamp {}, snapshot {}, targets {}, repository state {}, accepted updates {}, repository selections found {}; {} single-bit metadata mutations refused)",
+                "spam-fuzz: PASS (seed 0x{:x}; {} inputs each; accepted: json {}, toml {}, version {}, constraint {}, gzip {}, package {}, database {}, arguments {}, resolver {}, name@spec {}, alias entries {}, multi-version resolver {}, profile names {}, link plans {}, link records {}, alias trees {}, repository root {}, timestamp {}, snapshot {}, targets {}, repository state {}, accepted updates {}, repository selections found {}, repository lists {}, result codes {}, repository command lines {}; {} single-bit metadata mutations refused)",
                 seed, count, stats[0], stats[1], stats[2], stats[3], stats[4], stats[5], stats[6], stats[7], stats[8],
                 stats[9], stats[10], stats[11], stats[12], stats[13], stats[14], stats[15],
-                roles[0], roles[1], roles[2], roles[3], states, updates, selected, flips
+                roles[0], roles[1], roles[2], roles[3], states, updates, selected, lists, codes, repo_args, flips
             );
             i32::from(printed.is_err())
         }
