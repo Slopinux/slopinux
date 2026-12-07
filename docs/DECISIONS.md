@@ -4770,9 +4770,9 @@ one and mark the old one `Superseded by D-NNN`.
     (RFC 7468 §2; before review finding 10 a dashed separator refused the file); any
     non-certificate label or unparseable block refuses the whole file (question A), a
     private-key label is named as such; errors carry line numbers only.
-  - Tests (TESTING.md): hand-made cases for every parser and limit; 125 chains built
+  - Tests (TESTING.md): hand-made cases for every parser and limit; 128 chains built
     field by field by `tests/sloptls/gen/gen-x509-cases.py`, signed with the `openssl`
-    command and checked against `openssl verify` (94 agree, 31 counted exceptions in 21
+    command and checked against `openssl verify` (97 agree, 31 counted exceptions in 21
     named classes; any other disagreement stops the generator); RFC 5280 C.1–C.3 and
     RFC 8448's certificates (`gen/extract-rfc-certs.py`); a fuzz program with a
     signature oracle and an oracle on accepted mutated chains (the generator's record of
@@ -4882,6 +4882,16 @@ one and mark the old one `Superseded by D-NNN`.
   (findings 2 and 6). Public API unchanged; the behaviour changes are the error
   position of anchor key refusals, `InvalidPublicKey` for RSA keys slopcrypto refuses,
   and anchor files with dashed comment lines now loading.
+- **Fuzz reports (2026-12-07):** a chain-oracle failure at 40,000 inputs on `9faa5c3`
+  and an x509-oracle failure with seed 0x63 on `cfeef70` were both oracle false
+  positives, checked on the failing bytes with OpenSSL: an anchor's own signature is
+  never verified (RFC 5280 6.1.1(d), trusted by inclusion), so `inter-badsig` as anchor
+  correctly ends a path its key signed; and a splice rebuilt another genuine certificate
+  of the same issuer. No library change. The oracles now model these rules exactly (the
+  tbsCertificate was signed by the key it verifies under; anchors judged by the anchor
+  rules), count their uses with asserted minimums and print failing inputs; generated
+  cases pin anchors and pinned certificates with a bad own signature and the
+  verification of a link into an anchor that is in the received list.
 - **Against the RFCs:** no conflict found with RFC 5280 §6, RFC 8446 4.4.2/4.4.2.2/
   4.4.3 or RFC 9525 §6; where an answer or an open question is stricter (SHA-1, key
   sizes, name constraints, policies, chain length, extra certificates), the result is a
