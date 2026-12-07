@@ -30,11 +30,14 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use sloplibc::{ffi, net as c};
 
 /// Archives downloaded at the same time (owner decision, D-092).
 pub const CONCURRENCY: usize = 5;
+/// The errno (ECANCELED) of a download stopped or never started because another
+/// download of the same run failed first (D-118 O).
+pub const STOPPED: i32 = 125;
 
 /// The time limits in use; only the test-only CLI changes them (`set_limits`).
 static CONNECT_MS: AtomicU32 = AtomicU32::new(crate::http::DEFAULT_CONNECT_MS);
@@ -50,6 +53,22 @@ pub fn set_limits(limits: Limits) {
     TOTAL_MS.store(limits.total_ms, Ordering::Relaxed);
 }
 
+/// Archives downloaded at the same time in this process; only the test-only CLI
+/// lowers it (`set_concurrency`), so the host suite can test the scheduling at 1,
+/// 2 and 5; `spam` itself always uses [`CONCURRENCY`].
+static PARALLEL: AtomicUsize = AtomicUsize::new(CONCURRENCY);
+
+/// Set the number of parallel archive downloads for this process, 1 to
+/// [`CONCURRENCY`] (other values are clamped). Called only by `spam-fault`.
+pub fn set_concurrency(n: usize) {
+    PARALLEL.store(n.clamp(1, CONCURRENCY), Ordering::Relaxed);
+}
+
+/// The number of parallel archive downloads in use.
+pub fn concurrency() -> usize {
+    PARALLEL.load(Ordering::Relaxed)
+}
+
 /// The per-attempt time limits in use.
 pub fn limits() -> Limits {
     Limits {
@@ -59,8 +78,31 @@ pub fn limits() -> Limits {
     }
 }
 
-fn options(concurrency: usize) -> Options {
-    Options { concurrency, limits: limits(), hosts: None, resolv: None, dns_port: 0 }
+/// The overall limit of one file over `servers` servers (owners' answer of
+/// 2026-12-07, D-118): one full attempt (the per-attempt total) plus, for every
+/// other server, a failure that takes as long as the per-attempt limits let an
+/// unreachable or silent server take (connect plus idle). So a healthy server at
+/// the slowest speed the per-attempt limits accept (the largest file in exactly
+/// the total limit) is never cut, even after every other server failed that way.
+/// Defaults: 3,600 s + 8 x (15 s + 30 s) = 3,960 s (66 min) for 9 servers.
+pub fn job_limit_ms(limits: Limits, servers: usize) -> u64 {
+    let others = servers.saturating_sub(1) as u64;
+    u64::from(limits.total_ms) + others * (u64::from(limits.connect_ms) + u64::from(limits.idle_ms))
+}
+
+fn options(concurrency: usize, servers: usize) -> Options {
+    let limits = limits();
+    Options {
+        concurrency,
+        limits,
+        hosts: None,
+        resolv: None,
+        dns_port: 0,
+        stop_after_failure: true,
+        // With one server the per-attempt total is already the same bound (spam
+        // never hands the library a partial file, so one server is one attempt).
+        job_limit_ms: (servers > 1).then(|| job_limit_ms(limits, servers)),
+    }
 }
 
 /// An anonymous in-memory file: the sink of one download.
@@ -76,17 +118,35 @@ impl Sink {
         Ok(Sink(Fd(fd)))
     }
 
-    /// The whole file, at most `max` bytes.
-    fn bytes(&self, max: u64) -> Result<Vec<u8>, i32> {
+    /// The whole file, which the library reported as `size` bytes, read into one
+    /// buffer allocated once at that size (no growth: the file exists at most twice
+    /// in memory, here and in the in-memory file, until this sink is dropped).
+    fn bytes(&self, size: u64) -> Result<Vec<u8>, i32> {
         // SAFETY: plain integer arguments on our own descriptor.
         if unsafe { c::lseek(self.0 .0, 0, c::SEEK_SET) } < 0 {
             return Err(ffi::errno());
         }
-        let max = usize::try_from(max).map_err(|_| ffi::ENOMEM)?;
-        self.0.read_to_end(max).map_err(|e| match e {
-            crate::fs::Error::Io(n) => n,
-            _ => ffi::EIO,
-        })
+        let size = usize::try_from(size).map_err(|_| ffi::ENOMEM)?;
+        let mut out: Vec<u8> = Vec::with_capacity(size);
+        // SAFETY: the spare capacity is `size - out.len()` writable bytes; `set_len`
+        // only covers bytes `read` has written.
+        unsafe {
+            while out.len() < size {
+                let spare = size - out.len();
+                let n = ffi::read(self.0 .0, out.as_mut_ptr().add(out.len()).cast(), spare);
+                if n < 0 {
+                    if ffi::errno() == ffi::EINTR {
+                        continue;
+                    }
+                    return Err(ffi::errno());
+                }
+                if n == 0 {
+                    return Err(ffi::EIO);
+                }
+                out.set_len(out.len() + (n as usize).min(spare));
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -101,7 +161,7 @@ fn class(error: &HttpError) -> FetchError {
         HttpError::Resolve(_) => FetchError::Network(Net::Resolve),
         HttpError::Connect(_) | HttpError::ConnectTimeout => FetchError::Network(Net::Connect),
         HttpError::Io(_) => FetchError::Network(Net::Connection),
-        HttpError::IdleTimeout | HttpError::TotalTimeout => FetchError::Network(Net::Timeout),
+        HttpError::IdleTimeout | HttpError::TotalTimeout | HttpError::JobTimeout => FetchError::Network(Net::Timeout),
         HttpError::Status(code) => FetchError::Network(Net::Status((*code).clamp(100, 999))),
         HttpError::Protocol(_)
         | HttpError::BadContentRange
@@ -139,7 +199,7 @@ pub fn classify(failure: &Failure) -> FetchError {
     if missing {
         return FetchError::NotFound;
     }
-    failure.error().map_or(FetchError::Io(ffi::EIO), class)
+    failure.error().map_or(FetchError::Io(STOPPED), class)
 }
 
 /// Every attempt of a failed download in words, naming each server (host and
@@ -151,7 +211,7 @@ pub fn describe(urls: &[Url], failure: &Failure) -> String {
         parts.push(format!("{}: {}", server, error));
     }
     if parts.is_empty() {
-        return "no server was tried".to_string();
+        return "not downloaded: another download failed first".to_string();
     }
     parts.join("; ")
 }
@@ -168,11 +228,25 @@ pub fn host_port(url: &Url) -> String {
 
 /// A repository reached over HTTP: its base URL and its mirrors, in the order to
 /// try them. Metadata files are fetched one at a time (the TUF workflow reads
-/// each file only after the one that lists it).
+/// each file only after the one that lists it). Three rules of D-118 live here:
+/// - `start_at(k)`: fetches try servers `k`, `k + 1`, … only (a new pass of the
+///   update after a server's copy failed a check, repo_cli.rs);
+/// - a root file while no root is pinned (the update's look for a newer root):
+///   the first server's 404 or 410 is final; the other servers are asked only
+///   when the first fails in another way (owners' answer, 2026-12-07);
+/// - with `pin_root(Some(digest))` (bootstrap at `repo add`): each server is
+///   asked in turn for a root file until one's copy has that SHA-256 (review of
+///   PR #129); else the first copy received is returned, so bootstrap moves on.
 pub struct HttpRepository {
     bases: Vec<Url>,
     failure: Option<String>,
+    first: usize,
+    pin: Option<[u8; 32]>,
+    delivered: Option<usize>,
 }
+
+/// A failed fetch from a range of servers: the class and the description.
+type Failed = (FetchError, String);
 
 impl HttpRepository {
     /// `url` and `mirrors` as stored (repo_config::location/mirrors).
@@ -184,7 +258,7 @@ impl HttpRepository {
         if bases.len() > download::MAX_MIRRORS {
             return Err(FetchError::Refused);
         }
-        Ok(HttpRepository { bases, failure: None })
+        Ok(HttpRepository { bases, failure: None, first: 0, pin: None, delivered: None })
     }
 
     /// The URL of `path` on every server, in order.
@@ -195,25 +269,109 @@ impl HttpRepository {
             .collect()
     }
 
+    /// How many servers serve the repository (its URL and mirrors).
+    pub fn servers(&self) -> usize {
+        self.bases.len()
+    }
+
+    /// Fetch from servers `k` onwards only (clamped to the last server).
+    pub fn start_at(&mut self, k: usize) {
+        self.first = k.min(self.bases.len() - 1);
+    }
+
+    /// Bootstrap's pinned root digest, or `None`.
+    pub fn pin_root(&mut self, pin: Option<[u8; 32]>) {
+        self.pin = pin;
+    }
+
+    /// The server (an index into URL and mirrors) that delivered the last file
+    /// fetched successfully.
+    pub fn delivered(&self) -> Option<usize> {
+        self.delivered
+    }
+
+    /// `host:port` of server `i`.
+    pub fn server(&self, i: usize) -> String {
+        self.bases.get(i).map_or_else(|| "?".to_string(), host_port)
+    }
+
     /// Why the last failed fetch failed, naming each server tried.
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
     }
 
+    /// One download of `path` from servers `from..to`, in order.
+    fn over_servers(&self, from: usize, to: usize, path: &str, content: Content) -> Result<Got, Failed> {
+        let urls = self.urls(path).map_err(|e| (e, "invalid path".to_string()))?;
+        let request = Request { urls: urls[from..to].to_vec(), content };
+        let mut results = download_all(core::slice::from_ref(&request), 1, &mut |_| {}).map_err(|e| (e, "download failed".to_string()))?;
+        match results.pop() {
+            Some(Ok(got)) => Ok(Got { server: from + got.server, bytes: got.bytes }),
+            Some(Err(failed)) => Err(failed),
+            None => Err((FetchError::Io(ffi::EIO), "no result".to_string())),
+        }
+    }
+
     fn get(&mut self, path: &str, content: Content) -> Result<Vec<u8>, FetchError> {
         self.failure = None;
-        let urls = self.urls(path)?;
-        let request = Request { urls, content };
-        let mut results = download_all(core::slice::from_ref(&request), 1, &mut |_| {})?;
-        match results.pop() {
-            Some(Ok(bytes)) => Ok(bytes),
-            Some(Err((error, why))) => {
+        self.delivered = None;
+        let (first, n) = (self.first, self.bases.len());
+        let root = path.starts_with("metadata/root/");
+        let result = match (root, self.pin) {
+            (true, Some(pin)) => {
+                let mut other: Option<Got> = None;
+                let mut failures: Vec<Failed> = Vec::new();
+                let mut found = None;
+                for i in first..n {
+                    match self.over_servers(i, i + 1, path, content) {
+                        Ok(got) if crate::package::sha256(&got.bytes) == pin => {
+                            found = Some(got);
+                            break;
+                        }
+                        Ok(got) => {
+                            failures.push((FetchError::Mismatch, format!("{}: not the pinned root file", self.server(i))));
+                            other.get_or_insert(got);
+                        }
+                        Err(failed) => failures.push(failed),
+                    }
+                }
+                match found.or(other) {
+                    Some(got) => Ok(got),
+                    None => Err(combine(failures)),
+                }
+            }
+            (true, None) => match self.over_servers(first, first + 1, path, content) {
+                Err((FetchError::NotFound, why)) => Err((FetchError::NotFound, why)),
+                Err(head) if first + 1 < n => {
+                    self.over_servers(first + 1, n, path, content).map_err(|rest| combine(alloc::vec![head, rest]))
+                }
+                other => other,
+            },
+            _ => self.over_servers(first, n, path, content),
+        };
+        match result {
+            Ok(got) => {
+                self.delivered = Some(got.server);
+                Ok(got.bytes)
+            }
+            Err((error, why)) => {
                 self.failure = Some(why);
                 Err(error)
             }
-            None => Err(FetchError::Io(ffi::EIO)),
         }
     }
+}
+
+/// Several failed fetches as one: missing if any was missing (D-118 F), else the
+/// last one's class; every description, in order.
+fn combine(failures: Vec<Failed>) -> Failed {
+    let missing = failures.iter().any(|(e, _)| *e == FetchError::NotFound);
+    let class = if missing {
+        FetchError::NotFound
+    } else {
+        failures.last().map_or(FetchError::Io(ffi::EIO), |(e, _)| *e)
+    };
+    (class, failures.into_iter().map(|(_, why)| why).collect::<Vec<_>>().join("; "))
 }
 
 impl Transport for HttpRepository {
@@ -238,9 +396,16 @@ pub struct Request {
     pub content: Content,
 }
 
-/// The bytes of a downloaded file, or why it failed (the class and the
-/// description of every attempt).
-pub type Fetched = Result<Vec<u8>, (FetchError, String)>;
+/// A downloaded file and the server (index into the request's URLs) that
+/// delivered it.
+pub struct Got {
+    pub bytes: Vec<u8>,
+    pub server: usize,
+}
+
+/// A downloaded file, or why it failed (the class and the description of every
+/// attempt).
+pub type Fetched = Result<Got, (FetchError, String)>;
 
 /// Download every request, at most `concurrency` at a time, each into its own
 /// in-memory file, then read each file once. `observer` sees the library's
@@ -262,21 +427,17 @@ pub fn download_all(
         .zip(&sinks)
         .map(|(r, s)| Job { urls: r.urls.clone(), sink: s.0 .0, content: r.content, resume: false })
         .collect();
+    let servers = requests.iter().map(|r| r.urls.len()).max().unwrap_or(1);
     let outcomes: Vec<Outcome> =
-        download::run(&jobs, &options(concurrency), observer).map_err(|e| class(&e))?;
+        download::run(&jobs, &options(concurrency, servers), observer).map_err(|e| class(&e))?;
     let mut out = Vec::with_capacity(requests.len());
     for ((request, sink), outcome) in requests.iter().zip(sinks).zip(outcomes) {
         out.push(match outcome {
-            Ok(done) => sink
-                .bytes(request.content.max_size())
-                .map_err(|n| (FetchError::Io(local_errno(n)), format!("reading the downloaded file failed (errno {})", n)))
-                .and_then(|bytes| {
-                    if bytes.len() as u64 == done.size {
-                        Ok(bytes)
-                    } else {
-                        Err((FetchError::Io(ffi::EIO), "the downloaded file changed size".to_string()))
-                    }
-                }),
+            Ok(done) if done.size <= request.content.max_size() => sink
+                .bytes(done.size)
+                .map(|bytes| Got { bytes, server: done.mirror })
+                .map_err(|n| (FetchError::Io(local_errno(n)), format!("reading the downloaded file failed (errno {})", n))),
+            Ok(_) => Err((FetchError::Io(ffi::EIO), "the downloaded file exceeds its bound".to_string())),
             Err(failure) => Err((classify(&failure), describe(&request.urls, &failure))),
         });
         // `sink` is dropped here: the in-memory file is released before the next

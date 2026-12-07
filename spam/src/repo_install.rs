@@ -228,19 +228,26 @@ pub fn fetch_all(
     }
     if !requests.is_empty() {
         let labels: Vec<String> = pending.iter().map(|&i| identity(wanted[i].1)).collect();
-        let results = download(&requests, &labels, progress, hook)?;
+        let mut results = download(&requests, &labels, progress, hook)?;
+        // After the first failure the other downloads were stopped or never
+        // started (D-118 O): report the archive that failed, not one stopped.
+        let stopped = |r: &repo_http::Fetched| matches!(r, Err((FetchError::Io(repo_http::STOPPED), _)));
+        if let Some(at) = results.iter().position(|r| r.is_err() && !stopped(r)) {
+            results.swap(0, at);
+            pending.swap(0, at);
+        }
         for (k, result) in results.into_iter().enumerate() {
             let i = pending[k];
             let (position, target) = wanted[i];
             let entry = entries.get(position).ok_or(Error::Invalid("repository position"))?;
             let bytes = match result {
-                Ok(bytes) => bytes,
+                Ok(got) => got.bytes,
                 Err((FetchError::TooLarge, _)) => return Err(untrusted(entry, &identity(target), MetaError::PackageLength)),
                 Err((FetchError::Mismatch, why)) => {
                     return Err(repos::error(
                         "untrusted",
                         format!(
-                            "{} from repository {} is refused: the archive's length or SHA-256 differs from the signed metadata on every server ({}); nothing was installed",
+                            "{} from repository {} is refused: the archive's length or SHA-256 differs from the signed metadata (servers tried: {}); nothing was installed",
                             identity(target),
                             entry.name,
                             why
@@ -305,7 +312,7 @@ fn download(
             }
         }
     };
-    let results = repo_http::download_all(requests, repo_http::CONCURRENCY, &mut observer);
+    let results = repo_http::download_all(requests, repo_http::concurrency(), &mut observer);
     if let Some(r) = render.as_mut() {
         progress::write_stderr(&r.finish());
     }

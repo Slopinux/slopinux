@@ -8,9 +8,9 @@ use crate::{
     repo_http::HttpRepository,
     repo_metadata::{Location, Target},
     repository::{FetchError, LocalDirectory, Transport},
-    url::{Url, UrlError},
+    url::Url,
 };
-use alloc::{format, string::String, vec, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 
 /// A configured repository's transport.
 pub enum RepoTransport {
@@ -58,10 +58,9 @@ impl Transport for RepoTransport {
 pub enum ArchiveSource<'a> {
     /// A relative path in a local-directory repository.
     Local(&'a str),
-    /// HTTP: the URL on every server to try, in order. A relative path in an
-    /// HTTP repository is tried below its URL and then each mirror; an absolute
-    /// `http://` URL (any repository) is that one URL only, since mirrors are base
-    /// URLs of the repository's own files (D-118).
+    /// HTTP: the URL on every server to try, in order: a relative path in an
+    /// HTTP repository below its URL and then each mirror. An archive named by a
+    /// full URL is `Unsupported` in every repository (D-118).
     Http(Vec<Url>),
     /// Not fetchable by this version (the message says why).
     Unsupported(String),
@@ -85,13 +84,13 @@ pub fn archive_source<'a>(entry: &Entry, target: &'a Target) -> ArchiveSource<'a
             }
         }
         Location::Path(path) => ArchiveSource::Local(path),
-        Location::Url(url) => match Url::parse(url) {
-            Ok(u) => ArchiveSource::Http(vec![u]),
-            Err(UrlError::HttpsUnsupported) => ArchiveSource::Unsupported(format!(
-                "its location {} is an https:// URL; HTTPS arrives with Stage 8 work item 13",
-                url
-            )),
-            Err(e) => ArchiveSource::Unsupported(format!("its location {} is not usable ({})", url, e.text())),
-        },
+        // Archives come only from the repository's own servers (owners' answer of
+        // 2026-12-07) and a local directory causes no network request: a full URL
+        // is refused for both kinds (an HTTP repository's update already fails on
+        // such an entry, repo_cli.rs).
+        Location::Url(url) => ArchiveSource::Unsupported(format!(
+            "its location {} is a full URL; archives come only from the repository itself",
+            url
+        )),
     }
 }

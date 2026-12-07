@@ -267,8 +267,9 @@ pub fn check_package(target: &Target, archive: &[u8]) -> Result<(VerifiedPackage
 }
 
 /// Reads a target's archive through `transport` and checks it with `check_package`.
-/// An absolute URL cannot be read by a path transport (`Error::Location`); HTTP is
-/// a later work item.
+/// An absolute URL cannot be read by a path transport (`Error::Location`); the
+/// commands download archives at an absolute `http://` URL of an HTTP repository
+/// themselves (`repo_transport::archive_source`, D-118).
 pub fn fetch_package<T: Transport + ?Sized>(
     transport: &mut T,
     target: &Target,
