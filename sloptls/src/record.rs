@@ -60,6 +60,12 @@ pub struct Protection {
     keys: TrafficKeys,
     seq: u64,
     limit: u64,
+    /// Test builds: the next `seal` fails before encrypting (the failure path).
+    #[cfg(sloptls_test_hooks)]
+    fail_seal: bool,
+    /// Test builds: whether the last `seal` moved the buffer after copying plaintext.
+    #[cfg(sloptls_test_hooks)]
+    plaintext_moved: bool,
 }
 
 impl Protection {
@@ -71,7 +77,16 @@ impl Protection {
             Aead::Aes128Gcm => AES_GCM_RECORD_LIMIT,
             Aead::ChaCha20Poly1305 => u64::MAX - 1,
         };
-        Ok(Protection { aead, keys, seq: 0, limit })
+        Ok(Protection {
+            aead,
+            keys,
+            seq: 0,
+            limit,
+            #[cfg(sloptls_test_hooks)]
+            fail_seal: false,
+            #[cfg(sloptls_test_hooks)]
+            plaintext_moved: false,
+        })
     }
 
     pub fn sequence(&self) -> u64 {
@@ -90,6 +105,20 @@ impl Protection {
     #[cfg(sloptls_test_hooks)]
     pub fn set_sequence(&mut self, seq: u64) {
         self.seq = seq;
+    }
+
+    /// Makes the next `seal` fail before it encrypts (test builds only: the failure
+    /// path cannot be reached otherwise).
+    #[cfg(sloptls_test_hooks)]
+    pub fn fail_next_seal(&mut self) {
+        self.fail_seal = true;
+    }
+
+    /// Whether the last `seal` moved the output buffer to a new allocation after the
+    /// plaintext was copied into it, leaving a copy in the old one (test builds only).
+    #[cfg(sloptls_test_hooks)]
+    pub fn plaintext_moved(&self) -> bool {
+        self.plaintext_moved
     }
 
     /// The key and IV (test builds only).
@@ -124,13 +153,23 @@ impl Protection {
         let start = out.len();
         out.extend_from_slice(&[content::APPLICATION_DATA, 0x03, 0x03, (length >> 8) as u8, length as u8]);
         out.extend_from_slice(content);
+        #[cfg(sloptls_test_hooks)]
+        let at_copy = out.as_ptr();
         out.push(content_type);
+        #[cfg(sloptls_test_hooks)]
+        {
+            self.plaintext_moved = at_copy != out.as_ptr();
+        }
         let mut header = [0u8; HEADER_LEN];
         header.copy_from_slice(&out[start..start + HEADER_LEN]);
         let mut tag = [0u8; TAG_LEN];
         let nonce = self.nonce();
         let text = &mut out[start + HEADER_LEN..];
-        if crypto::seal(self.aead, &self.keys.key.0, &nonce, &header, text, &mut tag).is_err() {
+        #[cfg(sloptls_test_hooks)]
+        let forced = core::mem::take(&mut self.fail_seal);
+        #[cfg(not(sloptls_test_hooks))]
+        let forced = false;
+        if forced || crypto::seal(self.aead, &self.keys.key.0, &nonce, &header, text, &mut tag).is_err() {
             out.truncate(start);
             return Err(RecordError::Crypto);
         }
