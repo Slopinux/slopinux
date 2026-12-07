@@ -100,15 +100,14 @@ fn transport(url: &str, mirrors: &[String]) -> core::result::Result<RepoTranspor
     RepoTransport::open(url, mirrors).map_err(|e| MetaError::Transport(Role::Root, e))
 }
 
-/// A metadata error in words; for a transfer that failed over HTTP also every
-/// server tried and why, in words (D-118).
+/// A metadata error in words; when the last file fetched over HTTP failed (the
+/// transport keeps that failure until its next fetch), also every server tried
+/// and why, in words (D-118).
 fn reason(e: MetaError, transport: Option<&RepoTransport>) -> String {
     let text = repo_config::describe(e);
-    match (e, transport.and_then(RepoTransport::failure)) {
-        (MetaError::Transport(..) | MetaError::Missing(_) | MetaError::Binding(_), Some(detail)) => {
-            format!("{} ({})", text, detail)
-        }
-        _ => text,
+    match transport.and_then(RepoTransport::failure) {
+        Some(detail) => format!("{} ({})", text, detail),
+        None => text,
     }
 }
 

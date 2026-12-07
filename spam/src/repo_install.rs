@@ -240,7 +240,7 @@ pub fn fetch_all(
                     return Err(repos::error(
                         "untrusted",
                         format!(
-                            "{} from repository {} is refused: no server gave the archive with the length and SHA-256 the signed metadata names ({}); nothing was installed",
+                            "{} from repository {} is refused: the archive's length or SHA-256 differs from the signed metadata on every server ({}); nothing was installed",
                             identity(target),
                             entry.name,
                             why
