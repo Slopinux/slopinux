@@ -83,7 +83,7 @@ check_static_file() {
 }
 
 check_rust() {
-    # D-065: exactly the pinned rustc and its Clippy, and the target's prebuilt core,
+    # D-099: a stable rustc at least RUST_VERSION, its matching Clippy, and prebuilt core,
     # alloc and compiler_builtins (the only Rust libraries a Slopinux binary may link).
     if ! command -v "$RUSTC" >/dev/null 2>&1; then
         printf '  %-22s MISSING (Rust %s; rustup toolchain install %s --component clippy)\n' \
@@ -92,29 +92,36 @@ check_rust() {
         return 1
     fi
     version=$("$RUSTC" --version 2>/dev/null)
-    case "$version" in
-        "rustc $RUST_VERSION "*) ;;
-        *)
-            printf '  %-22s WRONG VERSION: %s (need rustc %s, D-065)\n' \
-                "$RUSTC" "$version" "$RUST_VERSION" >&2
-            missing="$missing rustc-$RUST_VERSION"
-            return 1
-            ;;
-    esac
+    rust_release=$(printf '%s\n' "$version" | awk '
+        $1 == "rustc" && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ { print $2 }')
+    if ! awk -v actual="$rust_release" -v minimum="$RUST_VERSION" 'BEGIN {
+        if (actual !~ /^[0-9]+\.[0-9]+\.[0-9]+$/ ||
+            minimum !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) exit 1
+        split(actual, a, "."); split(minimum, m, ".")
+        for (i = 1; i <= 3; i++) {
+            if (a[i] + 0 > m[i] + 0) exit 0
+            if (a[i] + 0 < m[i] + 0) exit 1
+        }
+        exit 0
+    }'; then
+        printf '  %-22s WRONG VERSION: %s (need stable rustc >= %s, D-099)\n' \
+            "$RUSTC" "$version" "$RUST_VERSION" >&2
+        missing="$missing rustc->=$RUST_VERSION"
+        return 1
+    fi
     printf '  %-22s %s\n' "$RUSTC" "$version"
     found=$((found + 1))
     # clippy-driver prints "clippy 0.1.MINOR (...)" for rustc 1.MINOR.PATCH.
-    clippy_minor=${RUST_VERSION#1.}
-    clippy_minor=${clippy_minor%%.*}
+    clippy_series=${rust_release%.*}
     version=$("$CLIPPY" --version 2>/dev/null)
     case "$version" in
-        "clippy 0.1.$clippy_minor "*)
+        "clippy 0.$clippy_series "*)
             printf '  %-22s %s\n' "$CLIPPY" "$version"
             found=$((found + 1))
             ;;
         *)
             printf '  %-22s MISSING or WRONG VERSION: %s (need the Clippy of rustc %s)\n' \
-                "$CLIPPY" "${version:-not found}" "$RUST_VERSION" >&2
+                "$CLIPPY" "${version:-not found}" "$rust_release" >&2
             missing="$missing $CLIPPY"
             ;;
     esac

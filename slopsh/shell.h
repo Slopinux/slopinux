@@ -64,6 +64,7 @@ struct sh_state {
     int pid;
     pid_t last_background;             /* $!, 0 before the first `&` */
     int status;
+    unsigned long last_duration_ms;    /* wall time of the last command, for the prompt */
     int interactive;
     int exiting;
     int substitution_ran;              /* set by command substitution */
@@ -207,6 +208,7 @@ struct sh_input {
     int fd;
     int top_level;                     /* the shell's own input: prompts, Ctrl-C */
     const char *prompt;                /* being shown, for `set -b` reports */
+    const char *prompt_right;          /* optional right-hand prompt */
     int set_status;                    /* a command ran or an error set $? */
     unsigned char buffer[4096];
     size_t position;

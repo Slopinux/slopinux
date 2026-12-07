@@ -13,7 +13,9 @@ fn member(body: &[u8], plain: &[u8]) -> Vec<u8> {
 }
 fn unhex(s: &str) -> Vec<u8> {
     s.as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| {
             let digit = |b: u8| if b <= b'9' { b - b'0' } else { b - b'a' + 10 };
             digit(p[0]) * 16 + digit(p[1])

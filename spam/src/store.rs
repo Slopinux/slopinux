@@ -2,7 +2,8 @@
 //! Prepared objects/generations are never active until current is renamed. Old and
 //! abandoned objects are retained; cleanup/history policy belongs to later items.
 use crate::{
-    database::{self, Database, File, Reason, Record},
+    aliases,
+    database::{self, Database, File, Record, Tree},
     fs::{self, Error, Fd, Result},
     package::{self, VerifiedPackage},
     resolver::{self, Package},
@@ -37,18 +38,36 @@ fn parent(root: &Fd, path: &str) -> Result<Fd> {
     }
     Ok(fd)
 }
-fn lstat(root: &Fd, path: &str) -> Result<ffi::Stat> {
-    let path = fs::cstr(path)?;
-    let mut st = core::mem::MaybeUninit::zeroed();
-    // SAFETY: st has the C ABI size/alignment, and path is terminated.
-    fs::cvt(unsafe { ffi::fstatat(root.0, path.as_ptr(), st.as_mut_ptr(), 0x100) })?;
-    // SAFETY: fstatat succeeded and initialised st.
-    Ok(unsafe { st.assume_init() })
+use fs::lstat;
+/// How a command opens the state directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Queries and dry runs: nothing is created or recovered.
+    Read,
+    /// Mutations of already installed records: a missing or inactive state is
+    /// None and nothing is created, but an existing state is locked and a stale
+    /// pending pointer is recovered before planning.
+    Write,
+    /// Installing archives: the state directory is created when missing.
+    Create,
+}
+/// The state path as stored and linked: absolute, single slashes, no trailing one.
+pub fn normal(path: &str) -> String {
+    format!(
+        "/{}",
+        path.split('/')
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("/")
+    )
 }
 impl Store {
-    /// A missing, inactive state returns None for reads and dry runs. A directory
-    /// containing an active pointer but missing internals is corruption, not empty.
-    pub fn open(path: &str, create: bool) -> Result<Option<Self>> {
+    /// A missing, inactive state returns None unless `access` is Create. A
+    /// directory containing an active pointer but missing internals is
+    /// corruption, not empty.
+    pub fn open(path: &str, access: Access) -> Result<Option<Self>> {
+        let create = access == Access::Create;
+        let write = access != Access::Read;
         let root = match fs::absolute(path, create) {
             Ok(fd) => fd,
             Err(Error::Io(ffi::ENOENT)) if !create => return Ok(None),
@@ -73,7 +92,7 @@ impl Store {
             | ffi::O_NOFOLLOW
             | ffi::O_CLOEXEC
             | ffi::O_NONBLOCK
-            | if create { ffi::O_CREAT } else { 0 };
+            | if write { ffi::O_CREAT } else { 0 };
         // SAFETY: one fixed leaf, no-follow; a mode is supplied for O_CREAT.
         let lock = Fd(fs::cvt(unsafe {
             ffi::openat(root.0, lockname.as_ptr(), flags, 0o600u32)
@@ -109,13 +128,7 @@ impl Store {
             }
         })?;
         let mut store = Self {
-            path: format!(
-                "/{}",
-                path.split('/')
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("/")
-            ),
+            path: normal(path),
             db: Database::empty(),
             root,
             objects,
@@ -125,7 +138,7 @@ impl Store {
         // Re-read current AFTER acquiring the lock: another writer may have
         // published while this process was opening the lock file.
         store.db = store.load()?;
-        if create {
+        if write {
             store.recover_pointer()?;
             store.root.sync()?;
         }
@@ -177,23 +190,29 @@ impl Store {
         self.objects.private_dir(digest, false)
     }
     pub fn current_tree(&self) -> Result<Fd> {
+        self.current_dir("tree")
+    }
+    pub fn current_aliases(&self) -> Result<Fd> {
+        self.current_dir("aliases")
+    }
+    fn current_dir(&self, leaf: &str) -> Result<Fd> {
         if self.db.id.is_empty() {
             return Err(Error::Missing("no active generation".to_string()));
         }
         self.generations
             .private_dir(&self.db.id, false)?
-            .private_dir("tree", false)
+            .private_dir(leaf, false)
     }
     pub fn metadata(&self, record: &Record) -> Result<Package> {
         let object = self.object(&record.archive)?;
         let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
         if database::hex(&package::sha256(&raw)) != record.archive {
-            return Err(Error::Dirty(format!("archive checksum: {}", record.name)));
+            return Err(Error::Dirty(format!("archive checksum: {}", record.identity())));
         }
         let verified = package::verify(&raw, &database::unhex32(&record.key)?)?;
         let p = Package::parse(verified.metadata(), record.with_optional)?;
         if p.name != record.name || p.version.to_string() != record.version {
-            return Err(Error::Dirty(format!("database identity: {}", record.name)));
+            return Err(Error::Dirty(format!("database identity: {}", record.identity())));
         }
         Ok(p)
     }
@@ -207,7 +226,7 @@ impl Store {
         let object = self.object(&record.archive)?;
         let raw = object.read("package.slpkg", package::MAX_PACKAGE, true)?;
         if database::hex(&package::sha256(&raw)) != record.archive {
-            return Err(Error::Dirty(format!("archive checksum: {}", record.name)));
+            return Err(Error::Dirty(format!("archive checksum: {}", record.identity())));
         }
         let verified = package::verify(&raw, &database::unhex32(&record.key)?)?;
         let expected = Record::from_package(&verified, &record.archive, &record.key)?;
@@ -215,132 +234,61 @@ impl Store {
             || expected.version != record.version
             || expected.files != record.files
         {
-            return Err(Error::Dirty(format!("database manifest: {}", record.name)));
+            return Err(Error::Dirty(format!("database manifest: {}", record.identity())));
         }
         let root = object.private_dir("root", false)?;
         audit_directory(&root, &record.files)?;
         Ok(())
     }
+    /// Audit every record, then (with an active generation) validate the expected
+    /// alias trees' link graphs and compare `tree/` and `aliases/` exactly.
     pub fn audit(&self) -> Result<()> {
         for p in &self.db.packages {
             self.audit_record(p)?;
         }
+        let graph = self.graph(&self.db)?;
         if !self.db.id.is_empty() {
+            // Validated before the comparison: a link that would not resolve inside
+            // its alias tree fails here even when the files on disk match.
+            let layout = aliases::layout(&self.db, &graph)?;
             let root = self.current_tree()?;
             let owners = self.db.owners()?;
             audit_profile(&root, "", &owners, &self.path)?;
+            aliases::audit(&self.current_aliases()?, &layout, &self.path)?;
         }
-        self.graph(&self.db)?;
         Ok(())
     }
-    pub fn verify_package(&self, name: &str) -> Result<()> {
+    /// Check one record's archive, store object, its own alias tree completely, its
+    /// paths in every other alias tree containing it, the partial aliases naming it
+    /// and, for a default version, its paths in the active tree.
+    pub fn verify_package(&self, index: usize) -> Result<()> {
         let p = self
             .db
             .packages
-            .iter()
-            .find(|p| p.name == name)
-            .ok_or_else(|| Error::Missing(name.to_string()))?;
+            .get(index)
+            .ok_or(Error::Invalid("record index"))?;
         self.audit_record(p)?;
-        let root = self.current_tree()?;
-        for f in &p.files {
-            let (directory, leaf) = split_parent(&f.path);
-            let fd = parent(&root, directory)?;
-            let st = lstat(&fd, leaf)?;
-            if st.st_uid != fs::uid() {
-                return Err(Error::Dirty(f.path.clone()));
+        let graph = self.graph(&self.db)?;
+        let layout = aliases::layout(&self.db, &graph)?;
+        let dir = self.current_aliases()?;
+        let exact = p.identity();
+        for (alias, tree) in &layout.trees {
+            if *alias == exact {
+                aliases::audit_tree(&dir, alias, tree, &self.path)?;
+            } else if tree.members.contains(&index) {
+                let root = aliases::open_tree(&dir, alias)?;
+                check_paths(&root, p, &self.path).map_err(|e| aliases::inside(alias, e))?;
             }
-            if f.kind == "directory" {
-                if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_mode & 0o7777 != f.mode {
-                    return Err(Error::Dirty(f.path.clone()));
-                }
-            } else {
-                let expected = if f.kind == "file" {
-                    format!("{}/store/{}/root/{}", self.path, p.archive, f.path)
-                } else {
-                    f.target.clone()
-                };
-                if st.st_mode & ffi::S_IFMT != ffi::S_IFLNK || fd.readlink(leaf)? != expected {
-                    return Err(Error::Dirty(f.path.clone()));
-                }
+        }
+        for (alias, target) in &layout.links {
+            if *target == exact {
+                aliases::check_entry(&dir, alias, target)?;
             }
+        }
+        if self.db.is_default(p) {
+            check_paths(&self.current_tree()?, p, &self.path)?;
         }
         Ok(())
-    }
-    pub fn plan_install(&self, record: Record) -> Result<Database> {
-        self.audit()?;
-        let mut db = self.db.clone();
-        if let Some(old) = db.packages.iter_mut().find(|p| p.name == record.name) {
-            let protected = old.protected;
-            *old = record;
-            old.protected = protected;
-        } else {
-            if db.packages.len() == database::MAX_PACKAGES {
-                return Err(Error::Invalid("package limit"));
-            }
-            db.packages.push(record);
-            db.packages.sort_by(|a, b| a.name.cmp(&b.name));
-        }
-        db.owners()?;
-        if db.packages.iter().map(|p| p.files.len()).sum::<usize>() > database::MAX_FILES {
-            return Err(Error::Invalid("installed file limit"));
-        }
-        Ok(db)
-    }
-    pub fn plan_remove(&self, name: &str) -> Result<Database> {
-        self.audit()?;
-        let mut db = self.db.clone();
-        let at = db
-            .packages
-            .iter()
-            .position(|p| p.name == name)
-            .ok_or_else(|| Error::Missing(name.to_string()))?;
-        db.packages.remove(at);
-        self.graph(&db)?;
-        Ok(db)
-    }
-    pub fn plan_autoremove(&self) -> Result<Database> {
-        self.audit()?;
-        let graph = self.graph(&self.db)?;
-        let roots: Vec<_> = self
-            .db
-            .packages
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.reason == Reason::Explicit || p.protected)
-            .map(|(i, _)| i)
-            .collect();
-        let live = graph.reachable(&roots);
-        let mut db = self.db.clone();
-        db.packages = db
-            .packages
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| live[*i])
-            .map(|(_, p)| p)
-            .collect();
-        self.graph(&db)?;
-        Ok(db)
-    }
-    pub fn plan_reason(
-        &self,
-        name: &str,
-        reason: Option<Reason>,
-        protected: Option<bool>,
-    ) -> Result<Database> {
-        self.audit()?;
-        let mut db = self.db.clone();
-        let p = db
-            .packages
-            .iter_mut()
-            .find(|p| p.name == name)
-            .ok_or_else(|| Error::Missing(name.to_string()))?;
-        if let Some(reason) = reason {
-            p.reason = reason;
-        }
-        if let Some(protected) = protected {
-            p.protected = protected;
-        }
-        Ok(db)
     }
     /// Prepare a store object privately; a kill leaves an unused staging object,
     /// never a partially valid object at its content-addressed final name.
@@ -376,21 +324,27 @@ impl Store {
     }
     pub fn publish(&mut self, mut db: Database, hook: Hook) -> Result<()> {
         db.owners()?;
+        db.check_limits()?;
         db.id = fs::random_name("g-")?;
         let encoded = db.encode()?;
         Database::parse(&encoded)?;
         for p in &db.packages {
             self.audit_record(p)?;
         }
-        self.graph(&db)?;
+        let graph = self.graph(&db)?;
+        let owners = db.owners()?;
+        let layout = aliases::layout(&db, &graph)?;
         let generation = self.generations.mkdir(&db.id)?;
         hook("generation-created")?;
         generation.write_new("database.json", &encoded)?;
         hook("database-written")?;
         let tree = generation.mkdir("tree")?;
-        build_tree(&tree, &db, &self.path)?;
+        build_tree(&tree, &owners, &self.path)?;
         hook("tree-written")?;
         tree.sync()?;
+        let links = generation.mkdir("aliases")?;
+        aliases::build(&links, &layout, &self.path, hook)?;
+        hook("aliases-written")?;
         generation.sync()?;
         self.generations.sync()?;
         hook("generation-synced")?;
@@ -423,9 +377,39 @@ fn commit_error(e: Error) -> Error {
         _ => Error::CommitUncertain(ffi::EIO),
     }
 }
-fn build_tree(root: &Fd, db: &Database, state: &str) -> Result<()> {
-    let owners = db.owners()?;
-    for (path, (p, f)) in &owners {
+/// Check `p`'s own paths in a merged tree (the active tree or an alias tree that
+/// contains it): directories with its mode, files linked to its store object,
+/// symlinks with its target.
+fn check_paths(root: &Fd, p: &Record, state: &str) -> Result<()> {
+    for f in &p.files {
+        let (directory, leaf) = split_parent(&f.path);
+        let fd = parent(root, directory)?;
+        let st = lstat(&fd, leaf)?;
+        if st.st_uid != fs::uid() {
+            return Err(Error::Dirty(f.path.clone()));
+        }
+        if f.kind == "directory" {
+            if st.st_mode & ffi::S_IFMT != ffi::S_IFDIR || st.st_mode & 0o7777 != f.mode {
+                return Err(Error::Dirty(f.path.clone()));
+            }
+        } else {
+            let expected = if f.kind == "file" {
+                format!("{}/store/{}/root/{}", state, p.archive, f.path)
+            } else {
+                f.target.clone()
+            };
+            if st.st_mode & ffi::S_IFMT != ffi::S_IFLNK || fd.readlink(leaf)? != expected {
+                return Err(Error::Dirty(f.path.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+/// Build a merged tree (the active tree or one alias tree) in an empty directory:
+/// real directories with their modes, files as links to their store objects,
+/// package symlinks with their targets. Every directory is synced.
+pub(crate) fn build_tree(root: &Fd, owners: &Tree, state: &str) -> Result<()> {
+    for (path, (p, f)) in owners {
         let (dir, leaf) = split_parent(path);
         let fd = parent(root, dir)?;
         if f.kind == "directory" {
@@ -522,12 +506,8 @@ fn audit_payload(
     }
     Ok(())
 }
-fn audit_profile(
-    root: &Fd,
-    prefix: &str,
-    files: &alloc::collections::BTreeMap<&str, (&Record, &File)>,
-    state: &str,
-) -> Result<()> {
+/// Compare a merged tree on disk with its expected entries exactly.
+pub(crate) fn audit_profile(root: &Fd, prefix: &str, files: &Tree, state: &str) -> Result<()> {
     let expected: Vec<&str> = files
         .keys()
         .filter_map(|p| {

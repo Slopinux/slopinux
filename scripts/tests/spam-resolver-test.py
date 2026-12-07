@@ -50,13 +50,17 @@ def test(c):
     assert names() == {"app", "lib", "leaf"}
     assert value("info", "app")["reason"] == "explicit"
     assert value("info", "lib")["reason"] == value("info", "leaf")["reason"] == "dependency"
-    assert value("deps", "app") == ["leaf", "lib"]
-    assert value("rdeps", "leaf") == ["app", "lib"]
+    # Graph queries print name@version (Stage 8 #7).
+    assert value("deps", "app") == ["leaf@1.0.0", "lib@1.0.0"]
+    assert value("rdeps", "leaf") == ["app@1.0.0", "lib@1.0.0"]
     graph = value("graph", "app")
-    assert graph["profile"] == "default" and graph["root"] == "app"
-    assert {(e["from"], e["to"]) for e in graph["edges"]} == {("app", "lib"), ("lib", "leaf")}
+    assert graph["profile"] == "default" and graph["root"] == "app@1.0.0"
+    assert {(e["from"], e["to"]) for e in graph["edges"]} == {("app@1.0.0", "lib@1.0.0"), ("lib@1.0.0", "leaf@1.0.0")}
     refused("remove", "leaf")
-    refused("install", lib2, "--key", key)
+    # Stage 8 #7: lib 2.0.0 would be added beside 1.0.0 (app keeps its lib),
+    # not refused as a replacement; preview it without changing the state.
+    plan = value("install", lib2, "--key", key, "--dry-run")["plan"]
+    assert {(p["action"], p.get("version")) for p in plan} == {("install", "2.0.0"), ("default", None)}
     install(other)  # Existing signed store archives are real candidates.
     value("remove", "app")
     preview = value("autoremove", "--dry-run")
@@ -89,11 +93,14 @@ def test(c):
     plain = package("plain", dependency="lib")
     install(plain, lib2)
     assert value("info", "lib")["version"] == "1.0.0"
-    # Installed names remain present, but constraints may require a replacement.
+    # Installed versions stay; a constraint adds a second version as a
+    # dependency, which never changes the explicit default (Stage 8 #7).
     upgrade_app = package("new-app", dependency="lib@>=2.0.0")
     install(upgrade_app, lib2)
-    assert value("info", "lib")["version"] == "2.0.0"
+    assert [p["version"] for p in value("list", "lib")] == ["1.0.0", "2.0.0"]
+    assert value("info", "lib")["version"] == "1.0.0"
     assert value("info", "lib")["reason"] == "explicit"
+    assert value("info", "lib@2")["reason"] == "dependency"
     reset()
     # Descending version order is deterministic for supplied candidates.
     install(plain, lib, lib2, leaf)
@@ -104,11 +111,11 @@ def test(c):
     provider2 = package("provider2", provides="tls@3.0.0")
     consumer = package("consumer", dependency="tls@>=3.0.0")
     install(consumer, provider)
-    assert value("deps", "consumer") == ["provider"]
+    assert value("deps", "consumer") == ["provider@1.0.0"]
     refused("remove", "provider")
     install(provider2)
     value("remove", "provider")
-    assert value("deps", "consumer") == ["provider2"]
+    assert value("deps", "consumer") == ["provider2@1.0.0"]
     conflict = package("conflict", conflicts="tls@>=3.0.0")
     refused("install", conflict, "--key", key)
     reset()
@@ -122,8 +129,8 @@ def test(c):
     assert value("deps", "optional-app") == [] and names() == {"optional-app"}
     refused("install", optional, "--with-optional", "--key", key)
     value("install", optional, "--with-optional", "--with", leaf, "--key", key)
-    assert value("deps", "optional-app") == ["leaf"]
-    # New processes reconstruct the selected optional edge from v2 state.
+    assert value("deps", "optional-app") == ["leaf@1.0.0"]
+    # New processes reconstruct the selected optional edge from stored state.
     refused("remove", "leaf")
     value("remove", "optional-app")
     value("autoremove")
@@ -139,21 +146,22 @@ def test(c):
     for args in [("list", "--with", leaf), ("autoremove", "--with-optional"), ("install", leaf, "--key", key, "--with")]:
         refused(*args, status=2)
 
-    # v1 migration is read-only until a real mutation publishes v2. Retained
-    # objects let the graph be reconstructed without inventing legacy edges.
+    # Stage 8 #7 (D-090) dropped the development formats 1 and 2: they are
+    # refused with one explicit error and never rewritten (formerly: v1 read).
     install(leaf)
     db_path = state / os.readlink(state / "current") / "database.json"
     legacy = json.loads(db_path.read_text())
     legacy["format"] = 1
+    del legacy["selections"]
     for p in legacy["packages"]:
         del p["with_optional"]
     db_path.write_text(json.dumps(legacy))
     before = db_path.read_bytes()
-    assert value("check")["ok"] and value("deps", "leaf") == []
+    for args in [("check",), ("deps", "leaf"), ("protect", "leaf")]:
+        assert "unsupported database format" in json.loads(run(*args, status=1).stderr)["error"]["message"]
     assert db_path.read_bytes() == before
-    value("protect", "leaf")
-    active = json.loads((state / os.readlink(state / "current") / "database.json").read_text())
-    assert active["format"] == 2 and not active["packages"][0]["with_optional"]
+    reset()
+    install(leaf)
 
     # Dirty/unmanaged state is still refused before dependency installation.
     unmanaged = state / "current/tree/unmanaged"
@@ -167,7 +175,8 @@ def test(c):
     args = ["install", app, "--with", lib, "--with", leaf, "--key", key]
     calibration = run(*args, executable=fault)
     steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
-    assert len(steps) == 24
+    # 24 before Stage 8 #7 added aliases-written; three alias trees since its amendment.
+    assert len(steps) == 28 and sum(line.endswith(" alias-tree-written") for line in steps) == 3
     for number in range(1, len(steps) + 1):
         for killed in [False, True]:
             reset()
@@ -177,7 +186,7 @@ def test(c):
             assert names() in [set(), {"app", "lib", "leaf"}], (number, killed, names())
             install(app, lib, leaf)
             assert names() == {"app", "lib", "leaf"} and value("check")["ok"]
-    c["matrix"].append("dependency install: 24 checkpoints, error and SIGKILL at each")
+    c["matrix"].append("dependency install: 28 checkpoints, error and SIGKILL at each")
     # Autoremove all unreachable dependencies together, preserving a protected root.
     value("mark-dependency", "app")
     value("protect", "leaf")
@@ -185,7 +194,8 @@ def test(c):
     shutil.copytree(state, backup, symlinks=True)
     calibration = run("autoremove", executable=fault)
     steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
-    assert len(steps) == 9
+    # 9 before Stage 8 #7 added aliases-written; one alias tree (leaf) since its amendment.
+    assert len(steps) == 11 and sum(line.endswith(" alias-tree-written") for line in steps) == 1
     for number in range(1, len(steps) + 1):
         for killed in [False, True]:
             reset()
@@ -196,5 +206,5 @@ def test(c):
             assert names() in [{"app", "lib", "leaf"}, {"leaf"}]
             value("autoremove")
             assert names() == {"leaf"} and value("check")["ok"]
-    c["matrix"].append("autoremove: 9 checkpoints, error and SIGKILL at each")
+    c["matrix"].append("autoremove: 11 checkpoints, error and SIGKILL at each")
     print("spam-core: dependency resolver integration PASS", flush=True)
