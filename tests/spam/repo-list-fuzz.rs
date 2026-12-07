@@ -198,6 +198,8 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         b"/srv/repo", b"http://h/p", b"https://h/p", b"relative/dir", b"--root-sha256", HEX.as_bytes(),
         b"4C56", b"--profile", b"work", b"--dry-run", b"--json", b"--system", b"--user", b"--root",
         b"/tmp/state", b"--key", b"key.pub", b"hello", b"hello@1", b"", b"--", b"-bad", b"--with",
+        // D-118: mirrors.
+        b"--mirror", b"http://m/r", b"http://h/p/",
     ];
     for i in 0..count {
         let mut args: Vec<Vec<u8>> = alloc::vec![b"spam".to_vec()];
@@ -232,7 +234,7 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
                 if a != b"--" {
                     words.push(a);
                 }
-            } else if matches!(a, b"--root" | b"--key" | b"--profile" | b"--with" | b"--root-sha256") {
+            } else if matches!(a, b"--root" | b"--key" | b"--profile" | b"--with" | b"--root-sha256" | b"--mirror") {
                 k += 1;
             } else if !a.starts_with(b"-") {
                 words.push(a);
@@ -246,6 +248,9 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         if has(b"--root-sha256") && !add {
             return Err(format!("--root-sha256 accepted without repo add {}", i));
         }
+        if has(b"--mirror") && !add {
+            return Err(format!("--mirror accepted without repo add {}", i));
+        }
         if add {
             let digest = options
                 .windows(2)
@@ -256,8 +261,16 @@ pub(super) fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
                 return Err(format!("repo add accepted without a valid --root-sha256 {}", i));
             }
             let url = words.get(3).and_then(|u| core::str::from_utf8(u).ok()).unwrap_or("");
-            if repo_config::location(url).is_err() {
+            let Ok(stored) = repo_config::location(url) else {
                 return Err(format!("repo add accepted with a refused URL {}: {:?}", i, url));
+            };
+            let given: Vec<String> = options
+                .windows(2)
+                .filter(|p| p[0] == b"--mirror")
+                .filter_map(|p| core::str::from_utf8(p[1]).ok().map(str::to_string))
+                .collect();
+            if repo_config::mirrors(&stored, &given).is_err() {
+                return Err(format!("repo add accepted with refused mirrors {}: {:?}", i, given));
             }
         }
         if matches!(command, b"repo" | b"update" | b"search") && (has(b"--profile") || has(b"--dry-run")) {
