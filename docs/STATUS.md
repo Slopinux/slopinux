@@ -672,7 +672,7 @@ panic. The test-only `stage6-journal-record` writer is audited and in `repro-che
 
 | Agent / model | Since | Task |
 |---|---|---|
-| Claude Opus 5.5 | 2026-12-06 | Stage 8 #11 part 1: build sandbox (branch `stage8-11a-sandbox`, D-100) |
+| Claude Opus 5.5 | 2026-12-06 | Stage 8 #11 part 1: build sandbox (branch `stage8-11a-sandbox`, D-112) |
 
 ## Components
 
