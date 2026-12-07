@@ -34,6 +34,8 @@ pub(super) fn run(c: &mut Checks) {
     hostile(c);
     tampered_plans(c);
     pending_changes(c);
+    lost_keys(c);
+    answered(c);
 }
 
 fn dates(c: &mut Checks) {
@@ -714,5 +716,124 @@ fn pending_changes(c: &mut Checks) {
     );
     c.check(repo.read("metadata/targets/2.json", 1 << 20, false).is_err(), "pending changes: nothing of the expired release is in place");
     c.check(pf::client(&dir, &anchor, None, now + 200).is_ok_and(|(_, n)| n.is_empty()), "pending changes: clients still see the previous release");
+    pf::remove_tree(&top, "repo");
+}
+
+/// Owner answer (2026-12-07): a role key that is lost is replaced by a new root
+/// signed under the root threshold; the role's metadata is re-signed with the new
+/// key only. Checked against the reader: an existing client updates across the
+/// rotation (with recovery for timestamp and snapshot), a fresh client adds the
+/// repository, metadata signed afterwards with the lost (stolen) key is refused,
+/// and an attempt without a root key changes nothing. For each of timestamp,
+/// snapshot and targets.
+fn lost_keys(c: &mut Checks) {
+    use spam::repo_metadata::{Header, MetaRef, Snapshot, Targets, Timestamp};
+    for (role, lost, new) in [(Role::Targets, 5, 9), (Role::Snapshot, 4, 10), (Role::Timestamp, 3, 11)] {
+        let what = role.name();
+        let Some((top, path)) = pf::scratch(&format!("publish-lost-{}", what)) else {
+            c.check(false, "lost keys: scratch directory");
+            return;
+        };
+        let dir = format!("{}/repo", path);
+        let now = T + 60;
+        let keys = Keys::single();
+        let Ok(created) = pf::create(&dir, &keys, &[0, 3, 4, 5], now) else {
+            c.check(false, "lost keys: create");
+            return;
+        };
+        let anchor = created.root_sha256;
+        let _ = pf::publish(&dir, &anchor, &[pf::archive("tool", "1.0.0", "")], &[Role::Targets, Role::Snapshot, Role::Timestamp], &[5, 4, 3], now + 1);
+        let Ok((state, _)) = pf::client(&dir, &anchor, None, now + 1) else {
+            c.check(false, "lost keys: client");
+            return;
+        };
+        let roles = publish::closure(&[Role::Root, role]);
+        let others: Vec<usize> = roles.iter().filter(|r| **r != Role::Root && **r != role).map(|r| keys.of(*r)[0]).collect();
+        // Without any root key: refused, nothing changes.
+        let mut no_root = vec![new];
+        no_root.extend(&others);
+        c.check(
+            matches!(pf::rotate(&dir, &anchor, role, lost, new, &roles, &no_root, now + 2), Err(Error::Repo("usage", _))),
+            &format!("lost keys ({}): without a root key the rotation is refused", what),
+        );
+        c.check(top.dir("repo/pending").is_err() && top.read("repo/metadata/root/2.json", 1 << 20, false).is_err(), &format!("lost keys ({}): the refused attempt wrote nothing", what));
+        // With the root key and the new key, not the lost one.
+        let mut seeds = vec![0, new];
+        seeds.extend(&others);
+        let rotated = pf::rotate(&dir, &anchor, role, lost, new, &roles, &seeds, now + 3);
+        c.check(rotated.as_ref().is_ok_and(|r| r.committed && r.root_version == 2), &format!("lost keys ({}): the rotation without the lost key commits root 2", what));
+        let followed = pf::client(&dir, &anchor, Some(&state), now + 3);
+        c.check(
+            followed.as_ref().is_ok_and(|(s, n)| s.root().keys(role).keys == vec![pf::key(new)] && n.len() == 1),
+            &format!("lost keys ({}): an existing client updates across the rotation", what),
+        );
+        c.check(pf::client(&dir, &anchor, None, now + 3).is_ok(), &format!("lost keys ({}): a fresh client adds the repository", what));
+        // The thief signs a newer release with the lost key (and the other keys,
+        // which it might also hold): refused by an existing and by a fresh client.
+        let Ok((after, _)) = followed else { continue };
+        let Some(cur) = after.current() else { continue };
+        let header = |v: u64| Header { repository: pf::NAME.to_string(), version: v, issued: now + 4, expires: FAR };
+        let signer = |r: Role| if r == role { lost } else { keys.of(r)[0] };
+        let tg = cur.targets.doc.header.version + 1;
+        let targets = super::repo_fixture::sign(&Targets { header: header(tg), packages: cur.targets.doc.packages.clone(), unread: Vec::new() }, &[signer(Role::Targets)]);
+        let sn = cur.snapshot.doc.header.version + 1;
+        let snapshot = super::repo_fixture::sign(&Snapshot { header: header(sn), targets: MetaRef::describe(tg, &targets) }, &[signer(Role::Snapshot)]);
+        let timestamp = super::repo_fixture::sign(&Timestamp { header: header(cur.timestamp.doc.header.version + 1), snapshot: MetaRef::describe(sn, &snapshot) }, &[signer(Role::Timestamp)]);
+        let repo = top.dir("repo").unwrap();
+        let entry = repo.read("repository.json", 1 << 16, false).unwrap();
+        repo.dir("metadata/targets").unwrap().write_new_mode(&format!("{}.json", tg), &targets, 0o644).unwrap();
+        repo.dir("metadata/snapshot").unwrap().write_new_mode(&format!("{}.json", sn), &snapshot, 0o644).unwrap();
+        repo.unlink("repository.json").unwrap();
+        repo.write_new_mode("repository.json", &timestamp, 0o644).unwrap();
+        let expected = MetaError::Signature(role);
+        c.check(pf::client(&dir, &anchor, Some(&after), now + 5).err() == Some(expected), &format!("lost keys ({}): metadata signed by the lost key is refused by an existing client", what));
+        c.check(pf::client(&dir, &anchor, None, now + 5).err() == Some(expected), &format!("lost keys ({}): and by a fresh client", what));
+        repo.unlink("repository.json").unwrap();
+        repo.write_new_mode("repository.json", &entry, 0o644).unwrap();
+        pf::remove_tree(&top, "repo");
+    }
+}
+
+/// The owners' answers kept as built (2026-12-07), each pinned here or in the
+/// host suite: one key per role, giving up a pending release by removing
+/// `pending`, versions always +1, and the seed container's fixed capacity.
+fn answered(c: &mut Checks) {
+    let Some((top, path)) = pf::scratch("publish-answered") else {
+        c.check(false, "answered: scratch directory");
+        return;
+    };
+    let dir = format!("{}/repo", path);
+    let now = T + 60;
+    let mut shared = Keys::single();
+    shared.timestamp = vec![4];
+    c.check(
+        matches!(pf::create(&dir, &shared, &[0, 4, 5], now), Err(Error::Repo("invalid", m)) if m.contains("several roles")),
+        "answered: create refuses one key in two roles",
+    );
+    pf::remove_tree(&top, "repo");
+    let mut keys = Keys::single();
+    keys.targets = vec![5, 6];
+    keys.thresholds[3] = 2;
+    let Ok(created) = pf::create(&dir, &keys, &[0, 3, 4, 5, 6], now) else {
+        c.check(false, "answered: create");
+        return;
+    };
+    let anchor = created.root_sha256;
+    c.check(created.status.iter().all(|s| s.version == 1), "answered: create writes version 1 of every role");
+    let waiting = pf::publish(&dir, &anchor, &[pf::archive("gone", "1.0.0", "")], &[Role::Targets], &[5], now + 1);
+    c.check(waiting.is_ok_and(|r| !r.committed), "answered: a half-signed release waits in pending/");
+    pf::remove_tree(&top.dir("repo").unwrap(), "pending");
+    let next = pf::publish(&dir, &anchor, &[pf::archive("kept", "1.0.0", "")], &[Role::Targets, Role::Snapshot, Role::Timestamp], &[5, 6, 4, 3], now + 2);
+    c.check(
+        next.as_ref().is_ok_and(|r| r.committed && r.status.iter().all(|s| s.version == 2)),
+        "answered: after removing pending/ by hand the next release works, each version the previous plus one",
+    );
+    c.check(pf::client(&dir, &anchor, None, now + 2).is_ok_and(|(_, n)| names(&n) == vec!["kept 1.0.0"]), "answered: the given-up release never reached clients");
+    let mut seeds = keyfile::Seeds::with_capacity(2);
+    let capacity = seeds.capacity();
+    let ok = seeds.push(pf::seed(1)).is_ok() && seeds.push(pf::seed(2)).is_ok();
+    c.check(ok && seeds.capacity() == capacity && seeds.len() == 2, "answered: the seed container keeps its capacity while seeds are added");
+    c.check(capacity > 2 || seeds.push(pf::seed(3)).is_err(), "answered: a seed beyond the capacity is refused, never reallocated");
+    c.check(seeds.capacity() == capacity, "answered: the capacity never changed");
     pf::remove_tree(&top, "repo");
 }

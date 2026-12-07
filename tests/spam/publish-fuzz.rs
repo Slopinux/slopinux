@@ -196,7 +196,8 @@ struct Model {
 enum Op {
     Publish(String, String, Vec<String>),
     Renew(Vec<Role>),
-    Rotate(Role, usize),
+    /// The role, the new key, and whether the old key is lost (not given).
+    Rotate(Role, usize, bool),
 }
 
 fn seeds_for(model: &Model, op: &Op) -> Vec<usize> {
@@ -204,8 +205,9 @@ fn seeds_for(model: &Model, op: &Op) -> Vec<usize> {
     match op {
         Op::Publish(..) => alloc::vec![key(Role::Targets), key(Role::Snapshot), key(Role::Timestamp)],
         Op::Renew(roles) => publish::closure(roles).into_iter().map(key).collect(),
-        Op::Rotate(role, new) => {
-            let mut s: Vec<usize> = publish::closure(&[Role::Root, *role]).into_iter().map(key).collect();
+        Op::Rotate(role, new, lost) => {
+            let mut s: Vec<usize> =
+                publish::closure(&[Role::Root, *role]).into_iter().filter(|r| !(*lost && r == role)).map(key).collect();
             s.push(*new);
             s
         }
@@ -223,6 +225,45 @@ fn check_client(dir: &str, anchor: &[u8; 32], state: &mut Option<TrustedState>, 
         .ok_or_else(|| format!("the client sees neither release: {:?}", names))?;
     *state = Some(next);
     Ok(which)
+}
+
+/// After every step a client added afresh with the first fingerprint must accept
+/// the repository.
+fn fresh_client(dir: &str, anchor: &[u8; 32], now: u64, sequence: u64, step: usize) -> Result<(), String> {
+    pf::client(dir, anchor, None, now)
+        .map(|_| ())
+        .map_err(|e| format!("sequence {} step {}: a fresh client refused the repository: {:?}", sequence, step, e))
+}
+
+/// Edits the pending release as someone without keys could; returns whether it
+/// changed anything.
+fn tamper(rng: &mut Rng, top: &spam::fs::Fd) -> bool {
+    let Ok(pending) = top.dir("repo/pending") else { return false };
+    let files: Vec<String> = pending.children().unwrap_or_default().into_iter().filter(|f| f != "plan.json").collect();
+    let rewrite = |name: &str, bytes: &[u8]| pending.unlink(name).is_ok() && pending.write_new_mode(name, bytes, 0o644).is_ok();
+    match rng.below(4) {
+        0 => {
+            let Some(mut plan) = pending.read("plan.json", 4096, false).ok().and_then(|b| Plan::parse(&b)) else { return false };
+            let wanted: Vec<Role> = spam::publish::ORDER.iter().copied().filter(|_| rng.chance(50)).collect();
+            plan.roles = if wanted.is_empty() { alloc::vec![Role::Root] } else { publish::closure(&wanted) };
+            rewrite("plan.json", &plan.to_bytes())
+        }
+        1 if !files.is_empty() => pending.unlink(rng.pick(&files)).is_ok(),
+        2 if !files.is_empty() => {
+            let name = rng.pick(&files).clone();
+            let Ok(mut bytes) = pending.read(&name, 1 << 24, false) else { return false };
+            let at = rng.below(bytes.len().max(1));
+            if let Some(b) = bytes.get_mut(at) {
+                *b ^= 1 << rng.below(8);
+            }
+            rewrite(&name, &bytes)
+        }
+        _ => {
+            let Some(mut plan) = pending.read("plan.json", 4096, false).ok().and_then(|b| Plan::parse(&b)) else { return false };
+            plan.base = Some([rng.below(256) as u8; 32]);
+            rewrite("plan.json", &plan.to_bytes())
+        }
+    }
 }
 
 /// The architecture rule as the oracle sees it: an entry's own list must not
@@ -248,7 +289,8 @@ fn verdict(model: &Model, name: &str, version: &str, archs: &[String]) -> Option
 /// dozen signature operations (about 0.04 s under Rosetta), the parsers far less.
 /// `rule` counts publishes the architecture rule refused as the oracle said;
 /// `variants`, committed publishes of a name that already had an entry.
-pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usize, variants: &mut usize) -> Result<(), String> {
+/// `tampered` counts pending releases edited after an interruption.
+pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usize, variants: &mut usize, tampered_count: &mut usize) -> Result<(), String> {
     let Some((top, path)) = pf::scratch("publish-sequences") else {
         return Err("scratch directory".to_string());
     };
@@ -284,7 +326,7 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usi
                 _ if model.spare.is_empty() => Op::Renew(alloc::vec![Role::Timestamp]),
                 _ => {
                     let at = rng.below(model.spare.len());
-                    Op::Rotate(*rng.pick(&spam::publish::ORDER), model.spare.remove(at))
+                    Op::Rotate(*rng.pick(&spam::publish::ORDER), model.spare.remove(at), rng.chance(40))
                 }
             };
             let mut next = model.clone();
@@ -294,7 +336,7 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usi
                     next.entries.push((name.clone(), version.clone(), archs.clone()));
                 }
                 Op::Renew(_) => {}
-                Op::Rotate(role, new) => next.keys.of_mut(*role)[0] = *new,
+                Op::Rotate(role, new, _) => next.keys.of_mut(*role)[0] = *new,
             }
             let fault = if rng.chance(60) { 1 + rng.below(10) } else { 0 };
             pf::arm(fault);
@@ -314,12 +356,26 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usi
                     pf::publish(&dir, &anchor, &[archive], &[Role::Targets, Role::Snapshot, Role::Timestamp], &seeds, now)
                 }
                 Op::Renew(roles) => pf::sign(&dir, &anchor, roles, &seeds, now),
-                Op::Rotate(role, new) => {
+                Op::Rotate(role, new, _) => {
                     let old = model.keys.of(*role)[0];
                     pf::rotate(&dir, &anchor, *role, old, *new, &publish::closure(&[Role::Root, *role]), &seeds, now)
                 }
             };
             let injected = fault != 0 && pf::steps() >= fault;
+            if let Op::Rotate(Role::Root, new, true) = op {
+                // A root key is never replaced without the old root threshold
+                // (TUF): the release waits, and is given up by removing pending/.
+                match result {
+                    Ok(r) if !r.committed => {}
+                    Err(_) if injected => {}
+                    other => return Err(format!("sequence {} step {}: a root rotation without the old root key gave {:?}", sequence, step, other.map(|r| r.committed))),
+                }
+                pf::remove_tree(&top.dir("repo").map_err(|_| "repo".to_string())?, "pending");
+                model.spare.push(new);
+                check_client(&dir, &anchor, &mut state, now, &[&model])?;
+                fresh_client(&dir, &anchor, now, sequence, step)?;
+                continue;
+            }
             if let Some(code) = refusal {
                 // Refused before anything is written: the code the oracle expects,
                 // and the client still sees the old release.
@@ -338,24 +394,51 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usi
                     }
                     check_client(&dir, &anchor, &mut state, now, &[&next])?;
                     model = next;
+                    fresh_client(&dir, &anchor, now, sequence, step)?;
                 }
                 Ok(_) => return Err(format!("sequence {} step {}: a single-holder release was not committed", sequence, step)),
                 Err(e) if !injected => return Err(format!("sequence {} step {}: failed without an injected failure: {:?}", sequence, step, e)),
                 Err(_) => {
-                    // Whatever the interruption left, a client sees the old or the new release.
-                    check_client(&dir, &anchor, &mut state, now, &[&model, &next])?;
+                    // Whatever the interruption left, a client sees the old or the new
+                    // release. One exception, by the owners' answer on lost keys: a
+                    // rotation whose role files carry only the new key's signature
+                    // cannot be accepted by a client that has not yet walked to the
+                    // new root, so between `repository.json` and the root file such a
+                    // client's update fails; it keeps what it persisted and must
+                    // recover once the release is complete (checked below).
+                    if matches!(op, Op::Rotate(_, _, true)) {
+                        let (kept, _) = pf::client_persisting(&dir, &anchor, state.as_ref(), now);
+                        state = kept;
+                    } else {
+                        check_client(&dir, &anchor, &mut state, now, &[&model, &next])?;
+                    }
+                    // Sometimes someone without keys edits the pending release left by
+                    // the interruption (review round 2, R1): the plan's roles, a file
+                    // removed, a byte changed, or the plan's base.
+                    let tampered = pf::failed_at_pending() && rng.chance(50) && tamper(rng, &top);
+                    *tampered_count += usize::from(tampered);
                     pf::arm(0);
                     match pf::sign(&dir, &anchor, &[], &[], now) {
                         Ok(r) if r.committed => {}
                         Err(Error::Repo("usage", _)) => {}
+                        // Refused, or left waiting (a deleted document is simply still to be
+                        // created): nothing reaches clients, and the documented way out is
+                        // to remove pending/.
+                        Ok(r) if tampered && !r.committed => {
+                            pf::remove_tree(&top.dir("repo").map_err(|_| "repo".to_string())?, "pending");
+                        }
+                        Err(_) if tampered => {
+                            pf::remove_tree(&top.dir("repo").map_err(|_| "repo".to_string())?, "pending");
+                        }
                         other => return Err(format!("sequence {} step {}: recovery gave {:?}", sequence, step, other.map(|r| r.committed))),
                     }
                     let seen = check_client(&dir, &anchor, &mut state, now, &[&model, &next])?;
                     if seen == 1 {
                         model = next;
-                    } else if let Op::Rotate(_, new) = op {
+                    } else if let Op::Rotate(_, new, _) = op {
                         model.spare.push(new);
                     }
+                    fresh_client(&dir, &anchor, now, sequence, step)?;
                     if top.dir("repo/pending").is_ok() {
                         return Err(format!("sequence {} step {}: a pending release survived recovery", sequence, step));
                     }

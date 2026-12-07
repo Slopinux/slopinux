@@ -29,19 +29,28 @@ pub const FAR: u64 = fx::T0 + 400 * fx::DAY;
 
 static STEP: AtomicUsize = AtomicUsize::new(0);
 static FAIL: AtomicUsize = AtomicUsize::new(0);
+static FAILED_AT_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// The hook: counts checkpoints and fails at the armed one (0: never).
 pub fn hook(_label: &str) -> fs::Result<()> {
     let n = STEP.fetch_add(1, Ordering::Relaxed) + 1;
     if FAIL.load(Ordering::Relaxed) == n {
+        FAILED_AT_PENDING.store(_label == "pending-written", Ordering::Relaxed);
         return Err(Error::Invalid("injected failure"));
     }
     Ok(())
 }
 
 pub fn arm(at: usize) {
+    FAILED_AT_PENDING.store(false, Ordering::Relaxed);
     STEP.store(0, Ordering::Relaxed);
     FAIL.store(at, Ordering::Relaxed);
+}
+
+/// Whether the armed failure hit right after the pending release was written
+/// (nothing of it is in place yet).
+pub fn failed_at_pending() -> bool {
+    FAILED_AT_PENDING.load(Ordering::Relaxed)
 }
 
 pub fn steps() -> usize {
@@ -207,4 +216,22 @@ pub fn client(dir: &str, anchor: &[u8; 32], state: Option<&TrustedState>, now: u
     update.result?;
     let names = update.state.targets(now)?.packages.iter().map(|p: &Target| (p.name.clone(), p.version.clone())).collect();
     Ok((update.state, names))
+}
+
+/// One update as a real client does it: the state to persist is kept whatever
+/// the result (D-091 "Persisting").
+pub fn client_persisting(dir: &str, anchor: &[u8; 32], state: Option<&TrustedState>, now: u64) -> (Option<TrustedState>, Result<(), spam::repo_metadata::Error>) {
+    let Ok(mut t) = LocalDirectory::open(dir) else {
+        return (state.cloned(), Err(spam::repo_metadata::Error::Missing(Role::Root)));
+    };
+    let start = match state {
+        Some(s) => s.clone(),
+        None => match repo_trust::bootstrap(NAME, anchor, &mut t, now) {
+            Ok(s) => s,
+            Err(e) => return (None, Err(e)),
+        },
+    };
+    let update = repo_trust::update(&start, &mut t, now);
+    let result = update.result;
+    (Some(update.state), result)
 }
