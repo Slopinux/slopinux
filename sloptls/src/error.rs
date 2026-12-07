@@ -132,8 +132,9 @@ pub enum ErrorKind {
     MissingKeyCertSign,
     /// A server certificate whose keyUsage lacks digitalSignature (RFC 8446 4.4.2.2).
     MissingDigitalSignature,
-    /// No serverAuth in extendedKeyUsage, or no extendedKeyUsage on the server
-    /// certificate (D-115 open question).
+    /// An extendedKeyUsage without serverAuth (anyExtendedKeyUsage does not count), on
+    /// the server certificate or a CA certificate (D-115 O-1, O-3). A certificate
+    /// without extendedKeyUsage is not refused for it.
     NotServerAuth,
     /// A server certificate with cA TRUE that is not itself a trust anchor (D-115).
     LeafIsCa,

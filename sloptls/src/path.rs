@@ -116,9 +116,9 @@ fn check_issuer_role(cert: &Certificate<'_>) -> Result<(), ErrorKind> {
 }
 
 /// The checks on the server's own certificate: TLS use (RFC 8446 4.4.2.2: keyUsage, if
-/// present, has digitalSignature), purpose (extendedKeyUsage present with serverAuth;
-/// anyExtendedKeyUsage does not count; D-115), not a CA unless it is itself the anchor
-/// (O-2),
+/// present, has digitalSignature), purpose (extendedKeyUsage, if present, lists
+/// serverAuth; anyExtendedKeyUsage does not count; the owners' answer to O-1 of
+/// 2026-12-07 and RFC 5280 4.2.1.12), not a CA unless it is itself the anchor (O-2),
 /// and the host name (owners' answer 1, RFC 9525).
 fn check_server_role(cert: &Certificate<'_>, name: &ServerName, is_anchor: bool) -> Result<(), ErrorKind> {
     let ext = cert.extensions();
@@ -128,7 +128,7 @@ fn check_server_role(cert: &Certificate<'_>, name: &ServerName, is_anchor: bool)
     if ext.key_usage.is_some_and(|ku| ku & KU_DIGITAL_SIGNATURE == 0) {
         return Err(ErrorKind::MissingDigitalSignature);
     }
-    if !ext.extended_key_usage.is_some_and(|e| e.server_auth) {
+    if ext.extended_key_usage.is_some_and(|e| !e.server_auth) {
         return Err(ErrorKind::NotServerAuth);
     }
     let Some(names) = ext.subject_alt_name else {
