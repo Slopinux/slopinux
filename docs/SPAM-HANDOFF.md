@@ -35,15 +35,17 @@ D-091) until that is merged. The rest of this file was last refreshed for #8 on
   `repo_cli::transport` and `repo_install::fetch`. Keep: trust only from signatures;
   bounded reads (`Role::max_size`, the entry's signed length); the cache stays
   content-addressed by the signed SHA-256.
-- **Open questions of D-114** (nine, plus A–D from review round 1, each implemented
-  conservatively) await the owner; if an answer changes a behaviour, change only
-  that behaviour and its tests (`spam-repo-rules-test.py` pins A–D).
-- **Item 12 (cleanup) must keep lockless readers safe:** `repo list`, `search` and
-  `info` read `list.json` and then the states it names without the scope lock (they
-  retry up to three times when a named state is gone, D-114 review round 1 point 7).
-  Cleanup may delete only `s-*.json` files that no committed list names, under the
-  scope lock, after the list commit that stopped naming them; never a state the
-  current list names, and never before that commit.
+- **D-114's questions 1–9 and A–D are answered** (owners, 2026-12-07). Three
+  changed the behaviour and are implemented (D-114 "Round 2"): a stale cached
+  archive is deleted and fetched again; `repo remove` keeps a usable trusted state
+  in the list's `retained` and `repo add` of the same name and root resumes from
+  it; superseded states are deleted after each successful update. New open
+  questions E–I await the owners.
+- **Superseded states are already deleted** (`Repos::remove_unnamed`, after the
+  list commit of a successful update, under the scope lock, only plain files of
+  the owner that no committed list names). Lockless readers (`repo list`,
+  `search`, `info`) re-read the list up to three times when a named state is gone.
+  Item 12's `cache clean` must keep the same discipline for the cache.
 - **sloplibc allocator cost (found in review round 1, not fixed here):** `Loaded::load`
   over one repository with 500 / 1,000 / 2,000 entries takes 1.3 / 5 / 19 s under
   Rosetta, quadratic because sloplibc's first-fit `malloc`/`free` walk every block
@@ -60,7 +62,10 @@ D-091) until that is merged. The rest of this file was last refreshed for #8 on
 - Per scope: `STATE/repositories/list.json` (format 1, the only file ever replaced:
   the commit point of `repo add|remove|update`), `STATE/repositories/s-HEX.json`
   (immutable trusted states; superseded ones retained until #12),
-  `STATE/cache/<SHA-256>.slpkg` (verified archives only, re-verified on every use).
+  `STATE/cache/<SHA-256>.slpkg` (verified archives only, re-verified on every use;
+  a stale plain file is deleted and fetched again by a committing install).
+  `list.json` is format 2 (`retained` states of removed repositories); format 1
+  is still read.
   Each list entry records its state's `state_sha256`; a state that is missing, not a
   plain single-link file of the owner and mode, of another digest or not a valid
   state makes the repository *damaged* (`repos::Loaded::states`, blocks like a
@@ -72,7 +77,10 @@ D-091) until that is merged. The rest of this file was last refreshed for #8 on
   `repo_config.rs` (pure list/codes/URL rules), `repos.rs` (I/O, selection sources),
   `cache.rs`, `repo_install.rs` (discovery, fetch), `repo_cli.rs` (commands).
 - `install NAME` without `--with`: `store::open_scope` keeps the scope lock from
-  planning to commit; discovery by names (`repository::select`), the resolver over
+  planning to commit; the requested name's entries (`repo_install::requested`), the
+  version chosen first (`install::choose`), then discovery from that version
+  following only admitted dependency versions (`repo_install::discover`, finding
+  P2), the resolver over
   signed entries (`resolver::Package::from_lists`), only chosen archives fetched and
   each accepted by `repository::check_package`; checkpoints add one
   `cache-written` per newly cached archive before staging (24 for a fresh

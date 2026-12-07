@@ -989,6 +989,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   sloplibc's first-fit allocator slows down as long-lived blocks accumulate, and a
   cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
   19 s after, same results).
+  Child references (PR #109 review, TUF 5.4.3.2/5.5.5) have named cases for an
+  update interrupted after accepting a timestamp or a snapshot (child missing,
+  unreadable, failing its hash, failing its signature threshold), the state saved
+  and reloaded, then a replay naming the older snapshot or targets (refused); a
+  newer reference (accepted); the same reference again (accepted, child fetched
+  again); the same version naming another file (refused); an expired retained
+  parent (still refuses); a root adding a timestamp key (still refuses) or removing
+  it (recovery reset, accepted). The multi-update fuzz oracle models the rule from
+  the specification over the scenario parameters, releases reuse files of any
+  earlier release, and an interruption is injected after the timestamp or snapshot
+  step in one update of three; that oracle failed the unfixed library at scenario
+  1,314.
   The architecture rule (PR #109 re-review) has named cases for both orders of
   `any` against a concrete architecture, `any` twice, the first and third of three
   entries overlapping, `any` with others inside one entry, an architecture twice in
@@ -1074,6 +1086,36 @@ never end up in a runtime image, and the ELF audit enforces that.
   architecture rule, `arch_variants` installs `hello 1.0.0` published for three
   disjoint architectures with a dependency published for two, and checks that only
   the x86_64 archives are fetched and cached.
+  Round 2 (PR #124, 2026-12-07) adds, each committed before its change and failing
+  on the previous head: `version_discovery` (maintainer finding P2: an unavailable
+  repository holding a dependency only of a version that cannot be chosen, for an
+  exact version, a series, the newest pick and one level down, each with and
+  without `--dry-run`, must not block; the chosen version's own dependency and an
+  admitted dependency version still block; `info` unaffected); the owners'
+  answers of 2026-12-07 through the CLI: `cache_rules` (another archive, a longer
+  and a shorter file in the cache are deleted and fetched again, a dry run changes
+  nothing, the repository's copy failing too is the ordinary refusal with the
+  cached file gone, unsafe entries still refused and left), `readd` (remove keeps
+  the state; a replayed older release is refused at the add; a newer one resumes;
+  another root fingerprint starts fresh and keeps the retained state; a retained
+  state that cannot be used fails `check` and makes the add start fresh with a
+  note), `state_cleanup` (one state file after each successful update, two after
+  a failed update that saved progress, a foreign symbolic link never removed, one
+  kept after remove) and `owner_answers` (local archives never consult
+  repositories, release preferred over pre-release, remove and add again after a
+  damaged state). The repository matrices gain `repo add of a removed repository`
+  (7 checkpoints) and `repo update` becomes 7 (`repo-state-removed`); after every
+  injected error or kill and the retry, the state files are a superset of what the
+  list names, and after one more successful update exactly those. Unit cases cover
+  discovery from a chosen version (another version's dependency, one level down,
+  a later admitting requirement, a cycle back to the requested name), list format
+  2 (`retained`; format 1 still read; every collision refused), retained state
+  loading, `remove_unnamed` and the cache's `Lookup`; the list fuzz family also
+  generates retained states, colliding ones and format 1 files. Mutants, each
+  killed: discovery following every version; a stale cached file not deleted;
+  never resuming; a retained state found by name alone; no cleanup; cleanup of
+  named states; cleanup of foreign entries; a damaged state retained; cleanup after
+  a failed update.
 
 - Stage 8 #9 part 3 (repository publishing, D-116) adds to `spam-unit`
   `publish-cases` (with `publish-fixture.rs`, shared with `spam-fuzz`): the date

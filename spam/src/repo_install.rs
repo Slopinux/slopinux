@@ -1,15 +1,15 @@
 //! Repository candidates for `spam install NAME[@SPEC]` (Stage 8 #9 part 2,
-//! D-114). Discovery is pure: starting from the requested name it looks up
-//! every name a candidate requires in the configured repositories (D-091
-//! decision 7: the first repository that has the name wins entirely; only
-//! package names count, never `provides`), and stops at an unavailable
-//! repository (decision 11). A requirement an installed package already
-//! satisfies is not looked up (D-090: any installed version satisfies a
-//! dependency). The resolver then chooses among installed packages and these
+//! D-114). Discovery is pure: the requested name's entries are selected first
+//! (`requested`) and the install chooses one version; from that version it
+//! looks up every name a followed candidate requires in the configured
+//! repositories (D-091 decision 7: the first repository that has the name wins
+//! entirely; only package names count, never `provides`), and stops at an
+//! unavailable repository (decision 11). A requirement an installed package of
+//! that name already satisfies is not looked up (D-090). The resolver then chooses among installed packages and these
 //! entries using their signed metadata alone; only the chosen archives are
 //! fetched, and each is installed only after `repository::check_package`.
 use crate::{
-    cache::{Archive, Cache},
+    cache::{Archive, Cache, Lookup},
     fs::{Error, Result},
     repo_config::{self, Entry},
     repo_metadata::{Location, Target},
@@ -19,7 +19,7 @@ use crate::{
     version::Version,
 };
 use alloc::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     format,
     string::{String, ToString},
     vec::Vec,
@@ -68,49 +68,82 @@ pub enum Stop {
 /// packages (`claimed`): a requirement on such a name may be satisfied only by a
 /// package of that name (`resolver::solve_claimed`), never by a capability of
 /// another package from any repository or installed (D-091 decision 7; D-114
-/// open question A, conservative reading).
+/// review round 1, owners' answer of 2026-12-07).
 pub struct Found<'a> {
     pub offers: Vec<Offer<'a>>,
     pub claimed: BTreeSet<String>,
 }
 
-/// Every repository entry that the install of `name` may need: the winning
-/// repository's entries for `name` and, recursively, for each name a candidate
-/// requires (runtime; optional too with `optional`) that no installed package
-/// *of that name* satisfies (an installed package that only provides it does
-/// not count). Entries are usable on `architecture`, newest first per name. The
-/// installed versions and the offers together are at most `MAX_CANDIDATES`.
+/// The entries of the requested `name` that the install may choose from (D-091
+/// selection: the first repository that has it; an unavailable repository that
+/// may list it stops the install). Empty when no repository lists it.
+pub fn requested<'a>(sources: &[Source<'a>], name: &str, architecture: &str) -> core::result::Result<Vec<Offer<'a>>, Stop> {
+    match repository::select(sources, name, architecture) {
+        Selection::Found(i, entries) => Ok(entries.into_iter().map(|t| Offer { repository: i, target: t }).collect()),
+        Selection::Absent => Ok(Vec::new()),
+        Selection::Unavailable(i, reason) => Err(Stop::Unavailable(i, reason, name.to_string())),
+        Selection::Unsupported(i) => Err(Stop::Unsupported(i, name.to_string())),
+    }
+}
+
+/// Every repository entry the install of the already chosen `root` may need
+/// (PR #124 maintainer finding P2): starting from the root's own requirements
+/// (runtime; optional too with `optional`), each required name that no installed
+/// package *of that name* satisfies is looked up (D-091 selection; an
+/// unavailable repository that may list it stops discovery, decision 11), and an
+/// entry of it is followed (becomes an offer and has its own requirements
+/// looked up) only when its version satisfies a requirement on that name made by
+/// the root or by an entry already followed. So a version that cannot be chosen
+/// (another version of the requested package, or a dependency version no
+/// requirement admits) never blocks the install with its own dependencies.
+/// `considered` (installed versions plus the requested name's entries) and the
+/// offers together are at most `MAX_CANDIDATES`.
 pub fn discover<'a>(
     sources: &[Source<'a>],
-    name: &str,
+    root: &Package,
     architecture: &str,
     installed: &[Package],
     optional: bool,
+    considered: usize,
 ) -> core::result::Result<Found<'a>, Stop> {
     let mut claimed: BTreeSet<String> = BTreeSet::new();
     let mut offers: Vec<Offer<'a>> = Vec::new();
-    let mut looked: BTreeSet<String> = BTreeSet::new();
-    let mut queue: Vec<String> = alloc::vec![name.to_string()];
-    let mut next = 0;
-    while let Some(wanted) = queue.get(next).cloned() {
-        next += 1;
-        if !looked.insert(wanted.clone()) {
-            continue;
+    let mut lists: BTreeMap<String, Vec<Offer<'a>>> = BTreeMap::new();
+    let mut followed: BTreeSet<(String, String)> = BTreeSet::new();
+    followed.insert((root.name.clone(), root.version.as_str().to_string()));
+    let mut lookup = |name: &str, claimed: &mut BTreeSet<String>| -> core::result::Result<Vec<Offer<'a>>, Stop> {
+        if let Some(found) = lists.get(name) {
+            return Ok(found.clone());
         }
-        if looked.len() > MAX_CANDIDATES {
+        if lists.len() >= MAX_CANDIDATES {
             return Err(Stop::Limit);
         }
-        let found = match repository::select(sources, &wanted, architecture) {
-            Selection::Found(i, entries) => {
-                claimed.insert(wanted.clone());
-                entries.into_iter().map(move |t| Offer { repository: i, target: t })
+        let found = requested(sources, name, architecture)?;
+        if !found.is_empty() {
+            claimed.insert(name.to_string());
+        }
+        lists.insert(name.to_string(), found.clone());
+        Ok(found)
+    };
+    lookup(&root.name, &mut claimed)?;
+    let mut queue: Vec<Requirement> = root.runtime.clone();
+    if optional || root.with_optional {
+        queue.extend(root.optional.iter().cloned());
+    }
+    let mut next = 0;
+    while let Some(req) = queue.get(next).cloned() {
+        next += 1;
+        if installed.iter().any(|p| p.name == req.name && req.constraint.matches(&p.version)) {
+            continue;
+        }
+        for offer in lookup(&req.name, &mut claimed)? {
+            let version = Version::parse(&offer.target.version).map_err(|_| Stop::Requirement(offer.target.version.clone()))?;
+            if !req.constraint.matches(&version)
+                || !followed.insert((offer.target.name.clone(), version.as_str().to_string()))
+            {
+                continue;
             }
-            Selection::Absent => continue,
-            Selection::Unavailable(i, reason) => return Err(Stop::Unavailable(i, reason, wanted)),
-            Selection::Unsupported(i) => return Err(Stop::Unsupported(i, wanted)),
-        };
-        for offer in found {
-            if offers.len() + installed.len() >= MAX_CANDIDATES {
+            if offers.len() + considered >= MAX_CANDIDATES {
                 return Err(Stop::Limit);
             }
             let wants = offer
@@ -119,11 +152,7 @@ pub fn discover<'a>(
                 .iter()
                 .chain(offer.target.optional.iter().filter(|_| optional));
             for text in wants {
-                let req = Requirement::parse(text).map_err(|_| Stop::Requirement(text.clone()))?;
-                let named = installed.iter().any(|p| p.name == req.name && req.constraint.matches(&p.version));
-                if !named && !looked.contains(&req.name) {
-                    queue.push(req.name);
-                }
+                queue.push(Requirement::parse(text).map_err(|_| Stop::Requirement(text.clone()))?);
             }
             offers.push(offer);
         }
@@ -161,9 +190,14 @@ pub fn stopped(stop: Stop, loaded: &Loaded) -> Error {
 /// it holds a file with the signed SHA-256 (re-verified), otherwise read from
 /// the repository directory and checked (D-091 decision 2). Returns the
 /// verified archive and whether it came from the cache.
-pub fn fetch(entry: &Entry, cache: &Cache, target: &Target) -> Result<(Archive, bool)> {
-    if let Some(archive) = cache.get(target)? {
-        return Ok((archive, true));
+pub fn fetch(entry: &Entry, cache: &Cache, target: &Target, commit: bool) -> Result<(Archive, bool)> {
+    match cache.get(target)? {
+        Lookup::Hit(archive) => return Ok((archive, true)),
+        Lookup::Miss => {}
+        // Owners' answer of 2026-12-07: deleted (by an install that will
+        // commit, under the scope lock) and fetched again; a dry run leaves it.
+        Lookup::Stale(_) if commit => cache.discard(target)?,
+        Lookup::Stale(_) => {}
     }
     let identity = format!("{}@{}", target.name, target.version);
     let path = match target.location() {

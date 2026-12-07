@@ -317,6 +317,11 @@ absent before and after); `spam-fuzz` binary PASS, fifteen families × 12,000, 1
 `slopuser-auth-test` PASS 53 checks; `run-test-spam-core` PASS 112 checks in 13 s
 of guest time, no panic. CI (three jobs) verifies the complete merged tree.
 
+**Stage 8 #8 PR #110 second re-review fix (2026-12-07, local):** the links of
+`~/.local/bin/NAME` are counted in one budget (D-093 "second re-review fix": the
+generated link, `current`, at most 37 links of the merged tree on `bin/NAME`, the
+file's link into the store; Linux allows 40). Fail-before (test committed first, `086772e`): `spam-unit` failed 1 of 3,247 (the 38-link chain), and the integration test found `tool` linked for a 20 + 18 chain. Pass-after (test VM under TCG): `spam-unit` binary PASS 3,247 as `slop` and root; `executable_link_budget` PASS (37 links in the tree, 40 in all: linked and executes; 38, 41 in all: not linked, a link with SPAM's text fails with ELOOP); `spam-core` PASS 7,563 commands as `slop` and as root (checkpoint counts unchanged: 17, 24, 18, 6, 5, 144 cases; `/var/lib/spam` absent before and after). Not run locally: `make check`, `make run-tests`, `make repro-check`, `make analyze`, Clippy newer than 1.96.0.
+
 **Stage 8 #8 PR #110 re-review fixes (2026-12-07, local):** `~/.local/bin` names
 are now what a lookup of `current/tree/bin/NAME` resolves to in the merged tree
 (`database::resolve` over the validated link graph), so a `bin -> sbin` layout is
@@ -434,8 +439,21 @@ documents; `unhex` uses `as_chunks` (Clippy 1.99.1's `chunks_exact_to_as_chunks`
 Clippy 1.99.1 itself was not run, 1.96.0 is clean). Before the fix 10 named unit
 checks failed; after it `spam-unit` 3,452 checks (runner in the test VM, 103 s) and
 `spam-fuzz` 12,000 per family with the new targets-architecture family (3,759 sets
-accepted; runner in the test VM, 1,076 s under TCG) PASS; a literal-comparison mutant fails 10 unit
-checks and the fuzz oracle. Open owner questions: none;
+accepted; runner in the test VM, 1,076 s under TCG) PASS; **Second re-review fix (2026-12-07, P1):** a
+new timestamp's snapshot reference and a new snapshot's targets reference must not
+go backward from the reference the trusted parent names (TUF 5.4.3.2, 5.5.5), from
+the stored child or from the floor; the same version must name the same file. It
+compared only with the downloaded child, so a refresh interrupted after accepting
+the parent let a replay name the older child. State format unchanged. Before the
+fix 12 named unit checks failed (replays after a missing, unreadable, hash- or
+signature-failing snapshot or targets file, each after save and reload; same version
+naming another file; expired retained parent; root adding a key); the corrected
+fuzz oracle failed the unfixed library at scenario 1,314. After: `spam-unit` 3,488
+checks (test VM, 100 s) and `spam-fuzz` 12,000 per family (4,645 accepted updates; test VM, 1,025 s) PASS. Mutants: child floor only
+fails 12 unit checks and the fuzz oracle (scenario 1,314); no same-file requirement
+2 (fuzz 5,644); no parent comparison 12 (fuzz 1,314); the earlier rollback mutants
+still fail (root-only progress 30, equal-version adoption 2, reset on key addition
+4, reset before expiry 1). Open owner questions: none;
 D-091 decision 14 (a never-updated unavailable repository blocks every name) is an
 agent assumption (confirmed by the owner on 2026-12-07, D-114).
 
@@ -514,6 +532,28 @@ Clippy (11 SPAM targets) clean; `spam-unit` 3,947 checks PASS (VM); `spam-fuzz`
 seed 0x5a3 × 12,000 PASS (VM, targets architecture sets 3,775 accepted); `spam-core`
 8,231 commands as `slop` PASS (VM; not rerun as root for the merge); QEMU
 `run-test-spam-repo` 45 checks PASS (11 s).
+
+**Round 2 on PR #124 (2026-12-07): merges, maintainer finding P2 and the owners'
+answers (D-114 "Round 2"):** merged PR #109 at `4dd05a9` (child references across
+interrupted refreshes; no fixture of this branch published a backward reference)
+and `stage8-8-profiles` at `f5006b5` (one link budget). Finding P2: discovery now
+starts from the chosen version and follows only dependency versions a
+requirement admits, so an unavailable dependency of a version that cannot be
+chosen no longer blocks an install (exact, series, newest and one level down;
+`version_discovery` failed on `6529040`, committed before the fix). The owners
+answered D-114's questions 1–9 and A–D; the "current" answers are pinned by named
+tests, and three changes are implemented, each pinned by a test committed before
+it: a cached archive that fails its check is deleted and fetched again; `repo
+remove` keeps a usable trusted state (list format 2, `retained`) and `repo add`
+of the same name and root fingerprint resumes from it, so a replayed older
+release is refused; superseded trusted states are deleted after each successful
+update. New open questions E–I in D-114. Nine new mutants killed. Evidence
+(2026-12-07, head of the round): `make -j6 all` and Clippy (11 SPAM targets,
+pinned 1.96.0) clean; `spam-unit` 4,009 checks PASS (VM); `spam-fuzz` seed 0x5a3
+× 12,000 PASS (VM; repository lists 2,110 accepted, targets architecture sets
+3,777); `spam-core` 8,556 commands as `slop` PASS (VM) with the repository
+matrices `repo update` 7 and `repo add of a removed repository` 7 checkpoints;
+8,552 as root PASS (VM); QEMU `run-test-spam-repo` 45 checks PASS (10 s).
 
 **Stage 8 #9 part 3 (D-116, 2026-12-07, branch `stage8-9c-repo-publish`, stacked on
 PR #124):** repository publishing. `spam key generate FILE` (kernel randomness,

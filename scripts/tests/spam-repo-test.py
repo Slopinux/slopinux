@@ -249,17 +249,19 @@ def basics(s):
     s.value(state, "remove", "hello@2.0.0")
     error = s.error(state, "install", "absent")
     assert error["code"] == "not-found", error
-    # A cached archive that no longer matches is refused and left in place.
+    # A cached archive that no longer matches: check reports it; an install
+    # deletes it and fetches the archive again (owners' answer of 2026-12-07).
+    # Here the repository's copy is gone, so the fetch fails and nothing is
+    # installed.
     cached = state / "cache" / f"{hashlib.sha256((directory / 'hidden.slpkg').read_bytes()).hexdigest()}.slpkg"
     good = cached.read_bytes()
     cached.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
-    before = s.snapshot(state / "profiles")
-    error = s.error(state, "install", "hello@2")
-    assert error["code"] == "untrusted" and "left in place" in error["message"], error
-    assert s.snapshot(state / "profiles") == before and cached.read_bytes() != good
     error = s.error(state, "check")
     assert error["code"] == "modified" and "cache" in error["message"], error
-    cached.unlink()
+    before = s.snapshot(state / "profiles")
+    error = s.error(state, "install", "hello@2")
+    assert error["code"] == "fetch" and "hello@2.0.0" in error["message"], error
+    assert s.snapshot(state / "profiles") == before and not cached.exists()
     (directory / "hidden.slpkg").rename(directory / "packages/hello-2.0.0.slpkg")
     s.value(state, "install", "hello@2")
     assert cached.read_bytes() == good and s.value(state, "check")["ok"]
@@ -508,6 +510,10 @@ def selection(s):
     assert s.error(rstate, "install", "cooked")["code"] == "unsupported"
 
 
+def data_has_repositories(state):
+    return bool(json.loads((state / "repositories/list.json").read_text())["repositories"])
+
+
 def matrices(s, directory, digest):
     """Errors and self-SIGKILL at every checkpoint of repo add, repo remove,
     repo update and install from a repository; the repository list, the trusted
@@ -526,6 +532,12 @@ def matrices(s, directory, digest):
     if baseline.exists():
         shutil.rmtree(baseline)
     shutil.copytree(base, baseline, symlinks=True)
+    # The baseline with the repository removed: its state is retained.
+    removed = s.base / "matrix-removed"
+    if removed.exists():
+        shutil.rmtree(removed)
+    shutil.copytree(baseline, removed, symlinks=True)
+    s.value(removed, "repo", "remove", "main")
     # A newer release for the update matrix (the baseline trusts release 1).
     lib = s.archive("libgreet", "1.0.0", path="lib/greet", description="Greeting library")
     s.publish(directory, "main", packages=[(lib, "packages/libgreet-1.0.0.slpkg")], version=5)
@@ -546,9 +558,11 @@ def matrices(s, directory, digest):
          lambda: listed() in ([], ["main"]), lambda: listed() == ["main"] or add(s, work, "main", directory, digest)),
         ("repo remove", baseline, ["repo", "remove", "main"], 5,
          lambda: listed() in ([], ["main"]), lambda: listed() == [] or s.value(work, "repo", "remove", "main")),
-        ("repo update", baseline, ["repo", "update"], 6,
+        ("repo update", baseline, ["repo", "update"], 7,
          lambda: s.value(work, "repo", "list")[0]["versions"]["targets"] in (1, 5),
          lambda: s.value(work, "repo", "update")),
+        ("repo add of a removed repository", removed, ["repo", "add", "main", directory, "--root-sha256", digest], 7,
+         lambda: listed() in ([], ["main"]), lambda: listed() == ["main"] or add(s, work, "main", directory, digest)),
         ("install from a repository", baseline, ["install", "hello@1"], 24,
          lambda: s.names(work) in (set(), {("hello", "1.0.0"), ("libgreet", "1.0.0")}),
          lambda: s.value(work, "install", "hello@1")),
@@ -562,6 +576,10 @@ def matrices(s, directory, digest):
             assert sum(l.endswith(" cache-written") for l in steps) == 2, steps
             assert sum(l.endswith(" store-published") for l in steps) == 2, steps
             assert sum(l.endswith(" alias-tree-written") for l in steps) == 2, steps
+        elif expected == 7:
+            # Owners' answer (2026-12-07): the superseded state is deleted after
+            # the commit.
+            assert steps[0].endswith(" locked") and steps[-1].endswith(" repo-state-removed"), steps
         else:
             assert steps[0].endswith(" locked") and steps[-1].endswith(" commit-synced"), steps
         for number in range(1, len(steps) + 1):
@@ -578,6 +596,20 @@ def matrices(s, directory, digest):
                     leftovers = [p for d in ("repositories", "cache") if (work / d).exists()
                                  for p in (work / d).iterdir() if p.name.startswith(".tmp-")]
                     assert not leftovers, (label, number, killed, leftovers)
+                    def states():
+                        data = json.loads((work / "repositories/list.json").read_text())
+                        named = {r["state"] + ".json" for r in data["repositories"] + data.get("retained", [])}
+                        present = {p.name for p in (work / "repositories").iterdir() if p.name.startswith("s-")}
+                        return named, present
+                    if (work / "repositories/list.json").exists():
+                        named, present = states()
+                        assert named <= present, (label, number, killed, named, present)
+                        # Files a kill or an error left unnamed go with the next
+                        # successful update (owners' answer of 2026-12-07).
+                        if data_has_repositories(work):
+                            s.value(work, "repo", "update")
+                            named, present = states()
+                            assert present == named, (label, number, killed, named, present)
         lines.append(f"{label}: {len(steps)} checkpoints, error and SIGKILL at each")
     return lines
 
