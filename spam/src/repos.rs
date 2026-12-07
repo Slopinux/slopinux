@@ -209,7 +209,7 @@ impl Repos {
 }
 
 /// What `remove and add again` costs (review of PR #124, item 2).
-pub const READD: &str = "remove the repository and add it again (this forgets its rollback protection: until its next successful update it trusts any unexpired release the repository directory serves, even an older one)";
+pub const READD: &str = "remove the repository and add it again (this forgets its rollback protection: adding it again trusts any unexpired release the repository directory then serves, even an older one)";
 
 /// Why a repository file cannot be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
