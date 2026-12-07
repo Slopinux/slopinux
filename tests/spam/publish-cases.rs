@@ -259,6 +259,13 @@ fn model(c: &mut Checks) {
     let mut other = entry(&["x86_64"]);
     other.version = "1.0.1".to_string();
     c.check(!publish::clash(&entry(&["x86_64"]), &other), "model: another version does not clash");
+    let mut twin = entry(&["x86_64"]);
+    twin.version = "1.0.0+build.7".to_string();
+    c.check(publish::clash(&entry(&["x86_64"]), &twin), "model: a build-metadata twin of the version clashes (the library's rule)");
+    c.check(!publish::clash(&entry(&["aarch64"]), &twin), "model: a build-metadata twin for another architecture does not clash");
+    c.check(publish::clash(&entry(&["any"]), &entry(&["any"])), "model: any clashes with any");
+    c.check(!publish::own_architectures_valid(&entry(&["any", "x86_64"])) && !publish::own_architectures_valid(&entry(&["x86_64", "x86_64"])), "model: any beside another architecture, or one twice, is refused within an entry");
+    c.check(publish::own_architectures_valid(&entry(&["x86_64", "aarch64"])) && publish::own_architectures_valid(&entry(&["any"])), "model: disjoint lists and any alone are valid");
     c.check(publish::archive_path(&[0xab; 32]) == format!("packages/{}.slpkg", "ab".repeat(32)), "model: archives are content-addressed");
     let _ = Release::new(Plan { repository: NAME.to_string(), base: None, root: 0, roles: ORDER.to_vec() });
 }
@@ -390,6 +397,29 @@ fn flows(c: &mut Checks) {
         matches!(pf::publish(&dir, &anchor, core::slice::from_ref(&hello), &[Role::Targets, Role::Snapshot, Role::Timestamp], &[5, 4, 3], now), Err(Error::Repo("exists", _))),
         "flows: the same name and version again is refused",
     );
+    // The targets architecture rule (merged from PR #109): disjoint variants of one
+    // version publish, in one run and in two; overlaps are refused before signing.
+    let all = [Role::Targets, Role::Snapshot, Role::Timestamp];
+    let variant = |v: &str, a: &[&str]| pf::archive_for("multi", v, "", a).unwrap();
+    c.check(pf::publish(&dir, &anchor, &[variant("1.0.0", &["x86_64"]), variant("1.0.0", &["aarch64"])], &all, &[5, 4, 3], now).is_ok_and(|r| r.committed), "flows: disjoint architecture variants of one version in one run");
+    c.check(pf::publish(&dir, &anchor, &[variant("1.0.0", &["riscv64", "mips"])], &all, &[5, 4, 3], now).is_ok_and(|r| r.committed), "flows: another disjoint variant in a second run");
+    for (v, a, code, what) in [
+        ("1.0.0+b1", &["x86_64"][..], "exists", "a build-metadata twin for a published architecture"),
+        ("1.0.0", &["any"][..], "exists", "any beside published architectures"),
+        ("1.0.0", &["mips"][..], "exists", "one architecture of a published list"),
+        ("1.0.0", &["any", "sparc"][..], "invalid", "any together with another architecture in one archive"),
+    ] {
+        let Some(bytes) = pf::archive_for("multi", v, "", a) else {
+            c.check(true, &format!("flows: (the package format refuses {} itself)", what));
+            continue;
+        };
+        let got = pf::publish(&dir, &anchor, &[bytes], &all, &[5, 4, 3], now);
+        c.check(matches!(&got, Err(Error::Repo(x, _)) if *x == code) && top.dir("repo/pending").is_err(), &format!("flows: {} is refused ({}) before anything is signed", what, code));
+    }
+    c.check(
+        matches!(pf::publish(&dir, &anchor, &[variant("2.0.0", &["sparc"]), variant("2.0.0+x", &["sparc"])], &all, &[5, 4, 3], now), Err(Error::Repo("exists", _))),
+        "flows: two overlapping archives in one run are refused",
+    );
     c.check(
         matches!(pf::publish(&dir, &anchor, &[pf::archive("x", "1.0.0", "")], &[Role::Targets], &[5, 4, 3], now), Err(Error::Repo("usage", _))),
         "flows: a key that signs nothing in the release is refused",
@@ -403,7 +433,8 @@ fn flows(c: &mut Checks) {
     let renewed = pf::sign(&dir, &anchor, &[Role::Timestamp], &[3], now + 10);
     c.check(renewed.as_ref().is_ok_and(|r| r.committed && r.status.len() == 1), "flows: sign renews the timestamp alone");
     let state = pf::client(&dir, &anchor, Some(&state), now + 10).map(|x| x.0);
-    c.check(state.as_ref().is_ok_and(|s| s.floor(Role::Timestamp).version == 3), "flows: the client accepts the renewed timestamp");
+    let renewed_version = renewed.as_ref().map(|r| r.status[0].version).unwrap_or(0);
+    c.check(state.as_ref().is_ok_and(|s| s.floor(Role::Timestamp).version == renewed_version), "flows: the client accepts the renewed timestamp");
     c.check(matches!(pf::sign(&dir, &anchor, &[], &[], now), Err(Error::Repo("usage", _))), "flows: sign with nothing to do is refused");
     let past = {
         let repo = spam::publish_repo::open(&dir, false).unwrap();
@@ -425,7 +456,7 @@ fn flows(c: &mut Checks) {
         "flows: the new targets key publishes",
     );
     let fresh = pf::client(&dir, &anchor, None, now + 30);
-    c.check(fresh.as_ref().is_ok_and(|(_, n)| n.len() == 3), "flows: a new client from the first fingerprint follows the chain");
+    c.check(fresh.as_ref().is_ok_and(|(_, n)| n.len() == 6), "flows: a new client from the first fingerprint follows the chain");
     // Rotate a root key: root 3 must meet the old and the new root threshold.
     let half = pf::rotate(&dir, &anchor, Role::Root, 0, 1, &[Role::Root], &[1], now + 40);
     c.check(half.as_ref().is_ok_and(|r| !r.committed && r.status[0].thresholds.len() == 2), "flows: a root rotation signed only by the new key stays pending");

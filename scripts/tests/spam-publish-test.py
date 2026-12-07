@@ -70,10 +70,10 @@ class Pub:
         self.key(name)
         return self.keys / f"{name}.pub"
 
-    def archive(self, name, version="1.0.0", dependency="", path=None):
+    def archive(self, name, version="1.0.0", dependency="", path=None, architecture="x86_64"):
         self.counter += 1
         result = subprocess.run([self.c["fixture"], "build", name, version, path or f"bin/{name}", "", dependency,
-                                 "x86_64", "755", "", "", "", f"{name} for publishing tests"],
+                                 architecture, "755", "", "", "", f"{name} for publishing tests"],
                                 input=self.c["payload"], capture_output=True, timeout=30)
         assert result.returncode == 0, result.stderr
         dest = self.base / f"{name}-{version}-{self.counter}.slpkg"
@@ -281,7 +281,43 @@ def basics(p):
     p.publish(directory, digest, [h2])
     p.cval(state, "update")
     assert p.cval(state, "install", "hello@2")["changed"]
+    variants(p, directory, digest, state)
     return directory, digest, state
+
+
+def variants(p, directory, digest, state):
+    """The targets architecture rule (PR #109): disjoint architecture variants of one
+    version publish in one run and in two and the x86_64 one installs; overlaps
+    (the same architecture, a build-metadata twin, any) are refused with a clear
+    message before anything is signed."""
+    x86 = p.archive("hello", "3.0.0", dependency="libgreet@>=1.0.0")
+    arm = p.archive("hello", "3.0.0", dependency="libgreet@>=1.0.0", architecture="aarch64")
+    out = p.publish(directory, digest, [x86, arm])
+    assert out["committed"] and [a["architecture"] for a in out["added"]] == [["x86_64"], ["aarch64"]], out
+    riscv = p.archive("hello", "3.0.0", dependency="libgreet@>=1.0.0", architecture="riscv64")
+    assert p.publish(directory, digest, [riscv])["committed"]
+    p.cval(state, "update")
+    assert p.cval(state, "install", "hello@3")["changed"]
+    installed = p.cval(state, "info", "hello@3")
+    assert installed["installed"] and installed["version"] == "3.0.0", installed
+    x86_sha = hashlib.sha256(x86.read_bytes()).hexdigest()
+    assert (state / f"cache/{x86_sha}.slpkg").exists(), "the x86_64 variant was the one fetched"
+    if not p.c.get("no_payload_run"):
+        ran = subprocess.run([state / "profiles/default/current/tree/bin/hello"], capture_output=True, timeout=10)
+        assert ran.returncode == 0, ran
+    before = snapshot(directory)
+    for archive, what in [(p.archive("hello", "3.0.0", dependency="libgreet@>=1.0.0"), "the same architecture again"),
+                          (p.archive("hello", "3.0.0+rebuild.1", dependency="libgreet@>=1.0.0"), "a build-metadata twin"),
+                          (p.archive("hello", "3.0.0", dependency="libgreet@>=1.0.0", architecture="any"), "any")]:
+        error = p.error("repo", "publish", directory, archive, "--root-sha256", digest, "--publisher-key", p.publisher,
+                        "--expires", f"targets={p.far}", "--expires", f"snapshot={p.far}", "--expires", f"timestamp={p.far}",
+                        "--signing-key", p.key("targets"), "--signing-key", p.key("snapshot"), "--signing-key", p.key("timestamp"))
+        assert error["code"] == "exists" and "once per architecture" in error["message"], (what, error)
+    two = [p.archive("hello", "4.0.0", architecture="sparc"), p.archive("hello", "4.0.0+b", architecture="sparc")]
+    error = p.error("repo", "publish", directory, *two, "--root-sha256", digest, "--publisher-key", p.publisher,
+                    "--expires", f"targets={p.far}", "--signing-key", p.key("targets"))
+    assert error["code"] == "exists" and "another archive of this command" in error["message"], error
+    assert snapshot(directory) == before
 
 
 def thresholds(p):
