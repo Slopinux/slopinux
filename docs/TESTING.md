@@ -1400,7 +1400,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   assert the trusted versions. The libc test of `memfd_create` deliberately has no
   container skip: Docker's default seccomp profile allows the call, and a failure
   there would be a real signal (the project's rule: skip only on positive
-  detection).
+  detection). After merging #126 with #124's round 2 (2026-12-07): `spam-unit`'s
+  list cases check format 2 (#124's `retained`) for local-only lists and format 3
+  for lists with an HTTP repository (retained states kept, without mirrors), format
+  1 and 2 with an `http://` URL refused, format 3 without one refused, format 4
+  unknown; the host suite checks that `repo set-mirrors` keeps `retained` and works
+  without touching a state that does not load, that a repository removed and added
+  again resumes its state and takes only the newly given mirrors (this test found a
+  merge bug: `repo add`'s pre-write size check still counted the retained entry,
+  so every resumed add failed as "damaged"; fixed in the merge), and that a stale
+  cached archive is left by a dry run and deleted and fetched again over HTTP by an
+  install (a 503 then fails it with nothing installed).
 
 ## Continuous integration
 
