@@ -26,6 +26,23 @@
 #include "bignum.h"
 #include "rsa.h"
 
+/*
+ * Test-only build (D-110, the owners' answer 1). The test binaries also compile this
+ * file a second time with -DSLOPCRYPTO_RSA_TEST_ENTRY (Makefile: rsa-test-entry.o).
+ * That build defines no public function and exactly one external symbol,
+ * rsa_verify_test_entry: the same verification with a minimum modulus of
+ * RSA_TEST_ENTRY_MIN_MODULUS_BITS (1024, the size of RFC 8448's test key) instead of
+ * SLOP_RSA_MIN_MODULUS_BITS. libslopcrypto.a is built from the normal compilation only
+ * and never contains it; slopcrypto-test.sh checks the archive's symbols.
+ */
+#ifdef SLOPCRYPTO_RSA_TEST_ENTRY
+#define RSA_MIN_BITS RSA_TEST_ENTRY_MIN_MODULUS_BITS
+#define RSA_VERIFY rsa_verify_test_entry
+#else
+#define RSA_MIN_BITS SLOP_RSA_MIN_MODULUS_BITS
+#define RSA_VERIFY rsa_verify
+#endif
+
 #define MAX_MODULUS_BYTES (SLOP_RSA_MAX_MODULUS_BITS / 8)
 #define MAX_HASH_SIZE SLOP_SHA512_DIGEST_SIZE
 
@@ -165,7 +182,7 @@ static enum rsa_result check_pss(unsigned char *em_full, size_t k, size_t modulu
     return slop_constant_time_equal(h, h_prime, h_length) ? RSA_VALID : RSA_MISMATCH;
 }
 
-enum rsa_result rsa_verify(enum rsa_padding padding, const unsigned char *modulus,
+enum rsa_result RSA_VERIFY(enum rsa_padding padding, const unsigned char *modulus,
                            size_t modulus_length, const unsigned char *exponent,
                            size_t exponent_length, int hash, const void *message,
                            size_t length, const unsigned char *signature,
@@ -189,7 +206,7 @@ enum rsa_result rsa_verify(enum rsa_padding padding, const unsigned char *modulu
     bits = 8U * (k - 1U);
     for (top = modulus[0]; top != 0; top >>= 1)
         bits++;
-    if (bits < SLOP_RSA_MIN_MODULUS_BITS || bits > SLOP_RSA_MAX_MODULUS_BITS)
+    if (bits < RSA_MIN_BITS || bits > SLOP_RSA_MAX_MODULUS_BITS)
         return RSA_BAD_MODULUS_SIZE;
     if ((modulus[k - 1U] & 1U) == 0)
         return RSA_EVEN_MODULUS;
@@ -217,6 +234,7 @@ enum rsa_result rsa_verify(enum rsa_padding padding, const unsigned char *modulu
     return check_pss(em, k, bits, hash, message_hash);
 }
 
+#ifndef SLOPCRYPTO_RSA_TEST_ENTRY
 static int public_result(enum rsa_result result)
 {
     if (result == RSA_VALID)
@@ -250,3 +268,4 @@ int slop_rsa_pss_verify(const unsigned char *modulus, size_t modulus_length,
                                      exponent_length, hash, message, length, signature,
                                      signature_length));
 }
+#endif

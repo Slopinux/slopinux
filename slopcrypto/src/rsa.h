@@ -31,4 +31,17 @@ enum rsa_result rsa_verify(enum rsa_padding padding, const unsigned char *modulu
                            size_t length, const unsigned char *signature,
                            size_t signature_length);
 
+/* Test-only (D-110, the owners' answer 1): rsa_verify with a minimum modulus of 1024
+ * bits instead of 2048, so that tests can use RFC 8448's 1024-bit key. It is defined
+ * only by the test build of rsa.c (compiled with -DSLOPCRYPTO_RSA_TEST_ENTRY into a
+ * test binary, as the Makefile does for rsa-test-entry.o), never by libslopcrypto.a, so
+ * production code cannot link against it. */
+#define RSA_TEST_ENTRY_MIN_MODULUS_BITS 1024
+enum rsa_result rsa_verify_test_entry(enum rsa_padding padding,
+                                      const unsigned char *modulus, size_t modulus_length,
+                                      const unsigned char *exponent,
+                                      size_t exponent_length, int hash, const void *message,
+                                      size_t length, const unsigned char *signature,
+                                      size_t signature_length);
+
 #endif

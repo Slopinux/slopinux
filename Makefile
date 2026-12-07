@@ -182,7 +182,8 @@ SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-bignum.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-ec.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-ecdsa.o \
-                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-rsa.o
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-rsa.o \
+                       $(OBJ)/tests/slopcrypto/rsa-test-entry.o
 SLOPCRYPTO_TEST_AUDIT := $(BUILD)/.audit-slopcrypto-test
 SLOPCRYPTO_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCRYPTO_OBJS))
 SLOPCRYPTO_UBSAN_LIB := $(LIBDIR)/libslopcrypto-ubsan.a
@@ -199,7 +200,8 @@ SLOPCRYPTO_TEST_UBSAN_OBJ := $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test.o \
                              $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-bignum.o \
                              $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-ec.o \
                              $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-ecdsa.o \
-                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-rsa.o
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-rsa.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/rsa-test-entry.o
 SLOPCRYPTO_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopcrypto-test-ubsan
 
 # Stage 6 #3/#5b: account administration, console login and the setuid passwd tool.
@@ -820,6 +822,21 @@ $(OBJ)/ubsan/tests/slopcrypto/%.o: tests/slopcrypto/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopcrypto-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopcrypto/include -c -o $@ $<
+
+# D-110: the test-only RSA entry (1024-bit minimum, for RFC 8448's key) is rsa.c compiled
+# again with -DSLOPCRYPTO_RSA_TEST_ENTRY and linked only into the test binaries; the
+# archive never contains it (slopcrypto-test.sh checks).
+$(OBJ)/tests/slopcrypto/rsa-test-entry.o: slopcrypto/src/rsa.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopcrypto-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -DSLOPCRYPTO_RSA_TEST_ENTRY -Islopcrypto/include \
+	    -Isloplibc/arch/x86_64 -c -o $@ $<
+
+$(OBJ)/ubsan/tests/slopcrypto/rsa-test-entry.o: slopcrypto/src/rsa.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopcrypto-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPCRYPTO_RSA_TEST_ENTRY -Islopcrypto/include \
+	    -Isloplibc/arch/x86_64 -c -o $@ $<
 
 $(SLOPCRYPTO_TEST_UBSAN): $(SLOPCRYPTO_TEST_UBSAN_OBJ) $(SLOPCRYPTO_UBSAN_LIB) \
                           $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
