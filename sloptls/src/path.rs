@@ -11,6 +11,7 @@
 //!    the walk continues with it;
 //! 4. else the chain is refused (unknown issuer, or a bad signature if an anchor had the
 //!    right name). There is no reordering and no search over alternative paths.
+//!
 //! After the end of the path the list may hold at most one more certificate, and only
 //! a byte-for-byte copy of the anchor (servers often send their root); anything else
 //! is refused. The path, counting its anchor, has at most [`MAX_CHAIN`] certificates.
@@ -33,13 +34,9 @@ use crate::scheme::ServerKey;
 use crate::time::UnixTime;
 use crate::verify;
 
-/// 6.1.3 (a)(1): `cert`'s signature verifies with `issuer`'s key, under an accepted
-/// algorithm that fits that key. The issuer's key is held to the key policy.
+/// 6.1.3 (a)(1), see [`Certificate::verify_signature_by`].
 fn check_signature(cert: &Certificate<'_>, issuer: &Certificate<'_>) -> Result<(), ErrorKind> {
-    let algorithm = cert.signature_algorithm()?;
-    let key = issuer.public_key()?;
-    key.check_policy()?;
-    verify::verify(algorithm, &key, cert.tbs(), cert.signature(), ErrorKind::BadSignature)
+    cert.verify_signature_by(issuer)
 }
 
 /// 6.1.3 (a)(2): notBefore <= now <= notAfter.
@@ -89,7 +86,7 @@ fn check_issuer_role(cert: &Certificate<'_>) -> Result<(), ErrorKind> {
     }
     // 6.1.4 (n) checks keyUsage only when present; RFC 5280 4.2.1.3 requires CAs to
     // include it, so an issuer without keyUsage is refused too (D-115).
-    if !ext.key_usage.is_some_and(|ku| ku & KU_KEY_CERT_SIGN != 0) {
+    if ext.key_usage.is_none_or(|ku| ku & KU_KEY_CERT_SIGN == 0) {
         return Err(ErrorKind::MissingKeyCertSign);
     }
     if ext.extended_key_usage.is_some_and(|e| !e.server_auth) {

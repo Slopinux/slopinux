@@ -27,7 +27,9 @@ use crate::error::ErrorKind;
 use crate::extensions::{GN_DNS, GN_IP};
 use crate::limits::{MAX_HOST_NAME, MAX_LABEL};
 
-/// A host name as the caller's reference identifier. Holds no allocation.
+/// A host name as the caller's reference identifier. Holds no allocation: the DNS
+/// variant is a fixed 254-byte buffer, made once per connection.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServerName {
     /// A DNS name in lower case.

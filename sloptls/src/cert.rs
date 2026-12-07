@@ -209,6 +209,16 @@ impl<'a> Certificate<'a> {
     pub fn extensions(&self) -> &Extensions<'a> {
         &self.extensions
     }
+    /// RFC 5280 6.1.3 (a)(1): this certificate's signature verifies with `issuer`'s
+    /// key, under an accepted algorithm that fits that key (D-110 answer 3), over the
+    /// exact encoded tbsCertificate. The issuer's key is held to the key policy.
+    pub fn verify_signature_by(&self, issuer: &Certificate<'_>) -> Result<(), ErrorKind> {
+        let algorithm = self.signature_algorithm?;
+        let key = issuer.public_key?;
+        key.check_policy()?;
+        crate::verify::verify(algorithm, &key, self.tbs, self.signature, ErrorKind::BadSignature)
+    }
+
     /// Subject and issuer are the same encoded name (RFC 5280 6.1: "self-issued").
     pub fn is_self_issued(&self) -> bool {
         self.subject == self.issuer

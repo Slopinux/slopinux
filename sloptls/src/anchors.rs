@@ -49,7 +49,8 @@ pub enum AnchorErrorKind {
     Certificate(ErrorKind),
 }
 
-/// An error in a trust-anchor file, with the 1-based line it was found on.
+/// An error in a trust-anchor file, with the 1-based line it was found on (0 when it
+/// is about the whole file).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnchorError {
     pub kind: AnchorErrorKind,
@@ -101,7 +102,7 @@ fn base64_value(c: u8) -> Option<u8> {
 
 /// Strict base64 decoding of the concatenated lines of one block.
 pub fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
-    if text.is_empty() || text.len() % 4 != 0 {
+    if text.is_empty() || !text.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::new();
@@ -217,7 +218,7 @@ impl TrustAnchors {
                     }
                     // Base64 of a certificate at the size limit, rounded up to whole
                     // groups: refuse larger blocks before collecting them.
-                    if text.len() + line.len() > (MAX_CERTIFICATE_LEN + 2) / 3 * 4 {
+                    if text.len() + line.len() > MAX_CERTIFICATE_LEN.div_ceil(3) * 4 {
                         return fail(AnchorErrorKind::Certificate(ErrorKind::TooLarge(Limit::CertificateSize)), line_no);
                     }
                     if text.try_reserve(line.len()).is_err() {
@@ -231,7 +232,7 @@ impl TrustAnchors {
             return fail(AnchorErrorKind::Unterminated, begin);
         }
         if anchors.anchors.is_empty() {
-            return fail(AnchorErrorKind::NoCertificates, line_no);
+            return fail(AnchorErrorKind::NoCertificates, 0);
         }
         Ok(anchors)
     }
