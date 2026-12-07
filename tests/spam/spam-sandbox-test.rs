@@ -46,7 +46,7 @@ const LIMITS: Limits = Limits {
 };
 
 fn spec<'a>(inputs: &'a [Bind<'a>], build: Bind<'a>, program: &'a str, args: &'a [&'a str], env: &'a [&'a str]) -> Spec<'a> {
-    Spec { program, args, env, inputs, build, output: 1, limits: LIMITS }
+    Spec { program, args, env, inputs, build, output: 1, limits: LIMITS, base_bin: None }
 }
 
 // ---------------------------------------------------------------------------
@@ -57,6 +57,9 @@ fn named(c: &mut Checks) {
     let build = Bind { host: "/home/u/b", inside: "/build" };
     let ok = spec(&inputs, build, "/bin/slopsh", &["-c", "true"], &["PATH=/bin"]);
     c.check(sandbox_spec::check(&ok).is_ok(), "a valid specification is accepted");
+    let mut base = ok;
+    base.base_bin = Some(1);
+    c.check(sandbox_spec::check(&base).is_ok(), "an input can be named as the base /bin");
     let mut bad = |label: &str, want: &str, change: &dyn Fn(&mut Spec)| {
         let mut s = ok;
         change(&mut s);
@@ -87,6 +90,7 @@ fn named(c: &mut Checks) {
     bad("infinite limit", "an infinite resource limit (use None)", &|s| s.limits.address_space = Some(u64::MAX));
     bad("three open files", "fewer than 4 open files", &|s| s.limits.open_files = Some(3));
     bad("negative output descriptor", "invalid output descriptor", &|s| s.output = -1);
+    bad("base /bin outside the inputs", "the base /bin is not one of the inputs", &|s| s.base_bin = Some(2));
     bad("host root as input", "the host root cannot be a bind source", &|s| {
         s.inputs = &[Bind { host: "/", inside: "/r" }]
     });
@@ -425,6 +429,9 @@ mod oracle {
         if matches!(l.open_files, Some(1..=3)) {
             return false;
         }
+        if s.base_bin.is_some_and(|i| i >= s.inputs.len()) {
+            return false;
+        }
         s.output >= 0
     }
 }
@@ -496,6 +503,11 @@ fn generated(c: &mut Checks) {
             build,
             output: if r.below(24) == 0 { -1 } else { 1 },
             limits,
+            base_bin: match r.below(12) {
+                0 => Some(r.below(5)),
+                1..=4 => Some(0),
+                _ => None,
+            },
         };
         let got = sandbox_spec::check(&s).is_ok();
         if got {
@@ -563,7 +575,8 @@ fn run(e: &Env, program: &str, args: &[&str], seconds: u32, leak: bool) -> Resul
     let env = ["PATH=/bin", "HOME=/build"];
     let mut limits = LIMITS;
     limits.seconds = seconds;
-    let spec = Spec { program, args, env: &env, inputs: &inputs, build: Bind { host: &e.build, inside: "/build" }, output: out, limits };
+    // The suite's bin/ is the test user's copy, not a base system's /bin.
+    let spec = Spec { program, args, env: &env, inputs: &inputs, build: Bind { host: &e.build, inside: "/build" }, output: out, limits, base_bin: None };
     let r = sandbox::run(&spec);
     // SAFETY: descriptors opened above.
     unsafe {
@@ -627,9 +640,23 @@ fn refusals_without_namespaces(c: &mut Checks, e: &Env) {
             build: Bind { host: build, inside: "/build" },
             output: out,
             limits: LIMITS,
+            base_bin: None,
         };
         sandbox::run(&spec)
     };
+    // The base /bin rule runs before any namespace exists. The suite's bin/ belongs to
+    // whoever runs it: refused for an ordinary user, accepted when root made it.
+    let base = sandbox::check_base_bin(&e.bin);
+    // SAFETY: geteuid has no arguments.
+    if unsafe { ffi::geteuid() } == 0 {
+        c.check(base.is_ok(), "a root-owned bin/ of regular files and local links passes the base /bin rule");
+        if let Err(err) = base {
+            let _ = errln!("spam-sandbox-test: got {:?}", err);
+        }
+    } else {
+        c.check(base == Err(Error::BaseBin { entry: String::from("."), problem: "the directory is not owned by root" }),
+            "a bin/ the user owns fails the base /bin rule at the directory");
+    }
     let dir = cs(&e.dir);
     // SAFETY: path terminated; directory read-only.
     let dir_fd = unsafe { ffi::openat(ffi::AT_FDCWD, dir.as_ptr(), ffi::O_DIRECTORY | ffi::O_CLOEXEC) };
@@ -673,7 +700,7 @@ fn real(c: &mut Checks, e: &Env) {
     // failure is a SKIP only when it is the failure this restriction causes.
     let restriction = restricted_host();
     let first = run(e, "/bin/slopsh", &["-c", "echo built > /build/out.txt && cat /src/input.txt >> /build/out.txt"], 60, false);
-    let expected_failure = match (&restriction, first) {
+    let expected_failure = match (&restriction, &first) {
         (Some(_), Err(Error::UserNamespaces(_))) => true,
         (Some(why), Err(Error::Setup { step: Step::Proc, errno: ffi::EPERM })) => why.contains("/proc"),
         _ => false,

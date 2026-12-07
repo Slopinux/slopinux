@@ -243,6 +243,8 @@ struct Plan<'a> {
     kill_caller: Option<(i64, i32)>,
     /// The caller's own RLIMIT_FSIZE.
     caller_file_size: Option<u64>,
+    /// Which input is the base system's /bin (the image's real /bin, input 0).
+    base_bin: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -312,6 +314,7 @@ fn plan<'a>(program: &'a str, args: &[&'a str]) -> Plan<'a> {
         ignore_sigchld: false,
         kill_caller: None,
         caller_file_size: None,
+        base_bin: Some(0),
     }
 }
 
@@ -515,6 +518,7 @@ fn run_here(p: &Plan, console: i32) -> Result<Outcome, Error> {
         build: p.build,
         output,
         limits: p.limits,
+        base_bin: p.base_bin,
     };
     let result = sandbox::run(&spec);
     if drainer > 0 {
@@ -816,6 +820,113 @@ fn settles(victim: i32) -> bool {
         unsafe { ffi::nanosleep(&t, core::ptr::null_mut()) };
     }
     false
+}
+
+fn remove(path: &str, directory: bool) {
+    let p = cs(path);
+    // SAFETY: p is terminated; AT_REMOVEDIR (0x200) for a directory.
+    unsafe { ffi::unlinkat(ffi::AT_FDCWD, p.as_ptr(), if directory { 0x200 } else { 0 }) };
+}
+
+fn now_us() -> i64 {
+    let mut t = ffi::Timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: t writable.
+    unsafe { ffi::clock_gettime(1, &mut t) };
+    t.tv_sec * 1_000_000 + t.tv_nsec / 1000
+}
+
+fn base_bin_error(entry: &str, problem: &'static str) -> String {
+    format!("{:?}", Err::<Outcome, Error>(Error::BaseBin { entry: String::from(entry), problem }))
+}
+
+/// The owner's answer B (D-112): the base system's /bin (the image's real /bin, input 0
+/// of every plan) is refused unless it and every entry are root's and not writable by
+/// group or others. Each case changes /bin between runs as root and restores it.
+fn base_bin_checks(c: &mut Checks) -> Result<(), String> {
+    let marker = "echo ran > /build/x";
+    let ran = || exists("/home/guest/build/x");
+    clean_build()?;
+    expect(c, &sh(marker), &exited(0), "a clean /bin (root's files and local links) passes the base /bin rule");
+    clean_build()?;
+    let owner = "not owned by root";
+    let writable = "writable by group or others";
+    let link_rule = "a symbolic link whose target is not another entry of the same directory";
+    write_file("/bin/userfile", b"#\n", 0o755, USER)?;
+    expect(c, &sh(marker), &base_bin_error("userfile", owner), "an entry the user owns is refused");
+    remove("/bin/userfile", false);
+    write_file("/bin/gw", b"#\n", 0o775, 0)?;
+    expect(c, &sh(marker), &base_bin_error("gw", writable), "a group-writable entry is refused");
+    remove("/bin/gw", false);
+    write_file("/bin/ow", b"#\n", 0o757, 0)?;
+    expect(c, &sh(marker), &base_bin_error("ow", writable), "an other-writable entry is refused");
+    remove("/bin/ow", false);
+    c.check(spawn_root2("/bin/ln", "/home/guest/mine/mine.txt", "/bin/hardlink") == 0, "root makes a hard link in /bin to a user's file");
+    expect(c, &sh(marker), &base_bin_error("hardlink", owner), "a hard link to a file the user owns is refused");
+    remove("/bin/hardlink", false);
+    symlink("/bin/slopbox", "/bin/abs")?;
+    expect(c, &sh(marker), &base_bin_error("abs", link_rule), "a symbolic link with an absolute target is refused");
+    remove("/bin/abs", false);
+    symlink("../src/input.txt", "/bin/up")?;
+    expect(c, &sh(marker), &base_bin_error("up", link_rule), "a symbolic link leading out of /bin is refused");
+    remove("/bin/up", false);
+    symlink("missing", "/bin/dangling")?;
+    expect(c, &sh(marker), &base_bin_error("dangling", link_rule), "a dangling symbolic link is refused");
+    remove("/bin/dangling", false);
+    mkdir("/bin/sub", 0o755, 0)?;
+    expect(c, &sh(marker), &base_bin_error("sub", "a subdirectory"), "a subdirectory is refused");
+    remove("/bin/sub", true);
+    let fifo = cs("/bin/fifo");
+    // SAFETY: fifo is terminated.
+    unsafe { ffi::mknod(fifo.as_ptr(), ffi::S_IFIFO | 0o644, 0) };
+    expect(c, &sh(marker), &base_bin_error("fifo", "not a regular file or a symbolic link"), "a FIFO is refused");
+    remove("/bin/fifo", false);
+    // A group-writable /bin is already refused by the host-path rule; a root-owned
+    // sticky one and one the caller owns pass that rule and are refused here.
+    chown("/bin", 0, 0o775)?;
+    expect(c, &sh(marker), &unsafe_error("a host path component is writable by group or others"),
+        "a group-writable /bin is refused (host-path rule)");
+    chown("/bin", 0, 0o1777)?;
+    expect(c, &sh(marker), &base_bin_error(".", "the directory is writable by group or others"),
+        "a root-owned sticky /bin writable by everyone is refused");
+    chown("/bin", USER, 0o755)?;
+    expect(c, &sh(marker), &base_bin_error(".", "the directory is not owned by root"),
+        "a /bin the user owns is refused");
+    chown("/bin", 0, 0o755)?;
+    write_file("/bin/zz", b"#\n", 0o755, USER)?;
+    write_file("/bin/aa", b"#\n", 0o777, 0)?;
+    expect(c, &sh(marker), &base_bin_error("aa", writable), "the first offending entry in byte order is named");
+    remove("/bin/zz", false);
+    remove("/bin/aa", false);
+    // What is checked is what gets mounted: replace an entry between two runs.
+    remove("/bin/cat", false);
+    write_file("/bin/cat", b"#\n", 0o755, USER)?;
+    expect(c, &sh(marker), &base_bin_error("cat", owner), "a command replaced by a file the user owns is refused at the next run");
+    remove("/bin/cat", false);
+    symlink("slopbox", "/bin/cat")?;
+    expect(c, &sh("cat /src/input.txt > /build/copy.txt"), &exited(0), "... and accepted again once restored");
+    c.check(!ran(), "no refused run started the script");
+    clean_build()?;
+    // Cost per run: the check alone, on this /bin and on one shaped like the real
+    // image's (11 programs and 32 links to them; stage6 root image).
+    mkdir("/opt/realbin", 0o755, 0)?;
+    for i in 0..11 {
+        write_file(&format!("/opt/realbin/p{}", i), b"#\n", 0o755, 0)?;
+    }
+    for i in 0..32 {
+        symlink(&format!("p{}", i % 11), &format!("/opt/realbin/l{}", i))?;
+    }
+    for (dir, label) in [("/bin", "this image's /bin"), ("/opt/realbin", "a /bin shaped like the real image's (43 entries)")] {
+        let rounds = 200;
+        let start = now_us();
+        let mut ok = true;
+        for _ in 0..rounds {
+            ok &= sandbox::check_base_bin(dir).is_ok();
+        }
+        let per = (now_us() - start) / rounds;
+        c.check(ok, &format!("{} passes the base /bin rule", label));
+        let _ = outln!("spam-sandbox-selftest: base /bin check of {}: {} us per run (TCG)", label, per);
+    }
+    Ok(())
 }
 
 /// The owner's answer A (D-112): the script runs as the fixed build ID, not as the caller.
@@ -1218,6 +1329,7 @@ fn checks(c: &mut Checks) -> Result<(), String> {
     review_checks(c, victim)?;
     second_review_checks(c, victim)?;
     build_id_checks(c)?;
+    base_bin_checks(c)?;
 
     // Refusals and injected setup failures: the script (which would create a marker)
     // never runs.
