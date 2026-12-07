@@ -190,7 +190,14 @@ impl Protection {
         if body.len() < TAG_LEN + 1 {
             return Err(RecordError::TooShort);
         }
-        if self.seq == u64::MAX {
+        // 5.5 and D-117 T-6 on receive too (the maintainer's P2 of 2026-12-07): at most
+        // 2^24 records under one AES-128-GCM key; ChaCha20-Poly1305 is bounded by the
+        // sequence space (5.3).
+        let limit = match self.aead {
+            Aead::Aes128Gcm => AES_GCM_RECORD_LIMIT,
+            Aead::ChaCha20Poly1305 => u64::MAX,
+        };
+        if self.seq >= limit {
             return Err(RecordError::Exhausted);
         }
         let text_len = body.len() - TAG_LEN;
