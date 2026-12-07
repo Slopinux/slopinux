@@ -727,10 +727,11 @@ never end up in a runtime image, and the ELF audit enforces that.
     each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`; F at most 11 s,
     `run-test-slopnet`), and A's 20 s for both disk boots, 11 s a boot by F's 56 %
     share → 60. Holds.
-  - 120 s `run-test-spam-sandbox` (Stage 8 #11 part 1, D-112): after the PR #121
-    review the suite has 154 checks and took 29-30 s under TCG on the Mac
-    (2026-12-07), 4 x 30 = 120 (the first 91-check version took 12-14 s, and 4 s
-    under KVM in CI). No x86_64 TCG measurement yet.
+  - 180 s `run-test-spam-sandbox` (Stage 8 #11 part 1, D-112): after the second
+    PR #121 review the suite has 173 checks and took 37-39 s under TCG on the Mac
+    (2026-12-07, three passing runs), 4 x 39 = 156 → 180 (the 154-check version took
+    29-30 s, the first 91-check one 12-14 s, and 4 s under KVM in CI). No x86_64 TCG
+    measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.
@@ -984,6 +985,15 @@ never end up in a runtime image, and the ELF audit enforces that.
   also in CI's container: a directory, `O_PATH` or read-only output, a 0755 build
   area, a symbolic link in a host path; and the mapping of setgroups/uid_map/gid_map
   EPERM/EACCES to `UserNamespaces` (and of nothing else) is checked as a table.
+  Pure-code tables (second review round): the mountinfo parser of the overlap check
+  (`sandbox_mounts`: the proc(5) example line with `\040`, optional fields, twelve
+  malformed lines refused, a path over 4,096 bytes, over 64 fields, one malformed line
+  refusing the whole text, a duplicate mount id, text over 1 MiB, `mnt_id` from
+  fdinfo, the in-filesystem path of a directory below a bind of a subdirectory,
+  `/aliasx` not below `/alias`, nesting both ways) and `sandbox::conclude`, which turns
+  the init's reports and the wait result into the run's result (the script's status
+  counts even when the wait failed with ECHILD; a setup failure wins, then an output
+  failure, then the time limit, then a lost wait).
 - `make run-test-spam-sandbox` (part of `make run-tests`) boots
   `spam-sandbox-selftest` as PID 1 with the real `/bin/slopsh`, Slopbox and
   `sandbox-probe` (`scripts/make-spam-sandbox-initramfs.py`). It first runs a build
@@ -1007,9 +1017,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   ignoring every signal ended at a 3 s limit; the file-size limit; and the refusals
   and injected failures, none of which runs the script: uid 0, a terminal as output,
   a non-dumpable caller, an input with a submount (`bind` EINVAL), a symlink in an
-  input path (`open-input` ENOTDIR), a build area the user does not own (`open-build`
-  EPERM), a missing program (`exec` ENOENT), and user namespaces disabled with
-  `max_user_namespaces=0` (`UserNamespaces`). Deadline 60 s (rule above).
+  input path (`Unsafe`, before any namespace exists), a build area the user does not
+  own (`Unsafe`), a missing program (`exec` ENOENT), and user namespaces disabled with
+  `max_user_namespaces=0` (`UserNamespaces`). Deadline 180 s (rule above).
 - Mutation evidence (2026-12-07, isolated copies outside the repository, never
   committed): without `CLONE_NEWNET` the suite fails the loopback and connection
   checks; without the capability drop it fails the capability check; with inputs not
@@ -1049,6 +1059,39 @@ never end up in a runtime image, and the ELF audit enforces that.
   relay pipe (the three output-file checks), without the host-path rule (other
   user's and group-writable ancestors, the symbolic link), without the overlap check
   (both alias cases). Twelve mutants, twelve caught.
+- Second PR #121 review round (2026-12-07): the suite grew to 173 checks. Against the
+  previous library (`76865f2` plus only an unused `Error::Output` variant so the
+  checks compile) these failed and now pass: a script under a 100,000-byte file-size
+  limit writing 200,000 bytes to stdout delivers the whole log (the limit binds the
+  script, not the init that writes the log); the caller's own `RLIMIT_FSIZE`, a full
+  64 KiB tmpfs and a pipe whose reader has gone each end the run with
+  `Output(EFBIG|ENOSPC|EPIPE)` (before: `Exited(0)` with the log silently cut) and
+  leave no sandbox process; a non-blocking pipe read 3 s late receives every byte;
+  40 orphans 50 ms apart under a process limit of 20 are reaped while a blocking pipe
+  is stalled for 3 s (before: 25 forks failed); an output opened with access mode 3
+  is refused (`Unsafe`); an open-files limit of 4 runs the script with one descriptor
+  to spare (before: `Setup { relay, EMFILE }`; 3 is refused by the specification
+  check, host suite); an input that is a bind of a subdirectory of the build area, and
+  a build area that is a bind of a subdirectory of an input, are refused at `overlap`
+  (before: both ran). Added without a failing "before" because the property already
+  held: the script cannot list or open `/proc/1/fd` (the init's descriptors, the
+  caller's output among them); the caller-death checks now first see the script
+  running (`/proc/N/cmdline`) before killing the caller (positive control). Mutants
+  (same method): the specification's limits back on the init (file-size log and
+  open-files 4 checks), no limits on the script (the six limit checks and open-files
+  4), output write errors ignored (the three `Output` checks), writing without waiting
+  for `POLLOUT` (the stalled-orphans check), that plus EAGAIN treated as fatal (the
+  late non-blocking pipe and the stalled orphans), access mode 3 accepted, the init
+  left dumpable (its environment and its descriptors readable), the mountinfo check
+  removed (both nested-bind cases), both overlap checks removed (all four alias
+  cases), and again the relay removed and `PR_SET_PDEATHSIG` removed: all caught. In
+  the host suite (run in the test VM): a failed wait overriding the reported status,
+  escapes not decoded, the mount-point prefix not compared, malformed lines skipped,
+  the 1 MiB bound removed: all caught. Two survive, both equivalent here: the ".."
+  lineage overlap check removed (the mountinfo check refuses the same cases on tmpfs;
+  the lineage check stays for trees mountinfo cannot see, such as btrfs subvolumes
+  reached through ".."), and EAGAIN treated as fatal while writes still wait for
+  `POLLOUT` (a pipe that polls writable takes a 4,096-byte write).
 - Not testable as an ordinary user in QEMU, so covered otherwise: a security module
   refusing the ID-map writes (no AppArmor/SELinux in the images; the mapping is a
   table check in the host suite); the caller dying in the short window between the
@@ -1056,7 +1099,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   system-call filter (the CI container, recorded in STATUS.md). Set-ID files cannot
   show an effect inside even without `nosuid` and `no_new_privs`, because only the
   caller's own IDs are mapped; those two are checked directly (mount flags, the
-  `no_new_privs` flag).
+  `no_new_privs` flag). Not tested at all (no such filesystem in the images): the
+  overlap check on btrfs subvolumes, FUSE or network filesystems and the refusal of
+  overlayfs (D-112 residuals); a caller's SIGCHLD handler reaping the init (sloplibc's
+  `sigaction` installs no handlers; `conclude`'s ECHILD case is a table check).
 - The new sloplibc calls (`unshare`, `slop_clone`, `pivot_root`, `chroot`,
   `sethostname`, `prctl`, `capget`, `capset`, `getrlimit`, `setrlimit`,
   `close_range`, `O_PATH`) are covered by `tests/sloplibc/libc-test-sandbox.c` in all

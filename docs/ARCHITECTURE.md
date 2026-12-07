@@ -569,8 +569,9 @@ network drivers are requested (D-100).
   sandbox ends with the call (the sandbox's PID 1 exits or is killed at the time
   limit). Any failed setup step stops the build; there is no unsandboxed mode.
   The caller's descriptors never reach the script (its stdout/stderr are a pipe the
-  sandbox copies into the caller's regular file or pipe; stdin is the sandbox's
-  `/dev/null`); every host path must follow SPAM's state-path ownership rule and the
+  sandbox copies into the caller's regular file or pipe, and a write error there
+  stops the build with `Output(errno)`; stdin is the sandbox's `/dev/null`); the
+  specification's resource limits bind the script, not the copying init; every host path must follow SPAM's state-path ownership rule and the
   build area must be the caller's mode-0700 directory, whose contents are untrusted
   after a run (D-112).
 - **Network:** no listening services by default. Any listener needs a security review entry

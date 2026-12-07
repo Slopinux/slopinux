@@ -652,9 +652,14 @@ Not provided: `/sys`, `/tmp` (use a directory in the build area), `/etc`, any ot
 path, a terminal, a network (only a down loopback in its own network namespace).
 The host name is `spam-build`. Stdin is the sandbox's `/dev/null`; stdout and stderr
 are a pipe of the sandbox, which its init copies into the caller's output descriptor
-(a regular file or a pipe, open for writing; anything else is refused), so the script
-never holds a descriptor of the caller and cannot read back, truncate or change the
-caller's output through `/proc/self/fd`. The environment is exactly the
+(a regular file or a pipe, open with `O_WRONLY` or `O_RDWR`; anything else is refused),
+so the script never holds a descriptor of the caller and cannot read back, truncate or
+change the caller's output through `/proc/self/fd`, nor reach the init's descriptors
+through `/proc/1/fd`. Output is never dropped: a non-blocking output is waited on
+(`poll` for `POLLOUT`; its flags are not changed), and any write error on it (EFBIG
+from the caller's own file-size limit, ENOSPC, EPIPE when a pipe's reader is gone, ...)
+ends the run at once with `Error::Output(errno)`, the script killed with the whole
+sandbox and the output incomplete. The environment is exactly the
 specification's list; every signal starts at its default action with an empty mask.
 The script runs as the caller's own uid/gid (the only IDs mapped), with no
 capabilities, an empty bounding set, `no_new_privs`, locked securebits and no way to
@@ -665,7 +670,9 @@ create a nested user namespace; inside, set-ID files have no effect (outside, se
 (absolute, inside a bind), `args`, `env` (`NAME=value`, unique valid names), `inputs`
 (at most 64 binds), `build` (one bind), `output` (descriptor), `limits` (`seconds`
 1–604,800 always; optional `cpu_seconds`, `file_size`, `processes`, `open_files` (at
-least 4), `address_space`, never 0 or infinite). Paths are normalised absolute paths
+least 4: 0-2 and one more), `address_space`, never 0 or infinite; they are set in the
+script's process just before its exec and bind everything it starts, not the init that
+writes the output, so `file_size` never cuts the log; `processes` counts the init too). Paths are normalised absolute paths
 (no empty, `.` or `..` component, at most 4,095 bytes, components at most 255). A host
 source may not be `/` or lie in `/proc`, `/sys` or `/dev`; an inside path may not be
 `/` or cover or lie in `/proc` or `/dev`; bind targets may not be equal or nested; the
@@ -677,9 +684,15 @@ every host path (inputs and build area) must be a real directory (no symbolic li
 owned by root or the caller, and not writable by group or others unless it is a
 root-owned sticky directory such as `/tmp` (SPAM's state-path rule). The build area
 must be the caller's own directory with mode 0700 exactly. The build area may not be
-an input or lie inside or contain one under any path (device and inode are compared
-along the ancestors of the opened directories, step `overlap`). The output descriptor
-must be a regular file or a pipe open for writing, not an `O_PATH` descriptor. The
+an input or lie inside or contain one under any path (step `overlap`, EEXIST): device
+and inode are compared along the ancestors of the opened directories, and each
+directory's path inside its filesystem (its mount's root from `/proc/self/mountinfo`,
+found by the mount id in fdinfo, plus its path below the mount point) is compared on
+the same device, which also catches a bind mount of a subdirectory. A directory on
+overlayfs is refused (`overlap` EOPNOTSUPP); malformed, oversized or ambiguous
+mountinfo, or a deleted directory, refuses the build (`overlap` EINVAL). The output
+descriptor must be a regular file or a pipe open with `O_WRONLY` or `O_RDWR` (not
+access mode 3), not an `O_PATH` descriptor. The
 caller must not ignore SIGCHLD (`Unverifiable`).
 
 **The build area after a run is hostile data.** The script can leave set-user-ID and
@@ -699,12 +712,15 @@ network, UTS, IPC), `private-mounts`, `open-input`, `open-build` (owned by the c
 not read-only), `open-device` (all opened without following any symlink), `stage-root`
 (tmpfs over `/tmp` in the private namespace), `mount-point`, `bind`, `remount`, `dev`,
 `proc`, `pivot-root`, `detach-old-root`, `read-only-root`, `hostname`, `workdir`,
-`session`, `resource-limits` (core dumps 0), `close-descriptors`, `no-new-privs`,
+`session`, `resource-limits` (core dumps 0 for the init; the specification's limits in
+the script's process before its exec), `close-descriptors`, `no-new-privs`,
 `bounding-set`, `ambient`, `securebits`, `capabilities`, `dumpable`, `fork`, `stdio`,
 `exec`, `wait`, and (added by the PR #121 review) `signals` (every signal to its
 default, empty mask), `init-stdio` (the init's own 0-2 become `/dev/null`), `relay`
 (the script's output pipe) and `overlap`. A `Setup` error is only ever sent before
-the script is started. Before the clone the parent also refuses: an invalid
+the script is started (the init's last one is the relay pipe's `O_NONBLOCK`, set
+before the fork; the script's own process reports `stdio`, `close-descriptors`,
+`resource-limits` and `exec` before its exec). Before the clone the parent also refuses: an invalid
 specification (`Invalid`), any uid/gid 0 (`Root`, owner decision 3), differing
 real/effective/saved IDs, a non-dumpable caller, a `/proc` that is not procfs or an
 ignored SIGCHLD (`Unverifiable`), an unsafe output or host path (`Unsafe`). A refused
@@ -717,8 +733,15 @@ the script may have run.
 **End of a run.** The script's exit or signal is `Outcome::Exited`/`Signaled`. When the
 script ends, the sandbox's PID 1 exits and the kernel kills everything left (background
 jobs, double forks, processes ignoring signals). At the time limit the caller kills the
-sandbox's PID 1 (`Outcome::TimedOut`). `run` returns only after that, so nothing of the
-sandbox survives the call.
+sandbox's PID 1 (`Outcome::TimedOut`). A write error on the output ends the sandbox the
+same way (`Error::Output(errno)`). `run` returns only after that, so nothing of the
+sandbox survives the call. The init reaps every process of the namespace on each round
+of one `poll` loop (at most 100 ms), also while the output is stalled, and writes at
+most 4,096 bytes at a time only after `POLLOUT`. The result comes from the init's
+reports (`sandbox::conclude`): a setup failure wins, then an output failure, then the
+time limit, then the script's reported status, which counts even if waiting for the
+init failed. The caller must not reap children it did not create (`waitpid(-1)` from
+elsewhere) while `run` runs; sloplibc cannot install a SIGCHLD handler that would.
 
 **Host requirements.** Unprivileged user namespaces; `/proc` mounted; a `/tmp`
 directory (only the private namespace mounts over it); a root that `pivot_root` can
@@ -734,7 +757,10 @@ put socket files into the inputs it assembles, while the host's abstract Unix so
 are unreachable; an input with anything mounted beneath it is refused at `bind`;
 `/proc/1/cmdline` shows the caller's command line, `/proc/self/cgroup` the host's
 cgroup path (no cgroup namespace), and the caller's session keyring is inherited;
-same-user concurrent changes to the declared directories are outside the model.
+same-user concurrent changes to the declared directories (renames during the overlap
+check included) are outside the model; the overlap check is untested on btrfs
+subvolumes and cannot see the same tree reached through two separate FUSE or network
+mounts (different devices); overlayfs is refused.
 
 **Next parts of #11:** recipes and `package.toml` build sections, source download and
 checksums before the sandbox starts, the `.tar`/`.tar.gz` unpacker and the exact-match

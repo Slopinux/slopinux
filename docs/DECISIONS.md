@@ -4814,7 +4814,8 @@ one and mark the old one `Superseded by D-NNN`.
      `/proc` that is not procfs, or a caller that ignores SIGCHLD or sets
      SA_NOCLDWAIT (`Unverifiable`: the kernel would reap the sandbox and the result
      would be lost); an output descriptor that is not a regular file or a pipe, is an
-     `O_PATH` descriptor or is not open for writing (`Unsafe`); a host path (every
+     `O_PATH` descriptor or is not open with `O_WRONLY` or `O_RDWR` (Linux's access
+     mode 3 is refused) (`Unsafe`); a host path (every
      input and the build area) with a symbolic link anywhere, or with any component
      that is not owned by root or the caller, or that is writable by group or others
      unless it is a root-owned sticky directory such as `/tmp` (`Unsafe`; SPAM's
@@ -4839,9 +4840,27 @@ one and mark the old one `Superseded by D-NNN`.
      in its own mount namespace (a bind source must belong to it). The build
      directory must still be the caller's with mode 0700 and not on a read-only mount.
      The build directory may not be an input, lie inside one or contain one by any
-     path: the (device, inode) of each opened directory and of its ancestors (walked
-     through "..") are compared, which also catches a host bind mount showing the
-     same tree under two paths (step `overlap`, EEXIST).
+     path (step `overlap`, EEXIST), by two independent checks on the opened
+     directories: (a) the (device, inode) of each directory and of its ancestors,
+     walked through ".."; (b) since the second PR #121 review, each directory's path
+     inside its filesystem: the mount id from `/proc/self/fdinfo/N`, that mount's
+     device and root from `/proc/self/mountinfo`, and the directory's path below the
+     mount point (readlink of `/proc/self/fd/N`) give (device, path in the
+     filesystem); two directories on the same device whose paths are equal or nested
+     are refused. (a) alone missed a bind mount of a *subdirectory* (".." of a mount's
+     root leads to the mount point, not to the real parent); (b) sees through binds
+     at any depth and through the same filesystem mounted twice. mountinfo is parsed
+     as untrusted input (`sandbox_mounts.rs`: at most 1 MiB, 64 fields and 4,096-byte
+     paths, `\ooo` escapes decoded and checked, a malformed line or a duplicate mount
+     id refuses the whole text); anything unexpected, including a deleted directory,
+     refuses the build (`overlap` EINVAL). A directory on overlayfs is refused
+     (`overlap` EOPNOTSUPP): its layers can alias other paths in ways mountinfo does
+     not show. Not covered (residuals): the same tree reached through two separate
+     FUSE or network-filesystem mounts (each has its own device); btrfs subvolumes are
+     expected to work (mountinfo's root names the subvolume path; ".." crosses nested
+     subvolumes) but are untested; a same-user rename during the check is outside the
+     same-uid model. The claim is therefore: no overlap through any path on local
+     filesystems other than overlayfs, tested on tmpfs.
   5. A fresh tmpfs is mounted over `/tmp` (only in the private namespace; the host's
      `/tmp` is untouched and must exist). Each bind is made from `/proc/self/fd/N` of
      the opened source (no path is resolved again), then remounted `nosuid,nodev`,
@@ -4855,32 +4874,59 @@ one and mark the old one `Superseded by D-NNN`.
      then replaces its own descriptors 0-2 (the caller's, possibly a terminal) with
      the sandbox's `/dev/null`.
   7. Host name `spam-build`; working directory = the build directory's path inside;
-     `setsid()` (no controlling terminal, so no terminal input injection); resource
-     limits (core dumps always 0, others from the specification, soft = hard); every
-     descriptor except 0-2 (`/dev/null`), the report pipe and the output is closed.
+     `setsid()` (no controlling terminal, so no terminal input injection); core dumps
+     0 (inherited by the script); every descriptor except 0-2 (`/dev/null`), the
+     report pipe and the output is closed. The specification's resource limits are
+     not set here but in the script's process (step 9), since the second PR #121
+     review; per limit, for the init: `RLIMIT_FSIZE` would apply to the init's writes
+     into the caller's output and cut the log (the review's finding), so it binds the
+     script only; `RLIMIT_NOFILE` would count the init's descriptors (0-2, the report
+     pipe, the output and both ends of the relay pipe) and made `open_files = 4` fail
+     at `relay` with EMFILE, so it binds the script only (4 = 0-2 plus one file; 3
+     would be the bare minimum to start, the specification keeps 4); `RLIMIT_CPU` and `RLIMIT_AS` would let a long or large build's output
+     kill the init, which only copies bytes and reaps with a fixed 4 KiB buffer and no
+     allocation after the fork, bounded by the time limit; `RLIMIT_NPROC` is checked
+     at each fork against the forking process's limit and counts every process of
+     the sandbox's user namespace, the init included, so setting it on the script
+     bounds the whole sandbox (checked again in QEMU: 8 forks under a limit of 10).
   8. Irreversible lockdown: `no_new_privs`, the whole bounding set dropped, ambient
      set cleared, securebits `NOROOT`, `NO_SETUID_FIXUP`, `NO_CAP_AMBIENT_RAISE` and
      all locks, every capability set emptied with `capset`, and the init made
      non-dumpable (the script cannot ptrace it or read its memory).
-  9. It creates a pipe and forks the script: stdout and stderr are that pipe, stdin
-     the sandbox's `/dev/null`, all other descriptors closed, `execve` with exactly
-     the specification's argv and environment. The init copies the pipe into the
-     caller's output (the script never holds the caller's descriptor), reaps every
-     orphan, and when the script has ended copies what is left, reports its wait
-     status and exits; the kernel then kills every process left in the namespace. The
-     parent waits for the report with `poll` until the time limit; at the limit it
-     sends SIGKILL to the sandbox's PID 1, which ends the whole namespace. `run`
-     returns only after reaping it, so no process of the sandbox is left
-     (`Outcome::Exited`, `Signaled`, `TimedOut`). If waiting fails on either side the
-     result is `Lost` (the script may have run), never `Setup`.
+  9. It creates a pipe, makes its read end non-blocking (the init's last setup
+     step, before the fork) and forks the script: stdout and stderr are that pipe,
+     stdin the sandbox's `/dev/null`, all other descriptors closed, the
+     specification's resource limits set (soft = hard), `execve` with exactly the
+     specification's argv and environment. The init then runs one `poll` loop (at
+     most 100 ms a round): each round it reaps every finished process of the
+     namespace (so a stalled output never stops reaping), reads the pipe when its
+     buffer is empty, and writes at most 4,096 bytes to the caller's output only after
+     `POLLOUT`; EAGAIN and EINTR wait for the next round, so a non-blocking output
+     loses nothing and its flags are never changed. Any other write error (EFBIG,
+     ENOSPC, EPIPE, EIO, ...) is reported as `Output(errno)` and the init exits at
+     once, so the kernel kills the script and everything else; output is never
+     dropped silently. (The init ignores SIGPIPE and SIGXFSZ as a PID-namespace init
+     ignores every signal it has no handler for, so those arrive as EPIPE and EFBIG.)
+     When the script has ended the init copies what is left in the pipe, reports the
+     script's wait status and exits; the kernel then kills every process left in the
+     namespace. The parent waits for reports with `poll` until the time limit; at the
+     limit it sends SIGKILL to the sandbox's PID 1, which ends the whole namespace.
+     `run` returns only after reaping it, so no process of the sandbox is left
+     (`Outcome::Exited`, `Signaled`, `TimedOut`, or `Error::Output`). The result is
+     decided by `sandbox::conclude` from the reports: a setup failure wins, then an
+     output failure, then the time limit, then a lost wait inside, then the script's
+     reported status, which counts even if the parent's own wait failed (ECHILD when
+     something else reaped the init). Without a status report the result is `Lost`
+     (the script may have run), never `Setup`.
 - **What the script can do with its descriptors:** stdin is the sandbox's own
   `/dev/null`, never a descriptor of the caller. stdout and stderr are a pipe the
   sandbox created: reopening `/proc/self/fd/1` reaches only that pipe, so the script
   cannot read back, truncate, `chmod` or otherwise touch the caller's output file or
-  pipe; it can only produce output, which the init copies in order. The caller's
+  pipe, nor the init's descriptors through `/proc/1/fd` (the init is non-dumpable;
+  checked); it can only produce output, which the init copies in order. The caller's
   output is therefore required to be something writing to is safe for (regular file
-  or pipe); if the caller stops reading a pipe, the rest of the output is discarded
-  and the build goes on.
+  or pipe); if it cannot be written (a pipe whose reader has gone, a full filesystem,
+  the caller's own file-size limit) the build stops with `Output(errno)`.
 - **Implementation choices worth knowing:** inside the sandbox set-ID files have no
   effect: only the caller's own IDs exist there (a set-ID file can at most switch to
   them), every bind is `nosuid` and `no_new_privs` is set. The first is why a test
@@ -4933,6 +4979,12 @@ one and mark the old one `Superseded by D-NNN`.
     The path rule above keeps every other user except root from doing so.
   - The caller blocks in `run` until the sandbox ends; the output is a file or a pipe
     another process drains.
+  - The caller must not reap children it did not create while `run` runs (a
+    `waitpid(-1)` elsewhere, or a SIGCHLD handler that reaps): the result then still
+    comes from the init's report, but the time-limit kill could in theory reach a
+    reused PID in the moment between the init's end and the report pipe's end of
+    file. sloplibc's `sigaction` installs no handlers, so a Slopinux caller cannot do
+    this by accident; only the robustness is tested (`conclude`, host suite).
 - **Open owner questions (each implemented in its most conservative form, in one
   place):** which IDs the script has inside (now the caller's own; `inside_ids` in
   `sandbox_child.rs`); default time and resource limits for `spam build` (the library
@@ -4950,6 +5002,13 @@ one and mark the old one `Superseded by D-NNN`.
   of every host path must follow the state-path ownership rule (now yes, the
   conservative form); a minimal seccomp filter in a later part, or namespaces only (now
   namespaces only).
+  Added by the second PR #121 review (each implemented now in the first form):
+  when the output cannot be written, (a) fail the build with `Output(errno)` —
+  implemented; (b) let the build finish and report the loss with the result; (c)
+  discard the rest silently. Whether the build log counts against the build's
+  file-size limit: (a) no, the specification's limits bind the script only —
+  implemented; (b) yes, the init's writes count too (the log is then cut, which must
+  then be reported, see the previous question).
 - **Tests:** `libc-test` cases for every new sloplibc call (all four host builds and
   the QEMU images); `make spam-sandbox-run` (host: named specification cases, 12,000
   generated specifications and 12,000 paths against an independent oracle, the uid-0
@@ -4979,3 +5038,14 @@ one and mark the old one `Superseded by D-NNN`.
   SIGCHLD refusal, `Lost` for post-start errors, the overlap check, the
   user-namespace mapping of map-write failures); (4) and the other residuals are
   documented and pinned. Before/after evidence and mutants: STATUS.md and TESTING.md.
+- **Second PR #121 review (2026-12-07, of `76865f2`), each reproduced in QEMU first:**
+  (F1) the specification's `RLIMIT_FSIZE` applied to the init's writes into the
+  caller's output, and EFBIG/ENOSPC were dropped, so the log was silently cut and the
+  build succeeded; (F2) the overlap check missed an input or build area that is a bind
+  mount of a subdirectory of the other; (F3) EAGAIN on a non-blocking output dropped
+  data; (F4) a setup failure could be reported after the script started; (F6)
+  `open_files = 4` always failed (`relay` EMFILE, the init's descriptors counted);
+  (F8) an output opened with access mode 3 was accepted; plus the reviewer's
+  suspicions that the init stops reaping while blocked on the output and that a
+  caller reaping the init loses the result. Fixed as in steps 4, 7 and 9 above; the
+  two questions above are new. Before/after evidence and mutants: TESTING.md.
