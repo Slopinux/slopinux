@@ -4018,8 +4018,9 @@ D-099 on purpose and is not renumbered.*
 - **Choice:**
   - Recursive descent, precedence climbing for binary operators; the token source is
     the preprocessor's `pp_next()` with up to three tokens of lookahead; keywords are
-    marked on the shared identifier table, pragmas leave the stream there (unknown
-    ones are ignored, `#pragma STDC` is "not supported yet").
+    marked on the shared identifier table, pragmas leave the stream there (the
+    preprocessor passes on only the `GCC diagnostic` forms the sources use and refuses
+    every other pragma, relayed owner answer of 2026-12-06, SLOPCC.md §1 item 19).
   - Scopes while parsing (C17 6.2.1): each identifier has a stack of bindings for the
     ordinary name space and one for tags; a scope is the list of its bindings, popped
     in O(bindings). The parser binds every declaration from the end of its declarator,
@@ -4039,11 +4040,17 @@ D-099 on purpose and is not renumbered.*
     definitions become `N_TAGDEF` items of the enclosing block or translation unit at
     the point they are completed, so a dump lists them flat.
   - Memory: everything comes from the translation unit's capped arena (256 MiB).
-    Bounds: one combined recursion limit of 512 for every recursive parsing function;
-    a depth limit of 1024 for expression and type trees, where array sizes and
-    parameter types count into a type's depth, so no later recursive walk over the
-    tree can exhaust the stack; counts of parameters, arguments, members,
-    enumerators, tokens and string length.
+    Bounds: one combined nesting limit of 512, counted by twelve functions, such that
+    every cycle of the parser's call graph passes through a counted call (true by
+    construction and checked on the source by `slopcc-parse-test`, which reads the
+    call graph; the two exceptions, `parse_binary`'s precedence levels and the
+    file-scope-only call of `function_definition`, are bounded); a depth limit of
+    exactly 1024 for expression and type trees, where array sizes, parameter types,
+    type operands and designators count into the depth, so no later recursive walk
+    over the tree can exhaust the stack; counts of parameters, arguments, members,
+    enumerators, tokens and string length. Sequences that are not nesting — `else if`
+    chains, runs of labels, `_Alignas` and attribute lists — are built in loops in
+    linear time and stored flat.
   - Errors: a syntax error is fatal (after it the token source returns end of input, so
     every loop ends); errors that leave the grammar intact are reported and parsing
     goes on (at most 20). "Not supported yet" diagnostics are separate (their own
@@ -4065,6 +4072,25 @@ D-099 on purpose and is not renumbered.*
   termination on hostile input easy to show and the diagnostics exact; one combined
   recursion limit and a tree-depth limit bound the C stack of this and every later
   stage with two numbers.
+- **Deliberate limits** (kept after the 14b review, as the managing agent relayed):
+  - one syntax error per run (above);
+  - locations are lines only: no columns, so the trap messages of 14k will name lines
+    only unless columns are added later (SLOPCC.md §7);
+  - multi-character character constants are refused (as in `#if`; no source uses
+    them, and their value is implementation-defined);
+  - a struct, union or enum tag declared in a parameter list is accepted without a
+    warning (its scope ends with the list, C17 6.2.1p4; GCC warns);
+  - the hard limits: nesting 512 (bounds the C stack of the parser), tree depth 1024
+    (bounds every later recursive walk over expressions and types), 1,024 parameters
+    and 1,024 arguments (bound the per-call work of 14c's argument checks and the
+    parameter lists of a dump line). After the flattening above, the length of a
+    statement list, an `else if` chain or a label run is bounded only by the token
+    limit and the arena, and costs linear time.
+- **Function forms and pragmas** (relayed owner answers, SLOPCC.md §1 items 18-19):
+  `f()`, prototypes and old-style definitions are all accepted and kept apart in the
+  tree (`type->proto`), with the constraint violations of C17 6.7.6.3 and 6.9.1 as
+  errors; every pragma but `GCC diagnostic push|pop|ignored "..."` is an error in
+  `-E` and in the parser.
 - **Consequences:** 14c works on a tree whose names are resolved and whose declarations
   are typed, and adds expression types, conversions and constant values. A file with
   several syntax errors reports only the first. Recursion over the tree in later
