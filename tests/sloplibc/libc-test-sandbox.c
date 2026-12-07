@@ -11,6 +11,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/capability.h>
 #include <sys/mount.h>
@@ -38,20 +39,73 @@ static int userns_errno(int e)
     return e == EPERM || e == EINVAL || e == ENOSPC || e == EUSERS;
 }
 
+/*
+ * Host runs only: records a skipped check as one line in the file "libc-test-skips" in
+ * the working directory (a fresh directory per run); scripts/tests/libc-test.sh turns
+ * each line into a "libc-test: SKIP:" line in its output, log and report. stdout is
+ * compared byte for byte, so the binary itself does not print the line there.
+ */
+static void note_skip(const char *reason)
+{
+    static const char newline = '\n';
+    int fd = open("libc-test-skips", O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+
+    if (fd < 0) {
+        expect(0, "a skipped check could not be recorded in libc-test-skips");
+        return;
+    }
+    if (write(fd, reason, strlen(reason)) != (ssize_t)strlen(reason) ||
+        write(fd, &newline, 1) != 1)
+        expect(0, "a skipped check could not be recorded in libc-test-skips");
+    (void)close(fd);
+}
+
+/* expect() with the returned value and errno in the failure message. */
+static void expect_value(int ok, const char *what, long value, int error)
+{
+    char message[256];
+
+    if (ok) {
+        expect(1, what);
+        return;
+    }
+    (void)snprintf(message, sizeof message, "%s (returned %ld, errno %d)", what, value, error);
+    expect(0, message);
+}
+
 static void test_unshare_and_clone(void)
 {
     pid_t pid;
+    long r;
+    int e;
 
     errno = 0;
     expect(strcmp(strerror(EUSERS), "Too many users") == 0, "strerror describes EUSERS");
-    expect(unshare(0) == 0, "unshare(0) changes nothing and succeeds");
     errno = 0;
-    expect(unshare(0x1) == -1 && errno == EINVAL, "unshare rejects an unknown flag with EINVAL");
+    r = unshare(0);
+    e = errno;
+    if (r == -1 && e == EPERM && !libc_test_is_init) {
+        /* With no flags the kernel checks nothing and returns 0 (kernel/fork.c,
+         * ksys_unshare), so EPERM can only come from a system-call filter, such as a
+         * container's default seccomp profile, which refuses every unshare. Only the
+         * three unshare checks are skipped, and only on a host; as PID 1 in QEMU this
+         * is a failure like any other. */
+        note_skip("unshare: refused by a system-call filter (unshare(0) returned EPERM, "
+                  "which the kernel never does)");
+    } else {
+        expect_value(r == 0, "unshare(0) changes nothing and succeeds", r, e);
+        errno = 0;
+        r = unshare(0x1);
+        e = errno;
+        expect_value(r == -1 && e == EINVAL, "unshare rejects an unknown flag with EINVAL", r, e);
 
-    pid = fork();
-    if (pid == 0)
-        _exit(unshare(CLONE_FILES) == 0 ? 0 : 1);
-    expect(child_status(pid) == 0, "unshare(CLONE_FILES) succeeds in a child");
+        pid = fork();
+        if (pid == 0)
+            _exit(unshare(CLONE_FILES) == 0 ? 0 : (errno > 0 && errno < 200 ? errno : 200));
+        r = child_status(pid);
+        expect_value(r == 0, "unshare(CLONE_FILES) succeeds in a child (value: the child's errno)",
+                     r, 0);
+    }
 
     errno = 0;
     expect(slop_clone(CLONE_VM) == -1 && errno == EINVAL,
@@ -120,6 +174,7 @@ static int hostname_child(void)
 
 static void test_hostname(void)
 {
+    long r;
     struct utsname before;
     struct utsname after;
     pid_t pid;
@@ -128,8 +183,9 @@ static void test_hostname(void)
     pid = fork();
     if (pid == 0)
         _exit(hostname_child());
-    expect(child_status(pid) == 0,
-           "sethostname works in a new UTS namespace or is refused without one");
+    r = child_status(pid);
+    expect_value(r == 0, "sethostname works in a new UTS namespace or is refused without one "
+                 "(value: the failed step)", r, 0);
     expect(uname(&after) == 0 && strcmp(before.nodename, after.nodename) == 0,
            "the caller's host name is unchanged");
 }
@@ -182,6 +238,7 @@ static int pivot_child(void)
 
 static void test_pivot_root(void)
 {
+    long r;
     struct stat st;
     pid_t pid;
 
@@ -189,8 +246,9 @@ static void test_pivot_root(void)
     pid = fork();
     if (pid == 0)
         _exit(pivot_child());
-    expect(child_status(pid) == 0,
-           "a private mount namespace: tmpfs, MS_MOVE onto /, chroot, pivot_root, umount2");
+    r = child_status(pid);
+    expect_value(r == 0, "a private mount namespace: tmpfs, MS_MOVE onto /, chroot, pivot_root, "
+                 "umount2 (value: the failed step)", r, 0);
     expect(stat("/slop-ns-a/old-marker", &st) != 0 && errno == ENOENT,
            "the child's mounts and files are not visible to the parent");
     expect(rmdir("/slop-ns-a") == 0, "the pivot test's mount point is empty afterwards");
@@ -269,13 +327,15 @@ static int prctl_child(void)
 
 static void test_prctl_and_capabilities(void)
 {
+    long r;
     pid_t pid = fork();
 
     if (pid == 0)
         _exit(prctl_child());
-    expect(child_status(pid) == 0,
+    r = child_status(pid);
+    expect_value(r == 0,
            "prctl (no_new_privs, pdeathsig, dumpable, bounding set, ambient, securebits) "
-           "and capget/capset in a child");
+           "and capget/capset in a child (value: the failed step)", r, 0);
 }
 
 /* In a child: returns 0 or the number of the step that failed. */
@@ -379,16 +439,20 @@ static int close_range_child(void)
 
 static void test_limits_and_descriptors(void)
 {
+    long r;
     pid_t pid = fork();
 
     if (pid == 0)
         _exit(rlimit_child());
-    expect(child_status(pid) == 0,
-           "getrlimit/setrlimit: NOFILE, CORE, FSIZE (EFBIG at the limit) and EINVAL cases");
+    r = child_status(pid);
+    expect_value(r == 0, "getrlimit/setrlimit: NOFILE, CORE, FSIZE (EFBIG at the limit) and "
+                 "EINVAL cases (value: the failed step)", r, 0);
     pid = fork();
     if (pid == 0)
         _exit(close_range_child());
-    expect(child_status(pid) == 0, "close_range closes or marks a range; O_PATH descriptors");
+    r = child_status(pid);
+    expect_value(r == 0, "close_range closes or marks a range; O_PATH descriptors "
+                 "(value: the failed step)", r, 0);
 }
 
 void test_sandbox(void)

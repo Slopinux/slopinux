@@ -225,6 +225,15 @@ int main(int argc, char **argv, char **envp)
         return userdb_fuzz(argv[2]);
     if (!is_init && argc == 3 && streq(argv[1], "slop-config-fuzz"))
         return libc_test_config_fuzz(argv[2]);
+    /* Host mode: only the build-sandbox calls (D-112), to check them quickly where the
+     * whole suite cannot run (for example under a container's system-call filter). */
+    if (!is_init && argc == 2 && streq(argv[1], "slop-sandbox")) {
+        test_sandbox();
+        (void)printf("libc-test: sandbox calls: %s (%d failure(s))%s\n",
+                     failures == 0 ? "PASS" : "FAIL", failures,
+                     access("libc-test-skips", F_OK) == 0 ? "; skips in libc-test-skips" : "");
+        return failures == 0 ? 0 : 1;
+    }
 
     while (argv != NULL && argv[arg_count] != NULL)
         arg_count++;
