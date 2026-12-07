@@ -25,6 +25,14 @@ A fixed-seed generator writes three kinds of programs:
                aligned attributes): sizes, alignments, member offsets and bit-field
                positions are checked with layoutprobe.py.
 
+  functions    FUNCTIONS random combinations of the three forms of a function declarator
+               (C17 6.7.6.3): prototypes (also with `...`), `()` declarations, old-style
+               definitions, prototype and `()` definitions, each pair of one function
+               on one line, with a call (any argument count and types) or an
+               initialization of a function pointer of another form: the lines slopcc
+               rejects must be the lines GCC rejects (compatibility and composite types,
+               6.7.6.3p15 and 6.2.7p3; calls with and without a prototype, 6.5.2.2).
+
 Acceptance is compared too: every generated expression is a statement on its own line,
 and the lines slopcc rejects must be the lines GCC (-std=c17 -pedantic-errors) rejects.
 The first difference is printed and the test fails.
@@ -50,6 +58,8 @@ SEED = 0x14c
 EXPRESSIONS = 3000
 CONSTANTS = 3000
 STRUCTS = 600
+FUNCTIONS = 1500
+FN_CHUNK = 4
 UNDEFINED_LIMIT = 40
 TIMEOUT = 600
 GCC_STRICT = ["-std=c17", "-pedantic-errors"]
@@ -477,6 +487,97 @@ def layouts(rng, failures, stats):
         failures.append("layouts: %s disagrees:\n%s" % (CC, p))
 
 
+FN_PARAMS = ["char", "signed char", "unsigned char", "short", "unsigned short", "int",
+             "unsigned", "long", "unsigned long", "float", "double", "long double", "_Bool",
+             "enum fe1", "enum fe2", "char *", "const int *", "void *", "struct fs *"]
+FN_ARGS = ["(char)1", "(short)2", "3", "4u", "5L", "(float)1", "2.0", "3.0L", "(_Bool)1",
+           "fa1", "fa2", "(char *)0", "0", "(void *)0", "(const int *)0"]
+FN_PRELUDE = "enum fe1 { fa1 }; enum fe2 { fa2 = -1 }; struct fs;\n"
+
+
+class Functions:
+    """One line per case: two declarations of one function, then a call or a pointer."""
+
+    def __init__(self, rng):
+        self.rng = rng
+
+    def params(self):
+        return [self.rng.choice(FN_PARAMS) for _ in range(self.rng.randrange(4))]
+
+    @staticmethod
+    def decl(name, form, params, variadic):
+        names = ["p%d" % i for i in range(len(params))]
+        if form == "proto":
+            ps = ", ".join(params) + (", ..." if variadic and params else "")
+            return "int %s(%s);" % (name, ps or "void")
+        if form == "empty":
+            return "int %s();" % name
+        if form == "olddef":
+            decls = " ".join("%s %s;" % (t, n) for t, n in zip(params, names))
+            return "int %s(%s) %s { return 0; }" % (name, ", ".join(names), decls)
+        if form == "protodef":
+            ps = ", ".join("%s %s" % (t, n) for t, n in zip(params, names))
+            ps += ", ..." if variadic and ps else ""
+            return "int %s(%s) { return 0; }" % (name, ps or "void")
+        return "int %s() { return 0; }" % name  # emptydef
+
+    def case(self, i):
+        rng = self.rng
+        name = "fn%d" % i
+        forms = ["proto", "empty", "olddef", "protodef", "emptydef"]
+        a = rng.choice(forms)
+        b = rng.choice([f for f in forms if not (a.endswith("def") and f.endswith("def"))])
+        shared = self.params()
+        parts = []
+        for form in (a, b):
+            params = shared if rng.random() < 0.6 else self.params()
+            parts.append(self.decl(name, form, params, rng.random() < 0.2))
+        r = rng.random()
+        if r < 0.5:
+            args = ", ".join(rng.choice(FN_ARGS) for _ in range(rng.randrange(4)))
+            parts.append("void fc%d(void) { (void)%s(%s); }" % (i, name, args))
+        elif r < 0.8:
+            params = self.params()
+            form = rng.choice(["(%s)" % (", ".join(params) or "void"), "()"])
+            parts.append("int (*fp%d)%s = %s;" % (i, form, name))
+        return " ".join(parts)
+
+
+def functions(rng, failures, stats):
+    gen = Functions(rng)
+    cases = [gen.case(i) for i in range(FUNCTIONS)]
+    first = FN_PRELUDE.count("\n") + 1
+    path = os.path.join(OUT, "functions.c")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(FN_PRELUDE + "\n".join(cases) + "\n")
+    grc, gerr = gcc(path, GCC_STRICT)
+    g_bad = error_lines(gerr, path)
+    # slopcc stops after 20 errors (PP_MAX_ERRORS): FN_CHUNK cases per run
+    s_bad, s_err = set(), {}
+    chunk_path = os.path.join(OUT, "functions-chunk.c")
+    for start in range(0, FUNCTIONS, FN_CHUNK):
+        with open(chunk_path, "w", encoding="utf-8") as f:
+            f.write(FN_PRELUDE + "\n".join(cases[start:start + FN_CHUNK]) + "\n")
+        rc, _, err = slopcc(chunk_path, "-fsyntax-only")
+        bad = error_lines(err, chunk_path)
+        if rc not in (0, 1) or (rc == 1) != bool(bad) or "too many errors" in err:
+            failures.append("functions: slopcc status %d on cases %d-%d:\n%s" %
+                            (rc, start, start + FN_CHUNK - 1, err[:2000]))
+        for n in bad:
+            line = n + start
+            s_bad.add(line)
+            s_err[line] = "\n".join(l for l in err.splitlines() if ":%d: " % n in l)
+    for n in sorted(s_bad ^ g_bad):
+        mine = n in s_bad
+        failures.append("functions: line %d is rejected by %s only: %s\n%s" %
+                        (n, "slopcc" if mine else CC,
+                         cases[n - first] if n >= first else "(prelude)",
+                         s_err[n] if mine else "\n".join(
+                             l for l in gerr.splitlines() if ".c:%d:" % n in l)[:1500]))
+    stats["fn_rejected"] = len(s_bad & g_bad)
+    stats["fn_accepted"] = FUNCTIONS - len(s_bad | g_bad)
+
+
 def main():
     if not os.access(SLOPCC, os.X_OK):
         print("slopcc-sema-diff: FAIL: %s is missing; run make slopcc" % SLOPCC)
@@ -495,6 +596,7 @@ def main():
     for i in range(0, len(consts), batch):
         expression_batch("const%02d" % (i // batch), consts[i:i + batch], failures, stats)
     layouts(rng, failures, stats)
+    functions(rng, failures, stats)
     for f in failures[:20]:
         print("slopcc-sema-diff: FAIL: " + f)
     if failures:
@@ -503,10 +605,12 @@ def main():
     print("slopcc-sema-diff: PASS (%d generated expressions and %d constant expressions: %d "
           "types and %d values equal to %s's, %d undefined evaluations also rejected by %s (%d "
           "more not compiled), %d rejected by both, %d types not expressible, %d bit-field "
-          "values not compared; %d structs and unions: %d layout items equal, %d not compared)" %
+          "values not compared; %d structs and unions: %d layout items equal, %d not compared; "
+          "%d function-form cases: %d accepted and %d rejected by both)" %
           (EXPRESSIONS, CONSTANTS, stats["types"], stats["values"], CC, stats["undefined"], CC,
            stats["undefined_skipped"], stats["rejected"], stats["inexpressible"],
-           stats["bitfield"], STRUCTS, stats["layout_checks"], stats["layout_skipped"]))
+           stats["bitfield"], STRUCTS, stats["layout_checks"], stats["layout_skipped"],
+           FUNCTIONS, stats["fn_accepted"], stats["fn_rejected"]))
     return 0
 
 
