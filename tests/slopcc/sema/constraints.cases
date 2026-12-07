@@ -794,3 +794,8 @@ FILE:6: error: the left operand of assignment is not modifiable: it has a const-
 FILE:6: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
 FILE:6: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
 FILE:6: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
+### enum-inside-its-own-list
+enum E { E1 = (enum E)1, E2 = sizeof(enum E *), E3 };
+>>>
+FILE:1: error: 'enum E' used inside its own enumerator list, before the type is complete (C17 6.7.2.3p3)
+FILE:1: error: 'enum E' used inside its own enumerator list, before the type is complete (C17 6.7.2.3p3)

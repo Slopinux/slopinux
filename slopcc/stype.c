@@ -769,6 +769,16 @@ int check_type(struct sema *s, struct type *t, const char *file, unsigned line)
         if (check_params(s, t, file, line) < 0)
             return -1;
         break;
+    case TY_ENUM:
+        /* the parser refuses `enum E` before its definition; inside its own list the
+         * type is still incomplete (6.7.2.2p4), and `enum E` may not appear (6.7.2.3p3) */
+        if (!t->tag->complete) {
+            serr_at(s, file, line, "'enum %s' used inside its own enumerator list, before "
+                    "the type is complete (C17 6.7.2.3p3)",
+                    t->tag->name != NULL ? t->tag->name->name : "(anonymous)");
+            return -1;
+        }
+        break;
     default:
         break;
     }
