@@ -14,7 +14,9 @@ BUILD/test/spam-core.
 import hashlib
 import json
 import os
+import resource
 import shutil
+import signal
 import subprocess
 import time
 from runpy import run_path
@@ -148,6 +150,17 @@ def keys(p):
     assert (p.keys / "k2").exists() and rel["private_key"] == "keys/k2"
     human = p.spam("key", "generate", p.keys / "k3").stdout.decode()
     assert "mode 0600" in human and (p.keys / "k3.pub").read_text().strip() in human, human
+    # A failed write (no space, here a zero file-size limit) leaves no file behind,
+    # so the retry works (review round 2, R2).
+    def no_file_writes():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    failed = subprocess.run([str(p.c["cli"]), "key", "generate", str(p.keys / "full"), "--json"], cwd=p.base,
+                            env=p.c["env"], capture_output=True, timeout=60, preexec_fn=no_file_writes)
+    outputs.append(failed.stdout + failed.stderr)
+    assert failed.returncode == 1, failed
+    assert not (p.keys / "full").exists() and not (p.keys / "full.pub").exists(), sorted(os.listdir(p.keys))
+    p.value("key", "generate", p.keys / "full")
     for args in [["key"], ["key", "generate"], ["key", "generate", "a", "b"], ["key", "generate", "k", "--root", "/x"],
                  ["key", "list"], ["key", "generate", "k", "--signing-key", "x"]]:
         assert p.error(*args, status=2)["code"] == "usage", args
