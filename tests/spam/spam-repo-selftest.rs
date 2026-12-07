@@ -165,9 +165,11 @@ fn walk(dir: &Fd, prefix: &str, skip: &[&str], out: &mut Vec<String>) -> Result<
 }
 
 /// The whole filesystem outside the guest's home (and /proc, /sys if present).
+/// /dev/console is left out: the kernel updates a terminal's timestamps when
+/// this selftest writes its results to it.
 fn outside_home() -> Result<Vec<String>> {
     let mut out = Vec::new();
-    walk(&fs::absolute("/", false)?, "", &["/home/guest", "/proc", "/sys"], &mut out)?;
+    walk(&fs::absolute("/", false)?, "", &["/home/guest", "/proc", "/sys", "/dev/console"], &mut out)?;
     Ok(out)
 }
 

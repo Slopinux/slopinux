@@ -460,9 +460,15 @@ fn scratch(name: &str) -> Option<(Fd, String)> {
         return None;
     }
     let end = cwd.iter().position(|&b| b == 0)?;
+    // In the QEMU image the working directory is "/".
     let cwd = core::str::from_utf8(&cwd[..end]).ok()?.trim_end_matches('/').to_string();
-    let top = fs::absolute(&cwd, false).ok()?;
-    let dir = top.mkdir_mode(name, 0o700).ok()?;
+    let dot = fs::cstr(".").ok()?;
+    // SAFETY: dot is terminated; the descriptor is owned by the Fd below.
+    let fd = unsafe { sloplibc::ffi::openat(sloplibc::ffi::AT_FDCWD, dot.as_ptr(), sloplibc::ffi::O_DIRECTORY) };
+    if fd < 0 {
+        return None;
+    }
+    let dir = Fd(fd).mkdir_mode(name, 0o700).ok()?;
     Some((dir, format!("{}/{}", cwd, name)))
 }
 
