@@ -310,3 +310,38 @@ int slop_tcp_connect_addrs(const struct slop_addr *addrs, size_t count,
   connections run as root and again as the test account `sloptest` (uid 1000), also
   through a system `resolv.conf` that a third account owns, in a directory laid out
   like systemd-resolved's (`/run/stub/resolve`). See [TESTING.md](TESTING.md).
+
+## Development boot
+
+`make run` (and `make run-slopsh`) builds `build/run-initramfs.cpio`, containing
+slopnet and the selected kernel's virtio PCI/network drivers (D-100). The `modules` oneshot
+loads them, then `network` runs `slopnet up`, before the interactive root shell.
+The configuration in `config/slop/run/etc/slop/slopnet/eth0.conf` sets IPv4
+10.0.2.15/24, gateway 10.0.2.2 and nameserver 10.0.2.3. QEMU supplies NAT and a DNS
+proxy with `-nic user,model=virtio-net-pci`. No inbound ports are forwarded.
+Network failure is reported by the units; the shell remains available for diagnosis.
+
+At the prompt, use `slopnet lookup www.kernel.org` and
+`slopnet ping -c 3 www.kernel.org`. Ping accepts hostnames or IP addresses, not URLs.
+`slopnet connect -W 5 www.kernel.org 443` tests the TCP connection only, without TLS.
+
+[QEMU's networking documentation](https://www.qemu.org/docs/master/system/devices/net.html)
+explains that internet ICMP echo needs permission to open ping sockets on the host.
+On Linux, `/proc/sys/net/ipv4/ping_group_range` must include one of the QEMU user's
+groups. A blocked ICMP path or a server refusing echo can prevent ping even when
+DNS and TCP work. Slopinux's build and runner never change the host's sysctls.
+
+The plain `slopsh-initramfs.cpio` remains kernel-independent for host image tests
+and reproducibility checks. The default development image, like the network test
+images, requires `/usr/lib/modules/RELEASE` (or `/lib/modules/RELEASE`) matching
+`KERNEL`, and Python 3.14 when those modules use zstd compression.
+
+The packager requests `virtio_pci` and `virtio_net` with their dependencies, skips
+drivers listed in `modules.builtin`, and permits an empty load order when both are
+built in. A content-based selection stamp refreshes the staged modules and images
+when `KERNEL` changes, including a switch to an older-dated image or a new symlink
+target. The stamp stays on the host and is never packaged. An unchanged selection
+does not rebuild the archive. The stamp also fingerprints selected module sources
+and modules.dep/modules.builtin, so in-place updates within the same release
+refresh the archive even when file timestamps are preserved. Missing drivers are
+build errors.
