@@ -11,16 +11,20 @@
 //!   numeric label (`1.2.3`, `01.2.3.4`, `example.123`) is refused;
 //! - otherwise a DNS name of A-labels: labels of letters, digits and hyphens, 1 to 63
 //!   bytes, not starting or ending with a hyphen, at most 253 bytes in all. Upper case
-//!   is folded to lower case. Refused (D-115 open questions): a trailing dot, an empty
+//!   is folded to lower case. Refused (D-115 O-13, confirmed by the owners): a trailing dot, an empty
 //!   label, any byte outside the LDH set (U-labels, underscores, NUL).
 //!
 //! Matching (RFC 9525 6.3, 6.4): a DNS host is compared with dNSName entries only,
 //! label by label, ASCII case-insensitively; an IP host with iPAddress entries only,
 //! byte for byte (4 bytes for IPv4, 16 for IPv6; an IPv4-mapped IPv6 host is IPv6). A
 //! dNSName entry with a wildcard matches only if `*` is the entire leftmost label, the
-//! only `*`, and at least two labels follow it (D-115 open question: `*.example` never
-//! matches); it then stands for exactly one non-empty label. Presented identifiers that
-//! are not valid in these terms are ignored (RFC 9525 6.3: "MUST be ignored").
+//! only `*`, and at least two labels follow it (D-115 O-13: `*.example` never
+//! matches); it then stands for exactly one non-empty label. The certificate parser
+//! already refused every entry that is not well formed (`extensions::general_name`:
+//! dNSNames in the preferred name syntax, iPAddress entries of 4 or 16 bytes), so the
+//! only entries matching passes over are well-formed ones that cannot match: other
+//! forms, the other address family, and `*.example`. [`dns_matches`] keeps its own
+//! syntax checks for presented names that do not come from a parsed certificate.
 
 use crate::der::Reader;
 use crate::error::ErrorKind;
@@ -221,7 +225,7 @@ pub fn dns_matches(presented: &[u8], reference: &[u8]) -> bool {
     if !wildcard {
         return presented.eq_ignore_ascii_case(reference);
     }
-    // "*" plus at least two labels (D-115 open question).
+    // "*" plus at least two labels (D-115 O-13).
     if !fixed.contains(&b'.') {
         return false;
     }

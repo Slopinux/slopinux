@@ -32,6 +32,7 @@ import resource
 import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -92,7 +93,24 @@ class Certs:
         self.leaf("sha1", ec, "sha1-int", "DNS:mirror.test", extra=["ca"])
         self.leaf("rsa1024", ["-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:1024"], "ca", "DNS:mirror.test")
         self.leaf("untrusted", ec, "other-ca", "DNS:mirror.test")
+        self.bad_signature("mirror", "badsig")
         shutil.copy(self.path("ca.pem"), self.path("anchors.pem"))
+
+    def bad_signature(self, source, name):
+        """A copy of `source`'s leaf whose signature's last byte is changed."""
+        import base64
+        pem = (self.d / (source + ".pem")).read_text()
+        b64 = "".join(l for l in pem.splitlines() if l and not l.startswith("-----"))
+        der = bytearray(base64.b64decode(b64))
+        der[-1] ^= 1
+        text = base64.b64encode(bytes(der)).decode()
+        lines = [text[i:i + 64] for i in range(0, len(text), 64)]
+        (self.d / (name + ".pem")).write_text("-----BEGIN CERTIFICATE-----\n" + "\n".join(lines)
+                                              + "\n-----END CERTIFICATE-----\n")
+        shutil.copy(self.path(source + ".key"), self.path(name + ".key"))
+        ca = (self.d / "ca.pem").read_text()
+        (self.d / (name + "-chain.pem")).write_text((self.d / (name + ".pem")).read_text() + ca)
+        (self.d / (name + "-issuers.pem")).write_text(ca)
 
     def path(self, name):
         return str(self.d / name)
@@ -152,11 +170,14 @@ class TlsFixture(httpfixture.Fixture):
         self.ctx = ctx
         self.local = threading.local()
         self.handshakes = 0
+        self.connections = 0
         self.handshake_errors = []
         super().__init__(servers=servers)
 
     def serve(self, conn, port):
         self.local.ending = "notify"
+        with self.lock:
+            self.connections += 1
         if self.ctx is None:
             return super().serve(conn, port)
         conn.settimeout(10)
@@ -202,8 +223,14 @@ class RawTls:
     """A TLS 1.3 server on ssl.MemoryBIO that controls every TCP write. `mode`:
     'segment'  response, close_notify and the end of the connection in one write;
     'segment-close' a close-delimited response the same way;
+    'segment-open' response and close_notify in one write; the connection then stays
+               open and nothing is read;
     'garbage'  a complete response, then a damaged record, then the end;
     'silent'   nothing at all after the ClientHello;
+    'ccs-flood' change_cipher_spec records as fast as the socket takes them instead
+               of a ServerHello: the client's socket is always readable;
+    'cert-rst' the server's whole first flight (with its certificate), then a reset
+               (SO_LINGER 0) before the client can send its alert;
     'ccs'      a change_cipher_spec record every 100 ms instead of a ServerHello."""
 
     def __init__(self, ctx, mode, n=1000):
@@ -214,6 +241,7 @@ class RawTls:
         self.port = self.listener.getsockname()[1]
         self.stop = False
         self.requests = 0
+        self.connections = 0
         threading.Thread(target=self.loop, daemon=True).start()
 
     def close(self):
@@ -226,6 +254,7 @@ class RawTls:
                 conn, _ = self.listener.accept()
             except OSError:
                 return
+            self.connections += 1
             threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
 
     def handle(self, conn):
@@ -238,6 +267,25 @@ class RawTls:
             conn.close()
 
     def session(self, conn):
+        if self.mode == "ccs-flood":
+            conn.recv(65536)
+            deadline = time.monotonic() + 8
+            records = b"\x14\x03\x03\x00\x01\x01" * 2000
+            while time.monotonic() < deadline and not self.stop:
+                conn.sendall(records)
+            return
+        if self.mode == "cert-rst":
+            incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+            tls = self.ctx.wrap_bio(incoming, outgoing, server_side=True)
+            incoming.write(conn.recv(65536))
+            try:
+                tls.do_handshake()
+            except ssl.SSLWantReadError:
+                pass
+            conn.sendall(outgoing.read())
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            conn.close()
+            return
         if self.mode in ("silent", "ccs"):
             conn.recv(65536)
             deadline = time.monotonic() + 8
@@ -285,6 +333,10 @@ class RawTls:
             except ssl.SSLWantReadError:
                 pass
             data += outgoing.read()
+        if self.mode == "segment-open":
+            conn.sendall(data)
+            time.sleep(5)
+            return
         # One write, then the end of the connection (a FIN after the data).
         conn.sendall(data)
         conn.shutdown(socket.SHUT_WR)
@@ -446,20 +498,23 @@ def s_server_cases(certs):
             ("expired", "Expired", "has expired"),
             ("sha1", "Sha1Signature", "SHA-1"),
             ("rsa1024", "RsaKeyTooSmall", "under 2048 bits"),
+            ("badsig", "BadSignature", "signature does not verify"),
         ]
         for cert, kind, text in bad:
             extra = ["-cipher", "DEFAULT@SECLEVEL=0"] if cert in ("rsa1024", "sha1") else []
             # The chain file of sha1 holds leaf, the SHA-1-signed intermediate and the root.
             s = SServer(certs, cert, tls13 + extra, docroot)
             servers.append(s)
-            # A refused certificate stops the job (D-119 open question 1): the good
-            # second mirror is never tried.
+            # Owners' answer of 2026-12-07 (D-119 question 1): a refused certificate
+            # fails that mirror only; the next one is tried, and the failure stays
+            # visible as what it is.
             r = run([(f"s-{cert}", 1 << 20, False, [f"https://mirror.test:{s.port}/plain", f"{url}/plain"])],
                     f"certificate {cert}")
-            check(f"certificate {cert}: refused as {kind}, job stopped",
-                  r.failure() == f"0:tls-certificate:{kind}" and len(r.events_of("attempt")) == 1, (r.results, r.events))
+            check(f"certificate {cert}: refused as {kind}, the next mirror used",
+                  r.ok() and r.results[0][2] == "1"
+                  and r.events_of("failed") == [["failed", "0", "0", f"tls-certificate:{kind}"]], (r.results, r.events))
             check(f"certificate {cert}: message mentions {text!r}", message_has(r, text), r.messages)
-            check(f"certificate {cert}: nothing written", content(f"s-{cert}") == b"")
+            check(f"certificate {cert}: the file comes from the second mirror", content(f"s-{cert}") == body(100000))
     finally:
         for s in servers:
             s.close()
@@ -470,10 +525,14 @@ def fixture_cases(certs):
     sec = TlsFixture(certs.context("second"))
     imposter = TlsFixture(certs.context("mirror"))  # serves second.test with mirror.test's certificate
     plain = TlsFixture(None)
+    plain2 = TlsFixture(None)  # the final hop of the multi-hop downgrades: must see nothing
+    target = TlsFixture(certs.context("mirror"))  # must see no connection without trust anchors
     ipfx = TlsFixture(certs.context("ip"))
+    expfx = TlsFixture(certs.context("expired"))  # a mirror with an expired certificate
     p1, p2 = fx.ports
     m1, m2 = f"https://mirror.test:{p1}", f"https://mirror.test:{p2}"
     ps, pi, pp, pip = sec.ports[0], imposter.ports[0], plain.ports[0], ipfx.ports[0]
+    pp2, pt = plain2.ports[0], target.ports[0]
     try:
         # The request over TLS: exactly the bytes of a plain request, Host without
         # the default port.
@@ -528,6 +587,11 @@ def fixture_cases(certs):
         r = run([("f-hold", 1 << 20, False, [f"{m1}/hold/5000"])], "server keeps the connection open", idle=1000)
         check(f"end: server keeps the connection open: done in {r.elapsed:.2f} s",
               r.ok() and content("f-hold") == body(5000) and r.elapsed < 4.0, (r.results, r.elapsed))
+        # With a long idle limit the 2 s cap applies (TLS_CLOSE_WAIT_MS); the server
+        # would close only after 5 s.
+        r = run([("f-hold-cap", 1 << 20, False, [f"{m1}/hold/5000"])], "closing wait capped at 2 s", idle=10000)
+        check(f"end: the closing wait is capped at 2 s with idle 10 s: done in {r.elapsed:.2f} s",
+              r.ok() and content("f-hold-cap") == body(5000) and 1.5 < r.elapsed < 3.5, (r.results, r.elapsed))
 
         # Resume after a cut connection (with and without close_notify).
         for prefix, fail in (("/nonotify", "tls-truncated"), ("", "protocol:Truncated")):
@@ -551,13 +615,40 @@ def fixture_cases(certs):
               r.fds is not None and r.fds[2] - r.fds[0] <= 15, r.fds)
 
         # Redirects.
+        to_https = f"/goto/https/mirror.test/{p1}"
+        # Several hops: the downgrade refusal holds on every hop, not only the first,
+        # and the final http server is never contacted.
+        for what, start in (("https -> https -> http", f"{m1}{to_https}"),
+                            ("http -> https -> http", f"http://127.0.0.1:{pp}{to_https}")):
+            before = plain2.connections
+            r = run([(f"f-down2-{what[:4]}", 1 << 20, False, [f"{start}/goto/http/127.0.0.1/{pp2}/plain/10"])],
+                    f"redirect {what}")
+            check(f"redirect {what}: refused as a downgrade on the second hop", r.failure() == "0:https-downgrade",
+                  (r.results, r.events))
+            check(f"redirect {what}: the http server saw no connection", plain2.connections == before,
+                  plain2.connections - before)
+        # The redirect count runs across the scheme change: one http -> https hop and
+        # four https hops are the five allowed; one more is refused.
+        for hops, want in ((5, "ok"), (6, "0:too-many-redirects")):
+            url = f"http://127.0.0.1:{pp}" + to_https * hops + "/plain/10"
+            r = run([(f"f-hops{hops}", 1 << 20, False, [url])], f"{hops} redirects across schemes")
+            got = "ok" if r.ok() else r.failure()
+            check(f"{hops} redirects, the first from http to https: {want}",
+                  got == want and len(r.events_of("redirect")) == min(hops, 5), (r.results, len(r.events_of("redirect"))))
+        # A loop after the scheme change is still a loop (a loop back to the http URL
+        # would be a downgrade first).
+        r = run([("f-loop", 1 << 20, False, [f"http://127.0.0.1:{pp}{to_https}/loop/a"])], "loop after http -> https")
+        check("redirect loop after http -> https: detected", r.failure() == "0:redirect-loop", r.results)
         r = run([("f-up", 1 << 20, False, [f"http://127.0.0.1:{pp}/goto/https/mirror.test/{p1}/plain/1000"])],
                 "redirect http to https")
         check("redirect http -> https: followed with verification",
               r.ok() and content("f-up") == body(1000) and r.results[0][3] == f"https://mirror.test:{p1}/plain/1000", r.results)
-        r = run([("f-up-noca", 1 << 20, False, [f"http://127.0.0.1:{pp}/goto/https/mirror.test/{p1}/plain/1000"])],
+        before = target.connections
+        r = run([("f-up-noca", 1 << 20, False, [f"http://127.0.0.1:{pp}/goto/https/mirror.test/{pt}/plain/1000"])],
                 "redirect http to https without trust anchors", ca=False)
         check("redirect http -> https without trust anchors: refused", r.failure() == "0:no-trust-anchors", r.results)
+        check("redirect http -> https without trust anchors: the target saw no connection",
+              target.connections == before, target.connections - before)
         r = run([("f-name", 1 << 20, False, [f"{m1}/goto/https/second.test/{ps}/plain/700"])], "redirect to another name")
         check("redirect https -> https to another name: its certificate is checked",
               r.ok() and content("f-name") == body(700) and sec.handshakes >= 1, (r.results, r.messages))
@@ -569,14 +660,55 @@ def fixture_cases(certs):
                 "redirect https to http")
         check("redirect https -> http: refused as a downgrade, next mirror used",
               r.ok() and r.results[0][2] == "1" and r.events_of("failed")[0][3] == "https-downgrade", (r.results, r.events))
-        check("redirect https -> http: nothing fetched over http", not any(b"/plain/10 " in q for q in plain.requests()),
+        check("redirect https -> http: nothing fetched over http", not any(q.startswith(b"GET /plain/10 ") for q in plain.requests()),
               plain.requests())
 
+        # Owners' answer of 2026-12-07: a refused certificate fails that mirror only,
+        # also on a redirect target; the refused server is not contacted again for
+        # the file; if every mirror is refused, each mirror's certificate failure is
+        # what the report names.
+        pe = expfx.ports[0]
+        r = run([("f-cert-next", 1 << 20, False, [f"https://mirror.test:{pe}/plain/10", f"{m1}/plain/10"])],
+                "refused certificate, then a good mirror")
+        check("refused certificate on the first mirror: the second is used, the failure reported",
+              r.ok() and r.results[0][2] == "1" and content("f-cert-next") == body(10)
+              and [e[3] for e in r.events_of("failed")] == ["tls-certificate:Expired"]
+              and message_has(r, "has expired"), (r.results, r.events, r.messages))
+        check("refused certificate on the first mirror: one connection to it", expfx.connections == 1,
+              expfx.connections)
+        r = run([("f-cert-redir", 1 << 20, False, [f"{m1}/goto/https/second.test/{pi}/plain/700", f"{m2}/plain/700"])],
+                "refused certificate on a redirect target, then a good mirror")
+        check("refused certificate on a redirect target: the next mirror is used",
+              r.ok() and r.results[0][2] == "1" and content("f-cert-redir") == body(700)
+              and [e[3] for e in r.events_of("failed")] == ["tls-certificate:HostNameMismatch"], (r.results, r.events))
+        r = run([("f-cert-all", 1 << 20, False, [f"https://mirror.test:{pe}/plain/10", f"https://second.test:{pi}/plain/10"])],
+                "every mirror's certificate refused")
+        check("every mirror's certificate refused: each mirror's certificate failure is reported",
+              r.failure() == "0:tls-certificate:Expired,1:tls-certificate:HostNameMismatch", r.results)
+        # PR #111's edge cases (64-bit numbers) through TLS: the same fixed code path.
+        for kind, resume, expected in (("range-max", True, "0:bad-content-range"),
+                                       ("range-max-cl", True, "0:bad-content-range"),
+                                       ("range-beyond", True, "0:bad-content-range"),
+                                       ("cl-max", False, "0:too-large"),
+                                       ("chunk-max", False, "0:too-large"),
+                                       ("chunk-over", False, "0:protocol:BadChunkSize")):
+            name = f"f-edge-{kind}"
+            (SCRATCH / name).write_bytes(body(1000))
+            (SCRATCH / name).chmod(0o600)
+            r = run([(name, 1500, resume, [f"{m1}/{kind}/1000"])], f"https edge {kind}")
+            check(f"https edge {kind}: {expected}", r.failure() == expected, r.results)
+            kept = 1000 if resume else 0
+            check(f"https edge {kind}: sink holds {kept} bytes", content(name) == body(kept), len(content(name) or b""))
+        r = run([("f-same", 100, False, [f"{m1}/plain/10"]), ("f-same", 100, False, [f"{m1}/plain/10"])],
+                "two https jobs writing one file")
+        check("two https jobs writing one file: refused", r.error == "invalid:two-downloads-write-the-same-file", r.error)
+
         # Arguments refused before any connection.
-        before = fx.handshakes
-        r = run([("f-noca", 1 << 20, False, [f"{m1}/plain/10"])], "https without trust anchors", ca=False)
+        before = target.connections
+        r = run([("f-noca", 1 << 20, False, [f"https://mirror.test:{pt}/plain/10"])], "https without trust anchors", ca=False)
         check("https without trust anchors: refused before any connection",
-              r.error == "no-trust-anchors" and not r.results and fx.handshakes == before, (r.error, r.results))
+              r.error == "no-trust-anchors" and not r.results and target.connections == before,
+              (r.error, r.results, target.connections - before))
         r = run([("f-mixed", 1 << 20, False, [f"http://127.0.0.1:{pp}/plain/10", f"{m1}/plain/10"])], "mixed mirror list")
         check("a mirror list mixing http:// and https:// is refused",
               r.error == "invalid:mirrors-mix-http://-and-https://", (r.error, r.results))
@@ -599,7 +731,7 @@ def fixture_cases(certs):
         check("a server that keeps the socket readable: total limit", r.failure() == "0:total-timeout" and r.elapsed < 8,
               (r.results, r.elapsed))
     finally:
-        for f in (fx, sec, imposter, plain, ipfx):
+        for f in (fx, sec, imposter, plain, plain2, target, ipfx, expfx):
             f.close()
 
 
@@ -621,6 +753,45 @@ def raw_cases(certs):
                 # D-119: an authentication failure is an error even after a complete
                 # response, and nothing of that attempt is kept.
                 check(f"{what}: nothing kept", content(f"r-{mode}") == b"", len(content(f"r-{mode}") or b""))
+        # The server's last data and close_notify in one write; it then keeps the
+        # connection open and reads nothing: the client must take the close_notify it
+        # already holds, not wait for the 2 s cap (idle limit 10 s).
+        s = RawTls(ctx, "segment-open", n=20000)
+        servers.append(s)
+        r = run([("r-segment-open", 1 << 20, False, [f"https://mirror.test:{s.port}/x"])],
+                "data and close_notify in one write, connection left open", idle=10000)
+        check(f"data and close_notify in one write, connection left open: done at once ({r.elapsed:.2f} s)",
+              r.ok() and content("r-segment-open") == body(20000) and r.elapsed < 1.2, (r.results, r.elapsed))
+        # P2 of 2026-12-07 (connect deadline on the ready path): a handshake that
+        # never completes while the socket is always readable must still end at the
+        # connect limit (tolerance 0.5 s: one receive step after the limit and
+        # process start-up under emulation). The timer path also ends it whenever the
+        # socket is momentarily empty, so this case alone is not deterministic; the
+        # seam harness's "ready after the connect limit" case is.
+        s = RawTls(ctx, "ccs-flood")
+        servers.append(s)
+        r = run([("r-ccs-flood", 1 << 20, False, [f"https://mirror.test:{s.port}/x"])],
+                "handshake flooded with change_cipher_spec", connect=1500, idle=1000, total=6000)
+        check(f"handshake on an always-readable socket: ends at the connect limit ({r.elapsed:.2f} s)",
+              r.failure() == "0:tls-handshake-timeout" and 1.4 < r.elapsed < 2.0, (r.results, r.elapsed))
+        # P2 of 2026-12-07 (certificate failure kept when the alert cannot be sent):
+        # the server sends its certificate and resets at once; the client's alert
+        # meets the reset. The certificate failure must be what is reported, and the
+        # next mirror is used (owners' answer of 2026-12-07).
+        good = RawTls(ctx, "segment", n=3000)
+        servers.append(good)
+        for cert, kind in (("expired", "Expired"), ("wrongname", "HostNameMismatch"),
+                           ("untrusted", "UnknownIssuer"), ("badsig", "BadSignature")):
+            bad = RawTls(certs.context(cert), "cert-rst")
+            servers.append(bad)
+            r = run([(f"r-rst-{cert}", 1 << 20, False, [f"https://mirror.test:{bad.port}/x",
+                                                        f"https://mirror.test:{good.port}/x"])],
+                    f"certificate {cert} then a reset")
+            check(f"certificate {cert} then a reset: reported as tls-certificate:{kind}, next mirror used",
+                  r.ok() and r.results[0][2] == "1"
+                  and [e[3] for e in r.events_of("failed")] == [f"tls-certificate:{kind}"], (r.results, r.events))
+            check(f"certificate {cert} then a reset: one connection to the refused server", bad.connections == 1,
+                  bad.connections)
         s = RawTls(ctx, "silent")
         servers.append(s)
         r = run([("r-silent", 1 << 20, False, [f"https://mirror.test:{s.port}/x"])], "silent after the ClientHello",

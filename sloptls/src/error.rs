@@ -124,8 +124,6 @@ pub enum ErrorKind {
     UnknownIssuer,
     /// The next certificate in the list is not the issuer of the one before it.
     IssuerMismatch,
-    /// Certificates after the end of the path that are not a copy of its anchor.
-    UnusedCertificates,
     /// An issuing certificate without basicConstraints cA (RFC 5280 6.1.4 (k)).
     NotCa,
     /// Too many intermediate certificates for a pathLenConstraint (6.1.4 (l)).
@@ -134,8 +132,9 @@ pub enum ErrorKind {
     MissingKeyCertSign,
     /// A server certificate whose keyUsage lacks digitalSignature (RFC 8446 4.4.2.2).
     MissingDigitalSignature,
-    /// No serverAuth in extendedKeyUsage, or no extendedKeyUsage on the server
-    /// certificate (D-115 open question).
+    /// An extendedKeyUsage without serverAuth (anyExtendedKeyUsage does not count), on
+    /// the server certificate or a CA certificate (D-115 O-1, O-3). A certificate
+    /// without extendedKeyUsage is not refused for it.
     NotServerAuth,
     /// A server certificate with cA TRUE that is not itself a trust anchor (D-115).
     LeafIsCa,
@@ -163,7 +162,7 @@ impl ErrorKind {
         use ErrorKind::*;
         match self {
             Der(_) | Malformed(_) | TooLarge(_) | DuplicateExtension | BadSignature
-            | IssuerMismatch | UnusedCertificates | NoSubjectAltName | HostNameMismatch
+            | IssuerMismatch | NoSubjectAltName | HostNameMismatch
             | InvalidHostName => Alert::BadCertificate,
             UnsupportedVersion | Sha1Signature | UnsupportedSignatureAlgorithm
             | PssParameters | SignatureAlgorithmMismatch | AlgorithmKeyMismatch
@@ -211,7 +210,6 @@ impl ErrorKind {
             ChainTooLong => "certificate chain is longer than 8 certificates",
             UnknownIssuer => "certificate is not issued by a trusted certificate authority",
             IssuerMismatch => "certificates are not in issuing order",
-            UnusedCertificates => "the server sent certificates that are not part of the chain",
             NotCa => "an issuing certificate is not a CA certificate",
             PathLengthExceeded => "certificate chain exceeds a path length constraint",
             MissingKeyCertSign => "an issuing certificate may not sign certificates",

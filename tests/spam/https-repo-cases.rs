@@ -452,7 +452,7 @@ fn ca_errors(c: &mut Checks) {
     c.check(at.starts_with("line 17: ") && at.contains("base64"), &format!("ca file: an error names its line: {}", at));
     let whole = repos::ca_error(&AnchorError { kind: AnchorErrorKind::NoCertificates, line: 0 });
     c.check(!whole.contains("line") && whole.contains("no certificate"), &format!("ca file: a whole-file error: {}", whole));
-    let cert = repos::ca_error(&AnchorError { kind: AnchorErrorKind::Certificate(ErrorKind::BadSignature), line: 3 });
-    c.check(cert.starts_with("line 3: "), &format!("ca file: an unparseable certificate names its line: {}", cert));
+    let none = repos::ca_error(&AnchorError { kind: AnchorErrorKind::NoUsableCertificate(ErrorKind::BadSignature), line: 0 });
+    c.check(none.contains("no certificate") && none.contains("can be used"), &format!("ca file: no usable certificate: {}", none));
     c.check(repos::MAX_CA == 4 * 1024 * 1024, "ca file: at most sloptls's 4 MiB");
 }

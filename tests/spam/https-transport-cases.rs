@@ -217,6 +217,8 @@ pub(super) fn run(c: &mut Checks) {
     eof_cases(c);
     order_cases(c);
     close_cases(c);
+    backpressure_cases(c);
+    alert_send_failure_cases(c);
 }
 
 fn reference_cases(c: &mut Checks) {
@@ -235,7 +237,7 @@ fn reference_cases(c: &mut Checks) {
     script.empty_records = 5;
     script.tickets = 3;
     let (r, _) = exchange(script, Behaviour::PLAIN, 1);
-    c.check(r.end.is_none() && r.data == response(3000), "transport: 1-byte reads of many small records");
+    c.check(r.end.is_none() && r.data == response(3000), "transport: 1-byte reads of many small records with empty records and tickets");
 }
 
 /// Every behaviour must give exactly the reference result.
@@ -383,6 +385,37 @@ fn order_cases(c: &mut Checks) {
     }
 }
 
+/// P2 of 2026-12-07: a certificate failure is kept when its alert cannot be sent.
+/// The server's flight arrives; the client refuses the certificate and queues its
+/// alert; sending that alert fails (EPIPE, as after a reset). The handshake must
+/// report the certificate failure, not the socket error.
+fn alert_send_failure_cases(c: &mut Checks) {
+    for (host, anchor, what) in [("other.example", certs::CA, "wrong name"), ("test.example", certs::OTHER_CA, "unknown CA")] {
+        let server = Rc::new(RefCell::new(ScriptServer::new(Script::new(response(10)))));
+        // Send call 0 is the ClientHello; every later send fails.
+        let b = Behaviour { send_error_at: Some(1), ..Behaviour::PLAIN };
+        let fake = Fake { server: server.clone(), b, calls: 0, sends: 0, delivered: 0 };
+        let mut cfg = config(host);
+        cfg.anchors = anchors(anchor);
+        let Ok(mut tls) = TlsStream::new(fake, cfg) else {
+            c.check(false, "alert send failure: stream starts");
+            continue;
+        };
+        let mut scratch = alloc::vec![0u8; 4096];
+        let mut result = Ok(false);
+        for _ in 0..50 {
+            result = tls.handshake(&mut scratch);
+            if result.is_err() {
+                break;
+            }
+        }
+        c.check(
+            matches!(result, Err(StreamError::Tls(TlsError::Certificate(_)))),
+            &format!("alert send failure ({}): the certificate failure is reported, not the socket error ({:?})", what, result),
+        );
+    }
+}
+
 /// Dropping a connected stream sends close_notify.
 fn close_cases(c: &mut Checks) {
     let mut script = Script::new(response(10));
@@ -402,4 +435,83 @@ fn close_cases(c: &mut Checks) {
     drop(tls);
     let s = server.borrow();
     c.check(connected && s.request == REQUEST && s.alerts == [(1, 0)], &format!("transport: drop after the handshake sends close_notify {:?}", s.alerts));
+}
+
+/// The transport's own buffer for bytes the TLS client refuses (D-119). The client
+/// takes fewer bytes than offered only while decrypted data waits and its input
+/// buffer (one record, 16,645 bytes) is full: so only with a `recv` larger than about
+/// 16 KiB, which `download::run`'s 32 KiB buffer (16 KiB per `recv`) never gives, but
+/// `Transfer::on_ready` accepts any buffer size. Here a 64 KiB `recv` brings several
+/// full records at once while nothing is read: the rest must wait in the transport,
+/// no further `recv` may happen until it is passed on, and every byte must arrive in
+/// order.
+fn backpressure_cases(c: &mut Checks) {
+    let body = response(150_000);
+    let mut script = Script::new(body.clone());
+    script.records = alloc::vec![16384];
+    script.ending = Ending::CloseNotifyOpen;
+    script.tickets = 0;
+    let server = Rc::new(RefCell::new(ScriptServer::new(script)));
+    let fake = Fake { server: server.clone(), b: Behaviour::PLAIN, calls: 0, sends: 0, delivered: 0 };
+    let Ok(mut tls) = TlsStream::new(fake, config("test.example")) else {
+        c.check(false, "back-pressure: stream starts");
+        return;
+    };
+    let mut scratch = alloc::vec![0u8; 65536];
+    let mut connected = false;
+    for _ in 0..50 {
+        if matches!(tls.handshake(&mut scratch[..8192]), Ok(true)) {
+            connected = true;
+            break;
+        }
+    }
+    let mut sent = 0;
+    for _ in 0..50 {
+        if sent < REQUEST.len() {
+            sent += tls.write(&REQUEST[sent..]).unwrap_or(0);
+        }
+    }
+    let flushed = matches!(tls.flush(), Ok(true));
+    // The whole response is now queued at the server.
+    let queued = server.borrow().out.len();
+    let first = tls.fill(&mut scratch);
+    let after_first = server.borrow().taken;
+    let second = tls.fill(&mut scratch);
+    let after_second = server.borrow().taken;
+    let left = server.borrow().out.len();
+    c.check(
+        connected && flushed && sent == REQUEST.len() && queued > 65536 && first.is_ok() && second.is_ok(),
+        &format!("back-pressure: setup (connected {}, queued {})", connected, queued),
+    );
+    // The second fill must not receive: refused bytes wait, and more are queued.
+    c.check(
+        after_first == after_second && left > 0,
+        &format!("back-pressure: no recv while refused bytes wait (taken {} then {}, {} left at the server)", after_first, after_second, left),
+    );
+    let mut out = alloc::vec![0u8; 700];
+    let mut data = Vec::new();
+    let mut end = None;
+    for _ in 0..10_000 {
+        match tls.read(&mut out) {
+            Ok(Input::Data(n)) => data.extend_from_slice(&out[..n]),
+            Ok(Input::End) => {
+                end = Some(Ok(()));
+                break;
+            }
+            Ok(Input::Wait) => {
+                if let Err(e) = tls.fill(&mut scratch) {
+                    end = Some(Err(e));
+                    break;
+                }
+            }
+            Err(e) => {
+                end = Some(Err(e));
+                break;
+            }
+        }
+    }
+    c.check(
+        data == body && end == Some(Ok(())),
+        &format!("back-pressure: every byte in order, then close_notify ({} of {} bytes, end {:?})", data.len(), body.len(), end),
+    );
 }

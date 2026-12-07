@@ -196,8 +196,14 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>, boo
             b"--ca" => {
                 let path = text(args.next()).ok_or_else(bad)?;
                 let pem = read_file(path).ok_or_else(|| format!("cannot read {}", path))?;
-                let anchors = TrustAnchors::from_pem(&pem)
+                let loaded = TrustAnchors::from_pem(&pem)
                     .map_err(|e| format!("{}: line {}: {}", path, e.line, e.kind.message()))?;
+                // Certificates the file holds that cannot be anchors are shown, never
+                // dropped silently (sloptls fix round 2).
+                let (anchors, skipped) = loaded.into_parts();
+                for s in &skipped {
+                    let _ = errln!("{}:{}: certificate skipped: {}", path, s.line, s.kind.message());
+                }
                 options.anchors = Some(Rc::new(anchors));
             }
             b"--stop-after-failure" => options.stop_after_failure = true,

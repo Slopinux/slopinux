@@ -114,6 +114,8 @@ struct Case {
     /// Known size and SHA-256 (else a bound only).
     known: bool,
     host: &'static str,
+    /// The server writes everything it has in one `send` (fixed cases).
+    whole: bool,
 }
 
 fn body(rng: &mut Rng) -> Vec<u8> {
@@ -215,7 +217,7 @@ fn gen_case(rng: &mut Rng, hostile: bool) -> Case {
         Kind::StallResponse => script.stop = Stop::BeforeResponse,
         Kind::WrongHost => host = "other.example",
     }
-    Case { kind, framing, body: data, script, known: rng.chance(40), host }
+    Case { kind, framing, body: data, script, known: rng.chance(40), host, whole: false }
 }
 
 /// What a case must give: `Ok(())` for success with the body, else the error code
@@ -425,12 +427,12 @@ fn run_case(rng: &mut Rng, case: &Case, listener: &Fd, port: u16, sink: i32, res
                     server_busy = true;
                 }
                 if !server.out.is_empty() {
-                    let size = match rng.below(4) {
+                    let size = if case.whole { usize::MAX } else { match rng.below(4) {
                         0 => 1 + rng.below(8),
                         1 => 1 + rng.below(1500),
                         2 => 1 + rng.below(20_000),
                         _ => usize::MAX,
-                    };
+                    } };
                     let n = size.min(server.out.len());
                     match net::send(fd, &server.out[..n]) {
                         Ok(sent) if sent > 0 => {
@@ -517,6 +519,45 @@ fn run_case(rng: &mut Rng, case: &Case, listener: &Fd, port: u16, sink: i32, res
     Ok((Outcome { result, sink: sink_contents(sink), steps, false_wakeups, early_data, request_seen, trace }, server))
 }
 
+/// P2 of 2026-12-07: the connect limit (which covers the handshake) must hold when the
+/// socket is reported ready, not only when the timer path runs: `download::run`
+/// handles a ready descriptor before an expired deadline, so a server that keeps the
+/// socket readable without finishing the handshake would otherwise outlive it. The
+/// server accepts and stays silent; readiness is reported before and after the limit.
+fn ready_after_connect_limit(listener: &Fd, port: u16, sink: i32, resolver: &mut Resolver, anchors: &Rc<TrustAnchors>) -> Result<(), String> {
+    while accept(listener).is_some() {}
+    let url = Url::parse(&format!("https://test.example:{}/f", port)).map_err(|e| format!("url: {}", e))?;
+    let limits = Limits { connect_ms: 2_000, idle_ms: 20_000, total_ms: 60_000 };
+    let start = net::now_ms().map_err(|e| format!("clock: errno {}", e))?;
+    let fetch = Fetch { url, sink, written: 0, max_size: 1 << 20, expect: None, anchors: Some(anchors.clone()) };
+    let mut transfer = Transfer::start(fetch, limits, resolver, start)
+        .map_err(|e| format!("ready after the connect limit: start: {}", describe(&e)))?;
+    let mut conn = None;
+    for _ in 0..100 {
+        conn = accept(listener);
+        if conn.is_some() {
+            break;
+        }
+        let mut p = [Pollfd { fd: listener.0, events: c::POLLIN, revents: 0 }];
+        // SAFETY: one initialised pollfd.
+        unsafe { c::poll(p.as_mut_ptr(), 1, 20) };
+    }
+    if conn.is_none() {
+        return Err(String::from("ready after the connect limit: no connection"));
+    }
+    let mut buffer = alloc::vec![0u8; 4096];
+    let before = transfer.on_ready(c::POLLIN, start + 1_000, &mut buffer, resolver);
+    let after = transfer.on_ready(c::POLLIN, start + 2_000, &mut buffer, resolver);
+    match (before, after) {
+        (Ok(_), Err(Error::HandshakeTimeout)) => Ok(()),
+        (b, a) => Err(format!(
+            "ready after the connect limit: before the limit {:?}, at the limit {:?} (expected tls-handshake-timeout)",
+            b.map(|_| ()).map_err(|e| describe(&e)),
+            a.map(|_| ()).map_err(|e| describe(&e))
+        )),
+    }
+}
+
 /// Runs `count` cases (half valid, half hostile) from `seed`. Returns the summary.
 pub fn run(scratch: &str, count: u64, seed: u64) -> Result<String, String> {
     let hosts = format!("{}/hosts", scratch);
@@ -532,6 +573,43 @@ pub fn run(scratch: &str, count: u64, seed: u64) -> Result<String, String> {
     let mut resolver = Resolver::new(Some(CString::new(hosts).map_err(|_| String::from("path"))?), None, 0);
     let anchors = Rc::new(TrustAnchors::from_der(&[&unhex(certs::CA)]).map_err(|_| String::from("anchors"))?);
     let mut rng = Rng::new(seed);
+    // Fixed cases first. The server sends its whole response with the handshake
+    // flight, before the request arrives, in one write, and keeps the connection
+    // open: the response is already inside the TLS client when the request has
+    // been sent, so the transfer must read it then (D-119) instead of waiting for
+    // the socket, which stays silent.
+    for (name, framing, ending) in [
+        ("early response, Content-Length, close_notify, TCP open", Framing::Length, Ending::CloseNotifyOpen),
+        ("early response, chunked, nothing more, TCP open", Framing::Chunked, Ending::Open),
+        ("early response, close-delimited, close_notify, TCP open", Framing::Close, Ending::CloseNotifyOpen),
+    ] {
+        let mut case = gen_case(&mut rng, false);
+        let data: Vec<u8> = (0..5000u32).map(|i| (i * 7) as u8).collect();
+        let mut response = match framing {
+            Framing::Length => format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", data.len()).into_bytes(),
+            Framing::Chunked => format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n", data.len()).into_bytes(),
+            Framing::Close => b"HTTP/1.0 200 OK\r\n\r\n".to_vec(),
+        };
+        response.extend_from_slice(&data);
+        if framing == Framing::Chunked {
+            response.extend_from_slice(b"\r\n0\r\n\r\n");
+        }
+        case.framing = framing;
+        case.body = data;
+        case.script.response = response;
+        case.script.ending = ending;
+        case.script.early_response = true;
+        case.script.tickets = 0;
+        case.script.empty_records = 0;
+        case.whole = true;
+        let (outcome, _) = run_case(&mut rng, &case, &listener, port, sink.0, &mut resolver, &anchors)?;
+        let got = outcome.result.as_ref().map(|_| ()).map_err(describe);
+        if got != Ok(()) || outcome.sink != case.body {
+            return Err(format!("fixed case {}: result {:?}, sink {} bytes; last steps: {:?}", name, got, outcome.sink.len(),
+                outcome.trace[outcome.trace.len().saturating_sub(8)..].to_vec()));
+        }
+    }
+    ready_after_connect_limit(&listener, port, sink.0, &mut resolver, &anchors)?;
     let mut valid = 0;
     let mut by_kind: Vec<(Kind, usize)> = Vec::new();
     let mut endings: Vec<(Ending, usize)> = Vec::new();
@@ -555,7 +633,7 @@ pub fn run(scratch: &str, count: u64, seed: u64) -> Result<String, String> {
             return Err(fail(format!(
                 "result {:?}, expected {:?} (server: request {} bytes, sent {}, unsent {}, alerts {:?}, broken {:?}; sink {} bytes; {} steps)",
                 got, want, server.request.len(), server.taken, server.out.len(), server.alerts, server.broken, outcome.sink.len(), outcome.steps
-            ) + &format!("; last steps: {:?}", &outcome.trace[outcome.trace.len().saturating_sub(12)..])));
+            ) + &format!("; last steps: {:?}", outcome.trace[outcome.trace.len().saturating_sub(12)..].to_vec())));
         }
         match kept {
             Some(n) if outcome.sink != case.body[..n] => {

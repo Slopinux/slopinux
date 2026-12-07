@@ -194,7 +194,7 @@ impl Repos {
         let Some(bytes) = self.ca_bytes(entry)? else {
             return Ok(None);
         };
-        let anchors = TrustAnchors::from_pem(&bytes).map_err(|e| Damage::ca(ca_error(&e)))?;
+        let (anchors, _skipped) = TrustAnchors::from_pem(&bytes).map_err(|e| Damage::ca(ca_error(&e)))?.into_parts();
         Ok(Some(Rc::new(anchors)))
     }
 

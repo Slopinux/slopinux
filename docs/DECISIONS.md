@@ -6291,9 +6291,9 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-115 — sloptls part 3: X.509 parsing, chain validation and host names
 
-- **Date:** 2026-12-07 · **Status:** the owners' decisions below are binding; the
-  implementation choices are the agent's, inside them; the open questions at the end
-  await the owners, each implemented as the most conservative behaviour (refuse).
+- **Date:** 2026-12-07 · **Status:** the owners' decisions below are binding, including
+  their answers of 2026-12-07 to every former open question (O-1 to O-17, A to H; fix
+  round 2); the implementation choices are the agent's, inside them.
   (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-115.)
 - **Problem:** Stage 8 #13 part 3 (D-094): the TLS client needs to parse the server's
   certificates, validate the chain against trust anchors the user supplies, and check
@@ -6354,12 +6354,16 @@ one and mark the old one `Superseded by D-NNN`.
     attributes, OIDs of 64 bytes with arcs up to 128 bits (2.25 UUID OIDs fit), 4 MiB and
     1,024 certificates per anchor file, host names of 253 bytes.
   - Path building in the server's order with no search (SLOPTLS.md §5); the first
-    anchor (file order) whose subject matches and whose key verifies ends the path.
+    anchor (file order) whose subject matches, whose key verifies and that passes its
+    own checks ends the path (answer to D); certificates after that anchor point are
+    ignored (answer to O-6).
   - Names are compared as DER bytes (the conservative choice; RFC 5280 7.1 allows
     string preparation).
-  - Anchor checks beyond RFC 5280 6.1.1 (d) (version, validity, algorithms, key, CA
-    role, pathLenConstraint, critical extensions): the conservative reading of the
-    owners' answers 2, 3 and 8, which name chains, not only received certificates.
+  - Anchor checks beyond RFC 5280 6.1.1 (d) (version, validity, key, CA role,
+    pathLenConstraint, critical extensions): the conservative reading of the owners'
+    answers 2, 3 and 8, which name chains, not only received certificates, confirmed by
+    their answer to O-9; the anchor's own signature and its algorithm are never judged
+    (answers to O-16 and G).
   - CA certificates without keyUsage are refused: RFC 5280 4.2.1.3 requires CAs to
     include it (6.1.4 (n) alone would accept its absence); OpenSSL's strict mode agrees.
   - Every key is checked when the chain is validated, not first when it is used: the
@@ -6374,13 +6378,25 @@ one and mark the old one `Superseded by D-NNN`.
     certificate it was tried for (review finding 7).
   - The anchor file (SLOPTLS.md §7): RFC 7468 PEM, strict inside blocks; outside them
     only well-formed BEGIN/END boundaries count and every other line is ignored text
-    (RFC 7468 §2; before review finding 10 a dashed separator refused the file); any
-    non-certificate label or unparseable block refuses the whole file (question A), a
-    private-key label is named as such; errors carry line numbers only.
-  - Tests (TESTING.md): hand-made cases for every parser and limit; 128 chains built
+    (RFC 7468 §2; before review finding 10 a dashed separator refused the file); a
+    CERTIFICATE block the certificate parser refuses is skipped and reported with its
+    line (answer to A); any other label, bad base64 or a malformed boundary refuses the
+    whole file, a private-key label is named as such (H); errors carry line numbers
+    only.
+  - Parse-time strictness for every subjectAltName entry (maintainer's review of PR
+    #123, P2; SLOPTLS.md §4a): each GeneralName form is checked when the certificate
+    is parsed, and a malformed entry refuses the certificate instead of being skipped
+    when names are matched. dNSName must be in the preferred name syntax (with `*` only
+    as the whole leftmost label), which RFC 5280 4.2.1.6 requires; this also refuses
+    certificates with partial wildcards or underscores in a dNSName, which RFC 9525
+    6.3 would only have ignored (agent's choice, for consistency with the iPAddress
+    rule the maintainer asked for; CA/Browser Forum rules forbid both in public
+    certificates). Every BIT STRING has its unused bits zero (P3).
+  - Tests (TESTING.md): hand-made cases for every parser and limit; 168 chains built
     field by field by `tests/sloptls/gen/gen-x509-cases.py`, signed with the `openssl`
-    command and checked against `openssl verify` (97 agree, 31 counted exceptions in 21
-    named classes; any other disagreement stops the generator); RFC 5280 C.1–C.3 and
+    command and checked against `openssl verify` (125 agree, 43 counted exceptions in 18
+    named classes, each backed by a decision; any other disagreement stops the
+    generator); RFC 5280 C.1–C.3 and
     RFC 8448's certificates (`gen/extract-rfc-certs.py`); a fuzz program with a
     signature oracle and an oracle on accepted mutated chains (the generator's record of
     real signers, validity and names); the unit suite also linked with the UBSan-trap
@@ -6388,94 +6404,118 @@ one and mark the old one `Superseded by D-NNN`.
   - No QEMU suite: sloptls only computes (no system calls besides memory), so the host
     run executes the same static binary a VM would; system tests come with part 5,
     where `spam` uses it over the network (ROADMAP criteria 7 and 11).
-- **Open questions awaiting the owners** (each implemented as (a), the most
-  conservative; numbered O-n in SLOPTLS.md):
-  - O-1. A server certificate without extendedKeyUsage. (a) refused (implemented);
-    (b) accepted, as RFC 5280 4.2.1.12 treats an absent extension as unrestricted
-    (OpenSSL accepts).
+- **The open questions and the owners' answers (2026-12-07, relayed by the project
+  member who forwards the owner's decisions).** Each question was first implemented as
+  its most conservative option and pinned by a test; the owners answered all of them on
+  2026-12-07, and fix round 2 implemented the answers (tests on both sides of each line
+  in `tests/sloptls/`, generated cases compared with `openssl verify`). Question, then
+  the answer in the owners' terms, then what sloptls does:
+  - O-1. A server certificate without extendedKeyUsage. **Answer: a server certificate
+    without the extendedKeyUsage extension is accepted; if the extension is present it
+    must include server authentication** (RFC 5280 §4.2.1.12). Changed: was refused
+    with `NotServerAuth`. Cases `eku-absent`, `eku-and-key-usage-absent` (accepted),
+    `eku-client-only`, `eku-any-only` (refused).
   - O-2. A server certificate with basicConstraints cA TRUE that is not itself a trust
-    anchor. (a) refused (implemented); (b) accepted (RFC 5280, OpenSSL). A pinned
-    self-signed certificate with cA TRUE is accepted either way (answer 6).
-  - O-3. extendedKeyUsage beyond the server certificate. (a) anyExtendedKeyUsage never
-    counts as serverAuth; an intermediate or anchor with extendedKeyUsage must list
-    serverAuth; one without is accepted (implemented; OpenSSL agrees); (b) ignore
-    extendedKeyUsage on CA certificates; (c) require it on CA certificates; (d) accept
-    anyExtendedKeyUsage as any purpose.
-  - O-4. Name comparison for chaining. (a) DER byte equality (implemented); (b) RFC 5280
-    7.1 with RFC 4518 string preparation (OpenSSL canonicalises names).
-  - O-5. Paths. (a) only the server's order, no reordering or backtracking
-    (implemented); (b) search a bounded set of orderings and anchors (cross-signed
-    chains).
-  - O-6. Certificates after the path that are not a copy of its anchor. (a) refused
-    (implemented); (b) ignored (RFC 8446 4.4.2 asks clients to be prepared for
-    extraneous certificates; OpenSSL ignores them).
-  - O-7. An intermediate certificate in the anchor file. (a) every certificate in the
-    file is an anchor, and the path ends at the first certificate that is or is issued
-    by one (implemented); (b) prefer continuing to a self-signed anchor further up;
-    (c) only self-signed certificates and exact copies of the server certificate are
-    anchors.
-  - O-8. RSASSA-PSS subject keys (id-RSASSA-PSS). (a) refused (implemented); (b) accepted
-    with parameters restricted as in D-110 answer 5, offering rsa_pss_pss_* schemes.
-  - O-9. Checks on the anchor itself (validity, version, algorithms, key, CA role,
-    pathLenConstraint, critical extensions). (a) enforced (implemented); (b) RFC 5280's
-    minimum: only the anchor's name and key.
-  - O-10. Policy extensions. (a) policyConstraints, policyMappings and inhibitAnyPolicy
-    refuse the chain whenever present, certificatePolicies when critical (implemented);
-    (b) implement RFC 5280 policy processing; (c) ignore them when non-critical.
-  - O-11. Version 1 and 2 certificates, including v1 self-signed anchors. (a) refused
-    (implemented; OpenSSL's strict mode also refuses a v1 CA); (b) accept v1 anchors.
-  - O-12. Whether the 8-certificate limit counts the anchor. (a) it does: path plus
-    anchor at most 8, and the server's list at most 8 (implemented); (b) 8 certificates
-    without the anchor.
-  - O-13. Host names. (a) a trailing dot, U-labels and other non-ASCII bytes, and
-    underscores are refused as hosts; a wildcard needs at least two labels after `*`;
-    no public suffix list (implemented); (b) strip one trailing dot; (c) convert U-labels
-    to A-labels (IDNA) in sloptls; (d) allow `*.example` or use a public suffix list.
-  - O-14. A GeneralizedTime before 2050. (a) refused, as RFC 5280 4.1.2.5 requires
-    UTCTime there (implemented); (b) either encoding for any year (OpenSSL).
-  - O-15. Serial numbers that are not positive or longer than 20 bytes. (a) refused
-    (implemented; RFC 5280 4.1.2.2 forbids them for CAs and asks relying parties to cope
-    gracefully); (b) accepted.
-  - O-16. A trust anchor's own SHA-1 self-signature, which is never verified. (a)
-    refuses chains that end at it (implemented: answer 2 names chains); (b) ignored, as
-    the signature is not used (OpenSSL).
-  - O-17. NIST's PKITS (the established RFC 5280 path-validation test set) is an external
-    download and was not fetched (AGENTS.md §7). Recommended: add it, with the tests
-    that need policy processing, name constraints or CRLs marked as refused by design.
-- **Open questions from the independent review of PR #123 (2026-12-07)**, implemented
-  as (a), each pinned by a test until the owners answer (reproductions are cases of
-  `tests/sloptls/x509-cases.rs` or `anchor-cases.rs`):
-  - A. An anchor file holds a certificate sloptls cannot parse. (a) the whole file is
-    refused (implemented; `anchors.rs`; the container's 113-root Mozilla bundle is
-    refused at line 634 because of seven such roots, SLOPTLS.md §7; pinned on a
-    synthetic bundle in `anchor-cases.rs`); (b) skip that certificate and warn with its
-    line number; (c) parse anchors leniently and refuse only chains that end at it.
-  - B. A pinned server certificate (owners' answer 6) sent together with its chain.
-    (a) refused with `UnusedCertificates` (implemented; case
-    `question-b-pinned-leaf-sent-with-chain`: anchors = the leaf, the server sends
-    `[leaf, intermediate]`; OpenSSL accepts); (b) accept and ignore the rest of the list.
-  - C. A pinned certificate without extendedKeyUsage, as `openssl req -x509 -addext
-    subjectAltName=DNS:...` makes it. (a) refused with `NotServerAuth` (implemented;
-    case `question-c-pinned-without-eku`; OpenSSL accepts); (b) do not require
-    extendedKeyUsage for pinned certificates.
-  - D. Several anchors match by name and key and the first fails its own checks. (a)
-    refused: the first anchor whose key verifies ends the path (implemented, order-
-    dependent; cases `question-d-expired-anchor-first`, `Expired` at the anchor, and
-    `-second`, accepted; OpenSSL accepts both); (b) try the next matching anchor.
-  - E. CA certificates without keyUsage. (a) refused (implemented since commit
-    `a587709`; stricter than RFC 5280 6.1.4 (n), which checks keyCertSign only when the
-    extension is present, and based on 4.2.1.3, which requires CAs to include it;
-    cases `intermediate-without-key-usage`, `anchor-without-key-usage`; OpenSSL's strict
-    mode refuses too); (b) accepted.
-  - F. Explicitly encoded DEFAULT values (`critical FALSE`, `cA FALSE`). (a) refused as
-    not DER (implemented; case `critical-false-explicit`; OpenSSL accepts); (b) accepted.
-  - G. An anchor's own self-signature uses a refused algorithm other than SHA-1 (for
-    example a P-384 key with ecdsa-with-SHA256; three Mozilla roots are like that). (a)
-    ignored (implemented; inconsistent with O-16, which refuses a SHA-1 self-signed
-    anchor; case `question-g-anchor-self-signature-mixed-pair`, accepted); (b) refused,
-    like SHA-1; (c) an anchor's self-signature is never judged, SHA-1 included.
-  - H. A private-key block in the anchor file. (a) the whole file is refused with
-    `PrivateKey` (implemented; `anchor-cases.rs`); (b) skip the block with a warning.
+    anchor. **Answer: refused, as implemented** (a pinned self-signed certificate with
+    cA TRUE is accepted, answer 6). Case `leaf-is-ca`.
+  - O-3. extendedKeyUsage beyond the server certificate. **Answer: as implemented: on CA
+    certificates anyExtendedKeyUsage does not count, and an extendedKeyUsage extension,
+    if present, must include serverAuth**; a CA without it is accepted.
+  - O-4. Name comparison for chaining. **Answer: names are compared as exact bytes, as
+    implemented.**
+  - O-5. Paths. **Answer: no reordering and no alternative paths, as implemented.**
+  - O-6. Certificates after the path. **Answer: certificates after the point where the
+    path reaches a trust anchor are ignored.** Precisely: the path is built in the order
+    sent; as soon as the certificate at position i is itself an anchor (byte-identical)
+    or is issued by an anchor, the path is complete and positions after i are not
+    examined at all: not parsed for policy, not counted against the 8-certificate limit
+    beyond what O-12 says, but still bounded in size and count by the existing input
+    limits. Certificates before that point that are unused (out of order, unrelated)
+    stay refused (O-5). Changed: was refused with `UnusedCertificates`, which is gone.
+    What is still done to ignored certificates (agent's reading of "bounded by the
+    existing input limits"): the server's list has at most 8 entries in all, and each
+    entry at most 65,536 bytes; nothing else, so they give no parsing surface. "Issued
+    by an anchor" means an anchor with the certificate's issuer name whose key verifies
+    its signature and that passes its own checks (D). Cases `extra-cert`,
+    `extra-certs-after-root`, `ignored-*`, `unrelated-before-anchor`,
+    `unparseable-before-anchor`, `anchor-point-*`, `chain-9-received-mostly-ignored`;
+    unit tests in `chain-cases.rs` (garbage and oversized certificates after the anchor
+    point).
+  - O-7. An intermediate certificate in the anchor file. **Answer: every certificate in
+    the anchor file is an anchor, as implemented.**
+  - O-8. RSASSA-PSS subject keys. **Answer: refused, as implemented.**
+  - O-9. Checks on the anchor itself. **Answer: anchors are checked like CA
+    certificates, as implemented, except the self-signature (O-16).**
+  - O-10. Policy extensions. **Answer: critical policy extensions refuse the chain, as
+    implemented** (policyConstraints, policyMappings and inhibitAnyPolicy whenever
+    present, certificatePolicies when critical).
+  - O-11. Version 1 and 2 certificates. **Answer: refused, also as anchors, as
+    implemented.**
+  - O-12. Whether the 8-certificate limit counts the anchor. **Answer: it does, as
+    implemented** (path plus anchor at most 8; the server's list at most 8).
+  - O-13. Host names. **Answer: as implemented** (trailing dot, U-labels, other
+    non-ASCII bytes and underscores refused as hosts; a wildcard needs two labels after
+    `*`; no public suffix list).
+  - O-14. A GeneralizedTime before 2050. **Answer: a date before 2050 encoded as
+    GeneralizedTime is accepted** (RFC 5280 forbids producing it; one Mozilla root
+    does). **Still strict otherwise: `YYYYMMDDHHMMSSZ` only, no fractions, no
+    offsets.** Changed: was `Der(BadTime)`. Any year 0000–9999 is accepted (the
+    proleptic Gregorian calendar; floor division makes year 0 correct). Cases
+    `generalized-before-2050`, `generalized-not-before-2026` (accepted),
+    `generalized-fraction`, `generalized-offset` (refused; OpenSSL refuses both too).
+  - O-15. Serial numbers that are zero, negative or over 20 bytes. **Answer: a serial
+    number that is zero or negative stays refused** (with A's answer such a root in an
+    anchor file is skipped with a warning; six Mozilla roots are skipped for this
+    reason, SLOPTLS.md §7).
+  - O-16. A trust anchor's own SHA-1 self-signature. **Answer (together with G): a
+    trust anchor's own self-signature is never judged: not its algorithm (SHA-1, a
+    mixed ECDSA pair), and not its validity as a signature. An anchor is trusted by
+    being in the file. Everything else about an anchor that O-9 covers stays checked
+    (validity dates, CA flag, key usage, key size and type policy for its key).**
+    Changed: a SHA-1 or otherwise refused self-signature algorithm on an anchor refused
+    the chain. Cases `sha1-anchor-self-signature`,
+    `anchor-self-signature-unsupported-algorithm`, `sha1-root-sent-as-intermediate`
+    (accepted), `sha1-anchor-with-small-key` (refused for its key).
+  - O-17. NIST PKITS. **Answer: NIST PKITS is not downloaded; generated certificates
+    checked against `openssl verify` remain the method.**
+  - A. An anchor file holds a certificate the parser refuses. **Answer: that
+    certificate is skipped with a warning that names its line; the rest are used.**
+    Changed: the whole file was refused. API change (SLOPTLS.md §2):
+    `TrustAnchors::from_pem` returns `LoadedAnchors`, whose anchors come out only with
+    the list of `SkippedAnchor { line, kind }` (`into_parts`), so ignoring the warnings
+    needs a deliberate act; the list is bounded (skipped blocks count against the
+    1,024-block limit). What "refuses" covers (agent's choice): a CERTIFICATE block whose
+    bytes `Certificate::parse` refuses, or that is larger than a certificate may be, is
+    skipped with the BEGIN line; base64 that does not decode, malformed boundaries and
+    other labels are errors in the file and still refuse it whole (they are not a
+    certificate the parser refused, and a damaged file should not silently lose
+    anchors); a private key refuses the file (H); a file in which every block is
+    skipped is `NoUsableCertificate`, never an empty trust set. Measured: the
+    container's Mozilla bundle loads 107 of 113 roots (SLOPTLS.md §7).
+  - B. A pinned server certificate sent together with its chain. **Answer: accepted when
+    the server also sends its chain; the rest of the list is ignored** (O-6 with i = 0).
+    Cases `question-b-*` (accepted).
+  - C. A pinned certificate without extendedKeyUsage. **Answer: "refused", given under
+    the stated condition "only matters if O-1 stays refused"; moot, because O-1's
+    answer decides**: such a certificate is accepted like any other server certificate
+    without the extension. Case `question-c-pinned-without-eku` (accepted).
+  - D. Several anchors match by name and key and the first fails its own checks.
+    **Answer: the next matching anchor is tried; the chain is refused only if none
+    passes**, with an error the agent was asked to choose: **the error of the first
+    anchor, in file order, whose key verified the certificate's signature** (it is the
+    real issuer, so its error says what to fix; an anchor that only shares the name
+    says nothing about this chain). If no anchor verified, the first error stands (a
+    refused anchor key at `Anchor`, a bad signature at the received certificate), as
+    before. Changed: the first verifying anchor ended the path. Cases
+    `question-d-expired-anchor-first` (accepted), `question-d-all-anchors-fail*`,
+    `question-d-wrong-key-then-failing` (refused, `Expired` or `NotCa` at the anchor),
+    `question-d-refused-key-first` (accepted).
+  - E. CA certificates without keyUsage. **Answer: refused, as implemented.**
+  - F. Explicitly encoded DEFAULT values. **Answer: refused, as implemented.**
+  - G. An anchor's own self-signature with a refused algorithm other than SHA-1.
+    **Answer: never judged** (see O-16).
+  - H. A private-key block in the anchor file. **Answer: the whole file is refused, as
+    implemented.**
 - **Review of PR #123, fix round 1 (2026-12-07):** the independent review found no
   wrong accept, no crash and no unsound `unsafe`; its findings were wrong refusals, test
   gaps and documentation. Fixed: an anchor's refused key is reported at `Anchor`
@@ -6499,10 +6539,30 @@ one and mark the old one `Superseded by D-NNN`.
   rules), count their uses with asserted minimums and print failing inputs; generated
   cases pin anchors and pinned certificates with a bad own signature and the
   verification of a link into an anchor that is in the received list.
+- **Maintainer's review of PR #123 and fix round 2 (2026-12-07):** the maintainer
+  (ZBager) asked for parse-time checks of iPAddress lengths in subjectAltName (P2: a
+  certificate with a matching dNSName and a 5-, 0- or 8-byte iPAddress was accepted,
+  because matching skipped the malformed entry) and of the unused bits of unique
+  identifiers (P3). Fixed, and extended to every GeneralName form (see the
+  implementation choices) and every BIT STRING (signature values and keys already took
+  whole bytes only; keyUsage already refused trailing zero bits and set unused bits;
+  OpenSSL checks neither, generator class `bit-string`). The same round implemented the
+  owners' answers above. API changes: `TrustAnchors::from_pem` returns `LoadedAnchors`
+  (`into_parts() -> (TrustAnchors, Vec<SkippedAnchor>)`); `AnchorErrorKind::Certificate`
+  replaced by `NoUsableCertificate`; `ErrorKind::UnusedCertificates` removed. The
+  generated chains went from 128 (97 agreeing with OpenSSL) to 168 (125 agreeing); the
+  classes sha1-anchor, extra-certs, leaf-eku, time-encoding and anchor-order are gone
+  because those cases now agree with OpenSSL; path-order, san-strict and bit-string are
+  new. The fuzz driver seeds its generator with the seed as given (it used `seed | 1`,
+  so an even seed ran the stream of the next odd one; of the seeds named in this
+  record and STATUS.md only 0x2026 was affected, and it ran 0x2027's stream, distinct
+  from the others).
 - **Against the RFCs:** no conflict found with RFC 5280 §6, RFC 8446 4.4.2/4.4.2.2/
-  4.4.3 or RFC 9525 §6; where an answer or an open question is stricter (SHA-1, key
-  sizes, name constraints, policies, chain length, extra certificates), the result is a
-  refusal, which the RFCs allow a relying party.
+  4.4.3 or RFC 9525 §6; where an answer is stricter (SHA-1, key sizes, name
+  constraints, policies, chain length, certificates out of order, malformed
+  subjectAltName entries), the result is a refusal, which the RFCs allow a relying
+  party. Ignoring certificates after the anchor point follows RFC 8446 4.4.2 ("be
+  prepared to handle potentially extraneous certificates").
 - **Consequences:** like the rest of Slopinux's crypto this has had no independent
   review and is never described as secure or production-ready (AGENTS.md §8a).
   Validation is recorded in STATUS.md.
@@ -6645,14 +6705,15 @@ one and mark the old one `Superseded by D-NNN`.
     relayed between the TCP connection and the client program's standard streams (the
     program opens no socket). This makes the `openssl` command a `make check`
     dependency (required by `check-env`, installed explicitly in CI; DEPENDENCIES.md).
-- **Open questions awaiting the owners** (each implemented as (a); numbered T-n in
+- **Questions to the owners** (each implemented as (a); all answered on 2026-12-07, T-3
+  and T-8 changing or settling behaviour, the others keeping (a); numbered T-n in
   SLOPTLS.md to stay apart from part 3's O-n and A–H):
-  - T-1. Middlebox compatibility mode (RFC 8446 D.4). (a) off: empty
+  - T-1. Middlebox compatibility mode (RFC 8446 D.4). **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) off: empty
     legacy_session_id, no change_cipher_spec sent (a received one is dropped as 5
     requires) (implemented); (b) on: a random 32-byte session id and a change_cipher_spec
     before the second flight, as OpenSSL and browsers do; some middleboxes break
     TLS 1.3 without it.
-  - T-2. Key shares in the first ClientHello. (a) X25519 only; a server that wants
+  - T-2. Key shares in the first ClientHello. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) X25519 only; a server that wants
     P-256 sends a HelloRetryRequest (one extra round trip) (implemented); (b) X25519 and
     P-256 (one P-256 key generation per connection, no retry).
   - T-3. ALPN. **Answered 2026-12-07** (relayed by the project member who forwards the
@@ -6669,20 +6730,20 @@ one and mark the old one `Superseded by D-NNN`.
     value), all as before; the no_application_protocol refusal and
     `Reason::NoApplicationProtocol` are gone. (Before: (a) refuse with
     no_application_protocol; (b) accept, which was chosen.)
-  - T-4. Signature schemes advertised. (a) `signature_algorithms`: ecdsa_secp256r1_sha256,
+  - T-4. Signature schemes advertised. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) `signature_algorithms`: ecdsa_secp256r1_sha256,
     ecdsa_secp384r1_sha384, rsa_pss_rsae_sha256/384/512, ed25519 (what a
     CertificateVerify may use); `signature_algorithms_cert`: the same plus
     rsa_pkcs1_sha256/384/512 (what part 3 accepts in certificates) (implemented);
     (b) send only `signature_algorithms` and include the PKCS#1 schemes there (RFC 8446
     allows it for certificates; servers might then pick PKCS#1 certificate chains).
-  - T-5. `record_size_limit` (RFC 8449) and padding. (a) neither offered nor sent;
+  - T-5. `record_size_limit` (RFC 8449) and padding. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) neither offered nor sent;
     records unpadded (implemented); (b) offer record_size_limit; (c) pad records.
-  - T-6. KeyUpdate and the AEAD usage limits (RFC 8446 4.6.3, 5.5). (a) a server's
+  - T-6. KeyUpdate and the AEAD usage limits (RFC 8446 4.6.3, 5.5). **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) a server's
     KeyUpdate is followed (and answered when requested, before any further data); the
     client never initiates one; after 2^24 records under one AES-128-GCM key (or 2^64 − 1
     under ChaCha20) the connection ends with internal_error (implemented); (b) send a
     KeyUpdate before the limit.
-  - T-7. Limits on what a server may send. (a) at most 32 NewSessionTicket/KeyUpdate
+  - T-7. Limits on what a server may send. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) at most 32 NewSessionTicket/KeyUpdate
     messages in a row without non-empty application data in between, at most 16
     NewSessionTickets and at most 64 empty application data records per connection
     (unexpected_message beyond each); handshake messages of at most 524,332 bytes
@@ -6707,14 +6768,14 @@ one and mark the old one `Superseded by D-NNN`.
     "order independence (Nothing)" and "order independence (Partial)" (228 call-order
     combinations each), and by the fuzz's truncation mutations (exact prefix, final
     read `Err(Truncated)`).
-  - T-9. Half-close. (a) after the server's close_notify the client refuses further
+  - T-9. Half-close. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) after the server's close_notify the client refuses further
     writes (it may still send its own close_notify) (implemented); (b) allow writing
     until the client closes (RFC 8446 6.1 permits it).
-  - T-10. CertificateRequest. (a) answered with an empty Certificate and Finished, as
+  - T-10. CertificateRequest. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) answered with an empty Certificate and Finished, as
     RFC 8446 4.4.2 requires of a client without a certificate; a post-handshake
     CertificateRequest is unexpected_message (no post_handshake_auth offered)
     (implemented); (b) abort the handshake as soon as a certificate is requested.
-  - T-11. Alert edge cases. (a) user_canceled and every other alert but close_notify
+  - T-11. Alert edge cases. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) user_canceled and every other alert but close_notify
     end the connection, whatever their level; close_notify before the handshake
     completes is answered with close_notify and is an error; an unprotected alert or
     handshake record after the handshake keys are in place is unexpected_message; a
@@ -6747,6 +6808,26 @@ one and mark the old one `Superseded by D-NNN`.
   header); the scripted server's own constants; every limit tested at its value and one
   past; `alert_sent`; `Drop`; the post-handshake totals; legacy_version; the client
   split into modules.
+- **The maintainer's findings of 2026-12-07** (two P2s on `record.rs`, each with a test
+  committed first that fails on `7889d11`):
+  - *AES-GCM limit on receive.* `Protection::open` refused only the sequence number
+    2^64 − 1, so records past 2^24 under one AES-128-GCM key were accepted although
+    T-6 limits the key to 2^24 records. Now a received record at sequence 2^24 is
+    refused with `RecordError::Exhausted`, which the connection reports as
+    `Reason::KeyExhausted` with an internal_error alert (the same error and alert as
+    the sending side at the limit, T-6); ChaCha20-Poly1305 keeps its bound, the
+    sequence space (2^64 − 2 is the last record opened). A server KeyUpdate installs a
+    new read key whose count starts at 0. D-117 and SLOPTLS said nothing about the
+    receive side before; this is the minimal behaviour consistent with the send side,
+    for the owners to confirm.
+  - *Plaintext in freed storage.* `Protection::seal` copied the plaintext and then
+    pushed the content type, which could grow the vector (moving it and leaving a
+    plaintext copy in the freed allocation), and its failure path truncated without
+    wiping. Now the whole record is reserved before the plaintext is copied and the
+    span is wiped before a failure truncates it. The audit of every buffer holding
+    plaintext or secrets (SLOPTLS.md §10.9) also changed the handshake reassembly
+    buffer (grows by moving to a wiped-behind allocation; each reassembled message is
+    wiped once handled) and the client's Finished message (wiped once sealed).
 - **Consequences:** like the rest of Slopinux's crypto this has had no independent
   security review beyond the project's own agents and is never described as secure or
   production-ready (AGENTS.md §8a). Validation is recorded in STATUS.md.
@@ -6756,9 +6837,9 @@ one and mark the old one `Superseded by D-NNN`.
 - **Date:** 2026-12-07 · **Status:** implemented as a library (branch
   `stage8-13e-https-download`, stacked on PR #125 with PR #111 merged in); no `spam`
   command uses it yet (part 6, D-120). The owners' decisions and answers below are
-  binding; the implementation choices are the agent's, inside them; the open
-  questions at the end await the owners, each implemented as the most conservative
-  behaviour. (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-119.)
+  binding; the implementation choices are the agent's, inside them; the owners
+  answered the open questions on 2026-12-07 (below; question 1 changed the
+  behaviour). (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-119.)
 - **Problem:** `https://` URLs in the download library of D-092, using the TLS 1.3
   client of D-117 (sans-I/O) under the one-process, non-blocking `poll` loop, without
   ever fetching an `https://` URL in plaintext or from an unverified server, and with
@@ -6804,7 +6885,17 @@ one and mark the old one `Superseded by D-NNN`.
     (close_notify) and never touches the socket; `handshake` is flush, one fill, flush.
     Bytes the client does not take (its back-pressure while decrypted data waits) stay
     in a `pending` buffer, and no `recv` happens while they wait, so it never holds more
-    than one `recv` (16 KiB). `Stream` is `Plain(Fd)` or `Tls(Box<TlsStream<Fd>>)`.
+    than one `recv`. `Stream` is `Plain(Fd)` or `Tls(Box<TlsStream<Fd>>)`.
+    *When `pending` is used (fix round 1 after the review):* the client refuses bytes
+    only while decrypted data waits and its input buffer (one record, 16,645 bytes) is
+    full. `download::run` passes a 32 KiB buffer, so each `recv` is at most 16,384
+    bytes, and the transfer reads every decrypted byte before the next `fill`: then
+    the record that completes first frees at least as many bytes as were buffered
+    before the `recv`, and the client always takes all of it. So with `download::run`
+    the buffer stays empty; it is kept because `Transfer::on_ready` takes any buffer
+    size (a public function; the seam fuzz uses up to 64 KiB) and the client's
+    contract allows a partial take. The unit test "back-pressure" fills it with one
+    64 KiB `recv` of several full records.
     Reason: one `recv` per readiness keeps every transfer's step bounded (fairness, and
     the total limit is checked between steps); reading everything the client holds
     before going back to `poll` means a readable socket that yields no plaintext gives
@@ -6815,7 +6906,20 @@ one and mark the old one `Superseded by D-NNN`.
     and for POLLIN while input can help; while the request is sent, POLLOUT only (the
     server's tickets wait in the kernel, so a readable socket cannot wake the transfer
     in vain). After the request is sent, the transfer reads once at once, because data
-    the TLS client already holds would not wake `poll`.
+    the TLS client already holds would not wake `poll`: a server may send its response
+    with its Finished, before the request (TLS 1.3 allows server application data
+    then); it arrives in the handshake's `recv` and nothing more comes on the socket
+    (tested by the fixed fuzz cases "early response …"). Fix round 1 audited every
+    phase change that follows a `recv` for records left in the client: Connecting →
+    Handshaking (nothing received yet); Handshaking → Sending (records after the
+    server's Finished stay in the client: the immediate read takes them); Receiving →
+    Closing (the server's close_notify or alert may already be buffered behind the last
+    data: the transfer now reads what the client holds when the response completes,
+    before it waits, so a close_notify sent with the last data ends the connection at
+    once instead of after the 2 s wait); a redirect or a restart (the old connection is
+    dropped, its buffered bytes no longer matter); Closing (each step reads until
+    `Wait`). Within a step, the receive loop reads until `Wait` or the end of the
+    response.
   - **Order:** the request is passed to `Client::write` only in the `Sending` phase,
     which the transfer enters only when `handshake` reports the client `Connected`
     (chain validated for the URL's host, CertificateVerify and Finished verified);
@@ -6832,9 +6936,11 @@ one and mark the old one `Superseded by D-NNN`.
     of the same name either.
   - **Ends of responses, one decision** (`http::judge_tls_end(complete, end)`):
     close_notify is a proper end (the response parser then judges the framing, as at a
-    plain EOF); a transport end without it, a reset, or silence are accepted only when
-    the response is complete by its framing (answer 1); any other TLS failure is an
-    error even then. A `Content-Length` or chunked response that completes moves the
+    plain EOF); a transport end without it or a reset are accepted only when the
+    response is complete by its framing (answer 1); any other TLS failure is an error
+    even then. Silence is not judged there: before a complete response the idle limit
+    applies, and after it the closing wait just runs out (fix round 1 removed the
+    `TlsEnd::Quiet` variant, whose "incomplete" row could not occur). A `Content-Length` or chunked response that completes moves the
     transfer to `Closing`: it queues close_notify, reads on and drops plaintext for at
     most `TLS_CLOSE_WAIT_MS` = 2 s (and at most the idle limit and the total limit),
     and then judges the end. Reason: the outcome does not depend on how TCP splits the
@@ -6845,6 +6951,10 @@ one and mark the old one `Superseded by D-NNN`.
     received prefix for `Range` like any cut (D-092 answer 7); every other TLS failure
     cuts the sink back to its length before the attempt. Reason: conservative; those
     bytes were authenticated but the connection ended in a failure.
+  - **Module:** the TLS side of the transfer (`tls_text`, `TlsEnd`, `judge_tls_end`,
+    receiving over TLS, the closing wait) is in `spam/src/http_tls.rs`, a child module
+    of `http` whose public items are re-exported from `crate::http` (fix round 1; the
+    move changed no behaviour).
   - **Trust anchors and clock:** `download::Options::anchors: Option<Rc<TrustAnchors>>`,
     shared by every connection (the library never reads a CA file). The certificate
     time is read from `CLOCK_REALTIME` (new `net::unix_time`) when each TLS connection
@@ -6886,33 +6996,107 @@ one and mark the old one `Superseded by D-NNN`.
     closes the socket and drops the client, which wipes its buffers and keys; the
     transfer drops its stream on every path (completion, failure, redirect, restart).
     A failing kernel random source is `TlsError::Random`: a final, local error.
-- **Open questions awaiting the owners** (each implemented as (a), the most
-  conservative; tests pin (a)):
-  1. A refused server certificate on one mirror: (a) stops the whole download (a
-     final error; the next mirror is not tried, because it may mean an attack on the
-     path); (b) a mirror failure like the others, and the next mirror is tried.
-  2. A mirror list that mixes `http://` and `https://`: (a) refused before anything is
-     downloaded ("mirrors mix http:// and https://"); (b) allowed, each mirror fetched
-     with its own scheme (then question 4 matters).
-  3. A redirect from `https://` to `http://`: (a) refused as a downgrade, a mirror
-     failure (the next mirror is tried); (b) refused and final; (c) followed.
-  4. `Range` resume across an `https://` and an `http://` attempt (possible today only
-     through a redirect chain): (a) allowed, because the sink holds only bytes the
-     earlier transport delivered and the size and SHA-256 decide; (b) start from zero
-     whenever the scheme changes.
-  5. `https://` without trust anchors: (a) refused before any connection (the whole
-     run for a mirror URL; that mirror for a redirect target), never a plaintext
-     fallback; (b) a configured default CA file (none is shipped, D-094).
-  6. A fatal TLS error after a complete response: (a) the attempt fails (the agent's
-     reading of answer 1); (b) accepted, since the response was complete.
-  7. Connection reuse and session resumption: (a) none, every request is a new TCP
-     connection with a full handshake (cost per file: the handshake's round trip, an
-     X25519 exchange, the chain validation and the CertificateVerify check; not
-     measured on real hardware);
-     (b) keep-alive, (c) resumption (owners' answer 7 of D-115/D-117 excludes it).
-  8. What the user sees for each alert: (a) the alert's RFC name and number ("the
-     server ended the TLS connection with the alert handshake_failure (40)") and, for
-     protocol_version, "does not support TLS 1.3"; (b) more specific advice per alert.
+- **Owners' answers of 2026-12-07 to the open questions** (relayed by the project
+  member who forwards the owners' decisions; costs from the independent review of PR
+  #127):
+  1. and 9. A refused server certificate, on a mirror or on a server a mirror
+     redirects to: **changed: only that mirror fails; the next one is tried** (was:
+     the whole download stops). The refusal is still never transient: it is not
+     retried on that server for that file, it is never relabelled as a socket error
+     (see the fixes below), and it is what the report names for that mirror; when
+     every mirror fails, each mirror's own reason is listed. Implemented:
+     `Error::is_final` no longer includes `TlsError::Certificate`. *Not covered by the
+     answer, kept as for every other permanent per-mirror failure (404, a refused
+     redirect): for the next file of the same run the mirror is tried again; there is
+     no memory of bad mirrors across jobs.* Cost of the old behaviour, for the record:
+     an attacker on the path to one mirror, or one expired certificate, blocked every
+     mirror.
+  2. A mirror list that mixes `http://` and `https://`: **refused (as built).** Cost:
+     no `http://` fallback next to `https://` mirrors. Pinned by loopback "a mirror
+     list mixing http:// and https:// is refused".
+  3. A redirect from `https://` to `http://`: **refused (as built)**, a mirror
+     failure, on every hop. Cost: mirrors that redirect to plain-HTTP CDNs fail.
+     Pinned by loopback "redirect https -> http" and the two-hop cases.
+  4. `Range` resume across an `https://` and an `http://` attempt: **kept (as
+     built)**: allowed; size and SHA-256 decide.
+  5. `https://` without trust anchors: **kept (as built)**: refused before any
+     connection. Pinned by loopback "https without trust anchors: refused before any
+     connection" and "… redirect … the target saw no connection".
+  6. A fatal TLS error after a complete response: **kept (as built)**: that attempt
+     fails. Cost: the next attempt starts from byte 0. Pinned by loopback "a damaged
+     record after a complete response" and the fuzz GarbageAfter cases.
+  7. Connection reuse and session resumption: **kept (as built)**: none; every file
+     uses a fresh connection and a full handshake.
+  8. What the user sees for each alert (the alert's RFC name and number): not part
+     of the answers; still open, implemented as described.
+- **Fix round 2 (the maintainer's two P2 findings of 2026-12-07)**, each with a test
+  committed before its fix that failed on `75fc1d5`:
+  - *The connect limit on the ready path.* `download::run` handles a ready descriptor
+    before an expired deadline, and `on_ready` checked only the total limit, so a
+    server that keeps the handshake's socket readable (for example with
+    change_cipher_spec records, which the TLS client drops without a count before the
+    server's Finished) outlived the connect limit. Now `on_ready` ends the attempt
+    with `ConnectTimeout` (TCP connect) or `HandshakeTimeout` once the connect limit
+    has passed. Tests: the seam harness reports readiness at the limit
+    (deterministic; failed before with `Ok`), and the loopback CCS flood (ended at
+    2.26 s before, at 1.51 s now with a 1.5 s limit; tolerance 0.5 s for one receive
+    step and process start-up under emulation). The deadlines audited, one row each:
+    | Deadline | Before | Now |
+    |---|---|---|
+    | connect limit, handshake, ready socket | timer path only | both paths |
+    | connect limit, TCP connect, ready socket | timer path only (a connect completes in one readiness event, so it could only be late, never prolonged) | both paths |
+    | handshake write side (server never reads) | the ClientHello and Finished (< 1 KiB) never fill the send buffer; if they did, POLLOUT is not ready and the timer path runs | both paths |
+    | after a HelloRetryRequest | same phase as the handshake | both paths |
+    | idle limit while sending or receiving, plain and TLS | "no byte for idle_ms" (D-092): a ready socket brings bytes, so it is right that it resets the limit | unchanged |
+    | total limit, every phase, plain and TLS | both paths | unchanged |
+    | closing wait after a complete response | both paths (`closing_step` checks it first) | unchanged |
+  - *A certificate failure must survive a failed alert.* After the TLS client refused
+    the certificate, `TlsStream::handshake` flushed the queued alert with `?`; a reset
+    from the server turned the refusal into `Error::Io`. Now the TLS failure the
+    client recorded wins over every socket error of the same step, and sending the
+    alert is best effort; the same ordering now holds when receiving (a step's socket
+    error is reported only after what the client already holds was read) and in the
+    closing wait (a fatal alert or failed record received before the error wins).
+    Tests: a fake socket whose send fails after the ClientHello (unit; failed before
+    with `Io(32)`), and a server that sends its certificate and resets at once, for
+    each certificate class reported differently (expired, wrong name, unknown issuer,
+    bad signature; loopback; failed before with `io:104`). The other places where a
+    later socket error could replace an earlier, more specific error: other handshake
+    failures and a fatal alert received during the handshake (same path, fixed); a
+    fatal alert or `Truncated` while receiving (read before the socket error, fixed);
+    errors while sending close_notify (best effort, fixed); a fatal alert the server
+    sent just before resetting while the request is being written: still `io`, since
+    nothing reads it before the write fails (a mirror failure either way; a point for
+    the owners below); dropping a stream (errors ignored).
+  - *`KeyExhausted` while receiving* (new in the TLS client: 2^24 records under one
+    AES-128-GCM key): `read` returns `TlsError::Fatal(Reason::KeyExhausted)`, which
+    the transfer reports as `tls` ("the connection's key usage limit was reached",
+    internal_error sent): a mirror failure that keeps nothing, so the next mirror
+    starts again from the attempt's start. Reachable with full records only after
+    about 256 GiB, but a server that sends 1-byte records reaches it after 16 MiB of
+    body. Not tested at this layer (only the TLS client's test hook can reach it).
+- **Points for the owners to confirm** (decided by nobody yet; the code does (a)):
+  - The next file of the same run after a refused certificate: (a) the mirror is
+    tried again (as for every other per-mirror failure); (b) remembered as bad for
+    the run.
+  - A fatal alert sent by the server just before a reset, while the request is being
+    written: (a) reported as `io`; (b) read what was received and report the alert.
+  - `KeyExhausted` while receiving: (a) a failure that keeps nothing; (b) keep the
+    authenticated bytes for `Range`, since the server did nothing wrong.
+- **A known property of D-092, not of this decision** (recorded after the review): a
+  body cut on one mirror and resumed with `Range` from another mirror that serves
+  different content is accepted when the caller gives no expected hash
+  (`Content::Bounded`): there is no `If-Range` or validator check. On the
+  HTTP-repositories branch (`stage8-10b-http-repos`, read at its head on 2026-12-07,
+  another agent's work in progress): `HttpRepository` fetches files listed in signed
+  metadata with `fetch_listed` (`Content::Known`: size and SHA-256 enforced), and
+  `fetch` (`Content::Bounded`) is used for the root and timestamp metadata
+  (`repo_trust.rs`, `publish_repo.rs`), whose signatures are verified before use, and
+  for archives in `repo_install.rs`, whose length and hash `check_package` checks
+  against the signed targets entry. Every job starts with `resume: false`, but within
+  one job a cut on one mirror is still resumed from the next (D-092 answer 7), so a
+  bounded file can be mixed from two mirrors; the signature or hash check after the
+  download refuses it, so mixed content does not reach trusted data.
 - **Not implemented:** HTTPS proxies, client certificates, revocation, session
   resumption and keep-alive, pinning, a system CA store, and the `spam repo` commands
   (part 6, D-120).

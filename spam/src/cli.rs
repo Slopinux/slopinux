@@ -420,8 +420,9 @@ fn target(o: &Options) -> Result<Target> {
 /// trusted `--key` file (no symbolic link in the path, every ancestor and the
 /// file owned by root or the caller and not writable by group or others, a
 /// single-link regular file), at most sloptls's 4 MiB, and parsed as PEM
-/// certificates (D-115: a certificate that does not parse refuses the file,
-/// with its line).
+/// certificates (D-115: a malformed file is refused with its line; a
+/// certificate sloptls cannot use is skipped and named in a warning; a file
+/// with no usable certificate is refused).
 fn read_ca(path: &str) -> Result<repo_cli::CaFile> {
     let refused = |why: String| repos::error("ca", format!("the CA file {} cannot be used: {}", path, why));
     let bytes = fs::read_external(path, repos::MAX_CA, true).map_err(|e| {
@@ -434,8 +435,14 @@ fn read_ca(path: &str) -> Result<repo_cli::CaFile> {
             _ => "it cannot be read safely".to_string(),
         })
     })?;
-    let anchors = sloptls::TrustAnchors::from_pem(&bytes).map_err(|e| refused(repos::ca_error(&e)))?;
-    Ok(repo_cli::CaFile { bytes, anchors: alloc::rc::Rc::new(anchors), skipped: Vec::new() })
+    let (anchors, skipped) = sloptls::TrustAnchors::from_pem(&bytes).map_err(|e| refused(repos::ca_error(&e)))?.into_parts();
+    // D-115 fix round 2: a certificate the parser refuses is skipped, never
+    // dropped silently: each is a warning of `repo add`.
+    let skipped = skipped
+        .iter()
+        .map(|s| format!("{}:{}: certificate skipped: {}", path, s.line, s.kind.message()))
+        .collect();
+    Ok(repo_cli::CaFile { bytes, anchors: alloc::rc::Rc::new(anchors), skipped })
 }
 fn trusted_key(path: &str) -> Result<[u8; 32]> {
     let raw = fs::read_external(path, 128, true)?;

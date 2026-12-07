@@ -258,6 +258,16 @@ pub fn octet_aligned_bits(content: &[u8]) -> Result<&[u8], DerError> {
     }
 }
 
+/// A BIT STRING of any length (X.690 8.6.2.2, 11.2.1): the unused-bits count is 0 to 7,
+/// 0 when there are no bits, and the unused bits of the last byte are zero.
+pub fn bit_string(content: &[u8]) -> Result<(), DerError> {
+    match content.split_first() {
+        Some((0, _)) => Ok(()),
+        Some((&unused, [.., last])) if unused <= 7 && last & ((1u8 << unused) - 1) == 0 => Ok(()),
+        _ => Err(DerError::BadBitString),
+    }
+}
+
 /// A BIT STRING with a named bit list (X.690 11.2.2): the unused-bits count is 0 to 7,
 /// the unused bits are zero, and trailing zero bits are removed, so the last bit is 1.
 /// Returns the bits as an integer with the first named bit (bit 0) in the lowest

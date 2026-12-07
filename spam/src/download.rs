@@ -20,8 +20,8 @@
 //! `https://` URLs (Stage 8 #13 part 5, D-119) need [`Options::anchors`]: without
 //! them a job with an `https://` mirror is refused before anything is downloaded, and
 //! a redirect to `https://` fails that mirror. Every TLS connection is verified for
-//! the host of the URL it fetches; a refused server certificate stops the job (the
-//! conservative answer to D-119 open question 1).
+//! the host of the URL it fetches; a refused server certificate fails that mirror and
+//! the next one is tried (owners' answer of 2026-12-07 to D-119 question 1).
 
 use alloc::ffi::CString;
 use alloc::rc::Rc;

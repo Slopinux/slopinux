@@ -150,7 +150,7 @@ impl Client {
         if !self.handshake_buf.is_empty() {
             if self.handshake_buf.len() < 4 {
                 let take = (4 - self.handshake_buf.len()).min(rest.len());
-                self.handshake_buf.extend_from_slice(&rest[..take]);
+                append_wiping(&mut self.handshake_buf, &rest[..take]);
                 rest = &rest[take..];
                 if self.handshake_buf.len() < 4 {
                     return Ok(());
@@ -162,13 +162,16 @@ impl Client {
                 return Err(Reason::MessageTooLarge.into());
             }
             let take = (4 + len - self.handshake_buf.len()).min(rest.len());
-            self.handshake_buf.extend_from_slice(&rest[..take]);
+            append_wiping(&mut self.handshake_buf, &rest[..take]);
             rest = &rest[take..];
             if self.handshake_buf.len() < 4 + len {
                 return Ok(());
             }
-            let msg = core::mem::take(&mut self.handshake_buf);
-            self.handle_message(&msg, rest.is_empty())?;
+            // The reassembled message is decrypted handshake data: wiped once handled.
+            let mut msg = core::mem::take(&mut self.handshake_buf);
+            let result = self.handle_message(&msg, rest.is_empty());
+            wipe_all(&mut msg);
+            result?;
         }
         while !rest.is_empty() {
             if rest.len() >= 4 {
@@ -183,7 +186,7 @@ impl Client {
                     continue;
                 }
             }
-            self.handshake_buf.extend_from_slice(rest);
+            append_wiping(&mut self.handshake_buf, rest);
             break;
         }
         Ok(())
