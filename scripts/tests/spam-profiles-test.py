@@ -387,6 +387,103 @@ def pending_name_matrix(c):
     shutil.rmtree(base)
 
 
+def linked_bin_shapes(c):
+    """PR #110 re-review (ZBager, P2): the executable names come from what a lookup
+    of `current/tree/bin/NAME` resolves to in the merged tree, not from literal
+    `bin/` manifest paths. The reviewer's shape: `toolpayload` provides
+    `sbin/mytool`, `tool-layout` depends on it and provides `bin -> sbin`. Also the
+    neighbouring shapes: `bin -> usr/bin`, a chain `bin -> a`, `a -> sbin`, a link to
+    a directory inside `bin/` (excluded like a real subdirectory), an entry of
+    `bin/` linking to a file elsewhere (linked), and a link that dangles in the
+    active tree (not an executable name)."""
+    package, key = c["package"], c["key"]
+
+    def fresh(label):
+        return Home(c, f"bin-{label}")
+
+    def runs(path):
+        r = subprocess.run([path], capture_output=True, timeout=10)
+        return r.returncode == 0 and b"Slopinux" in r.stdout
+
+    def clean(h):
+        checked = h.val("check")
+        assert checked["ok"] and checked["repaired"] == [] and checked["released"] == [] \
+            and checked["occupied"] == [] and checked["warnings"] == [], checked
+
+    # The reviewer's reproduction.
+    h = fresh("sbin")
+    payload = package("toolpayload", path="sbin/mytool")
+    layout = package("tool-layout", path="bin", target="sbin", dependency="toolpayload")
+    r = h.val("install", layout, "--with", payload, "--key", key)
+    assert {"action": "link", "name": "mytool", "path": f"{h.bindir}/mytool"} in r["plan"], r["plan"]
+    assert runs(h.default / "current/tree/bin/mytool")
+    assert h.links() == {"mytool": h.ours("mytool")}, h.links()
+    assert runs(h.bindir / "mytool")
+    assert h.record()["links"] == ["mytool"]
+    clean(h)
+    # check repairs and adopts it like an ordinary bin/ entry.
+    (h.bindir / "mytool").unlink()
+    assert h.val("check")["repaired"] == ["add mytool"]
+    (h.default / "links.json").unlink()
+    assert h.val("check")["repaired"] == ["adopt mytool"]
+    clean(h)
+    # Removing the layout package removes the name; installing it again links it.
+    r = h.val("remove", "tool-layout")
+    assert {"action": "unlink", "name": "mytool", "path": f"{h.bindir}/mytool"} in r["plan"], r["plan"]
+    assert h.links() == {} and h.record()["links"] == []
+    clean(h)
+    h.val("install", layout, "--key", key)
+    assert h.links() == {"mytool": h.ours("mytool")} and runs(h.bindir / "mytool")
+    # A foreign entry at the name refuses a new install of the shape (decision 4).
+    h.val("remove", "tool-layout")
+    h.val("remove", "toolpayload")
+    (h.bindir / "mytool").write_text("the user's own")
+    before = h.snapshot()
+    e = h.error("install", layout, "--with", payload, "--key", key)
+    assert e["code"] == "conflict" and f"{h.bindir}/mytool" in e["message"], e
+    assert h.snapshot() == before
+
+    # bin -> usr/bin, and a chain bin -> a, a -> sbin.
+    h = fresh("usr")
+    h.val("install", package("layout-usr", path="bin", target="usr/bin",
+                             dependency="usrtool"),
+          "--with", package("usrtool", path="usr/bin/usrtool"), "--key", key)
+    assert h.links() == {"usrtool": h.ours("usrtool")} and runs(h.bindir / "usrtool")
+    clean(h)
+    h = fresh("chain")
+    h.val("install", package("layout-bin", path="bin", target="a", dependency="layout-a"),
+          "--with", package("layout-a", path="a", target="sbin", dependency="chaintool"),
+          "--with", package("chaintool", path="sbin/chaintool"), "--key", key)
+    assert h.links() == {"chaintool": h.ours("chaintool")} and runs(h.bindir / "chaintool")
+    clean(h)
+
+    # A link to a directory inside bin/ is not an executable, and neither are the
+    # entries below it; a bin/ entry linking to a file elsewhere is.
+    h = fresh("sub")
+    h.val("install", package("subdir", path="bin/sub", target="../sbin", dependency="subtool"),
+          "--with", package("subtool", path="sbin/subtool"), "--key", key)
+    assert h.links() == {}, h.links()
+    clean(h)
+    h.val("install", package("elsewhere", path="bin/elsewhere", target="../lib/real", dependency="realfile"),
+          "--with", package("realfile", path="lib/real"), "--key", key)
+    assert h.links() == {"elsewhere": h.ours("elsewhere")} and runs(h.bindir / "elsewhere")
+    clean(h)
+
+    # A link that dangles in the active tree is not an executable name: ghost's
+    # bin/ghost -> ../lib/real resolves only while host 2.0.0 is the default.
+    h = fresh("dangling")
+    h.val("install", package("host", "1.0.0", path="lib/other"), "--key", key)
+    h.val("install", package("host", "2.0.0", path="lib/real"), "--key", key)
+    h.val("install", package("ghost", path="bin/ghost", target="../lib/real", dependency="host"), "--key", key)
+    assert h.links() == {"ghost": h.ours("ghost")}
+    r = h.val("use", "host@1")
+    assert {"action": "unlink", "name": "ghost", "path": f"{h.bindir}/ghost"} in r["plan"], r["plan"]
+    assert h.links() == {}
+    clean(h)
+    h.val("use", "host@2")
+    assert h.links() == {"ghost": h.ours("ghost")} and runs(h.bindir / "ghost")
+
+
 def test(c):
     run, invoke, package = c["run"], c["invoke"], c["package"]
     key, env, fault, scratch = c["key"], c["env"], c["fault"], c["scratch"]
@@ -877,3 +974,4 @@ def test(c):
     adopted_links(c)
     unusable_link_directory(c)
     pending_name_matrix(c)
+    linked_bin_shapes(c)

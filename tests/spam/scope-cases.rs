@@ -26,6 +26,9 @@ fn list(names: &[&str]) -> Vec<String> {
 fn observed(entries: &[(&str, Entry)]) -> BTreeMap<String, Entry> {
     entries.iter().map(|(n, e)| (n.to_string(), *e)).collect()
 }
+fn link(path: &str, target: &str) -> File {
+    File { target: target.to_string(), ..file(path, "symlink") }
+}
 fn file(path: &str, kind: &str) -> File {
     File {
         path: path.to_string(),
@@ -266,7 +269,7 @@ pub(super) fn run(c: &mut Checks) {
         packages: vec![
             record("a", "1.0.0", vec![file("bin", "directory"), file("bin/a", "file"), file("bin/sub", "directory"), file("bin/sub/deep", "file"), file("lib", "directory"), file("lib/x", "file")]),
             record("a", "2.0.0", vec![file("bin", "directory"), file("bin/a2", "file")]),
-            record("b", "1.0.0", vec![file("bin", "directory"), file("bin/b", "symlink")]),
+            record("b", "1.0.0", vec![file("bin", "directory"), link("bin/b", "a")]),
         ],
         selections: vec![
             Selection { name: "a".to_string(), default: "1.0.0".to_string(), pinned: false },
@@ -278,6 +281,36 @@ pub(super) fn run(c: &mut Checks) {
         "links: desired names from the merged default tree",
     );
     c.check(links::desired(&Database::empty()).ok() == Some(BTreeSet::new()), "links: empty database");
+
+    // PR #110 re-review: names are what a lookup of tree/bin/NAME resolves to in
+    // the merged tree (a regular file), through links at every component.
+    let one = |files: Vec<File>| Database {
+        id: String::new(),
+        packages: vec![record("p", "1.0.0", files)],
+        selections: vec![Selection { name: "p".to_string(), default: "1.0.0".to_string(), pinned: false }],
+    };
+    let d = |files: Vec<File>| links::desired(&one(files)).ok();
+    let dir = |p: &str| file(p, "directory");
+    let f = |p: &str| file(p, "file");
+    for (files, expected, label) in [
+        (vec![link("bin", "sbin"), dir("sbin"), f("sbin/mytool")], Some(set(&["mytool"])), "links: bin -> sbin"),
+        (vec![link("bin", "usr/bin"), dir("usr"), dir("usr/bin"), f("usr/bin/t")], Some(set(&["t"])), "links: bin -> usr/bin"),
+        (vec![link("a", "sbin"), link("bin", "a"), dir("sbin"), f("sbin/t")], Some(set(&["t"])), "links: a chain bin -> a -> sbin"),
+        (vec![link("bin", "."), f("top"), dir("lib"), f("lib/x")], Some(set(&["top"])), "links: bin -> . names the root's files only"),
+        (vec![dir("bin"), link("bin/sub", "../sbin"), dir("sbin"), f("sbin/t")], Some(set(&[])), "links: a link to a directory inside bin is excluded, so are its entries"),
+        (vec![dir("bin"), dir("bin/real"), f("bin/real/t")], Some(set(&[])), "links: a real subdirectory and its entries are excluded"),
+        (vec![dir("bin"), link("bin/x", "../lib/x"), dir("lib"), f("lib/x")], Some(set(&["x"])), "links: a bin entry linking to a file elsewhere"),
+        (vec![dir("bin"), link("bin/y", "z"), link("bin/z", "../lib/x"), dir("lib"), f("lib/x")], Some(set(&["y", "z"])), "links: links to links to a file"),
+        (vec![dir("bin"), link("bin/ghost", "../lib/none"), dir("lib")], Some(set(&[])), "links: a dangling link is not an executable name"),
+        (vec![dir("bin"), link("bin/through", "../lib/x/y"), dir("lib"), f("lib/x")], None, "links: a link through a file is refused with the tree"),
+        (vec![link("bin", "sbin")], Some(set(&[])), "links: bin -> a missing directory gives no names"),
+        (vec![f("bin")], Some(set(&[])), "links: bin as a file gives no names"),
+        (vec![link("bin", "lib/x"), dir("lib"), f("lib/x")], Some(set(&[])), "links: bin -> a file gives no names"),
+        (vec![link("bin", "../outside")], None, "links: an escaping bin is refused with the tree"),
+        (vec![link("a", "bin"), link("bin", "a")], None, "links: a loop is refused with the tree"),
+    ] {
+        c.check(d(files) == expected, label);
+    }
 
     // The pre-profile layout is refused with the defined error (in this
     // runner's scratch directory, or the QEMU initramfs).

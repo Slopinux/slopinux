@@ -159,6 +159,52 @@ pub fn check_links(paths: &Tree, links_inside: bool) -> core::result::Result<(),
     }
     Ok(())
 }
+/// Resolve `path` (relative to the tree root) through the merged tree's links as
+/// the kernel resolves it below `tree/`: a link at any component, the last one
+/// included, is replaced by its target before `..` is applied. Returns the path
+/// of the existing entry it names (`""` for the root), or None when a component
+/// is missing, a file is used as a directory, the walk would leave the tree, or a
+/// bound is exceeded (40 links, 8,192 components, 128 levels: the bounds of the
+/// link check every merged tree passes). Pure: manifests only, no filesystem.
+pub fn resolve(tree: &Tree, path: &str) -> Option<String> {
+    let mut resolved: Vec<&str> = Vec::new();
+    let mut pending: alloc::collections::VecDeque<&str> = path.split('/').collect();
+    let (mut hops, mut steps) = (0usize, 0usize);
+    while let Some(part) = pending.pop_front() {
+        steps += 1;
+        if steps > 8192 {
+            return None;
+        }
+        match part {
+            "" | "." => {}
+            ".." => {
+                resolved.pop()?;
+            }
+            _ => {
+                resolved.push(part);
+                if resolved.len() > 128 {
+                    return None;
+                }
+                let (_, f) = tree.get(resolved.join("/").as_str())?;
+                match f.kind.as_str() {
+                    "symlink" => {
+                        hops += 1;
+                        if hops > 40 {
+                            return None;
+                        }
+                        resolved.pop();
+                        for c in f.target.split('/').rev() {
+                            pending.push_front(c);
+                        }
+                    }
+                    "file" if !pending.is_empty() => return None,
+                    _ => {}
+                }
+            }
+        }
+    }
+    Some(resolved.join("/"))
+}
 /// Records are unique and sorted by (name, Version); selections by name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Database {
