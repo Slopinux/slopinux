@@ -329,10 +329,10 @@ pub fn generate(path: &str) -> Result<(Key, String)> {
         return Err(Error::Invalid("a key file name is longer than 251 bytes"));
     }
     let dir = key_directory(&parts, None)?;
-    for name in [&leaf, &public_leaf] {
-        if fs::lstat(&dir, name).is_ok() {
-            return Err(Error::Repo("exists", format!("{} already exists; spam key generate never replaces a file", name)));
-        }
+    // The public file is checked first so that no private key is written for
+    // nothing; the private file itself is protected by O_EXCL alone.
+    if fs::lstat(&dir, &public_leaf).is_ok() {
+        return Err(Error::Repo("exists", format!("{} already exists; spam key generate never replaces a file", public_leaf)));
     }
     let seed = Seed::random()?;
     let public = seed.public();
