@@ -488,3 +488,24 @@ typedef int A[2];
 const A ca = { 1, 2 };
 void f(void) { ca[0] = 3; }
 >>> 3
+### hidden-array-size-not-visible
+void f(void) { extern int a[3]; }
+extern int a[];
+_Static_assert(sizeof a == 12, "");
+>>> 3
+### hidden-array-size-not-visible-in-block
+void f(void) { extern int a[3]; }
+void g(void) { extern int a[]; (void)sizeof a; }
+>>> 2
+### extern-in-block-behind-local
+int a[3];
+void f(void) { int a; { extern int a[]; (void)sizeof a; } }
+>>> 2
+### hidden-prototype-conflict
+void f(void) { extern int g(int); }
+int g(char);
+>>> 2
+### tentative-completed-incompatibly
+int a[];
+void f(void) { extern int a[3]; }
+>>> 1

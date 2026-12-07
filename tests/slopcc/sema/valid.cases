@@ -1,0 +1,8 @@
+### hidden-prototype-not-visible
+void f(void) { extern int g(int); }
+int g();
+int h(void) { return g(1, 2, 3); }
+### hidden-array-size-completes-entity
+void f(void) { extern int a[3]; }
+int a[];
+int *p = a;

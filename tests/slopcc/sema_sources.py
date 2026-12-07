@@ -24,7 +24,8 @@
 
 4. Deliberately wrong programs: every case of tests/slopcc/sema/wrong.cases violates
    one rule; $CC -std=c17 -pedantic-errors must reject it and slopcc must reject it with
-   its first diagnostic on the given line.
+   its first diagnostic on the given line. Every program of sema/valid.cases (mostly
+   regression cases of wrong rejections) must be accepted by both.
 """
 
 import os
@@ -67,6 +68,14 @@ def check_with_gcc(src, gcc_opts, dump, done, n):
         return checks, skipped, ["%s -E failed: %s" % (CC, pre.stderr.decode("utf-8", "replace"))]
     flags = [o for o in gcc_opts if o[:2] not in ("-I", "-D", "-U") and o != "-Werror"]
     return checks, skipped, oracle.gcc_check(CC, pre.stdout, text, bitprobes, flags, ROOT)
+
+
+def valid_cases():
+    path = os.path.join(HERE, "sema", "valid.cases")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    return [(b.split("\n", 1)[0].strip(), b.split("\n", 1)[1])
+            for b in re.split(r"^### ", text, flags=re.M)[1:]]
 
 
 def wrong_cases():
@@ -170,6 +179,24 @@ def main():
             print("slopcc-sema: FAIL wrong program %s: slopcc status %d, expected an error on "
                   "line %d first:\n%s" % (name, rc, line, err))
             failures += 1
+    # valid programs: GCC and slopcc must both accept them
+    good = valid_cases()
+    vdir = os.path.join(OUT, "valid")
+    os.makedirs(vdir, exist_ok=True)
+    for name, source in good:
+        path = os.path.join(vdir, name + ".c")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(source)
+        g = subprocess.run([CC, "-std=c17", "-pedantic-errors", "-fsyntax-only", path],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
+        if g.returncode != 0:
+            print("slopcc-sema: FAIL valid program %s: %s -std=c17 -pedantic-errors rejects "
+                  "it:\n%s" % (name, CC, g.stderr.decode("utf-8", "replace")[:2000]))
+            failures += 1
+        rc, stdout, err = run_slopcc(["-fsyntax-only", path])
+        if rc != 0 or err != "":
+            print("slopcc-sema: FAIL valid program %s: slopcc status %d:\n%s" % (name, rc, err))
+            failures += 1
     if analysed + len(exceptions_seen) < diff_gcc.MIN_RUNS + len(parse_sources.NOT_BUILT_OPTIONS):
         print("slopcc-sema: FAIL: only %d runs, expected at least %d" %
               (analysed + len(exceptions_seen),
@@ -186,10 +213,11 @@ def main():
         return 1
     print("slopcc-sema: PASS (%d runs of %d sources analysed without diagnostics, %d listed "
           "exception%s; %d items of the sources and %d of the cases equal to %s's; %d not "
-          "compared; %d wrong programs rejected by %s and slopcc)" %
+          "compared; %d wrong programs rejected by %s and slopcc, %d valid programs accepted by "
+          "both)" %
           (analysed, len({r[1] for r in runs}), len(exceptions_seen),
            "" if len(exceptions_seen) == 1 else "s", checked, case_checks, CC, len(skipped),
-           len(wrong), CC))
+           len(wrong), CC, len(good)))
     return 0
 
 

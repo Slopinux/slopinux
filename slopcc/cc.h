@@ -218,7 +218,13 @@ struct decl {
     unsigned char has_def;    /* entity: a definition has been seen */
     unsigned char had_tentative; /* entity: a tentative definition has been seen */
     struct decl *entity;      /* the first declaration of the same object or function */
-    struct decl *latest;      /* entity: its latest declaration (the composite type) */
+    struct decl *latest;      /* entity: its latest file-scope declaration (or first) */
+    struct type *etype;       /* entity: the composite type of all its declarations,
+                                 visible or not (6.2.7p2); the type of the object or
+                                 function (a declaration's own type has only what was
+                                 visible where it was declared, 6.2.7p4) */
+    struct type *ftype;       /* entity: etype as of its latest file-scope declaration,
+                                 which a tentative definition completes (6.9.2p2) */
     struct decl *def;         /* entity: its function definition */
     struct type *deftype;     /* function definition: its own type, whose parameters the
                                  body uses (type becomes the composite type) */

@@ -118,6 +118,29 @@ def constraints(binary, cases):
               "status %d\n--- stdout:\n%s--- stderr:\n%s" % (rc, out[:500], err))
 
 
+def valid_cases():
+    """sema/valid.cases: programs GCC and slopcc must accept (### NAME, then source)."""
+    text = read(os.path.join(CASES, "valid.cases"))
+    return [(b.split("\n", 1)[0].strip(), b.split("\n", 1)[1])
+            for b in re.split(r"^### ", text, flags=re.M)[1:]]
+
+
+def valid(binary, cases):
+    d = os.path.join(SCRATCH, os.path.basename(binary), "valid")
+    os.makedirs(d, exist_ok=True)
+    for name, source in cases:
+        path = os.path.join(d, name + ".c")
+        write(path, source)
+        rc, out, err = run(binary, ["-fsyntax-only", path])
+        check(rc == 0 and out == "" and err == "",
+              "%s valid %s" % (os.path.basename(binary), name),
+              "status %d\n--- stderr:\n%s" % (rc, err))
+        rc, out, err = run(binary, ["--dump-types", path])
+        check(rc == 0 and err == "" and out != "",
+              "%s valid %s (--dump-types)" % (os.path.basename(binary), name),
+              "status %d\n--- stderr:\n%s" % (rc, err))
+
+
 def generated(binary):
     name = os.path.basename(binary)
     d = os.path.join(SCRATCH, name)
@@ -269,16 +292,19 @@ def main():
             print("slopcc-sema-test: FAIL: %s/%s: test inputs are NAME.c.in" % (CASES, n))
             return 1
     cases = constraint_cases()
+    good = valid_cases()
     ntypes = 0
     for b in BINARIES:
         ntypes = type_cases(b)
         constraints(b, cases)
+        valid(b, good)
         generated(b)
     if failures:
         print("slopcc-sema-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1
-    print("slopcc-sema-test: PASS (%d checks: %d analysed-tree cases, %d constraint cases and "
-          "the generated cases, each on slopcc and slopcc-ubsan)" % (checks, ntypes, len(cases)))
+    print("slopcc-sema-test: PASS (%d checks: %d analysed-tree cases, %d constraint cases, %d "
+          "valid programs and the generated cases, each on slopcc and slopcc-ubsan)" %
+          (checks, ntypes, len(cases), len(good)))
     return 0
 
 

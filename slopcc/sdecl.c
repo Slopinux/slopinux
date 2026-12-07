@@ -9,11 +9,14 @@
  * with linkage, else external; an object at file scope without storage class is
  * external; everything else has none. Declarations of the same identifier with
  * linkage denote one entity: the first declaration (decl->entity) records whether a
- * definition was seen, whether it was used, and its latest declaration, whose type is
- * the composite of all of them (6.2.7p4). The earlier declaration is found through the
- * parser's scopes (decl->prior in the same scope, decl->hidden visible from an outer
- * one) or, when it is hidden, through ident->ext, the latest declaration with linkage
- * of that name: 6.2.7p2 requires compatible types for those too.
+ * definition was seen, whether it was used, its latest declaration and `etype`, the
+ * composite type of all of them, which every new declaration must be compatible with
+ * (6.2.7p2). The earlier declaration is found through the parser's scopes (decl->prior
+ * in the same scope, decl->hidden visible from an outer one) or, when it is hidden,
+ * through ident->ext, the latest declaration with linkage of that name. A
+ * declaration's own type becomes the composite only with a visible earlier one
+ * (6.2.7p4): `void f(void) { extern int a[3]; } extern int a[];` leaves the second `a`
+ * incomplete, while the entity's etype is int[3].
  */
 
 #include <string.h>
@@ -110,42 +113,44 @@ static int same_type(const struct type *a, const struct type *b)
 }
 
 /*
- * Whether redeclaration d agrees with the earlier declarations (prev, the latest one,
- * has the composite type of all of them; e is the entity). For a function defined
+ * Whether redeclaration d agrees with the earlier declarations (`earlier` is the
+ * composite type of all of them, the entity's etype; e is the entity). For a function defined
  * without a prototype (an identifier list or `()`, d->deftype or e->def) and declared
  * with one, 6.7.6.3p15's rule for a definition (proto_fits_definition) applies in
  * place of the rule for `()` to the definition, and in addition to it to a later
  * prototype, as in GCC; the composite type no longer shows the definition once a
  * prototype has been merged in.
  */
-static int redeclaration_ok(const struct decl *d, const struct decl *prev,
+static int redeclaration_ok(const struct decl *d, const struct type *earlier,
                             const struct decl *e)
 {
     const struct type *def = d->deftype != NULL ? d->deftype
                              : e->def != NULL ? e->def->deftype : NULL;
-    const struct type *other = d->deftype != NULL ? prev->type : d->type;
+    const struct type *other = d->deftype != NULL ? earlier : d->type;
 
     if (d->kind != D_FUNC || def == NULL || def->proto == FN_PROTOTYPE ||
         is_error(other) || other->kind != TY_FUNC || other->proto != FN_PROTOTYPE)
-        return compatible(prev->type, d->type);
+        return compatible(earlier, d->type);
     if (!proto_fits_definition(other, def))
         return 0;
     /* GCC: a prototype after the definition must also meet the rule for `()` (no
      * `...`); one before it need not (the definition's rule does not mention `...`) */
-    if (d->deftype == NULL && !compatible(prev->type, d->type))
+    if (d->deftype == NULL && !compatible(earlier, d->type))
         return 0;
-    /* two prototypes (an earlier one in prev's composite type, and d) */
-    return prev->type->proto != FN_PROTOTYPE || d->type->proto != FN_PROTOTYPE ||
-           compatible(prev->type, d->type);
+    /* two prototypes (an earlier one in the composite type, and d) */
+    return earlier->proto != FN_PROTOTYPE || d->type->proto != FN_PROTOTYPE ||
+           compatible(earlier, d->type);
 }
 
 /*
  * Connects d with an earlier declaration of the same entity: kinds, linkage and types
  * must agree; d gets the composite type. 0, or -1 after an error.
  */
-static int merge(struct sema *s, struct decl *d)
+static int merge(struct sema *s, struct decl *d, int file_scope)
 {
     struct decl *prev = NULL, *e;
+    struct type *earlier;
+    int visible = 1; /* prev is visible where d is declared (6.2.7p4) */
 
     if (d->prior != NULL) {
         prev = d->prior;
@@ -158,12 +163,15 @@ static int merge(struct sema *s, struct decl *d)
     } else if (d->linkage != L_NONE) {
         if (visible_linkage(d) != L_NONE)
             prev = d->hidden;
-        else if (d->name->ext != NULL)
+        else if (d->name->ext != NULL) {
             prev = d->name->ext;
+            visible = 0;
+        }
     }
     if (prev == NULL) {
         d->entity = d;
         d->latest = d;
+        d->etype = d->ftype = d->type;
         if (d->linkage != L_NONE) {
             d->name->ext = d;
             add_entity(s, d);
@@ -189,14 +197,21 @@ static int merge(struct sema *s, struct decl *d)
         return -1;
     }
     e = prev->entity != NULL ? prev->entity : prev;
-    if (!redeclaration_ok(d, prev, e)) {
+    earlier = e->etype != NULL ? e->etype : prev->type;
+    if (!redeclaration_ok(d, earlier, e)) {
         serr_decl(s, d, "conflicting types for '%s': '%s' and earlier '%s' (C17 6.2.7p2)",
-                  name_of(d), type_str(s, d->type), type_str(s, prev->type));
+                  name_of(d), type_str(s, d->type), type_str(s, earlier));
         return -1;
     }
-    d->type = composite(s, d->type, prev->type);
+    /* d's own type takes in only what a visible earlier declaration says (6.2.7p4) */
+    if (visible)
+        d->type = composite(s, d->type, prev->type);
+    e->etype = composite(s, d->type, earlier);
     d->entity = e;
-    e->latest = d;
+    if (file_scope) {
+        e->latest = d;
+        e->ftype = e->etype;
+    }
     d->name->ext = d;
     return 0;
 }
@@ -262,7 +277,7 @@ static void function_decl(struct sema *s, struct decl *d, int file_scope)
     else
         d->linkage = (unsigned char)(visible_linkage(d) != L_NONE ? visible_linkage(d)
                                                                   : L_EXTERNAL);
-    (void)merge(s, d);
+    (void)merge(s, d, file_scope);
 }
 
 static void object_decl(struct sema *s, struct decl *d, int file_scope)
@@ -328,7 +343,7 @@ static void object_decl(struct sema *s, struct decl *d, int file_scope)
         ok = 0;
     if (!ok)
         return;
-    if (merge(s, d) < 0)
+    if (merge(s, d, file_scope) < 0)
         return;
     if (d->entity != d && d->align != NULL && d->entity->align != NULL &&
         d->oalign != d->entity->oalign)
@@ -342,10 +357,10 @@ static void object_decl(struct sema *s, struct decl *d, int file_scope)
         d->entity->has_def = 1;
         d->defined = 1;
         check_initializer(s, d, d->duration != SD_AUTO);
-        if (d->entity->latest == d && d->entity != d) {
-            /* the initializer may have completed the type */
-            d->entity->latest = d;
-        }
+        /* the initializer may have completed the type */
+        d->entity->etype = composite(s, d->type, d->entity->etype);
+        if (file_scope)
+            d->entity->ftype = d->entity->etype;
     } else if (file_scope && d->storage != SC_EXTERN) {
         d->tentative = 1;
         d->entity->had_tentative = 1;
@@ -415,16 +430,27 @@ void finish_tentatives(struct sema *s)
     for (i = 0; i < s->nentities && !sema_stopped(s); i++) {
         struct decl *e = s->entities[i], *l = e->latest != NULL ? e->latest : e;
 
-        if (e->kind == D_VAR && e->had_tentative && !e->has_def && !is_error(l->type)) {
-            if (l->type->kind == TY_ARRAY && !l->type->alen_known &&
-                is_complete(l->type->base)) {
-                struct type *t = array_of(s, l->type->base, 1);
+        if (e->kind == D_VAR && e->had_tentative && !e->has_def && !is_error(e->etype)) {
+            /* the composite type as of the end of the translation unit, at file scope
+             * (6.9.2p2; with what hidden earlier declarations said, as GCC) */
+            struct type *f = e->ftype != NULL ? e->ftype : e->etype;
+
+            if (f->kind == TY_ARRAY && !f->alen_known && is_complete(f->base)) {
+                struct type *t = array_of(s, f->base, 1);
 
                 if (!is_error(t))
-                    t->quals = l->type->quals;
-                l->type = t;
+                    t->quals = f->quals;
+                if (!compatible(t, e->etype)) {
+                    serr_decl(s, l, "type of '%s' completed as '%s' by its tentative "
+                              "definition, incompatible with '%s' (C17 6.9.2p2, 6.2.7p2)",
+                              name_of(l), type_str(s, t), type_str(s, e->etype));
+                    continue;
+                }
+                e->etype = composite(s, t, e->etype);
+                if (l->type->kind == TY_ARRAY && !l->type->alen_known)
+                    l->type = t; /* shown completed by --dump-types */
             }
-            if (!is_complete(l->type)) {
+            if (!is_complete(e->etype)) {
                 serr_decl(s, l, "storage size of '%s' is not known at the end of the "
                           "translation unit (C17 6.9.2p2)", name_of(l));
                 continue;
