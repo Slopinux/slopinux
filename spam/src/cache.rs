@@ -12,6 +12,7 @@
 //!   2026-12-07); a dry run leaves it and reads the repository's copy;
 //! - anything else under that name (a symbolic link, a hard link, a device, a
 //!   socket, another owner or mode) is refused (`untrusted`) and left alone.
+//!
 //! Files are written atomically (`Fd::replace`) and deleted with one `unlink`,
 //! so a kill leaves a complete file, no file, or a `.tmp-` file that `spam
 //! check` removes; a concurrent reader verifies whatever it opened.
