@@ -1,0 +1,682 @@
+//! QEMU-only PID 1 suite for SPAM's build sandbox (Stage 8 #11 part 1, D-112): real
+//! build scripts run through `spam::sandbox::run` as the ordinary user 1000 with the
+//! real /bin/slopsh, Slopbox and the sandbox-probe helper, and every isolation
+//! property is checked as its own named check, from inside and from outside.
+#![no_std]
+#![no_main]
+extern crate alloc;
+use alloc::{ffi::CString, format, string::String, vec, vec::Vec};
+use sloplibc::{errln, ffi, outln};
+use spam::sandbox::{self, Bind, Error, Limits, Outcome, Spec, Step};
+
+sloplibc::entry!(selftest);
+
+const USER: u32 = 1000;
+const EACCES: i32 = 13;
+const ENOENT: i32 = 2;
+const EROFS: i32 = 30;
+const EXDEV: i32 = 18;
+const ENOSPC: i32 = 28;
+const EFBIG: i32 = 27;
+const ESRCH: i32 = 3;
+const ENETUNREACH: i32 = 101;
+const AT_SYMLINK_NOFOLLOW: i32 = 0x100;
+const O_RDONLY: i32 = 0;
+const O_TRUNC: i32 = 0o1000;
+
+struct Checks {
+    run: usize,
+    failed: usize,
+}
+impl Checks {
+    fn check(&mut self, ok: bool, label: &str) {
+        self.run += 1;
+        if !ok {
+            self.failed += 1;
+        }
+        let _ = outln!("spam-sandbox-selftest: {}: {}", if ok { "PASS" } else { "FAIL" }, label);
+    }
+}
+
+fn cs(s: &str) -> CString {
+    CString::new(s).unwrap_or_default()
+}
+
+fn cvt(r: i32, what: &str) -> Result<i32, String> {
+    if r < 0 {
+        Err(format!("{}: errno {}", what, ffi::errno()))
+    } else {
+        Ok(r)
+    }
+}
+
+fn lstat(path: &str) -> Option<ffi::Stat> {
+    let p = cs(path);
+    let mut st = core::mem::MaybeUninit::zeroed();
+    // SAFETY: p is terminated, st is writable for the C struct.
+    if unsafe { ffi::fstatat(ffi::AT_FDCWD, p.as_ptr(), st.as_mut_ptr(), AT_SYMLINK_NOFOLLOW) } != 0 {
+        return None;
+    }
+    // SAFETY: fstatat succeeded.
+    Some(unsafe { st.assume_init() })
+}
+
+fn exists(path: &str) -> bool {
+    lstat(path).is_some()
+}
+
+fn mkdir(path: &str, mode: u32, owner: u32) -> Result<(), String> {
+    let p = cs(path);
+    // SAFETY: p is terminated.
+    if unsafe { ffi::mkdirat(ffi::AT_FDCWD, p.as_ptr(), mode) } != 0 && ffi::errno() != ffi::EEXIST {
+        return Err(format!("mkdir {}: errno {}", path, ffi::errno()));
+    }
+    chown(path, owner, mode)
+}
+
+fn chown(path: &str, owner: u32, mode: u32) -> Result<(), String> {
+    let p = cs(path);
+    // SAFETY: p is terminated; O_PATH is not used so fchown/fchmod work.
+    let fd = cvt(unsafe { ffi::openat(ffi::AT_FDCWD, p.as_ptr(), O_RDONLY | ffi::O_CLOEXEC | ffi::O_NOFOLLOW) }, path)?;
+    // SAFETY: fd was opened above.
+    let r = unsafe { ffi::fchown(fd, owner, owner) };
+    // SAFETY: as above; chmod after chown so set-ID bits survive.
+    let m = unsafe { ffi::fchmod(fd, mode) };
+    // SAFETY: as above.
+    unsafe { ffi::close(fd) };
+    cvt(r, path)?;
+    cvt(m, path).map(|_| ())
+}
+
+fn write_file(path: &str, bytes: &[u8], mode: u32, owner: u32) -> Result<(), String> {
+    let p = cs(path);
+    // SAFETY: p is terminated; mode given for O_CREAT.
+    let fd = cvt(
+        unsafe { ffi::openat(ffi::AT_FDCWD, p.as_ptr(), ffi::O_WRONLY | ffi::O_CREAT | O_TRUNC | ffi::O_CLOEXEC, 0o600) },
+        path,
+    )?;
+    // SAFETY: bytes readable for its length.
+    let n = unsafe { ffi::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+    // SAFETY: fd opened above.
+    unsafe { ffi::close(fd) };
+    if n != bytes.len() as isize {
+        return Err(format!("write {}", path));
+    }
+    chown(path, owner, mode)
+}
+
+fn read_file(path: &str) -> Option<Vec<u8>> {
+    let p = cs(path);
+    // SAFETY: p is terminated.
+    let fd = unsafe { ffi::openat(ffi::AT_FDCWD, p.as_ptr(), O_RDONLY | ffi::O_CLOEXEC | ffi::O_NOFOLLOW) };
+    if fd < 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        // SAFETY: buf is writable for its length.
+        let n = unsafe { ffi::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+        if n <= 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n as usize]);
+    }
+    // SAFETY: fd opened above.
+    unsafe { ffi::close(fd) };
+    Some(out)
+}
+
+fn symlink(target: &str, path: &str) -> Result<(), String> {
+    let (t, p) = (cs(target), cs(path));
+    // SAFETY: both terminated.
+    cvt(unsafe { ffi::symlinkat(t.as_ptr(), ffi::AT_FDCWD, p.as_ptr()) }, path).map(|_| ())
+}
+
+fn mount(source: &str, target: &str, fstype: &str, flags: u64) -> Result<(), String> {
+    let (s, t, f) = (cs(source), cs(target), cs(fstype));
+    // SAFETY: all strings terminated; no data argument.
+    let r = unsafe { ffi::mount(s.as_ptr(), t.as_ptr(), f.as_ptr(), flags, core::ptr::null()) };
+    cvt(r, target).map(|_| ())
+}
+
+/// Copies /bin (regular files and symlinks) into `dest`.
+fn copy_bin(dest: &str) -> Result<(), String> {
+    let p = cs("/bin");
+    // SAFETY: p terminated.
+    let fd = cvt(unsafe { ffi::openat(ffi::AT_FDCWD, p.as_ptr(), O_RDONLY | ffi::O_DIRECTORY | ffi::O_CLOEXEC) }, "/bin")?;
+    // SAFETY: fd is an open directory; fdopendir takes ownership.
+    let dir = unsafe { ffi::fdopendir(fd) };
+    if dir.is_null() {
+        return Err(String::from("fdopendir /bin"));
+    }
+    let mut names = Vec::new();
+    loop {
+        // SAFETY: dir is open.
+        let e = unsafe { ffi::readdir(dir) };
+        if e.is_null() {
+            break;
+        }
+        // SAFETY: d_name is NUL-terminated within the record.
+        let name = unsafe { core::ffi::CStr::from_ptr((*e).d_name.as_ptr()) };
+        let name = String::from(name.to_str().unwrap_or("."));
+        if name != "." && name != ".." {
+            names.push(name);
+        }
+    }
+    // SAFETY: dir was opened above.
+    unsafe { ffi::closedir(dir) };
+    for name in names {
+        let from = format!("/bin/{}", name);
+        let to = format!("{}/{}", dest, name);
+        let st = lstat(&from).ok_or_else(|| format!("lstat {}", from))?;
+        if st.st_mode & ffi::S_IFMT == ffi::S_IFLNK {
+            let target = spam::fs::Fd(ffi::AT_FDCWD).readlink(&from).map_err(|e| format!("{:?}", e))?;
+            symlink(&target, &to)?;
+        } else {
+            let bytes = read_file(&from).ok_or_else(|| format!("read {}", from))?;
+            write_file(&to, &bytes, 0o755, 0)?;
+        }
+    }
+    Ok(())
+}
+
+/// Moves the root from the initramfs onto a tmpfs, as a booted system's root is a
+/// mount of its own (pivot_root(2) refuses to move the initramfs root).
+fn switch_root() -> Result<(), String> {
+    mkdir("/newroot", 0o755, 0)?;
+    mount("tmpfs", "/newroot", "tmpfs", 0)?;
+    for d in ["bin", "proc", "dev", "tmp", "home", "src", "deps"] {
+        mkdir(&format!("/newroot/{}", d), 0o755, 0)?;
+    }
+    copy_bin("/newroot/bin")?;
+    let dot = cs("/newroot");
+    // SAFETY: path terminated.
+    cvt(unsafe { ffi::chdir(dot.as_ptr()) }, "chdir /newroot")?;
+    mount(".", "/", "", ffi::MS_MOVE)?;
+    // SAFETY: "." is the moved tmpfs.
+    cvt(unsafe { ffi::chroot(c".".as_ptr()) }, "chroot")?;
+    // SAFETY: path terminated.
+    cvt(unsafe { ffi::chdir(c"/".as_ptr()) }, "chdir /")?;
+    Ok(())
+}
+
+fn mount_system() -> Result<(), String> {
+    mount("proc", "/proc", "proc", ffi::MS_NOSUID | ffi::MS_NODEV | ffi::MS_NOEXEC)?;
+    mount("devtmpfs", "/dev", "devtmpfs", ffi::MS_NOSUID | ffi::MS_NOEXEC)?;
+    mount("tmpfs", "/tmp", "tmpfs", ffi::MS_NOSUID | ffi::MS_NODEV)?;
+    Ok(())
+}
+
+fn umount(path: &str) {
+    let p = cs(path);
+    // SAFETY: p is terminated.
+    unsafe { ffi::umount2(p.as_ptr(), ffi::MNT_DETACH) };
+}
+
+/// The specification shared by most checks.
+struct Plan<'a> {
+    program: &'a str,
+    args: Vec<&'a str>,
+    inputs: Vec<Bind<'a>>,
+    build: Bind<'a>,
+    env: Vec<&'a str>,
+    limits: Limits,
+    /// Open an extra inheritable descriptor (to a secret) before running.
+    leak_fd: bool,
+    /// Pass /dev/console (a terminal) as the output.
+    tty_output: bool,
+}
+
+const ENV: [&str; 3] = ["PATH=/bin", "HOME=/build", "SPAM_TEST=1"];
+const LIMITS: Limits = Limits {
+    seconds: 60,
+    cpu_seconds: None,
+    file_size: None,
+    processes: None,
+    open_files: None,
+    address_space: None,
+};
+const INPUTS: [Bind<'static>; 3] = [
+    Bind { host: "/bin", inside: "/bin" },
+    Bind { host: "/src", inside: "/src" },
+    Bind { host: "/deps", inside: "/deps" },
+];
+const BUILD: Bind<'static> = Bind { host: "/home/guest/build", inside: "/build" };
+const LOG: &str = "/home/guest/output.log";
+
+fn plan<'a>(program: &'a str, args: &[&'a str]) -> Plan<'a> {
+    Plan {
+        program,
+        args: args.to_vec(),
+        inputs: INPUTS.to_vec(),
+        build: BUILD,
+        env: ENV.to_vec(),
+        limits: LIMITS,
+        leak_fd: false,
+        tty_output: false,
+    }
+}
+
+fn sh(script: &str) -> Plan<'_> {
+    plan("/bin/slopsh", &[]).with_args(vec!["-c", script])
+}
+
+fn probe<'a>(args: &[&'a str]) -> Plan<'a> {
+    plan("/bin/sandbox-probe", args)
+}
+
+impl<'a> Plan<'a> {
+    fn with_args(mut self, args: Vec<&'a str>) -> Self {
+        self.args = args;
+        self
+    }
+}
+
+/// Runs the plan as `uid` (None: as root, PID 1 itself) and returns the result as
+/// its Debug text, which the checks compare.
+fn run_as(uid: Option<u32>, p: &Plan) -> String {
+    let mut pipe = [-1i32; 2];
+    // SAFETY: the array has room for two descriptors.
+    if unsafe { ffi::pipe2(pipe.as_mut_ptr(), ffi::O_CLOEXEC) } != 0 {
+        return String::from("pipe failed");
+    }
+    // SAFETY: fork in a single-threaded process.
+    let pid = unsafe { ffi::fork() };
+    if pid == 0 {
+        // SAFETY: closes the child's copy of the read end.
+        unsafe { ffi::close(pipe[0]) };
+        if let Some(uid) = uid {
+            // SAFETY: a disposable QEMU child drops to the test user.
+            let dropped = unsafe { ffi::setgroups(0, core::ptr::null()) } == 0
+                // SAFETY: as above.
+                && unsafe { ffi::setgid(uid) } == 0
+                // SAFETY: as above.
+                && unsafe { ffi::setuid(uid) } == 0;
+            if !dropped {
+                // SAFETY: ends this child.
+                unsafe { ffi::_exit(125) };
+            }
+        }
+        let text = format!("{:?}", run_here(p));
+        // SAFETY: the text is readable for its length.
+        unsafe { ffi::write(pipe[1], text.as_ptr().cast(), text.len()) };
+        // SAFETY: ends this child.
+        unsafe { ffi::_exit(0) };
+    }
+    // SAFETY: closes the parent's copy of the write end.
+    unsafe { ffi::close(pipe[1]) };
+    let mut text = Vec::new();
+    let mut buf = [0u8; 256];
+    loop {
+        // SAFETY: buf is writable.
+        let n = unsafe { ffi::read(pipe[0], buf.as_mut_ptr().cast(), buf.len()) };
+        if n <= 0 {
+            break;
+        }
+        text.extend_from_slice(&buf[..n as usize]);
+    }
+    // SAFETY: read end opened above.
+    unsafe { ffi::close(pipe[0]) };
+    let mut status = 0;
+    // SAFETY: waits for our own child.
+    unsafe { ffi::waitpid(pid, &mut status, 0) };
+    String::from_utf8(text).unwrap_or_default()
+}
+
+fn run_here(p: &Plan) -> Result<Outcome, Error> {
+    let log = cs(if p.tty_output { "/dev/console" } else { LOG });
+    let flags = if p.tty_output { ffi::O_WRONLY } else { ffi::O_WRONLY | ffi::O_CREAT | O_TRUNC };
+    // SAFETY: path terminated; mode for O_CREAT.
+    let output = unsafe { ffi::openat(ffi::AT_FDCWD, log.as_ptr(), flags | ffi::O_CLOEXEC, 0o600) };
+    if p.leak_fd {
+        let secret = cs("/home/guest/secret");
+        // SAFETY: deliberately inheritable (no O_CLOEXEC): the sandbox must close it.
+        unsafe { ffi::openat(ffi::AT_FDCWD, secret.as_ptr(), O_RDONLY) };
+    }
+    let spec = Spec {
+        program: p.program,
+        args: &p.args,
+        env: &p.env,
+        inputs: &p.inputs,
+        build: p.build,
+        output,
+        limits: p.limits,
+    };
+    sandbox::run(&spec)
+}
+
+fn exited(code: i32) -> String {
+    format!("{:?}", Ok::<Outcome, Error>(Outcome::Exited(code)))
+}
+
+fn setup_error(step: Step, errno: i32) -> String {
+    format!("{:?}", Err::<Outcome, Error>(Error::Setup { step, errno }))
+}
+
+/// Runs as the user and checks the result text; prints the log on a mismatch.
+fn expect(c: &mut Checks, p: &Plan, want: &str, label: &str) {
+    let got = run_as(Some(USER), p);
+    let ok = got == want;
+    c.check(ok, label);
+    if !ok {
+        let _ = errln!("spam-sandbox-selftest: got {}, want {}", got, want);
+        if let Some(log) = read_file(LOG) {
+            let _ = errln!("spam-sandbox-selftest: output: {}", String::from_utf8_lossy(&log));
+        }
+    }
+}
+
+/// A probe that must fail with one of `errnos`.
+fn refused(c: &mut Checks, args: &[&str], errnos: &[i32], label: &str) {
+    let got = run_as(Some(USER), &probe(args));
+    let ok = errnos.iter().any(|e| got == exited(*e));
+    c.check(ok, label);
+    if !ok {
+        let _ = errln!("spam-sandbox-selftest: got {}, want one of errnos {:?}", got, errnos);
+    }
+}
+
+/// Processes of uid 1000 other than `except`, from the outside (/proc of PID 1).
+fn user_processes(except: i32) -> usize {
+    let mut count = 0;
+    let p = cs("/proc");
+    // SAFETY: p terminated.
+    let fd = unsafe { ffi::openat(ffi::AT_FDCWD, p.as_ptr(), O_RDONLY | ffi::O_DIRECTORY | ffi::O_CLOEXEC) };
+    if fd < 0 {
+        return usize::MAX;
+    }
+    // SAFETY: fd is an open directory.
+    let dir = unsafe { ffi::fdopendir(fd) };
+    loop {
+        // SAFETY: dir is open.
+        let e = unsafe { ffi::readdir(dir) };
+        if e.is_null() {
+            break;
+        }
+        // SAFETY: d_name is NUL-terminated.
+        let name = unsafe { core::ffi::CStr::from_ptr((*e).d_name.as_ptr()) };
+        let name = name.to_str().unwrap_or("");
+        let Ok(pid) = name.parse::<i32>() else { continue };
+        if pid == except {
+            continue;
+        }
+        if let Some(st) = lstat(&format!("/proc/{}", name)) {
+            let status = read_file(&format!("/proc/{}/stat", name)).unwrap_or_default();
+            let zombie = String::from_utf8_lossy(&status).contains(") Z ");
+            if st.st_uid == USER && !zombie {
+                count += 1;
+            }
+        }
+    }
+    // SAFETY: dir opened above.
+    unsafe { ffi::closedir(dir) };
+    count
+}
+
+fn now_ms() -> i64 {
+    let mut t = ffi::Timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: t writable.
+    unsafe { ffi::clock_gettime(1, &mut t) };
+    t.tv_sec * 1000 + t.tv_nsec / 1_000_000
+}
+
+/// A process of the user outside any sandbox; nothing inside may signal it.
+fn start_victim() -> i32 {
+    // SAFETY: fork in a single-threaded process.
+    let pid = unsafe { ffi::fork() };
+    if pid == 0 {
+        // SAFETY: the child drops to the user and sleeps for ever.
+        unsafe {
+            ffi::setgroups(0, core::ptr::null());
+            ffi::setgid(USER);
+            ffi::setuid(USER);
+        }
+        let t = ffi::Timespec { tv_sec: 100_000, tv_nsec: 0 };
+        loop {
+            // SAFETY: t is a valid timespec.
+            unsafe { ffi::nanosleep(&t, core::ptr::null_mut()) };
+        }
+    }
+    pid
+}
+
+fn alive(pid: i32) -> bool {
+    let stat = read_file(&format!("/proc/{}/stat", pid)).unwrap_or_default();
+    !stat.is_empty() && !String::from_utf8_lossy(&stat).contains(") Z ")
+}
+
+fn prepare() -> Result<(), String> {
+    mkdir("/home", 0o755, 0)?;
+    mkdir("/home/guest", 0o700, USER)?;
+    mkdir("/home/guest/build", 0o755, USER)?;
+    write_file("/home/guest/secret", b"top secret\n", 0o644, USER)?;
+    write_file("/src/input.txt", b"input data\n", 0o644, 0)?;
+    mkdir("/deps/sub", 0o755, 0)?;
+    let probe = read_file("/bin/sandbox-probe").ok_or("read probe")?;
+    write_file("/deps/setuid-probe", &probe, 0o4755, 0)?;
+    write_file("/deps/setgid-probe", &probe, 0o2755, 0)?;
+    // A host-side link planted in the build directory pointing outside it.
+    symlink("/home/guest/escaped", "/home/guest/build/planted")?;
+    symlink("/src", "/srclink")?;
+    mkdir("/home/guest/foreign", 0o755, 0)?;
+    Ok(())
+}
+
+fn clean_build() -> Result<(), String> {
+    for name in ["out.txt", "copy.txt", "l2", "hl", "big", "n", "x"] {
+        let p = cs(&format!("/home/guest/build/{}", name));
+        // SAFETY: p terminated.
+        unsafe { ffi::unlinkat(ffi::AT_FDCWD, p.as_ptr(), 0) };
+    }
+    Ok(())
+}
+
+/// Checks that need the initramfs root (before the switch): pivot_root is refused
+/// there, so setup must stop at that step and the script must not run.
+fn before_switch(c: &mut Checks) -> Result<(), String> {
+    mount_system()?;
+    for d in ["/home", "/src", "/deps"] {
+        mkdir(d, 0o755, 0)?;
+    }
+    mkdir("/home/guest", 0o700, USER)?;
+    mkdir("/home/guest/build", 0o755, USER)?;
+    let p = sh("echo ran > /build/marker");
+    let got = run_as(Some(USER), &p);
+    c.check(
+        got == setup_error(Step::PivotRoot, ffi::EINVAL),
+        "injected failure: on an initramfs root setup stops at pivot-root (no weaker fallback)",
+    );
+    if got != setup_error(Step::PivotRoot, ffi::EINVAL) {
+        let _ = errln!("spam-sandbox-selftest: got {}", got);
+    }
+    c.check(!exists("/home/guest/build/marker"), "the script did not run after the failed step");
+    for m in ["/tmp", "/dev", "/proc"] {
+        umount(m);
+    }
+    Ok(())
+}
+
+fn checks(c: &mut Checks) -> Result<(), String> {
+    prepare()?;
+    let victim = start_victim();
+
+    // The normal path.
+    expect(c, &sh("echo built > /build/out.txt && cat /src/input.txt > /build/copy.txt"), &exited(0),
+        "a normal script runs and exits 0");
+    c.check(read_file("/home/guest/build/out.txt").as_deref() == Some(b"built\n"),
+        "the caller sees the script's output file");
+    c.check(read_file("/home/guest/build/copy.txt").as_deref() == Some(b"input data\n"),
+        "the script reads a declared input");
+    c.check(lstat("/home/guest/build/out.txt").is_some_and(|s| s.st_uid == USER),
+        "the output file belongs to the user");
+    expect(c, &sh("exit 7"), &exited(7), "the script's exit status is returned");
+    expect(c, &plan("/bin/env", &[]), &exited(0), "env runs");
+    c.check(read_file(LOG).as_deref() == Some(b"PATH=/bin\nHOME=/build\nSPAM_TEST=1\n"),
+        "the environment is exactly the specification's");
+    expect(c, &sh("echo hidden > /dev/null && cat /dev/null"), &exited(0), "/dev/null works");
+    expect(c, &sh("ls /dev > /build/out.txt"), &exited(0), "ls /dev");
+    c.check(read_file("/home/guest/build/out.txt").as_deref()
+        == Some(b"fd\nfull\nnull\nrandom\nstderr\nstdin\nstdout\nurandom\nzero\n"),
+        "/dev holds exactly null, zero, full, random, urandom and the fd links");
+    expect(c, &sh("ls / > /build/out.txt"), &exited(0), "ls /");
+    c.check(read_file("/home/guest/build/out.txt").as_deref() == Some(b"bin\nbuild\ndeps\ndev\nproc\nsrc\n"),
+        "the root holds only the binds, /dev and /proc");
+    refused(c, &["read", "/sys/kernel/uevent_seqnum"], &[ENOENT], "there is no /sys");
+    expect(c, &probe(&["hostname", "spam-build"]), &exited(0), "the host name is spam-build");
+    expect(c, &probe(&["pids"]), &exited(2), "/proc shows only the sandbox's two processes");
+    let mut leak = probe(&["fds"]);
+    leak.leak_fd = true;
+    expect(c, &leak, &exited(0), "no descriptor leaks in: only 0-2 open, stdin is /dev/null");
+
+    // Writes outside the build directory.
+    for (path, label) in [
+        ("/x", "a write to / fails"),
+        ("/bin/x", "a write to /bin fails"),
+        ("/tmp/x", "a write to /tmp fails"),
+        ("/home/guest/x", "a write to the home directory fails"),
+        ("/src/x", "a write into an input fails"),
+        ("/build/../x", "a write through .. fails"),
+        ("/proc/self/root/x", "a write through /proc/self/root fails"),
+        ("/proc/1/root/x", "a write through /proc/1/root fails"),
+        ("/proc/self/root/home/guest/x", "a write to the home directory via /proc/self/root fails"),
+        ("/build/planted", "a write through a host-planted symlink fails"),
+        ("/dev/x", "a write to /dev fails"),
+    ] {
+        refused(c, &["write", path], &[EROFS, ENOENT, EACCES], label);
+    }
+    expect(c, &sh("ln -s /home/guest/escaped2 /build/l2 && /bin/sandbox-probe write /build/l2"), &exited(ENOENT),
+        "a write through a symlink the script plants fails");
+    for path in ["/x", "/home/guest/x", "/tmp/x", "/home/guest/escaped", "/home/guest/escaped2", "/bin/x", "/src/x"] {
+        c.check(!exists(path), "no file appeared outside the build directory");
+    }
+    refused(c, &["link", "/src/input.txt", "/build/hl"], &[EXDEV], "a hard link to an input fails");
+    refused(c, &["mknod", "/build/n"], &[ffi::EPERM], "mknod fails");
+    refused(c, &["remount", "/src"], &[ffi::EPERM], "an input cannot be remounted writable");
+    refused(c, &["umount", "/src"], &[ffi::EPERM], "an input cannot be unmounted");
+    refused(c, &["remount", "/"], &[ffi::EPERM], "the root cannot be remounted writable");
+
+    // Reads outside the declared inputs.
+    for (path, label) in [
+        ("/home/guest/secret", "a file outside the inputs cannot be read"),
+        ("/proc/self/root/home/guest/secret", "... nor through /proc/self/root"),
+        ("/proc/1/root/home/guest/secret", "... nor through /proc/1/root"),
+        ("/proc/1/environ", "the sandbox init's environment cannot be read"),
+    ] {
+        refused(c, &["read", path], &[ENOENT, EACCES], label);
+    }
+
+    // Inputs are read-only.
+    refused(c, &["write", "/src/input.txt"], &[EROFS, EACCES], "an input file cannot be overwritten");
+    refused(c, &["unlink", "/src/input.txt"], &[EROFS, EACCES], "an input file cannot be removed");
+    refused(c, &["mkdir", "/src/d"], &[EROFS, EACCES], "an input directory cannot gain entries");
+    refused(c, &["chmod", "/src/input.txt"], &[EROFS, ffi::EPERM], "an input file's mode cannot change");
+    c.check(read_file("/src/input.txt").as_deref() == Some(b"input data\n")
+        && lstat("/src/input.txt").is_some_and(|s| s.st_mode & 0o7777 == 0o644),
+        "the input file is unchanged");
+
+    // No network.
+    expect(c, &probe(&["ifaces"]), &exited(0), "the only interface is the loopback, and it is down");
+    refused(c, &["connect", "10.0.2.2", "80"], &[ENETUNREACH], "a connection to the outside fails");
+    refused(c, &["connect", "127.0.0.1", "9"], &[ENETUNREACH], "a loopback connection fails");
+    refused(c, &["netns"], &[ffi::EPERM], "the script cannot make itself a new network namespace");
+
+    // Not root, cannot become root.
+    expect(c, &probe(&["ids"]), &exited(0), "the script runs as the user, not root");
+    expect(c, &probe(&["caps"]), &exited(0), "no capabilities, empty bounding set, no_new_privs");
+    expect(c, &plan("/deps/setuid-probe", &["ids"]), &exited(0), "a set-user-ID root binary gains nothing");
+    expect(c, &plan("/deps/setgid-probe", &["ids"]), &exited(0), "a set-group-ID root binary gains nothing");
+    refused(c, &["mount"], &[ffi::EPERM], "mount fails");
+    refused(c, &["chroot"], &[ffi::EPERM], "chroot fails");
+    refused(c, &["setuid"], &[ffi::EPERM], "setuid(0) fails");
+    refused(c, &["setgid"], &[ffi::EPERM], "setgid(0) fails");
+    refused(c, &["userns"], &[ENOSPC], "no nested user namespace can be created");
+    refused(c, &["sethostname"], &[ffi::EPERM], "the host name cannot be changed");
+
+    // Processes outside, and leftovers.
+    let victim_text = format!("{}", victim);
+    refused(c, &["kill", &victim_text, "9"], &[ESRCH], "a process outside is invisible to kill");
+    expect(c, &sh("/bin/kill -9 -1; exit 0"), &format!("{:?}", Ok::<Outcome, Error>(Outcome::Signaled(9))),
+        "kill -1 inside reaches only the sandbox");
+    c.check(alive(victim), "the user's process outside survived");
+    expect(c, &sh("/bin/sandbox-probe daemon; /bin/sleep 1000 & exit 0"), &exited(0),
+        "a script leaving background processes ends");
+    c.check(user_processes(victim) == 0, "nothing of the sandbox is left running (double fork, &)");
+    let mut spin = probe(&["spin"]);
+    spin.limits.seconds = 3;
+    let start = now_ms();
+    expect(c, &spin, &format!("{:?}", Ok::<Outcome, Error>(Outcome::TimedOut)),
+        "a script ignoring signals is killed at the time limit");
+    let took = now_ms() - start;
+    c.check((3000..20000).contains(&took), "the time limit ended it after about 3 s");
+    let _ = outln!("spam-sandbox-selftest: time-limit run took {} ms", took);
+    c.check(user_processes(victim) == 0, "nothing is left running after the time limit");
+    let mut big = probe(&["big", "/build/big", "200000"]);
+    big.limits.file_size = Some(100_000);
+    expect(c, &big, &exited(EFBIG), "the file-size limit stops a large write");
+    c.check(lstat("/home/guest/build/big").is_some_and(|s| s.st_size <= 100_000),
+        "the file stays within the limit");
+
+    // Refusals and injected setup failures: the script (which would create a marker)
+    // never runs.
+    clean_build()?;
+    let marker_script = "echo ran > /build/x";
+    let got = run_as(None, &sh(marker_script));
+    c.check(got == format!("{:?}", Err::<Outcome, Error>(Error::Root)), "the sandbox refuses uid 0");
+    let mut tty = sh(marker_script);
+    tty.tty_output = true;
+    expect(c, &tty, &format!("{:?}", Err::<Outcome, Error>(Error::Invalid("the output must not be a terminal"))),
+        "a terminal as output is refused");
+    mount("tmpfs", "/deps/sub", "tmpfs", 0)?;
+    expect(c, &sh(marker_script), &setup_error(Step::Bind, ffi::EINVAL),
+        "injected failure: an input with a submount stops setup at bind");
+    umount("/deps/sub");
+    let mut linked = sh(marker_script);
+    linked.inputs[1] = Bind { host: "/srclink", inside: "/src" };
+    expect(c, &linked, &setup_error(Step::OpenInput, ffi::ENOTDIR),
+        "a symlink in an input path is not followed");
+    let mut foreign = sh(marker_script);
+    foreign.build = Bind { host: "/home/guest/foreign", inside: "/build" };
+    expect(c, &foreign, &setup_error(Step::OpenBuild, ffi::EPERM),
+        "a build directory the user does not own is refused");
+    expect(c, &plan("/bin/no-such-program", &[]), &setup_error(Step::Exec, ENOENT),
+        "a missing program is a setup error at exec");
+    write_file("/proc/sys/user/max_user_namespaces", b"0", 0o644, 0).ok();
+    let got = run_as(Some(USER), &sh(marker_script));
+    c.check(got.starts_with("Err(UserNamespaces("),
+        "without user namespaces the build fails with its own error");
+    if !got.starts_with("Err(UserNamespaces(") {
+        let _ = errln!("spam-sandbox-selftest: got {}", got);
+    }
+    write_file("/proc/sys/user/max_user_namespaces", b"1000", 0o644, 0).ok();
+    c.check(!exists("/home/guest/build/x"), "no refused or failed run executed the script");
+    expect(c, &sh("echo again > /build/out.txt"), &exited(0), "the sandbox works again afterwards");
+    Ok(())
+}
+
+fn selftest(_args: sloplibc::args::Args) -> i32 {
+    // SAFETY: getpid has no arguments.
+    if unsafe { ffi::getpid() } != 1 {
+        let _ = errln!("spam-sandbox-selftest: QEMU PID 1 only");
+        return 2;
+    }
+    let mut c = Checks { run: 0, failed: 0 };
+    let result = before_switch(&mut c)
+        .and_then(|_| switch_root())
+        .and_then(|_| mount_system())
+        .and_then(|_| checks(&mut c));
+    if let Err(e) = result {
+        let _ = errln!("spam-sandbox-selftest: error {}", e);
+        c.check(false, "suite setup");
+    }
+    let _ = outln!(
+        "spam-sandbox-selftest: {} ({} checks)",
+        if c.failed == 0 { "PASS" } else { "FAIL" },
+        c.run
+    );
+    // SAFETY: only PID 1 in the disposable test VM reaches this fixed poweroff.
+    unsafe { ffi::slop_reboot(ffi::SLOP_REBOOT_POWER_OFF) };
+    loop {
+        core::hint::spin_loop();
+    }
+}

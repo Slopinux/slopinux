@@ -292,6 +292,8 @@ extern "C" {
     pub fn getresgid(rgid: *mut c_uint, egid: *mut c_uint, sgid: *mut c_uint) -> c_int;
     pub fn getgroups(size: c_int, list: *mut c_uint) -> c_int;
     pub fn clock_gettime(clock: c_int, tp: *mut Timespec) -> c_int;
+    pub fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> c_int;
+    pub fn setgroups(size: size_t, list: *const c_uint) -> c_int;
 
     // sys/resource.h, unistd.h (D-112)
     pub fn getrlimit(resource: c_int, limit: *mut Rlimit) -> c_int;
