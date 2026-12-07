@@ -57,7 +57,7 @@ pub enum NamedGroup {
 }
 
 /// The `supported_groups` list, in order of preference. The first ClientHello sends a
-/// key share for X25519 only (D-117 open question O-19).
+/// key share for X25519 only (D-117 open question T-2).
 pub const OFFERED_GROUPS: [NamedGroup; 2] = [NamedGroup::X25519, NamedGroup::Secp256r1];
 
 impl NamedGroup {

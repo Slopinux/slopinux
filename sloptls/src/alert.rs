@@ -219,6 +219,7 @@ impl TlsError {
         match self {
             TlsError::Fatal(r) => r.message(),
             TlsError::Certificate(e) => e.kind.message(),
+            TlsError::PeerAlert(70) => "the server refused the protocol version (it does not support TLS 1.3; only TLS 1.3 is accepted)",
             TlsError::PeerAlert(_) => "the server sent a fatal alert",
             TlsError::Truncated => "the connection ended without a TLS close_notify (data may be truncated)",
             TlsError::NotReady => "the TLS connection is not ready for this operation",

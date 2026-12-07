@@ -257,7 +257,7 @@ impl Client {
         };
         let offer = Offer {
             random: client_random,
-            // No middlebox compatibility mode (D-117 open question O-18).
+            // No middlebox compatibility mode (D-117 open question T-1).
             session_id: Vec::new(),
             suites: OFFERED_SUITES.iter().map(|s| s.to_u16()).collect(),
             groups: OFFERED_GROUPS.iter().map(|g| g.to_u16()).collect(),
@@ -450,7 +450,7 @@ impl Client {
         let mut n = 0;
         while n < data.len() && self.output.len() - self.output_start < MAX_PENDING_OUTPUT {
             if !self.write.as_ref().is_some_and(|w| w.may_send_data()) {
-                // RFC 8446 5.3, 5.5; no KeyUpdate is initiated (O-23).
+                // RFC 8446 5.3, 5.5; no KeyUpdate is initiated (T-6).
                 return Err(self.abort(Reason::KeyExhausted.into()));
             }
             let chunk = (data.len() - n).min(self.max_fragment);
@@ -474,7 +474,7 @@ impl Client {
     }
 
     /// Reports that the transport delivered its last byte. Before the server's
-    /// close_notify this is [`TlsError::Truncated`] (D-117 open question O-25).
+    /// close_notify this is [`TlsError::Truncated`] (D-117 open question T-8).
     pub fn receive_eof(&mut self) -> Result<(), TlsError> {
         if let Some(e) = self.error {
             return Err(e);
@@ -1049,7 +1049,7 @@ impl Client {
                 other => return Err(Reason::UnsupportedExtension(other).into()),
             }
         }
-        // D-117 open question O-20: the offered protocol must be confirmed.
+        // D-117 open question T-3: the offered protocol must be confirmed.
         if !self.offer.alpn.is_empty() && self.alpn.is_none() {
             return Err(Reason::NoApplicationProtocol.into());
         }

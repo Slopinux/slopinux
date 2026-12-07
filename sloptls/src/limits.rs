@@ -37,5 +37,5 @@ pub const MAX_HANDSHAKE_MESSAGE: usize = 1 + 3 + MAX_CHAIN * (3 + MAX_CERTIFICAT
 /// Encrypted output the connection queues before `write` stops taking data, in bytes.
 pub const MAX_PENDING_OUTPUT: usize = 4 * crate::record::MAX_RECORD;
 /// Post-handshake messages (NewSessionTicket, KeyUpdate) accepted in a row without
-/// application data in between (D-117 open question O-24).
+/// application data in between (D-117 open question T-7).
 pub const MAX_POST_HANDSHAKE_RUN: usize = 32;

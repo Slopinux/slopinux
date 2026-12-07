@@ -32,7 +32,7 @@ pub const MAX_RECORD: usize = HEADER_LEN + MAX_CIPHERTEXT;
 
 /// Records that may be sealed with one AES-128-GCM key before the connection stops
 /// sending (RFC 8446 5.5: up to 2^24.5 full-size records keep the safety margin;
-/// D-117 open question O-23: no KeyUpdate is initiated, the connection ends instead).
+/// D-117 open question T-6: no KeyUpdate is initiated, the connection ends instead).
 pub const AES_GCM_RECORD_LIMIT: u64 = 1 << 24;
 
 /// Why a record could not be protected or deprotected.
