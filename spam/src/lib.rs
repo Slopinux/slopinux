@@ -36,3 +36,8 @@ pub mod profile;
 
 mod install;
 mod plan;
+
+pub mod repo_metadata;
+pub mod repo_sign;
+pub mod repo_trust;
+pub mod repository;

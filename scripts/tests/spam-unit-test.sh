@@ -13,6 +13,11 @@ case "$BUILD" in
 esac
 
 BIN=$BUILD/bin/spam-unit
+# Hang guard, not a performance budget. Derived from measurement (TESTING.md, Stage 8
+# #9): 3,301 checks took 98 s under QEMU TCG in the documented local test VM with other
+# VMs sharing the CPU (the 3,229 checks before took 71 s there, already above the old
+# 60 s); 300 s is about three times that. SPAM_UNIT_HOST_TIMEOUT overrides it.
+LIMIT=${SPAM_UNIT_HOST_TIMEOUT:-300}
 REPORTS=$BUILD/reports
 LOGS=$BUILD/logs
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -29,7 +34,7 @@ result=FAIL
 if [ ! -x "$BIN" ]; then
     echo "spam-unit: FAIL: $BIN is missing; run 'make spam-unit-run'" >"$log"
 else
-    ( (ulimit -c 0; timeout 60 "$BIN") </dev/null >"$log" 2>&1
+    ( (ulimit -c 0; timeout "$LIMIT" "$BIN") </dev/null >"$log" 2>&1
       inner=$?
       exit "$inner" ) 2>>"$log"
     status=$?

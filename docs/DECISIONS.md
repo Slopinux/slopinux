@@ -3985,6 +3985,172 @@ one and mark the old one `Superseded by D-NNN`.
 - Open questions for item #7: none; the owner confirmed the three points of the
   alias tree amendment above on 2026-12-06.
 
+## D-091 — Signed repository metadata: TUF roles, embedded signatures, caller-supplied trust
+
+- **Date:** 2026-12-06. **Status:** owner decisions 1–8 below accepted by the owner
+  (2026-12-06, owner-approved); decisions 3, 7 and 8 were revised and decisions 9–14
+  added by the owner on 2026-12-06 after an independent security review of PR #109
+  (relayed by the project member who forwards the owner's decisions). The concrete
+  format and library are the agent's design within them and within D-064 (JSON
+  metadata; Ed25519 over SHA-256; local directory first, then HTTP). Part 1 of
+  Stage 8 #9 is the library only; the `spam repo …` and `search` integration is a
+  later PR.
+- **Problem:** repositories need signed metadata with key rotation, expiry and
+  rollback protection (specification §11, §12; ROADMAP Stage 8 item 9, criterion 9),
+  trust that never comes from the transport, and a format HTTP (#10) can reuse.
+- **Owner decisions (2026-12-06):**
+  1. Roles carry key lists with M-of-N thresholds, as in The Update Framework (TUF),
+     with the roles root, targets, snapshot and timestamp.
+  2. A package is trusted only if both hold: its SHA-256 and size are in signed
+     targets metadata, AND its own `.slpkg` signature verifies with a publisher key
+     that this metadata names.
+  3. First trust (revised): a repository is added with its expected name and the
+     SHA-256 of one specific root metadata file, both obtained by the user from a
+     trusted place (a later `spam repo add NAME URL` passes them); no trust on first
+     use. This supersedes the first answer, which named a single root key
+     (`--key ROOTKEY`): one key, even one since rotated out, could anchor a new client
+     to a forged root with its own key list, so M-of-N thresholds did not protect
+     first trust. No root key supplied by the caller is involved any more.
+  4. Repositories are configured per scope (an integration concern; the library
+     assumes no global location).
+  5. Signing keys are plain key files the user chooses (mode 0600), never inside state
+     or repository directories. The library never generates, stores or looks for
+     private keys; signing takes key material from the caller.
+  6. Expired metadata or an obviously wrong clock always fails; no override.
+  7. With the same package in several repositories, configuration order decides and
+     the first repository that has the name wins entirely (versions never mix).
+     Revised: a repository "has the name" only if it lists an entry of that name
+     usable on the architecture being installed for (the entry lists that
+     architecture or `any`); a repository with the name only for other architectures
+     is skipped. Only real package names count, never `provides`.
+  8. Repositories can also carry signed build recipes (for `spam install --build
+     NAME`, #11). Targets entries therefore have an explicit kind: `package` now;
+     `recipe` is reserved for #11. Revised: entries of a kind this version does not
+     read (`recipe`, unknown kinds) are skipped and the targets file stays usable; an
+     error (`TargetKind`) is raised only when such an entry is what was requested.
+     They are covered by the file's signatures and hash like everything else and can
+     never shadow or change a `package` entry.
+  9. Delegated targets roles: none; one targets role signs everything.
+  10. The clock tolerance stays 300 seconds.
+  11. An earlier repository that is unavailable (its update failed) or whose metadata
+      has expired blocks only the names its last trusted targets metadata listed
+      (with the architecture rule of decision 7; that metadata is used only to learn
+      the names, never to install from); a requested name it listed makes selection
+      fail with an explicit "repository X is unavailable" result, other names fall
+      through to later repositories.
+  12. Hard-linked files in a local repository directory are accepted (their content
+      is untrusted and verified anyway). Symlinks, FIFOs, devices and directories in
+      place of files stay refused, and reads stay bounded and no-follow.
+  13. No maximum validity period for any role: the publisher decides.
+  14. (Recorded with 11.) A repository whose last trusted metadata does not exist at
+      all (never successfully updated) is the agent's conservative reading of 11:
+      its names are unknown, so it blocks every name. **Assumption**, not yet
+      confirmed by the owner.
+- **Format (agent design, full reference in SPAM.md "Repository metadata"):**
+  `repository.json` is the timestamp role (the only unversioned file, the entry
+  point); `metadata/root/N.json`, `metadata/snapshot/N.json` and
+  `metadata/targets/N.json` are versioned (TUF consistent snapshots, always on).
+  Every file is `{"signatures":[{"key","sig"}],"signed":DOCUMENT}`: the document's
+  JSON text is carried as a JSON string and its decoded UTF-8 bytes are exactly what
+  is signed, so no canonical-JSON step exists. Ed25519 signs the domain
+  `Slopinux repository metadata v1`, NUL, the role name, NUL and SHA-256 of those
+  bytes, as the `.slpkg` signature signs a domain and a digest (D-096). Keys are raw
+  public keys in lowercase hex and are their own identifiers. Documents carry
+  `type`, `spec` 1, the repository name, `version`, `issued` and `expires` (integer
+  Unix seconds); snapshot and timestamp references fix version, length and SHA-256;
+  targets entries carry kind, name, version, architectures, location (relative path
+  or HTTP(S) URL), length, SHA-256, publisher keys and the dependency, provides and
+  conflicts arrays. Unknown fields are errors. Signatures are embedded rather than in
+  a `signatures/` directory so a file can never be paired with another version's
+  signatures; SPAM.md maps the §11 suggested names onto this layout. A reader counts
+  each listed key once however many signatures it carries; only the signing tools
+  refuse to add a second signature by the same key.
+- **Bootstrap (decision 3):** root files are read from version 1 upward and only
+  hashed until one has exactly the given SHA-256; that file must be at its own
+  version's path, meet its own threshold, name the expected repository
+  (`RepositoryName` otherwise) and not be issued in the future. Why this form and not
+  "hash plus version number": the hash fixes the whole file, including its version,
+  so the place it is served from cannot change what is accepted; the repository can
+  only make bootstrap fail (`Anchor`) by hiding or replacing the file. The user needs
+  only one value, and files before the match are never parsed. The anchor may be
+  expired; the walk to the newest root follows and only that root must be unexpired.
+- **Workflow:** TUF's client workflow implemented from the specification text, not
+  from any implementation: root chain walk (each new root meets the old and its own
+  threshold and is exactly N+1), timestamp → snapshot → targets with version, length
+  and hash binding, rollback refusal for every role, expiry of every role, and a
+  threshold that counts distinct listed keys once and ignores unlisted ones. Time is
+  a parameter. To make decision 6's "obviously wrong clock" checkable, every document
+  has an `issued` time and the client fails when `now + 300 s` is earlier than the
+  newest `issued` it trusts or accepts (decision 10).
+  - *Fast-forward recovery (TUF 5.3.11):* the trusted timestamp, snapshot and targets
+    files and version floors are forgotten only when a key that was trusted for the
+    timestamp or snapshot role is no longer trusted for that role, and only after the
+    final root of the walk has passed its expiry check (TUF orders 5.3.10 before
+    5.3.11). Why: recovery exists for keys REMOVED after a compromise; resetting on a
+    mere addition (the first implementation reset on any key-set change) let an
+    attacker replay older unexpired metadata after a routine key addition. The
+    comparison is between the final root and a reference persisted in the state: the
+    timestamp and snapshot key lists of the last root that passed an update's expiry
+    check (the anchor at first). That is the root trusted before this update unless
+    an earlier update accepted new roots and then failed; storing it means such a
+    failure (or an expired final root) cannot make a later update miss a removal.
+    A key removed and re-added within one walk is therefore no removal.
+  - *Equal timestamp version (TUF 5.4.3):* a timestamp with the trusted version is no
+    change: the new file is discarded and the trusted one is used (its expiry still
+    applies, so an expired trusted timestamp cannot be refreshed under the same
+    version). The snapshot and targets it binds are then used without being read
+    again when the trusted files are exactly the listed ones. With no trusted
+    timestamp file (dropped after a root change) an equal version is accepted as new.
+  - *Persisting (TUF 5.3.8, 5.4.5, 5.5.7):* `update` returns `Update { state,
+    result }` and both types are `#[must_use]`; `state` is always the state to
+    persist. Every step TUF persists at once is in it even if a later step fails:
+    each accepted root, the recovery reset, the accepted timestamp, the accepted
+    snapshot. The state therefore stores the latest accepted file of each role
+    separately; a timestamp and snapshot newer than the targets file (a targets
+    failure) is a valid state with no usable targets until the next update completes.
+    The first implementation kept only root progress, so a failure at targets lost
+    the new timestamp and snapshot floors and a replay of the older release was
+    accepted (PR #109 review, P1).
+  - *Trusted state on load:* treated as untrusted input. Checked: exact format and
+    bounds; the stored root file against its OWN key list and threshold only (no
+    older root is kept to chain it to); the recovery key lists; each stored
+    timestamp, snapshot and targets file against the stored root's thresholds and
+    name, at exactly its floor's version and an `issued` time not above the floor.
+    Not checked on load: the clock and expiry (`targets` and `update` check them
+    against the time they are given).
+- **Remaining deviations from TUF:** repository name and `issued` checks are
+  additions; first trust is a root-file hash instead of a root file shipped with the
+  client; no delegations (decision 9); consistent snapshots are always on and only
+  SHA-256 with an exact length is used; version floors survive when a stored file is
+  dropped after a root change (TUF would lose the reference with the file);
+  fast-forward recovery is triggered by key removal (as above), which is how this
+  project reads TUF's "keys have been rotated".
+- **Packages and selection:** `check_package` enforces decision 2 and also requires
+  the package's signed metadata to repeat the entry's name, version, architectures
+  and dependency information, so resolution from metadata cannot differ from what is
+  installed. `select` takes every configured repository in order as `Verified`
+  targets or `Unavailable` (reason and last trusted targets) plus the architecture,
+  and returns `Found`, `Absent`, `Unavailable(position, reason)` (decision 11, in the
+  one function `unavailable_blocks`) or `Unsupported(position)` (decision 8).
+- **Bounds:** files: root 64 KiB, timestamp/snapshot 16 KiB, targets 8 MiB; 32 keys per
+  role, 64 signatures per file, 8 publisher keys and 32 architectures per entry,
+  16,384 entries, 4,096 strings per array and 131,072 per targets document, 2,048-byte
+  URLs, 1,024 root versions per bootstrap or update, 24 MiB trusted state. Every
+  violation is a defined error; nothing panics.
+- **Transport:** a `Transport` trait returning bytes or `NotFound`/`TooLarge`/
+  `Refused`/`Io`, and `LocalDirectory`, which opens every path component without
+  following symlinks, opens the file once non-blocking and reads only a bounded
+  regular file through that descriptor (decision 12). Repository files need no
+  particular owner. HTTP is #10; an absolute URL location is refused with
+  `Location` until then.
+- **Open questions awaiting the owner:** none. Decision 14 is an assumption the owner
+  may still revise.
+- **Testing:** see STATUS.md and TESTING.md; hand-made cases for every role,
+  thresholds and each criterion 9 result, generated inputs for every parser, a
+  multi-update oracle over generated root chains and releases, a selection oracle,
+  and exhaustive single-bit mutation of signed metadata (also with re-signed
+  listings, so that only the file's own signatures can refuse it).
+
 ## D-093 — SPAM scopes, named profiles and executable integration
 
 - **Date:** 2026-12-06. **Status:** the owner answered the item #8 questions on
@@ -4249,6 +4415,7 @@ one and mark the old one `Superseded by D-NNN`.
     other mutation already re-read their state under the lock.
   - `spam` refuses to run, before looking at any argument or environment
     variable, when the real and effective uid or gid differ (review item 6).
+
 ## D-094 — HTTPS: TLS 1.3 scope, and its primitives in C slopcrypto
 
 - **Date:** 2026-12-06 · **Status:** decisions 1–6 accepted (owner, 2026-12-06); the
