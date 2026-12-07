@@ -396,7 +396,7 @@ def misbehaviour(url, directory, digest):
         ("status", 404, "missing:timestamp", "missing"),
         ("status", 403, "transport:timestamp:net-status-403", "server answered 403"),
         ("loop", None, "transport:timestamp:net-redirect", "redirect loop"),
-        ("https", None, "transport:timestamp:net-https", "HTTPS is not supported yet"),
+        ("https", None, "transport:timestamp:net-https", "https:// needs trusted CA certificates"),
         ("truncate", 10, "transport:timestamp:net-protocol", "invalid response"),
         ("reset", 10, ("transport:timestamp:net-connection", "transport:timestamp:net-protocol"), ""),
         ("long-length", 5, "transport:timestamp:net-protocol", "invalid response"),
@@ -471,7 +471,7 @@ def misbehaviour(url, directory, digest):
         ("endless", None, "untrusted", "length differs"),
         ("tamper", None, "untrusted", "SHA-256 differs"),
         ("status", 503, "fetch", "server answered 503"),
-        ("https", None, "fetch", "HTTPS is not supported yet"),
+        ("https", None, "fetch", "https:// needs trusted CA certificates"),
     ]:
         server.clear()
         server.rule(arch, kind, arg)
