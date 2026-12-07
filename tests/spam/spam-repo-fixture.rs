@@ -12,7 +12,7 @@
 //! {"keys":[i…],"threshold":M},"timestamp":…,"snapshot":…,"targets":…}}` and
 //! RELEASE `{"timestamp":V,"snapshot":V,"targets":V,"issued":T,"expires":[T,T,T],
 //! "signers":[[i…],[i…],[i…]],"packages":[{"file":ABS,"url":PATH,"keys":[HEX…],
-//! "listed":[HEX…]}…],
+//! "listed":[HEX…],"override":{FIELD:VALUE…},"copy":BOOL}…],"synthetic":{"count":N,"prefix":P},
 //! "recipes":[NAME…],"roles":["timestamp","snapshot","targets"]}` (`roles`: the
 //! files to write; default all three).
 #![no_std]
@@ -199,17 +199,67 @@ fn write() -> Result<String, String> {
                     .map(|k| k.as_str().and_then(unhex::<32>).ok_or_else(|| "bad listed key".to_string()))
                     .collect::<Result<_, _>>()?;
             }
+            // `override`: entry fields that differ from the archive's own
+            // metadata (tests of the comparison in `check_package`).
+            if let Some(Json::Object(fields)) = p.get("override") {
+                for (field, value) in fields {
+                    let list = || -> Result<Vec<String>, String> {
+                        value
+                            .as_array()
+                            .ok_or("override list")?
+                            .iter()
+                            .map(|v| v.as_str().map(ToString::to_string).ok_or_else(|| "override item".to_string()))
+                            .collect()
+                    };
+                    let text = || value.as_str().map(ToString::to_string).ok_or_else(|| "override text".to_string());
+                    match field.as_str() {
+                        "name" => entry.name = text()?,
+                        "version" => entry.version = text()?,
+                        "description" => entry.description = text()?,
+                        "architecture" => entry.architecture = list()?,
+                        "runtime" => entry.runtime = list()?,
+                        "build" => entry.build = list()?,
+                        "optional" => entry.optional = list()?,
+                        "provides" => entry.provides = list()?,
+                        "conflicts" => entry.conflicts = list()?,
+                        _ => return Err(format!("unknown override {}", field)),
+                    }
+                }
+            }
             packages.push(entry);
             if !url.starts_with("http://") && !url.starts_with("https://") && p.get("copy").and_then(Json::as_bool) != Some(false) {
                 put(&dir, url, &bytes)?;
             }
         }
+        // `synthetic`: COUNT entries `PREFIXi` 1.0.0 without archives (load-cost
+        // measurements only; they can never be installed).
+        if let Some(synthetic) = release.get("synthetic") {
+            let count = num(synthetic, "count")?;
+            let prefix = synthetic.get("prefix").and_then(Json::as_str).ok_or("synthetic prefix")?;
+            for i in 0..count {
+                packages.push(Target {
+                    name: format!("{}{}", prefix, i),
+                    version: "1.0.0".to_string(),
+                    description: format!("Synthetic package {} for measuring metadata load times", i),
+                    architecture: alloc::vec!["x86_64".to_string()],
+                    url: format!("packages/{}{}.slpkg", prefix, i),
+                    length: 4096,
+                    sha256: package::sha256(format!("{}{}", prefix, i).as_bytes()),
+                    keys: alloc::vec![[7u8; 32]],
+                    runtime: alloc::vec![format!("{}{}@>=1.0.0", prefix, (i + 1) % count.max(1))],
+                    build: Vec::new(),
+                    optional: Vec::new(),
+                    provides: Vec::new(),
+                    conflicts: Vec::new(),
+                });
+            }
+        }
         // Entries of a kind this version does not read (build recipes, #11).
-        let mut recipes = String::new();
+        let mut recipes: Vec<String> = Vec::new();
         if let Some(list) = release.get("recipes").and_then(Json::as_array) {
             for r in list {
                 let n = r.as_str().ok_or("bad recipe name")?;
-                recipes.push_str(&format!(",{{\"kind\":\"recipe\",\"name\":\"{}\"}}", n));
+                recipes.push(format!("{{\"kind\":\"recipe\",\"name\":\"{}\"}}", n));
             }
         }
         let doc = Targets {
@@ -223,11 +273,10 @@ fn write() -> Result<String, String> {
             let mut text = doc.document().map_err(|e| format!("targets: {:?}", e))?;
             let marker = "\"packages\":[";
             let at = text.find(marker).ok_or("targets text")? + marker.len();
-            let insert = if text[at..].starts_with(']') {
-                recipes[1..].to_string()
-            } else {
-                format!("{},", &recipes[1..])
-            };
+            let mut insert = recipes.join(",");
+            if !text[at..].starts_with(']') {
+                insert.push(',');
+            }
             text.insert_str(at, &insert);
             Targets::parse(&text).map_err(|e| format!("recipe targets: {:?}", e))?
         };

@@ -1,0 +1,417 @@
+"""Stage 8 #9 part 2 review round 1 (D-114), invoked by spam-repo-test.py inside the
+BUILD-confined spam-core runner, through the real `spam`: first-repository-wins
+against `provides`, damaged and foreign state and cache entries, the candidate
+bound, the cache re-check, dependency-level selection, the manifest comparison,
+terminal-safe output, re-adding a removed repository, a database written by the
+previous release (format 3), and the list's binding to its state files.
+"""
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+DAY = 86400
+# Characters that must never reach a terminal raw (D-114 "Terminal-safe output"):
+# bidi override, zero-width space, line and paragraph separators, BOM.
+UNSAFE = ["‮", "​", " ", " ", "﻿"]
+
+
+def repo(s, label, packages, **kw):
+    d = s.base / f"r-{label}"
+    if d.exists():
+        shutil.rmtree(d)
+    roots = s.publish(d, label, roots=[s.root()], packages=packages, **kw)
+    return d, roots["1"]
+
+
+def add(s, state, name, directory, digest, status=0):
+    return s.spam(state, "repo", "add", name, directory, "--root-sha256", digest, status=status)
+
+
+def human(s, state, *args, status=0):
+    r = s.c["invoke"]([*args, "--root", state], add_root=False, status=status)
+    return r.stdout.decode(), r.stderr.decode()
+
+
+def no_internal(error):
+    """No Rust debug form of an internal error reaches the user."""
+    assert "Io(" not in error["message"] and "Invalid(" not in error["message"], error
+
+
+def provides_rule(s):
+    """D-091 decision 7: the first repository that has a name wins entirely, and
+    `provides` never counts for that; a later repository's capability must not
+    stand in for an earlier repository's package (review round 1, item 1)."""
+    a_lib = s.archive("libgreet", "1.0.0", path="lib/greet", description="A greet")
+    a_hello = s.archive("hello", "1.0.0", dependency="libgreet;libfoo", description="A hello")
+    a_strict = s.archive("strict", "1.0.0", path="bin/strict", dependency="libgreet@>=2.0.0;libfoo")
+    b_foo = s.archive("libfoo", "9.0.0", path="lib/foo", provides="libgreet@9.0.0;virtcap@1.0.0",
+                      description="B foo")
+    b_lib = s.archive("libgreet", "9.0.0", path="lib/greet", description="B greet")
+    b_hello2 = s.archive("hello2", "1.0.0", path="bin/hello2", dependency="libgreet")
+    b_virt = s.archive("virtuser", "1.0.0", path="bin/virtuser", dependency="virtcap")
+    b_virt2 = s.archive("virtuser2", "1.0.0", path="bin/virtuser2", dependency="libfoo;virtcap")
+    a = repo(s, "pa", [(a_lib, "p/libgreet.slpkg"), (a_hello, "p/hello.slpkg"), (a_strict, "p/strict.slpkg")])
+    b = repo(s, "pb", [(b_foo, "p/libfoo.slpkg"), (b_lib, "p/libgreet.slpkg"), (b_hello2, "p/hello2.slpkg"),
+                       (b_virt, "p/virtuser.slpkg"), (b_virt2, "p/virtuser2.slpkg")])
+
+    def both(label):
+        st = s.state(label)
+        add(s, st, "pa", *a)
+        add(s, st, "pb", *b)
+        return st
+    # 1. The dependency route: A's libgreet, never B's capability.
+    st = both("provides-dep")
+    s.value(st, "install", "hello")
+    got = s.names(st)
+    assert got == {("hello", "1.0.0"), ("libgreet", "1.0.0"), ("libfoo", "9.0.0")}, sorted(got)
+    assert s.value(st, "info", "libgreet")["repository"] == "pa"
+    # 2. A requested name: A's package.
+    st = both("provides-root")
+    s.value(st, "install", "libgreet")
+    assert s.names(st) == {("libgreet", "1.0.0")} and s.value(st, "info", "libgreet")["repository"] == "pa"
+    # 3. An installed package that only provides the name does not satisfy a
+    # requirement on a name a repository lists as a package (open question A,
+    # conservative reading (a)): A's libgreet is installed beside it.
+    st = both("provides-installed")
+    s.value(st, "install", "libfoo")
+    s.value(st, "install", "hello")
+    assert s.names(st) == {("hello", "1.0.0"), ("libgreet", "1.0.0"), ("libfoo", "9.0.0")}, sorted(s.names(st))
+    # 4. The winner's versions do not satisfy the constraint: refused, never the provider.
+    st = both("provides-constraint")
+    before = s.snapshot(st)
+    error = s.error(st, "install", "strict")
+    assert error["code"] == "dependency" and "libgreet" in error["message"], error
+    assert s.snapshot(st) == before
+    # 5. The winning repository is unavailable: refused naming it, even when an
+    # installed package provides the name.
+    st = both("provides-unavailable")
+    s.value(st, "install", "libfoo")
+    s.publish(a[0], "pa", packages=[(a_lib, "p/libgreet.slpkg"), (a_hello, "p/hello.slpkg"),
+                                    (a_strict, "p/strict.slpkg")], version=2, signers=([9], [4], [5]))
+    s.error(st, "update")
+    before = s.snapshot(st / "profiles")
+    error = s.error(st, "install", "hello2")
+    assert error["code"] == "unavailable" and "repository pa is unavailable" in error["message"], error
+    assert s.snapshot(st / "profiles") == before
+    s.publish(a[0], "pa", packages=[(a_lib, "p/libgreet.slpkg"), (a_hello, "p/hello.slpkg"),
+                                    (a_strict, "p/strict.slpkg")], version=3)
+    s.value(st, "update")
+    # 6. A capability no repository lists as a package (open question 9):
+    # unchanged, never looked up; satisfied by a candidate that provides it.
+    st = both("provides-capability")
+    assert s.error(st, "install", "virtuser")["code"] == "dependency"
+    s.value(st, "install", "virtuser2")
+    assert ("libfoo", "9.0.0") in s.names(st)
+    # 7. Local archives (`--with`) keep the resolver's rule: a provider counts.
+    st = both("provides-local")
+    local = s.archive("localapp", "1.0.0", path="bin/localapp", dependency="libgreet")
+    s.value(st, "install", local, "--with", b_foo, "--key", s.c["key"])
+    assert s.names(st) == {("localapp", "1.0.0"), ("libfoo", "9.0.0")}, sorted(s.names(st))
+
+
+def dependency_rules(s):
+    """First-repository-wins and blocking at the dependency level, through the CLI."""
+    a_lib = s.archive("libgreet", "1.0.0", path="lib/greet")
+    a_hello = s.archive("hello", "1.0.0", dependency="libgreet")
+    b_lib = s.archive("libgreet", "2.0.0", path="lib/greet")
+    a = repo(s, "da", [(a_lib, "p/libgreet.slpkg"), (a_hello, "p/hello.slpkg")])
+    b = repo(s, "db", [(b_lib, "p/libgreet.slpkg")])
+    st = s.state("dep-first")
+    add(s, st, "da", *a)
+    add(s, st, "db", *b)
+    s.value(st, "install", "hello")
+    assert s.names(st) == {("hello", "1.0.0"), ("libgreet", "1.0.0")}, s.names(st)
+    assert s.value(st, "info", "libgreet")["repository"] == "da"
+    # The dependency's winning repository is unavailable: no fall-through.
+    u_lib = s.archive("libgreet", "1.0.0", path="lib/greet")
+    v_hello = s.archive("hello", "1.0.0", dependency="libgreet")
+    v_lib = s.archive("libgreet", "2.0.0", path="lib/greet")
+    u = repo(s, "ua", [(u_lib, "p/libgreet.slpkg")])
+    v = repo(s, "ub", [(v_hello, "p/hello.slpkg"), (v_lib, "p/libgreet.slpkg")])
+    st = s.state("dep-unavailable")
+    add(s, st, "ua", *u)
+    add(s, st, "ub", *v)
+    s.publish(u[0], "ua", packages=[], version=2, signers=([9], [4], [5]))
+    s.error(st, "update")
+    before = s.snapshot(st)
+    error = s.error(st, "install", "hello")
+    assert error["code"] == "unavailable" and "repository ua is unavailable" in error["message"], error
+    assert s.snapshot(st) == before
+
+
+def manifest_mismatch(s):
+    """A correctly signed archive whose own metadata differs from its signed entry
+    in one compared field is refused (`check_package`), for every field."""
+    dep = s.archive("mm-dep", "1.0.0", path="lib/mm-dep")
+    cases = [
+        ("description", s.archive("mm-description", "1.0.0", path="bin/a"), {"description": "Another text"}),
+        ("architecture", s.archive("mm-architecture", "1.0.0", path="bin/b"), {"architecture": ["x86_64", "aarch64"]}),
+        ("runtime", s.archive("mm-runtime", "1.0.0", path="bin/c", dependency="mm-dep"), {"runtime": []}),
+        ("build", s.archive("mm-build", "1.0.0", path="bin/d"), {"build": ["mm-dep"]}),
+        ("optional", s.archive("mm-optional", "1.0.0", path="bin/e"), {"optional": ["mm-dep"]}),
+        ("provides", s.archive("mm-provides", "1.0.0", path="bin/f"), {"provides": ["capx@1.0.0"]}),
+        ("conflicts", s.archive("mm-conflicts", "1.0.0", path="bin/g"), {"conflicts": ["nothing@<1.0.0"]}),
+        ("name", s.archive("mm-realname", "1.0.0", path="bin/h"), {"name": "mm-name"}),
+        ("version", s.archive("mm-version", "1.0.0", path="bin/i"), {"version": "1.0.1"}),
+    ]
+    entries = [(dep, "p/mm-dep.slpkg")] + [(a, f"p/{f}.slpkg", {"override": o}) for f, a, o in cases]
+    d = repo(s, "mm", entries)
+    st = s.state("mismatch")
+    add(s, st, "mm", *d)
+    for field, _, override in cases:
+        name = override.get("name", f"mm-{field}")
+        before = s.snapshot(st)
+        error = s.error(st, "install", name)
+        assert error["code"] == "untrusted" and "differs from the signed metadata" in error["message"], (field, error)
+        assert s.snapshot(st) == before, field
+    s.value(st, "install", "mm-dep")
+
+
+def cache_rules(s):
+    """The cache re-check compares length and SHA-256, not only the signature:
+    another archive by the same publisher with the same signed metadata, placed
+    under the legitimate name, is refused (item 5); a symbolic link, a hard link
+    or a group/other-writable file in the cache is refused as untrusted and left
+    in place (item 3)."""
+    lib = s.archive("libgreet", "1.0.0", path="lib/greet", description="Greeting library")
+    d = repo(s, "cache", [(lib, "p/libgreet.slpkg")])
+    st = s.state("cache-rules")
+    add(s, st, "cache", *d)
+    s.value(st, "install", "libgreet")
+    (cached,) = list((st / "cache").iterdir())
+    good = cached.read_bytes()
+    s.value(st, "remove", "libgreet")
+    other = s.archive("libgreet", "1.0.0", path="lib/other", description="Greeting library")
+    assert other.read_bytes() != good
+    cached.write_bytes(other.read_bytes())
+    before = s.snapshot(st / "profiles")
+    error = s.error(st, "install", "libgreet")
+    assert error["code"] == "untrusted" and "SHA-256 differs" in error["message"], error
+    assert s.snapshot(st / "profiles") == before and cached.read_bytes() == other.read_bytes()
+    outside = s.base / "cache-outside.slpkg"
+    outside.write_bytes(good)
+    variants = [("a symbolic link", lambda: cached.symlink_to(outside)),
+                ("a hard link", lambda: os.link(outside, cached)),
+                ("a group/other-writable file", lambda: (cached.write_bytes(good), cached.chmod(0o666)))]
+    for what, make in variants:
+        cached.unlink()
+        make()
+        error = s.error(st, "install", "libgreet")
+        assert error["code"] == "untrusted" and "left in place" in error["message"], (what, error)
+        no_internal(error)
+        assert cached.exists() or cached.is_symlink(), what
+        assert outside.read_bytes() == good
+        checked = s.error(st, "check")
+        assert checked["code"] == "modified" and "cache" in checked["message"], (what, checked)
+    cached.unlink()
+    s.value(st, "install", "libgreet")
+    assert s.value(st, "check")["ok"]
+
+
+def damaged_states(s):
+    """A trusted-state file that is missing, a symbolic link or does not match the
+    list (item 3, suspicion a): that repository is damaged; like one never
+    updated it blocks every name after it; `repo list` shows it, `search` skips
+    it, `repo remove` works, `check` names it; no internal error text."""
+    lib = s.archive("libgreet", "1.0.0", path="lib/greet")
+    tool = s.archive("tool", "1.0.0", path="bin/tool", description="A tool")
+    first = repo(s, "dmg", [(lib, "p/libgreet.slpkg")])
+    second = repo(s, "okr", [(tool, "p/tool.slpkg")])
+    base = s.state("damaged-base")
+    add(s, base, "dmg", *first)
+    add(s, base, "okr", *second)
+    s.publish(first[0], "dmg", packages=[(lib, "p/libgreet.slpkg")], version=2)
+    s.value(base, "update", "dmg")
+    listed = json.loads((base / "repositories/list.json").read_text())["repositories"]
+    named = base / "repositories" / f"{listed[0]['state']}.json"
+    current = {f"{e['state']}.json" for e in listed}
+    older = [p for p in (base / "repositories").iterdir() if p.name.startswith("s-") and p.name not in current]
+    assert s.value(base, "repo", "list")[0]["versions"]["targets"] == 2 and older, older
+    copy = s.base / "damaged-copy"
+
+    def variant(label, damage):
+        st = s.state(f"damaged-{label}")
+        shutil.copytree(base, st, symlinks=True)
+        state_file = st / "repositories" / named.name
+        damage(state_file, st)
+        rows = s.value(st, "repo", "list")
+        assert rows[0]["status"] == "damaged" and named.name in rows[0]["message"], (label, rows)
+        assert rows[1]["status"] == "ok", (label, rows)
+        found = s.value(st, "search", "tool")
+        assert [r["name"] for r in found["results"]] == ["tool"], (label, found)
+        assert found["skipped"][0]["repository"] == "dmg" and found["skipped"][0]["reason"] == "state", (label, found)
+        for args in (["install", "tool"], ["info", "tool"]):
+            error = s.error(st, *args)
+            assert error["code"] == "unavailable" and "repository dmg is unavailable" in error["message"], (label, error)
+            no_internal(error)
+        error = s.error(st, "check")
+        assert error["code"] == "invalid" and "dmg" in error["message"] and named.name in error["message"], (label, error)
+        no_internal(error)
+        error = s.error(st, "update")
+        assert error["code"] == "repository" and "dmg" in error["message"], (label, error)
+        assert s.value(st, "repo", "list")[1]["last_update"] == "ok"
+        removed = s.value(st, "repo", "remove", "dmg")
+        assert removed["changed"]
+        if state_file.is_symlink():
+            # No longer named, a foreign entry under a state's name is reported.
+            error = s.error(st, "check")
+            assert error["code"] == "modified" and state_file.name in error["message"], error
+            state_file.unlink()
+        s.value(st, "install", "tool")
+        assert ("tool", "1.0.0") in s.names(st) and s.value(st, "check")["ok"]
+    variant("missing", lambda f, st: f.unlink())
+    copy.write_bytes(named.read_bytes())
+    variant("symlink", lambda f, st: (f.unlink(), f.symlink_to(copy)))
+    # An older retained state of the same repository copied over the named file:
+    # the list records each state's SHA-256, so this is detected (suspicion a).
+    variant("replaced", lambda f, st: f.write_bytes(older[0].read_bytes()))
+    variant("garbage", lambda f, st: f.write_bytes(b"{}"))
+    # Leftovers that are not plain files are never removed by check.
+    st = s.state("damaged-tmp")
+    shutil.copytree(base, st, symlinks=True)
+    victim = s.base / "victim"
+    victim.write_text("keep")
+    link = st / "repositories" / (".tmp-" + "a" * 32)
+    link.symlink_to(victim)
+    error = s.error(st, "check")
+    assert error["code"] == "modified" and ".tmp-" in error["message"], error
+    no_internal(error)
+    assert link.is_symlink() and victim.read_text() == "keep"
+    link.unlink()
+    (st / "cache").mkdir(mode=0o755 if s.c["ROOT"] else 0o700, exist_ok=True)
+    directory = st / "cache" / (".tmp-" + "b" * 32)
+    directory.mkdir()
+    error = s.error(st, "check")
+    assert error["code"] == "modified" and ".tmp-" in error["message"], error
+    no_internal(error)
+    directory.rmdir()
+    plain = st / "cache" / (".tmp-" + "c" * 32)
+    plain.write_bytes(b"partial")
+    plain.chmod(0o644 if s.c["ROOT"] else 0o600)
+    assert s.value(st, "check")["ok"] and not plain.exists()
+
+
+def limits(s):
+    """One bound for installed versions plus repository entries (item 4): 512."""
+    archives = [(s.archive("many", f"1.0.{i}", path="bin/many"), f"p/many-{i}.slpkg") for i in range(513)]
+    full = repo(s, "lim513", archives)
+    exact = repo(s, "lim512", archives[:512])
+    fewer = repo(s, "lim511", archives[:511])
+    message = "more than 512 candidate packages"
+    st = s.state("limit-513")
+    add(s, st, "lim513", *full)
+    error = s.error(st, "install", "many")
+    assert error["code"] == "invalid" and message in error["message"], error
+    st = s.state("limit-512")
+    add(s, st, "lim512", *exact)
+    s.value(st, "install", "many@1.0.0")
+    before = s.snapshot(st)
+    error = s.error(st, "install", "many@1.0.3")
+    assert error["code"] == "invalid" and message in error["message"], error
+    assert s.snapshot(st) == before
+    st = s.state("limit-511")
+    add(s, st, "lim511", *fewer)
+    s.value(st, "install", "many@1.0.0")
+    s.value(st, "install", "many@1.0.3")
+    assert {v for n, v in s.names(st)} == {"1.0.0", "1.0.3"}
+
+
+def terminal_text(s):
+    """Repository-supplied text reaches a terminal with format characters and line
+    or paragraph separators escaped; `--json` escapes them as \\u (item 7)."""
+    text = "Left ‮ right, zero​width, line para bom﻿; kept: café 漢 \U0001f600 back\\slash"
+    pkg = s.archive("spoof", "1.0.0", path="bin/spoof", description=text)
+    d = repo(s, "spoofs", [(pkg, "p/spoof.slpkg")])
+    st = s.state("terminal")
+    add(s, st, "spoofs", *d)
+    outputs = [human(s, st, "search", "spoof")[0], human(s, st, "info", "spoof")[0]]
+    for out in outputs:
+        assert not any(u in out for u in UNSAFE), out.encode("unicode_escape")
+        assert "\\u{202e}" in out and "\\u{2028}" in out and "café 漢 \U0001f600" in out, out
+        assert "back\\slash" in out, out  # backslashes are not escaped (the stated rule)
+    raw = s.spam(st, "search", "spoof").stdout
+    assert not any(u.encode() in raw for u in UNSAFE) and b"\\u202e" in raw and b"\\ud83d" not in raw, raw
+    assert json.loads(raw)["results"][0]["description"] == text
+    _, err = human(s, st, "repo", "remove", "x‮y", status=2)
+    assert "‮" not in err and "\\u{202e}" in err, err
+    raw = s.spam(st, "repo", "remove", "x y", status=2).stderr
+    assert b"\xe2\x80\xa8" not in raw and json.loads(raw)["error"]["code"] == "usage", raw
+
+
+def readd(s):
+    """`repo remove` then `repo add` starts fresh: the rollback floors are
+    forgotten (today's behaviour, open question B awaiting the owner), and
+    `repo remove` says so."""
+    lib = s.archive("libgreet", "1.0.0", path="lib/greet")
+    pk = [(lib, "p/libgreet.slpkg")]
+    d, digest = repo(s, "rb", pk)
+    st = s.state("readd")
+    add(s, st, "rb", d, digest)
+    s.publish(d, "rb", packages=pk, version=2)
+    assert s.value(st, "update")[0]["versions"]["targets"] == 2
+    s.publish(d, "rb", packages=pk, version=1)
+    assert "rollback" in s.error(st, "update")["message"]
+    out, _ = human(s, st, "repo", "remove", "rb")
+    assert "rollback protection" in out, out
+    added = s.value(st, "repo", "add", "rb", d, "--root-sha256", digest)
+    assert added["repository"]["versions"]["targets"] == 1, added  # open question B: (a)
+
+
+def format3(s):
+    """A database written by the previous release (format 3, committed fixture
+    tests/spam/data/format3-database.json, see tests/spam/data/README) is read,
+    checked and, after an install on top of it, written back as format 4."""
+    c = s.c
+    data = c["root"] / "tests/spam/data"
+    fixture = json.loads((data / "format3-database.json").read_text())
+    assert fixture["format"] == 3
+    payload = (data / "format3-payload.txt").read_bytes()
+
+    def build(name, dependency=""):
+        r = subprocess.run([c["fixture"], "build", name, "1.0.0", f"bin/{name}", "", dependency],
+                           input=payload, capture_output=True, timeout=30)
+        assert r.returncode == 0, r.stderr
+        path = s.base / f"f3-{name}.slpkg"
+        path.write_bytes(r.stdout)
+        return path
+    alpha, beta, gamma = build("alpha", "beta"), build("beta"), build("gamma")
+    st = s.state("format3")
+    s.value(st, "install", alpha, "--with", beta, "--key", c["key"])
+    profile = st / "profiles/default"
+    current = os.readlink(profile / "current")
+    generation = profile / current
+    written = json.loads((generation / "database.json").read_text())
+    for new, old in zip(written["packages"], fixture["packages"]):
+        assert new["archive"] == old["archive"], "the fixture archives changed; regenerate (tests/spam/data/README)"
+    # Put the previous release's database in place, under its own generation id.
+    target = profile / "generations" / fixture["id"]
+    generation.rename(target)
+    (target / "database.json").chmod(0o600)
+    (target / "database.json").write_text((data / "format3-database.json").read_text())
+    (target / "database.json").chmod(0o644 if c["ROOT"] else 0o600)
+    (profile / "current").unlink()
+    (profile / "current").symlink_to(f"generations/{fixture['id']}")
+    assert {p["name"] for p in s.value(st, "list")} == {"alpha", "beta"}
+    info = s.value(st, "info", "beta")
+    assert info["reason"] == "dependency" and info["repository"] is None, info
+    assert s.value(st, "check")["ok"] and s.value(st, "verify", "alpha")["ok"]
+    assert json.loads((target / "database.json").read_text())["format"] == 3
+    s.value(st, "install", gamma, "--key", c["key"])
+    newest = json.loads((profile / os.readlink(profile / "current") / "database.json").read_text())
+    assert newest["format"] == 4 and all(p["repository"] is None for p in newest["packages"]), newest
+    assert {p["name"] for p in s.value(st, "list")} == {"alpha", "beta", "gamma"}
+    assert s.value(st, "check")["ok"]
+
+
+def test(s):
+    provides_rule(s)
+    dependency_rules(s)
+    manifest_mismatch(s)
+    cache_rules(s)
+    damaged_states(s)
+    limits(s)
+    terminal_text(s)
+    readd(s)
+    format3(s)

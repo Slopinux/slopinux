@@ -59,7 +59,7 @@ class Suite:
                 "signers": list(signers), "roles": roles or ROLES}
 
     def publish(self, directory, name, roots=(), packages=(), version=1, issued=None, expires=None,
-                signers=([3], [4], [5]), versions=None, recipes=(), roles=None):
+                signers=([3], [4], [5]), versions=None, recipes=(), roles=None, synthetic=None):
         """Write a repository version; returns {root version: SHA-256 hex}.
         packages: (archive, url) or (archive, url, [publisher keys the entry names instead])."""
         now = self.now()
@@ -69,18 +69,26 @@ class Suite:
                        "issued": issued if issued is not None else now - 100,
                        "expires": expires or [now + DAY, now + 7 * DAY, now + 30 * DAY],
                        "signers": [list(s) for s in signers],
-                       "packages": [dict({"file": str(p[0]), "url": p[1], "keys": [self.publisher]},
-                                         **({"listed": p[2]} if len(p) > 2 else {})) for p in packages],
+                       "packages": [self.entry(p) for p in packages],
                        "recipes": list(recipes)}
             if versions:
                 release.update(versions)
             if roles:
                 release["roles"] = roles
+            if synthetic:
+                release["synthetic"] = synthetic
         spec = {"dir": str(directory), "name": name, "roots": list(roots), "release": release}
         result = subprocess.run([self.fixture, "write"], input=json.dumps(spec).encode(),
                                 capture_output=True, timeout=60)
         assert result.returncode == 0, result.stderr
         return json.loads(result.stdout)["roots"]
+
+    def entry(self, p):
+        """(archive, url), (archive, url, [listed keys]) or (archive, url, {fixture fields})."""
+        out = {"file": str(p[0]), "url": p[1], "keys": [self.publisher]}
+        if len(p) > 2:
+            out.update(p[2] if isinstance(p[2], dict) else {"listed": p[2]})
+        return out
 
     def state(self, label):
         path = self.base / f"state-{label}"
@@ -634,3 +642,5 @@ def test(c):
     selection(s)
     concurrency(s, directory, digest)
     c["matrix"].extend(matrices(s, directory, digest))
+    from runpy import run_path
+    run_path(str(c["root"] / "scripts/tests/spam-repo-rules-test.py"))["test"](s)
