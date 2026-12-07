@@ -34,6 +34,11 @@ pub enum Error {
     /// A setup step failed with errno; the script did not run (it is never started
     /// after a setup step fails).
     Setup { step: Step, errno: i32 },
+    /// Part of the script's output could not be written to the output descriptor
+    /// (errno: EFBIG, ENOSPC, EPIPE, ...). The sandbox was ended at once, the script
+    /// with it; the output is incomplete. (Open owner question, D-112: fail the build,
+    /// as now, or report the loss with the result, or discard silently.)
+    Output(i32),
     /// The sandbox ended without reporting how the script ended: a raw wait status
     /// (killed from outside, or failed in a way it could not report), or a negative
     /// errno when waiting failed. The script may or may not have run.
@@ -129,6 +134,11 @@ impl core::fmt::Display for Error {
             Self::Setup { step, errno } => {
                 write!(f, "sandbox setup failed at step {} (errno {})", step.name(), errno)
             }
+            Self::Output(e) => write!(
+                f,
+                "the build's output could not be written (errno {}); the build was stopped",
+                e
+            ),
             Self::Lost(status) => write!(
                 f,
                 "the sandbox ended without reporting the script's end ({}); the script may have run",
@@ -145,6 +155,8 @@ pub(crate) const REPORT_STATUS: u8 = 2;
 /// The sandbox's init could not wait for the script any more (errno); the script
 /// may have run.
 pub(crate) const REPORT_LOST: u8 = 3;
+/// Writing the script's output failed (errno); the sandbox ends at once.
+pub(crate) const REPORT_OUTPUT: u8 = 4;
 
 /// proc(5) and tmpfs filesystem types (statfs(2) f_type).
 pub(crate) const PROC_SUPER_MAGIC: i64 = 0x9fa0;
@@ -231,7 +243,8 @@ fn check_output(fd: i32) -> Result<(), Error> {
     if kind != ffi::S_IFREG && kind != ffi::S_IFIFO {
         return Err(Error::Unsafe("the output must be a regular file or a pipe"));
     }
-    if flags & ffi::O_ACCMODE == 0 {
+    // O_WRONLY or O_RDWR; O_RDONLY and Linux's special access mode 3 are refused.
+    if !matches!(flags & ffi::O_ACCMODE, 1 | 2) {
         return Err(Error::Unsafe("the output is not open for writing"));
     }
     Ok(())
@@ -458,18 +471,27 @@ fn supervise(pid: i32, fd: i32, started: i64, seconds: u32) -> Result<Outcome, E
         // the kernel kill every other process of its PID namespace.
         unsafe { ffi::kill(pid, SIGKILL) };
     }
-    // Waiting for our own child can fail only in ways that leave the script's fate
-    // unknown, never as a setup failure.
-    let status = reap(pid).map_err(|e| Error::Lost(-e))?;
-    // The first setup failure (sent only before the script is started), else the
-    // script's status.
+    let waited = reap(pid);
+    conclude(&buffer, waited, timed_out)
+}
+
+/// The result of a run from the sandbox's reports, the wait for its init and whether
+/// the time limit passed. Only the sandbox's init (and the script's process before
+/// its exec) can write the report pipe, so the script's status is taken from there:
+/// if somebody else reaped the init (`waitpid` gives ECHILD), the report still
+/// decides. Without a report, a failed wait is `Lost(-errno)`, a finished one
+/// `Lost(status)`. The first setup failure wins (sent only before the script starts),
+/// then an output failure, then the time limit, then the script's status.
+pub fn conclude(reports: &[u8], waited: Result<i32, i32>, timed_out: bool) -> Result<Outcome, Error> {
     let mut script = None;
-    for m in buffer.chunks_exact(MESSAGE) {
+    let mut output = None;
+    let mut lost = None;
+    for m in reports.chunks_exact(MESSAGE) {
         let value = i32::from_le_bytes([m[2], m[3], m[4], m[5]]);
         match m[0] {
             REPORT_SETUP => {
                 let Some(step) = Step::from_code(m[1]) else {
-                    return Err(Error::Lost(status));
+                    return Err(Error::Lost(waited.unwrap_or(-1)));
                 };
                 if user_namespace_refusal(step, value) {
                     return Err(Error::UserNamespaces(value));
@@ -477,16 +499,24 @@ fn supervise(pid: i32, fd: i32, started: i64, seconds: u32) -> Result<Outcome, E
                 return Err(Error::Setup { step, errno: value });
             }
             REPORT_STATUS if script.is_none() => script = Some(value),
-            REPORT_LOST => return Err(Error::Lost(-value)),
+            REPORT_OUTPUT if output.is_none() => output = Some(value),
+            REPORT_LOST if lost.is_none() => lost = Some(value),
             _ => {}
         }
+    }
+    if let Some(e) = output {
+        return Err(Error::Output(e));
     }
     if timed_out {
         return Ok(Outcome::TimedOut);
     }
-    match script {
-        Some(s) if s & 0x7f == 0 => Ok(Outcome::Exited((s >> 8) & 0xff)),
-        Some(s) => Ok(Outcome::Signaled(s & 0x7f)),
-        None => Err(Error::Lost(status)),
+    if let Some(e) = lost {
+        return Err(Error::Lost(-e));
+    }
+    match (script, waited) {
+        (Some(s), _) if s & 0x7f == 0 => Ok(Outcome::Exited((s >> 8) & 0xff)),
+        (Some(s), _) => Ok(Outcome::Signaled(s & 0x7f)),
+        (None, Ok(status)) => Err(Error::Lost(status)),
+        (None, Err(e)) => Err(Error::Lost(-e)),
     }
 }

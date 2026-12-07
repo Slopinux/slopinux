@@ -35,6 +35,7 @@ pub mod links;
 pub mod profile;
 pub mod sandbox;
 pub mod sandbox_spec;
+pub mod sandbox_mounts;
 mod sandbox_child;
 
 mod install;

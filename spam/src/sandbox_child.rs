@@ -8,7 +8,8 @@
 //! parent and exits, before the script runs.
 
 use crate::sandbox::{
-    Error, Identity, Spec, Step, MESSAGE, REPORT_LOST, REPORT_SETUP, REPORT_STATUS, TMPFS_MAGIC,
+    Error, Identity, Spec, Step, MESSAGE, REPORT_LOST, REPORT_OUTPUT, REPORT_SETUP, REPORT_STATUS,
+    TMPFS_MAGIC,
 };
 use alloc::{ffi::CString, string::String, vec::Vec};
 use core::ffi::CStr;
@@ -39,6 +40,11 @@ pub fn inside_ids(id: Identity) -> (u32, u32) {
 }
 
 const SIGKILL: u64 = 9;
+const ECHILD: i32 = 10;
+const EIO: i32 = 5;
+const EFBIG: i32 = 27;
+const EOPNOTSUPP: i32 = 95;
+const POLLOUT: i16 = 4;
 const AT_FDCWD: i32 = ffi::AT_FDCWD;
 const S_IFCHR: u32 = 0o020000;
 /// statfs(2) f_flags bits.
@@ -365,6 +371,74 @@ fn lineage(fd: i32, start: i32) -> Vec<(u64, u64)> {
     out
 }
 
+/// A small /proc file, read completely (at most `max` bytes, else EFBIG).
+fn read_small(fd: i32, path: &CStr, max: usize) -> Vec<u8> {
+    // SAFETY: path terminated; read-only.
+    let f = unsafe { ffi::openat(AT_FDCWD, path.as_ptr(), ffi::O_CLOEXEC) };
+    ok(fd, Step::Overlap, f);
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        // SAFETY: chunk is writable for its length.
+        let n = unsafe { ffi::read(f, chunk.as_mut_ptr().cast(), chunk.len()) };
+        if n < 0 {
+            fail(fd, Step::Overlap);
+        }
+        if n == 0 {
+            break;
+        }
+        if out.len() + n as usize > max {
+            fail_with(fd, Step::Overlap, EFBIG);
+        }
+        out.extend_from_slice(&chunk[..n as usize]);
+    }
+    // SAFETY: f was opened above.
+    unsafe { ffi::close(f) };
+    out
+}
+
+/// The filesystem (device) of an opened directory and its path inside it, from its
+/// mount's entry in mountinfo (found by the mount id in fdinfo) and its path in this
+/// mount namespace. Anything unexpected (a malformed or ambiguous mountinfo, a
+/// deleted or unreachable directory) refuses the build (EINVAL); an overlay
+/// filesystem, whose lower directories cannot be compared this way, is refused
+/// (EOPNOTSUPP).
+fn place(fd: i32, mountinfo: &[u8], dir: i32) -> ((u32, u32), String) {
+    let digits = fd_path(dir);
+    let info_path = {
+        let mut p = [0u8; 40];
+        let prefix = b"/proc/self/fdinfo/";
+        p[..prefix.len()].copy_from_slice(prefix);
+        let number = &digits[b"/proc/self/fd/".len()..];
+        let len = number.iter().position(|b| *b == 0).unwrap_or(number.len());
+        p[prefix.len()..prefix.len() + len].copy_from_slice(&number[..len]);
+        p
+    };
+    let info_c = CStr::from_bytes_until_nul(&info_path).unwrap_or(c"/");
+    let info = read_small(fd, info_c, 4096);
+    let text = core::str::from_utf8(&info).unwrap_or("");
+    let Some(id) = crate::sandbox_mounts::fdinfo_mount_id(text) else { fail_with(fd, Step::Overlap, ffi::EINVAL) };
+    let all = core::str::from_utf8(mountinfo).unwrap_or("");
+    let Some(mount) = crate::sandbox_mounts::find(all, id) else { fail_with(fd, Step::Overlap, ffi::EINVAL) };
+    if mount.fstype == "overlay" {
+        fail_with(fd, Step::Overlap, EOPNOTSUPP);
+    }
+    let mut target = [0u8; 4097];
+    // SAFETY: the link path is terminated; target is writable for 4096 bytes.
+    let n = unsafe { ffi::readlinkat(AT_FDCWD, digits.as_ptr().cast(), target.as_mut_ptr().cast(), 4096) };
+    if n <= 0 || n >= 4096 {
+        fail_with(fd, Step::Overlap, ffi::EINVAL);
+    }
+    let path = core::str::from_utf8(&target[..n as usize]).unwrap_or("");
+    if path.ends_with(" (deleted)") {
+        fail_with(fd, Step::Overlap, ffi::EINVAL);
+    }
+    match crate::sandbox_mounts::filesystem_path(&mount, path) {
+        Some(inside) => (mount.dev, inside),
+        None => fail_with(fd, Step::Overlap, ffi::EINVAL),
+    }
+}
+
 /// The child's whole life; never returns.
 pub(crate) fn main(p: &Prepared, report_fd: i32, life: i32) -> ! {
     let fd = report_fd;
@@ -413,12 +487,22 @@ pub(crate) fn main(p: &Prepared, report_fd: i32, life: i32) -> ! {
         }
     }
     // The build area must not be an input, lie inside one or contain one, by any
-    // path: compare device and inode along each tree's ancestors.
+    // path. Two independent checks: device and inode along each tree's ancestors
+    // (walked through "..", which crosses directories inside one mount and nested
+    // btrfs-style subvolumes), and each directory's path inside its filesystem from
+    // mountinfo (which sees through a bind mount of a subdirectory, where ".." of the
+    // mount's root leads to the mount point instead of the real parent).
     let build_index = p.binds.len() - 1;
     let build_line = lineage(fd, sources[build_index]);
+    let mountinfo = read_small(fd, c"/proc/self/mountinfo", crate::sandbox_mounts::MAX_MOUNTINFO);
+    let build_place = place(fd, &mountinfo, sources[build_index]);
     for &input in sources.iter().take(build_index) {
         let input_line = lineage(fd, input);
         if build_line.contains(&input_line[0]) || input_line.contains(&build_line[0]) {
+            fail_with(fd, Step::Overlap, ffi::EEXIST);
+        }
+        let input_place = place(fd, &mountinfo, input);
+        if input_place.0 == build_place.0 && crate::sandbox_mounts::nested(&input_place.1, &build_place.1) {
             fail_with(fd, Step::Overlap, ffi::EEXIST);
         }
     }
@@ -539,17 +623,12 @@ pub(crate) fn main(p: &Prepared, report_fd: i32, life: i32) -> ! {
     // SAFETY: no arguments.
     ok(fd, Step::Session, unsafe { ffi::setsid() });
 
-    // Limits, inherited by every process of the sandbox. No core dumps.
+    // No core dumps anywhere. The specification's limits are set in the script's own
+    // process only (exec_script): this process must always be able to copy output
+    // and reap, and it only ever copies bytes and reaps (D-112).
     let zero = ffi::Rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: zero is a valid struct rlimit.
     ok(fd, Step::ResourceLimits, unsafe { ffi::setrlimit(ffi::RLIMIT_CORE, &zero) });
-    for (resource, value) in p.limits {
-        if let Some(v) = value {
-            let l = ffi::Rlimit { rlim_cur: v, rlim_max: v };
-            // SAFETY: l is a valid struct rlimit.
-            ok(fd, Step::ResourceLimits, unsafe { ffi::setrlimit(resource, &l) });
-        }
-    }
     close_others(fd, &[fd, output]);
 
     // Drop everything that could regain privilege, irreversibly.
@@ -585,12 +664,17 @@ pub(crate) fn main(p: &Prepared, report_fd: i32, life: i32) -> ! {
     let mut relay = [-1i32; 2];
     // SAFETY: the array has room for two descriptors.
     ok(fd, Step::Relay, unsafe { ffi::pipe2(relay.as_mut_ptr(), ffi::O_CLOEXEC) });
+    // Only the read end is non-blocking (the script's end stays as a normal pipe).
+    // Set before the fork: no setup step can fail once the script exists.
+    // SAFETY: F_SETFL with O_NONBLOCK on our own pipe end.
+    ok(fd, Step::Relay, unsafe { ffi::fcntl(relay[0], ffi::F_SETFL, ffi::O_NONBLOCK) });
     // SAFETY: fork in a single-threaded process.
     let script = unsafe { ffi::fork() };
     ok(fd, Step::Fork, script);
     if script == 0 {
         exec_script(p, fd, relay[1]);
     }
+    // From here on nothing reports a setup failure: the script may be running.
     // SAFETY: the script holds the write end now.
     unsafe { ffi::close(relay[1]) };
     let status = relay_and_wait(fd, script, relay[0], output);
@@ -600,75 +684,89 @@ pub(crate) fn main(p: &Prepared, report_fd: i32, life: i32) -> ! {
     unsafe { ffi::_exit(0) }
 }
 
-/// Copies the script's output into the caller's descriptor until the script has
-/// ended, reaping every orphan meanwhile (this is the namespace's PID 1), then copies
-/// what is left in the pipe and returns the script's wait status. A failing write to
-/// the output (the caller stopped reading) discards the rest; the build goes on.
+/// Ends the sandbox because the script's output could not be written (errno): the
+/// report says so and this process exits, so the kernel kills the script and
+/// everything else in the namespace at once (D-112).
+fn output_failed(fd: i32, errno: i32) -> ! {
+    report(fd, REPORT_OUTPUT, Step::Relay, errno);
+    // SAFETY: ends this process; the namespace goes with it.
+    unsafe { ffi::_exit(127) }
+}
+
+/// The init's loop until the script has ended: one poll over the script's pipe and
+/// the caller's output, at most 100 ms, with every finished process reaped on each
+/// round (this is the namespace's PID 1), so a stalled output never stops reaping.
+/// The output is written only when poll reports it writable and at most 4,096 bytes
+/// at a time (a blocking pipe then takes the whole chunk; EAGAIN from a non-blocking
+/// one waits for the next round). Any other write error ends the sandbox
+/// (`output_failed`): output is never dropped silently. Once the script has ended,
+/// what it left in the pipe is still copied; then the script's wait status is
+/// returned. The caller's time limit bounds every wait.
 fn relay_and_wait(fd: i32, script: i32, from: i32, to: i32) -> i32 {
-    // SAFETY: F_SETFL with O_NONBLOCK on our own pipe end.
-    ok(fd, Step::Relay, unsafe { ffi::fcntl(from, ffi::F_SETFL, ffi::O_NONBLOCK) });
     let mut buffer = [0u8; 4096];
-    let mut writable = true;
+    let (mut start, mut end) = (0usize, 0usize);
     let mut open = true;
-    let mut copy = |writable: &mut bool| -> bool {
-        // SAFETY: buffer is writable for its length.
-        let n = unsafe { ffi::read(from, buffer.as_mut_ptr().cast(), buffer.len()) };
-        if n <= 0 {
-            return n == 0; // true: end of file
-        }
-        let mut done = 0usize;
-        while *writable && done < n as usize {
-            // SAFETY: the slice is readable for its length.
-            let w = unsafe { ffi::write(to, buffer[done..].as_ptr().cast(), n as usize - done) };
-            if w <= 0 {
-                if w < 0 && ffi::errno() == ffi::EINTR {
+    let mut status: Option<i32> = None;
+    loop {
+        loop {
+            let mut st = 0;
+            // SAFETY: reaps any child without blocking; st is writable.
+            let r = unsafe { ffi::waitpid(-1, &mut st, 1 /* WNOHANG */) };
+            if r == script {
+                status = Some(st);
+            } else if r > 0 {
+                continue; // an orphan
+            } else if r < 0 {
+                let e = ffi::errno();
+                if e == ffi::EINTR {
                     continue;
                 }
-                *writable = false;
-            } else {
-                done += w as usize;
-            }
-        }
-        false
-    };
-    let mut status = 0;
-    loop {
-        if open {
-            let mut pfd = ffi::Pollfd { fd: from, events: ffi::POLLIN, revents: 0 };
-            // SAFETY: one valid pollfd; at most 100 ms, so the script's end is seen
-            // even while background processes keep the pipe open.
-            if unsafe { ffi::poll(&mut pfd, 1, 100) } > 0 {
-                open = !copy(&mut writable);
-            }
-        } else {
-            let t = ffi::Timespec { tv_sec: 0, tv_nsec: 100_000_000 };
-            // SAFETY: t is a valid timespec.
-            unsafe { ffi::nanosleep(&t, core::ptr::null_mut()) };
-        }
-        loop {
-            // SAFETY: reaps any child without blocking; status is writable.
-            let r = unsafe { ffi::waitpid(-1, &mut status, 1 /* WNOHANG */) };
-            if r == script {
-                // What the script wrote before it ended is still in the pipe.
-                while open {
-                    let mut pfd = ffi::Pollfd { fd: from, events: ffi::POLLIN, revents: 0 };
-                    // SAFETY: one valid pollfd, no waiting.
-                    if unsafe { ffi::poll(&mut pfd, 1, 0) } <= 0 || pfd.revents & ffi::POLLIN == 0 {
-                        break;
-                    }
-                    open = !copy(&mut writable);
+                if e != ECHILD {
+                    report(fd, REPORT_LOST, Step::Wait, e);
+                    // SAFETY: ends this process; the namespace goes with it.
+                    unsafe { ffi::_exit(127) };
                 }
-                return status;
             }
-            if r > 0 {
-                continue; // an orphan; look for more
+            if r <= 0 {
+                break;
             }
-            if r < 0 && ffi::errno() != ffi::EINTR {
-                report(fd, REPORT_LOST, Step::Wait, ffi::errno());
-                // SAFETY: ends this process; the namespace goes with it.
-                unsafe { ffi::_exit(127) };
+        }
+        if start == end && open {
+            // SAFETY: buffer is writable for its length; `from` is non-blocking.
+            let n = unsafe { ffi::read(from, buffer.as_mut_ptr().cast(), buffer.len()) };
+            if n > 0 {
+                start = 0;
+                end = n as usize;
+            } else if n == 0 || (ffi::errno() != ffi::EAGAIN && ffi::errno() != ffi::EINTR) {
+                open = false; // end of file, or a pipe that cannot be read any more
             }
-            break; // r == 0: nothing to reap yet
+        }
+        if start == end {
+            if let Some(st) = status {
+                // The script has ended and the pipe holds nothing more right now
+                // (background processes may keep it open; they end with this one).
+                return st;
+            }
+        }
+        let mut pfd = if start < end {
+            ffi::Pollfd { fd: to, events: POLLOUT, revents: 0 }
+        } else {
+            ffi::Pollfd { fd: if open { from } else { -1 }, events: ffi::POLLIN, revents: 0 }
+        };
+        // SAFETY: one pollfd (a negative fd is ignored, making this a 100 ms wait).
+        let ready = unsafe { ffi::poll(&mut pfd, 1, 100) };
+        if ready > 0 && start < end {
+            let chunk = (end - start).min(4096);
+            // SAFETY: the slice is readable for `chunk` bytes.
+            let w = unsafe { ffi::write(to, buffer[start..].as_ptr().cast(), chunk) };
+            if w > 0 {
+                start += w as usize;
+            } else {
+                let e = if w == 0 { EIO } else { ffi::errno() };
+                if e != ffi::EAGAIN && e != ffi::EINTR {
+                    output_failed(fd, e);
+                }
+            }
         }
     }
 }
@@ -681,6 +779,15 @@ fn exec_script(p: &Prepared, fd: i32, relay: i32) -> ! {
     // SAFETY: as above.
     ok(fd, Step::Stdio, unsafe { ffi::dup2(relay, 2) });
     close_others(fd, &[fd, -1]);
+    // The specification's limits bind the script and everything it starts, not the
+    // init. RLIMIT_NPROC still counts every process of the sandbox's user namespace.
+    for (resource, value) in p.limits {
+        if let Some(v) = value {
+            let l = ffi::Rlimit { rlim_cur: v, rlim_max: v };
+            // SAFETY: l is a valid struct rlimit.
+            ok(fd, Step::ResourceLimits, unsafe { ffi::setrlimit(resource, &l) });
+        }
+    }
     // SAFETY: program, argv and env are NUL-terminated and argv/env end in NULL.
     unsafe { ffi::execve(p.program.as_ptr(), p.argv.as_ptr(), p.env.as_ptr()) };
     fail(fd, Step::Exec)
