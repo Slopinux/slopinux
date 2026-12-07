@@ -3,8 +3,10 @@ BUILD-confined spam-core runner, through the real `spam`: first-repository-wins
 against `provides`, damaged and foreign state and cache entries, the candidate
 bound, the cache re-check, dependency-level selection, the manifest comparison,
 terminal-safe output, re-adding a removed repository, a database written by the
-previous release (format 3), and the list's binding to its state files.
+previous release (format 3), the list's binding to its state files, and
+disjoint architecture variants of one version (PR #109's rule).
 """
+import hashlib
 import json
 import os
 import shutil
@@ -411,6 +413,35 @@ def format3(s):
     assert s.value(st, "check")["ok"]
 
 
+def arch_variants(s):
+    """PR #109's architecture rule leaves disjoint architecture variants as the only
+    legal form of several entries for one name and version: on x86_64 exactly the
+    x86_64 variant of the package and of its dependency is fetched and installed,
+    and the other variants are never read."""
+    variants = {}
+    for arch in ("aarch64", "x86_64", "riscv64"):
+        variants[("hello", arch)] = s.archive("hello", "1.0.0", dependency="libgreet", architecture=arch,
+                                              description=f"hello for {arch}")
+    for arch in ("aarch64", "x86_64"):
+        variants[("libgreet", arch)] = s.archive("libgreet", "1.0.0", path="lib/greet", architecture=arch)
+    packages = [(a, f"p/{name}-{arch}.slpkg") for (name, arch), a in variants.items()]
+    d = repo(s, "arch", packages)
+    # Every variant is read only through the repository directory: remove the
+    # foreign ones' files after signing, so fetching one of them would fail.
+    for (name, arch) in variants:
+        if arch != "x86_64":
+            (d[0] / "p" / f"{name}-{arch}.slpkg").unlink()
+    st = s.state("arch-variants")
+    add(s, st, "arch", *d)
+    assert s.value(st, "info", "hello")["description"] == "hello for x86_64"
+    s.value(st, "install", "hello")
+    assert s.names(st) == {("hello", "1.0.0"), ("libgreet", "1.0.0")}, s.names(st)
+    wanted = {hashlib.sha256(variants[(n, "x86_64")].read_bytes()).hexdigest() + ".slpkg"
+              for n in ("hello", "libgreet")}
+    assert {p.name for p in (st / "cache").iterdir()} == wanted
+    assert s.value(st, "check")["ok"]
+
+
 def test(s):
     provides_rule(s)
     dependency_rules(s)
@@ -421,3 +452,4 @@ def test(s):
     terminal_text(s)
     readd(s)
     format3(s)
+    arch_variants(s)

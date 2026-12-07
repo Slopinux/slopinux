@@ -31,9 +31,10 @@ use crate::{
     fs::{Error, Result},
     json::{self, Json},
     package,
-    repo_metadata::{hex, unhex, valid_name, Document, Header, Key, MetaRef, Role, RoleKeys, Root, Snapshot, Target, Targets, Timestamp},
+    repo_metadata::{disjoint_architectures, hex, unhex, valid_name, Document, Header, Key, MetaRef, Role, RoleKeys, Root, Snapshot, Target, Targets, Timestamp},
     repo_sign::{self, Envelope},
     repo_trust::Verified,
+    version::Version,
 };
 use alloc::{
     collections::BTreeMap,
@@ -461,14 +462,30 @@ pub fn sign(release: &mut Release, base: Option<&Base>, create: &Create, seeds: 
     Ok(changed)
 }
 
-/// Whether `new` and `existing` would be the same package release: same name and
-/// version and an architecture in common (`any` overlaps every architecture).
+/// Whether `new` and `existing` would be the same package release under the
+/// targets architecture rule (`repo_metadata::disjoint_architectures`, the one
+/// the reader and the writer apply): same name, versions of equal precedence (build
+/// metadata does not tell versions apart) and architecture sets that are not
+/// disjoint (`any` overlaps every architecture). Unparsable versions compare as
+/// text.
 pub fn clash(existing: &Target, new: &Target) -> bool {
-    existing.name == new.name
-        && existing.version == new.version
-        && existing.architecture.iter().any(|a| {
-            new.architecture.iter().any(|b| a == b || a == crate::repo_metadata::ANY_ARCHITECTURE || b == crate::repo_metadata::ANY_ARCHITECTURE)
-        })
+    if existing.name != new.name {
+        return false;
+    }
+    match (Version::parse(&existing.version), Version::parse(&new.version)) {
+        (Ok(a), Ok(b)) => !disjoint_architectures([
+            (existing.name.as_str(), &a, &existing.architecture[..]),
+            (new.name.as_str(), &b, &new.architecture[..]),
+        ]),
+        _ => existing.version == new.version,
+    }
+}
+
+/// Whether one entry's own architecture list keeps the rule: no architecture
+/// twice, and `any` only on its own.
+pub fn own_architectures_valid(entry: &Target) -> bool {
+    Version::parse(&entry.version)
+        .is_ok_and(|v| disjoint_architectures([(entry.name.as_str(), &v, &entry.architecture[..])]))
 }
 
 /// The repository path of a published archive: content-addressed, so it never

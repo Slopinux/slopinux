@@ -761,7 +761,7 @@ $(SPAM_PUBLISH_INITRAMFS): $(BUILD)/.audit-spam-publish-selftest $(BUILD)/.audit
 spam-publish-initramfs: $(SPAM_PUBLISH_INITRAMFS)
 run-test-spam-publish: $(SPAM_PUBLISH_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_PUBLISH_INITRAMFS)" \
-	    TIMEOUT="$(call qemu_timeout,60)" LABEL="QEMU boot (spam-publish)" BANNER="spam-publish-selftest: PASS (" \
+	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (spam-publish)" BANNER="spam-publish-selftest: PASS (" \
 	    scripts/run-qemu.sh test
 
 # Stage 8 #10 part 2 (D-118): criterion 7's HTTP half. The runner makes a signed

@@ -156,16 +156,23 @@ pub fn create(dir: &str, keys: &Keys, seeds: &[usize], now: u64) -> fs::Result<R
 
 /// A signed archive `NAME VERSION` (publisher seed `fx::PUBLISHER`).
 pub fn archive(name: &str, version: &str, depends: &str) -> Vec<u8> {
+    archive_for(name, version, depends, &["x86_64"]).unwrap()
+}
+
+/// A signed archive for the given architecture list; None if the package
+/// format itself refuses the list.
+pub fn archive_for(name: &str, version: &str, depends: &str, architectures: &[&str]) -> Option<Vec<u8>> {
+    let list: Vec<String> = architectures.iter().map(|a| format!("'{}'", a)).collect();
     let metadata = format!(
-        "[package]\nname = '{}'\nversion = '{}'\narchitecture = ['x86_64']\ndescription = 'Publish test {}'\nlicense = 'MIT'\nmaintainer = 'Slopinux tests'\n[dependencies]\nruntime = [{}]\nbuild = []\noptional = []\n",
-        name, version, name, depends
+        "[package]\nname = '{}'\nversion = '{}'\narchitecture = [{}]\ndescription = 'Publish test {}'\nlicense = 'MIT'\nmaintainer = 'Slopinux tests'\n[dependencies]\nruntime = [{}]\nbuild = []\noptional = []\n",
+        name, version, list.join(", "), name, depends
     );
     let entries = alloc::vec![package::Entry {
         path: format!("{}-{}", name, version),
         mode: 0o644,
         content: package::Content::File(format!("{} {}\n", name, version).into_bytes()),
     }];
-    package::build(&metadata, &entries, &fx::seed(fx::PUBLISHER)).unwrap()
+    package::build(&metadata, &entries, &fx::seed(fx::PUBLISHER)).ok()
 }
 
 pub fn publish(dir: &str, anchor: &[u8; 32], archives: &[Vec<u8>], roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {

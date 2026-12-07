@@ -187,11 +187,14 @@ pub fn arguments(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), 
 struct Model {
     keys: Keys,
     packages: Vec<(String, String)>,
+    /// Every entry's name, version and architectures (the oracle of the
+    /// targets architecture rule, written here independently of the library).
+    entries: Vec<(String, String, Vec<String>)>,
     spare: Vec<usize>,
 }
 
 enum Op {
-    Publish(String),
+    Publish(String, String, Vec<String>),
     Renew(Vec<Role>),
     Rotate(Role, usize),
 }
@@ -199,7 +202,7 @@ enum Op {
 fn seeds_for(model: &Model, op: &Op) -> Vec<usize> {
     let key = |r: Role| model.keys.of(r)[0];
     match op {
-        Op::Publish(_) => alloc::vec![key(Role::Targets), key(Role::Snapshot), key(Role::Timestamp)],
+        Op::Publish(..) => alloc::vec![key(Role::Targets), key(Role::Snapshot), key(Role::Timestamp)],
         Op::Renew(roles) => publish::closure(roles).into_iter().map(key).collect(),
         Op::Rotate(role, new) => {
             let mut s: Vec<usize> = publish::closure(&[Role::Root, *role]).into_iter().map(key).collect();
@@ -222,11 +225,30 @@ fn check_client(dir: &str, anchor: &[u8; 32], state: &mut Option<TrustedState>, 
     Ok(which)
 }
 
+/// The architecture rule as the oracle sees it: an entry's own list must not
+/// repeat an architecture or put `any` beside others (`invalid`), and no entry
+/// of the same name and version (build metadata ignored) may share an
+/// architecture with it, `any` sharing every one (`exists`).
+fn verdict(model: &Model, name: &str, version: &str, archs: &[String]) -> Option<&'static str> {
+    let any = |list: &[String]| list.iter().any(|a| a == "any");
+    let repeated = archs.iter().enumerate().any(|(i, a)| archs[..i].contains(a));
+    if repeated || (any(archs) && archs.len() > 1) {
+        return Some("invalid");
+    }
+    let core = |v: &str| v.split('+').next().unwrap_or(v).to_string();
+    let overlaps = model.entries.iter().any(|(n, v, a)| {
+        n == name && core(v) == core(version) && (any(a) || any(archs) || a.iter().any(|x| archs.contains(x)))
+    });
+    overlaps.then_some("exists")
+}
+
 /// Sequences of publisher operations with an injected failure at a random
 /// checkpoint (0: none); `count` operations in all, six per sequence. spam-fuzz
 /// passes a quarter of its count: each operation does real file I/O and up to a
 /// dozen signature operations (about 0.04 s under Rosetta), the parsers far less.
-pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+/// `rule` counts publishes the architecture rule refused as the oracle said;
+/// `variants`, committed publishes of a name that already had an entry.
+pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usize, variants: &mut usize) -> Result<(), String> {
     let Some((top, path)) = pf::scratch("publish-sequences") else {
         return Err("scratch directory".to_string());
     };
@@ -237,7 +259,7 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), 
         sequence += 1;
         pf::remove_tree(&top, "repo");
         let mut now = T + 60;
-        let mut model = Model { keys: Keys::single(), packages: Vec::new(), spare: alloc::vec![1, 2, 6, 8, 9, 10, 11, 13, 14, 15] };
+        let mut model = Model { keys: Keys::single(), packages: Vec::new(), entries: Vec::new(), spare: alloc::vec![1, 2, 6, 8, 9, 10, 11, 13, 14, 15] };
         pf::arm(0);
         let anchor = pf::create(&dir, &model.keys, &[0, 3, 4, 5], now).map_err(|e| format!("create: {:?}", e))?.root_sha256;
         let mut state: Option<TrustedState> = None;
@@ -246,7 +268,15 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), 
             done += 1;
             now += 10;
             let op = match rng.below(3) {
-                0 => Op::Publish(format!("p{}-{}", sequence, step)),
+                0 if model.entries.is_empty() || rng.chance(50) => Op::Publish(format!("p{}-{}", sequence, step), "1.0.0".to_string(), alloc::vec!["x86_64".to_string()]),
+                0 => {
+                    // A variant of a published name: another architecture, a build
+                    // metadata twin, another version, `any`, or an invalid list.
+                    let name = rng.pick(&model.entries).0.clone();
+                    let version = rng.pick(&["1.0.0", "1.0.0+b1", "1.0.0+b2", "2.0.0"]).to_string();
+                    let archs: &[&str] = rng.pick(&[&["x86_64"][..], &["aarch64"], &["riscv64"], &["any"], &["aarch64", "riscv64"], &["any", "x86_64"], &["x86_64", "x86_64"]]);
+                    Op::Publish(name, version, archs.iter().map(|a| a.to_string()).collect())
+                }
                 1 => {
                     let roles: Vec<Role> = spam::publish::ORDER.iter().copied().filter(|_| rng.chance(40)).collect();
                     Op::Renew(if roles.is_empty() { alloc::vec![Role::Timestamp] } else { publish::closure(&roles) })
@@ -259,15 +289,30 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), 
             };
             let mut next = model.clone();
             match &op {
-                Op::Publish(name) => next.packages.push((name.clone(), "1.0.0".to_string())),
+                Op::Publish(name, version, archs) => {
+                    next.packages.push((name.clone(), version.clone()));
+                    next.entries.push((name.clone(), version.clone(), archs.clone()));
+                }
                 Op::Renew(_) => {}
                 Op::Rotate(role, new) => next.keys.of_mut(*role)[0] = *new,
             }
             let fault = if rng.chance(60) { 1 + rng.below(10) } else { 0 };
             pf::arm(fault);
             let seeds = seeds_for(&model, &op);
+            // The oracle's verdict on a publish under the architecture rule.
+            let refusal = match &op {
+                Op::Publish(name, version, archs) => verdict(&model, name, version, archs),
+                _ => None,
+            };
             let result = match &op {
-                Op::Publish(name) => pf::publish(&dir, &anchor, &[pf::archive(name, "1.0.0", "")], &[Role::Targets, Role::Snapshot, Role::Timestamp], &seeds, now),
+                Op::Publish(name, version, archs) => {
+                    let list: Vec<&str> = archs.iter().map(String::as_str).collect();
+                    let Some(archive) = pf::archive_for(name, version, "", &list) else {
+                        // The package format refuses the list itself: nothing to publish.
+                        continue;
+                    };
+                    pf::publish(&dir, &anchor, &[archive], &[Role::Targets, Role::Snapshot, Role::Timestamp], &seeds, now)
+                }
                 Op::Renew(roles) => pf::sign(&dir, &anchor, roles, &seeds, now),
                 Op::Rotate(role, new) => {
                     let old = model.keys.of(*role)[0];
@@ -275,9 +320,22 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), 
                 }
             };
             let injected = fault != 0 && pf::steps() >= fault;
+            if let Some(code) = refusal {
+                // Refused before anything is written: the code the oracle expects,
+                // and the client still sees the old release.
+                match result {
+                    Err(Error::Repo(got, _)) if got == code && pf::steps() == 0 => *rule += 1,
+                    other => return Err(format!("sequence {} step {}: expected refusal {} got {:?}", sequence, step, code, other.map(|r| r.committed))),
+                }
+                check_client(&dir, &anchor, &mut state, now, &[&model])?;
+                continue;
+            }
             match result {
                 Ok(report) if report.committed && !injected => {
                     *accepted += 1;
+                    if let Op::Publish(name, ..) = &op {
+                        *variants += usize::from(model.entries.iter().any(|e| &e.0 == name));
+                    }
                     check_client(&dir, &anchor, &mut state, now, &[&next])?;
                     model = next;
                 }

@@ -4137,6 +4137,22 @@ one and mark the old one `Superseded by D-NNN`.
   targets or `Unavailable` (reason and last trusted targets) plus the architecture,
   and returns `Found`, `Absent`, `Unavailable(position, reason)` (decision 11, in the
   one function `unavailable_blocks`) or `Unsupported(position)` (decision 8).
+- **Architecture rule (PR #109 re-review, 2026-12-07):** for one package name and
+  version (equal precedence, so build-metadata spellings are one version), the
+  architecture sets of all `package` entries are pairwise disjoint, `any`
+  overlapping every architecture including another `any`; within one entry no
+  architecture appears twice and `any` stands alone. The first implementation
+  compared literal (name, version, architecture) strings, so `["any"]` next to
+  `["x86_64"]` was accepted and `select` returned both entries for one package
+  identity. Reader and writer refuse the same documents (`Malformed(Targets)`).
+  Skipped entries take no part: decision 8 says they can never shadow or change a
+  package entry, and they cannot, because they are never installable and
+  `select` prefers any usable package entry over them. The check sorts one vector of
+  (name, version, architecture) and compares neighbours: O(n log n), almost no
+  allocation. `select` gets no second check of its own: every `Targets` from
+  untrusted bytes passes the reader, and adding a defensive result variant would
+  change the API a stacked PR builds on; the fuzz oracle asserts that no selection
+  holds two entries of one version.
 - **Bounds:** files: root 64 KiB, timestamp/snapshot 16 KiB, targets 8 MiB; 32 keys per
   role, 64 signatures per file, 8 publisher keys and 32 architectures per entry,
   16,384 entries, 4,096 strings per array and 131,072 per targets document, 2,048-byte
@@ -5520,7 +5536,12 @@ one and mark the old one `Superseded by D-NNN`.
   3. `publish` of a name and version that the repository already has for an
      overlapping architecture (`any` overlaps all): (a) refused, whether the bytes
      are the same or not (implemented); (b) the same bytes are no change; (c)
-     different bytes replace the entry.
+     different bytes replace the entry. "Overlapping" is exactly the targets rule
+     of the metadata library (`repo_metadata::disjoint_architectures`, from PR
+     #109's fix, merged 2026-12-07): versions equal in precedence (build metadata
+     aside) are one version, and `any` overlaps every architecture; `publish` checks
+     it with that function before signing, and an archive whose own list repeats
+     an architecture or puts `any` beside others is refused as `invalid`.
   4. Removing packages from a repository: (a) not possible (implemented); (b) a
      `repo unpublish` that drops the entry from new targets (clients that installed it
      keep it).

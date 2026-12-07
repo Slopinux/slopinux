@@ -768,9 +768,10 @@ never end up in a runtime image, and the ELF audit enforces that.
     the rule. (Observed in the same session: `run-test-spam-unit`, whose 180 s comes
     from `SPAM_UNIT_TIMEOUT`, took 141 s under TCG on the busy Mac; the cases this
     item adds take under a second of that, see STATUS.md.)
-  - 60 s `run-test-spam-publish` (Stage 8 #9 part 3, D-116, one boot): the Mac under
-    TCG in the dev container, 14 s (2026-12-07) → 4 x 14 = 56 → 60, the minimum. No
-    x86_64 TCG run yet; a slower one raises it by the rule.
+  - 120 s `run-test-spam-publish` (Stage 8 #9 part 3, D-116, one boot): the Mac under
+    TCG in the dev container, 14, 15 and 23 s (2026-12-07, the last with other agents'
+    VMs running) → 4 x 23 = 92 → 120. No x86_64 TCG run yet; a slower one raises it
+    by the rule.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -967,7 +968,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   three releases with equal and lower versions, a failure injected after any step,
   replays and reloads, update times at every expiry and `issued` boundary; the oracle
   follows TUF's numbered client steps and must match the result and the exact
-  persisted state after every call) and a selection oracle of the owner's rules;
+  persisted state after every call), a selection oracle of the owner's rules
+  (which also asserts that no selection holds two entries of one version), a
+  targets-architecture family (several entries per version, `any`, overlapping and
+  disjoint sets, build-metadata twins, skipped entries; the reader must accept
+  exactly what a pairwise reading of the rule allows);
   plus single-bit mutation of every byte of every signed role file, and of snapshot
   and targets again with the listings above re-signed.
 
@@ -984,6 +989,17 @@ never end up in a runtime image, and the ELF audit enforces that.
   sloplibc's first-fit allocator slows down as long-lived blocks accumulate, and a
   cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
   19 s after, same results).
+  The architecture rule (PR #109 re-review) has named cases for both orders of
+  `any` against a concrete architecture, `any` twice, the first and third of three
+  entries overlapping, `any` with others inside one entry, an architecture twice in
+  one entry, build-metadata twins, disjoint variants that stay accepted, a skipped
+  recipe twin, the writer and `repo_sign::sign` refusing, 256-entry documents and
+  the check itself over 16,384 entries within 1,000 ms (18 ms under Rosetta; a
+  correct but pairwise check took 9,055 ms). A whole 16,384-entry document is not
+  parsed in the unit suite: sloplibc's allocator walks every heap block on each
+  allocation, so building and parsing a targets document is quadratic in its
+  entries (1,024 entries parse in 8.5 s and 2,048 in 38 s under Rosetta), whatever
+  the overlap check does (STATUS.md, *Known issues*).
 
 - Stage 8 #9 part 2 (repository commands, D-114) adds to `spam-unit`
   `repo-config-cases`: the repository list format (valid, every field malformed,
@@ -1054,7 +1070,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   installed provider stopping the lookup, the bound ignoring installed versions,
   the state SHA-256 unchecked, controls-only escaping, no manifest comparison, the
   cache trusting any archive of the publisher, dependencies taken from the last
-  repository, an unavailable repository skipped for dependencies).
+  repository, an unavailable repository skipped for dependencies). After PR #109's
+  architecture rule, `arch_variants` installs `hello 1.0.0` published for three
+  disjoint architectures with a dependency published for two, and checks that only
+  the x86_64 archives are fetched and cached.
 
 - Stage 8 #9 part 3 (repository publishing, D-116) adds to `spam-unit`
   `publish-cases` (with `publish-fixture.rs`, shared with `spam-fuzz`): the date
@@ -1081,8 +1100,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   canonically; accepted key files must be canonical and a public key never reads
   as private; accepted plans must re-encode and stay closed; accepted publisher
   command lines must keep every per-command rule) and a sequence oracle: COUNT/4
-  publisher operations (publish, renewals of random roles, rotations of random
-  roles), six per freshly created repository, each with an injected failure at a
+  publisher operations (publish of a new name or of an architecture variant of a
+  published one, renewals of random roles, rotations of random roles; a variant the
+  targets architecture rule forbids must be refused with the code an independent
+  oracle predicts, before any checkpoint), six per freshly created repository, each with an injected failure at a
   random checkpoint in 60 % of the operations; after each, a client that keeps its
   trusted state across the sequence must accept the repository and see exactly the
   old or the new release (packages and root keys), `spam repo sign` with no options
@@ -1124,8 +1145,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   fingerprint, installs, runs the program, updates through the rotation and upgrades;
   then expired metadata, an older `repository.json`, a tampered targets file, a
   tampered archive and unknown keys are each refused, and nothing outside the homes
-  and /srv changes (45 checks). Its deadline, 60 s, is D-081's minimum: the Mac under
-  TCG took 14 s (2026-12-07) → 4 x 14 = 56 → 60. Eleven single-change mutants
+  and /srv changes (45 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
+  run 23 s, see the deadline list). Eleven single-change mutants
   aimed at the security properties are each caught by named cases (STATUS.md).
 
 - Stage 8 #10 part 1 (D-092, HTTP client library). `spam-unit` adds URL parsing and
