@@ -43,7 +43,7 @@ if ! make --no-print-directory BUILD="$B1" all initramfs libc-test-initramfs \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
-        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs slopnet-parser-test resolv-test \
+        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-repo-initramfs slopnet-parser-test resolv-test \
         >"$log1" 2>&1; then
     fail "first build failed; log: $log1"
 fi
@@ -54,7 +54,7 @@ if ! make --no-print-directory BUILD="$B2" all initramfs libc-test-initramfs \
         slopinit-initramfs slopinit-reboot-initramfs slopinit-sigterm-initramfs \
         slopinit-sigint-initramfs slopinit-nolog-initramfs slopsh-initramfs \
         login-initramfs slopsh-ubsan ubsan-components \
-        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs slopnet-parser-test resolv-test \
+        stage6-disk-image stage6-root-image rust-test-initramfs spam-unit-initramfs spam-core-initramfs spam-repo-initramfs slopnet-parser-test resolv-test \
         >"$log2" 2>&1; then
     fail "second build failed; log: $log2"
 fi
@@ -162,6 +162,8 @@ compare_pair "spam-core-fixture" "$B1/bin/spam-core-fixture" "$B2/bin/spam-core-
 compare_pair "spam-repo-fixture" "$B1/bin/spam-repo-fixture" "$B2/bin/spam-repo-fixture"
 compare_pair "spam-core-selftest" "$B1/bin/spam-core-selftest" "$B2/bin/spam-core-selftest"
 compare_pair "spam-core initramfs" "$B1/spam-core-initramfs.cpio" "$B2/spam-core-initramfs.cpio"
+compare_pair "spam-repo-selftest" "$B1/bin/spam-repo-selftest" "$B2/bin/spam-repo-selftest"
+compare_pair "spam-repo initramfs" "$B1/spam-repo-initramfs.cpio" "$B2/spam-repo-initramfs.cpio"
 compare_pair "spam-unit initramfs" \
     "$B1/spam-unit-initramfs.cpio" "$B2/spam-unit-initramfs.cpio"
 compare_pair "rust-test initramfs" \
