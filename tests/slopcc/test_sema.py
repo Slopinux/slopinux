@@ -192,24 +192,68 @@ def generated(binary):
            err="%s:1: error: array is too large (more than 9223372036854775807 bytes)\n"
                "%s:2: error: struct is too large\n" % (p, p))
 
-    n = 100000
+    # 200,000 items of every input-controlled sequence the analysis walks (D-113: none
+    # is walked recursively or from its head for each item)
+    n = 200000
     p = source("switch", "int f(int x)\n{\n    switch (x) {\n" +
-               "".join("    case %d: return %d;\n" % (i, i) for i in range(n)) +
+               "".join("case %d:;\n" % i for i in range(n)) +
                "    }\n    return -1;\n}\n")
-    expect("switch with 100000 cases", ["-fsyntax-only", p], 0, out="", err="")
+    expect("switch with 200000 cases", ["-fsyntax-only", p], 0, out="", err="")
     p = source("switch-dup", "int f(int x)\n{\n    switch (x) {\n" +
-               "".join("    case %d: return %d;\n" % (i, i) for i in range(n)) +
+               "".join("case %d:;\n" % i for i in range(n)) +
                "    case 77777: return 0;\n    }\n    return -1;\n}\n")
-    expect("duplicate among 100000 cases", ["-fsyntax-only", p], 1, out="",
+    p2 = source("case-run", "int f(int x)\n{\n    switch (x) {\n" +
+                "".join("    case %d:\n" % i for i in range(n)) +
+                "    default: return 1;\n    }\n    return 0;\n}\n")
+    expect("one run of 200000 case labels", ["-fsyntax-only", p2], 0, out="", err="")
+    p2 = source("label-run", "void f(void)\n{\n" + "".join("l%d:\n" % i for i in range(n)) +
+                "    ;\n    goto l199999;\n}\n")
+    expect("one run of 200000 labels", ["-fsyntax-only", p2], 0, out="", err="")
+    p2 = source("else-if", "int f(int x)\n{\n    if (x)\n        ;\n" +
+                "else if(x);\n" * (n - 1) + "    else\n        return -1;\n    return 0;\n}\n")
+    expect("else-if chain of 200000 arms", ["-fsyntax-only", p2], 0, out="", err="")
+    p2 = source("typedefs", "typedef int T0;\n" + "".join(
+        "typedef T%d T%d;\n" % (i - 1, i) for i in range(1, n)) +
+        "T%d v = 1;\n_Static_assert(sizeof v == 4, \"size\");\n" % (n - 1))
+    expect("chain of 200000 typedefs", ["-fsyntax-only", p2], 0, out="", err="")
+    # the parser allows 16384 enumerators, members and 1024 parameters (docs/SLOPCC.md §5)
+    p2 = source("enumerators", "enum e { A0,\n" + "".join(
+        "A%d = A%d + 1,\n" % (i, i - 1) for i in range(1, 16384)) +
+        "};\n_Static_assert(A16383 == 16383, \"last\");\n")
+    expect("16384 enumerators each from the last", ["-fsyntax-only", p2], 0, out="",
+           err="")
+    p2 = source("redeclarations", "int x;\n" * n + "int x = 1;\n")
+    expect("200000 redeclarations of an object", ["-fsyntax-only", p2], 0, out="", err="")
+    p2 = source("fn-redeclarations", "int f();\n" * n + "int f(int a) { return a; }\n")
+    expect("200000 redeclarations of a function", ["-fsyntax-only", p2], 0, out="", err="")
+    p2 = source("parameters", "int f(" + ", ".join("int p%d" % i for i in range(1024)) +
+                ");\nint f(" + ", ".join(["int"] * 1024) + ");\nint g(void) { return f(" +
+                ", ".join(["1"] * 1024) + "); }\n")
+    expect("1024 parameters compared and passed", ["-fsyntax-only", p2], 0, out="", err="")
+    # 200,000 designated elements are 1.2 million tokens, more than the preprocessor's
+    # token buffer holds in the 256 MiB arena (also with --dump-tree)
+    p2 = source("designators", "int a[150000]={\n" + "".join(
+        "[%d]=1,\n" % (149999 - i) for i in range(150000)) + "};\n")
+    expect("150000 designated elements in reverse order", ["-fsyntax-only", p2], 0, out="",
+           err="")
+    p2 = source("statements", "int f(int x)\n{\n" + "x++;\n" * n + "    return x;\n}\n")
+    expect("200000 statements", ["-fsyntax-only", p2], 0, out="", err="")
+    p2 = source("tentatives", "".join("int t%d;\n" % i for i in range(n)))
+    expect("200000 tentative definitions", ["-fsyntax-only", p2], 0, out="", err="")
+    expect("duplicate among 200000 cases", ["-fsyntax-only", p], 1, out="",
            err="%s:%d: error: duplicate case value 77777 (C17 6.8.4.2p3)\n" % (p, n + 4))
     p = source("labels", "void f(void)\n{\n" + "".join(
         "l%d: goto l%d;\n" % (i, n - 1 - i) for i in range(n)) + "}\n")
-    expect("100000 labels and gotos", ["-fsyntax-only", p], 0, out="", err="")
+    expect("200000 labels and gotos", ["-fsyntax-only", p], 0, out="", err="")
     m = 16384
     p = source("members", "struct s {\n" + "".join("    int m%d;\n" % i for i in range(m)) +
                "};\nlong f(struct s *p)\n{\n    long t = 0;\n" +
                "".join("    t += p->m%d;\n" % i for i in range(m)) + "    return t;\n}\n")
     expect("16384 members accessed", ["-fsyntax-only", p], 0, out="", err="")
+    p = source("member-init", "struct s {\n" + "".join("    int m%d;\n" % i for i in range(m)) +
+               "} v = { 1, 2, .m16383 = 3, .m7 = 4 };\n"
+               "_Static_assert(sizeof v == 65536, \"size\");\n")
+    expect("16384 members initialized", ["-fsyntax-only", p], 0, out="", err="")
     p = source("initializer", "int a[] = {\n" + "0,\n" * 200000 + "};\n"
                "_Static_assert(sizeof a == 800000, \"count\");\n")
     expect("200000-element initializer", ["-fsyntax-only", p], 0, out="", err="")
