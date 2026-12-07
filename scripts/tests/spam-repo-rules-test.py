@@ -442,6 +442,69 @@ def arch_variants(s):
     assert s.value(st, "check")["ok"]
 
 
+def version_discovery(s):
+    """Maintainer finding P2 (PR #124): discovery must follow only the versions
+    that can be chosen. An unavailable repository that holds a dependency of
+    another version of the requested package (exact, series or newest pick), or of
+    a dependency version that no requirement admits, must not block the install;
+    a dependency of a version that can be chosen still blocks it."""
+    a_pkgs = [
+        # hello: the exact and series picks; 2.0.0 needs the unavailable libnew.
+        (s.archive("hello", "1.0.0", description="hello one"), "p/hello-1.slpkg"),
+        (s.archive("hello", "2.0.0", dependency="libnew", description="hello two"), "p/hello-2.slpkg"),
+        # greet: the newest pick has no dependency; an older one needs libnew.
+        (s.archive("greet", "1.0.0", path="bin/greet", dependency="libnew"), "p/greet-1.slpkg"),
+        (s.archive("greet", "2.0.0", path="bin/greet"), "p/greet-2.slpkg"),
+        # One level down: app admits only libmid 1.x; libmid 2.0.0 needs libnew.
+        (s.archive("app", "1.0.0", path="bin/app", dependency="libmid@<2.0.0"), "p/app.slpkg"),
+        (s.archive("anyapp", "1.0.0", path="bin/anyapp", dependency="libmid"), "p/anyapp.slpkg"),
+        (s.archive("libmid", "1.0.0", path="lib/mid"), "p/libmid-1.slpkg"),
+        (s.archive("libmid", "2.0.0", path="lib/mid", dependency="libnew"), "p/libmid-2.slpkg"),
+    ]
+    a = repo(s, "va", a_pkgs)
+    b = repo(s, "vb", [(s.archive("libnew", "1.0.0", path="lib/new"), "p/libnew.slpkg")])
+    base = s.state("version-base")
+    add(s, base, "va", *a)
+    add(s, base, "vb", *b)
+    # vb becomes unavailable: its last update failed, and it listed libnew.
+    s.publish(b[0], "vb", packages=[], version=2, signers=([9], [4], [5]))
+    s.error(base, "update")
+    assert {r["name"]: r["status"] for r in s.value(base, "repo", "list")} == {"va": "ok", "vb": "unavailable"}
+
+    def fresh(label):
+        st = s.state(label)
+        shutil.copytree(base, st, symlinks=True)
+        return st
+
+    rows = []
+    for label, args, installed in [
+        ("exact", ["hello@1.0.0"], {("hello", "1.0.0")}),
+        ("series", ["hello@1"], {("hello", "1.0.0")}),
+        ("newest", ["greet"], {("greet", "2.0.0")}),
+        ("level-down", ["app"], {("app", "1.0.0"), ("libmid", "1.0.0")}),
+    ]:
+        st = fresh(f"version-{label}")
+        before = s.snapshot(st)
+        dry = s.spam(st, "install", *args, "--dry-run", status=None)
+        rows.append((label, "dry-run", dry.returncode == 0, dry.stderr.decode()[-300:]))
+        assert s.snapshot(st) == before
+        done = s.spam(st, "install", *args, status=None)
+        rows.append((label, "install", done.returncode == 0, done.stderr.decode()[-300:]))
+        if done.returncode == 0:
+            rows.append((label, "installed", s.names(st) == installed, sorted(s.names(st))))
+    failed = [r for r in rows if r[2] is not True]
+    assert not failed, failed
+    # A dependency of a version that can be chosen still blocks (decision 11).
+    for label, args in [("exact-own", ["hello@2.0.0"]), ("level-down-own", ["anyapp"])]:
+        st = fresh(f"version-{label}")
+        before = s.snapshot(st)
+        error = s.error(st, "install", *args)
+        assert error["code"] == "unavailable" and "repository vb is unavailable" in error["message"], (label, error)
+        assert s.snapshot(st) == before, label
+    # info of a package that is not installed does no dependency discovery.
+    assert s.value(fresh("version-info"), "info", "hello")["version"] == "2.0.0"
+
+
 def test(s):
     provides_rule(s)
     dependency_rules(s)
@@ -453,3 +516,4 @@ def test(s):
     readd(s)
     format3(s)
     arch_variants(s)
+    version_discovery(s)
