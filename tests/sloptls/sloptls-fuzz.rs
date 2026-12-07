@@ -793,13 +793,8 @@ fn sloptls_fuzz(args: sloplibc::args::Args) -> i32 {
     let tls_only = args.next() == Some(&b"tls"[..]);
     let result = (|| -> Result<String, Failure> {
         if tls_only {
-            let tls_count = count / 4;
-            let (connected, refused, refragmented) = tls_fuzz::tls_family(&mut rng, tls_count)?;
-            let post_failed = tls_fuzz::post_handshake_family(&mut rng, tls_count / 4)?;
-            return Ok(format!(
-                "tls only: tls handshakes {} ({} connected with identical messages, {} refused with an alert or a defined error, {} re-fragmented as the reference), post-handshake {} ({} failed cleanly)",
-                tls_count, connected, refused, refragmented, tls_count / 4, post_failed
-            ));
+            let tls = tls_fuzz::run(&mut rng, count / 4)?;
+            return Ok(format!("tls only: {} handshakes, {} post-handshake inputs: {}", count / 4, count / 16, tls.summary()));
         }
         let (parsed, verified, verified_other) = x509_family(&mut rng, count, &names, &ders, &anchors)?;
         let (accepted_unchanged, accepted_mutated, accepted_other_anchor, accepted_own_signature_anchor) = chain_family(&mut rng, count, &ders)?;
@@ -809,12 +804,10 @@ fn sloptls_fuzz(args: sloplibc::args::Args) -> i32 {
         if count >= 1000 && (loaded < minimum(count, 10) || dns < minimum(count, 10)) {
             return Err(Failure(format!("anchor-file oracle exercised {} times, DNS-name oracle {} times", loaded, dns)));
         }
-        let tls_count = count / 4;
-        let (connected, refused, refragmented) = tls_fuzz::tls_family(&mut rng, tls_count)?;
-        let post_failed = tls_fuzz::post_handshake_family(&mut rng, tls_count / 4)?;
+        let tls = tls_fuzz::run(&mut rng, count / 4)?;
         Ok(format!(
-            "x509 {} inputs ({} parsed; signature oracle {} times, {} over another generated certificate), chains {} ({} unchanged cases accepted; accepted-chain oracle {} times, {} at an anchor the case did not list, {} of them at an anchor whose own signature is bad), anchor files {} ({} loaded), hosts {} ({} DNS names) + {} IPv4/IPv6 round trips, tls handshakes {} ({} connected with identical messages, {} refused with an alert or a defined error, {} re-fragmented as the reference), post-handshake {} ({} failed cleanly)",
-            count, parsed, verified, verified_other, count, accepted_unchanged, accepted_mutated, accepted_other_anchor, accepted_own_signature_anchor, count, loaded, count, dns, 2 * count, tls_count, connected, refused, refragmented, tls_count / 4, post_failed
+            "x509 {} inputs ({} parsed; signature oracle {} times, {} over another generated certificate), chains {} ({} unchanged cases accepted; accepted-chain oracle {} times, {} at an anchor the case did not list, {} of them at an anchor whose own signature is bad), anchor files {} ({} loaded), hosts {} ({} DNS names) + {} IPv4/IPv6 round trips, {} tls handshakes and {} post-handshake inputs: {}",
+            count, parsed, verified, verified_other, count, accepted_unchanged, accepted_mutated, accepted_other_anchor, accepted_own_signature_anchor, count, loaded, count, dns, 2 * count, count / 4, count / 16, tls.summary()
         ))
     })();
     match result {
