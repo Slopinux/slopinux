@@ -285,7 +285,7 @@ static void bin_remove(block *b)
 
     TEST_VISIT();
     if (!link_sane(next) || !link_sane(prev))
-        heap_fatal("free list link points outside the free blocks");
+        heap_fatal("free list link does not point to a free block");
     if (next != NULL && link_get(next, LINK_PREV) != b)
         heap_fatal("free list links do not match");
     if (prev != NULL ? link_get(prev, LINK_NEXT) != b : bins[c] != b)
