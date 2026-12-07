@@ -1,4 +1,4 @@
-# SPAM handoff — Stage 8 #9 part 2
+# SPAM handoff — Stage 8 #9 parts 2 and 3
 
 Updated 2026-12-07 on `stage8-9b-repo-commands` (Stage 8 #9 part 2, D-114: the
 repository commands and install by name), stacked on `stage8-8-profiles`
@@ -9,17 +9,24 @@ D-091) until that is merged. The rest of this file was last refreshed for #8 on
 
 ## Next session: #9 part 3, then #10
 
-- **Part 3 (D-116, allocated):** publisher commands `spam repo create|publish|sign|
-  rotate-key` and `spam key generate`. Everything a publisher needs exists in the
-  library: `repo_sign::sign`/`add_signature` (caller-supplied seeds; the library never
-  generates, stores or looks for private keys, D-091 decision 5), `repository::describe`
-  (a targets entry from a signed archive; it now copies the package `description`,
-  D-114) and the layout constants in `repository.rs`. Key files are the user's (mode
-  0600, never inside state or repository directories, D-091 decision 5). Ask the
-  owner first about everything that is not engineering (command meanings, key file
-  format, expiry defaults, how `publish` picks versions). The test-only
-  `tests/spam/spam-repo-fixture.rs` shows the sequence (root files, targets, snapshot,
-  timestamp) and can be replaced in tests by the real commands once they exist.
+- **Part 3 is implemented (D-116)** on `stage8-9c-repo-publish` (stacked on PR #124):
+  `spam key generate`, `spam repo create|publish|sign|rotate-key`
+  (`spam/src/{date,keyfile,publish,publish_repo,publish_cli}.rs`; `cli.rs` hands a
+  publisher command line to `publish_cli::wants/parse`). Contracts to keep: every
+  command but `create` verifies the directory from `--root-sha256` with the
+  client's own rules before signing anything (`publish_repo::Opened::start`); a
+  release goes through `DIR/pending/` (the write-ahead record) and is put in place
+  as versioned files, `repository.json`, the new root, then `pending/` removed; a
+  rotated role's new files are signed under the old and the new keys
+  (`Release::required`); documents are only created with an explicit date and
+  complete documents never change; key files follow `keyfile.rs` (format, path
+  rule, `O_EXCL`, wiping). Thirteen open questions in D-116 await the owner; if an
+  answer changes a behaviour, change only that behaviour and its tests. Tests:
+  `tests/spam/publish-{cases,fixture,fuzz}.rs`, `scripts/tests/spam-publish-test.py`
+  (inside `spam-core`), `tests/spam/spam-publish-selftest.rs`
+  (`run-test-spam-publish`). The fixture `spam-repo-fixture` stays for part 2's
+  tests (it makes metadata the commands refuse to make: shared keys, recipes,
+  overridden entries, synthetic entries).
 - **Item 10 integration (HTTP):** `repo_config::location` refuses `http://` and
   `https://` with a "not available yet" usage error, and `repo_install::fetch`
   refuses targets entries at an absolute URL (`unsupported`); both are the places to
@@ -180,7 +187,8 @@ and CI evidence above predates that merge.
 | #8 | User/system scopes, named profiles sharing one store per scope, `profile list/create/remove`, `--profile`, `~/.local/bin` links, system bin on the login `PATH` | `spam/src/{scope,profile,links}.rs`, store/cli, `slopuser/auth.c` (`auth_login_path`) |
 | #9 part 1 | Signed repository metadata library (D-091) | `spam/src/{repo_metadata,repo_sign,repo_trust,repository}.rs` |
 | #9 part 2 | `repo add/list/remove/update`, `update`, `search`, `info`, install by name from local repositories, cache (D-114) | `spam/src/{repo_config,repos,cache,repo_install,repo_cli}.rs`, install/cli/database |
-| #9 part 3–#14 | Not implemented (HTTP/TLS/compiler libraries on parallel branches) | ROADMAP.md |
+| #9 part 3 | `key generate`, `repo create/publish/sign/rotate-key` (D-116) | `spam/src/{date,keyfile,publish,publish_repo,publish_cli}.rs` |
+| #10–#14 | Not implemented (HTTP/TLS/compiler libraries on parallel branches) | ROADMAP.md |
 
 CLI commands: `install FILE|NAME[@SPEC] [--key FILE] [--with FILE ...] [--with-optional]`,
 `remove`, `info`, `files`, `verify`, `mark-explicit`, `mark-dependency`, `protect`,
