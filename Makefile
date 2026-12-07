@@ -633,15 +633,20 @@ $(SLOPLIBC_RLIB): $(wildcard sloplibc/rust/*.rs)
 # $(1): binary name, $(2): crate root, $(3): further rlibs it links (each also given
 # to rustc with --extern NAME=PATH, NAME taken from the file name libNAME.rlib).
 # $(4): additional C archives, linked before sloplibc (for example slopcrypto).
+# $(5), $(6): sloplibc's start object and archive (default: the normal build; a UBSan
+# test variant passes the UBSan-trap ones, which ubsan-trap-test.sh requires).
+# $(7): the Rust crate name (default: $(1) with '-' as '_'). A variant built from the
+# same crate root keeps that crate's name: the name is part of every mangled symbol,
+# and one containing "ubsan" reads as a sanitizer runtime to ubsan-trap-test.sh.
 define RUST_PROGRAM
-$(BIN)/$(1): $(2) $(SLOPLIBC_RLIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(3) $(4)
+$(BIN)/$(1): $(2) $(SLOPLIBC_RLIB) $(or $(5),$(SLOPLIBC_START)) $(or $(6),$(SLOPLIBC_LIB)) $(3) $(4)
 	@mkdir -p $$(dir $$@) $(RUST_DEPS) $(OBJ)/rust/$(1)
 	@$$(BUILD_STEP) $$(LOGS)/rustc-$(1).log \
 	    $$(RUSTC) $$(RUSTFLAGS) $$(RUSTLINK) --crate-type bin \
-	    --crate-name $(subst -,_,$(1)) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --crate-name $(or $(7),$(subst -,_,$(1))) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
 	    $(foreach lib,$(3),--extern $(patsubst lib%.rlib,%,$(notdir $(lib)))=$(lib)) \
 	    --out-dir $(OBJ)/rust/$(1) \
-	    -C link-arg=$(SLOPLIBC_START) $(foreach lib,$(4),-C link-arg=$(lib)) -C link-arg=$(SLOPLIBC_LIB) \
+	    -C link-arg=$(or $(5),$(SLOPLIBC_START)) $(foreach lib,$(4),-C link-arg=$(lib)) -C link-arg=$(or $(6),$(SLOPLIBC_LIB)) \
 	    -C link-arg=-Map=$$@.map \
 	    --emit=link=$$@,dep-info=$(RUST_DEPS)/$(1).d $(2)
 
@@ -656,7 +661,7 @@ clippy-$(1): $(SLOPLIBC_RLIB) $(3)
 	@mkdir -p $(BUILD)/test/clippy/$(1)
 	@$$(BUILD_STEP) $$(LOGS)/clippy-$(1).log \
 	    $$(CLIPPY) $$(CLIPPYFLAGS) --crate-type bin \
-	    --crate-name $(subst -,_,$(1)) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --crate-name $(or $(7),$(subst -,_,$(1))) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
 	    $(foreach lib,$(3),--extern $(patsubst lib%.rlib,%,$(notdir $(lib)))=$(lib)) \
 	    --out-dir $(BUILD)/test/clippy/$(1) --emit=metadata $(2)
 CLIPPY_TARGETS += clippy-$(1)
@@ -738,8 +743,9 @@ run-test-spam-core: $(SPAM_CORE_INITRAMFS)
 	    scripts/run-qemu.sh test
 
 # sloptls (Stage 8 #13 part 3, D-115): X.509 parsing, chain validation and host names.
-# The test programs link slopcrypto; sloptls-test-ubsan is the same suite over the
-# UBSan-trap build of slopcrypto (Rust's own overflow checks cover the Rust side).
+# The test programs link slopcrypto; sloptls-test-ubsan is the same suite (crate
+# sloptls_test) over the UBSan-trap builds of slopcrypto and sloplibc, with sloplibc's
+# UBSan start object (Rust's own overflow checks cover the Rust side).
 SLOPTLS_RLIB := $(LIBDIR)/libsloptls.rlib
 $(SLOPTLS_RLIB): $(wildcard sloptls/src/*.rs) $(SLOPLIBC_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
@@ -781,7 +787,7 @@ clippy-sloptls-hooks-library: $(SLOPLIBC_RLIB)
 CLIPPY_TARGETS += clippy-sloptls-hooks-library
 
 $(eval $(call RUST_PROGRAM,sloptls-test,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
-$(eval $(call RUST_PROGRAM,sloptls-test-ubsan,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_UBSAN_LIB)))
+$(eval $(call RUST_PROGRAM,sloptls-test-ubsan,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_UBSAN_LIB),$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),sloptls_test))
 $(eval $(call RUST_PROGRAM,sloptls-fuzz,tests/sloptls/sloptls-fuzz.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 # Part 4 (D-117): the RFC 8448 trace replay links the test-hooks build of sloptls and
 # slopcrypto's test-only RSA entry (rsa-test-entry.o, D-110) for the trace's 1,024-bit key.
@@ -1309,7 +1315,7 @@ ubsan-trap: $(UBSAN_TRAP_AUDIT)
 
 ubsan-trap-run: $(UBSAN_TRAP_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(LIBC_TEST_UBSAN_DEBUG_AUDIT) \
                 $(MALLOC_DEBUG_UBSAN_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
-                $(SLOPSH_UBSAN_AUDITS) $(UBSAN_COMPONENT_AUDITS)
+                $(SLOPSH_UBSAN_AUDITS) $(UBSAN_COMPONENT_AUDITS) $(BUILD)/.audit-sloptls-test-ubsan
 	@BUILD="$(BUILD)" scripts/tests/ubsan-trap-test.sh
 
 # Allocator debug mode (criterion 5b).

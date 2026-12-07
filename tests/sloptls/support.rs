@@ -44,9 +44,9 @@ pub fn hex(bytes: &[u8]) -> String {
 
 /// The DER of a generated certificate.
 pub fn cert(name: &str) -> Vec<u8> {
-    for (n, _, h) in cases::CERTIFICATES {
-        if *n == name {
-            return unhex(h);
+    for c in cases::CERTIFICATES {
+        if c.name == name {
+            return unhex(c.der);
         }
     }
     errln!("sloptls test: no generated certificate {}", name).ok();
@@ -55,9 +55,9 @@ pub fn cert(name: &str) -> Vec<u8> {
 
 /// The issuer's name of a generated certificate.
 pub fn issuer_of(name: &str) -> &'static str {
-    for (n, i, _) in cases::CERTIFICATES {
-        if *n == name {
-            return i;
+    for c in cases::CERTIFICATES {
+        if c.name == name {
+            return c.issuer;
         }
     }
     ""

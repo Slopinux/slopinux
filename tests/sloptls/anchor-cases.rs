@@ -9,7 +9,7 @@ use sloptls::error::{ErrorKind, Limit};
 use sloptls::limits::{MAX_ANCHORS, MAX_ANCHOR_FILE};
 use sloptls::{AnchorError, AnchorErrorKind, TrustAnchors};
 
-use crate::support::{cert, Tally};
+use crate::support::{cert, int, Tally, Tbs};
 
 const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -99,10 +99,29 @@ pub fn run(t: &mut Tally) {
     t.eq(load("-----END CERTIFICATE-----\n"), err(AnchorErrorKind::EndWithoutBegin, 1), "END without BEGIN");
     t.eq(load(&alloc::format!("-----BEGIN CERTIFICATE-----\n{}", one)), err(AnchorErrorKind::BeginInsideBlock, 2), "BEGIN inside a block");
     t.eq(load(&one.replace("-----END CERTIFICATE-----\n", "")), err(AnchorErrorKind::Unterminated, 1), "no END line");
-    t.eq(load(&one.replace("-----BEGIN CERTIFICATE-----", "-----BEGIN CERTIFICATE----")), err(AnchorErrorKind::BadBoundary, 1), "short BEGIN dashes");
-    t.eq(load(&one.replace("-----BEGIN CERTIFICATE-----", "-----BEGIN CERTIFICATE----- ")), err(AnchorErrorKind::BadBoundary, 1), "blank after BEGIN");
-    t.eq(load(&one.replace("-----BEGIN CERTIFICATE-----", "-----BEGIN  CERTIFICATE-----")), err(AnchorErrorKind::BadBoundary, 1), "double blank label");
-    t.eq(load(&one.replace("-----BEGIN CERTIFICATE-----", "-----BEGIN-----")), err(AnchorErrorKind::BadBoundary, 1), "empty label");
+    // Outside a block a malformed BEGIN line is text (RFC 7468 section 2), so the block's
+    // lines are text too and its well-formed END line has no BEGIN.
+    t.eq(load(&one.replace("-----BEGIN CERTIFICATE-----", "-----BEGIN CERTIFICATE----")), err(AnchorErrorKind::EndWithoutBegin, n), "short BEGIN dashes are text");
+    t.eq(load(&one.replace("-----BEGIN CERTIFICATE-----", "-----BEGIN CERTIFICATE----- ")), err(AnchorErrorKind::EndWithoutBegin, n), "blank after BEGIN is text");
+    t.eq(load(&one.replace("-----BEGIN CERTIFICATE-----", "-----BEGIN  CERTIFICATE-----")), err(AnchorErrorKind::EndWithoutBegin, n), "double blank label is text");
+    t.eq(load(&one.replace("-----BEGIN CERTIFICATE-----", "-----BEGIN-----")), err(AnchorErrorKind::EndWithoutBegin, n), "empty label is text");
+    // Inside a block the boundary rules stay strict.
+    t.eq(load(&one.replace("-----END CERTIFICATE-----", "-----END CERTIFICATE----")), err(AnchorErrorKind::BadBoundary, n), "short END dashes inside a block");
+    t.eq(load(&one.replace("-----END CERTIFICATE-----", "-----END CERTIFICATE----- ")), err(AnchorErrorKind::BadBoundary, n), "blank after END inside a block");
+    let mut lines: Vec<&str> = one.lines().collect();
+    lines.insert(2, "--------------------------------");
+    t.eq(load(&(lines.join("\n") + "\n")), err(AnchorErrorKind::BadBoundary, 3), "dashed separator inside a block");
+    // Review of #123, finding 10: the comment styles of real bundles around the blocks.
+    let inter_pem = pem("CERTIFICATE", &inter, "\n");
+    let bundles = [
+        alloc::format!("##\n## Bundle of CA Root Certificates\n##\n\nRoot A\n======\n{}\nIntermediate A\n==============\n{}", one, inter_pem),
+        alloc::format!("-------------------------------------------------------------------\n# Root A\n{}-----------------\n{}--------\n", one, inter_pem),
+        alloc::format!("Certificate:\n    Data:\n        Version: 3 (0x2)\n        Signature Algorithm: ecdsa-with-SHA256\n        Issuer: O=Slopinux test, CN=Root A\n        Subject: O=Slopinux test, CN=Root A\n---\n{}# Subject: CN=Intermediate A\n# Issuer: CN=Root A\n{}", one, inter_pem),
+        alloc::format!("-----\n------\n-----BEGIN\n-----END\n{}{}", one, inter_pem),
+    ];
+    for (i, b) in bundles.iter().enumerate() {
+        t.eq(load(b), Ok(2), &alloc::format!("bundle comment style {}", i));
+    }
     t.eq(load(&one.replace("-----BEGIN CERTIFICATE-----", " -----BEGIN CERTIFICATE-----")), err(AnchorErrorKind::EndWithoutBegin, n), "indented BEGIN is text, then END without BEGIN");
     t.eq(load(&alloc::format!("\u{feff}{}", one)), err(AnchorErrorKind::EndWithoutBegin, n), "byte order mark");
     let mut lines: Vec<&str> = one.lines().collect();
@@ -134,6 +153,16 @@ pub fn run(t: &mut Tally) {
     t.eq(load(&block), err(AnchorErrorKind::Certificate(ErrorKind::Der(DerError::Truncated)), block.lines().count()), "truncated certificate");
     // One bad block refuses the whole file.
     t.eq(load(&alloc::format!("{}{}", one, garbage)).map(|_| ()), Err(AnchorError { kind: AnchorErrorKind::Certificate(ErrorKind::Der(DerError::UnexpectedTag)), line: n + 3 }), "good then bad block");
+
+    // ---- D-115 open question A (awaiting the owners' answer): a file holding one
+    // certificate sloptls cannot parse is refused as a whole. This pins today's
+    // behaviour on a synthetic bundle (serial number 0, as in six Mozilla roots).
+    let mut zero = Tbs::base();
+    zero.serial = int(&[0]);
+    let zero_pem = pem("CERTIFICATE", &zero.der(), "\n");
+    let bundle = alloc::format!("# Root A\n{}# serial number 0\n{}{}", one, zero_pem, pem("CERTIFICATE", &inter, "\n"));
+    let zero_end = 1 + n + 1 + zero_pem.lines().count();
+    t.eq(load(&bundle), err(AnchorErrorKind::Certificate(ErrorKind::Malformed("serial number not positive")), zero_end), "question A: one unparseable certificate refuses the whole file");
 
     // ---- limits: anchors, file size, block size
     let mut many = String::new();

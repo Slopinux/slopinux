@@ -3,13 +3,13 @@
 use alloc::vec::Vec;
 
 use sloptls::algorithm::{self, Hash, PublicKey, SignatureAlgorithm};
-use sloptls::der::DerError;
+use sloptls::der::{self, DerError};
 use sloptls::error::{ErrorKind, Limit};
 use sloptls::extensions::{self, BasicConstraints};
 use sloptls::limits;
 use sloptls::name::check_name;
 use sloptls::oid;
-use sloptls::verify::ecdsa_signature;
+use sloptls::verify::{check_key, ecdsa_signature};
 use sloptls::Certificate;
 
 use crate::support::{cat, ext, int, name, oid as oid_tlv, seq, set, tlv, utf8, Tally, Tbs};
@@ -177,6 +177,28 @@ pub fn run(t: &mut Tally) {
     let mut c = Tbs::base();
     c.outer_algorithm = Some(cat(&[&[0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03]]));
     t.eq(parse(&c), Err(ErrorKind::SignatureAlgorithmMismatch), "outer and inner algorithm differ");
+    // Review of #123, finding 5: the same OID, only the parameters differ (RFC 5280
+    // 4.1.1.2 requires the same algorithm identifier, so the encodings are compared).
+    let null: &[u8] = &[0x05, 0x00];
+    let rsa_null = seq(&[&alg(oid::SHA256_WITH_RSA, Some(null))]);
+    let rsa_absent = seq(&[&alg(oid::SHA256_WITH_RSA, None)]);
+    let pss32 = seq(&[&pss(Some(oid::SHA256), Some((oid::MGF1, oid::SHA256)), Some(32), false)]);
+    let pss48 = seq(&[&pss(Some(oid::SHA256), Some((oid::MGF1, oid::SHA256)), Some(48), false)]);
+    for (inner, outer, what) in [
+        (&rsa_null, &rsa_absent, "inner NULL, outer absent parameters"),
+        (&rsa_absent, &rsa_null, "inner absent, outer NULL parameters"),
+        (&pss32, &pss48, "PSS salt 32 inside, 48 outside"),
+    ] {
+        let mut c = Tbs::base();
+        c.algorithm = inner.clone();
+        c.outer_algorithm = Some(outer.clone());
+        t.eq(parse(&c), Err(ErrorKind::SignatureAlgorithmMismatch), what);
+    }
+    for (same, what) in [(&rsa_null, "NULL both sides"), (&rsa_absent, "absent both sides"), (&pss32, "same PSS parameters")] {
+        let mut c = Tbs::base();
+        c.algorithm = same.clone();
+        t.eq(parse(&c), Ok(()), what);
+    }
     let mut c = Tbs::base();
     c.validity = seq(&[&tlv(0x17, b"260101000000Z")]);
     t.eq(kind_of(parse(&c)), Err("Der"), "validity with one time");
@@ -392,6 +414,21 @@ pub fn run(t: &mut Tally) {
     t.eq(public_key(&spki(&alg(oid::ED25519, Some(null)), &[7; 32])).map(|_| ()), Err(ErrorKind::Malformed("algorithm parameters")), "Ed25519 key with NULL");
     t.eq(public_key(&spki(&alg(&[0x2b, 0x65, 0x71], None), &[7; 57])).map(|_| ()), Err(ErrorKind::UnsupportedKeyAlgorithm), "Ed448 key");
     t.eq(public_key(&spki(&alg(oid::RSASSA_PSS, None), &rsa_key(&modulus(2048), &[1, 0, 1]))).map(|_| ()), Err(ErrorKind::UnsupportedKeyAlgorithm), "RSASSA-PSS key (D-115)");
+    // slopcrypto's key checks (verify::check_key), review of #123 finding 9: an even
+    // modulus can never verify anything and is refused before use.
+    let odd = modulus(2048);
+    let mut even = odd.clone();
+    if let Some(last) = even.last_mut() {
+        *last &= 0xfe;
+    }
+    let check = |m: &[u8]| check_key(&PublicKey::Rsa { modulus: der::unsigned_integer(m).unwrap_or(&[]), exponent: &[1, 0, 1] });
+    t.eq(check(&odd), Ok(()), "RSA key with an odd modulus usable");
+    t.eq(check(&even), Err(ErrorKind::InvalidPublicKey), "RSA key with an even modulus refused by slopcrypto");
+    t.eq(check_key(&PublicKey::Rsa { modulus: &[0xc5; 256], exponent: &[3] }), Err(ErrorKind::InvalidPublicKey), "RSA exponent 3 refused by slopcrypto too");
+    let mut off_curve = [0x22u8; 65];
+    off_curve[0] = 4;
+    t.eq(check_key(&PublicKey::P256(&off_curve)), Err(ErrorKind::InvalidPublicKey), "off-curve P-256 key");
+    t.eq(check_key(&PublicKey::Ed25519(&[7; 32])), Ok(()), "Ed25519 keys are not checked apart from a signature");
     t.eq(algorithm::bit_length(&[0x01, 0]), 9, "bit length");
     t.eq(algorithm::bit_length(&[]), 0, "bit length of nothing");
 

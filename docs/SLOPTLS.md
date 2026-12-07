@@ -147,9 +147,17 @@ Allocations: `Vec`s for the parsed list (at most 8), the anchors' DER and subjec
   self-signature, is `Sha1Signature` (owners' answer 2; O-16).
 - **Keys**: rsaEncryption (NULL parameters) of 2,048–4,096 bits with e = 65537 (D-110
   answers 1 and 2; owners' answer 2); EC P-256/P-384 by namedCurve, uncompressed points
-  only (D-110 answer 6), and checked by slopcrypto (off-curve keys are
-  `InvalidPublicKey`); Ed25519. Every certificate's key is checked, the anchor's and the
-  server's included. Not accepted: RSASSA-PSS keys (O-8), other curves, DSA, Ed448.
+  only (D-110 answer 6); Ed25519. Every certificate's key is checked when the chain is
+  validated, the anchor's and the server's included: first the owners' policy, then
+  slopcrypto's own key checks, so a key that could never verify anything is refused
+  there and not first when it is used (`InvalidPublicKey`). slopcrypto has no key-check
+  function; its verification functions check the key before the signature, so sloptls
+  calls them with a signature that cannot be right: r = s = 0 for ECDSA (EINVAL for a
+  malformed or off-curve point, else EBADMSG), an empty signature for RSA (EINVAL for a
+  bad encoding, size, even modulus or exponent, else EBADMSG for the length), without
+  any arithmetic. The even modulus is the one case only slopcrypto catches. Ed25519 keys
+  cannot be checked apart from a signature. Not accepted: RSASSA-PSS keys (O-8), other
+  curves, DSA, Ed448.
 
 ## 5. Path building and validation
 
@@ -163,6 +171,10 @@ alternative paths (O-5). After the path ends, the list may hold only a byte-for-
 copy of the anchor (servers often send their root); anything else is
 `UnusedCertificates` (O-6). Every certificate in the anchor file is a trust anchor, also
 an intermediate (O-7). Names chain by byte equality of their DER encodings (O-4).
+When an anchor found by name is tried, a refusal of its key (policy or slopcrypto) is
+reported at `Anchor`; a signature that does not verify with it, or an algorithm its key
+cannot take, at the certificate that carries the signature. The first matching anchor
+whose key verifies ends the path even if it then fails its own checks (question D).
 
 RFC 5280 §6.1, step by step. "i" is RFC 5280's numbering: certificate 1 is issued by
 the anchor, certificate n is the server's (`certificates[0]`).
@@ -224,15 +236,31 @@ break these rules are ignored (RFC 9525 6.3).
 
 ## 7. The trust-anchor file
 
-PEM (RFC 7468) read strictly: `-----BEGIN CERTIFICATE-----` blocks with base64 lines
-(standard alphabet, canonical padding, no blanks, no headers), LF or CRLF; text outside
-blocks is ignored. Any other label refuses the whole file: a label ending in
-`PRIVATE KEY` gives `PrivateKey` ("contains a private key; it must hold certificates
-only"), any other `UnexpectedLabel`; errors give a line number and never echo file
-contents. Every block must parse as a certificate, or the whole file is refused, so a
-broken entry never disappears silently. At least one certificate. Anchors are not
-checked when the file is read beyond parsing: a SHA-1 or expired anchor only fails a
-chain that ends at it.
+PEM (RFC 7468) read strictly inside blocks: `-----BEGIN CERTIFICATE-----` blocks with
+base64 lines (standard alphabet, canonical padding, no blanks, no headers), LF or CRLF.
+Outside blocks every line that is not a well-formed `-----BEGIN LABEL-----` or
+`-----END LABEL-----` boundary is text and is ignored (RFC 7468 §2): separators of
+dashes or `=`, `#` comments and OpenSSL's `-text` output included. A well-formed BEGIN
+with another label refuses the whole file: a label ending in `PRIVATE KEY` gives
+`PrivateKey` ("contains a private key; it must hold certificates only"; question H),
+any other `UnexpectedLabel`; a well-formed END outside a block is `EndWithoutBegin`.
+Errors give a line number and never echo file contents. At least one certificate.
+
+Every block must parse as a certificate, or **the whole file is refused** (question A):
+a certificate the parser refuses (any non-strict DER, a serial number that is zero,
+negative or over 20 bytes (O-15), a GeneralizedTime before 2050 (O-14), explicitly
+encoded DEFAULT values (question F), and so on) makes the file fail to load, whichever
+chain is validated. Only checks that belong to validation (algorithms, keys, validity,
+CA role) are left until a chain ends at that anchor: a SHA-1-signed or expired anchor
+that parses fails only the chains that end at it.
+
+Known consequence, measured by the independent review of PR #123 (2026-12-07): the
+dev container's system bundle `/etc/ca-certificates/extracted/tls-ca-bundle.pem` (113
+Mozilla roots) is refused as a whole (`Certificate(Der(BadTime))`, line 634). Seven of
+its roots cannot be parsed: six have serial number 0 (GoDaddy Root G2, both Starfield
+G2 roots, both HARICA 2015 roots, SECOM RootCA2) and Certum Trusted Network CA 2 has a
+GeneralizedTime `notAfter` in 2046. `tests/sloptls/anchor-cases.rs` pins this on a
+small synthetic bundle (not on the host's file) until the owners answer question A.
 
 ## 8. Not implemented
 
@@ -242,29 +270,66 @@ certificates; session resumption and 0-RTT (owners' answer 7); IDNA conversion o
 U-labels (callers must pass A-labels); name comparison beyond byte equality; path
 search beyond the server's order; RSASSA-PSS keys.
 
+## 8a. Open questions and their consequences
+
+D-115 lists the open questions with their alternatives: O-1 to O-17 from part 3, and A
+to H from the independent review of PR #123. Each is implemented as the most
+conservative choice until the owners answer. The table shows what that means in
+practice; "measured" results come from the generated cases (`x509-cases.rs`) or the
+review, the rest is not measured.
+
+| Real-world case | sloptls today | OpenSSL (`verify -x509_strict -purpose sslserver`) | Question |
+|---|---|---|---|
+| Server sends its root after its chain, root in the anchor file | accepted | accepted (measured) | — |
+| Server sends an unrelated or cross-signed certificate after its chain | refused, `UnusedCertificates` | accepted (measured) | O-6 |
+| Pinned server certificate sent together with its chain | refused, `UnusedCertificates` | accepted (measured) | B |
+| Pinned self-signed certificate from `openssl req -x509 -addext subjectAltName=…` (cA TRUE, no EKU) | refused, `NotServerAuth` | accepted (measured) | C, O-1 |
+| Server certificate without EKU from a CA | refused, `NotServerAuth` | accepted (measured) | O-1 |
+| Expired and valid copies of one root in the file, expired first | refused, `Expired` at the anchor | accepted (measured) | D |
+| The container's Mozilla bundle as the anchor file | whole file refused | loads | A, O-14, O-15 |
+| A root with serial number 0 (six Mozilla roots) | cannot be parsed, file refused | accepted (review) | A, O-15 |
+| A root with a GeneralizedTime before 2050 (Certum Trusted Network CA 2) | cannot be parsed, file refused | accepted (review) | A, O-14 |
+| A root whose self-signature pairs a P-384 key with ECDSA/SHA-256 (three Mozilla roots) | accepted, self-signature not judged | accepted (measured) | G |
+| A root with a SHA-1 self-signature | refused, `Sha1Signature` | accepted (measured) | O-16, G |
+| A CA certificate without keyUsage | refused, `MissingKeyCertSign` | refused (measured) | E |
+| `critical` or `cA` encoded as an explicit FALSE | refused, `Malformed` | accepted (measured) | F |
+| Issuer and subject names in different string types | refused, `UnknownIssuer` | accepted (measured) | O-4 |
+| An intermediate with policy constraints | refused, `PolicyProcessing` | accepted (measured) | O-10 |
+| A private key in the anchor file | whole file refused, `PrivateKey` | not measured | H |
+| Host name with a trailing dot (`example.org.`) | refused, `InvalidHostName` | not measured | O-13 |
+
+Not confirmed: servers that send a cross-signed root after their chain (for example a
+root signed by an older root of the same CA) would hit `UnusedCertificates` when the
+anchor file holds the newer root (O-6). No real server has been tested.
+
 ## 9. Tests
 
 `make sloptls-test-run` (part of `make check`) runs `sloptls-test` linked with the
-normal and with the UBSan-trap slopcrypto; `make sloptls-fuzz-run` runs `sloptls-fuzz`.
+normal C libraries and again (`sloptls-test-ubsan`) with the UBSan-trap sloplibc, its
+start object and slopcrypto, which `make ubsan-trap-run` checks like every `-ubsan`
+binary; `make sloptls-fuzz-run` runs `sloptls-fuzz`.
 Clippy covers the library and the three programs (`make analyze`), every binary passes
 the ELF audit and is compared by `repro-check`. Details in TESTING.md.
 
 - `tests/sloptls/der-cases.rs`, `cert-cases.rs`, `host-cases.rs`, `anchor-cases.rs`:
   hand-made valid, malformed and boundary inputs for every parser and every limit.
-- `tests/sloptls/x509-cases.rs`, generated by `gen/gen-x509-cases.py`: 109 chains
+- `tests/sloptls/x509-cases.rs`, generated by `gen/gen-x509-cases.py`: 125 chains
   built field by field and signed with the `openssl` command, each verdict checked
   against `openssl verify -x509_strict -purpose sslserver -partial_chain -auth_level 0
-  -attime T -verify_hostname/-verify_ip`. OpenSSL agreed on 84; the 25 others are
-  named, counted exception classes (sha1 1, sha1-anchor 1, rsa-size 2, rsa-exponent 1,
-  ecdsa-mixed 3, pss-params 2, curve 1, name-constraints 1, policy 2, chain-length 2,
-  extra-certs 1, leaf-eku 1, ca-leaf 1, time-encoding 1, ku-tls13 1, wildcard 1,
-  name-bytes 1, serial 1, der 1). The generator stops on any other disagreement and on
-  an exception class that no longer differs.
+  -attime T -verify_hostname/-verify_ip`. OpenSSL agreed on 94; the 31 others are
+  named, counted exception classes (sha1 1, sha1-anchor 1, rsa-size 3, rsa-exponent 1,
+  ecdsa-mixed 3, pss-params 2, curve 2, name-constraints 1, policy 2, chain-length 2,
+  extra-certs 2, leaf-eku 2, ca-leaf 1, time-encoding 1, ku-tls13 1, wildcard 1,
+  name-bytes 1, serial 1, rsa-even 1, anchor-order 1, der 1). The generator stops on any
+  other disagreement and on an exception class that no longer differs. It also writes
+  each certificate's real signer, validity and subjectAltName texts, which the fuzz
+  oracle uses.
 - `tests/sloptls/rfc-certs.rs`, extracted by `gen/extract-rfc-certs.py`: RFC 5280
   appendix C.1–C.3 (re-encoded from the dumpasn1 listings; C.1's and C.2's RSA/SHA-1
   signatures checked with exact integers) and RFC 8448's three certificates (the
   ECDSA one's self-signature verifies through sloptls).
-- `sloptls-fuzz`: x509 mutations with a signature oracle, chain mutations, anchor-file
+- `sloptls-fuzz`: x509 mutations with a signature oracle, chain mutations whose
+  accepted results must be explained by the generator's metadata, anchor-file
   mutations, host names with IP round trips (see TESTING.md).
 
 NIST's PKITS path-validation suite would add the established RFC 5280 test set; it is an

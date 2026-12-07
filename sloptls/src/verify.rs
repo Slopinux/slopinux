@@ -127,16 +127,21 @@ pub fn verify(algorithm: SignatureAlgorithm, key: &PublicKey<'_>, message: &[u8]
     }
 }
 
-/// Asks slopcrypto whether an EC key is usable: a verification with r = s = 0, which
-/// slopcrypto refuses with EINVAL when the key is malformed or off the curve and with
-/// EBADMSG (r out of range) otherwise, without any point arithmetic. RSA keys are
-/// checked by [`PublicKey::check_policy`]; Ed25519 keys cannot be checked apart from a
-/// signature.
+/// Asks slopcrypto whether a key is usable, without any arithmetic on it. slopcrypto has
+/// no key-check function, but its verification functions check the key before the
+/// signature (D-110): an EC verification with r = s = 0 gives EINVAL for a malformed or
+/// off-curve key and EBADMSG (r out of range) otherwise; an RSA verification with an
+/// empty signature gives EINVAL for a key outside slopcrypto's rules (encoding, 2,048 to
+/// 4,096 bits, odd modulus, exponent 65537) and EBADMSG (wrong signature length)
+/// otherwise. The owners' size and exponent rules are also checked by
+/// [`PublicKey::check_policy`] with their own error kinds; the even modulus is the case
+/// only slopcrypto catches. Ed25519 keys cannot be checked apart from a signature.
 pub fn check_key(key: &PublicKey<'_>) -> Result<(), ErrorKind> {
     let outcome = match key {
         PublicKey::P256(k) => ecdsa_p256(k, &[], &[0; 64], ErrorKind::BadSignature),
         PublicKey::P384(k) => ecdsa_p384(k, &[], &[0; 96], ErrorKind::BadSignature),
-        _ => return Ok(()),
+        PublicKey::Rsa { modulus, exponent } => rsa(true, modulus, exponent, Hash::Sha256, &[], &[], ErrorKind::BadSignature),
+        PublicKey::Ed25519(_) => return Ok(()),
     };
     match outcome {
         Err(ErrorKind::BadSignature) => Ok(()),

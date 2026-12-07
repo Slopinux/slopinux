@@ -65,6 +65,10 @@ EXCEPTIONS = {
     "wildcard": "D-115 open question / RFC 9525 6.3: partial-label wildcards never match",
     "name-bytes": "D-115: issuer and subject names are compared as encoded bytes",
     "serial": "D-115 open question / RFC 5280 4.1.2.2: serial numbers over 20 bytes refused",
+    "rsa-even": "slopcrypto refuses an RSA key with an even modulus (it can never verify); "
+                "OpenSSL does not look at the server key's modulus when verifying a chain",
+    "anchor-order": "D-115 open question D: the first anchor that matches by name and key ends "
+                    "the path even when it fails its own checks; OpenSSL finds the other one",
     "der": "strict DER (X.690 11.1, 11.5): an explicitly encoded DEFAULT value is refused",
 }
 
@@ -112,6 +116,30 @@ def parse_spki_bits(spki):
     return bits[1:]
 
 
+class EvenModulusKey:
+    """The SubjectPublicKeyInfo of `base` (an RSA key) with the modulus made even."""
+
+    def __init__(self, label, base):
+        self.label, self.kind = label, "rsa"
+        n = int.from_bytes(rsa_modulus(base.spki), "big") & ~1
+        rsakey = seq(integer(n), integer(65537))
+        self.spki = seq(seq(oid("1.2.840.113549.1.1.1"), null()), bit_string(rsakey))
+        self.key_id = hashlib.sha1(rsakey).digest()
+
+
+def rsa_modulus(spki):
+    def read(data, pos):
+        tag, n = data[pos], data[pos + 1]
+        pos += 2
+        if n & 0x80:
+            k = n & 0x7F
+            n = int.from_bytes(data[pos:pos + k], "big")
+            pos += k
+        return data[pos:pos + n], pos + n
+    rsakey = seq_content = read(parse_spki_bits(spki), 0)[0]
+    return read(seq_content, 0)[0].lstrip(b"\x00") if rsakey else b""
+
+
 def make_keys():
     keys = {}
     spec = {
@@ -131,6 +159,7 @@ def make_keys():
     }
     for label, (kind, options) in spec.items():
         keys[label] = Key(label, kind, options)
+    keys["rsa-even"] = EvenModulusKey("rsa-even", keys["rsa2048"])
     # Second keys of the main types, for distinct roots, intermediates and leaves.
     for label in ("p256", "p384", "rsa2048", "ed25519"):
         for n in (2, 3, 4):
@@ -239,9 +268,16 @@ def eku(*oids, critical=False):
     return ext("2.5.29.37", seq(*[oid(o) for o in oids]), critical)
 
 
+SAN_NAMES = {}
+
+
 def san(dns=(), ip=(), critical=False):
+    import ipaddress
     entries = [tlv(0x82, d.encode()) for d in dns] + [tlv(0x87, a) for a in ip]
-    return ext("2.5.29.17", seq(*entries), critical)
+    value = ext("2.5.29.17", seq(*entries), critical)
+    # The entries as text, for the fuzz oracle's metadata.
+    SAN_NAMES[value] = list(dns) + [ipaddress.ip_address(a).compressed for a in ip]
+    return value
 
 
 def ski(key):
@@ -329,6 +365,7 @@ def certificate(label, cn, key, issuer=None, issuer_key=None, sig=None, serial=N
     if extensions and version == 3:
         fields.append(explicit(3, seq(*extensions)))
     tbs = seq(*fields)
+    c.names = [n for e in (extensions if version == 3 else []) for n in SAN_NAMES.get(e, [])]
     signature = sig.sign(signer, tbs)
     if corrupt_signature:
         signature = signature[:-6] + bytes([signature[-6] ^ 0x01]) + signature[-5:]
@@ -336,6 +373,13 @@ def certificate(label, cn, key, issuer=None, issuer_key=None, sig=None, serial=N
     c.der = seq(tbs, outer, bit_string(signature))
     c.not_before, c.not_after = not_before, not_after
     c.issuer_label = issuer.label if issuer is not None else label
+    # Identities for the fuzz oracle (review of #123, finding 12): a certificate is
+    # issued by every certificate whose (subject, key) is (issuer name, signer key),
+    # and by none when its signature cannot verify.
+    c.subject_id = c.subject.hex() + "|" + key.label
+    valid_signature = not corrupt_signature and outer_sig is None and \
+        (issuer_key is None or issuer is None or issuer_key is issuer.key)
+    c.issuer_id = issuer_der.hex() + "|" + signer.label if valid_signature else "-"
     CERTS[label] = c
     return c
 
@@ -693,6 +737,70 @@ def build(keys):
     certificate("mixed-leaf", "www.example.test", k["ed25519-4"], issuer=mi)
     case("mixed-algorithms", ["mixed-leaf", "mixed-inter"], ["rsa-root"], "ok:ed25519")
 
+    # --- review of #123, finding 4: the anchor's own role (same name and key as root)
+    certificate("root-nobc", "Root A", k["p256"], ca=True,
+                extensions=[ku("keyCertSign", "cRLSign"), ski(k["p256"])])
+    case("anchor-without-basic-constraints", ["leaf", "inter"], ["root-nobc"], "NotCa@A")
+    certificate("root-noku", "Root A", k["p256"], ca=True, extensions=[bc(True), ski(k["p256"])])
+    case("anchor-without-key-usage", ["leaf", "inter"], ["root-noku"], "MissingKeyCertSign@A")
+    certificate("root-nocertsign", "Root A", k["p256"], ca=True,
+                extensions=[bc(True), ku("digitalSignature", "cRLSign"), ski(k["p256"])])
+    case("anchor-without-keycertsign", ["leaf", "inter"], ["root-nocertsign"],
+         "MissingKeyCertSign@A")
+    certificate("root-eku-client", "Root A", k["p256"], ca=True,
+                extensions=[bc(True), ku("keyCertSign", "cRLSign"), eku(CLIENT_AUTH),
+                            ski(k["p256"])])
+    case("anchor-eku-client", ["leaf", "inter"], ["root-eku-client"], "NotServerAuth@A")
+
+    # --- finding 5: inner and outer algorithms differ only in their parameters
+    certificate("rsa-leaf-params-differ", "www.example.test", k["rsa2048-3"],
+                issuer=CERTS["rsa-inter-sha256"], sig=Sig("rsa", "sha256"),
+                outer_sig=Sig("rsa", "sha256", params="absent"))
+    case("outer-absent-inner-null", ["rsa-leaf-params-differ", "rsa-inter-sha256"],
+         ["rsa-root"], "SignatureAlgorithmMismatch@R0")
+    certificate("pss-leaf-salt-differs", "www.example.test", k["rsa2048-3"],
+                issuer=CERTS["rsa-inter-sha256"], sig=Sig("pss", "sha256"),
+                outer_sig=Sig("pss", "sha256", salt=48))
+    case("pss-salt-differs-outside", ["pss-leaf-salt-differs", "rsa-inter-sha256"],
+         ["rsa-root"], "SignatureAlgorithmMismatch@R0")
+
+    # --- finding 7: an anchor found by name whose key is refused is blamed on the anchor
+    certificate("rsa1024-root", "RSA 1024 Root", k["rsa1024"], ca=True)
+    certificate("leaf-under-rsa1024-root", "www.example.test", k["p256-3"],
+                issuer=CERTS["rsa1024-root"])
+    case("anchor-rsa-1024", ["leaf-under-rsa1024-root"], ["rsa1024-root"],
+         "RsaKeyTooSmall@A", exception="rsa-size")
+    certificate("p521-root", "P-521 Root", k["p521"], ca=True)
+    certificate("leaf-under-p521-root", "www.example.test", k["p256-3"],
+                issuer=CERTS["p521-root"])
+    case("anchor-p521", ["leaf-under-p521-root"], ["p521-root"], "UnsupportedCurve@A",
+         exception="curve")
+
+    # --- finding 9: an RSA key with an even modulus can never verify
+    certificate("rsa-even-leaf", "www.example.test", k["rsa-even"],
+                issuer=CERTS["rsa-inter-sha256"])
+    case("leaf-even-modulus", ["rsa-even-leaf", "rsa-inter-sha256"], ["rsa-root"],
+         "InvalidPublicKey@R0", exception="rsa-even")
+    certificate("root-even", "Root A", k["rsa-even"], issuer_key=k["p256"], ca=True)
+    case("anchor-even-modulus", ["leaf", "inter"], ["root-even"], "InvalidPublicKey@A")
+
+    # --- finding 6: owners' answer 8 on the anchor, and today's behaviour for the review's
+    # open questions B, C, D and G (D-115), pinned until the owners answer
+    certificate("root-unknown-critical", "Root A", k["p256"], ca=True,
+                extensions=[bc(True), ku("keyCertSign", "cRLSign"), unknown_ext(True),
+                            ski(k["p256"])])
+    case("anchor-unknown-critical", ["leaf", "inter"], ["root-unknown-critical"],
+         "UnknownCriticalExtension@A")
+    case("question-b-pinned-leaf-sent-with-chain", ["leaf", "inter"], ["leaf"],
+         "UnusedCertificates@R1", exception="extra-certs")
+    case("question-d-expired-anchor-first", ["leaf", "inter"], ["root-expired", "root"],
+         "Expired@A", exception="anchor-order")
+    case("question-d-expired-anchor-second", ["leaf", "inter"], ["root", "root-expired"],
+         "ok:p256")
+    certificate("root-p384-sha256", "P-384 Root", k["p384"], ca=True, sig=Sig("ecdsa", "sha256"))
+    case("question-g-anchor-self-signature-mixed-pair", ["p384-leaf", "p384-inter"],
+         ["root-p384-sha256"], "ok:p384")
+
     # --- self-signed and pinned server certificates (owners' answer 6)
     certificate("self-signed", "www.example.test", k["p256-4"],
                 extensions=[bc(True), ku("digitalSignature", "keyCertSign"), eku(SERVER_AUTH),
@@ -710,6 +818,12 @@ def build(keys):
     certificate("self-signed-v1", "www.example.test", k["p256-4"], version=1)
     certificate("leaf-under-v1", "www.example.test", k["p256-3"],
                 issuer=CERTS["self-signed-v1"])
+    # Question C: what `openssl req -x509 -addext subjectAltName=...` makes (cA TRUE, no
+    # keyUsage, no extendedKeyUsage), pinned.
+    certificate("self-signed-no-eku", "www.example.test", k["p256-4"],
+                extensions=[bc(True), san(dns=[HOST]), ski(k["p256-4"])])
+    case("question-c-pinned-without-eku", ["self-signed-no-eku"], ["self-signed-no-eku"],
+         "NotServerAuth@A", exception="leaf-eku")
     case("v1-anchor", ["leaf-under-v1"], ["self-signed-v1"], "UnsupportedVersion@A")
 
     # --- chain length (owners' answer 4: 8 certificates, counting the anchor)
@@ -792,10 +906,23 @@ def main():
     unused = [n for n in EXCEPTIONS if counts[n] == 0]
     if unused:
         sys.exit("gen-x509-cases.py: exception classes without a case: " + ", ".join(unused))
-    w("\n/// (name, issuer name, DER in hex)\n")
-    w("pub const CERTIFICATES: &[(&str, &str, &str)] = &[\n")
+    w("\npub struct Cert {\n    pub name: &'static str,\n"
+      "    /// The generator's issuer (the certificate it was made under).\n"
+      "    pub issuer: &'static str,\n"
+      "    /// Subject name (hex) and key label.\n    pub subject_id: &'static str,\n"
+      "    /// Issuer name (hex) and the label of the key that really signed it, or \"-\"\n"
+      "    /// when the signature cannot verify (corrupted, wrong key, mismatched algorithm).\n"
+      "    pub issuer_id: &'static str,\n"
+      "    pub not_before: i64,\n    pub not_after: i64,\n"
+      "    /// subjectAltName dNSName and iPAddress entries as text, comma-separated.\n"
+      "    pub names: &'static str,\n    pub der: &'static str,\n}\n\n")
+    w("pub const CERTIFICATES: &[Cert] = &[\n")
     for label, cert in CERTS.items():
-        w('    ("%s", "%s", "%s"),\n' % (label, cert.issuer_label, cert.der.hex()))
+        w('    Cert { name: "%s", issuer: "%s", subject_id: "%s", issuer_id: "%s", '
+          'not_before: %d, not_after: %d, names: "%s", der: "%s" },\n'
+          % (label, cert.issuer_label, cert.subject_id, cert.issuer_id,
+             epoch(cert.not_before), epoch(cert.not_after), ",".join(cert.names),
+             cert.der.hex()))
     w("];\n\n")
     w("pub struct Case {\n    pub name: &'static str,\n    pub chain: &'static [&'static str],\n"
       "    pub anchors: &'static [&'static str],\n    pub host: &'static str,\n"

@@ -4755,18 +4755,29 @@ one and mark the old one `Superseded by D-NNN`.
     owners' answers 2, 3 and 8, which name chains, not only received certificates.
   - CA certificates without keyUsage are refused: RFC 5280 4.2.1.3 requires CAs to
     include it (6.1.4 (n) alone would accept its absence); OpenSSL's strict mode agrees.
-  - An EC key is checked when the chain is validated, not first when it is used: a
-    verification with r = s = 0, which slopcrypto refuses with EINVAL for a bad key and
-    with EBADMSG (r out of range) otherwise, before any point arithmetic.
-  - The anchor file (SLOPTLS.md §7): strict RFC 7468 PEM, explanatory text outside
-    blocks ignored (RFC 7468 §2), any non-certificate label or bad block refuses the
-    whole file, a private-key label is named as such; errors carry line numbers only.
-  - Tests (TESTING.md): hand-made cases for every parser and limit; 109 chains built
+  - Every key is checked when the chain is validated, not first when it is used: the
+    owners' policy, then slopcrypto's own key checks. slopcrypto has no key-check
+    function, but its verification functions check the key before the signature: an
+    ECDSA verification with r = s = 0 gives EINVAL for a bad point and EBADMSG (r out of
+    range) otherwise, an RSA verification with an empty signature gives EINVAL for a bad
+    encoding, size, even modulus or exponent and EBADMSG (wrong length) otherwise, both
+    before any arithmetic. (Before the review of PR #123 only EC keys were checked; an
+    even RSA modulus passed validation, finding 9.)
+  - A refusal of an anchor's key found by name is reported at `Anchor`, not at the
+    certificate it was tried for (review finding 7).
+  - The anchor file (SLOPTLS.md §7): RFC 7468 PEM, strict inside blocks; outside them
+    only well-formed BEGIN/END boundaries count and every other line is ignored text
+    (RFC 7468 §2; before review finding 10 a dashed separator refused the file); any
+    non-certificate label or unparseable block refuses the whole file (question A), a
+    private-key label is named as such; errors carry line numbers only.
+  - Tests (TESTING.md): hand-made cases for every parser and limit; 125 chains built
     field by field by `tests/sloptls/gen/gen-x509-cases.py`, signed with the `openssl`
-    command and checked against `openssl verify` (84 agree, 25 counted exceptions in 19
+    command and checked against `openssl verify` (94 agree, 31 counted exceptions in 21
     named classes; any other disagreement stops the generator); RFC 5280 C.1–C.3 and
     RFC 8448's certificates (`gen/extract-rfc-certs.py`); a fuzz program with a
-    signature oracle; the unit suite also linked with UBSan-trap slopcrypto.
+    signature oracle and an oracle on accepted mutated chains (the generator's record of
+    real signers, validity and names); the unit suite also linked with the UBSan-trap
+    sloplibc and slopcrypto (`sloptls-test-ubsan`, checked by `ubsan-trap-test.sh`).
   - No QEMU suite: sloptls only computes (no system calls besides memory), so the host
     run executes the same static binary a VM would; system tests come with part 5,
     where `spam` uses it over the network (ROADMAP criteria 7 and 11).
@@ -4824,6 +4835,53 @@ one and mark the old one `Superseded by D-NNN`.
   - O-17. NIST's PKITS (the established RFC 5280 path-validation test set) is an external
     download and was not fetched (AGENTS.md §7). Recommended: add it, with the tests
     that need policy processing, name constraints or CRLs marked as refused by design.
+- **Open questions from the independent review of PR #123 (2026-12-07)**, implemented
+  as (a), each pinned by a test until the owners answer (reproductions are cases of
+  `tests/sloptls/x509-cases.rs` or `anchor-cases.rs`):
+  - A. An anchor file holds a certificate sloptls cannot parse. (a) the whole file is
+    refused (implemented; `anchors.rs`; the container's 113-root Mozilla bundle is
+    refused at line 634 because of seven such roots, SLOPTLS.md §7; pinned on a
+    synthetic bundle in `anchor-cases.rs`); (b) skip that certificate and warn with its
+    line number; (c) parse anchors leniently and refuse only chains that end at it.
+  - B. A pinned server certificate (owners' answer 6) sent together with its chain.
+    (a) refused with `UnusedCertificates` (implemented; case
+    `question-b-pinned-leaf-sent-with-chain`: anchors = the leaf, the server sends
+    `[leaf, intermediate]`; OpenSSL accepts); (b) accept and ignore the rest of the list.
+  - C. A pinned certificate without extendedKeyUsage, as `openssl req -x509 -addext
+    subjectAltName=DNS:...` makes it. (a) refused with `NotServerAuth` (implemented;
+    case `question-c-pinned-without-eku`; OpenSSL accepts); (b) do not require
+    extendedKeyUsage for pinned certificates.
+  - D. Several anchors match by name and key and the first fails its own checks. (a)
+    refused: the first anchor whose key verifies ends the path (implemented, order-
+    dependent; cases `question-d-expired-anchor-first`, `Expired` at the anchor, and
+    `-second`, accepted; OpenSSL accepts both); (b) try the next matching anchor.
+  - E. CA certificates without keyUsage. (a) refused (implemented since commit
+    `a587709`; stricter than RFC 5280 6.1.4 (n), which checks keyCertSign only when the
+    extension is present, and based on 4.2.1.3, which requires CAs to include it;
+    cases `intermediate-without-key-usage`, `anchor-without-key-usage`; OpenSSL's strict
+    mode refuses too); (b) accepted.
+  - F. Explicitly encoded DEFAULT values (`critical FALSE`, `cA FALSE`). (a) refused as
+    not DER (implemented; case `critical-false-explicit`; OpenSSL accepts); (b) accepted.
+  - G. An anchor's own self-signature uses a refused algorithm other than SHA-1 (for
+    example a P-384 key with ecdsa-with-SHA256; three Mozilla roots are like that). (a)
+    ignored (implemented; inconsistent with O-16, which refuses a SHA-1 self-signed
+    anchor; case `question-g-anchor-self-signature-mixed-pair`, accepted); (b) refused,
+    like SHA-1; (c) an anchor's self-signature is never judged, SHA-1 included.
+  - H. A private-key block in the anchor file. (a) the whole file is refused with
+    `PrivateKey` (implemented; `anchor-cases.rs`); (b) skip the block with a warning.
+- **Review of PR #123, fix round 1 (2026-12-07):** the independent review found no
+  wrong accept, no crash and no unsound `unsafe`; its findings were wrong refusals, test
+  gaps and documentation. Fixed: an anchor's refused key is reported at `Anchor`
+  (finding 7); RSA keys are checked by slopcrypto at validation, so an even modulus is
+  `InvalidPublicKey` there (finding 9); malformed dashed lines outside PEM blocks are
+  text (finding 10). Tests added for the anchor's role (finding 4), algorithm
+  identifiers that differ only in their parameters (finding 5), and the positions and
+  keys above; the issuer-name recheck in the validation loop is kept as defence in depth
+  and named as an equivalent mutant (finding 11); the chain fuzz family has an oracle on
+  accepted results (finding 12); TESTING.md, STATUS.md and SLOPTLS.md were corrected
+  (findings 2 and 6). Public API unchanged; the behaviour changes are the error
+  position of anchor key refusals, `InvalidPublicKey` for RSA keys slopcrypto refuses,
+  and anchor files with dashed comment lines now loading.
 - **Against the RFCs:** no conflict found with RFC 5280 §6, RFC 8446 4.4.2/4.4.2.2/
   4.4.3 or RFC 9525 §6; where an answer or an open question is stricter (SHA-1, key
   sizes, name constraints, policies, chain length, extra certificates), the result is a

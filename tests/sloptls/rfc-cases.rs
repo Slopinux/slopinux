@@ -62,7 +62,7 @@ pub fn run(t: &mut Tally) {
         }
         _ => t.check(false, "C.2 parse"),
     }
-    t.eq(validate(&[&c2], &[&c1], b"www.example.com", 1_096_588_800), Err((ErrorKind::Sha1Signature, Position::Received(0))), "C.1/C.2 path refused at C.2's SHA-1 signature");
+    t.eq(validate(&[&c2], &[&c1], b"www.example.com", 1_096_588_800), Err((ErrorKind::RsaKeyTooSmall, Position::Anchor)), "C.1/C.2 path refused at C.1's 1,024-bit key (the anchor's key is checked first)");
     // C.3: DSA key and dsaWithSha1: parses, both not accepted.
     match Certificate::parse(&c3) {
         Ok(c) => {
