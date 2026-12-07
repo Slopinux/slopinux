@@ -264,7 +264,7 @@ fn check(o: &Options) -> core::result::Result<(), String> {
     let dir = o.operands.first().map(String::as_str).unwrap_or("");
     repo_config::directory(dir).map_err(|r| match r {
         repo_config::Refused::Unavailable(_) => "publisher commands write a local directory (an absolute path)".to_string(),
-        repo_config::Refused::Invalid(m) => m.to_string(),
+        r => r.message().to_string(),
     })?;
     let rotate = o.role.is_some() || o.old.is_some() || o.new.is_some();
     none(rotate && o.command != Command::Rotate, "--role, --old and --new (rotate-key only)")?;

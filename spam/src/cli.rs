@@ -284,9 +284,7 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
         // rules and duplicates among them; the rest when the command runs.
         let mut seen: Vec<String> = Vec::new();
         for m in &o.mirrors {
-            let m = repo_config::mirror(m, repo_config::is_https(m)).map_err(|r| match r {
-                repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => m.to_string(),
-            })?;
+            let m = repo_config::mirror(m, repo_config::is_https(m)).map_err(|r| r.message().to_string())?;
             if seen.contains(&m) {
                 return Err("a mirror is given twice".to_string());
             }
@@ -326,9 +324,7 @@ fn repository_arguments(o: &Options) -> core::result::Result<(), String> {
     }
     if add {
         let url = o.extra.as_deref().ok_or("repo add needs NAME URL --root-sha256 HEX")?;
-        let refused = |r| match r {
-            repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => m.to_string(),
-        };
+        let refused = |r: repo_config::Refused| r.message().to_string();
         let url = repo_config::location(url).map_err(refused)?;
         repo_config::mirrors(&url, &o.mirrors).map_err(refused)?;
         // D-120: no CA certificates are shipped and there is no default, so an

@@ -623,10 +623,8 @@ pub fn set_mirrors(target: &Target, name: &str, given: &[String], hook: Hook) ->
     hook("locked")?;
     let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
     let at = repos.list.find(name).ok_or_else(|| missing(name))?;
-    let mirrors = repo_config::mirrors(&repos.list.entries[at].url, given).map_err(|r| match r {
-        repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => {
-            repos::error("invalid", format!("the mirrors of repository {} were not changed: {}", name, m))
-        }
+    let mirrors = repo_config::mirrors(&repos.list.entries[at].url, given).map_err(|r| {
+        repos::error("invalid", format!("the mirrors of repository {} were not changed: {}", name, r.message()))
     })?;
     let mut next = repos.list.clone();
     next.entries[at].mirrors = mirrors;

@@ -137,11 +137,23 @@ pub fn valid_ca(name: &str) -> bool {
 
 /// Why a repository URL is refused. `Unavailable` names what a command does not
 /// support (publishing over the network); it is refused, never treated as a
-/// path (owner decision 10 of D-114).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// path (owner decision 10 of D-114). `Host` is an `https://` URL whose host
+/// TLS cannot check a certificate for; its text names the host (D-120).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
     Unavailable(&'static str),
     Invalid(&'static str),
+    Host(String),
+}
+
+impl Refused {
+    /// The refusal in words.
+    pub fn message(&self) -> &str {
+        match self {
+            Refused::Unavailable(m) | Refused::Invalid(m) => m,
+            Refused::Host(m) => m,
+        }
+    }
 }
 
 /// Whether a stored or given URL names an HTTP repository (any case of the
@@ -255,6 +267,17 @@ fn web(url: &str) -> Result<String, Refused> {
         }
         None => parsed.host().to_string(),
     };
+    // An https:// host must be one TLS can check a certificate for (fix round 1
+    // of PR #130): the URL rules let through names whose last label is all
+    // digits but which are no dotted IPv4 address (`1.2.3.4.5`, `127.000.000.001`);
+    // sloptls reads them as IPv4 and refuses them, so no connection could ever be
+    // made. An http:// URL keeps D-118's rule: such a host is a name for DNS.
+    if https && sloptls::ServerName::parse(host.as_bytes()).is_err() {
+        return Err(Refused::Host(format!(
+            "the host {} of an https:// URL is not one TLS can check a server certificate for: a host whose last label is a number must be a dotted IPv4 address (four numbers 0 to 255 without leading zeros)",
+            host
+        )));
+    }
     let mut text = format!("{}://{}", if https { "https" } else { "http" }, host);
     if parsed.port() != if https { 443 } else { 80 } {
         text.push_str(&format!(":{}", parsed.port()));
