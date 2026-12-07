@@ -195,7 +195,11 @@ problems), alignment taken from the first member only (6; 43 problems in `slopcc
 1), bit-fields allowed to straddle their unit (4; 2; 8), unchecked addition overflow in
 constants (4; 1; 4), calls without a prototype checked like prototype calls (6;
 `slopcc-sema-diff` 18), array qualifiers not moved to the element type (8; 3; the last
-one in the container, the VM's tmpfs ran out after five copies). Full `make check`, `make run-tests` and `repro-check` were not run
+one in the container, the VM's tmpfs ran out after five copies). After merging the
+14b branch at `544ada0` (it brings in `main` at `00927f7`), the slopcc suites rerun in
+the container pass: `slopcc-sema` 268 runs of 238 sources (5,691 items equal to GCC's),
+`slopcc-sema-test` 408, `slopcc-parse-test` 388, `slopcc-test` 306 checks,
+`slopcc-sema-diff`, `slopcc-sema-fuzz`, `slopcc-parse-fuzz`, `slopcc-diff` (264 runs, 3,080,620 tokens identical to `gcc -E`) and `slopcc-parse` (268 runs, 53,986 declaration types equal to GCC's). Full `make check`, `make run-tests` and `repro-check` were not run
 locally; CI runs them.
 **Stage 8 #4 (D-096, 2026-12-06):** the owner chose a native indexed container.
 `spam/` now implements the documented `.slpkg` v1 reader/writer, original bounded
@@ -981,7 +985,6 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| Claude Opus 5.5 | 2026-12-06 | Stage 8 #14 part 3: slopcc 14c, semantic analysis, types and struct layout (branch `stage8-14c-slopcc-sema`) |
 
 ## Components
 
