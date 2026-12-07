@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import socket
 import socketserver
+import ssl
 import struct
 import threading
 import time
@@ -271,10 +272,24 @@ class RepoServer:
     Every request (path and headers) is logged; `peak` is the largest number of
     `delay` requests waiting at the same time (from the request until just before
     the answer), `connections` how many requests arrived.
+
+    With `tls` (Stage 8 #13 part 6, D-120) every connection is first a TLS server
+    handshake with that `ssl.SSLContext` (Python's standard `ssl` module, OpenSSL
+    underneath); `tls` may be replaced while the server runs (a new certificate for
+    the next connection). Every rule above then happens inside TLS; after a normal
+    answer the server sends close_notify. `handshakes` counts completed handshakes
+    and `refused` the failed ones. More kinds for TLS: http-redirect PATH (302 to
+    `http://` on the same host and port), cut-handshake (close the TCP connection
+    after reading the ClientHello, without TLS), cut-after-handshake (complete
+    the handshake, then close without an answer and without close_notify).
     """
 
-    def __init__(self, root):
+    def __init__(self, root, tls=None):
         self.root = os.path.realpath(root)
+        self.tls = tls
+        self.handshakes = 0
+        self.refused = 0
+        self.cut_handshake = False
         self.lock = threading.Lock()
         self.rules = []
         self.log = []
@@ -295,7 +310,7 @@ class RepoServer:
 
     @property
     def url(self):
-        return f"http://127.0.0.1:{self.port}"
+        return f"{'https' if self.tls else 'http'}://127.0.0.1:{self.port}"
 
     def stop(self):
         """Stop listening: connections are refused from now on (the port stays
@@ -341,6 +356,21 @@ class RepoServer:
 
     def serve(self, conn):
         conn.settimeout(30)
+        if self.tls is not None:
+            if self.cut_handshake:
+                try:
+                    conn.recv(4096)
+                except OSError:
+                    pass
+                return
+            try:
+                conn = self.tls.wrap_socket(conn, server_side=True)
+            except (ssl.SSLError, OSError):
+                with self.lock:
+                    self.refused += 1
+                return
+            with self.lock:
+                self.handshakes += 1
         head = b""
         try:
             while b"\r\n\r\n" not in head and len(head) < MAX_REQUEST:
@@ -362,13 +392,26 @@ class RepoServer:
             self.log.append((path, headers))
             self.connections += 1
         try:
-            self.answer(conn, path, headers)
+            kind = self.answer(conn, path, headers)
         except OSError:
-            pass
+            return
+        if self.tls is not None and kind not in ("truncate", "reset", "long-length", "close", "cut-after-handshake"):
+            # A well-behaved TLS server ends with close_notify (the client sends its
+            # own when it is done; at most 2 s are waited for it).
+            try:
+                conn.settimeout(2)
+                conn.unwrap()
+            except (ssl.SSLError, OSError, ValueError):
+                pass
 
     def answer(self, conn, path, headers):
-        send = conn.sendall
+        """Answers one request; returns the rule kind that applied (None: none)."""
         kind, arg = self._rule(path)
+        self._answer(conn, path, headers, kind, arg)
+        return kind
+
+    def _answer(self, conn, path, headers, kind, arg):
+        send = conn.sendall
         if kind == "delay":
             # Counted from the request until just before the answer, so a request
             # that follows a finished download can never overlap it in the count.
@@ -391,6 +434,12 @@ class RepoServer:
         if kind == "https":
             send(b"HTTP/1.1 302 Found\r\nLocation: https://127.0.0.1:%d%s\r\nContent-Length: 0\r\n\r\n"
                  % (self.port, path.encode()))
+            return
+        if kind == "http-redirect":
+            send(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:%d%s\r\nContent-Length: 0\r\n\r\n"
+                 % (self.port, (arg or path).encode()))
+            return
+        if kind == "cut-after-handshake":
             return
         if kind == "silent":
             time.sleep(arg or 20)

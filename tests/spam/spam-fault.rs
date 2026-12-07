@@ -6,6 +6,9 @@
 //! `SPAM_TEST_HTTP_LIMITS=CONNECT,IDLE,TOTAL` (milliseconds) replaces the HTTP
 //! per-attempt time limits (D-118), so slow and silent servers are tested in
 //! seconds; `spam` itself always uses the documented defaults.
+//! `SPAM_TEST_HOSTS=FILE` resolves names from FILE instead of /etc/hosts (D-120),
+//! so the host suite tests `https://` URLs with DNS names and certificates for
+//! them on 127.0.0.1 without changing the host; `spam` always uses /etc/hosts.
 #![no_std]
 #![no_main]
 extern crate alloc;
@@ -62,6 +65,15 @@ fn fault_main(args: sloplibc::args::Args) -> i32 {
             return 2;
         }
         spam::repo_http::set_limits(limits);
+    }
+    if let Some(path) = fs::environment("SPAM_TEST_HOSTS") {
+        match alloc::ffi::CString::new(path) {
+            Ok(path) => spam::repo_http::set_hosts(path),
+            Err(_) => {
+                let _ = sloplibc::errln!("spam-fault: SPAM_TEST_HOSTS contains a NUL byte");
+                return 2;
+            }
+        }
     }
     spam::cli::run(args, checkpoint)
 }

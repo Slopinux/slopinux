@@ -1,0 +1,457 @@
+//! Stage 8 #13 part 6 (D-120): `https://` repositories in the commands. URL and
+//! mirror rules for `https://`, the list's `ca` field (an object naming the stored
+//! CA file and its SHA-256, exactly for `https://` entries), the stored result
+//! codes of TLS failures and how the library's TLS errors map to them, archive
+//! locations that would leave or enter HTTPS, the transport's rule that CA
+//! certificates are given exactly for an `https://` repository, and the CA file
+//! error text with its line.
+use super::Checks;
+use alloc::{
+    format,
+    rc::Rc,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+use sloptls::{AnchorError, AnchorErrorKind, Error as CertError, ErrorKind, Position, Reason, TlsError, TrustAnchors};
+use spam::{
+    download::Failure,
+    http::Error as H,
+    json::{self, Json},
+    repo_config::{self, Ca, Entry, List, Refused},
+    repo_http::{self, HttpRepository},
+    repo_metadata::{Error, Role, Target},
+    repo_transport::{archive_source, ArchiveSource, RepoTransport},
+    repos,
+    repository::{FetchError, Net, Tls},
+    url::Url,
+};
+
+pub(super) fn run(c: &mut Checks) {
+    urls(c);
+    mirror_rules(c);
+    lists(c);
+    codes(c);
+    classes(c);
+    sources(c);
+    transports(c);
+    ca_errors(c);
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+fn urls(c: &mut Checks) {
+    for (given, stored) in [
+        ("https://example.org/repo", "https://example.org/repo"),
+        ("HTTPS://Example.ORG:443/Repo/", "https://example.org/Repo"),
+        ("https://example.org", "https://example.org/"),
+        ("https://example.org:8443/a/b", "https://example.org:8443/a/b"),
+        ("https://10.0.2.2:8443/", "https://10.0.2.2:8443/"),
+        ("https://[::1]:8443/r", "https://[::1]:8443/r"),
+    ] {
+        let got = repo_config::location(given);
+        c.check(got.as_deref() == Ok(stored), &format!("https repo: {} is stored as {} ({:?})", given, stored, got));
+        c.check(
+            repo_config::location(stored).as_deref() == Ok(stored),
+            &format!("https repo: the stored form {} reads back unchanged", stored),
+        );
+    }
+    for (url, what) in [
+        ("https://user@h/r", "user information"),
+        ("https://h/r?x=1", "a query"),
+        ("https://h/r#top", "a fragment"),
+        ("https://h/a/./b", "a . segment"),
+        ("https://h/a/../b", "a .. segment"),
+        ("https://h/a//b", "an empty segment"),
+        ("https://h:0/r", "port 0"),
+        ("https:///r", "an empty host"),
+        ("https://h/a%zz", "a bad escape"),
+    ] {
+        c.check(
+            matches!(repo_config::location(url), Err(Refused::Invalid(_))),
+            &format!("https repo: a URL with {} is refused", what),
+        );
+    }
+    c.check(
+        repo_config::is_https("HTTPS://h/") && !repo_config::is_https("http://h/") && !repo_config::is_https("/srv/https://x"),
+        "https repo: is_https looks at the scheme only",
+    );
+    c.check(
+        repo_config::is_remote("https://h/") && repo_config::is_remote("http://h/") && !repo_config::is_remote("/srv/r"),
+        "https repo: is_remote is http:// or https://",
+    );
+    c.check(
+        matches!(repo_config::directory("https://h/r"), Err(Refused::Unavailable(_))),
+        "https repo: publisher directories refuse https:// (publishing stays local)",
+    );
+    c.check(
+        matches!(repo_config::location("ftp://h/r"), Err(Refused::Invalid(m)) if m.contains("https://")),
+        "https repo: another scheme is refused, naming https:// as accepted",
+    );
+}
+
+fn mirror_rules(c: &mut Checks) {
+    let url = "https://a.example/r";
+    c.check(
+        repo_config::mirrors(url, &strings(&["https://B.example/r/", "https://c.example:8443/x"]))
+            == Ok(strings(&["https://b.example/r", "https://c.example:8443/x"])),
+        "https mirrors: stored normalised, in the given order",
+    );
+    c.check(
+        matches!(repo_config::mirrors(url, &strings(&["http://b.example/r"])), Err(Refused::Invalid(m)) if m.contains("https://")),
+        "https mirrors: a plain-HTTP mirror of an https:// repository is refused (no mixed schemes)",
+    );
+    c.check(
+        matches!(repo_config::mirrors(url, &strings(&["https://b/r", "http://c/r"])), Err(Refused::Invalid(_))),
+        "https mirrors: one http:// mirror among https:// ones is refused",
+    );
+    c.check(
+        matches!(repo_config::mirrors("http://a/r", &strings(&["https://b/r"])), Err(Refused::Invalid(m)) if m.contains("no CA file")),
+        "https mirrors: an https:// mirror of an http:// repository is refused",
+    );
+    c.check(
+        matches!(repo_config::mirrors(url, &strings(&["https://A.example/r/"])), Err(Refused::Invalid(_))),
+        "https mirrors: the repository URL itself is refused",
+    );
+    c.check(
+        matches!(repo_config::mirrors(url, &strings(&["/srv/mirror"])), Err(Refused::Invalid(_))),
+        "https mirrors: a local directory is not a mirror",
+    );
+    let nine: Vec<String> = (0..9).map(|i| format!("https://m{}/r", i)).collect();
+    c.check(repo_config::mirrors(url, &nine).is_err(), "https mirrors: 9 are refused");
+}
+
+fn ca(n: u8) -> Ca {
+    Ca { file: format!("c-{:032x}", n), sha256: [n; 32] }
+}
+
+fn entry(name: &str, url: &str, mirrors: &[&str], state: u8, ca: Option<Ca>) -> Entry {
+    Entry {
+        name: name.to_string(),
+        url: url.to_string(),
+        mirrors: strings(mirrors),
+        ca,
+        root_sha256: [state; 32],
+        state: format!("s-{:032x}", state),
+        state_sha256: [state ^ 0x33; 32],
+        checked: 1_800_000_000,
+        result: repo_config::OK.to_string(),
+    }
+}
+
+/// The list text with entry `at`'s fields edited.
+fn edited(list: &List, at: usize, f: impl FnOnce(&mut alloc::collections::BTreeMap<String, Json>)) -> Vec<u8> {
+    let mut value = json::parse(&list.encode().unwrap()).unwrap();
+    if let Json::Object(top) = &mut value {
+        if let Some(Json::Array(items)) = top.get_mut("repositories") {
+            if let Some(Json::Object(e)) = items.get_mut(at) {
+                f(e);
+            }
+        }
+    }
+    json::to_string(&value).into_bytes()
+}
+
+fn lists(c: &mut Checks) {
+    c.check(
+        repo_config::valid_ca("c-0123456789abcdef0123456789abcdef")
+            && !repo_config::valid_ca("s-0123456789abcdef0123456789abcdef")
+            && !repo_config::valid_ca("c-0123456789ABCDEF0123456789abcdef")
+            && !repo_config::valid_ca("c-0123456789abcdef0123456789abcde")
+            && !repo_config::valid_ca("c-../../etc/passwd0123456789abcdef"),
+        "ca file names: c- and 32 lowercase hex digits only",
+    );
+    let list = List {
+        entries: vec![
+            entry("secure", "https://h/r", &["https://m1/r"], 1, Some(ca(1))),
+            entry("web", "http://w/r", &[], 2, None),
+            entry("main", "/srv/main", &[], 3, None),
+            entry("second", "https://h2/r", &[], 4, Some(ca(4))),
+        ],
+    };
+    let bytes = list.encode().unwrap();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    c.check(text.starts_with("{\"format\":2,"), "https list: format 2 (no format change, D-120)");
+    c.check(
+        text.contains(&format!(
+            "\"ca\":{{\"file\":\"c-{:032x}\",\"sha256\":\"{}\"}}",
+            1,
+            "01".repeat(32)
+        )) && text.matches("\"ca\":null").count() == 2,
+        &format!("https list: ca is {{file, sha256}} for https:// and null otherwise: {}", text),
+    );
+    c.check(List::parse(&bytes).as_ref() == Ok(&list), "https list: reads back");
+    c.check(list.encode().unwrap() == bytes, "https list: deterministic");
+    // Only an https:// repository makes format 2 by itself too.
+    let only = List { entries: vec![entry("secure", "https://h/r", &[], 1, Some(ca(1)))] };
+    c.check(
+        String::from_utf8(only.encode().unwrap()).unwrap().starts_with("{\"format\":2,"),
+        "https list: one https:// repository is format 2",
+    );
+    // A list of format 1 (D-114, local only) still loads, unchanged.
+    let local = List { entries: vec![entry("main", "/srv/main", &[], 3, None)] };
+    let v1 = local.encode().unwrap();
+    c.check(
+        v1.starts_with(b"{\"format\":1,") && List::parse(&v1).as_ref() == Ok(&local),
+        "https list: format 1 still loads",
+    );
+    // A list of #129's format 2 with "ca": null still loads.
+    let v2 = List { entries: vec![entry("web", "http://w/r", &["http://m/r"], 2, None)] };
+    let v2b = v2.encode().unwrap();
+    c.check(
+        String::from_utf8(v2b.clone()).unwrap().contains("\"ca\":null") && List::parse(&v2b).as_ref() == Ok(&v2),
+        "https list: format 2 with ca null (D-118) still loads",
+    );
+    let s = |t: &str| Json::String(t.to_string());
+    let obj = |pairs: &[(&str, Json)]| Json::Object(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect());
+    let good_file = s(&format!("c-{:032x}", 9));
+    let good_sum = s(&"ab".repeat(32));
+    // Hostile ca values on the https:// entry (0) and on the http:// one (1).
+    let cases: Vec<(usize, Option<Json>, &str)> = vec![
+        (0, Some(Json::Null), "an https:// entry without a CA file"),
+        (0, None, "an https:// entry without the ca field"),
+        (0, Some(s("/etc/ssl/ca.pem")), "a path"),
+        (0, Some(Json::Bool(true)), "a boolean"),
+        (0, Some(obj(&[("file", good_file.clone())])), "an object without sha256"),
+        (0, Some(obj(&[("sha256", good_sum.clone())])), "an object without file"),
+        (0, Some(obj(&[("file", good_file.clone()), ("sha256", good_sum.clone()), ("x", Json::Null)])), "an extra field"),
+        (0, Some(obj(&[("file", s("c-../x")), ("sha256", good_sum.clone())])), "a file name with a path"),
+        (0, Some(obj(&[("file", s("../c-00000000000000000000000000000000")), ("sha256", good_sum.clone())])), "a file outside the directory"),
+        (0, Some(obj(&[("file", s(&format!("s-{:032x}", 9))), ("sha256", good_sum.clone())])), "a state file name"),
+        (0, Some(obj(&[("file", s(&format!("C-{:032x}", 9))), ("sha256", good_sum.clone())])), "an upper-case prefix"),
+        (0, Some(obj(&[("file", good_file.clone()), ("sha256", s(&"AB".repeat(32)))])), "an upper-case digest"),
+        (0, Some(obj(&[("file", good_file.clone()), ("sha256", s("ab"))])), "a short digest"),
+        (0, Some(obj(&[("file", Json::from_u64(1)), ("sha256", good_sum.clone())])), "a numeric file"),
+        (0, Some(obj(&[("file", s(&format!("c-{:032x}", 4))), ("sha256", good_sum.clone())])), "another entry's CA file"),
+        (1, Some(obj(&[("file", good_file.clone()), ("sha256", good_sum.clone())])), "a CA file on an http:// entry"),
+        (2, Some(obj(&[("file", good_file.clone()), ("sha256", good_sum.clone())])), "a CA file on a local entry"),
+    ];
+    for (at, value, what) in cases {
+        let text = edited(&list, at, |e| match value {
+            Some(v) => {
+                e.insert("ca".to_string(), v);
+            }
+            None => {
+                e.remove("ca");
+            }
+        });
+        c.check(List::parse(&text).is_err(), &format!("https list: {} is refused", what));
+    }
+    // An https:// entry in a format 1 list is what no version writes: refused.
+    let mut v1 = json::parse(&local.encode().unwrap()).unwrap();
+    if let Json::Object(top) = &mut v1 {
+        if let Some(Json::Array(items)) = top.get_mut("repositories") {
+            if let Some(Json::Object(e)) = items.first_mut() {
+                e.insert("url".to_string(), s("https://h/r"));
+            }
+        }
+    }
+    c.check(List::parse(json::to_string(&v1).as_bytes()).is_err(), "https list: format 1 with an https:// URL is refused");
+    // Mixed-scheme mirrors in a stored list are refused like at repo add.
+    let mixed = edited(&list, 0, |e| {
+        e.insert("mirrors".to_string(), Json::Array(vec![s("http://m1/r")]));
+    });
+    c.check(List::parse(&mixed).is_err(), "https list: an http:// mirror of an https:// entry is refused");
+    // A list with this repository's CA file is not encoded with a CA on http://.
+    let mut wrong = list.clone();
+    wrong.entries[1].ca = Some(ca(2));
+    c.check(wrong.encode().is_err(), "https list: encode refuses a CA file on an http:// entry");
+    let mut missing = list.clone();
+    missing.entries[0].ca = None;
+    c.check(missing.encode().is_err(), "https list: encode refuses an https:// entry without a CA file");
+    let mut shared = list;
+    shared.entries[3].ca = Some(ca(1));
+    c.check(shared.encode().is_err(), "https list: two entries cannot share a CA file");
+}
+
+fn codes(c: &mut Checks) {
+    let all = [
+        (Tls::UnknownCa, "net-tls-unknown-ca"),
+        (Tls::HostName, "net-tls-host-name"),
+        (Tls::Expired, "net-tls-expired"),
+        (Tls::NotYetValid, "net-tls-not-yet-valid"),
+        (Tls::CaExpired, "net-tls-ca-expired"),
+        (Tls::CaNotYetValid, "net-tls-ca-not-yet-valid"),
+        (Tls::Certificate, "net-tls-certificate"),
+        (Tls::Version, "net-tls-version"),
+        (Tls::Truncated, "net-tls-truncated"),
+        (Tls::Downgrade, "net-tls-downgrade"),
+        (Tls::Other, "net-tls-other"),
+    ];
+    let mut texts: Vec<String> = Vec::new();
+    for (t, code) in all {
+        for (e, prefix) in [
+            (Error::Transport(Role::Timestamp, FetchError::Network(Net::Tls(t))), "transport:timestamp:"),
+            (Error::PackageTransport(FetchError::Network(Net::Tls(t))), "package-transport:"),
+        ] {
+            let text = repo_config::code(e);
+            c.check(text == format!("{}{}", prefix, code), &format!("tls codes: {:?} is {}", t, text));
+            c.check(repo_config::parse_code(&text) == Some(e), &format!("tls codes: {} reads back", text));
+        }
+        let described = repo_config::describe(Error::Transport(Role::Root, FetchError::Network(Net::Tls(t))));
+        c.check(
+            !described.contains('{') && !described.contains("Tls") && !texts.contains(&described),
+            &format!("tls codes: {:?} has its own words: {}", t, described),
+        );
+        texts.push(described);
+    }
+    for bad in ["transport:root:net-tls-", "transport:root:net-tls", "transport:root:net-tls-Expired", "transport:root:net-tls-expired-", "package-transport:net-tls-bogus"] {
+        c.check(repo_config::parse_code(bad).is_none(), &format!("tls codes: {:?} is refused", bad));
+    }
+    // #129's stored codes keep reading back; net-https's words now name the cause.
+    let https = Error::Transport(Role::Timestamp, FetchError::Network(Net::Https));
+    c.check(repo_config::code(https) == "transport:timestamp:net-https", "tls codes: net-https is unchanged");
+    c.check(repo_config::describe(https).contains("no CA file"), "tls codes: net-https says the repository has no CA file");
+}
+
+fn failure(error: H) -> Failure {
+    Failure { attempts: vec![(0, error)] }
+}
+
+fn cert(kind: ErrorKind, position: Position) -> H {
+    H::Tls { error: TlsError::Certificate(CertError::new(kind, position)), handshake: true }
+}
+
+fn classes(c: &mut Checks) {
+    let tls = |t| FetchError::Network(Net::Tls(t));
+    let cases: Vec<(H, FetchError, &str)> = vec![
+        (cert(ErrorKind::UnknownIssuer, Position::Received(0)), tls(Tls::UnknownCa), "an unknown CA"),
+        (cert(ErrorKind::HostNameMismatch, Position::Received(0)), tls(Tls::HostName), "a wrong host name"),
+        (cert(ErrorKind::Expired, Position::Received(0)), tls(Tls::Expired), "an expired server certificate"),
+        (cert(ErrorKind::Expired, Position::Received(1)), tls(Tls::Expired), "an expired intermediate"),
+        (cert(ErrorKind::Expired, Position::Anchor), tls(Tls::CaExpired), "an expired CA of the CA file"),
+        (cert(ErrorKind::NotYetValid, Position::Received(0)), tls(Tls::NotYetValid), "a server certificate not yet valid"),
+        (cert(ErrorKind::NotYetValid, Position::Anchor), tls(Tls::CaNotYetValid), "a CA not yet valid"),
+        (cert(ErrorKind::NoSubjectAltName, Position::Received(0)), tls(Tls::Certificate), "no subjectAltName"),
+        (cert(ErrorKind::BadSignature, Position::Received(0)), tls(Tls::Certificate), "a bad signature"),
+        (H::Tls { error: TlsError::Fatal(Reason::OldVersion), handshake: true }, tls(Tls::Version), "a TLS 1.2 server"),
+        (H::Tls { error: TlsError::PeerAlert(70), handshake: true }, tls(Tls::Version), "a protocol_version alert"),
+        (H::Tls { error: TlsError::PeerAlert(40), handshake: true }, tls(Tls::Other), "a handshake_failure alert"),
+        (H::Tls { error: TlsError::Truncated, handshake: false }, tls(Tls::Truncated), "a truncated response"),
+        (H::Tls { error: TlsError::Truncated, handshake: true }, tls(Tls::Truncated), "a cut handshake"),
+        (H::Tls { error: TlsError::Random, handshake: true }, FetchError::Io(5), "a failing random source (local)"),
+        (H::Downgrade, tls(Tls::Downgrade), "a redirect from https:// to http://"),
+        (H::HandshakeTimeout, FetchError::Network(Net::Timeout), "a handshake timeout"),
+        (H::TlsName(ErrorKind::InvalidHostName), tls(Tls::Other), "a host TLS cannot name"),
+        (H::NoTrustAnchors, FetchError::Network(Net::Https), "https:// without CA certificates"),
+    ];
+    for (error, expected, what) in cases {
+        let got = repo_http::classify(&failure(error));
+        c.check(got == expected, &format!("tls class: {} is {:?} ({:?})", what, expected, got));
+    }
+    // The words of a failure name the server and the library's reason (which
+    // never contains certificate subjects, D-119).
+    let urls = vec![Url::parse("https://a.example/r/f").unwrap()];
+    let text = repo_http::describe(&urls, &failure(cert(ErrorKind::UnknownIssuer, Position::Received(0))));
+    c.check(
+        text.starts_with("a.example:443: unknown CA") && text.contains("check the CA file"),
+        &format!("tls class: a refused certificate in words: {}", text),
+    );
+    let text = repo_http::describe(&urls, &failure(cert(ErrorKind::Expired, Position::Anchor)));
+    c.check(
+        text.contains("CA certificate") && text.contains("CA file") && text.contains("expired"),
+        &format!("tls class: an expired CA of the CA file in words: {}", text),
+    );
+}
+
+fn target(url: &str) -> Target {
+    Target {
+        name: "hello".to_string(),
+        version: "1.0.0".to_string(),
+        description: "d".to_string(),
+        architecture: vec!["x86_64".to_string()],
+        url: url.to_string(),
+        length: 10,
+        sha256: [1; 32],
+        keys: vec![[2; 32]],
+        runtime: Vec::new(),
+        build: Vec::new(),
+        optional: Vec::new(),
+        provides: Vec::new(),
+        conflicts: Vec::new(),
+    }
+}
+
+fn sources(c: &mut Checks) {
+    let secure = entry("secure", "https://h/r", &["https://m1:8443/x"], 1, Some(ca(1)));
+    let web = entry("web", "http://w/r", &[], 2, None);
+    let local = entry("main", "/srv/main", &[], 3, None);
+    let texts = |s: ArchiveSource<'_>| match s {
+        ArchiveSource::Http(urls) => urls.iter().map(Url::to_text).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    c.check(
+        texts(archive_source(&secure, &target("p/hello.slpkg")))
+            == strings(&["https://h/r/p/hello.slpkg", "https://m1:8443/x/p/hello.slpkg"]),
+        "https archive source: a relative path below the URL, then each mirror, all https://",
+    );
+    c.check(
+        texts(archive_source(&secure, &target("https://cdn.example/hello.slpkg"))) == strings(&["https://cdn.example/hello.slpkg"]),
+        "https archive source: an absolute https:// URL of an https:// repository is that URL",
+    );
+    let unsupported = |s: ArchiveSource<'_>, word: &str| matches!(s, ArchiveSource::Unsupported(m) if m.contains(word));
+    c.check(
+        unsupported(archive_source(&secure, &target("http://cdn.example/hello.slpkg")), "downgrade"),
+        "https archive source: an http:// archive URL of an https:// repository is refused as a downgrade",
+    );
+    c.check(
+        unsupported(archive_source(&web, &target("https://cdn.example/hello.slpkg")), "--ca"),
+        "https archive source: an https:// archive URL of an http:// repository is refused (no CA file)",
+    );
+    c.check(
+        unsupported(archive_source(&local, &target("https://cdn.example/hello.slpkg")), "--ca"),
+        "https archive source: an https:// archive URL of a local repository is refused (no CA file)",
+    );
+    c.check(
+        texts(archive_source(&web, &target("http://cdn.example/hello.slpkg"))) == strings(&["http://cdn.example/hello.slpkg"]),
+        "https archive source: http:// repositories keep their http:// archive URLs (D-118)",
+    );
+}
+
+fn transports(c: &mut Checks) {
+    let anchors = || Some(Rc::new(TrustAnchors::default()));
+    c.check(
+        HttpRepository::new("https://h/r", &strings(&["https://m/r"]), anchors()).is_ok(),
+        "https transport: an https:// repository with CA certificates",
+    );
+    c.check(
+        HttpRepository::new("https://h/r", &[], None).err() == Some(FetchError::Refused),
+        "https transport: an https:// repository without CA certificates is refused",
+    );
+    c.check(
+        HttpRepository::new("http://h/r", &[], anchors()).err() == Some(FetchError::Refused),
+        "https transport: CA certificates for an http:// repository are refused",
+    );
+    c.check(
+        HttpRepository::new("https://h/r", &strings(&["http://m/r"]), anchors()).err() == Some(FetchError::Refused),
+        "https transport: an http:// mirror of an https:// repository is refused",
+    );
+    c.check(
+        HttpRepository::new("http://h/r", &strings(&["https://m/r"]), None).err() == Some(FetchError::Refused),
+        "https transport: an https:// mirror of an http:// repository is refused",
+    );
+    c.check(
+        matches!(RepoTransport::open("https://h/r", &[], anchors()), Ok(RepoTransport::Http(_))),
+        "https transport: https:// selects the network transport",
+    );
+    c.check(
+        matches!(RepoTransport::open("https://h/r", &[], None), Err(FetchError::Refused)),
+        "https transport: an https:// repository never opens without CA certificates",
+    );
+    c.check(
+        matches!(RepoTransport::open("/srv/main", &[], anchors()), Err(FetchError::Refused)),
+        "https transport: CA certificates for a local directory are refused",
+    );
+}
+
+fn ca_errors(c: &mut Checks) {
+    let at = repos::ca_error(&AnchorError { kind: AnchorErrorKind::BadBase64, line: 17 });
+    c.check(at.starts_with("line 17: ") && at.contains("base64"), &format!("ca file: an error names its line: {}", at));
+    let whole = repos::ca_error(&AnchorError { kind: AnchorErrorKind::NoCertificates, line: 0 });
+    c.check(!whole.contains("line") && whole.contains("no certificate"), &format!("ca file: a whole-file error: {}", whole));
+    let cert = repos::ca_error(&AnchorError { kind: AnchorErrorKind::Certificate(ErrorKind::BadSignature), line: 3 });
+    c.check(cert.starts_with("line 3: "), &format!("ca file: an unparseable certificate names its line: {}", cert));
+    c.check(repos::MAX_CA == 4 * 1024 * 1024, "ca file: at most sloptls's 4 MiB");
+}
