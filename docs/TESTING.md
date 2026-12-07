@@ -361,32 +361,64 @@ never end up in a runtime image, and the ELF audit enforces that.
   IPv6 text forms, wildcard positions, case, A-labels, trailing dots, NUL, overlong
   labels, mixed entry types); the PEM trust-anchor parser (several blocks, text around
   them, CRLF, private-key and other labels, broken boundaries, bad base64, headers, blank
-  lines, a byte order mark, bad certificates, the anchor, file and block limits); the
-  109 generated chains of `x509-cases.rs`, each also compared with the verdict
-  `openssl verify` gave when the generator ran (`gen/gen-x509-cases.py`: OpenSSL agreed on
-  84, the 25 others are named exception classes where the owners' policy or a D-115
-  open question is stricter); `ServerKey` CertificateVerify checks for every key type and
-  scheme; and the official certificates of RFC 5280 appendix C.1–C.3 and RFC 8448
-  (`rfc-certs.rs` from `gen/extract-rfc-certs.py`). Every owner answer of D-115 is pinned
-  on both sides of its line.
+  lines, a byte order mark, comment styles of real bundles (lines of `=` and `-`, `#`
+  comments, OpenSSL's `-text` output), bad certificates, a synthetic bundle with one
+  unparseable root (D-115 question A), the anchor, file and block limits); the 125
+  generated chains of `x509-cases.rs`, each also compared with the verdict `openssl
+  verify` gave when the generator ran (`gen/gen-x509-cases.py`: OpenSSL agreed on 94,
+  the 31 others are named exception classes where the owners' policy or a D-115 choice
+  or open question is stricter); `ServerKey` CertificateVerify checks for every key type
+  and scheme; and the official certificates of RFC 5280 appendix C.1–C.3 and RFC 8448
+  (`rfc-certs.rs` from `gen/extract-rfc-certs.py`). The owners' answers of D-115 and
+  where both sides of each line are tested: 1 (SAN only, wildcard, IP entries) in the
+  host tables and chain cases; 2 (SHA-1, RSA under 2,048 bits) on received certificates
+  and the anchor; 3 (name constraints) on an intermediate only; 4 (8 certificates) with
+  7 and 8 received; 5 (validity) at, before and after both ends; 6 (pinned server
+  certificate) alone, with a wrong host and untrusted, and sent with its chain only as
+  question B (refused); 8 (critical extensions, CA flag, path length, key usage,
+  purpose) on the server certificate, intermediates and, since the review of PR #123,
+  the anchor. Answer 7 names features that are absent. The review questions B, C, D and
+  G are pinned by cases named `question-*`, A and H by `anchor-cases.rs`.
 - `make sloptls-fuzz-run` (part of `make check`; Stage 8 criterion 3) — `sloptls-fuzz`
   with seed `0x5115` and 12,000 inputs per family (`SLOPTLS_FUZZ_SEED`,
   `SLOPTLS_FUZZ_COUNT`): mutations of the generated certificates (bits, bytes, a TLV's
   tag, length or contents, truncation, insertion, splicing) with the oracle that a mutant
   whose signature still verifies with its real issuer's key has the original
   tbsCertificate; chain mutations (dropped, repeated, swapped, mutated or extra
-  certificates, random anchors, hosts and times; unchanged cases keep their verdict;
-  validation is deterministic); PEM files mutated as text; host strings and presented
+  certificates, a certificate replaced by a sibling the same issuer signed (the
+  near-valid generated variants), random anchors, hosts and times; unchanged cases keep
+  their verdict; validation is deterministic; and every accepted mutated chain must be
+  explained by the generator's metadata, not by sloptls: no changed certificate, each
+  link signed by the real signer, every certificate within its validity, none that a
+  case refuses for what it is, at most 8 certificates, the host among the server
+  certificate's names; about 170–190 accepted mutated chains per run, so the oracle is
+  exercised); PEM files mutated as text; host strings and presented
   names, with IPv4/IPv6 round trips through every text form. A panic aborts and fails
   the run; the runner allows 600 s.
-- sloptls mutation check (D-115, 2026-12-07; scratch copy under `build/mutants/`, not
-  committed): eleven single-change mutants, each failing `sloptls-test`: the server
-  certificate's signature not checked (10 failed checks), the CA flag not checked (4),
-  notAfter compared with the wrong sign (136), a wildcard standing for several labels
-  (3), a wildcard allowed in any label (13), a Common Name fallback when there is no
-  subjectAltName (2), the inner/outer algorithm comparison dropped (2), the path length
-  not decremented (2), extendedKeyUsage not required on the server certificate (3),
-  SHA-1 taken as SHA-256 (10), a non-minimal DER length accepted (1).
+- sloptls mutation checks (D-115; single-change mutants in scratch copies under
+  `build/mutants/`, not committed):
+  - Part 3's author, 2026-12-07 at `cfeef70`: eleven mutants, each failing
+    `sloptls-test` (see the list below).
+  - The independent review of PR #123, at `cfeef70`: fourteen mutants; eleven failed,
+    three survived: the anchor's role checks removed (review finding 4), the inner and
+    outer algorithm compared by OID only (finding 5), and the issuer-name recheck in the
+    validation loop removed (finding 11).
+  - Fix round 1, 2026-12-07 at `f4f9e26`: the eleven of the first list, the review's
+    three survivors and three mutants reverting the round's fixes, each also run against
+    `sloptls-fuzz` (seed 0x5115, 12,000 per family). Failed checks of `sloptls-test`:
+    server certificate's signature not checked 10; CA flag not checked 6; notAfter
+    compared with the wrong sign 141; a wildcard standing for several labels 3; a
+    wildcard allowed in any label 13; a Common Name fallback 2; the inner/outer
+    comparison dropped 8; the path length not decremented 2; extendedKeyUsage not
+    required on the server certificate 3; SHA-1 taken as SHA-256 9; a non-minimal DER
+    length accepted 1; the anchor's role not checked 8; inner/outer compared by OID only
+    6; an anchor's key refusal reported at the received certificate 4; RSA keys not
+    checked by slopcrypto 5; dashed text outside PEM blocks refused 6. `sloptls-fuzz`
+    failed on 13 of them, four through the accepted-chain oracle (CA flag, several-label
+    wildcard, SHA-1 as SHA-256, anchor role). **The issuer-name recheck removed is an
+    equivalent mutant**: path building already chains the names, so the recheck cannot
+    fail; it is kept as defence in depth (comment in `path.rs`) and both suites pass
+    with it removed.
 - No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
   executes the same static binary a VM would (D-115). The TLS client gets system tests
   with part 5 (Stage 8 criteria 7 and 11).
