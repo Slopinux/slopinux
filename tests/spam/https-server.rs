@@ -201,6 +201,13 @@ impl ScriptServer {
     /// The bytes the client sent.
     pub fn input(&mut self, bytes: &[u8]) {
         self.input.extend_from_slice(bytes);
+        // Anything that is not a TLS record (plaintext HTTP, for example) is noticed at
+        // its first byte, before a whole "record" of it could arrive.
+        if self.input.first().is_some_and(|t| !(20..=23).contains(t)) {
+            self.broken = Some("bytes that are not a TLS record");
+            self.input.clear();
+            return;
+        }
         while self.input.len() >= 5 {
             let len = usize::from(self.input[3]) << 8 | usize::from(self.input[4]);
             if self.input.len() < 5 + len {
