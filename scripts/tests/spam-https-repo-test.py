@@ -896,7 +896,25 @@ def two_cas():
     assert sa.paths() == ["/p/hello.slpkg"] and sb.paths() == ["/p/libgreet.slpkg"], (sa.paths(), sb.paths())
     rows = s.value(st, "update")
     assert [r["last_update"] for r in rows] == ["ok", "ok"], rows
-    matrix.append("two https:// repositories with different CAs in one install and one update")
+    # Fix round 1 of PR #130 (R4): after a run with a failed archive no further
+    # run starts (D-118 O), also when the runs are two https:// repositories with
+    # different CAs: both servers answer 500 for every archive and together see
+    # exactly one archive request; nothing is installed or cached.
+    stop = s.state("https-two-cas-stop")
+    s.value(stop, "repo", "add", "a", sa.url, "--root-sha256", ra["1"], "--ca", CA)
+    s.value(stop, "repo", "add", "b", sb.url, "--root-sha256", rb["1"], "--ca", CA2)
+    sa.clear()
+    sb.clear()
+    sa.rule("/p/", "status", 500)
+    sb.rule("/p/", "status", 500)
+    error = s.error(stop, "install", "hello")
+    seen = [p for p in sa.paths() + sb.paths() if p.startswith("/p/")]
+    assert error["code"] == "fetch" and len(seen) == 1, (error, sa.paths(), sb.paths())
+    assert s.names(stop) == set()
+    sa.clear()
+    sb.clear()
+    matrix.append("two https:// repositories with different CAs in one install and one update; after a failed "
+                  "archive no second repository's run starts (one archive request in all)")
 
 
 # ------------------------------------------------------------------ fault matrices
