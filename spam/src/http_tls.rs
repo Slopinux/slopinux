@@ -10,7 +10,7 @@ use sloptls::{AlertDescription, ErrorKind, Reason, TlsError};
 
 use super::{Error, Phase, Progress, Transfer};
 use crate::net::Resolver;
-use crate::transport::{Input, Stream, StreamError};
+use crate::transport::{Input, Socket, Stream, StreamError, TlsStream};
 
 /// After a response over TLS that is complete by its own framing: the longest wait
 /// for the server's close_notify or the end of the connection (also bounded by the
@@ -62,8 +62,6 @@ pub enum TlsEnd {
     Truncated,
     /// `recv` or `send` failed with this errno (for example a reset).
     Reset(i32),
-    /// Nothing more within [`TLS_CLOSE_WAIT_MS`] after a complete response.
-    Quiet,
     /// The TLS client failed (any other [`TlsError`]).
     Failed(TlsError),
 }
@@ -75,19 +73,20 @@ pub enum TlsEnd {
 /// never complete before close_notify.
 ///
 /// - close_notify: a proper end (the response parser then judges the framing).
-/// - A transport end without close_notify, a reset, or silence: accepted only after
-///   a complete response; otherwise the response may be truncated and the attempt
-///   fails (a cut that keeps its authenticated bytes for `Range`).
+/// - A transport end without close_notify or a reset: accepted only after a complete
+///   response; otherwise the response may be truncated and the attempt fails (a cut
+///   that keeps its authenticated bytes for `Range`).
+/// - Silence is not an end judged here: before a complete response the idle limit
+///   applies; after it, the closing wait just runs out (`finish_closing(None)`).
 /// - Any other TLS failure fails the attempt, also after a complete response
 ///   (the agent's reading of the answer, D-119: it covers a missing close_notify,
 ///   not an authentication failure).
 pub fn judge_tls_end(complete: bool, end: TlsEnd) -> Result<(), Error> {
     match end {
         TlsEnd::CloseNotify => Ok(()),
-        TlsEnd::Truncated | TlsEnd::Reset(_) | TlsEnd::Quiet if complete => Ok(()),
+        TlsEnd::Truncated | TlsEnd::Reset(_) if complete => Ok(()),
         TlsEnd::Truncated => Err(Error::Tls { error: TlsError::Truncated, handshake: false }),
         TlsEnd::Reset(errno) => Err(Error::Io(errno)),
-        TlsEnd::Quiet => Err(Error::IdleTimeout),
         TlsEnd::Failed(error) => Err(Error::Tls { error, handshake: false }),
     }
 }
@@ -106,11 +105,8 @@ impl Transfer {
         if let Some(Stream::Tls(tls)) = self.stream.as_mut() {
             let before = tls.activity();
             if fill {
-                let filled = tls.flush().and_then(|_| tls.fill(scratch));
-                if let Err(StreamError::Io(errno)) = filled {
-                    judge_tls_end(false, TlsEnd::Reset(errno))?;
-                }
-                filled.map_err(stream_error)?;
+                // A reset before the response is complete is a cut (`Error::Io`).
+                tls.flush().and_then(|_| tls.fill(scratch)).map_err(stream_error)?;
             }
             if tls.activity() != before {
                 self.phase_deadline = now.saturating_add(u64::from(self.limits.idle_ms));
@@ -151,57 +147,89 @@ impl Transfer {
 
     /// The end of a response that is complete by its framing (`Content-Length` or
     /// the last chunk), or a 416 that completes the file. Plain HTTP is done; TLS
-    /// first sends close_notify and waits for the end of the connection.
+    /// first sends close_notify, takes what the TLS client already holds (the
+    /// server's close_notify may have arrived with the last data), and otherwise
+    /// waits for the end of the connection.
     pub(super) fn message_done(&mut self, now: u64) -> Result<Progress, Error> {
-        if matches!(self.stream, Some(Stream::Tls(_))) {
-            self.flush()?;
-            if let Some(Stream::Tls(tls)) = self.stream.as_mut() {
-                tls.close();
-                // A send error shows again (or the end) in the closing step.
-                let _ = tls.flush();
-            }
-            self.phase = Phase::Closing;
-            self.phase_deadline = now.saturating_add(TLS_CLOSE_WAIT_MS.min(u64::from(self.limits.idle_ms)));
-            return Ok(Progress::default());
+        if !matches!(self.stream, Some(Stream::Tls(_))) {
+            return self.complete(false);
         }
-        self.complete(false)
+        self.flush()?;
+        self.phase = Phase::Closing;
+        self.phase_deadline = now.saturating_add(TLS_CLOSE_WAIT_MS.min(u64::from(self.limits.idle_ms)));
+        let Some(Stream::Tls(tls)) = self.stream.as_mut() else {
+            return Ok(Progress::default());
+        };
+        tls.close();
+        // A send error shows again (or the end) in the closing step.
+        let _ = tls.flush();
+        // Plaintext after the response is dropped; this bounds only the steps.
+        let mut out = [0u8; 1024];
+        match drain(tls, &mut out) {
+            Drained::More => Ok(Progress::default()),
+            Drained::Quiet => self.finish_closing(None),
+            Drained::End(end) => self.finish_closing(Some(end)),
+        }
     }
 
     /// One step while closing: send the rest of close_notify, read and drop what
     /// follows, and judge the end once it comes.
     pub(super) fn closing_step(&mut self, now: u64, buffer: &mut [u8]) -> Result<Progress, Error> {
         if now >= self.deadline() {
-            return self.finish_closing(TlsEnd::Quiet);
+            return self.finish_closing(None);
         }
         if buffer.len() < 2 {
             return Err(Error::Invalid("receive buffer too small"));
         }
         let (scratch, out) = buffer.split_at_mut(buffer.len() / 2);
-        let end = match self.stream.as_mut() {
+        let drained = match self.stream.as_mut() {
             Some(Stream::Tls(tls)) => match tls.flush().and_then(|_| tls.fill(scratch)) {
-                Err(error) => Some(end_of(error)),
-                Ok(()) => loop {
-                    match tls.read(out) {
-                        // Plaintext after the complete response is not part of it.
-                        Ok(Input::Data(_)) => {}
-                        Ok(Input::Wait) if tls.wants_input() || tls.wants_output() => break None,
-                        Ok(Input::Wait) => break Some(TlsEnd::Quiet),
-                        Ok(Input::End) => break Some(TlsEnd::CloseNotify),
-                        Err(error) => break Some(end_of(error)),
-                    }
-                },
+                Err(error) => Drained::End(end_of(error)),
+                Ok(()) => drain(tls, out),
             },
-            _ => Some(TlsEnd::Quiet),
+            _ => Drained::Quiet,
         };
-        match end {
-            Some(end) => self.finish_closing(end),
-            None => Ok(Progress::default()),
+        match drained {
+            Drained::More => Ok(Progress::default()),
+            Drained::Quiet => self.finish_closing(None),
+            Drained::End(end) => self.finish_closing(Some(end)),
         }
     }
 
-    pub(super) fn finish_closing(&mut self, end: TlsEnd) -> Result<Progress, Error> {
-        judge_tls_end(true, end)?;
+    /// The end of the closing wait. `None`: nothing more came (the wait ran out, or
+    /// nothing can arrive): silence after a complete response needs no judgement,
+    /// nothing ended the connection badly. Otherwise [`judge_tls_end`] with the
+    /// response complete.
+    pub(super) fn finish_closing(&mut self, end: Option<TlsEnd>) -> Result<Progress, Error> {
+        if let Some(end) = end {
+            judge_tls_end(true, end)?;
+        }
         self.complete(false)
+    }
+}
+
+/// What reading on after a complete response found.
+enum Drained {
+    /// Nothing yet; more may arrive on the socket.
+    More,
+    /// Nothing, and nothing more can arrive.
+    Quiet,
+    /// The connection ended so.
+    End(TlsEnd),
+}
+
+/// Reads and drops whatever the TLS client holds after the complete response (it
+/// never receives from the socket): bounded by what the client buffered.
+fn drain<S: Socket>(tls: &mut TlsStream<S>, out: &mut [u8]) -> Drained {
+    loop {
+        match tls.read(out) {
+            // Plaintext after the complete response is not part of it.
+            Ok(Input::Data(_)) => {}
+            Ok(Input::Wait) if tls.wants_input() || tls.wants_output() => return Drained::More,
+            Ok(Input::Wait) => return Drained::Quiet,
+            Ok(Input::End) => return Drained::End(TlsEnd::CloseNotify),
+            Err(error) => return Drained::End(end_of(error)),
+        }
     }
 }
 

@@ -533,7 +533,7 @@ impl Transfer {
     pub fn on_timer(&mut self, now: u64) -> Result<Progress, Error> {
         if self.phase == Phase::Closing {
             if now >= self.deadline() {
-                return self.finish_closing(TlsEnd::Quiet);
+                return self.finish_closing(None);
             }
             return Ok(Progress::default());
         }
