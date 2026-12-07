@@ -26,8 +26,12 @@ mkdir -p "$REPORTS" "$LOGS" || exit 1
 
 dir="$BUILD/test/spam-sandbox"
 rm -rf "$dir"
-mkdir -p "$dir/bin" "$dir/src" "$dir/build" || exit 1
-chmod 0755 "$dir" "$dir/bin" "$dir/src" "$dir/build" || exit 1
+mkdir -p "$dir/bin" "$dir/src" "$dir/build" "$dir/open-build" || exit 1
+chmod 0755 "$dir" "$dir/bin" "$dir/src" "$dir/open-build" || exit 1
+# The build area must be the caller's own mode-0700 directory (D-112); open-build is
+# the refused 0755 case, link-build a symbolic link to it.
+chmod 0700 "$dir/build" || exit 1
+ln -s build "$dir/link-build" || exit 1
 for file in slopsh slopbox sandbox-probe; do
     cp "$BIN/$file" "$dir/bin/$file" || exit 1
 done

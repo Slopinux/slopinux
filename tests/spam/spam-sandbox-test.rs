@@ -139,6 +139,19 @@ fn named(c: &mut Checks) {
     procx.inputs = &procs;
     c.check(sandbox_spec::check(&procx).is_ok(), "/procx is neither /proc nor below it");
     c.check(Step::ALL.iter().all(|s| Step::from_code(*s as u8) == Some(*s)), "every step code round-trips");
+    for (step, errno, want) in [
+        (Step::Setgroups, 1, true),
+        (Step::UidMap, 13, true),
+        (Step::GidMap, 1, true),
+        (Step::UidMap, 22, false),
+        (Step::Setgroups, 2, false),
+        (Step::NestedUserNamespaces, 1, false),
+        (Step::Bind, 1, false),
+        (Step::Proc, 13, false),
+    ] {
+        c.check(sandbox::user_namespace_refusal(step, errno) == want,
+            "EPERM/EACCES while writing setgroups/uid_map/gid_map (and only then) means no user namespaces");
+    }
     let mut names: Vec<&str> = Step::ALL.iter().map(|s| s.name()).collect();
     names.sort_unstable();
     names.dedup();
@@ -469,6 +482,77 @@ fn sandbox_processes() -> usize {
     n
 }
 
+/// A positively detected restriction of this host that keeps an ordinary user from
+/// running the sandbox, found independently of the sandbox itself: a system-call filter
+/// refusing unshare (unshare(0), which the kernel always allows, fails with EPERM),
+/// user namespaces switched off by a sysctl, or a /proc partly covered by other mounts
+/// (as a container's runtime does), which forbids mounting a new proc.
+fn restricted_host() -> Option<String> {
+    // SAFETY: unshare(0) changes nothing.
+    if unsafe { ffi::unshare(0) } != 0 && ffi::errno() == ffi::EPERM {
+        return Some(String::from("a system-call filter refuses unshare (unshare(0) failed with EPERM)"));
+    }
+    let sysctl = |path: &str| read_file(path).map(|v| String::from(String::from_utf8_lossy(&v).trim()));
+    if sysctl("/proc/sys/user/max_user_namespaces").as_deref() == Some("0") {
+        return Some(String::from("user namespaces are switched off (user.max_user_namespaces = 0)"));
+    }
+    if sysctl("/proc/sys/kernel/unprivileged_userns_clone").as_deref() == Some("0") {
+        return Some(String::from("unprivileged user namespaces are switched off (kernel.unprivileged_userns_clone = 0)"));
+    }
+    let mountinfo = String::from_utf8_lossy(&read_file("/proc/self/mountinfo").unwrap_or_default()).into_owned();
+    for line in mountinfo.lines() {
+        if let Some(point) = line.split(' ').nth(4) {
+            if point.starts_with("/proc/") && point != "/proc/sys/fs/binfmt_misc" {
+                return Some(format!("/proc is partly covered by other mounts ({}), as in a container", point));
+            }
+        }
+    }
+    None
+}
+
+/// Refusals decided before any namespace exists: they run everywhere.
+fn refusals_without_namespaces(c: &mut Checks, e: &Env) {
+    let refused = |out: i32, build: &str| -> Result<Outcome, Error> {
+        let inputs = [Bind { host: &e.bin, inside: "/bin" }, Bind { host: &e.src, inside: "/src" }];
+        let spec = Spec {
+            program: "/bin/slopsh",
+            args: &["-c", "echo ran > /build/refused-ran"],
+            env: &["PATH=/bin"],
+            inputs: &inputs,
+            build: Bind { host: build, inside: "/build" },
+            output: out,
+            limits: LIMITS,
+        };
+        sandbox::run(&spec)
+    };
+    let dir = cs(&e.dir);
+    // SAFETY: path terminated; directory read-only.
+    let dir_fd = unsafe { ffi::openat(ffi::AT_FDCWD, dir.as_ptr(), ffi::O_DIRECTORY | ffi::O_CLOEXEC) };
+    c.check(refused(dir_fd, &e.build) == Err(Error::Unsafe("the output must be a regular file or a pipe")),
+        "a directory as output is refused");
+    let log = cs(&e.log);
+    // SAFETY: path terminated; mode for O_CREAT. Created first: O_PATH cannot create.
+    let ok_fd = unsafe { ffi::openat(ffi::AT_FDCWD, log.as_ptr(), ffi::O_WRONLY | ffi::O_CREAT | ffi::O_CLOEXEC, 0o600) };
+    // SAFETY: path terminated.
+    let path_fd = unsafe { ffi::openat(ffi::AT_FDCWD, log.as_ptr(), ffi::O_PATH | ffi::O_CLOEXEC) };
+    c.check(refused(path_fd, &e.build) == Err(Error::Unsafe("the output is an O_PATH descriptor")),
+        "an O_PATH output is refused");
+    // SAFETY: path terminated.
+    let read_fd = unsafe { ffi::openat(ffi::AT_FDCWD, log.as_ptr(), ffi::O_CLOEXEC) };
+    c.check(refused(read_fd, &e.build) == Err(Error::Unsafe("the output is not open for writing")),
+        "a read-only output is refused");
+    c.check(refused(ok_fd, &format!("{}/open-build", e.dir))
+        == Err(Error::Unsafe("the build directory must be the caller's own, mode 0700")),
+        "a build directory with mode 0755 is refused");
+    c.check(refused(ok_fd, &format!("{}/link-build", e.dir)) == Err(Error::Unsafe("a host path contains a symbolic link")),
+        "a symbolic link in a host path is refused");
+    c.check(!exists(&format!("{}/refused-ran", e.build)), "no refused run executed the script");
+    for fd in [dir_fd, path_fd, read_fd, ok_fd] {
+        // SAFETY: descriptors opened above.
+        unsafe { ffi::close(fd) };
+    }
+}
+
 fn real(c: &mut Checks, e: &Env) {
     // SAFETY: geteuid has no arguments.
     if unsafe { ffi::geteuid() } == 0 {
@@ -479,21 +563,26 @@ fn real(c: &mut Checks, e: &Env) {
         c.skip("sandbox runs as an ordinary user", "running as root: builds are refused for uid 0");
         return;
     }
+    refusals_without_namespaces(c, e);
+    // Decided before any sandbox runs, by looking at the host itself; a sandbox
+    // failure is a SKIP only when it is the failure this restriction causes.
+    let restriction = restricted_host();
     let first = run(e, "/bin/slopsh", &["-c", "echo built > /build/out.txt && cat /src/input.txt >> /build/out.txt"], 60, false);
-    let reason = match first {
-        Err(Error::UserNamespaces(errno)) => Some(format!("this host does not let an ordinary user create user namespaces, errno {}", errno)),
-        Err(Error::Setup { step: Step::Proc, errno: ffi::EPERM }) => {
-            Some(String::from("this host's /proc is partly covered (a container), so a new proc cannot be mounted"))
-        }
-        Err(Error::Unverifiable(why)) => Some(format!("isolation cannot be verified here: {}", why)),
-        _ => None,
+    let expected_failure = match (&restriction, first) {
+        (Some(_), Err(Error::UserNamespaces(_))) => true,
+        (Some(why), Err(Error::Setup { step: Step::Proc, errno: ffi::EPERM })) => why.contains("/proc"),
+        _ => false,
     };
-    if let Some(reason) = reason {
+    if let (true, Some(why)) = (expected_failure, &restriction) {
+        let reason = format!("{}; the first run ended with {:?}", why, first);
         for label in ["normal script", "writes outside", "reads outside", "network", "privileges",
                       "descriptors", "time limit", "leftover processes"] {
             c.skip(label, &reason);
         }
         return;
+    }
+    if let Some(why) = &restriction {
+        let _ = outln!("spam-sandbox-test: note: {} (but the sandbox ran, so nothing is skipped)", why);
     }
     c.check(first == Ok(Outcome::Exited(0)), "a normal script runs and exits 0");
     if first != Ok(Outcome::Exited(0)) {
