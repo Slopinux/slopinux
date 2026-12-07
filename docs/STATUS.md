@@ -1,6 +1,47 @@
 # Status
 
-Last updated: 2026-12-06. Only verified facts go here (see AGENTS.md §5).
+Last updated: 2026-12-07. Only verified facts go here (see AGENTS.md §5).
+
+**Slopsh prompt configuration (owner request, D-101):** `~/.slopsh.conf` now
+configures the left and right prompt (`{user}`, `{cwd}`, `{mark}`, `{status}`,
+`{duration}`, style tokens), with `prompt_status`, `prompt_duration_min_ms` and
+`prompt_colors`. The built-in default stays `slopsh$ `; `config/slop/slopsh-root.conf`
+is a ready example for `/root/.slopsh.conf`. 2026-12-06: `make slopsh-test` PASS
+169 tests and `make slopsh-test-ubsan` PASS 169 tests (reports
+`build/reports/slopsh-20261206T011840Z-151832.txt` and
+`slopsh-ubsan-20261206T011900Z-155364.txt`); `make analyze` PASS (187 C sources,
+6 Rust crates); `make slopsh-fuzz` PASS (12,288 inputs); `run-test-slopsh` PASS
+49 checks (report `slopsh-console-20261206T012047Z-161841.txt`), `run-test-login`
+PASS 35 checks and `run-test-slopinit` PASS after the change. `build/bin/slopsh` is byte-identical across two clean builds. The full
+`make check` could not run on this host because its `rustc` is 1.100.1 and the
+project pins 1.96.0 (D-065); CI run
+https://github.com/Slopinux/slopinux/actions/runs/47592728603 (2026-12-06)
+PASS both jobs: `make check` in 7 min 42 s and `make run-tests` in 6 min 26 s.
+
+**PR #99 review fixes (2026-12-07, D-101):** merged current `main`
+(`209832c`) and retained both sets of documentation. The prompt decision is now
+D-101; main's resolver D-086 is unchanged. Prompt rendering uses the real
+terminal width, capped at 240, minus 11 editing cells and one unused column.
+The editor no longer increases its logical width to fit a prompt. Long paths
+keep their tail; UTF-8 glyphs and SGR sequences remain whole. Expected privilege
+marks now use the effective UID. The new PTY regression failed four cases before
+the fix, then passed all six combinations of long directory/literal UTF-8 prompts
+and 20/80/240 columns, including cursor positions, insertion, scrolling and executed
+arguments. Tiny 1/11/12-column terminals are covered too.
+`make -j4 check` PASS: 171 normal and 171 UBSan shell tests, 12,288 shell fuzz
+inputs, analysis of 192 C sources/12 Rust crates, 51 ELF audit self-tests, all
+other host suites and two-clean-build reproducibility. Logs:
+`build/pr99-geometry-before.log`, `build/pr99-geometry-after.log`,
+`build/pr99-check.log`. Full `make run-tests BUILD="$PWD/build/pr99-qemu"`
+PASS (exit 0): all 22 QEMU suites under KVM, including 52 shell-console checks,
+normal/UBSan login, both network suites, SPAM and the persistent-root/recovery
+suites, no kernel panic. Kernel: 7.3.7-zen1-1-zen. Full log:
+`build/pr99-qemu.log`. Updated-branch root/ordinary-user CI is tracked on
+[PR #99 checks](https://github.com/Slopinux/slopinux/pull/99/checks); this entry
+records local evidence only.
+The initial sandboxed host/QEMU attempts hit denied socket operations; the
+successful host check ran outside the sandbox, with all outputs under `build/`.
+Root checks run only in CI's isolated container, never as root on the host.
 
 **Stage 8 (SPAM, D-064):** work item #1 (Rust in the build, D-065) is done:
 `make check` PASS 2026-12-05 (with Clippy on 3 crates, `rust-test-run` 8 cases, the
@@ -42,7 +83,7 @@ the outdated handoff was retired after #4. At the owner's request a current
 #81 remains open in *Known issues*; #79, #80 and #82 were fixed on `main` and came in
 when `main` was merged into this branch.
 **Stage 8 #5 (D-097, 2026-12-06):** the `spam` command is implemented on
-`codex/spam-core`, based on still-open PR #98. The owner selected store objects
+`codex/spam-core`, based on PR #98 (now merged). The owner selected store objects
 and atomic generation switching, and initially rejecting unreadable entries.
 Commands: signed local install/update/remove, list/info, owns/files, verify/check,
 mark-explicit/mark-dependency, protect/unprotect, JSON and dry-run. Database and
@@ -97,8 +138,8 @@ D-087) was given the same treatment: it copies the checkout to `/root/slopinux`
 jobs use `/home/slop/slopinux` as before. CI on the merged head is the first run of
 SPAM's host suites as root.
 **Stage 8 #6 (D-089, 2026-12-06):** implemented on `codex/spam-dependencies`,
-[PR #102](https://github.com/Slopinux/slopinux/pull/102), based on #100 (`4855fbf`);
-CI is pending. The owner approved explicit
+[PR #102](https://github.com/Slopinux/slopinux/pull/102), based on #100 (`4855fbf`).
+The PR is now merged into `main`. The owner approved explicit
 `--with FILE.slpkg` candidates and `name@CONSTRAINT` metadata, versioned
 capabilities/conflicts, opt-in optional dependencies, and separate build requirements.
 The bounded resolver prefers installed candidates and backtracks over supplied
@@ -704,6 +745,129 @@ then logs in as root and returns the boot-1 record with `sloplog -u stage6boot` 
 service record with `sloplog -u userdemo`. Both boots power off cleanly with no kernel
 panic. The test-only `stage6-journal-record` writer is audited and in `repro-check`.
 
+**Default development networking (2026-12-06, D-098):** `make run` and
+`make run-slopsh` now boot `run-initramfs.cpio` with slopnet, the selected kernel's
+virtio modules, and a static IPv4 address, gateway and DNS proxy on QEMU user NAT.
+The network is applied before the interactive shell. No host configuration or
+inbound port forwarding is added. The plain shell archive remains available for
+kernel-independent host checks. On native x86_64 with kernel
+`7.3.7-zen1-1-zen`, the live console suite
+`make run-test-slopsh RUN_INTERNET_TEST=1` passed all 55 checks under KVM:
+`www.kernel.org` resolved to `146.75.117.55`, ICMP received 3/3 replies, and TCP
+port 443 connected (no TLS test). Report:
+`build/reports/slopsh-console-20261206T211232Z-170183.txt`.
+The standard console suite passed all 52 checks under TCG (16.58 s), including
+boot network configuration and gateway echo. The fake-QEMU `run-network-test`
+passed for both aliases (it failed before the wiring change), and
+`console-image-test` passed all 4 cases. External DNS was blocked in the tool
+sandbox; the live test above was run outside it.
+
+Validation on this tree outside the tool sandbox: `make run-tests` exited 0,
+all 21 QEMU suites PASS under KVM, including the default network console,
+static/DHCP networking and all UBSan images
+(`build/make-run-tests-network-unrestricted.log`). `make check` was attempted
+and `make -k -j4 check` completed all its prerequisites: every test target PASS,
+including the ELF audits (51 self-test cases), 189 C sources and 6 Rust crates
+in static analysis, and byte-identical reproducibility builds. The aggregate
+check remains FAIL solely because `check-env` requires Rust 1.96.0 and this
+host has Rust 1.99.1; no version check was weakened and no toolchain installed
+(`build/make-check-network-unrestricted.log`). Initial sandboxed runs also
+failed local socket/netlink/group-permission tests; those passed in the
+unrestricted run. Results built with 1.99.1 do not certify the pinned toolchain.
+
+**Rust minimum version (2026-12-06, D-099):** at the owner's request,
+`RUST_VERSION=1.96.0` is now the minimum stable compiler release rather than an
+exact pin. `check-env` compares versions numerically, checks Clippy against the
+selected compiler's release series, and retains the target rlib checks. CI still
+installs 1.96.0 to exercise the lower bound. `make rust-version-test` passes all
+11 cases, including 1.96.0, 1.96.1, 1.99.1, 1.100.0 and rejection of older,
+malformed/prerelease versions and mismatched Clippy; the suite failed before the
+change on 1.96.1. `make -j4 check` PASS with Rust 1.99.1 outside the tool sandbox
+(`build/make-check-rust-minimum.log`): all host suites, dependency audit self-tests,
+189 C sources and 6 Rust crates in static analysis, and byte-identical
+reproducibility builds. This resolves the version-only aggregate failure recorded
+in the development networking entry above. No runtime or QEMU path changed in this
+follow-up, so QEMU suites were not rerun here.
+
+**Networking PR presentation (2026-12-06):** a fresh `make run` recording
+resolved `www.kernel.org`, received 5/5 ICMP echo replies from `146.75.117.55`,
+and powered off cleanly with `slopctl poweroff`. Its real-time presentation
+is a GIF (1440×900, 8 fps), as requested by the owner; it is now presented in a
+PR comment rather than tracked in the proposed source tree. The presentation was visually inspected and its duration/frame count checked.
+No runtime code changed for this recording. Before publication the two unpublished
+decisions were renumbered D-098/D-099 because remote main has allocated D-088/D-089.
+
+**Networking PR integration (2026-12-06):** the presentation branch
+`codex/make-run-internet-demo` incorporates current main `942972b`, preserving
+the new SPAM test targets, handoff and decision records. Rust 1.99's new
+constant-chunk Clippy lint initially rejected the SPAM hex decoder and gzip
+fixture decoder; both use fixed-size array chunks now, with no warning suppression.
+`make clippy` PASS (12 crates). On the combined final code tree,
+`make -j4 check` PASS (`build/pr-make-check-ready.log`), including 2,987 SPAM unit
+checks, 1,113 codec checks, 1,071 package checks, ELF audits, analysis of 190 C
+sources and 12 Rust crates, and reproducibility. `make run-tests` exited 0 with
+all 22 QEMU suites PASS under KVM (`build/pr-run-tests-final.log`), including
+52 default network-console checks and the new SPAM core suite. Both commands ran
+outside the tool sandbox with Rust 1.99.1 and kernel 7.3.7-zen1-1-zen. The GIF
+has 177 frames, 22.13 s duration and 711,714 bytes; it was decoded and visually
+inspected.
+[PR #113](https://github.com/Slopinux/slopinux/pull/113) is open against `main`
+with its GIF presentation moved to a PR comment at the owner's request. The GIF
+was checked in a browser before moving it: it loads at 1440×900. Local validation is complete; CI results
+are separate from the local evidence above. GIF replacement files were staged before the final host check because
+its tracked-tree copy otherwise tries to copy deleted tracked media files.
+
+**PR presentation cleanup (2026-12-06):** removed the raw terminal recording
+at the owner's request, along with its documentation references and PR-description
+link. The animated GIF is retained unchanged. This affects presentation files only;
+checked the diff and remaining references, without rerunning runtime tests.
+
+**PR #113 review fixes (2026-12-06, D-100):** all three findings in
+[the requested review](https://github.com/Slopinux/slopinux/pull/113#pullrequestreview-6213448103)
+are implemented: a content-based host selection stamp invalidates driver staging
+and images when the kernel path/release or selected module directory changes;
+`modules.builtin` permits fully built-in drivers and an empty load order; requested
+`virtio_pci` and `virtio_net` bring in their modular dependencies. Missing drivers
+and dependency cycles still fail. All three original regression cases failed on
+the previous code; the old packager's rejection of built-in virtio_net was also
+reproduced directly. The new `kernel-module-test` passes 7 cases that build and
+extract real run archives, including older-kernel and symlink switches, mixed
+built-ins, modular PCI dependencies, empty load orders and stale-module removal.
+The synthetic modules are never loaded or booted.
+`make -j4 check` PASS (`build/pr113-review-check.log`), including all 7 new cases,
+ELF audits, 190 C sources/12 Rust crates analysed and reproducibility.
+`make run-tests` exited 0: all 22 suites PASS under KVM, including 52 default
+network-console checks and both network suites (`build/pr113-review-qemu.log`),
+with the actual 7.3.7-zen1-1-zen kernel and Rust 1.99.1. That kernel has built-in
+virtio PCI transport and modular virtio_net; alternative configurations are tested
+by the archive fixtures rather than claimed as additional guest boots.
+
+**GIF location (owner request, 2026-12-06):** the GIF is displayed only in
+[this PR comment](https://github.com/Slopinux/slopinux/pull/113#issuecomment-7465874224),
+with the description linking to it. No presentation media remain in the proposed
+source tree or PR file diff. The comment serves the already-pushed copy from
+commit `5edc0bd`; shared history was not rewritten. This final presentation-only
+cleanup was checked with the diff and source references; runtime tests above cover
+the final code, and were not repeated solely for deleting the GIF.
+
+**PR #113 re-review follow-up (2026-12-06, D-100 addendum):** the reviewer
+[approved the three earlier fixes](https://github.com/Slopinux/slopinux/pull/113#pullrequestreview-6213536998)
+at `9451135` and reported stale archives after an in-place module replacement
+within the same kernel release. Selection tracking now fingerprints every chosen
+module source, including transitive dependencies, plus modules.dep and
+modules.builtin. Preserved timestamps no longer hide input changes; identical
+content leaves the stamp and archive unchanged. Fingerprinting uses the existing
+host-only Python hashlib and no data from the stamp enters a runtime image.
+Three new test methods failed four assertions before the fix (direct module,
+transitive module and both metadata updates), then all 10 archive tests passed
+(`build/pr113-incremental-before.log`, `build/pr113-incremental-after.log`).
+`make -j4 check` PASS (`build/pr113-incremental-check.log`), including all 10 cases,
+ELF audits, static analysis of 190 C sources/12 Rust crates and reproducibility.
+`make run-tests` exited 0 with all 22 QEMU suites PASS under KVM
+(`build/pr113-incremental-qemu.log`), kernel 7.3.7-zen1-1-zen, Rust 1.99.1.
+The alternative input updates are tested only on private build fixtures; no host
+kernel module or dependency metadata was modified or loaded.
+
 ## In progress
 
 | Agent / model | Since | Task |
@@ -725,8 +889,8 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | slopinit | SYSTEM-TESTED | PID 1 mounts `/proc` `/sys` `/dev` `/run` `/tmp`, opens `/dev/console` for fds 0–2, sets `PATH`/`HOME`/`USER`/`SHELL`/`TERM`/`PWD`, blocks signals and reads them through `signalfd`, reaps children and orphans, with the word `slop.rescue` on the kernel command line runs a root Slopsh on the console before any unit or account file is read and ends whatever it left running when it exits (D-077), names the `FILE:LINE` of a damaged account database when a unit's user or group cannot be resolved (D-077), loads units through sloplibc's shared parser from available/ and enabled/ symlinks (D-049), orders `after`/`requires`, starts `simple`/`oneshot`/`notify` units, restarts per policy with backoff, enforces `start_timeout` (oneshot default 30 s, 0 disables) and `ready_timeout` (notify default 30 s, 1–3600 s; a missed deadline is final, D-052, D-061), abandons a start wait when SIGTERM/SIGINT is pending (D-061), drains every service while waiting, stops process groups with SIGTERM then SIGKILL after `stop_timeout`, forwards stdout/stderr to sloplogd through a bounded non-blocking buffer, serves `/run/slop/control.sock` (`slopctl list/status/start/stop/restart/enable/disable/poweroff/reboot/reload/--now`), hands `console = interactive` units the console's tty as stdin/stdout/stderr and controlling terminal (D-025), resolves per-unit `user`/`group` names through `getpwnam`/`getgrnam` at load, sets the child's `HOME`/`USER`/`LOGNAME`/`SHELL` from the passwd entry and drops identity with `initgroups`/`setgroups`, `setgid`, `setuid` before `exec` (Stage 6 #4, D-050), stops a running dependent when its required unit fails after boot (D-052), and powers off/reboots on command or SIGTERM/SIGINT | socket activation, targets, cgroups | ok 2026-12-05 (ELF audit) | `slopinit-test` 137 host checks (console/user/group parsing, resolution, missing accounts, duplicate keys, invalid names, `type = notify`, `ready_timeout`, definition equality, the reload plan, the required-unit depth limit and its dependent cascade, `slop_write_all` under short writes); `logfwd-test` 4 checks; QEMU `run-test-slopinit` (poweroff), `-reboot`, `-sigterm`, `-sigint`, `-nolog` and `run-test-slopsh` PASS 2026-12-05, including start times out, busy-output drain, restart cancellation, Slopbox smoke, `sloplog -f`, notify readiness/timeout, cross-session rejection, reload, required-unit failure, `enable --now`, the 0600 readiness socket, and service identity/environment checks; `run-test-slopinit-ubsan` PASS 2026-12-05 (144 selftest checks); the Stage 6 #9 ext4 image runs logger, getty and a per-user service PASS 2026-12-05; reports in `build/reports/` | root-only control/journal sockets; no cgroups | Stage 7 |
 | sloplog | SYSTEM-TESTED | `sloplogd`: checksummed append-only journal in `/var/log/slop/` with `fsync`, truncated-tail recovery, rotation (`max_file_size` 1 MiB, `keep_files` 4), sequence continuation, up to four root-only ingest clients and the query socket (0600), `/dev/log` datagram socket root:root 0666 with `SO_PASSCRED`/`SCM_CREDENTIALS`, sanitized idents, 4 KiB datagram limit, per-uid token bucket (100/s, burst 200) whose 64-slot table reclaims or evicts slots instead of refusing a new uid (D-078), spoof/oversize/rate/credential counters, root-owned config through the shared parser (D-053); `sloplog`: `-u`, `-i`, `-n`, `-f`, cursor queries; `login` failure records use the fixed service name `login` (D-048) | kernel log capture, structured priorities, independent review | ok 2026-12-05 (ELF audit) | host `sloplog-test` 56 checks in the regular and UBSan builds, plus the rate-limiter unit test `ratelimit-test` in both builds (more than 64 uids, slot reclaim and LRU eviction, steady-sender refill; #69, D-078) (filters, tail, follow, malformed records, a second ingest writer not displacing PID 1, restart, truncated tail, rotation, `/dev/log` credentials/ident/spoofing/oversize/rate, write-failure accounting, config diagnostics, no daemon) plus `journal-test` (record format, CRC32C, recovery, rotation, injected `ENOSPC`/`EIO`); QEMU journal checks in `run-test-slopinit`; the Stage 6 #9 suite returns a boot-1 record after reboot | query responses block the daemon while being written; no kernel log capture | Stage 7 (kernel log capture, priorities) |
 | slopbox | INTEGRATION-TESTED | multi-call `slopbox` dispatcher; `ls mkdir rmdir rm cp mv ln readlink stat touch chmod chown echo cat head tail wc printf uname env date id whoami find grep sort ps kill df mount umount dmesg insmod sleep` (`insmod` and `sleep` added in Stage 9, D-071/D-072); command symlinks in the image; libc `getcwd`/`rename`/`link`/`chown`/`getuid`/`getgid`/`uname`/`utimensat`/`strrchr`/`strerror`/`statfs`/`fstatfs`/`klogctl`; passwd/group-backed `id`/`whoami` (Stage 6 #5b) | recursive `cp`, symbolic `chmod`, regex `grep`, `kill` process groups, `mount` fstab/listing, richer `ps` options | ok 2026-12-05 (ELF audit) | host `slopbox-test` 208 checks in the regular and UBSan builds (2026-12-05) plus `slopbox-guard-test` (18 path cases) plus `slopbox-ps-race-test` (deterministic ps exit race, 7 checks), including the PR #16 regressions, the issue #26 regression (empty and all-hidden `ls` directories succeed silently; `ls -a` shows the hidden entry; a missing path still reports its real error) and success/error paths for every new command; QEMU slopinit selftest runs `find`, `grep`, `sort -n`, `ps`, `kill -0`, `df`, a real tmpfs `mount`/`umount` pair and `dmesg`, plus the earlier command smoke checks; the login suite resolves `uid=1000(alice)` and `whoami` -> `alice` | `grep` is fixed-string; a pattern with BRE metacharacters needs `-F`; `sort -n` compares a decimal numeric prefix (no exponent); `ps` prints the kernel `comm`; `df` uses the path as the filesystem name; `dmesg` needs CAP_SYSLOG; `mount`/`umount` host tests cover usage only (QEMU mounts tmpfs) | Stage 7 for the remaining subsets |
-| Slopsh | SYSTEM-TESTED (implemented subset) | shared script/prompt parser, quoting and parameters, local/exported variables, command lists, PATH lookup, foreground execution, kernel shebang, language version marker, concurrent text pipes, ordered file and fd redirections, `&&`/`\|\|`, `$(...)` command substitution, pathname expansion (`*` `?` `[...]`, classes), commands spanning lines with a `> ` continuation prompt (Stage 5 #4, D-027), `if`/`while`/`until`/`for`/`case`, `!`, subshells, `{ ...; }`, functions with `return` and `local`, `break`/`continue`, `cd`, here-documents (Stage 5 #5, D-028), `true`, `false`, `test` and `[` (Stage 5 #12, D-029), background lists and `$!`, `wait`, `trap` (EXIT and signals), job control with `jobs`, `fg`, `bg`, Ctrl-C and Ctrl-Z (Stage 5 #6, D-030), `"$@"`/`$*` (Stage 5 #7, D-031); prefix assignments (`x=1 cmd`), `readonly`, `exec` and `command` with `-p`/`-v`/`-V` (Stage 5 #13 PR 1, D-034), `set --` and the variable listing, `shift`, `eval`, `.` and `times` (PR 2, D-035), the `set` options `-abCefhmnuvx`, `-o` names with `ignoreeof`, `nolog`, `pipefail`, `set -o`/`+o` listings, `$-`, `>|` and the same options at invocation (PR 3, D-036), the `${...}` operators `:-` `-` `:=` `=` `:?` `?` `:+` `+` `%` `%%` `#` `##` and `${#x}`, tilde expansion with `~NAME` from `/etc/passwd` (PR 4, D-037), arithmetic `$((...))` on signed 64-bit integers with overflow errors (PR 5, D-038), `read` (`-r`, `-d`), `umask` (octal, symbolic, `-S`), `getopts` and `OPTIND` (PR 6, D-039), and `logout [STATUS]` as an extension synonym for `exit` (Stage 6 #5b, D-048); POSIX table and deviations in SLOPSH.md | rest of Phase 2 and Phase 5 (Stage 5), Phases 3, 4 and 6 (Stage 11); see [SLOPSH.md](SLOPSH.md) and [ROADMAP.md](ROADMAP.md#stage-5--slopsh) | ok 2026-12-05 (ELF audit, reproducibility) | 160 host tests (with the regression tests for the findings of three rounds of 2026-12-04 reviews of #31–#36; third round: `command exec` keeping prefix assignments temporary, a backslash-newline inside a tilde-prefix, Ctrl-C in `read` after a backslash on a byte-at-a-time terminal; second round: comment-only `.` files, a loop condition's status when it unwinds (also `while return 3`), `set -x` lines written with one write (a stress test of 200 traced pipeline stages), tilde expansion across a backslash-newline, `$(($x))` with the lowest 64-bit value, `read` escapes of newline and NUL; first round: `exec` redirections all or nothing, `$?` at the start of a `.` file, `set -e` on a compound command's own redirection, a 100-level budget for nested `${...}`/`$((...))` that ended a stack overflow, tilde only after the first `=`, the lowest 64-bit value in arithmetic variables, `read`'s terminator, `getopts` resets) including `read` (splitting, escapes, continuation, end of file, byte-by-byte input, Ctrl-C at the prompt), `umask` (octal, symbolic, `-S`, a new file's mode), `getopts` (grouped options, arguments, silent mode, `OPTIND` reset) with their errors, and the criterion-10 script `posix.sl`, which the QEMU self-test also runs through its `#!` line in all five slopinit images; arithmetic (every operator and base, variables, assignment operators, short-circuiting, nested expansions, 26 error cases including overflow, division by zero, shifts and nesting, `set -u`, in loops, here-documents, `case` and operator words; also run once on a UBSan-trap build of Slopsh with no trap); also every `${...}` operator with and without `:` (only the needed word expanded, words with blanks, quotes, newlines and `}`), assignments and errors through them (readonly, positional, interactive recovery), lengths and pattern removal (bytes, quoted and expanded pattern parts), `set -u` with operators, operator syntax errors, operators in here-documents and `case`, tilde expansion (assignments, quoting, `HOME` unset, `~NAME`); also every `set` option (the `-e` exemptions, `-u` errors in each kind of word, `-x` trace format and `PS4`, `-C` with `>|` and devices, `-a`, `pipefail`, `-v` and `-n` scripts), the option listings read back, `$-`, invocation options and their errors, a shebang option, and on a pseudo-terminal `set +m`/`-m`, `set -b`, `ignoreeof`, `-n`, `-u` and `-e`; also `set` operands and the listing read back, `shift`, `eval` (joining, `break` and `exit` through it, syntax errors ending a script), `.` (PATH search, `return`, nesting, syntax errors with file positions, unreadable and missing files), `times` format, `eval`/`.` nesting under a 1 MiB stack and interactive recovery from their syntax errors, prefix assignments for programs, functions, regular and special builtins and with no command name, readonly variables (listing read back, every refusal, assignment errors ending a script, interactive recovery), `exec` with and without a command (126/127, kept descriptors, failed exec restoring descriptors and the signal mask on a pseudo-terminal), `command` and its `-v`/`-V`/`-p` errors, and malformed pipe/redirection input, injected close/restore failures, and success and error paths for globbing, substitution, `&&`/`\|\|`, multiline input, every compound command, functions, `local`, `cd`, here-documents and every `test`/`[` operator and usage error, background lists, `wait`, `jobs`, traps (EXIT, ignore, reset, listing, errors, `trap '' CHLD`, a CHLD action with a command, a job ending during a CHLD action), the 1,024-job limit and, on a pseudo-terminal, Ctrl-C, Ctrl-Z, `fg`, `bg`, job specs and terminal modes, plus nesting limits and deep recursion through nested bodies under a 1 MiB stack; all five slopinit QEMU suites run Slopsh and Slopbox together, including a two-line glob/substitution/`&&` command and a multi-line function with `local`, `cd`, `for`, `case`, a subshell and a here-document, and `test` device, directory and root permission checks; `run-test-slopsh` types into an interactive prompt on the QEMU console, including a two-line command, Ctrl-C at the prompt and on `cat`, an INT trap, `cat &`, `jobs`, `fg` and Ctrl-Z | 256 words and redirections per simple command; user fds 0–9; no backquotes (full list in SLOPSH.md, "Deviations from POSIX"); `set -o vi` waits for the line editor, `-h` and `nolog` have no effect, `PS4` is not expanded, and `set -u` errors in a program's own redirections fail only that command (D-036); `export` of an unset readonly name is an error (D-034); `.` takes one operand (D-035); physical `cd` only; no `kill` builtin or job listing in subshells (D-030); no field splitting (by design, D-027) or structured pipes; `test` takes at most four arguments (no `-a`/`-o`) and checks `-r`/`-w`/`-x` with the real IDs (D-029) | Stage 7 (bugs and known issues, D-032) |
-| Slopsh editor (Stage 5 #8/#9) | SYSTEM-TESTED | inline and multiline editing, searchable session history and private bounded snapshots, `PATH` and file completion, `TERM=dumb` fallback (D-040); lexical highlighting, explicit history-suggestion acceptance and `$HOME/.slopsh.conf` (D-042); UTF-8 letters shown and edited whole, NUL keystrokes ignored, only the visible suggestion accepted, unusable config reported (D-044) | — | ok 2026-12-04 (ELF audit, reproducibility) | PTY editor cases in both host suites; new cases cover colours, suggestions and config, including script output/status parity; D-044 regression tests (NUL keystroke, visible suggestion on a 30-column terminal, UTF-8 editing and escapes, untrusted config diagnostics) failed before the fix; serial history recall, multiline and job-control checks in QEMU | only narrow Latin/Greek/Cyrillic/currency UTF-8 is shown as text (others `\xNN`); the prompt-width guard has no test while prompts are fixed; literal-word completion and lexical colouring; see [editing reference](SLOPSH.md#interactive-editing-and-history) | Stage 5 #11 |
+| Slopsh | SYSTEM-TESTED (implemented subset) | shared script/prompt parser, quoting and parameters, local/exported variables, command lists, PATH lookup, foreground execution, kernel shebang, language version marker, concurrent text pipes, ordered file and fd redirections, `&&`/`\|\|`, `$(...)` command substitution, pathname expansion (`*` `?` `[...]`, classes), commands spanning lines with a `> ` continuation prompt (Stage 5 #4, D-027), `if`/`while`/`until`/`for`/`case`, `!`, subshells, `{ ...; }`, functions with `return` and `local`, `break`/`continue`, `cd`, here-documents (Stage 5 #5, D-028), `true`, `false`, `test` and `[` (Stage 5 #12, D-029), background lists and `$!`, `wait`, `trap` (EXIT and signals), job control with `jobs`, `fg`, `bg`, Ctrl-C and Ctrl-Z (Stage 5 #6, D-030), `"$@"`/`$*` (Stage 5 #7, D-031); prefix assignments (`x=1 cmd`), `readonly`, `exec` and `command` with `-p`/`-v`/`-V` (Stage 5 #13 PR 1, D-034), `set --` and the variable listing, `shift`, `eval`, `.` and `times` (PR 2, D-035), the `set` options `-abCefhmnuvx`, `-o` names with `ignoreeof`, `nolog`, `pipefail`, `set -o`/`+o` listings, `$-`, `>|` and the same options at invocation (PR 3, D-036), the `${...}` operators `:-` `-` `:=` `=` `:?` `?` `:+` `+` `%` `%%` `#` `##` and `${#x}`, tilde expansion with `~NAME` from `/etc/passwd` (PR 4, D-037), arithmetic `$((...))` on signed 64-bit integers with overflow errors (PR 5, D-038), `read` (`-r`, `-d`), `umask` (octal, symbolic, `-S`), `getopts` and `OPTIND` (PR 6, D-039), and `logout [STATUS]` as an extension synonym for `exit` (Stage 6 #5b, D-048); the interactive prompt from `~/.slopsh.conf` (D-101): left and right templates, `{user}` `{cwd}` `{mark}` `{status}` `{duration}`, status/duration hiding and colours; POSIX table and deviations in SLOPSH.md | rest of Phase 2 and Phase 5 (Stage 5), Phases 3, 4 and 6 (Stage 11); see [SLOPSH.md](SLOPSH.md) and [ROADMAP.md](ROADMAP.md#stage-5--slopsh) | ok 2026-12-07 (ELF audit, reproducibility) | 171 host tests (with the regression tests for the findings of three rounds of 2026-12-04 reviews of #31–#36; third round: `command exec` keeping prefix assignments temporary, a backslash-newline inside a tilde-prefix, Ctrl-C in `read` after a backslash on a byte-at-a-time terminal; second round: comment-only `.` files, a loop condition's status when it unwinds (also `while return 3`), `set -x` lines written with one write (a stress test of 200 traced pipeline stages), tilde expansion across a backslash-newline, `$(($x))` with the lowest 64-bit value, `read` escapes of newline and NUL; first round: `exec` redirections all or nothing, `$?` at the start of a `.` file, `set -e` on a compound command's own redirection, a 100-level budget for nested `${...}`/`$((...))` that ended a stack overflow, tilde only after the first `=`, the lowest 64-bit value in arithmetic variables, `read`'s terminator, `getopts` resets) including `read` (splitting, escapes, continuation, end of file, byte-by-byte input, Ctrl-C at the prompt), `umask` (octal, symbolic, `-S`, a new file's mode), `getopts` (grouped options, arguments, silent mode, `OPTIND` reset) with their errors, the prompt-configuration PTY cases (the shipped root example, left/right status and duration, hiding zero, the 1 s threshold, `NO_COLOR`, invalid settings, a narrow terminal, a long UTF-8 directory and quoted `#`), and the criterion-10 script `posix.sl`, which the QEMU self-test also runs through its `#!` line in all five slopinit images; arithmetic (every operator and base, variables, assignment operators, short-circuiting, nested expansions, 26 error cases including overflow, division by zero, shifts and nesting, `set -u`, in loops, here-documents, `case` and operator words; also run once on a UBSan-trap build of Slopsh with no trap); also every `${...}` operator with and without `:` (only the needed word expanded, words with blanks, quotes, newlines and `}`), assignments and errors through them (readonly, positional, interactive recovery), lengths and pattern removal (bytes, quoted and expanded pattern parts), `set -u` with operators, operator syntax errors, operators in here-documents and `case`, tilde expansion (assignments, quoting, `HOME` unset, `~NAME`); also every `set` option (the `-e` exemptions, `-u` errors in each kind of word, `-x` trace format and `PS4`, `-C` with `>|` and devices, `-a`, `pipefail`, `-v` and `-n` scripts), the option listings read back, `$-`, invocation options and their errors, a shebang option, and on a pseudo-terminal `set +m`/`-m`, `set -b`, `ignoreeof`, `-n`, `-u` and `-e`; also `set` operands and the listing read back, `shift`, `eval` (joining, `break` and `exit` through it, syntax errors ending a script), `.` (PATH search, `return`, nesting, syntax errors with file positions, unreadable and missing files), `times` format, `eval`/`.` nesting under a 1 MiB stack and interactive recovery from their syntax errors, prefix assignments for programs, functions, regular and special builtins and with no command name, readonly variables (listing read back, every refusal, assignment errors ending a script, interactive recovery), `exec` with and without a command (126/127, kept descriptors, failed exec restoring descriptors and the signal mask on a pseudo-terminal), `command` and its `-v`/`-V`/`-p` errors, and malformed pipe/redirection input, injected close/restore failures, and success and error paths for globbing, substitution, `&&`/`\|\|`, multiline input, every compound command, functions, `local`, `cd`, here-documents and every `test`/`[` operator and usage error, background lists, `wait`, `jobs`, traps (EXIT, ignore, reset, listing, errors, `trap '' CHLD`, a CHLD action with a command, a job ending during a CHLD action), the 1,024-job limit and, on a pseudo-terminal, Ctrl-C, Ctrl-Z, `fg`, `bg`, job specs and terminal modes, plus nesting limits and deep recursion through nested bodies under a 1 MiB stack; all five slopinit QEMU suites run Slopsh and Slopbox together, including a two-line glob/substitution/`&&` command and a multi-line function with `local`, `cd`, `for`, `case`, a subshell and a here-document, and `test` device, directory and root permission checks; `run-test-slopsh` types into an interactive prompt on the QEMU console, including a two-line command, Ctrl-C at the prompt and on `cat`, an INT trap, `cat &`, `jobs`, `fg` and Ctrl-Z | 256 words and redirections per simple command; user fds 0–9; no backquotes (full list in SLOPSH.md, "Deviations from POSIX"); `set -o vi` waits for the line editor, `-h` and `nolog` have no effect, `PS4` is not expanded, and `set -u` errors in a program's own redirections fail only that command (D-036); `export` of an unset readonly name is an error (D-034); `.` takes one operand (D-035); physical `cd` only; no `kill` builtin or job listing in subshells (D-030); no field splitting (by design, D-027) or structured pipes; `test` takes at most four arguments (no `-a`/`-o`) and checks `-r`/`-w`/`-x` with the real IDs (D-029) | Stage 7 (bugs and known issues, D-032) |
+| Slopsh editor (Stage 5 #8/#9, prompt D-101) | SYSTEM-TESTED | inline and multiline editing, searchable session history and private bounded snapshots, `PATH` and file completion, `TERM=dumb` fallback (D-040); lexical highlighting, explicit history-suggestion acceptance and `$HOME/.slopsh.conf` (D-042); UTF-8 letters shown and edited whole, NUL keystrokes ignored, only the visible suggestion accepted, unusable config reported (D-044); the same config now sets the left/right prompt, status and duration rules and colours (D-101), with SGR sequences and UTF-8 names measured in cells | — | ok 2026-12-07 (`make slopsh-test` 171 tests and its UBSan build; ELF audit; `build/bin/slopsh` byte-identical across two clean builds) | PTY editor cases in both host suites; new cases cover the shipped root example, left/right status and duration, `nonzero`/`always`/`never`, the 1 s threshold, `NO_COLOR`, invalid and untrusted config, a narrow terminal, a long UTF-8 directory and a quoted `#`; serial history recall, multiline and job-control checks in QEMU (`run-test-slopsh` PASS 49 checks) | only narrow Latin/Greek/Cyrillic/currency UTF-8 is shown as text (others `\xNN`); prompt values are limited to the real width and 200/120 cells and 2,048/1,024 bytes; the right prompt is hidden on a narrow terminal; no `PS1`/`PS2` or startup scripts (D-101); literal-word completion and lexical colouring; see [editing reference](SLOPSH.md#interactive-editing-and-history) | Stage 5 #11 |
 | Slopsh UBSan and lexer/parser suite (Stage 5 #10) | UNIT-TESTED | `slopsh-ubsan`, `slopsh-test-ubsan`, `slopsh-fuzz` (D-041) | — | ok 2026-12-04 (ELF audits) | 149 host tests including instrumented fault injection; 12,288 generated syntax-only inputs (12,122 distinct, seed `0x5a10`) in 5.08 s, plus line/word limits and NUL checks; scratch checks confirmed the runner rejects SIGILL, SIGSEGV and expiry of the per-input timeout | — | keep both test targets in `make check` |
 | SPAM (`spam`) | SYSTEM-TESTED (local subset; #7 and #8 by targeted local suites, full CI pending) | library/CLI (D-064, D-067, D-096, D-097, D-089, D-090, D-093), signed packages, gzip, local dependency transactions, atomic generations, reasons/protection, deps/rdeps/graph, autoremove, ownership and verification, several versions per name with aliases, use/current/versions, pin/unpin, user and system scopes, named profiles (`profile list/create/remove`, `--profile`), `~/.local/bin` links, system profile on the login `PATH` | work items #9–#14 | ok 2026-12-06 (#6: audits, Clippy, clean-build reproducibility; #7: build and Clippy of the SPAM crates locally) | #8 with the PR #110 review fixes (test VM): unit 3,197 and core 4,456 commands as `slop` and as root (no SKIPs); fifteen fuzz families × 12,000 PASS; core QEMU 171 checks PASS. Earlier, #8 local on the tree merged with #106 `4cf2e8e` (contains `main`): unit 3,166 (as `slop` and as root); fifteen fuzz families × 12,000 PASS; core 3,506 commands as `slop`, 3,084 as root with two explicit SKIPs; core QEMU 112 checks PASS (system scope as root, uid 1000 through the login `PATH`). #7 local: unit 3,040; core 2,485 commands; core QEMU 60 checks PASS. #6: codec 1,113; extraction 1,071; all 20 QEMU suites PASS | bounded in-memory parsing/search; no repositories; old objects/generations, removed profiles and interrupted profile creations retained (cleanup #12); profile listing fails above 32,768 directory entries | #9 part 2: repository integration |
 | slopcrypto | UNIT-TESTED | SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, `getrandom`, constant-time comparison (Stage 6 #5a), public streaming SHA-256 (D-096); SHA-512 and Ed25519 key derivation, signing and strict verification (Stage 8 #2, D-066: cofactorless, rejects S >= L, non-canonical encodings and small-order keys and R); `slopcrypto-test` and its UBSan-trap build pass the ELF audit | TLS primitives (Stage 8 #13) | ok 2026-12-05 (ELF audits) | `slopcrypto-test` vectors: FIPS 180-4 SHA-256 (empty, abc, two-block, one-million-a), RFC 4231 HMAC cases 1-4/6 with the official case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 (c=1 and c=80000, dkLen=64), hashlib-computed PBKDF2 c=1/2/4096 and empty-salt, 40-byte and embedded-NUL outputs, error paths, getrandom and constant-time compare; FIPS 180-4 SHA-512 examples and padding boundaries; RFC 8032 §7.1 Ed25519 vectors (TEST 1, 2, 3, 1024, SHA(abc)), 64 OpenSSL cross-check vectors and the rejection cases of D-066; streaming SHA-512 in 1-, 63-, 127-, 129- and 1000-byte chunks; the curve constants against their definitions; signing into an overlapping buffer; the abort on an over-long reduction input; a disassembly check that the field select is branch-free and the scalar multiplication branches only on its loop; normal and UBSan-trap builds (0.16 s / 0.28 s); `make analyze` clean; report in `build/reports/slopcrypto-*.txt` | not independently reviewed; PBKDF2 reuses the HMAC key state (D-060: 600,000 iterations 0.23 s on the host) and `slop_wipe` clears key material; Ed25519 timing independence is by construction (no secret-dependent branch or index) and branch-checked in the disassembly, not measured | Stage 8: SPAM signature use (#4, #9) |
@@ -1296,6 +1460,11 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   the terminal reaches the shell instead (it abandons the rest of the line once the
   command ends). Two host tests rely on short sleeps (0.2–0.3 s) to let a command take
   the terminal or `wait` block; the suite passed in all 9 runs after they were added (2026-12-04).
+- Slopsh's prompt is configured only in `~/.slopsh.conf` and only when the editor
+  starts (D-101); `PS1`/`PS2`, executable startup files and dynamic prompt commands
+  are not supported. The left prompt is limited to 200 cells, the right prompt to 120,
+  and the right prompt is hidden on a terminal too narrow for both. A blank line keeps
+  the previous status and duration; only a command that runs replaces them.
 - Slopbox `cat` reads with `fread` into a large buffer, so on a terminal it prints
   nothing until end of input (Ctrl-D); found while testing job control (2026-12-04).
 - Slopbox `wc` ignores its options (`wc -l` prints lines, words and bytes), and
@@ -1422,16 +1591,18 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Next tasks (in priority order)
 
-1. Stage 8 — SPAM (D-064): item #8 is implemented (D-093) on `stage8-8-profiles`,
-   based on PR #106 (merged up to `4cf2e8e`, which contains `main`); record its CI
-   result. It now contains PR #106's alias tree amendment (D-090, 2026-12-06;
-   three points for the owner to confirm). The PR #110 review fixes and the relayed answers to D-093 I–N and
-   (a)–(h) are implemented on the same branch; the owner should confirm the
-   relayed answers (D-093 records their provenance). Next on this chain: #9 part 2,
+1. Stage 8 — SPAM (D-064): item #6 is implemented and tested (D-089); #98, #100 and
+   #102 are merged into `main`. Item #7 is PR #106 (`stage8-7-versions`, based on
+   `main`); its alias tree amendment (D-090, 2026-12-06) had three points that the
+   owner confirmed as implemented. Item #8 is implemented (D-093) on
+   `stage8-8-profiles` (PR #110, based on #106, merged up to `2ca3c15`, which
+   contains `main`), including the PR #110 review fixes and the relayed answers to
+   D-093 I–N and (a)–(h); the owner should confirm the relayed answers (D-093
+   records their provenance); record its CI result. Next on this chain: #9 part 2,
    repository integration, once the metadata library PR (D-091) lands. Start with
-   [SPAM-HANDOFF.md](SPAM-HANDOFF.md); SPAM.md/D-090/D-093 describe the contracts.
-   #98/#100 remain open, #100 CI green on `4855fbf`; merge #98 first, retarget
-   #100 before deleting its base branch. #6 is PR #102, based on #100; #7 is PR #106. #10 uses the merged resolver/TCP API
+   [SPAM-HANDOFF.md](SPAM-HANDOFF.md); SPAM.md/D-089, D-090 and D-093 describe the
+   contracts (D-090 supersedes D-089's v1/v2 readability). #10
+   uses the merged resolver/TCP API
    with its own I/O limits. Agree #14's compiler scope before starting.
    #81 remains a non-blocking follow-up (#79, #80 and #82 were fixed on `main`).
 2. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It
@@ -1460,5 +1631,4 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 6. Stage 9 follow-ups: native x86_64 `make check` and all nineteen QEMU suites
    passed again on 2026-12-06 on the SPAM branch before `main` was merged into it
    (evidence above); the merged tree is verified by CI. Port `scripts/dev-container/`
-   to `main` so the emulated setup is reproducible; consider a network card for
-   `make run`.
+   to `main` so the emulated setup is reproducible; `make run` now has networking (D-098).

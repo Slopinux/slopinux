@@ -336,8 +336,8 @@ would contain a failing alias tree (`install`, `use`, `pin`, `remove`,
 `conflict`, exit 1, a message naming `aliases/NAME@VERSION/PATH` and the packages
 involved, and no change on disk. This refuses, for example, an application whose
 two dependencies need different versions of a third package with the same paths,
-and a package whose symlink resolves to nothing inside its own closure; both are
-open points for the owner (D-090 amendment). Alias trees are built and synced
+and a package whose symlink resolves to nothing inside its own closure; the owner
+confirmed both (D-090 amendment). Alias trees are built and synced
 inside the new generation (checkpoint `alias-tree-written` once per exact alias,
 then `aliases-written`) before the single `current` rename. `check` and the audit
 before every mutation first recompute the expected alias trees and their link
