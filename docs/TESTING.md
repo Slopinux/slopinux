@@ -727,9 +727,10 @@ never end up in a runtime image, and the ELF audit enforces that.
     each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`; F at most 11 s,
     `run-test-slopnet`), and A's 20 s for both disk boots, 11 s a boot by F's 56 %
     share → 60. Holds.
-  - 180 s `run-test-spam-sandbox` (Stage 8 #11 part 1, D-112): after the second
-    PR #121 review the suite has 173 checks and took 37-39 s under TCG on the Mac
-    (2026-12-07, three passing runs), 4 x 39 = 156 → 180 (the 154-check version took
+  - 180 s `run-test-spam-sandbox` (Stage 8 #11 part 1, D-112): with the owner's
+    answers the suite has 205 checks and took 40-41 s under TCG on the Mac
+    (2026-12-07), 4 x 41 = 164 → 180, unchanged (the 173-check version took 37-39 s,
+    4 x 39 = 156 → 180; the 154-check version took
     29-30 s, the first 91-check one 12-14 s, and 4 s under KVM in CI). No x86_64 TCG
     measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
@@ -983,8 +984,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   normally 0 skips; with `user.max_user_namespaces=0` 8 SKIPs naming that sysctl; as
   root the uid-0 refusal and 1 SKIP. Refusals that need no namespace run everywhere,
   also in CI's container: a directory, `O_PATH` or read-only output, a 0755 build
-  area, a symbolic link in a host path; and the mapping of setgroups/uid_map/gid_map
-  EPERM/EACCES to `UserNamespaces` (and of nothing else) is checked as a table.
+  area, a symbolic link in a host path, the base `/bin` rule on the suite's own `bin/`
+  (refused at "." for an ordinary user, who owns it; accepted as root, whose copy of
+  regular files and local links it is); and the mapping of setgroups/uid_map/gid_map
+  EPERM/EACCES to `UserNamespaces` (and of nothing else) is checked as a table. The
+  generated specifications also name a base `/bin` index (sometimes out of range);
+  3,848 of 12,000 are accepted.
   Pure-code tables (second review round): the mountinfo parser of the overlap check
   (`sandbox_mounts`: the proc(5) example line with `\040`, optional fields, twelve
   malformed lines refused, a path over 4,096 bytes, over 64 fields, one malformed line
@@ -1092,17 +1097,42 @@ never end up in a runtime image, and the ELF audit enforces that.
   the lineage check stays for trees mountinfo cannot see, such as btrfs subvolumes
   reached through ".."), and EAGAIN treated as fatal while writes still wait for
   `POLLOUT` (a pipe that polls writable takes a 4,096-byte write).
+- Owner's answers (2026-12-07, D-112): the suite grew to 205 checks; every run now
+  names the image's real `/bin` as the base `/bin`. Fixed build ID: against the
+  library before it (`f24dce5` plus only the two constants) 8 checks fail and now pass:
+  real, effective and saved uid and gid are 7000 (`sandbox-probe: ids 1000 1000 1000 /
+  1000 1000 1000` before); `Uid:`/`Gid:` in `/proc/self/status` and `/proc/1/status`
+  show only 7000; `setuid`/`setgid` to the caller's 1000 fail with EINVAL (before:
+  succeeded); a file the script creates is 7000:7000 inside (`1000:1000` before) and
+  1000:1000 on the host; the caller's own input file shows as 7000; the pinned
+  residual that `uid_map`/`gid_map` read `7000 1000 1`. Root's and another user's
+  files show as 65534 (held before too). Base `/bin` rule: against the library before
+  it (`32b249f` plus only the new field, error variant and an accept-everything
+  `check_base_bin`) 14 checks fail (`got Ok(Exited(0)), want Err(BaseBin { ... })`)
+  and now pass: an entry the user owns, a group-writable and an other-writable entry,
+  a hard link to the user's file, a symbolic link with an absolute target, one leading
+  out with "..", a dangling one, a subdirectory, a FIFO, a root-owned sticky `/bin`
+  writable by everyone, a `/bin` the user owns, the first offending entry in byte
+  order named, a command replaced by a user's file between runs (and accepted again
+  once restored), and no refused run started the script. A group-writable `/bin` is
+  refused by the host-path rule already (checked). The cost is printed: 0.16 ms per
+  check on the image's `/bin` (15 entries) and 0.46-0.52 ms on a `/bin` shaped like
+  the real image's (43 entries), under TCG. Mutants: the caller's IDs mapped instead
+  of 7000 (the 8 build-ID checks), the `/bin` check removed (all 14), any symbolic
+  link target accepted (the three link checks and "no refused run"): all caught.
 - Not testable as an ordinary user in QEMU, so covered otherwise: a security module
   refusing the ID-map writes (no AppArmor/SELinux in the images; the mapping is a
   table check in the host suite); the caller dying in the short window between the
   clone and `PR_SET_PDEATHSIG` (the lifeline pipe; not reproducible on demand); a
   system-call filter (the CI container, recorded in STATUS.md). Set-ID files cannot
   show an effect inside even without `nosuid` and `no_new_privs`, because only the
-  caller's own IDs are mapped; those two are checked directly (mount flags, the
+  build ID is mapped; those two are checked directly (mount flags, the
   `no_new_privs` flag). Not tested at all (no such filesystem in the images): the
   overlap check on btrfs subvolumes, FUSE or network filesystems and the refusal of
   overlayfs (D-112 residuals); a caller's SIGCHLD handler reaping the init (sloplibc's
-  `sigaction` installs no handlers; `conclude`'s ECHILD case is a table check).
+  `sigaction` installs no handlers; `conclude`'s ECHILD case is a table check); the
+  child's re-check that the base `/bin` it opened is the one the caller checked (a
+  rename at the right moment cannot be produced on demand).
 - The new sloplibc calls (`unshare`, `slop_clone`, `pivot_root`, `chroot`,
   `sethostname`, `prctl`, `capget`, `capset`, `getrlimit`, `setrlimit`,
   `close_range`, `O_PATH`) are covered by `tests/sloplibc/libc-test-sandbox.c` in all

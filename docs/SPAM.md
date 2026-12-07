@@ -661,7 +661,13 @@ from the caller's own file-size limit, ENOSPC, EPIPE when a pipe's reader is gon
 ends the run at once with `Error::Output(errno)`, the script killed with the whole
 sandbox and the output incomplete. The environment is exactly the
 specification's list; every signal starts at its default action with an empty mask.
-The script runs as the caller's own uid/gid (the only IDs mapped), with no
+The script runs as the fixed build ID, uid and gid 7000 (`sandbox::BUILD_UID`,
+`BUILD_GID`; owner's answer, D-112), the same on every machine: the only IDs mapped,
+each to the caller's real uid or gid. Inside, files the script creates and the
+caller's own files show as 7000, root's and other users' as 65534 (the overflow ID),
+supplementary groups as 65534; on the host the script's files belong to the caller.
+`/proc/self/uid_map` and `gid_map` still show which real IDs 7000 stands for (by
+design). The script has no
 capabilities, an empty bounding set, `no_new_privs`, locked securebits and no way to
 create a nested user namespace; inside, set-ID files have no effect (outside, see
 "The build area" below).
@@ -700,8 +706,25 @@ set-group-ID files of the caller, symbolic links to anywhere, FIFOs, Unix socket
 links between its own files, huge or sparse files, deep trees and arbitrary names; it
 cannot create device nodes or files owned by anyone else. Mode 0700 keeps other users
 out; the later `spam build` parts must collect outputs without following links,
-executing anything or trusting modes. Whether `run` itself strips set-ID bits and
-special files is an open owner question (D-112).
+executing anything or trusting modes. Owner's answer (D-112): `spam build` always
+uses a fresh private area and copies out only the declared outputs; `run` sweeps
+nothing.
+
+**The base system's `/bin` (`Spec::base_bin`, error `BaseBin { entry, problem }`).**
+The caller names which input is the base system's `/bin`. It is bound read-only as it
+is, but the run is refused unless the directory and every entry in it are owned by
+root and not writable by group or others (owner's answer, D-112). Checked by `run`
+before anything is created, with the caller's real IDs, through the opened directory,
+without following symbolic links: a regular file must be root's without group/other
+write (set-ID bits are allowed; a hard link counts as its inode); a symbolic link must
+be root's and point to the bare name of another entry of the same directory (no "/",
+".", ".."; dangling and absolute links are refused); a subdirectory, device, FIFO or
+socket is refused. At most 4,096 entries, UTF-8 names. The error names the first
+offending entry in byte order ("." for the directory itself). The sandbox then binds
+only the directory with the checked device and inode (step `base-bin`, ESTALE
+otherwise). Cost: about 0.5 ms per run for a `/bin` like the real image's (43
+entries) under TCG emulation. `sandbox::check_base_bin(path)` runs the same rule on its
+own.
 
 **Setup order** (`sandbox.rs` parent side, `sandbox_child.rs` child side; each step has
 the stable name shown, used in `Error::Setup { step, errno }`):
@@ -717,13 +740,15 @@ the script's process before its exec), `close-descriptors`, `no-new-privs`,
 `bounding-set`, `ambient`, `securebits`, `capabilities`, `dumpable`, `fork`, `stdio`,
 `exec`, `wait`, and (added by the PR #121 review) `signals` (every signal to its
 default, empty mask), `init-stdio` (the init's own 0-2 become `/dev/null`), `relay`
-(the script's output pipe) and `overlap`. A `Setup` error is only ever sent before
+(the script's output pipe), `overlap` and, for the owner's base `/bin` rule,
+`base-bin` (the opened `/bin` is the checked one). A `Setup` error is only ever sent before
 the script is started (the init's last one is the relay pipe's `O_NONBLOCK`, set
 before the fork; the script's own process reports `stdio`, `close-descriptors`,
 `resource-limits` and `exec` before its exec). Before the clone the parent also refuses: an invalid
 specification (`Invalid`), any uid/gid 0 (`Root`, owner decision 3), differing
 real/effective/saved IDs, a non-dumpable caller, a `/proc` that is not procfs or an
-ignored SIGCHLD (`Unverifiable`), an unsafe output or host path (`Unsafe`). A refused
+ignored SIGCHLD (`Unverifiable`), an unsafe output or host path (`Unsafe`), a base
+`/bin` that breaks the owner's rule (`BaseBin`). A refused
 user namespace is `UserNamespaces(errno)` (owner decision 2), also when a security
 module lets the namespace be created but refuses its ID maps (EPERM/EACCES on
 `setgroups`, `uid-map` or `gid-map`). `Lost(n)` means the sandbox ended without
@@ -762,14 +787,20 @@ check included) are outside the model; the overlap check is untested on btrfs
 subvolumes and cannot see the same tree reached through two separate FUSE or network
 mounts (different devices); overlayfs is refused.
 
-**Next parts of #11:** recipes and `package.toml` build sections, source download and
-checksums before the sandbox starts, the `.tar`/`.tar.gz` unpacker and the exact-match
-patch applier (owner decisions 4–5), the fixed build environment and timestamps,
-`spam build`/`spam package` with `--sign-key` (decision 6), the build cache, signed
-recipes in repositories (decision 7), targets (decision 8), and the owner's answers to
-D-112's open questions (IDs inside, default limits, what `/bin` covers, build area,
-environment, `/tmp`, accepted outputs, who keeps the build area safe, the host-path
-rule, a seccomp filter).
+**Still for the build command (later parts of #11; decided by the owner, D-112):**
+recipes and `package.toml` build sections; source download and checksums before the
+sandbox starts; the `.tar`/`.tar.gz` unpacker and the original exact-match unified-diff
+applier (owner decisions 4–5); `spam build`/`spam package` with `--sign-key FILE`
+(decision 6); the build cache; signed recipes in repositories (decision 7); targets,
+only x86_64 tested (decision 8); `spam build` as root refused (decision 3) and no
+`--no-sandbox` (decision 2). From the owner's answers of 2026-12-07: the default limit
+is 1 hour wall clock with a flag to change it, and no other default limits; the
+environment is exactly `PATH`, `HOME` and `TMPDIR` inside the build area,
+`SOURCE_DATE_EPOCH`, `LANG=C` and `TZ=UTC`, with no user variables passed through;
+the base system's `/bin` is passed as `Spec::base_bin`; every build uses a fresh
+private build area and copies out only the declared outputs (the sandbox sweeps
+nothing); a minimal seccomp filter comes in a later part. Fixed timestamps make two
+builds of a recipe byte-identical.
 
 ### Development workflow
 

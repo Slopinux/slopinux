@@ -559,7 +559,8 @@ network drivers are requested (D-100).
   programs are on every login `PATH`. SPAM changes only symlinks it created in
   `~/.local/bin`, and refuses an install whose program name is taken there.
 - **Build scripts (D-112):** run only through `spam::sandbox::run`, never as root
-  (uid/gid 0 is refused before anything is created), as the caller's own IDs in new
+  (uid/gid 0 is refused before anything is created), as the fixed build ID 7000 (uid
+  and gid, mapped to the caller's own; the same on every machine) in new
   user, PID, mount, network, UTS and IPC namespaces, inside a fresh read-only tmpfs
   root after `pivot_root` with the host's mount tree detached: only the declared
   inputs (read-only), one writable build area, a minimal `/dev` and a private
@@ -571,7 +572,9 @@ network drivers are requested (D-100).
   The caller's descriptors never reach the script (its stdout/stderr are a pipe the
   sandbox copies into the caller's regular file or pipe, and a write error there
   stops the build with `Output(errno)`; stdin is the sandbox's `/dev/null`); the
-  specification's resource limits bind the script, not the copying init; every host path must follow SPAM's state-path ownership rule and the
+  specification's resource limits bind the script, not the copying init; the base
+  system's `/bin` is refused unless it and every entry are root's and not writable by
+  group or others; every host path must follow SPAM's state-path ownership rule and the
   build area must be the caller's mode-0700 directory, whose contents are untrusted
   after a run (D-112).
 - **Network:** no listening services by default. Any listener needs a security review entry
