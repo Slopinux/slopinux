@@ -39,6 +39,16 @@ int malloc_test_probe(int argc, char **argv)
 }
 #else
 
+/*
+ * Deliberate misuse, exempt from two -fanalyzer checks for this file only: every probe
+ * writes over heap headers past the end of its own block (a heap overflow is what it
+ * models), and the probes stop without freeing their blocks, because a heap they have
+ * corrupted must not be used again.
+ */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wanalyzer-out-of-bounds"
+#pragma GCC diagnostic ignored "-Wanalyzer-malloc-leak"
+
 #define MAGIC   0x534c4f42UL
 #define HDR     32UL
 #define H_MAGIC 0
@@ -518,4 +528,5 @@ int malloc_test_probe(int argc, char **argv)
         return code;
     return probe_small(mode);
 }
+#pragma GCC diagnostic pop
 #endif
