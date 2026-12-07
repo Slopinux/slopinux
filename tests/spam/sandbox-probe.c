@@ -501,6 +501,88 @@ static int output_kind(void)
                     S_ISFIFO(st.st_mode) && !leaked);
 }
 
+/* Writes `size` bytes ('x', newline every 64) to stdout. */
+static int stdout_bytes(long size)
+{
+    static char block[4096];
+    long done = 0;
+    int i;
+
+    for (i = 0; i < (int)sizeof block; i++)
+        block[i] = (i % 64 == 63) ? '\n' : 'x';
+    while (done < size) {
+        long want = size - done < (long)sizeof block ? size - done : (long)sizeof block;
+        ssize_t n = write(1, block, (size_t)want);
+
+        if (n <= 0)
+            return report("stdout write", 0);
+        done += n;
+    }
+    return 0;
+}
+
+/* `count` times, 50 ms apart: a child forks a grandchild that exits at once, then
+ * exits itself, so the grandchild is left to the namespace's init to reap. The exit
+ * status is how many forks failed. */
+static int orphans(long count)
+{
+    struct timespec pause = {0, 50000000};
+    long failed = 0;
+    long i;
+
+    for (i = 0; i < count; i++) {
+        pid_t child = fork();
+
+        if (child == 0) {
+            pid_t grandchild = fork();
+
+            if (grandchild == 0)
+                _exit(0);
+            _exit(grandchild > 0 ? 0 : 1);
+        }
+        if (child < 0) {
+            failed++;
+        } else {
+            int status = 0;
+
+            if (waitpid(child, &status, 0) != child || !WIFEXITED(status) ||
+                WEXITSTATUS(status) != 0)
+                failed++;
+        }
+        (void)nanosleep(&pause, NULL);
+    }
+    printf("sandbox-probe: %ld of %ld orphan forks failed\n", failed, count);
+    return failed > 255 ? 255 : (int)failed;
+}
+
+/* The sandbox's init is not dumpable: its descriptors cannot be listed or opened. */
+static int init_descriptors(void)
+{
+    char path[32];
+    DIR *dir = opendir("/proc/1/fd");
+    int n;
+
+    if (dir != NULL) {
+        (void)closedir(dir);
+        return property("/proc/1/fd cannot be listed", 0);
+    }
+    if (errno != EACCES)
+        return report("/proc/1/fd", 0);
+    for (n = 0; n < 32; n++) {
+        int fd;
+
+        (void)snprintf(path, sizeof path, "/proc/1/fd/%d", n);
+        fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            (void)close(fd);
+            return property("no descriptor of the init can be opened", 0);
+        }
+        if (errno != EACCES && errno != ENOENT)
+            return report(path, 0);
+    }
+    return property("the init's descriptors cannot be listed or opened", 1);
+}
+
 int main(int argc, char **argv)
 {
     const char *cmd = argc > 1 ? argv[1] : "";
@@ -608,6 +690,12 @@ int main(int argc, char **argv)
     }
     if (strcmp(cmd, "outkind") == 0)
         return output_kind();
+    if (strcmp(cmd, "stdout") == 0 && argc == 3)
+        return stdout_bytes(number(argv[2]));
+    if (strcmp(cmd, "orphans") == 0 && argc == 3)
+        return orphans(number(argv[2]));
+    if (strcmp(cmd, "procfd") == 0)
+        return init_descriptors();
     if (strcmp(cmd, "spin") == 0) {
         /* Ignores every signal it can and never ends. */
         int s;

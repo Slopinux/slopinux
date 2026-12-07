@@ -241,6 +241,8 @@ struct Plan<'a> {
     ignore_sigchld: bool,
     /// Kill the caller with this signal this many milliseconds after it starts.
     kill_caller: Option<(i64, i32)>,
+    /// The caller's own RLIMIT_FSIZE.
+    caller_file_size: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -259,7 +261,19 @@ enum Output {
     ReadOnly,
     /// A pipe; a separate process copies it into the log.
     Pipe,
+    /// A pipe whose reader starts this many milliseconds late; non-blocking or not on
+    /// the caller's side.
+    SlowPipe { delay_ms: i64, nonblock: bool },
+    /// A pipe whose read end is already closed.
+    DeadPipe,
+    /// A log file on a 64 KiB tmpfs.
+    SmallFs,
+    /// The log file opened with Linux's special access mode 3.
+    Mode3,
 }
+
+/// Set by `run_as` when a caller about to be killed was seen running the probe.
+static SEEN_BEFORE_KILL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 const ENV: [&str; 3] = ["PATH=/bin", "HOME=/build", "SPAM_TEST=1"];
 const LIMITS: Limits = Limits {
@@ -297,6 +311,7 @@ fn plan<'a>(program: &'a str, args: &[&'a str]) -> Plan<'a> {
         odd_signals: false,
         ignore_sigchld: false,
         kill_caller: None,
+        caller_file_size: None,
     }
 }
 
@@ -384,6 +399,11 @@ fn run_as(uid: Option<u32>, p: &Plan) -> String {
         if p.ignore_sigchld {
             sig(ffi::SIGCHLD, ffi::SIG_IGN);
         }
+        if let Some(size) = p.caller_file_size {
+            let l = ffi::Rlimit { rlim_cur: size, rlim_max: size };
+            // SAFETY: lowers this child's own limit.
+            unsafe { ffi::setrlimit(ffi::RLIMIT_FSIZE, &l) };
+        }
         let text = format!("{:?}", run_here(p, console));
         // SAFETY: the text is readable for its length.
         unsafe { ffi::write(pipe[1], text.as_ptr().cast(), text.len()) };
@@ -394,11 +414,12 @@ fn run_as(uid: Option<u32>, p: &Plan) -> String {
     unsafe { ffi::close(pipe[1]) };
     if let Some((ms, signal)) = p.kill_caller {
         let t = ffi::Timespec { tv_sec: ms / 1000, tv_nsec: (ms % 1000) * 1_000_000 };
-        // SAFETY: t is a valid timespec; the signal goes to our own child only.
-        unsafe {
-            ffi::nanosleep(&t, core::ptr::null_mut());
-            ffi::kill(pid, signal);
-        }
+        // SAFETY: t is a valid timespec.
+        unsafe { ffi::nanosleep(&t, core::ptr::null_mut()) };
+        // Positive control: the sandbox's script is seen running before the kill.
+        SEEN_BEFORE_KILL.store(probe_running(p.args.first().copied().unwrap_or("")), core::sync::atomic::Ordering::Relaxed);
+        // SAFETY: the signal goes to our own child only.
+        unsafe { ffi::kill(pid, signal) };
     }
     let mut text = Vec::new();
     let mut buf = [0u8; 256];
@@ -433,7 +454,22 @@ fn run_here(p: &Plan, console: i32) -> Result<Outcome, Error> {
         Output::Dir => open_path(c"/home/guest", O_RDONLY | ffi::O_DIRECTORY),
         Output::PathFd => open_path(c"/home/guest/output.log", ffi::O_PATH),
         Output::ReadOnly => open_path(c"/home/guest/output.log", O_RDONLY),
-        Output::Pipe => {
+        Output::DeadPipe => {
+            let mut fds = [-1i32; 2];
+            // SAFETY: room for two descriptors; the read end is closed at once.
+            unsafe {
+                ffi::pipe2(fds.as_mut_ptr(), ffi::O_CLOEXEC);
+                ffi::close(fds[0]);
+            }
+            fds[1]
+        }
+        Output::SmallFs => open_path(c"/home/guest/small/output.log", ffi::O_WRONLY | ffi::O_CREAT | O_TRUNC),
+        Output::Mode3 => open_path(c"/home/guest/output.log", 3),
+        Output::Pipe | Output::SlowPipe { .. } => {
+            let (delay_ms, nonblock) = match p.output {
+                Output::SlowPipe { delay_ms, nonblock } => (delay_ms, nonblock),
+                _ => (0, false),
+            };
             let mut fds = [-1i32; 2];
             // SAFETY: room for two descriptors.
             unsafe { ffi::pipe2(fds.as_mut_ptr(), ffi::O_CLOEXEC) };
@@ -443,6 +479,8 @@ fn run_here(p: &Plan, console: i32) -> Result<Outcome, Error> {
                 // SAFETY: the drainer copies the pipe into the log, then ends.
                 unsafe {
                     ffi::close(fds[1]);
+                    let t = ffi::Timespec { tv_sec: delay_ms / 1000, tv_nsec: (delay_ms % 1000) * 1_000_000 };
+                    ffi::nanosleep(&t, core::ptr::null_mut());
                     let log = open_path(c"/home/guest/output.log", ffi::O_WRONLY | ffi::O_CREAT | O_TRUNC);
                     let mut buf = [0u8; 512];
                     loop {
@@ -457,6 +495,10 @@ fn run_here(p: &Plan, console: i32) -> Result<Outcome, Error> {
             }
             // SAFETY: the read end belongs to the drainer now.
             unsafe { ffi::close(fds[0]) };
+            if nonblock {
+                // SAFETY: the caller's own write end (one open file description).
+                unsafe { ffi::fcntl(fds[1], ffi::F_SETFL, ffi::O_NONBLOCK) };
+            }
             fds[1]
         }
     };
@@ -640,6 +682,11 @@ fn prepare() -> Result<(), String> {
     mkdir("/srv/galias", 0o755, 0)?;
     mkdir("/srv/pub", 0o755, 0)?;
     mkdir("/srv/pub/build", 0o700, USER)?;
+    mkdir("/home/guest/small", 0o700, USER)?;
+    mkdir("/home/guest/build/sub", 0o700, USER)?;
+    mkdir("/home/guest/alias2", 0o700, USER)?;
+    mkdir("/home/guest/mine/bsub", 0o700, USER)?;
+    mkdir("/home/guest/balias", 0o700, USER)?;
     // A character device (like /dev/null) inside an input: unusable there (nodev).
     let dev = cs("/deps/nulldev");
     // SAFETY: root in QEMU creates a device node in the test tree.
@@ -743,6 +790,20 @@ fn log_text() -> String {
     String::from_utf8_lossy(&read_file(LOG).unwrap_or_default()).into_owned()
 }
 
+/// Whether a process runs `/bin/sandbox-probe ARG` (seen from outside the sandbox).
+fn probe_running(arg: &str) -> bool {
+    let mut wanted = Vec::from(&b"/bin/sandbox-probe\0"[..]);
+    wanted.extend_from_slice(arg.as_bytes());
+    for pid in 2..32768 {
+        if let Some(cmd) = read_file(&format!("/proc/{}/cmdline", pid)) {
+            if cmd.starts_with(&wanted) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Waits up to five seconds for every sandbox process to be gone.
 fn settles(victim: i32) -> bool {
     for _ in 0..50 {
@@ -754,6 +815,70 @@ fn settles(victim: i32) -> bool {
         unsafe { ffi::nanosleep(&t, core::ptr::null_mut()) };
     }
     false
+}
+
+/// The second review of PR #121 (head 76865f2), each finding as a check.
+fn second_review_checks(c: &mut Checks, victim: i32) -> Result<(), String> {
+    let output_error = |e: i32| format!("{:?}", Err::<Outcome, Error>(Error::Output(e)));
+    let big = "/bin/sandbox-probe stdout 200000; echo TAIL-MARKER";
+    let full_log = |text: &str| text.len() == 200_000 + 12 && text.ends_with("xxx\nTAIL-MARKER\n");
+    // 1. The specification's limits bind the script only: a file-size limit does not
+    // cut the log, which the init writes.
+    let mut limited = sh(big);
+    limited.limits.file_size = Some(100_000);
+    expect(c, &limited, &exited(0), "a script under a file-size limit writes 200,000 bytes to stdout");
+    c.check(full_log(&log_text()), "the whole log arrives (the build's file-size limit does not cut it)");
+    // ... and a write failure is never silent: the build stops with Output(errno).
+    let mut caller_limit = sh(big);
+    caller_limit.caller_file_size = Some(100_000);
+    expect(c, &caller_limit, &output_error(27), "the caller's own file-size limit stops the build (EFBIG)");
+    c.check(settles(victim), "... and nothing of the sandbox is left");
+    mount_data("tmpfs", "/home/guest/small", "tmpfs", 0, "size=64k,mode=0700,uid=1000,gid=1000")?;
+    let mut full = sh(big);
+    full.output = Output::SmallFs;
+    expect(c, &full, &output_error(28), "a full filesystem for the log stops the build (ENOSPC)");
+    umount("/home/guest/small");
+    let mut dead = sh(big);
+    dead.output = Output::DeadPipe;
+    expect(c, &dead, &output_error(32), "a pipe whose reader has gone stops the build (EPIPE)");
+    c.check(settles(victim), "... and nothing of the sandbox is left");
+    // 3. A non-blocking output whose reader is late loses nothing.
+    let mut late = sh(big);
+    late.output = Output::SlowPipe { delay_ms: 3000, nonblock: true };
+    expect(c, &late, &exited(0), "a non-blocking pipe read 3 s late");
+    c.check(full_log(&log_text()), "... receives every byte");
+    // Suspicion (a): while the output is stalled the init keeps reaping orphans.
+    let mut stalled = sh("/bin/sandbox-probe stdout 200000 & /bin/sandbox-probe orphans 40; r=$?; wait; exit $r");
+    stalled.output = Output::SlowPipe { delay_ms: 3000, nonblock: false };
+    stalled.limits.processes = Some(20);
+    expect(c, &stalled, &exited(0), "orphans are reaped while the output is stalled (40 under a limit of 20)");
+    // 8. Access mode 3 is not "open for writing".
+    write_file(LOG, b"", 0o600, USER)?;
+    let mut mode3 = sh("echo ran > /build/x");
+    mode3.output = Output::Mode3;
+    expect(c, &mode3, &unsafe_error("the output is not open for writing"), "an output opened with access mode 3 is refused");
+    // 6. The open-files limit binds the script alone; 4 leaves it one more descriptor.
+    let mut four = probe(&["fdlimit"]);
+    four.limits.open_files = Some(4);
+    expect(c, &four, &exited(1), "an open-files limit of 4 works (one more descriptor after 0-2)");
+    // 7. The init's descriptors (among them the caller's output) are out of reach.
+    expect(c, &probe(&["procfd"]), &exited(0), "the init's descriptors cannot be listed or opened");
+    // 2. Nesting reached through a bind of a subdirectory, both ways.
+    mount("/home/guest/build/sub", "/home/guest/alias2", "", ffi::MS_BIND)?;
+    let mut sub_input = sh("echo changed > /build/sub/f");
+    sub_input.inputs.push(Bind { host: "/home/guest/alias2", inside: "/alias2" });
+    expect(c, &sub_input, &setup_error(Step::Overlap, ffi::EEXIST),
+        "an input that is a bind of a subdirectory of the build area is refused");
+    umount("/home/guest/alias2");
+    mount("/home/guest/mine/bsub", "/home/guest/balias", "", ffi::MS_BIND)?;
+    let mut sub_build = sh("echo planted > /build/f");
+    sub_build.build = Bind { host: "/home/guest/balias", inside: "/build" };
+    expect(c, &sub_build, &setup_error(Step::Overlap, ffi::EEXIST),
+        "a build area that is a bind of a subdirectory of an input is refused");
+    umount("/home/guest/balias");
+    c.check(!exists("/home/guest/mine/bsub/f") && !exists("/home/guest/build/sub/f"),
+        "neither run changed anything");
+    Ok(())
 }
 
 /// The PR #121 review's findings, each as a check that failed before its fix.
@@ -870,8 +995,10 @@ fn review_checks(c: &mut Checks, victim: i32) -> Result<(), String> {
     expect(c, &tty, &exited(0), "a caller with a controlling terminal: the script has none (setsid)");
     for (signal, label) in [(9, "SIGKILL"), (15, "SIGTERM"), (2, "SIGINT")] {
         let mut spin = probe(&["spin"]);
-        spin.kill_caller = Some((1500, signal));
+        spin.kill_caller = Some((2500, signal));
         let _ = run_as(Some(USER), &spin);
+        c.check(SEEN_BEFORE_KILL.load(core::sync::atomic::Ordering::Relaxed),
+            "positive control: the sandbox's script was running when its caller was killed");
         c.check(settles(victim), "no sandbox process survives its caller's death");
         let _ = outln!("spam-sandbox-selftest: caller ended by {}", label);
     }
@@ -1059,6 +1186,7 @@ fn checks(c: &mut Checks) -> Result<(), String> {
 
     clean_build()?;
     review_checks(c, victim)?;
+    second_review_checks(c, victim)?;
 
     // Refusals and injected setup failures: the script (which would create a marker)
     // never runs.
