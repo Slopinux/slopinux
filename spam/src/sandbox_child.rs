@@ -38,6 +38,7 @@ const ECHILD: i32 = 10;
 const EIO: i32 = 5;
 const EFBIG: i32 = 27;
 const EOPNOTSUPP: i32 = 95;
+const ESTALE: i32 = 116;
 const POLLOUT: i16 = 4;
 const AT_FDCWD: i32 = ffi::AT_FDCWD;
 const S_IFCHR: u32 = 0o020000;
@@ -71,6 +72,9 @@ pub(crate) struct Prepared {
     env: Vec<*const c_char>,
     output: i32,
     limits: [(i32, Option<u64>); 5],
+    /// The input that is the base system's /bin and the device and inode
+    /// `sandbox::check_base_bin` checked.
+    base_bin: Option<(usize, (u64, u64))>,
 }
 
 fn c(s: &str) -> Result<CString, Error> {
@@ -78,7 +82,7 @@ fn c(s: &str) -> Result<CString, Error> {
 }
 
 impl Prepared {
-    pub(crate) fn new(spec: &Spec, id: Identity) -> Result<Self, Error> {
+    pub(crate) fn new(spec: &Spec, id: Identity, base_bin: Option<(usize, (u64, u64))>) -> Result<Self, Error> {
         let mut binds = Vec::new();
         let all = spec.inputs.iter().map(|b| (b, false)).chain([(&spec.build, true)]);
         for (bind, writable) in all {
@@ -130,6 +134,7 @@ impl Prepared {
             _env: env_strings,
             env,
             output: spec.output,
+            base_bin,
             limits: [
                 (ffi::RLIMIT_CPU, l.cpu_seconds),
                 (ffi::RLIMIT_FSIZE, l.file_size),
@@ -478,6 +483,14 @@ pub(crate) fn main(p: &Prepared, report_fd: i32, life: i32) -> ! {
             if locked(fd, step, sources[i]) & ffi::MS_RDONLY != 0 {
                 fail_with(fd, step, ffi::EROFS);
             }
+        }
+    }
+    // The base system's /bin opened here must be the directory the caller checked
+    // (a caller-owned ancestor could have been renamed in between).
+    if let Some((i, (dev, ino))) = p.base_bin {
+        let st = fstat(fd, Step::BaseBin, sources[i]);
+        if st.st_dev != dev || st.st_ino != ino {
+            fail_with(fd, Step::BaseBin, ESTALE);
         }
     }
     // The build area must not be an input, lie inside one or contain one, by any

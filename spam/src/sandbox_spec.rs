@@ -49,6 +49,11 @@ pub struct Spec<'a> {
     /// from, and its flags are not changed. Stdin is always /dev/null.
     pub output: i32,
     pub limits: Limits,
+    /// Which input (index into `inputs`) is the base system's `/bin`, if any. It is
+    /// bound read-only as it is, but the run is refused unless it and every entry in it
+    /// are owned by root and not writable by group or others (`Error::BaseBin`; owner's
+    /// answer, D-112; `sandbox::check_base_bin` has the exact rule).
+    pub base_bin: Option<usize>,
 }
 
 pub const MAX_INPUTS: usize = 64;
@@ -215,6 +220,9 @@ pub fn check(spec: &Spec) -> Result<(), &'static str> {
     }
     if spec.output < 0 {
         return Err("invalid output descriptor");
+    }
+    if spec.base_bin.is_some_and(|i| i >= spec.inputs.len()) {
+        return Err("the base /bin is not one of the inputs");
     }
     Ok(())
 }

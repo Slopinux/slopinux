@@ -14,7 +14,7 @@ use alloc::{ffi::CString, string::String, vec::Vec};
 use sloplibc::ffi;
 
 /// Why a run did not produce an outcome.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The specification was refused (see `sandbox_spec::check`).
     Invalid(&'static str),
@@ -28,6 +28,10 @@ pub enum Error {
     /// a component another user owns or could change, or a build directory that is
     /// not the caller's own mode-0700 directory.
     Unsafe(&'static str),
+    /// The input given as the base system's `/bin` (`Spec::base_bin`) is refused
+    /// (owner's answer, D-112): its first offending entry in byte order ("." for the
+    /// directory itself) and why. Checked before anything is created.
+    BaseBin { entry: String, problem: &'static str },
     /// This user cannot create a user namespace (errno): the kernel refuses it, or a
     /// system-call filter does (a container's seccomp profile gives EPERM). The build
     /// cannot run (owner decision 2).
@@ -116,6 +120,8 @@ steps! {
     InitStdio = 39 "init-stdio",
     Relay = 40 "relay",
     Overlap = 41 "overlap",
+    // Added for the owner's answer on the base /bin (D-112).
+    BaseBin = 42 "base-bin",
     Wait = 37 "wait",
 }
 
@@ -140,6 +146,9 @@ impl core::fmt::Display for Error {
                 "the build's output could not be written (errno {}); the build was stopped",
                 e
             ),
+            Self::BaseBin { entry, problem } => {
+                write!(f, "the base system's /bin is refused: {}: {}", entry, problem)
+            }
             Self::Lost(status) => write!(
                 f,
                 "the sandbox ended without reporting the script's end ({}); the script may have run",
@@ -300,6 +309,87 @@ fn check_host_path(path: &str, uid: u32, build: bool) -> Result<(), Error> {
     Ok(())
 }
 
+/// Most entries the base system's /bin may have (the real image has 43).
+pub const MAX_BASE_BIN_ENTRIES: usize = 4096;
+
+/// The owner's rule for the base system's /bin (D-112): the build is refused unless
+/// the directory and every entry in it are owned by root and not writable by group or
+/// others. Run in the caller with its real IDs (inside the user namespace root's files
+/// cannot be told from anyone else's). Entries are examined without following
+/// symbolic links, in byte order, through the opened directory:
+/// - a regular file: owned by root, mode without group/other write (set-ID bits are
+///   allowed; inside, every mount is `nosuid`); a hard link is judged by its inode,
+///   so a link to a user's file fails as that file would;
+/// - a symbolic link: owned by root (its own mode bits mean nothing); its target must
+///   be the name of another entry of the same directory (no "/", no "." or ".."), so
+///   it never leads out of the checked directory; a dangling link is refused;
+/// - anything else (a subdirectory, device, FIFO or socket) is refused: the base /bin
+///   is flat, and nothing is recursed into.
+///
+/// At most `MAX_BASE_BIN_ENTRIES` entries; names are at most 255 bytes (the kernel's
+/// limit) and must be UTF-8. Returns the directory's device and inode: the sandbox
+/// binds only a directory with exactly these (checked again after it opens it, step
+/// `base-bin`). Because the directory is root's and not writable by others, only
+/// root can change its entries between this check and the bind.
+pub fn check_base_bin(path: &str) -> Result<(u64, u64), Error> {
+    let refuse = |entry: &str, problem| Error::BaseBin { entry: String::from(entry), problem };
+    let io = |e: crate::fs::Error| match e {
+        crate::fs::Error::Io(errno) => Error::Setup { step: Step::OpenInput, errno },
+        _ => Error::BaseBin {
+            entry: String::from("."),
+            problem: "cannot be listed (an entry name that is not UTF-8, or too many entries)",
+        },
+    };
+    let root = crate::fs::Fd(
+        // SAFETY: a fixed terminated path; read-only directory flags.
+        crate::fs::cvt(unsafe {
+            ffi::openat(ffi::AT_FDCWD, c"/".as_ptr(), ffi::O_DIRECTORY | ffi::O_CLOEXEC | ffi::O_NOFOLLOW)
+        })
+        .map_err(io)?,
+    );
+    let mut dir = root;
+    for component in path.split('/').filter(|c| !c.is_empty()) {
+        dir = dir.dir(component).map_err(io)?;
+    }
+    let st = dir.stat().map_err(io)?;
+    if st.st_uid != 0 {
+        return Err(refuse(".", "the directory is not owned by root"));
+    }
+    if st.st_mode & 0o022 != 0 {
+        return Err(refuse(".", "the directory is writable by group or others"));
+    }
+    let names = dir.children().map_err(io)?;
+    if names.len() > MAX_BASE_BIN_ENTRIES {
+        return Err(refuse(".", "more than 4,096 entries"));
+    }
+    for name in &names {
+        let e = crate::fs::lstat(&dir, name).map_err(io)?;
+        if e.st_uid != 0 {
+            return Err(refuse(name, "not owned by root"));
+        }
+        match e.st_mode & ffi::S_IFMT {
+            ffi::S_IFREG => {
+                if e.st_mode & 0o022 != 0 {
+                    return Err(refuse(name, "writable by group or others"));
+                }
+            }
+            ffi::S_IFLNK => {
+                let target = dir.readlink(name).map_err(|_| refuse(name, "an unreadable symbolic link"))?;
+                let local = !target.is_empty() && !target.contains('/') && target != "." && target != "..";
+                if !local || names.binary_search(&target).is_err() {
+                    return Err(refuse(
+                        name,
+                        "a symbolic link whose target is not another entry of the same directory",
+                    ));
+                }
+            }
+            ffi::S_IFDIR => return Err(refuse(name, "a subdirectory")),
+            _ => return Err(refuse(name, "not a regular file or a symbolic link")),
+        }
+    }
+    Ok((st.st_dev, st.st_ino))
+}
+
 /// The calling process must not ignore SIGCHLD (nor ask for SA_NOCLDWAIT): its child,
 /// the sandbox's init, would then be reaped by the kernel and `run` could not learn
 /// how the script ended.
@@ -383,7 +473,11 @@ pub fn run(spec: &Spec) -> Result<Outcome, Error> {
         check_host_path(input.host, id.uid, false)?;
     }
     check_host_path(spec.build.host, id.uid, true)?;
-    let prepared = sandbox_child::Prepared::new(spec, id)?;
+    let base = match spec.base_bin {
+        Some(i) => Some((i, check_base_bin(spec.inputs[i].host)?)),
+        None => None,
+    };
+    let prepared = sandbox_child::Prepared::new(spec, id, base)?;
     let mut report = [-1i32; 2];
     let mut life = [-1i32; 2];
     // SAFETY: each array has room for the two descriptors pipe2 returns.
