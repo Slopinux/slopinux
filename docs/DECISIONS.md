@@ -4681,3 +4681,153 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** like the rest of slopcrypto this code has had no independent
   review and is never described as secure or production-ready (AGENTS.md §8a).
   Validation is recorded in STATUS.md.
+
+## D-115 — sloptls part 3: X.509 parsing, chain validation and host names
+
+- **Date:** 2026-12-07 · **Status:** the owners' decisions below are binding; the
+  implementation choices are the agent's, inside them; the open questions at the end
+  await the owners, each implemented as the most conservative behaviour (refuse).
+  (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-115.)
+- **Problem:** Stage 8 #13 part 3 (D-094): the TLS client needs to parse the server's
+  certificates, validate the chain against trust anchors the user supplies, and check
+  the host name, before part 4 (TLS 1.3 records and handshake, RFC 8448 traces) and
+  part 5 (`https://` in `spam`, `--ca FILE`) can use it.
+- **Owners' decisions in force:** D-094 (TLS 1.3 only; certificate signatures and keys
+  RSA, ECDSA P-256/P-384 and Ed25519; no CA certificates shipped, trust anchors only
+  from a file the user names; no revocation checking; primitives in C slopcrypto, TLS
+  and X.509 in Rust `sloptls/`) and D-110 (RSA keys 2,048–4,096 bits; exponent 65537
+  only; ECDSA only P-256/SHA-256 and P-384/SHA-384; PKCS#1 v1.5 DigestInfo without NULL
+  refused; RSA-PSS only with salt = hash length and MGF1 of the message hash;
+  uncompressed EC points only).
+- **Owner answers for this part (2026-12-07, relayed by the project member who forwards
+  the owners' decisions):**
+  1. Host name check: subjectAltName only, never the Common Name; a wildcard only as
+     the whole leftmost label; IP-address hosts match iPAddress entries.
+  2. Chains containing a SHA-1 signature or an RSA key under 2,048 bits are refused.
+  3. A CA certificate with name constraints: the chain is refused with a clear error
+     (name constraints are not implemented, and are never ignored).
+  4. Longest accepted chain: 8 certificates.
+  5. Validity dates are checked strictly against the clock, with no tolerance.
+  6. A server certificate that is itself in the trust-anchor file (self-signed or
+     pinned) is accepted if the host name matches.
+  7. Not in the first version: session resumption, 0-RTT, client certificates, OCSP
+     stapling.
+  8. Accepted assumptions: unknown critical extensions refuse the chain; the CA flag
+     (basicConstraints), path length, key usage and the server-authentication purpose
+     (extendedKeyUsage) are enforced.
+  Each is pinned by tests on both sides of the line (`tests/sloptls/`, the generated
+  chain cases in particular).
+- **Why Rust (AGENTS.md §4):** sloptls parses hostile input from the network
+  (certificates now, TLS records next) and keeps intricate state (the handshake); D-094
+  put TLS and X.509 in Rust. Overflow checks are on in every build (D-065).
+- **Linking model:** as for `spam` (D-065): `sloptls/` is an rlib built by `rustc`
+  without Cargo (`build/lib/libsloptls.rlib`); programs link it with the sloplibc crate,
+  `libslopcrypto.a` and `libsloplibc.a` through `RUST_PROGRAM`. The slopcrypto functions
+  are declared by hand in the shared FFI crate `sloplibc/rust/ffi.rs` (ECDSA P-256/P-384,
+  RSA PKCS#1 v1.5/PSS added, matching `slopcrypto.h`; Ed25519 was there), with
+  `EINVAL`/`EBADMSG`. All `unsafe` in sloptls is in `verify.rs`, one SAFETY comment per
+  block.
+- **Implementation choices (agent's):**
+  - Modules as listed in SLOPTLS.md §1; parsing borrows from the input and never
+    copies; nothing recurses on input.
+  - A certificate whose algorithm or key is merely not accepted (SHA-1, DSA, a 1,024-bit
+    RSA key) still parses; the reason is kept and validation reports it. Reason: RFC 5280
+    appendix C and RFC 8448 certificates stay readable, and part 4 can take RFC 8448's
+    1,024-bit key for its traces through slopcrypto's test-only entry (D-110).
+  - Time is an argument (`UnixTime`, POSIX seconds); the library never reads the clock.
+  - Public API for parts 4 and 5 (SLOPTLS.md §2): `TrustAnchors::from_pem`,
+    `ServerName::parse`, `verify_server(list, anchors, name, now) -> ServerKey`,
+    `ServerKey::schemes`/`verify` for CertificateVerify, `Certificate::parse` underneath.
+  - Errors: one `ErrorKind` per refusal reason, a `Position` (which certificate), a
+    fixed TLS alert per kind and a user message (SLOPTLS.md §2 has the table). EINVAL
+    from slopcrypto is an unusable key (`InvalidPublicKey`), EBADMSG a bad signature,
+    anything else `CryptoFailure` (internal_error).
+  - Limits in `limits.rs` (SLOPTLS.md §3): 64 KiB per certificate, 8 certificates, 64
+    extensions, 1,024 subjectAltName entries, 64 key purposes, 64 RDNs of at most 16
+    attributes, OIDs of 64 bytes with arcs up to 128 bits (2.25 UUID OIDs fit), 4 MiB and
+    1,024 certificates per anchor file, host names of 253 bytes.
+  - Path building in the server's order with no search (SLOPTLS.md §5); the first
+    anchor (file order) whose subject matches and whose key verifies ends the path.
+  - Names are compared as DER bytes (the conservative choice; RFC 5280 7.1 allows
+    string preparation).
+  - Anchor checks beyond RFC 5280 6.1.1 (d) (version, validity, algorithms, key, CA
+    role, pathLenConstraint, critical extensions): the conservative reading of the
+    owners' answers 2, 3 and 8, which name chains, not only received certificates.
+  - CA certificates without keyUsage are refused: RFC 5280 4.2.1.3 requires CAs to
+    include it (6.1.4 (n) alone would accept its absence); OpenSSL's strict mode agrees.
+  - An EC key is checked when the chain is validated, not first when it is used: a
+    verification with r = s = 0, which slopcrypto refuses with EINVAL for a bad key and
+    with EBADMSG (r out of range) otherwise, before any point arithmetic.
+  - The anchor file (SLOPTLS.md §7): strict RFC 7468 PEM, explanatory text outside
+    blocks ignored (RFC 7468 §2), any non-certificate label or bad block refuses the
+    whole file, a private-key label is named as such; errors carry line numbers only.
+  - Tests (TESTING.md): hand-made cases for every parser and limit; 109 chains built
+    field by field by `tests/sloptls/gen/gen-x509-cases.py`, signed with the `openssl`
+    command and checked against `openssl verify` (84 agree, 25 counted exceptions in 19
+    named classes; any other disagreement stops the generator); RFC 5280 C.1–C.3 and
+    RFC 8448's certificates (`gen/extract-rfc-certs.py`); a fuzz program with a
+    signature oracle; the unit suite also linked with UBSan-trap slopcrypto.
+  - No QEMU suite: sloptls only computes (no system calls besides memory), so the host
+    run executes the same static binary a VM would; system tests come with part 5,
+    where `spam` uses it over the network (ROADMAP criteria 7 and 11).
+- **Open questions awaiting the owners** (each implemented as (a), the most
+  conservative; numbered O-n in SLOPTLS.md):
+  - O-1. A server certificate without extendedKeyUsage. (a) refused (implemented);
+    (b) accepted, as RFC 5280 4.2.1.12 treats an absent extension as unrestricted
+    (OpenSSL accepts).
+  - O-2. A server certificate with basicConstraints cA TRUE that is not itself a trust
+    anchor. (a) refused (implemented); (b) accepted (RFC 5280, OpenSSL). A pinned
+    self-signed certificate with cA TRUE is accepted either way (answer 6).
+  - O-3. extendedKeyUsage beyond the server certificate. (a) anyExtendedKeyUsage never
+    counts as serverAuth; an intermediate or anchor with extendedKeyUsage must list
+    serverAuth; one without is accepted (implemented; OpenSSL agrees); (b) ignore
+    extendedKeyUsage on CA certificates; (c) require it on CA certificates; (d) accept
+    anyExtendedKeyUsage as any purpose.
+  - O-4. Name comparison for chaining. (a) DER byte equality (implemented); (b) RFC 5280
+    7.1 with RFC 4518 string preparation (OpenSSL canonicalises names).
+  - O-5. Paths. (a) only the server's order, no reordering or backtracking
+    (implemented); (b) search a bounded set of orderings and anchors (cross-signed
+    chains).
+  - O-6. Certificates after the path that are not a copy of its anchor. (a) refused
+    (implemented); (b) ignored (RFC 8446 4.4.2 asks clients to be prepared for
+    extraneous certificates; OpenSSL ignores them).
+  - O-7. An intermediate certificate in the anchor file. (a) every certificate in the
+    file is an anchor, and the path ends at the first certificate that is or is issued
+    by one (implemented); (b) prefer continuing to a self-signed anchor further up;
+    (c) only self-signed certificates and exact copies of the server certificate are
+    anchors.
+  - O-8. RSASSA-PSS subject keys (id-RSASSA-PSS). (a) refused (implemented); (b) accepted
+    with parameters restricted as in D-110 answer 5, offering rsa_pss_pss_* schemes.
+  - O-9. Checks on the anchor itself (validity, version, algorithms, key, CA role,
+    pathLenConstraint, critical extensions). (a) enforced (implemented); (b) RFC 5280's
+    minimum: only the anchor's name and key.
+  - O-10. Policy extensions. (a) policyConstraints, policyMappings and inhibitAnyPolicy
+    refuse the chain whenever present, certificatePolicies when critical (implemented);
+    (b) implement RFC 5280 policy processing; (c) ignore them when non-critical.
+  - O-11. Version 1 and 2 certificates, including v1 self-signed anchors. (a) refused
+    (implemented; OpenSSL's strict mode also refuses a v1 CA); (b) accept v1 anchors.
+  - O-12. Whether the 8-certificate limit counts the anchor. (a) it does: path plus
+    anchor at most 8, and the server's list at most 8 (implemented); (b) 8 certificates
+    without the anchor.
+  - O-13. Host names. (a) a trailing dot, U-labels and other non-ASCII bytes, and
+    underscores are refused as hosts; a wildcard needs at least two labels after `*`;
+    no public suffix list (implemented); (b) strip one trailing dot; (c) convert U-labels
+    to A-labels (IDNA) in sloptls; (d) allow `*.example` or use a public suffix list.
+  - O-14. A GeneralizedTime before 2050. (a) refused, as RFC 5280 4.1.2.5 requires
+    UTCTime there (implemented); (b) either encoding for any year (OpenSSL).
+  - O-15. Serial numbers that are not positive or longer than 20 bytes. (a) refused
+    (implemented; RFC 5280 4.1.2.2 forbids them for CAs and asks relying parties to cope
+    gracefully); (b) accepted.
+  - O-16. A trust anchor's own SHA-1 self-signature, which is never verified. (a)
+    refuses chains that end at it (implemented: answer 2 names chains); (b) ignored, as
+    the signature is not used (OpenSSL).
+  - O-17. NIST's PKITS (the established RFC 5280 path-validation test set) is an external
+    download and was not fetched (AGENTS.md §7). Recommended: add it, with the tests
+    that need policy processing, name constraints or CRLs marked as refused by design.
+- **Against the RFCs:** no conflict found with RFC 5280 §6, RFC 8446 4.4.2/4.4.2.2/
+  4.4.3 or RFC 9525 §6; where an answer or an open question is stricter (SHA-1, key
+  sizes, name constraints, policies, chain length, extra certificates), the result is a
+  refusal, which the RFCs allow a relying party.
+- **Consequences:** like the rest of Slopinux's crypto this has had no independent
+  review and is never described as secure or production-ready (AGENTS.md §8a).
+  Validation is recorded in STATUS.md.
