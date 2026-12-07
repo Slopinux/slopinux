@@ -709,6 +709,16 @@ $(eval $(call RUST_PROGRAM,spam-http-test,tests/spam/spam-http-test.rs,$(SPAM_RL
 # fuzz against the scripted TLS server of tests/spam/https-server.rs.
 $(eval $(call RUST_PROGRAM,spam-https-test,tests/spam/spam-https-test.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 
+# Stage 8 #13 part 5 (D-119): HTTPS in the download library. The transport over a fake
+# socket, the HTTP-over-TLS seam fuzz (in-process scripted TLS server on 127.0.0.1),
+# then the download library against openssl s_server and Python's ssl on loopback.
+.PHONY: spam-https-run
+spam-https-run: $(BUILD)/.audit-spam-https-test $(BUILD)/.audit-spam-http-test
+	@$(BIN)/spam-https-test unit
+	@rm -rf $(BUILD)/test/spam-https-fuzz && mkdir -p -m 700 $(BUILD)/test/spam-https-fuzz
+	@$(BIN)/spam-https-test fuzz $(BUILD)/test/spam-https-fuzz
+	@BUILD="$(BUILD)" $(PYTHON) -I scripts/tests/spam-https-test.py
+
 # Stage 8 #10 (D-092): the HTTP client against a fixture server on loopback.
 .PHONY: spam-http-run
 spam-http-run: $(BUILD)/.audit-spam-http-test
@@ -2503,7 +2513,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
-       spam-http-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test
+       spam-http-run spam-https-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check

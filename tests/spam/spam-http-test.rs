@@ -18,6 +18,7 @@
 //! seen at any event during the run):
 //!   event attempt JOB MIRROR URL | event redirect JOB URL
 //!   event progress JOB DONE TOTAL|- | event failed JOB MIRROR ERROR
+//!   event message JOB MIRROR TEXT (the error as a user sees it, after each failure)
 //!   result JOB ok SIZE MIRROR URL | result JOB fail MIRROR:ERROR,...
 //! ERROR is the error code with a detail for statuses, protocol and TLS errors
 //! (`tls-certificate:KIND`, `tls:FAILURE`, for example `tls:PeerAlert(70)`).
@@ -245,9 +246,8 @@ fn main_http(args: sloplibc::args::Args) -> i32 {
                 Some(total) => outln!("event progress {} {} {}", job, done, total),
                 None => outln!("event progress {} {} -", job, done),
             },
-            Event::MirrorFailed { job, mirror, error } => {
-                outln!("event failed {} {} {}", job, mirror, describe(error))
-            }
+            Event::MirrorFailed { job, mirror, error } => outln!("event failed {} {} {}", job, mirror, describe(error))
+                .and_then(|_| outln!("event message {} {} {}", job, mirror, error)),
             Event::Finished { job } => outln!("event finished {}", job),
         };
     };
