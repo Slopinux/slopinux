@@ -533,6 +533,28 @@ seed 0x5a3 × 12,000 PASS (VM, targets architecture sets 3,775 accepted); `spam-
 8,231 commands as `slop` PASS (VM; not rerun as root for the merge); QEMU
 `run-test-spam-repo` 45 checks PASS (11 s).
 
+**Round 2 on PR #124 (2026-12-07): merges, maintainer finding P2 and the owners'
+answers (D-114 "Round 2"):** merged PR #109 at `4dd05a9` (child references across
+interrupted refreshes; no fixture of this branch published a backward reference)
+and `stage8-8-profiles` at `f5006b5` (one link budget). Finding P2: discovery now
+starts from the chosen version and follows only dependency versions a
+requirement admits, so an unavailable dependency of a version that cannot be
+chosen no longer blocks an install (exact, series, newest and one level down;
+`version_discovery` failed on `6529040`, committed before the fix). The owners
+answered D-114's questions 1–9 and A–D; the "current" answers are pinned by named
+tests, and three changes are implemented, each pinned by a test committed before
+it: a cached archive that fails its check is deleted and fetched again; `repo
+remove` keeps a usable trusted state (list format 2, `retained`) and `repo add`
+of the same name and root fingerprint resumes from it, so a replayed older
+release is refused; superseded trusted states are deleted after each successful
+update. New open questions E–I in D-114. Nine new mutants killed. Evidence
+(2026-12-07, head of the round): `make -j6 all` and Clippy (11 SPAM targets,
+pinned 1.96.0) clean; `spam-unit` 4,009 checks PASS (VM); `spam-fuzz` seed 0x5a3
+× 12,000 PASS (VM; repository lists 2,110 accepted, targets architecture sets
+3,777); `spam-core` 8,556 commands as `slop` PASS (VM) with the repository
+matrices `repo update` 7 and `repo add of a removed repository` 7 checkpoints;
+8,552 as root PASS (VM); QEMU `run-test-spam-repo` 45 checks PASS (10 s).
+
 **Stage 8 #13 part 1 (D-094, 2026-12-06):** the owners fixed the TLS scope (suites
 TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, X25519 and P-256, RSA/ECDSA/
 Ed25519 certificates, no shipped CAs, no revocation, TLS 1.3 only). slopcrypto now has
