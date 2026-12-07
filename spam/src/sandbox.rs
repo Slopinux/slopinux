@@ -22,7 +22,8 @@ pub enum Error {
     Root,
     /// The caller's environment does not let the sandbox verify its isolation.
     Unverifiable(&'static str),
-    /// The kernel does not let this user create a user namespace (errno); the build
+    /// This user cannot create a user namespace (errno): the kernel refuses it, or a
+    /// system-call filter does (a container's seccomp profile gives EPERM). The build
     /// cannot run (owner decision 2).
     UserNamespaces(i32),
     /// A setup step failed with errno; the script did not run.
@@ -108,8 +109,8 @@ impl core::fmt::Display for Error {
             Self::Unverifiable(why) => write!(f, "cannot verify the sandbox's isolation: {}", why),
             Self::UserNamespaces(e) => write!(
                 f,
-                "this kernel does not let an ordinary user create user namespaces \
-                 (errno {}); builds cannot run without them",
+                "user namespaces are not available to this user here (errno {}): the \
+                 kernel or a system-call filter refuses them; builds cannot run without them",
                 e
             ),
             Self::Setup { step, errno } => {
