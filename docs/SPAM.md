@@ -717,8 +717,19 @@ errors. Every document has:
   `sha256`, `keys` (1–8 distinct publisher keys allowed to sign the archive), and the
   arrays `runtime`, `build`, `optional`, `provides`, `conflicts` (each at most 4,096
   strings, nonempty, ≤ 1,024 bytes, no control characters; 131,072 strings per
-  document). Two entries may share name and version only for disjoint
-  architectures; the architecture `any` fits every architecture. Kind `recipe` is
+  document). **Architecture rule:** for one package name and version, the
+  architecture sets of all `package` entries are pairwise disjoint, where `any`
+  overlaps every architecture, `any` included; "the same version" means equal
+  precedence, so SemVer spellings that differ only in build metadata (`1.0.0+a`,
+  `1.0.0+b`) are the same version. Within one entry the same holds: an
+  architecture may not be listed twice, and `any` may only stand alone. So
+  `["any"]` next to `["x86_64"]` (either order), `["any"]` twice, or `["any",
+  "x86_64"]` in one entry are refused (`Malformed(Targets)`), while `["x86_64"]`,
+  `["aarch64"]` and `["riscv64"]` for one version are accepted. Skipped entries
+  (below) take no part: they are never installable, so they cannot shadow a
+  package entry. The reader and the writer (`Document::document`, used by
+  `repo_sign::sign`) apply the same rule, and the check is O(n log n) in the
+  architectures listed. The architecture `any` fits every architecture. Kind `recipe` is
   reserved for signed build recipes (#11). An entry of any other kind than
   `package` (recipe or unknown; the kind must be a string under the package-name
   rule) is skipped: it is kept only as `Targets::unread` (its kind, and its `name`
