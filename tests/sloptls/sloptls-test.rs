@@ -28,6 +28,8 @@ mod host_cases;
 mod anchor_cases;
 #[path = "chain-cases.rs"]
 mod chain_cases;
+#[path = "rfc-cases.rs"]
+mod rfc_cases;
 
 fn sloptls_test(_args: sloplibc::args::Args) -> i32 {
     let mut t = support::Tally::new();
@@ -36,6 +38,7 @@ fn sloptls_test(_args: sloplibc::args::Args) -> i32 {
     host_cases::run(&mut t);
     anchor_cases::run(&mut t);
     chain_cases::run(&mut t);
+    rfc_cases::run(&mut t);
     if t.failures == 0 {
         outln!("sloptls-test: PASS ({} checks)", t.checks).ok();
         0
