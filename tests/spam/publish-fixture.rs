@@ -1,0 +1,202 @@
+//! Shared by spam-unit and spam-fuzz (Stage 8 #9 part 3, D-116): publishing a
+//! repository in a scratch directory with the library's publisher functions,
+//! a fault hook that fails at the N-th checkpoint, and a client that verifies
+//! the directory with the real client workflow (bootstrap and update over
+//! `LocalDirectory`). Seeds are the fixed test seeds of repo-fixture.rs.
+// Each program that includes this module uses a different part of it.
+#![allow(dead_code)]
+use super::repo_fixture as fx;
+use alloc::{
+    collections::BTreeMap,
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use core::sync::atomic::{AtomicUsize, Ordering};
+use spam::{
+    fs::{self, Error, Fd},
+    keyfile::Seed,
+    package,
+    publish_repo::{self, NewRoles, Report},
+    repo_metadata::{Key, Role, Target},
+    repo_trust::{self, TrustedState},
+    repository::LocalDirectory,
+};
+
+pub const NAME: &str = "pub-test";
+pub const T: u64 = fx::T0;
+pub const FAR: u64 = fx::T0 + 400 * fx::DAY;
+
+static STEP: AtomicUsize = AtomicUsize::new(0);
+static FAIL: AtomicUsize = AtomicUsize::new(0);
+
+/// The hook: counts checkpoints and fails at the armed one (0: never).
+pub fn hook(_label: &str) -> fs::Result<()> {
+    let n = STEP.fetch_add(1, Ordering::Relaxed) + 1;
+    if FAIL.load(Ordering::Relaxed) == n {
+        return Err(Error::Invalid("injected failure"));
+    }
+    Ok(())
+}
+
+pub fn arm(at: usize) {
+    STEP.store(0, Ordering::Relaxed);
+    FAIL.store(at, Ordering::Relaxed);
+}
+
+pub fn steps() -> usize {
+    STEP.load(Ordering::Relaxed)
+}
+
+pub fn seed(i: usize) -> Seed {
+    Seed::from_bytes(fx::seed(i))
+}
+
+pub fn key(i: usize) -> Key {
+    seed(i).public()
+}
+
+/// A scratch directory below the working directory (the runners confine it to
+/// build/), recreated empty.
+pub fn scratch(name: &str) -> Option<(Fd, String)> {
+    let mut cwd = [0u8; 4096];
+    // SAFETY: the buffer is writable for exactly its length; getcwd terminates it.
+    if unsafe { sloplibc::ffi::getcwd(cwd.as_mut_ptr().cast(), cwd.len()) }.is_null() {
+        return None;
+    }
+    let end = cwd.iter().position(|&b| b == 0)?;
+    let cwd = core::str::from_utf8(&cwd[..end]).ok()?.trim_end_matches('/').to_string();
+    let here = fs::absolute(if cwd.is_empty() { "/" } else { &cwd }, false).ok()?;
+    let dir = here.mkdir_mode(name, 0o700).ok()?;
+    Some((dir, format!("{}/{}", cwd, name)))
+}
+
+/// Removes a directory tree created by these tests (no symbolic links followed).
+pub fn remove_tree(parent: &Fd, name: &str) {
+    if let Ok(dir) = parent.dir(name) {
+        for child in dir.children().unwrap_or_default() {
+            let is_dir = fs::lstat(&dir, &child).map(|s| s.st_mode & sloplibc::ffi::S_IFMT == sloplibc::ffi::S_IFDIR).unwrap_or(false);
+            if is_dir {
+                remove_tree(&dir, &child);
+            } else {
+                let _ = dir.unlink(&child);
+            }
+        }
+        if let Ok(c) = fs::cstr(name) {
+            // SAFETY: terminated leaf name; removes an empty directory only.
+            unsafe { sloplibc::ffi::unlinkat(parent.0, c.as_ptr(), sloplibc::ffi::AT_REMOVEDIR) };
+        }
+    }
+}
+
+/// The current key index of every role (one key per role, threshold 1 unless
+/// `create_with` says otherwise).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keys {
+    pub root: Vec<usize>,
+    pub timestamp: Vec<usize>,
+    pub snapshot: Vec<usize>,
+    pub targets: Vec<usize>,
+    pub thresholds: [u64; 4],
+}
+
+impl Keys {
+    pub fn single() -> Keys {
+        Keys { root: alloc::vec![0], timestamp: alloc::vec![3], snapshot: alloc::vec![4], targets: alloc::vec![5], thresholds: [1; 4] }
+    }
+
+    pub fn of(&self, role: Role) -> &Vec<usize> {
+        match role {
+            Role::Root => &self.root,
+            Role::Timestamp => &self.timestamp,
+            Role::Snapshot => &self.snapshot,
+            Role::Targets => &self.targets,
+        }
+    }
+
+    pub fn of_mut(&mut self, role: Role) -> &mut Vec<usize> {
+        match role {
+            Role::Root => &mut self.root,
+            Role::Timestamp => &mut self.timestamp,
+            Role::Snapshot => &mut self.snapshot,
+            Role::Targets => &mut self.targets,
+        }
+    }
+
+    fn threshold(&self, role: Role) -> u64 {
+        match role {
+            Role::Root => self.thresholds[0],
+            Role::Timestamp => self.thresholds[1],
+            Role::Snapshot => self.thresholds[2],
+            Role::Targets => self.thresholds[3],
+        }
+    }
+}
+
+pub fn expires(roles: &[Role], at: u64) -> BTreeMap<Role, u64> {
+    roles.iter().map(|r| (*r, at)).collect()
+}
+
+pub fn run_with(seeds: &[usize], f: impl FnOnce(&[&Seed]) -> fs::Result<Report>) -> fs::Result<Report> {
+    let owned: Vec<Seed> = seeds.iter().map(|&i| seed(i)).collect();
+    let refs: Vec<&Seed> = owned.iter().collect();
+    f(&refs)
+}
+
+/// `create` with `keys`, every document dated `FAR`, signed by `seeds`.
+pub fn create(dir: &str, keys: &Keys, seeds: &[usize], now: u64) -> fs::Result<Report> {
+    let repo = publish_repo::open(dir, true)?;
+    let mut roles = BTreeMap::new();
+    for role in spam::publish::ORDER {
+        roles.insert(role, (keys.of(role).iter().map(|&i| key(i)).collect(), keys.threshold(role)));
+    }
+    let all = expires(&spam::publish::ORDER, FAR);
+    run_with(seeds, |s| publish_repo::create(&repo, NAME, &NewRoles { keys: roles }, &all, s, now, hook))
+}
+
+/// A signed archive `NAME VERSION` (publisher seed `fx::PUBLISHER`).
+pub fn archive(name: &str, version: &str, depends: &str) -> Vec<u8> {
+    let metadata = format!(
+        "[package]\nname = '{}'\nversion = '{}'\narchitecture = ['x86_64']\ndescription = 'Publish test {}'\nlicense = 'MIT'\nmaintainer = 'Slopinux tests'\n[dependencies]\nruntime = [{}]\nbuild = []\noptional = []\n",
+        name, version, name, depends
+    );
+    let entries = alloc::vec![package::Entry {
+        path: format!("{}-{}", name, version),
+        mode: 0o644,
+        content: package::Content::File(format!("{} {}\n", name, version).into_bytes()),
+    }];
+    package::build(&metadata, &entries, &fx::seed(fx::PUBLISHER)).unwrap()
+}
+
+pub fn publish(dir: &str, anchor: &[u8; 32], archives: &[Vec<u8>], roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
+    let repo = publish_repo::open(dir, false)?;
+    let mut entries = Vec::new();
+    for a in archives {
+        entries.push((publish_repo::entry_for(a, &[key(fx::PUBLISHER)])?, a.clone()));
+    }
+    run_with(seeds, |s| publish_repo::publish(&repo, anchor, entries, &expires(roles, FAR), s, now, hook))
+}
+
+pub fn sign(dir: &str, anchor: &[u8; 32], roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
+    let repo = publish_repo::open(dir, false)?;
+    run_with(seeds, |s| publish_repo::sign(&repo, anchor, &expires(roles, FAR), s, now, hook))
+}
+
+pub fn rotate(dir: &str, anchor: &[u8; 32], role: Role, old: usize, new: usize, roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
+    let repo = publish_repo::open(dir, false)?;
+    run_with(seeds, |s| publish_repo::rotate(&repo, anchor, role, &key(old), &key(new), &expires(roles, FAR), s, now, hook))
+}
+
+/// The client: bootstraps from `anchor` (or continues from `state`) and updates;
+/// returns the new state and the (name, version) of every targets entry.
+pub fn client(dir: &str, anchor: &[u8; 32], state: Option<&TrustedState>, now: u64) -> Result<(TrustedState, Vec<(String, String)>), spam::repo_metadata::Error> {
+    let mut t = LocalDirectory::open(dir).map_err(|e| spam::repo_metadata::Error::Transport(Role::Root, e))?;
+    let start = match state {
+        Some(s) => s.clone(),
+        None => repo_trust::bootstrap(NAME, anchor, &mut t, now)?,
+    };
+    let update = repo_trust::update(&start, &mut t, now);
+    update.result?;
+    let names = update.state.targets(now)?.packages.iter().map(|p: &Target| (p.name.clone(), p.version.clone())).collect();
+    Ok((update.state, names))
+}

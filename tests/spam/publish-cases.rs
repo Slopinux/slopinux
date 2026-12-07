@@ -1,0 +1,561 @@
+//! Stage 8 #9 part 3 (D-116): the date format, key files, the pending plan, the
+//! publisher command lines, the release model (thresholds, key changes, pending
+//! checks) and the publisher functions on a scratch repository checked by the
+//! real client workflow.
+use super::publish_fixture::{self as pf, Keys, FAR, NAME, T};
+use super::Checks;
+use alloc::{
+    collections::BTreeMap,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+use spam::{
+    date,
+    fs::{self, Error},
+    keyfile,
+    package,
+    publish::{self, Plan, Release, ORDER},
+    publish_cli,
+    repo_metadata::{Document, Error as MetaError, Role},
+    repository,
+};
+
+pub(super) fn run(c: &mut Checks) {
+    dates(c);
+    keys(c);
+    plans(c);
+    lines(c);
+    model(c);
+    key_files(c);
+    flows(c);
+    thresholds(c);
+    hostile(c);
+}
+
+fn dates(c: &mut Checks) {
+    for (text, value) in [
+        ("1970-01-01T00:00:00Z", 0u64),
+        ("1970-01-01T00:00:01Z", 1),
+        ("2000-02-29T12:34:56Z", 951_827_696),
+        ("2024-12-31T23:59:59Z", 1_735_689_599),
+        ("2026-12-07T00:00:00Z", 1_796_601_600),
+        ("2100-03-01T00:00:00Z", 4_107_542_400),
+        ("9999-12-31T23:59:59Z", 253_402_300_799),
+    ] {
+        c.check(date::parse(text) == Some(value), &format!("date: {} parses to {}", text, value));
+        c.check(date::format(value) == text, &format!("date: {} formats as {}", value, text));
+    }
+    for text in [
+        "", "2026-12-07", "2026-12-07T00:00:00", "2026-12-07t00:00:00Z", "2026-12-07T00:00:00z", "2026-12-07 00:00:00Z",
+        "2026-12-07T00:00:00+00:00", "2026-12-07T00:00:00.5Z", "2023-02-29T00:00:00Z", "2100-02-29T00:00:00Z", "2026-13-01T00:00:00Z",
+        "2026-00-01T00:00:00Z", "2026-04-31T00:00:00Z", "2026-12-00T00:00:00Z", "2026-12-07T24:00:00Z", "2026-12-07T23:60:00Z",
+        "2026-12-07T23:59:60Z", "1969-12-31T23:59:59Z", "10000-01-01T00:00:00Z", "+026-12-07T00:00:00Z", "2026-1-07T00:00:00Z",
+        "2026-12-07T00:00:00Z ", "２026-12-07T00:00:00Z",
+    ] {
+        c.check(date::parse(text).is_none(), &format!("date: {:?} is refused", text));
+    }
+    c.check(date::parse("2000-02-29T00:00:00Z").is_some(), "date: 29 February of a year divisible by 400");
+    c.check(date::format(253_402_300_800) == "253402300800s", "date: a time after year 9999 is printed in seconds");
+}
+
+fn keys(c: &mut Checks) {
+    let seed = pf::seed(1);
+    let mut bytes = [0u8; keyfile::PRIVATE_LENGTH];
+    keyfile::format_private(&seed, &mut bytes);
+    c.check(bytes.starts_with(b"slopinux-ed25519-private-key-v1\n") && bytes.len() == 97, "key file: the private format's header and length");
+    c.check(keyfile::parse_private(&bytes).map(|s| s.public()) == Some(seed.public()), "key file: a private key reads back");
+    let mut upper = bytes;
+    upper[40] = upper[40].to_ascii_uppercase();
+    if upper[40] == bytes[40] {
+        upper[40] = b'G';
+    }
+    let mut no_lf = bytes.to_vec();
+    no_lf.pop();
+    let mut header = bytes;
+    header[0] = b'S';
+    let mut long = bytes.to_vec();
+    long.push(b'\n');
+    for (input, what) in [
+        (&upper[..], "an uppercase or non-hex digit"),
+        (&no_lf[..], "a missing final LF"),
+        (&header[..], "another header"),
+        (&long[..], "an extra byte"),
+        (&bytes[32..], "no header"),
+        (&[][..], "an empty file"),
+        (&seed.bytes()[..], "a raw 32-byte secret"),
+    ] {
+        c.check(keyfile::parse_private(input).is_none(), &format!("key file: a private key with {} is refused", what));
+    }
+    let public = keyfile::format_public(&seed.public());
+    c.check(public.len() == 65 && public.ends_with('\n'), "key file: the public format is 64 hex digits and LF");
+    c.check(keyfile::parse_public(public.as_bytes()) == Some(seed.public()), "key file: a public key reads back");
+    c.check(keyfile::parse_public(public.trim_end().as_bytes()) == Some(seed.public()), "key file: a public key without LF");
+    for (input, what) in [
+        (public.to_uppercase(), "uppercase hex"),
+        (public[1..].to_string(), "63 digits"),
+        (format!("{}\n", public), "two LFs"),
+        (format!(" {}", public), "a leading space"),
+    ] {
+        c.check(keyfile::parse_public(input.as_bytes()).is_none(), &format!("key file: a public key with {} is refused", what));
+    }
+    c.check(keyfile::parse_public(&seed.public()).is_none(), "key file: raw 32 bytes are not a public key file");
+    c.check(keyfile::parse_public(&bytes).is_none(), "key file: a private key file is not a public key file");
+    let mut wiped = [7u8; 16];
+    keyfile::wipe(&mut wiped);
+    c.check(wiped == [0; 16], "key file: wipe zeroes the buffer");
+    c.check(keyfile::split("a/./b/key").map(|(p, l)| (p.last().cloned(), l)).ok() == Some((Some("b".to_string()), "key".to_string())), "key file: relative paths are joined and . dropped");
+    c.check(matches!(keyfile::split("/a/../key"), Err(Error::Invalid(_))), "key file: .. components are refused");
+    c.check(matches!(keyfile::split("/a/"), Err(Error::Invalid(_))) && keyfile::split("").is_err(), "key file: a directory path is refused");
+}
+
+fn plans(c: &mut Checks) {
+    let plan = Plan { repository: NAME.to_string(), base: Some([9; 32]), root: 3, roles: vec![Role::Targets, Role::Snapshot, Role::Timestamp] };
+    c.check(Plan::parse(&plan.to_bytes()) == Some(plan.clone()), "plan: reads back");
+    let create = Plan { repository: NAME.to_string(), base: None, root: 0, roles: ORDER.to_vec() };
+    c.check(Plan::parse(&create.to_bytes()) == Some(create), "plan: a create plan reads back");
+    let hex9 = "09".repeat(32);
+    for (text, what) in [
+        (format!("{{\"format\":2,\"repository\":\"r\",\"base\":\"{}\",\"root\":1,\"roles\":[\"timestamp\"]}}", hex9), "another format"),
+        (format!("{{\"format\":1,\"repository\":\"r\",\"base\":\"{}\",\"root\":1,\"roles\":[\"timestamp\"],\"x\":1}}", hex9), "an extra field"),
+        (format!("{{\"format\":1,\"repository\":\"-r\",\"base\":\"{}\",\"root\":1,\"roles\":[\"timestamp\"]}}", hex9), "an invalid name"),
+        (format!("{{\"format\":1,\"repository\":\"r\",\"base\":\"{}\",\"root\":1,\"roles\":[\"targets\"]}}", hex9), "roles that are not closed"),
+        (format!("{{\"format\":1,\"repository\":\"r\",\"base\":\"{}\",\"root\":1,\"roles\":[\"timestamp\",\"snapshot\"]}}", hex9), "roles out of order"),
+        (format!("{{\"format\":1,\"repository\":\"r\",\"base\":\"{}\",\"root\":1,\"roles\":[]}}", hex9), "no roles"),
+        (format!("{{\"format\":1,\"repository\":\"r\",\"base\":\"{}\",\"root\":0,\"roles\":[\"timestamp\"]}}", hex9), "a base with root 0"),
+        ("{\"format\":1,\"repository\":\"r\",\"base\":null,\"root\":0,\"roles\":[\"timestamp\"]}".to_string(), "a create plan without all roles"),
+        ("{\"format\":1,\"repository\":\"r\",\"base\":null,\"root\":2,\"roles\":[\"root\",\"targets\",\"snapshot\",\"timestamp\"]}".to_string(), "no base with a root version"),
+        (format!("{{\"format\":1,\"repository\":\"r\",\"base\":\"{}\",\"root\":1,\"roles\":[\"timestamp\",\"timestamp\"]}}", hex9), "a repeated role"),
+        (format!("{{\"format\":1,\"repository\":\"r\",\"base\":\"{}\",\"root\":1,\"roles\":[\"keys\"]}}", hex9), "an unknown role"),
+        (format!("{{\"format\":1,\"repository\":\"r\",\"base\":\"{}\",\"root\":18446744073709551615,\"roles\":[\"root\"]}}", hex9), "the largest root version"),
+        ("{\"format\":1,\"repository\":\"r\",\"base\":\"AB\",\"root\":1,\"roles\":[\"root\"]}".to_string(), "a short base"),
+        ("not json".to_string(), "no JSON"),
+        (format!("{{\"format\":1,\"repository\":\"{}\",\"base\":null,\"root\":0,\"roles\":[]}}", "r".repeat(5000)), "more than 4 KiB"),
+    ] {
+        c.check(Plan::parse(text.as_bytes()).is_none(), &format!("plan: {} is refused", what));
+    }
+    c.check(publish::closure(&[Role::Targets]) == vec![Role::Targets, Role::Snapshot, Role::Timestamp], "plan: targets needs snapshot and timestamp");
+    c.check(publish::closure(&[Role::Root, Role::Snapshot]) == vec![Role::Root, Role::Snapshot, Role::Timestamp], "plan: a snapshot rotation");
+    c.check(publish::closure(&[Role::Root, Role::Root]) == vec![Role::Root], "plan: a root rotation changes only root");
+}
+
+fn parse(words: &str) -> Result<publish_cli::Options, String> {
+    let mut args: Vec<&[u8]> = vec![b"spam"];
+    args.extend(words.split(' ').filter(|w| !w.is_empty()).map(str::as_bytes));
+    publish_cli::parse(&args)
+}
+
+fn lines(c: &mut Checks) {
+    let d = "2030-01-01T00:00:00Z";
+    let h = "ab".repeat(32);
+    let ok = [
+        "key generate k".to_string(),
+        "--json key generate /x/k".to_string(),
+        format!("repo create /srv/r --name main --role-key root=r.pub --role-key timestamp=t.pub --role-key snapshot=s.pub --role-key targets=g.pub --expires root={} --expires targets={} --signing-key r", d, d),
+        format!("repo create /srv/r --name main --role-key root=a.pub --role-key root=b.pub --threshold root=2 --role-key timestamp=t.pub --role-key snapshot=s.pub --role-key targets=g.pub --expires root={} --expires targets={} --signing-key a --signing-key b", d, d),
+        format!("repo publish /srv/r a.slpkg b.slpkg --root-sha256 {} --publisher-key p.pub --expires targets={} --signing-key g", h, d),
+        format!("repo sign /srv/r --root-sha256 {}", h),
+        format!("repo sign /srv/r --root-sha256 {} --expires timestamp={} --signing-key t --json", h, d),
+        format!("repo rotate-key /srv/r --root-sha256 {} --role targets --old a.pub --new b.pub --expires root={} --expires targets={} --signing-key r", h, d, d),
+        format!("repo rotate-key /srv/r --root-sha256 {} --role root --old a.pub --new b.pub --expires root={} --signing-key r", h, d),
+    ];
+    for line in &ok {
+        c.check(parse(line).is_ok(), &format!("publisher command line accepted: {}", line));
+    }
+    let bad = [
+        ("key", "key without generate"),
+        ("key generate", "key generate without FILE"),
+        ("key generate a b", "two key files"),
+        ("key generate k --signing-key x", "an option key generate does not take"),
+        ("repo create relative --name m", "a relative directory"),
+        ("repo sign /srv/r", "sign without --root-sha256"),
+        ("repo sign /srv/../r --root-sha256 HEX", "a dotted directory"),
+        ("repo sign http://h/r --root-sha256 HEX", "an HTTP directory"),
+        ("repo create /srv/r --name main --role-key root=r.pub --expires root=2030-01-01T00:00:00Z --signing-key r", "create without every role's key"),
+        ("repo create /srv/r --name main --role-key root=a.pub --role-key root=b.pub --role-key timestamp=t.pub --role-key snapshot=s.pub --role-key targets=g.pub --expires root=2030-01-01T00:00:00Z --expires targets=2030-01-01T00:00:00Z --signing-key a", "several keys without a threshold"),
+        ("repo create /srv/r --name main --role-key root=a.pub --threshold root=2 --role-key timestamp=t.pub --role-key snapshot=s.pub --role-key targets=g.pub --expires root=2030-01-01T00:00:00Z --expires targets=2030-01-01T00:00:00Z --signing-key a", "a threshold above the keys"),
+        ("repo create /srv/r --name main --role-key root=r.pub --role-key timestamp=t.pub --role-key snapshot=s.pub --role-key targets=g.pub --expires root=2030-01-01T00:00:00Z --signing-key r", "create without a targets expiry"),
+        ("repo create /srv/r --role-key root=r.pub --role-key timestamp=t.pub --role-key snapshot=s.pub --role-key targets=g.pub --expires root=2030-01-01T00:00:00Z --expires targets=2030-01-01T00:00:00Z --signing-key r", "create without --name"),
+        ("repo create /srv/r --name -m --role-key root=r.pub --role-key timestamp=t.pub --role-key snapshot=s.pub --role-key targets=g.pub --expires root=2030-01-01T00:00:00Z --expires targets=2030-01-01T00:00:00Z --signing-key r", "an invalid repository name"),
+        ("repo create /srv/r --name m --role-key root=r.pub --role-key timestamp=t.pub --role-key snapshot=s.pub --role-key targets=g.pub --expires root=2030-01-01T00:00:00Z --expires targets=2030-01-01T00:00:00Z", "create without a signing key"),
+        ("repo publish /srv/r --root-sha256 HEX --publisher-key p --expires targets=2030-01-01T00:00:00Z --signing-key g", "publish without an archive"),
+        ("repo publish /srv/r a.slpkg --root-sha256 HEX --expires targets=2030-01-01T00:00:00Z --signing-key g", "publish without a publisher key"),
+        ("repo publish /srv/r a.slpkg --root-sha256 HEX --publisher-key p --signing-key g", "publish without a targets expiry"),
+        ("repo publish /srv/r a.slpkg --root-sha256 HEX --publisher-key p --expires targets=2030-01-01T00:00:00Z --expires root=2030-01-01T00:00:00Z --signing-key g", "publish with a root expiry"),
+        ("repo rotate-key /srv/r --root-sha256 HEX --old a --new b --expires root=2030-01-01T00:00:00Z --signing-key r", "rotate-key without --role"),
+        ("repo rotate-key /srv/r --root-sha256 HEX --role targets --old a --new b --expires root=2030-01-01T00:00:00Z --signing-key r", "rotate-key without the role's expiry"),
+        ("repo rotate-key /srv/r --root-sha256 HEX --role root --old a --new b --expires root=2030-01-01T00:00:00Z --expires targets=2030-01-01T00:00:00Z --signing-key r", "an expiry rotate-key does not change"),
+        ("repo sign /srv/r --root-sha256 HEX --expires timestamp=2030-01-01", "a date without a time"),
+        ("repo sign /srv/r --root-sha256 HEX --expires stamp=2030-01-01T00:00:00Z", "an unknown role"),
+        ("repo sign /srv/r --root-sha256 HEX --expires timestamp=2030-01-01T00:00:00Z --expires timestamp=2031-01-01T00:00:00Z", "a repeated expiry"),
+        ("repo sign /srv/r --root-sha256 HEX --user", "--user"),
+        ("repo sign /srv/r --root-sha256 HEX --system", "--system"),
+        ("repo sign /srv/r --root-sha256 HEX --root /x", "--root"),
+        ("repo sign /srv/r --root-sha256 HEX --profile p", "--profile"),
+        ("repo sign /srv/r --root-sha256 HEX --dry-run", "--dry-run"),
+        ("repo sign /srv/r --root-sha256 HEX --name x", "--name outside create"),
+        ("repo sign /srv/r --root-sha256 HEX --publisher-key p", "--publisher-key outside publish"),
+        ("repo sign /srv/r --root-sha256 HEX --role root", "--role outside rotate-key"),
+        ("repo sign /srv/r --root-sha256 HEX extra", "an extra operand"),
+        ("repo sign /srv/r --root-sha256 HEX --signing-key", "a missing value"),
+        ("repo sign /srv/r --root-sha256 HEX --signing-key --json", "an option as a value"),
+        ("repo sign /srv/r --root-sha256 HEX --bogus", "an unknown option"),
+    ];
+    for (line, what) in bad {
+        let line = line.replace("HEX", &h);
+        c.check(parse(&line).is_err(), &format!("publisher command line refused: {}", what));
+        let mut args: Vec<&[u8]> = vec![b"spam"];
+        args.extend(line.split(' ').map(str::as_bytes));
+        c.check(spam::cli::validate_arguments(&args).is_err(), &format!("validate_arguments refuses: {}", what));
+    }
+    c.check(parse(&format!("repo sign /srv/r --root-sha256 {}", h.to_uppercase())).is_err(), "publisher command line refused: an uppercase fingerprint");
+    c.check(parse(&format!("repo create /srv/r --name m --role-key root=r --threshold root=01 --role-key timestamp=t --role-key snapshot=s --role-key targets=g --expires root={} --expires targets={} --signing-key r", d, d)).is_err(), "publisher command line refused: a threshold with a leading zero");
+    c.check(!publish_cli::wants(&[b"spam", b"repo", b"add", b"x"]) && !publish_cli::wants(&[b"spam", b"repo", b"list"]), "the consumer repo commands stay with the general parser");
+    c.check(publish_cli::wants(&[b"spam", b"--json", b"repo", b"publish"]) && publish_cli::wants(&[b"spam", b"key"]), "--json before a publisher command");
+    let o = parse(&format!("repo sign /srv/r --root-sha256 {} --expires snapshot={} --expires timestamp={}", h, d, d)).unwrap();
+    c.check(o.expires.keys().copied().collect::<Vec<_>>() == vec![Role::Timestamp, Role::Snapshot] || o.expires.len() == 2, "publisher command line: two expiry dates");
+}
+
+fn model(c: &mut Checks) {
+    let base = super::repo_fixture::standard_root(&super::repo_fixture::Keys::new(), 1);
+    let (k3, k9) = (pf::key(3), pf::key(9));
+    let rotated = publish::rotated(&base, Role::Timestamp, &k3, &k9).unwrap();
+    c.check(publish::key_change(&base, &rotated) == Some(Some((Role::Timestamp, k3, k9))), "model: rotate-key replaces one key in place");
+    c.check(publish::key_change(&base, &base) == Some(None), "model: identical keys are a renewal");
+    let mut two = rotated.clone();
+    two.snapshot.keys = vec![pf::key(10)];
+    c.check(publish::key_change(&base, &two).is_none(), "model: two roles changed is no publisher change");
+    let mut threshold = base.clone();
+    threshold.root.threshold = 3;
+    c.check(publish::key_change(&base, &threshold).is_none(), "model: a threshold change is no publisher change");
+    let mut added = base.clone();
+    added.targets.keys.push(pf::key(11));
+    c.check(publish::key_change(&base, &added).is_none(), "model: an added key is no publisher change");
+    let mut shared = base.clone();
+    shared.timestamp.keys = vec![pf::key(4)];
+    c.check(publish::key_change(&base, &shared).is_none(), "model: a key moved into another role's list is refused");
+    c.check(matches!(publish::rotated(&base, Role::Timestamp, &pf::key(9), &pf::key(10)), Err(Error::Repo("invalid", _))), "model: rotating a key the role does not list");
+    c.check(matches!(publish::rotated(&base, Role::Timestamp, &k3, &pf::key(4)), Err(Error::Repo("invalid", _))), "model: rotating to a key another role lists");
+    c.check(publish::shares_keys(&shared) && !publish::shares_keys(&base), "model: shared keys are detected");
+    let entry = |arch: &[&str]| spam::repo_metadata::Target {
+        name: "a".to_string(),
+        version: "1.0.0".to_string(),
+        description: "d".to_string(),
+        architecture: arch.iter().map(|s| s.to_string()).collect(),
+        url: "x".to_string(),
+        length: 1,
+        sha256: [0; 32],
+        keys: vec![[1; 32]],
+        runtime: vec![],
+        build: vec![],
+        optional: vec![],
+        provides: vec![],
+        conflicts: vec![],
+    };
+    c.check(publish::clash(&entry(&["x86_64"]), &entry(&["x86_64", "arm"])), "model: an architecture in common clashes");
+    c.check(publish::clash(&entry(&["any"]), &entry(&["x86_64"])) && publish::clash(&entry(&["riscv"]), &entry(&["any"])), "model: any clashes with every architecture");
+    c.check(!publish::clash(&entry(&["x86_64"]), &entry(&["aarch64"])), "model: disjoint architectures do not clash");
+    let mut other = entry(&["x86_64"]);
+    other.version = "1.0.1".to_string();
+    c.check(!publish::clash(&entry(&["x86_64"]), &other), "model: another version does not clash");
+    c.check(publish::archive_path(&[0xab; 32]) == format!("packages/{}.slpkg", "ab".repeat(32)), "model: archives are content-addressed");
+    let _ = Release::new(Plan { repository: NAME.to_string(), base: None, root: 0, roles: ORDER.to_vec() });
+}
+
+fn mode(dir: &fs::Fd, name: &str) -> Option<u32> {
+    fs::lstat(dir, name).ok().map(|s| s.st_mode & 0o7777)
+}
+
+fn key_files(c: &mut Checks) {
+    let Some((dir, path)) = pf::scratch("publish-keys") else {
+        c.check(false, "key files: scratch directory");
+        return;
+    };
+    let key_path = format!("{}/a", path);
+    let made = keyfile::generate(&key_path);
+    c.check(made.is_ok(), "key files: generate writes a key pair");
+    c.check(mode(&dir, "a") == Some(0o600) && mode(&dir, "a.pub") == Some(0o644), "key files: modes 0600 and 0644");
+    let private = dir.read("a", 200, false).unwrap_or_default();
+    let public = dir.read("a.pub", 200, false).unwrap_or_default();
+    let seed = keyfile::parse_private(&private);
+    c.check(seed.as_ref().map(|s| s.public()) == keyfile::parse_public(&public), "key files: FILE.pub is the public key of FILE");
+    c.check(made.as_ref().map(|(k, _)| Some(*k) == keyfile::parse_public(&public)).unwrap_or(false), "key files: generate returns the public key");
+    c.check(matches!(keyfile::generate(&key_path), Err(Error::Repo("exists", _))), "key files: an existing key file is never replaced");
+    c.check(dir.read("a", 200, false).ok() == Some(private.clone()), "key files: the refused generate left the key unchanged");
+    dir.write_new_mode("b.pub", b"x", 0o644).unwrap();
+    c.check(matches!(keyfile::generate(&format!("{}/b", path)), Err(Error::Repo("exists", _))) && fs::lstat(&dir, "b").is_err(), "key files: an existing FILE.pub refuses generate and creates nothing");
+    let read = keyfile::read_private(&key_path, None);
+    c.check(read.as_ref().map(|s| s.public()).ok() == seed.as_ref().map(|s| s.public()), "key files: read_private reads a safe key");
+    c.check(keyfile::read_public(&format!("{}/a.pub", path)).ok() == seed.as_ref().map(|s| s.public()), "key files: read_public");
+    // Refusals of unsafe private key files.
+    dir.write_new_mode("loose", &private, 0o640).unwrap();
+    c.check(matches!(keyfile::read_private(&format!("{}/loose", path), None), Err(Error::Repo("invalid", m)) if m.contains("chmod 600")), "key files: a group-readable key is refused");
+    dir.link("link", "a").unwrap();
+    c.check(matches!(keyfile::read_private(&format!("{}/link", path), None), Err(Error::Repo("invalid", m)) if m.contains("symbolic link")), "key files: a symbolic link is refused");
+    let wrong = b"slopinux-ed25519-private-key-v1\nzz";
+    dir.write_new_mode("short", wrong, 0o600).unwrap();
+    c.check(matches!(keyfile::read_private(&format!("{}/short", path), None), Err(Error::Repo("invalid", _))), "key files: a file of another length is refused");
+    c.check(matches!(keyfile::read_private(&format!("{}/a.pub", path), None), Err(Error::Repo("invalid", _))), "key files: a public key file is not a private key");
+    c.check(keyfile::read_private(&format!("{}/missing", path), None).is_err(), "key files: a missing file is refused");
+    let st = fs::lstat(&dir, ".").unwrap();
+    c.check(
+        matches!(keyfile::read_private(&key_path, Some((st.st_dev, st.st_ino))), Err(Error::Repo("invalid", m)) if m.contains("repository directory")),
+        "key files: a key inside the repository a command writes is refused",
+    );
+    // Inside a repository (repository.json) or a SPAM state directory (.lock + profiles).
+    let repo = dir.mkdir_mode("repo", 0o700).unwrap();
+    repo.write_new_mode("repository.json", b"{}", 0o644).unwrap();
+    let inner = repo.mkdir_mode("keys", 0o700).unwrap();
+    inner.write_new_mode("k", &private, 0o600).unwrap();
+    c.check(matches!(keyfile::read_private(&format!("{}/repo/keys/k", path), None), Err(Error::Repo("invalid", m)) if m.contains("a repository directory")), "key files: a key inside a repository directory is refused");
+    c.check(matches!(keyfile::generate(&format!("{}/repo/keys/new", path)), Err(Error::Repo("invalid", _))) && fs::lstat(&inner, "new").is_err(), "key files: generate refuses a repository directory and creates nothing");
+    let state = dir.mkdir_mode("state", 0o700).unwrap();
+    state.write_new_mode(".lock", b"", 0o600).unwrap();
+    state.mkdir_mode("profiles", 0o700).unwrap();
+    c.check(matches!(keyfile::generate(&format!("{}/state/new", path)), Err(Error::Repo("invalid", m)) if m.contains("SPAM state")), "key files: generate refuses a SPAM state directory");
+    let open = dir.mkdir_mode("open", 0o777).unwrap();
+    open.mode(0o777).unwrap();
+    c.check(keyfile::generate(&format!("{}/open/k", path)).is_err() && fs::lstat(&open, "k").is_err(), "key files: generate refuses a directory others can write");
+    if let Some(seed) = seed {
+        // The key bytes never appear in an error message.
+        let hex = spam::repo_metadata::hex(seed.bytes());
+        let messages = [
+            keyfile::read_private(&format!("{}/loose", path), None).err(),
+            keyfile::read_private(&format!("{}/repo/keys/k", path), None).err(),
+            keyfile::generate(&key_path).err(),
+        ];
+        c.check(messages.iter().all(|m| !format!("{:?}", m).contains(&hex)), "key files: no message contains the private key");
+    }
+    drop(dir);
+    if let Some((top, _)) = pf::scratch("publish-keys-cleanup") {
+        drop(top);
+    }
+}
+
+fn names(list: &[(String, String)]) -> Vec<String> {
+    list.iter().map(|(n, v)| format!("{} {}", n, v)).collect()
+}
+
+fn flows(c: &mut Checks) {
+    let Some((top, path)) = pf::scratch("publish-flows") else {
+        c.check(false, "flows: scratch directory");
+        return;
+    };
+    let dir = format!("{}/repo", path);
+    let now = T + 60;
+    let keys = Keys::single();
+    let created = pf::create(&dir, &keys, &[0, 3, 4, 5], now);
+    c.check(created.as_ref().is_ok_and(|r| r.committed && r.root_version == 1), "flows: create commits root 1 and an empty release");
+    let Ok(created) = created else { return };
+    let anchor = created.root_sha256;
+    let root1 = top.read("repo/metadata/root/1.json", 1 << 20, false).unwrap_or_default();
+    c.check(package::sha256(&root1) == anchor, "flows: the fingerprint is the SHA-256 of metadata/root/1.json");
+    c.check(top.dir("repo/pending").is_err(), "flows: no pending release is left");
+    let modes = ["repo", "repo/metadata", "repo/metadata/root", "repo/repository.json", "repo/metadata/root/1.json", "repo/metadata/targets/1.json", "repo/.lock"];
+    c.check(modes.iter().all(|m| matches!(mode(&top, m), Some(0o755 | 0o644))), "flows: repository files are 0644 and directories 0755");
+    let first = pf::client(&dir, &anchor, None, now);
+    c.check(first.as_ref().is_ok_and(|(_, n)| n.is_empty()), "flows: a client adds the new, empty repository");
+    c.check(pf::create(&dir, &keys, &[0, 3, 4, 5], now).is_err_and(|e| matches!(e, Error::Repo("exists", _))), "flows: create refuses a directory that is not empty");
+    let hello = pf::archive("hello", "1.0.0", "'libgreet@>=1.0.0'");
+    let lib = pf::archive("libgreet", "1.0.0", "");
+    let published = pf::publish(&dir, &anchor, &[hello.clone(), lib.clone()], &[Role::Targets, Role::Snapshot, Role::Timestamp], &[5, 4, 3], now);
+    c.check(published.as_ref().is_ok_and(|r| r.committed && r.added.len() == 2), "flows: publish two archives in one release");
+    let path_of = |a: &[u8]| publish::archive_path(&package::sha256(a));
+    c.check(top.read(&format!("repo/{}", path_of(&hello)), 1 << 20, false).ok() == Some(hello.clone()), "flows: the archive is in packages/ under its SHA-256");
+    let (state, got) = match first {
+        Ok((s, _)) => match pf::client(&dir, &anchor, Some(&s), now) {
+            Ok(x) => x,
+            Err(e) => {
+                c.check(false, &format!("flows: client update after publish: {:?}", e));
+                return;
+            }
+        },
+        Err(_) => return,
+    };
+    c.check(names(&got) == vec!["hello 1.0.0", "libgreet 1.0.0"], "flows: the client sees both packages");
+    // The archives pass the client's package check (signed entry and package signature).
+    let mut t = repository::LocalDirectory::open(&dir).unwrap();
+    let targets = state.targets(now).unwrap().clone();
+    c.check(targets.packages.iter().all(|e| repository::fetch_package(&mut t, e).is_ok()), "flows: every published archive passes check_package");
+    c.check(
+        matches!(pf::publish(&dir, &anchor, &[hello.clone()], &[Role::Targets, Role::Snapshot, Role::Timestamp], &[5, 4, 3], now), Err(Error::Repo("exists", _))),
+        "flows: the same name and version again is refused",
+    );
+    c.check(
+        matches!(pf::publish(&dir, &anchor, &[pf::archive("x", "1.0.0", "")], &[Role::Targets], &[5, 4, 3], now), Err(Error::Repo("usage", _))),
+        "flows: a key that signs nothing in the release is refused",
+    );
+    c.check(
+        matches!(pf::publish(&dir, &[1; 32], &[pf::archive("x", "1.0.0", "")], &[Role::Targets], &[5], now), Err(Error::Repo("repository", m)) if m.contains("fingerprint")),
+        "flows: a wrong fingerprint is refused",
+    );
+    c.check(top.dir("repo/pending").is_err(), "flows: refused commands leave no pending release");
+    // Renew only the timestamp.
+    let renewed = pf::sign(&dir, &anchor, &[Role::Timestamp], &[3], now + 10);
+    c.check(renewed.as_ref().is_ok_and(|r| r.committed && r.status.len() == 1), "flows: sign renews the timestamp alone");
+    let state = pf::client(&dir, &anchor, Some(&state), now + 10).map(|x| x.0);
+    c.check(state.as_ref().is_ok_and(|s| s.floor(Role::Timestamp).version == 3), "flows: the client accepts the renewed timestamp");
+    c.check(matches!(pf::sign(&dir, &anchor, &[], &[], now), Err(Error::Repo("usage", _))), "flows: sign with nothing to do is refused");
+    let past = {
+        let repo = spam::publish_repo::open(&dir, false).unwrap();
+        pf::run_with(&[3], |s| spam::publish_repo::sign(&repo, &anchor, &pf::expires(&[Role::Timestamp], now), s, now, pf::hook))
+    };
+    c.check(matches!(past, Err(Error::Repo("invalid", m)) if m.contains("not in the future")), "flows: an expiry that is not in the future is refused");
+    // Rotate the targets key: old clients and new clients follow.
+    let rotated = pf::rotate(&dir, &anchor, Role::Targets, 5, 6, &[Role::Root, Role::Targets, Role::Snapshot, Role::Timestamp], &[0, 5, 6, 4, 3], now + 20);
+    c.check(rotated.as_ref().is_ok_and(|r| r.committed && r.root_version == 2), "flows: rotate-key targets writes root 2");
+    let state = state.and_then(|s| pf::client(&dir, &anchor, Some(&s), now + 20).map(|x| x.0));
+    c.check(state.as_ref().is_ok_and(|s| s.root().targets.keys == vec![pf::key(6)]), "flows: the client walks to the new root");
+    // A publish signed by the removed targets key signs nothing now.
+    c.check(
+        matches!(pf::publish(&dir, &anchor, &[pf::archive("y", "1.0.0", "")], &[Role::Targets, Role::Snapshot, Role::Timestamp], &[5, 4, 3], now + 30), Err(Error::Repo("usage", _))),
+        "flows: the rotated-out key can no longer sign targets",
+    );
+    c.check(
+        pf::publish(&dir, &anchor, &[pf::archive("y", "1.0.0", "")], &[Role::Targets, Role::Snapshot, Role::Timestamp], &[6, 4, 3], now + 30).is_ok(),
+        "flows: the new targets key publishes",
+    );
+    let fresh = pf::client(&dir, &anchor, None, now + 30);
+    c.check(fresh.as_ref().is_ok_and(|(_, n)| n.len() == 3), "flows: a new client from the first fingerprint follows the chain");
+    // Rotate a root key: root 3 must meet the old and the new root threshold.
+    let half = pf::rotate(&dir, &anchor, Role::Root, 0, 1, &[Role::Root], &[1], now + 40);
+    c.check(half.as_ref().is_ok_and(|r| !r.committed && r.status[0].thresholds.len() == 2), "flows: a root rotation signed only by the new key stays pending");
+    c.check(top.read("repo/metadata/root/3.json", 1 << 20, false).is_err(), "flows: the half-signed root 3 is not in place");
+    c.check(pf::client(&dir, &anchor, state.as_ref().ok(), now + 40).is_ok_and(|(s, _)| s.root().header.version == 2), "flows: clients stay on root 2 meanwhile");
+    let root_rotated = pf::sign(&dir, &anchor, &[], &[0], now + 40);
+    c.check(root_rotated.as_ref().is_ok_and(|r| r.committed && r.root_version == 3), "flows: a root rotation signed by old and new keys");
+    let state = state.and_then(|s| pf::client(&dir, &anchor, Some(&s), now + 40).map(|x| x.0));
+    c.check(state.as_ref().is_ok_and(|s| s.root().root.keys == vec![pf::key(1)]), "flows: the client follows the root rotation");
+    let newest = root_rotated.map(|r| r.root_sha256).unwrap_or([0; 32]);
+    c.check(pf::sign(&dir, &newest, &[Role::Timestamp], &[3], now + 50).is_ok(), "flows: the newest root's fingerprint anchors too");
+    c.check(pf::client(&dir, &anchor, None, now + 50).is_ok(), "flows: the first fingerprint still anchors a new client after two rotations");
+    pf::remove_tree(&top, "repo");
+}
+
+/// Thresholds met by key holders who sign separately.
+fn thresholds(c: &mut Checks) {
+    let Some((top, path)) = pf::scratch("publish-thresholds") else {
+        c.check(false, "thresholds: scratch directory");
+        return;
+    };
+    let dir = format!("{}/repo", path);
+    let now = T + 60;
+    let mut keys = Keys::single();
+    keys.targets = vec![5, 6, 7];
+    keys.thresholds[3] = 2;
+    let Ok(created) = pf::create(&dir, &keys, &[0, 3, 4, 5, 6], now) else {
+        c.check(false, "thresholds: create");
+        return;
+    };
+    let anchor = created.root_sha256;
+    let Ok((state, _)) = pf::client(&dir, &anchor, None, now) else {
+        c.check(false, "thresholds: client");
+        return;
+    };
+    let archive = pf::archive("tool", "1.0.0", "");
+    let first = pf::publish(&dir, &anchor, &[archive], &[Role::Targets], &[5], now + 1);
+    c.check(first.as_ref().is_ok_and(|r| !r.committed), "thresholds: one of two targets signatures leaves the release pending");
+    if let Ok(r) = &first {
+        let t = r.status.iter().find(|s| s.role == Role::Targets);
+        c.check(t.is_some_and(|t| t.thresholds[0].signed.len() == 1 && t.thresholds[0].keys.threshold == 2), "thresholds: the report says 1 of 2 signatures");
+        c.check(r.status.iter().filter(|s| s.header.is_none()).count() == 2, "thresholds: snapshot and timestamp are still to be created");
+    }
+    c.check(top.dir("repo/pending").is_ok(), "thresholds: the release is in pending/");
+    let seen = pf::client(&dir, &anchor, Some(&state), now + 1);
+    c.check(seen.as_ref().is_ok_and(|(_, n)| n.is_empty()), "thresholds: clients still see the previous release");
+    // Copying the incomplete targets into place does not fool a client.
+    let pending_targets = top.read("repo/pending/targets.json", 1 << 20, false).unwrap_or_default();
+    c.check(spam::repo_sign::Envelope::parse(&pending_targets, Role::Targets).is_ok_and(|e| !e.meets(Role::Targets, &spam::repo_metadata::RoleKeys { keys: vec![pf::key(5), pf::key(6), pf::key(7)], threshold: 2 })), "thresholds: the pending targets file is below its threshold");
+    c.check(matches!(pf::publish(&dir, &anchor, &[pf::archive("other", "1.0.0", "")], &[Role::Targets], &[6], now + 2), Err(Error::Repo("pending", _))), "thresholds: other commands refuse while a release is pending");
+    c.check(matches!(pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[4, 3], now + 2), Err(Error::Repo("usage", m)) if m.contains("not complete")), "thresholds: snapshot cannot be created before targets is complete");
+    c.check(matches!(pf::sign(&dir, &anchor, &[], &[5], now + 2), Err(Error::Repo("usage", _))), "thresholds: the same holder signing again signs nothing");
+    let second = pf::sign(&dir, &anchor, &[], &[7], now + 3);
+    c.check(second.as_ref().is_ok_and(|r| !r.committed && r.status[0].complete()), "thresholds: the second holder completes targets");
+    let last = pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[4, 3], now + 4);
+    c.check(last.as_ref().is_ok_and(|r| r.committed), "thresholds: the snapshot and timestamp holder commits the release");
+    let seen = pf::client(&dir, &anchor, Some(&state), now + 4);
+    c.check(seen.as_ref().is_ok_and(|(_, n)| names(n) == vec!["tool 1.0.0"]), "thresholds: clients see the release once it is complete");
+    c.check(top.dir("repo/pending").is_err(), "thresholds: pending/ is removed after the commit");
+    pf::remove_tree(&top, "repo");
+}
+
+/// The repository directory changed by someone else between runs.
+fn hostile(c: &mut Checks) {
+    let Some((top, path)) = pf::scratch("publish-hostile") else {
+        c.check(false, "hostile: scratch directory");
+        return;
+    };
+    let dir = format!("{}/repo", path);
+    let now = T + 60;
+    let all = [Role::Targets, Role::Snapshot, Role::Timestamp];
+    let Ok(created) = pf::create(&dir, &Keys::single(), &[0, 3, 4, 5], now) else {
+        c.check(false, "hostile: create");
+        return;
+    };
+    let anchor = created.root_sha256;
+    let _ = pf::publish(&dir, &anchor, &[pf::archive("a", "1.0.0", "")], &all, &[5, 4, 3], now);
+    let repo = top.dir("repo").unwrap();
+    let meta = repo.dir("metadata/targets").unwrap();
+    let original = meta.read("2.json", 1 << 20, false).unwrap();
+    // A tampered targets file: one byte of its document changed.
+    let mut tampered = original.clone();
+    if let Some(at) = tampered.windows(5).position(|w| w == b"1.0.0") {
+        tampered[at] = b'9';
+    }
+    meta.unlink("2.json").unwrap();
+    meta.write_new_mode("2.json", &tampered, 0o644).unwrap();
+    let refused = pf::publish(&dir, &anchor, &[pf::archive("b", "1.0.0", "")], &all, &[5, 4, 3], now);
+    c.check(matches!(refused, Err(Error::Repo("repository", _))), "hostile: nothing is signed on top of a tampered targets file");
+    meta.unlink("2.json").unwrap();
+    meta.write_new_mode("2.json", &original, 0o644).unwrap();
+    // A versioned file beyond the current ones (interrupted, foreign or rolled back).
+    meta.write_new_mode("3.json", b"{}", 0o644).unwrap();
+    c.check(matches!(pf::publish(&dir, &anchor, &[pf::archive("b", "1.0.0", "")], &all, &[5, 4, 3], now), Err(Error::Repo("repository", m)) if m.contains("3.json")), "hostile: an unreferenced newer targets file is refused");
+    meta.unlink("3.json").unwrap();
+    // A forged root 2 (signed by an unknown key) stops every command.
+    let forged = {
+        let mut root = super::repo_fixture::standard_root(&super::repo_fixture::Keys::new(), 2);
+        root.header.repository = NAME.to_string();
+        super::repo_fixture::sign(&root, &[12])
+    };
+    let roots = repo.dir("metadata/root").unwrap();
+    roots.write_new_mode("2.json", &forged, 0o644).unwrap();
+    c.check(matches!(pf::sign(&dir, &anchor, &[Role::Timestamp], &[3], now), Err(Error::Repo("repository", m)) if m.contains("root")), "hostile: a forged next root is refused");
+    roots.unlink("2.json").unwrap();
+    // A symbolic link in place of repository.json.
+    let ts = repo.read("repository.json", 1 << 20, false).unwrap();
+    repo.unlink("repository.json").unwrap();
+    repo.link("repository.json", "metadata/targets/2.json").unwrap();
+    c.check(matches!(pf::sign(&dir, &anchor, &[Role::Timestamp], &[3], now), Err(Error::Repo("repository", _))), "hostile: a symbolic link for repository.json is refused");
+    repo.unlink("repository.json").unwrap();
+    repo.write_new_mode("repository.json", &ts, 0o644).unwrap();
+    // A pending release planted by someone without a key is refused before anyone signs it.
+    c.check(
+        pf::publish(&dir, &anchor, &[pf::archive("b", "1.0.0", "")], &[Role::Targets], &[5], now).is_ok_and(|r| !r.committed),
+        "hostile: publish without snapshot and timestamp dates leaves a pending release",
+    );
+    // (a single-key targets role completes targets in that run; a pending release
+    // waits only for snapshot and timestamp, which nothing has signed yet)
+    let pending = repo.dir("pending");
+    if let Ok(p) = pending {
+        let plan = p.read("plan.json", 4096, false).unwrap_or_default();
+        p.unlink("targets.json").ok();
+        let evil = {
+            let mut doc = spam::repo_metadata::Targets::parse(&spam::repo_sign::Envelope::parse(&original, Role::Targets).unwrap().document).unwrap();
+            doc.header.version = 3;
+            super::repo_fixture::sign(&doc, &[12])
+        };
+        p.write_new_mode("targets.json", &evil, 0o644).unwrap();
+        c.check(
+            matches!(pf::sign(&dir, &anchor, &[Role::Snapshot, Role::Timestamp], &[4, 3], now), Err(Error::Repo("repository", m)) if m.contains("pending")),
+            "hostile: a pending targets file signed by no targets key is refused",
+        );
+        let _ = plan;
+    } else {
+        c.check(true, "hostile: (no pending release to tamper with)");
+    }
+    let unread: BTreeMap<u8, u8> = BTreeMap::new();
+    let _ = (unread, MetaError::NoMetadata, FAR);
+    pf::remove_tree(&top, "repo");
+}
