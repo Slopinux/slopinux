@@ -126,13 +126,16 @@ SLOPLIBC_COMMON_OBJS := $(OBJ)/sloplibc/arch/x86_64/syscall.o \
                         $(OBJ)/sloplibc/src/math-scale.o \
                         $(OBJ)/sloplibc/src/math-trig.o \
                         $(OBJ)/sloplibc/src/module.o \
+                        $(OBJ)/sloplibc/src/namespace.o \
                         $(OBJ)/sloplibc/src/netif.o \
                         $(OBJ)/sloplibc/src/netutil.o \
+                        $(OBJ)/sloplibc/src/prctl.o \
                         $(OBJ)/sloplibc/src/printf.o \
                         $(OBJ)/sloplibc/src/printf-float.o \
                         $(OBJ)/sloplibc/src/process.o \
                         $(OBJ)/sloplibc/src/random.o \
                         $(OBJ)/sloplibc/src/resolv.o \
+                        $(OBJ)/sloplibc/src/resource.o \
                         $(OBJ)/sloplibc/src/signal.o \
                         $(OBJ)/sloplibc/src/socket.o \
                         $(OBJ)/sloplibc/src/startup.o \
@@ -421,7 +424,8 @@ LIBC_TEST_SRCS  := tests/sloplibc/libc-test.c tests/sloplibc/libc-test-config.c 
                    tests/sloplibc/libc-test-signal.c tests/sloplibc/libc-test-socket.c \
                    tests/sloplibc/libc-test-stdio.c tests/sloplibc/libc-test-string.c \
                    tests/sloplibc/libc-test-time.c tests/sloplibc/libc-test-userdb.c \
-                   tests/sloplibc/libc-test-identity.c
+                   tests/sloplibc/libc-test-identity.c \
+                   tests/sloplibc/libc-test-sandbox.c
 LIBC_TEST       := $(BIN)/libc-test
 LIBC_TEST_OBJS  := $(patsubst tests/%.c,$(OBJ)/tests/%.o,$(LIBC_TEST_SRCS))
 LIBC_TEST_AUDIT := $(BUILD)/.audit-libc-test

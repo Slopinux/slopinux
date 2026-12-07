@@ -518,6 +518,7 @@ int main(int argc, char **argv, char **envp)
     test_userdb();
     test_identity();
     test_config();
+    test_sandbox();
     test_math();
     test_mtrans();
     test_time();

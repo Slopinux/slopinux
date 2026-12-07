@@ -10,6 +10,7 @@ pub type c_int = i32;
 pub type c_uint = u32;
 pub type pid_t = i32;
 pub type size_t = usize;
+pub type c_ulong = u64;
 pub type ssize_t = isize;
 pub use core::ffi::c_void;
 
@@ -26,6 +27,7 @@ pub const O_EXCL: c_int = 0o200;
 pub const O_DIRECTORY: c_int = 0o200000;
 pub const O_NOFOLLOW: c_int = 0o400000;
 pub const O_CLOEXEC: c_int = 0o2000000;
+pub const O_PATH: c_int = 0o10000000;
 pub const AT_FDCWD: c_int = -100;
 
 pub const ENOENT: c_int = 2;
@@ -74,6 +76,115 @@ pub struct Dirent {
 #[repr(C)]
 pub struct DIR {
     _private: [u8; 0],
+}
+
+/// `sched.h`: namespace flags (D-112).
+pub const CLONE_NEWNS: c_int = 0x0002_0000;
+pub const CLONE_NEWCGROUP: c_int = 0x0200_0000;
+pub const CLONE_NEWUTS: c_int = 0x0400_0000;
+pub const CLONE_NEWIPC: c_int = 0x0800_0000;
+pub const CLONE_NEWUSER: c_int = 0x1000_0000;
+pub const CLONE_NEWPID: c_int = 0x2000_0000;
+pub const CLONE_NEWNET: c_int = 0x4000_0000;
+pub const EUSERS: c_int = 87;
+pub const EPERM: c_int = 1;
+pub const EINVAL: c_int = 22;
+pub const ENOTDIR: c_int = 20;
+pub const EROFS: c_int = 30;
+
+/// `sys/mount.h`
+pub const MS_RDONLY: c_ulong = 1;
+pub const MS_NOSUID: c_ulong = 2;
+pub const MS_NODEV: c_ulong = 4;
+pub const MS_NOEXEC: c_ulong = 8;
+pub const MS_REMOUNT: c_ulong = 32;
+pub const MS_BIND: c_ulong = 4096;
+pub const MS_MOVE: c_ulong = 8192;
+pub const MS_REC: c_ulong = 16384;
+pub const MS_PRIVATE: c_ulong = 1 << 18;
+pub const MNT_DETACH: c_int = 2;
+
+/// `sys/statfs.h`: x86_64 `struct statfs` (120 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Statfs {
+    pub f_type: i64,
+    pub f_bsize: i64,
+    pub f_blocks: u64,
+    pub f_bfree: u64,
+    pub f_bavail: u64,
+    pub f_files: u64,
+    pub f_ffree: u64,
+    pub f_fsid: [c_int; 2],
+    pub f_namelen: i64,
+    pub f_frsize: i64,
+    pub f_flags: i64,
+    pub f_spare: [i64; 4],
+}
+
+/// `poll.h`
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Pollfd {
+    pub fd: c_int,
+    pub events: i16,
+    pub revents: i16,
+}
+pub const POLLIN: i16 = 0x001;
+pub const POLLHUP: i16 = 0x010;
+
+/// `fcntl.h`
+pub const F_GETFD: c_int = 1;
+
+/// `sys/prctl.h` (D-112).
+pub const PR_SET_PDEATHSIG: c_int = 1;
+pub const PR_SET_DUMPABLE: c_int = 4;
+pub const PR_CAPBSET_DROP: c_int = 24;
+pub const PR_SET_SECUREBITS: c_int = 28;
+pub const PR_SET_NO_NEW_PRIVS: c_int = 38;
+pub const PR_GET_NO_NEW_PRIVS: c_int = 39;
+pub const PR_CAP_AMBIENT: c_int = 47;
+pub const PR_CAP_AMBIENT_CLEAR_ALL: c_ulong = 4;
+pub const SECBIT_NOROOT: c_ulong = 1 << 0;
+pub const SECBIT_NOROOT_LOCKED: c_ulong = 1 << 1;
+pub const SECBIT_NO_SETUID_FIXUP: c_ulong = 1 << 2;
+pub const SECBIT_NO_SETUID_FIXUP_LOCKED: c_ulong = 1 << 3;
+pub const SECBIT_KEEP_CAPS_LOCKED: c_ulong = 1 << 5;
+pub const SECBIT_NO_CAP_AMBIENT_RAISE: c_ulong = 1 << 6;
+pub const SECBIT_NO_CAP_AMBIENT_RAISE_LOCKED: c_ulong = 1 << 7;
+
+/// `sys/resource.h` (D-112).
+pub const RLIMIT_CPU: c_int = 0;
+pub const RLIMIT_FSIZE: c_int = 1;
+pub const RLIMIT_CORE: c_int = 4;
+pub const RLIMIT_NPROC: c_int = 6;
+pub const RLIMIT_NOFILE: c_int = 7;
+pub const RLIMIT_AS: c_int = 9;
+pub const RLIM_INFINITY: u64 = !0;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rlimit {
+    pub rlim_cur: u64,
+    pub rlim_max: u64,
+}
+/// `unistd.h`: close_range flags.
+pub const CLOSE_RANGE_CLOEXEC: c_uint = 4;
+
+/// `sys/capability.h` (D-112): version 3 header and its two data elements.
+pub const SLOP_CAPABILITY_VERSION_3: c_uint = 0x2008_0522;
+pub const SLOP_CAPABILITY_U32S: usize = 2;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CapHeader {
+    pub version: c_uint,
+    pub pid: c_int,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CapData {
+    pub effective: c_uint,
+    pub permitted: c_uint,
+    pub inheritable: c_uint,
 }
 
 /// `sys/reboot.h`
@@ -152,6 +263,46 @@ extern "C" {
         signature: *const u8,
     ) -> c_int;
 
+    // sched.h, sys/mount.h, unistd.h: namespaces and root changes (D-112)
+    pub fn unshare(flags: c_int) -> c_int;
+    pub fn slop_clone(flags: c_ulong) -> pid_t;
+    pub fn pivot_root(new_root: *const c_char, put_old: *const c_char) -> c_int;
+    pub fn chroot(path: *const c_char) -> c_int;
+    pub fn sethostname(name: *const c_char, len: size_t) -> c_int;
+
+    // Process, file system and descriptor calls used by the build sandbox (D-112).
+    pub fn mount(
+        source: *const c_char,
+        target: *const c_char,
+        filesystemtype: *const c_char,
+        mountflags: c_ulong,
+        data: *const c_void,
+    ) -> c_int;
+    pub fn umount2(target: *const c_char, flags: c_int) -> c_int;
+    pub fn chdir(path: *const c_char) -> c_int;
+    pub fn statfs(path: *const c_char, buf: *mut Statfs) -> c_int;
+    pub fn fstatfs(fd: c_int, buf: *mut Statfs) -> c_int;
+    pub fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
+    pub fn poll(fds: *mut Pollfd, nfds: u64, timeout: c_int) -> c_int;
+    pub fn dup2(oldfd: c_int, newfd: c_int) -> c_int;
+    pub fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    pub fn setsid() -> pid_t;
+    pub fn isatty(fd: c_int) -> c_int;
+    pub fn getresuid(ruid: *mut c_uint, euid: *mut c_uint, suid: *mut c_uint) -> c_int;
+    pub fn getresgid(rgid: *mut c_uint, egid: *mut c_uint, sgid: *mut c_uint) -> c_int;
+    pub fn getgroups(size: c_int, list: *mut c_uint) -> c_int;
+    pub fn clock_gettime(clock: c_int, tp: *mut Timespec) -> c_int;
+
+    // sys/resource.h, unistd.h (D-112)
+    pub fn getrlimit(resource: c_int, limit: *mut Rlimit) -> c_int;
+    pub fn setrlimit(resource: c_int, limit: *const Rlimit) -> c_int;
+    pub fn close_range(first: c_uint, last: c_uint, flags: c_uint) -> c_int;
+
+    // sys/prctl.h, sys/capability.h (D-112)
+    pub fn prctl(option: c_int, arg2: c_ulong, arg3: c_ulong, arg4: c_ulong, arg5: c_ulong) -> c_int;
+    pub fn capget(header: *mut CapHeader, data: *mut CapData) -> c_int;
+    pub fn capset(header: *mut CapHeader, data: *const CapData) -> c_int;
+
     // sys/reboot.h
     pub fn slop_reboot(cmd: c_uint) -> c_int;
 }
@@ -173,6 +324,12 @@ pub unsafe fn set_errno(value: c_int) {
     }
 }
 const _: () = assert!(core::mem::size_of::<Stat>() == 144);
+const _: () = assert!(core::mem::size_of::<CapHeader>() == 8);
+const _: () = assert!(core::mem::size_of::<Rlimit>() == 16);
+const _: () = assert!(core::mem::size_of::<Statfs>() == 120);
+const _: () = assert!(core::mem::offset_of!(Statfs, f_flags) == 80);
+const _: () = assert!(core::mem::size_of::<Pollfd>() == 8);
+const _: () = assert!(core::mem::size_of::<CapData>() == 12);
 const _: () = assert!(core::mem::offset_of!(Stat, st_mode) == 24);
 const _: () = assert!(core::mem::offset_of!(Stat, st_size) == 48);
 const _: () = assert!(core::mem::offset_of!(Dirent, d_name) == 19);

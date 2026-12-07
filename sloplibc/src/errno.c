@@ -44,6 +44,7 @@ char *strerror(int error)
     case EPROTO: return "Protocol error";
     case EBADMSG: return "Bad message";
     case EOVERFLOW: return "Value too large for defined data type";
+    case EUSERS: return "Too many users";
     case ENOTSOCK: return "Socket operation on non-socket";
     case EMSGSIZE: return "Message too long";
     case EPROTOTYPE: return "Protocol wrong type for socket";
