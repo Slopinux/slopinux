@@ -4684,9 +4684,9 @@ one and mark the old one `Superseded by D-NNN`.
 
 ## D-115 — sloptls part 3: X.509 parsing, chain validation and host names
 
-- **Date:** 2026-12-07 · **Status:** the owners' decisions below are binding; the
-  implementation choices are the agent's, inside them; the open questions at the end
-  await the owners, each implemented as the most conservative behaviour (refuse).
+- **Date:** 2026-12-07 · **Status:** the owners' decisions below are binding, including
+  their answers of 2026-12-07 to every former open question (O-1 to O-17, A to H; fix
+  round 2); the implementation choices are the agent's, inside them.
   (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-115.)
 - **Problem:** Stage 8 #13 part 3 (D-094): the TLS client needs to parse the server's
   certificates, validate the chain against trust anchors the user supplies, and check
@@ -4747,12 +4747,16 @@ one and mark the old one `Superseded by D-NNN`.
     attributes, OIDs of 64 bytes with arcs up to 128 bits (2.25 UUID OIDs fit), 4 MiB and
     1,024 certificates per anchor file, host names of 253 bytes.
   - Path building in the server's order with no search (SLOPTLS.md §5); the first
-    anchor (file order) whose subject matches and whose key verifies ends the path.
+    anchor (file order) whose subject matches, whose key verifies and that passes its
+    own checks ends the path (answer to D); certificates after that anchor point are
+    ignored (answer to O-6).
   - Names are compared as DER bytes (the conservative choice; RFC 5280 7.1 allows
     string preparation).
-  - Anchor checks beyond RFC 5280 6.1.1 (d) (version, validity, algorithms, key, CA
-    role, pathLenConstraint, critical extensions): the conservative reading of the
-    owners' answers 2, 3 and 8, which name chains, not only received certificates.
+  - Anchor checks beyond RFC 5280 6.1.1 (d) (version, validity, key, CA role,
+    pathLenConstraint, critical extensions): the conservative reading of the owners'
+    answers 2, 3 and 8, which name chains, not only received certificates, confirmed by
+    their answer to O-9; the anchor's own signature and its algorithm are never judged
+    (answers to O-16 and G).
   - CA certificates without keyUsage are refused: RFC 5280 4.2.1.3 requires CAs to
     include it (6.1.4 (n) alone would accept its absence); OpenSSL's strict mode agrees.
   - Every key is checked when the chain is validated, not first when it is used: the
@@ -4767,13 +4771,25 @@ one and mark the old one `Superseded by D-NNN`.
     certificate it was tried for (review finding 7).
   - The anchor file (SLOPTLS.md §7): RFC 7468 PEM, strict inside blocks; outside them
     only well-formed BEGIN/END boundaries count and every other line is ignored text
-    (RFC 7468 §2; before review finding 10 a dashed separator refused the file); any
-    non-certificate label or unparseable block refuses the whole file (question A), a
-    private-key label is named as such; errors carry line numbers only.
-  - Tests (TESTING.md): hand-made cases for every parser and limit; 128 chains built
+    (RFC 7468 §2; before review finding 10 a dashed separator refused the file); a
+    CERTIFICATE block the certificate parser refuses is skipped and reported with its
+    line (answer to A); any other label, bad base64 or a malformed boundary refuses the
+    whole file, a private-key label is named as such (H); errors carry line numbers
+    only.
+  - Parse-time strictness for every subjectAltName entry (maintainer's review of PR
+    #123, P2; SLOPTLS.md §4a): each GeneralName form is checked when the certificate
+    is parsed, and a malformed entry refuses the certificate instead of being skipped
+    when names are matched. dNSName must be in the preferred name syntax (with `*` only
+    as the whole leftmost label), which RFC 5280 4.2.1.6 requires; this also refuses
+    certificates with partial wildcards or underscores in a dNSName, which RFC 9525
+    6.3 would only have ignored (agent's choice, for consistency with the iPAddress
+    rule the maintainer asked for; CA/Browser Forum rules forbid both in public
+    certificates). Every BIT STRING has its unused bits zero (P3).
+  - Tests (TESTING.md): hand-made cases for every parser and limit; 168 chains built
     field by field by `tests/sloptls/gen/gen-x509-cases.py`, signed with the `openssl`
-    command and checked against `openssl verify` (97 agree, 31 counted exceptions in 21
-    named classes; any other disagreement stops the generator); RFC 5280 C.1–C.3 and
+    command and checked against `openssl verify` (125 agree, 43 counted exceptions in 18
+    named classes, each backed by a decision; any other disagreement stops the
+    generator); RFC 5280 C.1–C.3 and
     RFC 8448's certificates (`gen/extract-rfc-certs.py`); a fuzz program with a
     signature oracle and an oracle on accepted mutated chains (the generator's record of
     real signers, validity and names); the unit suite also linked with the UBSan-trap
@@ -4781,94 +4797,118 @@ one and mark the old one `Superseded by D-NNN`.
   - No QEMU suite: sloptls only computes (no system calls besides memory), so the host
     run executes the same static binary a VM would; system tests come with part 5,
     where `spam` uses it over the network (ROADMAP criteria 7 and 11).
-- **Open questions awaiting the owners** (each implemented as (a), the most
-  conservative; numbered O-n in SLOPTLS.md):
-  - O-1. A server certificate without extendedKeyUsage. (a) refused (implemented);
-    (b) accepted, as RFC 5280 4.2.1.12 treats an absent extension as unrestricted
-    (OpenSSL accepts).
+- **The open questions and the owners' answers (2026-12-07, relayed by the project
+  member who forwards the owner's decisions).** Each question was first implemented as
+  its most conservative option and pinned by a test; the owners answered all of them on
+  2026-12-07, and fix round 2 implemented the answers (tests on both sides of each line
+  in `tests/sloptls/`, generated cases compared with `openssl verify`). Question, then
+  the answer in the owners' terms, then what sloptls does:
+  - O-1. A server certificate without extendedKeyUsage. **Answer: a server certificate
+    without the extendedKeyUsage extension is accepted; if the extension is present it
+    must include server authentication** (RFC 5280 §4.2.1.12). Changed: was refused
+    with `NotServerAuth`. Cases `eku-absent`, `eku-and-key-usage-absent` (accepted),
+    `eku-client-only`, `eku-any-only` (refused).
   - O-2. A server certificate with basicConstraints cA TRUE that is not itself a trust
-    anchor. (a) refused (implemented); (b) accepted (RFC 5280, OpenSSL). A pinned
-    self-signed certificate with cA TRUE is accepted either way (answer 6).
-  - O-3. extendedKeyUsage beyond the server certificate. (a) anyExtendedKeyUsage never
-    counts as serverAuth; an intermediate or anchor with extendedKeyUsage must list
-    serverAuth; one without is accepted (implemented; OpenSSL agrees); (b) ignore
-    extendedKeyUsage on CA certificates; (c) require it on CA certificates; (d) accept
-    anyExtendedKeyUsage as any purpose.
-  - O-4. Name comparison for chaining. (a) DER byte equality (implemented); (b) RFC 5280
-    7.1 with RFC 4518 string preparation (OpenSSL canonicalises names).
-  - O-5. Paths. (a) only the server's order, no reordering or backtracking
-    (implemented); (b) search a bounded set of orderings and anchors (cross-signed
-    chains).
-  - O-6. Certificates after the path that are not a copy of its anchor. (a) refused
-    (implemented); (b) ignored (RFC 8446 4.4.2 asks clients to be prepared for
-    extraneous certificates; OpenSSL ignores them).
-  - O-7. An intermediate certificate in the anchor file. (a) every certificate in the
-    file is an anchor, and the path ends at the first certificate that is or is issued
-    by one (implemented); (b) prefer continuing to a self-signed anchor further up;
-    (c) only self-signed certificates and exact copies of the server certificate are
-    anchors.
-  - O-8. RSASSA-PSS subject keys (id-RSASSA-PSS). (a) refused (implemented); (b) accepted
-    with parameters restricted as in D-110 answer 5, offering rsa_pss_pss_* schemes.
-  - O-9. Checks on the anchor itself (validity, version, algorithms, key, CA role,
-    pathLenConstraint, critical extensions). (a) enforced (implemented); (b) RFC 5280's
-    minimum: only the anchor's name and key.
-  - O-10. Policy extensions. (a) policyConstraints, policyMappings and inhibitAnyPolicy
-    refuse the chain whenever present, certificatePolicies when critical (implemented);
-    (b) implement RFC 5280 policy processing; (c) ignore them when non-critical.
-  - O-11. Version 1 and 2 certificates, including v1 self-signed anchors. (a) refused
-    (implemented; OpenSSL's strict mode also refuses a v1 CA); (b) accept v1 anchors.
-  - O-12. Whether the 8-certificate limit counts the anchor. (a) it does: path plus
-    anchor at most 8, and the server's list at most 8 (implemented); (b) 8 certificates
-    without the anchor.
-  - O-13. Host names. (a) a trailing dot, U-labels and other non-ASCII bytes, and
-    underscores are refused as hosts; a wildcard needs at least two labels after `*`;
-    no public suffix list (implemented); (b) strip one trailing dot; (c) convert U-labels
-    to A-labels (IDNA) in sloptls; (d) allow `*.example` or use a public suffix list.
-  - O-14. A GeneralizedTime before 2050. (a) refused, as RFC 5280 4.1.2.5 requires
-    UTCTime there (implemented); (b) either encoding for any year (OpenSSL).
-  - O-15. Serial numbers that are not positive or longer than 20 bytes. (a) refused
-    (implemented; RFC 5280 4.1.2.2 forbids them for CAs and asks relying parties to cope
-    gracefully); (b) accepted.
-  - O-16. A trust anchor's own SHA-1 self-signature, which is never verified. (a)
-    refuses chains that end at it (implemented: answer 2 names chains); (b) ignored, as
-    the signature is not used (OpenSSL).
-  - O-17. NIST's PKITS (the established RFC 5280 path-validation test set) is an external
-    download and was not fetched (AGENTS.md §7). Recommended: add it, with the tests
-    that need policy processing, name constraints or CRLs marked as refused by design.
-- **Open questions from the independent review of PR #123 (2026-12-07)**, implemented
-  as (a), each pinned by a test until the owners answer (reproductions are cases of
-  `tests/sloptls/x509-cases.rs` or `anchor-cases.rs`):
-  - A. An anchor file holds a certificate sloptls cannot parse. (a) the whole file is
-    refused (implemented; `anchors.rs`; the container's 113-root Mozilla bundle is
-    refused at line 634 because of seven such roots, SLOPTLS.md §7; pinned on a
-    synthetic bundle in `anchor-cases.rs`); (b) skip that certificate and warn with its
-    line number; (c) parse anchors leniently and refuse only chains that end at it.
-  - B. A pinned server certificate (owners' answer 6) sent together with its chain.
-    (a) refused with `UnusedCertificates` (implemented; case
-    `question-b-pinned-leaf-sent-with-chain`: anchors = the leaf, the server sends
-    `[leaf, intermediate]`; OpenSSL accepts); (b) accept and ignore the rest of the list.
-  - C. A pinned certificate without extendedKeyUsage, as `openssl req -x509 -addext
-    subjectAltName=DNS:...` makes it. (a) refused with `NotServerAuth` (implemented;
-    case `question-c-pinned-without-eku`; OpenSSL accepts); (b) do not require
-    extendedKeyUsage for pinned certificates.
-  - D. Several anchors match by name and key and the first fails its own checks. (a)
-    refused: the first anchor whose key verifies ends the path (implemented, order-
-    dependent; cases `question-d-expired-anchor-first`, `Expired` at the anchor, and
-    `-second`, accepted; OpenSSL accepts both); (b) try the next matching anchor.
-  - E. CA certificates without keyUsage. (a) refused (implemented since commit
-    `a587709`; stricter than RFC 5280 6.1.4 (n), which checks keyCertSign only when the
-    extension is present, and based on 4.2.1.3, which requires CAs to include it;
-    cases `intermediate-without-key-usage`, `anchor-without-key-usage`; OpenSSL's strict
-    mode refuses too); (b) accepted.
-  - F. Explicitly encoded DEFAULT values (`critical FALSE`, `cA FALSE`). (a) refused as
-    not DER (implemented; case `critical-false-explicit`; OpenSSL accepts); (b) accepted.
-  - G. An anchor's own self-signature uses a refused algorithm other than SHA-1 (for
-    example a P-384 key with ecdsa-with-SHA256; three Mozilla roots are like that). (a)
-    ignored (implemented; inconsistent with O-16, which refuses a SHA-1 self-signed
-    anchor; case `question-g-anchor-self-signature-mixed-pair`, accepted); (b) refused,
-    like SHA-1; (c) an anchor's self-signature is never judged, SHA-1 included.
-  - H. A private-key block in the anchor file. (a) the whole file is refused with
-    `PrivateKey` (implemented; `anchor-cases.rs`); (b) skip the block with a warning.
+    anchor. **Answer: refused, as implemented** (a pinned self-signed certificate with
+    cA TRUE is accepted, answer 6). Case `leaf-is-ca`.
+  - O-3. extendedKeyUsage beyond the server certificate. **Answer: as implemented: on CA
+    certificates anyExtendedKeyUsage does not count, and an extendedKeyUsage extension,
+    if present, must include serverAuth**; a CA without it is accepted.
+  - O-4. Name comparison for chaining. **Answer: names are compared as exact bytes, as
+    implemented.**
+  - O-5. Paths. **Answer: no reordering and no alternative paths, as implemented.**
+  - O-6. Certificates after the path. **Answer: certificates after the point where the
+    path reaches a trust anchor are ignored.** Precisely: the path is built in the order
+    sent; as soon as the certificate at position i is itself an anchor (byte-identical)
+    or is issued by an anchor, the path is complete and positions after i are not
+    examined at all: not parsed for policy, not counted against the 8-certificate limit
+    beyond what O-12 says, but still bounded in size and count by the existing input
+    limits. Certificates before that point that are unused (out of order, unrelated)
+    stay refused (O-5). Changed: was refused with `UnusedCertificates`, which is gone.
+    What is still done to ignored certificates (agent's reading of "bounded by the
+    existing input limits"): the server's list has at most 8 entries in all, and each
+    entry at most 65,536 bytes; nothing else, so they give no parsing surface. "Issued
+    by an anchor" means an anchor with the certificate's issuer name whose key verifies
+    its signature and that passes its own checks (D). Cases `extra-cert`,
+    `extra-certs-after-root`, `ignored-*`, `unrelated-before-anchor`,
+    `unparseable-before-anchor`, `anchor-point-*`, `chain-9-received-mostly-ignored`;
+    unit tests in `chain-cases.rs` (garbage and oversized certificates after the anchor
+    point).
+  - O-7. An intermediate certificate in the anchor file. **Answer: every certificate in
+    the anchor file is an anchor, as implemented.**
+  - O-8. RSASSA-PSS subject keys. **Answer: refused, as implemented.**
+  - O-9. Checks on the anchor itself. **Answer: anchors are checked like CA
+    certificates, as implemented, except the self-signature (O-16).**
+  - O-10. Policy extensions. **Answer: critical policy extensions refuse the chain, as
+    implemented** (policyConstraints, policyMappings and inhibitAnyPolicy whenever
+    present, certificatePolicies when critical).
+  - O-11. Version 1 and 2 certificates. **Answer: refused, also as anchors, as
+    implemented.**
+  - O-12. Whether the 8-certificate limit counts the anchor. **Answer: it does, as
+    implemented** (path plus anchor at most 8; the server's list at most 8).
+  - O-13. Host names. **Answer: as implemented** (trailing dot, U-labels, other
+    non-ASCII bytes and underscores refused as hosts; a wildcard needs two labels after
+    `*`; no public suffix list).
+  - O-14. A GeneralizedTime before 2050. **Answer: a date before 2050 encoded as
+    GeneralizedTime is accepted** (RFC 5280 forbids producing it; one Mozilla root
+    does). **Still strict otherwise: `YYYYMMDDHHMMSSZ` only, no fractions, no
+    offsets.** Changed: was `Der(BadTime)`. Any year 0000–9999 is accepted (the
+    proleptic Gregorian calendar; floor division makes year 0 correct). Cases
+    `generalized-before-2050`, `generalized-not-before-2026` (accepted),
+    `generalized-fraction`, `generalized-offset` (refused; OpenSSL refuses both too).
+  - O-15. Serial numbers that are zero, negative or over 20 bytes. **Answer: a serial
+    number that is zero or negative stays refused** (with A's answer such a root in an
+    anchor file is skipped with a warning; six Mozilla roots are skipped for this
+    reason, SLOPTLS.md §7).
+  - O-16. A trust anchor's own SHA-1 self-signature. **Answer (together with G): a
+    trust anchor's own self-signature is never judged: not its algorithm (SHA-1, a
+    mixed ECDSA pair), and not its validity as a signature. An anchor is trusted by
+    being in the file. Everything else about an anchor that O-9 covers stays checked
+    (validity dates, CA flag, key usage, key size and type policy for its key).**
+    Changed: a SHA-1 or otherwise refused self-signature algorithm on an anchor refused
+    the chain. Cases `sha1-anchor-self-signature`,
+    `anchor-self-signature-unsupported-algorithm`, `sha1-root-sent-as-intermediate`
+    (accepted), `sha1-anchor-with-small-key` (refused for its key).
+  - O-17. NIST PKITS. **Answer: NIST PKITS is not downloaded; generated certificates
+    checked against `openssl verify` remain the method.**
+  - A. An anchor file holds a certificate the parser refuses. **Answer: that
+    certificate is skipped with a warning that names its line; the rest are used.**
+    Changed: the whole file was refused. API change (SLOPTLS.md §2):
+    `TrustAnchors::from_pem` returns `LoadedAnchors`, whose anchors come out only with
+    the list of `SkippedAnchor { line, kind }` (`into_parts`), so ignoring the warnings
+    needs a deliberate act; the list is bounded (skipped blocks count against the
+    1,024-block limit). What "refuses" covers (agent's choice): a CERTIFICATE block whose
+    bytes `Certificate::parse` refuses, or that is larger than a certificate may be, is
+    skipped with the BEGIN line; base64 that does not decode, malformed boundaries and
+    other labels are errors in the file and still refuse it whole (they are not a
+    certificate the parser refused, and a damaged file should not silently lose
+    anchors); a private key refuses the file (H); a file in which every block is
+    skipped is `NoUsableCertificate`, never an empty trust set. Measured: the
+    container's Mozilla bundle loads 107 of 113 roots (SLOPTLS.md §7).
+  - B. A pinned server certificate sent together with its chain. **Answer: accepted when
+    the server also sends its chain; the rest of the list is ignored** (O-6 with i = 0).
+    Cases `question-b-*` (accepted).
+  - C. A pinned certificate without extendedKeyUsage. **Answer: "refused", given under
+    the stated condition "only matters if O-1 stays refused"; moot, because O-1's
+    answer decides**: such a certificate is accepted like any other server certificate
+    without the extension. Case `question-c-pinned-without-eku` (accepted).
+  - D. Several anchors match by name and key and the first fails its own checks.
+    **Answer: the next matching anchor is tried; the chain is refused only if none
+    passes**, with an error the agent was asked to choose: **the error of the first
+    anchor, in file order, whose key verified the certificate's signature** (it is the
+    real issuer, so its error says what to fix; an anchor that only shares the name
+    says nothing about this chain). If no anchor verified, the first error stands (a
+    refused anchor key at `Anchor`, a bad signature at the received certificate), as
+    before. Changed: the first verifying anchor ended the path. Cases
+    `question-d-expired-anchor-first` (accepted), `question-d-all-anchors-fail*`,
+    `question-d-wrong-key-then-failing` (refused, `Expired` or `NotCa` at the anchor),
+    `question-d-refused-key-first` (accepted).
+  - E. CA certificates without keyUsage. **Answer: refused, as implemented.**
+  - F. Explicitly encoded DEFAULT values. **Answer: refused, as implemented.**
+  - G. An anchor's own self-signature with a refused algorithm other than SHA-1.
+    **Answer: never judged** (see O-16).
+  - H. A private-key block in the anchor file. **Answer: the whole file is refused, as
+    implemented.**
 - **Review of PR #123, fix round 1 (2026-12-07):** the independent review found no
   wrong accept, no crash and no unsound `unsafe`; its findings were wrong refusals, test
   gaps and documentation. Fixed: an anchor's refused key is reported at `Anchor`
@@ -4892,10 +4932,30 @@ one and mark the old one `Superseded by D-NNN`.
   rules), count their uses with asserted minimums and print failing inputs; generated
   cases pin anchors and pinned certificates with a bad own signature and the
   verification of a link into an anchor that is in the received list.
+- **Maintainer's review of PR #123 and fix round 2 (2026-12-07):** the maintainer
+  (ZBager) asked for parse-time checks of iPAddress lengths in subjectAltName (P2: a
+  certificate with a matching dNSName and a 5-, 0- or 8-byte iPAddress was accepted,
+  because matching skipped the malformed entry) and of the unused bits of unique
+  identifiers (P3). Fixed, and extended to every GeneralName form (see the
+  implementation choices) and every BIT STRING (signature values and keys already took
+  whole bytes only; keyUsage already refused trailing zero bits and set unused bits;
+  OpenSSL checks neither, generator class `bit-string`). The same round implemented the
+  owners' answers above. API changes: `TrustAnchors::from_pem` returns `LoadedAnchors`
+  (`into_parts() -> (TrustAnchors, Vec<SkippedAnchor>)`); `AnchorErrorKind::Certificate`
+  replaced by `NoUsableCertificate`; `ErrorKind::UnusedCertificates` removed. The
+  generated chains went from 128 (97 agreeing with OpenSSL) to 168 (125 agreeing); the
+  classes sha1-anchor, extra-certs, leaf-eku, time-encoding and anchor-order are gone
+  because those cases now agree with OpenSSL; path-order, san-strict and bit-string are
+  new. The fuzz driver seeds its generator with the seed as given (it used `seed | 1`,
+  so an even seed ran the stream of the next odd one; of the seeds named in this
+  record and STATUS.md only 0x2026 was affected, and it ran 0x2027's stream, distinct
+  from the others).
 - **Against the RFCs:** no conflict found with RFC 5280 §6, RFC 8446 4.4.2/4.4.2.2/
-  4.4.3 or RFC 9525 §6; where an answer or an open question is stricter (SHA-1, key
-  sizes, name constraints, policies, chain length, extra certificates), the result is a
-  refusal, which the RFCs allow a relying party.
+  4.4.3 or RFC 9525 §6; where an answer is stricter (SHA-1, key sizes, name
+  constraints, policies, chain length, certificates out of order, malformed
+  subjectAltName entries), the result is a refusal, which the RFCs allow a relying
+  party. Ignoring certificates after the anchor point follows RFC 8446 4.4.2 ("be
+  prepared to handle potentially extraneous certificates").
 - **Consequences:** like the rest of Slopinux's crypto this has had no independent
   review and is never described as secure or production-ready (AGENTS.md §8a).
   Validation is recorded in STATUS.md.
