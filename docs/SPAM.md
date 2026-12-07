@@ -21,8 +21,9 @@ signed `.slpkg` packages, the local CLI with atomic generations, dependency
 resolution/graph queries/autoremove (D-089), several installed versions with
 automatic aliases, `use`/`current`/`versions` and pinning (D-090), and user and
 system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
-Candidates are signed local archives; repositories remain #9–#10. See STATUS.md
-for validation evidence;
+Candidates are signed local archives; repositories remain #9–#10. Item #11 part 1
+adds the isolated build sandbox as a library (D-112), without a `spam build` command.
+See STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
 
@@ -623,6 +624,79 @@ aliases, 18 with four). `profile create`: `locked`,
 looks at the profile and decides everything under it (exists, database, audit,
 package count, `--yes`), so a concurrent install into a profile that looked empty
 either gets `busy` or makes the removal need `--yes` (PR #110 review).
+
+### Build sandbox (Stage 8 #11 part 1, D-112)
+
+A library only: `spam::sandbox::run(&Spec) -> Result<Outcome, Error>` runs one untrusted
+build script; there is no `spam build` yet. The owner's answers and the full design are
+in D-112; this section is the reference for the parts that build on it.
+
+**What the script sees.** A fresh root (a tmpfs, read-only) containing exactly:
+
+| Path | What |
+|---|---|
+| each input's `inside` path | the host directory, read-only, `nosuid,nodev` (the caller passes the base system's `/bin`, build dependencies and sources) |
+| the build area's `inside` path | the one writable host directory, `nosuid,nodev`; also the working directory |
+| `/dev` | read-only tmpfs: `null`, `zero`, `full`, `random`, `urandom` (the host's nodes, read-only, `nosuid,noexec`) and the links `fd -> /proc/self/fd`, `stdin`, `stdout`, `stderr` |
+| `/proc` | a new proc instance that shows only the sandbox's own processes; `/proc/sys` read-only |
+
+Not provided: `/sys`, `/tmp` (use a directory in the build area), `/etc`, any other host
+path, a terminal, a network (only a down loopback in its own network namespace).
+The host name is `spam-build`. Stdin is `/dev/null`; stdout and stderr both go to the
+caller's output descriptor (a file or pipe; a terminal is refused). The environment is
+exactly the specification's list. The script runs as the caller's own uid/gid (the only
+IDs mapped), with no capabilities, an empty bounding set, `no_new_privs`, locked
+securebits and no way to create a nested user namespace; set-ID files have no effect.
+
+**Specification (`sandbox_spec.rs`, checked before anything is opened).** `program`
+(absolute, inside a bind), `args`, `env` (`NAME=value`, unique valid names), `inputs`
+(at most 64 binds), `build` (one bind), `output` (descriptor), `limits` (`seconds`
+1–604,800 always; optional `cpu_seconds`, `file_size`, `processes`, `open_files` (at
+least 4), `address_space`, never 0 or infinite). Paths are normalised absolute paths
+(no empty, `.` or `..` component, at most 4,095 bytes, components at most 255). A host
+source may not be `/` or lie in `/proc`, `/sys` or `/dev`; an inside path may not be
+`/` or cover or lie in `/proc` or `/dev`; bind targets may not be equal or nested; the
+build directory may not contain or lie in an input. At most 1,024 arguments, 1,024
+environment entries and 128 KiB of strings.
+
+**Setup order** (`sandbox.rs` parent side, `sandbox_child.rs` child side; each step has
+the stable name shown, used in `Error::Setup { step, errno }`):
+`output` (the descriptor is open and not a terminal), `pipe`, `clone` (new user and PID
+namespace; the child is the namespace's PID 1), `parent` (die with the caller),
+`setgroups`, `uid-map`, `gid-map`, `nested-user-namespaces`, `unshare` (mount,
+network, UTS, IPC), `private-mounts`, `open-input`, `open-build` (owned by the caller,
+not read-only), `open-device` (all opened without following any symlink), `stage-root`
+(tmpfs over `/tmp` in the private namespace), `mount-point`, `bind`, `remount`, `dev`,
+`proc`, `pivot-root`, `detach-old-root`, `read-only-root`, `hostname`, `workdir`,
+`session`, `resource-limits` (core dumps 0), `close-descriptors`, `no-new-privs`,
+`bounding-set`, `ambient`, `securebits`, `capabilities`, `dumpable`, `fork`, `stdio`,
+`exec`, `wait`. Before the clone the parent also refuses: an invalid specification
+(`Invalid`), any uid/gid 0 (`Root`, owner decision 3), differing real/effective/saved
+IDs, a non-dumpable caller or a `/proc` that is not procfs (`Unverifiable`). A refused
+user namespace is `UserNamespaces(errno)` (owner decision 2). `Lost(status)` means the
+sandbox ended without a report.
+
+**End of a run.** The script's exit or signal is `Outcome::Exited`/`Signaled`. When the
+script ends, the sandbox's PID 1 exits and the kernel kills everything left (background
+jobs, double forks, processes ignoring signals). At the time limit the caller kills the
+sandbox's PID 1 (`Outcome::TimedOut`). `run` returns only after that, so nothing of the
+sandbox survives the call.
+
+**Host requirements.** Unprivileged user namespaces; `/proc` mounted; a `/tmp`
+directory (only the private namespace mounts over it); a root that `pivot_root` can
+leave (any installed system; an initramfs root works on kernels from about 6.18).
+
+**Limits and residuals** (D-112): supplementary groups stay (they cannot be dropped
+without privilege; group 0 is refused); no total memory/process bound without cgroups;
+same-user concurrent changes to the declared directories are outside the model.
+
+**Next parts of #11:** recipes and `package.toml` build sections, source download and
+checksums before the sandbox starts, the `.tar`/`.tar.gz` unpacker and the exact-match
+patch applier (owner decisions 4–5), the fixed build environment and timestamps,
+`spam build`/`spam package` with `--sign-key` (decision 6), the build cache, signed
+recipes in repositories (decision 7), targets (decision 8), and the owner's answers to
+D-112's open questions (IDs inside, default limits, what `/bin` covers, build area,
+environment, `/tmp`).
 
 ### Development workflow
 

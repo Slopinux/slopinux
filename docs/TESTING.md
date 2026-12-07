@@ -503,12 +503,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-two: `run-test`,
+- `make run-tests` — runs every QEMU suite (twenty-three: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
-  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core` and the three UBSan
-  images); it fails if any suite fails.
+  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`,
+  `run-test-spam-sandbox` and the three UBSan images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -717,6 +717,8 @@ never end up in a runtime image, and the ELF audit enforces that.
     each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`; F at most 11 s,
     `run-test-slopnet`), and A's 20 s for both disk boots, 11 s a boot by F's 56 %
     share → 60. Holds.
+  - 60 s `run-test-spam-sandbox` (Stage 8 #11 part 1, D-112): the Mac's TCG runs
+    took 12-14 s (2026-12-07), 4 x 14 = 56 → 60. No x86_64 TCG measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.
@@ -926,6 +928,66 @@ never end up in a runtime image, and the ELF audit enforces that.
   the system scope: the exact alias directories are root-owned 0755 and link into
   `/var/lib/spam/store/`, and uid 1000 runs `bin/launch` through every alias and
   runs `verify`, `versions` and `check --system` read-only with nothing changed.
+
+### Build sandbox suites (Stage 8 #11 part 1, D-112)
+
+- `make spam-sandbox-run` (part of `make check`; `scripts/tests/spam-sandbox-test.sh`,
+  program `spam-sandbox-test`) prepares `build/test/spam-sandbox` (`bin/` with copies of
+  slopsh, Slopbox with command links and `sandbox-probe`, `src/`, `build/`, a secret)
+  and runs: named specification cases (every refusal reason of `sandbox_spec::check`,
+  neighbours that must pass such as `/srcx` next to `/src` and `/procx`, unique stable
+  step codes); 12,000 generated specifications, each a valid one with every field
+  replaced by a generated value with probability 1/12, compared with an independent
+  oracle written over component vectors (accept/reject must agree; between 20 % and
+  80 % must be accepted), and 12,000 generated paths against the same oracle. As root
+  it checks that `run` returns `Root` and that the script did not run, and prints SKIP
+  for the ordinary-user runs. As an ordinary user it first runs one real sandbox; if
+  the host refuses user namespaces (`UserNamespaces`), covers part of `/proc` (a
+  container: `proc` setup EPERM) or cannot verify isolation, every real case prints
+  SKIP with that reason and none counts as passed. Otherwise: output, exit status,
+  exact environment, writes outside the build area (`/`, `/bin`, an input, `/tmp`,
+  `/proc/self/root`, `..`, the host path of the secret), reading the secret, a down
+  loopback only and ENETUNREACH, no capabilities, mount EPERM, nested user namespace
+  ENOSPC, no leaked descriptor, the time limit, and no sandbox process left after a
+  double fork. The report lists every SKIP line.
+- `make run-test-spam-sandbox` (part of `make run-tests`) boots
+  `spam-sandbox-selftest` as PID 1 with the real `/bin/slopsh`, Slopbox and
+  `sandbox-probe` (`scripts/make-spam-sandbox-initramfs.py`). It first runs a build
+  while `/tmp` does not exist (setup must stop at `stage-root`, the script must not
+  run), then moves the root onto a tmpfs as an installed system has it, mounts
+  `/proc`, `/dev` and `/tmp`, brings the host's loopback up, starts a process of the
+  user outside, and runs every check as uid/gid 1000 through `spam::sandbox::run`,
+  each a named PASS/FAIL line: output and exit status; exact environment; `/dev` and
+  `/` contents; no `/sys`; host name; only the sandbox's processes in `/proc`; only
+  descriptors 0-2, stdin `/dev/null`, with an inheritable secret descriptor open in
+  the caller; writes to `/`, `/bin`, `/tmp`, the home directory, an input, through
+  `..`, `/proc/self/root`, `/proc/1/root`, a host-planted and a script-planted
+  symlink, `/dev`, and nothing appearing outside; hard link to an input (EXDEV),
+  mknod, remount and umount refused; the secret unreadable directly and through
+  `/proc/self/root` and `/proc/1/root`; inputs read-only (EROFS also on a directory
+  the user owns); only a down loopback, ENETUNREACH outside and on the loopback,
+  no new network namespace; not root, no capabilities, set-user-ID and set-group-ID
+  root binaries gain nothing, mount/chroot/setuid/setgid/sethostname refused, no
+  nested user namespace; the outside process invisible to `kill` and surviving
+  `kill(-1, SIGKILL)` inside; nothing left after `&` and a double fork; a script
+  ignoring every signal ended at a 3 s limit; the file-size limit; and the refusals
+  and injected failures, none of which runs the script: uid 0, a terminal as output,
+  a non-dumpable caller, an input with a submount (`bind` EINVAL), a symlink in an
+  input path (`open-input` ENOTDIR), a build area the user does not own (`open-build`
+  EPERM), a missing program (`exec` ENOENT), and user namespaces disabled with
+  `max_user_namespaces=0` (`UserNamespaces`). Deadline 60 s (rule above).
+- Mutation evidence (2026-12-07, isolated copies outside the repository, never
+  committed): without `CLONE_NEWNET` the suite fails the loopback and connection
+  checks; without the capability drop it fails the capability check; with inputs not
+  remounted read-only it fails the five user-owned-input checks (it first passed,
+  which exposed that the read-only checks only used a root-owned input; the
+  user-owned input was added).
+- The new sloplibc calls (`unshare`, `slop_clone`, `pivot_root`, `chroot`,
+  `sethostname`, `prctl`, `capget`, `capset`, `getrlimit`, `setrlimit`,
+  `close_range`, `O_PATH`) are covered by `tests/sloplibc/libc-test-sandbox.c` in all
+  four libc builds on the host (harmless paths only: invalid arguments, missing paths,
+  namespace changes inside a child) and in the QEMU images as root (a private mount
+  namespace, tmpfs, `MS_MOVE`, `chroot`, `pivot_root` and `umount2` in a child).
 
 ## Continuous integration
 

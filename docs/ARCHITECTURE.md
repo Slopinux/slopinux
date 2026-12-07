@@ -193,6 +193,13 @@ has no Clippy target.
   `slopconfig.h` (the configuration parser, D-049), `slopresolv.h` (name resolution and
   TCP connect with a time limit, re-entrant, for C callers and Rust through FFI, D-074)
   and `slopcursor.h` (the bounds-checked reader the network parsers use).
+- SPAM's build sandbox (D-112) adds `sched.h` (`CLONE_NEW*`, `unshare`, and the
+  Slopinux call `slop_clone(flags)`: a fork whose child starts in new namespaces; any
+  flag other than a namespace flag is refused with EINVAL), `pivot_root` in
+  `sys/mount.h`, `chroot`, `sethostname` and `close_range` in `unistd.h`,
+  `sys/prctl.h` (`prctl` with four explicit arguments), `sys/capability.h`
+  (`capget`/`capset`, version 3 structures), `sys/resource.h`
+  (`getrlimit`/`setrlimit`), `O_PATH` and `EUSERS`.
 
 ## 6. Slopinux System Interface (SSI) — draft conventions
 
@@ -551,6 +558,16 @@ network drivers are requested (D-100).
   be readable by everyone and contain nothing group- or other-writable, since their
   programs are on every login `PATH`. SPAM changes only symlinks it created in
   `~/.local/bin`, and refuses an install whose program name is taken there.
+- **Build scripts (D-112):** run only through `spam::sandbox::run`, never as root
+  (uid/gid 0 is refused before anything is created), as the caller's own IDs in new
+  user, PID, mount, network, UTS and IPC namespaces, inside a fresh read-only tmpfs
+  root after `pivot_root` with the host's mount tree detached: only the declared
+  inputs (read-only), one writable build area, a minimal `/dev` and a private
+  `/proc`. No capabilities (empty bounding set, locked securebits), `no_new_privs`,
+  `nosuid` everywhere, no nested user namespace, no network, a new session, all
+  other descriptors closed, the exact environment given. Every process of the
+  sandbox ends with the call (the sandbox's PID 1 exits or is killed at the time
+  limit). Any failed setup step stops the build; there is no unsandboxed mode.
 - **Network:** no listening services by default. Any listener needs a security review entry
   in DECISIONS.md. Name lookup and outgoing TCP (sloplibc `slopresolv.h`, D-074) work for
   ordinary users: the resolver reads its hosts file and resolv.conf only if they are

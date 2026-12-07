@@ -4573,3 +4573,126 @@ one and mark the old one `Superseded by D-NNN`.
   Tiny 1/11/12-column terminals are tested too. `make -j4 check` PASS, including
   171 tests in each shell build, analysis, audits, fuzzing and reproducibility.
   Final QEMU and CI evidence is recorded in STATUS.md.
+
+## D-112 — SPAM's isolated build sandbox (Stage 8 #11 part 1)
+
+- **Date:** 2026-12-07 · **Status:** implemented on `stage8-11a-sandbox` (library and
+  tests only; no `spam build` yet). Owner-approved answers 1–8 below (2026-12-06);
+  the design inside them is the implementing agent's, recorded here. Numbered D-112
+  because D-100–D-111 were taken on other branches.
+- **Problem:** build scripts are untrusted code (SPAM specification §7, §18). Item #11
+  needs a way to run one with only its declared inputs visible, without root, without
+  network and without any way to keep running or regain privilege afterwards.
+- **Owner decisions (2026-12-06, approved):**
+  1. A build script sees the base system's `/bin` read-only, the declared build
+     dependencies read-only, its sources, and one writable build/output area; nothing
+     else of the host filesystem.
+  2. On a kernel without unprivileged user namespaces the build fails with a clear
+     error. There is no `--no-sandbox` or other way to run a script unsandboxed.
+  3. `spam build` as root is refused.
+  4. Patches are applied by an original unified-diff applier inside SPAM, exact match
+     only (later part).
+  5. `.tar` and `.tar.gz` sources are unpacked by SPAM itself (later part).
+  6. `spam build`/`spam package` need `--sign-key FILE` (later part).
+  7. Repositories can carry signed recipes (later part).
+  8. Recipes declare a target; only x86_64 is tested (later part).
+  Agreed assumptions: sources are fetched and checksum-verified before the sandbox
+  starts; there is no network inside; builds use a fixed environment and fixed
+  timestamps so that two builds of a recipe are byte-identical.
+- **Options considered for the isolation mechanism:**
+  - `chroot` or `MS_MOVE` + `chroot` into a prepared tree. Rejected as the only
+    barrier: the host's mount tree stays reachable from a process that gains
+    `CAP_SYS_CHROOT` in a nested user namespace.
+  - A setuid helper (as `newuidmap` does) to map more IDs or drop supplementary groups.
+    Rejected: `spam` is never setuid (D-064).
+  - seccomp filters. Not used: they need a BPF program generator; the namespace,
+    capability and mount barriers below are enough for the stated threats, and a
+    nested user namespace is blocked by the per-namespace limit instead.
+  - Unprivileged user namespace + `pivot_root` into a fresh tmpfs, the old root
+    detached. Chosen.
+- **Choice (`spam/src/sandbox*.rs`, entry point `sandbox::run(&Spec)`):** in order,
+  each step checked; any failure is reported as `Setup { step, errno }` before the
+  script runs, and nothing falls back to weaker isolation.
+  1. The parent checks the specification (`sandbox_spec::check`: normalised absolute
+     paths, no bind of `/`, `/proc`, `/sys` or `/dev`, no bind over or in `/proc` or
+     `/dev` inside, no nested or equal targets, the build directory does not overlap
+     an input, the program lies inside a bind, environment `NAME=value` with unique
+     valid names, bounded counts and sizes, a time limit of 1 s to 7 days, no zero or
+     infinite resource limit), refuses uid/gid 0 in any of the real, effective and
+     saved IDs or among the supplementary groups (`Root`), refuses differing
+     real/effective/saved IDs, a non-dumpable caller, a `/proc` that is not procfs
+     (`Unverifiable`), and a terminal as the output descriptor.
+  2. `slop_clone(CLONE_NEWUSER | CLONE_NEWPID)`: the child is PID 1 of a new PID
+     namespace. If it fails, a throwaway child tries `unshare(CLONE_NEWUSER)`; when
+     that fails too the error is `UserNamespaces(errno)` (owner decision 2).
+  3. The child sets `PR_SET_PDEATHSIG`=SIGKILL and stops if the parent is already
+     gone (a pipe whose write end only the parent holds); writes `deny` to
+     `/proc/self/setgroups` and maps exactly the caller's uid and gid to themselves;
+     writes 0 to its user namespace's `max_user_namespaces` (no nested user
+     namespace can be created inside); `unshare(CLONE_NEWNS | CLONE_NEWNET |
+     CLONE_NEWUTS | CLONE_NEWIPC)`; makes every mount private.
+  4. It opens each source (inputs, the build directory, `/dev/{null,zero,full,
+     random,urandom}`) from `/` component by component with `O_PATH | O_NOFOLLOW`
+     (a symlink anywhere is refused) in its own mount namespace (a bind source must
+     belong to it); the build directory must be owned by the caller and not on a
+     read-only mount.
+  5. A fresh tmpfs is mounted over `/tmp` (only in the private namespace; the host's
+     `/tmp` is untouched and must exist). Each bind is made from `/proc/self/fd/N` of
+     the opened source (no path is resolved again), then remounted `nosuid,nodev`,
+     inputs also `ro`, keeping the source's locked `ro`/`noexec`/`nodev` flags.
+     `/dev` is a read-only tmpfs with the five device binds (read-only, `nosuid`,
+     `noexec`) and the links `fd`, `stdin`, `stdout`, `stderr` into `/proc/self/fd`.
+     `/proc` is a new proc instance (only the sandbox's PID namespace) with `/proc/sys`
+     bound read-only. There is no `/sys`, no `/tmp` and nothing else.
+  6. `pivot_root(".", ".")` into the tmpfs and `umount2(".", MNT_DETACH)` of the old
+     root; the root is remounted read-only, `nosuid,nodev,noexec`.
+  7. Host name `spam-build`; working directory = the build directory's path inside;
+     `setsid()` (no controlling terminal, so no terminal input injection); resource
+     limits (core dumps always 0, others from the specification, soft = hard); every
+     descriptor closed except the report pipe and the output.
+  8. Irreversible lockdown: `no_new_privs`, the whole bounding set dropped, ambient
+     set cleared, securebits `NOROOT`, `NO_SETUID_FIXUP`, `NO_CAP_AMBIENT_RAISE` and
+     all locks, every capability set emptied with `capset`, and the child made
+     non-dumpable (the script cannot ptrace or read it).
+  9. It forks the script: stdout/stderr = fresh duplicates of the output descriptor,
+     stdin = the sandbox's `/dev/null`, all other descriptors closed, `execve` with
+     exactly the specification's argv and environment. As PID 1 it reaps everything,
+     reports the script's wait status when the script ends, and exits; the kernel
+     then kills every process left in the namespace. The parent waits for the report
+     with `poll` until the time limit; at the limit it sends SIGKILL to the sandbox's
+     PID 1, which ends the whole namespace. `run` returns only after reaping it, so
+     no process of the sandbox is left (`Outcome::Exited`, `Signaled`, `TimedOut`).
+- **Implementation choices worth knowing:** set-ID files have no effect three times
+  over (`nosuid`, `no_new_privs`, and only the caller's IDs are mapped). The script
+  is not uid 0 even inside its namespace; `setuid(0)` fails with EINVAL because uid 0
+  does not exist there. The uid-0 refusal happens before any namespace exists.
+  `pivot_root` from an initramfs root fails on kernels before about 6.18 (EINVAL at
+  `pivot-root`); the QEMU suite runs from a tmpfs root as an installed system would.
+- **Limits of this part (honest residuals):**
+  - Supplementary groups cannot be dropped by an unprivileged process (`setgroups` is
+    denied in the namespace); they still count for permission checks on the declared
+    inputs and the build directory, which are all the script can see. Group 0 is
+    refused.
+  - Without cgroups (Slopinux has none yet) there is no total memory or process bound
+    for the sandbox as a whole: `RLIMIT_NPROC` counts all of the user's processes and
+    `RLIMIT_AS` is per process. The wall-clock limit always applies.
+  - Same-user processes outside the sandbox may change the declared directories
+    concurrently; that is outside SPAM's same-uid model (as for state directories).
+  - The output descriptor should be a file or a pipe drained by another process: the
+    caller blocks in `run` until the sandbox ends.
+- **Open owner questions (each implemented in its most conservative form, in one
+  place):** which IDs the script has inside (now the caller's own; `inside_ids` in
+  `sandbox_child.rs`); default time and resource limits for `spam build` (the library
+  requires an explicit time limit); what exactly "the base system's `/bin`" covers when
+  it holds SPAM-installed or user-modified files (the library binds whatever input it is
+  given; `spam build` decides in a later part); whether the build area is on disk or in
+  memory (now a caller-given directory on disk); which environment `spam build` passes
+  (the library passes exactly the given list and nothing else); whether a private
+  writable `/tmp` should exist inside (now none: only the build area is writable).
+- **Tests:** `libc-test` cases for every new sloplibc call (all four host builds and
+  the QEMU images); `make spam-sandbox-run` (host: named specification cases, 12,000
+  generated specifications and 12,000 paths against an independent oracle, the uid-0
+  refusal as root, real runs where user namespaces exist, otherwise SKIP with the
+  reason); `make run-test-spam-sandbox` (QEMU PID 1, the user 1000, real `/bin/slopsh`,
+  Slopbox and the `sandbox-probe` helper; every property above as a named check).
+  Evidence and mutants: STATUS.md.
