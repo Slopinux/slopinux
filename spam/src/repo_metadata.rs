@@ -360,10 +360,8 @@ pub fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
         _ => None,
     };
     let mut out = [0u8; N];
-    for (i, pair) in bytes.chunks_exact(2).enumerate() {
-        let high = digit(*pair.first()?)?;
-        let low = digit(*pair.get(1)?)?;
-        *out.get_mut(i)? = high << 4 | low;
+    for (i, [high, low]) in bytes.as_chunks::<2>().0.iter().enumerate() {
+        *out.get_mut(i)? = digit(*high)? << 4 | digit(*low)?;
     }
     Some(out)
 }
@@ -674,6 +672,66 @@ fn strings_json(items: &[String]) -> Json {
     Json::Array(items.iter().map(|s| Json::String(s.clone())).collect())
 }
 
+/// The architecture rule of targets documents (D-091, SPAM.md): for one package name
+/// and version (versions compared as versions, so SemVer build metadata does not make
+/// two versions different), the architecture sets of all `package` entries are
+/// pairwise disjoint, where `any` overlaps every architecture, `any` included.
+/// "Same version" means equal precedence (`Version::precedence`). Within
+/// one entry the same holds: no architecture twice, and `any` only alone. Each entry
+/// is `(name, version, architectures)`. Skipped entries (kinds this version does not
+/// read) take no part. O(n log n) in the number of architectures: one sorted set of
+/// (name, version, architecture) and one sorted map of (name, version) groups.
+pub fn disjoint_architectures<'a>(entries: impl IntoIterator<Item = (&'a str, &'a Version, &'a [String])>) -> bool {
+    // Per (name, version): whether an entry of that group listed `any`.
+    let mut groups: BTreeMap<(&str, Precedence), bool> = BTreeMap::new();
+    let mut taken: BTreeSet<(&str, Precedence, &str)> = BTreeSet::new();
+    for (name, version, architectures) in entries {
+        let any = architectures.iter().any(|a| a == ANY_ARCHITECTURE);
+        if any && architectures.len() != 1 {
+            return false;
+        }
+        let version = Precedence(version);
+        match groups.get(&(name, version)) {
+            Some(&group_any) if any || group_any => return false,
+            Some(_) => {}
+            None => {
+                groups.insert((name, version), any);
+            }
+        }
+        for architecture in architectures {
+            if !taken.insert((name, version, architecture)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// A version ordered and compared by precedence only (`Version::precedence`), so two
+/// spellings of one version (SemVer build metadata) are the same key.
+#[derive(Clone, Copy)]
+struct Precedence<'a>(&'a Version);
+
+impl PartialEq for Precedence<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.precedence(other.0).is_eq()
+    }
+}
+
+impl Eq for Precedence<'_> {}
+
+impl PartialOrd for Precedence<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Precedence<'_> {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.0.precedence(other.0)
+    }
+}
+
 /// One targets entry: a package, or an entry of a kind this version skips.
 enum Entry {
     Package(Target),
@@ -758,20 +816,19 @@ impl Document for Targets {
         let mut budget = MAX_STRINGS;
         let mut packages = Vec::with_capacity(items.len());
         let mut unread = Vec::new();
-        // Two entries may share a name and version only for disjoint architectures.
-        let mut seen: BTreeSet<(&str, &str, &str)> = BTreeSet::new();
         for item in items {
             match target(item, &mut budget)? {
                 Entry::Package(t) => packages.push(t),
                 Entry::Unread(u) => unread.push(u),
             }
         }
-        for t in &packages {
-            for arch in &t.architecture {
-                if !seen.insert((&t.name, &t.version, arch)) {
-                    return Err(Error::Malformed(Role::Targets));
-                }
-            }
+        let versions: Vec<Version> = packages
+            .iter()
+            .map(|t| Version::parse(&t.version).map_err(|_| Error::Malformed(Role::Targets)))
+            .collect::<Result<_, _>>()?;
+        let entries = packages.iter().zip(&versions).map(|(t, v)| (t.name.as_str(), v, t.architecture.as_slice()));
+        if !disjoint_architectures(entries) {
+            return Err(Error::Malformed(Role::Targets));
         }
         Ok(Targets { header, packages, unread })
     }
