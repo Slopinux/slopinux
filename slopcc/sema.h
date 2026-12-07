@@ -37,6 +37,9 @@
 #define SEMA_MAX_OBJECT 0x7fffffffffffffffull
 /* Largest alignment accepted by _Alignas and aligned (2^28, as GCC for ELF). */
 #define SEMA_MAX_ALIGN ((uint64_t)1 << 28)
+/* Associations of one _Generic selection: their types are compared pairwise for
+ * compatibility (6.5.1.1p2), which no key can avoid in general, so they are bounded. */
+#define SEMA_MAX_GENERIC 1024
 
 /* A 128-bit integer in two's complement (cint.c). */
 struct cint {

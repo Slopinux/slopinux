@@ -263,7 +263,15 @@ static struct node *generic(struct sema *s, struct node *n)
 {
     struct node *ctrl, *a, *sel = NULL, *dflt = NULL;
     struct type *t;
+    unsigned count = 0;
 
+    for (a = n->b; a != NULL; a = a->next) {
+        if (++count > SEMA_MAX_GENERIC) {
+            serr(s, a, "more than %d associations in one _Generic selection",
+                 SEMA_MAX_GENERIC);
+            return fail(s, n);
+        }
+    }
     s->unevaluated++;
     ctrl = rexpr(s, n->a);
     s->unevaluated--;

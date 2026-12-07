@@ -265,6 +265,16 @@ def generated(binary):
                 "[%d] = " % n + "{" * 16 + "1," * n + "}" * 16 + ";\n")
     expect("200000 elements elided at frame depth 16", ["-fsyntax-only", p2], 0, out="",
            err="")
+    # _Generic: at most SEMA_MAX_GENERIC (1024) associations, compared pairwise
+    assoc = ", ".join("int (*)[%d]: %d" % (i + 1, i) for i in range(1024))
+    p2 = source("generic-1024", "int (*q)[7];\nint f(void) { return _Generic(q, %s); }\n"
+                "_Static_assert(_Generic((int (*)[7])0, %s) == 6, \"selected\");\n" %
+                (assoc, assoc))
+    expect("_Generic with 1024 associations", ["-fsyntax-only", p2], 0, out="", err="")
+    p2 = source("generic-1025", "int (*q)[7];\nint f(void) { return _Generic(q, %s,\n"
+                "default: 0); }\n" % assoc)
+    expect("_Generic with 1025 associations", ["-fsyntax-only", p2], 1, out="",
+           err="%s:3: error: more than 1024 associations in one _Generic selection\n" % p2)
     p2 = source("statements", "int f(int x)\n{\n" + "x++;\n" * n + "    return x;\n}\n")
     expect("200000 statements", ["-fsyntax-only", p2], 0, out="", err="")
     p2 = source("tentatives", "".join("int t%d;\n" % i for i in range(n)))
