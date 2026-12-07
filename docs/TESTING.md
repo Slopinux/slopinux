@@ -363,9 +363,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   them, CRLF, private-key and other labels, broken boundaries, bad base64, headers, blank
   lines, a byte order mark, comment styles of real bundles (lines of `=` and `-`, `#`
   comments, OpenSSL's `-text` output), bad certificates, a synthetic bundle with one
-  unparseable root (D-115 question A), the anchor, file and block limits); the 125
+  unparseable root (D-115 question A), the anchor, file and block limits); the 128
   generated chains of `x509-cases.rs`, each also compared with the verdict `openssl
-  verify` gave when the generator ran (`gen/gen-x509-cases.py`: OpenSSL agreed on 94,
+  verify` gave when the generator ran (`gen/gen-x509-cases.py`: OpenSSL agreed on 97,
   the 31 others are named exception classes where the owners' policy or a D-115 choice
   or open question is stricter); `ServerKey` CertificateVerify checks for every key type
   and scheme; and the official certificates of RFC 5280 appendix C.1–C.3 and RFC 8448
@@ -381,20 +381,44 @@ never end up in a runtime image, and the ELF audit enforces that.
   G are pinned by cases named `question-*`, A and H by `anchor-cases.rs`.
 - `make sloptls-fuzz-run` (part of `make check`; Stage 8 criterion 3) — `sloptls-fuzz`
   with seed `0x5115` and 12,000 inputs per family (`SLOPTLS_FUZZ_SEED`,
-  `SLOPTLS_FUZZ_COUNT`): mutations of the generated certificates (bits, bytes, a TLV's
-  tag, length or contents, truncation, insertion, splicing) with the oracle that a mutant
-  whose signature still verifies with its real issuer's key has the original
-  tbsCertificate; chain mutations (dropped, repeated, swapped, mutated or extra
-  certificates, a certificate replaced by a sibling the same issuer signed (the
-  near-valid generated variants), random anchors, hosts and times; unchanged cases keep
-  their verdict; validation is deterministic; and every accepted mutated chain must be
-  explained by the generator's metadata, not by sloptls: no changed certificate, each
-  link signed by the real signer, every certificate within its validity, none that a
-  case refuses for what it is, at most 8 certificates, the host among the server
-  certificate's names; about 170–190 accepted mutated chains per run, so the oracle is
-  exercised); PEM files mutated as text; host strings and presented
-  names, with IPv4/IPv6 round trips through every text form. A panic aborts and fails
-  the run; the runner allows 600 s.
+  `SLOPTLS_FUZZ_COUNT`). Families and oracles:
+  - x509: mutations of the generated certificates (bits, bytes, a TLV's tag, length or
+    contents, truncation, insertion, splicing with another generated certificate, or a
+    whole other generated certificate). Oracle: when the signature verifies under a
+    generated key, the tbsCertificate is one the holder of that key signed (raw DER walk
+    over the generator's certificates and its `signer` record, independent of sloptls's
+    parser). It is not "the original tbsCertificate": a splice can rebuild another
+    certificate of the same issuer byte for byte (the fuzz report of 2026-12-07 on
+    `cfeef70`, seed 0x63, was that false positive).
+  - chains: half the inputs start from accepted cases; mutations are dropped, repeated,
+    swapped, changed or extra certificates, a certificate replaced by a sibling the same
+    issuer signed (the near-valid generated variants), anchors added, replaced or set to
+    a certificate refused only for its own signature, other hosts and times. Unchanged
+    cases keep their verdict; validation is deterministic. Oracle: every accepted
+    mutated chain is explained by the generator's metadata, not by sloptls: no changed
+    certificate, each link signed by the real signer, every certificate within its
+    validity, at most 8 certificates, the host among the server certificate's names; no
+    path certificate is one some case refuses for what it is; the anchor follows the
+    anchor rules (SLOPTLS.md §5), so a refusal only for its own signature
+    (`BadSignature`, `AlgorithmKeyMismatch`) does not disqualify it (the 40,000-input
+    report of 2026-12-07 on `9faa5c3`, `inter-badsig` as anchor, was that false
+    positive).
+  - anchor files: PEM files mutated as text; oracle: a loaded file holds only parseable
+    certificates, 1 to `MAX_ANCHORS`, and every refusal has a message.
+  - hosts: host strings and presented names; self-match, the wildcard rule, non-LDH
+    names never match; IPv4/IPv6 round trips through every text form.
+  - Coverage: the PASS line counts each oracle's use (seed 0x5115, 12,000 per family:
+    4,609 parsed; signature oracle 981 times, 162 over another generated certificate;
+    1,017 unchanged accepted cases; accepted-chain oracle 1,523 times, 1,277 at an anchor
+    the case did not list, 1,127 at an anchor whose own signature is bad; 3,419 anchor
+    files loaded; 4,209 DNS names). From 1,000 inputs on, minimums are asserted
+    (signature oracle ≥ N/30 and ≥ N/200 over another certificate; accepted-chain oracle,
+    other anchor and own-signature-bad anchor each ≥ N/30; loaded files and DNS names ≥
+    N/10), so a change that starves an oracle fails the run.
+  - A failure prints everything needed to reproduce it: for x509 the original, the
+    mutation and the input in hex; for chains the case, each mutation, the certificate
+    list (names or changed bytes in hex), the anchors, the host and the time.
+  A panic aborts and fails the run; the runner allows 600 s.
 - sloptls mutation checks (D-115; single-change mutants in scratch copies under
   `build/mutants/`, not committed):
   - Part 3's author, 2026-12-07 at `cfeef70`: eleven mutants, each failing
@@ -419,6 +443,16 @@ never end up in a runtime image, and the ELF audit enforces that.
     equivalent mutant**: path building already chains the names, so the recheck cannot
     fail; it is kept as defence in depth (comment in `path.rs`) and both suites pass
     with it removed.
+  - Fuzz round, 2026-12-07 at `454cbf6` (corrected oracles; 125 chains): the 17 above
+    and an eighteenth, the link into an anchor that is in the received list not
+    verified. `sloptls-test` failed on 16 (counts as above except the notAfter sign 147
+    and extendedKeyUsage 5); the eighteenth passed it, so case
+    `bad-link-into-received-anchor` was added and fails with that mutant (2 checks).
+    `sloptls-fuzz` (seed 0x5115, 12,000) failed on 14 of 18, six through the
+    accepted-chain oracle (server signature, several-label wildcard, Common Name
+    fallback, extendedKeyUsage, anchor role, the eighteenth); it passed the non-minimal
+    length, the anchor key position, dashed PEM text and the equivalent issuer-name
+    recheck, which `sloptls-test` covers except the last.
 - sloptls TLS 1.3 client (Stage 8 #13 part 4, D-117; SLOPTLS.md §10 has the RFC 8446
   conformance table naming the check for each requirement):
   - `sloptls-test` (and `sloptls-test-ubsan`) also run `tls-unit-cases.rs` and

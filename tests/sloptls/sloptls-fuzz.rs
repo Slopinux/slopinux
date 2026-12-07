@@ -410,6 +410,7 @@ fn names_match(names: &str, host: &[u8]) -> bool {
 /// - the path counts at most 8 certificates with the anchor;
 /// - the host is among the server certificate's names (the path's first certificate,
 ///   or the anchor itself when the server's certificate is pinned).
+///
 /// Returns the anchor that explains the result.
 fn explained(list: &[&'static cases::Cert], anchors: &[&'static cases::Cert], host: &[u8], time: i64, bad: &[(&str, &str)]) -> Option<&'static str> {
     let valid_at = |c: &cases::Cert| c.not_before <= time && time <= c.not_after;

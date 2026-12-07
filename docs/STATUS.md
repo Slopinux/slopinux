@@ -429,6 +429,27 @@ classes. Mutants at `f4f9e26`: all 16 non-equivalent ones (the author's eleven, 
 review's two non-equivalent survivors, three reverting this round's fixes) fail
 `sloptls-test`; the review's third survivor (the issuer-name recheck) is equivalent and
 is kept as defence in depth.
+**Fuzz reports on #123 (2026-12-07):** two `sloptls-fuzz` failures were reported, the
+chain oracle at 40,000 inputs on `9faa5c3` (anchor `inter-badsig`) and the x509 oracle
+with seed 0x63 on `cfeef70`. Both are oracle false positives; sloptls and slopcrypto are
+unchanged. The first: an anchor whose own signature is bad but whose key signed the
+chain is accepted, as RFC 5280 6.1.1(d) and SLOPTLS.md §5 say (OpenSSL accepts the same
+chains with `-partial_chain`, and its own signature fails under `openssl verify`); the
+oracle disqualified such anchors. The second: a splice of `leaf-partial-wildcard`
+rebuilt `leaf-policies` byte for byte, a genuine certificate of the same issuer; the
+oracle expected the original tbsCertificate. Fixed in the fuzz runner (oracles model
+the rules: signed by that key, anchor rules; failures print their inputs; near-valid
+mutations; per-oracle counts with asserted minimums) and in the generator (each
+certificate's signer; cases for anchors and pinned certificates with a bad own
+signature, and a bad link into an anchor in the received list, which a mutant showed
+only the fuzz oracle caught). Evidence: `make sloptls-test-run` PASS 911 checks in
+both builds; `sloptls-fuzz` seed 0x5115 × 12,000 PASS (counts in TESTING.md);
+200,000 inputs per family PASS with seeds 0x2026, 0x5115, 0x63, 0xbeef, 0xdead and 1
+(accepted-chain oracle about 24,800–25,000 times each); 128 chains, OpenSSL agrees on
+97; `make ubsan-trap-run` PASS; Clippy on the four sloptls targets clean (CI at
+`454cbf6` failed on a `doc_lazy_continuation` lint in the fuzz runner, fixed in
+`9e2501a`). Mutants: 16 of 18 failed `sloptls-test` before the new case, all 17 non-equivalent
+ones with it; `sloptls-fuzz` catches 14 of 18.
 Next: part 4, the TLS 1.3 record layer and handshake with RFC 8448's traces; then part
 5, `https://` repositories in `spam` with `--ca FILE`.
 
