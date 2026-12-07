@@ -1996,7 +1996,12 @@ never end up in a runtime image, and the ELF audit enforces that.
     that exist, at most one CA copy no list names, and one more successful command
     (the add again, or an update where it was committed) leaves exactly the named files
     besides `.tmp-` files of interrupted writes; `spam check` then leaves exactly the
-    named files (also after a remove). Section `certificate_visibility` is marked
+    named files (also after a remove). Section `root_limits` runs PR #129's three
+    cases of one limit per metadata file over every server and pass over `https://`
+    (limits 3 s connect, which also bounds the handshake, 1 s idle, 8 s total: 16 s
+    per file over 3 servers, each attempt 6.5 s, so 19.5 s without the limit): the
+    pinned root at `repo add`, the next root and the timestamp over passes each end
+    with "overall limit" between 15 and 19 s. Section `certificate_visibility` is marked
     AWAITING THE OWNERS: it pins today's stored code for a refused certificate followed
     by an unreachable or 404 mirror (D-120 K); it records behaviour, not a verdict. Acceptance criterion 9 runs from a local directory, over
     `http://` and over `https://` with every command's exit status, error code and
@@ -2026,7 +2031,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     0.30 s vs 0.27 s, `repo update` 0.15 s vs 0.11 s, `repo list` 0.02 s vs 0.01 s;
     peak RSS about 14 MiB either way.
   - Mutants (D-120, in a scratch copy, each a single change, each killed by the named
-    check): 17 of 17 killed (2026-12-07; the host sections ran in the container with installed programs' runs stubbed, as for iteration; the full suite runs in the test VM). Fix round 1 of PR #130: M18 killed; M19 and M20 are the code before
+    check): 17 of 17 killed (2026-12-07; the host sections ran in the container with installed programs' runs stubbed, as for iteration; the full suite runs in the test VM). Fix round 1 of PR #130: M18 and M21 killed; M19 and M20 are the code before
     their fixes, on which the new checks were committed failing (55 `spam-unit` checks;
     the host check of four identical warnings).
 
@@ -2052,6 +2057,7 @@ never end up in a runtime image, and the ELF audit enforces that.
     | M18 | a second repository's download run started after a failed archive (`repo_install.rs`, the `results…any(is_err)` condition removed) | host `two_cas` (both servers saw an archive request) |
     | M19 | an `https://` host checked by the URL rules only (no `ServerName::parse`) | `spam-unit` (`https host:`), host `refusals`, `lifecycle` |
     | M20 | a refused server warned once per file | host `mirror_moves` (four identical warnings at `repo add`) |
+    | M21 | time already spent on a metadata file ignored (`left = limit`, after the merge of PR #129's `19cef90`) | host `root_limits` (pinned root: 18.2 s, no "overall limit") |
 
 ## Continuous integration
 

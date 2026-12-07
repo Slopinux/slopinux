@@ -26,10 +26,11 @@ until they are merged).
   (`run-test-spam-https`; the CA reaches the guest over a control port, nothing
   generated is in the image). `RepoServer(tls=ssl_context)` in `tests/spam/httpfixture.py`
   serves any repository over TLS with every misbehaviour of #129's suite.
-- **Pending owner questions that will change behaviour under you:** D-120 A–J (how the
+- **Pending owner questions that will change behaviour under you:** D-120 A–K (how the
   CA is stored, `repo set-ca`, default CA, skipped-certificate warnings, damaged CA and
   cached installs, `repo list` details, `install --json` warnings, limits, what is
-  stored); D-119's remaining points (the wording per alert, question 9, the ALPN and
+  stored; K: a refused certificate followed by an unreachable mirror is stored as the
+  last attempt's class, pinned as today by the host section `certificate_visibility`); D-119's remaining points (the wording per alert, question 9, the ALPN and
   close_notify answers being re-confirmed); D-118's eleven new questions (#129); D-115
   and D-117's points under re-confirmation (#123, #125). Change only the behaviour an
   answer names, with its test.
