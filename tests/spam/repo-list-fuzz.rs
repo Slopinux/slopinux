@@ -36,6 +36,7 @@ fn entry(rng: &mut Rng, i: usize) -> Entry {
         } else {
             Vec::new()
         },
+        ca: None,
         root_sha256: root,
         state_sha256: [root[0] ^ 0xa5; 32],
         state: if rng.chance(98) { format!("s-{:032x}", rng.next() as u128 | ((i as u128) << 64)) } else { "s-bad".to_string() },

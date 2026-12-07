@@ -317,7 +317,7 @@ pub(super) fn transport(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resu
         // SAFETY: the parent does not accept on the child's socket.
         unsafe { ffi::close(fd) };
         let url = format!("http://127.0.0.1:{}/r", port);
-        let mut http = HttpRepository::new(&url, &[]).map_err(|e| format!("transport: {:?}", e))?;
+        let mut http = HttpRepository::new(&url, &[], None).map_err(|e| format!("transport: {:?}", e))?;
         let mut model = Oracle(oracle);
         let (got, expected) = if bootstrap {
             let h = repo_trust::bootstrap(NAME, &anchor, &mut http, NOW);
