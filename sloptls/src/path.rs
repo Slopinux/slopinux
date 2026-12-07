@@ -79,14 +79,17 @@ fn check_profile(cert: &Certificate<'_>) -> Result<(), ErrorKind> {
     Ok(())
 }
 
-/// The checks on a certificate that issues the next one (6.1.4 (k), (n)) and its
+/// The checks on a certificate that issues the next one (6.1.4 (k), (n), RFC 5280
+/// 4.2.1.3) and its
 /// extendedKeyUsage (D-115: if present it must contain serverAuth).
 fn check_issuer_role(cert: &Certificate<'_>) -> Result<(), ErrorKind> {
     let ext = cert.extensions();
     if !ext.basic_constraints.is_some_and(|b| b.ca) {
         return Err(ErrorKind::NotCa);
     }
-    if ext.key_usage.is_some_and(|ku| ku & KU_KEY_CERT_SIGN == 0) {
+    // 6.1.4 (n) checks keyUsage only when present; RFC 5280 4.2.1.3 requires CAs to
+    // include it, so an issuer without keyUsage is refused too (D-115).
+    if !ext.key_usage.is_some_and(|ku| ku & KU_KEY_CERT_SIGN != 0) {
         return Err(ErrorKind::MissingKeyCertSign);
     }
     if ext.extended_key_usage.is_some_and(|e| !e.server_auth) {
