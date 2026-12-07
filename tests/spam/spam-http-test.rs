@@ -4,6 +4,7 @@
 //!
 //! Usage: spam-http-test [--concurrency N] [--connect MS] [--idle MS] [--total MS]
 //!        [--hosts FILE] [--resolv FILE] [--dns-port N] [--write-only]
+//!        [--stop-after-failure] [--job-limit MS]
 //!        --job FILE SPEC RESUME(0|1) COUNT URL... [--copies N] [--dup-of K] [--job ...]
 //!
 //! SPEC is `max:N` (Content::Bounded) or `sha256:HEX:SIZE` (Content::Known). Sinks are
@@ -121,7 +122,15 @@ fn parse_content(text: &str) -> Option<Content> {
 fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>, bool), String> {
     let _ = args.next();
     let mut options =
-        Options { concurrency: 1, limits: Limits::DEFAULT, hosts: None, resolv: None, dns_port: 0 };
+        Options {
+            concurrency: 1,
+            limits: Limits::DEFAULT,
+            hosts: None,
+            resolv: None,
+            dns_port: 0,
+            stop_after_failure: false,
+            job_limit_ms: None,
+        };
     let mut specs: Vec<Spec> = Vec::new();
     let mut write_only = false;
     while let Some(arg) = args.next() {
@@ -141,6 +150,8 @@ fn parse_args(mut args: sloplibc::args::Args) -> Result<(Options, Vec<Spec>, boo
             }
             b"--dns-port" => options.dns_port = number(args.next()).ok_or_else(bad)? as u16,
             b"--write-only" => write_only = true,
+            b"--stop-after-failure" => options.stop_after_failure = true,
+            b"--job-limit" => options.job_limit_ms = Some(number(args.next()).ok_or_else(bad)?),
             b"--copies" => {
                 let n = number(args.next()).ok_or_else(bad)? as usize;
                 specs.last_mut().ok_or_else(bad)?.copies = n;
