@@ -577,6 +577,17 @@ impl Transfer {
         if now >= self.total_deadline {
             return Err(Error::TotalTimeout);
         }
+        // Nor the connect limit, which covers the TCP connect and the TLS handshake:
+        // `download::run` handles a ready descriptor before an expired deadline, so a
+        // server that keeps the handshake's socket readable would otherwise never meet
+        // the timer path (D-119; the maintainer's P2 of 2026-12-07).
+        if now >= self.connect_deadline {
+            match self.phase {
+                Phase::Connecting => return Err(Error::ConnectTimeout),
+                Phase::Handshaking => return Err(Error::HandshakeTimeout),
+                _ => {}
+            }
+        }
         let idle = u64::from(self.limits.idle_ms);
         match (self.phase, self.stream.as_mut()) {
             (_, None) | (Phase::Complete | Phase::Closing, _) => Ok(Progress::default()),
