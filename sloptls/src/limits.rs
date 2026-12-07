@@ -26,3 +26,16 @@ pub const MAX_ANCHOR_FILE: usize = 4 * 1024 * 1024;
 pub const MAX_HOST_NAME: usize = 253;
 /// Length of one DNS label, in bytes (RFC 1035 2.3.4).
 pub const MAX_LABEL: usize = 63;
+
+// ---- TLS 1.3 protocol (part 4, D-117)
+
+/// Largest handshake message body accepted, in bytes: a Certificate message with
+/// [`MAX_CHAIN`] certificates of [`MAX_CERTIFICATE_LEN`] bytes, each with its 3-byte
+/// length and an (empty) 2-byte extension list, plus the context and list headers.
+/// Every other message the client accepts is far smaller.
+pub const MAX_HANDSHAKE_MESSAGE: usize = 1 + 3 + MAX_CHAIN * (3 + MAX_CERTIFICATE_LEN + 2);
+/// Encrypted output the connection queues before `write` stops taking data, in bytes.
+pub const MAX_PENDING_OUTPUT: usize = 4 * crate::record::MAX_RECORD;
+/// Post-handshake messages (NewSessionTicket, KeyUpdate) accepted in a row without
+/// application data in between (D-117 open question O-24).
+pub const MAX_POST_HANDSHAKE_RUN: usize = 32;
