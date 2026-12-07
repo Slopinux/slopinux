@@ -30,10 +30,14 @@ pub const FAR: u64 = fx::T0 + 400 * fx::DAY;
 static STEP: AtomicUsize = AtomicUsize::new(0);
 static FAIL: AtomicUsize = AtomicUsize::new(0);
 static FAILED_AT_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static FAIL_AFTER_TIMESTAMP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// The hook: counts checkpoints and fails at the armed one (0: never).
 pub fn hook(_label: &str) -> fs::Result<()> {
     let n = STEP.fetch_add(1, Ordering::Relaxed) + 1;
+    if _label == "timestamp-written" && FAIL_AFTER_TIMESTAMP.swap(false, Ordering::Relaxed) {
+        return Err(Error::Invalid("injected failure"));
+    }
     if FAIL.load(Ordering::Relaxed) == n {
         FAILED_AT_PENDING.store(_label == "pending-written", Ordering::Relaxed);
         return Err(Error::Invalid("injected failure"));
@@ -43,8 +47,16 @@ pub fn hook(_label: &str) -> fs::Result<()> {
 
 pub fn arm(at: usize) {
     FAILED_AT_PENDING.store(false, Ordering::Relaxed);
+    FAIL_AFTER_TIMESTAMP.store(false, Ordering::Relaxed);
     STEP.store(0, Ordering::Relaxed);
     FAIL.store(at, Ordering::Relaxed);
+}
+
+/// Arms one failure at the `timestamp-written` checkpoint: the new
+/// repository.json is in place, a new root file of the release is not yet.
+pub fn arm_after_timestamp() {
+    arm(0);
+    FAIL_AFTER_TIMESTAMP.store(true, Ordering::Relaxed);
 }
 
 /// Whether the armed failure hit right after the pending release was written
