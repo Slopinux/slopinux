@@ -25,7 +25,9 @@
 4. Deliberately wrong programs: every case of tests/slopcc/sema/wrong.cases violates
    one rule; $CC -std=c17 -pedantic-errors must reject it and slopcc must reject it with
    its first diagnostic on the given line. Every program of sema/valid.cases (mostly
-   regression cases of wrong rejections) must be accepted by both.
+   regression cases of wrong rejections) must be accepted by both, and every program of
+   sema/gcc-differences.cases (where slopcc differs from GCC by the owner's decision)
+   must get slopcc's stated verdict and the opposite one from GCC.
 """
 
 import os
@@ -68,6 +70,22 @@ def check_with_gcc(src, gcc_opts, dump, done, n):
         return checks, skipped, ["%s -E failed: %s" % (CC, pre.stderr.decode("utf-8", "replace"))]
     flags = [o for o in gcc_opts if o[:2] not in ("-I", "-D", "-U") and o != "-Werror"]
     return checks, skipped, oracle.gcc_check(CC, pre.stdout, text, bitprobes, flags, ROOT)
+
+
+def difference_cases(path):
+    """sema/gcc-differences.cases: (name, source, None to accept or the line of the
+    first error) of each program where slopcc differs from GCC by the owner's decision;
+    `#` lines after a verdict are comments."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    out = []
+    for block in re.split(r"^### ", text, flags=re.M)[1:]:
+        name, rest = block.split("\n", 1)
+        source, verdict = ("\n" + rest).split("\n>>> ", 1)
+        verdict = verdict.split("\n", 1)[0].strip()
+        line = None if verdict == "accept" else int(verdict.split()[1])
+        out.append((name.strip(), source[1:] + "\n", line))
+    return out
 
 
 def valid_cases():
@@ -197,6 +215,27 @@ def main():
         if rc != 0 or err != "":
             print("slopcc-sema: FAIL valid program %s: slopcc status %d:\n%s" % (name, rc, err))
             failures += 1
+    # owner-decided differences: slopcc gives the stated verdict, GCC the other one
+    diffs = difference_cases(os.path.join(HERE, "sema", "gcc-differences.cases"))
+    ddir = os.path.join(OUT, "differences")
+    os.makedirs(ddir, exist_ok=True)
+    for name, source, line in diffs:
+        path = os.path.join(ddir, name + ".c")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(source)
+        g = subprocess.run([CC, "-std=c17", "-pedantic-errors", "-fsyntax-only", path],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
+        if (g.returncode == 0) != (line is not None):
+            print("slopcc-sema: FAIL difference %s: %s %s it, so it is no difference" %
+                  (name, CC, "accepts" if g.returncode == 0 else "rejects"))
+            failures += 1
+        rc, stdout, err = run_slopcc(["-fsyntax-only", path])
+        first = err.splitlines()[0] if err else ""
+        if (line is None and (rc != 0 or err != "")) or \
+                (line is not None and (rc != 1 or not first.startswith("%s:%d: error: " %
+                                                                         (path, line)))):
+            print("slopcc-sema: FAIL difference %s: slopcc status %d:\n%s" % (name, rc, err))
+            failures += 1
     if analysed + len(exceptions_seen) < diff_gcc.MIN_RUNS + len(parse_sources.NOT_BUILT_OPTIONS):
         print("slopcc-sema: FAIL: only %d runs, expected at least %d" %
               (analysed + len(exceptions_seen),
@@ -214,10 +253,10 @@ def main():
     print("slopcc-sema: PASS (%d runs of %d sources analysed without diagnostics, %d listed "
           "exception%s; %d items of the sources and %d of the cases equal to %s's; %d not "
           "compared; %d wrong programs rejected by %s and slopcc, %d valid programs accepted by "
-          "both)" %
+          "both, %d owner-decided differences from %s confirmed)" %
           (analysed, len({r[1] for r in runs}), len(exceptions_seen),
            "" if len(exceptions_seen) == 1 else "s", checked, case_checks, CC, len(skipped),
-           len(wrong), CC, len(good)))
+           len(wrong), CC, len(good), len(diffs), CC))
     return 0
 
 

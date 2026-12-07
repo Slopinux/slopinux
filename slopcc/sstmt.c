@@ -479,8 +479,11 @@ void function_definition(struct sema *s, struct node *n)
         return;
     }
     ft = d->type;
-    if (!is_error(ft) && ft->kind == TY_FUNC)
+    if (!is_error(ft) && ft->kind == TY_FUNC) {
         d->deftype = ft; /* the parameters as defined (d->type becomes the composite) */
+        if (ft->proto != FN_PROTOTYPE)
+            ft->fndef = 1; /* its parameters count against a prototype (6.7.6.3p15) */
+    }
     declare(s, d, 1);
     if (is_error(d->type) || d->type->kind != TY_FUNC || is_error(ft) ||
         ft->kind != TY_FUNC)

@@ -572,3 +572,11 @@ void f(void) { r = t; }
 ### enum-used-inside-its-own-list
 enum E { E1 = (enum E)1, E2 };
 >>> 1
+### old-style-definition-to-float-prototype-pointer
+int f(a) float a; { return 0; }
+int (*p)(float) = f;
+>>> 2
+### variadic-prototype-pointer-to-empty-declaration
+int f();
+int (*p)(int, ...) = f;
+>>> 2

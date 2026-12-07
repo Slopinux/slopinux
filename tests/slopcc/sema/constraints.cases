@@ -711,7 +711,6 @@ FILE:2: error: conflicting types for 'c2': 'function() returning int' and earlie
 FILE:3: error: conflicting types for 'c3': 'function() returning int' and earlier 'function(int) returning int' (C17 6.2.7p2)
 FILE:4: error: conflicting types for 'c4': 'old-style function(c: char) returning int' and earlier 'function(char) returning int' (C17 6.2.7p2)
 FILE:5: error: conflicting types for 'c5': 'function(int) returning int' and earlier 'old-style function(a: int, b: int) returning int' (C17 6.2.7p2)
-FILE:6: error: conflicting types for 'c6': 'function(long, ...) returning int' and earlier 'old-style function(l: long) returning int' (C17 6.2.7p2)
 FILE:7: error: incompatible pointer types initializing 'pointer to function() returning int' from 'pointer to function(float) returning int' (C17 6.5.16.1p1)
 ### calls-without-prototype
 struct inc;

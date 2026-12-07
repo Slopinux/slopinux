@@ -317,8 +317,9 @@ static int compatible_promoted(const struct type *p, const struct type *o)
 /*
  * 6.7.6.3p15 for a prototype p and the type of a definition without one (an
  * identifier list, or `()` in a definition: no parameters): the return types are
- * compatible, there are as many parameters (a `...` is not counted, as the rule
- * says and GCC does), each compatible with the promoted type of the definition's.
+ * compatible, there are as many parameters (a `...` is no parameter, and the rule does
+ * not mention it, so `int f(int, ...)` fits `int f(a) int a; {...}`), each compatible
+ * with the promoted type of the definition's.
  */
 int proto_fits_definition(const struct type *p, const struct type *def)
 {
@@ -360,15 +361,20 @@ int compatible_unqual(const struct type *a, const struct type *b)
         if (!compatible(a->base, b->base))
             return 0;
         if (a->proto != FN_PROTOTYPE || b->proto != FN_PROTOTYPE) {
-            /* 6.7.6.3p15: a type without a prototype (`()` or an old-style definition,
-             * whose parameters are not part of its type, as GCC reads it) is compatible
-             * with a prototype without `...` whose parameter types are unchanged by the
-             * default argument promotions; the stricter rule for a redeclaration of a
-             * function defined without a prototype is proto_fits_definition (sdecl.c) */
+            /* 6.7.6.3p15 as the text reads (owner, 2026-12-07): against the type of a
+             * definition with a (possibly empty) identifier list, a prototype needs as
+             * many parameters, each compatible with the promoted type of the
+             * definition's (proto_fits_definition; `...` is no parameter); against a
+             * `()` declarator that is not part of a definition, no `...` and parameter
+             * types unchanged by the default argument promotions; two types without a
+             * prototype only need compatible return types */
             const struct type *p = a->proto == FN_PROTOTYPE ? a : b;
+            const struct type *o = p == a ? b : a;
 
             if (p->proto != FN_PROTOTYPE)
                 return 1;
+            if (o->proto == FN_OLDSTYLE || o->fndef)
+                return proto_fits_definition(p, o);
             if (p->variadic)
                 return 0;
             for (pa = p->params; pa != NULL; pa = pa->next) {
@@ -484,8 +490,11 @@ struct type *composite(struct sema *s, struct type *a, struct type *b)
 
         if (a->proto != FN_PROTOTYPE || b->proto != FN_PROTOTYPE) {
             /* 6.2.7p3: with one prototype, the composite type is that prototype (with
-             * the composite return type); without one, a */
-            struct type *p = b->proto == FN_PROTOTYPE && a->proto != FN_PROTOTYPE ? b : a;
+             * the composite return type); without one, the type of a definition if one
+             * is (its parameters still count, 6.7.6.3p15), else a */
+            struct type *p = b->proto == FN_PROTOTYPE && a->proto != FN_PROTOTYPE ? b
+                             : a->proto != FN_PROTOTYPE && b->proto != FN_PROTOTYPE &&
+                               b->fndef && !a->fndef ? b : a;
             struct type *base = composite(s, a->base, b->base);
 
             if (p == a && base == a->base)

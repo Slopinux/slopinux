@@ -40,3 +40,22 @@ typedef const int CI;
 typedef const int CI;
 typedef int F(int);
 typedef int F(const int);
+### noreturn-function-that-returns
+_Noreturn void h(void) { }
+### old-style-definition-to-promoted-prototype-pointer
+int f(a) short a; { return a; }
+int g(b) float b; { return b > 0; }
+int (*p)(int) = f;
+int (*q)(double) = g;
+int (*r)() = f;
+### empty-definition-to-void-prototype-pointer
+int f() { return 0; }
+int (*p)(void) = f;
+### variadic-prototype-before-old-style-definition
+int f(int, ...);
+int f(a) int a; { return a; }
+int g(void) { return f(1, 2.0); }
+### prototype-pointer-before-the-old-style-definition
+int f();
+int (*p)(double) = f;
+int f(a) short a; { return a; }

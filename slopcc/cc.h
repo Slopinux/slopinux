@@ -102,6 +102,9 @@ struct type {
     unsigned char proto;      /* enum fn_form */
     /* semantic analysis (14c) */
     unsigned char checked;    /* check_type() has run on this copy (sema.h) */
+    unsigned char fndef;      /* function type of a definition without a prototype (an
+                                 identifier list, or `()`): its parameters count when a
+                                 prototype is compared with it (6.7.6.3p15) */
     unsigned char alen_known; /* array: `alen` is the number of elements */
     uint64_t alen;
 };

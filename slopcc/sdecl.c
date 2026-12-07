@@ -105,12 +105,10 @@ static int visible_linkage(const struct decl *d)
 
 /*
  * Whether redeclaration d agrees with the earlier declarations (`earlier` is the
- * composite type of all of them, the entity's etype; e is the entity). For a function defined
- * without a prototype (an identifier list or `()`, d->deftype or e->def) and declared
- * with one, 6.7.6.3p15's rule for a definition (proto_fits_definition) applies in
- * place of the rule for `()` to the definition, and in addition to it to a later
- * prototype, as in GCC; the composite type no longer shows the definition once a
- * prototype has been merged in.
+ * composite type of all of them, the entity's etype; e is the entity): compatible
+ * (6.2.7p2). A function defined without a prototype (d->deftype or e->def) keeps its
+ * rule of 6.7.6.3p15 also after a prototype became the composite type: each prototype
+ * must fit the definition (proto_fits_definition), in either order.
  */
 static int redeclaration_ok(const struct decl *d, const struct type *earlier,
                             const struct decl *e)
@@ -119,18 +117,12 @@ static int redeclaration_ok(const struct decl *d, const struct type *earlier,
                              : e->def != NULL ? e->def->deftype : NULL;
     const struct type *other = d->deftype != NULL ? earlier : d->type;
 
+    if (!compatible(earlier, d->type))
+        return 0;
     if (d->kind != D_FUNC || def == NULL || def->proto == FN_PROTOTYPE ||
         is_error(other) || other->kind != TY_FUNC || other->proto != FN_PROTOTYPE)
-        return compatible(earlier, d->type);
-    if (!proto_fits_definition(other, def))
-        return 0;
-    /* GCC: a prototype after the definition must also meet the rule for `()` (no
-     * `...`); one before it need not (the definition's rule does not mention `...`) */
-    if (d->deftype == NULL && !compatible(earlier, d->type))
-        return 0;
-    /* two prototypes (an earlier one in the composite type, and d) */
-    return earlier->proto != FN_PROTOTYPE || d->type->proto != FN_PROTOTYPE ||
-           compatible(earlier, d->type);
+        return 1;
+    return proto_fits_definition(other, def);
 }
 
 /*

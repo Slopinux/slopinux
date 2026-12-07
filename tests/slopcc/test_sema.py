@@ -13,6 +13,9 @@ repository root:
   tests/slopcc/sema/valid.cases
       programs slopcc must accept (`### NAME`, then the source); sema_sources.py checks
       that GCC accepts them too
+  tests/slopcc/sema/gcc-differences.cases
+      programs where slopcc differs from GCC by the owner's decision: `>>> accept` or
+      `>>> reject LINE` is slopcc's verdict; sema_sources.py checks GCC's opposite one
 
 and generated cases: the command line of -fsyntax-only and --dump-types, -o, and the
 limits and sizes semantic analysis must handle without a crash, a hang, a deep
@@ -125,6 +128,22 @@ def constraints(binary, cases):
               "status %d\n--- stdout:\n%s--- stderr:\n%s" % (rc, out[:500], err))
 
 
+def difference_cases(path):
+    """sema/gcc-differences.cases: (name, source, None to accept or the line of the
+    first error) of each program where slopcc differs from GCC by the owner's decision;
+    `#` lines after a verdict are comments."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    out = []
+    for block in re.split(r"^### ", text, flags=re.M)[1:]:
+        name, rest = block.split("\n", 1)
+        source, verdict = ("\n" + rest).split("\n>>> ", 1)
+        verdict = verdict.split("\n", 1)[0].strip()
+        line = None if verdict == "accept" else int(verdict.split()[1])
+        out.append((name.strip(), source[1:] + "\n", line))
+    return out
+
+
 def valid_cases():
     """sema/valid.cases: programs GCC and slopcc must accept (### NAME, then source)."""
     text = read(os.path.join(CASES, "valid.cases"))
@@ -145,6 +164,21 @@ def valid(binary, cases):
         rc, out, err = run(binary, ["--dump-types", path])
         check(rc == 0 and err == "" and out != "",
               "%s valid %s (--dump-types)" % (os.path.basename(binary), name),
+              "status %d\n--- stderr:\n%s" % (rc, err))
+
+
+def differences(binary, cases):
+    d = os.path.join(SCRATCH, os.path.basename(binary), "differences")
+    os.makedirs(d, exist_ok=True)
+    for name, source, line in cases:
+        path = os.path.join(d, name + ".c")
+        write(path, source)
+        rc, out, err = run(binary, ["-fsyntax-only", path])
+        if line is None:
+            ok = rc == 0 and out == "" and err == ""
+        else:
+            ok = rc == 1 and out == "" and err.startswith("%s:%d: error: " % (path, line))
+        check(ok, "%s gcc-difference %s" % (os.path.basename(binary), name),
               "status %d\n--- stderr:\n%s" % (rc, err))
 
 
@@ -328,18 +362,20 @@ def main():
             return 1
     cases = constraint_cases()
     good = valid_cases()
+    diff = difference_cases(os.path.join(CASES, "gcc-differences.cases"))
     ntypes = 0
     for b in BINARIES:
         ntypes = type_cases(b)
         constraints(b, cases)
         valid(b, good)
+        differences(b, diff)
         generated(b)
     if failures:
         print("slopcc-sema-test: FAIL (%d of %d checks)" % (failures, checks))
         return 1
     print("slopcc-sema-test: PASS (%d checks: %d analysed-tree cases, %d constraint cases, %d "
-          "valid programs and the generated cases, each on slopcc and slopcc-ubsan)" %
-          (checks, ntypes, len(cases), len(good)))
+          "valid programs, %d owner-decided differences from GCC and the generated cases, "
+          "each on slopcc and slopcc-ubsan)" % (checks, ntypes, len(cases), len(good), len(diff)))
     return 0
 
 
