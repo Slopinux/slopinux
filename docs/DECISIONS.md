@@ -5098,14 +5098,15 @@ one and mark the old one `Superseded by D-NNN`.
     relayed between the TCP connection and the client program's standard streams (the
     program opens no socket). This makes the `openssl` command a `make check`
     dependency (required by `check-env`, installed explicitly in CI; DEPENDENCIES.md).
-- **Open questions awaiting the owners** (each implemented as (a); numbered T-n in
+- **Questions to the owners** (each implemented as (a); all answered on 2026-12-07, T-3
+  and T-8 changing or settling behaviour, the others keeping (a); numbered T-n in
   SLOPTLS.md to stay apart from part 3's O-n and A–H):
-  - T-1. Middlebox compatibility mode (RFC 8446 D.4). (a) off: empty
+  - T-1. Middlebox compatibility mode (RFC 8446 D.4). **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) off: empty
     legacy_session_id, no change_cipher_spec sent (a received one is dropped as 5
     requires) (implemented); (b) on: a random 32-byte session id and a change_cipher_spec
     before the second flight, as OpenSSL and browsers do; some middleboxes break
     TLS 1.3 without it.
-  - T-2. Key shares in the first ClientHello. (a) X25519 only; a server that wants
+  - T-2. Key shares in the first ClientHello. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) X25519 only; a server that wants
     P-256 sends a HelloRetryRequest (one extra round trip) (implemented); (b) X25519 and
     P-256 (one P-256 key generation per connection, no retry).
   - T-3. ALPN. **Answered 2026-12-07** (relayed by the project member who forwards the
@@ -5122,20 +5123,20 @@ one and mark the old one `Superseded by D-NNN`.
     value), all as before; the no_application_protocol refusal and
     `Reason::NoApplicationProtocol` are gone. (Before: (a) refuse with
     no_application_protocol; (b) accept, which was chosen.)
-  - T-4. Signature schemes advertised. (a) `signature_algorithms`: ecdsa_secp256r1_sha256,
+  - T-4. Signature schemes advertised. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) `signature_algorithms`: ecdsa_secp256r1_sha256,
     ecdsa_secp384r1_sha384, rsa_pss_rsae_sha256/384/512, ed25519 (what a
     CertificateVerify may use); `signature_algorithms_cert`: the same plus
     rsa_pkcs1_sha256/384/512 (what part 3 accepts in certificates) (implemented);
     (b) send only `signature_algorithms` and include the PKCS#1 schemes there (RFC 8446
     allows it for certificates; servers might then pick PKCS#1 certificate chains).
-  - T-5. `record_size_limit` (RFC 8449) and padding. (a) neither offered nor sent;
+  - T-5. `record_size_limit` (RFC 8449) and padding. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) neither offered nor sent;
     records unpadded (implemented); (b) offer record_size_limit; (c) pad records.
-  - T-6. KeyUpdate and the AEAD usage limits (RFC 8446 4.6.3, 5.5). (a) a server's
+  - T-6. KeyUpdate and the AEAD usage limits (RFC 8446 4.6.3, 5.5). **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) a server's
     KeyUpdate is followed (and answered when requested, before any further data); the
     client never initiates one; after 2^24 records under one AES-128-GCM key (or 2^64 − 1
     under ChaCha20) the connection ends with internal_error (implemented); (b) send a
     KeyUpdate before the limit.
-  - T-7. Limits on what a server may send. (a) at most 32 NewSessionTicket/KeyUpdate
+  - T-7. Limits on what a server may send. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) at most 32 NewSessionTicket/KeyUpdate
     messages in a row without non-empty application data in between, at most 16
     NewSessionTickets and at most 64 empty application data records per connection
     (unexpected_message beyond each); handshake messages of at most 524,332 bytes
@@ -5160,14 +5161,14 @@ one and mark the old one `Superseded by D-NNN`.
     "order independence (Nothing)" and "order independence (Partial)" (228 call-order
     combinations each), and by the fuzz's truncation mutations (exact prefix, final
     read `Err(Truncated)`).
-  - T-9. Half-close. (a) after the server's close_notify the client refuses further
+  - T-9. Half-close. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) after the server's close_notify the client refuses further
     writes (it may still send its own close_notify) (implemented); (b) allow writing
     until the client closes (RFC 8446 6.1 permits it).
-  - T-10. CertificateRequest. (a) answered with an empty Certificate and Finished, as
+  - T-10. CertificateRequest. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) answered with an empty Certificate and Finished, as
     RFC 8446 4.4.2 requires of a client without a certificate; a post-handshake
     CertificateRequest is unexpected_message (no post_handshake_auth offered)
     (implemented); (b) abort the handshake as soon as a certificate is requested.
-  - T-11. Alert edge cases. (a) user_canceled and every other alert but close_notify
+  - T-11. Alert edge cases. **Answered 2026-12-07** (questions 109–112, relayed by the project member who forwards the owners' decisions): (a) kept. (a) user_canceled and every other alert but close_notify
     end the connection, whatever their level; close_notify before the handshake
     completes is answered with close_notify and is an error; an unprotected alert or
     handshake record after the handshake keys are in place is unexpected_message; a
@@ -5200,6 +5201,26 @@ one and mark the old one `Superseded by D-NNN`.
   header); the scripted server's own constants; every limit tested at its value and one
   past; `alert_sent`; `Drop`; the post-handshake totals; legacy_version; the client
   split into modules.
+- **The maintainer's findings of 2026-12-07** (two P2s on `record.rs`, each with a test
+  committed first that fails on `7889d11`):
+  - *AES-GCM limit on receive.* `Protection::open` refused only the sequence number
+    2^64 − 1, so records past 2^24 under one AES-128-GCM key were accepted although
+    T-6 limits the key to 2^24 records. Now a received record at sequence 2^24 is
+    refused with `RecordError::Exhausted`, which the connection reports as
+    `Reason::KeyExhausted` with an internal_error alert (the same error and alert as
+    the sending side at the limit, T-6); ChaCha20-Poly1305 keeps its bound, the
+    sequence space (2^64 − 2 is the last record opened). A server KeyUpdate installs a
+    new read key whose count starts at 0. D-117 and SLOPTLS said nothing about the
+    receive side before; this is the minimal behaviour consistent with the send side,
+    for the owners to confirm.
+  - *Plaintext in freed storage.* `Protection::seal` copied the plaintext and then
+    pushed the content type, which could grow the vector (moving it and leaving a
+    plaintext copy in the freed allocation), and its failure path truncated without
+    wiping. Now the whole record is reserved before the plaintext is copied and the
+    span is wiped before a failure truncates it. The audit of every buffer holding
+    plaintext or secrets (SLOPTLS.md §10.9) also changed the handshake reassembly
+    buffer (grows by moving to a wiped-behind allocation; each reassembled message is
+    wiped once handled) and the client's Finished message (wiped once sealed).
 - **Consequences:** like the rest of Slopinux's crypto this has had no independent
   security review beyond the project's own agents and is never described as secure or
   production-ready (AGENTS.md §8a). Validation is recorded in STATUS.md.

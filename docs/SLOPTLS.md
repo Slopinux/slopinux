@@ -582,7 +582,7 @@ unless another place is named.
 | post-handshake messages in a row without non-empty data | 32 (T-7) | unexpected_message |
 | NewSessionTickets per connection | 16 (T-7) | unexpected_message |
 | empty application data records per connection | 64 (T-7) | unexpected_message |
-| AES-128-GCM records per key | 2^24 (5.5; T-6; `sloptls-trace` limits) | internal_error |
+| AES-128-GCM records per key, sent and received | 2^24 (5.5; T-6; sending: `sloptls-trace` limits; receiving: `receive_limits`, also after a KeyUpdate) | internal_error |
 | sequence number | 2^64 − 2 is the last one used (5.3; sending side in `sloptls-trace` limits) | internal_error |
 | P-256 private key draws | 8 out-of-range draws (probability below 2^-256) | `TlsError::Random` |
 | `write` | takes data while fewer than `MAX_PENDING_OUTPUT` (4 records) wait | backpressure |
@@ -644,7 +644,7 @@ unless another place is named.
 | 5.2 | protected records after the handshake keys only; AEAD with the received header as AAD; bad_record_mac; 2^14 + 256 | `record.rs` | "record MAC wrong", "ciphertext of 2^14 + 256/257 bytes", "plaintext handshake after ServerHello", "protected record with legacy_record_version 0x0301", "record header changed after sealing", unit "record: ..." |
 | 5.3 | nonce = IV xor sequence number; sequence per key from 0; never wraps | `Protection::nonce` | unit "sequence 0, 1, 2", trace limits |
 | 5.4 | padding removed; all-zero plaintext unexpected_message; inner plaintext 2^14 + 1 | `Protection::open` | unit "padding removed", "all-zero inner plaintext", "inner plaintext 2^14 + 2" |
-| 5.5 | AES-GCM usage limit (T-6) | `Client::write` | trace "data refused at the limit" |
+| 5.5 | AES-GCM usage limit (T-6), sending and receiving | `Client::write`, `Protection::open` | trace "data refused at the limit", "AES-128-GCM: received record 2^24 + 1 (sequence 2^24)", "... new key, sequence 2^24" |
 | 6 | alerts: one per record; every alert but close_notify fatal at any level; no reply to a fatal alert | `handle_alert` | "alert of 3 bytes", "user_canceled (warning) is fatal", "... alert from the server" |
 | 6.1 | close_notify sent on close; data after the server's close_notify ignored; close during the handshake: user_canceled then close_notify, nothing more | `close`, `handle_alert`, `abort` | "close_notify", "bytes after close_notify ignored", trace alert records, "close() after ServerHello/…" (7 states) |
 | 6.2 | the RFC's alert for each failure; nothing more after a fatal alert | `abort` | every failure case checks the alert on the wire and `alert_sent`; "bad record after close()" (none sent) |
@@ -710,21 +710,23 @@ record_size_limit (T-5).
 ### 10.7 Open questions (D-117)
 
 Each implemented as (a) unless answered; alternatives in D-117. Cost of (a), from the
-review of 2026-12-07. T-3 and T-8 were answered on 2026-12-07:
+review of 2026-12-07. All were answered on 2026-12-07, relayed by the project member
+who forwards the owners' decisions (T-1, T-2, T-4 to T-7 and T-9 to T-11 as questions
+109–112, keeping (a)):
 
 | Question | (a), implemented | Cost |
 |---|---|---|
-| T-1 middlebox compatibility mode | off | rare failures behind old middleboxes |
-| T-2 key shares in the first ClientHello | X25519 only | one extra round trip with servers that only offer P-256 |
+| T-1 middlebox compatibility mode | **answered**: off (kept) | rare failures behind old middleboxes |
+| T-2 key shares in the first ClientHello | **answered**: X25519 only (kept) | one extra round trip with servers that only offer P-256 |
 | T-3 ALPN not confirmed | **answered**: accepted, `Alpn::NotConfirmed`, used as HTTP/1.1 | — |
-| T-4 signature schemes advertised | the D-117 lists | none known |
-| T-5 record_size_limit and padding | neither | record sizes visible to traffic analysis |
-| T-6 KeyUpdate initiation, AEAD limits | never initiated; the connection ends at the limit | none in practice (2^24 records ≈ 256 GiB per AES key) |
-| T-7 limits on server messages | §10.4 | none known |
+| T-4 signature schemes advertised | **answered**: both D-117 lists sent (kept) | none known |
+| T-5 record_size_limit and padding | **answered**: neither, no padding (kept) | record sizes visible to traffic analysis |
+| T-6 KeyUpdate initiation, AEAD limits | **answered**: never initiated; the connection ends at the limit (kept) | none in practice (2^24 records ≈ 256 GiB per AES key) |
+| T-7 limits on server messages | **answered**: §10.4 (kept) | none known |
 | T-8 end of the transport without close_notify | **answered**: the client reports `Truncated` (data and `delivered()` kept, §10.3); the HTTP layer accepts a response complete by its stated length | — |
-| T-9 half-close | writes refused after the server's close_notify | none for HTTP/1.1 |
-| T-10 CertificateRequest | empty Certificate | strictly better than aborting |
-| T-11 alert edge cases | D-117 | diagnostics only |
+| T-9 half-close | **answered**: writes refused after the server's close_notify (kept) | none for HTTP/1.1 |
+| T-10 CertificateRequest | **answered**: empty Certificate (kept) | strictly better than aborting |
+| T-11 alert edge cases | **answered**: D-117 (a), user_canceled fatal (kept) | diagnostics only |
 
 ### 10.8 For part 5
 
@@ -741,3 +743,27 @@ T-8 (answered): after `Err(Truncated)` the response is accepted if the bytes rea
 error fails it. Under T-3 (answered): `Alpn::NotConfirmed` is not an error. Acceptance (ROADMAP criterion 11): a QEMU system test against an HTTPS
 server on the test host with a test CA, which must also reject a wrong host name, an
 expired or untrusted certificate and a downgrade.
+
+### 10.9 Plaintext and secrets in memory
+
+The audit after the maintainer's P2 of 2026-12-07: every buffer that holds decrypted
+data or secrets, and how it is kept from leaving copies (D-117).
+
+| Buffer | Holds | Growth | Wiped |
+|---|---|---|---|
+| `Secret<N>` (`crypto.rs`): ECDH private keys, shared secret, early/handshake/master/traffic secrets, finished keys, traffic keys and IVs | secrets | fixed-size arrays, never grow | `slop_wipe` on drop |
+| `Client::keys` (`Vec<(NamedGroup, Secret<32>)>`) | the two private keys | built at its final size, never grows | each `Secret` on drop; the vector is cleared after ServerHello and on failure |
+| `Protection::seal`'s span of the output buffer | the record's plaintext between the copy and the in-place encryption | the whole record is reserved before the plaintext is copied: no growth while it is there (fix of P2) | encrypted in place; on failure wiped before the truncation (fix of P2) |
+| `Client::record` (record scratch) | one received record, decrypted in place | grows only while ciphertext is copied in (the previous content was wiped) | after every record; whole allocation on drop |
+| `Client::plaintext` | decrypted application data not yet read | `append_wiping`: a growth moves to a new allocation and wipes the old one | when fully read; whole allocation on drop (kept readable after a failure until then) |
+| `Client::handshake_buf` | a handshake message split across records (decrypted after ServerHello) | `append_wiping` (fix round 2 of P2) | each reassembled message once handled; whole allocation on failure and on drop |
+| the client's Finished message | verify_data before sealing | built at its final size (`message::handshake`) | after sealing (fix round 2 of P2) |
+| `Client::incoming`, `Client::output` | ciphertext; plaintext ClientHello and alerts (public) | free | not needed |
+| SHA-256 transcript state (`Sha256`) | hash state of the handshake messages | fixed size | not wiped (no secret: the messages are the server's and the client's own, protected only from outsiders on the wire) |
+| `[u8; 32]` verify_data values, nonces, tags on the stack | MAC values sent or compared | stack | not wiped (as stated in D-117: copies in registers and stack slots are out of reach) |
+
+What the tests show (`tls-io-cases.rs`, `record_storage`): for every starting capacity
+around the record size, `seal` has room for the whole record when it copies the
+plaintext (a test-build observation, independent of the allocator), and after a forced
+failure the span is zero. What they cannot show: what the allocator does with memory
+freed before plaintext was copied, and compiler-made copies.
