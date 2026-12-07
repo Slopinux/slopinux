@@ -1,13 +1,66 @@
-# SPAM handoff — Stage 8 #9 parts 2 and 3
+# SPAM handoff — Stage 8 #9 parts 2 and 3, #10 part 2
 
-Updated 2026-12-07 on `stage8-9b-repo-commands` (Stage 8 #9 part 2, D-114: the
-repository commands and install by name), stacked on `stage8-8-profiles`
-([PR #110](https://github.com/Slopinux/slopinux/pull/110)) and containing
-`stage8-9a-repo-metadata` ([PR #109](https://github.com/Slopinux/slopinux/pull/109),
-D-091) until that is merged. The rest of this file was last refreshed for #8 on
-`stage8-8-profiles`.
+Updated 2026-12-07 on `stage8-10b-http-repos` (Stage 8 #10 part 2, D-118: HTTP
+repositories in the commands), stacked on `stage8-9c-repo-publish` (PR #126, D-116)
+and containing `stage8-10a-http-client` (PR #111, D-092) until that is merged. The
+#9 notes below were written on `stage8-9b-repo-commands`; the rest of this file was
+last refreshed for #8 on `stage8-8-profiles`.
 
-## Next session: #9 part 3, then #10
+## Next session: the HTTPS integration on top of #10 part 2
+
+- **What exists (D-118).** `repo add NAME http://URL --root-sha256 HEX [--mirror
+  URL …]`; metadata and archives over HTTP through the download library; 5 archive
+  downloads at a time; progress on standard error when it is a terminal; list format
+  2 (`mirrors`, reserved `"ca": null`). Code: `spam/src/repo_transport.rs` (the only
+  place a URL's scheme selects a transport: `RepoTransport::open` for metadata,
+  `archive_source` for archives), `repo_http.rs` (`HttpRepository` implements
+  `repository::Transport`; `download_all` runs a batch into in-memory files;
+  `classify`/`describe` map library failures to `FetchError::Network(Net)` and to
+  text naming every server), `progress.rs`, `repo_config.rs` (URL and mirror rules,
+  format 2), `repo_install::fetch_all` (the batch for one install). sloplibc gained
+  `memfd_create` (`sys/mman.h`).
+- **Where TLS plugs in.** (1) `repo_config::location`/`mirror` and `url::Url::parse`
+  refuse `https://` today (`Refused::Unavailable`, `UrlError::HttpsUnsupported`):
+  accept it there. (2) `RepoTransport::open` and `archive_source` choose the
+  transport by scheme: an `https://` repository still goes to `HttpRepository`
+  (the download library does the scheme work), so these need no new type unless a
+  per-repository CA file must be passed (decision 6 of D-118: `repo add … --ca
+  FILE`); store it in the list entry's reserved `ca` field (format 2 already writes
+  `"ca": null`, and this version refuses any other value with a message naming the
+  CA file, so no format change is needed; add the field to `repo_config::Entry`,
+  `List::parse`/`encode` and `repo list`). (3) In the library, `http::Transfer` owns
+  the connection: it sends the request bytes and feeds received bytes to
+  `http_response::ResponseParser`; a TLS layer goes between `net::send`/`net::recv`
+  and the transfer, per connection, including on redirects (`Transfer` re-connects
+  for each redirect target, which may change the scheme: today `https://` targets are
+  `Error::Url(HttpsUnsupported)`, `net-https`). The other branch,
+  `stage8-13e-https-download`, does this in the library; a later "part 6" (D-120)
+  joins the two.
+- **What my code assumes about the byte stream.** Nothing beyond ordered bytes with
+  a clean end-of-stream (close-delimited bodies are accepted) and errors as errno:
+  `repo_http` sees only `download::run` outcomes (`Success`/`Failure` with
+  `http::Error`s) and the sink files; it never touches a socket. TLS errors should
+  become `http::Error` values whose `is_final()` and `keeps_partial()` are right
+  (a certificate failure must move to the next mirror, not be final, unless it is a
+  local CA-file problem), and `repo_http::class` needs one new `Net` code for them
+  (it is exhaustive, so the compiler will point there); `repo_config::fetch_code`/
+  `fetch_of`/`fetch_text` hold the stored codes and texts.
+- **Owner questions.** Fifteen open questions of D-118 (A–O) await the owner, each
+  implemented conservatively; if an answer changes a behaviour, change only that
+  behaviour and its tests. Mirrors and progress were answered on 2026-12-07.
+- **Tests to extend.** `tests/spam/http-repo-cases.rs` (unit),
+  `tests/spam/http-repo-fuzz.rs` (scripted server in a forked child; extend
+  `Behaviour` for TLS failures), `scripts/tests/spam-http-repo-test.py` with
+  `RepoServer` in `tests/spam/httpfixture.py` (rules by path prefix), and
+  `run-test-spam-http` (`tests/spam/spam-http-selftest.rs`,
+  `scripts/tests/spam-http-qemu-test.py`: host repository via the publisher
+  commands, guest at 10.0.2.2).
+- **Known limits.** Metadata parsing is quadratic in targets entries until the
+  sloplibc allocator fix lands (keep test repositories small); HTTP adds no extra
+  parsing. An install's archives exist twice in memory briefly while each is read
+  from its in-memory file (bounded by 128 MiB per install).
+
+## Earlier notes: #9 part 3, then #10
 
 - **Part 3 is implemented (D-116)** on `stage8-9c-repo-publish` (stacked on PR #124):
   `spam key generate`, `spam repo create|publish|sign|rotate-key`
@@ -27,14 +80,7 @@ D-091) until that is merged. The rest of this file was last refreshed for #8 on
   (`run-test-spam-publish`). The fixture `spam-repo-fixture` stays for part 2's
   tests (it makes metadata the commands refuse to make: shared keys, recipes,
   overridden entries, synthetic entries).
-- **Item 10 integration (HTTP):** `repo_config::location` refuses `http://` and
-  `https://` with a "not available yet" usage error, and `repo_install::fetch`
-  refuses targets entries at an absolute URL (`unsupported`); both are the places to
-  open. `repos.rs`/`repo_cli.rs` reach repositories only through
-  `repository::Transport` (`LocalDirectory` today), so an HTTP transport plugs into
-  `repo_cli::transport` and `repo_install::fetch`. Keep: trust only from signatures;
-  bounded reads (`Role::max_size`, the entry's signed length); the cache stays
-  content-addressed by the signed SHA-256.
+- **Item 10 integration (HTTP):** done in #10 part 2 (D-118, above).
 - **Open questions of D-114** (nine, plus A–D from review round 1, each implemented
   conservatively) await the owner; if an answer changes a behaviour, change only
   that behaviour and its tests (`spam-repo-rules-test.py` pins A–D).
@@ -188,7 +234,8 @@ and CI evidence above predates that merge.
 | #9 part 1 | Signed repository metadata library (D-091) | `spam/src/{repo_metadata,repo_sign,repo_trust,repository}.rs` |
 | #9 part 2 | `repo add/list/remove/update`, `update`, `search`, `info`, install by name from local repositories, cache (D-114) | `spam/src/{repo_config,repos,cache,repo_install,repo_cli}.rs`, install/cli/database |
 | #9 part 3 | `key generate`, `repo create/publish/sign/rotate-key` (D-116) | `spam/src/{date,keyfile,publish,publish_repo,publish_cli}.rs` |
-| #10–#14 | Not implemented (HTTP/TLS/compiler libraries on parallel branches) | ROADMAP.md |
+| #10 | HTTP/1.1 download library (part 1, D-092); HTTP repositories in the commands, mirrors, progress (part 2, D-118) | `spam/src/{url,http_response,net,http,download}.rs`; `spam/src/{repo_transport,repo_http,progress}.rs`, repo_config/repo_cli/repo_install |
+| #11–#14 | Not implemented (TLS/compiler on parallel branches) | ROADMAP.md |
 
 CLI commands: `install FILE|NAME[@SPEC] [--key FILE] [--with FILE ...] [--with-optional]`,
 `remove`, `info`, `files`, `verify`, `mark-explicit`, `mark-dependency`, `protect`,

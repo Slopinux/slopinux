@@ -513,12 +513,13 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-four: `run-test`,
+- `make run-tests` — runs every QEMU suite (twenty-five: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
   `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`, `run-test-spam-repo`,
-  `run-test-spam-publish` and the three UBSan images); it fails if any suite fails.
+  `run-test-spam-http`, `run-test-spam-publish` and the three UBSan images); it fails
+  if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -772,6 +773,10 @@ never end up in a runtime image, and the ELF audit enforces that.
     TCG in the dev container, 14, 15 and 23 s (2026-12-07, the last with other agents'
     VMs running) → 4 x 23 = 92 → 120. No x86_64 TCG run yet; a slower one raises it
     by the rule.
+  - 60 s `run-test-spam-http` (Stage 8 #10 part 2, D-118, one boot; the repository is
+    made and served by the host before the boot, outside the deadline): the Mac under
+    TCG in the dev container, 11 s (2026-12-07) → 4 x 11 = 44 → 60, the minimum. No
+    x86_64 TCG run yet; a slower one raises it by the rule.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -1188,8 +1193,72 @@ never end up in a runtime image, and the ELF audit enforces that.
   the descriptor count during a run. A case the machine cannot provide (no `::1`, or
   SYNs to a full accept queue not dropped) prints a SKIP line with the reason. It
   also passes as root (CI's `make check (root)`). A hang of the test program ends
-  as a failure line after 60 s. The `spam-unit` and `spam-fuzz` runners allow
-  180 s and 300 s; the scripts give the emulated timings these are derived from.
+  as a failure line after 60 s. On the merged branch the `spam-unit` and
+  `spam-fuzz` runners allow 300 s and 2,400 s (the larger of the merged values);
+  the scripts give the emulated timings these are derived from.
+
+- Stage 8 #10 part 2 (D-118, HTTP repositories in the commands). `spam-unit`
+  (`http-repo-cases`): repository URL rules (stored forms, 16 refusals, the 4,095-byte
+  bound), `https://` refused naming the HTTPS item, publisher directories still
+  local-only, mirror rules (order, normalisation, local and `https://` mirrors,
+  duplicates, 8 and 9), list format 1 unchanged for local-only lists and format 2 with
+  `mirrors` and the reserved `"ca":null` (16 refused edits, a CA file refused by name,
+  the 64 KiB bound), every network result code reading back, the classification of
+  failed downloads (404/410 on any server is "missing", the last attempt otherwise)
+  and their messages naming every server, archive sources (URL then mirrors in order,
+  absolute URLs alone, `https://` unsupported), the progress renderer against exact
+  bytes (cut to the width less one column, escaped names, a one-column terminal), an
+  unreachable server, and signature-before-parse (a badly signed, malformed
+  `repository.json` is a signature error). The existing `repo-config-cases` changed in
+  two checks that encoded the old refusal: `http://` is now accepted, and "format 2 is
+  refused" became "format 3 is refused"; their error lists gained the network codes.
+  `spam-fuzz` adds a COUNT/24-scenario family: a forked child serves a repository on
+  127.0.0.1 with a scripted behaviour per file (the file, chunked, close-delimited,
+  404/410/403/500, truncated, a shorter close-delimited body, a flipped byte, extra
+  bytes, a redirect, a loop, `https://`, garbage, no answer, a huge length); a
+  bootstrap or update through the real HTTP transport must give the same trusted
+  state and result (a transfer failure may differ only in detail) as the in-memory
+  local transport given exactly the bytes each behaviour delivers. The list and
+  command-line families now generate `http://` URLs, mirrors, format 2 and
+  `--mirror`. `make spam-http-repo-run` (part of `make check`) runs
+  `scripts/tests/spam-http-repo-test.py`: the real `spam` (and the test-only
+  `spam-fault` for short time limits, `SPAM_TEST_HTTP_LIMITS`) against
+  `RepoServer` in `tests/spam/httpfixture.py`, a standard-library server on
+  127.0.0.1 that serves repository directories and misbehaves on request. Cases:
+  add/list/search/info/install/run/two versions/use/remove over HTTP with the TUF
+  request order checked; read-only commands and a cached install send no request,
+  then work with the server stopped; download failures name the server; the user
+  scope through HOME; progress on a pseudo-terminal of 40 columns (lines cut, both
+  archives shown) and none on a pipe or with `--json` (standard output identical);
+  ten misbehaving answers to `repository.json` (500, 404, 403, a loop, `https://`,
+  truncation, a reset, a long `Content-Length`, gzip, an endless body cut within
+  15 s), 5 redirects followed and 6 refused, close-delimited/chunked/short
+  snapshot answers, a drip and a silent server under 1.5/4 s limits, seven
+  misbehaving archive answers with nothing changed anywhere in the test directory,
+  an archive signed by a key the metadata does not name kept out of an existing
+  cache; mirrors (a dead primary, a wrong archive and a wrong targets file on one
+  mirror, resume with `Range` on the next, a wrong range, an ignored range, every
+  mirror wrong); stale mirrors (never used after a fresh one, a rollback when first,
+  a freeze until expiry); 10 archives with at most 5 and more than 1 at once, one
+  failure failing all; selection across an HTTP and a local repository in both
+  orders; Stage 8 #9's criterion 9, selection and architecture-variant cases with
+  every repository given by URL; error and SIGKILL at each of the 28 checkpoints of
+  an install over HTTP (`download-started`/`download-finished` twice each). The
+  existing `spam-repo-test.py` changed in one place: its usage case no longer expects
+  `http://` to be refused (it would now contact the host); `https://` still is.
+  `make run-test-spam-http` (part of `run-tests`) is criterion 7's HTTP half:
+  `scripts/tests/spam-http-qemu-test.py` makes a repository with the publisher
+  commands, serves it on 127.0.0.1 and boots a PID 1 selftest that loads the virtio
+  network modules, configures eth0 with slopnet and reaches the server as 10.0.2.2
+  over QEMU user networking (as `run-test-slopnet` does: a listener on loopback for
+  the duration of the run, no internet); an ordinary user adds the repository by URL
+  and fingerprint, updates, installs a program with its dependency, runs it, installs
+  a second version, switches, removes both, with nothing outside the home changed;
+  with eth0 down repo list, search, info, check and an install from the cache work
+  and a download fails; then root uses the system scope (39 checks). Its deadline,
+  60 s, is D-081's minimum: the Mac under TCG took 11 s (2026-12-07). Twelve
+  single-change mutants aimed at the security properties are each caught by a named
+  test (STATUS.md).
 
 ## Continuous integration
 
