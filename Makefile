@@ -484,7 +484,8 @@ MALLOC_TEST_OBJS  := $(OBJ)/tests/sloplibc/malloc-test.o \
                      $(OBJ)/ubsan/tests/sloplibc/malloc-test.o \
                      $(OBJ)/ubsan/tests-debug/sloplibc/malloc-test.o
 MALLOC_TEST_AUDITS := $(BUILD)/.audit-malloc-test $(BUILD)/.audit-malloc-test-debug \
-                      $(BUILD)/.audit-malloc-test-ubsan $(BUILD)/.audit-malloc-test-ubsan-debug
+                      $(BUILD)/.audit-malloc-test-ubsan $(BUILD)/.audit-malloc-test-ubsan-debug \
+                      $(BUILD)/.audit-malloc-scale-rust
 
 INITRAMFS            := $(BUILD)/slopinux-initramfs.cpio
 SLOPINIT_INITRAMFS   := $(BUILD)/slopinit-initramfs.cpio
@@ -661,6 +662,9 @@ CLIPPY_ROOTS += $(2)
 endef
 
 $(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
+# The allocator scaling test through Rust's global allocator (D-121), linked against the
+# instrumented allocator object ahead of libsloplibc.a.
+$(eval $(call RUST_PROGRAM,malloc-scale-rust,tests/rust/malloc-scale.rs,,$(OBJ)/malloc-test/stdlib.o))
 
 # SPAM (Stage 8, docs/SPAM.md): the library crate `spam` and its test programs.
 SPAM_RLIB := $(LIBDIR)/libspam.rlib

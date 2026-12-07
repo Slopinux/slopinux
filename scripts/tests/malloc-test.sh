@@ -19,6 +19,7 @@ BIN=$BUILD/bin/malloc-test
 BIN_DEBUG=$BUILD/bin/malloc-test-debug
 BIN_UBSAN=$BUILD/bin/malloc-test-ubsan
 BIN_UBSAN_DEBUG=$BUILD/bin/malloc-test-ubsan-debug
+BIN_RUST=$BUILD/bin/malloc-scale-rust
 LIBS="$BUILD/lib/libsloplibc.a $BUILD/lib/libsloplibc-debug.a $BUILD/lib/libsloplibc-ubsan.a $BUILD/lib/libsloplibc-ubsan-debug.a"
 TMP=$BUILD/test/malloc-test
 REPORTS=$BUILD/reports
@@ -41,6 +42,10 @@ WORKLOADS="fifo lifo random vector steady frag large"
 # the same trace (3,342,336 bytes for 4,000 calls, 3,997,696 bytes for 64,000; peak live
 # payload 2,741,434 and 3,287,762 bytes).
 STEADY_HEAP_MAX=4997120
+# Rust: package-metadata-like entries through the global allocator (D-065 heap shim).
+# Most headers examined per entry, and the entry counts it runs at.
+RUST_BUDGET=128
+RUST_SIZES="1024 2048 16384 131072"
 
 mkdir -p "$TMP" "$REPORTS" "$LOGS" || exit 1
 : >"$log"
@@ -90,7 +95,7 @@ check_symbols() {
             fail "$lib contains the allocator test instrumentation"
         fi
     done
-    for b in "$BIN" "$BIN_DEBUG" "$BIN_UBSAN" "$BIN_UBSAN_DEBUG"; do
+    for b in "$BIN" "$BIN_DEBUG" "$BIN_UBSAN" "$BIN_UBSAN_DEBUG" "$BIN_RUST"; do
         if ! nm "$b" >"$TMP/nm.txt" 2>>"$log"; then
             fail "nm cannot read $b"
         elif ! grep -q ' slop_malloc_test_visits$' "$TMP/nm.txt"; then
@@ -131,6 +136,41 @@ check_other_builds() {
         run_scale "$BIN_UBSAN" ubsan "$w" "$SMALL" "$BUDGET"
         run_scale "$BIN_DEBUG" debug "$w" 2000
         run_scale "$BIN_UBSAN_DEBUG" ubsan-debug "$w" 2000
+    done
+}
+
+# The repository-metadata pattern through Rust's global allocator: bounded visits per
+# entry, growing at most 1.5 times as fast as the entries from one size to the next.
+check_rust() {
+    prev_n=
+    prev_v=
+    for n in $RUST_SIZES; do
+        out=$TMP/rust-$n
+        "$BIN_RUST" "$n" >"$out.out" 2>"$out.err"
+        status=$?
+        line=$(cat "$out.out")
+        echo "rust $n: exit $status: $line" >>"$log"
+        if [ "$status" -ne 0 ] || [ -s "$out.err" ]; then
+            fail "rust $n exited $status or wrote to stderr"
+            sed 's/^/    /' "$out.err" >>"$log"
+            continue
+        fi
+        v=$(field visits "$line")
+        if [ "$(field entries "$line")" != "$n" ] || [ -z "$v" ]; then
+            fail "rust $n: unexpected output '$line'"
+            continue
+        fi
+        if [ "$v" -gt $((RUST_BUDGET * n)) ]; then
+            # Larger sizes would only take longer: a quadratic allocator needs about
+            # 20 minutes for 131,072 entries under emulation.
+            fail "rust $n: $v visits exceed $RUST_BUDGET per entry"
+            break
+        fi
+        if [ -n "$prev_n" ] && [ $((2 * v * prev_n)) -gt $((3 * n * prev_v)) ]; then
+            fail "rust: visits grew from $prev_v to $v while entries grew from $prev_n to $n"
+        fi
+        prev_n=$n
+        prev_v=$v
     done
 }
 
@@ -176,7 +216,7 @@ check_diff() {
     echo "differential calls in all builds: $diff_calls" >>"$log"
 }
 
-for b in "$BIN" "$BIN_DEBUG" "$BIN_UBSAN" "$BIN_UBSAN_DEBUG"; do
+for b in "$BIN" "$BIN_DEBUG" "$BIN_UBSAN" "$BIN_UBSAN_DEBUG" "$BIN_RUST"; do
     if [ ! -x "$b" ]; then
         fail "$b is missing or not executable"
     fi
@@ -184,6 +224,7 @@ done
 if [ "$failures" -eq 0 ]; then
     check_symbols
     check_scaling
+    check_rust
     check_other_builds
     check_diff
 fi
@@ -197,8 +238,8 @@ fi
 {
     echo "test: allocator scaling (headers examined per call) and differential traces"
     echo "when: $stamp"
-    echo "binaries: $BIN, $BIN_DEBUG, $BIN_UBSAN, $BIN_UBSAN_DEBUG"
-    echo "checks: no test instrumentation in the four libraries; workloads $WORKLOADS at $SMALL and $LARGE in the default build within $BUDGET visits per call and with visits growing at most 1.5 times as fast as calls; steady-state heap within $STEADY_HEAP_MAX bytes; every workload in the UBSan and both debug builds; differential traces against a model of every live block (alignment, arena bounds, no overlap, contents, calloc zeroing, ENOMEM only when nothing fits and the heap cannot grow, heap consistency) in all four builds with and without a brk limit"
+    echo "binaries: $BIN, $BIN_DEBUG, $BIN_UBSAN, $BIN_UBSAN_DEBUG, $BIN_RUST"
+    echo "checks: no test instrumentation in the four libraries; workloads $WORKLOADS at $SMALL and $LARGE in the default build within $BUDGET visits per call and with visits growing at most 1.5 times as fast as calls; steady-state heap within $STEADY_HEAP_MAX bytes; Rust metadata entries ($RUST_SIZES) within $RUST_BUDGET visits per entry, growing at most 1.5 times as fast as the entries; every workload in the UBSan and both debug builds; differential traces against a model of every live block (alignment, arena bounds, no overlap, contents, calloc zeroing, ENOMEM only when nothing fits and the heap cannot grow, heap consistency) in all four builds with and without a brk limit"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
