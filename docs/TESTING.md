@@ -440,7 +440,8 @@ never end up in a runtime image, and the ELF audit enforces that.
     `rsa_verify_test_entry` are absent from `libsloptls.rlib`, `sloptls-test(-ubsan)`,
     `sloptls-fuzz` and `sloptls-loopback`, and present in the hooks rlib and
     `sloptls-trace` (so the check is not vacuous).
-  - `sloptls-fuzz` tls family (count/4 handshakes, count/16 post-handshake inputs):
+  - `sloptls-fuzz` tls family (count/4 handshakes, count/16 post-handshake inputs;
+    `sloptls-fuzz SEED COUNT tls` runs only these families):
     message mutations before framing, record mutations after it, random record splits
     and read sizes; oracles: no panic; connected only with byte-identical handshake
     messages; otherwise a defined error, with the client's alert as its last record

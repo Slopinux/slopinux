@@ -441,8 +441,9 @@ trait, drawn at creation; time from the caller. Evidence (container `slopinux-de
 Rosetta, 2026-12-07; see SLOPTLS.md §10 and TESTING.md): `sloptls-test` PASS 1,407 checks
 (RFC 8448 §3/§5 key schedule and records, the scripted server's successes and every
 fatal path with its alert); `sloptls-trace` PASS 57 checks (both RFC 8448 traces
-replayed byte for byte, limits); `sloptls-fuzz` PASS at seed 0x5115 with 12,000 and at
-seeds 0x5115, 1, 2, 3, 0xdead with 40,000 inputs (tls family 10,000 handshakes each);
+replayed byte for byte, limits); `sloptls-fuzz` PASS with the default 12,000 inputs at seeds 0x5115, 1,
+2, 3, and its TLS families alone (`sloptls-fuzz SEED 40000 tls`: 10,000 handshakes and
+2,500 post-handshake inputs) PASS at seeds 0x5115, 1, 2, 3, 0xdead, 0x63;
 `sloptls-loopback` against OpenSSL 4.1.1 `s_server`: PASS 12 of 12 scenarios; Clippy
 clean on the library, its hooks variant and the five programs; every binary audited.
 Mutants (single changes in a scratch copy, not committed), each caught, with the
@@ -464,9 +465,11 @@ unchecked ("plaintext record of 2^14 + 1 bytes"; 6); extensions not offered acce
 that spun once the client had failed, and a fuzz mutation that indexed an emptied
 message.
 Not run locally: `make check`, `make run-tests`, `make repro-check`, the full `make
-analyze` (CI). Part 3 finding reported, not changed: `sloptls-fuzz 99 40000` fails in
-part 3's families (at `cfeef70` the x509 oracle "signature verifies but tbsCertificate
-changed"; at `9faa5c3` the accepted-chain oracle "has no explanation"). Open questions
+analyze` (CI). Part 3 finding reported, not changed: with 40,000 inputs `sloptls-fuzz` fails in part
+3's families at every seed tried (0x5115, 1, 2, 3, 0xdead, 0x63) on `9faa5c3`: the
+accepted-chain oracle finds a chain anchored at `inter-badsig` (or a `leaf` used as an
+anchor) accepted with "no explanation"; on `cfeef70`, seed 0x63 failed the x509 oracle
+("signature verifies but tbsCertificate changed"). The default 12,000 passes. Open questions
 T-1 to T-11 in D-117. Next: part 5, `https://` repositories in `spam` (SLOPTLS.md §10.8).
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
