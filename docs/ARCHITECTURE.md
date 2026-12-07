@@ -310,7 +310,8 @@ Common conventions every component follows. Expanded as components appear.
                         socket 0600, owned by the unit's uid/gid)
 /tmp            tmpfs
 /var/lib/slop/  persistent state (package database, …)
-/var/lib/spam/  SPAM system scope (D-093): store/, profiles/NAME/{current,generations};
+/var/lib/spam/  SPAM system scope (D-093): store/, profiles/NAME/{current,generations},
+                repositories/ (list.json, trusted states) and cache/ (D-114);
                 root-owned, directories 0755, files 0644, .lock 0600;
                 profiles/default/current/tree/bin is on every login PATH
 ~/.local/share/spam/  SPAM user scope (same layout, private 0700/0600)

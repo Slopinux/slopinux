@@ -4044,8 +4044,9 @@ one and mark the old one `Superseded by D-NNN`.
   13. No maximum validity period for any role: the publisher decides.
   14. (Recorded with 11.) A repository whose last trusted metadata does not exist at
       all (never successfully updated) is the agent's conservative reading of 11:
-      its names are unknown, so it blocks every name. **Assumption**, not yet
-      confirmed by the owner.
+      its names are unknown, so it blocks every name. **Confirmed by the owner on
+      2026-12-07** (D-114 decision 11, relayed by the project member who forwards
+      the owner's decisions); it was an assumption until then.
 - **Format (agent design, full reference in SPAM.md "Repository metadata"):**
   `repository.json` is the timestamp role (the only unversioned file, the entry
   point); `metadata/root/N.json`, `metadata/snapshot/N.json` and
@@ -4143,8 +4144,8 @@ one and mark the old one `Superseded by D-NNN`.
   regular file through that descriptor (decision 12). Repository files need no
   particular owner. HTTP is #10; an absolute URL location is refused with
   `Location` until then.
-- **Open questions awaiting the owner:** none. Decision 14 is an assumption the owner
-  may still revise.
+- **Open questions awaiting the owner:** none. Decision 14 was an assumption until
+  the owner confirmed it on 2026-12-07 (D-114).
 - **Testing:** see STATUS.md and TESTING.md; hand-made cases for every role,
   thresholds and each criterion 9 result, generated inputs for every parser, a
   multi-update oracle over generated root chains and releases, a selection oracle,
@@ -4928,3 +4929,188 @@ one and mark the old one `Superseded by D-NNN`.
   Tiny 1/11/12-column terminals are tested too. `make -j4 check` PASS, including
   171 tests in each shell build, analysis, audits, fuzzing and reproducibility.
   Final QEMU and CI evidence is recorded in STATUS.md.
+
+## D-114 — SPAM repository commands and install by name from signed local repositories
+
+- **Date:** 2026-12-07. **Status:** the owner answered the questions of Stage 8 #9
+  part 2 on 2026-12-07 (decisions 1–11 below, relayed by the project member who
+  forwards the owner's decisions); implemented on `stage8-9b-repo-commands`, stacked
+  on PR #110 (scopes and profiles) and PR #109 (repository metadata, D-091). The
+  open questions at the end await the owner; each is implemented with the most
+  conservative behaviour. Validation is recorded in STATUS.md.
+- **Problem:** D-091 built the repository metadata library (TUF roles, trust state,
+  selection, local transport) with no command using it. Specification §11 and §15
+  require `spam repo add|list|remove|update`, `spam update`, `spam search`, `spam
+  info` and `spam install NAME` from repositories; ROADMAP Stage 8 criterion 7 needs
+  an ordinary user to install from a signed local repository, and criterion 9 the
+  repository security cases through the commands.
+- **Owner decisions (2026-12-07):**
+  1. The trusted root fingerprint is a required flag: `spam repo add NAME URL
+     --root-sha256 HEX` (D-091 decision 3: first trust is the expected repository
+     name plus the SHA-256 of one specific root metadata file; no trust on first
+     use, no root key from the caller).
+  2. Repository order is the order in which they were added; the first repository
+     that has a name wins entirely (D-091 decisions 7 and 11 define "has the name",
+     unavailable and expired repositories). To reorder, remove and add again. No
+     priority option.
+  3. A scope's repository list and its trusted metadata live inside that scope's
+     state directory and are changed only through `spam repo` commands (no
+     hand-edited configuration file).
+  4. Each scope has only its own repositories: the user scope does not use the
+     system scope's repositories, and the reverse.
+  5. Repository metadata is refreshed only by `spam repo update` / `spam update`.
+     `install` uses the last trusted metadata and fails if it has expired (D-091
+     decision 6: expired metadata or an obviously wrong clock always fails, no
+     override).
+  6. In `spam install ARG`, an argument that contains `/` or ends in `.slpkg` is a
+     file (today's local install, still requiring `--key FILE`); anything else is a
+     package name looked up in repositories.
+  7. Packages fetched from a repository are kept in a cache in the state directory
+     until `spam cache clean` (Stage 8 #12).
+  8. `spam search TEXT`: case-insensitive match in package names and descriptions,
+     across all repositories of the scope.
+  9. `spam info NAME` for a package that is not installed shows the repository's
+     information.
+  10. Assumptions the owner accepted with the list: in this step a repository URL is
+      a local directory (`http://` arrives with the HTTP wiring, `https://` with TLS:
+      both are refused now with a message saying so, not silently treated as paths);
+      install by name picks the newest version that satisfies the request and takes
+      dependencies from repositories; removing a repository leaves its installed
+      packages in place; the database records which repository a package came from.
+  11. Confirmed: an earlier repository that was never successfully updated blocks
+      every package name from later repositories, because its names are unknown
+      (D-091 decision 14, now confirmed there).
+- **Implementation choices (agent, within the decisions above and D-089/D-090/D-091/
+  D-093; each with its reason):**
+  - *Layout.* `STATE/repositories/list.json` (the ordered list),
+    `STATE/repositories/s-<32 hex>.json` (one trusted metadata state, exactly
+    `TrustedState::to_bytes`), `STATE/cache/<archive SHA-256>.slpkg`. Directories
+    and files take the scope's modes (user 0700/0600, system root 0755/0644). Why:
+    the per-scope state directory already has the owner, mode and lock discipline
+    (decisions 3 and 4); one file per role of data keeps each format small.
+  - *One commit point.* `list.json` is the only file ever replaced (written as a
+    `.tmp-` file, synced, renamed, directory synced); a trusted state is written
+    once under a new random name before the list that names it. `repo add`,
+    `repo remove` and `repo update` therefore each have one commit point, like a
+    generation switch (D-097). Why: a kill at any step leaves the old list and the
+    states it names or the new ones; no recovery logic is needed. States no list
+    names any more are retained, like old generations, until cleanup (#12); an
+    update that changes nothing writes no new state.
+  - *List format 1:* `{"format":1,"repositories":[{"name","url","root_sha256",
+    "state","checked","result"}]}`, exact fields, at most 16 repositories and 64 KiB;
+    `result` is `ok` or a stable code of the error that ended the last update
+    (`expired:timestamp`, `transport:root:not-found`, …), which reads back to the
+    same error. Why: the code lets selection report the real reason and keeps the
+    file free of free text.
+  - *Persisting updates.* `repo update` persists every repository's resulting
+    `Update::state` and result in one list commit, also when an update failed
+    (D-091 "Persisting"); it prints the report and then exits 1 with code
+    `repository` when any update failed. All states are loaded before anything is
+    written: a damaged state ends the command with no change.
+  - *`repo add` verifies first.* It bootstraps from the root file with the given
+    SHA-256, runs a complete first update and only then creates the state directory,
+    takes the lock and commits; a refused `repo add` creates nothing. Why: open
+    question 1 (conservative), and nothing is left behind by a mistyped hash.
+  - *Locking.* Changes take the scope lock (D-093). `install NAME` consults the
+    repositories and keeps the scope lock from planning until its commit, so a
+    concurrent `repo update`/`repo remove`/second install gets `busy`. `repo list`
+    and `search` never take the lock: they read the list once and the immutable
+    states it names, so they see the list before or after a change; `info` first
+    reads the installed packages, which takes the lock as every installed query by
+    the scope's owner does. An ordinary user's read-only queries of the system
+    scope (`repo list`, `search`, `info`) follow D-093 answer I.
+  - *Selection and resolution.* A repository is unavailable when its last update
+    failed (open question 2), or its trusted metadata is incomplete, expired or from
+    the future (`TrustedState::targets`); `repository::select` applies D-091
+    decisions 7, 11 and 14. Discovery looks up the requested name and, recursively,
+    every runtime (and with `--with-optional` optional) requirement name that no
+    installed package satisfies; a stop at an unavailable or recipe-only repository
+    ends the install. The resolver (D-089/D-090) chooses among installed packages
+    and the discovered entries from their signed metadata alone
+    (`Package::from_lists`, the arrays the package must repeat), so only the chosen
+    archives are fetched. Each is accepted only by `repository::check_package`
+    (signed length and SHA-256 AND a publisher signature the entry names, and the
+    package's own metadata repeating the entry), then the existing permission and
+    transaction checks apply. Bounds: 512 candidates (the resolver's), 128 MiB of
+    archives per install. The installed architecture is x86_64 (the `install` rule).
+  - *Cache.* Content-addressed by the signed SHA-256; only verified archives are
+    written, at commit time before staging (checkpoint `cache-written` per archive),
+    and a cached file is verified again before every use. A dry run reads archives
+    into memory and writes nothing. A cached file that fails is refused and left in
+    place (open question 7).
+  - *Database format 4.* Each record has `repository` (the repository name, or
+    `null` for a local archive); format 3 databases are still read (their records
+    have no repository) and are written back as format 4. `info` shows it.
+  - *Targets entries carry `description`.* Decision 8 needs descriptions in signed
+    metadata, so `search` works without fetching archives: package entries of D-091's
+    targets format gain the required field `description` (the `.slpkg` rule,
+    1–4,096 bytes, no control characters), which `describe` copies and
+    `check_package` compares like the other repeated fields. This amends PR #109's
+    format before any repository was published.
+  - *CLI.* `repo add NAME DIRECTORY --root-sha256 HEX` (64 lowercase hex digits);
+    `http://` and `https://` are usage errors (exit 2) whose message says the
+    transport is not available yet; relative paths, other schemes and `.`/`..`
+    components are usage errors; the directory is stored normalised. `--profile` and
+    `--dry-run` are refused for repository commands (repositories belong to the
+    scope). New error codes: `repository` (metadata verification failed),
+    `unavailable` (D-091 decision 11), `untrusted` (an archive or cached archive
+    failed its check), `fetch` (reading an archive failed), `unsupported` (a
+    recipe-only name, or an archive at an HTTP URL); `exists` and `not-found` are
+    reused. Exit statuses stay 0/1/2.
+  - *`spam check`.* For the scope's owner it also checks the list, every state it
+    names, every state file's and cached file's owner, mode and type, and every
+    cached archive against the SHA-256 in its name; it removes `.tmp-` files of
+    interrupted writes (reported in `repaired`). Damaged entries fail it; nothing
+    else is repaired.
+- **Open questions awaiting the owner** (implemented as the first option, the most
+  conservative):
+  1. `repo add` when the first update fails: (a) nothing is added and nothing is
+     created (implemented); (b) add it anyway and record the failed update (it is
+     then unavailable and, by decision 11, blocks every name of later
+     repositories); (c) register only, without contacting the repository, and let
+     the first `repo update` bootstrap it.
+  2. A repository whose last update failed while its previous metadata is still
+     complete and unexpired: (a) unavailable until an update succeeds, blocking the
+     names its last metadata listed (implemented); (b) keep using the previous
+     metadata until it expires, reporting the failed update.
+  3. `install NAME` when the version it would choose is already installed: (a) no
+     change and exit 0, except that an explicit install makes that version the
+     default and promotes a dependency to explicit, as for local archives (D-090;
+     implemented); (b) an error "already installed".
+  4. Repositories together with local archives: (a) `install FILE` and `install NAME
+     --with FILE` never consult repositories, exactly as before (implemented);
+     (b) take missing dependencies of local archives from repositories; (c) refuse
+     `--with` while repositories are configured.
+  5. Pre-release versions in "newest": (a) the existing rule for installed
+     versions: a bare NAME takes the newest release, a pre-release only when the
+     repository has no release of the name; a series takes the newest member, a
+     release preferred; dependency constraints follow `VersionReq` (implemented);
+     (b) the newest including pre-releases; (c) pre-releases only when named exactly.
+  6. Which repository `info` shows when several have the name: (a) only the first
+     repository that has it, the one install would use, with the entry install
+     would choose and the list of its versions (implemented); (b) every
+     repository's entries in order, marking the one install would use.
+  7. A cached archive that fails its check: (a) refuse the install, leave the file in
+     place, `spam check` reports it; it is fetched again once removed (implemented);
+     (b) move it aside and fetch the archive again automatically; (c) delete it and
+     fetch it again.
+  8. `search` and unavailable repositories (failed last update, expired or
+     incomplete): (a) skip them and report each as skipped with its reason
+     (implemented); (b) also show their last trusted entries, marked stale.
+  9. A dependency naming a capability (`provides`) that no package of that name
+     offers: (a) repositories are searched by package name only (D-091 decision 7:
+     `provides` never counts), so the capability must come from an installed package
+     or from a package already among the install's candidates, otherwise the
+     install fails `dependency` (implemented); (b) also look providers up in the
+     repositories (a rule for which repository wins would be needed).
+- **Testing:** unit cases for the list format (valid, malformed, boundaries), the
+  result codes (every error reads back), URLs, discovery over several repositories
+  and the list, state and cache files; three fuzz families (lists, result codes,
+  repository command lines); the host suite `spam-repo-test.py` (inside
+  `spam-core`) through the real CLI: every command's success, usage and failure
+  cases, every criterion 9 case with nothing changed when it must fail, selection
+  across repositories, user and named-profile scopes, error and self-SIGKILL
+  matrices of `repo add` (6 checkpoints), `repo remove` (5), `repo update` (6) and
+  install from a repository (24), and the scope lock held at a checkpoint in both
+  orders; the QEMU suite `run-test-spam-repo` (criterion 7, signed local repository
+  half, as uid 1000 and in the system scope).

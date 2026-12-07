@@ -21,8 +21,11 @@ signed `.slpkg` packages, the local CLI with atomic generations, dependency
 resolution/graph queries/autoremove (D-089), several installed versions with
 automatic aliases, `use`/`current`/`versions` and pinning (D-090), and user and
 system scopes with named profiles and `~/.local/bin`/`PATH` integration (D-093).
-Candidates are signed local archives; repositories remain #9–#10. See STATUS.md
-for validation evidence;
+#9 adds signed repository metadata (part 1, D-091) and the consumer commands
+(part 2, D-114): `repo add|list|remove|update`, `update`, `search`, `info` and
+`install NAME` from signed repositories in local directories, with a package cache.
+Publisher commands (#9 part 3), HTTP (#10), recipes (#11) and the rest remain. See
+STATUS.md for validation evidence;
 the merge of `main` (2026-12-06) brings `run-tests` to 22 QEMU suites, and CI
 verifies the merged tree.
 
@@ -118,8 +121,9 @@ owned by root or the caller, without group/other write permission. Its directory
 chain must also be protected against other users and is walked without following
 symlinks (root-owned sticky ancestors are allowed). Parent components in key paths
 are refused; `./key.pub` works. No key is implicitly trusted or downloaded, and
-no signing secret is generated/stored by the installer. Repository keyrings,
-revocation and rotation are future work item #9.
+no signing secret is generated/stored by the installer. Packages from repositories
+are trusted through signed repository metadata instead (D-091, D-114: "Repository
+commands and install by name" below).
 
 The default state is `$HOME/.local/share/spam`; `--root /absolute/private/state`
 selects another independent state directory. Normal commands support `--user`,
@@ -163,9 +167,12 @@ version of a package adds it beside the installed ones; only the default version
 of each name is merged into `tree/`, and every version is reachable through
 `STATE/current/aliases/` (see "Versions and aliases" below).
 
-New database generations contain format 3 JSON (D-090) with their ID, package
+New database generations contain format 4 JSON (D-114; format 3 of D-090 is still
+read and written back as 4) with their ID, package
 records sorted by name and Version order (`name`, `version`, `archive`, accepted
-public `key`, `reason`, `protected`, `with_optional`, `files`), complete manifests
+public `key`, `reason`, `protected`, `with_optional`, `files`, and since format 4
+`repository`: the configured repository it came from, or `null` for a local
+archive), complete manifests
 and one `selections` entry per installed name. File records have `path`, `kind`, decimal `mode`,
 `size`, lowercase `sha256` and `target`. Base reason is `explicit` or `dependency`;
 protection is independent and survives mark/replacement operations. Explicitly
@@ -378,7 +385,9 @@ is an exact match.
   match among installed versions and `--with` archives; bare NAME picks the newest
   version, a release preferred. An install argument containing `/` or ending in
   `.slpkg` is an archive; `--key` is required exactly when an archive is supplied.
-  Repository lookup is #9; no other source is searched.
+  Since #9 part 2 (D-114) `install NAME[@SPEC]` without `--with` chooses among the
+  installed versions and the scope's repositories ("Repository commands and
+  install by name" below); with `--with` no repository is consulted.
 - `list [NAME]` and `versions NAME` (adds `aliases`: `alias`, `version`, `path`);
   `current NAME` prints `NAME@VERSION` (` (pinned)` when held); JSON has `name`,
   `version`, `pinned`, `path`.
@@ -419,8 +428,9 @@ any link validation and before staging; exceeding them gives error code
 trees exceed 65,536 entries in one generation`. The measurement behind the
 generation bound is in D-090. Every retained generation keeps its alias trees
 (old generations are kept until cleanup, #12).
-Generic versions have no series aliases. Repository versions in `versions` are
-a later item (#9). Since #8 every path above is per profile
+Generic versions have no series aliases. `versions` lists installed versions
+only; `info NAME` of a name that is not installed lists a repository's versions
+(D-114). Since #8 every path above is per profile
 (`STATE/profiles/NAME/current/aliases/`, D-093) and the limits apply per profile.
 
 ### Scopes and profiles (Stage 8 #8, D-093)
@@ -634,8 +644,8 @@ either gets `busy` or makes the removal need `--yes` (PR #110 review).
 
 ### Repository metadata (Stage 8 #9 part 1, D-091)
 
-Library only (`spam/src/{repo_metadata,repo_sign,repo_trust,repository}.rs`); no
-`spam` command uses it yet. The owner's decisions are in D-091: TUF-style roles
+The library (`spam/src/{repo_metadata,repo_sign,repo_trust,repository}.rs`); the
+commands that use it are in the next section (D-114). The owner's decisions are in D-091: TUF-style roles
 with M-of-N key lists and one targets role (no delegations), package trust needs
 both the signed targets entry and the package's own signature by a publisher key
 that entry names, first trust is the repository's expected name and the SHA-256 of
@@ -698,7 +708,9 @@ errors. Every document has:
   the referenced role's file bound) and SHA-256 of the referenced file.
 - **targets** adds `packages`, at most 16,384 entries. Each entry has `kind`. Kind
   `package` (a binary `.slpkg`) has exactly: `kind`, `name` (the package-name rule),
-  `version` (a valid SPAM version), `architecture` (1–32 distinct identifiers of the
+  `version` (a valid SPAM version), `description` (the package's own description,
+  1–4,096 bytes without control characters; added by D-114 for `spam search`),
+  `architecture` (1–32 distinct identifiers of the
   `.slpkg` rule), `url` (a relative path under the package path rules, or an
   `http://`/`https://` URL of at most 2,048 printable ASCII bytes with a host and a
   path, without spaces, quotes, `<>\^`{|}` or `#`), `length` (1 to 128 MiB),
@@ -798,7 +810,7 @@ not current or expired, for selection only (never to install from).
 SHA-256 equal the entry (`PackageLength`, `PackageDigest`), its `.slpkg` signature
 verifies with one of the entry's publisher keys (`PackageKey`), and its signed
 package metadata repeats the entry's name, version, architectures, dependency
-arrays, `provides` and `conflicts` exactly (`PackageMismatch`). A malformed archive
+arrays, `provides`, `conflicts` and description exactly (`PackageMismatch`). A malformed archive
 signed by a named key gives `Package(error)`. `fetch_package` reads a relative
 location through the transport (bounded by the listed length); an absolute URL is
 `Location` until HTTP (#10). `repository::describe` builds an entry from a signed
@@ -837,11 +849,11 @@ document value and caller-supplied Ed25519 seeds, refusing any document the read
 would refuse; `repo_sign::add_signature` adds one more key holder's signature. The
 library never generates, stores or looks for private keys (decision 5).
 
-**Still for the integration PR:** `spam repo add NAME URL` with the root-file
-SHA-256, `repo list/remove/update`, `search`, install from repositories, per-scope
-configuration and state files (decision 4), persisting `Update::state` after every
-update, repository tooling commands and key files (mode 0600, outside state and
-repository directories), HTTP (#10) and recipes (#11).
+**Integration:** the consumer commands, per-scope configuration and state files
+and the persisting of `Update::state` after every update are in the next section
+(D-114). Still missing: repository tooling commands and key files (mode 0600,
+outside state and repository directories; #9 part 3, D-116), HTTP (#10) and
+recipes (#11).
 
 Tests: `spam-unit` has named cases for every role's valid and malformed input,
 thresholds, each acceptance criterion 9 result above, hash bootstrap, persisted
@@ -853,6 +865,158 @@ exact persisted state after every call), 12,000 selections against an oracle of 
 owner's rules, and one bit flipped in every byte of every role file of a repository
 in which each signature is needed, plus every byte of snapshot and targets with the
 listings above re-signed.
+
+### Repository commands and install by name (Stage 8 #9 part 2, D-114)
+
+The owner's answers of 2026-12-07 are recorded in D-114. Examples (the root file's
+SHA-256 comes from a trusted place, for example the repository's publisher):
+
+```sh
+spam repo add main /srv/slopinux-repo --root-sha256 4c56…858e   # verify, update, record
+spam repo list                         # order, status, versions, entries, expiry
+spam update                            # = spam repo update: refresh every repository
+spam repo update main                  # refresh one
+spam search editor                     # names and descriptions, any case
+spam info hello                        # not installed: the repository's entry
+spam install hello                     # newest release, dependencies from repositories
+spam install hello@1.2 --profile work  # any NAME[@SPEC], scope and profile
+spam repo remove main                  # installed packages stay installed
+spam --system repo add main /srv/slopinux-repo --root-sha256 4c56…858e   # as root
+```
+
+**Configuration per scope** (decisions 3 and 4). Each scope (user, system, or a
+`--root` state) has its own ordered repository list and trusted metadata, used by
+every profile of that scope and changed only by `spam repo` commands; the user
+scope never uses the system scope's repositories, nor the reverse. Order is the
+order of `repo add`; the first repository that has a name wins entirely (D-091
+decisions 7, 11, 14); to reorder, remove and add again. A repository URL is an
+absolute local directory (stored normalised; `.`/`..` components, relative paths and
+other schemes are refused); `http://` (#10) and `https://` (#13) are refused with a
+message saying they are not available yet. At most 16 repositories per scope.
+
+**Layout** (in the scope's state directory, with its owner and modes: user 0700/0600,
+system root 0755/0644):
+
+```text
+STATE/
+├── repositories/
+│   ├── list.json          the ordered list (format 1, below); replaced atomically
+│   ├── s-<32 hex>.json    a trusted metadata state (TrustedState, D-091), written once
+│   └── .tmp-<32 hex>      an interrupted write (spam check removes it)
+└── cache/
+    └── <SHA-256>.slpkg    a verified archive, kept until spam cache clean (#12)
+```
+
+`list.json`: `{"format":1,"repositories":[{"name":N,"url":DIR,"root_sha256":HEX,
+"state":"s-…","checked":UNIX,"result":R},…]}`, exact fields, at most 64 KiB, names
+and state files unique, `result` = `ok` or the code of the error that ended the
+last update (`expired:timestamp`, `signature:targets`, `rollback:snapshot`,
+`transport:root:not-found`, `binding:targets`, `root-rotation`, `clock`, …; every
+D-091 error has one code, which reads back to it). The list is the only file ever
+replaced, and its rename is the single commit point of `repo add`, `repo remove`
+and `repo update`: a new state is written and synced under a new name first.
+States no list names any more are retained (like old generations) until cleanup
+#12; an update that changes nothing writes no new state. The cache is shared by the
+scope's profiles and named by the archive's signed SHA-256.
+
+**Commands.**
+
+- `repo add NAME DIR --root-sha256 HEX` (64 lowercase hex digits; required):
+  bootstraps trust from the root metadata file with that SHA-256 (D-091 decision
+  3), runs a complete first update, and only then creates the state directory,
+  takes the scope lock and commits. Any failure adds nothing and creates nothing
+  (open question 1). An existing name is `exists`. Checkpoints: `locked`,
+  `repo-state-written`, `repo-list-written`, `before-commit`, `committed`,
+  `commit-synced`.
+- `repo remove NAME`: removes it from the list (`not-found` if absent); installed
+  packages, their records (which keep the repository's name) and the cache stay.
+  Checkpoints: `locked`, `repo-list-written`, `before-commit`, `committed`,
+  `commit-synced`.
+- `repo update [NAME]`, `update [NAME]`: runs the TUF update of each (or the named)
+  repository and persists every resulting state together with its result in one
+  list commit, also after a failure (D-091 "Persisting"). It prints the report;
+  when an update failed it then exits 1 with error code `repository` naming each
+  failure. Metadata is refreshed only here (decision 5). Checkpoints: `locked`, one
+  `repo-state-written` per changed state, `repo-list-written`, `before-commit`,
+  `committed`, `commit-synced`.
+- `repo list`: per repository `name`, `url`, `root_sha256`, `status` (`ok` or
+  `unavailable`), `reason` and `message` (why unavailable), `last_update` (the
+  stored result), `checked`, `versions` (`root`, `timestamp`, `snapshot`,
+  `targets`), `packages` (entries in the last trusted targets) and `expires` (the
+  earliest expiry of the current metadata). Human: one line per repository.
+- `search TEXT`: every entry usable on x86_64 whose name or description contains
+  TEXT, compared after Unicode lower-casing (decision 8), over all repositories of
+  the scope in order; per repository and name the newest version (a release
+  preferred), all `versions`, `repository` and `description`. A repository that is
+  unavailable now is skipped and listed under `skipped` with its reason (open
+  question 8). JSON: `{"results":[…],"skipped":[…]}`; no match is not an error.
+- `info NAME[@SPEC]`: an installed package as before, now with `installed: true`
+  and `repository`; a package that is not installed shows the entry `install`
+  would choose from the repository selection would use (open question 6):
+  `installed: false`, `repository`, `description`, `architecture`, `url`, `length`,
+  `sha256`, `keys`, the dependency arrays, `provides`, `conflicts`, `versions`.
+- `install NAME[@SPEC]` without `--with`: see below. `install FILE` and `install
+  NAME --with FILE` never consult repositories (open question 4).
+
+**Install by name.** Discovery looks the requested name up with D-091's selection
+(available repositories in order; an unavailable one stops it with `unavailable`
+when it listed the name or its names are unknown; a name listed only as a recipe is
+`unsupported`), then recursively every runtime requirement (optional ones too with
+`--with-optional`) that no installed package satisfies. A requirement naming a
+capability is never looked up (`provides` never counts, open question 9). The
+resolver (D-089/D-090) then picks, among installed versions and the discovered
+entries, using each entry's signed metadata only: the root is the newest version
+matching the request (bare NAME: newest release; an installed archive of the same
+version wins), dependencies prefer installed packages, then newer versions. Only the
+chosen archives are fetched: from the cache if it holds the SHA-256 (verified
+again), otherwise read from the repository directory (bounded by the signed length,
+no-follow) and accepted only if `repository::check_package` passes. Then the usual
+permission rules (D-097, D-093 decision 10), file-conflict, alias and link checks
+and the one generation switch apply; new archives are written to the cache at commit
+time, before staging (checkpoint `cache-written` per archive). A dry run fetches
+into memory and writes nothing. The repository's metadata must be current: a
+repository whose last update failed or whose metadata has expired is unavailable
+until `repo update` succeeds (decision 5, open question 2). Bounds: 512 candidates,
+128 MiB of archives per install. The install holds the scope lock from planning to
+commit. Records note their repository (database format 4).
+
+**Errors** (exit 1 unless stated): `repository` (metadata verification failed at
+add or update; the message names the D-091 result), `unavailable`, `untrusted` (an
+archive or cached archive failed its check: length, SHA-256, publisher key or
+repeated metadata; nothing is installed and a bad cached file is left in place),
+`fetch` (reading an archive failed), `unsupported`, `exists`, `not-found`,
+`invalid` (a damaged list or state, the bounds). Usage errors (exit 2): a missing
+or malformed `--root-sha256`, `--root-sha256` outside `repo add`, `http://` and
+`https://`, relative or dotted directories, invalid names, `--profile` or
+`--dry-run` with a repository command, an empty search text, extra operands.
+
+**Locking.** Changes take the scope lock (`busy` while another `spam` holds it).
+`repo list` and `search` never take it: they read the list once and the immutable
+states it names; `info` first reads the installed packages, which takes the lock as
+every installed query by the scope's owner does. An ordinary user may run `repo
+list`, `search` and `info` on the system scope (D-093 answer I) and is refused every
+change (`permission`).
+
+**`spam check`** also checks, for the scope's owner, the list, every state it names
+(it must load and belong to that repository), the owner, mode and type of every
+state and cached file, and every cached archive against the SHA-256 in its name
+(`modified` on a mismatch: such a file is never installed). It removes `.tmp-` files
+of interrupted writes in `repositories/` and `cache/` (`repaired`). After an error
+or a kill at any checkpoint the list and the cache are consistent and `check`
+passes (tested at every checkpoint).
+
+**Still missing:** publisher commands (`spam repo create|publish|sign|rotate-key`)
+and `spam key generate` (#9 part 3, D-116; tests write repositories with the
+test-only `spam-repo-fixture` over `repo_sign`), HTTP repositories (#10), HTTPS
+(#13), `upgrade`, `outdated`, lockfiles and `spam cache clean` (#12: the cache is
+`STATE/cache/`, files `<SHA-256>.slpkg`, owner and mode of the scope; nothing else
+references them, so removing any file is safe while no `spam` holds the scope
+lock), build recipes and `install --build` (#11).
+
+Tests: `spam-unit` (`repo-config-cases`: list format, codes, URLs, discovery, list,
+state and cache files), `spam-fuzz` (lists, codes, repository command lines),
+`spam-core` (`scripts/tests/spam-repo-test.py`) and `run-test-spam-repo`; see
+TESTING.md.
 
 ### Development workflow
 

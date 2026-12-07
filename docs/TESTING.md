@@ -513,12 +513,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-two: `run-test`,
+- `make run-tests` — runs every QEMU suite (twenty-three: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
-  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core` and the three UBSan
-  images); it fails if any suite fails.
+  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`, `run-test-spam-repo`
+  and the three UBSan images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -762,6 +762,12 @@ never end up in a runtime image, and the ELF audit enforces that.
     15.82 s on x86_64 (E 7.29 s on the Mac) → 4 x 15.82 = 63.3 → 65, within 70 s. The
     whole run: I 158.6 s → 660 (4 x 158.6 = 634.3, rounded up to 30 s), equal to the
     deadline. Both hold.
+  - 60 s `run-test-spam-repo` (Stage 8 #9 part 2, D-114, one boot): the Mac under TCG
+    in the dev container with other agents' VMs running, 10 s and 11 s (2026-12-07)
+    → 4 x 11 = 44 → 60, the minimum. No x86_64 TCG run yet; a slower one raises it by
+    the rule. (Observed in the same session: `run-test-spam-unit`, whose 180 s comes
+    from `SPAM_UNIT_TIMEOUT`, took 141 s under TCG on the busy Mac; the cases this
+    item adds take under a second of that, see STATUS.md.)
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -975,6 +981,51 @@ never end up in a runtime image, and the ELF audit enforces that.
   sloplibc's first-fit allocator slows down as long-lived blocks accumulate, and a
   cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
   19 s after, same results).
+
+- Stage 8 #9 part 2 (repository commands, D-114) adds to `spam-unit`
+  `repo-config-cases`: the repository list format (valid, every field malformed,
+  duplicates, 16/17 repositories, the 64 KiB bound, truncation, trailing data), every
+  result code reading back to its error and malformed codes refused, repository URLs
+  (http/https refused as not available yet, relative, dotted, control characters,
+  the 4,095-byte bound), root digests, discovery over several repositories (first
+  wins, architecture, `any`, installed packages satisfying a requirement, an
+  unavailable repository that listed the name or whose names are unknown, one that
+  did not list it, recipe-only names, optional dependencies, capabilities never
+  looked up, invalid requirements, the 512-candidate bound) and the on-disk list,
+  state and cache files (an injected failure before the commit, `.tmp-` removal by
+  `check`, damaged or foreign-mode files, symlinks, a tampered or longer cached
+  archive refused and left in place). `spam-fuzz` gains three 12,000-input families:
+  repository lists (generated, mutated, truncated and edited; an accepted list must
+  keep every invariant and re-encode to the same list), result codes (an accepted
+  code must be canonical) and repository command lines (`--root-sha256` only with
+  `repo add` and valid, a refused URL never accepted, no `--profile`/`--dry-run`).
+  `spam-core` runs `scripts/tests/spam-repo-test.py` (repositories written by the
+  test-only `spam-repo-fixture` from test seeds): every repository command's
+  success, usage-error and failure cases; the user scope with `~/.local/bin` and a
+  named profile; every acceptance criterion 9 case through the commands (tampered
+  package, package signed by an unnamed key, tampered metadata with the accepted
+  timestamp and snapshot persisted and a later replay refused, expired metadata at
+  add, at update and at install without update, a wrong clock, an older snapshot,
+  an unknown key, a key rotation, a revoked key, a root rotation without the old
+  threshold), each with nothing installed or changed when it must fail; selection
+  across repositories (first wins, architecture, `any`, an unavailable repository
+  blocking only its names, unknown names blocking every name, recipes); error and
+  self-SIGKILL at every checkpoint of `repo add` (6), `repo remove` (5), `repo
+  update` (6) and install from a repository (24, with two `cache-written`), each
+  followed by `check` (no `.tmp-` left) and a retry; and the scope lock held at a
+  checkpoint (`SPAM_TEST_HOLD`) in both orders: install against `repo update`,
+  `repo remove` and another install, `repo update` against install, update and
+  remove, `repo remove` against install, and lockless `repo list`/`search` during a
+  held update. `make run-test-spam-repo` (part of `run-tests`) boots a PID 1
+  selftest: root writes a signed repository with `repo_sign`; uid 1000 with no root
+  runs `repo add`, `update`, `search`, `info`, installs `hello@1` with its
+  dependency by name, runs it through `~/.local/bin`, installs 2.0.0 beside it,
+  switches, runs the other version through its alias, removes both and
+  autoremoves, and the whole filesystem outside `/home/guest` (except the console
+  device's timestamps) is unchanged; root then uses the same repository in the
+  system scope (modes checked), uid 1000 runs the program through the system profile,
+  reads `repo list`, `search` and `info` with `--system` and is refused `repo add`,
+  `repo remove`, `repo update` and `install` there with `/var/lib/spam` unchanged.
 
 ## Continuous integration
 
