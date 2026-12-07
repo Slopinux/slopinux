@@ -10,13 +10,14 @@
    EXCEPTIONS must fail with exactly the listed diagnostics (for an open question for
    the owner), so the exception cannot hide anything else; there is none now.
 
-2. GCC is the oracle for what the analysis computed (layoutprobe.py): for every run,
+2. GCC is the oracle for what the analysis computed (oracle.py): for every run,
    the layout of every file-scope struct and union (sizeof, _Alignof, offsetof of every
    member, the position and width of every bit-field), every enumerator's value, every
    tagged enum's compatible type and the completed type of every file-scope object,
-   function and typedef are checked by $CC on the preprocessed source. Each distinct
-   item is checked once (headers repeat). At least MIN_ORACLE checks must run; what
-   cannot be named at file scope is counted.
+   function and typedef, and the value of every sizeof, _Alignof and offsetof of a type
+   name whose types file scope can name are checked by $CC on the preprocessed
+   source. Each distinct item is checked once (headers repeat). At least MIN_ORACLE
+   checks must run; what cannot be named at file scope is counted.
 
 3. The same oracle runs on the analysed-tree cases tests/slopcc/sema/*.c.in, so their
    expected layouts and types are GCC's too.
@@ -35,7 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import diff_gcc  # noqa: E402
-import layoutprobe  # noqa: E402
+import oracle  # noqa: E402
 import parse_sources  # noqa: E402
 
 CC = os.environ.get("CC", "gcc")
@@ -43,7 +44,7 @@ BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")
 OUT = os.path.join(BUILD, "test", "slopcc", "sema")
 TIMEOUT = 300
-MIN_ORACLE = 5200
+MIN_ORACLE = 5400
 CASE_FLAGS = ["-std=c17"]
 
 # source -> (reason, exact diagnostics with FILE for the source's path)
@@ -56,8 +57,8 @@ def run_slopcc(args):
     return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
 
 
-def oracle(src, gcc_opts, dump, done, n):
-    text, bitprobes, checks, skipped = layoutprobe.probes(dump, done, "__slopprobe")
+def check_with_gcc(src, gcc_opts, dump, done, n):
+    text, bitprobes, checks, skipped = oracle.probes(dump, done, "__slopprobe")
     if checks == 0:
         return 0, skipped, []
     pre = subprocess.run([CC, "-E", "-P"] + gcc_opts + [src], cwd=ROOT,
@@ -65,7 +66,7 @@ def oracle(src, gcc_opts, dump, done, n):
     if pre.returncode != 0:
         return checks, skipped, ["%s -E failed: %s" % (CC, pre.stderr.decode("utf-8", "replace"))]
     flags = [o for o in gcc_opts if o[:2] not in ("-I", "-D", "-U") and o != "-Werror"]
-    return checks, skipped, layoutprobe.gcc_check(CC, pre.stdout, text, bitprobes, flags, ROOT)
+    return checks, skipped, oracle.gcc_check(CC, pre.stdout, text, bitprobes, flags, ROOT)
 
 
 def wrong_cases():
@@ -120,7 +121,7 @@ def main():
         analysed += 1
         with open(out, encoding="utf-8", errors="replace") as f:
             dump = f.read()
-        c, s, problems = oracle(src, gcc_opts, dump, done, n)
+        c, s, problems = check_with_gcc(src, gcc_opts, dump, done, n)
         checked += c
         skipped.update(s)
         for problem in problems:
@@ -142,7 +143,7 @@ def main():
             print("slopcc-sema: FAIL case %s: status %d\n%s" % (name, rc, err))
             failures += 1
             continue
-        c, s, problems = oracle(path, ["-x", "c"] + CASE_FLAGS, stdout.decode("utf-8", "replace"),
+        c, s, problems = check_with_gcc(path, ["-x", "c"] + CASE_FLAGS, stdout.decode("utf-8", "replace"),
                                 set(), 0)
         case_checks += c
         skipped.update("%s: %s" % (name, x) for x in s)

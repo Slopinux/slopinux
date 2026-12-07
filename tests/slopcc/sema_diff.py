@@ -23,7 +23,7 @@ A fixed-seed generator writes three kinds of programs:
                arrays, nested and anonymous members, bit-fields of every width, unnamed
                and zero-width bit-fields, flexible array members, _Alignas, packed and
                aligned attributes): sizes, alignments, member offsets and bit-field
-               positions are checked with layoutprobe.py.
+               positions are checked with oracle.py.
 
   functions    FUNCTIONS random combinations of the three forms of a function declarator
                (C17 6.7.6.3): prototypes (also with `...`), `()` declarations, old-style
@@ -47,7 +47,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-import layoutprobe  # noqa: E402
+import oracle  # noqa: E402
 import treetypes  # noqa: E402
 
 CC = os.environ.get("CC", "gcc")
@@ -477,10 +477,10 @@ def layouts(rng, failures, stats):
     if rc != 0:
         failures.append("layouts: the generator wrote an invalid program:\n%s" % err[:2000])
         return
-    text, bitprobes, checks, skipped = layoutprobe.probes(dump, set(), "__slopprobe")
+    text, bitprobes, checks, skipped = oracle.probes(dump, set(), "__slopprobe")
     with open(path, "rb") as f:
         source = f.read()
-    problems = layoutprobe.gcc_check(CC, source, text, bitprobes, ["-std=c17"], ROOT, TIMEOUT)
+    problems = oracle.gcc_check(CC, source, text, bitprobes, ["-std=c17"], ROOT, TIMEOUT)
     stats["layout_checks"] += checks
     stats["layout_skipped"] += len(skipped)
     for p in problems:
