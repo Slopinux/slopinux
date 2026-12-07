@@ -1,0 +1,16 @@
+#ifndef SLOP_SYS_MMAN_H
+#define SLOP_SYS_MMAN_H
+
+/* Flags of memfd_create(2). */
+#define MFD_CLOEXEC 0x0001U
+
+/*
+ * Create an anonymous file that lives in memory only (memfd_create(2)): a regular
+ * file with no name in any directory, removed by the kernel when its last
+ * descriptor is closed. name (at most 249 bytes) only labels it in /proc. Returns
+ * the descriptor (read-write) or -1 with errno set (EINVAL for a long name or
+ * unknown flags, EMFILE, ENFILE, ENOMEM, ENOSYS on a kernel without it).
+ */
+int memfd_create(const char *name, unsigned int flags);
+
+#endif
