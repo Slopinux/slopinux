@@ -98,6 +98,12 @@ impl LocalDirectory {
         }
         Ok(LocalDirectory { root: fd })
     }
+
+    /// A transport over a directory the caller already opened (the publisher
+    /// commands read through the descriptor of the directory they locked).
+    pub fn from_fd(root: Fd) -> LocalDirectory {
+        LocalDirectory { root }
+    }
 }
 
 impl Transport for LocalDirectory {

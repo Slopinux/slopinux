@@ -137,7 +137,7 @@ pub struct Update {
     pub result: Result<(), Error>,
 }
 
-fn clock(now: u64, issued: u64) -> Result<(), Error> {
+pub(crate) fn clock(now: u64, issued: u64) -> Result<(), Error> {
     if now.saturating_add(CLOCK_SKEW) < issued {
         Err(Error::Clock)
     } else {
@@ -155,7 +155,7 @@ fn fresh(now: u64, header: &Header, role: Role) -> Result<(), Error> {
 
 /// Parses a file of `T::ROLE`, checks its signatures against `keys` and its
 /// repository name. Signatures are checked before the document is interpreted.
-fn verify<T: Document>(bytes: Vec<u8>, keys: &RoleKeys, repository: &str) -> Result<Verified<T>, Error> {
+pub(crate) fn verify<T: Document>(bytes: Vec<u8>, keys: &RoleKeys, repository: &str) -> Result<Verified<T>, Error> {
     let envelope = Envelope::parse(&bytes, T::ROLE)?;
     if !envelope.meets(T::ROLE, keys) {
         return Err(Error::Signature(T::ROLE));
@@ -178,7 +178,7 @@ fn fetch<T: Transport + ?Sized>(transport: &mut T, path: &str, max: usize, role:
 }
 
 /// Accepts root version `next` after `trusted` (TUF 5.3.4–5.3.7 order).
-fn next_root(trusted: &Root, bytes: Vec<u8>, next: u64, now: u64) -> Result<Verified<Root>, Error> {
+pub(crate) fn next_root(trusted: &Root, bytes: Vec<u8>, next: u64, now: u64) -> Result<Verified<Root>, Error> {
     let envelope = Envelope::parse(&bytes, Role::Root)?;
     if !envelope.meets(Role::Root, &trusted.root) {
         return Err(Error::RootRotation);
@@ -598,7 +598,7 @@ fn walk<T: Transport + ?Sized>(kept: &mut TrustedState, transport: &mut T, now: 
 }
 
 /// Fetches a file whose length, digest and version a signed listing fixes.
-fn bound<T: Transport + ?Sized, D: Document>(
+pub(crate) fn bound<T: Transport + ?Sized, D: Document>(
     transport: &mut T,
     path: &str,
     listed: &MetaRef,
