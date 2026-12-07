@@ -28,8 +28,21 @@ D-091) until that is merged. The rest of this file was last refreshed for #8 on
   `repo_cli::transport` and `repo_install::fetch`. Keep: trust only from signatures;
   bounded reads (`Role::max_size`, the entry's signed length); the cache stays
   content-addressed by the signed SHA-256.
-- **Open questions of D-114** (nine, each implemented conservatively) await the owner;
-  if an answer changes a behaviour, change only that behaviour and its tests.
+- **Open questions of D-114** (nine, plus A–D from review round 1, each implemented
+  conservatively) await the owner; if an answer changes a behaviour, change only
+  that behaviour and its tests (`spam-repo-rules-test.py` pins A–D).
+- **Item 12 (cleanup) must keep lockless readers safe:** `repo list`, `search` and
+  `info` read `list.json` and then the states it names without the scope lock (they
+  retry up to three times when a named state is gone, D-114 review round 1 point 7).
+  Cleanup may delete only `s-*.json` files that no committed list names, under the
+  scope lock, after the list commit that stopped naming them; never a state the
+  current list names, and never before that commit.
+- **sloplibc allocator cost (found in review round 1, not fixed here):** `Loaded::load`
+  over one repository with 500 / 1,000 / 2,000 entries takes 1.3 / 5 / 19 s under
+  Rosetta, quadratic because sloplibc's first-fit `malloc`/`free` walk every block
+  (`sloplibc/stdlib.c`); 16,384 entries (the targets bound) would take about 20
+  minutes. A faster allocator is a `sloplibc:` task of its own (D-114 round 1
+  point 8); SPAM's parsing is linear.
 - **Measurement note:** `run-test-spam-unit` took 141 s under TCG on the busy Mac on
   2026-12-07 against its 180 s `SPAM_UNIT_TIMEOUT` (the cases #9 part 2 adds cost
   under a second); by D-081's rule that run alone would ask for 570 s. Not changed
@@ -41,6 +54,14 @@ D-091) until that is merged. The rest of this file was last refreshed for #8 on
   the commit point of `repo add|remove|update`), `STATE/repositories/s-HEX.json`
   (immutable trusted states; superseded ones retained until #12),
   `STATE/cache/<SHA-256>.slpkg` (verified archives only, re-verified on every use).
+  Each list entry records its state's `state_sha256`; a state that is missing, not a
+  plain single-link file of the owner and mode, of another digest or not a valid
+  state makes the repository *damaged* (`repos::Loaded::states`, blocks like a
+  never-updated one).
+- A name a repository lists as a package is satisfied only by a package of that
+  name (`resolver::solve_claimed` with `repo_install::Found::claimed`); local
+  `--with` installs keep the plain resolver. Human output goes through
+  `display::lines` and `--json` through `json::to_string_terminal`.
   `repo_config.rs` (pure list/codes/URL rules), `repos.rs` (I/O, selection sources),
   `cache.rs`, `repo_install.rs` (discovery, fetch), `repo_cli.rs` (commands).
 - `install NAME` without `--with`: `store::open_scope` keeps the scope lock from
