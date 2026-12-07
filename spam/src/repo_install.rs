@@ -296,6 +296,9 @@ pub fn fetch_all(
             results.swap(0, at);
             pending.swap(0, at);
         }
+        // One warning per server and reason per command (fix round 1 of PR
+        // #130), however many archives that server failed to deliver.
+        let mut shown: Vec<String> = Vec::new();
         for (k, result) in results.into_iter().enumerate() {
             let i = pending[k];
             let (position, target) = wanted[i];
@@ -304,7 +307,11 @@ pub fn fetch_all(
                 Ok(got) => {
                     if warnings {
                         for w in &got.warnings {
-                            progress::write_stderr(format!("warning: {}: {}\n", identity(target), w).as_bytes());
+                            let line = format!("warning: {}: {}\n", entry.name, w);
+                            if !shown.contains(&line) {
+                                progress::write_stderr(line.as_bytes());
+                                shown.push(line);
+                            }
                         }
                     }
                     got.bytes

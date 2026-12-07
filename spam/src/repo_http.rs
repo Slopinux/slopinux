@@ -440,7 +440,13 @@ impl HttpRepository {
         match result {
             Ok(got) => {
                 self.delivered = Some(got.server);
-                self.warnings.extend(got.warnings);
+                // One warning per server and reason per command (fix round 1 of
+                // PR #130): the server is still tried again for each file.
+                for w in got.warnings {
+                    if !self.warnings.contains(&w) {
+                        self.warnings.push(w);
+                    }
+                }
                 Ok(got.bytes)
             }
             Err((error, why)) => {
@@ -540,7 +546,10 @@ pub fn download_all(
             if let (true, Some(list), Some(url)) =
                 (certificate, refusals.get_mut(*job), requests.get(*job).and_then(|r| r.urls.get(*mirror)))
             {
-                list.push(format!("{}: {} (another server was used)", host_port(url), error));
+                let warning = format!("{}: {} (another server was used)", host_port(url), error);
+                if !list.contains(&warning) {
+                    list.push(warning);
+                }
             }
         }
         observer(event);
