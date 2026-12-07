@@ -125,7 +125,10 @@ extern "C" {
     pub fn renameat(oldfd: c_int, old: *const c_char, newfd: c_int, new: *const c_char) -> c_int;
     pub fn unlinkat(fd: c_int, path: *const c_char, flags: c_int) -> c_int;
     pub fn flock(fd: c_int, operation: c_int) -> c_int;
+    pub fn getuid() -> c_uint;
+    pub fn getgid() -> c_uint;
     pub fn geteuid() -> c_uint;
+    pub fn getegid() -> c_uint;
     pub fn getcwd(buffer: *mut c_char, size: size_t) -> *mut c_char;
     pub fn getenv(name: *const c_char) -> *mut c_char;
     pub fn fdopendir(fd: c_int) -> *mut DIR;

@@ -30,6 +30,9 @@ pub mod resolver;
 pub mod versions;
 pub mod aliases;
 pub mod query;
+pub mod scope;
+pub mod links;
+pub mod profile;
 
 mod install;
 mod plan;

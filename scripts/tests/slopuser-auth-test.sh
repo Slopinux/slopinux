@@ -31,7 +31,10 @@ fail() {
 if [ ! -x "$BIN" ]; then
     fail "missing $BIN"
 else
-    if ! "$BIN" >>"$log" 2>&1; then
+    # The login PATH cases create their fixtures in the working directory.
+    scratch=$BUILD/test/slopuser-auth/login-path
+    mkdir -p "$scratch" || exit 1
+    if ! (cd "$scratch" && "$BIN") >>"$log" 2>&1; then
         fail "hash unit suite failed; see $log"
     fi
     alice='$pbkdf2-sha256$600000$101112131415161718191a1b1c1d1e1f$101f52e78644f2f6047053c8bcfc635d0219c8b4fcd08cba0d435a49d0337dd2'
