@@ -61,16 +61,18 @@ static int push(struct ictx *c, struct type *t, uint64_t offset, int unknown)
 {
     struct sema *s = c->s;
     struct init_frame *f;
-    static const size_t cap_step = 16;
 
-    if (s->nframes % cap_step == 0) {
-        struct init_frame *n = salloc(s, (s->nframes + cap_step) * sizeof *n);
+    /* doubled when full, reused by every initializer: the arena frees nothing */
+    if (s->nframes == s->capframes) {
+        size_t cap = s->capframes == 0 ? 16 : s->capframes * 2;
+        struct init_frame *n = salloc(s, cap * sizeof *n);
 
         if (n == NULL)
             return -1;
         if (s->nframes != 0)
             memcpy(n, s->frames, s->nframes * sizeof *n);
         s->frames = n;
+        s->capframes = cap;
     }
     f = &s->frames[s->nframes++];
     memset(f, 0, sizeof *f);

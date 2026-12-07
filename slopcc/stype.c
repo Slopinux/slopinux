@@ -447,23 +447,32 @@ struct type *composite(struct sema *s, struct type *a, struct type *b)
             }
             return c;
         }
+        /* a parameter changes only if the composite of the unqualified types differs
+         * from a's (the qualifiers of a parameter are not part of the function type,
+         * 6.7.6.3p15); copies are made only then */
+        for (pa = a->params, pb = b->params; pa != NULL && pb != NULL && !changed;
+             pa = pa->next, pb = pb->next) {
+            struct type *ua = unqual(s, pa->type);
+
+            changed = composite(s, ua, unqual(s, pb->type)) != ua;
+        }
+        if (!changed && composite(s, a->base, b->base) == a->base)
+            return a;
         memset(&head, 0, sizeof head);
         for (pa = a->params, pb = b->params; pa != NULL && pb != NULL;
              pa = pa->next, pb = pb->next) {
             struct decl *d = salloc(s, sizeof *d);
+            struct type *ua = unqual(s, pa->type), *ct;
 
             if (d == NULL)
                 return a;
             *d = *pa;
             d->next = NULL;
-            d->type = composite(s, unqual(s, pa->type), unqual(s, pb->type));
-            if (d->type != pa->type)
-                changed = 1;
+            ct = composite(s, ua, unqual(s, pb->type));
+            d->type = ct == ua ? pa->type : ct;
             tail->next = d;
             tail = d;
         }
-        if (!changed && composite(s, a->base, b->base) == a->base)
-            return a;
         c = copy_type(s, a);
         if (!is_error(c)) {
             c->tdef = NULL;

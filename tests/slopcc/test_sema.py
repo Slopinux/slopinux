@@ -259,6 +259,12 @@ def generated(binary):
         "[%d]=1,\n" % (149999 - i) for i in range(150000)) + "};\n")
     expect("150000 designated elements in reverse order", ["-fsyntax-only", p2], 0, out="",
            err="")
+    # brace elision popping and pushing a frame at depth 16 for every element: the
+    # frame stack must not be reallocated each time (it grew by 16 without a capacity)
+    p2 = source("frame-oscillation", "struct U { int a; };\nstruct U x" + "[1]" * 15 +
+                "[%d] = " % n + "{" * 16 + "1," * n + "}" * 16 + ";\n")
+    expect("200000 elements elided at frame depth 16", ["-fsyntax-only", p2], 0, out="",
+           err="")
     p2 = source("statements", "int f(int x)\n{\n" + "x++;\n" * n + "    return x;\n}\n")
     expect("200000 statements", ["-fsyntax-only", p2], 0, out="", err="")
     p2 = source("tentatives", "".join("int t%d;\n" % i for i in range(n)))

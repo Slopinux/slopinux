@@ -85,7 +85,7 @@ struct sema {
     struct node none;         /* an analysed error expression, when even that cannot be
                                  allocated (expr() never returns NULL) */
     struct init_frame *frames;/* initializer cursor stack (sinit.c) */
-    size_t nframes;
+    size_t nframes, capframes;
 };
 
 /* sema.c */
