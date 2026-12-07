@@ -36,7 +36,7 @@ import base64
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from derbuild import (  # noqa: E402
     CN, O, bit_string, boolean, epoch, explicit, generalized_time, implicit, integer,
-    name, null, octet_string, oid, printable, seq, set_of, time_value, tlv, utc, utc_time,
+    name, null, octet_string, oid, oid_content, printable, seq, set_of, time_value, tlv, utc, utc_time,
     utf8,
 )
 
@@ -62,7 +62,6 @@ EXCEPTIONS = {
                "an anchor is refused",
     "time-encoding": "D-115 open question / RFC 5280 4.1.2.5: GeneralizedTime before 2050 refused",
     "ku-tls13": "RFC 8446 4.4.2.2: keyUsage, if present, must have digitalSignature",
-    "wildcard": "D-115 open question / RFC 9525 6.3: partial-label wildcards never match",
     "name-bytes": "D-115: issuer and subject names are compared as encoded bytes",
     "serial": "D-115 open question / RFC 5280 4.1.2.2: serial numbers over 20 bytes refused",
     "rsa-even": "slopcrypto refuses an RSA key with an even modulus (it can never verify); "
@@ -70,6 +69,11 @@ EXCEPTIONS = {
     "anchor-order": "D-115 open question D: the first anchor that matches by name and key ends "
                     "the path even when it fails its own checks; OpenSSL finds the other one",
     "der": "strict DER (X.690 11.1, 11.5): an explicitly encoded DEFAULT value is refused",
+    "san-strict": "review of PR #123 (P2): every subjectAltName entry must be well formed "
+                  "(RFC 5280 4.2.1.6) or the certificate is refused; OpenSSL skips entries "
+                  "it does not match against",
+    "bit-string": "review of PR #123 (P3): BIT STRING unused bits must be zero and a named "
+                  "bit list has no trailing zero bits (X.690 11.2); OpenSSL does not check",
 }
 
 # ------------------------------------------------------------------ OpenSSL helpers
@@ -271,6 +275,14 @@ def eku(*oids, critical=False):
 SAN_NAMES = {}
 
 
+def san_raw(*entries, names=(), critical=False):
+    """A subjectAltName of encoded GeneralName entries; `names` are the ones a host can
+    match, as text for the fuzz oracle."""
+    value = ext("2.5.29.17", seq(*entries), critical)
+    SAN_NAMES[value] = list(names)
+    return value
+
+
 def san(dns=(), ip=(), critical=False):
     import ipaddress
     entries = [tlv(0x82, d.encode()) for d in dns] + [tlv(0x87, a) for a in ip]
@@ -331,7 +343,7 @@ CERTS = {}
 def certificate(label, cn, key, issuer=None, issuer_key=None, sig=None, serial=None,
                 not_before=NB, not_after=NA, extensions=None, ca=False, version=3,
                 outer_sig=None, subject=None, issuer_name=None, validity=None,
-                corrupt_signature=False, leaf_san=None, extra=(), drop=()):
+                corrupt_signature=False, leaf_san=None, extra=(), drop=(), unique_ids=b""):
     """Builds and signs one certificate. `issuer` None means self-signed."""
     c = Cert()
     c.label = label
@@ -362,6 +374,8 @@ def certificate(label, cn, key, issuer=None, issuer_key=None, sig=None, serial=N
     fields += [serial, sig.identifier(), issuer_der,
                validity if validity is not None else seq(time_value(not_before), time_value(not_after)),
                c.subject, key.spki]
+    if unique_ids:
+        fields.append(unique_ids)
     if extensions and version == 3:
         fields.append(explicit(3, seq(*extensions)))
     tbs = seq(*fields)
@@ -576,7 +590,55 @@ def build(keys):
     leaf_variant("leaf-partial-wildcard", [ku("digitalSignature"), eku(SERVER_AUTH),
                                            san(dns=["w*.example.test"]), ski3, aki2])
     case("partial-wildcard", ["leaf-partial-wildcard", "inter"], ["root"],
-         "HostNameMismatch@R0", exception="wildcard")
+         "Malformed@R0", exception="san-strict")
+    # Review of PR #123, P2: a malformed subjectAltName entry next to one that matches
+    # refuses the certificate (every GeneralName form is checked when parsing).
+    host_entry = tlv(0x82, HOST.encode())
+    for label, entry in [
+            ("ip-5-bytes", tlv(0x87, bytes([192, 0, 2, 1, 9]))),
+            ("ip-0-bytes", tlv(0x87, b"")),
+            ("ip-8-bytes", tlv(0x87, bytes([192, 0, 2, 0, 255, 255, 255, 0]))),
+            ("dns-empty", tlv(0x82, b"")),
+            ("dns-space", tlv(0x82, b" ")),
+            ("dns-non-ascii", tlv(0x82, "b\u00fccher.example.test".encode())),
+            ("dns-underscore", tlv(0x82, b"a_b.example.test")),
+            ("dns-trailing-dot", tlv(0x82, b"other.example.test.")),
+            ("email-no-at", tlv(0x81, b"example.test")),
+            ("uri-relative", tlv(0x86, b"www.example.test/")),
+            ("other-name-no-value", tlv(0xA0, oid("1.3.6.1.4.1.55555.2"))),
+            ("directory-name-empty", tlv(0xA4, seq())),
+            ("unknown-tag", tlv(0x89, b"x"))]:
+        leaf_variant("leaf-san-" + label, [ku("digitalSignature"), eku(SERVER_AUTH),
+                                           san_raw(host_entry, entry, names=[HOST]), ski3, aki2])
+        # OpenSSL refuses entries its DER decoder cannot read (otherName, unknown tags).
+        exception = None if label in ("other-name-no-value", "unknown-tag") else "san-strict"
+        expect = "Der(Truncated)@R0" if label == "other-name-no-value" else "Malformed@R0"
+        case("san-" + label + "-next-to-match", ["leaf-san-" + label, "inter"], ["root"],
+             expect, exception=exception)
+    leaf_variant("leaf-san-all-forms", [ku("digitalSignature"), eku(SERVER_AUTH), san_raw(
+        tlv(0xA0, oid("1.3.6.1.4.1.55555.2") + explicit(0, utf8("other"))),
+        tlv(0x81, b"user@example.test"), host_entry,
+        tlv(0xA4, name((CN, "Directory"))), tlv(0x86, b"https://www.example.test/"),
+        tlv(0x87, bytes([192, 0, 2, 7])), tlv(0x88, oid_content("1.3.6.1.4.1.55555.3")),
+        names=[HOST, "192.0.2.7"]), ski3, aki2])
+    case("san-all-forms-well-formed", ["leaf-san-all-forms", "inter"], ["root"], "ok:p256")
+    leaf_variant("leaf-san-empty", [ku("digitalSignature"), eku(SERVER_AUTH), san_raw(),
+                                    ski3, aki2])
+    case("san-empty-sequence", ["leaf-san-empty", "inter"], ["root"], "Malformed@R0")
+    # Review of PR #123, P3: unique identifiers' unused bits, keyUsage's trailing bits.
+    leaf_variant("leaf-unique-id", None, unique_ids=implicit(1, bytes([4, 0x12, 0x30])))
+    case("unique-id-unused-bits-zero", ["leaf-unique-id", "inter"], ["root"], "ok:p256")
+    leaf_variant("leaf-unique-id-padding", None, unique_ids=implicit(2, bytes([4, 0x12, 0x38])))
+    case("unique-id-unused-bits-set", ["leaf-unique-id-padding", "inter"], ["root"],
+         "Der(BadBitString)@R0", exception="bit-string")
+    leaf_variant("leaf-ku-trailing-zero", [ext("2.5.29.15", bit_string(b"\x80", 6), True),
+                                           eku(SERVER_AUTH), san(dns=[HOST]), ski3, aki2])
+    case("key-usage-trailing-zero-bit", ["leaf-ku-trailing-zero", "inter"], ["root"],
+         "Der(BadBitString)@R0", exception="bit-string")
+    leaf_variant("leaf-ku-unused-set", [ext("2.5.29.15", bit_string(b"\x81", 7), True),
+                                        eku(SERVER_AUTH), san(dns=[HOST]), ski3, aki2])
+    case("key-usage-unused-bit-set", ["leaf-ku-unused-set", "inter"], ["root"],
+         "Der(BadBitString)@R0", exception="bit-string")
     leaf_variant("leaf-tld-wildcard", [ku("digitalSignature"), eku(SERVER_AUTH),
                                        san(dns=["*.test"]), ski3, aki2])
     case("wildcard-one-label-suffix", ["leaf-tld-wildcard", "inter"], ["root"],
