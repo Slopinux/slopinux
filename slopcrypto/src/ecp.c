@@ -182,9 +182,9 @@ enum ec_decode_result ec_point_decode(const struct ec_curve *curve, struct ec_po
     fadd(curve, rhs, rhs, curve->b);
     if (bn_equal(lhs, rhs, curve->limbs) == 0)
         return EC_DECODE_NOT_ON_CURVE;
-    fcopy(curve, point->x, x);
-    fcopy(curve, point->y, y);
-    fcopy(curve, point->z, curve->p.one);
+    bn_select(point->x, x, x, ~0UL, curve->limbs);
+    bn_select(point->y, y, y, ~0UL, curve->limbs);
+    bn_select(point->z, curve->p.one, curve->p.one, ~0UL, curve->limbs);
     return EC_DECODE_OK;
 }
 
