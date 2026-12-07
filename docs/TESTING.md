@@ -413,9 +413,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   the same verdict (at least 2,000 programs), except where slopcc is strict by the
   owner's decision (a bit-field of another integer type, an evaluated out-of-range
   floating conversion in a constant expression, a static initializer that 6.6 does not
-  make constant but GCC folds) or GCC is stricter than C17 (an integer constant
-  expression with an out-of-range conversion in an operand that is not evaluated); those
-  are counted by class in its output.
+  make constant but GCC folds), where the owner decided against GCC (D-095 items 20 and
+  22) or GCC is stricter than C17 (an integer constant expression with an out-of-range
+  conversion in an operand that is not evaluated); those are counted by class in its
+  output.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.

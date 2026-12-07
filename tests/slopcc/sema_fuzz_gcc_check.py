@@ -43,6 +43,21 @@ STRICT = [
     (r"^initializer element is not a constant expression \(C17 6\.7\.9p4\)$",
      "a static initializer that is no constant expression by 6.6p6-8 (`1 || x`, "
      "`(_Bool)&x`), which GCC folds (6.6p10)"),
+    (r"^(?:incompatible pointer types .* from 'pointer to (?:old-style function\(|"
+     r"function\(\) )|invalid operands to binary [!=]= \(have .*'pointer to "
+     r"(?:old-style function\(|function\(\) ))",
+     "a prototype against a function defined without one, checked by the definition's "
+     "parameters (owner, 2026-12-07: C17 6.7.6.3p15 as the text reads)"),
+]
+
+# Where slopcc accepts and GCC rejects by the owner's decision of 2026-12-07 (C17 is the
+# reference, D-095 item 22): GCC's message -> class. The generator does not produce
+# these today; if it does, they are counted, not silent.
+OWNER_ACCEPTS = [
+    (r"ISO C forbids conversion of (?:function|object) pointer to (?:object|function) "
+     r"pointer type", "a cast between a function pointer and `void *`"),
+    (r"ISO C forbids qualified function types", "a qualified function type"),
+    (r"return type of .main. is not .int.", "`void main`"),
 ]
 
 # Where GCC rejects and slopcc accepts because GCC is stricter than C17: GCC does not
@@ -87,6 +102,7 @@ def main():
     failures = 0
     accepted = rejected = gcc_stricter = 0
     strict = {}
+    owner = {}
     for n in names:
         path = os.path.join(d, n)
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -99,6 +115,17 @@ def main():
                 if errors and GCC_STRICTER[1] in text and \
                         all(GCC_STRICTER[0].search(e) for e in errors):
                     gcc_stricter += 1
+                    continue
+                classes = set()
+                for e in errors:
+                    c = next((c for pat, c in OWNER_ACCEPTS if re.search(pat, e)), None)
+                    if c is None:
+                        classes = None
+                        break
+                    classes.add(c)
+                if errors and classes:
+                    for c in classes:
+                        owner[c] = owner.get(c, 0) + 1
                     continue
                 failures += 1
                 print("slopcc-sema-fuzz: FAIL: slopcc accepted %s, %s rejects it:\n%s" %
@@ -123,14 +150,18 @@ def main():
     for c in sorted(strict):
         print("slopcc-sema-fuzz: rejected by slopcc only, strict by the owner's decision: "
               "%d %s" % (strict[c], c))
+    for c in sorted(owner):
+        print("slopcc-sema-fuzz: accepted by slopcc only, by the owner's decision (C17 is "
+              "the reference): %d %s" % (owner[c], c))
     if failures:
         print("slopcc-sema-fuzz: FAIL (GCC check: %d problems)" % failures)
         return 1
     print("slopcc-sema-fuzz: PASS (GCC check: %d saved programs: %d accepted by slopcc, %d "
-          "of them also by %s and %d refused by %s only because of `(char)1e3` in an operand "
-          "not evaluated; %d rejected by slopcc, of them %d also by %s and %d only by "
+          "of them also by %s, %d refused by %s only because of `(char)1e3` in an operand "
+          "not evaluated and %d only by the owner's decision; %d rejected by slopcc, of them %d also by %s and %d only by "
           "slopcc's strict rules)" %
-          (len(names), accepted, accepted - gcc_stricter, CC, gcc_stricter, CC, rejected,
+          (len(names), accepted, accepted - gcc_stricter - sum(owner.values()), CC,
+           gcc_stricter, CC, sum(owner.values()), rejected,
            rejected - sum(strict.values()), CC, sum(strict.values())))
     return 0
 
