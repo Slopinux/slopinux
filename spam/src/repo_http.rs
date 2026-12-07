@@ -26,6 +26,7 @@ use crate::{
     url::{Url, UrlError},
 };
 use alloc::{
+    collections::BTreeMap,
     format,
     string::{String, ToString},
     vec::Vec,
@@ -90,20 +91,20 @@ pub fn job_limit_ms(limits: Limits, servers: usize) -> u64 {
     u64::from(limits.total_ms) + others * (u64::from(limits.connect_ms) + u64::from(limits.idle_ms))
 }
 
-fn options(concurrency: usize, servers: usize) -> Options {
-    let limits = limits();
+fn options(concurrency: usize, job_limit: Option<u64>) -> Options {
     Options {
         concurrency,
-        limits,
+        limits: limits(),
         hosts: None,
         resolv: None,
         dns_port: 0,
         stop_after_failure: true,
-        // With one server the per-attempt total is already the same bound (spam
-        // never hands the library a partial file, so one server is one attempt).
-        job_limit_ms: (servers > 1).then(|| job_limit_ms(limits, servers)),
+        job_limit_ms: job_limit,
     }
 }
+
+/// The text of a file whose overall limit was used up before another attempt.
+const OVER_LIMIT: &str = "the file took longer than its overall limit over all servers";
 
 /// An anonymous in-memory file: the sink of one download.
 struct Sink(Fd);
@@ -243,6 +244,9 @@ pub struct HttpRepository {
     first: usize,
     pin: Option<[u8; 32]>,
     delivered: Option<usize>,
+    /// Milliseconds already spent on each file (path) by this transport, over
+    /// every server and pass: one limit per file (owners' answer of 2026-12-07).
+    spent: BTreeMap<String, u64>,
 }
 
 /// A failed fetch from a range of servers: the class and the description.
@@ -258,7 +262,7 @@ impl HttpRepository {
         if bases.len() > download::MAX_MIRRORS {
             return Err(FetchError::Refused);
         }
-        Ok(HttpRepository { bases, failure: None, first: 0, pin: None, delivered: None })
+        Ok(HttpRepository { bases, failure: None, first: 0, pin: None, delivered: None, spent: BTreeMap::new() })
     }
 
     /// The URL of `path` on every server, in order.
@@ -300,11 +304,26 @@ impl HttpRepository {
         self.failure.as_deref()
     }
 
-    /// One download of `path` from servers `from..to`, in order.
-    fn over_servers(&self, from: usize, to: usize, path: &str, content: Content) -> Result<Got, Failed> {
+    /// One download of `path` from servers `from..to`, in order, within what is
+    /// left of the file's one limit over all the repository's servers
+    /// (`job_limit_ms` for all of them): the root lookups that ask one server at a
+    /// time and the later passes of an update draw on the same limit (review of
+    /// PR #130's remark).
+    fn over_servers(&mut self, from: usize, to: usize, path: &str, content: Content) -> Result<Got, Failed> {
         let urls = self.urls(path).map_err(|e| (e, "invalid path".to_string()))?;
+        let clock = |e: i32| (FetchError::Io(local_errno(e)), "reading the clock failed".to_string());
+        let limit = job_limit_ms(limits(), self.bases.len());
+        let spent = self.spent.get(path).copied().unwrap_or(0);
+        let left = limit.saturating_sub(spent);
+        if left == 0 {
+            return Err((FetchError::Network(Net::Timeout), OVER_LIMIT.to_string()));
+        }
         let request = Request { urls: urls[from..to].to_vec(), content };
-        let mut results = download_all(core::slice::from_ref(&request), 1, &mut |_| {}).map_err(|e| (e, "download failed".to_string()))?;
+        let started = crate::net::now_ms().map_err(clock)?;
+        let results = download(core::slice::from_ref(&request), 1, Some(left), &mut |_| {});
+        let ended = crate::net::now_ms().map_err(clock)?;
+        self.spent.insert(path.to_string(), spent.saturating_add(ended.saturating_sub(started)));
+        let mut results = results.map_err(|e| (e, "download failed".to_string()))?;
         match results.pop() {
             Some(Ok(got)) => Ok(Got { server: from + got.server, bytes: got.bytes }),
             Some(Err(failed)) => Err(failed),
@@ -412,9 +431,23 @@ pub type Fetched = Result<Got, (FetchError, String)>;
 /// events (job = index into `requests`). An `Err` is a failure of the whole run
 /// (no in-memory file, or `poll` or the clock failed); then nothing is returned
 /// and every in-memory file is gone.
+/// Each request has one limit over all its servers (`job_limit_ms`); with one
+/// server none beyond the per-attempt limits, which are the same bound there.
 pub fn download_all(
     requests: &[Request],
     concurrency: usize,
+    observer: &mut dyn FnMut(Event<'_>),
+) -> Result<Vec<Fetched>, FetchError> {
+    let servers = requests.iter().map(|r| r.urls.len()).max().unwrap_or(1);
+    let job_limit = (servers > 1).then(|| job_limit_ms(limits(), servers));
+    download(requests, concurrency, job_limit, observer)
+}
+
+/// `download_all` with the per-job limit given (`None`: per-attempt limits only).
+fn download(
+    requests: &[Request],
+    concurrency: usize,
+    job_limit: Option<u64>,
     observer: &mut dyn FnMut(Event<'_>),
 ) -> Result<Vec<Fetched>, FetchError> {
     let sinks = requests
@@ -427,9 +460,8 @@ pub fn download_all(
         .zip(&sinks)
         .map(|(r, s)| Job { urls: r.urls.clone(), sink: s.0 .0, content: r.content, resume: false })
         .collect();
-    let servers = requests.iter().map(|r| r.urls.len()).max().unwrap_or(1);
     let outcomes: Vec<Outcome> =
-        download::run(&jobs, &options(concurrency, servers), observer).map_err(|e| class(&e))?;
+        download::run(&jobs, &options(concurrency, job_limit), observer).map_err(|e| class(&e))?;
     let mut out = Vec::with_capacity(requests.len());
     for ((request, sink), outcome) in requests.iter().zip(sinks).zip(outcomes) {
         out.push(match outcome {
