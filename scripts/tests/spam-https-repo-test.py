@@ -396,6 +396,13 @@ def refusals(digest):
     refused([*base, "--ca", CA, "--ca", CA], 2, "usage", "duplicate --ca", "--ca twice")
     refused([*base, "--ca", CA, "--mirror", "http://127.0.0.1:1/m"], 2, "usage", "must be an https:// URL",
             "an http:// mirror of an https:// repository")
+    # Fix round 1 of PR #130 (R2): a host TLS cannot check a certificate for is
+    # refused at the command line, naming it, as the URL and as a mirror.
+    for host in ["127.000.000.001", "1.2.3.4.5", "0x7f.0.0.1"]:
+        refused(["repo", "add", "secure", f"https://{host}/r", "--root-sha256", digest, "--ca", CA], 2, "usage",
+                f"the host {host} ", f"https://{host}/r")
+        refused([*base, "--ca", CA, "--mirror", f"https://{host}:9/m"], 2, "usage", f"the host {host} ",
+                f"the mirror https://{host}:9/m")
     # Unsafe CA file paths and modes: the rules of a trusted --key file.
     unsafe = scratch / "unsafe"
     unsafe.mkdir(mode=0o700)
@@ -435,7 +442,8 @@ def refusals(digest):
         refused([*base, "--ca", f], 1, "ca", expect, name)
     assert server.paths() == [] and server.accepted == 0, server.paths()
     matrix.append("refusals at repo add: another CA, expired, not yet valid, wrong name, expired CA, TLS 1.2; "
-                  "--ca missing (no connection), twice, with http:// or a directory, mixed mirrors; 8 unsafe paths; "
+                  "--ca missing (no connection), twice, with http:// or a directory, mixed mirrors; 3 hosts TLS cannot check "
+                  "(URL and mirror); 8 unsafe paths; "
                   "5 unusable files with lines")
 
 
@@ -707,9 +715,14 @@ def lifecycle(digest):
     assert error["code"] == "invalid" and "may not mix" in error["message"], error
     error = s.error(st, "repo", "set-mirrors", "secure", "--mirror", "http://127.0.0.1:1/r", "--mirror", f"{b.url}/x", status=2)
     assert error["code"] == "usage" and "may not mix" in error["message"], error
+    # Fix round 1 of PR #130 (R2): a mirror host TLS cannot check a certificate
+    # for is refused, naming it, and nothing is stored.
+    for host in ["127.000.000.001", "1.2.3.4.5", "0x7f.0.0.1"]:
+        error = s.error(st, "repo", "set-mirrors", "secure", "--mirror", f"https://{host}:9/m", status=2)
+        assert error["code"] == "usage" and f"the host {host} " in error["message"], error
     assert snapshot(st / "repositories") == snap
     matrix.append("remove keeps the state and deletes the CA copy; add again resumes with the new CA file; "
-                  "set-mirrors https:// accepted, http:// and mixes refused")
+                  "set-mirrors https:// accepted, http://, mixes and 3 hosts TLS cannot check refused")
 
 
 # ------------------------------------------------------------------ certificate change, drops

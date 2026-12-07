@@ -30,6 +30,7 @@ use spam::{
 pub(super) fn run(c: &mut Checks) {
     urls(c);
     mirror_rules(c);
+    tls_hosts(c);
     lists(c);
     codes(c);
     classes(c);
@@ -121,6 +122,75 @@ fn mirror_rules(c: &mut Checks) {
     );
     let nine: Vec<String> = (0..9).map(|i| format!("https://m{}/r", i)).collect();
     c.check(repo_config::mirrors(url, &nine).is_err(), "https mirrors: 9 are refused");
+}
+
+/// Fix round 1 of PR #130 (R2): an `https://` host must be one sloptls can check
+/// a certificate for (`ServerName::parse`), as the main URL, as a mirror and in a
+/// stored list; the refusal names the host. The URL rules let through names
+/// whose last label is all digits but which are no dotted IPv4 address; TLS reads
+/// those as IPv4 and refuses them, so such a repository could never be reached.
+/// `http://` keeps #129's rule (they are host names and go to DNS).
+fn tls_hosts(c: &mut Checks) {
+    for host in [
+        "127.000.000.001",
+        "1.2.3.4.5",
+        "0x7f.0.0.1",
+        "1.2.3",
+        "01.2.3.4",
+        "1.2.3.04",
+        "256.1.1.1",
+        "1.2.3.256",
+        "example.123",
+        "123",
+        "a.b.0",
+    ] {
+        let url = format!("https://{}/r", host);
+        let names = |r: &Result<String, Refused>| matches!(r, Err(e) if format!("{:?}", e).contains(host));
+        c.check(names(&repo_config::location(&url)), &format!("https host: {} is refused, naming the host", url));
+        c.check(
+            names(&repo_config::mirror(&format!("https://{}:8443/m", host), true)),
+            &format!("https host: the mirror https://{}:8443/m is refused, naming the host", host),
+        );
+        c.check(
+            repo_config::mirrors("https://a.example/r", &strings(&[&url])).is_err(),
+            &format!("https host: {} among the mirrors is refused", url),
+        );
+        let plain = format!("http://{}/r", host);
+        c.check(
+            repo_config::location(&plain).as_deref() == Ok(plain.as_str()),
+            &format!("http host: {} keeps #129's rule (a host name for DNS)", plain),
+        );
+        let list = List { entries: vec![entry("secure", "https://h/r", &[], 1, Some(ca(1)))], retained: Vec::new() };
+        let main = edited(&list, 0, |e| {
+            e.insert("url".to_string(), Json::String(url.clone()));
+        });
+        c.check(List::parse(&main).is_err(), &format!("https host: a stored list with the URL {} is refused", url));
+        let mirror = edited(&list, 0, |e| {
+            e.insert("mirrors".to_string(), Json::Array(vec![Json::String(url.clone())]));
+        });
+        c.check(List::parse(&mirror).is_err(), &format!("https host: a stored list with the mirror {} is refused", url));
+    }
+    // What both accept: DNS names (a digit-only label other than the last is
+    // fine), dotted IPv4 and bracketed IPv6 in the stored forms.
+    for url in [
+        "https://repo.example/r",
+        "https://1.example/r",
+        "https://a.1.example/r",
+        "https://xn--bcher-kva.example/r",
+        "https://0.0.0.0/r",
+        "https://255.255.255.255/r",
+        "https://10.0.2.2:8443/r",
+        "https://[::1]/r",
+        "https://[::]/r",
+        "https://[2001:db8::1]:8443/r",
+        "https://[1:2:3:4:5:6:7:8]/r",
+    ] {
+        c.check(
+            repo_config::location(url).as_deref() == Ok(url)
+                && repo_config::mirrors("https://a.example/r", &strings(&[url])).is_ok(),
+            &format!("https host: {} is accepted as URL and mirror", url),
+        );
+    }
 }
 
 fn ca(n: u8) -> Ca {
