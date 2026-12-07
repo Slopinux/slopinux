@@ -282,6 +282,8 @@ class RepoServer:
     `http://` on the same host and port), cut-handshake (close the TCP connection
     after reading the ClientHello, without TLS), cut-after-handshake (complete
     the handshake, then close without an answer and without close_notify).
+    `plaintext` counts connections whose first byte is not a TLS handshake record
+    (a client speaking plain HTTP to the TLS port); they are closed unanswered.
     """
 
     def __init__(self, root, tls=None):
@@ -289,6 +291,7 @@ class RepoServer:
         self.tls = tls
         self.handshakes = 0
         self.refused = 0
+        self.plaintext = 0
         self.cut_handshake = False
         self.lock = threading.Lock()
         self.rules = []
@@ -357,6 +360,16 @@ class RepoServer:
     def serve(self, conn):
         conn.settimeout(30)
         if self.tls is not None:
+            try:
+                first = conn.recv(1, socket.MSG_PEEK)
+            except OSError:
+                return
+            if first == b"":
+                return
+            if first != b"\x16":
+                with self.lock:
+                    self.plaintext += 1
+                return
             if self.cut_handshake:
                 try:
                     conn.recv(4096)

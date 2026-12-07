@@ -1,0 +1,800 @@
+#!/usr/bin/env python3
+"""Stage 8 #13 part 6 (D-120): https:// repositories through the real `spam`.
+
+The runner makes test certificates with the `openssl` command (a private P-256 CA,
+an unrelated CA, a CA that has expired, and server certificates for 127.0.0.1 and
+for DNS names, some expired, not yet valid or for the wrong name) and serves
+repositories written by the test-only spam-repo-fixture with the fixture server
+of tests/spam/httpfixture.py (`RepoServer`) behind Python's standard `ssl` module,
+on 127.0.0.1, on free ports, for the duration of this run; nothing else is
+contacted. DNS names resolve through a hosts file that only the test-only
+spam-fault reads (SPAM_TEST_HOSTS); `spam` itself always uses /etc/hosts.
+
+Covers: repo add with --ca (an IP literal and a DNS name) and every refusal at add
+(wrong CA, an expired, not yet valid or wrong-name server certificate, an expired
+CA in the CA file, a TLS 1.2-only server, --ca missing, unsafe or unparseable, --ca
+with http:// or a directory); what is stored (the CA copy, its mode, the list's
+`ca` object) and that read-only commands and a cached install need neither the
+network nor a loadable CA file; update and install over HTTPS with a dependency,
+5 parallel archives, resume and mirrors (all https://), redirects (to another name
+with a certificate for it; https -> http refused; an http:// repository sent to
+https:// has no CA file); a server certificate from another CA between two updates;
+the server dropping the connection at each stage; damaged or missing stored CA
+files (the repository is damaged, nothing is fetched, never "unverified"); two
+https:// repositories with different CAs in one install; error and SIGKILL at
+every checkpoint of repo add and repo remove (no stray CA file after spam check);
+the user scope; and acceptance criterion 9 run from a local directory, over
+http:// and over https://, with the stored result codes of every case compared
+across the three transports. No connection ever reaches a TLS port in plain HTTP.
+
+Every write is under BUILD/test/spam-https-repo; HOME points there. As uid 0 every
+command names its own --root or uses --user, never /var/lib/spam. OpenSSL is a
+declared dependency (DEPENDENCIES.md): without it the suite fails, it never skips.
+"""
+import datetime
+import hashlib
+import json
+import os
+import runpy
+import shutil
+import ssl
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "tests" / "spam"))
+import httpfixture  # noqa: E402
+
+build = Path(os.environ.get("BUILD", root / "build")).resolve()
+cli = build / "bin/spam"
+fault = build / "bin/spam-fault"
+fixture = build / "bin/spam-core-fixture"
+scratch = build / "test/spam-https-repo"
+if scratch.exists():
+    shutil.rmtree(scratch)
+scratch.mkdir(parents=True, mode=0o700)
+home = scratch / "home"
+home.mkdir(mode=0o700)
+env = dict(os.environ, HOME=str(home))
+for name in ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy"]:
+    env.pop(name, None)
+reports = build / "reports"
+reports.mkdir(parents=True, exist_ok=True)
+stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + f"-{os.getpid()}"
+report = reports / f"spam-https-repo-{stamp}.txt"
+ROOT = os.geteuid() == 0
+checks = 0
+matrix = []
+servers = []
+
+
+def invoke(args, *, executable=cli, status=0, environment=env, add_root=True, setup=None, stderr=None):
+    global checks
+    command = [str(executable), *map(str, args)]
+    assert not add_root, "this suite always passes its own --root"
+    if ROOT and not {"--root", "--user", "--help", "--version"} & set(command[1:]):
+        raise AssertionError(f"as uid 0 a host test must pass --root or --user: {command}")
+    result = subprocess.run(command, cwd=scratch, env=environment, capture_output=stderr is None,
+                            stdout=subprocess.PIPE if stderr is not None else None, stderr=stderr,
+                            timeout=120, preexec_fn=setup)
+    checks += 1
+    assert status is None or result.returncode == status, (command, result.returncode, result.stdout, result.stderr)
+    return result
+
+
+def snapshot(path):
+    if not path.exists():
+        return None
+    entries = []
+    for p in sorted(path.rglob("*")):
+        rel = str(p.relative_to(path))
+        if p.is_symlink():
+            entries.append((rel, "link", os.readlink(p)))
+        elif p.is_dir():
+            entries.append((rel, "dir", p.stat().st_mode & 0o7777))
+        else:
+            entries.append((rel, "file", p.stat().st_mode & 0o7777, hashlib.sha256(p.read_bytes()).hexdigest()))
+    return entries
+
+
+# ------------------------------------------------------------------ certificates
+CERTS = scratch / "certs"
+CERTS.mkdir(mode=0o700)
+
+
+def stamp_of(dt):
+    return dt.strftime("%Y%m%d%H%M%SZ")
+
+
+def openssl(*args):
+    subprocess.run(("openssl",) + args, cwd=CERTS, check=True, capture_output=True, timeout=60)
+
+
+NOW = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+DAYS = datetime.timedelta(days=1)
+VALID = (NOW - DAYS, NOW + 30 * DAYS)
+EC = ["-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"]
+
+
+def make_ca(name, times=VALID):
+    openssl("genpkey", *EC, "-out", name + ".key")
+    (CERTS / (name + ".ext")).write_text("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n"
+                                         "subjectKeyIdentifier=hash\n")
+    openssl("req", "-new", "-key", name + ".key", "-subj", "/CN=spam https repo test " + name, "-out", name + ".csr")
+    openssl("x509", "-req", "-sha256", "-in", name + ".csr", "-key", name + ".key", "-not_before", stamp_of(times[0]),
+            "-not_after", stamp_of(times[1]), "-extfile", name + ".ext", "-out", name + ".pem")
+    (CERTS / (name + ".pem")).chmod(0o644)
+
+
+def make_leaf(name, ca, san, times=VALID):
+    openssl("genpkey", *EC, "-out", name + ".key")
+    (CERTS / (name + ".ext")).write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+                                         f"extendedKeyUsage=serverAuth\nsubjectAltName={san}\nauthorityKeyIdentifier=keyid\n")
+    openssl("req", "-new", "-key", name + ".key", "-subj", "/CN=" + name, "-out", name + ".csr")
+    openssl("x509", "-req", "-sha256", "-in", name + ".csr", "-CA", ca + ".pem", "-CAkey", ca + ".key",
+            "-not_before", stamp_of(times[0]), "-not_after", stamp_of(times[1]), "-extfile", name + ".ext",
+            "-out", name + ".pem")
+
+
+make_ca("ca")
+make_ca("other-ca")
+make_ca("old-ca", (NOW - 60 * DAYS, NOW - DAYS))
+make_leaf("server", "ca", "IP:127.0.0.1,DNS:repo.test")
+make_leaf("second", "ca", "DNS:second.test")
+make_leaf("wrongname", "ca", "DNS:wrong.test")
+make_leaf("expired", "ca", "IP:127.0.0.1,DNS:repo.test", (NOW - 30 * DAYS, NOW - DAYS))
+make_leaf("future", "ca", "IP:127.0.0.1,DNS:repo.test", (NOW + DAYS, NOW + 30 * DAYS))
+make_leaf("untrusted", "other-ca", "IP:127.0.0.1,DNS:repo.test")
+make_leaf("by-old-ca", "old-ca", "IP:127.0.0.1")
+make_leaf("server2", "other-ca", "IP:127.0.0.1,DNS:repo2.test")
+CA = CERTS / "ca.pem"
+CA2 = CERTS / "other-ca.pem"
+HOSTS = scratch / "hosts"
+HOSTS.write_text("127.0.0.1 repo.test second.test wrong.test repo2.test\n")
+dns = dict(env, SPAM_TEST_HOSTS=str(HOSTS))
+
+
+def context(cert, tls12=False):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    if tls12:
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    else:
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(CERTS / (cert + ".pem"), CERTS / (cert + ".key"))
+    return ctx
+
+
+def serve(directory, cert="server", tls12=False):
+    server = httpfixture.RepoServer(directory, tls=context(cert, tls12) if cert else None)
+    servers.append(server)
+    return server
+
+
+# ------------------------------------------------------------------ the suite
+payload = (build / "bin/slophello").read_bytes()
+made = subprocess.run([fixture, "key"], capture_output=True, timeout=10, check=True)
+key = scratch / "key.pub"
+key.write_bytes(made.stdout)
+c = {"scratch": scratch, "build": build, "key": key, "fixture": fixture, "invoke": invoke, "cli": cli,
+     "fault": fault, "env": env, "snapshot": snapshot, "ROOT": ROOT, "matrix": matrix, "root": root}
+R = runpy.run_path(str(root / "scripts/tests/spam-repo-test.py"))
+DAY = R["DAY"]
+
+
+class Suite(R["Suite"]):
+    """Stage 8 #9's test suite; with `server` set, every repository directory below
+    the test base is given to spam as its URL on that server, and `repo add` of an
+    https:// URL gets `--ca ca` unless the arguments name a CA file already. With
+    `record`, every command's result is recorded for comparison across transports."""
+
+    server = None
+    ca = CA
+    record = None
+
+    def url(self, a):
+        if self.server is not None and isinstance(a, Path) and a.is_dir() and self.base in a.parents:
+            return f"{self.server.url}/{a.relative_to(self.base)}"
+        return a
+
+    def spam(self, state, *args, **kwargs):
+        args = [self.url(a) for a in args]
+        https = any(isinstance(a, str) and a.startswith("https://") for a in args)
+        if args[:2] == ["repo", "add"] and https and "--ca" not in args:
+            args += ["--ca", self.ca]
+        result = super().spam(state, *args, **kwargs)
+        if self.record is not None:
+            self.record.append(self.outcome(state, args, result))
+        return result
+
+    def outcome(self, state, args, result):
+        """What must be identical across transports: the command (repository
+        locations as their directory names), its exit status, its error code, and
+        the stored result fields of repo list and update."""
+        def norm(a):
+            text = str(a)
+            for prefix in [f"{self.server.url}/" if self.server else None, f"{self.base}/"]:
+                if prefix and text.startswith(prefix):
+                    return "REPO:" + text[len(prefix):]
+            return "CA" if text == str(self.ca) else text
+        shown = tuple(norm(a) for a in args if str(a) != "--ca" and str(a) != str(self.ca))
+        out = {"args": shown, "status": result.returncode}
+        if result.returncode != 0:
+            try:
+                out["code"] = json.loads(result.stderr)["error"]["code"]
+            except (ValueError, KeyError, TypeError):
+                out["code"] = "?"
+        elif shown[:2] in (("repo", "list"), ("update",), ("repo", "update")) or shown[:1] == ("update",):
+            rows = json.loads(result.stdout)
+            out["rows"] = [(r["name"], r["status"], r["last_update"], r["reason"], r["versions"]) for r in rows]
+        elif shown[:1] in (("list",),):
+            out["names"] = sorted((p["name"], p["version"]) for p in json.loads(result.stdout))
+        return out
+
+
+s = Suite(c)
+standard, add = R["standard"], R["add"]
+
+
+def fault_error(result):
+    return json.loads(result.stderr.decode().strip().splitlines()[-1])["error"]
+
+
+def repositories(state):
+    d = state / "repositories"
+    return sorted(p.name for p in d.iterdir()) if d.exists() else []
+
+
+def ca_files(state):
+    return [n for n in repositories(state) if n.startswith("c-") and n.endswith(".pem")]
+
+
+def no_plaintext():
+    assert all(srv.plaintext == 0 for srv in servers), [(srv.port, srv.plaintext) for srv in servers]
+
+
+# ------------------------------------------------------------------ basics
+def basics():
+    """An https:// repository through every consumer command."""
+    directory, digest, packages = standard(s, "secure")
+    server = serve(s.base)
+    url = f"{server.url}/repo-secure"
+    state = s.state("https-basic")
+    added = s.value(state, "repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA)
+    row = added["repository"]
+    ca_digest = hashlib.sha256(CA.read_bytes()).hexdigest()
+    assert row["url"] == url + "/" if False else row["url"] == url and row["ca_sha256"] == ca_digest, row
+    assert row["status"] == "ok" and row["packages"] == 3, row
+    listed = json.loads((state / "repositories/list.json").read_text())
+    entry = listed["repositories"][0]
+    assert listed["format"] == 2 and entry["ca"]["sha256"] == ca_digest, listed
+    stored = state / "repositories" / (entry["ca"]["file"] + ".pem")
+    # The stored copy: exactly the given file's bytes, a plain single-link file of
+    # the scope's owner and mode (the list's own mode).
+    assert stored.read_bytes() == CA.read_bytes(), stored
+    st, lst = stored.stat(), (state / "repositories/list.json").stat()
+    assert st.st_nlink == 1 and st.st_uid == lst.st_uid and st.st_mode & 0o7777 == lst.st_mode & 0o7777, (oct(st.st_mode), oct(lst.st_mode))
+    assert ca_files(state) == [stored.name]
+    assert server.handshakes >= 5 and server.paths()[0] == "/repo-secure/metadata/root/1.json", server.paths()
+    # Changing the CA file the user gave changes nothing: the stored copy is used.
+    human = invoke(["repo", "list", "--root", state], add_root=False).stdout.decode()
+    assert human.startswith(f"secure {url} (CA file sha256 {ca_digest}) ok"), human
+    # Read-only commands use no network: no TLS connection reaches the server.
+    server.clear()
+    server.handshakes = 0
+    assert [r["name"] for r in s.value(state, "repo", "list")] == ["secure"]
+    assert [r["name"] for r in s.value(state, "search", "hello")["results"]] == ["hello"]
+    assert s.value(state, "info", "hello")["version"] == "2.0.0"
+    assert s.value(state, "check")["ok"]
+    assert server.paths() == [] and server.handshakes == 0, server.paths()
+    # Install a program and its dependency over HTTPS; run it.
+    s.value(state, "install", "hello@1")
+    assert s.names(state) == {("hello", "1.0.0"), ("libgreet", "1.0.0")}
+    fetched = sorted(p for p in server.paths() if p.endswith(".slpkg"))
+    assert fetched == ["/repo-secure/packages/hello-1.0.0.slpkg", "/repo-secure/packages/libgreet-1.0.0.slpkg"], fetched
+    ran = subprocess.run([state / "profiles/default/current/tree/bin/hello"], capture_output=True, timeout=10)
+    assert ran.returncode == 0 and b"Slopinux" in ran.stdout, ran
+    s.value(state, "install", "hello")
+    assert s.value(state, "current", "hello")["version"] == "2.0.0"
+    assert [r["last_update"] for r in s.value(state, "update")] == ["ok"]
+    # A cached install and the read-only commands work with the server stopped,
+    # and with the CA file the user gave gone (the stored copy is not even parsed
+    # by them).
+    s.value(state, "remove", "hello@2.0.0")
+    moved = CERTS / "ca.pem.away"
+    CA.rename(moved)
+    try:
+        server.stop()
+        s.value(state, "install", "hello@2")
+        assert s.value(state, "repo", "list")[0]["status"] == "ok"
+        assert s.value(state, "check")["ok"]
+        error = s.error(state, "update")
+        assert error["code"] == "repository" and f"127.0.0.1:{server.port}" in error["message"], error
+        assert s.value(state, "repo", "list")[0]["last_update"] == "transport:root:net-connect"
+    finally:
+        moved.rename(CA)
+    matrix.append("basics: add with --ca, stored copy and list entry, offline commands, install with a dependency, upgrade, cached install with the server and the given CA file gone")
+    return directory, digest
+
+
+def dns_name(digest):
+    """A DNS name (resolved through the test hosts file by spam-fault)."""
+    server = serve(s.base)
+    url = f"https://repo.test:{server.port}/repo-secure"
+    state = s.state("https-dns")
+    out = invoke(["repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA, "--json", "--root", state],
+                 executable=fault, environment=dns, add_root=False)
+    assert json.loads(out.stdout)["repository"]["url"] == url, out.stdout
+    invoke(["install", "hello@1", "--json", "--root", state], executable=fault, environment=dns, add_root=False)
+    assert s.names(state) == {("hello", "1.0.0"), ("libgreet", "1.0.0")}
+    # The same server under a name its certificate does not list.
+    state = s.state("https-dns-wrong")
+    error = fault_error(invoke(["repo", "add", "secure", f"https://wrong.test:{server.port}/repo-secure", "--root-sha256",
+                                digest, "--ca", CA, "--json", "--root", state], executable=fault, environment=dns,
+                               add_root=False, status=1))
+    assert error["code"] == "repository" and "does not match the host name" in error["message"], error
+    assert not state.exists()
+    matrix.append("DNS names: repo.test accepted, wrong.test refused (host name)")
+
+
+# ------------------------------------------------------------------ refusals at repo add
+def refusals(digest):
+    """Every refusal at repo add creates nothing."""
+    cases = [
+        ("a server certificate from another CA", "untrusted", False, CA, 1, "repository", "unknown CA"),
+        ("an expired server certificate", "expired", False, CA, 1, "repository", "has expired"),
+        ("a server certificate not yet valid", "future", False, CA, 1, "repository", "not yet valid (check the system clock)"),
+        ("a certificate for another name", "wrongname", False, CA, 1, "repository", "does not match the host name"),
+        ("an expired CA in the CA file", "by-old-ca", False, CERTS / "old-ca.pem", 1, "repository", "CA certificate of the CA file has expired"),
+        ("a TLS 1.2-only server", "server", True, CA, 1, "repository", "does not support TLS 1.3"),
+    ]
+    for what, cert, tls12, ca_file, status, code, text in cases:
+        server = serve(s.base, cert, tls12)
+        state = s.state("refuse")
+        error = s.error(state, "repo", "add", "secure", f"{server.url}/repo-secure", "--root-sha256", digest,
+                        "--ca", ca_file, status=status)
+        assert error["code"] == code and text in error["message"] and f"127.0.0.1:{server.port}" in error["message"], (what, error)
+        assert not state.exists(), what
+        assert server.paths() == [], (what, server.paths())  # no request was ever sent
+        server.stop()
+    server = serve(s.base)
+    url = f"{server.url}/repo-secure"
+    state = s.state("refuse")
+
+    def refused(args, status, code, text, what):
+        result = invoke([*map(str, args), "--json", "--root", state], add_root=False, status=status)
+        error = json.loads(result.stderr)["error"]
+        assert error["code"] == code and text in error["message"], (what, error)
+        assert not state.exists(), what
+    base = ["repo", "add", "secure", url, "--root-sha256", digest]
+    refused(base, 2, "usage", "needs --ca FILE", "--ca missing")
+    refused(["repo", "add", "web", "http://127.0.0.1:1/r", "--root-sha256", digest, "--ca", CA], 2, "usage",
+            "--ca is only for an https://", "--ca with http://")
+    refused(["repo", "add", "main", s.base / "repo-secure", "--root-sha256", digest, "--ca", CA], 2, "usage",
+            "--ca is only for an https://", "--ca with a directory")
+    refused(["repo", "list", "--ca", CA], 2, "usage", "--ca is only valid for repo add", "--ca with repo list")
+    refused([*base, "--ca", CA, "--ca", CA], 2, "usage", "duplicate --ca", "--ca twice")
+    refused([*base, "--ca", CA, "--mirror", "http://127.0.0.1:1/m"], 2, "usage", "must be an https:// URL",
+            "an http:// mirror of an https:// repository")
+    # Unsafe CA file paths and modes: the rules of a trusted --key file.
+    unsafe = scratch / "unsafe"
+    unsafe.mkdir(mode=0o700)
+    (unsafe / "ca.pem").write_bytes(CA.read_bytes())
+    os.chmod(unsafe / "ca.pem", 0o666)
+    refused([*base, "--ca", unsafe / "ca.pem"], 1, "ca", "unsafe file owner or permissions", "a world-writable CA file")
+    os.chmod(unsafe / "ca.pem", 0o644)
+    open_dir = unsafe / "open"
+    open_dir.mkdir(mode=0o777)
+    os.chmod(open_dir, 0o777)
+    (open_dir / "ca.pem").write_bytes(CA.read_bytes())
+    refused([*base, "--ca", open_dir / "ca.pem"], 1, "ca", "unsafe", "a CA file in a world-writable directory")
+    (unsafe / "link.pem").symlink_to(unsafe / "ca.pem")
+    refused([*base, "--ca", unsafe / "link.pem"], 1, "ca", "cannot be used", "a symbolic link as the CA file")
+    (unsafe / "dirlink").symlink_to(unsafe)
+    refused([*base, "--ca", unsafe / "dirlink/ca.pem"], 1, "ca", "cannot be used", "a symbolic link in the CA file's path")
+    os.link(unsafe / "ca.pem", unsafe / "hard.pem")
+    refused([*base, "--ca", unsafe / "hard.pem"], 1, "ca", "single-link", "a hard-linked CA file")
+    refused([*base, "--ca", unsafe], 1, "ca", "cannot be used", "a directory as the CA file")
+    refused([*base, "--ca", unsafe / "missing.pem"], 1, "ca", "no such file", "a missing CA file")
+    big = unsafe / "big.pem"
+    big.write_bytes(b"#" * (4 * 1024 * 1024 + 1))
+    refused([*base, "--ca", big], 1, "ca", "4 MiB", "a CA file above 4 MiB")
+    # Files sloptls refuses: the whole file, naming the line (D-115).
+    lines = CA.read_text().splitlines()
+    for name, text, expect in [
+        ("garbage.pem", "\n".join(lines[:3] + ["!!!!"] + lines[3:]) + "\n", "line 4: invalid base64"),
+        ("key.pem", (CERTS / "ca.key").read_text(), "line 1: trust-anchor file contains a private key"),
+        ("empty.pem", "no certificate here\n", "contains no certificate"),
+        ("second-bad.pem", CA.read_text() + "-----BEGIN CERTIFICATE-----\nMAMCAQA=\n-----END CERTIFICATE-----\n",
+         f"line {len(lines) + 3}:"),
+    ]:
+        f = unsafe / name
+        f.write_text(text)
+        os.chmod(f, 0o644)
+        refused([*base, "--ca", f], 1, "ca", expect, name)
+    assert server.paths() == [], server.paths()
+    matrix.append("refusals at repo add: another CA, expired, not yet valid, wrong name, expired CA, TLS 1.2; "
+                  "--ca missing, twice, with http:// or a directory, mixed mirrors; 8 unsafe paths; 4 unparseable files with lines")
+
+
+# ------------------------------------------------------------------ transfers
+def transfers(digest):
+    """Mirrors (all https://), resume, redirects, parallel downloads."""
+    fresh_dir = s.base / "secure-mirrors"
+    if fresh_dir.exists():
+        shutil.rmtree(fresh_dir)
+    lib = s.archive("libgreet", "1.0.0", path="lib/greet", description="Greeting library")
+    hello = s.archive("hello", "1.0.0", dependency="libgreet", description="Says Hello")
+    pk = [(lib, "packages/libgreet.slpkg"), (hello, "packages/hello.slpkg")]
+    anchor = s.publish(fresh_dir, "mir", roots=[s.root()], packages=pk)["1"]
+    primary, mirror1, mirror2 = serve(fresh_dir), serve(fresh_dir), serve(fresh_dir)
+    st = s.state("https-mirrors")
+    added = s.value(st, "repo", "add", "mir", primary.url, "--root-sha256", anchor, "--ca", CA,
+                    "--mirror", mirror1.url, "--mirror", mirror2.url)
+    assert added["repository"]["mirrors"] == [mirror1.url + "/", mirror2.url + "/"], added
+    # A dead primary: the first mirror serves everything, over TLS.
+    primary.stop()
+    s.value(st, "install", "hello")
+    assert sorted(mirror1.paths()) == ["/packages/hello.slpkg", "/packages/libgreet.slpkg"], mirror1.paths()
+    s.value(st, "remove", "hello@1.0.0")
+    s.value(st, "autoremove")
+    shutil.rmtree(st / "cache")
+    # A cut on mirror 1 without close_notify: mirror 2 continues with Range.
+    mirror1.clear()
+    mirror2.clear()
+    mirror1.rule("/packages/hello", "truncate", 700)
+    s.value(st, "install", "hello")
+    ranged = [r[1].get("range") for r in mirror2.requests() if r[0] == "/packages/hello.slpkg"]
+    assert ranged == ["bytes=700-"], mirror2.requests()
+    s.value(st, "remove", "hello@1.0.0")
+    s.value(st, "autoremove")
+    shutil.rmtree(st / "cache")
+    # A wrong archive on every server: untrusted.
+    mirror1.clear()
+    mirror2.clear()
+    mirror1.rule("/packages/hello", "tamper")
+    mirror2.rule("/packages/hello", "tamper")
+    before = snapshot(st)
+    error = s.error(st, "install", "hello")
+    assert error["code"] == "untrusted" and "SHA-256 differs" in error["message"], error
+    assert snapshot(st) == before
+    matrix.append("https mirrors: dead primary, resume with Range after a cut without close_notify, tampered on every server")
+    # Redirects: https -> https to another name with a certificate for it.
+    second = serve(fresh_dir, "second")
+    target = serve(fresh_dir)
+    sr = s.state("https-redirect")
+    invoke(["repo", "add", "mir", target.url, "--root-sha256", anchor, "--ca", CA, "--json", "--root", sr],
+           executable=fault, environment=dns, add_root=False)
+    s.publish(fresh_dir, "mir", packages=pk, version=2)
+    target.clear()
+    target.rule("/repository.json", "redirect", f"https://second.test:{second.port}/repository.json", times=1)
+    out = json.loads(invoke(["update", "--json", "--root", sr], executable=fault, environment=dns, add_root=False).stdout)
+    assert out[0]["last_update"] == "ok" and second.paths() == ["/repository.json"], (out, second.paths())
+    # https -> http on the same server: refused as a downgrade; trusted state kept.
+    s.publish(fresh_dir, "mir", packages=pk, version=3)
+    target.clear()
+    target.rule("/repository.json", "http-redirect")
+    error = fault_error(invoke(["update", "--json", "--root", sr], executable=fault, environment=dns, add_root=False, status=1))
+    row = s.value(sr, "repo", "list")[0]
+    assert row["last_update"] == "transport:timestamp:net-tls-downgrade" and row["versions"]["timestamp"] == 2, (error, row)
+    assert "https:// to http://" in error["message"], error
+    # An http:// repository redirected to https:// has no CA file: refused.
+    plain = serve(fresh_dir, None)
+    sp = s.state("http-to-https")
+    s.value(sp, "repo", "add", "mir", plain.url, "--root-sha256", anchor)
+    plain.rule("/repository.json", "redirect", f"{target.url}/repository.json")
+    s.error(sp, "update")
+    assert s.value(sp, "repo", "list")[0]["last_update"] == "transport:timestamp:net-https"
+    target.clear()
+    matrix.append("redirects: https -> https to another name, https -> http refused (net-tls-downgrade), http -> https refused (net-https)")
+    # Parallel downloads: 10 archives, at most 5 at once.
+    d = s.base / "secure-wide"
+    if d.exists():
+        shutil.rmtree(d)
+    libs = [(s.archive(f"lib{i}", "1.0.0", path=f"lib/l{i}", description=f"Library {i}"), f"p/lib{i}.slpkg") for i in range(9)]
+    meta = s.archive("meta", "1.0.0", dependency=";".join(f"lib{i}" for i in range(9)), description="All")
+    roots = s.publish(d, "wide", roots=[s.root()], packages=[*libs, (meta, "p/meta.slpkg")])
+    wide = serve(d)
+    sw = s.state("https-parallel")
+    s.value(sw, "repo", "add", "wide", wide.url, "--root-sha256", roots["1"], "--ca", CA)
+    wide.clear()
+    wide.rule("/p/", "delay", 0.6)
+    s.value(sw, "install", "meta")
+    assert len(s.names(sw)) == 10 and 1 < wide.peak <= 5, wide.peak
+    matrix.append(f"parallel downloads over TLS: 10 archives, peak {wide.peak} of at most 5")
+
+
+# ------------------------------------------------------------------ certificate change, drops
+def certificate_change(digest):
+    """A server whose certificate is replaced by one from another CA between two
+    updates: refused, trusted state unchanged, no plain-HTTP retry; then the
+    server dropping the connection at each stage."""
+    server = serve(s.base)
+    url = f"{server.url}/repo-secure"
+    st = s.state("https-change")
+    s.value(st, "repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA)
+    s.publish(s.base / "repo-secure", "secure", packages=[], version=2)
+    state_before = repositories(st)
+    rows_before = s.value(st, "repo", "list")
+    server.tls = context("untrusted")
+    server.clear()
+    error = s.error(st, "update")
+    row = s.value(st, "repo", "list")[0]
+    assert row["last_update"] == "transport:root:net-tls-unknown-ca" and "unknown CA" in error["message"], (row, error)
+    assert row["versions"] == rows_before[0]["versions"] and repositories(st) == state_before, row
+    assert server.paths() == [] and server.refused >= 1, server.paths()
+    assert s.error(st, "install", "hello@1")["code"] == "unavailable"
+    server.tls = context("server")
+    assert [r["last_update"] for r in s.value(st, "update")] == ["ok"]
+    assert s.value(st, "repo", "list")[0]["versions"]["timestamp"] == 2
+    # Drops at each stage: during the handshake, after it, in the middle of the
+    # body (no close_notify: a truncation), and a reset.
+    cases = [
+        ("cut-handshake", None, ("transport:timestamp:net-tls-truncated", "transport:timestamp:net-tls-other")),
+        ("cut-after-handshake", None, ("transport:timestamp:net-tls-truncated",)),
+        ("truncate", 10, ("transport:timestamp:net-tls-truncated",)),
+        ("reset", 10, ("transport:timestamp:net-connection", "transport:timestamp:net-tls-other")),
+        ("close", None, ("transport:timestamp:net-tls-truncated",)),
+    ]
+    version = 2
+    for kind, arg, codes in cases:
+        version += 1
+        s.publish(s.base / "repo-secure", "secure", packages=[], version=version)
+        server.clear()
+        if kind == "cut-handshake":
+            server.cut_handshake = True
+        else:
+            server.rule("/repo-secure/repository.json", kind, arg)
+        error = s.error(st, "update")
+        server.cut_handshake = False
+        row = s.value(st, "repo", "list")[0]
+        assert row["last_update"] in codes and row["versions"]["timestamp"] == 2, (kind, row, error)
+        assert "{" not in error["message"].replace("{}", ""), error
+    server.clear()
+    assert [r["last_update"] for r in s.value(st, "update")] == ["ok"]
+    matrix.append("certificate replaced by another CA between updates (refused, state unchanged, then accepted again); "
+                  f"{len(cases)} connection drops")
+
+
+# ------------------------------------------------------------------ damaged CA
+def damaged_ca(digest):
+    """A stored CA file that is changed, missing, of another mode or replaced by
+    a symbolic link makes the repository damaged: it blocks its names, nothing is
+    fetched from it, check fails, and remove + add repairs it."""
+    server = serve(s.base)
+    url = f"{server.url}/repo-secure"
+    st = s.state("https-damaged")
+    s.value(st, "repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA)
+    s.value(st, "install", "hello@1")
+    [name] = ca_files(st)
+    stored = st / "repositories" / name
+    good = stored.read_bytes()
+    mode = stored.stat().st_mode & 0o7777
+
+    def damage(kind):
+        if stored.is_symlink() or stored.exists():
+            stored.unlink()
+        if kind == "changed":
+            stored.write_bytes(good.replace(b"A", b"B", 1))
+        elif kind == "other-ca":
+            stored.write_bytes(CA2.read_bytes())
+        elif kind == "mode":
+            stored.write_bytes(good)
+        elif kind == "symlink":
+            (st / "elsewhere.pem").write_bytes(good)
+            stored.symlink_to(st / "elsewhere.pem")
+        if stored.exists() and not stored.is_symlink():
+            os.chmod(stored, 0o666 if kind == "mode" else mode)
+
+    def restore():
+        if stored.is_symlink() or stored.exists():
+            stored.unlink()
+        stored.write_bytes(good)
+        os.chmod(stored, mode)
+    for kind in ["changed", "other-ca", "missing", "mode", "symlink"]:
+        damage(kind)
+        server.clear()
+        server.handshakes = 0
+        row = s.value(st, "repo", "list")[0]
+        assert row["status"] == "damaged" and row["reason"] == "state" and "stored CA certificates" in row["message"] \
+            and "--ca FILE" in row["message"], (kind, row)
+        assert s.error(st, "install", "hello@2")["code"] == "unavailable", kind
+        assert s.value(st, "search", "hello")["skipped"][0]["reason"] == "state", kind
+        error = s.error(st, "update")
+        assert "stored CA certificates" in error["message"], (kind, error)
+        assert s.error(st, "check")["code"] == "invalid", kind
+        assert server.handshakes == 0 and server.paths() == [], (kind, server.paths())
+        restore()
+        assert s.value(st, "repo", "list")[0]["status"] == "ok", kind
+    # The remedy: remove (which deletes the stored copy) and add again.
+    damage("changed")
+    s.value(st, "repo", "remove", "secure")
+    assert ca_files(st) == [], repositories(st)
+    s.value(st, "repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA)
+    assert s.value(st, "repo", "list")[0]["status"] == "ok" and len(ca_files(st)) == 1
+    # A CA file no list names (an interrupted add) is removed by check as a writer.
+    stray = st / "repositories" / ("c-" + "ab" * 16 + ".pem")
+    stray.write_bytes(good)
+    os.chmod(stray, mode)
+    assert "repositories/" + stray.name in s.value(st, "check")["removed"], repositories(st)
+    assert not stray.exists()
+    matrix.append("damaged stored CA (changed, another CA, missing, mode, symlink): damaged, blocks, no connection; remove + add repairs; check removes a stray CA file")
+
+
+# ------------------------------------------------------------------ two CAs
+def two_cas():
+    """An install that needs archives from two https:// repositories with
+    different CAs: each repository's downloads are verified with its own CA."""
+    a_dir, b_dir = s.base / "ca-a", s.base / "ca-b"
+    for d in (a_dir, b_dir):
+        if d.exists():
+            shutil.rmtree(d)
+    lib = s.archive("libgreet", "1.0.0", path="lib/greet", description="Greeting library")
+    hello = s.archive("hello", "1.0.0", dependency="libgreet", description="Says Hello")
+    ra = s.publish(a_dir, "a", roots=[s.root()], packages=[(hello, "p/hello.slpkg")])
+    rb = s.publish(b_dir, "b", roots=[s.root()], packages=[(lib, "p/libgreet.slpkg")])
+    sa, sb = serve(a_dir, "server"), serve(b_dir, "server2")
+    st = s.state("https-two-cas")
+    s.value(st, "repo", "add", "a", sa.url, "--root-sha256", ra["1"], "--ca", CA)
+    s.value(st, "repo", "add", "b", sb.url, "--root-sha256", rb["1"], "--ca", CA2)
+    # Each CA verifies only its own server.
+    wrong = s.state("https-two-cas-wrong")
+    assert "unknown CA" in s.error(wrong, "repo", "add", "b", sb.url, "--root-sha256", rb["1"], "--ca", CA)["message"]
+    sa.clear()
+    sb.clear()
+    s.value(st, "install", "hello")
+    assert s.names(st) == {("hello", "1.0.0"), ("libgreet", "1.0.0")}
+    assert sa.paths() == ["/p/hello.slpkg"] and sb.paths() == ["/p/libgreet.slpkg"], (sa.paths(), sb.paths())
+    rows = s.value(st, "update")
+    assert [r["last_update"] for r in rows] == ["ok", "ok"], rows
+    matrix.append("two https:// repositories with different CAs in one install and one update")
+
+
+# ------------------------------------------------------------------ fault matrices
+def faults(digest):
+    """Error and SIGKILL at every checkpoint of repo add and repo remove of an
+    https:// repository: the old or the new configuration, and after spam check
+    exactly one CA file per https:// repository in the list."""
+    server = serve(s.base)
+    url = f"{server.url}/repo-secure"
+    base = s.state("https-matrix-base")
+    s.value(base, "repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA)
+    baseline = s.base / "https-matrix-baseline"
+    if baseline.exists():
+        shutil.rmtree(baseline)
+    shutil.copytree(base, baseline, symlinks=True)
+    work = s.base / "https-matrix-work"
+
+    def reset(source):
+        if work.exists():
+            shutil.rmtree(work)
+        if source is not None:
+            shutil.copytree(source, work, symlinks=True)
+
+    def listed():
+        return [r["name"] for r in s.value(work, "repo", "list")]
+    cases = [
+        ("repo add", None, ["repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA], 7,
+         lambda: listed() == ["secure"] or s.value(work, "repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA)),
+        ("repo remove", baseline, ["repo", "remove", "secure"], 6,
+         lambda: listed() == [] or s.value(work, "repo", "remove", "secure")),
+    ]
+    lines = []
+    for label, source, args, expected, retry in cases:
+        reset(source)
+        calibration = s.spam(work, *args, executable=fault)
+        steps = [l for l in calibration.stderr.decode().splitlines() if l.startswith("fault-step:")]
+        assert len(steps) == expected, (label, steps)
+        assert any(l.endswith(" repo-ca-written" if label == "repo add" else " repo-ca-removed") for l in steps), steps
+        strays = 0
+        for number in range(1, len(steps) + 1):
+            for killed in [False, True]:
+                reset(source)
+                injected = dict(env, SPAM_TEST_STEP=str(number), SPAM_TEST_KILL="1" if killed else "0")
+                s.spam(work, *args, executable=fault, status=-9 if killed else 1, environment=injected)
+                if not work.exists():
+                    continue
+                names = listed()
+                assert names in ([], ["secure"]), (label, number, killed, names)
+                cas = ca_files(work)
+                # At most one CA file no list names, and only between writing it
+                # and the commit (add) or the commit and deleting it (remove).
+                assert len(cas) - len(names) in (0, 1), (label, number, killed, cas)
+                strays += len(cas) - len(names)
+                checked = s.value(work, "check")
+                assert checked["ok"] and len(ca_files(work)) == len(listed()), (label, number, killed, checked)
+                if names:
+                    assert s.value(work, "repo", "list")[0]["status"] == "ok", (label, number, killed)
+                retry()
+                assert s.value(work, "check")["ok"] and len(ca_files(work)) == len(listed())
+                assert not [p for p in (work / "repositories").iterdir() if p.name.startswith(".tmp-")]
+        lines.append(f"{label} (https://): {len(steps)} checkpoints, error and SIGKILL at each, {strays} stray CA files all removed by check")
+    matrix.extend(lines)
+
+
+# ------------------------------------------------------------------ scopes
+def user_scope(digest):
+    """The default user scope (HOME), and the system scope refused to a user."""
+    server = serve(s.base)
+    url = f"{server.url}/repo-secure"
+    flags = ["--user"] if ROOT else []
+
+    def run(*args, status=0):
+        r = invoke([*map(str, args), *flags, "--json"], status=status, add_root=False)
+        return json.loads(r.stdout) if status == 0 else json.loads(r.stderr)["error"]
+    run("repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA)
+    run("install", "hello@1")
+    ran = subprocess.run([home / ".local/bin/hello"], capture_output=True, timeout=10)
+    assert ran.returncode == 0 and b"Slopinux" in ran.stdout, ran
+    state = home / ".local/share/spam/repositories"
+    [stored] = [p for p in state.iterdir() if p.name.startswith("c-")]
+    assert stored.stat().st_mode & 0o077 == 0, oct(stored.stat().st_mode)  # private
+    assert run("check")["ok"]
+    if not ROOT:
+        error = json.loads(invoke(["--system", "repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA, "--json"],
+                                  add_root=False, status=1).stderr)["error"]
+        assert error["code"] == "permission", error
+    matrix.append("user scope over HTTPS" + (" (--user as root)" if ROOT else " as an ordinary user; system scope refused"))
+
+
+# ------------------------------------------------------------------ criterion 9, three transports
+def three_transports():
+    """Acceptance criterion 9 from a local directory, over http:// and over
+    https://: the stored result codes of every case are identical."""
+    plain = serve(s.base, None)
+    secure = serve(s.base)
+    records = {}
+    for label, server in [("local", None), ("http", plain), ("https", secure)]:
+        s.server = server
+        s.record = []
+        try:
+            R["criterion9"](s)
+        finally:
+            records[label] = s.record
+            s.record = None
+            s.server = None
+    assert records["local"] == records["http"], [(a, b) for a, b in zip(records["local"], records["http"]) if a != b][:3]
+    assert records["local"] == records["https"], [(a, b) for a, b in zip(records["local"], records["https"]) if a != b][:3]
+    stored = sorted({str(r.get("rows")) for r in records["https"] if r.get("rows")})
+    codes = sorted({row[2] for r in records["https"] for row in r.get("rows", [])})
+    assert len(records["https"]) > 50 and {"binding:targets", "rollback:snapshot", "signature:targets",
+                                            "signature:timestamp", "root-rotation"} <= set(codes), codes
+    (scratch / "criterion9-records.json").write_text(json.dumps(records, indent=1, default=list))
+    # The selection rules over HTTPS too.
+    s.server = secure
+    try:
+        R["selection"](s)
+    finally:
+        s.server = None
+    matrix.append(f"criterion 9: {len(records['https'])} commands with identical results and stored codes from a local "
+                  f"directory, over http:// and over https:// ({len(stored)} distinct listings; codes {', '.join(codes)}); "
+                  "selection over HTTPS")
+
+
+try:
+    outside = Path("/var/lib/spam")
+    before_system = snapshot(outside) if os.access(outside, os.R_OK | os.X_OK) or not outside.exists() else "unreadable"
+    directory, digest = basics()
+    dns_name(digest)
+    refusals(digest)
+    transfers(digest)
+    certificate_change(digest)
+    damaged_ca(digest)
+    two_cas()
+    faults(digest)
+    user_scope(digest)
+    three_transports()
+    no_plaintext()
+    after_system = snapshot(outside) if os.access(outside, os.R_OK | os.X_OK) or not outside.exists() else "unreadable"
+    assert after_system == before_system, "the suite changed /var/lib/spam"
+    matrix.append(f"no plain-HTTP connection reached any of the {len(servers)} TLS and plain servers' TLS ports")
+    report.write_text(f"test: spam-https-repo\nresult: PASS\nchecks: {checks}\n" + "\n".join(matrix) + "\n")
+    print(f"spam-https-repo: PASS ({checks} commands; {'; '.join(matrix)}); report: {report}")
+except Exception as error:
+    report.write_text(f"test: spam-https-repo\nresult: FAIL\nchecks: {checks}\nerror: {error!r}\n" + "\n".join(matrix) + "\n")
+    raise
+finally:
+    for srv in servers:
+        srv.stop()
