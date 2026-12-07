@@ -318,34 +318,52 @@ fn generated(c: &mut Checks) {
     let mut accepted = 0;
     let mut mismatches = 0;
     let total = 12_000;
+    // Each case starts from a valid specification; every field is replaced by a
+    // generated (often invalid) value with probability 1/12, so both outcomes and
+    // every single rule are exercised.
+    const VALID_HOSTS: [&str; 3] = ["/srv/in0", "/srv/in1", "/srv/in2"];
+    const VALID_INSIDE: [&str; 3] = ["/in0", "/in1", "/deps/in2"];
     for case in 0..total {
         let n_inputs = r.below(4);
-        let paths: Vec<String> = (0..2 * n_inputs + 3).map(|_| gen_path(&mut r)).collect();
+        let mut paths: Vec<String> = Vec::new();
+        for i in 0..n_inputs {
+            let swap = r.below(12) == 0;
+            paths.push(if swap { gen_path(&mut r) } else { String::from(VALID_HOSTS[i % 3]) });
+            let swap = r.below(12) == 0;
+            paths.push(if swap { gen_path(&mut r) } else { String::from(VALID_INSIDE[i % 3]) });
+        }
+        let swap = r.below(12) == 0;
+        paths.push(if swap { gen_path(&mut r) } else { String::from("/home/u/build") });
+        let swap = r.below(12) == 0;
+        paths.push(if swap { gen_path(&mut r) } else { String::from("/build") });
         let mut inputs = Vec::new();
         for i in 0..n_inputs {
             inputs.push(Bind { host: &paths[2 * i], inside: &paths[2 * i + 1] });
         }
         let build = Bind { host: &paths[2 * n_inputs], inside: &paths[2 * n_inputs + 1] };
-        // Programs inside a target are frequent, so acceptance is well exercised.
-        let program_owned = match r.below(3) {
-            0 => paths[2 * n_inputs + 2].clone(),
-            1 => format!("{}/prog", build.inside),
+        let program_owned = match r.below(12) {
+            0 => gen_path(&mut r),
+            1..=5 => format!("{}/prog", build.inside),
             _ => match inputs.first() {
                 Some(b) => format!("{}/sh", b.inside),
                 None => String::from("/build/sh"),
             },
         };
-        let env: Vec<&str> = (0..r.below(4)).map(|_| r.pick(&ENV)).collect();
-        let args: Vec<&str> = (0..r.below(3)).map(|_| r.pick(&ARGS)).collect();
-        let limit = |r: &mut Rng| match r.below(6) {
+        let env: Vec<&str> = (0..r.below(4))
+            .map(|i| if r.below(12) == 0 { r.pick(&ENV) } else { ["A=1", "PATH=/bin", "B=2", "_x=y"][i] })
+            .collect();
+        let args: Vec<&str> = (0..r.below(3))
+            .map(|_| if r.below(12) == 0 { r.pick(&ARGS) } else { "-c" })
+            .collect();
+        let limit = |r: &mut Rng| match r.below(24) {
             0 => Some(0),
             1 => Some(u64::MAX),
             2 => Some(3),
-            3 => Some(1 << 20),
+            3..=8 => Some(1 << 20),
             _ => None,
         };
         let limits = Limits {
-            seconds: [0u32, 1, 60, 604_800, 604_801][r.below(5)],
+            seconds: if r.below(12) == 0 { [0u32, 1, 60, 604_800, 604_801][r.below(5)] } else { 60 },
             cpu_seconds: limit(&mut r),
             file_size: limit(&mut r),
             processes: limit(&mut r),
@@ -358,7 +376,7 @@ fn generated(c: &mut Checks) {
             env: &env,
             inputs: &inputs,
             build,
-            output: if r.below(10) == 0 { -1 } else { 1 },
+            output: if r.below(24) == 0 { -1 } else { 1 },
             limits,
         };
         let got = sandbox_spec::check(&s).is_ok();
@@ -375,7 +393,7 @@ fn generated(c: &mut Checks) {
     let _ = outln!("spam-sandbox-test: {} generated specifications, {} accepted, {} mismatches",
         total, accepted, mismatches);
     c.check(mismatches == 0, "12,000 generated specifications agree with the oracle");
-    c.check(accepted >= 100 && accepted < total, "the generator reaches both outcomes");
+    c.check(accepted >= total / 5 && accepted <= total * 4 / 5, "the generator reaches both outcomes often (20-80 % accepted)");
     // Generated paths: check_path agrees with the component oracle.
     let mut path_mismatch = 0;
     for _ in 0..12_000 {
