@@ -99,7 +99,7 @@ fn url_cases(c: &mut Checks) {
     ];
     for (text, error) in bad {
         let got = Url::parse(text).err();
-        c.check(got == Some(*error), &format!("url: {:?} rejected as {:?}: got {:?}", &text[..text.len().min(60)], error, got));
+        c.check(got == Some(*error), &format!("url: {:?} rejected as {:?}: got {:?}", text.get(..60).unwrap_or(text), error, got));
     }
     c.check(U::HttpsUnsupported.text() == "HTTPS is not supported yet", "url: HTTPS error text");
     // 253 characters is the longest name.
