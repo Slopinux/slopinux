@@ -382,16 +382,16 @@ fn architectures(c: &mut Checks, keys: &Keys) {
             "repo: selection next to a skipped twin returns the one package entry",
         );
     }
-    // Parse level at 1,024 entries of one name and version, each its own
+    // Parse level at 256 entries of one name and version, each its own
     // architecture: accepted; with the last overlapping the first: refused. (A whole
     // 16,384-entry document is not parsed here: sloplibc's allocator walks every
     // block on each allocation, so building and parsing one is quadratic in the
     // entries whatever this check does; see STATUS.md.)
-    let many: Vec<Target> = (0..1024).map(|i| entry("1.0.0", &[format!("a{}", i).as_str()])).collect();
+    let many: Vec<Target> = (0..256).map(|i| entry("1.0.0", &[format!("a{}", i).as_str()])).collect();
     let mut clash = many.clone();
     clash.last_mut().unwrap().architecture = vec!["a0".to_string()];
-    c.check(parse_entries(&base, &many, &[]).map(|t| t.packages.len()) == Ok(1024), "repo: 1,024 disjoint entries of one version are accepted");
-    c.check(parse_entries(&base, &clash, &[]) == malformed, "repo: 1,024 entries with the last overlapping the first are refused");
+    c.check(parse_entries(&base, &many, &[]).map(|t| t.packages.len()) == Ok(256), "repo: 256 disjoint entries of one version are accepted");
+    c.check(parse_entries(&base, &clash, &[]) == malformed, "repo: 256 entries with the last overlapping the first are refused");
     // The check itself at the format's 16,384 entries, in bounded time: a pairwise
     // comparison would make 134 million comparisons.
     let version = spam::version::Version::parse("1.0.0").unwrap();

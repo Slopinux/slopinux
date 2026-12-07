@@ -916,7 +916,7 @@ never end up in a runtime image, and the ELF audit enforces that.
   `any` against a concrete architecture, `any` twice, the first and third of three
   entries overlapping, `any` with others inside one entry, an architecture twice in
   one entry, build-metadata twins, disjoint variants that stay accepted, a skipped
-  recipe twin, the writer and `repo_sign::sign` refusing, 1,024-entry documents and
+  recipe twin, the writer and `repo_sign::sign` refusing, 256-entry documents and
   the check itself over 16,384 entries within 1,000 ms (18 ms under Rosetta; a
   correct but pairwise check took 9,055 ms). A whole 16,384-entry document is not
   parsed in the unit suite: sloplibc's allocator walks every heap block on each
