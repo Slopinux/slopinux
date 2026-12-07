@@ -191,6 +191,123 @@ static void rsa_input_checks(enum rsa_padding padding, int hash, size_t k,
                padding == RSA_PSS ? RSA_PSS_PADDING : RSA_MISMATCH);
 }
 
+/* Load case i into the buffers; returns the modulus length k. */
+static size_t load_case(size_t i, size_t *message_length)
+{
+    size_t k = hex("RSA case", rsa_moduli[rsa_cases[i].key], rsa_modulus, sizeof rsa_modulus);
+
+    *message_length = hex("RSA case", rsa_cases[i].message, rsa_message, sizeof rsa_message);
+    hex("RSA case", rsa_cases[i].signature, rsa_signature, sizeof rsa_signature);
+    return k;
+}
+
+static size_t modulus_bits(const unsigned char *modulus, size_t k)
+{
+    size_t bits = 8U * (k - 1U);
+    unsigned int top;
+
+    for (top = modulus[0]; top != 0; top >>= 1)
+        bits++;
+    return bits;
+}
+
+/* The first case with a modulus of `bits` bits, this padding and description; fails
+ * the test and returns COUNT(rsa_cases) if there is none. */
+static size_t find_case(size_t bits, enum rsa_padding padding, const char *what)
+{
+    unsigned char modulus[600];
+    size_t i, k;
+
+    for (i = 0; i < COUNT(rsa_cases); i++) {
+        if (rsa_cases[i].padding != padding || strcmp(rsa_cases[i].what, what) != 0)
+            continue;
+        k = hex("RSA case", rsa_moduli[rsa_cases[i].key], modulus, sizeof modulus);
+        if (modulus_bits(modulus, k) == bits)
+            return i;
+    }
+    fail("RSA: no generated case", what);
+    return COUNT(rsa_cases);
+}
+
+/* One case through rsa_verify (and the public function) and through the test-only
+ * entry, each with the result it must give. */
+static void owner_case(const char *answer, size_t bits, enum rsa_padding padding,
+                       const char *what, enum rsa_result production,
+                       enum rsa_result test_entry)
+{
+    size_t i = find_case(bits, padding, what), k, message_length;
+    char name[128];
+    enum rsa_result result;
+
+    if (i == COUNT(rsa_cases))
+        return;
+    snprintf(name, sizeof name, "RSA, D-110 %s: %zu bits, %s", answer, bits, what);
+    k = load_case(i, &message_length);
+    rsa_expect(name, padding, rsa_modulus, k, E65537, 3, rsa_cases[i].hash, rsa_message,
+               message_length, rsa_signature, k, production);
+    result = rsa_verify_test_entry(padding, rsa_modulus, k, E65537, 3, rsa_cases[i].hash,
+                                   rsa_message, message_length, rsa_signature, k);
+    if (result != test_entry)
+        fail(name, "test-only entry result");
+}
+
+/*
+ * The owners' answers recorded in D-110 (2026-12-07), each pinned on both sides of the
+ * line. Answer 3 (ECDSA hash/curve pairs) and answer 6 (compressed points) are in
+ * slopcrypto-test-pubkey-ecdsa.c.
+ */
+static void test_rsa_owner_answers(void)
+{
+    static const unsigned char exponents[][4] = {{3}, {1, 0, 3}, {1, 0, 0, 1}, {0, 1, 0, 1}};
+    static const size_t exponent_lengths[] = {1, 3, 4, 4};
+    size_t i, k, message_length;
+
+    /* Answer 1: 2048 to 4096 bits. The test-only entry also takes 1024 to 2047 bits
+     * (RFC 8448's key), never more than 4096. */
+    owner_case("answer 1", 2048, RSA_PKCS1_V15, "OpenSSL PKCS#1 v1.5", RSA_VALID, RSA_VALID);
+    owner_case("answer 1", 4096, RSA_PKCS1_V15, "OpenSSL PKCS#1 v1.5", RSA_VALID, RSA_VALID);
+    owner_case("answer 1", 2047, RSA_PKCS1_V15, "2047-bit modulus", RSA_BAD_MODULUS_SIZE,
+               RSA_VALID);
+    owner_case("answer 1", 1024, RSA_PKCS1_V15, "1024-bit modulus", RSA_BAD_MODULUS_SIZE,
+               RSA_VALID);
+    owner_case("answer 1", 4097, RSA_PKCS1_V15, "4097-bit modulus", RSA_BAD_MODULUS_SIZE,
+               RSA_BAD_MODULUS_SIZE);
+
+    /* Answer 2: the public exponent 65537 only. */
+    i = find_case(2048, RSA_PKCS1_V15, "OpenSSL PKCS#1 v1.5");
+    if (i < COUNT(rsa_cases)) {
+        k = load_case(i, &message_length);
+        rsa_expect("RSA, D-110 answer 2: e = 65537", RSA_PKCS1_V15, rsa_modulus, k, E65537,
+                   3, rsa_cases[i].hash, rsa_message, message_length, rsa_signature, k,
+                   RSA_VALID);
+        for (i = 0; i < COUNT(exponents); i++)
+            rsa_expect("RSA, D-110 answer 2: another exponent", RSA_PKCS1_V15, rsa_modulus,
+                       k, exponents[i], exponent_lengths[i], SLOP_HASH_SHA256, rsa_message,
+                       message_length, rsa_signature, k, RSA_BAD_EXPONENT);
+    }
+
+    /* Answer 4: DigestInfo with the NULL parameters only (DER, so no long-form length
+     * either). */
+    owner_case("answer 4", 2048, RSA_PKCS1_V15, "model encoding", RSA_VALID, RSA_VALID);
+    owner_case("answer 4", 2048, RSA_PKCS1_V15, "DigestInfo without the NULL parameters",
+               RSA_MISMATCH, RSA_MISMATCH);
+    owner_case("answer 4", 2048, RSA_PKCS1_V15,
+               "BER long-form length of the DigestInfo SEQUENCE", RSA_MISMATCH,
+               RSA_MISMATCH);
+
+    /* Answer 5: PSS only with salt length = hash length and MGF1 of the message hash. */
+    owner_case("answer 5", 2048, RSA_PSS, "OpenSSL PSS", RSA_VALID, RSA_VALID);
+    owner_case("answer 5", 2048, RSA_PSS, "salt length 0", RSA_PSS_PADDING, RSA_PSS_PADDING);
+    owner_case("answer 5", 2048, RSA_PSS, "salt length 20", RSA_PSS_PADDING,
+               RSA_PSS_PADDING);
+    owner_case("answer 5", 2048, RSA_PSS, "salt length 33", RSA_PSS_PADDING,
+               RSA_PSS_PADDING);
+    owner_case("answer 5", 2048, RSA_PSS, "maximum salt length", RSA_PSS_PADDING,
+               RSA_PSS_PADDING);
+    owner_case("answer 5", 2048, RSA_PSS, "MGF1 with SHA-512", RSA_PSS_PADDING,
+               RSA_PSS_PADDING);
+}
+
 void test_rsa(void)
 {
     char name[96];
@@ -219,4 +336,5 @@ void test_rsa(void)
     }
     if (!flipped[0] || !flipped[1])
         fail("RSA", "no 2048-bit case for the bit flips");
+    test_rsa_owner_answers();
 }
