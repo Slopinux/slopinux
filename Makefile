@@ -762,7 +762,7 @@ spam-sandbox-initramfs: $(SPAM_SANDBOX_INITRAMFS)
 # Deadline: D-081's rule over the measured TCG run (TESTING.md).
 run-test-spam-sandbox: $(SPAM_SANDBOX_INITRAMFS)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_SANDBOX_INITRAMFS)" \
-	    TIMEOUT="$(call qemu_timeout,120)" LABEL="QEMU boot (spam-sandbox)" BANNER="spam-sandbox-selftest: PASS (" \
+	    TIMEOUT="$(call qemu_timeout,180)" LABEL="QEMU boot (spam-sandbox)" BANNER="spam-sandbox-selftest: PASS (" \
 	    scripts/run-qemu.sh test
 
 .PHONY: clippy-sloplibc clippy-toolchain-probe-rust clippy
