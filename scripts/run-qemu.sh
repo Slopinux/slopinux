@@ -35,7 +35,7 @@ BANNER_PREFIX=${BANNER_PREFIX:-}
 BANNER_WHOLE=${BANNER_WHOLE:-0}
 FAIL_PATTERN=${FAIL_PATTERN:-}
 EXPECT=${EXPECT:-poweroff}
-# QEMU_NET: network options for test mode, split into words, e.g.
+# QEMU_NET: network options for both modes, split into words, e.g.
 # "-nic user,model=virtio-net-pci" (Stage 9 #7); empty keeps QEMU's default.
 # APPEND_EXTRA: words added to the kernel command line in test mode.
 QEMU_NET=${QEMU_NET:-}
@@ -88,6 +88,7 @@ if [ "$mode" = run ]; then
         -nographic \
         -no-reboot \
         -m 256 \
+        $QEMU_NET \
         -append "console=ttyS0 panic=1" 2>&1; echo $? >&3; } | tee "$log"
     exec 3>&-
     status=$(cat "$statusfile" 2>/dev/null || echo 1)
