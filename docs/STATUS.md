@@ -985,6 +985,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
+| Claude Opus 5.5 | 2026-12-07 | Stage 8 #14 part 3: slopcc 14c review fix round (PR #122, branch `stage8-14c-slopcc-sema`) |
 
 ## Components
 
