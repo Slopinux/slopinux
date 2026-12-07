@@ -1448,7 +1448,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 | 2026-12-07 | Stage 8 #13 part 6 (D-120): `https://` repositories in the `spam` commands (`repo add … --ca FILE`), branch `stage8-13f-https-repos` on PR #129 with PR #127 merged in |
 
 ## Components
 
