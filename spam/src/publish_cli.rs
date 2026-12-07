@@ -22,7 +22,7 @@ use crate::{
     date,
     fs::{self, Error, Result},
     json::{self, Json},
-    keyfile::{self, Seed},
+    keyfile::{self, Seed, Seeds},
     package,
     publish::{self, Status},
     publish_repo::{self, NewRoles, Report},
@@ -475,14 +475,16 @@ fn incomplete(r: &Report) -> Error {
 
 /// Reads every `--signing-key` (keyfile::read_private: safety checks first,
 /// never inside `forbidden`); the same key twice is refused.
-fn seeds(paths: &[String], forbidden: (u64, u64)) -> Result<Vec<Seed>> {
-    let mut out: Vec<Seed> = Vec::new();
+fn seeds(paths: &[String], forbidden: (u64, u64)) -> Result<Seeds> {
+    // Capacity for the most a command line may give, fixed before any seed is
+    // read, so the container never reallocates (keyfile::Seeds).
+    let mut out = Seeds::with_capacity(MAX_SIGNING_KEYS);
     for path in paths {
         let seed = keyfile::read_private(path, Some(forbidden))?;
-        if out.iter().any(|s| s.public() == seed.public()) {
+        if out.contains_key(&seed.public()) {
             return Err(Error::Repo("usage", format!("{} is the same key as another --signing-key", path)));
         }
-        out.push(seed);
+        out.push(seed)?;
     }
     Ok(out)
 }
@@ -529,7 +531,7 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
             }
             let repo = publish_repo::open(dir, true)?;
             let seeds = seeds(&o.signing, repo.id)?;
-            let refs: Vec<&Seed> = seeds.iter().collect();
+            let refs: Vec<&Seed> = seeds.refs();
             let name = o.name.as_deref().unwrap_or("");
             publish_repo::create(&repo, name, &NewRoles { keys }, &o.expires, &refs, now, hook)?
         }
@@ -544,7 +546,7 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
             }
             let repo = publish_repo::open(dir, false)?;
             let seeds = seeds(&o.signing, repo.id)?;
-            let refs: Vec<&Seed> = seeds.iter().collect();
+            let refs: Vec<&Seed> = seeds.refs();
             let mut archives = Vec::new();
             for path in o.operands.iter().skip(1) {
                 let bytes = fs::read_external(path, package::MAX_PACKAGE, false).map_err(|e| match e {
@@ -576,7 +578,7 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
             let anchor = o.anchor.ok_or(Error::Invalid("--root-sha256"))?;
             let repo = publish_repo::open(dir, false)?;
             let seeds = seeds(&o.signing, repo.id)?;
-            let refs: Vec<&Seed> = seeds.iter().collect();
+            let refs: Vec<&Seed> = seeds.refs();
             publish_repo::sign(&repo, &anchor, &o.expires, &refs, now, hook)?
         }
         Command::Rotate => {
@@ -589,7 +591,7 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
             let role = o.role.ok_or(Error::Invalid("--role"))?;
             let repo = publish_repo::open(dir, false)?;
             let seeds = seeds(&o.signing, repo.id)?;
-            let refs: Vec<&Seed> = seeds.iter().collect();
+            let refs: Vec<&Seed> = seeds.refs();
             publish_repo::rotate(&repo, &anchor, role, &old, &new, &o.expires, &refs, now, hook)?
         }
     };
