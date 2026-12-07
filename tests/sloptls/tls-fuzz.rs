@@ -491,7 +491,10 @@ fn mutate_records(rng: &mut Rng, st: &mut Stream) -> Class {
         3 | 4 => {
             // change_cipher_spec at a record boundary; allowed before the record that
             // completes the server's Finished, outside a split message (5, 5.1).
-            let k = rng.below(st.frames.len() + 1);
+            // Half of the time at a boundary where it is allowed (rare when the
+            // flight is fragmented), else anywhere.
+            let ok: Vec<usize> = (0..=st.frames.len()).filter(|&k| st.fin.is_some_and(|f| k <= f) && st.aligned[k]).collect();
+            let k = if !ok.is_empty() && rng.below(2) == 0 { ok[rng.below(ok.len())] } else { rng.below(st.frames.len() + 1) };
             let allowed = st.fin.is_some_and(|f| k <= f) && st.aligned[k];
             st.frames.insert(k, Frame { bytes: plain(content::CHANGE_CIPHER_SPEC, &[1]), plain: true, data: Vec::new() });
             st.aligned.insert(k, true);
