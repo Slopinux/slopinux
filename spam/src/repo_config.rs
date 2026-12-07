@@ -152,10 +152,14 @@ pub fn directory(url: &str) -> Result<String, Refused> {
 /// An `http://` repository URL (D-118): the HTTP client's URL rules (D-092: a
 /// DNS name, dotted IPv4 or bracketed IPv6 address, an optional port, no user
 /// information), and a path that is a directory of the repository: no query or
-/// fragment (they could not be combined with the file paths below it), no `.`,
-/// `..` or empty segments. Stored as the client writes it (scheme and host in
-/// lower case, port 80 omitted) without a trailing slash, except the root path
-/// `http://host/`.
+/// fragment (they could not be combined with file paths below it), no `.`, `..`
+/// or empty segments. One stored form per location (review of PR #129): scheme
+/// and host in lower case, port 80 left out, no trailing slash except the root
+/// path (`http://host/`), `%`-escapes in upper case, and a %-escape of a letter,
+/// digit or `-._~` refused (RFC 3986 §2.3 makes it the same as the plain
+/// character, so `%2e%2e` would be a hidden `..`); an IPv6 address written in its
+/// RFC 5952 form, an IPv4-mapped one (`::ffff:a.b.c.d`) refused, since its IPv4
+/// spelling names the same address.
 fn http(url: &str) -> Result<String, Refused> {
     use crate::url::{Url, UrlError};
     if url.len() > MAX_URL {
@@ -175,19 +179,30 @@ fn http(url: &str) -> Result<String, Refused> {
             other => other.text(),
         })
     })?;
-    let path = parsed.target();
-    let inner = path.strip_prefix('/').unwrap_or(&path);
-    let inner = inner.strip_suffix('/').unwrap_or(inner);
-    if !inner.is_empty() && inner.split('/').any(|c| c.is_empty()) {
-        return Err(Refused::Invalid("a repository URL path must not contain empty segments (//)"));
-    }
-    // The raw text is checked too: the client removes dot segments when parsing.
+    // The raw text is checked: the client removes dot segments when parsing.
     let raw = url.get(7..).unwrap_or("");
     let raw_path = raw.find('/').map_or("", |at| &raw[at..]);
     if raw_path.split('/').any(|c| c == "." || c == "..") {
         return Err(Refused::Invalid("a repository URL path must not contain . or .. segments"));
     }
-    let mut text = parsed.to_text();
+    let path = escapes(&parsed.target())?;
+    let inner = path.strip_prefix('/').unwrap_or(&path);
+    let inner = inner.strip_suffix('/').unwrap_or(inner);
+    if !inner.is_empty() && inner.split('/').any(|c| c.is_empty()) {
+        return Err(Refused::Invalid("a repository URL path must not contain empty segments (//)"));
+    }
+    let host = match parsed.authority().strip_prefix('[') {
+        Some(rest) => {
+            let address = rest.split(']').next().unwrap_or("");
+            format!("[{}]", ipv6(address)?)
+        }
+        None => parsed.host().to_string(),
+    };
+    let mut text = format!("http://{}", host);
+    if parsed.port() != 80 {
+        text.push_str(&format!(":{}", parsed.port()));
+    }
+    text.push_str(&path);
     if text.ends_with('/') && path != "/" {
         text.pop();
     }
@@ -195,6 +210,100 @@ fn http(url: &str) -> Result<String, Refused> {
         return Err(Refused::Invalid("a repository URL must be at most 4,095 bytes"));
     }
     Ok(text)
+}
+
+/// The path with each `%HH` in upper case; a %-escape of an unreserved
+/// character (RFC 3986 §2.3: letters, digits, `-._~`) is refused.
+fn escapes(path: &str) -> Result<String, Refused> {
+    let mut out = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let hex = rest.get(at + 1..at + 3).ok_or(Refused::Invalid("a repository URL has a bad %-escape"))?;
+        let byte = u8::from_str_radix(hex, 16).map_err(|_| Refused::Invalid("a repository URL has a bad %-escape"))?;
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            return Err(Refused::Invalid(
+                "a repository URL must not %-encode letters, digits or -._~ (write them plainly)",
+            ));
+        }
+        out.push('%');
+        out.push_str(&hex.to_ascii_uppercase());
+        rest = &rest[at + 3..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// An IPv6 address in its RFC 5952 text form (lower case, no leading zeros, the
+/// longest run of two or more zero groups as `::`, the first if tied); an
+/// IPv4-mapped address is refused.
+fn ipv6(text: &str) -> Result<String, Refused> {
+    const BAD: Refused = Refused::Invalid("a repository URL has an invalid IPv6 address");
+    let mut groups: Vec<u16> = Vec::new();
+    let (head, tail) = match text.split_once("::") {
+        Some((h, t)) => (h, Some(t)),
+        None => (text, None),
+    };
+    let parse = |part: &str, out: &mut Vec<u16>| -> Result<(), Refused> {
+        if part.is_empty() {
+            return Ok(());
+        }
+        let pieces: Vec<&str> = part.split(':').collect();
+        for (i, piece) in pieces.iter().enumerate() {
+            if piece.contains('.') && i + 1 == pieces.len() {
+                let octets: Vec<u8> = piece.split('.').map(|o| o.parse::<u8>()).collect::<Result<_, _>>().map_err(|_| BAD)?;
+                if octets.len() != 4 || piece.split('.').any(|o| o.len() > 1 && o.starts_with('0')) {
+                    return Err(BAD);
+                }
+                out.push(u16::from(octets[0]) << 8 | u16::from(octets[1]));
+                out.push(u16::from(octets[2]) << 8 | u16::from(octets[3]));
+            } else {
+                if piece.is_empty() || piece.len() > 4 {
+                    return Err(BAD);
+                }
+                out.push(u16::from_str_radix(piece, 16).map_err(|_| BAD)?);
+            }
+        }
+        Ok(())
+    };
+    parse(head, &mut groups)?;
+    match tail {
+        Some(t) => {
+            let mut back = Vec::new();
+            parse(t, &mut back)?;
+            if groups.len() + back.len() > 7 {
+                return Err(BAD);
+            }
+            groups.resize(8 - back.len(), 0);
+            groups.extend(back);
+        }
+        None if groups.len() != 8 => return Err(BAD),
+        None => {}
+    }
+    if groups[..5].iter().all(|&g| g == 0) && groups[5] == 0xffff {
+        return Err(Refused::Invalid(
+            "a repository URL must not use an IPv4-mapped IPv6 address: write the IPv4 address",
+        ));
+    }
+    // The longest run of zero groups (at least two), the first if tied.
+    let (mut best, mut best_len, mut i) = (8, 0, 0);
+    while i < 8 {
+        let start = i;
+        while i < 8 && groups[i] == 0 {
+            i += 1;
+        }
+        if i - start > best_len && i - start >= 2 {
+            best = start;
+            best_len = i - start;
+        }
+        i += 1;
+    }
+    let hex = |gs: &[u16]| gs.iter().map(|g| format!("{:x}", g)).collect::<Vec<_>>().join(":");
+    Ok(if best_len == 0 {
+        hex(&groups)
+    } else {
+        format!("{}::{}", hex(&groups[..best]), hex(&groups[best + best_len..]))
+    })
 }
 
 /// A mirror of an HTTP repository (D-118): an `http://` URL under the same
@@ -464,7 +573,7 @@ pub fn describe(e: Error) -> String {
         Error::Package(p) => format!("the archive is invalid: {}", p.text()),
         Error::PackageTransport(f) => format!("reading the archive failed: {}", fetch_text(f)),
         Error::Location => {
-            "the archive location is an https:// URL; HTTPS arrives with Stage 8 work item 13".to_string()
+            "the targets metadata names an archive by a full URL; archives come only from the repository's own servers".to_string()
         }
     }
 }
