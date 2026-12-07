@@ -3729,8 +3729,8 @@ one and mark the old one `Superseded by D-NNN`.
 purpose and is not renumbered.*
 
 - **Date:** 2026-12-06 · **Status:** the owner decisions below (1–7, and the answers
-  8–17 to the follow-up questions) are **owner-approved** (answered by the owner on
-  2026-12-06; 8–17 relayed by the project member who forwards the owner's decisions).
+  8–19 to the follow-up questions) are **owner-approved** (answered by the owner on
+  2026-12-06; 8–19 relayed by the project member who forwards the owner's decisions).
   The engineering design is the agents' (within those decisions). ROADMAP.md Stage 8
   criterion 12 and sub-items 14a–14n follow the answers; the wording the agents added
   to make them testable is **proposed and awaits the owner's confirmation** (listed
@@ -3776,6 +3776,12 @@ purpose and is not renumbered.*
   16. No default include directories; recipes pass the paths explicitly.
   17. "slopcc builds sloplibc" means the C library `libsloplibc.a`; the Rust interface
       crate `sloplibc/rust/` stays with rustc.
+- **Owner answers to the two questions of the 14b review (2026-12-06, relayed the same
+  way as 8–17; implemented and detailed in D-111 and docs/SLOPCC.md §1):**
+  18. Empty parameter lists (`int f();`) and old-style (K&R) function definitions are
+      accepted fully, as C17 defines them; their constraint violations are errors.
+  19. A `#pragma` (or `_Pragma`) the Slopinux sources do not use is an error, not
+      ignored; accepted are only `GCC diagnostic push`, `pop` and `ignored "STRING"`.
 - **Engineering design (agent, 2026-12-06; docs/SLOPCC.md §3):**
   - Component `slopcc/`; commands `slopcc` (compiler and driver with `-E`, `-S`, `-c`,
     linking), `slopas`, `slopld` and the archiver (answer 13); `slopcc -c` and linking

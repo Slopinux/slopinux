@@ -57,8 +57,8 @@ The answers to the follow-up questions of the 14a pull request (same day):
 17. **"slopcc builds sloplibc"** means the C library `libsloplibc.a`; sloplibc's Rust
     interface crate (`sloplibc/rust/`) stays with rustc.
 
-The answers to the two questions of the 14b review (same day, relayed to the parser's
-agent by the managing agent; D-095 itself was not edited by that agent):
+The answers to the two questions of the 14b review (same day, relayed the same way;
+D-095 items 18–19):
 
 18. **Empty parameter lists and old-style (K&R) definitions are accepted fully**, as
     C17 defines them: `int f();` declares a function without a prototype (distinct from
