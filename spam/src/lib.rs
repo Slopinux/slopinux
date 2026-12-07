@@ -36,3 +36,9 @@ pub mod profile;
 
 mod install;
 mod plan;
+
+pub mod url;
+pub mod http_response;
+pub mod net;
+pub mod http;
+pub mod download;
