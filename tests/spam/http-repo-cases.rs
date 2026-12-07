@@ -33,6 +33,41 @@ pub(super) fn run(c: &mut Checks) {
     renderer(c);
     unreachable(c);
     signature_first(c);
+    server_rules(c);
+}
+
+/// D-118, owners' answers of 2026-12-07: which update failures pass to the next
+/// server, the overall limit per file, and the test-only concurrency bound.
+fn server_rules(c: &mut Checks) {
+    use spam::repo_cli::next_server;
+    use spam::repo_metadata::{Error as E, Role};
+    for (e, next, what) in [
+        (E::Rollback(Role::Timestamp), true, "an older release"),
+        (E::Expired(Role::Timestamp), true, "an expired file"),
+        (E::Signature(Role::Timestamp), true, "a bad signature"),
+        (E::Malformed(Role::Timestamp), true, "a malformed file"),
+        (E::Version(Role::Snapshot), true, "the wrong version"),
+        (E::Repository(Role::Targets), true, "another repository's file"),
+        (E::RootRotation, true, "a root that does not chain"),
+        (E::Transport(Role::Timestamp, FetchError::Io(5)), false, "a transport failure (every server tried)"),
+        (E::Missing(Role::Timestamp), false, "a missing file (every server tried)"),
+        (E::Binding(Role::Snapshot), false, "a wrong length or SHA-256 (every server tried)"),
+        (E::Clock, false, "the local clock"),
+        (E::State, false, "the local state"),
+        (E::Location, false, "an archive by a full URL (the same signed files everywhere)"),
+        (E::TooManyRoots, false, "too many root versions"),
+        (E::RepositoryName, false, "the anchor's repository name"),
+    ] {
+        c.check(next_server(e) == next, &format!("next server: {} {}", what, if next { "moves on" } else { "ends the update" }));
+    }
+    // 3,600 s + 8 x (15 s + 30 s) for 9 servers; one server: the per-attempt total.
+    c.check(repo_http::job_limit_ms(spam::http::Limits::DEFAULT, 9) == 3_960_000, "overall limit: 3,960 s for 9 servers");
+    c.check(repo_http::job_limit_ms(spam::http::Limits::DEFAULT, 1) == 3_600_000, "overall limit: the total for 1 server");
+    c.check(repo_http::concurrency() == repo_http::CONCURRENCY, "concurrency: 5 unless the test CLI lowers it");
+    repo_http::set_concurrency(0);
+    c.check(repo_http::concurrency() == 1, "concurrency: 0 is clamped to 1");
+    repo_http::set_concurrency(9);
+    c.check(repo_http::concurrency() == repo_http::CONCURRENCY, "concurrency: above 5 is clamped to 5");
 }
 
 fn urls(c: &mut Checks) {
@@ -348,7 +383,9 @@ fn classes(c: &mut Checks) {
         (vec![(0, H::Local(24))], FetchError::Io(24), "a local failure"),
         (vec![(0, H::Sink(0))], FetchError::Io(5), "a sink failure without errno"),
         (vec![(0, H::Invalid("x"))], FetchError::Io(22), "invalid arguments"),
-        (Vec::new(), FetchError::Io(5), "no attempt"),
+        // A download stopped or never started because another one failed first
+        // (D-118 O): ECANCELED, never mistaken for the failure itself.
+        (Vec::new(), FetchError::Io(repo_http::STOPPED), "no attempt"),
     ];
     for (attempts, expected, what) in cases {
         c.check(repo_http::classify(&failure(attempts)) == expected, &format!("http class: {}", what));
@@ -359,7 +396,10 @@ fn classes(c: &mut Checks) {
         text == "a.example:80: server answered 503; [::1]:8080: connection failed (errno 111)",
         &format!("http class: a failure names every server and reason: {}", text),
     );
-    c.check(repo_http::describe(&urls, &failure(Vec::new())) == "no server was tried", "http class: no attempt in words");
+    c.check(
+        repo_http::describe(&urls, &failure(Vec::new())) == "not downloaded: another download failed first",
+        "http class: no attempt in words",
+    );
 }
 
 fn target(url: &str) -> Target {
@@ -401,19 +441,20 @@ fn sources(c: &mut Checks) {
         matches!(archive_source(&local, &relative), ArchiveSource::Local("packages/hello-1.0.0.slpkg")),
         "archive source: a relative path in a local directory",
     );
-    let absolute = target("http://cdn.example/pool/hello.slpkg");
-    c.check(
-        texts(archive_source(&web, &absolute)) == strings(&["http://cdn.example/pool/hello.slpkg"]),
-        "archive source: an absolute URL is that URL only (no mirrors)",
-    );
-    c.check(
-        texts(archive_source(&local, &absolute)) == strings(&["http://cdn.example/pool/hello.slpkg"]),
-        "archive source: a local repository's absolute http:// URL is downloaded",
-    );
-    c.check(
-        matches!(archive_source(&web, &target("https://cdn.example/h.slpkg")), ArchiveSource::Unsupported(m) if m.contains("HTTPS")),
-        "archive source: an https:// URL is unsupported until HTTPS exists",
-    );
+    // Archives come only from the repository's own servers (owners' answer of
+    // 2026-12-07) and a local directory causes no network request (review of PR
+    // #129, item 7 M): a full URL of any scheme is refused in both kinds.
+    for full in ["http://cdn.example/pool/hello.slpkg", "https://cdn.example/h.slpkg"] {
+        let absolute = target(full);
+        c.check(
+            matches!(archive_source(&web, &absolute), ArchiveSource::Unsupported(m) if m.contains("full URL")),
+            &format!("archive source: {} in an HTTP repository is refused", full),
+        );
+        c.check(
+            matches!(archive_source(&local, &absolute), ArchiveSource::Unsupported(m) if m.contains("full URL")),
+            &format!("archive source: {} in a local repository is refused, no request", full),
+        );
+    }
     c.check(
         matches!(archive_source(&web, &target("packages/a%zz.slpkg")), ArchiveSource::Unsupported(_)),
         "archive source: a path that is no URL path is unsupported over HTTP",
