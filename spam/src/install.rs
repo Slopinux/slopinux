@@ -187,11 +187,11 @@ impl Prepared {
         let mut claimed = alloc::collections::BTreeSet::new();
         let repositories = match (&scope_root, request) {
             (Some(root), Request::Package(spec)) if by_name => {
-                let repos = Repos::open(root, target.policy(), false)?;
+                let repos = Repos::open(root, &target.shown_state(), target.policy(), false)?;
                 if repos.list.entries.is_empty() {
                     None
                 } else {
-                    let loaded = Loaded::load(&repos, fs::now()?)?;
+                    let loaded = Loaded::load(&repos, fs::now()?);
                     let metadata: Vec<Package> = installed.iter().map(|c| c.metadata.clone()).collect();
                     let found = repo_install::discover(
                         &loaded.sources(),

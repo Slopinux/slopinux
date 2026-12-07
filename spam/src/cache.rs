@@ -70,7 +70,8 @@ impl Cache {
         let bytes = match dir.read(&file, max.saturating_add(1), true) {
             Ok(bytes) => bytes,
             Err(Error::Io(ffi::ENOENT)) => return Ok(None),
-            Err(Error::Invalid(_)) => {
+            // A symbolic link (O_NOFOLLOW) or a socket or device in its place.
+            Err(Error::Io(fs::ELOOP | fs::ENXIO)) | Err(Error::Invalid(_)) => {
                 return Err(self.bad(
                     &file,
                     "it is not a protected single-link regular file of the signed length",
@@ -118,9 +119,7 @@ impl Cache {
         let mut removed = Vec::new();
         for file in dir.children()? {
             if repos::leftover(&file) {
-                if repair {
-                    dir.unlink(&file)?;
-                    dir.sync()?;
+                if repos::remove_leftover(dir, &file, &self.path, self.policy, repair)? {
                     removed.push(format!("{}/{}", DIRECTORY, file));
                 }
                 continue;

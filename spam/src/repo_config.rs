@@ -6,7 +6,7 @@
 //! input when read: exact fields, bounded, every value checked.
 //!
 //! `STATE/repositories/list.json` (format 1):
-//! `{"format":1,"repositories":[{"name":N,"url":U,"root_sha256":H,"state":S,
+//! `{"format":1,"repositories":[{"name":N,"url":U,"root_sha256":H,"state":S,"state_sha256":D,
 //! "checked":T,"result":R},…]}`, where S names `STATE/repositories/S.json`.
 use crate::{
     json::{self, Json},
@@ -43,6 +43,10 @@ pub struct Entry {
     pub root_sha256: [u8; 32],
     /// The trusted-state file: `s-` and 32 lowercase hex digits.
     pub state: String,
+    /// The SHA-256 of that file, checked on every load: the list names one
+    /// exact state, so another or an older state file put in its place is
+    /// refused as damaged (review of PR #124, suspicion a).
+    pub state_sha256: [u8; 32],
     /// When the last update (by `repo add` or `repo update`) ran, Unix seconds.
     pub checked: u64,
     /// `ok`, or the code (`code`) of the error that ended the last update.
@@ -272,7 +276,9 @@ pub fn describe(e: Error) -> String {
         Error::Missing(role) => format!("{} metadata is missing from the repository", r(role)),
         Error::TooManyRoots => "too many root metadata versions in one update".to_string(),
         Error::Transport(role, f) => format!("reading {} metadata failed: {}", r(role), fetch_text(f)),
-        Error::State => "the saved trusted metadata state is damaged".to_string(),
+        Error::State => {
+            "its saved trusted metadata state cannot be used (spam repo list names the file; remove the repository and add it again, which forgets its rollback protection)".to_string()
+        }
         Error::NoMetadata => {
             "no complete verified metadata (run spam repo update)".to_string()
         }
@@ -284,7 +290,7 @@ pub fn describe(e: Error) -> String {
         Error::PackageMismatch => {
             "the archive's own metadata differs from the signed metadata".to_string()
         }
-        Error::Package(p) => format!("the archive is invalid: {:?}", p),
+        Error::Package(p) => format!("the archive is invalid: {}", p.text()),
         Error::PackageTransport(f) => format!("reading the archive failed: {}", fetch_text(f)),
         Error::Location => {
             "the archive location is a URL; HTTP downloads arrive with Stage 8 work item 10".to_string()
@@ -301,7 +307,7 @@ fn string<'a>(members: &'a BTreeMap<String, Json>, key: &str) -> Option<&'a str>
     members.get(key).and_then(Json::as_str)
 }
 
-const FIELDS: [&str; 6] = ["name", "url", "root_sha256", "state", "checked", "result"];
+const FIELDS: [&str; 7] = ["name", "url", "root_sha256", "state", "state_sha256", "checked", "result"];
 
 impl List {
     /// Parse a list file. Every rule of `encode` is checked: format, exact
@@ -328,6 +334,7 @@ impl List {
             let state = string(m, "state").ok_or(BAD)?;
             let result = string(m, "result").ok_or(BAD)?;
             let root_sha256 = string(m, "root_sha256").and_then(digest).ok_or(BAD)?;
+            let state_sha256 = string(m, "state_sha256").and_then(digest).ok_or(BAD)?;
             let checked = m.get("checked").and_then(Json::as_u64).ok_or(BAD)?;
             if !repo_metadata::valid_name(name)
                 || location(url).ok().as_deref() != Some(url)
@@ -342,6 +349,7 @@ impl List {
                 url: url.to_string(),
                 root_sha256,
                 state: state.to_string(),
+                state_sha256,
                 checked,
                 result: result.to_string(),
             });
@@ -361,6 +369,7 @@ impl List {
                         ("url", Json::String(e.url.clone())),
                         ("root_sha256", Json::String(repo_metadata::hex(&e.root_sha256))),
                         ("state", Json::String(e.state.clone())),
+                        ("state_sha256", Json::String(repo_metadata::hex(&e.state_sha256))),
                         ("checked", Json::from_u64(e.checked)),
                         ("result", Json::String(e.result.clone())),
                     ]

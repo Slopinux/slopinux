@@ -18,6 +18,7 @@
 //! scope without the lock) reads the list once and the immutable files it names.
 use crate::{
     fs::{self, Error, Fd, Policy, Result},
+    package,
     repo_config::{self, Entry, List},
     repo_metadata::{self, Error as MetaError, Targets},
     repo_trust::{self, TrustedState},
@@ -46,6 +47,8 @@ pub struct Repos {
     /// `STATE/repositories`, None while it does not exist (no repository yet).
     dir: Option<Fd>,
     policy: Policy,
+    /// The shown path of `STATE/repositories`, for messages.
+    path: String,
     pub list: List,
 }
 
@@ -56,7 +59,9 @@ fn state_file(name: &str) -> String {
 impl Repos {
     /// Open `STATE/repositories` below an open state root. A missing directory
     /// is an empty list, created only with `create`.
-    pub fn open(root: &Fd, policy: Policy, create: bool) -> Result<Repos> {
+    /// `state` is the shown state path (messages name files below it).
+    pub fn open(root: &Fd, state: &str, policy: Policy, create: bool) -> Result<Repos> {
+        let path = format!("{}/{}", state, DIRECTORY);
         let dir = match root.managed_dir(DIRECTORY, create, policy) {
             Ok(fd) => Some(fd),
             Err(Error::Io(ffi::ENOENT)) => None,
@@ -64,23 +69,27 @@ impl Repos {
         };
         let list = match &dir {
             None => List::default(),
-            Some(d) => match d.read(LIST, repo_config::MAX_LIST, true) {
-                Ok(bytes) => {
-                    check_owner(d, LIST, policy)?;
-                    List::parse(&bytes).map_err(|m| error("invalid", m.to_string()))?
+            Some(d) => match read_checked(d, LIST, repo_config::MAX_LIST, policy) {
+                Ok(bytes) => List::parse(&bytes)
+                    .map_err(|m| error("invalid", format!("{}/{}: {}", path, LIST, m)))?,
+                Err(Unusable::Missing) => List::default(),
+                Err(why) => {
+                    return Err(error(
+                        "invalid",
+                        format!("the repository list {}/{} cannot be used: {}", path, LIST, why.text()),
+                    ))
                 }
-                Err(Error::Io(ffi::ENOENT)) => List::default(),
-                Err(e) => return Err(e),
             },
         };
-        Ok(Repos { dir, policy, list })
+        Ok(Repos { dir, policy, path, list })
     }
 
     /// No repository directory at all.
-    pub fn none(policy: Policy) -> Repos {
+    pub fn none(state: &str, policy: Policy) -> Repos {
         Repos {
             dir: None,
             policy,
+            path: format!("{}/{}", state, DIRECTORY),
             list: List::default(),
         }
     }
@@ -91,28 +100,55 @@ impl Repos {
             .ok_or(Error::Invalid("missing repositories directory"))
     }
 
-    /// The trusted state of a configured repository, checked on load (D-091) and
-    /// required to belong to that repository name.
-    pub fn state(&self, entry: &Entry) -> Result<TrustedState> {
-        let dir = self.dir()?;
-        let name = state_file(&entry.state);
-        let bytes = dir.read(&name, repo_trust::MAX_STATE, true)?;
-        check_owner(dir, &name, self.policy)?;
-        let state = TrustedState::load(&bytes).map_err(|_| damaged(entry))?;
+    /// The trusted state of a configured repository, or why it cannot be used
+    /// (the message `damaged` gives). It must be a single-link regular file of
+    /// the scope's owner and mode, have the SHA-256 the list recorded, load as a
+    /// trusted state (D-091) and belong to that repository name.
+    pub fn load_state(&self, entry: &Entry) -> core::result::Result<TrustedState, String> {
+        let Some(dir) = &self.dir else {
+            return Err(Unusable::Missing.text().to_string());
+        };
+        let bytes = read_checked(dir, &state_file(&entry.state), repo_trust::MAX_STATE, self.policy)
+            .map_err(|why| why.text().to_string())?;
+        if package::sha256(&bytes) != entry.state_sha256 {
+            return Err("its SHA-256 differs from the one the repository list recorded".to_string());
+        }
+        let state = TrustedState::load(&bytes)
+            .map_err(|_| "its content is not a valid trusted metadata state".to_string())?;
         if state.repository() != entry.name {
-            return Err(damaged(entry));
+            return Err("it belongs to another repository".to_string());
         }
         Ok(state)
     }
 
+    /// `load_state` as a CLI error (`invalid`, naming the repository and file).
+    pub fn state(&self, entry: &Entry) -> Result<TrustedState> {
+        self.load_state(entry)
+            .map_err(|why| error("invalid", self.damaged(entry, &why)))
+    }
+
+    /// The message for a damaged state: the repository, the file, why, and what
+    /// to do (and what that costs).
+    pub fn damaged(&self, entry: &Entry, why: &str) -> String {
+        format!(
+            "the trusted metadata state of repository {} ({}/{}) cannot be used: {}; {}",
+            entry.name,
+            self.path,
+            state_file(&entry.state),
+            why,
+            READD
+        )
+    }
+
     /// Write a new trusted-state file (exclusive create, synced) and return the
-    /// name the list refers to it by.
-    pub fn write_state(&self, state: &TrustedState, hook: Hook) -> Result<String> {
+    /// name the list refers to it by and its SHA-256.
+    pub fn write_state(&self, state: &TrustedState, hook: Hook) -> Result<(String, [u8; 32])> {
         let dir = self.dir()?;
         let name = fs::random_name("s-")?;
-        dir.write_new_mode(&state_file(&name), &state.to_bytes(), self.policy.file_mode())?;
+        let bytes = state.to_bytes();
+        dir.write_new_mode(&state_file(&name), &bytes, self.policy.file_mode())?;
         hook("repo-state-written")?;
-        Ok(name)
+        Ok((name, package::sha256(&bytes)))
     }
 
     /// Replace the list: the commit point. Errors after the rename are
@@ -142,6 +178,7 @@ impl Repos {
         for entry in &self.list.entries {
             let _loaded = self.state(entry)?;
         }
+        let tidy = |name: &str| self.tidy(dir, name, repair);
         let mut removed = Vec::new();
         for name in dir.children()? {
             if name == LIST {
@@ -154,17 +191,99 @@ impl Repos {
                 }
             }
             if leftover(&name) {
-                if repair {
-                    dir.unlink(&name)?;
-                    dir.sync()?;
+                if tidy(&name)? {
                     removed.push(format!("{}/{}", DIRECTORY, name));
                 }
                 continue;
             }
-            return Err(Error::Dirty(format!("unmanaged entry {}/{}", DIRECTORY, name)));
+            return Err(Error::Dirty(format!("unmanaged entry {}/{}", self.path, name)));
         }
         Ok(removed)
     }
+}
+
+impl Repos {
+    fn tidy(&self, dir: &Fd, name: &str, repair: bool) -> Result<bool> {
+        remove_leftover(dir, name, &self.path, self.policy, repair)
+    }
+}
+
+/// What `remove and add again` costs (review of PR #124, item 2).
+pub const READD: &str = "remove the repository and add it again (this forgets its rollback protection: until its next successful update it trusts any unexpired release the repository directory serves, even an older one)";
+
+/// Why a repository file cannot be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unusable {
+    Missing,
+    /// A symbolic link, a hard link or not a regular file.
+    NotPlain,
+    /// Another owner or mode than the scope's.
+    Owner,
+    /// Larger than its bound.
+    TooLarge,
+    /// Reading it failed (errno).
+    Io(i32),
+}
+
+impl Unusable {
+    pub fn text(self) -> &'static str {
+        match self {
+            Unusable::Missing => "the file is missing",
+            Unusable::NotPlain => "it is a symbolic link, a hard link or not a regular file",
+            Unusable::Owner => "it has another owner or mode than the scope's files",
+            Unusable::TooLarge => "it is larger than its bound",
+            Unusable::Io(n) => fs::errno_text(n),
+        }
+    }
+}
+
+/// Read a state file: a single-link regular file of the scope's owner and file
+/// mode, at most `max` bytes, opened without following symbolic links; the
+/// checks use the descriptor that is read.
+pub fn read_checked(dir: &Fd, name: &str, max: usize, policy: Policy) -> core::result::Result<Vec<u8>, Unusable> {
+    let fd = match dir.open(name, 0) {
+        Ok(fd) => fd,
+        Err(Error::Io(ffi::ENOENT)) => return Err(Unusable::Missing),
+        Err(Error::Io(fs::ELOOP | fs::ENXIO)) => return Err(Unusable::NotPlain),
+        Err(Error::Io(n)) => return Err(Unusable::Io(n)),
+        Err(_) => return Err(Unusable::NotPlain),
+    };
+    let st = fd.stat().map_err(|e| match e {
+        Error::Io(n) => Unusable::Io(n),
+        _ => Unusable::NotPlain,
+    })?;
+    if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_nlink != 1 {
+        return Err(Unusable::NotPlain);
+    }
+    if st.st_uid != policy.owner() || st.st_mode & 0o7777 != policy.file_mode() {
+        return Err(Unusable::Owner);
+    }
+    if st.st_size < 0 || st.st_size as u64 > max as u64 {
+        return Err(Unusable::TooLarge);
+    }
+    fd.read_to_end(max).map_err(|e| match e {
+        Error::Io(n) => Unusable::Io(n),
+        _ => Unusable::TooLarge,
+    })
+}
+
+/// A `.tmp-` entry of an interrupted write: a writer (`repair`) removes it when
+/// it is a plain file of the scope's owner; anything else under that name (a
+/// directory, a symbolic link, another owner) is reported and left alone.
+/// Returns whether it was removed.
+pub fn remove_leftover(dir: &Fd, name: &str, shown: &str, policy: Policy, repair: bool) -> Result<bool> {
+    let st = fs::lstat(dir, name)?;
+    if st.st_mode & ffi::S_IFMT != ffi::S_IFREG || st.st_nlink != 1 || st.st_uid != policy.owner() {
+        return Err(Error::Dirty(format!(
+            "{}/{} is not an interrupted write of spam (not a plain file of the scope's owner); it was left alone",
+            shown, name
+        )));
+    }
+    if repair {
+        dir.unlink(name)?;
+        dir.sync()?;
+    }
+    Ok(repair)
 }
 
 /// An interrupted atomic write (`Fd::replace`).
@@ -175,6 +294,7 @@ pub fn leftover(name: &str) -> bool {
 
 /// A state file must belong to the scope's owner and carry the scope's file mode.
 fn check_owner(dir: &Fd, name: &str, policy: Policy) -> Result<()> {
+    // Retained states are not read, only checked like the named ones.
     let st = fs::lstat(dir, name)?;
     if st.st_mode & ffi::S_IFMT != ffi::S_IFREG
         || st.st_nlink != 1
@@ -189,15 +309,6 @@ fn check_owner(dir: &Fd, name: &str, policy: Policy) -> Result<()> {
     Ok(())
 }
 
-fn damaged(entry: &Entry) -> Error {
-    error(
-        "invalid",
-        format!(
-            "the trusted metadata state of repository {} is damaged; remove the repository and add it again",
-            entry.name
-        ),
-    )
-}
 
 fn uncertain(e: Error) -> Error {
     match e {
@@ -206,10 +317,13 @@ fn uncertain(e: Error) -> Error {
     }
 }
 
-/// The repositories of a scope as selection sees them at `now`.
+/// The repositories of a scope as selection sees them at `now`. A repository
+/// whose state cannot be used (`damaged`) is, like one never updated,
+/// unavailable with unknown names: it blocks every name after it (D-091
+/// decision 14; review of PR #124, item 3).
 pub struct Loaded {
     pub entries: Vec<Entry>,
-    pub states: Vec<TrustedState>,
+    pub states: Vec<core::result::Result<TrustedState, String>>,
     pub now: u64,
 }
 
@@ -224,16 +338,20 @@ pub fn unavailable(entry: &Entry, state: &TrustedState, now: u64) -> Option<Meta
 }
 
 impl Loaded {
-    pub fn load(repos: &Repos, now: u64) -> Result<Loaded> {
-        let mut states = Vec::with_capacity(repos.list.entries.len());
-        for entry in &repos.list.entries {
-            states.push(repos.state(entry)?);
-        }
-        Ok(Loaded {
+    pub fn load(repos: &Repos, now: u64) -> Loaded {
+        Loaded {
             entries: repos.list.entries.clone(),
-            states,
+            states: repos.list.entries.iter().map(|e| repos.load_state(e)).collect(),
             now,
-        })
+        }
+    }
+
+    /// Why repository `i` is unavailable now (`State` for a damaged state).
+    pub fn reason(&self, i: usize) -> Option<MetaError> {
+        match (self.entries.get(i), self.states.get(i)) {
+            (Some(entry), Some(Ok(state))) => unavailable(entry, state, self.now),
+            _ => Some(MetaError::State),
+        }
     }
 
     /// Every configured repository in order, as `repository::select` takes them.
@@ -241,17 +359,20 @@ impl Loaded {
         self.entries
             .iter()
             .zip(&self.states)
-            .map(|(entry, state)| match unavailable(entry, state, self.now) {
-                None => match state.targets(self.now) {
-                    Ok(t) => Source::Verified(t),
-                    Err(reason) => Source::Unavailable {
+            .map(|(entry, state)| match state {
+                Err(_) => Source::Unavailable { reason: MetaError::State, last: None },
+                Ok(state) => match unavailable(entry, state, self.now) {
+                    None => match state.targets(self.now) {
+                        Ok(t) => Source::Verified(t),
+                        Err(reason) => Source::Unavailable {
+                            reason,
+                            last: state.last_targets(),
+                        },
+                    },
+                    Some(reason) => Source::Unavailable {
                         reason,
                         last: state.last_targets(),
                     },
-                },
-                Some(reason) => Source::Unavailable {
-                    reason,
-                    last: state.last_targets(),
                 },
             })
             .collect()
@@ -259,7 +380,7 @@ impl Loaded {
 
     /// The verified targets of repository `i` (None when unavailable).
     pub fn verified(&self, i: usize) -> Option<&Targets> {
-        let (entry, state) = (self.entries.get(i)?, self.states.get(i)?);
+        let (entry, state) = (self.entries.get(i)?, self.states.get(i)?.as_ref().ok()?);
         match unavailable(entry, state, self.now) {
             None => state.targets(self.now).ok(),
             Some(_) => None,

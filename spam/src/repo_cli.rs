@@ -54,9 +54,10 @@ fn writer(target: &Target, create: bool) -> Result<Option<(Fd, Fd)>> {
 /// The configured repositories for a read-only command (no lock).
 fn reader(target: &Target) -> Result<Repos> {
     let policy = target.policy();
+    let shown = target.shown_state();
     match store::open_root(&target.state, policy, false, target.public)? {
-        None => Ok(Repos::none(policy)),
-        Some(root) => Repos::open(&root, policy, false),
+        None => Ok(Repos::none(&shown, policy)),
+        Some(root) => Repos::open(&root, &shown, policy, false),
     }
 }
 
@@ -124,6 +125,29 @@ fn row(entry: &Entry, state: &TrustedState, now: u64) -> (Json, String) {
     (value, human)
 }
 
+/// `repo list` row of a repository whose state cannot be used: status
+/// `damaged`, reason `state`, the message naming the file.
+fn damaged_row(entry: &Entry, message: &str) -> (Json, String) {
+    let versions = ["root", "timestamp", "snapshot", "targets"];
+    let value = database::object(&[
+        ("name", text(&entry.name)),
+        ("url", text(&entry.url)),
+        ("root_sha256", text(&crate::repo_metadata::hex(&entry.root_sha256))),
+        ("status", text("damaged")),
+        ("reason", text(&repo_config::code(MetaError::State))),
+        ("message", text(message)),
+        ("last_update", text(&entry.result)),
+        ("checked", Json::from_u64(entry.checked)),
+        (
+            "versions",
+            Json::Object(versions.iter().map(|k| (k.to_string(), Json::from_u64(0))).collect()),
+        ),
+        ("packages", Json::from_u64(0)),
+        ("expires", Json::Null),
+    ]);
+    (value, format!("{} {} damaged: {}", entry.name, entry.url, message))
+}
+
 /// `spam repo list`.
 pub fn list(target: &Target) -> Result<Answer> {
     let repos = reader(target)?;
@@ -131,7 +155,10 @@ pub fn list(target: &Target) -> Result<Answer> {
     let mut rows = Vec::new();
     let mut lines = Vec::new();
     for entry in &repos.list.entries {
-        let (value, human) = row(entry, &repos.state(entry)?, now);
+        let (value, human) = match repos.load_state(entry) {
+            Ok(state) => row(entry, &state, now),
+            Err(why) => damaged_row(entry, &repos.damaged(entry, &why)),
+        };
         rows.push(value);
         lines.push(human);
     }
@@ -182,7 +209,7 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
     }
     let (root, _lock) = writer(target, true)?.ok_or(Error::Invalid("state directory"))?;
     hook("locked")?;
-    let mut repos = Repos::open(&root, target.policy(), true)?;
+    let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), true)?;
     if repos.list.find(name).is_some() {
         return Err(exists(name));
     }
@@ -193,12 +220,13 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
         ));
     }
     let state = update.state;
-    let id = repos.write_state(&state, hook)?;
+    let (id, state_sha256) = repos.write_state(&state, hook)?;
     let entry = Entry {
         name: name.to_string(),
         url: url.to_string(),
         root_sha256: *root_sha256,
         state: id,
+        state_sha256,
         checked: now,
         result: repo_config::OK.to_string(),
     };
@@ -224,7 +252,7 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
 pub fn remove(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
     let (root, _lock) = writer(target, false)?.ok_or_else(|| missing(name))?;
     hook("locked")?;
-    let mut repos = Repos::open(&root, target.policy(), false)?;
+    let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
     let at = repos.list.find(name).ok_or_else(|| missing(name))?;
     let mut next = repos.list.clone();
     next.entries.remove(at);
@@ -237,7 +265,7 @@ pub fn remove(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
             ("scope", text(target.kind.text())),
         ]),
         format!(
-            "repository {} removed; packages installed from it stay installed",
+            "repository {} removed; packages installed from it stay installed. Its rollback protection is forgotten: adding it again trusts any unexpired release its directory then serves, even an older one",
             name
         ),
     ))
@@ -258,7 +286,7 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
         };
     };
     hook("locked")?;
-    let mut repos = Repos::open(&root, target.policy(), false)?;
+    let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
     if let Some(n) = name {
         repos.list.find(n).ok_or_else(|| missing(n))?;
     }
@@ -267,19 +295,26 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
     }
     let now = fs::now()?;
     let mut next = repos.list.clone();
-    let mut states = Vec::new();
-    // Every state is loaded before anything is written: a damaged one ends the
-    // command with no change.
-    for entry in &repos.list.entries {
-        states.push(repos.state(entry)?);
-    }
+    // A repository whose state cannot be used is not updated (its entry stays
+    // as it is) and is reported; the others are updated.
+    let states: Vec<_> = repos.list.entries.iter().map(|e| repos.load_state(e)).collect();
     let mut failed = Vec::new();
     let mut report = Vec::new();
+    let mut damaged = Vec::new();
     for (i, old) in states.into_iter().enumerate() {
         let entry = &mut next.entries[i];
         if name.is_some_and(|n| n != entry.name) {
             continue;
         }
+        let old = match old {
+            Ok(state) => state,
+            Err(why) => {
+                let message = repos.damaged(entry, &why);
+                failed.push(format!("{} ({})", entry.name, message));
+                damaged.push(damaged_row(entry, &message));
+                continue;
+            }
+        };
         let (state, result) = match transport(&entry.url) {
             Err(e) => (old.clone(), Err(e)),
             Ok(mut t) => {
@@ -288,7 +323,7 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
             }
         };
         if state != old {
-            entry.state = repos.write_state(&state, hook)?;
+            (entry.state, entry.state_sha256) = repos.write_state(&state, hook)?;
         }
         entry.checked = now;
         entry.result = match result {
@@ -303,6 +338,10 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
     repos.commit(next, hook)?;
     let mut rows = Vec::new();
     let mut lines = Vec::new();
+    for (value, human) in damaged {
+        rows.push(value);
+        lines.push(format!("not updated: {}", human));
+    }
     for (entry, state) in &report {
         let (value, human) = row(entry, state, now);
         rows.push(value);
@@ -332,28 +371,27 @@ fn matches(haystack: &str, needle: &str) -> bool {
 /// `spam search TEXT`: every package entry usable here whose name or
 /// description contains TEXT, ignoring case, across all repositories of the
 /// scope in list order. A repository that is unavailable now (failed update,
-/// expired, incomplete) is skipped and reported (open question 6 of D-114).
+/// expired, incomplete) is skipped and reported (open question 8 of D-114).
 pub fn search(target: &Target, query: &str) -> Result<Answer> {
     let repos = reader(target)?;
-    let loaded = Loaded::load(&repos, fs::now()?)?;
+    let loaded = Loaded::load(&repos, fs::now()?);
     let needle = query.to_lowercase();
     let mut results = Vec::new();
     let mut lines = Vec::new();
     let mut skipped = Vec::new();
     for (i, entry) in loaded.entries.iter().enumerate() {
         let Some(targets) = loaded.verified(i) else {
-            let reason = repos::unavailable(entry, &loaded.states[i], loaded.now)
-                .unwrap_or(MetaError::NoMetadata);
+            let reason = loaded.reason(i).unwrap_or(MetaError::NoMetadata);
+            let message = match &loaded.states[i] {
+                Err(why) => repos.damaged(entry, why),
+                Ok(_) => repo_config::describe(reason),
+            };
             skipped.push(database::object(&[
                 ("repository", text(&entry.name)),
                 ("reason", text(&repo_config::code(reason))),
-                ("message", text(&repo_config::describe(reason))),
+                ("message", text(&message)),
             ]));
-            lines.push(format!(
-                "skipped repository {}: {}",
-                entry.name,
-                repo_config::describe(reason)
-            ));
+            lines.push(format!("skipped repository {}: {}", entry.name, message));
             continue;
         };
         let mut names: BTreeMap<&str, Vec<&Offer>> = BTreeMap::new();
@@ -400,10 +438,10 @@ fn newest<'a>(offers: &[&'a Offer]) -> Option<&'a Offer> {
 
 /// `spam info NAME[@SPEC]` for a package that is not installed: the entry
 /// `install` would choose, from the repository selection would use (the first
-/// that has the name; open question 5 of D-114), with every available version.
+/// that has the name; open question 6 of D-114), with every available version.
 pub fn info(target: &Target, spec: &Spec) -> Result<Answer> {
     let repos = reader(target)?;
-    let loaded = Loaded::load(&repos, fs::now()?)?;
+    let loaded = Loaded::load(&repos, fs::now()?);
     let sources = loaded.sources();
     let not_found = || {
         Error::Missing(format!(
@@ -475,7 +513,7 @@ pub fn check(target: &Target, repair: bool) -> Result<Vec<String>> {
     let Some(root) = store::open_root(&target.state, policy, false, target.public)? else {
         return Ok(Vec::new());
     };
-    let mut removed = Repos::open(&root, policy, false)?.check(repair)?;
+    let mut removed = Repos::open(&root, &target.shown_state(), policy, false)?.check(repair)?;
     removed.extend(
         crate::cache::Cache::open(&root, &target.shown_state(), policy, false)?.check(repair)?,
     );

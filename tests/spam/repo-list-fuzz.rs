@@ -28,6 +28,7 @@ fn entry(rng: &mut Rng, i: usize) -> Entry {
         name: if rng.chance(96) { format!("repo{}", i) } else { rng.pick(NAMES).to_string() },
         url: if rng.chance(96) { format!("/srv/r{}", rng.below(4)) } else { rng.pick(URLS).to_string() },
         root_sha256: root,
+        state_sha256: [root[0] ^ 0xa5; 32],
         state: if rng.chance(98) { format!("s-{:032x}", rng.next() as u128 | ((i as u128) << 64)) } else { "s-bad".to_string() },
         checked: rng.next() >> rng.below(64),
         result: if rng.chance(60) { "ok".to_string() } else { rng.pick(RESULTS).to_string() },
@@ -83,6 +84,7 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                                                 ("url", Json::String(e.url.clone())),
                                                 ("root_sha256", Json::String(repo_metadata::hex(&e.root_sha256))),
                                                 ("state", Json::String(e.state.clone())),
+                                                ("state_sha256", Json::String(repo_metadata::hex(&e.state_sha256))),
                                                 ("checked", Json::from_u64(e.checked)),
                                                 ("result", Json::String(e.result.clone())),
                                             ]
@@ -120,7 +122,7 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                             top.insert(key.to_string(), field);
                         } else if let Some(Json::Array(items)) = top.get_mut("repositories") {
                             if let Some(Json::Object(e)) = items.first_mut() {
-                                let key = ["name", "url", "root_sha256", "state", "checked", "result", "x"][rng.below(7)];
+                                let key = ["name", "url", "root_sha256", "state", "state_sha256", "checked", "result", "x"][rng.below(8)];
                                 if rng.chance(20) {
                                     e.remove(key);
                                 } else {

@@ -147,6 +147,7 @@ fn entry(name: &str, state: u8) -> Entry {
         url: format!("/srv/{}", name),
         root_sha256: [state; 32],
         state: format!("s-{:032x}", state),
+        state_sha256: [state ^ 0x5a; 32],
         checked: T0,
         result: repo_config::OK.to_string(),
     }
@@ -520,24 +521,25 @@ fn files(c: &mut Checks) {
     let state = repo_trust::bootstrap(NAME, &fx::anchor(&repo, 1), &mut repo, NOW).unwrap();
     let state = fx::updated(&state, &mut repo, NOW).unwrap();
     let policy = Policy::Private;
-    let empty = Repos::open(&root, policy, false).map(|r| r.list).ok();
+    let empty = Repos::open(&root, &path, policy, false).map(|r| r.list).ok();
     c.check(empty == Some(List::default()), "repo files: no repositories directory is an empty list");
     c.check(root.dir("repositories").is_err(), "repo files: reading creates nothing");
-    let mut repos = Repos::open(&root, policy, true).unwrap();
-    let id = repos.write_state(&state, no_fault).unwrap();
+    let mut repos = Repos::open(&root, &path, policy, true).unwrap();
+    let (id, digest) = repos.write_state(&state, no_fault).unwrap();
     let mut e = entry(NAME, 9);
     e.state = id;
+    e.state_sha256 = digest;
     let list = List { entries: vec![e.clone()] };
     // A failure before the rename leaves the old (empty) list.
     c.check(repos.commit(list.clone(), fail_at_rename).is_err(), "repo files: an injected failure before the commit");
-    c.check(Repos::open(&root, policy, false).map(|r| r.list).ok() == Some(List::default()), "repo files: the old list survives a failed commit");
+    c.check(Repos::open(&root, &path, policy, false).map(|r| r.list).ok() == Some(List::default()), "repo files: the old list survives a failed commit");
     let dir = root.dir("repositories").unwrap();
     let leftovers = dir.children().unwrap().iter().filter(|n| n.starts_with(".tmp-")).count();
     c.check(leftovers == 1, "repo files: the interrupted write leaves one .tmp- file");
     c.check(repos.check(false).map(|r| r.len()).ok() == Some(0), "repo files: a read-only check removes nothing");
     c.check(repos.check(true).map(|r| r.len()).ok() == Some(1), "repo files: a writer check removes the .tmp- file");
     repos.commit(list.clone(), no_fault).unwrap();
-    let back = Repos::open(&root, policy, false).unwrap();
+    let back = Repos::open(&root, &path, policy, false).unwrap();
     c.check(back.list == list, "repo files: the committed list reads back");
     c.check(back.state(&back.list.entries[0]).ok() == Some(state.clone()), "repo files: the trusted state reads back");
     let mut renamed = e.clone();
@@ -554,16 +556,32 @@ fn files(c: &mut Checks) {
     c.check(matches!(back.state(&e), Err(FsError::Repo("invalid", _))), "repo files: a truncated state file is refused");
     dir.unlink(&state_file).unwrap();
     dir.write_new_mode(&state_file, &original, 0o644).unwrap();
-    c.check(matches!(back.state(&e), Err(FsError::Dirty(_))), "repo files: a state file with group/other permissions is refused");
+    c.check(matches!(back.state(&e), Err(FsError::Repo("invalid", _))), "repo files: a state file with group/other permissions is refused");
     dir.unlink(&state_file).unwrap();
+    dir.link(&state_file, "/etc/passwd").unwrap();
+    c.check(
+        matches!(back.state(&e), Err(FsError::Repo("invalid", ref m)) if m.contains("symbolic link") && m.contains(&state_file)),
+        "repo files: a symbolic link in place of a state is damaged, naming the file",
+    );
+    dir.unlink(&state_file).unwrap();
+    c.check(
+        matches!(back.state(&e), Err(FsError::Repo("invalid", ref m)) if m.contains("missing") && m.contains("rollback protection")),
+        "repo files: a missing state is damaged, saying what re-adding costs",
+    );
+    let mut other = e.clone();
+    other.state_sha256 = [0; 32];
     dir.write_new_mode(&state_file, &original, 0o600).unwrap();
+    c.check(
+        matches!(back.state(&other), Err(FsError::Repo("invalid", ref m)) if m.contains("SHA-256")),
+        "repo files: a state whose SHA-256 differs from the list is damaged",
+    );
     let list_bytes = dir.read("list.json", repo_config::MAX_LIST, true).unwrap();
     dir.unlink("list.json").unwrap();
     dir.write_new_mode("list.json", b"{\"format\":1", 0o600).unwrap();
-    c.check(matches!(Repos::open(&root, policy, false), Err(FsError::Repo("invalid", _))), "repo files: a damaged list is refused");
+    c.check(matches!(Repos::open(&root, &path, policy, false), Err(FsError::Repo("invalid", _))), "repo files: a damaged list is refused");
     dir.unlink("list.json").unwrap();
     dir.link("list.json", "/etc/passwd").unwrap();
-    c.check(Repos::open(&root, policy, false).is_err(), "repo files: a symbolic link in place of the list is refused");
+    c.check(Repos::open(&root, &path, policy, false).is_err(), "repo files: a symbolic link in place of the list is refused");
     dir.unlink("list.json").unwrap();
     dir.write_new_mode("list.json", &list_bytes, 0o600).unwrap();
     dir.write_new_mode("unexpected", b"x", 0o600).unwrap();
