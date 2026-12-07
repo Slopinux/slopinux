@@ -12,6 +12,7 @@ extern crate alloc;
 use alloc::{ffi::CString, format, string::String, vec::Vec};
 use sloplibc::{errln, ffi, outln};
 use spam::sandbox::{self, Bind, Error, Limits, Outcome, Spec, Step};
+use spam::sandbox_mounts::{self as mounts, Mount};
 use spam::sandbox_spec::{self, MAX_COMPONENT, MAX_PATH};
 
 sloplibc::entry!(main_test);
@@ -156,6 +157,110 @@ fn named(c: &mut Checks) {
     names.sort_unstable();
     names.dedup();
     c.check(names.len() == Step::ALL.len(), "step names are unique");
+}
+
+// ---------------------------------------------------------------------------
+// mountinfo parsing (the overlap check's input) and how a run's reports conclude.
+
+fn mountinfo(c: &mut Checks) {
+    let line = "36 35 98:0 /mnt1 /mnt/parent\\040x rw,noatime master:1 - ext3 /dev/root rw,errors=continue";
+    let m = mounts::parse_line(line);
+    c.check(m.as_ref().map(|m| (m.id, m.dev, m.root.as_str(), m.point.as_str(), m.fstype.as_str()))
+        == Some((36, (98, 0), "/mnt1", "/mnt/parent x", "ext3")),
+        "the proc(5) example line parses, with \\040 decoded");
+    c.check(mounts::parse_line("36 35 98:0 /mnt1 /mnt2 rw,noatime - ext3 /dev/root rw").is_some(),
+        "a line without optional fields parses");
+    c.check(mounts::parse_line("36 35 98:0 /mnt1 /mnt2 rw,noatime a:1 b:2 c - ext3 /dev/root rw").is_some(),
+        "several optional fields parse");
+    for (bad, label) in [
+        ("36 35 98:0 /mnt1 /mnt2 rw,noatime ext3 /dev/root rw", "no separator"),
+        ("36 35 98:0 /mnt1 /mnt2 rw a:1 - ext3 /dev/root", "too few fields after the separator"),
+        ("x 35 98:0 /mnt1 /mnt2 rw - ext3 /dev/root rw", "a mount id that is not a number"),
+        ("36 35 98-0 /mnt1 /mnt2 rw - ext3 /dev/root rw", "a device without ':'"),
+        ("36 35 98:0 mnt1 /mnt2 rw - ext3 /dev/root rw", "a relative root"),
+        ("36 35 98:0 /a\\08 /mnt2 rw - ext3 /dev/root rw", "a non-octal escape digit"),
+        ("36 35 98:0 /a\\04 /mnt2 rw - ext3 /dev/root rw", "a short escape"),
+        ("36 35 98:0 /a\\000 /mnt2 rw - ext3 /dev/root rw", "an escaped NUL"),
+        ("36 35 98:0 /a\\777 /mnt2 rw - ext3 /dev/root rw", "an escape above 0377"),
+        ("36 35 98:0 /a\\377 /mnt2 rw - ext3 /dev/root rw", "an escape that is not UTF-8"),
+        ("36 35 98:0 /mnt1 /mnt2 rw -  /dev/root rw", "an empty filesystem type"),
+        ("", "an empty line"),
+    ] {
+        c.check(mounts::parse_line(bad).is_none(), &format!("mountinfo refused: {}", label));
+    }
+    let long = format!("36 35 98:0 /{} /mnt2 rw - ext3 /dev/root rw", "a".repeat(5000));
+    c.check(mounts::parse_line(&long).is_none(), "mountinfo refused: a path over 4,096 bytes");
+    let many = format!("36 35 98:0 /a /b rw{} - ext3 /dev/root rw", " x:1".repeat(60));
+    c.check(mounts::parse_line(&many).is_none(), "mountinfo refused: over 64 fields");
+    let text = "1 0 0:1 / / rw - rootfs rootfs rw\n22 1 0:20 /home/u/b /alias rw - tmpfs t rw\n";
+    c.check(mounts::find(text, 22).map(|m| m.root) == Some(String::from("/home/u/b")), "find a mount by id");
+    c.check(mounts::find(text, 23).is_none(), "an absent id is not found");
+    c.check(mounts::find(&format!("{}garbage\n", text), 22).is_none(), "one malformed line refuses the whole text");
+    c.check(mounts::find(&format!("{}22 1 0:21 / /x rw - tmpfs t rw\n", text), 22).is_none(),
+        "a duplicate mount id is refused");
+    let lines: Vec<String> = (0..40_000).map(|i| format!("{} 0 0:1 / /m{} rw - tmpfs t rw\n", i, i)).collect();
+    let small = lines[..1000].concat();
+    let huge = lines.concat();
+    c.check(huge.len() > mounts::MAX_MOUNTINFO && mounts::find(&small, 5).is_some() && mounts::find(&huge, 5).is_none(),
+        "mountinfo over 1 MiB is refused (the same lines under it are not)");
+    c.check(mounts::fdinfo_mount_id("pos:\t0\nflags:\t02100000\nmnt_id:\t31\nino:\t5\n") == Some(31),
+        "the mount id is read from fdinfo");
+    c.check(mounts::fdinfo_mount_id("pos:\t0\nflags:\t0\n").is_none(), "fdinfo without mnt_id gives none");
+    let bind = Mount { id: 22, dev: (0, 20), root: String::from("/home/u/b/sub"), point: String::from("/alias"), fstype: String::from("tmpfs") };
+    let root = Mount { id: 1, dev: (0, 20), root: String::from("/"), point: String::from("/"), fstype: String::from("tmpfs") };
+    for (m, path, want, label) in [
+        (&bind, "/alias", Some("/home/u/b/sub"), "the mount point itself is the mount's root"),
+        (&bind, "/alias/x/y", Some("/home/u/b/sub/x/y"), "a path below a bind of a subdirectory"),
+        (&root, "/home/u/b", Some("/home/u/b"), "a path below the filesystem's root"),
+        (&root, "/", Some("/"), "the root itself"),
+        (&bind, "/aliasx", None, "a sibling with the mount point as a string prefix is not below it"),
+        (&bind, "/other", None, "a path not below the mount point"),
+        (&bind, "/alias/../x", None, "'..' is refused"),
+        (&bind, "alias", None, "a relative path is refused"),
+    ] {
+        c.check(mounts::filesystem_path(m, path).as_deref() == want, label);
+    }
+    for (a, b, want) in [
+        ("/home/u/b", "/home/u/b", true),
+        ("/home/u/b", "/home/u/b/sub", true),
+        ("/home/u/b/sub", "/home/u/b", true),
+        ("/", "/x", true),
+        ("/home/u/b", "/home/u/bb", false),
+        ("/home/u/a", "/home/u/b", false),
+    ] {
+        c.check(mounts::nested(a, b) == want, &format!("nested({}, {}) is {}", a, b, want));
+    }
+}
+
+fn message(kind: u8, step: u8, value: i32) -> [u8; sandbox::MESSAGE] {
+    let v = value.to_le_bytes();
+    [kind, step, v[0], v[1], v[2], v[3]]
+}
+
+fn conclusions(c: &mut Checks) {
+    let status = |s: i32| message(sandbox::REPORT_STATUS, 0, s);
+    let setup = message(sandbox::REPORT_SETUP, Step::Overlap as u8, 17);
+    let output = message(sandbox::REPORT_OUTPUT, 0, 28);
+    let lost = message(sandbox::REPORT_LOST, 0, 10);
+    let show = |r: Result<Outcome, Error>| format!("{:?}", r);
+    for (reports, waited, timed_out, want, label) in [
+        (Vec::from(status(3 << 8)), Ok(0), false, show(Ok(Outcome::Exited(3))), "the script's exit status"),
+        (Vec::from(status(9)), Ok(0), false, show(Ok(Outcome::Signaled(9))), "the script's signal"),
+        (Vec::from(status(0)), Err(10), false, show(Ok(Outcome::Exited(0))),
+            "the reported status counts when the init was reaped by someone else (ECHILD)"),
+        (Vec::new(), Err(10), false, show(Err(Error::Lost(-10))), "no report and a failed wait"),
+        (Vec::new(), Ok(9), false, show(Err(Error::Lost(9))), "no report and a killed init"),
+        ([output, status(0)].concat(), Ok(0), false, show(Err(Error::Output(28))), "an output failure beats a status"),
+        ([output].concat(), Ok(0), true, show(Err(Error::Output(28))), "an output failure beats the time limit"),
+        ([setup, output].concat(), Ok(0), false, show(Err(Error::Setup { step: Step::Overlap, errno: 17 })),
+            "a setup failure wins"),
+        (Vec::from(message(sandbox::REPORT_SETUP, 250, 1)), Ok(5), false, show(Err(Error::Lost(5))),
+            "an unknown step code is a lost sandbox"),
+        (Vec::from(status(0)), Ok(0), true, show(Ok(Outcome::TimedOut)), "the time limit beats a status"),
+        ([lost, status(0)].concat(), Ok(0), false, show(Err(Error::Lost(-10))), "a lost report beats a status"),
+    ] {
+        c.check(show(sandbox::conclude(&reports, waited, timed_out)) == want, &format!("conclude: {}", label));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -618,6 +723,8 @@ fn real(c: &mut Checks, e: &Env) {
 fn main_test(args: sloplibc::args::Args) -> i32 {
     let mut c = Checks { run: 0, failed: 0, skipped: 0 };
     named(&mut c);
+    mountinfo(&mut c);
+    conclusions(&mut c);
     generated(&mut c);
     let dir = args.into_iter().nth(1).map(|a| String::from_utf8_lossy(a).into_owned());
     match dir {
