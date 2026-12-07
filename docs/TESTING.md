@@ -513,12 +513,12 @@ never end up in a runtime image, and the ELF audit enforces that.
 - `make run-test-rust` (part of `run-tests`) — boots `rust-test` as `/init`: it runs its
   eight checks as PID 1, prints `rust-test: PASS (8 checks)` on `ttyS0` and powers off
   through `slop_reboot`.
-- `make run-tests` — runs every QEMU suite (twenty-three: `run-test`,
+- `make run-tests` — runs every QEMU suite (twenty-four: `run-test`,
   `run-test-libc`, `run-test-libc-ubsan`, the five slopinit suites, `run-test-slopsh`,
   `run-test-login`, the two slopnet suites, `run-test-stage6-disk`,
   `run-test-stage6-system`, `run-test-stage6-crash`, `run-test-userdb-recovery`,
-  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`, `run-test-spam-repo`
-  and the three UBSan images); it fails if any suite fails.
+  `run-test-rust`, `run-test-spam-unit`, `run-test-spam-core`, `run-test-spam-repo`,
+  `run-test-spam-publish` and the three UBSan images); it fails if any suite fails.
 - Every test run writes a report to `build/reports/` (what ran, pass/fail, log paths).
 
 ### QEMU accelerator and deadlines (D-081)
@@ -768,6 +768,9 @@ never end up in a runtime image, and the ELF audit enforces that.
     the rule. (Observed in the same session: `run-test-spam-unit`, whose 180 s comes
     from `SPAM_UNIT_TIMEOUT`, took 141 s under TCG on the busy Mac; the cases this
     item adds take under a second of that, see STATUS.md.)
+  - 60 s `run-test-spam-publish` (Stage 8 #9 part 3, D-116, one boot): the Mac under
+    TCG in the dev container, 14 s (2026-12-07) → 4 x 14 = 56 → 60, the minimum. No
+    x86_64 TCG run yet; a slower one raises it by the rule.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -1052,6 +1055,78 @@ never end up in a runtime image, and the ELF audit enforces that.
   the state SHA-256 unchecked, controls-only escaping, no manifest comparison, the
   cache trusting any archive of the publisher, dependencies taken from the last
   repository, an unavailable repository skipped for dependencies).
+
+- Stage 8 #9 part 3 (repository publishing, D-116) adds to `spam-unit`
+  `publish-cases` (with `publish-fixture.rs`, shared with `spam-fuzz`): the date
+  format (known values both ways, 23 malformed forms, leap years, the year-9999
+  bound), both key file formats (round trips, uppercase, missing LF, wrong header or
+  length, raw bytes refused, public and private never mistaken for each other), the
+  pending plan (round trips, 15 malformed forms), 9 valid and 37 invalid publisher
+  command lines (each also through `cli::validate_arguments`), the release model
+  (rotate-key's one-key change, renewals, threshold or two-role changes refused,
+  shared keys, clashes including `any`), key files on disk (generate's modes and
+  exclusive creation, an existing `FILE.pub`, group-readable, symbolic-link, short,
+  public-as-private, inside a repository, inside a SPAM state directory, a directory
+  others can write, the repository a command writes, and no key byte in any error),
+  flows checked by the client workflow (create, publish two archives, duplicates,
+  keys that sign nothing, a wrong fingerprint, timestamp renewal, an expiry in the
+  past, a targets rotation followed by old and new clients, a root rotation that
+  stays pending with the new key alone and completes with the old key, the first
+  fingerprint after two rotations), thresholds met by holders who sign separately
+  (1 of 2 reported, clients unaffected, other commands refused, snapshot only after
+  targets is complete, a holder signing twice refused, the commit) and hostile
+  directories (tampered targets, an unreferenced newer targets file, a forged next
+  root, a symbolic link for `repository.json`, a pending targets file signed by no
+  targets key). `spam-fuzz` gains four 12,000-input families (dates must read back
+  canonically; accepted key files must be canonical and a public key never reads
+  as private; accepted plans must re-encode and stay closed; accepted publisher
+  command lines must keep every per-command rule) and a sequence oracle: COUNT/4
+  publisher operations (publish, renewals of random roles, rotations of random
+  roles), six per freshly created repository, each with an injected failure at a
+  random checkpoint in 60 % of the operations; after each, a client that keeps its
+  trusted state across the sequence must accept the repository and see exactly the
+  old or the new release (packages and root keys), `spam repo sign` with no options
+  must finish the release or refuse with `usage`, and no `pending/` may remain. The
+  quarter count keeps the run near its previous length: one operation costs about
+  0.04 s under Rosetta (file I/O and up to a dozen signatures). The fuzz runner now
+  runs the program in `BUILD/test/spam-fuzz`.
+  `spam-core` runs `scripts/tests/spam-publish-test.py` through the real binary:
+  `key generate` (modes, never replacing, relative paths, refusals in a fake
+  repository, a fake state directory, a world-writable directory and through a
+  symbolic link, usage errors); 17 usage errors and 6 operational refusals that
+  change nothing; create, publish of a program and its dependency, a client that
+  adds the repository by fingerprint, installs by name and runs the program
+  (criterion 7's local half with no fixture writing metadata), duplicates,
+  archives not signed by the given key, unsafe signing keys, an upgrade; holders
+  signing separately (`incomplete` with "1 of 2", pending refusals, the status
+  shown by `repo sign`, completion); acceptance criterion 9 built only with the
+  commands and checked by the client commands: a tampered archive (`untrusted`), a
+  tampered targets file (refused by a new client and by the publisher), expired
+  metadata (a timestamp dated 3 s ahead, refused after 4 s, install `unavailable`,
+  repaired by `repo sign`), an older `repository.json` (rollback), metadata signed by
+  unknown keys (another repository's `repository.json`), a targets key rotation
+  (root 2, clients follow, the old key signs nothing) and its revocation (targets
+  signed with the removed key in a copy that still trusts it, copied in: refused),
+  a root rotation that stays pending with the new key alone, whose half-signed root
+  file put in place is refused (`root-rotation`), completed with the old key, and a
+  client added with the first fingerprint walking to root 3; the repository lock
+  held at `pending-written` and `timestamp-written` (`busy`, a client reads
+  meanwhile); error and self-SIGKILL at every checkpoint of `publish` (7),
+  `sign` of three roles (6), `rotate-key` of the snapshot key (6) and `create` (7),
+  each followed by a client update (old or new release accepted), `repo sign`
+  (finishes or `usage`), no `pending/` left, the publish visible after a retry, and
+  a further command that removes every leftover; and finally a search of every
+  publisher command's output for each private key in hex and raw.
+  `make run-test-spam-publish` (part of `run-tests`) boots a PID 1 selftest in which
+  root only prepares two homes and three signed archives; uid 1000 generates keys,
+  creates a repository in its home, publishes a program and its dependency, rotates
+  the targets key and publishes a second version; uid 1001 adds the repository by
+  fingerprint, installs, runs the program, updates through the rotation and upgrades;
+  then expired metadata, an older `repository.json`, a tampered targets file, a
+  tampered archive and unknown keys are each refused, and nothing outside the homes
+  and /srv changes (45 checks). Its deadline, 60 s, is D-081's minimum: the Mac under
+  TCG took 14 s (2026-12-07) → 4 x 14 = 56 → 60. Eleven single-change mutants
+  aimed at the security properties are each caught by named cases (STATUS.md).
 
 ## Continuous integration
 
