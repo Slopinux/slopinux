@@ -22,6 +22,10 @@
 //!   name; random IPv4/IPv6 addresses written in every text form parse back to the
 //!   same bytes.
 //!
+//! - tls (part 4, D-117): the TLS 1.3 client on mutated, re-framed and re-fragmented
+//!   server flights from a recorded valid handshake, and on mutated post-handshake
+//!   messages (`tls-fuzz.rs` has the oracles); count / 4 and count / 16 inputs.
+//!
 //! Prints `sloptls-fuzz: PASS (...)` or the first failing input in hex; exit 0 or 1.
 
 #![no_std]
@@ -47,11 +51,15 @@ mod anchor_cases;
 #[path = "chain-cases.rs"]
 #[allow(dead_code)]
 mod chain_cases;
+#[path = "tls-server.rs"]
+mod tls_server;
+#[path = "tls-fuzz.rs"]
+mod tls_fuzz;
 
 use support::{cases, cert, hex, issuer_of, tlv};
 
 /// xorshift64*: fast and deterministic.
-struct Rng(u64);
+pub struct Rng(u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -60,14 +68,14 @@ impl Rng {
         self.0 ^= self.0 >> 27;
         self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         if n == 0 {
             0
         } else {
             (self.next() % n as u64) as usize
         }
     }
-    fn byte(&mut self) -> u8 {
+    pub fn byte(&mut self) -> u8 {
         self.next() as u8
     }
 }
@@ -80,9 +88,9 @@ fn parse_number(arg: &[u8]) -> Option<u64> {
     }
 }
 
-struct Failure(String);
+pub struct Failure(String);
 
-fn fail(what: &str, input: &[u8]) -> Failure {
+pub fn fail(what: &str, input: &[u8]) -> Failure {
     Failure(format!("{}: input {}", what, hex(input)))
 }
 
@@ -480,9 +488,12 @@ fn sloptls_fuzz(args: sloplibc::args::Args) -> i32 {
         let accepted = chain_family(&mut rng, count, &ders)?;
         let loaded = anchor_family(&mut rng, count, &ders)?;
         let dns = host_family(&mut rng, count)?;
+        let tls_count = count / 4;
+        let (connected, refused, refragmented) = tls_fuzz::tls_family(&mut rng, tls_count)?;
+        let post_failed = tls_fuzz::post_handshake_family(&mut rng, tls_count / 4)?;
         Ok(format!(
-            "x509 {} inputs ({} parsed, {} with a valid signature, tbs unchanged in all), chains {} ({} accepted), anchor files {} ({} loaded), hosts {} ({} DNS names) + {} IPv4/IPv6 round trips",
-            count, parsed, verified, count, accepted, count, loaded, count, dns, 2 * count
+            "x509 {} inputs ({} parsed, {} with a valid signature, tbs unchanged in all), chains {} ({} accepted), anchor files {} ({} loaded), hosts {} ({} DNS names) + {} IPv4/IPv6 round trips, tls handshakes {} ({} connected with identical messages, {} refused with an alert or a defined error, {} re-fragmented as the reference), post-handshake {} ({} failed cleanly)",
+            count, parsed, verified, count, accepted, count, loaded, count, dns, 2 * count, tls_count, connected, refused, refragmented, tls_count / 4, post_failed
         ))
     })();
     match result {
