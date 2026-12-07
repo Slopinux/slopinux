@@ -193,16 +193,28 @@ void fold_unary(struct sema *s, struct node *n);
 void fold_binary(struct sema *s, struct node *n);
 void fold_cond(struct sema *s, struct node *n);
 
-/* sexpr.c */
+/* sexpr.c: primary, postfix and unary expressions, the dispatcher */
 struct node *expr(struct sema *s, struct node *n);
+struct node *compound_literal(struct sema *s, struct node *n);
+
+/* sconv.c: conversions and the assignment rules */
+struct node *efail(struct sema *s, struct node *n);
 struct node *rvalue(struct sema *s, struct node *n);
 struct node *rexpr(struct sema *s, struct node *n);
+struct type *vtype(struct sema *s, const struct node *e);
+struct type *ptype(struct sema *s, const struct node *e);
+struct node *promote(struct sema *s, struct node *e);
+int is_register(const struct node *e);
 struct node *convert(struct sema *s, struct node *e, struct type *to, int reason);
 struct node *assign_conv(struct sema *s, struct node *e, struct type *to,
                          const char *what, const struct node *at);
 struct node *new_conv(struct sema *s, struct node *e, struct type *to, int reason);
 struct node *scalar_cond(struct sema *s, struct node *e, const char *what);
-struct node *compound_literal(struct sema *s, struct node *n);
+
+/* sbinary.c: binary, conditional and assignment operators */
+struct node *binary_expr(struct sema *s, struct node *n);
+struct node *conditional_expr(struct sema *s, struct node *n);
+struct node *assignment_expr(struct sema *s, struct node *n);
 
 /* sbuiltin.c */
 struct node *builtin_call(struct sema *s, struct node *n);
