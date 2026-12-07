@@ -756,6 +756,29 @@ clippy-sloptls-library: $(SLOPLIBC_RLIB)
 CLIPPY_TARGETS += clippy-sloptls-library
 CLIPPY_ROOTS += sloptls/src/lib.rs
 
+# Part 4 (D-117): the same crate compiled with --cfg sloptls_test_hooks, which adds the
+# test-only entry points of sloptls/src/hooks.rs (replaying RFC 8448's recorded
+# ClientHellos, replacing the certificate check, setting sequence numbers). Only the
+# RFC 8448 trace test links it; the production rlib above has none of it
+# (scripts/tests/sloptls-test.sh checks).
+SLOPTLS_HOOKS_RLIB := $(LIBDIR)/hooks/libsloptls.rlib
+$(SLOPTLS_HOOKS_RLIB): $(wildcard sloptls/src/*.rs) $(SLOPLIBC_RLIB)
+	@mkdir -p $(dir $@) $(RUST_DEPS)
+	@$(BUILD_STEP) $(LOGS)/rustc-sloptls-hooks-library.log \
+	    $(RUSTC) $(RUSTFLAGS) --cfg sloptls_test_hooks --crate-type rlib --crate-name sloptls \
+	    --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/sloptls-hooks-library.d sloptls/src/lib.rs
+-include $(RUST_DEPS)/sloptls-hooks-library.d
+
+.PHONY: clippy-sloptls-hooks-library
+clippy-sloptls-hooks-library: $(SLOPLIBC_RLIB)
+	@mkdir -p $(BUILD)/test/clippy/sloptls-hooks-library
+	@$(BUILD_STEP) $(LOGS)/clippy-sloptls-hooks-library.log \
+	    $(CLIPPY) $(CLIPPYFLAGS) --cfg sloptls_test_hooks --crate-type rlib --crate-name sloptls \
+	    --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --out-dir $(BUILD)/test/clippy/sloptls-hooks-library --emit=metadata sloptls/src/lib.rs
+CLIPPY_TARGETS += clippy-sloptls-hooks-library
+
 $(eval $(call RUST_PROGRAM,sloptls-test,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,sloptls-test-ubsan,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_UBSAN_LIB)))
 $(eval $(call RUST_PROGRAM,sloptls-fuzz,tests/sloptls/sloptls-fuzz.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
