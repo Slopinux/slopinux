@@ -141,6 +141,7 @@ def main():
         cases(fx, m1, m2, p1, p2)
         verified_cases(fx, m1, m2, p1, p2)
         review_cases(fx, m1, m2, p1, p2)
+        arithmetic_cases(fx, m1)
     finally:
         fx.close()
     return 0 if failures == 0 else 1
@@ -500,6 +501,23 @@ def review_cases(fx, m1, m2, p1, p2):
     r = run([("devnull", 10, False, [f"{m1}/plain/10"])], sink="/dev/null", what="non-regular sink")
     check("non-regular sink: refused", r.error == "invalid:sink-is-not-a-regular-file", r.error)
 
+
+
+def arithmetic_cases(fx, m1):
+    """PR #111 review (P1): numbers at the edge of 64 bits from a hostile server end
+    the attempt with an error; the test program must never abort."""
+    for kind, resume, expected in (("range-max", True, "0:bad-content-range"),
+                                   ("range-max-cl", True, "0:bad-content-range"),
+                                   ("range-beyond", True, "0:bad-content-range"),
+                                   ("cl-max", False, "0:too-large"),
+                                   ("chunk-max", False, "0:too-large"),
+                                   ("chunk-over", False, "0:protocol:BadChunkSize")):
+        prefill(f"edge-{kind}", body(1000))
+        r = run([(f"edge-{kind}", 1500, resume, [f"{m1}/{kind}/1000"])], what=f"edge {kind}")
+        check(f"edge {kind}: {expected}", r.failure() == expected, r.results)
+        kept = 1000 if resume else 0
+        check(f"edge {kind}: sink holds {kept} bytes", content(f"edge-{kind}") == body(kept),
+              len(content(f"edge-{kind}") or b""))
 
 def skip_line(what):
     line = f"{NAME}: SKIP: {what}"
