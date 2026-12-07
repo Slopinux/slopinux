@@ -145,18 +145,12 @@ pub enum Error {
 }
 
 impl Error {
-    /// A local failure: trying another mirror cannot help. Also final (D-119, open
-    /// question 1, the conservative choice): a refused server certificate, which may
-    /// mean an attack on the path, stops the download instead of trying the next
-    /// mirror; and a failing random source.
+    /// A local failure: trying another mirror cannot help. Also final: a failing
+    /// random source. A refused server certificate fails that mirror only, also on a
+    /// redirect target (owners' answer of 2026-12-07 to D-119 question 1): it is never
+    /// retried on that server for this file, and it is reported as itself.
     pub fn is_final(&self) -> bool {
-        matches!(
-            self,
-            Self::Sink(_)
-                | Self::Local(_)
-                | Self::Invalid(_)
-                | Self::Tls { error: TlsError::Certificate(_) | TlsError::Random, .. }
-        )
+        matches!(self, Self::Sink(_) | Self::Local(_) | Self::Invalid(_) | Self::Tls { error: TlsError::Random, .. })
     }
 
     /// The connection was cut while the body was arriving: the bytes received so far
