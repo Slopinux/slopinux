@@ -21,13 +21,16 @@ last refreshed for #8 on `stage8-8-profiles`.
   `memfd_create` (`sys/mman.h`).
 - **Where TLS plugs in.** (1) `repo_config::location`/`mirror` and `url::Url::parse`
   refuse `https://` today (`Refused::Unavailable`, `UrlError::HttpsUnsupported`):
-  accept it there. (2) `RepoTransport::open` and `archive_source` choose the
-  transport by scheme: an `https://` repository still goes to `HttpRepository`
-  (the download library does the scheme work), so these need no new type unless a
-  per-repository CA file must be passed (decision 6 of D-118: `repo add … --ca
-  FILE`); store it in the list entry's reserved `ca` field (format 2 already writes
-  `"ca": null`, and this version refuses any other value with a message naming the
-  CA file, so no format change is needed; add the field to `repo_config::Entry`,
+  accept it there. (2) Three places select by scheme with `repo_config::is_http`,
+  and each must be extended for `https://` (an `https://` URL does **not** reach
+  `HttpRepository` by itself): `RepoTransport::open` (`repo_transport.rs`: anything
+  not `is_http` is opened as a local directory), `archive_source` (same file: a
+  relative path is fetched over HTTP only when the repository URL `is_http`), and
+  `List::parse`/`encode` in `repo_config.rs` (format 2 and the `mirrors`/`ca` fields
+  are written and accepted only when an entry `is_http`). A per-repository CA file
+  (decision 6 of D-118: `repo add … --ca FILE`) goes in the list entry's reserved
+  `ca` field (format 2 already writes `"ca": null`; this version refuses any other
+  value with a message naming the CA file; add the field to `repo_config::Entry`,
   `List::parse`/`encode` and `repo list`). (3) In the library, `http::Transfer` owns
   the connection: it sends the request bytes and feeds received bytes to
   `http_response::ResponseParser`; a TLS layer goes between `net::send`/`net::recv`
@@ -36,6 +39,30 @@ last refreshed for #8 on `stage8-8-profiles`.
   `Error::Url(HttpsUnsupported)`, `net-https`). The other branch,
   `stage8-13e-https-download`, does this in the library; a later "part 6" (D-120)
   joins the two.
+- **What changed in the review round (2026-12-07) that the HTTPS branch must
+  follow.** No signature of the three places above changed; `archive_source` now
+  refuses every full URL (`Location::Url`, any scheme, in both kinds of
+  repository), so an `https://` archive URL in metadata stays refused (owners'
+  answer: archives come only from the repository's own servers). Library
+  (`download.rs`, PR #111's code): `Options` has two new fields,
+  `stop_after_failure: bool` (no job starts after a failed one; running ones
+  finish; queued ones end with no attempt) and `job_limit_ms: Option<u64>` (one
+  deadline per job over all its mirrors, attempts and redirects; new
+  `http::Error::JobTimeout`, final, code `job-timeout`); every `Options { … }`
+  literal must set them. `Content::Bounded` files are never continued on another
+  mirror; a continued `Content::Known` file that ends in `Mismatch` is retried
+  once from zero on the same mirror (`http::Transfer::continued()` is new). A TLS
+  failure's `is_final()` decides whether `job_limit_ms`'s next mirror is tried.
+  SPAM: `repo_http::HttpRepository` gained `start_at`, `pin_root`, `delivered`,
+  `server`, `servers` (passes over servers and the pinned bootstrap root);
+  `repo_cli::update_over` and `repo_cli::next_server` are public (the fuzz uses
+  them); `repo_http::set_concurrency`/`concurrency` (test-only CLI) and
+  `job_limit_ms`; `STOPPED` (ECANCELED) for downloads never started. Command:
+  `spam repo set-mirrors NAME [--mirror URL …]` (same mirror rules, so `https://`
+  mirrors need the same change as `repo add`'s). Stored format: unchanged (list
+  format 2). Behaviour: the main URL's 404 for the next root is final; a copy that
+  fails a check moves the update to the next server (D-118's table); repository
+  URLs refuse escaped unreserved characters and IPv4-mapped IPv6 addresses.
 - **What my code assumes about the byte stream.** Nothing beyond ordered bytes with
   a clean end-of-stream (close-delimited bodies are accepted) and errors as errno:
   `repo_http` sees only `download::run` outcomes (`Success`/`Failure` with
@@ -45,20 +72,24 @@ last refreshed for #8 on `stage8-8-profiles`.
   local CA-file problem), and `repo_http::class` needs one new `Net` code for them
   (it is exhaustive, so the compiler will point there); `repo_config::fetch_code`/
   `fetch_of`/`fetch_text` hold the stored codes and texts.
-- **Owner questions.** Fifteen open questions of D-118 (A–O) await the owner, each
-  implemented conservatively; if an answer changes a behaviour, change only that
-  behaviour and its tests. Mirrors and progress were answered on 2026-12-07.
+- **Owner questions.** The owners answered D-118's questions A–O and the review's
+  on 2026-12-07 (decisions 7–13 there); nine new questions are open, each
+  implemented with the smallest literal reading; if an answer changes a behaviour,
+  change only that behaviour and its tests.
 - **Tests to extend.** `tests/spam/http-repo-cases.rs` (unit),
-  `tests/spam/http-repo-fuzz.rs` (scripted server in a forked child; extend
-  `Behaviour` for TLS failures), `scripts/tests/spam-http-repo-test.py` with
+  `tests/spam/http-repo-fuzz.rs` (1 to 4 scripted servers in forked children and an
+  in-memory model of the rules; extend `Behaviour` and the model for TLS failures),
+  `scripts/tests/spam-http-repo-test.py` and `spam-http-repo-servers.py` with
   `RepoServer` in `tests/spam/httpfixture.py` (rules by path prefix), and
   `run-test-spam-http` (`tests/spam/spam-http-selftest.rs`,
   `scripts/tests/spam-http-qemu-test.py`: host repository via the publisher
   commands, guest at 10.0.2.2).
 - **Known limits.** Metadata parsing is quadratic in targets entries until the
   sloplibc allocator fix lands (keep test repositories small); HTTP adds no extra
-  parsing. An install's archives exist twice in memory briefly while each is read
-  from its in-memory file (bounded by 128 MiB per install).
+  parsing. While an install's archives are read from their in-memory files, all of
+  them exist once and the one being read twice (at most 256 MiB at the 128 MiB
+  bound). Intermediate commits `06a04bb`–`c2ac349` of the review round do not build
+  alone (the library's new `Options` fields reach their callers in `3fbaea8`).
 
 ## Earlier notes: #9 part 3, then #10
 

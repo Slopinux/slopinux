@@ -1270,6 +1270,60 @@ never end up in a runtime image, and the ELF audit enforces that.
   single-change mutants aimed at the security properties are each caught by a named
   test (STATUS.md).
 
+- Stage 8 #10 part 2, review of PR #129 and the owners' answers of 2026-12-07
+  (D-118). The download library suite (`make spam-http-run`) changed in five checks
+  of PR #111 that encoded the old resume rules, each now pinning D-118's rule: a cut
+  file with a known SHA-256 still continues with `Range` on the next mirror, an
+  unpinned one starts there from zero (and a cut on the last mirror keeps that
+  mirror's own bytes); a continued file that does not match makes that same mirror
+  fetch it again from zero (the wrong-prefix case now succeeds on the second
+  mirror, the 416 case on the first), only once (`wrong-range` fixture kind), and a
+  200 answer to `Range` is not retried. New: `--stop-after-failure` (one and two at
+  a time: no job starts after a failure, the running one finishes, queued sinks
+  untouched; a control without the option) and `--job-limit` (a stalled then a
+  dripping mirror, each within its own limits, end in `job-timeout` at the job's
+  1.5 s, the third mirror never asked); `0x7f.1`, `2130706433` and
+  `127.000.000.001` are looked up in DNS (the silent nameserver receives the query)
+  and nothing connects to 127.0.0.1. `spam-unit` adds the URL forms (escaped
+  unreserved characters and dot segments refused, `%2f` kept upper-cased, RFC 5952
+  IPv6, IPv4-mapped and zone ids refused, number-like names kept as names), the
+  next-server table (15 classes), the per-file limit's arithmetic and the
+  test-only concurrency's clamp; two checks that encoded refused rules changed
+  (archives at a full URL are now refused in both kinds of repository; a download
+  never started is `ECANCELED`). `spam-fuzz`'s HTTP transport family now runs
+  COUNT/16 scenarios (750 by default; the count, how many had 2 to 4 servers and
+  how many were accepted are printed) on 1 to 4 forked servers, each with its own
+  release (stale, fresh, rotated) and its own behaviour per file (adding junk then
+  a closed connection, silence at most once per scenario under 1.5 s limits, and
+  empty servers), honest answers honouring `Range`, through `repo_cli::update_over`
+  and the pinned bootstrap, against an in-memory model that states the rules
+  separately (which server's copy each file comes from, how failures are classed,
+  which failures start a pass on the next server). The host suite adds
+  `scripts/tests/spam-http-repo-servers.py` (loaded by `spam-http-repo-test.py`):
+  a junk prefix and two honest releases of `repository.json` with a cut, and a junk
+  archive prefix continued by the last server; no download after a failed archive
+  for 1, 2 and 5 at a time with the failing archive first, in the middle and last
+  (requests counted exactly by the server, duration bounded; the test-only
+  `SPAM_TEST_CONCURRENCY`); 2 × 70 MiB of signed lengths refused before any
+  request; no stale 404 detail, the 1,024-version probe bound, each server's own
+  reason; each next-server row (rollback, expired, signature, malformed: next
+  server; transport, missing, binding: the update ends) and a rotation with a stale
+  mirror; the next root (main URL's 404 final, 503 asks the mirror) and the freeze
+  bound (503 + 404, 503 + 503, expiry); the pinned root on a later server, after an
+  endless body, and on none; the per-file limit (three servers dripping within every
+  per-attempt limit, with redirects, end at 11 s); full archive URLs (`location`;
+  no request from a local repository); `repo set-mirrors` (validation, state kept,
+  error and SIGKILL at its 5 checkpoints); and the "as built" answers by name
+  (`lock`, `redirects-not-remembered`, `dry-run-downloads`, `proxies-ignored`,
+  `sequential-update`, `redirect-to-private`, `no-metadata-progress`). The
+  existing host-suite cases changed where they encoded answered questions (the
+  mirrors are not asked for the next root; a stale first mirror now moves on; at
+  most 10 archive requests after a failure); the timestamp misbehaviour cases also
+  assert the trusted versions. The libc test of `memfd_create` deliberately has no
+  container skip: Docker's default seccomp profile allows the call, and a failure
+  there would be a real signal (the project's rule: skip only on positive
+  detection).
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
