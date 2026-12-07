@@ -283,6 +283,14 @@ fn key_files(c: &mut Checks) {
     c.check(made.as_ref().map(|(k, _)| Some(*k) == keyfile::parse_public(&public)).unwrap_or(false), "key files: generate returns the public key");
     c.check(matches!(keyfile::generate(&key_path), Err(Error::Repo("exists", _))), "key files: an existing key file is never replaced");
     c.check(dir.read("a", 200, false).ok() == Some(private.clone()), "key files: the refused generate left the key unchanged");
+    // Only FILE exists (no FILE.pub): exclusive creation alone must refuse it.
+    dir.write_new_mode("c", b"user data", 0o600).unwrap();
+    c.check(
+        matches!(keyfile::generate(&format!("{}/c", path)), Err(Error::Repo("exists", _)))
+            && dir.read("c", 200, false).ok().as_deref() == Some(&b"user data"[..])
+            && fs::lstat(&dir, "c.pub").is_err(),
+        "key files: an existing FILE without FILE.pub is never overwritten",
+    );
     dir.write_new_mode("b.pub", b"x", 0o644).unwrap();
     c.check(matches!(keyfile::generate(&format!("{}/b", path)), Err(Error::Repo("exists", _))) && fs::lstat(&dir, "b").is_err(), "key files: an existing FILE.pub refuses generate and creates nothing");
     let read = keyfile::read_private(&key_path, None);
@@ -379,7 +387,7 @@ fn flows(c: &mut Checks) {
     let targets = state.targets(now).unwrap().clone();
     c.check(targets.packages.iter().all(|e| repository::fetch_package(&mut t, e).is_ok()), "flows: every published archive passes check_package");
     c.check(
-        matches!(pf::publish(&dir, &anchor, &[hello.clone()], &[Role::Targets, Role::Snapshot, Role::Timestamp], &[5, 4, 3], now), Err(Error::Repo("exists", _))),
+        matches!(pf::publish(&dir, &anchor, core::slice::from_ref(&hello), &[Role::Targets, Role::Snapshot, Role::Timestamp], &[5, 4, 3], now), Err(Error::Repo("exists", _))),
         "flows: the same name and version again is refused",
     );
     c.check(

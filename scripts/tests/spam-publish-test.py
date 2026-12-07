@@ -139,6 +139,10 @@ def keys(p):
     assert len(private) == 97 and private.startswith(b"slopinux-ed25519-private-key-v1\n")
     assert p.error("key", "generate", p.keys / "k1")["code"] == "exists"
     assert (p.keys / "k1").read_bytes() == private
+    # A FILE without FILE.pub is never overwritten either (exclusive creation).
+    (p.keys / "plain").write_bytes(b"user data")
+    assert p.error("key", "generate", p.keys / "plain")["code"] == "exists"
+    assert (p.keys / "plain").read_bytes() == b"user data" and not (p.keys / "plain.pub").exists()
     # relative paths are taken from the working directory
     rel = p.value("key", "generate", "keys/k2")
     assert (p.keys / "k2").exists() and rel["private_key"] == "keys/k2"

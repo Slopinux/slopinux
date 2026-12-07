@@ -182,6 +182,7 @@ pub fn sign(dir: &str, anchor: &[u8; 32], roles: &[Role], seeds: &[usize], now: 
     run_with(seeds, |s| publish_repo::sign(&repo, anchor, &expires(roles, FAR), s, now, hook))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn rotate(dir: &str, anchor: &[u8; 32], role: Role, old: usize, new: usize, roles: &[Role], seeds: &[usize], now: u64) -> fs::Result<Report> {
     let repo = publish_repo::open(dir, false)?;
     run_with(seeds, |s| publish_repo::rotate(&repo, anchor, role, &key(old), &key(new), &expires(roles, FAR), s, now, hook))
