@@ -1225,13 +1225,14 @@ never end up in a runtime image, and the ELF audit enforces that.
 
 - Stage 8 #13 part 5 (D-119, HTTPS in the download library). `make spam-https-run`
   (part of `make check`; loopback only, no root):
-  - `spam-https-test unit` and `spam-https-test-ubsan unit` (36 checks each):
+  - `spam-https-test unit` and `spam-https-test-ubsan unit` (39 checks each):
     `spam::transport::TlsStream` over a fake socket against the scripted TLS 1.3
     server of `tests/spam/https-server.rs` (built only from the sloptls test server's
     independent `tls-proto.rs` and the Ed25519 chain of `tls-certs.rs`; the client is
     the production `Client` with kernel randomness). The reference exchange, ALPN
     confirmed and absent, 1-byte reads of many small records with empty records and
-    tickets (back-pressure); 20 socket behaviours (recv and send limits of 1 to 4,096
+    tickets (decrypted data waits in the client; the transport's own buffer is not
+    used, since each 8 KiB `recv` is taken whole); 20 socket behaviours (recv and send limits of 1 to 4,096
     bytes, four would-block masks) each giving exactly the reference; would-block at
     each single call in turn (all identical to the reference); EPIPE at each of 12
     send calls (`Io(32)`, no stall); the end of the stream after every byte count of
@@ -1241,7 +1242,12 @@ never end up in a runtime image, and the ELF audit enforces that.
     before the handshake for a server that stops before ServerHello, after it, or
     before Finished, and `user_canceled` then close_notify when such a stream is
     dropped; a wrong host name and an unknown CA refused with nothing sent after;
-    close_notify when a connected stream is dropped.
+    close_notify when a connected stream is dropped; back-pressure (fix round 1):
+    one 64 KiB `recv` of several full records while nothing is read makes the
+    client refuse bytes, a second `fill` must not receive (the server's count of sent
+    bytes is unchanged although more is queued), and the 150,000-byte response
+    arrives whole and in order, then close_notify. `download::run`'s 16 KiB `recv`
+    never makes the client refuse bytes (D-119 says why).
   - `spam-https-test fuzz` (400 cases, seed 0x5119) and its UBSan twin (100 cases,
     seed 0x5120): the real `spam::http::Transfer` over a TCP connection on
     127.0.0.1 to the scripted server in the same process. Each case draws the body
@@ -1264,8 +1270,15 @@ never end up in a runtime image, and the ELF audit enforces that.
     (`idle-timeout`), the wrong host name (`HostNameMismatch`). Every case: no
     application data before the client's Finished, no non-TLS byte from the client,
     the request seen exactly when the handshake completed, no hang (a step budget).
-    Seeds 1 to 6 and 0xdead with 600 cases each passed locally.
-  - `scripts/tests/spam-https-test.py` drives `spam-http-test --ca FILE` (161
+    Seeds 1 to 6 and 0xdead with 600 cases each passed locally. The cases depend
+    on the seed and also on socket timing (the driver's random choices follow
+    readiness), so two runs with one seed need not draw the same mix. Before them,
+    three fixed cases (fix round 1): the server sends its whole response, in one
+    write, with its handshake flight before the request arrives, and keeps the
+    connection open (`Content-Length` with close_notify, chunked without it,
+    close-delimited with it): each must succeed, which needs the read right after
+    the request is sent.
+  - `scripts/tests/spam-https-test.py` drives `spam-http-test --ca FILE` (185
     checks). Certificates are made with the `openssl` command (a P-256 CA in the
     anchor file, an unrelated CA, leaves for mirror.test, second.test, wrong.test and
     the IP 127.0.0.1, an expired leaf, a chain whose intermediate is signed with
@@ -1282,18 +1295,26 @@ never end up in a runtime image, and the ELF audit enforces that.
     close_notify: `protocol:Truncated`; a chunked body cut; close-delimited with
     close_notify: success, without: `tls-truncated` with the body kept and resumed by
     the next mirror through a 416); a server that keeps the connection open after a
-    complete response (done after the idle limit of 1 s, not 5 s); resume after a cut
+    complete response (done after the idle limit of 1 s, not 5 s; with an idle limit
+    of 10 s, after the 2 s cap: 2.06 s measured); resume after a cut
     with and without close_notify (`Range` checked); 10 downloads 5 at a time (the
     server's peak is 5; at most 5 sockets); redirects http → https (followed and
     verified; refused without a CA file), https → https to another name (its
     certificate is checked; the old name's certificate is refused), https → http
-    (`https-downgrade`, next mirror used, nothing fetched over http); `https://`
-    without a CA file and a mixed mirror list refused before any connection; an IP
+    (`https-downgrade`, next mirror used, nothing fetched over http), and on the
+    second hop of https → https → http and http → https → http (refused; the final
+    http server sees no connection); 5 redirects whose first goes from http to https
+    succeed and a 6th is `too-many-redirects`; a loop after http → https is
+    `redirect-loop`; `https://` without a CA file, as the mirror and as a redirect
+    target, refused with no connection to the target, and a mixed mirror list
+    refused before any connection; an IP
     literal with an iPAddress certificate (accepted) and with a DNS one (refused);
     stalls after the handshake and in the body (idle limit) and a server that keeps
     the socket readable (total limit). Against a raw TLS server on `ssl.MemoryBIO`
     that controls every TCP write: response, close_notify and the TCP end in one
-    write (`Content-Length` and close-delimited: success), a damaged record after a
+    write (`Content-Length` and close-delimited: success), the same with the
+    connection left open and unread (success at once, 0.03 s measured, idle limit
+    10 s: the close_notify already received ends it), a damaged record after a
     complete response (`BadRecordMac`, nothing kept), silence after the ClientHello
     and a handshake kept alive by change_cipher_spec records every 100 ms (both end
     at the connect limit). Every stall also checks that the client's CPU time stays
@@ -1318,6 +1339,21 @@ never end up in a runtime image, and the ELF audit enforces that.
     limit (loopback change_cipher_spec case: 8.1 s); the closing wait unbounded
     (loopback "server keeps the connection open": 5.02 s); an authentication failure
     after a complete response accepted (fuzz GarbageAfter, loopback damaged record).
+  - Mutants of fix round 1 (the independent review's survivors, rebuilt from its
+    descriptions in a scratch copy; all 8 now caught): the downgrade refused only on
+    the first hop (loopback "redirect https -> https -> http" and "http -> https ->
+    http": refused on the second hop, the http server saw no connection); the visited
+    list cleared when the scheme changes (loopback "6 redirects, the first from http to
+    https: too-many-redirects"); the anchors check only after the connect (loopback
+    "redirect http -> https without trust anchors: the target saw no connection");
+    the closing cap replaced by the idle limit (loopback "the closing wait is capped
+    at 2 s with idle 10 s": 5.02 s); no read of what the client holds when the
+    response completes (loopback "data and close_notify in one write, connection left
+    open": 2.02 s); pending bytes never given back (unit "back-pressure: every byte in
+    order", fuzz fixed case "early response, close-delimited"); `fill` receiving
+    while refused bytes wait (unit "back-pressure: no recv while refused bytes
+    wait"); no read right after the request (fuzz fixed case "early response,
+    Content-Length").
   - No QEMU suite in this part, like the HTTP library of D-092 (its QEMU end-to-end
     test belongs to the integration): the library has no command a booted image could
     run, and the host suites run the same static binaries a VM would. The HTTPS system

@@ -611,15 +611,16 @@ proper end. A connection that ends without it is accepted only after a response 
 is complete by its own framing (`Content-Length` reached, or the last chunk and the
 trailer end); otherwise it is `tls-truncated`: always for a close-delimited body,
 which only close_notify can end. After a complete response the client sends
-close_notify and reads on for at most 2 s (and the idle limit) for the server's
-close_notify or the end of the connection; a record that fails authentication or a
+close_notify, takes what it already received (the server's close_notify often comes
+with the last data), and otherwise reads on for at most 2 s (and the idle limit) for
+the server's close_notify or the end of the connection; a record that fails authentication or a
 fatal alert there still fails the attempt (the agent's reading of the answer).
 
 **Refused before any connection:** an `https://` URL without trust anchors (a job's
 mirror: the whole run is refused, "https:// needs trusted CA certificates, and none
-were given (pass the CA file)"; a redirect target: that mirror fails); a mirror list
-that mixes `http://` and `https://`. **Refused during a download:** a redirect from
-`https://` to `http://` (that mirror fails); a refused certificate stops the job
+were given (pass the CA file)"; a redirect target: that mirror fails, before the
+target's lookup); a mirror list that mixes `http://` and `https://`. **Refused during a download:** a redirect from
+`https://` to `http://`, on any hop of a redirect chain (that mirror fails); a refused certificate stops the job
 (open question 1 of D-119: the conservative choice).
 
 **Limits.** The limits of the HTTP client hold unchanged above TLS. The connect limit
@@ -644,6 +645,24 @@ redirect from https:// to http://".
 **Not supported:** connection reuse (every request is a new connection and a full
 handshake), session resumption, HTTPS proxies, client certificates, a system CA
 store.
+
+**Open questions (D-119), implemented conservatively, with what that costs** (from
+the review of PR #127): (1) a refused certificate stops the job: an attacker on the
+path to one mirror, or one mirror with an expired certificate, blocks the download
+from every mirror; (2) mixed `http://`/`https://` lists refused: no `http://`
+fallback next to `https://` mirrors; (3) https → http redirects refused, on every hop:
+mirrors that redirect to plain-HTTP CDNs fail; (4) `Range` resume across schemes
+allowed: no cost; (5) no trust anchors, refused before any connection: no cost; (6) a
+TLS failure after a complete response fails the attempt: the next attempt starts
+from byte 0; (7) no connection reuse or resumption: one full handshake per file; (8)
+alerts named by RFC name and number: no cost; (9) a refused certificate on a
+redirect target also stops the job (alternative: fail only that mirror).
+
+**Known property of the HTTP design (D-092):** a body cut on one mirror and resumed
+with `Range` from a mirror that serves different content is accepted when the caller
+gives no expected hash (`Content::Bounded`); there is no `If-Range`. Callers that
+download trusted data pass `Content::Known` or verify signatures or hashes after the
+download (D-119 names the repository code's cases).
 
 **For part 6 (the `spam repo` commands, D-120).** The CA file is given as `spam repo
 add NAME URL --ca FILE` and stored for that repository; mirrors as `--mirror URL`

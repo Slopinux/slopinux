@@ -5316,7 +5316,17 @@ one and mark the old one `Superseded by D-NNN`.
     (close_notify) and never touches the socket; `handshake` is flush, one fill, flush.
     Bytes the client does not take (its back-pressure while decrypted data waits) stay
     in a `pending` buffer, and no `recv` happens while they wait, so it never holds more
-    than one `recv` (16 KiB). `Stream` is `Plain(Fd)` or `Tls(Box<TlsStream<Fd>>)`.
+    than one `recv`. `Stream` is `Plain(Fd)` or `Tls(Box<TlsStream<Fd>>)`.
+    *When `pending` is used (fix round 1 after the review):* the client refuses bytes
+    only while decrypted data waits and its input buffer (one record, 16,645 bytes) is
+    full. `download::run` passes a 32 KiB buffer, so each `recv` is at most 16,384
+    bytes, and the transfer reads every decrypted byte before the next `fill`: then
+    the record that completes first frees at least as many bytes as were buffered
+    before the `recv`, and the client always takes all of it. So with `download::run`
+    the buffer stays empty; it is kept because `Transfer::on_ready` takes any buffer
+    size (a public function; the seam fuzz uses up to 64 KiB) and the client's
+    contract allows a partial take. The unit test "back-pressure" fills it with one
+    64 KiB `recv` of several full records.
     Reason: one `recv` per readiness keeps every transfer's step bounded (fairness, and
     the total limit is checked between steps); reading everything the client holds
     before going back to `poll` means a readable socket that yields no plaintext gives
@@ -5327,7 +5337,20 @@ one and mark the old one `Superseded by D-NNN`.
     and for POLLIN while input can help; while the request is sent, POLLOUT only (the
     server's tickets wait in the kernel, so a readable socket cannot wake the transfer
     in vain). After the request is sent, the transfer reads once at once, because data
-    the TLS client already holds would not wake `poll`.
+    the TLS client already holds would not wake `poll`: a server may send its response
+    with its Finished, before the request (TLS 1.3 allows server application data
+    then); it arrives in the handshake's `recv` and nothing more comes on the socket
+    (tested by the fixed fuzz cases "early response …"). Fix round 1 audited every
+    phase change that follows a `recv` for records left in the client: Connecting →
+    Handshaking (nothing received yet); Handshaking → Sending (records after the
+    server's Finished stay in the client: the immediate read takes them); Receiving →
+    Closing (the server's close_notify or alert may already be buffered behind the last
+    data: the transfer now reads what the client holds when the response completes,
+    before it waits, so a close_notify sent with the last data ends the connection at
+    once instead of after the 2 s wait); a redirect or a restart (the old connection is
+    dropped, its buffered bytes no longer matter); Closing (each step reads until
+    `Wait`). Within a step, the receive loop reads until `Wait` or the end of the
+    response.
   - **Order:** the request is passed to `Client::write` only in the `Sending` phase,
     which the transfer enters only when `handshake` reports the client `Connected`
     (chain validated for the URL's host, CertificateVerify and Finished verified);
@@ -5344,9 +5367,11 @@ one and mark the old one `Superseded by D-NNN`.
     of the same name either.
   - **Ends of responses, one decision** (`http::judge_tls_end(complete, end)`):
     close_notify is a proper end (the response parser then judges the framing, as at a
-    plain EOF); a transport end without it, a reset, or silence are accepted only when
-    the response is complete by its framing (answer 1); any other TLS failure is an
-    error even then. A `Content-Length` or chunked response that completes moves the
+    plain EOF); a transport end without it or a reset are accepted only when the
+    response is complete by its framing (answer 1); any other TLS failure is an error
+    even then. Silence is not judged there: before a complete response the idle limit
+    applies, and after it the closing wait just runs out (fix round 1 removed the
+    `TlsEnd::Quiet` variant, whose "incomplete" row could not occur). A `Content-Length` or chunked response that completes moves the
     transfer to `Closing`: it queues close_notify, reads on and drops plaintext for at
     most `TLS_CLOSE_WAIT_MS` = 2 s (and at most the idle limit and the total limit),
     and then judges the end. Reason: the outcome does not depend on how TCP splits the
@@ -5357,6 +5382,10 @@ one and mark the old one `Superseded by D-NNN`.
     received prefix for `Range` like any cut (D-092 answer 7); every other TLS failure
     cuts the sink back to its length before the attempt. Reason: conservative; those
     bytes were authenticated but the connection ended in a failure.
+  - **Module:** the TLS side of the transfer (`tls_text`, `TlsEnd`, `judge_tls_end`,
+    receiving over TLS, the closing wait) is in `spam/src/http_tls.rs`, a child module
+    of `http` whose public items are re-exported from `crate::http` (fix round 1; the
+    move changed no behaviour).
   - **Trust anchors and clock:** `download::Options::anchors: Option<Rc<TrustAnchors>>`,
     shared by every connection (the library never reads a CA file). The certificate
     time is read from `CLOCK_REALTIME` (new `net::unix_time`) when each TLS connection
@@ -5400,31 +5429,60 @@ one and mark the old one `Superseded by D-NNN`.
     A failing kernel random source is `TlsError::Random`: a final, local error.
 - **Open questions awaiting the owners** (each implemented as (a), the most
   conservative; tests pin (a)):
+  Cost of (a), from the independent review of PR #127 (2026-12-07), after each.
   1. A refused server certificate on one mirror: (a) stops the whole download (a
      final error; the next mirror is not tried, because it may mean an attack on the
      path); (b) a mirror failure like the others, and the next mirror is tried.
+     *Cost:* an attacker on the path to any one mirror, or one mirror with an expired
+     certificate, blocks the download from every mirror, whereas a TCP reset only moves
+     on to the next.
   2. A mirror list that mixes `http://` and `https://`: (a) refused before anything is
      downloaded ("mirrors mix http:// and https://"); (b) allowed, each mirror fetched
-     with its own scheme (then question 4 matters).
+     with its own scheme (then question 4 matters). *Cost:* no `http://` fallback next
+     to `https://` mirrors.
   3. A redirect from `https://` to `http://`: (a) refused as a downgrade, a mirror
-     failure (the next mirror is tried); (b) refused and final; (c) followed.
+     failure (the next mirror is tried), on every hop of a redirect chain; (b) refused
+     and final; (c) followed. *Cost:* mirrors that redirect to plain-HTTP CDNs fail.
   4. `Range` resume across an `https://` and an `http://` attempt (possible today only
      through a redirect chain): (a) allowed, because the sink holds only bytes the
      earlier transport delivered and the size and SHA-256 decide; (b) start from zero
-     whenever the scheme changes.
+     whenever the scheme changes. *Cost:* none.
   5. `https://` without trust anchors: (a) refused before any connection (the whole
-     run for a mirror URL; that mirror for a redirect target), never a plaintext
-     fallback; (b) a configured default CA file (none is shipped, D-094).
+     run for a mirror URL; that mirror for a redirect target, before its lookup),
+     never a plaintext fallback; (b) a configured default CA file (none is shipped,
+     D-094). *Cost:* none.
   6. A fatal TLS error after a complete response: (a) the attempt fails (the agent's
-     reading of answer 1); (b) accepted, since the response was complete.
+     reading of answer 1); (b) accepted, since the response was complete. *Cost:* the
+     next attempt downloads the file again from byte 0.
   7. Connection reuse and session resumption: (a) none, every request is a new TCP
      connection with a full handshake (cost per file: the handshake's round trip, an
      X25519 exchange, the chain validation and the CertificateVerify check; not
      measured on real hardware);
      (b) keep-alive, (c) resumption (owners' answer 7 of D-115/D-117 excludes it).
+     *Cost:* one full handshake per file.
   8. What the user sees for each alert: (a) the alert's RFC name and number ("the
      server ended the TLS connection with the alert handshake_failure (40)") and, for
      protocol_version, "does not support TLS 1.3"; (b) more specific advice per alert.
+     *Cost:* none.
+  9. (From the review.) A refused certificate on a *redirect target*, not on the
+     mirror itself: (a) stops the whole job, as question 1 (implemented); (b) fails
+     only that mirror, so one mirror's redirect cannot block all other mirrors.
+     *Cost of (a):* a mirror that redirects to a host with a bad certificate stops the
+     download from every mirror.
+- **A known property of D-092, not of this decision** (recorded after the review): a
+  body cut on one mirror and resumed with `Range` from another mirror that serves
+  different content is accepted when the caller gives no expected hash
+  (`Content::Bounded`): there is no `If-Range` or validator check. On the
+  HTTP-repositories branch (`stage8-10b-http-repos`, read at its head on 2026-12-07,
+  another agent's work in progress): `HttpRepository` fetches files listed in signed
+  metadata with `fetch_listed` (`Content::Known`: size and SHA-256 enforced), and
+  `fetch` (`Content::Bounded`) is used for the root and timestamp metadata
+  (`repo_trust.rs`, `publish_repo.rs`), whose signatures are verified before use, and
+  for archives in `repo_install.rs`, whose length and hash `check_package` checks
+  against the signed targets entry. Every job starts with `resume: false`, but within
+  one job a cut on one mirror is still resumed from the next (D-092 answer 7), so a
+  bounded file can be mixed from two mirrors; the signature or hash check after the
+  download refuses it, so mixed content does not reach trusted data.
 - **Not implemented:** HTTPS proxies, client certificates, revocation, session
   resumption and keep-alive, pinning, a system CA store, and the `spam repo` commands
   (part 6, D-120).
