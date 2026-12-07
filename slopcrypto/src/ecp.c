@@ -18,6 +18,9 @@
  *
  * Constant time: the field arithmetic is bignum.c's (no branch on values); the
  * scalar multiplication always doubles and adds and keeps the sum through a mask.
+ * Wiping: the scalar multiplication, the point addition and doubling and the affine
+ * conversion wipe their temporaries with slop_wipe (as x25519.c's ladder does); the
+ * bignum functions under them do not wipe their own limb buffers (D-110).
  * slopcrypto-test.sh checks the compiled ec_point_add and ec_point_double have no
  * conditional branch and ec_scalarmult only its loop. Inversion (to affine
  * coordinates) is Fermat's a^(p-2), whose exponent is public.
@@ -279,6 +282,17 @@ void ec_point_double(const struct ec_curve *curve, struct ec_point *r,
     bn_select(r->x, x3, x3, ~0UL, curve->limbs);
     bn_select(r->y, y3, y3, ~0UL, curve->limbs);
     bn_select(r->z, z3, z3, ~0UL, curve->limbs);
+
+    /* Temporaries derived from the point (secret in ECDH), wiped as x25519.c does. */
+    slop_wipe(zz, sizeof zz);
+    slop_wipe(t, sizeof t);
+    slop_wipe(m, sizeof m);
+    slop_wipe(yy, sizeof yy);
+    slop_wipe(s, sizeof s);
+    slop_wipe(x3, sizeof x3);
+    slop_wipe(y3, sizeof y3);
+    slop_wipe(z3, sizeof z3);
+    slop_wipe(y4, sizeof y4);
 }
 
 void ec_point_add(const struct ec_curve *curve, struct ec_point *r,
@@ -326,6 +340,22 @@ void ec_point_add(const struct ec_curve *curve, struct ec_point *r,
     ec_point_select(curve, &sum, q, &sum, p_infinity);
     ec_point_select(curve, &sum, p, &sum, q_infinity);
     ec_point_select(curve, r, &sum, &sum, ~0UL);
+
+    /* Temporaries derived from the points (secret in ECDH), wiped as x25519.c does. */
+    slop_wipe(z1z1, sizeof z1z1);
+    slop_wipe(z2z2, sizeof z2z2);
+    slop_wipe(u1, sizeof u1);
+    slop_wipe(u2, sizeof u2);
+    slop_wipe(s1, sizeof s1);
+    slop_wipe(s2, sizeof s2);
+    slop_wipe(h, sizeof h);
+    slop_wipe(rr, sizeof rr);
+    slop_wipe(hh, sizeof hh);
+    slop_wipe(hhh, sizeof hhh);
+    slop_wipe(v, sizeof v);
+    slop_wipe(t, sizeof t);
+    slop_wipe(&sum, sizeof sum);
+    slop_wipe(&doubled, sizeof doubled);
 }
 
 void ec_scalarmult(const struct ec_curve *curve, struct ec_point *r,
@@ -344,6 +374,7 @@ void ec_scalarmult(const struct ec_curve *curve, struct ec_point *r,
         ec_point_select(curve, &acc, &sum, &acc, 0UL - bit);
     }
     ec_point_select(curve, r, &acc, &acc, ~0UL);
+    slop_wipe(&base, sizeof base);
     slop_wipe(&acc, sizeof acc);
     slop_wipe(&sum, sizeof sum);
 }
