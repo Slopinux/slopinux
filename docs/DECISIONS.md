@@ -7111,3 +7111,133 @@ one and mark the old one `Superseded by D-NNN`.
 - **Consequences:** like all Slopinux crypto, HTTPS has had no independent review and
   is not described as secure or production-ready (AGENTS.md §8a). Part 6 (D-120) calls
   `download::run` with `Options::anchors` read from the repository's `--ca` file.
+
+## D-120 — `https://` repositories in the `spam` commands (Stage 8 #13 part 6)
+
+- **Date:** 2026-12-07 · **Status:** implemented on `stage8-13f-https-repos` (base: PR
+  #129's `stage8-10b-http-repos`, D-118; it contains PR #127's `stage8-13e-https-download`,
+  D-119, by merge). The owners' decisions below are binding; the choices after them
+  are the implementing agent's (Claude Opus 5.5), each open, listed with options at the
+  end. (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-120.)
+- **Problem:** join the HTTPS download library (D-119) and the repository commands
+  (D-118): `spam repo add NAME https://… --ca FILE`, later updates and installs over
+  TLS verified against that repository's CA certificates, without TLS ever adding to or
+  replacing what is trusted about packages.
+- **Owners' decisions and answers in force (2026-12-07, relayed by the project member
+  who forwards the owners' decisions):**
+  1. The CA file is given as `spam repo add NAME URL --ca FILE` and **stored for that
+     repository; later updates and installs use it**. No CA certificates are shipped;
+     there is no system trust store and no default.
+  2. `https://` with no CA file is refused before any connection.
+  3. A repository whose URL and mirrors mix `http://` and `https://` is refused.
+  4. A redirect from `https://` to `http://` is refused, on every hop.
+  5. A refused certificate fails that mirror only; the next is tried.
+  6. Every file uses a fresh connection and a full handshake; a TLS error after an
+     already complete response still fails that attempt; a download cut on an `https`
+     server may be resumed from another server within D-118's rules (only a file with
+     a known SHA-256 is continued on another server).
+  7. Mirrors: `--mirror URL`, repeatable, stored with the repository; changed with `repo
+     set-mirrors` (D-118).
+  8. A server that does not confirm ALPN is accepted; a missing close_notify is an error
+     only if the response was not complete by its own stated length (built in #125/#127;
+     being re-confirmed; nothing here depends on the opposite).
+  9. Repository trust does not change with the transport (D-091, D-114, D-118): name
+     and `--root-sha256`, signed metadata, thresholds, rollback and freeze protection,
+     expiry, the signed length and SHA-256 of archives, publisher signatures. TLS is
+     defence in depth and privacy; no check is skipped because a connection was TLS.
+- **Choices (the agent's; reference in SPAM.md "HTTPS repositories"):**
+  - **Storage.** `repo add` copies the bytes of the CA file it was given into
+    `STATE/repositories/c-<32 hex>.pem` (exclusive create with the scope's file mode
+    and owner, synced, no symbolic link followed: the same rules as state files), and
+    the list entry's `ca` field (reserved as `null` by D-118's format 3) becomes
+    `{"file":"c-…","sha256":"…"}`. Every use reads the copy with the state files'
+    checks (single-link regular file of the scope's owner and mode, at most 4 MiB) and
+    compares its SHA-256 with the list's. Why: later commands must not depend on the
+    original file (answer 1), and a copy bound by its hash cannot change under the
+    repository without the change being noticed; no new list format (format 3 already
+    has the field, and D-118's version refuses a non-null `ca` as unsupported).
+  - **What `repo add` validates.** The `--ca` path under the rules of a trusted `--key`
+    file (no symbolic link in the path; every ancestor and the file owned by root or
+    the caller and not writable by group or others; a single-link regular file; at most
+    4 MiB); then `TrustAnchors::from_pem`: a malformed file (base64, boundaries, a
+    private key, no certificate, no usable certificate) is refused with its line; a
+    certificate sloptls cannot use is skipped and shown as a warning
+    `FILE:LINE: certificate skipped: REASON` (also `ca_skipped` in `--json`); finally
+    the first update itself runs over TLS with those certificates. A refused add
+    creates nothing.
+  - **Later commands.** `repo list`, `search`, `info`, `check` and installs served from
+    the cache only check the copy's presence, owner, mode and SHA-256 (no parsing, no
+    connection); commands that connect parse it once per repository and command and
+    share it with every connection (`Rc<TrustAnchors>`). Skipped certificates are not
+    reported again (the copy is byte-identical to what was warned about at `repo add`).
+  - **Damage.** A copy that is missing, changed, of another owner or mode, a symbolic
+    link, or no longer parses makes the repository *damaged* like a damaged state
+    (D-114): it blocks the names it may provide, nothing is fetched from it, `repo list`
+    and `search` report it, `check` fails; the message names the file and the remedy
+    ("remove the repository and add it again with --ca FILE; the same name and
+    --root-sha256 resume its trusted state"). A damaged copy never turns into "no CA".
+  - **Removal.** `repo remove` keeps the trusted state as retained (D-118) and deletes
+    the CA copy after the commit (checkpoint `repo-ca-removed`); a later `repo add`
+    uses only the CA file it is given. A copy no list names (a kill between writing it
+    and the commit of `repo add`, or between the commit of `repo remove` and the
+    deletion) is removed by `spam check` as a writer and by the next successful update.
+  - **Scheme rules at the command line.** `--ca` exactly for an `https://` URL (usage
+    error otherwise, also for a local directory); mirrors of the URL's scheme at `repo
+    add` and `repo set-mirrors` (answer 3); archive locations are never full URLs
+    (D-118 answer), so signed metadata cannot lead an `https://` repository to
+    `http://` or to another host.
+  - **Installs.** All archives of `http://` repositories share one download run (as in
+    D-118); each `https://` repository's archives have a run of their own with that
+    repository's CA certificates, one after another; after a run with a failed archive
+    no further run starts (D-118 O).
+  - **Stored result codes.** `transport:ROLE:net-tls-NAME` and
+    `package-transport:net-tls-NAME` with NAME one of `unknown-ca`, `host-name`,
+    `expired`, `not-yet-valid`, `ca-expired`, `ca-not-yet-valid` (a certificate of the
+    CA file itself), `certificate` (another refusal), `version` (no TLS 1.3),
+    `truncated`, `downgrade`, `other`; a handshake timeout is `net-timeout`, a
+    failing random source a local I/O error; `net-https` (an `http://` repository
+    redirected to `https://`) keeps its code with new words. Messages add the
+    library's words for each server (`http::tls_text`, which now tells an expired CA
+    of the CA file from an expired server certificate).
+  - **Warnings.** A server whose certificate was refused while a later server served
+    the file is a warning: `repo add` and `repo update` print `warning: …` lines and
+    give `tls_warnings` in `--json`; `install` writes them to standard error (not with
+    `--json`, whose output is one document).
+  - **Tests' own seam.** The test-only `spam-fault` reads `SPAM_TEST_HOSTS=FILE` (names
+    from that file instead of /etc/hosts) so the host suite can use DNS names with
+    certificates for them; `spam` itself never reads it.
+- **Not supported:** a system trust store or default CA file, revocation, client
+  certificates, proxies, connection reuse or session resumption, pinning beyond the
+  CA file, changing a repository's CA except by remove and add.
+- **Open questions awaiting the owners** (the first option of each is implemented and
+  pinned by tests; the agent's recommendation is marked):
+  - A. How the CA file is stored: (a) a copy of its bytes in the scope's state, bound to
+    the list entry by its SHA-256 (recommended); (b) a reference to the user's path,
+    re-read with the `--key` checks at each use.
+  - B. Changing the CA of an existing repository (a CA that expires or is replaced):
+    (a) only by `repo remove` and `repo add … --ca FILE`, which resumes the trusted
+    state; (b) a `repo set-ca NAME --ca FILE` command that replaces the copy and keeps
+    everything else (recommended, like `set-mirrors`).
+  - C. A system-wide default CA file: (a) none (recommended, the owners' answer 1);
+    (b) a scope setting used when `--ca` is not given.
+  - D. A re-added repository and the CA: (a) only the CA file the new `repo add` gives
+    (recommended); (b) the removed repository's CA kept with its retained state.
+  - E. Skipped CA certificates on later commands: (a) silent (warned once at `repo
+    add`; the copy cannot change unnoticed) (recommended); (b) warned on every command
+    that parses the copy.
+  - F. A damaged CA copy and offline commands: (a) the repository is damaged
+    everywhere, also for installs from the cache (recommended: one rule for damage);
+    (b) only commands that connect refuse it.
+  - G. What `repo list` shows: (a) the copy's SHA-256 only (no parsing, no
+    attacker-chosen text) (recommended); (b) also each certificate's subject and expiry.
+  - H. Refused-certificate warnings of `install --json`: (a) not shown; (b) a
+    `warnings` field in the JSON document (recommended).
+  - I. Limits of the stored copy: (a) sloptls's 4 MiB and the scope's file mode
+    (recommended); (b) a smaller bound.
+  - J. What is stored: (a) the file's bytes as given (recommended: the user's file,
+    what was validated); (b) only the certificates sloptls accepted, re-encoded.
+- **Evidence:** STATUS.md and TESTING.md (`make spam-https-repo-run`,
+  `run-test-spam-https`, the unit and fuzz additions, the mutants).
+- **Consequences:** like all Slopinux crypto, the HTTPS path has had no independent
+  review and is not described as secure or production-ready (AGENTS.md §8a); package
+  trust is exactly that of D-091/D-114/D-118 on every transport.

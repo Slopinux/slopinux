@@ -1,12 +1,49 @@
-# SPAM handoff — Stage 8 #9 parts 2 and 3, #10 part 2
+# SPAM handoff — Stage 8 #9 parts 2 and 3, #10 part 2, #13 part 6
+
+## Next session: after `https://` repositories (#13 part 6, D-120)
+
+Updated 2026-12-07 on `stage8-13f-https-repos` (base: PR #129's `stage8-10b-http-repos`;
+PR #127's `stage8-13e-https-download` merged in, and through it #125, #123 and #114
+until they are merged).
+
+- **What exists.** `spam repo add NAME https://… --root-sha256 HEX --ca FILE [--mirror
+  https://…]`; the CA file's bytes stored as `STATE/repositories/c-<32 hex>.pem` and
+  named with their SHA-256 in the list entry's `ca` field (format 3); later commands
+  use only the copy (`repos::Repos::anchors`, parsed once per repository and command;
+  read-only commands only check it, `Repos::load_state`); a damaged copy makes the
+  repository damaged (`repos::Damage { ca: true, .. }`); `repo remove` deletes the copy
+  (`repo-ca-removed`), `check` and `remove_unnamed` delete copies no list names.
+  Scheme selection: `repo_config::is_https`/`is_remote` in `RepoTransport::open`,
+  `archive_source` and `List::parse`/`encode`. Installs: one download run per
+  `https://` repository (`repo_install::download`, `runs`). Codes: `Net::Tls(Tls)`,
+  `net-tls-*` (`repo_config::TLS_CODES`). Warnings for refused certificates when another
+  server served: `HttpRepository::warnings`, `Got::warnings`, `tls_warnings` in JSON.
+- **Tests.** `tests/spam/https-repo-cases.rs` (unit), the list fuzz family's `ca`
+  values (`tests/spam/repo-list-fuzz.rs`), `scripts/tests/spam-https-repo-test.py`
+  (`make spam-https-repo-run`; `SPAM_HTTPS_REPO_SECTIONS=a,b` runs single sections for
+  mutation runs; it needs the test VM on the Mac because it runs installed programs),
+  `tests/spam/spam-https-selftest.rs` with `scripts/tests/spam-https-qemu-test.py`
+  (`run-test-spam-https`; the CA reaches the guest over a control port, nothing
+  generated is in the image). `RepoServer(tls=ssl_context)` in `tests/spam/httpfixture.py`
+  serves any repository over TLS with every misbehaviour of #129's suite.
+- **Pending owner questions that will change behaviour under you:** D-120 A–J (how the
+  CA is stored, `repo set-ca`, default CA, skipped-certificate warnings, damaged CA and
+  cached installs, `repo list` details, `install --json` warnings, limits, what is
+  stored); D-119's remaining points (the wording per alert, question 9, the ALPN and
+  close_notify answers being re-confirmed); D-118's eleven new questions (#129); D-115
+  and D-117's points under re-confirmation (#123, #125). Change only the behaviour an
+  answer names, with its test.
+- **Not started:** item 11 (build system: recipes, isolated builds) and item 12
+  (transactions history, rollback, lockfiles, cleanup of retained objects); ROADMAP
+  Stage 8 has their criteria.
+
+## Earlier: the HTTPS integration on top of #10 part 2 (done in #13 part 6, D-120)
 
 Updated 2026-12-07 on `stage8-10b-http-repos` (Stage 8 #10 part 2, D-118: HTTP
 repositories in the commands), stacked on `stage8-9c-repo-publish` (PR #126, D-116)
 and containing `stage8-10a-http-client` (PR #111, D-092) until that is merged. The
 #9 notes below were written on `stage8-9b-repo-commands`; the rest of this file was
 last refreshed for #8 on `stage8-8-profiles`.
-
-## Next session: the HTTPS integration on top of #10 part 2
 
 - **What exists (D-118).** `repo add NAME http://URL --root-sha256 HEX [--mirror
   URL …]`; metadata and archives over HTTP through the download library; 5 archive

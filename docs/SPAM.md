@@ -1757,6 +1757,87 @@ the HTTP-over-TLS seam fuzz against the scripted TLS server of
 `scripts/tests/spam-https-test.py` against `openssl s_server` and Python's `ssl` on
 127.0.0.1.
 
+### HTTPS repositories (Stage 8 #13 part 6, D-120)
+
+The `spam` commands reach `https://` repositories through the download library's
+TLS 1.3 (D-119, sloptls D-115/D-117). Trust in packages is exactly what it is for a
+local directory and for `http://` (D-091, D-114, D-118): the repository's name and
+`--root-sha256`, signed metadata, thresholds, rollback and freeze protection, expiry,
+the signed length and SHA-256 of every archive and its publisher signature. TLS adds
+privacy and a second check on who answers; it never replaces any of those checks.
+Like all Slopinux crypto it has had no independent review and is not described as
+secure or production-ready.
+
+#### Using an HTTPS repository
+
+1. Get the repository's root fingerprint (`--root-sha256`) and its CA certificate
+   file (PEM) from a place you trust; no CA certificates are shipped with Slopinux and
+   there is no default.
+2. `spam repo add NAME https://HOST[:PORT]/PATH --root-sha256 HEX --ca FILE
+   [--mirror https://… …]` (add `--system` as root for every user). The CA file must
+   be a single-link regular file of at most 4 MiB, owned by you or root, not writable
+   by group or others, with no symbolic link in its path (the rules of `--key`). A
+   malformed file is refused with its line; a certificate in it that sloptls cannot use
+   is skipped with a warning `FILE:LINE: certificate skipped: REASON`. The first update
+   runs over TLS before anything is written; a refusal creates nothing.
+3. spam keeps a copy of the file in the scope's state
+   (`repositories/c-<32 hex>.pem`, named with its SHA-256 by `list.json`); every later
+   `update` and `install` uses that copy, never the original file. `repo list` shows
+   `(CA file sha256 HEX)` and `ca_sha256` in `--json`.
+4. `--ca` is accepted only for `https://`; mirrors must use the URL's scheme (also with
+   `repo set-mirrors`); a redirect from `https://` to `http://` is refused on every
+   hop; archives come only from the repository's own servers.
+5. A server whose certificate is refused fails for that file only: the next mirror is
+   tried, and if it succeeds the refused one is reported as a warning (`warning: …`
+   lines; `tls_warnings` in `--json` of `repo add` and `update`; standard error for
+   `install` without `--json`). When every server is refused, the error lists each
+   server's own reason.
+6. To use a new CA file (an expired or replaced CA): `spam repo remove NAME`, then `spam
+   repo add NAME URL --root-sha256 HEX --ca NEWFILE`; the same name and fingerprint
+   resume the kept trusted state, so rollback protection is not lost. `repo remove`
+   deletes the CA copy.
+7. A missing, changed or unreadable CA copy makes the repository *damaged* (it blocks
+   the names it may provide and nothing is fetched from it); `repo list`, `search` and
+   `check` say so and name the remedy (step 6). Read-only commands and installs from
+   the cache open no connection and do not parse the copy.
+
+Stored result codes of TLS failures (`repo list`'s `last_update`): `…:net-tls-NAME`
+with NAME `unknown-ca`, `host-name`, `expired`, `not-yet-valid`, `ca-expired`,
+`ca-not-yet-valid`, `certificate`, `version`, `truncated`, `downgrade` or `other`;
+`net-https` is an `http://` repository redirected to `https://` (it has no CA file).
+
+#### Serving a repository over HTTPS
+
+The publisher commands write a local directory (D-116); any web server may serve it
+over TLS. What the client requires (D-094, D-110, D-115, D-117, D-119; several of
+these rules came from the owners' answers of 2026-12-07 and some still await
+re-confirmation, see D-115/D-117/D-119):
+
+- TLS 1.3 only (a TLS 1.2-only server gets `net-tls-version`), one of the suites and
+  groups of D-094 (AES-128-GCM-SHA256 or ChaCha20-Poly1305-SHA256; X25519 or P-256).
+  ALPN `http/1.1` may be confirmed or not; another protocol is refused.
+- A certificate chain to a CA certificate in the file users give with `--ca` (the CA
+  certificate itself, or a pinned server certificate, may be the anchor). Every
+  certificate in the path: X.509 v3, DER, valid at the client's clock (no grace),
+  keys RSA 2,048–4,096 bits with e = 65537, EC P-256/P-384 or Ed25519; signatures
+  with SHA-256/384/512 (never SHA-1), ECDSA hash matching its curve; no name
+  constraints or policy extensions in the path. The server certificate names the host
+  in subjectAltName (dNSName for names, iPAddress for IP addresses; the subject CN is
+  not used); keyUsage, if present, allows digitalSignature; extendedKeyUsage, if
+  present, includes serverAuth; it is not a CA certificate. Full rules: SLOPTLS.md §4–§6.
+- One full handshake per file; the server may end each response with close_notify
+  (preferred) or without it after a response complete by its own length
+  (`Content-Length` or chunked); a close-delimited body needs close_notify.
+- Mirrors are other `https://` base URLs serving the same files; each needs a
+  certificate the same CA file verifies (one CA file per repository).
+
+Not supported: a system trust store or default CA file, revocation (CRL, OCSP),
+client certificates, proxies, connection reuse or session resumption.
+
+**Tests.** `make spam-https-repo-run` (the real `spam` against TLS servers on
+127.0.0.1) and `run-test-spam-https` (QEMU, criterion 11); `spam-unit`'s
+`https-repo-cases.rs` and the list fuzz family's `ca` values; TESTING.md.
+
 ### Package format version 1 (Stage 8 #4, D-096)
 
 The owner chose a native indexed container with each regular file compressed

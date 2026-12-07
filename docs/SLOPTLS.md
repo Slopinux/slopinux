@@ -13,7 +13,7 @@ production-ready** (AGENTS.md §8a).
 | 3 (D-115, this document) | sloptls: DER, X.509 parsing, chain validation, host names, trust anchors | PR #123 |
 | 4 (D-117, §10 below) | sloptls: TLS 1.3 record layer, key schedule and handshake (RFC 8448 traces) | this branch |
 | 5 (D-119) | `https://` in SPAM's download library (`spam/src/transport.rs`, `http.rs`) | branch `stage8-13e-https-download` |
-| 6 (D-120) | `https://` repositories in the `spam repo` commands with `--ca FILE` | planned |
+| 6 (D-120) | `https://` repositories in the `spam repo` commands with `--ca FILE` | branch `stage8-13f-https-repos` |
 
 Decisions: D-094 (scope), D-110 (key and signature policy), D-115 (part 3, including
 the owners' answers of 2026-12-07: the eight answers given with the task, and their
@@ -811,3 +811,26 @@ to hold on its ready path too (SPAM's does since fix round 2); a count limit wou
 the TLS client's decision (not changed here, reported); (6) the anchor file now gives
 `LoadedAnchors`: SPAM's test program prints every skipped certificate as
 `FILE:LINE: certificate skipped: REASON`.
+
+### 10.11 The second caller: the `spam` repository commands (part 6, D-120)
+
+`spam repo add NAME https://… --ca FILE` reads the CA file once, calls
+`TrustAnchors::from_pem(&bytes)?.into_parts()`, shows each skipped certificate as
+`FILE:LINE: certificate skipped: REASON`, stores the file's bytes in the scope's state
+(`repositories/c-<32 hex>.pem`, bound to the list entry by its SHA-256) and passes one
+`Rc<TrustAnchors>` per repository to the download library; later commands parse the
+stored copy once per repository and command. Certificate errors become the stored
+codes `net-tls-unknown-ca`, `-host-name`, `-expired`, `-not-yet-valid`,
+`-ca-expired`/`-ca-not-yet-valid` (an `Error` whose `position` is `Anchor`: a
+certificate of the CA file itself), `-certificate`, `-version`, `-truncated`,
+`-downgrade` and `-other` (SPAM.md "HTTPS repositories").
+
+Notes from this caller, for the API: (1) `from_pem` cannot be told which certificates
+are CAs and which are pinned leaves, and a file of only skipped certificates is an
+error only as a whole (`NoUsableCertificate`), which suits `repo add`; (2) an
+`Error`'s `position` was needed to word an expired CA of the user's file differently
+from an expired server certificate (`http::tls_text` now does); (3) there is no
+summary of a `TrustAnchors` (subjects, expiry) for `repo list`, which shows only the
+copy's SHA-256 (D-120 open question G); (4) a large file costs one parse per
+repository and command that connects (TESTING.md has the measurement).
+
