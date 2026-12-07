@@ -586,7 +586,7 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
      $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest \
      $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-fuzz \
-     $(BUILD)/.audit-sloptls-trace
+     $(BUILD)/.audit-sloptls-trace $(BUILD)/.audit-sloptls-loopback
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -791,14 +791,22 @@ $(eval $(call RUST_PROGRAM,sloptls-test-ubsan,tests/sloptls/sloptls-test.rs,$(SL
 $(eval $(call RUST_PROGRAM,sloptls-fuzz,tests/sloptls/sloptls-fuzz.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 # Part 4 (D-117): the RFC 8448 trace replay links the test-hooks build of sloptls and
 # slopcrypto's test-only RSA entry (rsa-test-entry.o, D-110) for the trace's 1,024-bit key.
+# Part 4 (D-117): the client side of the OpenSSL loopback test (production sloptls).
+$(eval $(call RUST_PROGRAM,sloptls-loopback,tests/sloptls/sloptls-loopback.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,sloptls-trace,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_LIB) $(OBJ)/tests/slopcrypto/rsa-test-entry.o))
 
-.PHONY: sloptls-test-run sloptls-fuzz-run
-sloptls-test-run: $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-trace
+.PHONY: sloptls-test-run sloptls-fuzz-run sloptls-loopback-run
+sloptls-test-run: $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-trace \
+                  $(BUILD)/.audit-sloptls-fuzz $(BUILD)/.audit-sloptls-loopback
 	@BUILD="$(BUILD)" scripts/tests/sloptls-test.sh
 
 sloptls-fuzz-run: $(BUILD)/.audit-sloptls-fuzz
 	@BUILD="$(BUILD)" scripts/tests/sloptls-fuzz-test.sh
+
+# Part 4 (D-117): the client against `openssl s_server` over 127.0.0.1 (the openssl
+# command is required by check-env; a missing one fails the suite).
+sloptls-loopback-run: $(BUILD)/.audit-sloptls-loopback
+	@$(PYTHON) -I scripts/tests/sloptls-loopback-test.py "$(BUILD)"
 
 .PHONY: clippy-sloplibc clippy-toolchain-probe-rust clippy
 clippy-sloplibc:
@@ -2463,7 +2471,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
-       sloptls-test-run sloptls-fuzz-run elf-audit-test
+       sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
