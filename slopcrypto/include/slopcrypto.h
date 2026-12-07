@@ -173,6 +173,90 @@ int slop_x25519(unsigned char out[SLOP_X25519_SIZE],
 int slop_x25519_public_key(unsigned char public_key[SLOP_X25519_SIZE],
                            const unsigned char scalar[SLOP_X25519_SIZE]);
 
+/*
+ * Public-key primitives for the TLS 1.3 client and X.509 (Stage 8 #13 part 2, D-110):
+ * P-256 key pairs and ECDH, ECDSA verification over P-256/SHA-256 and P-384/SHA-384,
+ * RSA PKCS#1 v1.5 and PSS verification. Verified against the vectors named in
+ * slopcrypto-test-pubkey.c; not independently reviewed and not to be described as
+ * secure. All return 0 or -1 with errno; pointers must not be NULL, except `message`
+ * when `length` is 0 (EINVAL). Verification has no signing counterpart and never
+ * touches a private key; its inputs are public and it is not constant time. The
+ * verification functions only read their inputs, which may overlap each other in any
+ * way. The internal arithmetic (bignum.h, ecp.h, rsa.h in slopcrypto/src) has external
+ * linkage for the tests but is not part of this interface.
+ * What is accepted is the owners' decision (D-110, 2026-12-07): EC public keys in
+ * uncompressed form only (compressed points are refused); ECDSA only as P-256 with
+ * SHA-256 and P-384 with SHA-384 (there is no function for another pair); RSA as below.
+ */
+#define SLOP_P256_PRIVATE_KEY_SIZE 32
+#define SLOP_P256_PUBLIC_KEY_SIZE 65   /* 0x04 || X || Y (SEC 1 uncompressed form) */
+#define SLOP_P256_SHARED_SIZE 32
+#define SLOP_P384_PUBLIC_KEY_SIZE 97
+#define SLOP_ECDSA_P256_SIGNATURE_SIZE 64 /* r || s, 32 big-endian bytes each */
+#define SLOP_ECDSA_P384_SIGNATURE_SIZE 96 /* r || s, 48 big-endian bytes each */
+
+/* The public key of a P-256 private key: 32 big-endian bytes, which must be in
+ * [1, n - 1]. Make one with slop_getrandom; if this returns EINVAL for it (a chance
+ * below 2^-32), draw new bytes. EINVAL also for a NULL pointer; on EINVAL for the key
+ * `public_key` is zeroed. Constant time in the private key. `public_key` may overlap
+ * the private key (it is written after the key is read). */
+int slop_p256_public_key(unsigned char public_key[SLOP_P256_PUBLIC_KEY_SIZE],
+                         const unsigned char private_key[SLOP_P256_PRIVATE_KEY_SIZE]);
+
+/* P-256 ECDH (SEC 1 3.3.1; RFC 8446 7.4.2): `shared` = the x-coordinate of
+ * private_key * peer_public_key. The peer's key must be the uncompressed form of a
+ * point on the curve with coordinates below p: anything else is bad data from the peer
+ * (a protocol error, RFC 8446 requires an illegal_parameter alert) and gives EBADMSG,
+ * as does a result at infinity. A private key outside [1, n - 1] or a NULL pointer
+ * gives EINVAL. On every error with valid pointers `shared` is zeroed. Constant time in
+ * the private key. `shared` may overlap either input (it is written last). */
+int slop_p256_ecdh(unsigned char shared[SLOP_P256_SHARED_SIZE],
+                   const unsigned char private_key[SLOP_P256_PRIVATE_KEY_SIZE],
+                   const unsigned char peer_public_key[SLOP_P256_PUBLIC_KEY_SIZE]);
+
+/* ECDSA verification (FIPS 186-5 6.4.2) of `message` with an uncompressed public key
+ * (a compressed one is refused with EINVAL), hashed with the curve's own hash.
+ * 0 if the signature is valid; EINVAL if the public key is unusable (malformed, a
+ * coordinate >= p, not on the curve) or a pointer is NULL; EBADMSG if r or s is
+ * outside [1, n - 1] or the signature does not match. A key comes from a certificate,
+ * so EINVAL here means "this key cannot be used", not only a programming error. */
+int slop_ecdsa_p256_sha256_verify(const unsigned char public_key[SLOP_P256_PUBLIC_KEY_SIZE],
+                                  const void *message, size_t length,
+                                  const unsigned char signature[SLOP_ECDSA_P256_SIGNATURE_SIZE]);
+int slop_ecdsa_p384_sha384_verify(const unsigned char public_key[SLOP_P384_PUBLIC_KEY_SIZE],
+                                  const void *message, size_t length,
+                                  const unsigned char signature[SLOP_ECDSA_P384_SIGNATURE_SIZE]);
+
+/* RSA verification policy, the one place it is defined (the owners' answers in D-110):
+ * moduli of 2048 to 4096 bits, public exponent 65537 only, these hashes; PKCS#1 v1.5
+ * only with the DER DigestInfo that includes the NULL parameters; PSS only with MGF1 of
+ * the message hash and a salt as long as the hash. Tests may use smaller keys (RFC
+ * 8448's 1024-bit key) only through a test-only entry that libslopcrypto.a does not
+ * contain (D-110). */
+#define SLOP_RSA_MIN_MODULUS_BITS 2048
+#define SLOP_RSA_MAX_MODULUS_BITS 4096
+#define SLOP_RSA_PUBLIC_EXPONENT 65537
+#define SLOP_HASH_SHA256 1
+#define SLOP_HASH_SHA384 2
+#define SLOP_HASH_SHA512 3
+
+/* RSASSA-PKCS1-v1_5 and RSASSA-PSS verification (RFC 8017 8.2.2 and 8.1.2) of
+ * `message`, hashed with `hash` (a SLOP_HASH_* value). The modulus and exponent are
+ * big-endian with no leading zero byte; the signature must be exactly as long as the
+ * modulus. PSS uses MGF1 with the same hash and a salt as long as the hash (as TLS 1.3
+ * requires); any other salt length or MGF1 hash does not verify. 0 if valid; EINVAL for an unknown hash, a modulus that is even or not
+ * 2048-4096 bits, or an exponent other than 65537 (01 00 01), or a NULL pointer (an
+ * unusable key, as for ECDSA); EBADMSG for a signature of the wrong length, a
+ * signature >= the modulus, or one that does not verify. */
+int slop_rsa_pkcs1_v15_verify(const unsigned char *modulus, size_t modulus_length,
+                              const unsigned char *exponent, size_t exponent_length,
+                              int hash, const void *message, size_t length,
+                              const unsigned char *signature, size_t signature_length);
+int slop_rsa_pss_verify(const unsigned char *modulus, size_t modulus_length,
+                        const unsigned char *exponent, size_t exponent_length, int hash,
+                        const void *message, size_t length,
+                        const unsigned char *signature, size_t signature_length);
+
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);
 

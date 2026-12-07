@@ -46,6 +46,7 @@ pub const POLLERR: i16 = 0x008;
 pub const POLLHUP: i16 = 0x010;
 pub const POLLNVAL: i16 = 0x020;
 // time.h
+pub const CLOCK_REALTIME: clockid_t = 0;
 pub const CLOCK_MONOTONIC: clockid_t = 1;
 // unistd.h
 pub const SEEK_SET: c_int = 0;
@@ -136,6 +137,11 @@ extern "C" {
     ) -> c_int;
     pub fn send(fd: c_int, buf: *const c_void, len: size_t, flags: c_int) -> ssize_t;
     pub fn recv(fd: c_int, buf: *mut c_void, len: size_t, flags: c_int) -> ssize_t;
+    // Used by test programs that run a loopback server (Stage 8 #13 part 5).
+    pub fn bind(fd: c_int, addr: *const c_void, len: socklen_t) -> c_int;
+    pub fn listen(fd: c_int, backlog: c_int) -> c_int;
+    pub fn accept4(fd: c_int, addr: *mut c_void, len: *mut socklen_t, flags: c_int) -> c_int;
+    pub fn getsockname(fd: c_int, addr: *mut c_void, len: *mut socklen_t) -> c_int;
 
     // poll.h (nfds_t is unsigned long)
     pub fn poll(fds: *mut Pollfd, nfds: u64, timeout: c_int) -> c_int;

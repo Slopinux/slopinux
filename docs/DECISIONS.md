@@ -4897,7 +4897,6 @@ one and mark the old one `Superseded by D-NNN`.
   [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html); no implementation
   source from another userspace was copied.
 
-
 ## D-098 — Internet access in the default development boot
 
 - **Date:** 2026-12-06
@@ -5747,3 +5746,827 @@ one and mark the old one `Superseded by D-NNN`.
     install fails; (b) they are stopped at once.
 - **Evidence:** STATUS.md (Stage 8 #10 part 2) and TESTING.md list the suites, their
   numbers and the mutants.
+
+## D-110 — Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification
+
+- **Date:** 2026-12-07 · **Status:** implementation choices are the agent's, inside the
+  owners' decisions of D-094; what is accepted (key sizes, exponent, hash pairs,
+  encodings) is the owners' decision of 2026-12-07, recorded under *Owner answers*.
+  (The number: D-098 to D-101 are taken on `main`, so this entry is D-110.)
+- **Problem:** D-094 part 2: the TLS 1.3 client needs P-256 key exchange (RFC 8446
+  sections 4.2.7, 4.2.8.2, 7.4.2) and, for CertificateVerify and X.509, ECDSA over
+  P-256/P-384 and RSA signature verification.
+- **Implementation (agent's choices):**
+  - Public interface, in `slopcrypto.h`: `slop_p256_public_key`, `slop_p256_ecdh`,
+    `slop_ecdsa_p256_sha256_verify`, `slop_ecdsa_p384_sha384_verify`,
+    `slop_rsa_pkcs1_v15_verify` and `slop_rsa_pss_verify`. Verification only: no
+    signing, no RSA private-key operation, no encryption. The internals (`bignum.h`,
+    `ecp.h`, `rsa.h` in `slopcrypto/src/`) keep external linkage for the white-box
+    tests and stay out of the public header, as D-094 settled for part 1.
+  - Errors, following part 1's convention (0 or -1 with errno): `slop_p256_ecdh` gives
+    EBADMSG for bad data from the peer (a key not in uncompressed form, a coordinate
+    >= p, a point off the curve, a result at infinity: RFC 8446 requires an
+    illegal_parameter alert, as for X25519's low-order values) and EINVAL for the
+    caller's errors (NULL, a private key outside [1, n − 1]); the output is zeroed on
+    every error with valid pointers. The verification functions give EBADMSG when the
+    signature does not verify (r or s out of range, wrong RSA signature length,
+    signature >= modulus, bad encoding, mismatch) and EINVAL when the key cannot be
+    used (malformed or off-curve EC key; RSA modulus or exponent outside the policy;
+    unknown hash; NULL): the key comes from a certificate, so EINVAL there means "this
+    key is unusable", which the X.509 layer reports differently from a bad signature.
+    Internally `ecdsa_verify_digest` and `rsa_verify` return a distinct reason for each
+    failure, so the tests check why an input is refused, not only that it is.
+  - Aliasing (stated in `slopcrypto.h`): the ECDH outputs may overlap any input (they
+    are written last); verification only reads, so its inputs may overlap freely.
+  - Files: `bignum.c` (bounded integers), `ecp.c` (P-256/P-384 points), `p256.c`
+    (key pairs, ECDH), `ecdsa.c`, `rsa.c`.
+  - Numbers: arrays of 64-bit limbs, at most 64 (4,096 bits), the limb count passed
+    explicitly. Products in `unsigned __int128` (the x86_64 `mul`, no helper), no
+    division anywhere. Modular multiplication is Montgomery's, interleaved limb by
+    limb; one implementation serves the P-256 and P-384 fields and orders and every RSA
+    modulus. R mod m comes from doubling 2^(bits−1), R² mod m from 64 more doublings and
+    a short Montgomery power, so no division or precomputed table is needed. The curve
+    constants p, n, b, G are converted from RFC 5903 section 3 by the committed
+    `tests/slopcrypto/gen/extract-rfc-pubkey.py` (the test recomputes p from its
+    formula, checks G on the curve and n G = O); the Montgomery constants are computed
+    from them on every call (no cache).
+  - Curves: Jacobian coordinates with formulas derived in `ecp.c` from the affine group
+    law of SEC 1 2.2.1 (a = −3). `ec_point_add` always computes the sum and the doubling
+    and selects among sum, 2p, p and q with masks, so it is correct for p = q, p = −q
+    and the point at infinity without a branch. Public keys are accepted only in the
+    uncompressed form 0x04 ‖ X ‖ Y (TLS 1.3 requires it); validation is SEC 1 3.2.2.1
+    (coordinates below p, on the curve; cofactor 1 makes that sufficient).
+  - P-256 private keys: 32 big-endian bytes from the caller (from `slop_getrandom`,
+    like X25519's scalar), which must be in [1, n − 1]; otherwise EINVAL and the caller
+    draws new bytes (probability below 2^−32): the rejection method of FIPS 186-5 A.2.2
+    / SEC 1 3.2.1, with no reduction of a secret.
+  - ECDSA (FIPS 186-5 6.4.2, SEC 1 4.1.4): r and s are fixed-width big-endian (DER is
+    the X.509 layer's job), each in [1, n − 1]; the digest is truncated to the bit
+    length of n and reduced once; u1 G + u2 Q at infinity fails; x is reduced mod n
+    before the comparison. The double scalar multiplication interleaves the bits of u1
+    and u2 (variable time: all inputs are public) on the same masked addition.
+  - RSA (RFC 8017): the policy is one block in `slopcrypto.h`
+    (`SLOP_RSA_MIN_MODULUS_BITS` 2048, `SLOP_RSA_MAX_MODULUS_BITS` 4096,
+    `SLOP_RSA_PUBLIC_EXPONENT` 65537, hashes SHA-256/384/512) and is checked before any
+    arithmetic: modulus minimally encoded (no leading zero byte), odd, of an accepted
+    bit length (any length in the range); exponent exactly 01 00 01; signature exactly k
+    bytes and below n. PKCS#1 v1.5 builds the entire expected block
+    00 01 FF…FF 00 ‖ DigestInfo ‖ H (DER with NULL parameters, the RFC 8017 9.2
+    prefixes) and compares all k bytes, so trailing data, short padding, other
+    DigestInfo encodings and garbage are refused. PSS uses MGF1 with the message hash
+    and a salt as long as the hash (RFC 8446 4.2.3), with every check of
+    EMSA-PSS-VERIFY including emLen = k − 1 when the modulus bit length is 1 mod 8. The
+    same functions serve `rsa_pss_rsae_*` and `rsa_pss_pss_*`; which X.509 key types map
+    to them is the X.509 layer's decision.
+  - **Which code is secret-dependent.** Only P-256 key generation and ECDH handle a
+    secret (the private key and everything derived from it). That path is constant time
+    by construction, not measured: the range check uses masks, `ec_scalarmult` runs 256
+    double/add/masked-select steps for every scalar, the bignum functions branch only on
+    the public limb count, and the inversion to affine coordinates is Fermat's with the
+    public exponent p − 2. It is in the branch table of `slopcrypto-test.sh` (part 1's
+    table, D-094): from `slop_p256_public_key` and `slop_p256_ecdh` down to every bignum
+    function they reach, each with its exact count of conditional branches and its
+    allowed callees (`ec_curve_init` on public constants and `ec_point_decode` on the
+    peer's public key are allowed, not checked). The two public functions are marked
+    as roots: the check derives the set of functions reachable from them from the
+    objects' calls, jumps and relocations (not descending into allowed callees) and
+    fails when a reachable function is missing from the table (20 reachable today), so
+    the claim "every function the secret reaches is in the table" holds by construction
+    for out-of-line code; inlined functions are counted in their callers and listed as
+    helpers from the source (`ec_point_is_infinity`, `fmul`, `fadd`, `fsub`, `fcopy`,
+    `reduce_once`). Mutants in a scratch copy: a branch on the scalar bit in
+    `ec_scalarmult` and a short-circuit range check in `check_private_key` each made
+    the table fail ("ec_scalarmult has 3 conditional branch(es), expected 2";
+    "check_private_key has 2 … expected 0"); deleting the `bn_mont_from` row made it
+    fail twice ("bn_mont_from: reachable from a root but missing from the table" and
+    "ec_point_affine calls bn_mont_from, which is neither checked nor allowed").
+    Wiping, for parity with `x25519.c`'s ladder: `ec_scalarmult` (its copy of the
+    point, the accumulator and the sum), `ec_point_add` and `ec_point_double` (every
+    coordinate temporary and intermediate point), `ec_point_affine` (the inverses) and
+    `check_private_key` (the scalar) wipe with `slop_wipe` (volatile stores the compiler
+    keeps). Not wiped: the limb buffers inside the bignum functions (`bn_mont_mul`'s
+    accumulator, `reduce_once`'s difference, `bn_mont_pow_public`'s power), as
+    `fe25519.c`'s field functions are not wiped either; wiping there would double the
+    cost of every multiplication. Registers and stack spills are not wiped. **ECDSA and RSA
+    verification handle only public data, are not constant time and are deliberately
+    not in the table** (the ECDSA double scalar multiplication branches on u1 and u2;
+    `ec_point_decode` returns early). Not guaranteed: what other compilers emit, and
+    data-independent timing of `mul` on every CPU; timing has not been measured.
+  - Not done: P-384 ECDH, compressed points, signing of any kind, RSA keys outside the
+    policy. Performance is modest (generic limb loops): under the emulated test VM one
+    P-384 verification takes about 8 ms; native x86_64 is several times faster.
+  - Vectors: RFC 5903 8.1 (P-256 ECDH) and 8.2 (P-384 i G, r G, r i G through the
+    internal multiplication); RFC 6979 A.2.5 and A.2.6 (U = x G and the SHA-256/384/512
+    signatures of "sample" and "test" as verification vectors; the non-matching hashes
+    through the digest-level function, which exercises truncation and short digests),
+    converted from the RFC text by `extract-rfc-pubkey.py`. There is no short official
+    RSA vector inside the accepted sizes (RFC 8448's RSA key has 1,024 bits), so RSA
+    rests on cross-checks: `tests/slopcrypto/gen/gen-pubkey-cases.py` produces
+    `pubkey-cases.h` from OpenSSL (the `openssl` command) and an exact-integer Python
+    model written from the same specifications: bignum results for 1–64 limbs, 12
+    OpenSSL ECDH pairs, 16 OpenSSL ECDSA signatures, ECDSA edge cases on chosen digests
+    (the last addition a doubling, the sum at infinity, x >= n reduced, small s and
+    s + n, e = 0, e = n, long and short digests, keys out of range or off the curve, r
+    and s at 0, n, n + 1, 2^bits − 1), RSA keys of 2,048, 2,049, 2,050, 3,072 and 4,096
+    bits with PKCS#1 v1.5 and PSS signatures for each hash, keys of 2,051–2,055 bits for
+    the PSS top-bit classes, keys of 1,024, 2,047 and 4,097 bits, and malformed
+    encodings signed with the private exponent (131 RSA rows). The
+    generator records what happened in the header it writes: the committed run used
+    "OpenSSL 4.1.1 1 Dec 2026" (`openssl version`), whose `genpkey` returned a modulus
+    one bit short for 2,049, 2,051, 2,053, 2,055 and 4,097 bits; those keys come from
+    the model's Miller–Rabin primes and are handed to OpenSSL to sign with. OpenSSL is
+    also the oracle for every RSA row: `openssl pkeyutl -verify` (PKCS#1 v1.5, or PSS
+    with salt length = digest length and MGF1 of the same hash) must accept exactly the
+    rows expected valid; the generator stops on any disagreement except a named,
+    counted exception class. In the committed run it agreed on 128 of 131 rows; the 3
+    exceptions are the 1,024-, 2,047- and 4,097-bit keys, which OpenSSL verifies and
+    the owners' answer 1 refuses. OpenSSL refused the DigestInfo without NULL and the
+    BER long-form length, as D-110 does. PSS top bits: of the 8 emLen − emBits masked
+    bits only the lowest can ever be set, because RSAVP1 gives m < n < 2^modBits; it is
+    tested for every class from 1 to 7 masked bits (2,048 and 2,050–2,055 bits).
+  - Test-only RSA entry (for RFC 8448's 1,024-bit key, the owners' answer 1): the Makefile
+    compiles `slopcrypto/src/rsa.c` a second time with `-DSLOPCRYPTO_RSA_TEST_ENTRY`
+    into `rsa-test-entry.o`, linked only into the test binaries. That object defines no
+    public function and one symbol, `rsa_verify_test_entry` (internal `rsa.h`), with a
+    minimum of 1,024 bits instead of 2,048; everything else is the same source.
+    `libslopcrypto.a` and `libslopcrypto-ubsan.a` are built from the normal compilation
+    only; `slopcrypto-test.sh` fails if either archive defines or references
+    `rsa_verify_test_entry` (and checks that it does define `rsa_verify`, so the check
+    is not vacuous) or if `slopcrypto.h` mentions it. A mutant that added the object to
+    the archive failed that check in both archives. A test binary of another component
+    (sloptls in part 3) reaches it the same way: compile `rsa.c` with the macro into the
+    test binary, declare `rsa_verify_test_entry` (or include `slopcrypto/src/rsa.h`).
+- **Owner answers (2026-12-07, relayed by the project member who forwards the owners'
+  decisions).** Each is pinned by tests on both sides of the line, named "D-110 answer
+  N" in `slopcrypto-test-pubkey-rsa.c` and `-ecdsa.c`; the code already behaved this way
+  except answer 1's test-only entry, which was added.
+  1. RSA keys only from 2,048 to 4,096 bits. RFC 8448's 1,024-bit test key does not
+     change that; tests may bypass the limit through the test-only entry above, which
+     production code cannot reach. Tests: 2,048 and 4,096 bits accepted; 1,024, 2,047
+     and 4,097 refused (EINVAL); the test entry accepts 1,024 and 2,047 and still
+     refuses 4,097.
+  2. RSA public exponent only 65,537. Tests: 01 00 01 accepted; 3, 65,539, 2^24 + 1 and
+     00 01 00 01 refused (EINVAL).
+  3. ECDSA only as P-256 with SHA-256 and P-384 with SHA-384; mixed pairs refused. The
+     public functions take no hash parameter. Tests: RFC 6979's matching signatures
+     accepted; its P-256/SHA-384 and P-384/SHA-256 signatures refused (EBADMSG) by the
+     public functions while the internal digest-level check shows them valid.
+  4. PKCS#1 v1.5 DigestInfo without the NULL parameter refused. Tests: the model
+     encoding with NULL accepted; without NULL, and with a BER long-form length,
+     refused (EBADMSG).
+  5. RSA-PSS with a salt length other than the hash length, or an MGF1 hash other than
+     the message hash, refused. Tests: OpenSSL's PSS with salt = digest accepted; salt
+     lengths 0, 20, 33 and maximum, and MGF1 with SHA-512 under SHA-256, refused
+     (EBADMSG).
+  6. Compressed EC points refused, uncompressed only. Tests: the RFC 6979 keys
+     accepted uncompressed; their compressed forms (33/49 bytes, and the 02/03 prefix
+     in a buffer of the uncompressed length) refused by ECDSA (EINVAL) and by P-256
+     ECDH (EBADMSG).
+  Against RFC 8446: no conflict found. TLS 1.3 requires uncompressed key shares
+  (4.2.8.2), salt = digest length for RSA-PSS signatures (4.2.3), fixed curve/hash
+  pairs for its ECDSA schemes (4.2.3), and mandates rsa_pkcs1_sha256 (certificates),
+  rsa_pss_rsae_sha256 and ecdsa_secp256r1_sha256 (9.1), all supported; it sets no
+  minimum RSA size that the 2,048-bit floor would contradict. A certificate chain
+  using a smaller key, another exponent or a mixed pair will be refused by design.
+- **Consequences:** like the rest of slopcrypto this code has had no independent
+  review and is never described as secure or production-ready (AGENTS.md §8a).
+  Validation is recorded in STATUS.md.
+
+## D-115 — sloptls part 3: X.509 parsing, chain validation and host names
+
+- **Date:** 2026-12-07 · **Status:** the owners' decisions below are binding; the
+  implementation choices are the agent's, inside them; the open questions at the end
+  await the owners, each implemented as the most conservative behaviour (refuse).
+  (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-115.)
+- **Problem:** Stage 8 #13 part 3 (D-094): the TLS client needs to parse the server's
+  certificates, validate the chain against trust anchors the user supplies, and check
+  the host name, before part 4 (TLS 1.3 records and handshake, RFC 8448 traces) and
+  part 5 (`https://` in `spam`, `--ca FILE`) can use it.
+- **Owners' decisions in force:** D-094 (TLS 1.3 only; certificate signatures and keys
+  RSA, ECDSA P-256/P-384 and Ed25519; no CA certificates shipped, trust anchors only
+  from a file the user names; no revocation checking; primitives in C slopcrypto, TLS
+  and X.509 in Rust `sloptls/`) and D-110 (RSA keys 2,048–4,096 bits; exponent 65537
+  only; ECDSA only P-256/SHA-256 and P-384/SHA-384; PKCS#1 v1.5 DigestInfo without NULL
+  refused; RSA-PSS only with salt = hash length and MGF1 of the message hash;
+  uncompressed EC points only).
+- **Owner answers for this part (2026-12-07, relayed by the project member who forwards
+  the owners' decisions):**
+  1. Host name check: subjectAltName only, never the Common Name; a wildcard only as
+     the whole leftmost label; IP-address hosts match iPAddress entries.
+  2. Chains containing a SHA-1 signature or an RSA key under 2,048 bits are refused.
+  3. A CA certificate with name constraints: the chain is refused with a clear error
+     (name constraints are not implemented, and are never ignored).
+  4. Longest accepted chain: 8 certificates.
+  5. Validity dates are checked strictly against the clock, with no tolerance.
+  6. A server certificate that is itself in the trust-anchor file (self-signed or
+     pinned) is accepted if the host name matches.
+  7. Not in the first version: session resumption, 0-RTT, client certificates, OCSP
+     stapling.
+  8. Accepted assumptions: unknown critical extensions refuse the chain; the CA flag
+     (basicConstraints), path length, key usage and the server-authentication purpose
+     (extendedKeyUsage) are enforced.
+  Each is pinned by tests on both sides of the line (`tests/sloptls/`, the generated
+  chain cases in particular).
+- **Why Rust (AGENTS.md §4):** sloptls parses hostile input from the network
+  (certificates now, TLS records next) and keeps intricate state (the handshake); D-094
+  put TLS and X.509 in Rust. Overflow checks are on in every build (D-065).
+- **Linking model:** as for `spam` (D-065): `sloptls/` is an rlib built by `rustc`
+  without Cargo (`build/lib/libsloptls.rlib`); programs link it with the sloplibc crate,
+  `libslopcrypto.a` and `libsloplibc.a` through `RUST_PROGRAM`. The slopcrypto functions
+  are declared by hand in the shared FFI crate `sloplibc/rust/ffi.rs` (ECDSA P-256/P-384,
+  RSA PKCS#1 v1.5/PSS added, matching `slopcrypto.h`; Ed25519 was there), with
+  `EINVAL`/`EBADMSG`. All `unsafe` in sloptls is in `verify.rs`, one SAFETY comment per
+  block.
+- **Implementation choices (agent's):**
+  - Modules as listed in SLOPTLS.md §1; parsing borrows from the input and never
+    copies; nothing recurses on input.
+  - A certificate whose algorithm or key is merely not accepted (SHA-1, DSA, a 1,024-bit
+    RSA key) still parses; the reason is kept and validation reports it. Reason: RFC 5280
+    appendix C and RFC 8448 certificates stay readable, and part 4 can take RFC 8448's
+    1,024-bit key for its traces through slopcrypto's test-only entry (D-110).
+  - Time is an argument (`UnixTime`, POSIX seconds); the library never reads the clock.
+  - Public API for parts 4 and 5 (SLOPTLS.md §2): `TrustAnchors::from_pem`,
+    `ServerName::parse`, `verify_server(list, anchors, name, now) -> ServerKey`,
+    `ServerKey::schemes`/`verify` for CertificateVerify, `Certificate::parse` underneath.
+  - Errors: one `ErrorKind` per refusal reason, a `Position` (which certificate), a
+    fixed TLS alert per kind and a user message (SLOPTLS.md §2 has the table). EINVAL
+    from slopcrypto is an unusable key (`InvalidPublicKey`), EBADMSG a bad signature,
+    anything else `CryptoFailure` (internal_error).
+  - Limits in `limits.rs` (SLOPTLS.md §3): 64 KiB per certificate, 8 certificates, 64
+    extensions, 1,024 subjectAltName entries, 64 key purposes, 64 RDNs of at most 16
+    attributes, OIDs of 64 bytes with arcs up to 128 bits (2.25 UUID OIDs fit), 4 MiB and
+    1,024 certificates per anchor file, host names of 253 bytes.
+  - Path building in the server's order with no search (SLOPTLS.md §5); the first
+    anchor (file order) whose subject matches and whose key verifies ends the path.
+  - Names are compared as DER bytes (the conservative choice; RFC 5280 7.1 allows
+    string preparation).
+  - Anchor checks beyond RFC 5280 6.1.1 (d) (version, validity, algorithms, key, CA
+    role, pathLenConstraint, critical extensions): the conservative reading of the
+    owners' answers 2, 3 and 8, which name chains, not only received certificates.
+  - CA certificates without keyUsage are refused: RFC 5280 4.2.1.3 requires CAs to
+    include it (6.1.4 (n) alone would accept its absence); OpenSSL's strict mode agrees.
+  - Every key is checked when the chain is validated, not first when it is used: the
+    owners' policy, then slopcrypto's own key checks. slopcrypto has no key-check
+    function, but its verification functions check the key before the signature: an
+    ECDSA verification with r = s = 0 gives EINVAL for a bad point and EBADMSG (r out of
+    range) otherwise, an RSA verification with an empty signature gives EINVAL for a bad
+    encoding, size, even modulus or exponent and EBADMSG (wrong length) otherwise, both
+    before any arithmetic. (Before the review of PR #123 only EC keys were checked; an
+    even RSA modulus passed validation, finding 9.)
+  - A refusal of an anchor's key found by name is reported at `Anchor`, not at the
+    certificate it was tried for (review finding 7).
+  - The anchor file (SLOPTLS.md §7): RFC 7468 PEM, strict inside blocks; outside them
+    only well-formed BEGIN/END boundaries count and every other line is ignored text
+    (RFC 7468 §2; before review finding 10 a dashed separator refused the file); any
+    non-certificate label or unparseable block refuses the whole file (question A), a
+    private-key label is named as such; errors carry line numbers only.
+  - Tests (TESTING.md): hand-made cases for every parser and limit; 128 chains built
+    field by field by `tests/sloptls/gen/gen-x509-cases.py`, signed with the `openssl`
+    command and checked against `openssl verify` (97 agree, 31 counted exceptions in 21
+    named classes; any other disagreement stops the generator); RFC 5280 C.1–C.3 and
+    RFC 8448's certificates (`gen/extract-rfc-certs.py`); a fuzz program with a
+    signature oracle and an oracle on accepted mutated chains (the generator's record of
+    real signers, validity and names); the unit suite also linked with the UBSan-trap
+    sloplibc and slopcrypto (`sloptls-test-ubsan`, checked by `ubsan-trap-test.sh`).
+  - No QEMU suite: sloptls only computes (no system calls besides memory), so the host
+    run executes the same static binary a VM would; system tests come with part 5,
+    where `spam` uses it over the network (ROADMAP criteria 7 and 11).
+- **Open questions awaiting the owners** (each implemented as (a), the most
+  conservative; numbered O-n in SLOPTLS.md):
+  - O-1. A server certificate without extendedKeyUsage. (a) refused (implemented);
+    (b) accepted, as RFC 5280 4.2.1.12 treats an absent extension as unrestricted
+    (OpenSSL accepts).
+  - O-2. A server certificate with basicConstraints cA TRUE that is not itself a trust
+    anchor. (a) refused (implemented); (b) accepted (RFC 5280, OpenSSL). A pinned
+    self-signed certificate with cA TRUE is accepted either way (answer 6).
+  - O-3. extendedKeyUsage beyond the server certificate. (a) anyExtendedKeyUsage never
+    counts as serverAuth; an intermediate or anchor with extendedKeyUsage must list
+    serverAuth; one without is accepted (implemented; OpenSSL agrees); (b) ignore
+    extendedKeyUsage on CA certificates; (c) require it on CA certificates; (d) accept
+    anyExtendedKeyUsage as any purpose.
+  - O-4. Name comparison for chaining. (a) DER byte equality (implemented); (b) RFC 5280
+    7.1 with RFC 4518 string preparation (OpenSSL canonicalises names).
+  - O-5. Paths. (a) only the server's order, no reordering or backtracking
+    (implemented); (b) search a bounded set of orderings and anchors (cross-signed
+    chains).
+  - O-6. Certificates after the path that are not a copy of its anchor. (a) refused
+    (implemented); (b) ignored (RFC 8446 4.4.2 asks clients to be prepared for
+    extraneous certificates; OpenSSL ignores them).
+  - O-7. An intermediate certificate in the anchor file. (a) every certificate in the
+    file is an anchor, and the path ends at the first certificate that is or is issued
+    by one (implemented); (b) prefer continuing to a self-signed anchor further up;
+    (c) only self-signed certificates and exact copies of the server certificate are
+    anchors.
+  - O-8. RSASSA-PSS subject keys (id-RSASSA-PSS). (a) refused (implemented); (b) accepted
+    with parameters restricted as in D-110 answer 5, offering rsa_pss_pss_* schemes.
+  - O-9. Checks on the anchor itself (validity, version, algorithms, key, CA role,
+    pathLenConstraint, critical extensions). (a) enforced (implemented); (b) RFC 5280's
+    minimum: only the anchor's name and key.
+  - O-10. Policy extensions. (a) policyConstraints, policyMappings and inhibitAnyPolicy
+    refuse the chain whenever present, certificatePolicies when critical (implemented);
+    (b) implement RFC 5280 policy processing; (c) ignore them when non-critical.
+  - O-11. Version 1 and 2 certificates, including v1 self-signed anchors. (a) refused
+    (implemented; OpenSSL's strict mode also refuses a v1 CA); (b) accept v1 anchors.
+  - O-12. Whether the 8-certificate limit counts the anchor. (a) it does: path plus
+    anchor at most 8, and the server's list at most 8 (implemented); (b) 8 certificates
+    without the anchor.
+  - O-13. Host names. (a) a trailing dot, U-labels and other non-ASCII bytes, and
+    underscores are refused as hosts; a wildcard needs at least two labels after `*`;
+    no public suffix list (implemented); (b) strip one trailing dot; (c) convert U-labels
+    to A-labels (IDNA) in sloptls; (d) allow `*.example` or use a public suffix list.
+  - O-14. A GeneralizedTime before 2050. (a) refused, as RFC 5280 4.1.2.5 requires
+    UTCTime there (implemented); (b) either encoding for any year (OpenSSL).
+  - O-15. Serial numbers that are not positive or longer than 20 bytes. (a) refused
+    (implemented; RFC 5280 4.1.2.2 forbids them for CAs and asks relying parties to cope
+    gracefully); (b) accepted.
+  - O-16. A trust anchor's own SHA-1 self-signature, which is never verified. (a)
+    refuses chains that end at it (implemented: answer 2 names chains); (b) ignored, as
+    the signature is not used (OpenSSL).
+  - O-17. NIST's PKITS (the established RFC 5280 path-validation test set) is an external
+    download and was not fetched (AGENTS.md §7). Recommended: add it, with the tests
+    that need policy processing, name constraints or CRLs marked as refused by design.
+- **Open questions from the independent review of PR #123 (2026-12-07)**, implemented
+  as (a), each pinned by a test until the owners answer (reproductions are cases of
+  `tests/sloptls/x509-cases.rs` or `anchor-cases.rs`):
+  - A. An anchor file holds a certificate sloptls cannot parse. (a) the whole file is
+    refused (implemented; `anchors.rs`; the container's 113-root Mozilla bundle is
+    refused at line 634 because of seven such roots, SLOPTLS.md §7; pinned on a
+    synthetic bundle in `anchor-cases.rs`); (b) skip that certificate and warn with its
+    line number; (c) parse anchors leniently and refuse only chains that end at it.
+  - B. A pinned server certificate (owners' answer 6) sent together with its chain.
+    (a) refused with `UnusedCertificates` (implemented; case
+    `question-b-pinned-leaf-sent-with-chain`: anchors = the leaf, the server sends
+    `[leaf, intermediate]`; OpenSSL accepts); (b) accept and ignore the rest of the list.
+  - C. A pinned certificate without extendedKeyUsage, as `openssl req -x509 -addext
+    subjectAltName=DNS:...` makes it. (a) refused with `NotServerAuth` (implemented;
+    case `question-c-pinned-without-eku`; OpenSSL accepts); (b) do not require
+    extendedKeyUsage for pinned certificates.
+  - D. Several anchors match by name and key and the first fails its own checks. (a)
+    refused: the first anchor whose key verifies ends the path (implemented, order-
+    dependent; cases `question-d-expired-anchor-first`, `Expired` at the anchor, and
+    `-second`, accepted; OpenSSL accepts both); (b) try the next matching anchor.
+  - E. CA certificates without keyUsage. (a) refused (implemented since commit
+    `a587709`; stricter than RFC 5280 6.1.4 (n), which checks keyCertSign only when the
+    extension is present, and based on 4.2.1.3, which requires CAs to include it;
+    cases `intermediate-without-key-usage`, `anchor-without-key-usage`; OpenSSL's strict
+    mode refuses too); (b) accepted.
+  - F. Explicitly encoded DEFAULT values (`critical FALSE`, `cA FALSE`). (a) refused as
+    not DER (implemented; case `critical-false-explicit`; OpenSSL accepts); (b) accepted.
+  - G. An anchor's own self-signature uses a refused algorithm other than SHA-1 (for
+    example a P-384 key with ecdsa-with-SHA256; three Mozilla roots are like that). (a)
+    ignored (implemented; inconsistent with O-16, which refuses a SHA-1 self-signed
+    anchor; case `question-g-anchor-self-signature-mixed-pair`, accepted); (b) refused,
+    like SHA-1; (c) an anchor's self-signature is never judged, SHA-1 included.
+  - H. A private-key block in the anchor file. (a) the whole file is refused with
+    `PrivateKey` (implemented; `anchor-cases.rs`); (b) skip the block with a warning.
+- **Review of PR #123, fix round 1 (2026-12-07):** the independent review found no
+  wrong accept, no crash and no unsound `unsafe`; its findings were wrong refusals, test
+  gaps and documentation. Fixed: an anchor's refused key is reported at `Anchor`
+  (finding 7); RSA keys are checked by slopcrypto at validation, so an even modulus is
+  `InvalidPublicKey` there (finding 9); malformed dashed lines outside PEM blocks are
+  text (finding 10). Tests added for the anchor's role (finding 4), algorithm
+  identifiers that differ only in their parameters (finding 5), and the positions and
+  keys above; the issuer-name recheck in the validation loop is kept as defence in depth
+  and named as an equivalent mutant (finding 11); the chain fuzz family has an oracle on
+  accepted results (finding 12); TESTING.md, STATUS.md and SLOPTLS.md were corrected
+  (findings 2 and 6). Public API unchanged; the behaviour changes are the error
+  position of anchor key refusals, `InvalidPublicKey` for RSA keys slopcrypto refuses,
+  and anchor files with dashed comment lines now loading.
+- **Fuzz reports (2026-12-07):** a chain-oracle failure at 40,000 inputs on `9faa5c3`
+  and an x509-oracle failure with seed 0x63 on `cfeef70` were both oracle false
+  positives, checked on the failing bytes with OpenSSL: an anchor's own signature is
+  never verified (RFC 5280 6.1.1(d), trusted by inclusion), so `inter-badsig` as anchor
+  correctly ends a path its key signed; and a splice rebuilt another genuine certificate
+  of the same issuer. No library change. The oracles now model these rules exactly (the
+  tbsCertificate was signed by the key it verifies under; anchors judged by the anchor
+  rules), count their uses with asserted minimums and print failing inputs; generated
+  cases pin anchors and pinned certificates with a bad own signature and the
+  verification of a link into an anchor that is in the received list.
+- **Against the RFCs:** no conflict found with RFC 5280 §6, RFC 8446 4.4.2/4.4.2.2/
+  4.4.3 or RFC 9525 §6; where an answer or an open question is stricter (SHA-1, key
+  sizes, name constraints, policies, chain length, extra certificates), the result is a
+  refusal, which the RFCs allow a relying party.
+- **Consequences:** like the rest of Slopinux's crypto this has had no independent
+  review and is never described as secure or production-ready (AGENTS.md §8a).
+  Validation is recorded in STATUS.md.
+
+## D-117 — sloptls part 4: the TLS 1.3 client (record layer, key schedule, handshake)
+
+- **Date:** 2026-12-07 · **Status:** the owners' decisions below are binding; the
+  implementation choices are the agent's, inside them; the open questions at the end
+  await the owners, each implemented as the most conservative behaviour (refuse, abort
+  with the RFC's alert, or do the least). (D-110 to D-139 are reserved for Stage 8 #13;
+  this entry is D-117.)
+- **Problem:** Stage 8 #13 part 4 (D-094): the TLS 1.3 client protocol (RFC 8446) on top
+  of part 3's certificate validation (D-115), tested against the RFC 8448 example
+  handshakes, before part 5 uses it for `https://` repositories in `spam`.
+- **Owners' decisions in force** (D-094 of 2026-12-06 and the answers of 2026-12-07,
+  relayed by the project member who forwards the owners' decisions): TLS 1.3 only (a
+  server without it fails with a clear error; no TLS 1.2 code beyond the legacy fields
+  and the downgrade sentinels RFC 8446 requires a 1.3 client to send and recognise);
+  cipher suites TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, ChaCha20 offered
+  first because the table-free AES is slow (D-094 answer 1); key exchange X25519 and
+  P-256; server authentication by certificate only, with the key and signature policy
+  of D-110 and D-115; the server name is always sent (SNI) for DNS names; ALPN offers
+  "http/1.1"; not in the first version: session resumption, 0-RTT, client certificates,
+  OCSP stapling (so no PSK modes; NewSessionTicket messages are consumed and ignored; a
+  CertificateRequest is answered as RFC 8446 requires of a client without a
+  certificate); no revocation checking.
+- **Implementation choices (agent's), each with its reason:**
+  - **Sans-I/O** (`client/`): the `Client` consumes received bytes (`receive`,
+    `receive_eof`), produces bytes to send (`output`, `consume_output`) and plaintext
+    (`read`), and encrypts (`write`, `close`); it never touches a socket or a clock.
+    Reason: every byte of a handshake is reproducible from recorded traces, and the
+    non-blocking HTTP client of PR #111 (one `poll` loop over many transfers) can drive
+    it without threads.
+  - **Modules:** `alert.rs` (descriptions, `Reason`, `TlsError`), `codec.rs` (RFC 8446 §3
+    vectors), `crypto.rs` (every new FFI call), `suite.rs`, `keyschedule.rs`, `record.rs`,
+    `extension.rs` (the §4.2 table and checks), `message.rs` (ClientHello builder and
+    parsers), `client/` (state machine and API, split in fix round 1 without a change of
+    behaviour: `mod.rs` types and construction, `io.rs` caller API, failure and sending,
+    `records.rs` record intake, `hello.rs`, `flight.rs`, `post.rs`), `hooks.rs` (test
+    builds only). Part 3 is used in exactly two places, both in `client/flight.rs`
+    (`verify_server` on the Certificate, `ServerKey::verify` on the CertificateVerify),
+    so its open questions can change without touching the protocol.
+  - **Randomness:** always slopcrypto's `slop_getrandom` (getrandom(2) through sloplibc,
+    D-074; vetted and already used by D-110): `Client::new(config)` takes no random
+    source (fix round 1; the first version took a `Random` argument, so production code
+    could have injected fixed bytes). Everything random is drawn when the connection is
+    created: the client random, the X25519 scalar and a P-256 private key by rejection
+    sampling (FIPS 186-5 A.2.2, at most 8 draws; the range check [1, n − 1] is
+    branch-free). The connection never needs randomness later (a HelloRetryRequest for
+    P-256 uses the key drawn up front), so the test build (`hooks.rs`,
+    `Client::with_random`) replays handshakes by injecting fixed bytes.
+  - **Time:** `Config.now` (`UnixTime`), given by the caller; the library never reads
+    a clock. **Trust anchors:** `Rc<TrustAnchors>`, so part 5 loads a `--ca` file once
+    and shares it among connections without a lifetime on its transfer state.
+  - **Transcript:** a running SHA-256 (both suites use SHA-256) through slopcrypto's
+    streaming context, declared `#[repr(C)]` in `sloplibc/rust/ffi.rs` with its size and
+    field offsets asserted at compile time; the HelloRetryRequest substitution of
+    RFC 8446 4.4.1 replaces ClientHello1 by `message_hash`.
+  - **Secrets:** every secret (ECDH private keys, shared secret, handshake, master and
+    traffic secrets, keys, IVs, finished keys) is a `Secret<N>` that `slop_wipe`s itself
+    when dropped; private keys are dropped right after ServerHello, the handshake
+    secrets after Finished, every key on failure; decrypted plaintext and the record
+    scratch buffer are wiped (when read, and when the `Client` is dropped: `impl Drop`;
+    the plaintext buffer grows by moving to a new allocation and wiping the old one, so
+    no copy stays in freed memory). Decrypted data stays readable after a failure or
+    the end of the transport until it is read or the `Client` is dropped. Not wiped:
+    copies the compiler leaves in registers or in stack slots of moved values. Finished is compared with `slop_constant_time_equal`;
+    AEAD tags are compared inside slopcrypto. The padding scan of RFC 8446 5.4 depends on
+    the padding length (as every implementation of it does).
+  - **Buffers and limits** (`limits.rs`, `record.rs`): at most one record's worth of
+    received input (2^14 + 256 + 5 bytes) waits undecrypted, and records are decrypted
+    only while no decrypted application data waits (one record), so `receive` takes no
+    more while both are full (backpressure); at the end of the transport the waiting
+    input is decrypted too (less than two records of plaintext in all). A handshake
+    message may be at most 524,332 bytes (1 + 3 + 8 × (3 + 65,536 + 2): a Certificate with
+    8 certificates of 64 KiB, part 3's limits; the first version of this entry said
+    524,336, an arithmetic error; the code always had 524,332). `write` stops taking data
+    while 4 records of output wait; pending output stays under `MAX_OUTPUT` (4 records +
+    2 records) and the output buffer's allocation under `MAX_OUTPUT_BUFFER` (4 ×
+    `MAX_OUTPUT`, 399,480 bytes) whatever the pattern of `consume_output` calls: the
+    sent prefix is dropped once it is at least half the buffer (fix round 1; before, it
+    was dropped only when the buffer was empty, so a caller that always left a few bytes
+    unsent grew it without bound). The last sequence number of a key is kept for a
+    closing alert. Reassembly handles messages in place and buffers only an incomplete
+    tail: linear in the input.
+  - **Errors:** one `Reason` per failure, each with exactly one alert (the one RFC 8446
+    names for it, `TlsError::alert`) and a user message; certificate and
+    CertificateVerify failures keep part 3's `Error` and its alert; a server alert is
+    `PeerAlert` (no reply); a transport end before close_notify is `Truncated` (no
+    alert); `close()` before the handshake completes is `Canceled` (user_canceled, then
+    close_notify, RFC 8446 6.1; fix round 1: the first version sent close_notify and
+    then still finished the handshake). `Client::alert_sent` is the alert actually
+    queued, `None` when none could be (this side had sent close_notify, the key could not
+    seal another record, the server's alert, the end of the transport). After a failure
+    the output still holds the alert, nothing more is accepted or produced, and the
+    application data authenticated before the failure is still delivered by `read`,
+    then the error: no failure discards it (a later bad_record_mac cannot reach back),
+    and nothing from a record at or after the failure is delivered.
+  - **End of the transport and call order** (fix round 1): `receive_eof` first
+    processes every complete buffered record, also those behind unread data, so
+    `[data][close_notify]` in one segment is a clean close however the caller
+    interleaves `receive`, `read` and `receive_eof`; `Truncated` only when no
+    close_notify came after everything buffered was processed. `delivered()` counts
+    the bytes `read` returned, so the caller of T-8 can tell "closed with close_notify"
+    (`read` → `Ok(0)` and `is_read_closed`), "ended without close_notify after N bytes"
+    (`Truncated`, `delivered() = N`, all N readable) and "fatal error" (any other
+    error) apart without losing delivered bytes.
+  - **Test hooks:** `hooks.rs` exists only with `--cfg sloptls_test_hooks`, in a second
+    rlib (`build/lib/hooks/libsloptls.rlib`) linked only by `sloptls-trace` (and its
+    UBSan build) and `sloptls-fuzz`. It injects random bytes (`Client::with_random`),
+    replays recorded ClientHello bytes, replaces the certificate check (RFC 8448's
+    1,024-bit key is verified through slopcrypto's test-only RSA entry, D-110; the
+    handshake-message size test uses it for 8 certificates of 64 KiB), sets sequence
+    numbers and reports buffer sizes. Reason: the production library offers no way to
+    choose its random bytes, skip certificate validation or reuse a nonce.
+    `scripts/tests/sloptls-hooks-probe.py` (fix round 1) proves it: every public item
+    in its manifest (and every item whose attribute mentions the cfg in the source must
+    be in the manifest) is used by a probe crate that must compile against the hooks
+    rlib and fail to compile against the production rlib, with a control probe that
+    compiles against both; un-gating, weakening (`cfg(any(..))`) or adding an unlisted
+    gated item each made it fail in a scratch copy. (The first version only checked
+    symbols named `sloptls::hooks::`, which gated methods elsewhere do not have.)
+    `scripts/tests/sloptls-test.sh` still checks by symbol where `rsa_verify_test_entry`
+    and the hooks' symbols are and are not.
+  - **RFC 8448 testing:** the traces' clients offer more than this client (three suites,
+    five groups, more extensions), and every secret depends on the exact ClientHello
+    bytes through the transcript. So the full replay sends the trace's ClientHello
+    bytes with its private keys and runs the normal state machine on the trace's server
+    records; the key schedule and record layer are also checked directly from the
+    trace's published inputs in the production test binary. `record_size_limit` (RFC
+    8449) is recognised in EncryptedExtensions only because the traces offer it; this
+    client never offers it.
+  - **Scripted server** (fix round 1): the test server of the scripted-server tests and
+    the fuzz has its own copy of every protocol constant, its own key schedule and its
+    own record protection (`tests/sloptls/tls-proto.rs`, written from the RFC); only the
+    slopcrypto primitives are shared. Reason: a wrong constant in the library (the
+    CertificateVerify context string, say) was mirrored by a server that used the
+    library's, and no scripted-server test could catch it.
+  - **Interoperability testing:** `openssl s_server` over 127.0.0.1, with the bytes
+    relayed between the TCP connection and the client program's standard streams (the
+    program opens no socket). This makes the `openssl` command a `make check`
+    dependency (required by `check-env`, installed explicitly in CI; DEPENDENCIES.md).
+- **Open questions awaiting the owners** (each implemented as (a); numbered T-n in
+  SLOPTLS.md to stay apart from part 3's O-n and A–H):
+  - T-1. Middlebox compatibility mode (RFC 8446 D.4). (a) off: empty
+    legacy_session_id, no change_cipher_spec sent (a received one is dropped as 5
+    requires) (implemented); (b) on: a random 32-byte session id and a change_cipher_spec
+    before the second flight, as OpenSSL and browsers do; some middleboxes break
+    TLS 1.3 without it.
+  - T-2. Key shares in the first ClientHello. (a) X25519 only; a server that wants
+    P-256 sends a HelloRetryRequest (one extra round trip) (implemented); (b) X25519 and
+    P-256 (one P-256 key generation per connection, no retry).
+  - T-3. ALPN. **Answered 2026-12-07** (relayed by the project member who forwards the
+    owners' decisions): "a server that completes the handshake without confirming the
+    offered ALPN protocol "http/1.1" is accepted; the connection is used for HTTP/1.1
+    anyway." Implemented: the client still offers `http/1.1`; EncryptedExtensions
+    without an ALPN extension is accepted and `Negotiated::alpn` is
+    `Alpn::NotConfirmed` (an enum, so a caller cannot read the missing answer as a
+    confirmation); an ALPN extension naming exactly `http/1.1` gives
+    `Alpn::Confirmed(b"http/1.1")`; a protocol the client did not offer is
+    illegal_parameter, and more than one name or a malformed extension is decode_error
+    (RFC 7301 names no alert for these; RFC 8446 6.2 gives decode_error for a message
+    that does not follow the syntax and illegal_parameter for a well-formed but wrong
+    value), all as before; the no_application_protocol refusal and
+    `Reason::NoApplicationProtocol` are gone. (Before: (a) refuse with
+    no_application_protocol; (b) accept, which was chosen.)
+  - T-4. Signature schemes advertised. (a) `signature_algorithms`: ecdsa_secp256r1_sha256,
+    ecdsa_secp384r1_sha384, rsa_pss_rsae_sha256/384/512, ed25519 (what a
+    CertificateVerify may use); `signature_algorithms_cert`: the same plus
+    rsa_pkcs1_sha256/384/512 (what part 3 accepts in certificates) (implemented);
+    (b) send only `signature_algorithms` and include the PKCS#1 schemes there (RFC 8446
+    allows it for certificates; servers might then pick PKCS#1 certificate chains).
+  - T-5. `record_size_limit` (RFC 8449) and padding. (a) neither offered nor sent;
+    records unpadded (implemented); (b) offer record_size_limit; (c) pad records.
+  - T-6. KeyUpdate and the AEAD usage limits (RFC 8446 4.6.3, 5.5). (a) a server's
+    KeyUpdate is followed (and answered when requested, before any further data); the
+    client never initiates one; after 2^24 records under one AES-128-GCM key (or 2^64 − 1
+    under ChaCha20) the connection ends with internal_error (implemented); (b) send a
+    KeyUpdate before the limit.
+  - T-7. Limits on what a server may send. (a) at most 32 NewSessionTicket/KeyUpdate
+    messages in a row without non-empty application data in between, at most 16
+    NewSessionTickets and at most 64 empty application data records per connection
+    (unexpected_message beyond each); handshake messages of at most 524,332 bytes
+    (illegal_parameter beyond); no limit on the number of dropped change_cipher_spec
+    records before the server's Finished (5 requires dropping them; each costs 6 bytes
+    of input) (implemented); (b) other numbers. Fix round 1 (2026-12-07): before, an
+    empty record ended a run, so 32,000 tickets in runs of 32 separated by empty
+    records were accepted; now only non-empty data ends a run, and the totals bound
+    what is ignored. The numbers: OpenSSL sends 2 tickets after a handshake and other
+    servers a few, so 16 leaves room and costs nothing (they are dropped); RFC 8446
+    5.1 allows empty records but no TLS 1.3 server is known to send them routinely, and
+    each costs a decryption for nothing.
+  - T-8. The transport ends without close_notify. **Answered 2026-12-07** (relayed by
+    the project member who forwards the owners' decisions): "an error only if the HTTP
+    response was not complete by its own stated length; a complete response is
+    accepted." The TLS library reports and the HTTP layer decides: nothing changes in
+    the client, which still reports `Truncated` (no alert) after every buffered record
+    was processed, with every authenticated byte returned by `read` before the error
+    and counted by `delivered()`; the HTTP layer (part 5, `spam`) compares the body
+    with its stated length and accepts a complete response. That every delivered byte
+    comes before `Err(Truncated)` in every call order is tested in `tls-io-cases.rs`,
+    "order independence (Nothing)" and "order independence (Partial)" (228 call-order
+    combinations each), and by the fuzz's truncation mutations (exact prefix, final
+    read `Err(Truncated)`).
+  - T-9. Half-close. (a) after the server's close_notify the client refuses further
+    writes (it may still send its own close_notify) (implemented); (b) allow writing
+    until the client closes (RFC 8446 6.1 permits it).
+  - T-10. CertificateRequest. (a) answered with an empty Certificate and Finished, as
+    RFC 8446 4.4.2 requires of a client without a certificate; a post-handshake
+    CertificateRequest is unexpected_message (no post_handshake_auth offered)
+    (implemented); (b) abort the handshake as soon as a certificate is requested.
+  - T-11. Alert edge cases. (a) user_canceled and every other alert but close_notify
+    end the connection, whatever their level; close_notify before the handshake
+    completes is answered with close_notify and is an error; an unprotected alert or
+    handshake record after the handshake keys are in place is unexpected_message; a
+    change_cipher_spec inside a fragmented handshake message is unexpected_message
+    (implemented); (b) treat a warning-level user_canceled as a closure; accept a
+    plaintext alert after ServerHello for diagnostics.
+- **Cost of each (a)** (the review of 2026-12-07, for the owners; T-3 and T-8 have
+  since been answered, above): T-1 rare failures
+  behind old middleboxes; T-2 one extra round trip with servers that only offer P-256;
+  T-3 refuses RFC 7301-compliant servers that ignore ALPN, probably the costliest; T-4
+  none known; T-5 record sizes are visible to traffic analysis; T-6 none in practice
+  (2^24 records ≈ 256 GiB under one AES key); T-7 none known; T-8 every server that
+  drops TCP without close_notify fails even when the HTTP length shows the body is
+  complete, which is common (the caller can now see how much arrived: `delivered()`
+  and the data stay available with `Truncated`, so part 5 can decide); T-9 none for
+  HTTP/1.1; T-10 strictly better than aborting; T-11 diagnostics only.
+- **Against the RFCs:** no conflict found with RFC 8446, RFC 6066 §3, RFC 7301 or RFC
+  8449; where a choice is left open the client refuses or does the least, which the
+  RFCs allow. The conformance table is in SLOPTLS.md. Fix round 1 corrected one place
+  where the client was stricter than the text: a ServerHello whose legacy_version is
+  0x0300 or lower was refused although it carried supported_versions; RFC 8446 4.2.1
+  says legacy_version is then ignored, and now it is.
+- **Fix round 1** (review of 2026-12-07; every item reproduced first, each with a test
+  that fails with the old behaviour restored, see TESTING.md): the output buffer bound;
+  KeyUpdate requests answered once, before the next data (RFC 8446 4.6.3), not once per
+  request; the end of the transport and the call order; `close()` during the handshake;
+  production randomness; the hooks probe; the fuzz oracles; three surviving mutants
+  (change_cipher_spec after the server's Finished, application data inside a
+  fragmented post-handshake message, the additional data taken from the received
+  header); the scripted server's own constants; every limit tested at its value and one
+  past; `alert_sent`; `Drop`; the post-handshake totals; legacy_version; the client
+  split into modules.
+- **Consequences:** like the rest of Slopinux's crypto this has had no independent
+  security review beyond the project's own agents and is never described as secure or
+  production-ready (AGENTS.md §8a). Validation is recorded in STATUS.md.
+
+## D-119 — HTTPS in SPAM's HTTP client and download library (Stage 8 #13 part 5)
+
+- **Date:** 2026-12-07 · **Status:** implemented as a library (branch
+  `stage8-13e-https-download`, stacked on PR #125 with PR #111 merged in); no `spam`
+  command uses it yet (part 6, D-120). The owners' decisions and answers below are
+  binding; the implementation choices are the agent's, inside them; the open
+  questions at the end await the owners, each implemented as the most conservative
+  behaviour. (D-110 to D-139 are reserved for Stage 8 #13; this entry is D-119.)
+- **Problem:** `https://` URLs in the download library of D-092, using the TLS 1.3
+  client of D-117 (sans-I/O) under the one-process, non-blocking `poll` loop, without
+  ever fetching an `https://` URL in plaintext or from an unverified server, and with
+  the limits of D-092 still holding at both layers.
+- **Owners' decisions in force:** D-094 (TLS 1.3 only; suites, groups, certificate
+  signatures; no CA certificates shipped: trust anchors come only from a file the user
+  names, in the library a `TrustAnchors` value the caller passes; no revocation),
+  D-110, D-115 and D-117 (key and certificate policy; the server name is always sent
+  for DNS names and always verified against the host of the URL being fetched), D-092
+  (at most 5 redirects to any host and port; mirrors in order; resume across mirrors;
+  expected size and SHA-256 enforced; per-attempt limits only; one process,
+  non-blocking). D-092 answer 4 ("a redirect to `https://` fails that mirror") was for
+  the time before HTTPS existed: an `https://` redirect target is now followed like any
+  other, with full certificate verification for the new host name. Trust in package
+  content never comes from the transport (signatures and hashes); TLS is defence in
+  depth and privacy and must still be correct.
+- **Owners' answers of 2026-12-07** (relayed by the project member who forwards the
+  owners' decisions):
+  1. **The server drops the TCP connection without close_notify: an error only if the
+     HTTP response was not complete by its own stated length; a complete response is
+     accepted.** Precisely: with `Content-Length`, that many body bytes delivered by the
+     TLS client as authenticated plaintext; chunked, the last chunk and the end of the
+     trailer section seen. In every other case it is an error: a close-delimited body
+     that ends without close_notify is a truncation, as is a transport end in the head,
+     in a `Content-Length` body or in a chunk.
+     *The agent's reading (recorded as such):* the answer covers a missing
+     close_notify, not an authentication failure. A fatal TLS error after a complete
+     response (a record that fails authentication, a fatal alert, any protocol error)
+     still fails the attempt. To see such an error regardless of how TCP splits the
+     server's last bytes, the client reads on after the complete response (below).
+  2. **A server that does not confirm ALPN "http/1.1" is accepted;** the connection is
+     used for HTTP/1.1 anyway (implemented in the TLS client on PR #125:
+     `Alpn::NotConfirmed`; a reply naming a protocol that was not offered is still
+     refused). The HTTP layer never looks at the ALPN result.
+  3. Where the CA file is given: `spam repo add NAME URL --ca FILE`, stored for that
+     repository; mirrors as `--mirror URL` (repeatable). Part 6's business (D-120).
+- **Implementation choices (agent's), each with its reason:**
+  - **Transport** (`spam/src/transport.rs`): a `Socket` trait (non-blocking `send` and
+    `recv` with would-block as `None`; `Fd` implements it, the tests use a fake) and
+    `TlsStream<S>` that owns the socket and the `sloptls::Client`. `flush` sends queued
+    TLS output until the socket would block; `fill` does at most one `recv` and passes
+    the bytes to the client; `read` returns decrypted data, `Wait` or `End`
+    (close_notify) and never touches the socket; `handshake` is flush, one fill, flush.
+    Bytes the client does not take (its back-pressure while decrypted data waits) stay
+    in a `pending` buffer, and no `recv` happens while they wait, so it never holds more
+    than one `recv` (16 KiB). `Stream` is `Plain(Fd)` or `Tls(Box<TlsStream<Fd>>)`.
+    Reason: one `recv` per readiness keeps every transfer's step bounded (fairness, and
+    the total limit is checked between steps); reading everything the client holds
+    before going back to `poll` means a readable socket that yields no plaintext gives
+    `Wait`, and `poll` wakes the transfer again only when bytes arrive: no spin, no
+    stall. The trait makes the transport testable with short reads and writes,
+    would-block at every call and the end of the stream after every byte.
+  - **Readiness:** handshake and receiving wait for POLLOUT while TLS output is queued
+    and for POLLIN while input can help; while the request is sent, POLLOUT only (the
+    server's tickets wait in the kernel, so a readable socket cannot wake the transfer
+    in vain). After the request is sent, the transfer reads once at once, because data
+    the TLS client already holds would not wake `poll`.
+  - **Order:** the request is passed to `Client::write` only in the `Sending` phase,
+    which the transfer enters only when `handshake` reports the client `Connected`
+    (chain validated for the URL's host, CertificateVerify and Finished verified);
+    `Client::write` refuses before that anyway. Every `https://` request opens a new
+    TCP connection and runs a full handshake (no reuse, no resumption: D-094).
+  - **Host name:** `ServerName::parse(url.host())`, set in `begin_request` for the URL
+    being fetched, so after a redirect it is the target's. The URL parser lower-cases
+    the host and refuses a trailing dot and empty labels; sloptls compares
+    case-insensitively and also refuses a trailing dot. An IP literal is a
+    `ServerName::Ipv4`/`Ipv6`: no server_name is sent (RFC 6066) and the certificate
+    needs an iPAddress entry (D-115 answer 1).
+  - **No fallback:** any TLS failure fails the attempt with `Error::Tls`; nothing
+    reconnects in plaintext, and a TLS failure is not a reason to try the next address
+    of the same name either.
+  - **Ends of responses, one decision** (`http::judge_tls_end(complete, end)`):
+    close_notify is a proper end (the response parser then judges the framing, as at a
+    plain EOF); a transport end without it, a reset, or silence are accepted only when
+    the response is complete by its framing (answer 1); any other TLS failure is an
+    error even then. A `Content-Length` or chunked response that completes moves the
+    transfer to `Closing`: it queues close_notify, reads on and drops plaintext for at
+    most `TLS_CLOSE_WAIT_MS` = 2 s (and at most the idle limit and the total limit),
+    and then judges the end. Reason: the outcome does not depend on how TCP splits the
+    server's last bytes, a server that keeps the connection open costs at most 2 s, and
+    the decision lives in one function that a future answer changes in one place.
+  - **What the sink keeps:** only plaintext the TLS client delivered. A transport end
+    without close_notify before the response was complete (`tls-truncated`) keeps the
+    received prefix for `Range` like any cut (D-092 answer 7); every other TLS failure
+    cuts the sink back to its length before the attempt. Reason: conservative; those
+    bytes were authenticated but the connection ended in a failure.
+  - **Trust anchors and clock:** `download::Options::anchors: Option<Rc<TrustAnchors>>`,
+    shared by every connection (the library never reads a CA file). The certificate
+    time is read from `CLOCK_REALTIME` (new `net::unix_time`) when each TLS connection
+    starts, as the library already reads the monotonic clock for its limits. Reason:
+    the check uses the time of the handshake, also in a long run, and callers cannot
+    pass a stale time.
+  - **Time limits:** the connect limit covers the lookup, the TCP connect over all
+    addresses and the TLS handshake (`tls-handshake-timeout`), and the idle limit
+    applies to the handshake too. Reason: a server that keeps the handshake alive
+    (change_cipher_spec records are allowed before its Finished and reset the idle
+    timer) is stopped by the connect limit, not only by the total limit.
+  - **Errors** (`http::Error`): `NoTrustAnchors`, `Downgrade`, `TlsName`,
+    `HandshakeTimeout`, `Tls { error: TlsError, handshake }`; codes `no-trust-anchors`,
+    `https-downgrade`, `tls-name`, `tls-handshake-timeout`, `tls-certificate`,
+    `tls-truncated`, `tls`. `http::tls_text` words the ones a user can act on:
+    "unknown CA … (check the CA file)", "does not match the host name", "has expired",
+    "is not yet valid (check the system clock)", "does not support TLS 1.3",
+    "ended the TLS connection with the alert NAME (CODE)", the truncation; other
+    certificate refusals name sloptls's reason (SHA-1, key size, …).
+  - **Build:** the `spam` rlib links the production `sloptls` rlib (`--extern sloptls`,
+    found by every spam program through `-L dependency`); never the test-hooks rlib.
+    Every spam program already links slopcrypto. Binaries grow only where the HTTPS
+    code is reachable: `spam-http-test` 144,840 → 320,904 bytes (with its new `--ca`),
+    `spam-unit` 742,608 → 778,760, `spam-fuzz` 591,608 → 596,048; `spam` 524,312 →
+    524,464 and the other spam programs within ±4,100 bytes (no command uses the
+    download library yet); the new `spam-https-test` is 370,808 bytes and its UBSan
+    twin 391,768. Every binary passes the ELF audit with no new finding.
+  - **Memory and descriptors:** one socket per transfer and nothing else (TLS adds no
+    descriptor): at most 5 sockets with 5 transfers. Per TLS connection at most about
+    0.6 MiB: the client's handshake buffer (at most 524,332 bytes, a Certificate of 8
+    certificates of 64 KiB; its capacity can stay allocated after the handshake), its
+    record input and scratch buffers (2 × 16,645), decrypted data (one record,
+    16,385), queued output (the request and alerts, under 5 KiB), the transport's
+    pending bytes (at most one `recv`, 16,384) and about 1.4 KiB of state; with 5
+    transfers at most about 3.1 MiB, plus the shared 32 KiB receive buffer and the
+    caller's trust anchors (at most the 4 MiB file limit of sloptls).
+  - **Secrets and resources:** dropping a `TlsStream` queues close_notify (or
+    user_canceled during the handshake), sends what the socket takes without blocking,
+    closes the socket and drops the client, which wipes its buffers and keys; the
+    transfer drops its stream on every path (completion, failure, redirect, restart).
+    A failing kernel random source is `TlsError::Random`: a final, local error.
+- **Open questions awaiting the owners** (each implemented as (a), the most
+  conservative; tests pin (a)):
+  1. A refused server certificate on one mirror: (a) stops the whole download (a
+     final error; the next mirror is not tried, because it may mean an attack on the
+     path); (b) a mirror failure like the others, and the next mirror is tried.
+  2. A mirror list that mixes `http://` and `https://`: (a) refused before anything is
+     downloaded ("mirrors mix http:// and https://"); (b) allowed, each mirror fetched
+     with its own scheme (then question 4 matters).
+  3. A redirect from `https://` to `http://`: (a) refused as a downgrade, a mirror
+     failure (the next mirror is tried); (b) refused and final; (c) followed.
+  4. `Range` resume across an `https://` and an `http://` attempt (possible today only
+     through a redirect chain): (a) allowed, because the sink holds only bytes the
+     earlier transport delivered and the size and SHA-256 decide; (b) start from zero
+     whenever the scheme changes.
+  5. `https://` without trust anchors: (a) refused before any connection (the whole
+     run for a mirror URL; that mirror for a redirect target), never a plaintext
+     fallback; (b) a configured default CA file (none is shipped, D-094).
+  6. A fatal TLS error after a complete response: (a) the attempt fails (the agent's
+     reading of answer 1); (b) accepted, since the response was complete.
+  7. Connection reuse and session resumption: (a) none, every request is a new TCP
+     connection with a full handshake (cost per file: the handshake's round trip, an
+     X25519 exchange, the chain validation and the CertificateVerify check; not
+     measured on real hardware);
+     (b) keep-alive, (c) resumption (owners' answer 7 of D-115/D-117 excludes it).
+  8. What the user sees for each alert: (a) the alert's RFC name and number ("the
+     server ended the TLS connection with the alert handshake_failure (40)") and, for
+     protocol_version, "does not support TLS 1.3"; (b) more specific advice per alert.
+- **Not implemented:** HTTPS proxies, client certificates, revocation, session
+  resumption and keep-alive, pinning, a system CA store, and the `spam repo` commands
+  (part 6, D-120).
+- **Tests:** `make spam-https-run` (in `make check`): `spam-https-test unit` and its
+  UBSan-trap twin (the transport over a fake socket against the scripted TLS server of
+  `tests/spam/https-server.rs`, built from `tests/sloptls/tls-proto.rs`), `spam-https-test
+  fuzz` (the real `Transfer` over loopback TCP against that server under random
+  schedules), and `scripts/tests/spam-https-test.py` (against `openssl s_server` and
+  Python's `ssl`); `spam-unit` checks URL parsing, the error classes and every row of
+  `judge_tls_end`. The QEMU HTTPS system test belongs to part 6 with the commands.
+  Evidence and mutants: STATUS.md and TESTING.md.
+- **Consequences:** like all Slopinux crypto, HTTPS has had no independent review and
+  is not described as secure or production-ready (AGENTS.md §8a). Part 6 (D-120) calls
+  `download::run` with `Options::anchors` read from the repository's `--ca` file.

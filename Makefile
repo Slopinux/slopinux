@@ -166,7 +166,9 @@ SLOPCRYPTO_OBJS := $(OBJ)/slopcrypto/src/constant.o $(OBJ)/slopcrypto/src/hmac.o
                    $(OBJ)/slopcrypto/src/hkdf.o $(OBJ)/slopcrypto/src/chacha20.o \
                    $(OBJ)/slopcrypto/src/poly1305.o $(OBJ)/slopcrypto/src/chacha20poly1305.o \
                    $(OBJ)/slopcrypto/src/aes128.o $(OBJ)/slopcrypto/src/aes128gcm.o \
-                   $(OBJ)/slopcrypto/src/x25519.o
+                   $(OBJ)/slopcrypto/src/x25519.o $(OBJ)/slopcrypto/src/bignum.o \
+                   $(OBJ)/slopcrypto/src/ecp.o $(OBJ)/slopcrypto/src/p256.o \
+                   $(OBJ)/slopcrypto/src/ecdsa.o $(OBJ)/slopcrypto/src/rsa.o
 SLOPCRYPTO_LIB := $(LIBDIR)/libslopcrypto.a
 SLOPCRYPTO_TEST := $(BIN)/slopcrypto-test
 SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o \
@@ -176,7 +178,13 @@ SLOPCRYPTO_TEST_OBJ := $(OBJ)/tests/slopcrypto/slopcrypto-test.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-tls-chacha.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-tls-aes.o \
                        $(OBJ)/tests/slopcrypto/slopcrypto-test-tls-cross.o \
-                       $(OBJ)/tests/slopcrypto/slopcrypto-test-tls-x25519.o
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-tls-x25519.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-bignum.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-ec.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-ecdsa.o \
+                       $(OBJ)/tests/slopcrypto/slopcrypto-test-pubkey-rsa.o \
+                       $(OBJ)/tests/slopcrypto/rsa-test-entry.o
 SLOPCRYPTO_TEST_AUDIT := $(BUILD)/.audit-slopcrypto-test
 SLOPCRYPTO_UBSAN_OBJS := $(patsubst $(OBJ)/%,$(OBJ)/ubsan/%,$(SLOPCRYPTO_OBJS))
 SLOPCRYPTO_UBSAN_LIB := $(LIBDIR)/libslopcrypto-ubsan.a
@@ -188,7 +196,13 @@ SLOPCRYPTO_TEST_UBSAN_OBJ := $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test.o \
                              $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls-chacha.o \
                              $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls-aes.o \
                              $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls-cross.o \
-                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls-x25519.o
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-tls-x25519.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-bignum.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-ec.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-ecdsa.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/slopcrypto-test-pubkey-rsa.o \
+                             $(OBJ)/ubsan/tests/slopcrypto/rsa-test-entry.o
 SLOPCRYPTO_TEST_UBSAN_AUDIT := $(BUILD)/.audit-slopcrypto-test-ubsan
 
 # Stage 6 #3/#5b: account administration, console login and the setuid passwd tool.
@@ -571,7 +585,9 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
-     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-repo-selftest $(BUILD)/.audit-spam-publish-selftest $(BUILD)/.audit-spam-http-test $(BUILD)/.audit-spam-http-selftest
+     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-repo-selftest $(BUILD)/.audit-spam-publish-selftest $(BUILD)/.audit-spam-http-test $(BUILD)/.audit-spam-http-selftest $(BUILD)/.audit-spam-https-test $(BUILD)/.audit-spam-https-test-ubsan \
+     $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-fuzz \
+     $(BUILD)/.audit-sloptls-trace $(BUILD)/.audit-sloptls-trace-ubsan $(BUILD)/.audit-sloptls-loopback
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -618,15 +634,20 @@ $(SLOPLIBC_RLIB): $(wildcard sloplibc/rust/*.rs)
 # $(1): binary name, $(2): crate root, $(3): further rlibs it links (each also given
 # to rustc with --extern NAME=PATH, NAME taken from the file name libNAME.rlib).
 # $(4): additional C archives, linked before sloplibc (for example slopcrypto).
+# $(5), $(6): sloplibc's start object and archive (default: the normal build; a UBSan
+# test variant passes the UBSan-trap ones, which ubsan-trap-test.sh requires).
+# $(7): the Rust crate name (default: $(1) with '-' as '_'). A variant built from the
+# same crate root keeps that crate's name: the name is part of every mangled symbol,
+# and one containing "ubsan" reads as a sanitizer runtime to ubsan-trap-test.sh.
 define RUST_PROGRAM
-$(BIN)/$(1): $(2) $(SLOPLIBC_RLIB) $(SLOPLIBC_START) $(SLOPLIBC_LIB) $(3) $(4)
+$(BIN)/$(1): $(2) $(SLOPLIBC_RLIB) $(or $(5),$(SLOPLIBC_START)) $(or $(6),$(SLOPLIBC_LIB)) $(3) $(4)
 	@mkdir -p $$(dir $$@) $(RUST_DEPS) $(OBJ)/rust/$(1)
 	@$$(BUILD_STEP) $$(LOGS)/rustc-$(1).log \
 	    $$(RUSTC) $$(RUSTFLAGS) $$(RUSTLINK) --crate-type bin \
-	    --crate-name $(subst -,_,$(1)) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --crate-name $(or $(7),$(subst -,_,$(1))) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
 	    $(foreach lib,$(3),--extern $(patsubst lib%.rlib,%,$(notdir $(lib)))=$(lib)) \
 	    --out-dir $(OBJ)/rust/$(1) \
-	    -C link-arg=$(SLOPLIBC_START) $(foreach lib,$(4),-C link-arg=$(lib)) -C link-arg=$(SLOPLIBC_LIB) \
+	    -C link-arg=$(or $(5),$(SLOPLIBC_START)) $(foreach lib,$(4),-C link-arg=$(lib)) -C link-arg=$(or $(6),$(SLOPLIBC_LIB)) \
 	    -C link-arg=-Map=$$@.map \
 	    --emit=link=$$@,dep-info=$(RUST_DEPS)/$(1).d $(2)
 
@@ -641,7 +662,7 @@ clippy-$(1): $(SLOPLIBC_RLIB) $(3)
 	@mkdir -p $(BUILD)/test/clippy/$(1)
 	@$$(BUILD_STEP) $$(LOGS)/clippy-$(1).log \
 	    $$(CLIPPY) $$(CLIPPYFLAGS) --crate-type bin \
-	    --crate-name $(subst -,_,$(1)) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --crate-name $(or $(7),$(subst -,_,$(1))) -L dependency=$(LIBDIR) --extern sloplibc=$(SLOPLIBC_RLIB) \
 	    $(foreach lib,$(3),--extern $(patsubst lib%.rlib,%,$(notdir $(lib)))=$(lib)) \
 	    --out-dir $(BUILD)/test/clippy/$(1) --emit=metadata $(2)
 CLIPPY_TARGETS += clippy-$(1)
@@ -653,23 +674,30 @@ $(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
 
 # SPAM (Stage 8, docs/SPAM.md): the library crate `spam` and its test programs.
 SPAM_RLIB := $(LIBDIR)/libspam.rlib
-$(SPAM_RLIB): $(wildcard spam/src/*.rs) $(SLOPLIBC_RLIB)
+# sloptls's rule is below; spam's rlib depends on it, so the name is set here.
+SLOPTLS_RLIB := $(LIBDIR)/libsloptls.rlib
+# Stage 8 #13 part 5 (D-119): spam uses sloptls for https:// (the production rlib,
+# never the test-hooks one); every spam program finds it through -L dependency and
+# already links slopcrypto, which sloptls calls.
+$(SPAM_RLIB): $(wildcard spam/src/*.rs) $(SLOPLIBC_RLIB) $(SLOPTLS_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
 	@$(BUILD_STEP) $(LOGS)/rustc-spam-library.log \
 	    $(RUSTC) $(RUSTFLAGS) --crate-type rlib --crate-name spam --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    -L dependency=$(LIBDIR) --extern sloptls=$(SLOPTLS_RLIB) \
 	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/spam-library.d spam/src/lib.rs
 -include $(RUST_DEPS)/spam-library.d
 
 .PHONY: clippy-spam-library
-clippy-spam-library: $(SLOPLIBC_RLIB)
+clippy-spam-library: $(SLOPLIBC_RLIB) $(SLOPTLS_RLIB)
 	@mkdir -p $(BUILD)/test/clippy/spam-library
 	@$(BUILD_STEP) $(LOGS)/clippy-spam-library.log \
 	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type rlib --crate-name spam --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    -L dependency=$(LIBDIR) --extern sloptls=$(SLOPTLS_RLIB) \
 	    --out-dir $(BUILD)/test/clippy/spam-library --emit=metadata spam/src/lib.rs
 CLIPPY_TARGETS += clippy-spam-library
 CLIPPY_ROOTS += spam/src/lib.rs
 
-$(eval $(call RUST_PROGRAM,spam-unit,tests/spam/spam-unit.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-unit,tests/spam/spam-unit.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-fuzz,tests/spam/spam-fuzz.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-codec,tests/spam/spam-codec.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-package,tests/spam/spam-package.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
@@ -680,8 +708,26 @@ $(eval $(call RUST_PROGRAM,spam-fault,tests/spam/spam-fault.rs,$(SPAM_RLIB),$(SL
 $(eval $(call RUST_PROGRAM,spam-core-selftest,tests/spam/spam-core-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-repo-selftest,tests/spam/spam-repo-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-publish-selftest,tests/spam/spam-publish-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
-$(eval $(call RUST_PROGRAM,spam-http-test,tests/spam/spam-http-test.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-http-selftest,tests/spam/spam-http-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-http-test,tests/spam/spam-http-test.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
+# Stage 8 #13 part 5 (D-119): the transport over a fake socket and the HTTP-over-TLS
+# fuzz against the scripted TLS server of tests/spam/https-server.rs.
+$(eval $(call RUST_PROGRAM,spam-https-test,tests/spam/spam-https-test.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
+# The same program over the UBSan-trap builds of slopcrypto and sloplibc (crate
+# spam_https_test, like sloptls-test-ubsan); make ubsan-trap-run checks its link.
+$(eval $(call RUST_PROGRAM,spam-https-test-ubsan,tests/spam/spam-https-test.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_UBSAN_LIB),$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),spam_https_test))
+
+# Stage 8 #13 part 5 (D-119): HTTPS in the download library. The transport over a fake
+# socket, the HTTP-over-TLS seam fuzz (in-process scripted TLS server on 127.0.0.1),
+# then the download library against openssl s_server and Python's ssl on loopback.
+.PHONY: spam-https-run
+spam-https-run: $(BUILD)/.audit-spam-https-test $(BUILD)/.audit-spam-https-test-ubsan $(BUILD)/.audit-spam-http-test
+	@$(BIN)/spam-https-test unit
+	@$(BIN)/spam-https-test-ubsan unit
+	@rm -rf $(BUILD)/test/spam-https-fuzz && mkdir -p -m 700 $(BUILD)/test/spam-https-fuzz
+	@$(BIN)/spam-https-test fuzz $(BUILD)/test/spam-https-fuzz
+	@$(BIN)/spam-https-test-ubsan fuzz $(BUILD)/test/spam-https-fuzz 100 0x5120
+	@BUILD="$(BUILD)" $(PYTHON) -I scripts/tests/spam-https-test.py
 
 # Stage 8 #10 (D-092): the HTTP client against a fixture server on loopback.
 .PHONY: spam-http-run
@@ -778,6 +824,87 @@ run-test-spam-http: $(SPAM_HTTP_INITRAMFS) $(BUILD)/.audit-spam $(BUILD)/.audit-
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_HTTP_INITRAMFS)" \
 	    TIMEOUT="$(call qemu_timeout,60)" $(PYTHON) scripts/tests/spam-http-qemu-test.py
 
+# sloptls (Stage 8 #13 part 3, D-115): X.509 parsing, chain validation and host names.
+# The test programs link slopcrypto; sloptls-test-ubsan is the same suite (crate
+# sloptls_test) over the UBSan-trap builds of slopcrypto and sloplibc, with sloplibc's
+# UBSan start object (Rust's own overflow checks cover the Rust side).
+$(SLOPTLS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB)
+	@mkdir -p $(dir $@) $(RUST_DEPS)
+	@$(BUILD_STEP) $(LOGS)/rustc-sloptls-library.log \
+	    $(RUSTC) $(RUSTFLAGS) --crate-type rlib --crate-name sloptls --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/sloptls-library.d sloptls/src/lib.rs
+-include $(RUST_DEPS)/sloptls-library.d
+
+.PHONY: clippy-sloptls-library
+clippy-sloptls-library: $(SLOPLIBC_RLIB)
+	@mkdir -p $(BUILD)/test/clippy/sloptls-library
+	@$(BUILD_STEP) $(LOGS)/clippy-sloptls-library.log \
+	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type rlib --crate-name sloptls --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --out-dir $(BUILD)/test/clippy/sloptls-library --emit=metadata sloptls/src/lib.rs
+CLIPPY_TARGETS += clippy-sloptls-library
+CLIPPY_ROOTS += sloptls/src/lib.rs
+
+# Part 4 (D-117): the same crate compiled with --cfg sloptls_test_hooks, which adds the
+# test-only entry points of sloptls/src/hooks.rs (injected random bytes, replaying RFC
+# 8448's recorded ClientHellos, replacing the certificate check, setting sequence
+# numbers). Only sloptls-trace (and its UBSan build) and sloptls-fuzz link it; the
+# production rlib above has none of it: scripts/tests/sloptls-hooks-probe.py compiles a
+# use of every item gated by the cfg against both rlibs and requires it to fail against
+# the production one (sloptls-hooks-probe below).
+SLOPTLS_HOOKS_RLIB := $(LIBDIR)/hooks/libsloptls.rlib
+$(SLOPTLS_HOOKS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB)
+	@mkdir -p $(dir $@) $(RUST_DEPS)
+	@$(BUILD_STEP) $(LOGS)/rustc-sloptls-hooks-library.log \
+	    $(RUSTC) $(RUSTFLAGS) --cfg sloptls_test_hooks --crate-type rlib --crate-name sloptls \
+	    --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/sloptls-hooks-library.d sloptls/src/lib.rs
+-include $(RUST_DEPS)/sloptls-hooks-library.d
+
+.PHONY: clippy-sloptls-hooks-library
+clippy-sloptls-hooks-library: $(SLOPLIBC_RLIB)
+	@mkdir -p $(BUILD)/test/clippy/sloptls-hooks-library
+	@$(BUILD_STEP) $(LOGS)/clippy-sloptls-hooks-library.log \
+	    $(CLIPPY) $(CLIPPYFLAGS) --cfg sloptls_test_hooks --crate-type rlib --crate-name sloptls \
+	    --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    --out-dir $(BUILD)/test/clippy/sloptls-hooks-library --emit=metadata sloptls/src/lib.rs
+CLIPPY_TARGETS += clippy-sloptls-hooks-library
+
+$(eval $(call RUST_PROGRAM,sloptls-test,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,sloptls-test-ubsan,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_UBSAN_LIB),$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),sloptls_test))
+# Part 4 (D-117): the TLS families of the fuzz test drive the client against the
+# scripted server, which creates clients with fixed random bytes: test-hooks build.
+$(eval $(call RUST_PROGRAM,sloptls-fuzz,tests/sloptls/sloptls-fuzz.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_LIB)))
+# Part 4 (D-117): the client side of the OpenSSL loopback test (production sloptls).
+$(eval $(call RUST_PROGRAM,sloptls-loopback,tests/sloptls/sloptls-loopback.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
+# Part 4 (D-117): the test-hooks suite: the RFC 8448 trace replay (with slopcrypto's
+# test-only RSA entry, rsa-test-entry.o, D-110, for the trace's 1,024-bit key) and every
+# test of the client against the scripted server; also over the UBSan-trap builds of
+# slopcrypto and sloplibc (crate sloptls_trace, like sloptls-test-ubsan).
+$(eval $(call RUST_PROGRAM,sloptls-trace,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_LIB) $(OBJ)/tests/slopcrypto/rsa-test-entry.o))
+$(eval $(call RUST_PROGRAM,sloptls-trace-ubsan,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_UBSAN_LIB) $(OBJ)/tests/slopcrypto/rsa-test-entry.o,$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),sloptls_trace))
+
+# D-117: every item compiled only with --cfg sloptls_test_hooks must be absent from the
+# production rlib: a use of each (listed from the source) must fail to compile against
+# it and compile against the hooks rlib.
+.PHONY: sloptls-hooks-probe
+sloptls-hooks-probe: $(SLOPTLS_RLIB) $(SLOPTLS_HOOKS_RLIB)
+	@RUSTC="$(RUSTC)" RUSTFLAGS="$(RUSTFLAGS)" $(PYTHON) -I scripts/tests/sloptls-hooks-probe.py \
+	    "$(BUILD)" "$(SLOPTLS_RLIB)" "$(SLOPTLS_HOOKS_RLIB)" "$(SLOPLIBC_RLIB)" "$(LIBDIR)"
+
+.PHONY: sloptls-test-run sloptls-fuzz-run sloptls-loopback-run
+sloptls-test-run: $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-trace \
+                  $(BUILD)/.audit-sloptls-trace-ubsan $(BUILD)/.audit-sloptls-fuzz $(BUILD)/.audit-sloptls-loopback \
+                  sloptls-hooks-probe
+	@BUILD="$(BUILD)" scripts/tests/sloptls-test.sh
+
+sloptls-fuzz-run: $(BUILD)/.audit-sloptls-fuzz
+	@BUILD="$(BUILD)" scripts/tests/sloptls-fuzz-test.sh
+
+# Part 4 (D-117): the client against `openssl s_server` over 127.0.0.1 (the openssl
+# command is required by check-env; a missing one fails the suite).
+sloptls-loopback-run: $(BUILD)/.audit-sloptls-loopback
+	@$(PYTHON) -I scripts/tests/sloptls-loopback-test.py "$(BUILD)"
+
 .PHONY: clippy-sloplibc clippy-toolchain-probe-rust clippy
 clippy-sloplibc:
 	@mkdir -p $(BUILD)/test/clippy/sloplibc
@@ -865,6 +992,21 @@ $(OBJ)/ubsan/tests/slopcrypto/%.o: tests/slopcrypto/%.c
 	@mkdir -p $(dir $@)
 	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopcrypto-test-$(notdir $@).log \
 	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -Islopcrypto/include -c -o $@ $<
+
+# D-110: the test-only RSA entry (1024-bit minimum, for RFC 8448's key) is rsa.c compiled
+# again with -DSLOPCRYPTO_RSA_TEST_ENTRY and linked only into the test binaries; the
+# archive never contains it (slopcrypto-test.sh checks).
+$(OBJ)/tests/slopcrypto/rsa-test-entry.o: slopcrypto/src/rsa.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-slopcrypto-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) -DSLOPCRYPTO_RSA_TEST_ENTRY -Islopcrypto/include \
+	    -Isloplibc/arch/x86_64 -c -o $@ $<
+
+$(OBJ)/ubsan/tests/slopcrypto/rsa-test-entry.o: slopcrypto/src/rsa.c
+	@mkdir -p $(dir $@)
+	@$(BUILD_STEP) $(LOGS)/compile-ubsan-slopcrypto-test-$(notdir $@).log \
+	    $(CC) $(CFLAGS) $(UBSAN_FLAGS) -DSLOPCRYPTO_RSA_TEST_ENTRY -Islopcrypto/include \
+	    -Isloplibc/arch/x86_64 -c -o $@ $<
 
 $(SLOPCRYPTO_TEST_UBSAN): $(SLOPCRYPTO_TEST_UBSAN_OBJ) $(SLOPCRYPTO_UBSAN_LIB) \
                           $(SLOPLIBC_UBSAN_START) $(SLOPLIBC_UBSAN_LIB)
@@ -1278,7 +1420,8 @@ ubsan-trap: $(UBSAN_TRAP_AUDIT)
 
 ubsan-trap-run: $(UBSAN_TRAP_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(LIBC_TEST_UBSAN_DEBUG_AUDIT) \
                 $(MALLOC_DEBUG_UBSAN_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
-                $(SLOPSH_UBSAN_AUDITS) $(UBSAN_COMPONENT_AUDITS)
+                $(SLOPSH_UBSAN_AUDITS) $(UBSAN_COMPONENT_AUDITS) $(BUILD)/.audit-sloptls-test-ubsan \
+                $(BUILD)/.audit-sloptls-trace-ubsan $(BUILD)/.audit-spam-https-test-ubsan
 	@BUILD="$(BUILD)" scripts/tests/ubsan-trap-test.sh
 
 # Allocator debug mode (criterion 5b).
@@ -2429,7 +2572,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish spam-http-initramfs \
-       spam-http-run spam-http-repo-run elf-audit-test
+       spam-http-run spam-http-repo-run spam-https-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check

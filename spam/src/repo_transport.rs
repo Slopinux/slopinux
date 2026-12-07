@@ -8,7 +8,7 @@ use crate::{
     repo_http::HttpRepository,
     repo_metadata::{Location, Target},
     repository::{FetchError, LocalDirectory, Transport},
-    url::{Url, UrlError},
+    url::Url,
 };
 use alloc::{format, string::String, vec, vec::Vec};
 
@@ -86,8 +86,8 @@ pub fn archive_source<'a>(entry: &Entry, target: &'a Target) -> ArchiveSource<'a
         }
         Location::Path(path) => ArchiveSource::Local(path),
         Location::Url(url) => match Url::parse(url) {
-            Ok(u) => ArchiveSource::Http(vec![u]),
-            Err(UrlError::HttpsUnsupported) => ArchiveSource::Unsupported(format!(
+            Ok(u) if !u.is_https() => ArchiveSource::Http(vec![u]),
+            Ok(_) => ArchiveSource::Unsupported(format!(
                 "its location {} is an https:// URL; HTTPS arrives with Stage 8 work item 13",
                 url
             )),

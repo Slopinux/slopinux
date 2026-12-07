@@ -23,7 +23,7 @@ use crate::{
     fs::Fd,
     http::{Error as HttpError, Limits},
     repository::{FetchError, Net, Transport},
-    url::{Url, UrlError},
+    url::Url,
 };
 use alloc::{
     format,
@@ -60,7 +60,7 @@ pub fn limits() -> Limits {
 }
 
 fn options(concurrency: usize) -> Options {
-    Options { concurrency, limits: limits(), hosts: None, resolv: None, dns_port: 0 }
+    Options { concurrency, limits: limits(), hosts: None, resolv: None, dns_port: 0, anchors: None }
 }
 
 /// An anonymous in-memory file: the sink of one download.
@@ -93,7 +93,13 @@ impl Sink {
 /// The repository-result class of a transfer error.
 fn class(error: &HttpError) -> FetchError {
     match error {
-        HttpError::Url(UrlError::HttpsUnsupported) => FetchError::Network(Net::Https),
+        // No trust anchors are passed yet: an https:// redirect target is refused
+        // by the download library before any connection (D-119).
+        HttpError::NoTrustAnchors => FetchError::Network(Net::Https),
+        HttpError::Downgrade
+        | HttpError::TlsName(_)
+        | HttpError::HandshakeTimeout
+        | HttpError::Tls { .. } => FetchError::Network(Net::Https),
         HttpError::Url(_) | HttpError::MissingLocation | HttpError::TooManyRedirects | HttpError::RedirectLoop => {
             FetchError::Network(Net::Redirect)
         }
@@ -181,7 +187,8 @@ impl HttpRepository {
             .chain(mirrors.iter().map(String::as_str))
             .map(|u| Url::parse(u).map_err(|_| FetchError::Refused))
             .collect::<Result<Vec<_>, _>>()?;
-        if bases.len() > download::MAX_MIRRORS {
+        // No CA file reaches this transport yet (D-118): https:// is refused.
+        if bases.len() > download::MAX_MIRRORS || bases.iter().any(Url::is_https) {
             return Err(FetchError::Refused);
         }
         Ok(HttpRepository { bases, failure: None })

@@ -58,6 +58,7 @@ pub mod publish_cli;
 pub mod url;
 pub mod http_response;
 pub mod net;
+pub mod transport;
 pub mod http;
 pub mod download;
 pub mod repo_http;

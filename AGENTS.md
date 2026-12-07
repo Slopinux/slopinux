@@ -177,6 +177,7 @@ only when a topic outgrows its section, and link it from here.
 | `docs/SLOPSH.md` | Slopsh language reference and per-phase implementation reports |
 | `docs/SLOPNET.md` | slopnet commands, output formats, configuration files and limits |
 | `docs/SPAM.md` | SPAM package manager: the owners' specification and the implementation notes |
+| `docs/SLOPTLS.md` | sloptls TLS library: API for the handshake and `spam`, limits, accepted algorithms, the RFC 5280 path-validation table, host names, trust-anchor files |
 | `docs/SPAM-HANDOFF.md` | Current SPAM session handoff: PR stack, CI blocker, next-item entry points and validation workflow |
 
 These files were derived from an original project brief that is no longer kept in the

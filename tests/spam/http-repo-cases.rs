@@ -282,7 +282,7 @@ fn classes(c: &mut Checks) {
         (vec![(0, H::ContentCoding)], FetchError::Network(Net::Protocol), "a content coding"),
         (vec![(0, H::RedirectLoop)], FetchError::Network(Net::Redirect), "a redirect loop"),
         (vec![(0, H::TooManyRedirects)], FetchError::Network(Net::Redirect), "too many redirects"),
-        (vec![(0, H::Url(UrlError::HttpsUnsupported))], FetchError::Network(Net::Https), "a redirect to https://"),
+        (vec![(0, H::NoTrustAnchors)], FetchError::Network(Net::Https), "a redirect to https:// (no trust anchors)"),
         (vec![(0, H::Url(UrlError::Userinfo))], FetchError::Network(Net::Redirect), "an invalid redirect target"),
         (vec![(0, H::Resolve(ResolveFailure { status: 1, errno: 0 }))], FetchError::Network(Net::Resolve), "an unknown name"),
         (vec![(0, H::Resolve(ResolveFailure { status: 7, errno: 24 }))], FetchError::Io(24), "a local resolver failure"),

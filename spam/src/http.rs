@@ -9,19 +9,33 @@
 //! Trust never comes from the transport: callers verify what was downloaded. The
 //! transfer only bounds it: the sink never grows beyond the caller's maximum, and a
 //! body shorter than its framing promised is an error, never a success.
+//!
+//! `https://` (Stage 8 #13 part 5, D-119): after the TCP connect the transfer runs the
+//! TLS 1.3 handshake of [`crate::transport::TlsStream`] for the URL's host, with the
+//! caller's trust anchors and the real-time clock, and writes the request only once
+//! the handshake is complete (the server's chain validated for that host). Every body
+//! byte is authenticated plaintext from the TLS client. There is no fallback to plain
+//! TCP: any TLS failure fails the attempt. How the end of a TLS connection is judged
+//! (close_notify, a transport end without it, a failure) is decided in one place,
+//! [`judge_tls_end`]. After a response complete by its own framing the transfer sends
+//! close_notify and reads on for at most [`TLS_CLOSE_WAIT_MS`] (and the idle limit),
+//! so a TLS failure that the server's last bytes carry is still seen.
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
 use sloplibc::ffi;
 use sloplibc::net::{self as c, SlopAddr};
+use sloptls::{AlertDescription, Config, ErrorKind, Reason, ServerName, TlsError, TrustAnchors, UnixTime};
 
 use crate::fs::Fd;
 use crate::http_response::{
     parse_content_range, ContentRange, Framing, Head, ParseError, ResponseParser, Single, Step,
 };
 use crate::net::{self, Connecting, ResolveFailure, Resolver};
+use crate::transport::{Input, Stream, StreamError, TlsStream};
 use crate::url::{Url, UrlError};
 
 /// The `User-Agent` sent with every request: a fixed name, nothing about the user,
@@ -35,11 +49,16 @@ pub const MAX_LIMIT_MS: u32 = 86_400_000;
 pub const DEFAULT_CONNECT_MS: u32 = 15_000;
 pub const DEFAULT_IDLE_MS: u32 = 30_000;
 pub const DEFAULT_TOTAL_MS: u32 = 3_600_000;
+/// After a response over TLS that is complete by its own framing: the longest wait
+/// for the server's close_notify or the end of the connection (also bounded by the
+/// idle limit), D-119.
+pub const TLS_CLOSE_WAIT_MS: u64 = 2_000;
 
 /// Time limits of one attempt on one mirror, in milliseconds (1 to [`MAX_LIMIT_MS`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// Name resolution and the TCP connect of each request, over all addresses.
+    /// Name resolution, the TCP connect over all addresses and, for `https://`, the
+    /// TLS handshake of each request (D-119).
     pub connect_ms: u32,
     /// The longest time without any byte sent or received on a connection.
     pub idle_ms: u32,
@@ -64,8 +83,22 @@ impl Limits {
 /// Why an attempt or a download failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// A mirror URL or a redirect target is invalid, or uses `https://`.
+    /// A mirror URL or a redirect target is invalid.
     Url(UrlError),
+    /// An `https://` URL (a mirror or a redirect target) while the caller gave no
+    /// trust anchors (D-119): refused before any connection.
+    NoTrustAnchors,
+    /// A redirect from `https://` to `http://` (D-119: refused as a downgrade).
+    Downgrade,
+    /// The host of an `https://` URL is not a name TLS can verify (sloptls
+    /// `ServerName::parse`).
+    TlsName(ErrorKind),
+    /// The TLS handshake did not complete within the connect or the idle limit.
+    HandshakeTimeout,
+    /// TLS failed (`handshake`: before the handshake was complete), or the connection
+    /// ended without close_notify before the response was complete
+    /// ([`TlsError::Truncated`]; see [`judge_tls_end`]).
+    Tls { error: TlsError, handshake: bool },
     /// The host name did not resolve.
     Resolve(ResolveFailure),
     /// No address accepted the connection; the last `connect` errno.
@@ -111,25 +144,47 @@ pub enum Error {
 }
 
 impl Error {
-    /// A local failure: trying another mirror cannot help.
+    /// A local failure: trying another mirror cannot help. Also final (D-119, open
+    /// question 1, the conservative choice): a refused server certificate, which may
+    /// mean an attack on the path, stops the download instead of trying the next
+    /// mirror; and a failing random source.
     pub fn is_final(&self) -> bool {
-        matches!(self, Self::Sink(_) | Self::Local(_) | Self::Invalid(_))
+        matches!(
+            self,
+            Self::Sink(_)
+                | Self::Local(_)
+                | Self::Invalid(_)
+                | Self::Tls { error: TlsError::Certificate(_) | TlsError::Random, .. }
+        )
     }
 
     /// The connection was cut while the body was arriving: the bytes received so far
     /// are kept so that the next attempt can resume them with `Range`.
+    /// Over TLS the sink only ever holds plaintext the TLS client authenticated, so
+    /// a transport end without close_notify keeps it too; any other TLS failure
+    /// discards what the attempt wrote (D-119).
     pub fn keeps_partial(&self) -> bool {
         matches!(
             self,
-            Self::Io(_) | Self::IdleTimeout | Self::TotalTimeout | Self::Protocol(ParseError::Truncated)
+            Self::Io(_)
+                | Self::IdleTimeout
+                | Self::TotalTimeout
+                | Self::Protocol(ParseError::Truncated)
+                | Self::Tls { error: TlsError::Truncated, handshake: false }
         )
     }
 
     /// A short stable name, for tests and `--json` output.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Url(UrlError::HttpsUnsupported) => "https-unsupported",
             Self::Url(_) => "bad-url",
+            Self::NoTrustAnchors => "no-trust-anchors",
+            Self::Downgrade => "https-downgrade",
+            Self::TlsName(_) => "tls-name",
+            Self::HandshakeTimeout => "tls-handshake-timeout",
+            Self::Tls { error: TlsError::Certificate(_), .. } => "tls-certificate",
+            Self::Tls { error: TlsError::Truncated, handshake: false } => "tls-truncated",
+            Self::Tls { .. } => "tls",
             Self::Resolve(_) => "resolve",
             Self::Connect(_) => "connect",
             Self::ConnectTimeout => "connect-timeout",
@@ -158,6 +213,13 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Url(e) => write!(f, "{}", e),
+            Self::NoTrustAnchors => {
+                f.write_str("https:// needs trusted CA certificates, and none were given (pass the CA file)")
+            }
+            Self::Downgrade => f.write_str("refused a redirect from https:// to http://"),
+            Self::TlsName(kind) => write!(f, "host name cannot be used with TLS: {}", kind.message()),
+            Self::HandshakeTimeout => f.write_str("TLS handshake timed out"),
+            Self::Tls { error, handshake } => f.write_str(&tls_text(error, *handshake)),
             Self::Resolve(r) => write!(f, "{}", r.text()),
             Self::Connect(errno) => write!(f, "connection failed (errno {})", errno),
             Self::ConnectTimeout => f.write_str("connection timed out"),
@@ -179,6 +241,81 @@ impl fmt::Display for Error {
             Self::Local(errno) => write!(f, "local error (errno {})", errno),
             Self::Invalid(what) => write!(f, "invalid download: {}", what),
         }
+    }
+}
+
+/// The text for a TLS failure, in words a user can act on (D-119).
+pub fn tls_text(error: &TlsError, handshake: bool) -> String {
+    use ErrorKind as K;
+    match error {
+        TlsError::Certificate(e) => match e.kind {
+            K::UnknownIssuer => String::from(
+                "unknown CA: the server's certificate is not issued by a trusted certificate authority (check the CA file)",
+            ),
+            K::HostNameMismatch => String::from("the server's certificate does not match the host name"),
+            K::NoSubjectAltName => String::from("the server's certificate names no host (no subjectAltName)"),
+            K::Expired => String::from("the server's certificate has expired"),
+            K::NotYetValid => {
+                String::from("the server's certificate is not yet valid (check the system clock)")
+            }
+            kind => alloc::format!("the server's certificate was refused: {}", kind.message()),
+        },
+        TlsError::Fatal(Reason::OldVersion) | TlsError::PeerAlert(70) => {
+            String::from("the server does not support TLS 1.3 (only TLS 1.3 is accepted)")
+        }
+        TlsError::PeerAlert(code) => alloc::format!(
+            "the server ended the TLS connection with the alert {} ({})",
+            AlertDescription::name_of(*code),
+            code
+        ),
+        TlsError::Truncated if handshake => String::from("the server closed the connection during the TLS handshake"),
+        TlsError::Truncated => String::from(
+            "the connection ended without a TLS close_notify before the response was complete (possible truncation)",
+        ),
+        TlsError::Random => String::from("the system random source failed"),
+        other => match other.alert() {
+            Some(alert) => alloc::format!("TLS error: {} (alert {} sent)", other.message(), AlertDescription::name_of(alert.code())),
+            None => alloc::format!("TLS error: {}", other.message()),
+        },
+    }
+}
+
+/// How a TLS connection ended, for [`judge_tls_end`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TlsEnd {
+    /// The server sent close_notify.
+    CloseNotify,
+    /// The transport ended (TCP close) without close_notify.
+    Truncated,
+    /// `recv` or `send` failed with this errno (for example a reset).
+    Reset(i32),
+    /// Nothing more within [`TLS_CLOSE_WAIT_MS`] after a complete response.
+    Quiet,
+    /// The TLS client failed (any other [`TlsError`]).
+    Failed(TlsError),
+}
+
+/// The one decision about the end of a TLS connection (D-119; the owners' answer of
+/// 2026-12-07 to question 1). `complete`: the response is complete by its own
+/// framing: `Content-Length` bytes or the last chunk and the end of the trailer
+/// section were delivered as authenticated plaintext. A close-delimited body is
+/// never complete before close_notify.
+///
+/// - close_notify: a proper end (the response parser then judges the framing).
+/// - A transport end without close_notify, a reset, or silence: accepted only after
+///   a complete response; otherwise the response may be truncated and the attempt
+///   fails (a cut that keeps its authenticated bytes for `Range`).
+/// - Any other TLS failure fails the attempt, also after a complete response
+///   (the agent's reading of the answer, D-119: it covers a missing close_notify,
+///   not an authentication failure).
+pub fn judge_tls_end(complete: bool, end: TlsEnd) -> Result<(), Error> {
+    match end {
+        TlsEnd::CloseNotify => Ok(()),
+        TlsEnd::Truncated | TlsEnd::Reset(_) | TlsEnd::Quiet if complete => Ok(()),
+        TlsEnd::Truncated => Err(Error::Tls { error: TlsError::Truncated, handshake: false }),
+        TlsEnd::Reset(errno) => Err(Error::Io(errno)),
+        TlsEnd::Quiet => Err(Error::IdleTimeout),
+        TlsEnd::Failed(error) => Err(Error::Tls { error, handshake: false }),
     }
 }
 
@@ -217,11 +354,17 @@ fn sink_seek(sink: i32, offset: u64) -> Result<(), Error> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     /// Waiting for a non-blocking connect to the address before `next_addr`.
     Connecting,
+    /// `https://`: the TLS handshake runs (D-119).
+    Handshaking,
     Sending,
     Receiving,
+    /// `https://`: the response is complete by its framing; close_notify was queued
+    /// and the end of the connection is awaited (at most [`TLS_CLOSE_WAIT_MS`]).
+    Closing,
     Complete,
 }
 
@@ -245,6 +388,8 @@ pub struct Transfer {
     /// The expected SHA-256 of the whole file; its size is then exactly `max_size`.
     expect: Option<[u8; 32]>,
     limits: Limits,
+    /// Trust anchors for `https://` URLs (D-119); `None`: `https://` is refused.
+    anchors: Option<Rc<TrustAnchors>>,
     /// The sink length that later failures fall back to (see [`Transfer::fail`]).
     base: u64,
     /// The sink length including `pending`.
@@ -257,7 +402,10 @@ pub struct Transfer {
     range: u64,
     restarted: bool,
     phase: Phase,
-    socket: Option<Fd>,
+    /// The connecting socket, then the request's connection (plain or TLS).
+    stream: Option<Stream>,
+    /// The TLS server name of the current URL (its host), for `https://`.
+    server_name: Option<ServerName>,
     addrs: Vec<SlopAddr>,
     next_addr: usize,
     last_errno: i32,
@@ -273,7 +421,8 @@ impl Transfer {
     /// Starts fetching `url` into `sink`, which holds `written` valid bytes (resumed
     /// with `Range` if above 0) and is positioned after them. With `expect`, the
     /// finished file must be exactly `max_size` bytes with that SHA-256, and `sink`
-    /// must be open for reading too.
+    /// must be open for reading too. `anchors`: the CA certificates `https://` URLs
+    /// are verified against (none: `https://` fails with [`Error::NoTrustAnchors`]).
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         url: Url,
@@ -282,6 +431,7 @@ impl Transfer {
         max_size: u64,
         expect: Option<[u8; 32]>,
         limits: Limits,
+        anchors: Option<Rc<TrustAnchors>>,
         resolver: &mut Resolver,
         now: u64,
     ) -> Result<Transfer, Error> {
@@ -292,6 +442,7 @@ impl Transfer {
             max_size,
             expect,
             limits,
+            anchors,
             base: written,
             written,
             pending: Vec::new(),
@@ -299,7 +450,8 @@ impl Transfer {
             range: 0,
             restarted: false,
             phase: Phase::Complete,
-            socket: None,
+            stream: None,
+            server_name: None,
             addrs: Vec::new(),
             next_addr: 0,
             last_errno: 0,
@@ -331,27 +483,50 @@ impl Transfer {
 
     /// The descriptor and poll events this transfer waits for.
     pub fn interest(&self) -> Option<(i32, i16)> {
-        let fd = self.socket.as_ref()?.0;
-        match self.phase {
-            Phase::Connecting | Phase::Sending => Some((fd, c::POLLOUT)),
-            Phase::Receiving => Some((fd, c::POLLIN)),
-            Phase::Complete => None,
-        }
+        let stream = self.stream.as_ref()?;
+        let fd = stream.fd();
+        let events = match (self.phase, stream) {
+            (Phase::Connecting, _) | (Phase::Sending, Stream::Plain(_)) => c::POLLOUT,
+            (Phase::Receiving, Stream::Plain(_)) => c::POLLIN,
+            // TLS: POLLOUT while output waits, POLLIN while input is wanted. While
+            // the request is being sent the server's bytes wait in the kernel, so a
+            // readable socket cannot wake this transfer in vain.
+            (Phase::Handshaking | Phase::Receiving | Phase::Closing, Stream::Tls(tls)) => tls.events(true),
+            (Phase::Sending, Stream::Tls(_)) => c::POLLOUT,
+            _ => 0,
+        };
+        Some((fd, events))
     }
 
     /// When the transfer next has to act if nothing happens.
     pub fn deadline(&self) -> u64 {
-        self.phase_deadline.min(self.total_deadline)
+        let deadline = self.phase_deadline.min(self.total_deadline);
+        if self.phase == Phase::Handshaking {
+            // The handshake is part of establishing the connection (D-119).
+            deadline.min(self.connect_deadline)
+        } else {
+            deadline
+        }
     }
 
     /// A new request on `self.url` from the current sink length: resolve, connect.
     fn begin_request(&mut self, resolver: &mut Resolver, now: u64) -> Result<(), Error> {
-        self.socket = None;
+        self.stream = None;
+        self.server_name = None;
         self.range = self.written;
         self.request = request(&self.url, self.range);
         self.sent = 0;
         self.parser = ResponseParser::new();
         self.total = None;
+        if self.url.is_https() {
+            // Checked before any lookup or connection: never plaintext, never
+            // unverified (D-119).
+            if self.anchors.is_none() {
+                return Err(Error::NoTrustAnchors);
+            }
+            let name = ServerName::parse(self.url.host().as_bytes()).map_err(Error::TlsName)?;
+            self.server_name = Some(name);
+        }
         self.connect_deadline = now.saturating_add(u64::from(self.limits.connect_ms));
         // The lookup may use neither more than the connect limit nor the total
         // time that is left.
@@ -378,7 +553,7 @@ impl Transfer {
     /// Starts a connect to the next address, with an equal share of the connect
     /// time that is left (as `slop_tcp_connect` does).
     fn connect_next(&mut self, now: u64) -> Result<(), Error> {
-        self.socket = None;
+        self.stream = None;
         loop {
             if now >= self.connect_deadline {
                 return Err(Error::ConnectTimeout);
@@ -394,14 +569,9 @@ impl Transfer {
             self.next_addr += 1;
             let share = ((self.connect_deadline - now) / remaining).max(1);
             match net::connect_start(&addr, self.url.port()) {
-                Ok(Connecting::Connected(fd)) => {
-                    self.socket = Some(fd);
-                    self.phase = Phase::Sending;
-                    self.phase_deadline = now.saturating_add(u64::from(self.limits.idle_ms));
-                    return Ok(());
-                }
+                Ok(Connecting::Connected(fd)) => return self.connected(fd, now),
                 Ok(Connecting::InProgress(fd)) => {
-                    self.socket = Some(fd);
+                    self.stream = Some(Stream::Plain(fd));
                     self.phase = Phase::Connecting;
                     self.phase_deadline = now.saturating_add(share);
                     return Ok(());
@@ -412,10 +582,40 @@ impl Transfer {
         }
     }
 
+    /// The TCP connection is up: send the request (`http://`) or start the TLS
+    /// handshake for the current URL's host (`https://`). A TLS failure is never a
+    /// reason to try the next address or plain TCP: it fails the attempt.
+    fn connected(&mut self, fd: Fd, now: u64) -> Result<(), Error> {
+        self.phase_deadline = now.saturating_add(u64::from(self.limits.idle_ms));
+        if !self.url.is_https() {
+            self.stream = Some(Stream::Plain(fd));
+            self.phase = Phase::Sending;
+            return Ok(());
+        }
+        let (Some(anchors), Some(server_name)) = (self.anchors.clone(), self.server_name) else {
+            return Err(Error::NoTrustAnchors);
+        };
+        let time = net::unix_time().map_err(Error::Local)?;
+        let config = Config { server_name, anchors, now: UnixTime(time) };
+        let tls = TlsStream::new(fd, config).map_err(|error| Error::Tls { error, handshake: true })?;
+        self.stream = Some(Stream::Tls(alloc::boxed::Box::new(tls)));
+        self.phase = Phase::Handshaking;
+        Ok(())
+    }
+
     /// The deadline has passed (`now >= deadline()`).
     pub fn on_timer(&mut self, now: u64) -> Result<Progress, Error> {
+        if self.phase == Phase::Closing {
+            if now >= self.deadline() {
+                return self.finish_closing(TlsEnd::Quiet);
+            }
+            return Ok(Progress::default());
+        }
         if now >= self.total_deadline {
             return Err(Error::TotalTimeout);
+        }
+        if self.phase == Phase::Handshaking && now >= self.connect_deadline {
+            return Err(Error::HandshakeTimeout);
         }
         if now < self.phase_deadline {
             return Ok(Progress::default());
@@ -426,12 +626,14 @@ impl Transfer {
                 self.connect_next(now)?;
                 Ok(Progress::default())
             }
+            Phase::Handshaking => Err(Error::HandshakeTimeout),
             Phase::Sending | Phase::Receiving => Err(Error::IdleTimeout),
-            Phase::Complete => Ok(Progress::default()),
+            Phase::Closing | Phase::Complete => Ok(Progress::default()),
         }
     }
 
-    /// The descriptor reported `revents`. `buffer` is scratch space for `recv`.
+    /// The descriptor reported `revents`. `buffer` is scratch space for `recv` (and,
+    /// for TLS, the decrypted data: at least 2 bytes).
     pub fn on_ready(
         &mut self,
         revents: i16,
@@ -442,62 +644,215 @@ impl Transfer {
         if revents & c::POLLNVAL != 0 {
             return Err(Error::Local(ffi::EBADF));
         }
+        if self.phase == Phase::Closing {
+            return self.closing_step(now, buffer);
+        }
         // A peer that keeps the socket busy must not outlive the total limit.
         if now >= self.total_deadline {
             return Err(Error::TotalTimeout);
         }
-        let Some(fd) = self.socket.as_ref() else {
-            return Ok(Progress::default());
-        };
-        match self.phase {
-            Phase::Connecting => {
+        let idle = u64::from(self.limits.idle_ms);
+        match (self.phase, self.stream.as_mut()) {
+            (_, None) | (Phase::Complete | Phase::Closing, _) => Ok(Progress::default()),
+            (Phase::Connecting, Some(stream)) => {
+                let Stream::Plain(fd) = stream else {
+                    return Ok(Progress::default());
+                };
                 let error = net::connect_result(fd);
                 if error != 0 {
                     self.last_errno = error;
                     self.connect_next(now)?;
                     return Ok(Progress::default());
                 }
-                self.phase = Phase::Sending;
-                self.phase_deadline = now.saturating_add(u64::from(self.limits.idle_ms));
+                let Some(Stream::Plain(fd)) = self.stream.take() else {
+                    return Ok(Progress::default());
+                };
+                self.connected(fd, now)?;
                 Ok(Progress::default())
             }
-            Phase::Sending => {
+            (Phase::Handshaking, Some(Stream::Tls(tls))) => {
+                let before = tls.activity();
+                let connected = tls.handshake(buffer).map_err(handshake_error)?;
+                if tls.activity() != before {
+                    self.phase_deadline = now.saturating_add(idle);
+                }
+                if connected {
+                    // Only now may the request be written (D-119).
+                    self.phase = Phase::Sending;
+                    self.phase_deadline = now.saturating_add(idle);
+                }
+                Ok(Progress::default())
+            }
+            (Phase::Sending, Some(Stream::Plain(fd))) => {
                 let n = net::send(fd, &self.request[self.sent..]).map_err(Error::Io)?;
                 if n > 0 {
                     self.sent += n;
-                    self.phase_deadline = now.saturating_add(u64::from(self.limits.idle_ms));
+                    self.phase_deadline = now.saturating_add(idle);
                     if self.sent >= self.request.len() {
                         self.phase = Phase::Receiving;
                     }
                 }
                 Ok(Progress::default())
             }
-            Phase::Receiving => {
+            (Phase::Sending, Some(Stream::Tls(tls))) => {
+                let before = tls.activity();
+                let flushed = tls.flush().map_err(stream_error)?;
+                if flushed && self.sent < self.request.len() {
+                    self.sent += tls.write(&self.request[self.sent..]).map_err(stream_error)?;
+                }
+                let done = self.sent >= self.request.len() && tls.flush().map_err(stream_error)?;
+                if tls.activity() != before {
+                    self.phase_deadline = now.saturating_add(idle);
+                }
+                if !done {
+                    return Ok(Progress::default());
+                }
+                self.phase = Phase::Receiving;
+                // Data the TLS client already holds would not wake `poll`.
+                self.receive_tls(now, buffer, resolver, false)
+            }
+            (Phase::Receiving, Some(Stream::Plain(fd))) => {
                 let Some(n) = net::recv(fd, buffer).map_err(Error::Io)? else {
                     return Ok(Progress::default());
                 };
-                self.phase_deadline = now.saturating_add(u64::from(self.limits.idle_ms));
+                self.phase_deadline = now.saturating_add(idle);
                 if n == 0 {
                     self.parser.finish().map_err(Error::Protocol)?;
                     return self.complete(true);
                 }
-                let result = self.feed(n, buffer, resolver, now);
-                // Body bytes of this call go to the sink in one write; after an
-                // error they are dropped, so `written` is again the sink's length.
-                match result {
-                    Ok(progress) => {
-                        self.flush()?;
-                        Ok(progress)
-                    }
-                    Err(error) => {
-                        self.written -= self.pending.len() as u64;
-                        self.pending.clear();
-                        Err(error)
-                    }
+                self.feed_and_flush(n, buffer, resolver, now)
+            }
+            (Phase::Receiving, Some(Stream::Tls(_))) => self.receive_tls(now, buffer, resolver, true),
+            (Phase::Handshaking, Some(Stream::Plain(_))) => Ok(Progress::default()),
+        }
+    }
+
+    /// Passes `buffer[..n]` through the parser into the sink, then writes the body
+    /// bytes of this call to the sink in one write; after an error they are dropped,
+    /// so `written` is again the sink's length.
+    fn feed_and_flush(&mut self, n: usize, buffer: &[u8], resolver: &mut Resolver, now: u64) -> Result<Progress, Error> {
+        match self.feed(n, buffer, resolver, now) {
+            Ok(progress) => {
+                self.flush()?;
+                Ok(progress)
+            }
+            Err(error) => {
+                self.written -= self.pending.len() as u64;
+                self.pending.clear();
+                Err(error)
+            }
+        }
+    }
+
+    /// Receives over TLS: one `recv` (if `fill`), then every byte of plaintext the
+    /// TLS client holds, until it has none, the response is complete or a redirect
+    /// or restart replaced the connection. The end of the connection is judged by
+    /// [`judge_tls_end`].
+    fn receive_tls(&mut self, now: u64, buffer: &mut [u8], resolver: &mut Resolver, fill: bool) -> Result<Progress, Error> {
+        if buffer.len() < 2 {
+            return Err(Error::Invalid("receive buffer too small"));
+        }
+        let (scratch, out) = buffer.split_at_mut(buffer.len() / 2);
+        let mut progress = Progress::default();
+        if let Some(Stream::Tls(tls)) = self.stream.as_mut() {
+            let before = tls.activity();
+            if fill {
+                let filled = tls.flush().and_then(|_| tls.fill(scratch));
+                if let Err(StreamError::Io(errno)) = filled {
+                    judge_tls_end(false, TlsEnd::Reset(errno))?;
+                }
+                filled.map_err(stream_error)?;
+            }
+            if tls.activity() != before {
+                self.phase_deadline = now.saturating_add(u64::from(self.limits.idle_ms));
+            }
+        }
+        while self.phase == Phase::Receiving {
+            let Some(Stream::Tls(tls)) = self.stream.as_mut() else { break };
+            let input = tls.read(out);
+            match input {
+                Ok(Input::Data(n)) => {
+                    let step = self.feed_and_flush(n, out, resolver, now)?;
+                    progress.wrote |= step.wrote;
+                    progress.redirected |= step.redirected;
+                    progress.complete |= step.complete;
+                }
+                Ok(Input::Wait) => break,
+                Ok(Input::End) => {
+                    // close_notify: the server says the response ends here.
+                    judge_tls_end(self.parser.is_done(), TlsEnd::CloseNotify)?;
+                    self.parser.finish().map_err(Error::Protocol)?;
+                    let mut done = self.complete(true)?;
+                    done.wrote |= progress.wrote;
+                    return Ok(done);
+                }
+                Err(error) => {
+                    // The response is not complete here (a complete one moved the
+                    // transfer to Closing), so this is an error; were it complete,
+                    // the judgement would accept it as such.
+                    judge_tls_end(self.parser.is_done(), end_of(error))?;
+                    let mut done = self.complete(false)?;
+                    done.wrote |= progress.wrote;
+                    return Ok(done);
                 }
             }
-            Phase::Complete => Ok(Progress::default()),
         }
+        Ok(progress)
+    }
+
+    /// The end of a response that is complete by its framing (`Content-Length` or
+    /// the last chunk), or a 416 that completes the file. Plain HTTP is done; TLS
+    /// first sends close_notify and waits for the end of the connection.
+    fn message_done(&mut self, now: u64) -> Result<Progress, Error> {
+        if matches!(self.stream, Some(Stream::Tls(_))) {
+            self.flush()?;
+            if let Some(Stream::Tls(tls)) = self.stream.as_mut() {
+                tls.close();
+                // A send error shows again (or the end) in the closing step.
+                let _ = tls.flush();
+            }
+            self.phase = Phase::Closing;
+            self.phase_deadline = now.saturating_add(TLS_CLOSE_WAIT_MS.min(u64::from(self.limits.idle_ms)));
+            return Ok(Progress::default());
+        }
+        self.complete(false)
+    }
+
+    /// One step while closing: send the rest of close_notify, read and drop what
+    /// follows, and judge the end once it comes.
+    fn closing_step(&mut self, now: u64, buffer: &mut [u8]) -> Result<Progress, Error> {
+        if now >= self.deadline() {
+            return self.finish_closing(TlsEnd::Quiet);
+        }
+        if buffer.len() < 2 {
+            return Err(Error::Invalid("receive buffer too small"));
+        }
+        let (scratch, out) = buffer.split_at_mut(buffer.len() / 2);
+        let end = match self.stream.as_mut() {
+            Some(Stream::Tls(tls)) => match tls.flush().and_then(|_| tls.fill(scratch)) {
+                Err(error) => Some(end_of(error)),
+                Ok(()) => loop {
+                    match tls.read(out) {
+                        // Plaintext after the complete response is not part of it.
+                        Ok(Input::Data(_)) => {}
+                        Ok(Input::Wait) if tls.wants_input() || tls.wants_output() => break None,
+                        Ok(Input::Wait) => break Some(TlsEnd::Quiet),
+                        Ok(Input::End) => break Some(TlsEnd::CloseNotify),
+                        Err(error) => break Some(end_of(error)),
+                    }
+                },
+            },
+            _ => Some(TlsEnd::Quiet),
+        };
+        match end {
+            Some(end) => self.finish_closing(end),
+            None => Ok(Progress::default()),
+        }
+    }
+
+    fn finish_closing(&mut self, end: TlsEnd) -> Result<Progress, Error> {
+        judge_tls_end(true, end)?;
+        self.complete(false)
     }
 
     /// Passes `buffer[..n]` through the parser into the sink.
@@ -522,7 +877,7 @@ impl Transfer {
                             return Ok(progress);
                         }
                         HeadAction::Complete => {
-                            let mut done = self.complete(false)?;
+                            let mut done = self.message_done(now)?;
                             done.wrote = true;
                             return Ok(done);
                         }
@@ -533,7 +888,7 @@ impl Transfer {
                     progress.wrote = true;
                 }
                 Step::Done => {
-                    let mut done = self.complete(false)?;
+                    let mut done = self.message_done(now)?;
                     done.wrote |= progress.wrote;
                     return Ok(done);
                 }
@@ -579,7 +934,7 @@ impl Transfer {
             }
         }
         self.phase = Phase::Complete;
-        self.socket = None;
+        self.stream = None;
         Ok(Progress { complete: true, ..Progress::default() })
     }
 
@@ -663,6 +1018,11 @@ impl Transfer {
                 };
                 let text = core::str::from_utf8(location).map_err(|_| Error::Url(UrlError::BadCharacter))?;
                 let target = self.url.join(text).map_err(Error::Url)?;
+                // D-119: https:// may lead to https:// only (a downgrade is
+                // refused); http:// may lead to https://, verified for the new host.
+                if self.url.is_https() && !target.is_https() {
+                    return Err(Error::Downgrade);
+                }
                 if self.visited.contains(&target) {
                     return Err(Error::RedirectLoop);
                 }
@@ -684,7 +1044,7 @@ impl Transfer {
     /// it is after a [`Error::Sink`] failure (it cannot be trusted to truncate);
     /// otherwise the length before this attempt wrote anything.
     pub fn fail(&mut self, error: &Error) -> Result<u64, Error> {
-        self.socket = None;
+        self.stream = None;
         self.phase = Phase::Complete;
         self.pending.clear();
         if matches!(error, Error::Sink(_)) {
@@ -698,6 +1058,31 @@ impl Transfer {
             self.written = self.base;
         }
         Ok(self.written)
+    }
+}
+
+/// A stream failure outside the handshake.
+fn stream_error(error: StreamError) -> Error {
+    match error {
+        StreamError::Io(errno) => Error::Io(errno),
+        StreamError::Tls(error) => Error::Tls { error, handshake: false },
+    }
+}
+
+/// A stream failure during the handshake.
+fn handshake_error(error: StreamError) -> Error {
+    match error {
+        StreamError::Io(errno) => Error::Io(errno),
+        StreamError::Tls(error) => Error::Tls { error, handshake: true },
+    }
+}
+
+/// How a stream failure ends the connection, for [`judge_tls_end`].
+fn end_of(error: StreamError) -> TlsEnd {
+    match error {
+        StreamError::Io(errno) => TlsEnd::Reset(errno),
+        StreamError::Tls(TlsError::Truncated) => TlsEnd::Truncated,
+        StreamError::Tls(error) => TlsEnd::Failed(error),
     }
 }
 
