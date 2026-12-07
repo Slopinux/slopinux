@@ -34,7 +34,8 @@ trusted state with the new CA file; set-mirrors with https://; two https://
 repositories with different CAs in one install (and no second repository's run
 after a failed archive); error and SIGKILL at every checkpoint of repo add, repo
 remove and the re-add of a removed repository (afterwards one more command leaves
-exactly the files the list names); the user scope; and acceptance criterion 9 run from a
+exactly the files the list names); PR #129's one limit per metadata file over
+every server and pass, over TLS; the user scope; and acceptance criterion 9 run from a
 local directory, over http:// and over https://, with the stored result codes of
 every case compared across the three transports. No connection ever reaches a TLS
 port in plain HTTP.
@@ -918,6 +919,78 @@ def two_cas():
                   "archive no second repository's run starts (one archive request in all)")
 
 
+# ------------------------------------------------------------------ per-file limit over TLS
+def root_limits():
+    """PR #129's one limit per metadata file over every server and pass
+    (`root_limits` in spam-http-repo-servers.py), over https://, where each
+    attempt also spends time in the TLS handshake: the pinned root at repo add
+    asked of each server in turn, the next root, and the timestamp fetched again
+    in each pass. Limits 3 s connect (it also bounds the handshake), 1 s idle, 8 s
+    total, so one file over 3 servers gets 8 + 2 x (3 + 1) = 16 s in all; each
+    server stays inside every per-attempt limit (6.5 s per attempt), so without the
+    per-file limit 3 servers would take at least 19.5 s."""
+    limited = dict(env, SPAM_TEST_HTTP_LIMITS="3000,1000,8000")
+    took = {}
+
+    def fresh_dir(label):
+        d = s.base / label
+        if d.exists():
+            shutil.rmtree(d)
+        return d
+
+    def tool(version="1.0.0"):
+        return [(s.archive("tool", version, description=f"Tool {version}"), "p/tool.slpkg")]
+
+    def row(st):
+        return s.value(st, "repo", "list")[0]
+
+    def timed(label, st, *args):
+        started = time.monotonic()
+        error = fault_error(s.spam(st, *args, executable=fault, environment=limited, status=1))
+        took[label] = time.monotonic() - started
+        assert "overall limit" in error["message"] and 15 < took[label] < 19, (label, took, error)
+        return error
+    d = fresh_dir("tls-limit-pin")
+    anchor = s.publish(d, "lp", roots=[s.root()], packages=tool())["1"]
+    m0, m1, m2 = serve(d), serve(d), serve(d)
+    for m in (m0, m1, m2):
+        m.rule("/metadata/root/1.json", "dripcut", (0.5, 6.5))
+    st = s.state("tls-limit-pin")
+    timed("pinned root", st, "repo", "add", "lp", m0.url, "--root-sha256", anchor, "--ca", CA, "--mirror", m1.url,
+          "--mirror", m2.url)
+    assert not st.exists()
+    assert all(m.handshakes >= 1 for m in (m0, m1)), [m.handshakes for m in (m0, m1, m2)]
+    # The next root: the main URL fails slowly (not a 404), then each mirror.
+    for m in (m0, m1, m2):
+        m.clear()
+    st = s.state("tls-limit-next-root")
+    s.value(st, "repo", "add", "lp", m0.url, "--root-sha256", anchor, "--ca", CA, "--mirror", m1.url,
+            "--mirror", m2.url)
+    s.publish(d, "lp", roots=[s.root(version=2)], packages=tool(), version=2)
+    for m in (m0, m1, m2):
+        m.rule("/metadata/root/2.json", "dripcut", (0.5, 6.5))
+    timed("next root", st, "update")
+    assert row(st)["last_update"] == "transport:root:net-timeout", row(st)
+    # The timestamp, fetched again in each pass: every server delivers a stale
+    # copy in 6.5 s; the third pass has 3 s left of the file's 16 s.
+    t = fresh_dir("tls-limit-passes")
+    ta = s.publish(t, "lt", roots=[s.root()], packages=tool())["1"]
+    old = fresh_dir("tls-limit-passes-r1")
+    shutil.copytree(t, old)
+    s.publish(t, "lt", packages=tool(), version=2)
+    fresh, a, b, c = serve(t), serve(old), serve(old), serve(old)
+    st = s.state("tls-limit-passes")
+    s.value(st, "repo", "add", "lt", fresh.url, "--root-sha256", ta, "--ca", CA)
+    s.value(st, "repo", "set-mirrors", "lt", "--mirror", b.url, "--mirror", c.url)
+    fresh.root = a.root
+    for m in (fresh, b, c):
+        m.rule("/repository.json", "dripall", 6.5)
+    timed("timestamp over passes", st, "update")
+    assert row(st)["last_update"] == "transport:timestamp:net-timeout" and row(st)["versions"]["timestamp"] == 2, row(st)
+    matrix.append("per-file limit over servers and passes over TLS (PR #129's root_limits): "
+                  + ", ".join(f"{k} {v:.1f} s" for k, v in took.items()) + " (limit 16 s)")
+
+
 # ------------------------------------------------------------------ awaiting the owners
 def certificate_visibility(digest):
     """AWAITING THE OWNERS (fix round 1 of PR #130, R1; D-120 open question K).
@@ -1145,7 +1218,7 @@ try:
                 ("transfers", lambda: transfers(digest)), ("server_rules", server_rules), ("lifecycle", lambda: lifecycle(digest)),
                 ("certificate_change", lambda: certificate_change(digest)), ("damaged_ca", lambda: damaged_ca(digest)),
                 ("two_cas", two_cas), ("faults", lambda: faults(digest)), ("user_scope", lambda: user_scope(digest)),
-                ("three_transports", three_transports),
+                ("three_transports", three_transports), ("root_limits", root_limits),
                 ("certificate_visibility", lambda: certificate_visibility(digest))]
     for name, section in sections:
         if not only or name in only:
