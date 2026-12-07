@@ -426,7 +426,16 @@ before the expiry check (1 unit check; fuzz scenario 0), bootstrap without the h
 comparison (5 unit checks), snapshot/targets signature checks skipped (9 unit
 checks, 48 of 248 re-listed mutations verified). CI must still prove full `make
 check` (as user and root) and `make run-tests`. Not tested: walking more than 1,025
-roots (the bound is tested at exactly 1,024 and 1,025). Open owner questions: none;
+roots (the bound is tested at exactly 1,024 and 1,025). **Re-review fixes
+(2026-12-07):** targets entries for one name and version must have disjoint
+architecture sets with `any` overlapping everything (it compared literal strings,
+so `any` next to `x86_64` was accepted); reader and writer refuse the same
+documents; `unhex` uses `as_chunks` (Clippy 1.99.1's `chunks_exact_to_as_chunks`;
+Clippy 1.99.1 itself was not run, 1.96.0 is clean). Before the fix 10 named unit
+checks failed; after it `spam-unit` 3,452 checks (runner in the test VM, 103 s) and
+`spam-fuzz` 12,000 per family with the new targets-architecture family (3,759 sets
+accepted; runner in the test VM, 1,076 s under TCG) PASS; a literal-comparison mutant fails 10 unit
+checks and the fuzz oracle. Open owner questions: none;
 D-091 decision 14 (a never-updated unavailable repository blocks every name) is an
 agent assumption (confirmed by the owner on 2026-12-07, D-114).
 
@@ -492,6 +501,19 @@ longer list entries shift the later inputs; 5,591 metadata mutations refused);
 `run-test-spam-unit` 3,922 (148 s against 180 s, see Known issues) PASS. Found
 while measuring: trusted-metadata loading is quadratic in the number of targets
 entries because of sloplibc's allocator (Known issues).
+
+**Merged PR #109's architecture-overlap fix (2026-12-07, `5ec9dca`):** for one
+name and version the targets entries' architecture sets must be disjoint (`any`
+overlaps everything), so on one architecture a repository offers at most one entry
+per version; discovery, the claimed-name rule and the 512 bound needed no change,
+and no fixture published overlapping sets. New CLI case `arch_variants` (three
+variants of `hello 1.0.0`, two of its dependency; only the x86_64 archives fetched,
+the others deleted from the directory after signing) and a mutant that stops
+filtering by architecture, killed. Evidence after the merge: `make -j6 all` and
+Clippy (11 SPAM targets) clean; `spam-unit` 3,947 checks PASS (VM); `spam-fuzz`
+seed 0x5a3 × 12,000 PASS (VM, targets architecture sets 3,775 accepted); `spam-core`
+8,231 commands as `slop` PASS (VM; not rerun as root for the merge); QEMU
+`run-test-spam-repo` 45 checks PASS (11 s).
 
 **Stage 8 #9 part 3 (D-116, 2026-12-07, branch `stage8-9c-repo-publish`, stacked on
 PR #124):** repository publishing. `spam key generate FILE` (kernel randomness,
@@ -1518,11 +1540,6 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   run would ask for 570 s. The cases #9 part 2 adds take under a second of it
   (`spam-unit` 40 s under Rosetta before and after); not changed here, to be
   re-derived from a quieter or CI TCG run (148 s on 2026-12-07 after review round 1).
-- sloplibc's first-fit `malloc`/`free` walk every block, so SPAM's trusted-metadata
-  load is quadratic in the number of targets entries: 500 / 1,000 / 2,000 entries
-  took 1.3 / 5 / 19 s under Rosetta; a repository at the format's 16,384-entry bound
-  would take about 20 minutes per query (D-114 review round 1 point 8). Needs a
-  faster allocator (a `sloplibc:` task); not changed in #9 part 2.
 - SPAM publishing (D-116): thirteen open questions implemented conservatively
   (no packages removed, no threshold changes, one key per role, no rotation away
   from a lost key, expiry dates only in the future, …); a `repository.json`
@@ -1533,12 +1550,24 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 - Re-adding a removed repository forgets its rollback protection (D-114 open
   question B); a damaged state can only be repaired by remove and add, with the
   same cost (open question C); superseded states stay until #12 (open question D).
-
 - SPAM profiles (D-093): retired profile directories (`profiles/.removed-NAME-HEX/`)
   and staging directories left by an interrupted `profile create`
   (`profiles/.create-HEX/`) are never cleaned up until work item #12; they keep
   their data on disk. `profile list` (and anything else that lists a state
   directory) fails above 32,768 directory entries (`fs::Fd::children` limit).
+- sloplibc's allocator (`sloplibc/src/stdlib.c`, first fit over the list of all
+  blocks; `free` coalesces) makes every allocation O(live blocks), so code that
+  builds many objects is quadratic: a targets document of 1,024 entries parses in
+  8.5 s and one of 2,048 in 38 s under Rosetta (measured 2026-12-07), so the
+  format's 16,384 would take on the order of 40 minutes. A repository could stall a
+  client this way once `spam repo update` parses real targets files (Stage 8 #9
+  part 2). Not fixed here (another component); the repository fuzz families keep no
+  cross-scenario caches for the same reason (TESTING.md). Measured again through
+  the repository commands of #9 part 2 (a query loading one repository's trusted
+  state): 500 / 1,000 / 2,000 entries took 1.3 / 5 / 19 s under Rosetta, about 20
+  minutes at 16,384 (D-114 review round 1 point 8). Needs a faster allocator (a
+  `sloplibc:` task).
+
 - SPAM core (D-097, D-090): one default user profile; several versions per name
   with aliases (#7); named/system scopes and ~/.local/bin integration are #8.
   Generic (non-SemVer) versions have only exact aliases. Database formats 1/2

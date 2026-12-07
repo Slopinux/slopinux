@@ -15,7 +15,11 @@
 //!   alone predicts every result and the exact persisted state after each call.
 //! - `select`: COUNT repository selections against an oracle of the owner's rules
 //!   (first repository listing the name for the architecture, unavailable
-//!   repositories, skipped entries).
+//!   repositories, skipped entries); a selection never holds two entries of one
+//!   version.
+//! - `architectures`: COUNT targets documents with several entries per version
+//!   (`any`, overlapping and disjoint sets, build-metadata twins, skipped entries);
+//!   the reader must accept exactly those a pairwise reading of the rule allows.
 //! - `mutations`: one bit flipped in every byte of every role file of a repository
 //!   in which every signature is needed, and every byte of snapshot and targets again
 //!   with the listings above re-signed; no mutation may verify.
@@ -34,6 +38,7 @@ use spam::{
     repo_sign::{self, Envelope},
     repo_trust::{self, TrustedState, CLOCK_SKEW},
     repository,
+    version::Version,
 };
 
 // ------------------------------------------------------------------ parsers
@@ -1110,43 +1115,113 @@ pub(super) fn workflow(rng: &mut Rng, count: u64, accepted: &mut usize) -> Resul
 const SELECT_NAMES: [&str; 4] = ["alpha", "beta", "gamma", "delta"];
 const SELECT_ARCHES: [&str; 3] = ["x86_64", "aarch64", "any"];
 
-/// Random targets: per name up to two versions, each with a nonempty set of
-/// architectures; sometimes a skipped `recipe` entry naming one of the names.
-fn select_targets(rng: &mut Rng, base: &Target) -> Targets {
+/// Candidate entries: per name and version up to two entries (versions sometimes
+/// spelled with SemVer build metadata), each with a random nonempty architecture set
+/// that may list `any` together with others or overlap another entry.
+fn arch_candidate(rng: &mut Rng, base: &Target) -> Vec<Target> {
     let mut packages = Vec::new();
     for name in &SELECT_NAMES[..3] {
         for version in ["1.0.0", "2.0.0"] {
-            if rng.chance(35) {
-                let mut t = base.clone();
-                t.name = name.to_string();
-                t.version = version.to_string();
-                t.architecture = SELECT_ARCHES.iter().filter(|_| rng.chance(50)).map(|a| a.to_string()).collect();
-                if t.architecture.is_empty() {
-                    t.architecture.push(rng.pick(&SELECT_ARCHES).to_string());
+            for _ in 0..2 {
+                if rng.chance(30) {
+                    let mut t = base.clone();
+                    t.name = name.to_string();
+                    t.version = if rng.chance(20) { format!("{}+x", version) } else { version.to_string() };
+                    t.architecture = ARCH_POOL.iter().filter(|_| rng.chance(30)).map(|a| a.to_string()).collect();
+                    if t.architecture.is_empty() {
+                        t.architecture.push(rng.pick(&ARCH_POOL).to_string());
+                    }
+                    if rng.chance(5) {
+                        let again = t.architecture[0].clone();
+                        t.architecture.push(again);
+                    }
+                    packages.push(t);
                 }
-                packages.push(t);
             }
         }
     }
     if packages.len() > 1 && rng.chance(50) {
         packages.swap(0, 1);
     }
+    packages
+}
+
+const ARCH_POOL: [&str; 4] = ["x86_64", "aarch64", "any", "riscv64"];
+
+/// The architecture rule written from its text (D-091, SPAM.md), pairwise: for one
+/// name and version of equal precedence, architecture sets are disjoint and `any`
+/// overlaps everything; within an entry no architecture twice and `any` only alone.
+fn arch_rule(packages: &[Target]) -> bool {
+    let any = |t: &Target| t.architecture.iter().any(|a| a == "any");
+    for (i, a) in packages.iter().enumerate() {
+        if any(a) && a.architecture.len() > 1 {
+            return false;
+        }
+        if a.architecture.iter().enumerate().any(|(j, x)| a.architecture[..j].contains(x)) {
+            return false;
+        }
+        let va = Version::parse(&a.version).unwrap();
+        for b in &packages[..i] {
+            let same = a.name == b.name && va.precedence(&Version::parse(&b.version).unwrap()).is_eq();
+            if same && (any(a) || any(b) || a.architecture.iter().any(|x| b.architecture.contains(x))) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Parses a targets document of `packages` (written without the writer's check) and
+/// sometimes a skipped `recipe` entry; the reader must accept exactly the documents
+/// the rule allows.
+fn arch_parse(rng: &mut Rng, packages: Vec<Target>) -> Result<Option<Targets>, String> {
+    let allowed = arch_rule(&packages);
     let targets = Targets {
         header: fx::header(1, T0, FAR),
         packages,
         unread: Vec::new(),
     };
-    if !rng.chance(20) {
-        return targets;
-    }
-    let mut value = json::parse(targets.document().unwrap().as_bytes()).unwrap();
-    if let Json::Object(members) = &mut value {
-        if let Some(Json::Array(items)) = members.get_mut("packages") {
-            let name = *rng.pick(&SELECT_NAMES);
-            items.push(json::parse(format!("{{\"kind\":\"recipe\",\"name\":\"{}\"}}", name).as_bytes()).unwrap());
+    let mut value = targets.to_json();
+    if rng.chance(20) {
+        if let Json::Object(members) = &mut value {
+            if let Some(Json::Array(items)) = members.get_mut("packages") {
+                let name = *rng.pick(&SELECT_NAMES);
+                let arch = *rng.pick(&ARCH_POOL);
+                items.push(json::parse(format!("{{\"kind\":\"recipe\",\"name\":\"{}\",\"version\":\"1.0.0\",\"architecture\":[\"{}\"]}}", name, arch).as_bytes()).unwrap());
+            }
         }
     }
-    Targets::parse(&json::to_string(&value)).unwrap()
+    let text = json::to_string(&value);
+    match (Targets::parse(&text), allowed) {
+        (Ok(t), true) => Ok(Some(t)),
+        (Err(Error::Malformed(Role::Targets)), false) => Ok(None),
+        (got, allowed) => Err(format!("targets architectures: rule says {}, reader gave {:?}: {}", allowed, got.map(|t| t.packages.len()), text)),
+    }
+}
+
+/// COUNT generated targets documents against the architecture rule.
+pub(super) fn architectures(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
+    let keys = Keys::new();
+    let mut scratch = Repo::default();
+    let base = fx::packages(&keys, &mut scratch).remove(0);
+    for _ in 0..count {
+        let packages = arch_candidate(rng, &base);
+        if arch_parse(rng, packages)?.is_some() {
+            *accepted += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Random accepted targets for selection (candidates the reader refuses are drawn
+/// again, after the reader's verdict was checked against the rule).
+fn select_targets(rng: &mut Rng, base: &Target) -> Result<Targets, String> {
+    loop {
+        let packages = arch_candidate(rng, base);
+        if let Some(t) = arch_parse(rng, packages)? {
+            return Ok(t);
+        }
+    }
 }
 
 /// The owner's selection rules (D-091), written from their text.
@@ -1183,7 +1258,7 @@ pub(super) fn select(rng: &mut Rng, count: u64, found: &mut usize) -> Result<(),
     let mut scratch = Repo::default();
     let base = fx::packages(&keys, &mut scratch).remove(0);
     for i in 0..count {
-        let all: Vec<Targets> = (0..4).map(|_| select_targets(rng, &base)).collect();
+        let all: Vec<Targets> = (0..4).map(|_| select_targets(rng, &base)).collect::<Result<_, _>>()?;
         let n = 1 + rng.below(4);
         let sources: Vec<Source> = (0..n)
             .map(|j| match rng.below(6) {
@@ -1198,6 +1273,13 @@ pub(super) fn select(rng: &mut Rng, count: u64, found: &mut usize) -> Result<(),
         let want = oracle_select(&sources, name, arch);
         if got != want {
             return Err(format!("select {}: {} for {}: {:?}: expected {:?}, got {:?}", i, name, arch, sources, want, got));
+        }
+        // Never two entries for one identity (name, version of equal precedence).
+        if let Selection::Found(_, entries) = &got {
+            let versions: Vec<Version> = entries.iter().map(|t| Version::parse(&t.version).unwrap()).collect();
+            if versions.iter().enumerate().any(|(j, v)| versions[..j].iter().any(|w| w.precedence(v).is_eq())) {
+                return Err(format!("select {}: two entries for one version: {:?}", i, entries));
+            }
         }
         if matches!(got, Selection::Found(..)) {
             *found += 1;
