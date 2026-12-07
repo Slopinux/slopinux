@@ -135,6 +135,33 @@ pub const POLLHUP: i16 = 0x010;
 
 /// `fcntl.h`
 pub const F_GETFD: c_int = 1;
+pub const F_GETFL: c_int = 3;
+pub const F_SETFL: c_int = 4;
+pub const F_DUPFD_CLOEXEC: c_int = 1030;
+pub const O_ACCMODE: c_int = 3;
+pub const S_IFIFO: c_uint = 0o010000;
+
+/// `signal.h`: the C `struct sigaction` (SIG_DFL/SIG_IGN only, D-030) and `sigset_t`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SigSet {
+    pub bits: u64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SigAction {
+    /// 0 = SIG_DFL, 1 = SIG_IGN (a function pointer only when reported, never set).
+    pub sa_handler: usize,
+    pub sa_mask: SigSet,
+    pub sa_flags: c_int,
+}
+pub const SIG_DFL: usize = 0;
+pub const SIG_IGN: usize = 1;
+pub const SIG_SETMASK: c_int = 2;
+pub const SIGCHLD: c_int = 17;
+pub const SA_NOCLDWAIT: c_int = 2;
+/// `sys/ioctl.h`
+pub const TIOCSCTTY: core::ffi::c_ulong = 0x540E;
 
 /// `sys/prctl.h` (D-112).
 pub const PR_SET_PDEATHSIG: c_int = 1;
@@ -293,8 +320,13 @@ extern "C" {
     pub fn getresgid(rgid: *mut c_uint, egid: *mut c_uint, sgid: *mut c_uint) -> c_int;
     pub fn getgroups(size: c_int, list: *mut c_uint) -> c_int;
     pub fn clock_gettime(clock: c_int, tp: *mut Timespec) -> c_int;
+    pub fn sigaction(signum: c_int, act: *const SigAction, oldact: *mut SigAction) -> c_int;
+    pub fn sigprocmask(how: c_int, set: *const SigSet, oldset: *mut SigSet) -> c_int;
+    pub fn ioctl(fd: c_int, request: core::ffi::c_ulong, arg: *mut c_void) -> c_int;
     pub fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> c_int;
     pub fn setgroups(size: size_t, list: *const c_uint) -> c_int;
+    pub fn setresuid(ruid: c_uint, euid: c_uint, suid: c_uint) -> c_int;
+    pub fn mknod(path: *const c_char, mode: c_uint, dev: u64) -> c_int;
 
     // sys/resource.h, unistd.h (D-112)
     pub fn getrlimit(resource: c_int, limit: *mut Rlimit) -> c_int;
@@ -332,6 +364,7 @@ const _: () = assert!(core::mem::size_of::<Rlimit>() == 16);
 const _: () = assert!(core::mem::size_of::<Statfs>() == 120);
 const _: () = assert!(core::mem::offset_of!(Statfs, f_flags) == 80);
 const _: () = assert!(core::mem::size_of::<Pollfd>() == 8);
+const _: () = assert!(core::mem::size_of::<SigAction>() == 24);
 const _: () = assert!(core::mem::size_of::<CapData>() == 12);
 const _: () = assert!(core::mem::offset_of!(Stat, st_mode) == 24);
 const _: () = assert!(core::mem::offset_of!(Stat, st_size) == 48);
