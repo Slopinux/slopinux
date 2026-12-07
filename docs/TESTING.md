@@ -1128,6 +1128,48 @@ never end up in a runtime image, and the ELF audit enforces that.
   TCG took 14 s (2026-12-07) → 4 x 14 = 56 → 60. Eleven single-change mutants
   aimed at the security properties are each caught by named cases (STATUS.md).
 
+- Stage 8 #10 part 1 (D-092, HTTP client library). `spam-unit` adds URL parsing and
+  RFC 3986 joins, exact request bytes, the response parser over valid and malformed
+  inputs (each with its `ParseError`, parsed whole and byte by byte with identical
+  results), the head/field/interim/chunk-line/trailer bounds at and one past each
+  limit, and `Content-Range`. `spam-fuzz` adds two 12,000-input families: URLs
+  (round trip, no injected CR/LF/space in the request) and HTTP responses (whole,
+  bytewise and randomly split inputs must agree; unmutated generated responses must
+  yield exactly the framed body; oversized heads end in `HeadTooLarge`).
+  `make spam-http-run` (part of `make check`) runs the audited `spam-http-test`
+  program against `tests/spam/httpfixture.py`, a Python standard-library server on
+  127.0.0.1 with scripted responses: plain, chunked and close-delimited downloads,
+  the size bound exactly and one byte over (nothing kept), wrong `Content-Length`,
+  truncated chunked bodies, malformed chunks, oversized headers, `Content-Length`
+  with `chunked`, stalled/silent/dripping servers (idle and total limits), 5 and 6
+  redirects in all `Location` forms, loops, `https://` and missing `Location`, 404
+  and 500 then a second mirror, all mirrors failing, resume after a cut connection
+  on the next mirror (206), resume of a partial file, a 200 answer to `Range`, a
+  bad `Content-Range`, 416 for complete and too-long files, 8 downloads 3 at a time
+  and 3 one at a time (the server's observed peak must equal the limit), a hosts-file
+  name with its `Host` field, invalid concurrency, and no descriptor left open after
+  any run. It needs only loopback, no root and no network; time limits are 0.5–2 s.
+  Report in `build/reports/spam-http-*.txt`. Isolated mutants that ignore the size
+  bound or accept `Content-Length` with `chunked` make it (and `spam-unit`) fail.
+  After PR #111's review it also covers: jobs with a known size and SHA-256 (correct
+  plain and chunked files; a wrong prefix resumed by an honest mirror, caught and
+  refetched from zero by a third; a wrong file under `Content-Length: size+1`; a
+  wrong complete file answered with `416`; a wrong file outright; every mirror
+  wrong, ending with an empty sink; a verified `200` restart; a write-only sink
+  refused); a server flooding 1-byte chunks (the total limit fires); a lookup
+  against a silent nameserver (bounded by the total limit); an unsafe hosts file (one
+  final local error); the progress event after a rollback; close-delimited,
+  chunked, over-long and wrong-total 206 answers and `bytes N-L/*`;
+  `Content-Encoding`; a 206 without `Range`; `Range` carried over a redirect; a
+  redirect to another port; a connect time-out and the per-address share (a
+  listener with a full accept queue on 127.0.0.3); an IPv6 literal on `::1`;
+  concurrency 16; 16 and 17 mirrors; 4,097 jobs; a shared and a non-regular sink;
+  the descriptor count during a run. A case the machine cannot provide (no `::1`, or
+  SYNs to a full accept queue not dropped) prints a SKIP line with the reason. It
+  also passes as root (CI's `make check (root)`). A hang of the test program ends
+  as a failure line after 60 s. The `spam-unit` and `spam-fuzz` runners allow
+  180 s and 300 s; the scripts give the emulated timings these are derived from.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` (D-085, D-087) runs three parallel jobs on every pull
