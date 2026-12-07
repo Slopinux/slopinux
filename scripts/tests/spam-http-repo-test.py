@@ -334,8 +334,17 @@ def mirrors(digest):
         assert error["code"] == "untrusted" and "SHA-256 differs" in error["message"] \
             and f"127.0.0.1:{mirror1.port}" in error["message"], error
         assert s.names(st) == set()
-        matrix.append("mirrors: dead primary, wrong file, resume with Range, wrong range, ignored range")
-        # Stale but validly signed metadata (D-118). The client trusts release 2.
+        # A wrong targets file on mirror 1 (primary down): mirror 2's is used, since
+        # snapshot and targets files are fetched with their signed length and SHA-256.
+        s.publish(fresh_dir, "mir", packages=pk, version=3)
+        mirror1.clear()
+        mirror2.clear()
+        mirror1.rule("/metadata/targets/", "tamper")
+        rows = s.value(st, "update")
+        assert rows[0]["last_update"] == "ok" and rows[0]["versions"]["targets"] == 3, rows
+        assert "/metadata/targets/3.json" in mirror2.paths(), mirror2.paths()
+        matrix.append("mirrors: dead primary, wrong archive, wrong targets file, resume with Range, wrong range, ignored range")
+        # Stale but validly signed metadata (D-118). The client trusts release 3.
         # A stale mirror after a fresh one is never used for a file the fresh one has.
         mirror1.clear()
         s2 = s.state("stale-second")
@@ -346,11 +355,11 @@ def mirrors(digest):
         assert [r["last_update"] for r in s.value(s2, "update")] == ["ok"]
         assert stale.paths() == ["/metadata/root/2.json"], stale.paths()  # only the 404 probe
         # Fresh server down, stale mirror answers: release 1 is older than the
-        # trusted release 2 (rollback refused); the trusted state stays at 2.
+        # trusted release 3 (rollback refused); the trusted state stays at 3.
         primary2.stop()
         error = s.error(s2, "update")
         row = s.value(s2, "repo", "list")[0]
-        assert row["last_update"] == "rollback:timestamp" and row["versions"]["targets"] == 2, (error, row)
+        assert row["last_update"] == "rollback:timestamp" and row["versions"]["targets"] == 3, (error, row)
         # A stale mirror first in the list, before a fresh one: the stale timestamp
         # is what the client sees first, so the update fails as a rollback too.
         s3 = s.state("stale-first")
@@ -361,7 +370,7 @@ def mirrors(digest):
         primary3.stop()
         error = s.error(s3, "update")
         row = s.value(s3, "repo", "list")[0]
-        assert row["last_update"] == "rollback:timestamp" and row["versions"]["targets"] == 2, (error, row)
+        assert row["last_update"] == "rollback:timestamp" and row["versions"]["targets"] == 3, (error, row)
         # Freeze: a client that trusts release 1 sees the stale (equal) release as
         # no change; only expiry ends that (TUF's freeze bound, D-091 decision 6).
         s4 = s.state("stale-freeze")
@@ -397,7 +406,11 @@ def misbehaviour(url, directory, digest):
     for kind, arg, code, text in cases:
         server.clear()
         server.rule(ts, kind, arg)
+        started = time.monotonic()
         error = s.error(st, "update")
+        # An endless body is cut at the file's bound at once (the server would send
+        # for 30 s): the bound, not the time limit, ends it.
+        assert kind != "endless" or time.monotonic() - started < 15, (kind, time.monotonic() - started)
         row = s.value(st, "repo", "list")[0]
         assert row["last_update"] in (code if isinstance(code, tuple) else (code,)) and row["status"] == "unavailable", (kind, row, error)
         if kind != "status" or arg != 404:
@@ -462,10 +475,14 @@ def misbehaviour(url, directory, digest):
     ]:
         server.clear()
         server.rule(arch, kind, arg)
-        before = snapshot(st)
+        # The whole test directory (the state, every repository, HOME and the
+        # working directory of spam): a failed download leaves no file anywhere.
+        before = snapshot(scratch)
+        started = time.monotonic()
         error = s.error(st, "install", "hello@3")
         assert error["code"] == code and text in error["message"] and "nothing was installed" in error["message"], (kind, error)
-        assert snapshot(st) == before, kind
+        assert snapshot(scratch) == before, kind
+        assert kind != "endless" or time.monotonic() - started < 15, (kind, time.monotonic() - started)
     # A drip under the short limits: a timeout, then the normal download works.
     server.clear()
     server.rule(arch, "drip", 0.05)
