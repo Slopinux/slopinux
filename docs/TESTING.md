@@ -1298,6 +1298,26 @@ never end up in a runtime image, and the ELF audit enforces that.
     and a handshake kept alive by change_cipher_spec records every 100 ms (both end
     at the connect limit). Every stall also checks that the client's CPU time stays
     under a third of the time it waited (measured: 0.01 s over 1 to 2 s).
+  - Mutants (single changes in a scratch copy, 2026-12-07; each run against
+    `spam-unit`, `spam-https-test unit`, 200 fuzz cases and the loopback suite; all
+    13 caught): the request written raw while the handshake runs (transport "no request
+    before the handshake", 3 checks, the server sees non-TLS bytes); the TLS name kept
+    from the previous URL after a redirect (loopback "redirect https -> https to another
+    name" and "the new name must match"); a plaintext fallback after a failed handshake
+    (transport "host name: handshake refused", fuzz WrongHost, loopback "TLS 1.2-only
+    server"); unauthenticated bytes handed on after a TLS failure (fuzz TooManyEmpty
+    gives `protocol:BadLineEnding`); `receive_eof` not called (transport end-of-stream
+    cases, fuzz CutThenClose, loopback "end: …" truncation cases); a close-delimited
+    body accepted without close_notify (`judge_tls_end` table, fuzz, loopback end and
+    resume cases); an https → http redirect followed (loopback "redirect https ->
+    http", 2 checks); trust anchors optional (loopback "https without trust anchors"
+    and "redirect http -> https without trust anchors"); POLLOUT always wanted, a busy
+    loop (loopback "no busy loop": CPU 5.0 s over 5.0 s, and the stall limits; fuzz
+    total-timeout); a refused certificate trying the next mirror (loopback certificate
+    cases "job stopped", "nothing written"); the handshake not bounded by the connect
+    limit (loopback change_cipher_spec case: 8.1 s); the closing wait unbounded
+    (loopback "server keeps the connection open": 5.02 s); an authentication failure
+    after a complete response accepted (fuzz GarbageAfter, loopback damaged record).
   - No QEMU suite in this part, like the HTTP library of D-092 (its QEMU end-to-end
     test belongs to the integration): the library has no command a booted image could
     run, and the host suites run the same static binaries a VM would. The HTTPS system

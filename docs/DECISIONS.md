@@ -5379,9 +5379,11 @@ one and mark the old one `Superseded by D-NNN`.
   - **Build:** the `spam` rlib links the production `sloptls` rlib (`--extern sloptls`,
     found by every spam program through `-L dependency`); never the test-hooks rlib.
     Every spam program already links slopcrypto. Binaries grow only where the HTTPS
-    code is reachable: `spam-http-test` 144,840 → 307,408 bytes, `spam-unit` 742,608 →
-    778,760, `spam-fuzz` 591,608 → 596,048; `spam` 524,312 → 524,464 (no command uses
-    the download library yet). Every binary passes the ELF audit unchanged.
+    code is reachable: `spam-http-test` 144,840 → 320,904 bytes (with its new `--ca`),
+    `spam-unit` 742,608 → 778,760, `spam-fuzz` 591,608 → 596,048; `spam` 524,312 →
+    524,464 and the other spam programs within ±4,100 bytes (no command uses the
+    download library yet); the new `spam-https-test` is 370,808 bytes and its UBSan
+    twin 391,768. Every binary passes the ELF audit with no new finding.
   - **Memory and descriptors:** one socket per transfer and nothing else (TLS adds no
     descriptor): at most 5 sockets with 5 transfers. Per TLS connection at most about
     0.6 MiB: the client's handshake buffer (at most 524,332 bytes, a Certificate of 8
