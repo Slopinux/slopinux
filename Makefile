@@ -687,6 +687,12 @@ $(eval $(call RUST_PROGRAM,spam-http-test,tests/spam/spam-http-test.rs,$(SPAM_RL
 spam-http-run: $(BUILD)/.audit-spam-http-test
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-http-test.py
 
+# Stage 8 #10 part 2 (D-118): HTTP repositories through the real spam against the
+# repository fixture server on loopback (scripts/tests/spam-http-repo-test.py).
+.PHONY: spam-http-repo-run
+spam-http-repo-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(SLOPHELLO_AUDIT)
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-http-repo-test.py
+
 .PHONY: spam-core-run
 spam-core-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-core-test.py
@@ -2407,7 +2413,7 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish \
-       spam-http-run elf-audit-test
+       spam-http-run spam-http-repo-run elf-audit-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check

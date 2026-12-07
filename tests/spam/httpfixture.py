@@ -11,8 +11,10 @@ handling at the same time.
 
 from __future__ import annotations
 
+import os
 import socket
 import socketserver
+import struct
 import threading
 import time
 
@@ -243,3 +245,206 @@ class Fixture:
             send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % arg + body(arg))
         else:
             send(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+
+
+class RepoServer:
+    """A repository served from a directory over HTTP/1.1 on 127.0.0.1 (Stage 8 #10
+    part 2, D-118), which misbehaves on request. Test tooling only, standard library
+    only, bound to loopback on a free port.
+
+    `GET /PATH` answers the file ROOT/PATH (no symbolic links outside ROOT, no
+    directories; 404 otherwise), honouring `Range: bytes=N-` with 206. A rule set
+    with `rule(prefix, kind, arg)` changes the answer for every request whose path
+    starts with `prefix` (the first matching rule wins; `times` limits how often it
+    applies). Kinds:
+
+    status N, redirect URL (Location as given), loop (to itself), https (Location
+    https://...), drip SECONDS (one byte at a time), silent (accept, never answer),
+    truncate K (full Content-Length, K bytes, close), reset K (K bytes, then a TCP
+    reset), long-length K (Content-Length K more than sent, close), short-length
+    (Content-Length too small: the client reads that many), ignore-range (200 with
+    the whole file), bad-range (206 starting one byte late), endless (no length, an
+    endless stream), close (HTTP/1.0 without a length), chunked, gzip
+    (Content-Encoding: gzip), delay SECONDS (then the normal answer), tamper
+    (one byte flipped, same length), serve PATH (another file's bytes).
+
+    Every request (path and headers) is logged; `peak` is the largest number of
+    `delay` requests waiting at the same time (from the request until just before
+    the answer), `connections` how many requests arrived.
+    """
+
+    def __init__(self, root):
+        self.root = os.path.realpath(root)
+        self.lock = threading.Lock()
+        self.rules = []
+        self.log = []
+        self.active = 0
+        self.peak = 0
+        self.connections = 0
+        fixture = self
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                fixture.serve(self.request)
+
+        self.server = _Server(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.running = True
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.port}"
+
+    def stop(self):
+        """Stop listening: connections are refused from now on (the port stays
+        unused while this object lives, so nothing else answers there)."""
+        if self.running:
+            self.server.shutdown()
+            self.server.server_close()
+            self.running = False
+
+    def rule(self, prefix, kind, arg=None, times=None):
+        with self.lock:
+            self.rules.append([prefix, kind, arg, times])
+
+    def clear(self):
+        with self.lock:
+            self.rules.clear()
+            self.log.clear()
+            self.peak = 0
+            self.connections = 0
+
+    def requests(self):
+        with self.lock:
+            return list(self.log)
+
+    def paths(self):
+        return [r[0] for r in self.requests()]
+
+    def _rule(self, path):
+        with self.lock:
+            for r in self.rules:
+                if path.startswith(r[0]) and (r[3] is None or r[3] > 0):
+                    if r[3] is not None:
+                        r[3] -= 1
+                    return r[1], r[2]
+        return None, None
+
+    def _file(self, path):
+        target = os.path.realpath(os.path.join(self.root, path.lstrip("/")))
+        if not target.startswith(self.root + os.sep) or not os.path.isfile(target):
+            return None
+        with open(target, "rb") as f:
+            return f.read()
+
+    def serve(self, conn):
+        conn.settimeout(30)
+        head = b""
+        try:
+            while b"\r\n\r\n" not in head and len(head) < MAX_REQUEST:
+                data = conn.recv(4096)
+                if not data:
+                    return
+                head += data
+        except OSError:
+            return
+        lines = head.split(b"\r\n\r\n", 1)[0].decode("latin-1").split("\r\n")
+        parts = lines[0].split(" ")
+        path = parts[1] if len(parts) == 3 else "/"
+        headers = {}
+        for line in lines[1:]:
+            if ":" in line:
+                name, value = line.split(":", 1)
+                headers[name.strip().lower()] = value.strip()
+        with self.lock:
+            self.log.append((path, headers))
+            self.connections += 1
+        try:
+            self.answer(conn, path, headers)
+        except OSError:
+            pass
+
+    def answer(self, conn, path, headers):
+        send = conn.sendall
+        kind, arg = self._rule(path)
+        if kind == "delay":
+            # Counted from the request until just before the answer, so a request
+            # that follows a finished download can never overlap it in the count.
+            with self.lock:
+                self.active += 1
+                self.peak = max(self.peak, self.active)
+            time.sleep(arg)
+            with self.lock:
+                self.active -= 1
+            kind = None
+        if kind == "status":
+            send(b"HTTP/1.1 %d Error\r\nContent-Length: 5\r\n\r\nerror" % arg)
+            return
+        if kind == "redirect":
+            send(b"HTTP/1.1 302 Found\r\nLocation: %s\r\nContent-Length: 0\r\n\r\n" % arg.encode())
+            return
+        if kind == "loop":
+            send(b"HTTP/1.1 301 Moved\r\nLocation: %s\r\nContent-Length: 0\r\n\r\n" % path.encode())
+            return
+        if kind == "https":
+            send(b"HTTP/1.1 302 Found\r\nLocation: https://127.0.0.1:%d%s\r\nContent-Length: 0\r\n\r\n"
+                 % (self.port, path.encode()))
+            return
+        if kind == "silent":
+            time.sleep(arg or 20)
+            return
+        if kind == "endless":
+            send(b"HTTP/1.0 200 OK\r\n\r\n")
+            stop = time.monotonic() + 30
+            while time.monotonic() < stop:
+                send(b"\0" * 65536)
+            return
+        data = self._file(arg if kind == "serve" else path)
+        if data is None:
+            send(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            return
+        if kind == "tamper":
+            data = data[:len(data) // 2] + bytes([data[len(data) // 2] ^ 1]) + data[len(data) // 2 + 1:]
+        rng = headers.get("range", "")
+        start = int(rng[6:-1]) if rng.startswith("bytes=") and rng.endswith("-") and rng[6:-1].isdigit() else None
+        n = len(data)
+        if start is not None and kind != "ignore-range":
+            if start >= n:
+                send(b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%d\r\nContent-Length: 0\r\n\r\n" % n)
+                return
+            first = start + 1 if kind == "bad-range" else start
+            send(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\nContent-Length: %d\r\n\r\n"
+                 % (first, n - 1, n, n - first) + data[first:])
+            return
+        if kind == "truncate":
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % n + data[:arg])
+            return
+        if kind == "reset":
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % n + data[:arg])
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            conn.close()
+            return
+        if kind == "long-length":
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % (n + arg) + data)
+            return
+        if kind == "short-length":
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % (n - 1) + data)
+            return
+        if kind == "drip":
+            send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % n)
+            for b in data:
+                send(bytes([b]))
+                time.sleep(arg)
+            return
+        if kind == "close":
+            send(b"HTTP/1.0 200 OK\r\n\r\n" + data)
+            return
+        if kind == "chunked":
+            send(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + chunked(data))
+            return
+        if kind == "gzip":
+            send(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n" % n + data)
+            return
+        send(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nContent-Type: application/octet-stream\r\n\r\n" % n + data)
