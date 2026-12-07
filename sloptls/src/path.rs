@@ -116,9 +116,9 @@ fn check_issuer_role(cert: &Certificate<'_>) -> Result<(), ErrorKind> {
 }
 
 /// The checks on the server's own certificate: TLS use (RFC 8446 4.4.2.2: keyUsage, if
-/// present, has digitalSignature), purpose (extendedKeyUsage, if present, lists
-/// serverAuth; anyExtendedKeyUsage does not count; the owners' answer to O-1 of
-/// 2026-12-07 and RFC 5280 4.2.1.12), not a CA unless it is itself the anchor (O-2),
+/// present, has digitalSignature), purpose (extendedKeyUsage present with serverAuth;
+/// anyExtendedKeyUsage does not count; D-115), not a CA unless it is itself the anchor
+/// (O-2),
 /// and the host name (owners' answer 1, RFC 9525).
 fn check_server_role(cert: &Certificate<'_>, name: &ServerName, is_anchor: bool) -> Result<(), ErrorKind> {
     let ext = cert.extensions();
@@ -149,12 +149,13 @@ struct Built<'a> {
 }
 
 /// The checks on a trust anchor that ends the path (D-115 O-9 as the owners confirmed
-/// it on 2026-12-07): version 3, an accepted signature algorithm, an accepted key, no
-/// extension this library cannot process, validity at `now`, and its role. Its own
-/// signature is not verified. `server` is the host name when the anchor is the server's own
+/// it on 2026-12-07): version 3, an accepted key, no extension this library cannot
+/// process, validity at `now`, and its role. Its own signature is never judged, not
+/// even its algorithm (owners' answers to O-16 and G): an anchor is trusted by being
+/// in the file. `server` is the host name when the anchor is the server's own
 /// certificate (pinned, answer 6), else `None` and it must be fit to issue.
 fn check_anchor(anchor: &Certificate<'_>, now: UnixTime, server: Option<&ServerName>) -> Result<(), ErrorKind> {
-    check_profile(anchor)?;
+    check_profile_except_algorithm(anchor)?;
     check_validity(anchor, now)?;
     match server {
         Some(name) => check_server_role(anchor, name, true),
