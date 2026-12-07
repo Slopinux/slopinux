@@ -14,7 +14,7 @@ use crate::{
     fs::{self, Error, Fd, Result},
     json::Json,
     query::Answer,
-    repo_config::{self, Entry},
+    repo_config::{self, Entry, Retained},
     repo_metadata::{Error as MetaError, Role, Target as Offer},
     repo_trust::{self, TrustedState},
     repos::{self, Loaded, Repos},
@@ -190,7 +190,9 @@ pub fn list(target: &Target) -> Result<Answer> {
 /// `spam repo add NAME URL --root-sha256 HEX`: bootstrap trust from the root
 /// metadata file with that SHA-256 (D-091 decision 3), run a complete first
 /// update and only then record the repository (open question 1 of D-114: a
-/// failure adds nothing and creates nothing). Checkpoints: `locked`,
+/// failure adds nothing and creates nothing). A removed repository of the same
+/// name and root fingerprint resumes from its retained trusted state instead
+/// of the root file (owners' answer of 2026-12-07). Checkpoints: `locked`,
 /// `repo-state-written`, `repo-list-written`, `before-commit`, `committed`,
 /// `commit-synced`.
 pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook: Hook) -> Result<Answer> {
@@ -201,9 +203,33 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
     }
     // A name already configured is refused before the repository is read
     // (checked again under the lock below).
-    if reader(target)?.list.find(name).is_some() {
+    let before = reader(target)?;
+    if before.list.find(name).is_some() {
         return Err(exists(name));
     }
+    // A removed repository of this name and root fingerprint resumes from its
+    // retained trusted state, so its rollback protection is kept (owners'
+    // answer of 2026-12-07). A retained state that cannot be used never blocks
+    // the add: it starts fresh, says why, and the retained entry is dropped.
+    let kept = before
+        .list
+        .retained_for(name, root_sha256)
+        .map(|i| before.list.retained[i].clone());
+    let (resume, warning) = match &kept {
+        None => (None, None),
+        Some(k) => match before.load_retained(k) {
+            Ok(state) => (Some(state), None),
+            Err(why) => (
+                None,
+                Some(format!(
+                    "the retained trusted metadata state of {} ({}) cannot be used: {}; it starts fresh, so its rollback protection is forgotten",
+                    name,
+                    before.shown(&k.state),
+                    why
+                )),
+            ),
+        },
+    };
     // The repository is verified before anything is created or locked, so a
     // refused `repo add` leaves no trace (not even a new state directory).
     let now = fs::now()?;
@@ -214,14 +240,18 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
         )
     };
     let mut transport = transport(url).map_err(refused)?;
-    let anchored = repo_trust::bootstrap(name, root_sha256, &mut transport, now).map_err(refused)?;
-    let update = repo_trust::update(&anchored, &mut transport, now);
+    let start = match &resume {
+        Some(state) => state.clone(),
+        None => repo_trust::bootstrap(name, root_sha256, &mut transport, now).map_err(refused)?,
+    };
+    let update = repo_trust::update(&start, &mut transport, now);
     if let Err(e) = update.result {
         return Err(repos::error(
             "repository",
             format!(
-                "repository {} was not added: its first update failed: {}",
+                "repository {} was not added: its first update failed{}: {}",
                 name,
+                if resume.is_some() { " (resumed from its retained trusted state)" } else { "" },
                 repo_config::describe(e)
             ),
         ));
@@ -231,6 +261,13 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
     let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), true)?;
     if repos.list.find(name).is_some() {
         return Err(exists(name));
+    }
+    let at = repos.list.retained_for(name, root_sha256);
+    if at.map(|i| &repos.list.retained[i]) != kept.as_ref() {
+        return Err(repos::error(
+            "changed",
+            format!("the repository list changed while repository {} was added; run spam repo add again", name),
+        ));
     }
     if repos.list.entries.len() >= repo_config::MAX_REPOSITORIES {
         return Err(repos::error(
@@ -251,52 +288,106 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
     };
     let mut next = repos.list.clone();
     next.entries.push(entry.clone());
+    if let Some(i) = at {
+        next.retained.remove(i);
+    }
     repos.commit(next, hook)?;
+    repos.remove_unnamed(hook).map_err(repos::cleanup_failed)?;
     let (value, human) = row(&entry, &state, now);
+    let resumed = resume.is_some();
+    let mut lines = Vec::new();
+    if let Some(w) = &warning {
+        lines.push(format!("note: {}", w));
+    }
+    lines.push(format!(
+        "repository added{}: {}",
+        if resumed { " (resumed from its retained trusted state; its rollback protection is kept)" } else { "" },
+        human
+    ));
     Ok((
         database::object(&[
             ("ok", Json::Bool(true)),
             ("changed", Json::Bool(true)),
             ("repository", value),
+            ("resumed", Json::Bool(resumed)),
+            ("warning", warning.as_deref().map_or(Json::Null, text)),
             ("scope", text(target.kind.text())),
         ]),
-        format!("repository added: {}", human),
+        lines.join("\n"),
     ))
 }
 
-/// `spam repo remove NAME`: drop it from the list (its retained state file is
-/// no longer read). Installed packages stay installed (owner decision 10 of
-/// D-114). Checkpoints: `locked`, `repo-list-written`, `before-commit`,
-/// `committed`, `commit-synced`.
+/// `spam repo remove NAME`: drop it from the list and keep its trusted state as
+/// retained, so `repo add` of the same name and root fingerprint resumes from
+/// it (owners' answer of 2026-12-07); when 16 states are already retained, the
+/// oldest is dropped and said so. Installed packages stay installed (owner
+/// decision 10 of D-114). Checkpoints: `locked`, `repo-list-written`,
+/// `before-commit`, `committed`, `commit-synced`.
 pub fn remove(target: &Target, name: &str, hook: Hook) -> Result<Answer> {
     let (root, _lock) = writer(target, false)?.ok_or_else(|| missing(name))?;
     hook("locked")?;
     let mut repos = Repos::open(&root, &target.shown_state(), target.policy(), false)?;
     let at = repos.list.find(name).ok_or_else(|| missing(name))?;
     let mut next = repos.list.clone();
-    next.entries.remove(at);
+    let gone = next.entries.remove(at);
+    // Only a state that can be used is kept: a damaged one protects nothing,
+    // and keeping it would leave `check` failing after the documented recovery
+    // (remove and add again).
+    let unusable = repos.load_state(&gone).err();
+    let mut dropped = None;
+    if unusable.is_none() {
+        if next.retained.len() >= repo_config::MAX_RETAINED {
+            dropped = Some(next.retained.remove(0));
+        }
+        next.retained.push(Retained {
+            name: gone.name.clone(),
+            root_sha256: gone.root_sha256,
+            state: gone.state.clone(),
+            state_sha256: gone.state_sha256,
+        });
+    }
     repos.commit(next, hook)?;
+    let mut human = match &unusable {
+        None => format!(
+            "repository {} removed; packages installed from it stay installed. Its trusted metadata state is kept: repo add of {} with the same root fingerprint (--root-sha256) resumes from it, so its rollback protection is not forgotten",
+            name, name
+        ),
+        Some(why) => format!(
+            "repository {} removed; packages installed from it stay installed. Its trusted metadata state ({}) cannot be used ({}), so nothing is kept: adding it again starts fresh and trusts any unexpired release its directory then serves, even an older one",
+            name,
+            repos.shown(&gone.state),
+            why
+        ),
+    };
+    if let Some(d) = &dropped {
+        human.push_str(&format!(
+            "; at most {} removed repositories are kept, so the retained state of {} (the oldest) was dropped and its rollback protection forgotten",
+            repo_config::MAX_RETAINED,
+            d.name
+        ));
+    }
     Ok((
         database::object(&[
             ("ok", Json::Bool(true)),
             ("changed", Json::Bool(true)),
             ("repository", text(name)),
+            ("retained", Json::Bool(unusable.is_none())),
+            ("dropped", dropped.as_ref().map_or(Json::Null, |d| text(&d.name))),
             ("scope", text(target.kind.text())),
         ]),
-        format!(
-            "repository {} removed; packages installed from it stay installed. Its rollback protection is forgotten: adding it again trusts any unexpired release its directory then serves, even an older one",
-            name
-        ),
+        human,
     ))
 }
 
 /// `spam repo update [NAME]` and `spam update [NAME]`: run the TUF update of
 /// each (or the named) repository and persist every resulting state, also
 /// after a failure (D-091 "Persisting"), together with each result, in one
-/// list commit. Returns the report and, when an update failed, the error the
-/// command ends with (exit 1) after the report is printed. Checkpoints:
-/// `locked`, one `repo-state-written` per changed state, `repo-list-written`,
-/// `before-commit`, `committed`, `commit-synced`.
+/// list commit; when at least one update succeeded, every state file the
+/// committed list no longer names is then deleted. Returns the report and, when
+/// an update failed, the error the command ends with (exit 1) after the report
+/// is printed. Checkpoints: `locked`, one `repo-state-written` per changed
+/// state, `repo-list-written`, `before-commit`, `committed`, `commit-synced`,
+/// one `repo-state-removed` per deleted state.
 pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer, Option<Error>)> {
     let Some((root, _lock)) = writer(target, false)? else {
         return match name {
@@ -355,6 +446,10 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
         report.push((entry.clone(), state));
     }
     repos.commit(next, hook)?;
+    // Owners' answer of 2026-12-07: superseded states go after a successful update.
+    if report.iter().any(|(e, _)| e.result == repo_config::OK) {
+        repos.remove_unnamed(hook).map_err(repos::cleanup_failed)?;
+    }
     let mut rows = Vec::new();
     let mut lines = Vec::new();
     for (value, human) in damaged {

@@ -256,13 +256,12 @@ def basics(s):
     cached = state / "cache" / f"{hashlib.sha256((directory / 'hidden.slpkg').read_bytes()).hexdigest()}.slpkg"
     good = cached.read_bytes()
     cached.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
-    before = s.snapshot(state / "profiles")
-    error = s.error(state, "install", "hello@2")
-    assert error["code"] == "untrusted" and "left in place" in error["message"], error
-    assert s.snapshot(state / "profiles") == before and cached.read_bytes() != good
     error = s.error(state, "check")
     assert error["code"] == "modified" and "cache" in error["message"], error
-    cached.unlink()
+    before = s.snapshot(state / "profiles")
+    error = s.error(state, "install", "hello@2")
+    assert error["code"] == "fetch" and "hello@2.0.0" in error["message"], error
+    assert s.snapshot(state / "profiles") == before and not cached.exists()
     (directory / "hidden.slpkg").rename(directory / "packages/hello-2.0.0.slpkg")
     s.value(state, "install", "hello@2")
     assert cached.read_bytes() == good and s.value(state, "check")["ok"]
@@ -511,6 +510,10 @@ def selection(s):
     assert s.error(rstate, "install", "cooked")["code"] == "unsupported"
 
 
+def data_has_repositories(state):
+    return bool(json.loads((state / "repositories/list.json").read_text())["repositories"])
+
+
 def matrices(s, directory, digest):
     """Errors and self-SIGKILL at every checkpoint of repo add, repo remove,
     repo update and install from a repository; the repository list, the trusted
@@ -593,12 +596,19 @@ def matrices(s, directory, digest):
                     leftovers = [p for d in ("repositories", "cache") if (work / d).exists()
                                  for p in (work / d).iterdir() if p.name.startswith(".tmp-")]
                     assert not leftovers, (label, number, killed, leftovers)
-                    if (work / "repositories/list.json").exists():
+                    def states():
                         data = json.loads((work / "repositories/list.json").read_text())
                         named = {r["state"] + ".json" for r in data["repositories"] + data.get("retained", [])}
                         present = {p.name for p in (work / "repositories").iterdir() if p.name.startswith("s-")}
+                        return named, present
+                    if (work / "repositories/list.json").exists():
+                        named, present = states()
                         assert named <= present, (label, number, killed, named, present)
-                        if label != "repo remove":
+                        # Files a kill or an error left unnamed go with the next
+                        # successful update (owners' answer of 2026-12-07).
+                        if data_has_repositories(work):
+                            s.value(work, "repo", "update")
+                            named, present = states()
                             assert present == named, (label, number, killed, named, present)
         lines.append(f"{label}: {len(steps)} checkpoints, error and SIGKILL at each")
     return lines

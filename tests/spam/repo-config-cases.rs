@@ -14,7 +14,7 @@ use spam::{
     fs::{self, Error as FsError, Fd, Policy},
     json::{self, Json},
     package,
-    repo_config::{self, Entry, List, Refused},
+    repo_config::{self, Entry, List, Refused, Retained},
     repo_install::{self, Stop},
     repo_metadata::{Document, Error, Header, Role, Target, Targets},
     repo_trust,
@@ -176,21 +176,41 @@ fn first(value: &mut Json) -> &mut alloc::collections::BTreeMap<String, Json> {
 fn lists(c: &mut Checks) {
     let empty = List::default();
     let bytes = empty.encode().unwrap();
-    c.check(bytes == b"{\"format\":1,\"repositories\":[]}\n", "repo list: the empty list text");
+    c.check(bytes == b"{\"format\":2,\"repositories\":[],\"retained\":[]}\n", "repo list: the empty list text");
+    c.check(List::parse(b"{\"format\":1,\"repositories\":[]}\n") == Ok(List::default()), "repo list: a format 1 list still reads");
+    c.check(List::parse(b"{\"format\":2,\"repositories\":[]}\n").is_err(), "repo list: format 2 requires retained");
+    c.check(List::parse(b"{\"format\":1,\"repositories\":[],\"retained\":[]}\n").is_err(), "repo list: format 1 has no retained");
+    c.check(List::parse(b"{\"format\":3,\"repositories\":[],\"retained\":[]}\n").is_err(), "repo list: an unknown format is refused");
+    let gone = |name: &str, root: u8, state: u8| Retained {
+        name: name.to_string(),
+        root_sha256: [root; 32],
+        state: format!("s-{:032x}", 1000 + state as u32),
+        state_sha256: [state; 32],
+    };
+    let kept = List { entries: vec![entry("main", 1)], retained: vec![gone("old", 3, 1), gone("old", 4, 2)] };
+    c.check(kept.encode().ok().and_then(|b| List::parse(&b).ok()) == Some(kept.clone()), "repo list: retained states read back");
+    for (label, list) in [
+        ("the same name and root retained twice", List { entries: Vec::new(), retained: vec![gone("old", 3, 1), gone("old", 3, 2)] }),
+        ("a retained state of a configured name and root", List { entries: vec![entry("main", 1)], retained: vec![Retained { root_sha256: entry("main", 1).root_sha256, ..gone("main", 0, 3) }] }),
+        ("a retained state file also configured", List { entries: vec![entry("main", 1)], retained: vec![Retained { state: entry("main", 1).state, ..gone("old", 3, 1) }] }),
+        ("17 retained states", List { entries: Vec::new(), retained: (0..17).map(|i| gone(&format!("r{}", i), 1, i as u8)).collect() }),
+    ] {
+        c.check(list.encode().is_err(), &format!("repo list: refused: {}", label));
+    }
     c.check(List::parse(&bytes) == Ok(empty), "repo list: the empty list reads back");
-    let mut list = List { entries: vec![entry("main", 1), entry("extra", 2)] };
+    let mut list = List { entries: vec![entry("main", 1), entry("extra", 2)], retained: Vec::new() };
     list.entries[1].result = repo_config::code(Error::Expired(Role::Timestamp));
     let bytes = list.encode().unwrap();
     c.check(List::parse(&bytes).as_ref() == Ok(&list), "repo list: two entries read back in order");
     c.check(list.encode().unwrap() == bytes, "repo list: deterministic encoding");
     c.check(list.find("extra") == Some(1) && list.find("other").is_none(), "repo list: find by name");
-    let full = List { entries: (0..16).map(|i| entry(&format!("r{}", i), i as u8)).collect() };
+    let full = List { entries: (0..16).map(|i| entry(&format!("r{}", i), i as u8)).collect(), retained: Vec::new() };
     c.check(List::parse(&full.encode().unwrap()) == Ok(full.clone()), "repo list: 16 repositories are accepted");
     let mut over = full.clone();
     over.entries.push(entry("r16", 16));
     c.check(over.encode().is_err(), "repo list: 17 repositories are not written");
     let mut text = full.encode().unwrap();
-    let extra = json::to_string(&json::parse(&List { entries: vec![entry("r16", 16)] }.encode().unwrap()).unwrap().get("repositories").unwrap().as_array().unwrap()[0]);
+    let extra = json::to_string(&json::parse(&List { entries: vec![entry("r16", 16)], retained: Vec::new() }.encode().unwrap()).unwrap().get("repositories").unwrap().as_array().unwrap()[0]);
     let at = text.len() - 3;
     text.splice(at..at, format!(",{}", extra).into_bytes());
     c.check(List::parse(&text).is_err(), "repo list: 17 repositories are refused when read");
@@ -602,7 +622,7 @@ fn files(c: &mut Checks) {
     let mut e = entry(NAME, 9);
     e.state = id;
     e.state_sha256 = digest;
-    let list = List { entries: vec![e.clone()] };
+    let list = List { entries: vec![e.clone()], retained: Vec::new() };
     // A failure before the rename leaves the old (empty) list.
     c.check(repos.commit(list.clone(), fail_at_rename).is_err(), "repo files: an injected failure before the commit");
     c.check(Repos::open(&root, &path, policy, false).map(|r| r.list).ok() == Some(List::default()), "repo files: the old list survives a failed commit");
@@ -661,6 +681,37 @@ fn files(c: &mut Checks) {
     c.check(matches!(back.check(true), Err(FsError::Dirty(_))), "repo files: an unmanaged entry fails the check");
     dir.unlink("unexpected").unwrap();
     c.check(back.check(true).ok() == Some(Vec::new()), "repo files: a clean directory passes the check");
+    // Owners' answers of 2026-12-07: a removed repository's state is retained in
+    // the list; states no list names are deleted after a successful update.
+    let mut repos = Repos::open(&root, &path, policy, false).unwrap();
+    let (spare, spare_digest) = repos.write_state(&state, no_fault).unwrap();
+    let kept = Retained { name: NAME.to_string(), root_sha256: e.root_sha256, state: e.state.clone(), state_sha256: e.state_sha256 };
+    let removed = List { entries: Vec::new(), retained: vec![kept.clone()] };
+    repos.commit(removed.clone(), no_fault).unwrap();
+    let back = Repos::open(&root, &path, policy, false).unwrap();
+    c.check(back.list == removed, "repo files: a retained state reads back");
+    c.check(back.load_retained(&back.list.retained[0]).ok() == Some(state.clone()), "repo files: the retained state loads");
+    c.check(back.list.retained_for(NAME, &e.root_sha256) == Some(0), "repo files: a retained state is found by name and root");
+    c.check(back.list.retained_for(NAME, &[7; 32]).is_none(), "repo files: another root fingerprint finds no retained state");
+    let foreign = format!("s-{}.json", "0".repeat(32));
+    dir.link(&foreign, "/etc/passwd").unwrap();
+    let deleted = back.remove_unnamed(no_fault);
+    c.check(deleted.as_ref().ok() == Some(&1), "repo files: the one unnamed state file is deleted");
+    let names = dir.children().unwrap();
+    c.check(
+        !names.contains(&format!("{}.json", spare)) && names.contains(&format!("{}.json", e.state)) && names.contains(&foreign),
+        "repo files: a named or retained state and a foreign symbolic link are kept",
+    );
+    dir.unlink(&foreign).unwrap();
+    let _ = spare_digest;
+    let damaged = List { entries: Vec::new(), retained: vec![Retained { state_sha256: [0; 32], ..kept.clone() }] };
+    repos.commit(damaged, no_fault).unwrap();
+    let back = Repos::open(&root, &path, policy, false).unwrap();
+    c.check(
+        matches!(back.check(false), Err(FsError::Repo("invalid", ref m)) if m.contains("retained")),
+        "repo files: check reports a retained state that cannot be used",
+    );
+    repos.commit(list.clone(), no_fault).unwrap();
 
     // The cache: only verified archives, re-verified on every read.
     let cache = Cache::open(&root, &path, policy, false).unwrap();

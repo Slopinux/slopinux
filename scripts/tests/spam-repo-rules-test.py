@@ -244,13 +244,15 @@ def damaged_states(s):
     base = s.state("damaged-base")
     add(s, base, "dmg", *first)
     add(s, base, "okr", *second)
+    # The repository's own older state, kept aside: a successful update deletes
+    # it (owners' answer of 2026-12-07).
+    listed = json.loads((base / "repositories/list.json").read_text())["repositories"]
+    older = (base / "repositories" / f"{listed[0]['state']}.json").read_bytes()
     s.publish(first[0], "dmg", packages=[(lib, "p/libgreet.slpkg")], version=2)
     s.value(base, "update", "dmg")
     listed = json.loads((base / "repositories/list.json").read_text())["repositories"]
     named = base / "repositories" / f"{listed[0]['state']}.json"
-    current = {f"{e['state']}.json" for e in listed}
-    older = [p for p in (base / "repositories").iterdir() if p.name.startswith("s-") and p.name not in current]
-    assert s.value(base, "repo", "list")[0]["versions"]["targets"] == 2 and older, older
+    assert s.value(base, "repo", "list")[0]["versions"]["targets"] == 2 and named.read_bytes() != older
     copy = s.base / "damaged-copy"
 
     def variant(label, damage):
@@ -275,7 +277,9 @@ def damaged_states(s):
         assert error["code"] == "repository" and "dmg" in error["message"], (label, error)
         assert s.value(st, "repo", "list")[1]["last_update"] == "ok"
         removed = s.value(st, "repo", "remove", "dmg")
-        assert removed["changed"]
+        # A damaged state protects nothing and is not retained.
+        assert removed["changed"] and removed["retained"] is False, removed
+        assert json.loads((st / "repositories/list.json").read_text())["retained"] == []
         if state_file.is_symlink():
             # No longer named, a foreign entry under a state's name is reported.
             error = s.error(st, "check")
@@ -288,7 +292,7 @@ def damaged_states(s):
     variant("symlink", lambda f, st: (f.unlink(), f.symlink_to(copy)))
     # An older retained state of the same repository copied over the named file:
     # the list records each state's SHA-256, so this is detected (suspicion a).
-    variant("replaced", lambda f, st: f.write_bytes(older[0].read_bytes()))
+    variant("replaced", lambda f, st: f.write_bytes(older))
     variant("garbage", lambda f, st: f.write_bytes(b"{}"))
     # Leftovers that are not plain files are never removed by check.
     st = s.state("damaged-tmp")

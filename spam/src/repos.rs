@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! STATE/repositories/
-//! ├── list.json          the ordered list (repo_config.rs); replaced atomically
+//! ├── list.json          the ordered list and the retained states of removed
+//! │                      repositories (repo_config.rs); replaced atomically
 //! ├── s-<32 hex>.json    a trusted metadata state (repo_trust::TrustedState),
 //! │                      written once under a new name, never modified
 //! └── .tmp-<32 hex>      an interrupted write (removed by `spam check`)
@@ -12,14 +13,18 @@
 //! commit point of `repo add`, `repo remove` and `repo update`: a new trusted
 //! state is first written (and synced) under a new name, then a new list that
 //! names it replaces the old one. A kill at any point leaves the old list and
-//! the states it names, or the new ones. States no list names any more are
-//! retained, like old generations, until cleanup (#12). Every change happens
-//! under the scope lock; a reader (also an ordinary user reading the system
-//! scope without the lock) reads the list once and the immutable files it names.
+//! the states it names, or the new ones. After a commit that ends a successful
+//! update (`repo update`, `update` or `repo add`), every state file the
+//! committed list no longer names is deleted (owners' answer of 2026-12-07);
+//! a kill before or during that leaves unnamed files, which the next successful
+//! update deletes. Every change happens under the scope lock; a reader (also an
+//! ordinary user reading the system scope without the lock) reads the list once
+//! and the immutable files it names, and reads the list again when a named file
+//! is gone (`repo_cli::snapshot`).
 use crate::{
     fs::{self, Error, Fd, Policy, Result},
     package,
-    repo_config::{self, Entry, List},
+    repo_config::{self, Entry, List, Retained},
     repo_metadata::{self, Error as MetaError, Targets},
     repo_trust::{self, TrustedState},
     repository::Source,
@@ -105,20 +110,34 @@ impl Repos {
     /// the scope's owner and mode, have the SHA-256 the list recorded, load as a
     /// trusted state (D-091) and belong to that repository name.
     pub fn load_state(&self, entry: &Entry) -> core::result::Result<TrustedState, String> {
+        self.load_file(&entry.name, &entry.state, &entry.state_sha256)
+    }
+
+    /// `load_state` for the retained state of a removed repository.
+    pub fn load_retained(&self, kept: &Retained) -> core::result::Result<TrustedState, String> {
+        self.load_file(&kept.name, &kept.state, &kept.state_sha256)
+    }
+
+    fn load_file(&self, name: &str, state: &str, sha256: &[u8; 32]) -> core::result::Result<TrustedState, String> {
         let Some(dir) = &self.dir else {
             return Err(Unusable::Missing.text().to_string());
         };
-        let bytes = read_checked(dir, &state_file(&entry.state), repo_trust::MAX_STATE, self.policy)
+        let bytes = read_checked(dir, &state_file(state), repo_trust::MAX_STATE, self.policy)
             .map_err(|why| why.text().to_string())?;
-        if package::sha256(&bytes) != entry.state_sha256 {
+        if package::sha256(&bytes) != *sha256 {
             return Err("its SHA-256 differs from the one the repository list recorded".to_string());
         }
-        let state = TrustedState::load(&bytes)
+        let loaded = TrustedState::load(&bytes)
             .map_err(|_| "its content is not a valid trusted metadata state".to_string())?;
-        if state.repository() != entry.name {
+        if loaded.repository() != name {
             return Err("it belongs to another repository".to_string());
         }
-        Ok(state)
+        Ok(loaded)
+    }
+
+    /// The shown path of a state file.
+    pub fn shown(&self, state: &str) -> String {
+        format!("{}/{}", self.path, state_file(state))
     }
 
     /// `load_state` as a CLI error (`invalid`, naming the repository and file).
@@ -167,8 +186,32 @@ impl Repos {
         hook("commit-synced").map_err(uncertain)
     }
 
-    /// `spam check`: the list and every state it names must load; the directory
-    /// may hold only the list, `s-*.json` states (named or retained) and
+    /// After a commit that ended a successful update: delete every state file
+    /// the committed list no longer names. Only spam's own files: a name
+    /// `s-<32 hex>.json` that is a single-link regular file of the scope's owner
+    /// and file mode; anything else is left alone (`check` reports it). One
+    /// `repo-state-removed` checkpoint per deleted file. Returns how many.
+    pub fn remove_unnamed(&self, hook: Hook) -> Result<usize> {
+        let dir = self.dir()?;
+        let named: Vec<String> = self.list.states().map(state_file).collect();
+        let mut removed = 0;
+        for name in dir.children()? {
+            let Some(stem) = name.strip_suffix(".json") else {
+                continue;
+            };
+            if !repo_config::valid_state(stem) || named.contains(&name) || check_owner(dir, &name, self.policy).is_err() {
+                continue;
+            }
+            dir.unlink(&name)?;
+            dir.sync()?;
+            removed += 1;
+            hook("repo-state-removed")?;
+        }
+        Ok(removed)
+    }
+
+    /// `spam check`: the list and every state it names (configured or retained)
+    /// must load; the directory may hold only the list, `s-*.json` states and
     /// interrupted `.tmp-` writes, which a writer (`repair`) removes. Returns
     /// the removed names.
     pub fn check(&self, repair: bool) -> Result<Vec<String>> {
@@ -177,6 +220,19 @@ impl Repos {
         };
         for entry in &self.list.entries {
             let _loaded = self.state(entry)?;
+        }
+        for kept in &self.list.retained {
+            if let Err(why) = self.load_retained(kept) {
+                return Err(error(
+                    "invalid",
+                    format!(
+                        "the retained trusted metadata state of the removed repository {} ({}) cannot be used: {}; repo add of it with the same root fingerprint starts fresh and drops it",
+                        kept.name,
+                        self.shown(&kept.state),
+                        why
+                    ),
+                ));
+            }
         }
         let tidy = |name: &str| self.tidy(dir, name, repair);
         let mut removed = Vec::new();
@@ -209,7 +265,7 @@ impl Repos {
 }
 
 /// What `remove and add again` costs (review of PR #124, item 2).
-pub const READD: &str = "remove the repository and add it again (this forgets its rollback protection: adding it again trusts any unexpired release the repository directory then serves, even an older one)";
+pub const READD: &str = "remove the repository and add it again (it then starts fresh, because this state cannot be used: its rollback protection is forgotten, and adding it again trusts any unexpired release the repository directory then serves, even an older one)";
 
 /// Why a repository file cannot be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,6 +365,23 @@ fn check_owner(dir: &Fd, name: &str, policy: Policy) -> Result<()> {
     Ok(())
 }
 
+
+/// A failure deleting superseded state files after a committed change: the
+/// change stands; the files stay until the next successful update.
+pub fn cleanup_failed(e: Error) -> Error {
+    let why = match e {
+        Error::Io(n) => fs::errno_text(n).to_string(),
+        Error::Repo(_, m) => m,
+        _ => "an internal step failed".to_string(),
+    };
+    error(
+        "cleanup",
+        format!(
+            "the change is committed, but deleting superseded trusted-state files failed ({}); the next successful update deletes them",
+            why
+        ),
+    )
+}
 
 fn uncertain(e: Error) -> Error {
     match e {

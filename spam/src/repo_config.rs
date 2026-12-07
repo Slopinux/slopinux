@@ -21,7 +21,14 @@ use alloc::{
     vec::Vec,
 };
 
-pub const FORMAT: u64 = 1;
+/// The list format written: 2 adds `retained` (owners' answer of 2026-12-07:
+/// `repo remove` keeps the trusted state for a later `repo add`).
+pub const FORMAT: u64 = 2;
+/// The format before `retained`; still read (as having no retained states).
+pub const FORMAT_1: u64 = 1;
+/// Retained states of removed repositories per scope; the oldest is dropped
+/// (its rollback protection forgotten) when a removal would exceed it.
+pub const MAX_RETAINED: usize = 16;
 /// Repositories per scope. Each one's trusted state is read by every install,
 /// search and info, so the number is kept small.
 pub const MAX_REPOSITORIES: usize = 16;
@@ -53,9 +60,23 @@ pub struct Entry {
     pub result: String,
 }
 
+/// The trusted state of a removed repository, kept so that `repo add` of the
+/// same name with the same root fingerprint resumes from it (its rollback
+/// protection is not forgotten).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Retained {
+    pub name: String,
+    /// The `root_sha256` of the removed entry: `repo add` must give the same.
+    pub root_sha256: [u8; 32],
+    pub state: String,
+    pub state_sha256: [u8; 32],
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct List {
     pub entries: Vec<Entry>,
+    /// Oldest removal first.
+    pub retained: Vec<Retained>,
 }
 
 /// A state file name: `s-` and 32 lowercase hex digits.
@@ -308,6 +329,7 @@ fn string<'a>(members: &'a BTreeMap<String, Json>, key: &str) -> Option<&'a str>
 }
 
 const FIELDS: [&str; 7] = ["name", "url", "root_sha256", "state", "state_sha256", "checked", "result"];
+const RETAINED_FIELDS: [&str; 4] = ["name", "root_sha256", "state", "state_sha256"];
 
 impl List {
     /// Parse a list file. Every rule of `encode` is checked: format, exact
@@ -318,10 +340,16 @@ impl List {
             return Err("the repository list exceeds 64 KiB");
         }
         let value = json::parse(bytes).map_err(|_| BAD)?;
-        let top = exact(&value, &["format", "repositories"]).ok_or(BAD)?;
-        if top.get("format").and_then(Json::as_u64) != Some(FORMAT) {
-            return Err("unsupported repository list format");
-        }
+        let format = value
+            .as_object()
+            .and_then(|m| m.get("format"))
+            .and_then(Json::as_u64);
+        let top = match format {
+            Some(FORMAT) => exact(&value, &["format", "repositories", "retained"]).ok_or(BAD)?,
+            Some(FORMAT_1) => exact(&value, &["format", "repositories"]).ok_or(BAD)?,
+            Some(_) => return Err("unsupported repository list format"),
+            None => return Err(BAD),
+        };
         let items = top.get("repositories").and_then(Json::as_array).ok_or(BAD)?;
         if items.len() > MAX_REPOSITORIES {
             return Err("the repository list has more than 16 repositories");
@@ -354,7 +382,35 @@ impl List {
                 result: result.to_string(),
             });
         }
-        Ok(List { entries })
+        let kept = match top.get("retained") {
+            None => &[][..],
+            Some(v) => v.as_array().ok_or(BAD)?,
+        };
+        if kept.len() > MAX_RETAINED {
+            return Err("the repository list has more than 16 retained states");
+        }
+        let mut retained: Vec<Retained> = Vec::with_capacity(kept.len());
+        for item in kept {
+            let m = exact(item, &RETAINED_FIELDS).ok_or(BAD)?;
+            let name = string(m, "name").ok_or(BAD)?;
+            let state = string(m, "state").ok_or(BAD)?;
+            let root_sha256 = string(m, "root_sha256").and_then(digest).ok_or(BAD)?;
+            let state_sha256 = string(m, "state_sha256").and_then(digest).ok_or(BAD)?;
+            if !repo_metadata::valid_name(name)
+                || !valid_state(state)
+                || entries.iter().any(|e| e.state == state || (e.name == name && e.root_sha256 == root_sha256))
+                || retained.iter().any(|r| r.state == state || (r.name == name && r.root_sha256 == root_sha256))
+            {
+                return Err(BAD);
+            }
+            retained.push(Retained {
+                name: name.to_string(),
+                root_sha256,
+                state: state.to_string(),
+                state_sha256,
+            });
+        }
+        Ok(List { entries, retained })
     }
 
     /// The deterministic file text. Refuses a list `parse` would refuse.
@@ -379,10 +435,28 @@ impl List {
                 )
             })
             .collect();
+        let kept = self
+            .retained
+            .iter()
+            .map(|r| {
+                Json::Object(
+                    [
+                        ("name", Json::String(r.name.clone())),
+                        ("root_sha256", Json::String(repo_metadata::hex(&r.root_sha256))),
+                        ("state", Json::String(r.state.clone())),
+                        ("state_sha256", Json::String(repo_metadata::hex(&r.state_sha256))),
+                    ]
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v))
+                    .collect(),
+                )
+            })
+            .collect();
         let value = Json::Object(
             [
                 ("format".to_string(), Json::from_u64(FORMAT)),
                 ("repositories".to_string(), Json::Array(items)),
+                ("retained".to_string(), Json::Array(kept)),
             ]
             .into_iter()
             .collect(),
@@ -398,5 +472,20 @@ impl List {
 
     pub fn find(&self, name: &str) -> Option<usize> {
         self.entries.iter().position(|e| e.name == name)
+    }
+
+    /// The retained state of a removed repository with this name and root.
+    pub fn retained_for(&self, name: &str, root_sha256: &[u8; 32]) -> Option<usize> {
+        self.retained
+            .iter()
+            .position(|r| r.name == name && r.root_sha256 == *root_sha256)
+    }
+
+    /// Every state file name the list refers to (configured and retained).
+    pub fn states(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .iter()
+            .map(|e| e.state.as_str())
+            .chain(self.retained.iter().map(|r| r.state.as_str()))
     }
 }
