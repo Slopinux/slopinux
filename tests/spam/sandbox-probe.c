@@ -157,6 +157,27 @@ static int interfaces(void)
                     (req.ifr_flags & IFF_UP) == 0);
 }
 
+/* Outside the sandbox only (the suite's PID 1, root): bring "lo" up, so a sandbox
+ * that shared the host's network namespace would see an up loopback. */
+static int loopback_up(void)
+{
+    struct ifreq req;
+    int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    int r;
+
+    if (s < 0)
+        return report("socket", 0);
+    memset(&req, 0, sizeof req);
+    memcpy(req.ifr_name, "lo", 3);
+    r = ioctl(s, SIOCGIFFLAGS, &req);
+    if (r == 0) {
+        req.ifr_flags = (short)(req.ifr_flags | IFF_UP);
+        r = ioctl(s, SIOCSIFFLAGS, &req);
+    }
+    (void)close(s);
+    return report("bring lo up", r == 0);
+}
+
 static int tcp_connect(const char *address, const char *port)
 {
     struct sockaddr_in sa;
@@ -311,6 +332,8 @@ int main(int argc, char **argv)
         return property("host name", uname(&u) == 0 && strcmp(u.nodename, argv[2]) == 0);
     if (strcmp(cmd, "ifaces") == 0)
         return interfaces();
+    if (strcmp(cmd, "lo-up") == 0)
+        return loopback_up();
     if (strcmp(cmd, "connect") == 0 && argc == 4)
         return tcp_connect(argv[2], argv[3]);
     if (strcmp(cmd, "fds") == 0)

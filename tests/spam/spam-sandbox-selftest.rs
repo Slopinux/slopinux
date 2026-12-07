@@ -467,6 +467,25 @@ fn alive(pid: i32) -> bool {
     !stat.is_empty() && !String::from_utf8_lossy(&stat).contains(") Z ")
 }
 
+/// Runs a program as root outside any sandbox and returns its exit status.
+fn spawn_root(program: &str, arg: &str) -> i32 {
+    let (p, a) = (cs(program), cs(arg));
+    let argv = [p.as_ptr(), a.as_ptr(), core::ptr::null()];
+    let env: [*const core::ffi::c_char; 1] = [core::ptr::null()];
+    // SAFETY: fork in a single-threaded process.
+    let pid = unsafe { ffi::fork() };
+    if pid == 0 {
+        // SAFETY: argv and env are NULL-terminated arrays of terminated strings.
+        unsafe { ffi::execve(p.as_ptr(), argv.as_ptr(), env.as_ptr()) };
+        // SAFETY: ends this child.
+        unsafe { ffi::_exit(127) };
+    }
+    let mut status = 0;
+    // SAFETY: waits for our own child.
+    unsafe { ffi::waitpid(pid, &mut status, 0) };
+    status
+}
+
 fn prepare() -> Result<(), String> {
     mkdir("/home", 0o755, 0)?;
     mkdir("/home/guest", 0o700, USER)?;
@@ -597,7 +616,9 @@ fn checks(c: &mut Checks) -> Result<(), String> {
         && lstat("/src/input.txt").is_some_and(|s| s.st_mode & 0o7777 == 0o644),
         "the input file is unchanged");
 
-    // No network.
+    // No network. The host's loopback is up, so only a separate namespace explains a
+    // down one inside.
+    c.check(spawn_root("/bin/sandbox-probe", "lo-up") == 0, "the host's loopback is brought up");
     expect(c, &probe(&["ifaces"]), &exited(0), "the only interface is the loopback, and it is down");
     refused(c, &["connect", "10.0.2.2", "80"], &[ENETUNREACH], "a connection to the outside fails");
     refused(c, &["connect", "127.0.0.1", "9"], &[ENETUNREACH], "a loopback connection fails");
