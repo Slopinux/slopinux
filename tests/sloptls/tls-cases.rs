@@ -148,12 +148,12 @@ fn successes(t: &mut Tally) {
     t.check(h.is_some(), "ClientHello parses");
     if let Some(h) = h {
         t.eq(h.legacy_version, 0x0303, "ClientHello legacy_version");
-        t.eq(h.session_id.len(), 0, "ClientHello: empty legacy_session_id (no middlebox mode, O-18)");
+        t.eq(h.session_id.len(), 0, "ClientHello: empty legacy_session_id (no middlebox mode, T-1)");
         t.eq(h.suites.clone(), alloc::vec![0x1303, 0x1301], "ClientHello cipher suites, ChaCha20 first");
         t.eq(h.compression.clone(), alloc::vec![0], "ClientHello compression");
         t.eq(h.ext(43), Some(&[2, 3, 4][..]), "ClientHello supported_versions = TLS 1.3 only");
         t.eq(h.ext(10), Some(&[0, 4, 0, 0x1d, 0, 0x17][..]), "ClientHello supported_groups");
-        t.eq(h.shares().iter().map(|s| (s.0, s.1.len())).collect::<Vec<_>>(), alloc::vec![(0x1d, 32)], "ClientHello: one X25519 share (O-19)");
+        t.eq(h.shares().iter().map(|s| (s.0, s.1.len())).collect::<Vec<_>>(), alloc::vec![(0x1d, 32)], "ClientHello: one X25519 share (T-2)");
         t.eq(h.ext(0).map(|d| d.to_vec()), Some([&[0u8, 15, 0, 0, 12][..], b"test.example"].concat()), "ClientHello server_name");
         t.eq(h.ext(16).map(|d| d.to_vec()), Some([&[0u8, 9, 8][..], b"http/1.1"].concat()), "ClientHello ALPN http/1.1");
         t.eq(h.ext(13), Some(&[0, 12, 4, 3, 5, 3, 8, 4, 8, 5, 8, 6, 8, 7][..]), "ClientHello signature_algorithms");
@@ -301,7 +301,7 @@ fn post_handshake(t: &mut Tally) {
     t.check(client.is_read_closed(), "read side closed");
     t.eq(client.receive(&[23, 3, 3, 0, 1, 0]), Ok(6), "bytes after close_notify ignored");
     t.eq(client.receive_eof(), Ok(()), "end of transport after close_notify is clean");
-    t.eq(client.write(b"late"), Err(TlsError::NotReady), "no writes after the server closed (O-26)");
+    t.eq(client.write(b"late"), Err(TlsError::NotReady), "no writes after the server closed (T-9)");
     client.close();
     let out = client.output().to_vec();
     t.eq(server.open_client(&out), Some(alloc::vec![(content::ALERT, alloc::vec![1, 0])]), "client close_notify");
@@ -487,7 +487,7 @@ fn flight_failures(t: &mut Tally) {
     let h2 = [&[0u8, 3, 2][..], b"h2"].concat();
     let two = [&[0u8, 12, 8][..], b"http/1.1", &[2], b"h2"].concat();
     for (what, alert, msg) in [
-        ("EncryptedExtensions without ALPN (O-20)", A::NoApplicationProtocol, ee(&[(0, &[])])),
+        ("EncryptedExtensions without ALPN (T-3)", A::NoApplicationProtocol, ee(&[(0, &[])])),
         ("ALPN protocol not offered", A::IllegalParameter, ee(&[(16, &h2)])),
         ("ALPN with two protocols", A::DecodeError, ee(&[(16, &two)])),
         ("ALPN with an empty name", A::DecodeError, ee(&[(16, &[0, 1, 0])])),
@@ -582,20 +582,41 @@ fn flight_failures(t: &mut Tally) {
     host_case(t, "untrusted CA", "test.example", certs::OTHER_CA, ts::NOW, A::UnknownCa, Received(0));
     host_case(t, "expired certificate", "test.example", certs::CA, certs::NOT_AFTER + 1, A::CertificateExpired, Anchor);
     host_case(t, "certificate not yet valid", "test.example", certs::CA, certs::NOT_BEFORE - 1, A::CertificateExpired, Anchor);
-    // CertificateVerify (4.4.3).
-    flight_case(t, "CertificateVerify signature wrong", d(), A::DecryptError, |f, _| {
-        let n = f[2].len();
-        f[2][n - 1] ^= 1;
+    // CertificateVerify (4.4.3). The server's Finished is computed over the altered
+    // CertificateVerify, so only the CertificateVerify check can catch these.
+    let cv_case = |t: &mut Tally, what: &str, alert: A, want: Option<sloptls::ErrorKind>, edit: &dyn Fn(&mut Vec<u8>, &Server)| {
+        let (mut client, mut server) = after_server_hello(d());
+        let ee = server.encrypted_extensions();
+        server.sent(&ee);
+        let ct = server.certificate();
+        server.sent(&ct);
+        let mut cv = server.certificate_verify();
+        edit(&mut cv, &server);
+        server.sent(&cv);
+        let fin = server.finished();
+        let rec = server.seal(content::HANDSHAKE, &[ee, ct, cv, fin].concat());
+        let r = client.receive(&rec);
+        fails(t, what, &client, &mut server, alert);
+        if let Some(kind) = want {
+            t.check(matches!(r, Err(TlsError::Certificate(e)) if e.kind == kind), &alloc::format!("{}: reason", what));
+        }
+    };
+    use sloptls::ErrorKind as K;
+    cv_case(t, "CertificateVerify signature wrong", A::DecryptError, Some(K::BadHandshakeSignature), &|cv, _| {
+        let n = cv.len();
+        cv[n - 1] ^= 1;
     });
-    flight_case(t, "CertificateVerify over another transcript", d(), A::DecryptError, |f, s| {
-        s.transcript.update(b"x");
-        f[2] = s.certificate_verify();
+    cv_case(t, "CertificateVerify over another transcript", A::DecryptError, Some(K::BadHandshakeSignature), &|cv, s| {
+        let mut other = Server::new(Options::default());
+        other.transcript = s.transcript;
+        other.transcript.update(b"x");
+        *cv = other.certificate_verify();
     });
-    flight_case(t, "CertificateVerify scheme not offered (rsa_pkcs1_sha256)", d(), A::IllegalParameter, |f, _| f[2][4..6].copy_from_slice(&[4, 1]));
-    flight_case(t, "CertificateVerify scheme not for the key (ecdsa_secp256r1_sha256)", d(), A::IllegalParameter, |f, _| f[2][4..6].copy_from_slice(&[4, 3]));
-    flight_case(t, "CertificateVerify truncated", d(), A::DecodeError, |f, _| {
-        let body = f[2][4..f[2].len() - 1].to_vec();
-        set_body(&mut f[2], &body);
+    cv_case(t, "CertificateVerify scheme not offered (rsa_pkcs1_sha256)", A::IllegalParameter, None, &|cv, _| cv[4..6].copy_from_slice(&[4, 1]));
+    cv_case(t, "CertificateVerify scheme not for the key (ecdsa_secp256r1_sha256)", A::IllegalParameter, Some(K::SchemeNotAllowed), &|cv, _| cv[4..6].copy_from_slice(&[4, 3]));
+    cv_case(t, "CertificateVerify truncated", A::DecodeError, None, &|cv, _| {
+        let body = cv[4..cv.len() - 1].to_vec();
+        set_body(cv, &body);
     });
     // Finished (4.4.4).
     flight_case(t, "Finished corrupted", d(), A::DecryptError, |f, _| f[3][10] ^= 0x80);
@@ -674,7 +695,7 @@ fn post_handshake_failures(t: &mut Tally) {
         let _ = client.receive(&rec);
         fails(t, what, &client, &mut server, alert);
     }
-    // 33 tickets in a row (limit 32, O-24); data in between resets the count.
+    // 33 tickets in a row (limit 32, T-7); data in between resets the count.
     let nst = message::handshake(kind::NEW_SESSION_TICKET, &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0]);
     let Some((mut client, mut server)) = connected() else { return };
     let mut ok = true;
@@ -698,7 +719,7 @@ fn post_handshake_failures(t: &mut Tally) {
     let rec = server.seal(content::HANDSHAKE, &nst);
     let _ = client.receive(&rec);
     fails(t, "33 tickets in a row", &client, &mut server, A::UnexpectedMessage);
-    // End of transport without close_notify after the handshake (O-25).
+    // End of transport without close_notify after the handshake (T-8).
     let Some((mut client, _)) = connected() else { return };
     t.eq(client.receive_eof(), Err(TlsError::Truncated), "end of transport without close_notify");
     // Writes before the handshake completes.
