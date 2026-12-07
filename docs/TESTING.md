@@ -362,7 +362,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   30 s per-input budget, and that every 97th input gives the same tree and diagnostics
   again; a hang fails by `timeout 900`. A quarter of the inputs are well-formed
   standard C programs (typedef names hidden in inner blocks, every statement kind,
-  labels, expressions) that slopcc must accept; every fourth of them is saved and
+  labels, expressions) that slopcc must accept, parser and (from 14c) semantic
+  analysis both; every fourth of them is saved and
   `tests/slopcc/fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors
   -fsyntax-only` to accept it too (at least 500), so a wrong acceptance is found.
 - `make slopcc-sema-test`, `make slopcc-sema`, `make slopcc-sema-diff`, `make
@@ -371,21 +372,27 @@ never end up in a runtime image, and the ELF audit enforces that.
   `tests/slopcc/sema/*.c.in` through `slopcc --dump-types` and `slopcc-ubsan` against the
   exact analysed tree (`.types`), every case of `sema/constraints.cases` against its exact
   diagnostics (status 1), and generated cases: command line, `-o`, the 1024-level
-  aggregate nesting limit, size overflows, 100,000 cases, labels and gotos, 16,384
-  members, a 200,000-element initializer. `slopcc-sema` analyses every C source of every
+  aggregate nesting limit, size overflows, and every input-controlled sequence the
+  analysis walks with 200,000 items (cases, case and label runs, `else if` arms,
+  labels and gotos, typedef chains, redeclarations, statements, tentative definitions,
+  initializer elements) or at the parser's lower limit (16,384 enumerators and members,
+  1024 parameters). `slopcc-sema` analyses every C source of every
   component and test program with its build's options (the `slopcc-diff` runs plus the
-  four `NOT_BUILT` sources), requiring no diagnostic except for the listed exceptions,
-  which must give exactly their listed diagnostics; GCC checks on the preprocessed
-  sources the layout of every file-scope struct and union (sizes, alignments, offsets,
-  bit-field positions read from an object file with `objcopy`/`readelf`), every
-  enumerator, every enum's compatible type and every file-scope declaration's type (at
-  least 5,200 checks), the same for the case files, and every program of
+  four `NOT_BUILT` sources), requiring no diagnostic (a listed exception would have to
+  give exactly its listed diagnostics; there is none); GCC (`tests/slopcc/oracle.py`)
+  checks on the preprocessed sources the layout of every file-scope struct and union
+  (sizes, alignments, offsets, bit-field positions read from an object file with
+  `objcopy`/`readelf`), every enumerator, every enum's compatible type, every
+  file-scope declaration's type and the value of every `sizeof`, `_Alignof` and
+  `offsetof` of a type name file scope can name (at least 5,400 checks), the same for
+  the case files, and every program of
   `sema/wrong.cases` must be rejected by `gcc -std=c17 -pedantic-errors` and by slopcc on
   the given line. `slopcc-sema-diff` generates (fixed seed) 3,000 expressions, 3,000
-  integer constant expressions and 600 structs and unions and requires GCC to agree on
-  which lines are rejected, on every type (`__builtin_types_compatible_p`), every
-  constant value, every undefined evaluation (rejected by GCC with overflow and shift
-  warnings as errors) and every layout item. `slopcc-sema-fuzz` runs
+  integer constant expressions, 600 structs and unions and 1,500 combinations of
+  function declarator forms (prototypes, `()`, old-style definitions, calls and function
+  pointers) and requires GCC to agree on which lines are rejected, on every type
+  (`__builtin_types_compatible_p`), every constant value, every undefined evaluation
+  (rejected by GCC with overflow and shift warnings as errors) and every layout item. `slopcc-sema-fuzz` runs
   `slopcc-sema-fuzz` (UBSan traps; preprocessor, parser, analysis and dump in-process):
   the sources unchanged without error, then 12,000 generated inputs (type-directed
   random programs, half with deliberately ill-typed choices, and mutated sources) under a

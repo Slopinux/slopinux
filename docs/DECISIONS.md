@@ -4157,13 +4157,35 @@ and is not renumbered. The parser's decision is D-111.*
     completed at the end of the translation unit. Initializers are flattened into
     (offset, type, expression) elements with a frame stack for designators and brace
     elision.
+  - Functions without a prototype (the owner's answer of 2026-12-06: `()` declarations
+    and old-style definitions are accepted fully): a call through a type without a
+    prototype applies the default argument promotions to every argument and does not
+    check their number (6.5.2.2p6); a prototype and a type without one are compatible
+    when the prototype has no `...` and every parameter type is unchanged by the
+    promotions (6.7.6.3p15). The parameters of an old-style definition are not part of
+    the function's type, as GCC reads the standard (a pointer to a prototype may point to
+    such a function), except when a prototype redeclares it: then the rule for a
+    definition applies (as many parameters, each compatible with the promoted type of
+    the definition's; a `...` prototype is accepted before the definition and refused
+    after it, as GCC does). The composite of a prototype and a type without one is the
+    prototype (6.2.7p3), so later calls are checked; the definition keeps its own
+    parameter list (`decl->deftype`) for its body. 18,000 generated combinations
+    (`slopcc-sema-diff`, 12 seeds) are accepted and rejected exactly as by GCC.
+  - Qualifiers of an array type are its element type's (6.7.3p10): they are moved to
+    the element type when a declared type is checked and whenever an array type is
+    qualified (a member of array type of a const struct has const elements); an array
+    type keeps them only where a typedef name shows them (`const A`, the written form
+    for diagnostics), and compatibility of two array types compares the elements only.
   - Errors are located (`FILE:LINE`), analysis continues with an error type that
     suppresses follow-on reports, up to the 20-error limit. Where GCC accepts more than
     C17 and the sources do not need it, slopcc reports an error (docs/SLOPCC.md §9).
-  - Bounds: recursion follows the parser's limits; aggregate nesting is limited to 1024
-    levels when a tag is laid out; case values and member names are sorted, labels use an
-    identifier slot, so no check is quadratic; `--dump-types` streams its text in 1 MiB
-    pieces.
+  - Bounds: recursion follows the parser's limits (statement nesting 512, tree and type
+    depth 1024, 16,384 members or enumerators, 1024 parameters); `else if` chains and
+    runs of labels are walked in loops; aggregate nesting is limited to 1024 levels when
+    a tag is laid out; case values and member names are sorted, labels use an identifier
+    slot, lists are appended at a kept tail, so no check is quadratic; `--dump-types`
+    streams its text in 1 MiB pieces. Every input-controlled sequence is tested with
+    200,000 items (or the parser's limit where it is lower).
   - Output: `slopcc -fsyntax-only` (analysis, no output) and `slopcc --dump-types` (the
     analysed tree as text, `slopcc/tdump.c`), the oracle of the case tests.
 - **Why:** annotating the existing tree is the smallest design and keeps every node's
