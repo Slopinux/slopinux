@@ -1,5 +1,5 @@
 /*
- * The bignum core (Stage 8 #13 part 2, D-098) against Python integers: modular
+ * The bignum core (Stage 8 #13 part 2, D-110) against Python integers: modular
  * addition, subtraction, Montgomery multiplication and exponentiation for 1 to 64
  * limbs (gen/gen-pubkey-cases.py), the moduli the Montgomery setup refuses, byte
  * conversion and the comparison masks.

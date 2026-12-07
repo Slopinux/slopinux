@@ -116,7 +116,7 @@ branch_table='
 # the last block. slop_aes128_encrypt's two are the round loop and the column loop of
 # mix_columns (inlined, with xtime); sub_bytes's four are the byte loops of loading and
 # storing its two 64-bit words.
-# P-256 ECDH (Stage 8 #13 part 2, D-098): everything the private key or a value derived
+# P-256 ECDH (Stage 8 #13 part 2, D-110): everything the private key or a value derived
 # from it reaches, from the two public functions down. Their own branches test NULL
 # arguments and public outcomes (key in range or not, peer key valid or not, result at
 # infinity or not); ec_curve_init (public constants) and ec_point_decode (the peer's

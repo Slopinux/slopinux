@@ -1,5 +1,5 @@
 /*
- * Tests of the public-key primitives (Stage 8 #13 part 2, D-098): this file holds the
+ * Tests of the public-key primitives (Stage 8 #13 part 2, D-110): this file holds the
  * shared point helpers and the driver; the tests are in slopcrypto-test-pubkey-bignum.c
  * (the bignum core), -ec.c (P-256/P-384 constants, the group law, P-256 ECDH), -ecdsa.c
  * and -rsa.c.

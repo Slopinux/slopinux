@@ -1,5 +1,5 @@
 /*
- * P-256 and P-384 point arithmetic (Stage 8 #13 part 2, D-098), written from SEC 1
+ * P-256 and P-384 point arithmetic (Stage 8 #13 part 2, D-110), written from SEC 1
  * section 2.2.1 (the group law in affine coordinates) and the curve definitions;
  * the Jacobian formulas below are derived from that group law, not copied.
  *

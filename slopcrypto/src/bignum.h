@@ -5,7 +5,7 @@
 
 /*
  * Bounded multi-precision integers for P-256/P-384 and RSA verification (Stage 8 #13
- * part 2, D-098), internal to slopcrypto. A number is an array of 64-bit limbs, least
+ * part 2, D-110), internal to slopcrypto. A number is an array of 64-bit limbs, least
  * significant first, of a length `n` given with every call (1 to BN_MAX_LIMBS).
  *
  * Every function here runs the same instructions and touches the same memory whatever

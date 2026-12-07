@@ -1,6 +1,6 @@
 /*
  * ECDSA signature verification over P-256 with SHA-256 and P-384 with SHA-384
- * (Stage 8 #13 part 2, D-098), written from FIPS 186-5 section 6.4.2 and SEC 1
+ * (Stage 8 #13 part 2, D-110), written from FIPS 186-5 section 6.4.2 and SEC 1
  * section 4.1.4. Verification only: there is no signing. Every input is public, so
  * this code is not constant time (the double scalar multiplication branches on the
  * bits of u1 and u2); it is written for correctness on the edges instead:

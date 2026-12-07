@@ -3,7 +3,7 @@
 
 #include <stddef.h>
 
-/* Shared by the slopcrypto-test-pubkey*.c files (Stage 8 #13 part 2, D-098). The
+/* Shared by the slopcrypto-test-pubkey*.c files (Stage 8 #13 part 2, D-110). The
  * helpers of slopcrypto-test-tls.h (fail, hex, expect, pattern, all_zero, COUNT) are
  * used as well. White-box access to the internal arithmetic and failure reasons: */
 #include "../../slopcrypto/src/bignum.h"

@@ -1,5 +1,5 @@
 /*
- * RSA signature verification (Stage 8 #13 part 2, D-098), written from RFC 8017:
+ * RSA signature verification (Stage 8 #13 part 2, D-110), written from RFC 8017:
  * RSAVP1 (section 5.2.2), RSASSA-PKCS1-v1_5-VERIFY with EMSA-PKCS1-v1_5 (sections
  * 8.2.2 and 9.2) and RSASSA-PSS-VERIFY with EMSA-PSS-VERIFY and MGF1 (sections 8.1.2,
  * 9.1.2 and B.2.1). Verification only: no private-key operation, no encryption.

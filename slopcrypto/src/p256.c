@@ -1,5 +1,5 @@
 /*
- * P-256 key pairs and ECDH (Stage 8 #13 part 2, D-098) for the TLS 1.3 key exchange
+ * P-256 key pairs and ECDH (Stage 8 #13 part 2, D-110) for the TLS 1.3 key exchange
  * secp256r1 (RFC 8446 sections 4.2.7, 4.2.8.2 and 7.4.2): the key share is the
  * uncompressed point 0x04 || X || Y, the shared secret is the x-coordinate of d Q.
  * Written from SEC 1 sections 3.2.1 (key pairs), 3.2.2.1 (public-key validation) and

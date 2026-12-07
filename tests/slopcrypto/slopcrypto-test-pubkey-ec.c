@@ -1,5 +1,5 @@
 /*
- * P-256 and P-384 (Stage 8 #13 part 2, D-098): the curve constants against their
+ * P-256 and P-384 (Stage 8 #13 part 2, D-110): the curve constants against their
  * definitions, the group law on generated points (and the constant-time scalar
  * multiplication against the public double scalar multiplication), and P-256 ECDH:
  * RFC 5903 sections 8.1 and 8.2, OpenSSL key pairs (pubkey-cases.h), private keys

@@ -4061,7 +4061,7 @@ one and mark the old one `Superseded by D-NNN`.
   [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html); no implementation
   source from another userspace was copied.
 
-## D-098 — Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification
+## D-110 — Public-key primitives in slopcrypto: P-256 ECDH, ECDSA and RSA verification
 
 - **Date:** 2026-12-06 · **Status:** implementation choices are the agent's, inside the
   owners' decisions of D-094; the bounds listed under *Open questions* are provisional

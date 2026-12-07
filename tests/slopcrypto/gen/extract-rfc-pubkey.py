@@ -15,7 +15,7 @@ Printed, in this order:
   tests/slopcrypto/slopcrypto-test-pubkey-ecdsa.c (slopcrypto has no SHA-1 or SHA-224,
   so those signatures are left out).
 Page breaks inside a value are skipped; every value is checked for its length.
-Build-time tool only (Stage 8 #13 part 2, D-098).
+Build-time tool only (Stage 8 #13 part 2, D-110).
 """
 
 import re

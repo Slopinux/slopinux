@@ -4,7 +4,7 @@
 #include <stddef.h>
 
 /* RSA signature verification with the reason for a failure (Stage 8 #13 part 2,
- * D-098); internal to slopcrypto, used white-box by slopcrypto-test. The public
+ * D-110); internal to slopcrypto, used white-box by slopcrypto-test. The public
  * functions in slopcrypto.h map these to EINVAL (the first five) or EBADMSG. */
 
 enum rsa_padding { RSA_PKCS1_V15 = 1, RSA_PSS = 2 };

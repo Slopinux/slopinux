@@ -1,5 +1,5 @@
 /*
- * ECDSA verification over P-256/SHA-256 and P-384/SHA-384 (Stage 8 #13 part 2, D-098):
+ * ECDSA verification over P-256/SHA-256 and P-384/SHA-384 (Stage 8 #13 part 2, D-110):
  * RFC 6979 A.2.5 and A.2.6, OpenSSL signatures, the chosen-digest edge cases of
  * pubkey-cases.h with the reason each must give, and every single-bit change of the
  * RFC 6979 "sample" signatures, messages and keys.

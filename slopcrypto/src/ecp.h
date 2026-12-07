@@ -7,7 +7,7 @@
 
 /*
  * The NIST prime curves P-256 and P-384 (y^2 = x^3 - 3x + b over GF(p), prime order n,
- * cofactor 1), Stage 8 #13 part 2, D-098; internal to slopcrypto, used white-box by
+ * cofactor 1), Stage 8 #13 part 2, D-110; internal to slopcrypto, used white-box by
  * slopcrypto-test. Points are in Jacobian coordinates (x = X/Z^2, y = Y/Z^3) with each
  * coordinate in Montgomery form; Z = 0 is the point at infinity.
  */

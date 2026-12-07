@@ -174,7 +174,7 @@ int slop_x25519_public_key(unsigned char public_key[SLOP_X25519_SIZE],
                            const unsigned char scalar[SLOP_X25519_SIZE]);
 
 /*
- * Public-key primitives for the TLS 1.3 client and X.509 (Stage 8 #13 part 2, D-098):
+ * Public-key primitives for the TLS 1.3 client and X.509 (Stage 8 #13 part 2, D-110):
  * P-256 key pairs and ECDH, ECDSA verification over P-256/SHA-256 and P-384/SHA-384,
  * RSA PKCS#1 v1.5 and PSS verification. Verified against the vectors named in
  * slopcrypto-test-pubkey.c; not independently reviewed and not to be described as
@@ -223,7 +223,7 @@ int slop_ecdsa_p384_sha384_verify(const unsigned char public_key[SLOP_P384_PUBLI
                                   const void *message, size_t length,
                                   const unsigned char signature[SLOP_ECDSA_P384_SIGNATURE_SIZE]);
 
-/* RSA verification policy, the one place it is defined (D-098; open question to the
+/* RSA verification policy, the one place it is defined (D-110; open question to the
  * owners): moduli of 2048 to 4096 bits, public exponent 65537 only, and these hashes. */
 #define SLOP_RSA_MIN_MODULUS_BITS 2048
 #define SLOP_RSA_MAX_MODULUS_BITS 4096

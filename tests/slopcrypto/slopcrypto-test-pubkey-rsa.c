@@ -1,5 +1,5 @@
 /*
- * RSA PKCS#1 v1.5 and PSS verification (Stage 8 #13 part 2, D-098): the OpenSSL and
+ * RSA PKCS#1 v1.5 and PSS verification (Stage 8 #13 part 2, D-110): the OpenSSL and
  * model cases of pubkey-cases.h with the reason each must give, the input checks
  * (modulus encoding, size and parity, exponent, signature length and range, hash and
  * padding identifiers, NULL pointers) and every single-bit change of the signature,

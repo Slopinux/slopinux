@@ -1,6 +1,6 @@
 /*
  * Bounded multi-precision arithmetic for P-256/P-384 and RSA verification
- * (Stage 8 #13 part 2, D-098). Written from the definitions: schoolbook products of
+ * (Stage 8 #13 part 2, D-110). Written from the definitions: schoolbook products of
  * 64-bit limbs, and Montgomery multiplication (P. L. Montgomery, "Modular
  * multiplication without trial division", 1985) interleaved limb by limb. Products are
  * unsigned __int128, which GCC compiles to the x86_64 `mul` instruction; there is no
