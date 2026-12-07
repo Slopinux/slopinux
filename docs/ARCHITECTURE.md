@@ -204,6 +204,10 @@ Common conventions every component follows. Expanded as components appear.
   errors. Usage errors print a short usage line.
 - **Options:** short options `-x`; `--` ends options; `--help` prints usage and exits 0.
 - **Environment:** `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, `PWD` set by slopinit/login.
+  Services started by slopinit get `PATH=/bin`. Login sessions get
+  `PATH=$HOME/.local/bin:/var/lib/spam/profiles/default/current/tree/bin:/bin`: the
+  user's SPAM programs, then the system SPAM profile, then `/bin` (D-093; the user
+  entry is left out for a home that is not absolute or contains `:`).
 - **Configuration:** plain text under `/etc/slop/<component>/`; format `key = value`,
   `#` comments. One documented parser in sloplibc (`slopconfig.h`, D-049) is used by
   slopinit's unit files, `/etc/slop/sloplog.conf` and slopnet's
@@ -217,6 +221,8 @@ Common conventions every component follows. Expanded as components appear.
   preferences from `$HOME/.slopsh.conf` with its own small parser (D-042); that format
   accepts inline comments and is not the shared grammar.
 - **Runtime state:** `/run/slop/<component>/`. **Persistent state:** `/var/lib/slop/<component>/`.
+  Exception: SPAM's system scope keeps its state in `/var/lib/spam/` (D-093), because
+  SPAM is meant to run on other distributions too.
 - **Logging:** slopinit captures each service's stdout/stderr through non-blocking pipes
   and sends framed records to `sloplogd` over `/run/slop/log.sock`. Each record carries a
   timestamp, pid, service name and stream. `login` writes failed-attempt records to the
@@ -304,6 +310,11 @@ Common conventions every component follows. Expanded as components appear.
                         socket 0600, owned by the unit's uid/gid)
 /tmp            tmpfs
 /var/lib/slop/  persistent state (package database, …)
+/var/lib/spam/  SPAM system scope (D-093): store/, profiles/NAME/{current,generations};
+                root-owned, directories 0755, files 0644, .lock 0600;
+                profiles/default/current/tree/bin is on every login PATH
+~/.local/share/spam/  SPAM user scope (same layout, private 0700/0600)
+~/.local/bin/   symlinks SPAM created for the user's default profile (links.json)
 /var/log/slop/  persistent journal: journal.log plus journal.log.N (0600, Stage 6 #7)
 /var/log        logs
 /home  /root    user homes
@@ -533,7 +544,13 @@ network drivers are requested (D-100).
   manager will own them in Stage 8.
 - **Packages:** SPAM (`spam`, D-064, [SPAM.md](SPAM.md)) refuses unsigned or badly
   signed packages by default; signature is checked before any file is extracted; paths in archives are validated (no `..`, absolute
-  paths or symlink escapes).
+  paths or symlink escapes). `spam` is never setuid and never gains privileges: an
+  ordinary user works only in their user scope (private state owned by them, D-097);
+  `--system` needs root (D-093). System state under `/var/lib/spam` is root-owned,
+  readable and searchable by everyone and writable only by root; system packages must
+  be readable by everyone and contain nothing group- or other-writable, since their
+  programs are on every login `PATH`. SPAM changes only symlinks it created in
+  `~/.local/bin`, and refuses an install whose program name is taken there.
 - **Network:** no listening services by default. Any listener needs a security review entry
   in DECISIONS.md. Name lookup and outgoing TCP (sloplibc `slopresolv.h`, D-074) work for
   ordinary users: the resolver reads its hosts file and resolv.conf only if they are
