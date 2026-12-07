@@ -1,6 +1,8 @@
 /*
  * SHA-512 (FIPS 180-4 sections 4.1.3, 4.2.3, 5.1.2, 5.3.5 and 6.4), for Ed25519
  * (Stage 8 #2, D-066). Written like sha256.c: compact and reviewable.
+ * SHA-384 (FIPS 180-4 sections 5.3.4 and 6.5) is the same computation with its own
+ * initial hash value, truncated to the first 48 bytes (Stage 8 #13, D-094).
  *
  * The round constants and initial hash values were computed from their definition
  * (the first 64 bits of the fractional parts of the cube roots of the first 80 primes
@@ -96,6 +98,22 @@ void slop_sha512_init(slop_sha512_ctx *ctx)
     ctx->used = 0;
 }
 
+/* The first 64 bits of the fractional parts of the square roots of the ninth to
+ * sixteenth primes (23 ... 53), computed with exact integer square roots. */
+void slop_sha384_init(slop_sha512_ctx *ctx)
+{
+    ctx->state[0] = 0xcbbb9d5dc1059ed8UL;
+    ctx->state[1] = 0x629a292a367cd507UL;
+    ctx->state[2] = 0x9159015a3070dd17UL;
+    ctx->state[3] = 0x152fecd8f70e5939UL;
+    ctx->state[4] = 0x67332667ffc00b31UL;
+    ctx->state[5] = 0x8eb44a8768581511UL;
+    ctx->state[6] = 0xdb0c2e0d64f98fa7UL;
+    ctx->state[7] = 0x47b5481dbefa4fa4UL;
+    ctx->byte_length = 0;
+    ctx->used = 0;
+}
+
 static void transform(slop_sha512_ctx *ctx, const unsigned char block[128])
 {
     unsigned long w[80];
@@ -166,7 +184,9 @@ void slop_sha512_update(slop_sha512_ctx *ctx, const void *data, size_t length)
     }
 }
 
-void slop_sha512_final(slop_sha512_ctx *ctx, unsigned char out[64])
+/* Pads, finishes and writes the first `words` 64-bit words of the state: eight for
+ * SHA-512, six for SHA-384 (which keeps the leftmost 384 bits). */
+static void finish(slop_sha512_ctx *ctx, unsigned char *out, size_t words)
 {
     /* The message length in bits is a 128-bit big-endian number: the high 64 bits
      * are the three bits shifted out of the byte count. */
@@ -184,9 +204,19 @@ void slop_sha512_final(slop_sha512_ctx *ctx, unsigned char out[64])
     store_be64(ctx->block + 112, bits_high);
     store_be64(ctx->block + 120, bits_low);
     transform(ctx, ctx->block);
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < words; i++)
         store_be64(out + 8U * i, ctx->state[i]);
     slop_wipe(ctx, sizeof *ctx);
+}
+
+void slop_sha512_final(slop_sha512_ctx *ctx, unsigned char out[64])
+{
+    finish(ctx, out, 8);
+}
+
+void slop_sha384_final(slop_sha512_ctx *ctx, unsigned char out[48])
+{
+    finish(ctx, out, 6);
 }
 
 void slop_sha512(const void *data, size_t length, unsigned char out[64])
@@ -196,4 +226,13 @@ void slop_sha512(const void *data, size_t length, unsigned char out[64])
     slop_sha512_init(&ctx);
     slop_sha512_update(&ctx, data, length);
     slop_sha512_final(&ctx, out);
+}
+
+void slop_sha384(const void *data, size_t length, unsigned char out[48])
+{
+    slop_sha512_ctx ctx;
+
+    slop_sha384_init(&ctx);
+    slop_sha512_update(&ctx, data, length);
+    slop_sha384_final(&ctx, out);
 }
