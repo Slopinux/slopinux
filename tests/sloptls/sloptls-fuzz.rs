@@ -1,0 +1,498 @@
+//! Stage 8 #13 part 3 (D-115, Stage 8 criterion 3): generated-input test of sloptls.
+//!
+//! Usage: sloptls-fuzz SEED COUNT. Four families of COUNT inputs each, from a
+//! deterministic generator seeded with SEED; a panic aborts (SIGABRT), which the runner
+//! reports. Besides "no panic" each family checks properties:
+//!
+//! - x509: the generated certificates mutated bit by bit, byte by byte and field by
+//!   field (a TLV's tag, length or contents), truncated, extended and spliced. Parsing
+//!   is deterministic; a parsed tbsCertificate lies inside the input; and the oracle:
+//!   a mutated certificate whose signature still verifies with its real issuer's key
+//!   has a tbsCertificate identical to the original's (so the signature covers every
+//!   byte of it). Every mutant is also run through chain validation.
+//! - chains: the generated chain cases with certificates dropped, repeated, reordered,
+//!   mutated or replaced, random anchors, hosts and times; validation must not panic,
+//!   must be deterministic, and an unchanged case keeps its expected verdict.
+//! - anchors: PEM files built from the generated certificates and mutated as text
+//!   (characters, line endings, labels, lines dropped or doubled, truncation); a file
+//!   that loads holds only certificates that parse, at most the limit.
+//! - hosts: random host strings over the characters that matter (letters, digits, dot,
+//!   hyphen, colon, brackets, '*', '%', '_', NUL, bytes over 127) and random presented
+//!   names; a DNS name that parses is lower case and matches itself as a presented
+//!   name; random IPv4/IPv6 addresses written in every text form parse back to the
+//!   same bytes.
+//!
+//! Prints `sloptls-fuzz: PASS (...)` or the first failing input in hex; exit 0 or 1.
+
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use sloplibc::{errln, outln};
+use sloptls::host::{dns_matches, matches, ServerName};
+use sloptls::{verify_server, Certificate, TrustAnchors, UnixTime};
+
+sloplibc::entry!(sloptls_fuzz);
+
+#[path = "support.rs"]
+mod support;
+#[path = "anchor-cases.rs"]
+#[allow(dead_code)]
+mod anchor_cases;
+#[path = "chain-cases.rs"]
+#[allow(dead_code)]
+mod chain_cases;
+
+use support::{cases, cert, hex, issuer_of, tlv};
+
+/// xorshift64*: fast and deterministic.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        if n == 0 {
+            0
+        } else {
+            (self.next() % n as u64) as usize
+        }
+    }
+    fn byte(&mut self) -> u8 {
+        self.next() as u8
+    }
+}
+
+fn parse_number(arg: &[u8]) -> Option<u64> {
+    let text = core::str::from_utf8(arg).ok()?;
+    match text.strip_prefix("0x") {
+        Some(h) => u64::from_str_radix(h, 16).ok(),
+        None => text.parse().ok(),
+    }
+}
+
+struct Failure(String);
+
+fn fail(what: &str, input: &[u8]) -> Failure {
+    Failure(format!("{}: input {}", what, hex(input)))
+}
+
+/// Offsets of every TLV header in a DER value (walking constructed values), bounded.
+fn tlv_offsets(der: &[u8]) -> Vec<(usize, usize)> {
+    // (offset of the identifier, offset of the contents)
+    let mut out = Vec::new();
+    let mut stack = alloc::vec![(0usize, der.len())];
+    while let Some((start, end)) = stack.pop() {
+        let mut pos = start;
+        while pos + 2 <= end && out.len() < 4096 {
+            let tag = der[pos];
+            let first = der[pos + 1];
+            let (len, hdr) = if first < 0x80 {
+                (usize::from(first), 2)
+            } else {
+                let n = usize::from(first & 0x7f);
+                if n == 0 || n > 3 || pos + 2 + n > end {
+                    break;
+                }
+                (der[pos + 2..pos + 2 + n].iter().fold(0usize, |v, b| v << 8 | usize::from(*b)), 2 + n)
+            };
+            let content = pos + hdr;
+            if content + len > end {
+                break;
+            }
+            out.push((pos, content));
+            if tag & 0x20 != 0 {
+                stack.push((content, content + len));
+            } else if tag == 0x04 || tag == 0x03 {
+                // Encapsulated structures (extension values, keys).
+                let skip = usize::from(tag == 0x03);
+                if len > skip {
+                    stack.push((content + skip, content + len));
+                }
+            }
+            pos = content + len;
+        }
+    }
+    out
+}
+
+fn mutate(rng: &mut Rng, original: &[u8], all: &[Vec<u8>]) -> Vec<u8> {
+    let mut m = Vec::from(original);
+    let n = m.len().max(1);
+    match rng.below(10) {
+        0 | 1 => {
+            let i = rng.below(n * 8);
+            if let Some(b) = m.get_mut(i / 8) {
+                *b ^= 1 << (i % 8);
+            }
+        }
+        2 => {
+            let i = rng.below(n);
+            if let Some(b) = m.get_mut(i) {
+                *b = rng.byte();
+            }
+        }
+        3 => m.truncate(rng.below(n)),
+        4 => {
+            let i = rng.below(n);
+            m.insert(i.min(m.len()), rng.byte());
+        }
+        5 => {
+            if !m.is_empty() {
+                let i = rng.below(m.len());
+                m.remove(i);
+            }
+        }
+        6 | 7 => {
+            // Field level: change a TLV's identifier, length or contents.
+            let offsets = tlv_offsets(&m);
+            if !offsets.is_empty() {
+                let (at, content) = offsets[rng.below(offsets.len())];
+                match rng.below(5) {
+                    0 => m[at] = rng.byte(),
+                    1 => m[at + 1] = m[at + 1].wrapping_add(1),
+                    2 => m[at + 1] = m[at + 1].wrapping_sub(1),
+                    3 => m[at + 1] = 0x80 | (rng.byte() & 0x07),
+                    _ => {
+                        if content < m.len() {
+                            let i = content + rng.below(m.len() - content);
+                            m[i] = rng.byte();
+                        }
+                    }
+                }
+            }
+        }
+        8 => {
+            // Splice: the head of this certificate and the tail of another.
+            let other = &all[rng.below(all.len())];
+            let cut = rng.below(n).min(m.len());
+            let from = rng.below(other.len().max(1)).min(other.len());
+            m.truncate(cut);
+            m.extend_from_slice(&other[from..]);
+        }
+        _ => {
+            for _ in 0..1 + rng.below(8) {
+                let i = rng.below(n * 8);
+                if let Some(b) = m.get_mut(i / 8) {
+                    *b ^= 1 << (i % 8);
+                }
+            }
+        }
+    }
+    m
+}
+
+fn x509_family(rng: &mut Rng, count: usize, names: &[&str], ders: &[Vec<u8>], anchors: &TrustAnchors) -> Result<(usize, usize), Failure> {
+    let host = ServerName::parse(b"www.example.test").map_err(|_| Failure(String::from("host")))?;
+    let mut parsed_ok = 0usize;
+    let mut verified = 0usize;
+    for _ in 0..count {
+        let which = rng.below(names.len());
+        let original = &ders[which];
+        let m = mutate(rng, original, ders);
+        let first = Certificate::parse(&m);
+        let again = Certificate::parse(&m);
+        if first.is_ok() != again.is_ok() || first.as_ref().err() != again.as_ref().err() {
+            return Err(fail("parse not deterministic", &m));
+        }
+        let Ok(c) = first else { continue };
+        parsed_ok += 1;
+        let base = m.as_ptr() as usize;
+        let tbs = c.tbs().as_ptr() as usize;
+        if tbs < base || tbs + c.tbs().len() > base + m.len() {
+            return Err(fail("tbs outside the input", &m));
+        }
+        let issuer_der = cert(issuer_of(names[which]));
+        if let Ok(issuer) = Certificate::parse(&issuer_der) {
+            if c.verify_signature_by(&issuer).is_ok() {
+                verified += 1;
+                let original_cert = Certificate::parse(original).map_err(|_| fail("original does not parse", original))?;
+                if c.tbs() != original_cert.tbs() {
+                    return Err(fail("signature verifies but tbsCertificate changed", &m));
+                }
+            }
+        }
+        let _ = verify_server(&[&m, &issuer_der], anchors, &host, UnixTime(cases::CASES[0].time));
+    }
+    Ok((parsed_ok, verified))
+}
+
+fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<usize, Failure> {
+    let hosts: &[&[u8]] = &[b"www.example.test", b"example.test", b"a.wild.example.test", b"192.0.2.1", b"2001:db8::1", b"other.example.test"];
+    let mut accepted = 0usize;
+    for _ in 0..count {
+        let case = &cases::CASES[rng.below(cases::CASES.len())];
+        if rng.below(8) == 0 {
+            // Unchanged: the verdict is the generated one.
+            let r = chain_cases::run_case(case);
+            if r.is_ok() != case.expect.starts_with("ok") {
+                return Err(Failure(format!("unchanged case {} changed verdict", case.name)));
+            }
+            accepted += usize::from(r.is_ok());
+            continue;
+        }
+        let mut chain: Vec<Vec<u8>> = case.chain.iter().map(|n| cert(n)).collect();
+        for _ in 0..1 + rng.below(3) {
+            match rng.below(6) {
+                0 if !chain.is_empty() => {
+                    let i = rng.below(chain.len());
+                    chain.remove(i);
+                }
+                1 if !chain.is_empty() => {
+                    let i = rng.below(chain.len());
+                    let c = chain[i].clone();
+                    chain.insert(rng.below(chain.len() + 1), c);
+                }
+                2 if chain.len() > 1 => {
+                    let (i, j) = (rng.below(chain.len()), rng.below(chain.len()));
+                    chain.swap(i, j);
+                }
+                3 if !chain.is_empty() => {
+                    let i = rng.below(chain.len());
+                    chain[i] = mutate(rng, &chain[i].clone(), ders);
+                }
+                _ => chain.push(ders[rng.below(ders.len())].clone()),
+            }
+        }
+        let refs: Vec<&[u8]> = chain.iter().map(|d| d.as_slice()).collect();
+        let mut anchor_ders: Vec<Vec<u8>> = case.anchors.iter().map(|n| cert(n)).collect();
+        if rng.below(3) == 0 {
+            anchor_ders.push(ders[rng.below(ders.len())].clone());
+        }
+        let anchor_refs: Vec<&[u8]> = anchor_ders.iter().map(|d| d.as_slice()).collect();
+        let Ok(anchors) = TrustAnchors::from_der(&anchor_refs) else { continue };
+        let host = hosts[rng.below(hosts.len())];
+        let Ok(name) = ServerName::parse(host) else { continue };
+        let time = case.time + (rng.next() % 200_000_000) as i64 - 100_000_000;
+        let a = verify_server(&refs, &anchors, &name, UnixTime(time));
+        let b = verify_server(&refs, &anchors, &name, UnixTime(time));
+        if a.as_ref().err() != b.as_ref().err() || a.is_ok() != b.is_ok() {
+            return Err(Failure(format!("validation not deterministic for case {}", case.name)));
+        }
+        accepted += usize::from(a.is_ok());
+    }
+    Ok(accepted)
+}
+
+fn anchor_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<usize, Failure> {
+    let labels = ["CERTIFICATE", "PRIVATE KEY", "X509 CRL", "CERTIFICATE ", "certificate"];
+    let mut loaded = 0usize;
+    for _ in 0..count {
+        let mut text = String::new();
+        for _ in 0..1 + rng.below(3) {
+            if rng.below(3) == 0 {
+                text.push_str("comment line\n");
+            }
+            let label = if rng.below(10) == 0 { labels[rng.below(labels.len())] } else { "CERTIFICATE" };
+            let eol = if rng.below(4) == 0 { "\r\n" } else { "\n" };
+            text.push_str(&anchor_cases::pem(label, &ders[rng.below(ders.len())], eol));
+        }
+        let mut bytes = text.into_bytes();
+        for _ in 0..rng.below(4) {
+            let n = bytes.len().max(1);
+            match rng.below(6) {
+                0 => {
+                    let i = rng.below(n);
+                    if let Some(b) = bytes.get_mut(i) {
+                        let set = b"A=+/-\r\n \0\xffz9";
+                        *b = set[rng.below(set.len())];
+                    }
+                }
+                1 => bytes.truncate(rng.below(n)),
+                2 => {
+                    let i = rng.below(n).min(bytes.len());
+                    bytes.insert(i, b'\n');
+                }
+                3 => {
+                    let i = rng.below(n);
+                    if i < bytes.len() {
+                        bytes.remove(i);
+                    }
+                }
+                4 => {
+                    let i = rng.below(n * 8);
+                    if let Some(b) = bytes.get_mut(i / 8) {
+                        *b ^= 1 << (i % 8);
+                    }
+                }
+                _ => {
+                    // Double a line.
+                    let i = rng.below(n).min(bytes.len());
+                    let end = bytes[i..].iter().position(|&b| b == b'\n').map(|p| i + p + 1).unwrap_or(bytes.len());
+                    let line = Vec::from(&bytes[i..end]);
+                    for (k, b) in line.into_iter().enumerate() {
+                        bytes.insert(end + k, b);
+                    }
+                }
+            }
+        }
+        match TrustAnchors::from_pem(&bytes) {
+            Ok(a) => {
+                loaded += 1;
+                if a.is_empty() || a.len() > sloptls::limits::MAX_ANCHORS {
+                    return Err(fail("anchor count out of range", &bytes));
+                }
+                for i in 0..a.len() {
+                    match a.get(i) {
+                        Some(d) if Certificate::parse(d).is_ok() => {}
+                        _ => return Err(fail("loaded anchor does not parse", &bytes)),
+                    }
+                }
+            }
+            Err(e) => {
+                if e.kind.message().is_empty() {
+                    return Err(fail("error without message", &bytes));
+                }
+            }
+        }
+    }
+    Ok(loaded)
+}
+
+fn ipv6_text(rng: &mut Rng, a: &[u8; 16]) -> String {
+    let groups: Vec<u16> = (0..8).map(|i| u16::from_be_bytes([a[2 * i], a[2 * i + 1]])).collect();
+    let upper = rng.below(2) == 0;
+    let fmt = |g: u16, pad: bool| {
+        let s = if pad { format!("{:04x}", g) } else { format!("{:x}", g) };
+        if upper { s.to_uppercase() } else { s }
+    };
+    let pad = rng.below(3) == 0;
+    match rng.below(3) {
+        0 => groups.iter().map(|g| fmt(*g, pad)).collect::<Vec<_>>().join(":"),
+        1 => {
+            // Compress a random run of zero groups if there is one.
+            let start = rng.below(8);
+            let mut end = start;
+            while end < 8 && groups[end] == 0 {
+                end += 1;
+            }
+            if end == start {
+                return groups.iter().map(|g| fmt(*g, pad)).collect::<Vec<_>>().join(":");
+            }
+            let head: Vec<String> = groups[..start].iter().map(|g| fmt(*g, pad)).collect();
+            let tail: Vec<String> = groups[end..].iter().map(|g| fmt(*g, pad)).collect();
+            format!("{}::{}", head.join(":"), tail.join(":"))
+        }
+        _ => {
+            let head: Vec<String> = groups[..6].iter().map(|g| fmt(*g, pad)).collect();
+            format!("{}:{}.{}.{}.{}", head.join(":"), a[12], a[13], a[14], a[15])
+        }
+    }
+}
+
+fn host_family(rng: &mut Rng, count: usize) -> Result<usize, Failure> {
+    let alphabet = b"abcxyzABZ019-.-.:[]*%_\0\xc3\xbc\xff";
+    let mut dns = 0usize;
+    for i in 0..count {
+        let host: Vec<u8> = if i % 2 == 0 {
+            // Labels of letters, digits and hyphens, sometimes upper case or overlong.
+            let ldh = b"abcxyzABCXYZ0189-";
+            let mut h = Vec::new();
+            for l in 0..1 + rng.below(5) {
+                if l > 0 {
+                    h.push(b'.');
+                }
+                let n = if rng.below(40) == 0 { 60 + rng.below(8) } else { 1 + rng.below(12) };
+                h.extend((0..n).map(|_| ldh[rng.below(ldh.len())]));
+            }
+            h
+        } else {
+            let len = rng.below(if i % 50 == 1 { 300 } else { 40 });
+            (0..len).map(|_| alphabet[rng.below(alphabet.len())]).collect()
+        };
+        let parsed = ServerName::parse(&host);
+        if parsed != ServerName::parse(&host) {
+            return Err(fail("host parse not deterministic", &host));
+        }
+        if let Ok(ServerName::Dns(d)) = parsed {
+            dns += 1;
+            let b = d.as_bytes();
+            if b.iter().any(|c| c.is_ascii_uppercase()) || !b.eq_ignore_ascii_case(&host) {
+                return Err(fail("parsed DNS name is not the lower-cased input", &host));
+            }
+            if !dns_matches(&host, b) {
+                return Err(fail("a valid name does not match itself", &host));
+            }
+            let san = tlv(0x82, &host);
+            if matches(&san, &ServerName::Dns(d)) != Ok(true) {
+                return Err(fail("GeneralNames self match failed", &host));
+            }
+            // Wildcard: "*." + the name after its first label matches iff it has two labels.
+            if let Some(dot) = b.iter().position(|&c| c == b'.') {
+                let mut w = Vec::from(&b"*."[..]);
+                w.extend_from_slice(&b[dot + 1..]);
+                let two = b[dot + 1..].contains(&b'.');
+                if dns_matches(&w, b) != two {
+                    return Err(fail("wildcard rule", &host));
+                }
+            }
+        }
+        // Random presented names never panic and never match an invalid reference.
+        let presented: Vec<u8> = (0..rng.below(40)).map(|_| alphabet[rng.below(alphabet.len())]).collect();
+        let ldh_or_star = |c: &u8| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'.' || *c == b'*';
+        if dns_matches(&presented, &host) && !presented.iter().all(ldh_or_star) {
+            return Err(fail("invalid presented name matched", &presented));
+        }
+        // IP round trips.
+        let mut a6 = [0u8; 16];
+        for b in a6.iter_mut() {
+            *b = if rng.below(3) == 0 { 0 } else { rng.byte() };
+        }
+        let text = ipv6_text(rng, &a6);
+        let bracketed = rng.below(2) == 0;
+        let text = if bracketed { format!("[{}]", text) } else { text };
+        if ServerName::parse(text.as_bytes()) != Ok(ServerName::Ipv6(a6)) {
+            return Err(fail("IPv6 round trip", text.as_bytes()));
+        }
+        let a4 = [rng.byte(), rng.byte(), rng.byte(), rng.byte()];
+        let t4 = format!("{}.{}.{}.{}", a4[0], a4[1], a4[2], a4[3]);
+        if ServerName::parse(t4.as_bytes()) != Ok(ServerName::Ipv4(a4)) {
+            return Err(fail("IPv4 round trip", t4.as_bytes()));
+        }
+    }
+    Ok(dns)
+}
+
+fn sloptls_fuzz(args: sloplibc::args::Args) -> i32 {
+    let mut args = args;
+    let _ = args.next();
+    let (Some(seed), Some(count)) = (args.next().and_then(parse_number), args.next().and_then(parse_number)) else {
+        errln!("usage: sloptls-fuzz SEED COUNT").ok();
+        return 2;
+    };
+    let count = count as usize;
+    let names: Vec<&str> = cases::CERTIFICATES.iter().map(|(n, _, _)| *n).collect();
+    let ders: Vec<Vec<u8>> = names.iter().map(|n| cert(n)).collect();
+    let anchor_list: Vec<&[u8]> = ["root", "rsa-root", "p384-root", "ed-root"].iter().map(|n| &ders[names.iter().position(|x| x == n).unwrap_or(0)][..]).collect();
+    let anchors = TrustAnchors::from_der(&anchor_list).unwrap_or_default();
+    let mut rng = Rng(seed | 1);
+    let result = (|| -> Result<String, Failure> {
+        let (parsed, verified) = x509_family(&mut rng, count, &names, &ders, &anchors)?;
+        let accepted = chain_family(&mut rng, count, &ders)?;
+        let loaded = anchor_family(&mut rng, count, &ders)?;
+        let dns = host_family(&mut rng, count)?;
+        Ok(format!(
+            "x509 {} inputs ({} parsed, {} with a valid signature, tbs unchanged in all), chains {} ({} accepted), anchor files {} ({} loaded), hosts {} ({} DNS names) + {} IPv4/IPv6 round trips",
+            count, parsed, verified, count, accepted, count, loaded, count, dns, 2 * count
+        ))
+    })();
+    match result {
+        Ok(summary) => {
+            outln!("sloptls-fuzz: PASS (seed {:#x}; {})", seed, summary).ok();
+            0
+        }
+        Err(Failure(what)) => {
+            errln!("sloptls-fuzz: FAIL (seed {:#x}): {}", seed, what).ok();
+            1
+        }
+    }
+}
