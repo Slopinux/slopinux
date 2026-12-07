@@ -995,7 +995,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 | 2026-12-07 | SPAM Stage 8 #9 part 2 (D-114): `spam repo add/list/remove/update`, `update`, `search`, `info` from repositories, `install NAME` from signed local repositories, the package cache (branch `stage8-9b-repo-commands`) |
 
 ## Components
 
