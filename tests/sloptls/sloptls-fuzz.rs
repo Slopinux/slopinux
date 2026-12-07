@@ -11,8 +11,12 @@
 //!   has a tbsCertificate identical to the original's (so the signature covers every
 //!   byte of it). Every mutant is also run through chain validation.
 //! - chains: the generated chain cases with certificates dropped, repeated, reordered,
-//!   mutated or replaced, random anchors, hosts and times; validation must not panic,
-//!   must be deterministic, and an unchanged case keeps its expected verdict.
+//!   mutated, replaced by a sibling signed by the same issuer (near-valid variants), or
+//!   added, with random anchors, hosts and times; validation must not panic, must be
+//!   deterministic, an unchanged case keeps its expected verdict, and every accepted
+//!   mutated chain must be explained by the generator's metadata (see `explained`): no
+//!   changed certificate, real signers, validity, names, no certificate a case refuses
+//!   for what it is.
 //! - anchors: PEM files built from the generated certificates and mutated as text
 //!   (characters, line endings, labels, lines dropped or doubled, truncation); a file
 //!   that loads holds only certificates that parse, at most the limit.
@@ -226,9 +230,101 @@ fn x509_family(rng: &mut Rng, count: usize, names: &[&str], ders: &[Vec<u8>], an
     Ok((parsed_ok, verified))
 }
 
-fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<usize, Failure> {
+/// The generated certificate with exactly these bytes, if any (`ders` is the decoded
+/// list, in the order of `cases::CERTIFICATES`).
+fn generated(ders: &[Vec<u8>], der: &[u8]) -> Option<&'static cases::Cert> {
+    ders.iter().position(|d| d.as_slice() == der).map(|i| &cases::CERTIFICATES[i])
+}
+
+/// Error kinds that depend on where a certificate is used (time, host, position, path
+/// shape), not on the certificate itself: a certificate expected to fail with one of
+/// them in some case may still be valid elsewhere.
+const POSITIONAL: &[&str] = &["Expired", "NotYetValid", "HostNameMismatch", "UnknownIssuer", "UnusedCertificates", "ChainTooLong", "PathLengthExceeded", "IssuerMismatch", "LeafIsCa"];
+
+/// Certificates some generated case expects to be refused for what they are (their
+/// error is not positional): the oracle never lets one of them into an accepted path.
+fn refused_certificates() -> Vec<&'static str> {
+    let mut bad = Vec::new();
+    for c in cases::CASES {
+        let Some((kind, at)) = c.expect.split_once('@') else { continue };
+        let kind = kind.split('(').next().unwrap_or(kind);
+        if POSITIONAL.contains(&kind) {
+            continue;
+        }
+        let label = match at {
+            "A" if c.anchors.len() == 1 => c.anchors[0],
+            r if r.starts_with('R') => match r[1..].parse::<usize>().ok().and_then(|i| c.chain.get(i)) {
+                Some(l) => l,
+                None => continue,
+            },
+            _ => continue,
+        };
+        bad.push(label);
+    }
+    bad
+}
+
+/// The host matches one of the generator's subjectAltName texts, ASCII case-insensitively
+/// (RFC 9525 6.3): literally, or under a
+/// wildcard that is the whole leftmost label with at least two labels after it.
+fn names_match(names: &str, host: &[u8]) -> bool {
+    let host = core::str::from_utf8(host).unwrap_or("");
+    let ip = |t: &str| t.trim_start_matches('[').trim_end_matches(']').parse::<core::net::IpAddr>().ok();
+    if let Some(address) = ip(host) {
+        // IP hosts: the same address (core::net's parser, not sloptls's).
+        return names.split(',').any(|n| ip(n) == Some(address));
+    }
+    names.split(',').any(|n| {
+        n.eq_ignore_ascii_case(host)
+            || n.strip_prefix("*.").is_some_and(|rest| rest.contains('.') && host.split_once('.').is_some_and(|(first, tail)| !first.is_empty() && tail.eq_ignore_ascii_case(rest)))
+    })
+}
+
+/// The oracle for an accepted mutated chain (review of #123, finding 12), from the
+/// generator's metadata only, not from sloptls: every received certificate is a
+/// generated one, unchanged; and for some split of the list the path (and the anchor
+/// that ends it) is chained by the real signers (`issuer_id` against `subject_id`), the
+/// anchor is an exact received certificate or a given anchor, anything after the path
+/// is nothing or a copy of the anchor, every certificate of the path and the anchor is
+/// within its validity at the time, none is one some case refuses for what it is, the
+/// path counts at most 8 with the anchor, and the host is among the server
+/// certificate's names. Equivalent lists the oracle accepts this way include a pinned
+/// certificate, a pinned intermediate, a root copy added or dropped, and siblings
+/// signed by the same issuer.
+fn explained(list: &[&'static cases::Cert], anchors: &[&'static cases::Cert], host: &[u8], time: i64, bad: &[&str]) -> bool {
+    let usable = |c: &cases::Cert| c.not_before <= time && time <= c.not_after && !bad.contains(&c.name);
+    for k in 0..list.len() {
+        // Path list[..k], ending at list[k] as an exact anchor ...
+        let chained = |n: usize| (0..n.saturating_sub(1)).all(|i| list[i].issuer_id == list[i + 1].subject_id);
+        if anchors.iter().any(|a| a.der == list[k].der) && chained(k) && (k == 0 || list[k - 1].issuer_id == list[k].subject_id) {
+            let ok_rest = list[k + 1..].is_empty() || (list.len() == k + 2 && list[k + 1].der == list[k].der);
+            if ok_rest && list[..=k].iter().all(|c| usable(c)) && k < 8 && names_match(list[0].names, host) {
+                return true;
+            }
+        }
+        // ... or list[..=k], issued by a given anchor.
+        if chained(k + 1) {
+            for a in anchors {
+                if a.subject_id != list[k].issuer_id {
+                    continue;
+                }
+                let rest = &list[k + 1..];
+                let ok_rest = rest.is_empty() || (rest.len() == 1 && rest[0].der == a.der);
+                if ok_rest && list[..=k].iter().all(|c| usable(c)) && usable(a) && k + 2 <= 8 && names_match(list[0].names, host) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// (unchanged cases accepted, mutated chains accepted and explained by the oracle)
+fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<(usize, usize), Failure> {
     let hosts: &[&[u8]] = &[b"www.example.test", b"example.test", b"a.wild.example.test", b"192.0.2.1", b"2001:db8::1", b"other.example.test"];
-    let mut accepted = 0usize;
+    let bad = refused_certificates();
+    let mut accepted_unchanged = 0usize;
+    let mut accepted_mutated = 0usize;
     for _ in 0..count {
         let case = &cases::CASES[rng.below(cases::CASES.len())];
         if rng.below(8) == 0 {
@@ -237,12 +333,12 @@ fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<usize, 
             if r.is_ok() != case.expect.starts_with("ok") {
                 return Err(Failure(format!("unchanged case {} changed verdict", case.name)));
             }
-            accepted += usize::from(r.is_ok());
+            accepted_unchanged += usize::from(r.is_ok());
             continue;
         }
         let mut chain: Vec<Vec<u8>> = case.chain.iter().map(|n| cert(n)).collect();
         for _ in 0..1 + rng.below(3) {
-            match rng.below(6) {
+            match rng.below(8) {
                 0 if !chain.is_empty() => {
                     let i = rng.below(chain.len());
                     chain.remove(i);
@@ -260,6 +356,18 @@ fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<usize, 
                     let i = rng.below(chain.len());
                     chain[i] = mutate(rng, &chain[i].clone(), ders);
                 }
+                4 | 5 if !chain.is_empty() => {
+                    // Near-valid: a sibling the same issuer signed with other fields
+                    // (the generated variants: expired, other key usage, names, ...).
+                    let i = rng.below(chain.len());
+                    if let Some(me) = generated(ders, &chain[i]) {
+                        let siblings: Vec<&cases::Cert> = cases::CERTIFICATES.iter().filter(|c| c.issuer == me.issuer && c.name != me.name).collect();
+                        if !siblings.is_empty() {
+                            let pick = siblings[rng.below(siblings.len())].name;
+                            chain[i] = ders[cases::CERTIFICATES.iter().position(|c| c.name == pick).unwrap_or(0)].clone();
+                        }
+                    }
+                }
                 _ => chain.push(ders[rng.below(ders.len())].clone()),
             }
         }
@@ -270,17 +378,29 @@ fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<usize, 
         }
         let anchor_refs: Vec<&[u8]> = anchor_ders.iter().map(|d| d.as_slice()).collect();
         let Ok(anchors) = TrustAnchors::from_der(&anchor_refs) else { continue };
-        let host = hosts[rng.below(hosts.len())];
+        let host = if rng.below(2) == 0 { case.host.as_bytes() } else { hosts[rng.below(hosts.len())] };
         let Ok(name) = ServerName::parse(host) else { continue };
-        let time = case.time + (rng.next() % 200_000_000) as i64 - 100_000_000;
+        let time = if rng.below(2) == 0 { case.time } else { case.time + (rng.next() % 200_000_000) as i64 - 100_000_000 };
         let a = verify_server(&refs, &anchors, &name, UnixTime(time));
         let b = verify_server(&refs, &anchors, &name, UnixTime(time));
         if a.as_ref().err() != b.as_ref().err() || a.is_ok() != b.is_ok() {
             return Err(Failure(format!("validation not deterministic for case {}", case.name)));
         }
-        accepted += usize::from(a.is_ok());
+        if a.is_ok() {
+            accepted_mutated += 1;
+            let list: Option<Vec<&cases::Cert>> = chain.iter().map(|d| generated(ders, d)).collect();
+            let anchor_meta: Option<Vec<&cases::Cert>> = anchor_ders.iter().map(|d| generated(ders, d)).collect();
+            let (Some(list), Some(anchor_meta)) = (list, anchor_meta) else {
+                return Err(Failure(format!("a changed certificate was accepted (from case {}): {}", case.name, chain.iter().map(|d| hex(d)).collect::<Vec<_>>().join(" "))));
+            };
+            if !explained(&list, &anchor_meta, host, time, &bad) {
+                let names: Vec<&str> = list.iter().map(|c| c.name).collect();
+                let anchor_names: Vec<&str> = anchor_meta.iter().map(|c| c.name).collect();
+                return Err(Failure(format!("accepted chain {:?} with anchors {:?}, host {:?}, time {} has no explanation", names, anchor_names, core::str::from_utf8(host), time)));
+            }
+        }
     }
-    Ok(accepted)
+    Ok((accepted_unchanged, accepted_mutated))
 }
 
 fn anchor_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<usize, Failure> {
@@ -470,19 +590,19 @@ fn sloptls_fuzz(args: sloplibc::args::Args) -> i32 {
         return 2;
     };
     let count = count as usize;
-    let names: Vec<&str> = cases::CERTIFICATES.iter().map(|(n, _, _)| *n).collect();
+    let names: Vec<&str> = cases::CERTIFICATES.iter().map(|c| c.name).collect();
     let ders: Vec<Vec<u8>> = names.iter().map(|n| cert(n)).collect();
     let anchor_list: Vec<&[u8]> = ["root", "rsa-root", "p384-root", "ed-root"].iter().map(|n| &ders[names.iter().position(|x| x == n).unwrap_or(0)][..]).collect();
     let anchors = TrustAnchors::from_der(&anchor_list).unwrap_or_default();
     let mut rng = Rng(seed | 1);
     let result = (|| -> Result<String, Failure> {
         let (parsed, verified) = x509_family(&mut rng, count, &names, &ders, &anchors)?;
-        let accepted = chain_family(&mut rng, count, &ders)?;
+        let (accepted_unchanged, accepted_mutated) = chain_family(&mut rng, count, &ders)?;
         let loaded = anchor_family(&mut rng, count, &ders)?;
         let dns = host_family(&mut rng, count)?;
         Ok(format!(
-            "x509 {} inputs ({} parsed, {} with a valid signature, tbs unchanged in all), chains {} ({} accepted), anchor files {} ({} loaded), hosts {} ({} DNS names) + {} IPv4/IPv6 round trips",
-            count, parsed, verified, count, accepted, count, loaded, count, dns, 2 * count
+            "x509 {} inputs ({} parsed, {} with a valid signature, tbs unchanged in all), chains {} ({} unchanged cases accepted, {} mutated chains accepted, each explained by the oracle), anchor files {} ({} loaded), hosts {} ({} DNS names) + {} IPv4/IPv6 round trips",
+            count, parsed, verified, count, accepted_unchanged, accepted_mutated, count, loaded, count, dns, 2 * count
         ))
     })();
     match result {
