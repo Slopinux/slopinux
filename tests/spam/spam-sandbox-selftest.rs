@@ -1,6 +1,7 @@
 //! QEMU-only PID 1 suite for SPAM's build sandbox (Stage 8 #11 part 1, D-112): real
-//! build scripts run through `spam::sandbox::run` as the ordinary user 1000 with the
-//! real /bin/slopsh, Slopbox and the sandbox-probe helper, and every isolation
+//! build scripts run through `spam::sandbox::run` for the ordinary user 1000 (inside,
+//! the fixed build ID 7000) with the real /bin/slopsh, Slopbox and the sandbox-probe
+//! helper, the image's /bin named as the base /bin, and every isolation
 //! property is checked as its own named check, from inside and from outside.
 #![no_std]
 #![no_main]

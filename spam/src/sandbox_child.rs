@@ -457,7 +457,8 @@ pub(crate) fn main(p: &Prepared, report_fd: i32, life: i32) -> ! {
     let fd = above_stdio(fd, fd);
     let output = above_stdio(fd, p.output);
 
-    // Identity inside the user namespace (only the caller's own IDs exist there).
+    // Identity inside the user namespace: only the build ID exists there, standing for
+    // the caller's own IDs.
     write_proc(fd, Step::Setgroups, c"/proc/self/setgroups", b"deny");
     write_proc(fd, Step::UidMap, c"/proc/self/uid_map", p.uid_map.as_bytes());
     write_proc(fd, Step::GidMap, c"/proc/self/gid_map", p.gid_map.as_bytes());

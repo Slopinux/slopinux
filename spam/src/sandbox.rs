@@ -1,10 +1,12 @@
 //! The isolated build sandbox (Stage 8 #11 part 1, D-112; docs/SPAM.md "Build
-//! sandbox"). `run` executes one untrusted build script as the calling ordinary user
-//! in new user, mount, PID, network, UTS and IPC namespaces, inside a fresh root that
+//! sandbox"). `run` executes one untrusted build script for the calling ordinary user,
+//! as the fixed build ID (`BUILD_UID`/`BUILD_GID`) in new user, mount, PID, network,
+//! UTS and IPC namespaces, inside a fresh root that
 //! holds only the declared binds plus a minimal /proc and /dev, with no capabilities,
 //! no_new_privs and no network, and returns when every process of the sandbox is gone.
 //!
-//! Every setup step is checked; a failure aborts before the script runs and names the
+//! Every setup step is checked, and the base system's /bin is held to the owner's
+//! rule (`check_base_bin`); a failure aborts before the script runs and names the
 //! step. There is no fallback to weaker isolation (owner decision 2). Once the script
 //! runs, a write error on the output ends the sandbox at once (`Error::Output`).
 
@@ -41,8 +43,7 @@ pub enum Error {
     Setup { step: Step, errno: i32 },
     /// Part of the script's output could not be written to the output descriptor
     /// (errno: EFBIG, ENOSPC, EPIPE, ...). The sandbox was ended at once, the script
-    /// with it; the output is incomplete. (Open owner question, D-112: fail the build,
-    /// as now, or report the loss with the result, or discard silently.)
+    /// with it; the output is incomplete (owner's answer, D-112: the build fails).
     Output(i32),
     /// The sandbox ended without reporting how the script ended: a raw wait status
     /// (killed from outside, or failed in a way it could not report), or a negative
