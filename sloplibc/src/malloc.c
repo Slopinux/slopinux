@@ -43,10 +43,13 @@
 #define PAGE_SIZE       4096UL
 #define USER_ADDR_MAX   0x00007fffffffffffUL /* x86_64 user address space */
 
-/* Size classes: 16..240 bytes one per 16 bytes, then four per power of two. */
+/*
+ * Size classes: 16..240 bytes one per 16 bytes, then four per power of two. A payload
+ * is below 2^47 (USER_ADDR_MAX), so the largest class is 15 + (46 - 8) * 4 + 3 = 170.
+ */
 #define SMALL_CLASSES   15UL
-#define NUM_CLASSES     240UL
-#define MAP_WORDS       (NUM_CLASSES / 64UL + 1UL)
+#define NUM_CLASSES     171UL
+#define MAP_WORDS       ((NUM_CLASSES + 63UL) / 64UL)
 
 #ifdef SLOP_MALLOC_DEBUG
 #define CANARY_SIZE     16UL
@@ -185,14 +188,21 @@ static int header_sane(const block *b)
            b->prev_size <= a - heap_base - BLOCK_HEADER;
 }
 
-/* The block physically after b, or NULL if b is the last; checked against b. */
+/*
+ * The block physically after b, or NULL if b is the last. This is where b's size is
+ * checked against what follows it: the next block must hold b's size as its previous
+ * size, and only last_block may end at heap_end. b's own header must be sane.
+ */
 static block *next_block(block *b)
 {
     unsigned long a = block_addr(b) + BLOCK_HEADER + b->size;
     block *n;
 
-    if (a == heap_end)
+    if (a == heap_end) {
+        if (b != last_block)
+            heap_fatal("boundary tags do not match");
         return NULL;
+    }
     TEST_VISIT();
     if (!arena_holds(a))
         heap_fatal("block size points outside the heap");
@@ -238,15 +248,21 @@ static unsigned long floor_log2(size_t size)
     return 63UL - (unsigned long)__builtin_clzl(size);
 }
 
-/* The class of a payload size (a multiple of 16, at least 16). */
+/*
+ * The class of a payload size. Every caller passes a checked size (a multiple of 16,
+ * at least 16, below 2^47); the result is still clamped to the table, so no header
+ * value can index outside bins[] or bin_map[].
+ */
 static size_t size_class(size_t size)
 {
     unsigned long k;
+    size_t c;
 
     if (size < 256)
-        return size / ALIGNMENT - 1;
+        return size < ALIGNMENT ? 0 : size / ALIGNMENT - 1;
     k = floor_log2(size);
-    return SMALL_CLASSES + (k - 8) * 4 + ((size >> (k - 2)) & 3);
+    c = SMALL_CLASSES + (k - 8) * 4 + ((size >> (k - 2)) & 3);
+    return c < NUM_CLASSES ? c : NUM_CLASSES - 1;
 }
 
 /* Whether every block of size_class(size) holds `size` bytes: size is a class's minimum. */
@@ -335,7 +351,8 @@ static size_t first_class_from(size_t c)
 
 /*
  * A list entry about to be used: a free, well-formed block of class c whose back link
- * is `prev`, the entry before it (NULL for the first), so a walk cannot loop.
+ * is `prev`, the entry before it (NULL for the first), so a walk cannot loop, and
+ * whose size agrees with the block after it, before that size decides a fit.
  */
 static void check_listed(block *b, size_t c, block *prev)
 {
@@ -344,14 +361,25 @@ static void check_listed(block *b, size_t c, block *prev)
         heap_fatal("free list entry is not a free block of its class");
     if (link_get(b, LINK_PREV) != prev)
         heap_fatal("free list links do not match");
+    (void)next_block(b);
+}
+
+/* Whether a class whose blocks all hold `area` bytes has a free block (no list walk). */
+static int fits_elsewhere(size_t area)
+{
+    size_t own = size_class(area);
+
+    return first_class_from(class_fits_all(area) ? own : own + 1) < NUM_CLASSES;
 }
 
 /*
  * A free block with at least `area` payload bytes, taken off its list, or NULL. When
  * the request's own class may hold blocks too small for it, its first OWN_PROBES
- * entries are tried first, so a fitting block of about the right size is used before a
- * larger one is cut. Then the first block of the first non-empty larger class is taken.
- * The rest of the own class is scanned only when no larger block exists.
+ * entries are tried, so a fitting block of about the right size is used before a
+ * larger one is cut. Then the first block of the first non-empty larger class is
+ * taken; every block there fits. Nothing further is searched: a fitting block deeper
+ * in the own class is passed over and the heap grows instead (D-121), so no call
+ * examines more than OWN_PROBES list entries.
  */
 #define OWN_PROBES 8UL
 
@@ -362,7 +390,7 @@ static block *take_free(size_t area)
     size_t c = first_class_from(all_fit ? own : own + 1);
     unsigned long probes = 0;
     block *prev = NULL;
-    block *b = NULL;
+    block *b;
 
     if (!all_fit) {
         for (b = bins[own]; b != NULL && probes < OWN_PROBES; b = link_get(b, LINK_NEXT)) {
@@ -376,22 +404,12 @@ static block *take_free(size_t area)
             prev = b;
         }
     }
-    if (c < NUM_CLASSES) {
-        b = bins[c];
-        check_listed(b, c, NULL);
-        bin_remove(b);
-        return b;
-    }
-    for (; b != NULL; b = link_get(b, LINK_NEXT)) {
-        TEST_VISIT();
-        check_listed(b, own, prev);
-        if (b->size >= area) {
-            bin_remove(b);
-            return b;
-        }
-        prev = b;
-    }
-    return NULL;
+    if (c >= NUM_CLASSES)
+        return NULL;
+    b = bins[c];
+    check_listed(b, c, NULL);
+    bin_remove(b);
+    return b;
 }
 
 /* ---- debug mode ------------------------------------------------------------------- */
@@ -441,55 +459,72 @@ static int page_round(unsigned long size, unsigned long *out)
 }
 
 /*
- * Grows the heap so that a free block of at least `area` payload bytes exists and
- * returns it, not on any list. The default build extends a free last block instead of
- * starting a new one. Asks for 64 KiB at least, and for just enough when that fails.
+ * Moves the break up by at least `need` bytes: by 64 KiB or more (page-rounded), and by
+ * just `need` rounded up to a page when that fails. Returns the bytes added, or 0 with
+ * errno set; heap_end is left to the caller. Sets the arena up on first use and refuses
+ * to grow when something else has moved the break (the arena must stay contiguous).
  */
-static block *extend_heap(size_t area)
+static unsigned long grow_heap(unsigned long need)
 {
     long current;
-    unsigned long need;
     unsigned long minimum;
     unsigned long chunk;
-    block *b;
-    int extend_last = 0;
 
     current = sys_brk(0);
     if (slop_syscall_failed(current)) {
         errno = (int)-current;
-        return NULL;
+        return 0;
     }
     if (heap_base == 0) {
         if (((unsigned long)current & (ALIGNMENT - 1)) != 0) {
             errno = ENOMEM;
-            return NULL;
+            return 0;
         }
         heap_base = (unsigned long)current;
         heap_end = heap_base;
     } else if ((unsigned long)current != heap_end) {
-        /* Something else moved the break: the arena would no longer be contiguous. */
         errno = ENOMEM;
-        return NULL;
+        return 0;
     }
-
-#ifndef SLOP_MALLOC_DEBUG
-    if (last_block != NULL && last_block->free)
-        extend_last = 1;
-#endif
-    /* area <= USER_ADDR_MAX (size_to_area), so none of these sums overflows. */
-    need = extend_last ? area - last_block->size : area + BLOCK_HEADER;
     if (page_round(need, &minimum) != 0) {
         errno = ENOMEM;
-        return NULL;
+        return 0;
     }
     chunk = minimum < HEAP_CHUNK ? HEAP_CHUNK : minimum;
     if (grow_break(chunk) != 0) {
         chunk = minimum;
         if (chunk == HEAP_CHUNK || grow_break(chunk) != 0) {
             errno = ENOMEM;
-            return NULL;
+            return 0;
         }
     }
+    return chunk;
+}
+
+/*
+ * Grows the heap so that a free block of at least `area` payload bytes exists and
+ * returns it, not on any list. The default build extends a free last block instead of
+ * starting a new one.
+ */
+static block *extend_heap(size_t area)
+{
+    unsigned long chunk;
+    block *b;
+    int extend_last = 0;
+
+    /* The last block's size is about to be used: it must end exactly at heap_end. */
+    if (last_block != NULL &&
+        (!header_sane(last_block) ||
+         block_addr(last_block) + BLOCK_HEADER + last_block->size != heap_end))
+        heap_fatal("last block header overwritten");
+#ifndef SLOP_MALLOC_DEBUG
+    if (last_block != NULL && last_block->free)
+        extend_last = 1;
+#endif
+    /* area <= USER_ADDR_MAX (size_to_area), so neither sum overflows. */
+    chunk = grow_heap(extend_last ? area - last_block->size : area + BLOCK_HEADER);
+    if (chunk == 0)
+        return NULL;
 
     if (extend_last) {
         b = last_block;
@@ -511,6 +546,29 @@ static block *extend_heap(size_t area)
     return b;
 }
 
+/*
+ * Grows b in place to at least `area` payload bytes by moving the break, when b ends
+ * the heap or only the free last block `next` follows it (checked by the caller): no
+ * copy, and no hole left behind. 0 on success; -1 with errno set and nothing changed
+ * when the heap cannot grow.
+ */
+static int grow_at_end(block *b, block *next, size_t area)
+{
+    unsigned long have = b->size + (next != NULL ? BLOCK_HEADER + next->size : 0);
+    unsigned long chunk = grow_heap(area - have);
+
+    if (chunk == 0)
+        return -1;
+    if (next != NULL) {
+        bin_remove(next);
+        next->magic = 0;
+    }
+    b->size = have + chunk;
+    heap_end += chunk;
+    last_block = b;
+    return 0;
+}
+
 /* ---- block operations ------------------------------------------------------------- */
 
 static int size_to_area(size_t size, size_t *user, size_t *area)
@@ -527,9 +585,13 @@ static int size_to_area(size_t size, size_t *user, size_t *area)
 }
 
 #ifndef SLOP_MALLOC_DEBUG
-/* Merges b's free physical successor n into b; n's header is wiped. */
+/*
+ * Merges b's free physical successor n into b; n's header is wiped. n's size is
+ * checked against the block after n before it is added to b's.
+ */
 static void absorb_next(block *b, block *n)
 {
+    (void)next_block(n);
     bin_remove(n);
     b->size += BLOCK_HEADER + n->size;
     n->magic = 0;
@@ -570,17 +632,19 @@ static void split_block(block *b, size_t need)
 }
 
 /*
- * Places a request of `need` bytes (HEAP_CHUNK or more) at the top of the free block b,
- * which keeps the bottom part and goes back on its list, when that part can hold a
- * block. Returns the block to use. Large blocks thus go to the top of a hole and small
- * ones to its bottom, so long-lived small blocks do not end up between large ones and
- * keep them from merging when they are freed (D-121).
+ * Places a request of `need` bytes at the top of the free block b, which keeps the
+ * bottom part and goes back on its list, when that part can hold a block. Returns the
+ * block to use. Used for malloc requests of HEAP_CHUNK or more, so long-lived small
+ * blocks (cut from the bottom) do not end up between large ones and keep them from
+ * merging, and for a block realloc moves into the last block, so that a block growing
+ * step by step ends the heap and grows there in place, instead of having the next
+ * small request placed right behind it (D-121).
  */
 static block *cut_top(block *b, size_t need)
 {
     block *top;
 
-    if (need < HEAP_CHUNK || b->size - need < BLOCK_HEADER + ALIGNMENT)
+    if (b->size - need < BLOCK_HEADER + ALIGNMENT)
         return b;
     b->size -= need + BLOCK_HEADER;
     top = (block *)(block_payload(b) + b->size);
@@ -629,7 +693,13 @@ static block *block_from_user(void *ptr)
     return (block *)a;
 }
 
-void *malloc(size_t size)
+/*
+ * malloc, with a payload of at least `reserve` bytes when that is more than `size`
+ * needs. For realloc (`moving` set), the block is cut from the top only when it comes
+ * from the last block, so it ends the heap and can later grow there in place; from any
+ * other free block it is cut from the bottom.
+ */
+static void *allocate(size_t size, size_t reserve, int moving)
 {
     size_t user;
     size_t area;
@@ -641,6 +711,8 @@ void *malloc(size_t size)
         errno = ENOMEM;
         return NULL;
     }
+    if (reserve > area)
+        area = reserve;
 
 #ifdef SLOP_MALLOC_DEBUG
     debug_check_free_blocks();
@@ -652,10 +724,41 @@ void *malloc(size_t size)
         if (b == NULL)
             return NULL;
     }
-    b = cut_top(b, area);
+    if (moving ? b == last_block : area >= HEAP_CHUNK)
+        b = cut_top(b, area);
     b->free = 0;
     split_block(b, area);
     return take_block(b, size, user);
+}
+
+void *malloc(size_t size)
+{
+    return allocate(size, 0, 0);
+}
+
+/*
+ * The capacity realloc gives a block it has to grow: the request plus an eighth, so a
+ * block grown in small steps moves or grows only once per eighth of its size and is
+ * never pinned by the next small block placed behind it (D-121). At most 2^47 + 2^44.
+ */
+static size_t headroom(size_t area)
+{
+    return (area + (area >> 3) + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
+}
+
+/* The end of a successful realloc that kept the block in place. */
+static void *resized(block *b, void *ptr, size_t size, size_t user)
+{
+#ifdef SLOP_MALLOC_DEBUG
+    b->user_size = user;
+    b->requested = size;
+    debug_canary_init(b);
+#else
+    (void)b;
+    (void)size;
+    (void)user;
+#endif
+    return ptr;
 }
 
 void free(void *ptr)
@@ -739,6 +842,7 @@ void *realloc(void *ptr, size_t size)
     size_t old_user;
     void *replacement;
     size_t copy;
+    size_t room;
 
     if (ptr == NULL)
         return malloc(size);
@@ -764,33 +868,37 @@ void *realloc(void *ptr, size_t size)
     debug_check_free_blocks();
     if (b->free)
         heap_fatal("realloc of freed memory");
-#else
-    if (b->free) {
-        errno = EINVAL; /* undefined behaviour; refuse rather than reuse a free block */
-        return NULL;
-    }
 #endif
     if (!header_sane(b))
         heap_fatal("block header overwritten");
+    next = next_block(b);  /* b's size against the block after it */
+    (void)prev_block(b);   /* b's previous size against the block before it */
+#ifndef SLOP_MALLOC_DEBUG
+    /*
+     * A block whose checked header says it is free: realloc of freed memory, treated as
+     * corruption (D-121, the owner's decision of 2026-12-07). A freed block merged into
+     * the block before it has lost its magic and is "not a block" (EINVAL) above.
+     */
+    if (b->free)
+        heap_fatal("realloc of freed memory");
+#endif
 #ifdef SLOP_MALLOC_DEBUG
     debug_canary_check(b);
     old_user = b->requested;
 #else
     old_user = b->size;
 #endif
-    (void)prev_block(b); /* checks the boundary tags before the block */
 
-    next = next_block(b);
+    room = headroom(area);
     if (b->size >= area) {
-        split_block(b, area);
-#ifdef SLOP_MALLOC_DEBUG
-        b->user_size = user;
-        b->requested = size;
-        debug_canary_init(b);
-#endif
-        return ptr;
+        /* It fits: give back the rest only when it is more than the headroom. */
+        if (b->size > room)
+            split_block(b, area);
+        return resized(b, ptr, size, user);
     }
 
+    if (next != NULL && next->free)
+        (void)next_block(next); /* next's size against the block after it */
     if (next != NULL && next->free && next->size <= (size_t)-1 - BLOCK_HEADER - b->size &&
         b->size + BLOCK_HEADER + next->size >= area) {
 #ifdef SLOP_MALLOC_DEBUG
@@ -801,16 +909,30 @@ void *realloc(void *ptr, size_t size)
         b->size += BLOCK_HEADER + next->size;
         next->magic = 0;
         update_following(b);
-        split_block(b, area);
-#ifdef SLOP_MALLOC_DEBUG
-        b->user_size = user;
-        b->requested = size;
-        debug_canary_init(b);
-#endif
-        return ptr;
+        split_block(b, b->size >= room ? room : b->size);
+        return resized(b, ptr, size, user);
     }
 
-    replacement = malloc(size);
+    /*
+     * b ends the heap, or only a free last block too small to help follows it: unless a
+     * free block elsewhere fits (then b moves there and the heap does not grow), grow the
+     * heap under b instead of moving it (the debug build only when nothing follows, so no
+     * poisoned block is merged unchecked). If the heap cannot grow, try a move.
+     */
+#ifdef SLOP_MALLOC_DEBUG
+    if (next == NULL && !fits_elsewhere(area) &&
+        (grow_at_end(b, NULL, room) == 0 || grow_at_end(b, NULL, area) == 0)) {
+#else
+    if ((next == NULL || (next->free && next == last_block)) && !fits_elsewhere(area) &&
+        (grow_at_end(b, next, room) == 0 || grow_at_end(b, next, area) == 0)) {
+#endif
+        split_block(b, b->size >= room ? room : b->size);
+        return resized(b, ptr, size, user);
+    }
+
+    replacement = allocate(size, room, 1);
+    if (replacement == NULL)
+        replacement = allocate(size, 0, 1);
     if (replacement == NULL)
         return NULL;
     copy = old_user < size ? old_user : size;
