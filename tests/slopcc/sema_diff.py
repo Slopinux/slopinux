@@ -528,23 +528,51 @@ class Functions:
         b = rng.choice([f for f in forms if not (a.endswith("def") and f.endswith("def"))])
         shared = self.params()
         parts = []
+        variadic = []
         for form in (a, b):
             params = shared if rng.random() < 0.6 else self.params()
-            parts.append(self.decl(name, form, params, rng.random() < 0.2))
+            v = rng.random() < 0.2
+            variadic.append(v and bool(params) and form in ("proto", "protodef"))
+            parts.append(self.decl(name, form, params, v))
         r = rng.random()
+        pointer = None
         if r < 0.5:
             args = ", ".join(rng.choice(FN_ARGS) for _ in range(rng.randrange(4)))
             parts.append("void fc%d(void) { (void)%s(%s); }" % (i, name, args))
         elif r < 0.8:
             params = self.params()
             form = rng.choice(["(%s)" % (", ".join(params) or "void"), "()"])
+            pointer = "proto" if form != "()" else "empty"
             parts.append("int (*fp%d)%s = %s;" % (i, form, name))
-        return " ".join(parts)
+        return " ".join(parts), dict(forms=(a, b), variadic=variadic, pointer=pointer)
+
+
+# Where slopcc differs from GCC by the owner's answers of 2026-12-07 (D-113): a case of
+# a line slopcc and GCC judge differently -> the named class, or None (a failure).
+FN_OWNER_CLASSES = {
+    "proto-vs-definition": "a prototype pointer to a function defined without one, "
+                           "checked by the definition's parameters (6.7.6.3p15; GCC: `()`)",
+    "variadic-after-definition": "a `...` prototype after an old-style definition, "
+                                 "accepted (6.7.6.3p15; GCC refuses it after)",
+}
+
+
+def fn_owner_class(meta, slopcc_rejects, errors):
+    a, b = meta["forms"]
+    defined = a in ("olddef", "emptydef") or b in ("olddef", "emptydef")
+    if slopcc_rejects and defined and meta["pointer"] == "proto" and errors and \
+            all("error: incompatible pointer types initializing" in e for e in errors):
+        return "proto-vs-definition"
+    if not slopcc_rejects and a == "olddef" and b == "proto" and meta["variadic"][1]:
+        return "variadic-after-definition"
+    return None
 
 
 def functions(rng, failures, stats):
     gen = Functions(rng)
-    cases = [gen.case(i) for i in range(FUNCTIONS)]
+    made = [gen.case(i) for i in range(FUNCTIONS)]
+    cases = [c for c, _ in made]
+    metas = [m for _, m in made]
     first = FN_PRELUDE.count("\n") + 1
     path = os.path.join(OUT, "functions.c")
     with open(path, "w", encoding="utf-8") as f:
@@ -566,8 +594,14 @@ def functions(rng, failures, stats):
             line = n + start
             s_bad.add(line)
             s_err[line] = "\n".join(l for l in err.splitlines() if ":%d: " % n in l)
+    owner = {k: 0 for k in FN_OWNER_CLASSES}
     for n in sorted(s_bad ^ g_bad):
         mine = n in s_bad
+        cls = fn_owner_class(metas[n - first], mine, s_err.get(n, "").splitlines()) \
+            if n >= first else None
+        if cls is not None:
+            owner[cls] += 1
+            continue
         failures.append("functions: line %d is rejected by %s only: %s\n%s" %
                         (n, "slopcc" if mine else CC,
                          cases[n - first] if n >= first else "(prelude)",
@@ -575,6 +609,7 @@ def functions(rng, failures, stats):
                              l for l in gerr.splitlines() if ".c:%d:" % n in l)[:1500]))
     stats["fn_rejected"] = len(s_bad & g_bad)
     stats["fn_accepted"] = FUNCTIONS - len(s_bad | g_bad)
+    stats["fn_owner"] = owner
 
 
 def main():
@@ -606,11 +641,13 @@ def main():
           "%d rejected by both, %d types not expressible, %d bit-field values not compared "
           "(GCC's own bit-field types); %d structs and unions: %d layout items equal, %d "
           "not compared (no file-scope name reaches them); %d function-form cases: %d "
-          "accepted and %d rejected by both)" %
+          "accepted and %d rejected by both, %s)" %
           (EXPRESSIONS, CONSTANTS, stats["types"], stats["values"], CC, stats["undefined"], CC,
            stats["rejected"], stats["inexpressible"],
            stats["bitfield"], STRUCTS, stats["layout_checks"], stats["layout_skipped"],
-           FUNCTIONS, stats["fn_accepted"], stats["fn_rejected"]))
+           FUNCTIONS, stats["fn_accepted"], stats["fn_rejected"],
+           ", ".join("%d differ by the owner's decision: %s" % (v, FN_OWNER_CLASSES[k])
+                     for k, v in sorted(stats["fn_owner"].items()))))
     return 0
 
 
