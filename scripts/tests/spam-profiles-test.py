@@ -651,6 +651,11 @@ def test(c):
     assert error(at("list", status=1, profile="work"))["code"] == "not-found"
     retired = [p.name for p in (root / "profiles").iterdir() if p.name.startswith(".removed-work-")]
     assert len(retired) == 1 and (root / "profiles" / retired[0] / "current").is_symlink()
+    # The retired generation keeps its alias trees (D-090 amendment) intact: the
+    # exact alias is a real directory whose file links point into the shared store.
+    tree = root / "profiles" / retired[0] / "current/aliases/xyz@1.2.3"
+    assert tree.is_dir() and not tree.is_symlink()
+    assert os.readlink(tree / "bin/xyz") == f"{root}/store/{digest(x123)}/root/bin/xyz"
     # Dirty profile state refuses removal like every other mutation.
     unmanaged = root / "profiles/other/current/tree/unmanaged"
     unmanaged.write_text("keep")
