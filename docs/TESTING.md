@@ -540,7 +540,8 @@ never end up in a runtime image, and the ELF audit enforces that.
     without close_notify: the client reports `Truncated` with a `delivered=` count at
     least the 2,000 lines' bytes); an optional
     CertificateRequest (empty Certificate, handshake completes) and a required one
-    (the server's certificate_required); ALPN not agreed (no_application_protocol);
+    (the server's certificate_required); a server without ALPN (`-tls1_3` without
+    `-alpn`: accepted, `alpn=not-confirmed`, echoes and KeyUpdates both ways, D-117 T-3);
     wrong host name, untrusted CA, expired certificate (s_server reports the client's
     alert 42, 48, 45 too); a TLS 1.2-only server (it refuses the TLS 1.3-only
     ClientHello with protocol_version). It needs the `openssl` command (check-env) and
@@ -603,6 +604,15 @@ never end up in a runtime image, and the ELF audit enforces that.
     3,220, 17,795 harmful, 33,565 re-fragmented; post-handshake
     2,476/2,567/2,535/2,451/2,520/2,484/2,424/7,543). Note: the driver seeds with
     `seed | 1`, so seeds 2 and 3 run the same stream (the round therefore used 4).
+  - T-3 round (2026-12-07, owners' answer): a missing ALPN reply is accepted ("no ALPN
+    reply" with and without a server_name acknowledgement and after a
+    HelloRetryRequest with CertificateRequest: `Alpn::NotConfirmed`, data both ways);
+    wrong, repeated and malformed replies are refused (ten named cases); the fuzz has
+    16 setups (four with a server without ALPN, whose reference result must report
+    `Alpn::NotConfirmed`, the others `Confirmed`). Mutant "any ALPN reply accepted"
+    (the reply recorded without any check): `sloptls-trace` fails 34 checks, among
+    them all ten refusal cases ("ALPN protocol not offered" first) and "handshake ...:
+    negotiated, http/1.1 confirmed"; the fuzz fails its reference handshake.
 - No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
   executes the same static binary a VM would (D-115, and for part 4's library D-117;
   the loopback suite uses only local processes). The TLS client gets system tests
