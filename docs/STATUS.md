@@ -170,6 +170,112 @@ PASS (1,046 commands); its CLI is byte-identical to the clean reproducibility bu
 `build/item6-provider-mutant.log`. Current limits: one active
 version per name/default user profile; no repository discovery or network fetch;
 build arrays are validated but build-environment resolution remains #11. Next #7.
+**Stage 8 #7 (D-090, 2026-12-06):** implemented on branch `stage8-7-versions`,
+[PR #106](https://github.com/Slopinux/slopinux/pull/106), based on #102 (`c9b29bc`); CI is pending. The owner answered the version questions on 2026-12-06
+(D-090). Several versions of one package are installed side by side; only each
+name's default is merged into `current/tree/`, and a per-generation
+`current/aliases/` directory of symlinks reaches every version (`xyz`, `xyz@1`,
+`xyz@1.2`, `xyz@1.2.3`), published with the same single pointer rename and audited
+like the tree. New commands `versions`, `current`, `use`, `pin`, `unpin`,
+`list NAME`, `install NAME[@SERIES]` (installed and `--with` archives only);
+every NAME argument accepts `NAME@SPEC`. Install adds instead of replacing;
+dependencies may use any matching version, and installing a dependency never
+moves an existing default, but `autoremove` can remove a default whose reason is
+`dependency` (an unreachable dependency, or a newer installed version serves the
+requirement) and then promotes the newest remaining version, as its plan says
+(owner answer A in D-090: kept); database
+format 3 is the only format read (formats 1/2 give an explicit error, superseding
+D-089's v1 readability); deps/rdeps/graph print `name@version`.
+**Local evidence only (this Mac, test VM under TCG; full `make check`/`make
+run-tests` are left to CI on the PR):** `make -j6 all` and Clippy for the `spam`
+library, `spam`, `spam-unit`, `spam-fuzz` and `spam-core-selftest` PASS;
+`spam-unit` PASS 3,040 checks; `spam-fuzz` PASS, 12,000 inputs in each of twelve
+families (new: `NAME@SPEC`, alias selection against a brute-force oracle,
+multi-version resolver against a subset-enumeration oracle); `spam-core` PASS,
+2,485 commands, including error and self-SIGKILL at all 15 checkpoints of
+installing a second version and all 10 of `use`, `pin` and removing one of two
+versions, plus the earlier matrices with the new `aliases-written` checkpoint
+(install 15, dependency install 25, remove/reason/autoremove 10);
+`run-test-spam-core` PASS, 60 checks as uid/gid 1000 (two versions run through
+alias paths, `use` changes `current/tree/bin/hello`, pin, removal of both), no
+panic. Isolated mutants outside the repository: dropping the release preference
+in series selection failed 5 unit checks and the alias fuzz oracle; letting a
+dependency install steal the default failed 2 unit checks and `spam-core`.
+Not run locally: `make check`, `make run-tests`, `make repro-check`, `make
+analyze` (owner's rule for this machine); no new binaries were added, so the
+audit/repro lists are unchanged.
+**PR #106 review fixes (2026-12-06, D-090 "Review fixes"):** a pinned version is
+refused for removal also when it is its name's only version (before, `remove`
+dropped it and its pin); refused mutations of installed records (`remove`, `use`,
+`pin`, `unpin`, marks, protection) no longer create a missing state directory;
+`versions`/`current`/`files`/transaction paths use the normalised state path.
+Fail-before in the test VM: `spam-unit` FAIL 1 of 3,041 (pinned only version),
+`spam-core` FAIL on the `--root DIR//state/` path case, and a direct reproduction
+showed `pin xyz` + `remove xyz` exit 0 and a refused `use xyz@1` creating
+`.lock`, `generations/`, `store/`. **Local results after the fixes** (this Mac,
+test VM under TCG): `make -j4 all` and Clippy for the `spam` library, `spam`,
+`spam-unit` and `spam-core-selftest` PASS; `spam-unit` PASS 3,041 checks;
+`spam-core` PASS 2,548 commands (remove and reason matrices now asserted at
+exactly 10 checkpoints each, install 15); `run-test-spam-core` PASS, 64 checks,
+no panic. `spam-fuzz` was not rerun. D, F, G and H were confirmed as implemented
+on 2026-12-06 (D-090).
+**Owner answers A, B, C, E (2026-12-06, D-090):** A, C and E keep the behaviour;
+B changes `remove`: a series matching more than one installed version
+(`remove xyz@1` with 1.1.0 and 1.2.3) is refused `ambiguous` with the matching
+versions listed and no change, also under `--dry-run`; a series matching one
+version, an exact version, or an exact version equal to the series key (generic
+`1`) still removes it. No open questions remain for #7. Fail-before in the test
+VM (new tests, old code): `spam-unit` FAIL 1 of 3,045 (series remove not
+ambiguous), `spam-core` FAIL (`remove xyz@1` exit 0, removed 1.2.3). **Local
+results after the change** (this Mac, test VM under TCG): `make -j4 all` and
+Clippy for the `spam` library, `spam` and `spam-unit` PASS; `spam-unit` PASS
+3,045 checks; `spam-core` PASS 2,569 commands. Not rerun: `spam-fuzz` (no fuzz
+family covers the remove rule; `select` is unchanged), `run-test-spam-core`,
+`make check`, `make run-tests`. Next #8.
+**Base merged (2026-12-06):** `codex/spam-dependencies` at `46a9eb7`, which
+contains `main` `e903b51`, was merged into this branch. Only documentation
+conflicted; the #80 `BadSemver(SemverFault)` and #82 changes in `version.rs` and
+`spam-unit.rs` merged cleanly beside item #7's code. The SPAM decisions renumbered
+there (`.slpkg` container D-086 → D-096, store/generations D-087 → D-097) are
+renumbered in item #7's text as well. All #7 results above predate the merge; the
+merged head runs three CI jobs (`make check`, `make check (root)`, `make
+run-tests` with 22 suites), and CI on that head is the verification.
+**PR #106 review: alias trees (2026-12-06, D-090 owner-approved amendment):** the
+review found that an exact alias (one symlink to its store root) broke valid
+relative links into dependencies (`launch`'s `bin/launch -> ../lib/engine` ran in
+`current/tree/` but failed with ENOENT through `current/aliases/launch/` and
+`launch@1.0.0/`, while `check` passed). The owner decided that each alias is its
+own small tree of links: the version's files plus its dependency closure, no
+package file copied. Implemented in `aliases.rs` (closure from the dependency
+graph, `layout` validated with the active tree's `database::merge` plus links
+resolving inside each tree, bounds 4,096 entries per tree and 65,536 per
+generation), built in the new generation before the single `current` rename
+(checkpoint `alias-tree-written` per exact alias) and audited by `check`, `verify`
+and every pre-mutation audit. Three points await the owner (D-090): refusing a
+path conflict inside one closure, refusing a link that does not resolve inside
+its alias tree, and the disk use of retained generations. **Local evidence only
+(this Mac, test VM under TCG; full `make check`/`make run-tests` are CI's):**
+fail-before on `4cf2e8e`: the new `spam-alias-test.py` stops with
+`FileNotFoundError: [Errno 2]` on `current/aliases/launch/bin/launch`, and the
+QEMU selftest fails 7 of its 75 checks. After the change: `make -j6 all` and
+Clippy for the `spam` library, `spam`, `spam-unit`, `spam-fuzz`, `spam-fault` and
+`spam-core-selftest` PASS; `spam-unit` PASS 3,113 checks (68.9 s under TCG, base
+52.7 s; the runner's 60 s timeout is a native-host budget); `spam-fuzz` PASS,
+12,000 inputs in each of thirteen families (new: alias trees against a
+brute-force oracle; 117 s run directly, base 119.6 s, both near the runner's
+120 s); `spam-core` PASS 4,056 commands as uid 1000 and 4,055 as root, with an
+error and a self-SIGKILL at every checkpoint of the matrices (install 17, remove
+10, reason 11, dependency install 28, autoremove 11, second version 17, `use`
+12, `pin` 12, remove one of two 11; alias suite: install with a dependency 22,
+second version 18, `use` 13, remove one of two 12); `run-test-spam-core` PASS,
+75 checks as uid/gid 1000, no panic. Isolated mutants outside the repository:
+leaving the closure out (the original bug) failed `spam-unit` (panic in the
+reviewer-shape case), `spam-fuzz` and `spam-core`; skipping alias-tree link
+validation failed 6 of 3,113 unit checks, `spam-fuzz` and `spam-core`.
+Install cost measured against the `4cf2e8e` binary (D-090 amendment, TCG):
+realistic 40-package set with 3,756 alias entries, last install 64.1 s vs 58.1 s;
+heavy set with 16,126 entries, last install 115.8 s vs 75.7 s. Not run locally: `make check`, `make run-tests`, `make
+repro-check`, `make analyze`.
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
@@ -714,7 +820,7 @@ States: PLANNED → IMPLEMENTED → COMPILED → UNIT-TESTED → INTEGRATION-TES
 | Slopsh | SYSTEM-TESTED (implemented subset) | shared script/prompt parser, quoting and parameters, local/exported variables, command lists, PATH lookup, foreground execution, kernel shebang, language version marker, concurrent text pipes, ordered file and fd redirections, `&&`/`\|\|`, `$(...)` command substitution, pathname expansion (`*` `?` `[...]`, classes), commands spanning lines with a `> ` continuation prompt (Stage 5 #4, D-027), `if`/`while`/`until`/`for`/`case`, `!`, subshells, `{ ...; }`, functions with `return` and `local`, `break`/`continue`, `cd`, here-documents (Stage 5 #5, D-028), `true`, `false`, `test` and `[` (Stage 5 #12, D-029), background lists and `$!`, `wait`, `trap` (EXIT and signals), job control with `jobs`, `fg`, `bg`, Ctrl-C and Ctrl-Z (Stage 5 #6, D-030), `"$@"`/`$*` (Stage 5 #7, D-031); prefix assignments (`x=1 cmd`), `readonly`, `exec` and `command` with `-p`/`-v`/`-V` (Stage 5 #13 PR 1, D-034), `set --` and the variable listing, `shift`, `eval`, `.` and `times` (PR 2, D-035), the `set` options `-abCefhmnuvx`, `-o` names with `ignoreeof`, `nolog`, `pipefail`, `set -o`/`+o` listings, `$-`, `>|` and the same options at invocation (PR 3, D-036), the `${...}` operators `:-` `-` `:=` `=` `:?` `?` `:+` `+` `%` `%%` `#` `##` and `${#x}`, tilde expansion with `~NAME` from `/etc/passwd` (PR 4, D-037), arithmetic `$((...))` on signed 64-bit integers with overflow errors (PR 5, D-038), `read` (`-r`, `-d`), `umask` (octal, symbolic, `-S`), `getopts` and `OPTIND` (PR 6, D-039), and `logout [STATUS]` as an extension synonym for `exit` (Stage 6 #5b, D-048); the interactive prompt from `~/.slopsh.conf` (D-101): left and right templates, `{user}` `{cwd}` `{mark}` `{status}` `{duration}`, status/duration hiding and colours; POSIX table and deviations in SLOPSH.md | rest of Phase 2 and Phase 5 (Stage 5), Phases 3, 4 and 6 (Stage 11); see [SLOPSH.md](SLOPSH.md) and [ROADMAP.md](ROADMAP.md#stage-5--slopsh) | ok 2026-12-07 (ELF audit, reproducibility) | 171 host tests (with the regression tests for the findings of three rounds of 2026-12-04 reviews of #31–#36; third round: `command exec` keeping prefix assignments temporary, a backslash-newline inside a tilde-prefix, Ctrl-C in `read` after a backslash on a byte-at-a-time terminal; second round: comment-only `.` files, a loop condition's status when it unwinds (also `while return 3`), `set -x` lines written with one write (a stress test of 200 traced pipeline stages), tilde expansion across a backslash-newline, `$(($x))` with the lowest 64-bit value, `read` escapes of newline and NUL; first round: `exec` redirections all or nothing, `$?` at the start of a `.` file, `set -e` on a compound command's own redirection, a 100-level budget for nested `${...}`/`$((...))` that ended a stack overflow, tilde only after the first `=`, the lowest 64-bit value in arithmetic variables, `read`'s terminator, `getopts` resets) including `read` (splitting, escapes, continuation, end of file, byte-by-byte input, Ctrl-C at the prompt), `umask` (octal, symbolic, `-S`, a new file's mode), `getopts` (grouped options, arguments, silent mode, `OPTIND` reset) with their errors, the prompt-configuration PTY cases (the shipped root example, left/right status and duration, hiding zero, the 1 s threshold, `NO_COLOR`, invalid settings, a narrow terminal, a long UTF-8 directory and quoted `#`), and the criterion-10 script `posix.sl`, which the QEMU self-test also runs through its `#!` line in all five slopinit images; arithmetic (every operator and base, variables, assignment operators, short-circuiting, nested expansions, 26 error cases including overflow, division by zero, shifts and nesting, `set -u`, in loops, here-documents, `case` and operator words; also run once on a UBSan-trap build of Slopsh with no trap); also every `${...}` operator with and without `:` (only the needed word expanded, words with blanks, quotes, newlines and `}`), assignments and errors through them (readonly, positional, interactive recovery), lengths and pattern removal (bytes, quoted and expanded pattern parts), `set -u` with operators, operator syntax errors, operators in here-documents and `case`, tilde expansion (assignments, quoting, `HOME` unset, `~NAME`); also every `set` option (the `-e` exemptions, `-u` errors in each kind of word, `-x` trace format and `PS4`, `-C` with `>|` and devices, `-a`, `pipefail`, `-v` and `-n` scripts), the option listings read back, `$-`, invocation options and their errors, a shebang option, and on a pseudo-terminal `set +m`/`-m`, `set -b`, `ignoreeof`, `-n`, `-u` and `-e`; also `set` operands and the listing read back, `shift`, `eval` (joining, `break` and `exit` through it, syntax errors ending a script), `.` (PATH search, `return`, nesting, syntax errors with file positions, unreadable and missing files), `times` format, `eval`/`.` nesting under a 1 MiB stack and interactive recovery from their syntax errors, prefix assignments for programs, functions, regular and special builtins and with no command name, readonly variables (listing read back, every refusal, assignment errors ending a script, interactive recovery), `exec` with and without a command (126/127, kept descriptors, failed exec restoring descriptors and the signal mask on a pseudo-terminal), `command` and its `-v`/`-V`/`-p` errors, and malformed pipe/redirection input, injected close/restore failures, and success and error paths for globbing, substitution, `&&`/`\|\|`, multiline input, every compound command, functions, `local`, `cd`, here-documents and every `test`/`[` operator and usage error, background lists, `wait`, `jobs`, traps (EXIT, ignore, reset, listing, errors, `trap '' CHLD`, a CHLD action with a command, a job ending during a CHLD action), the 1,024-job limit and, on a pseudo-terminal, Ctrl-C, Ctrl-Z, `fg`, `bg`, job specs and terminal modes, plus nesting limits and deep recursion through nested bodies under a 1 MiB stack; all five slopinit QEMU suites run Slopsh and Slopbox together, including a two-line glob/substitution/`&&` command and a multi-line function with `local`, `cd`, `for`, `case`, a subshell and a here-document, and `test` device, directory and root permission checks; `run-test-slopsh` types into an interactive prompt on the QEMU console, including a two-line command, Ctrl-C at the prompt and on `cat`, an INT trap, `cat &`, `jobs`, `fg` and Ctrl-Z | 256 words and redirections per simple command; user fds 0–9; no backquotes (full list in SLOPSH.md, "Deviations from POSIX"); `set -o vi` waits for the line editor, `-h` and `nolog` have no effect, `PS4` is not expanded, and `set -u` errors in a program's own redirections fail only that command (D-036); `export` of an unset readonly name is an error (D-034); `.` takes one operand (D-035); physical `cd` only; no `kill` builtin or job listing in subshells (D-030); no field splitting (by design, D-027) or structured pipes; `test` takes at most four arguments (no `-a`/`-o`) and checks `-r`/`-w`/`-x` with the real IDs (D-029) | Stage 7 (bugs and known issues, D-032) |
 | Slopsh editor (Stage 5 #8/#9, prompt D-101) | SYSTEM-TESTED | inline and multiline editing, searchable session history and private bounded snapshots, `PATH` and file completion, `TERM=dumb` fallback (D-040); lexical highlighting, explicit history-suggestion acceptance and `$HOME/.slopsh.conf` (D-042); UTF-8 letters shown and edited whole, NUL keystrokes ignored, only the visible suggestion accepted, unusable config reported (D-044); the same config now sets the left/right prompt, status and duration rules and colours (D-101), with SGR sequences and UTF-8 names measured in cells | — | ok 2026-12-07 (`make slopsh-test` 171 tests and its UBSan build; ELF audit; `build/bin/slopsh` byte-identical across two clean builds) | PTY editor cases in both host suites; new cases cover the shipped root example, left/right status and duration, `nonzero`/`always`/`never`, the 1 s threshold, `NO_COLOR`, invalid and untrusted config, a narrow terminal, a long UTF-8 directory and a quoted `#`; serial history recall, multiline and job-control checks in QEMU (`run-test-slopsh` PASS 49 checks) | only narrow Latin/Greek/Cyrillic/currency UTF-8 is shown as text (others `\xNN`); prompt values are limited to the real width and 200/120 cells and 2,048/1,024 bytes; the right prompt is hidden on a narrow terminal; no `PS1`/`PS2` or startup scripts (D-101); literal-word completion and lexical colouring; see [editing reference](SLOPSH.md#interactive-editing-and-history) | Stage 5 #11 |
 | Slopsh UBSan and lexer/parser suite (Stage 5 #10) | UNIT-TESTED | `slopsh-ubsan`, `slopsh-test-ubsan`, `slopsh-fuzz` (D-041) | — | ok 2026-12-04 (ELF audits) | 149 host tests including instrumented fault injection; 12,288 generated syntax-only inputs (12,122 distinct, seed `0x5a10`) in 5.08 s, plus line/word limits and NUL checks; scratch checks confirmed the runner rejects SIGILL, SIGSEGV and expiry of the per-input timeout | — | keep both test targets in `make check` |
-| SPAM (`spam`) | SYSTEM-TESTED (local/default-user subset) | library/CLI (D-064, D-067, D-096, D-097, D-089), signed packages, gzip, local dependency transactions, atomic generations, reasons/protection, deps/rdeps/graph, autoremove, ownership and verification | work items #7–#14 | ok 2026-12-06 (audits, Clippy, clean-build reproducibility) | unit 2,952 before `main` was merged in, plus the 35 that `main` added for #80/#82 (2,987 expected; to be confirmed by CI on the merged head); nine fuzz families × 12,000; codec 1,113; extraction 1,071; core 1,046 commands plus failure/kill matrices and real write error; ordinary-user core QEMU 39 checks PASS; all 20 QEMU suites PASS before the merge of `main` (22 suites since, verified by CI) | bounded in-memory parsing/search; one active version/default user profile; no system/named profiles or repositories; old objects/generations retained | #7 version selection/aliases/pinning |
+| SPAM (`spam`) | SYSTEM-TESTED (local/default-user subset; #7 by targeted local suites, full CI pending) | library/CLI (D-064, D-067, D-096, D-097, D-089, D-090), signed packages, gzip, local dependency transactions, atomic generations, reasons/protection, deps/rdeps/graph, autoremove, ownership and verification, several versions per name with alias trees (D-090 amendment), use/current/versions, pin/unpin | work items #8–#14 | ok 2026-12-06 (#6: audits, Clippy, clean-build reproducibility; #7: build and Clippy of the SPAM crates locally) | #7 with the alias tree amendment, local on the merged head: unit 3,113; thirteen fuzz families × 12,000; core 4,056 commands (4,055 as root) plus failure/kill matrices; ordinary-user core QEMU 75 checks PASS (CI to confirm). #6: codec 1,113; extraction 1,071; all 20 QEMU suites PASS before the merge of `main` (22 suites since, verified by CI) | bounded in-memory parsing/search; default user profile only; no system/named profiles or repositories; old objects/generations retained (each with its alias trees); three alias tree points await the owner (D-090) | #8 user/system scopes and profiles |
 | slopcrypto | UNIT-TESTED | SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, `getrandom`, constant-time comparison (Stage 6 #5a), public streaming SHA-256 (D-096); SHA-512 and Ed25519 key derivation, signing and strict verification (Stage 8 #2, D-066: cofactorless, rejects S >= L, non-canonical encodings and small-order keys and R); `slopcrypto-test` and its UBSan-trap build pass the ELF audit | TLS primitives (Stage 8 #13) | ok 2026-12-05 (ELF audits) | `slopcrypto-test` vectors: FIPS 180-4 SHA-256 (empty, abc, two-block, one-million-a), RFC 4231 HMAC cases 1-4/6 with the official case 4 message, RFC 7914 §11 PBKDF2-HMAC-SHA256 (c=1 and c=80000, dkLen=64), hashlib-computed PBKDF2 c=1/2/4096 and empty-salt, 40-byte and embedded-NUL outputs, error paths, getrandom and constant-time compare; FIPS 180-4 SHA-512 examples and padding boundaries; RFC 8032 §7.1 Ed25519 vectors (TEST 1, 2, 3, 1024, SHA(abc)), 64 OpenSSL cross-check vectors and the rejection cases of D-066; streaming SHA-512 in 1-, 63-, 127-, 129- and 1000-byte chunks; the curve constants against their definitions; signing into an overlapping buffer; the abort on an over-long reduction input; a disassembly check that the field select is branch-free and the scalar multiplication branches only on its loop; normal and UBSan-trap builds (0.16 s / 0.28 s); `make analyze` clean; report in `build/reports/slopcrypto-*.txt` | not independently reviewed; PBKDF2 reuses the HMAC key state (D-060: 600,000 iterations 0.23 s on the host) and `slop_wipe` clears key material; Ed25519 timing independence is by construction (no secret-dependent branch or index) and branch-checked in the disassembly, not measured | Stage 8: SPAM signature use (#4, #9) |
 | slopnet | SYSTEM-TESTED | `slopnet link`/`addr`/`route` over rtnetlink (IPv4 and IPv6), `up` (boot configuration from `/etc/slop/slopnet/IFACE.conf`, D-072), `ping` (ICMP/ICMPv6, ping or raw socket), `connect` (TCP over every address, sloplibc `slop_tcp_connect`), `lookup` (sloplibc `slop_resolve`: `/etc/hosts`, then DNS A/AAAA over UDP with retries and TCP fallback, D-073, D-074), `check`, `dhcp` (DHCPv4 client: select, request, renew, rebind, expiry, NAK; D-073); bounds-checked cursor parsers for netlink and DHCP (the cursor and the DNS parser are in sloplibc, D-069, D-074); interface files parsed by the shared configuration parser (D-049); `network` and `dhcp` units in the test images; reference in [SLOPNET.md](SLOPNET.md) | IPv6 autoconfiguration of our own, DHCPv6, search domains, EDNS, DNSSEC, DHCP INIT-REBOOT/DECLINE/relays, firewall, network-listening services (out of Stage 9 scope) | ok 2026-12-05 (ELF audit, reproducibility) | 2026-12-05 after merging `main` (Stage 8 #1), emulated setup of D-070: `slopnet-test` 136 host checks (every subcommand's success, usage-error and failure paths, the `lookup` command line against a scripted DNS server, the shared parser's limits); `slopnet-unit` 85 hand-made netlink/DHCP cases including the DHCP client on a simulated clock, with UBSan traps; `slopnet-fuzz` 12,000 inputs per parser (24,000 checks; 6,562 netlink and 3,862 DHCP inputs rejected, no trap or timeout); the resolver's own suites `resolv-unit` (115 checks), `resolv-fuzz` (12,000 DNS replies, 4,367 malformed) and `resolv-host-test` (72 checks, as an ordinary user); QEMU `run-test-slopnet` 59 guest checks and `run-test-slopnet-dhcp` 28, each including 9 run as `sloptest` (uid 1000): DNS and `/etc/hosts` lookups, two TCP connections, and a refused `addr add`; the host side saw 6 and 4 TCP connections and 13 DNS queries over UDP and TCP; both PASS; 2026-12-05 after the fixes for #84–#88 (D-084): `slopnet-test` 150 checks (with the `resolv.conf` writer cases and the capability guard), `hostcaps-test` 164, `run-test-slopnet` 84 and `run-test-slopnet-dhcp` 47 guest checks (with the `resolv.conf` owner and umask checks), all PASS; 2026-12-06 after #95/#96 (D-086): `slopnet-unit` 94 checks PASS (9 new: the directory the writer syncs) and `slopnet-test`'s writer cases alone 16 PASS (2 new: a name without a directory; a failed directory sync is reported with the new file in place), the QEMU stub moved to `/run/stub/resolve` (not run locally; CI) | built and tested only in the emulated setup of D-070; the network images need the booting kernel's modules (D-071) | Stage 10 |
 | slopuser | SYSTEM-TESTED | `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set (prompted and hashed before the lock), `check` (every problem as `FILE:LINE: REASON`, D-077) and `repair`; every new file validated with the readers' parser before it is published (D-077); atomic `fsync`+rename writes under `flock` with a 10 s waiter limit and deferred termination signals; multi-file edits committed through an intent record and finished by the next locked edit, stale temporary files removed (D-083); duplicate UID/GID and primary-group protections; passwords and hashes wiped (D-082); test binary with `--root` and fault hooks that the audit of the installed binary rejects (D-083) | a real disk-full run | ok 2026-12-05 (ELF audits) | `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` add and delete that change nothing, `add`/`del` killed at every staging and rename step, a failed directory fsync before and after the commit point, lock wait limit, missing-user `passwd`/lock/unlock, exact production non-root diagnostic and the usage text's exit status 143; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/` | a home directory created by an `add` killed before its commit stays; a committed change interrupted by a kill or a failed fsync stays pending (consistent, `check` exits 1) until the next locked edit (D-083); `ENOSPC` and fsync failures are injected, not a full or failing disk; test build only for `--root` | Stage 7 for the real disk-full case |
@@ -1105,9 +1211,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Known issues
 
-- SPAM core (D-097): one default user profile and one active version per name;
-  runtime dependencies are refused until #6; named/system scopes and ~/.local/bin
-  integration are #8. The owner accepted initially refusing owner-unreadable files
+- SPAM core (D-097, D-090): one default user profile; several versions per name
+  with aliases (#7); named/system scopes and ~/.local/bin integration are #8.
+  Generic (non-SemVer) versions have only exact aliases. Database formats 1/2
+  from development builds are refused, not converted (D-090). The owner accepted initially refusing owner-unreadable files
   and owner-unreadable/unsearchable directories. State/database are bounded and
   inactive data is retained until #12 cleanup policy. Mutations refuse dirty or
   unmanaged data rather than merging it. UTF-8 paths, safe ownership/modes and
@@ -1407,12 +1514,16 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Next tasks (in priority order)
 
-1. Stage 8 — SPAM (D-064): item #6 is implemented and tested (D-089). Next #7: multiple
-   selectable versions, aliases, version selection and pinning. Start with
-   [SPAM-HANDOFF.md](SPAM-HANDOFF.md); SPAM.md/D-089 describe candidate/metadata,
-   graph and v1/v2 compatibility contracts. #98, #100 and #102 are merged
-   into `main`; the handoff’s PR-stack status is historical. #8 adds named/system
-   profiles and ~/.local/bin integration; #10 uses the merged resolver/TCP API
+1. Stage 8 — SPAM (D-064): item #6 is implemented and tested (D-089); #98, #100 and
+   #102 are merged into `main`, so the handoff's PR-stack status is historical.
+   Item #7 is implemented (D-090) on `stage8-7-versions`, PR #106, now based on
+   `main`; record its CI result. Its alias tree amendment (D-090, 2026-12-06) had
+   three points that the owner confirmed as implemented. Next #8: user and system
+   scopes and independent profiles. Start with [SPAM-HANDOFF.md](SPAM-HANDOFF.md);
+   SPAM.md/D-089 describe candidate/metadata and graph contracts, SPAM.md/D-090 the
+   version, alias and database-format-3 contracts (D-090 supersedes D-089's v1/v2
+   readability). #8 adds named/system profiles and ~/.local/bin integration; #10
+   uses the merged resolver/TCP API
    with its own I/O limits. Agree #14's compiler scope before starting.
    #81 remains a non-blocking follow-up (#79, #80 and #82 were fixed on `main`).
 2. Stage 7 (bugs and known issues, D-032), deferred until after Stage 8 (D-064). It

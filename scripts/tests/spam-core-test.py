@@ -108,8 +108,12 @@ try:
     dependency = package("needs", dependency="missing")
     wrongarch = package("wrongarch", architecture="aarch64")
     unreadable = package("unreadable", mode="000")
-    linkfirst = package("linkfirst", path="x", target="a/../outside")
-    linksecond = package("linksecond", path="a", target=".")
+    # Every link must resolve inside its own alias tree (D-090 amendment), so the
+    # first link reaches a/f through its dependency; a later default version of
+    # that dependency turns a into "." and the merged active tree would escape.
+    linkbase = package("linkdir", "1.0.0", path="a/f")
+    linkfirst = package("linkfirst", path="x", target="a/../a/f", dependency="linkdir@<2.0.0")
+    linksecond = package("linkdir", "2.0.0", path="a", target=".")
 
     # A private leaf cannot make a writable ancestor trustworthy (the CI workspace
     # failure in PR #100). Only root-owned sticky ancestors have an exception.
@@ -172,18 +176,23 @@ try:
     for archive in [collision, dependency, wrongarch, unreadable]:
         run("install", archive, "--key", key, status=1)
         assert snapshot(state) == before
-    install(linkfirst)
+    value("install", linkfirst, "--with", linkbase, "--key", key)
     merged_before = snapshot(state)
     run("install", linksecond, "--key", key, status=1)
     assert snapshot(state) == merged_before
     value("remove", "linkfirst")
+    value("remove", "linkdir")
+    # Stage 8 #7: a second version is added beside the first, not replacing it.
     install(upgrade)
     assert value("info", "alpha")["version"] == "2.0.0"
+    assert [p["version"] for p in value("list", "alpha")] == ["1.0.0", "2.0.0"]
     assert value("check")["ok"]
     value("remove", "beta")
     assert names() == {"alpha"} and not (state / "current/tree/bin/beta").exists()
     # Original data and old generations remain available; remove publishes a new tree.
     assert len(list((state / "generations").iterdir())) > 1
+    run("remove", "alpha", status=1)  # ambiguous with two versions installed
+    value("remove", "alpha@2.0.0")
     value("remove", "alpha")
     assert value("list") == [] and value("check")["ok"]
     install(alpha)
@@ -249,7 +258,9 @@ try:
     run("install", beta, "--key", key, status=1)
     assert outside.read_bytes() == b"unchanged"
     restore()
-    for args in [[], ["unknown"], ["install", alpha], ["remove"], ["list", "extra"],
+    # Stage 8 #7: `list NAME` is valid (spec 5.2); two names remain a usage error.
+    run("list", "extra", status=1)
+    for args in [[], ["unknown"], ["install", alpha], ["remove"], ["list", "extra", "more"],
                  ["list", "--bogus"], ["list", "--key", key], ["list", "--dry-run"],
                  ["list", "--profile", "other"], ["check", "--system"]]:
         result = run(*args, status=2)
@@ -280,9 +291,14 @@ try:
         calibration = run(*args, executable=fault)
         steps = [line for line in calibration.stderr.decode().splitlines() if line.startswith("fault-step:")]
         assert steps
+        # Stage 8 #7 alias trees (D-090 amendment): one alias-tree-written per exact
+        # alias of the new generation (before: install 15, remove 10, reason 10).
+        trees = {"install": 2, "remove": 0, "reason": 1}[label]
+        assert len(steps) == {"install": 17, "remove": 10, "reason": 11}[label], (label, steps)
+        assert sum(line.endswith(" alias-tree-written") for line in steps) == trees, (label, steps)
         if label == "install":
-            assert len(steps) == 14 and all(any(name in line for line in steps) for name in
-                ["store-created", "store-extracted", "archive-written", "store-published"])
+            assert all(any(name in line for line in steps) for name in
+                ["store-created", "store-extracted", "archive-written", "store-published", "aliases-written"])
         print(f"spam-core: testing {label}, {len(steps)} checkpoints", flush=True)
         for number in range(1, len(steps) + 1):
             for killed in [False, True]:
@@ -310,6 +326,8 @@ try:
         matrix.append(f"{label}: {len(steps)} checkpoints, error and SIGKILL at each")
     import runpy
     runpy.run_path(str(root / "scripts/tests/spam-resolver-test.py"))["test"](globals())
+    runpy.run_path(str(root / "scripts/tests/spam-versions-test.py"))["test"](globals())
+    runpy.run_path(str(root / "scripts/tests/spam-alias-test.py"))["test"](globals())
     report.write_text(f"test: spam-core\nresult: PASS\nchecks: {checks}\n" + "\n".join(matrix) + "\n")
     print(f"spam-core: PASS ({checks} commands; {'; '.join(matrix)}); report: {report}")
 except Exception as error:

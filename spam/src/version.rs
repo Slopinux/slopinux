@@ -425,6 +425,11 @@ impl Version {
         self.semver.is_some()
     }
 
+    /// Major, minor and patch of a SemVer version; None for a generic version.
+    pub fn semver_numbers(&self) -> Option<[u64; 3]> {
+        self.semver.as_ref().map(|s| s.numbers)
+    }
+
     /// True for a pre-release: a SemVer pre-release (`1.0.0-rc.1`) or a generic version
     /// with `~` (`2.0~rc1`); both sort before the release they lead up to.
     pub fn is_prerelease(&self) -> bool {
