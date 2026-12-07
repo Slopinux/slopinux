@@ -5,21 +5,25 @@
 //! reports. Besides "no panic" each family checks properties:
 //!
 //! - x509: the generated certificates mutated bit by bit, byte by byte and field by
-//!   field (a TLV's tag, length or contents), truncated, extended and spliced. Parsing
-//!   is deterministic; a parsed tbsCertificate lies inside the input; and the oracle:
-//!   a mutated certificate whose signature still verifies with its real issuer's key
-//!   has a tbsCertificate identical to the original's (so the signature covers every
-//!   byte of it). Every mutant is also run through chain validation.
+//!   field (a TLV's tag, length or contents), truncated, extended, spliced or replaced.
+//!   Parsing is deterministic; a parsed tbsCertificate lies inside the input; and the
+//!   oracle: a certificate whose signature verifies under a generated key has a
+//!   tbsCertificate the holder of that key signed (so the signature covers every byte
+//!   of it). Every mutant is also run through chain validation.
 //! - chains: the generated chain cases with certificates dropped, repeated, reordered,
 //!   mutated, replaced by a sibling signed by the same issuer (near-valid variants), or
-//!   added, with random anchors, hosts and times; validation must not panic, must be
-//!   deterministic, an unchanged case keeps its expected verdict, and every accepted
-//!   mutated chain must be explained by the generator's metadata (see `explained`): no
-//!   changed certificate, real signers, validity, names, no certificate a case refuses
-//!   for what it is.
-//! - anchors: PEM files built from the generated certificates and mutated as text
-//!   (characters, line endings, labels, lines dropped or doubled, truncation); a file
-//!   that loads holds only certificates that parse, at most the limit.
+//!   added (also as changed bytes), with alternative anchors (pinned certificates,
+//!   anchors refused for their own signature, twins that fail their own checks put
+//!   first), hosts and times; validation must not panic, must be deterministic, an
+//!   unchanged case keeps its expected verdict, and every accepted mutated chain must
+//!   be explained by the generator's metadata and the rules (see `explained`): the
+//!   anchor point, real signers and no changed bytes up to it, validity, names, no
+//!   certificate a case refuses for what it is, anything after it ignored.
+//! - anchors: PEM files built from the generated certificates (some of which the
+//!   parser refuses) and mutated as text (characters, line endings, labels, lines
+//!   dropped or doubled, truncation); a file that loads holds only certificates that
+//!   parse, at most the limit, and every CERTIFICATE block is an anchor or a skipped
+//!   block reported at its BEGIN line.
 //! - hosts: random host strings over the characters that matter (letters, digits, dot,
 //!   hyphen, colon, brackets, '*', '%', '_', NUL, bytes over 127) and random presented
 //!   names; a DNS name that parses is lower case and matches itself as a presented
@@ -340,13 +344,17 @@ fn generated(ders: &[Vec<u8>], der: &[u8]) -> Option<&'static cases::Cert> {
 /// Error kinds that depend on where a certificate is used (time, host, position, path
 /// shape), not on the certificate itself: a certificate expected to fail with one of
 /// them in some case may still be valid elsewhere.
-const POSITIONAL: &[&str] = &["Expired", "NotYetValid", "HostNameMismatch", "UnknownIssuer", "UnusedCertificates", "ChainTooLong", "PathLengthExceeded", "IssuerMismatch", "LeafIsCa"];
+const POSITIONAL: &[&str] = &["Expired", "NotYetValid", "HostNameMismatch", "UnknownIssuer", "ChainTooLong", "PathLengthExceeded", "IssuerMismatch", "LeafIsCa"];
 
-/// Error kinds about a certificate's own signature, which is never checked when the
-/// certificate is a trust anchor (an anchor is trusted by being in the file, RFC 5280
-/// 6.1.1 (d); owners' answer 6): a certificate refused only for one of these may still
-/// end a path as an anchor.
-const OWN_SIGNATURE: &[&str] = &["BadSignature", "AlgorithmKeyMismatch"];
+/// Error kinds about a certificate's own signature, value or algorithm, which is never
+/// judged when the certificate is a trust anchor (an anchor is trusted by being in the
+/// file, RFC 5280 6.1.1 (d); owners' answers to O-16 and G, 2026-12-07): a certificate
+/// refused only for one of these may still end a path as an anchor.
+const OWN_SIGNATURE: &[&str] = &["BadSignature", "AlgorithmKeyMismatch", "Sha1Signature", "UnsupportedSignatureAlgorithm", "PssParameters"];
+
+/// Error kinds about a certificate's key: an anchor refused for one of these is passed
+/// over when path building looks for the issuer, like one whose key does not verify.
+const KEY_REFUSED: &[&str] = &["RsaKeyTooSmall", "RsaKeyTooLarge", "RsaExponent", "InvalidPublicKey", "UnsupportedCurve", "UnsupportedKeyAlgorithm", "CompressedPoint"];
 
 /// Certificates some generated case expects to be refused for what they are (their
 /// error is not positional), as (label, kind).
@@ -387,62 +395,103 @@ fn names_match(names: &str, host: &[u8]) -> bool {
     })
 }
 
+/// Why an accepted chain is explained: the anchor, how many received certificates after
+/// the anchor point were ignored (and how many of those were changed bytes), and
+/// whether an earlier matching anchor failed its own checks.
+struct Explanation {
+    anchor: &'static str,
+    ignored: usize,
+    ignored_changed: usize,
+    later_anchor: bool,
+}
+
 /// The oracle for an accepted mutated chain (review of #123, finding 12; anchors
-/// corrected in round 2), from the generator's metadata only, not from sloptls: every
-/// received certificate is a generated one, unchanged; and for some split of the list:
-/// - the path is chained by the real signers (`issuer_id` against `subject_id`), up to
-///   an anchor that is either a received certificate given as an anchor (byte for
-///   byte) or a given anchor whose `subject_id` is the last path certificate's
-///   `issuer_id`;
-/// - anything after the path is nothing or a copy of the anchor;
-/// - every path certificate and the anchor is within its validity at the time;
-/// - no path certificate is one some case refuses for what it is; the anchor is
-///   judged by the anchor rules: its own signature is not checked, so only refusals
-///   that are not about its own signature (`OWN_SIGNATURE`) disqualify it;
-/// - the path counts at most 8 certificates with the anchor;
-/// - the host is among the server certificate's names (the path's first certificate,
-///   or the anchor itself when the server's certificate is pinned).
+/// corrected in round 2; the owners' answers of 2026-12-07 in fix round 2), from the
+/// generator's metadata only, not from sloptls. `list` holds each received
+/// certificate's generated original, or `None` for changed bytes. It walks the list as
+/// the rules say, independently of sloptls's code:
+/// - the server's list has at most 8 entries;
+/// - at position i the certificate must be a generated one, unchanged;
+/// - if it is byte for byte one of the anchors, that is the anchor point; the anchor
+///   must pass the anchor rules (validity; no refusal some case has for what it is,
+///   except refusals of its own signature: `OWN_SIGNATURE`);
+/// - else it must pass the path rules (validity; no refusal of any kind);
+/// - if anchors carry its real issuer's name and key (`subject_id` = its `issuer_id`)
+///   and a key the policy accepts (`KEY_REFUSED`), that is the anchor point: one of
+///   them must pass the anchor rules (any of them, in file order: owners' answer to D),
+///   else the chain must not be accepted;
+/// - else the next certificate must be its real issuer (`subject_id` = `issuer_id`);
+/// - the path counts at most 8 certificates with its anchor, and the host is among the
+///   server certificate's names.
 ///
-/// Returns the anchor that explains the result.
-fn explained(list: &[&'static cases::Cert], anchors: &[&'static cases::Cert], host: &[u8], time: i64, bad: &[(&str, &str)]) -> Option<&'static str> {
+/// Certificates after the anchor point are not looked at (owners' answer to O-6): they
+/// may be anything, changed bytes included. Certificates before it may not.
+fn explained(list: &[Option<&'static cases::Cert>], anchors: &[&'static cases::Cert], host: &[u8], time: i64, bad: &[(&str, &str)]) -> Option<Explanation> {
     let valid_at = |c: &cases::Cert| c.not_before <= time && time <= c.not_after;
-    let path_ok = |c: &cases::Cert| valid_at(c) && !bad.iter().any(|(l, _)| *l == c.name);
-    let anchor_ok = |c: &cases::Cert| valid_at(c) && !bad.iter().any(|(l, k)| *l == c.name && !OWN_SIGNATURE.contains(k));
-    let chained = |n: usize| (0..n.saturating_sub(1)).all(|i| list[i].issuer_id == list[i + 1].subject_id);
-    for k in 0..list.len() {
-        // Path list[..k], ending at list[k] as an exact anchor ...
-        if anchors.iter().any(|a| a.der == list[k].der) && chained(k) && (k == 0 || list[k - 1].issuer_id == list[k].subject_id) {
-            let ok_rest = list[k + 1..].is_empty() || (list.len() == k + 2 && list[k + 1].der == list[k].der);
-            if ok_rest && list[..k].iter().all(|c| path_ok(c)) && anchor_ok(list[k]) && k < 8 && names_match(list[0].names, host) {
-                return Some(list[k].name);
+    let refused = |c: &cases::Cert, except: &[&str]| bad.iter().any(|(l, k)| *l == c.name && !except.contains(k));
+    let path_ok = |c: &cases::Cert| valid_at(c) && !refused(c, &[]);
+    let anchor_ok = |c: &cases::Cert| valid_at(c) && !refused(c, OWN_SIGNATURE);
+    let key_refused = |c: &cases::Cert| bad.iter().any(|(l, k)| *l == c.name && KEY_REFUSED.contains(k));
+    if list.len() > 8 {
+        return None;
+    }
+    let server = list.first().copied().flatten()?;
+    let rest = |point: usize| {
+        let after = &list[point + 1..];
+        (after.len(), after.iter().filter(|c| c.is_none()).count())
+    };
+    for i in 0..list.len() {
+        let c = list[i]?;
+        if anchors.iter().any(|a| a.der == c.der) {
+            if !anchor_ok(c) || i + 1 > 8 || !names_match(server.names, host) {
+                return None;
             }
+            let (ignored, ignored_changed) = rest(i);
+            return Some(Explanation { anchor: c.name, ignored, ignored_changed, later_anchor: false });
         }
-        // ... or list[..=k], issued by a given anchor.
-        if chained(k + 1) {
-            for a in anchors {
-                if a.subject_id != list[k].issuer_id {
-                    continue;
-                }
-                let rest = &list[k + 1..];
-                let ok_rest = rest.is_empty() || (rest.len() == 1 && rest[0].der == a.der);
-                if ok_rest && list[..=k].iter().all(|c| path_ok(c)) && anchor_ok(a) && k + 2 <= 8 && names_match(list[0].names, host) {
-                    return Some(a.name);
-                }
+        if !path_ok(c) {
+            return None;
+        }
+        let candidates: Vec<&&cases::Cert> = anchors.iter().filter(|a| a.subject_id == c.issuer_id && !key_refused(a)).collect();
+        if !candidates.is_empty() {
+            let pass = candidates.iter().position(|a| anchor_ok(a))?;
+            if i + 2 > 8 || !names_match(server.names, host) {
+                return None;
             }
+            let (ignored, ignored_changed) = rest(i);
+            return Some(Explanation { anchor: candidates[pass].name, ignored, ignored_changed, later_anchor: pass > 0 });
+        }
+        match list.get(i + 1) {
+            Some(Some(next)) if next.subject_id == c.issuer_id => {}
+            _ => return None,
         }
     }
     None
 }
 
-/// (unchanged cases accepted, mutated chains accepted and explained, of which ended at
-/// an anchor the case did not list, of which at an anchor whose own signature is bad)
-fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<(usize, usize, usize, usize), Failure> {
+/// How often the chain oracles ran (the PASS line and the minimums).
+#[derive(Default)]
+struct ChainCounts {
+    /// Unchanged cases accepted.
+    unchanged: usize,
+    /// Mutated chains accepted and explained.
+    mutated: usize,
+    /// ... ending at an anchor the case did not list.
+    other_anchor: usize,
+    /// ... ending at an anchor some case refuses for its own signature.
+    own_signature: usize,
+    /// ... with received certificates ignored after the anchor point.
+    ignored: usize,
+    /// ... of which some were changed bytes.
+    ignored_changed: usize,
+    /// ... ending at a matching anchor after one that failed its own checks.
+    later_anchor: usize,
+}
+
+fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<ChainCounts, Failure> {
     let hosts: &[&[u8]] = &[b"www.example.test", b"example.test", b"a.wild.example.test", b"192.0.2.1", b"2001:db8::1", b"other.example.test"];
     let bad = refused_certificates();
-    let mut accepted_unchanged = 0usize;
-    let mut accepted_mutated = 0usize;
-    let mut accepted_other_anchor = 0usize;
-    let mut accepted_own_signature_anchor = 0usize;
+    let mut n = ChainCounts::default();
     // Half the inputs start from a case that is accepted, so that near-valid mutations
     // (one step, the case's host and time) reach the accepted-chain oracle often.
     let accepted_cases: Vec<&cases::Case> = cases::CASES.iter().filter(|c| c.expect.starts_with("ok")).collect();
@@ -454,7 +503,7 @@ fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<(usize,
             if r.is_ok() != case.expect.starts_with("ok") {
                 return Err(Failure(format!("unchanged case {} changed verdict", case.name)));
             }
-            accepted_unchanged += usize::from(r.is_ok());
+            n.unchanged += usize::from(r.is_ok());
             continue;
         }
         let mut log: Vec<String> = Vec::new();
@@ -498,6 +547,15 @@ fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<(usize,
                         }
                     }
                 }
+                6 => {
+                    // Changed bytes at the end, where the anchor point usually is
+                    // before them (owners' answer to O-6: ignored there, refused
+                    // before it).
+                    let k = rng.below(ders.len());
+                    let (m, what) = mutate(rng, &ders[k], ders);
+                    chain.push(m);
+                    log.push(format!("appended {} changed: {}", cases::CERTIFICATES[k].name, what));
+                }
                 _ => {
                     let k = rng.below(ders.len());
                     chain.push(ders[k].clone());
@@ -506,7 +564,23 @@ fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<(usize,
             }
         }
         let mut anchor_ders: Vec<Vec<u8>> = case.anchors.iter().map(|n| cert(n)).collect();
-        match rng.below(5) {
+        match rng.below(6) {
+            4 => {
+                // Owners' answer to D: an anchor with the name and key of a received
+                // certificate's real issuer that fails its own checks (expired, not a
+                // CA, ...), put before the case's anchors.
+                if let Some(me) = chain.get(rng.below(chain.len().max(1))).and_then(|d| generated(ders, d)) {
+                    let twins: Vec<usize> = (0..ders.len()).filter(|&i| {
+                        let c = &cases::CERTIFICATES[i];
+                        c.subject_id == me.issuer_id && (c.not_after < case.time || c.not_before > case.time || bad.iter().any(|(l, k)| *l == c.name && !OWN_SIGNATURE.contains(k)))
+                    }).collect();
+                    if !twins.is_empty() {
+                        let k = twins[rng.below(twins.len())];
+                        anchor_ders.insert(0, ders[k].clone());
+                        log.push(format!("failing twin anchor first: {}", cases::CERTIFICATES[k].name));
+                    }
+                }
+            }
             3 => {
                 // The anchor rule itself (round 2): a certificate whose own signature is
                 // bad (or does not fit its issuer's key), as the only anchor where it
@@ -569,30 +643,37 @@ fn chain_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<(usize,
             return Err(dump("validation not deterministic"));
         }
         if a.is_ok() {
-            accepted_mutated += 1;
-            let list: Option<Vec<&cases::Cert>> = chain.iter().map(|d| generated(ders, d)).collect();
-            let anchor_meta: Option<Vec<&cases::Cert>> = anchor_ders.iter().map(|d| generated(ders, d)).collect();
-            let (Some(list), Some(anchor_meta)) = (list, anchor_meta) else {
-                return Err(dump("a changed certificate was accepted"));
+            n.mutated += 1;
+            let list: Vec<Option<&cases::Cert>> = chain.iter().map(|d| generated(ders, d)).collect();
+            let Some(anchor_meta) = anchor_ders.iter().map(|d| generated(ders, d)).collect::<Option<Vec<&cases::Cert>>>() else {
+                return Err(dump("accepted with a changed anchor"));
             };
             match explained(&list, &anchor_meta, host, time, &bad) {
                 None => return Err(dump("accepted chain has no explanation")),
-                Some(anchor) => {
-                    accepted_other_anchor += usize::from(!case.anchors.contains(&anchor));
-                    accepted_own_signature_anchor += usize::from(bad.iter().any(|(l, k)| *l == anchor && OWN_SIGNATURE.contains(k)));
+                Some(e) => {
+                    n.other_anchor += usize::from(!case.anchors.contains(&e.anchor));
+                    n.own_signature += usize::from(bad.iter().any(|(l, k)| *l == e.anchor && OWN_SIGNATURE.contains(k)));
+                    n.ignored += usize::from(e.ignored > 0);
+                    n.ignored_changed += usize::from(e.ignored_changed > 0);
+                    n.later_anchor += usize::from(e.later_anchor);
                 }
             }
         }
     }
-    if count >= 1000 && (accepted_mutated < minimum(count, 30) || accepted_other_anchor < minimum(count, 30) || accepted_own_signature_anchor < minimum(count, 30)) {
-        return Err(Failure(format!("chain oracle exercised only {} times ({} at another anchor, {} at an anchor with a bad own signature)", accepted_mutated, accepted_other_anchor, accepted_own_signature_anchor)));
+    if count >= 1000 {
+        let low = [(n.mutated, 30, "accepted-chain oracle"), (n.other_anchor, 30, "at another anchor"), (n.own_signature, 30, "at an anchor with a bad own signature"), (n.ignored, 30, "with ignored certificates"), (n.ignored_changed, 100, "with ignored changed bytes"), (n.later_anchor, 150, "at a later matching anchor")];
+        if let Some((got, per, what)) = low.iter().find(|(got, per, _)| *got < minimum(count, *per)) {
+            return Err(Failure(format!("chain oracle {} exercised only {} times (minimum {})", what, got, minimum(count, *per))));
+        }
     }
-    Ok((accepted_unchanged, accepted_mutated, accepted_other_anchor, accepted_own_signature_anchor))
+    Ok(n)
 }
 
-fn anchor_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<usize, Failure> {
+/// (files loaded, of which with skipped blocks)
+fn anchor_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<(usize, usize), Failure> {
     let labels = ["CERTIFICATE", "PRIVATE KEY", "X509 CRL", "CERTIFICATE ", "certificate"];
     let mut loaded = 0usize;
+    let mut with_skipped = 0usize;
     for _ in 0..count {
         let mut text = String::new();
         for _ in 0..1 + rng.below(3) {
@@ -643,7 +724,8 @@ fn anchor_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<usize,
             }
         }
         match TrustAnchors::from_pem(&bytes) {
-            Ok(a) => {
+            Ok(l) => {
+                let (a, skipped) = l.into_parts();
                 loaded += 1;
                 if a.is_empty() || a.len() > sloptls::limits::MAX_ANCHORS {
                     return Err(fail("anchor count out of range", &bytes));
@@ -654,6 +736,21 @@ fn anchor_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<usize,
                         _ => return Err(fail("loaded anchor does not parse", &bytes)),
                     }
                 }
+                // Owners' answer to A: every CERTIFICATE block is either an anchor or
+                // skipped, and a skipped one is reported at its BEGIN line. A file that
+                // loads has no BEGIN line inside a block, so the exact BEGIN lines
+                // count the blocks.
+                let lines: Vec<&[u8]> = bytes.strip_suffix(b"\n").unwrap_or(&bytes).split(|&b| b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l)).collect();
+                let begin = |l: &[u8]| l == b"-----BEGIN CERTIFICATE-----";
+                if lines.iter().filter(|l| begin(l)).count() != a.len() + skipped.len() {
+                    return Err(fail("anchors and skipped blocks do not add up to the blocks", &bytes));
+                }
+                for s in &skipped {
+                    if s.kind.message().is_empty() || !lines.get(s.line.wrapping_sub(1)).is_some_and(|l| begin(l)) {
+                        return Err(fail("skipped block not reported at its BEGIN line", &bytes));
+                    }
+                }
+                with_skipped += usize::from(!skipped.is_empty());
             }
             Err(e) => {
                 if e.kind.message().is_empty() {
@@ -662,7 +759,7 @@ fn anchor_family(rng: &mut Rng, count: usize, ders: &[Vec<u8>]) -> Result<usize,
             }
         }
     }
-    Ok(loaded)
+    Ok((loaded, with_skipped))
 }
 
 fn ipv6_text(rng: &mut Rng, a: &[u8; 16]) -> String {
@@ -781,19 +878,21 @@ fn sloptls_fuzz(args: sloplibc::args::Args) -> i32 {
     let ders: Vec<Vec<u8>> = names.iter().map(|n| cert(n)).collect();
     let anchor_list: Vec<&[u8]> = ["root", "rsa-root", "p384-root", "ed-root"].iter().map(|n| &ders[names.iter().position(|x| x == n).unwrap_or(0)][..]).collect();
     let anchors = TrustAnchors::from_der(&anchor_list).unwrap_or_default();
-    let mut rng = Rng(seed | 1);
+    // The seed as given (before fix round 2 it was `seed | 1`, so each even seed ran the
+    // stream of the odd one after it); 0 would stop xorshift, so it maps to a constant.
+    let mut rng = Rng(if seed == 0 { 0x9e37_79b9_7f4a_7c15 } else { seed });
     let result = (|| -> Result<String, Failure> {
         let (parsed, verified, verified_other) = x509_family(&mut rng, count, &names, &ders, &anchors)?;
-        let (accepted_unchanged, accepted_mutated, accepted_other_anchor, accepted_own_signature_anchor) = chain_family(&mut rng, count, &ders)?;
-        let loaded = anchor_family(&mut rng, count, &ders)?;
+        let c = chain_family(&mut rng, count, &ders)?;
+        let (loaded, with_skipped) = anchor_family(&mut rng, count, &ders)?;
         let dns = host_family(&mut rng, count)?;
         // The anchor-file and host oracles must run often enough too.
-        if count >= 1000 && (loaded < minimum(count, 10) || dns < minimum(count, 10)) {
-            return Err(Failure(format!("anchor-file oracle exercised {} times, DNS-name oracle {} times", loaded, dns)));
+        if count >= 1000 && (loaded < minimum(count, 10) || with_skipped < minimum(count, 50) || dns < minimum(count, 10)) {
+            return Err(Failure(format!("anchor-file oracle exercised {} times ({} with skipped blocks), DNS-name oracle {} times", loaded, with_skipped, dns)));
         }
         Ok(format!(
-            "x509 {} inputs ({} parsed; signature oracle {} times, {} over another generated certificate), chains {} ({} unchanged cases accepted; accepted-chain oracle {} times, {} at an anchor the case did not list, {} of them at an anchor whose own signature is bad), anchor files {} ({} loaded), hosts {} ({} DNS names) + {} IPv4/IPv6 round trips",
-            count, parsed, verified, verified_other, count, accepted_unchanged, accepted_mutated, accepted_other_anchor, accepted_own_signature_anchor, count, loaded, count, dns, 2 * count
+            "x509 {} inputs ({} parsed; signature oracle {} times, {} over another generated certificate), chains {} ({} unchanged cases accepted; accepted-chain oracle {} times, {} at an anchor the case did not list, {} at an anchor whose own signature is refused, {} with certificates ignored after the anchor point, {} of them changed bytes, {} at a matching anchor after one that failed), anchor files {} ({} loaded, {} of them with skipped blocks), hosts {} ({} DNS names) + {} IPv4/IPv6 round trips",
+            count, parsed, verified, verified_other, count, c.unchanged, c.mutated, c.other_anchor, c.own_signature, c.ignored, c.ignored_changed, c.later_anchor, count, loaded, with_skipped, count, dns, 2 * count
         ))
     })();
     match result {
