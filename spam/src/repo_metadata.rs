@@ -685,7 +685,7 @@ fn strings_json(items: &[String]) -> Json {
 
 /// One targets entry: a package, or an entry of a kind this version skips.
 enum Entry {
-    Package(Target),
+    Package(alloc::boxed::Box<Target>),
     Unread(Unread),
 }
 
@@ -725,7 +725,7 @@ fn target(value: &Json, budget: &mut usize) -> Result<Entry, Error> {
     if architecture.is_empty() || architecture.len() > 32 {
         return Err(Error::Malformed(role));
     }
-    Ok(Entry::Package(Target {
+    Ok(Entry::Package(alloc::boxed::Box::new(Target {
         name: name.to_string(),
         version: version.to_string(),
         description: description.to_string(),
@@ -739,7 +739,7 @@ fn target(value: &Json, budget: &mut usize) -> Result<Entry, Error> {
         optional: strings(members, "optional", valid_relation, budget)?,
         provides: strings(members, "provides", valid_relation, budget)?,
         conflicts: strings(members, "conflicts", valid_relation, budget)?,
-    }))
+    })))
 }
 
 fn target_json(t: &Target) -> Json {
@@ -775,7 +775,7 @@ impl Document for Targets {
         let mut seen: BTreeSet<(&str, &str, &str)> = BTreeSet::new();
         for item in items {
             match target(item, &mut budget)? {
-                Entry::Package(t) => packages.push(t),
+                Entry::Package(t) => packages.push(*t),
                 Entry::Unread(u) => unread.push(u),
             }
         }

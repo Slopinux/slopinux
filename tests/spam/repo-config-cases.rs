@@ -564,7 +564,7 @@ fn files(c: &mut Checks) {
     c.check(matches!(cache.get(t), Err(FsError::Repo("untrusted", _))), "repo cache: a longer cached file is refused");
     cdir.unlink(&file).unwrap();
     cdir.link(&file, "/etc/passwd").unwrap();
-    c.check(matches!(cache.get(t), Err(_)), "repo cache: a symbolic link in the cache is refused");
+    c.check(cache.get(t).is_err(), "repo cache: a symbolic link in the cache is refused");
     cdir.unlink(&file).unwrap();
     let mut wrong = t.clone();
     wrong.keys = vec![keys.key(9)];
