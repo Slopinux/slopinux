@@ -99,6 +99,9 @@ pub struct Script {
     /// Send the whole flight and the response records only when the request is
     /// complete (always); `split_flight`: one record per handshake message.
     pub split_flight: bool,
+    /// Send the response with the handshake flight, right after the server's
+    /// Finished and before the request (TLS 1.3 allows server application data then).
+    pub early_response: bool,
 }
 
 impl Script {
@@ -116,6 +119,7 @@ impl Script {
             tickets: 1,
             stop: Stop::Never,
             split_flight: false,
+            early_response: false,
         }
     }
 }
@@ -149,6 +153,8 @@ pub struct ScriptServer {
     pub request: Vec<u8>,
     /// Application data the client sent before its Finished (must never happen).
     pub early_data: bool,
+    /// The response was sent (it is sent once).
+    answered: bool,
     /// Alerts the client sent: (level, description).
     pub alerts: Vec<(u8, u8)>,
     /// Something the client sent did not make sense to the server.
@@ -178,6 +184,7 @@ impl ScriptServer {
             closed: false,
             request: Vec::new(),
             early_data: false,
+            answered: false,
             alerts: Vec::new(),
             broken: None,
             marks: Vec::new(),
@@ -347,6 +354,13 @@ impl ScriptServer {
             self.s_ap = Some(proto::derive_secret(&master, b"s ap traffic", &hash));
         }
         self.state = State::Finished;
+        if self.script.early_response {
+            let suite = self.script.suite;
+            self.write = self.s_ap.as_ref().map(|s| Keys::new(suite, s));
+            self.respond();
+            // The client's Finished is still to come.
+            self.state = State::Finished;
+        }
     }
 
     fn encrypted_extensions(&self) -> Vec<u8> {
@@ -407,7 +421,9 @@ impl ScriptServer {
         }
         let suite = self.script.suite;
         self.read = self.c_ap.as_ref().map(|s| Keys::new(suite, s));
-        self.write = self.s_ap.as_ref().map(|s| Keys::new(suite, s));
+        if !self.answered {
+            self.write = self.s_ap.as_ref().map(|s| Keys::new(suite, s));
+        }
         for i in 0..self.script.tickets {
             // lifetime, age_add, nonce, ticket, no extensions (RFC 8446 4.6.1).
             let mut body = alloc::vec![0, 0, 0x0e, 0x10, 1, 2, 3, 4, 1, i as u8, 0, 4, 9, 9, 9, 9, 0, 0];
@@ -421,6 +437,10 @@ impl ScriptServer {
 
     fn respond(&mut self) {
         self.state = State::Answered;
+        if self.answered {
+            return;
+        }
+        self.answered = true;
         if self.script.stop == Stop::BeforeResponse {
             return;
         }

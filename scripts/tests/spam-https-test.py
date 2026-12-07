@@ -152,11 +152,14 @@ class TlsFixture(httpfixture.Fixture):
         self.ctx = ctx
         self.local = threading.local()
         self.handshakes = 0
+        self.connections = 0
         self.handshake_errors = []
         super().__init__(servers=servers)
 
     def serve(self, conn, port):
         self.local.ending = "notify"
+        with self.lock:
+            self.connections += 1
         if self.ctx is None:
             return super().serve(conn, port)
         conn.settimeout(10)
@@ -202,6 +205,8 @@ class RawTls:
     """A TLS 1.3 server on ssl.MemoryBIO that controls every TCP write. `mode`:
     'segment'  response, close_notify and the end of the connection in one write;
     'segment-close' a close-delimited response the same way;
+    'segment-open' response and close_notify in one write; the connection then stays
+               open and nothing is read;
     'garbage'  a complete response, then a damaged record, then the end;
     'silent'   nothing at all after the ClientHello;
     'ccs'      a change_cipher_spec record every 100 ms instead of a ServerHello."""
@@ -285,6 +290,10 @@ class RawTls:
             except ssl.SSLWantReadError:
                 pass
             data += outgoing.read()
+        if self.mode == "segment-open":
+            conn.sendall(data)
+            time.sleep(5)
+            return
         # One write, then the end of the connection (a FIN after the data).
         conn.sendall(data)
         conn.shutdown(socket.SHUT_WR)
@@ -470,10 +479,13 @@ def fixture_cases(certs):
     sec = TlsFixture(certs.context("second"))
     imposter = TlsFixture(certs.context("mirror"))  # serves second.test with mirror.test's certificate
     plain = TlsFixture(None)
+    plain2 = TlsFixture(None)  # the final hop of the multi-hop downgrades: must see nothing
+    target = TlsFixture(certs.context("mirror"))  # must see no connection without trust anchors
     ipfx = TlsFixture(certs.context("ip"))
     p1, p2 = fx.ports
     m1, m2 = f"https://mirror.test:{p1}", f"https://mirror.test:{p2}"
     ps, pi, pp, pip = sec.ports[0], imposter.ports[0], plain.ports[0], ipfx.ports[0]
+    pp2, pt = plain2.ports[0], target.ports[0]
     try:
         # The request over TLS: exactly the bytes of a plain request, Host without
         # the default port.
@@ -528,6 +540,11 @@ def fixture_cases(certs):
         r = run([("f-hold", 1 << 20, False, [f"{m1}/hold/5000"])], "server keeps the connection open", idle=1000)
         check(f"end: server keeps the connection open: done in {r.elapsed:.2f} s",
               r.ok() and content("f-hold") == body(5000) and r.elapsed < 4.0, (r.results, r.elapsed))
+        # With a long idle limit the 2 s cap applies (TLS_CLOSE_WAIT_MS); the server
+        # would close only after 5 s.
+        r = run([("f-hold-cap", 1 << 20, False, [f"{m1}/hold/5000"])], "closing wait capped at 2 s", idle=10000)
+        check(f"end: the closing wait is capped at 2 s with idle 10 s: done in {r.elapsed:.2f} s",
+              r.ok() and content("f-hold-cap") == body(5000) and 1.5 < r.elapsed < 3.5, (r.results, r.elapsed))
 
         # Resume after a cut connection (with and without close_notify).
         for prefix, fail in (("/nonotify", "tls-truncated"), ("", "protocol:Truncated")):
@@ -551,13 +568,40 @@ def fixture_cases(certs):
               r.fds is not None and r.fds[2] - r.fds[0] <= 15, r.fds)
 
         # Redirects.
+        to_https = f"/goto/https/mirror.test/{p1}"
+        # Several hops: the downgrade refusal holds on every hop, not only the first,
+        # and the final http server is never contacted.
+        for what, start in (("https -> https -> http", f"{m1}{to_https}"),
+                            ("http -> https -> http", f"http://127.0.0.1:{pp}{to_https}")):
+            before = plain2.connections
+            r = run([(f"f-down2-{what[:4]}", 1 << 20, False, [f"{start}/goto/http/127.0.0.1/{pp2}/plain/10"])],
+                    f"redirect {what}")
+            check(f"redirect {what}: refused as a downgrade on the second hop", r.failure() == "0:https-downgrade",
+                  (r.results, r.events))
+            check(f"redirect {what}: the http server saw no connection", plain2.connections == before,
+                  plain2.connections - before)
+        # The redirect count runs across the scheme change: one http -> https hop and
+        # four https hops are the five allowed; one more is refused.
+        for hops, want in ((5, "ok"), (6, "0:too-many-redirects")):
+            url = f"http://127.0.0.1:{pp}" + to_https * hops + "/plain/10"
+            r = run([(f"f-hops{hops}", 1 << 20, False, [url])], f"{hops} redirects across schemes")
+            got = "ok" if r.ok() else r.failure()
+            check(f"{hops} redirects, the first from http to https: {want}",
+                  got == want and len(r.events_of("redirect")) == min(hops, 5), (r.results, len(r.events_of("redirect"))))
+        # A loop after the scheme change is still a loop (a loop back to the http URL
+        # would be a downgrade first).
+        r = run([("f-loop", 1 << 20, False, [f"http://127.0.0.1:{pp}{to_https}/loop/a"])], "loop after http -> https")
+        check("redirect loop after http -> https: detected", r.failure() == "0:redirect-loop", r.results)
         r = run([("f-up", 1 << 20, False, [f"http://127.0.0.1:{pp}/goto/https/mirror.test/{p1}/plain/1000"])],
                 "redirect http to https")
         check("redirect http -> https: followed with verification",
               r.ok() and content("f-up") == body(1000) and r.results[0][3] == f"https://mirror.test:{p1}/plain/1000", r.results)
-        r = run([("f-up-noca", 1 << 20, False, [f"http://127.0.0.1:{pp}/goto/https/mirror.test/{p1}/plain/1000"])],
+        before = target.connections
+        r = run([("f-up-noca", 1 << 20, False, [f"http://127.0.0.1:{pp}/goto/https/mirror.test/{pt}/plain/1000"])],
                 "redirect http to https without trust anchors", ca=False)
         check("redirect http -> https without trust anchors: refused", r.failure() == "0:no-trust-anchors", r.results)
+        check("redirect http -> https without trust anchors: the target saw no connection",
+              target.connections == before, target.connections - before)
         r = run([("f-name", 1 << 20, False, [f"{m1}/goto/https/second.test/{ps}/plain/700"])], "redirect to another name")
         check("redirect https -> https to another name: its certificate is checked",
               r.ok() and content("f-name") == body(700) and sec.handshakes >= 1, (r.results, r.messages))
@@ -569,14 +613,15 @@ def fixture_cases(certs):
                 "redirect https to http")
         check("redirect https -> http: refused as a downgrade, next mirror used",
               r.ok() and r.results[0][2] == "1" and r.events_of("failed")[0][3] == "https-downgrade", (r.results, r.events))
-        check("redirect https -> http: nothing fetched over http", not any(b"/plain/10 " in q for q in plain.requests()),
+        check("redirect https -> http: nothing fetched over http", not any(q.startswith(b"GET /plain/10 ") for q in plain.requests()),
               plain.requests())
 
         # Arguments refused before any connection.
-        before = fx.handshakes
-        r = run([("f-noca", 1 << 20, False, [f"{m1}/plain/10"])], "https without trust anchors", ca=False)
+        before = target.connections
+        r = run([("f-noca", 1 << 20, False, [f"https://mirror.test:{pt}/plain/10"])], "https without trust anchors", ca=False)
         check("https without trust anchors: refused before any connection",
-              r.error == "no-trust-anchors" and not r.results and fx.handshakes == before, (r.error, r.results))
+              r.error == "no-trust-anchors" and not r.results and target.connections == before,
+              (r.error, r.results, target.connections - before))
         r = run([("f-mixed", 1 << 20, False, [f"http://127.0.0.1:{pp}/plain/10", f"{m1}/plain/10"])], "mixed mirror list")
         check("a mirror list mixing http:// and https:// is refused",
               r.error == "invalid:mirrors-mix-http://-and-https://", (r.error, r.results))
@@ -599,7 +644,7 @@ def fixture_cases(certs):
         check("a server that keeps the socket readable: total limit", r.failure() == "0:total-timeout" and r.elapsed < 8,
               (r.results, r.elapsed))
     finally:
-        for f in (fx, sec, imposter, plain, ipfx):
+        for f in (fx, sec, imposter, plain, plain2, target, ipfx):
             f.close()
 
 
@@ -621,6 +666,15 @@ def raw_cases(certs):
                 # D-119: an authentication failure is an error even after a complete
                 # response, and nothing of that attempt is kept.
                 check(f"{what}: nothing kept", content(f"r-{mode}") == b"", len(content(f"r-{mode}") or b""))
+        # The server's last data and close_notify in one write; it then keeps the
+        # connection open and reads nothing: the client must take the close_notify it
+        # already holds, not wait for the 2 s cap (idle limit 10 s).
+        s = RawTls(ctx, "segment-open", n=20000)
+        servers.append(s)
+        r = run([("r-segment-open", 1 << 20, False, [f"https://mirror.test:{s.port}/x"])],
+                "data and close_notify in one write, connection left open", idle=10000)
+        check(f"data and close_notify in one write, connection left open: done at once ({r.elapsed:.2f} s)",
+              r.ok() and content("r-segment-open") == body(20000) and r.elapsed < 1.2, (r.results, r.elapsed))
         s = RawTls(ctx, "silent")
         servers.append(s)
         r = run([("r-silent", 1 << 20, False, [f"https://mirror.test:{s.port}/x"])], "silent after the ClientHello",
