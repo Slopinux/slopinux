@@ -58,6 +58,22 @@ _Static_assert(ALIGNMENT % _Alignof(block) == 0, "alignment must suit the header
 static block *head;
 static block *tail;
 
+#ifdef SLOP_MALLOC_TEST
+/*
+ * Test-only instrumentation (D-121), compiled only into the malloc-test programs with
+ * -DSLOP_MALLOC_TEST=1, never into a library: a count of the block headers the
+ * allocator examines, the freed bytes the debug build re-checks, and a simulated brk
+ * limit. The tests declare these themselves; no public header does.
+ */
+unsigned long slop_malloc_test_visits;
+unsigned long slop_malloc_test_poison_bytes;
+unsigned long slop_malloc_test_brk_limit;
+static unsigned long test_brk_base;
+#define TEST_VISIT() (slop_malloc_test_visits++)
+#else
+#define TEST_VISIT() ((void)0)
+#endif
+
 #ifdef SLOP_MALLOC_DEBUG
 static size_t text_len(const char *text)
 {
@@ -130,6 +146,9 @@ static void debug_poison_check(block *b)
     const unsigned char *payload = block_payload(b);
     size_t i;
 
+#ifdef SLOP_MALLOC_TEST
+    slop_malloc_test_poison_bytes += b->size;
+#endif
     for (i = 0; i < b->size; i++) {
         if (payload[i] != DEBUG_POISON)
             heap_fatal("write to freed memory");
@@ -141,6 +160,7 @@ static void debug_check_free_blocks(void)
     block *b;
 
     for (b = head; b != NULL; b = b->next) {
+        TEST_VISIT();
         if (b->free && b->user_size != 0)
             debug_poison_check(b);
     }
@@ -149,6 +169,18 @@ static void debug_check_free_blocks(void)
 
 static long sys_brk(void *address)
 {
+#ifdef SLOP_MALLOC_TEST
+    long current = slop_syscall1(SLOP_SYS_brk, 0);
+
+    if (slop_syscall_failed(current))
+        return current;
+    if (test_brk_base == 0)
+        test_brk_base = (unsigned long)current;
+    /* A refused brk(2) returns the unchanged break, as the kernel does. */
+    if (address != NULL && slop_malloc_test_brk_limit != 0 &&
+        (unsigned long)address > test_brk_base + slop_malloc_test_brk_limit)
+        return current;
+#endif
     return slop_syscall1(SLOP_SYS_brk, (long)address);
 }
 
@@ -279,6 +311,7 @@ static void coalesce(void)
     while (b != NULL && b->next != NULL) {
         block *next = b->next;
 
+        TEST_VISIT();
         if (b->free && next->free) {
             b->size += BLOCK_HEADER + next->size;
             b->next = next->next;
@@ -323,6 +356,7 @@ void *malloc(size_t size)
 #endif
 
     for (b = head; b != NULL; b = b->next) {
+        TEST_VISIT();
         if (b->free && b->size >= area) {
 #ifdef SLOP_MALLOC_DEBUG
             if (b->user_size != 0)
@@ -468,3 +502,47 @@ void *realloc(void *ptr, size_t size)
     free(ptr);
     return replacement;
 }
+
+#ifdef SLOP_MALLOC_TEST
+/* The arena: from the break at the first allocation to the end of the last block. */
+void slop_malloc_test_heap(unsigned long *base, unsigned long *end)
+{
+    *base = test_brk_base;
+    *end = tail != NULL ? (unsigned long)block_payload(tail) + tail->size : test_brk_base;
+}
+
+/* The largest free payload area (debug: canaries included), 0 if none. */
+size_t slop_malloc_test_largest_free(void)
+{
+    size_t largest = 0;
+    block *b;
+
+    for (b = head; b != NULL; b = b->next) {
+        if (b->free && b->size > largest)
+            largest = b->size;
+    }
+    return largest;
+}
+
+/*
+ * Walks every block and checks the invariants of this design: valid magic, sizes that
+ * are positive multiples of 16, blocks laid out back to back from the first to the last
+ * and the tail pointer. Returns 0, or the number of the first failed check.
+ */
+int slop_malloc_test_check(void)
+{
+    block *b;
+
+    for (b = head; b != NULL; b = b->next) {
+        if (b->magic != BLOCK_MAGIC)
+            return 1;
+        if (b->size == 0 || (b->size & (ALIGNMENT - 1)) != 0)
+            return 2;
+        if (b->next != NULL && (unsigned char *)b->next != block_payload(b) + b->size)
+            return 3;
+        if (b->next == NULL && b != tail)
+            return 4;
+    }
+    return 0;
+}
+#endif
