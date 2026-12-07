@@ -202,6 +202,27 @@ pub fn valid_name(name: &str) -> bool {
 /// This is the one definition of "the names the default profile provides in
 /// `bin/`": the link plan, the unusable-directory rule, `check` and the
 /// foreign-entry refusal all use it.
+///
+/// One link budget (PR #110 re-review, P3): starting a program as
+/// `~/.local/bin/NAME` is one kernel path lookup, and Linux follows at most 40
+/// symbolic links in one lookup (`MAXSYMLINKS`), counting each link wherever it
+/// is. On that lookup the kernel follows exactly these links:
+///
+/// 1. `~/.local/bin/NAME` itself (SPAM's link, absolute text through STATE);
+/// 2. `STATE/profiles/default/current` -> `generations/g-HEX`;
+/// 3. every link of the merged tree on the way from `tree/bin` to the file:
+///    `bin` itself and any chain it starts, NAME and any chain it starts,
+///    counted by `database::resolve_within`;
+/// 4. the tree's entry for a regular file, a link into
+///    `STATE/store/DIGEST/root/PATH`.
+///
+/// No other link: every component of `~/.local/bin` and of STATE is a real
+/// directory (SPAM refuses symbolic links there), `generations/g-HEX`, `tree/`,
+/// its directories and the store object directories are real directories, and
+/// the store file is a regular file. So the merged tree may add at most
+/// 40 - 3 = 37 links on the whole path `bin/NAME`, counted in one budget; a
+/// longer lookup is treated like any name that does not resolve to a regular
+/// file (not linked).
 pub fn desired(db: &Database) -> Result<BTreeSet<String>> {
     let tree = db.owners()?;
     let is_dir = |path: &str| path.is_empty() || tree.get(path).is_some_and(|(_, f)| f.kind == "directory");
@@ -209,18 +230,30 @@ pub fn desired(db: &Database) -> Result<BTreeSet<String>> {
         return Ok(BTreeSet::new());
     };
     let prefix = if bin.is_empty() { String::new() } else { format!("{}/", bin) };
+    // Candidates are the entries of the directory `bin` reaches; each one is
+    // then checked by ONE lookup of `bin/NAME` from the tree root, so the links
+    // of `bin` and of NAME share one budget (never a fresh one per segment).
     Ok(tree
         .keys()
         .filter_map(|path| path.strip_prefix(prefix.as_str()))
         .filter(|leaf| !leaf.is_empty() && !leaf.contains('/'))
         .filter(|leaf| {
-            database::resolve(&tree, &format!("{}{}", prefix, leaf))
+            database::resolve_within(&tree, &format!("bin/{}", leaf), TREE_LINKS)
                 .and_then(|target| tree.get(target.as_str()))
                 .is_some_and(|(_, f)| f.kind == "file")
         })
         .map(ToString::to_string)
         .collect())
 }
+
+/// Linux's limit on symbolic links followed in one path lookup (`MAXSYMLINKS`).
+pub const KERNEL_LINK_LIMIT: usize = 40;
+/// Links on the lookup of `~/.local/bin/NAME` outside the merged tree: the
+/// generated link, `current`, and the tree's link of a regular file into the
+/// store (see `desired`).
+pub const OUTSIDE_TREE_LINKS: usize = 3;
+/// Links the merged tree may add on the whole path `bin/NAME`.
+pub const TREE_LINKS: usize = KERNEL_LINK_LIMIT - OUTSIDE_TREE_LINKS;
 
 /// The refusal for a record `parse_record` would not accept back.
 pub const TOO_MANY: &str = "too many executables for ~/.local/bin: spam records at most 4096 linked names in at most 1 MiB (links.json)";
