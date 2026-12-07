@@ -84,7 +84,7 @@ pub struct Job {
     /// [`MAX_MIRRORS`]). [`Url::child`] builds them from mirror base URLs.
     pub urls: Vec<Url>,
     /// An open, writable regular file that receives the bytes (readable too for
-    /// [`Content::Known`]). The caller owns it.
+    /// [`Content::Known`]). The caller owns it. No two jobs may use the same file.
     pub sink: i32,
     /// The expected file; its size (1 to `i64::MAX`) bounds the sink.
     pub content: Content,
@@ -162,6 +162,11 @@ struct Active {
     revents: i16,
 }
 
+/// Checks every argument before any sink is touched. Each sink must be a regular
+/// file (a pipe, device or socket is refused: it cannot be truncated, resumed or
+/// verified), and no two jobs may write the same file: the same descriptor, or
+/// distinct descriptors on the same device and inode (opened twice, a hard link, a
+/// `dup`) would let one job truncate or overwrite another's output.
 fn validate(jobs: &[Job], options: &Options) -> Result<(), Error> {
     options.limits.validate()?;
     if !(1..=MAX_CONCURRENCY).contains(&options.concurrency) {
@@ -170,6 +175,7 @@ fn validate(jobs: &[Job], options: &Options) -> Result<(), Error> {
     if jobs.len() > MAX_JOBS {
         return Err(Error::Invalid("too many downloads"));
     }
+    let mut files: Vec<(u64, u64)> = Vec::with_capacity(jobs.len());
     for (i, job) in jobs.iter().enumerate() {
         if job.urls.is_empty() || job.urls.len() > MAX_MIRRORS {
             return Err(Error::Invalid("mirror count out of range"));
@@ -200,6 +206,10 @@ fn validate(jobs: &[Job], options: &Options) -> Result<(), Error> {
         if st.st_mode & ffi::S_IFMT != ffi::S_IFREG {
             return Err(Error::Invalid("sink is not a regular file"));
         }
+        if files.contains(&(st.st_dev, st.st_ino)) {
+            return Err(Error::Invalid("two downloads write the same file"));
+        }
+        files.push((st.st_dev, st.st_ino));
         if job.content.sha256().is_some() {
             // SAFETY: F_GETFL takes no further argument.
             let flags = unsafe { ffi::fcntl(job.sink, ffi::F_GETFL) };

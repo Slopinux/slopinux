@@ -458,7 +458,11 @@ signed metadata gives the expected size and SHA-256, and the library checks them
 **Jobs.** `download::Job { urls, sink, content, resume }`. `Content::Known { size,
 sha256 }` is what every package and every file a snapshot lists uses: the sink
 (open read-write) never exceeds `size`, and success is reported only after the
-whole file has exactly that size and SHA-256. `Content::Bounded { max_size }` is
+whole file has exactly that size and SHA-256. Every sink must be a regular file
+(pipes, devices and sockets are refused), and no two jobs may write the same file:
+the same descriptor, or descriptors with the same device and inode (the path opened
+twice, a hard link, a `dup`), refuse the whole run with `invalid` before any sink is
+truncated. `Content::Bounded { max_size }` is
 for a file nobody can know beforehand (TUF-style timestamp metadata): only the
 bound is enforced and the caller verifies the content.
 
@@ -512,7 +516,8 @@ success. For `Content::Bounded` that check is the caller's.
 **Resume.** `resume` keeps the sink's content (unless it is longer than the size
 bound) and asks for the rest with `Range`. A 206 must carry exactly one
 `Content-Range: bytes N-LAST/COMPLETE` starting at N and reaching the end, with a
-matching length; a 200 restarts the file from zero; a 416 `bytes */N` with N equal
+matching length and `LAST + 1` representable in 64 bits (so `LAST` below
+18446744073709551615); a 200 restarts the file from zero; a 416 `bytes */N` with N equal
 to the sink's length completes the download without data (then verified); any
 other 416 fetches the whole file once more. No `If-Range`.
 
@@ -565,6 +570,12 @@ field value, bad or duplicate `Content-Length`, `Content-Length` with
 `Transfer-Encoding`, unsupported transfer coding, `Transfer-Encoding` in HTTP/1.0,
 bad chunk size, chunk line too long, bad chunk extension, bad chunk end, trailer
 too large.
+
+**Numbers from the network.** Every length, chunk size and `Content-Range` value
+is parsed with an overflow check and every value derived from one (range end and
+length, the sink length plus received bytes, deadlines) uses checked or saturating
+arithmetic; a number that does not fit ends that attempt with an error, never an
+abort (the program is built with `panic = "abort"` and overflow checks).
 
 **Deliberately not implemented or stricter than the RFCs:** proxies,
 cookies, authentication, content codings, keep-alive/pooling, pipelining, HTTP/2,

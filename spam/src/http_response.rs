@@ -701,7 +701,9 @@ pub enum ContentRange {
     Unsatisfied { complete: u64 },
 }
 
-/// Parses `Content-Range`; `None` for anything malformed or inconsistent.
+/// Parses `Content-Range`; `None` for anything malformed or inconsistent. A range is
+/// accepted only if `first <= last`, its exclusive end `last + 1` fits in a u64, and
+/// a stated complete length exceeds `last`.
 pub fn parse_content_range(value: &[u8]) -> Option<ContentRange> {
     let (unit, rest) = value.split_at(value.iter().position(|&b| b == b' ')?);
     if !unit.eq_ignore_ascii_case(b"bytes") {
@@ -717,7 +719,7 @@ pub fn parse_content_range(value: &[u8]) -> Option<ContentRange> {
     let first = parse_decimal(&range[..dash])?;
     let last = parse_decimal(&range[dash + 1..])?;
     let complete = if complete == b"*" { None } else { Some(parse_decimal(complete)?) };
-    if last < first || complete.is_some_and(|c| last >= c) {
+    if last < first || last == u64::MAX || complete.is_some_and(|c| last >= c) {
         return None;
     }
     Some(ContentRange::Range { first, last, complete })
