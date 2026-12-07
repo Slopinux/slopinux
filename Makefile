@@ -585,7 +585,7 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(SLOPUSER_AUDIT) $(SLOPUSER_TEST_AUDIT) $(GETTY_AUDIT) $(LOGIN_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
-     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-repo-selftest $(BUILD)/.audit-spam-publish-selftest $(BUILD)/.audit-spam-http-test $(BUILD)/.audit-spam-http-selftest $(BUILD)/.audit-spam-https-test $(BUILD)/.audit-spam-https-test-ubsan \
+     $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest $(BUILD)/.audit-spam-repo-selftest $(BUILD)/.audit-spam-publish-selftest $(BUILD)/.audit-spam-http-test $(BUILD)/.audit-spam-http-selftest $(BUILD)/.audit-spam-https-selftest $(BUILD)/.audit-spam-https-test $(BUILD)/.audit-spam-https-test-ubsan \
      $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-fuzz \
      $(BUILD)/.audit-sloptls-trace $(BUILD)/.audit-sloptls-trace-ubsan $(BUILD)/.audit-sloptls-loopback
 
@@ -709,6 +709,7 @@ $(eval $(call RUST_PROGRAM,spam-core-selftest,tests/spam/spam-core-selftest.rs,$
 $(eval $(call RUST_PROGRAM,spam-repo-selftest,tests/spam/spam-repo-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-publish-selftest,tests/spam/spam-publish-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-http-selftest,tests/spam/spam-http-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-https-selftest,tests/spam/spam-https-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-http-test,tests/spam/spam-http-test.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 # Stage 8 #13 part 5 (D-119): the transport over a fake socket and the HTTP-over-TLS
 # fuzz against the scripted TLS server of tests/spam/https-server.rs.
@@ -736,6 +737,13 @@ spam-http-run: $(BUILD)/.audit-spam-http-test
 
 # Stage 8 #10 part 2 (D-118): HTTP repositories through the real spam against the
 # repository fixture server on loopback (scripts/tests/spam-http-repo-test.py).
+.PHONY: spam-https-repo-run
+# Stage 8 #13 part 6 (D-120): https:// repositories through the real spam against
+# repository servers behind Python's ssl on 127.0.0.1 (openssl makes the test
+# certificates; both are build-time tools, DEPENDENCIES.md).
+spam-https-repo-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(SLOPHELLO_AUDIT)
+	@BUILD="$(BUILD)" $(PYTHON) -I scripts/tests/spam-https-repo-test.py
+
 .PHONY: spam-http-repo-run
 spam-http-repo-run: $(BUILD)/.audit-spam $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-repo-fixture $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/spam-http-repo-test.py
@@ -823,6 +831,21 @@ spam-http-initramfs: $(SPAM_HTTP_INITRAMFS)
 run-test-spam-http: $(SPAM_HTTP_INITRAMFS) $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(SLOPHELLO_AUDIT)
 	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_HTTP_INITRAMFS)" \
 	    TIMEOUT="$(call qemu_timeout,60)" $(PYTHON) scripts/tests/spam-http-qemu-test.py
+
+# Stage 8 #13 part 6 (D-120): criterion 11's system test. The runner makes a private
+# CA and server certificates, a signed repository with the publisher commands, and
+# serves it over TLS 1.3 on 127.0.0.1; the guest reaches it at 10.0.2.2 and gets the
+# CA certificate over a control port, so nothing generated is in the image. The
+# deadline follows D-081's rule from the measured TCG time (docs/TESTING.md).
+.PHONY: spam-https-initramfs run-test-spam-https
+SPAM_HTTPS_INITRAMFS := $(BUILD)/spam-https-initramfs.cpio
+$(SPAM_HTTPS_INITRAMFS): $(BUILD)/.audit-spam-https-selftest $(BUILD)/.audit-spam $(SLOPNET_AUDIT) \
+                         $(NET_KMODS)/load-order scripts/make-spam-repo-initramfs.py scripts/mkcpio.py
+	@BUILD="$(BUILD)" KMODS="$(NET_KMODS)" $(PYTHON) scripts/make-spam-repo-initramfs.py https
+spam-https-initramfs: $(SPAM_HTTPS_INITRAMFS)
+run-test-spam-https: $(SPAM_HTTPS_INITRAMFS) $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(SLOPHELLO_AUDIT)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SPAM_HTTPS_INITRAMFS)" \
+	    TIMEOUT="$(call qemu_timeout,60)" $(PYTHON) -I scripts/tests/spam-https-qemu-test.py
 
 # sloptls (Stage 8 #13 part 3, D-115): X.509 parsing, chain validation and host names.
 # The test programs link slopcrypto; sloptls-test-ubsan is the same suite (crate
@@ -2436,6 +2459,7 @@ run-tests:
 	@$(MAKE) --no-print-directory run-test-spam-core
 	@$(MAKE) --no-print-directory run-test-spam-repo
 	@$(MAKE) --no-print-directory run-test-spam-http
+	@$(MAKE) --no-print-directory run-test-spam-https
 	@$(MAKE) --no-print-directory run-test-spam-publish
 	@$(MAKE) --no-print-directory run-test-slopinit-ubsan
 	@$(MAKE) --no-print-directory run-test-login-ubsan
@@ -2571,8 +2595,8 @@ check: check-env rust-version-test kernel-module-test all toolchain-check slophe
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        login-initramfs login-initramfs-test \
        initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
-       rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish spam-http-initramfs \
-       spam-http-run spam-http-repo-run spam-https-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test
+       rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs spam-repo-initramfs run-test-spam-repo spam-publish-initramfs run-test-spam-publish spam-http-initramfs spam-https-initramfs \
+       spam-http-run spam-http-repo-run spam-https-run spam-https-repo-run sloptls-test-run sloptls-fuzz-run sloptls-loopback-run elf-audit-test
 	@echo "check: PASS"
 
 elf-audit-test: all toolchain-check
