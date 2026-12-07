@@ -262,7 +262,7 @@ fn check(o: &Options) -> core::result::Result<(), String> {
         return none(options, "only --json and --verbose apply to key generate; that option");
     }
     let dir = o.operands.first().map(String::as_str).unwrap_or("");
-    repo_config::location(dir).map_err(|r| match r {
+    repo_config::directory(dir).map_err(|r| match r {
         repo_config::Refused::Unavailable(_) => "publisher commands write a local directory (an absolute path)".to_string(),
         repo_config::Refused::Invalid(m) => m.to_string(),
     })?;

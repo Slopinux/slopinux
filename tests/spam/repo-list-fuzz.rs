@@ -27,6 +27,7 @@ fn entry(rng: &mut Rng, i: usize) -> Entry {
     Entry {
         name: if rng.chance(96) { format!("repo{}", i) } else { rng.pick(NAMES).to_string() },
         url: if rng.chance(96) { format!("/srv/r{}", rng.below(4)) } else { rng.pick(URLS).to_string() },
+        mirrors: Vec::new(),
         root_sha256: root,
         state_sha256: [root[0] ^ 0xa5; 32],
         state: if rng.chance(98) { format!("s-{:032x}", rng.next() as u128 | ((i as u128) << 64)) } else { "s-bad".to_string() },

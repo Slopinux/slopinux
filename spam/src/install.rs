@@ -114,6 +114,7 @@ impl Prepared {
         key: Option<&[u8; 32]>,
         optional: bool,
         dry: bool,
+        downloads: repo_install::Downloads,
     ) -> Result<Self> {
         // Verify all supplied candidates, including unused ones. No untrusted
         // archive can expand the trusted key set or silently be ignored as valid.
@@ -252,21 +253,26 @@ impl Prepared {
         candidates.push(root);
         let metadata: Vec<_> = candidates.iter().map(|c| c.metadata.clone()).collect();
         let selected = resolver::solve_claimed(&metadata, root_index, &keep, &claimed)?;
-        // Fetch the chosen repository archives (cache or repository), check each
-        // against its signed entry and replace the placeholder by the real record.
-        let mut fetched = 0usize;
-        for &i in &selected {
-            let Some((position, entry)) = candidates[i].offer.clone() else {
-                continue;
-            };
+        // Fetch the chosen repository archives (cache, local repository or HTTP,
+        // the HTTP ones in parallel), check each against its signed entry and
+        // replace the placeholder by the real record.
+        let chosen: Vec<(usize, usize, crate::repo_metadata::Target)> = selected
+            .iter()
+            .filter_map(|&i| candidates[i].offer.clone().map(|(position, entry)| (i, position, entry)))
+            .collect();
+        let archives = if chosen.is_empty() {
+            Vec::new()
+        } else {
             let Some((loaded, cache)) = &repositories else {
                 return Err(Error::Invalid("repository candidate without repositories"));
             };
-            let configured = loaded
-                .entries
-                .get(position)
-                .ok_or(Error::Invalid("repository position"))?;
-            let (archive, cached) = repo_install::fetch(configured, cache, &entry)?;
+            let wanted: Vec<(usize, &crate::repo_metadata::Target)> =
+                chosen.iter().map(|(_, position, entry)| (*position, entry)).collect();
+            repo_install::fetch_all(&loaded.entries, cache, &wanted, downloads)?
+        };
+        let mut fetched = 0usize;
+        let indices: Vec<usize> = chosen.iter().map(|c| c.0).collect();
+        for (i, (archive, cached)) in indices.into_iter().zip(archives) {
             fetched = fetched
                 .checked_add(archive.bytes.len())
                 .ok_or(Error::Invalid("candidate size overflow"))?;

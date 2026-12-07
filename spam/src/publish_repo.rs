@@ -118,7 +118,7 @@ pub struct Opened {
 /// exist) the directory at the absolute `path`, every component without following
 /// symbolic links, takes `DIR/.lock` and removes leftovers of interrupted runs.
 pub fn open(path: &str, create: bool) -> Result<Opened> {
-    repo_config::location(path).map_err(|r| match r {
+    repo_config::directory(path).map_err(|r| match r {
         repo_config::Refused::Unavailable(m) | repo_config::Refused::Invalid(m) => refuse("usage", m.to_string()),
     })?;
     let parts: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();

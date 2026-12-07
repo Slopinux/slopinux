@@ -18,7 +18,8 @@ use crate::{
     repo_metadata::{Error as MetaError, Role, Target as Offer},
     repo_trust::{self, TrustedState},
     repos::{self, Loaded, Repos},
-    repository::{self, LocalDirectory, Selection},
+    repo_transport::RepoTransport,
+    repository::{self, Selection},
     scope::Target,
     store::{self, Hook},
     version::Version,
@@ -94,8 +95,21 @@ fn missing(name: &str) -> Error {
     repos::error("not-found", format!("no repository named {} is configured", name))
 }
 
-fn transport(entry_url: &str) -> core::result::Result<LocalDirectory, MetaError> {
-    LocalDirectory::open(entry_url).map_err(|e| MetaError::Transport(Role::Root, e))
+/// The repository's transport (repo_transport.rs chooses it by the URL).
+fn transport(url: &str, mirrors: &[String]) -> core::result::Result<RepoTransport, MetaError> {
+    RepoTransport::open(url, mirrors).map_err(|e| MetaError::Transport(Role::Root, e))
+}
+
+/// A metadata error in words; for a transfer that failed over HTTP also every
+/// server tried and why, in words (D-118).
+fn reason(e: MetaError, transport: Option<&RepoTransport>) -> String {
+    let text = repo_config::describe(e);
+    match (e, transport.and_then(RepoTransport::failure)) {
+        (MetaError::Transport(..) | MetaError::Missing(_) | MetaError::Binding(_), Some(detail)) => {
+            format!("{} ({})", text, detail)
+        }
+        _ => text,
+    }
 }
 
 /// `repo list` row of one repository.
@@ -119,6 +133,7 @@ fn row(entry: &Entry, state: &TrustedState, now: u64) -> (Json, String) {
     let value = database::object(&[
         ("name", text(&entry.name)),
         ("url", text(&entry.url)),
+        ("mirrors", mirrors(entry)),
         ("root_sha256", text(&crate::repo_metadata::hex(&entry.root_sha256))),
         ("status", text(status)),
         ("reason", reason.map_or(Json::Null, |r| text(&repo_config::code(r)))),
@@ -133,9 +148,10 @@ fn row(entry: &Entry, state: &TrustedState, now: u64) -> (Json, String) {
         ("expires", expires.map_or(Json::Null, Json::from_u64)),
     ]);
     let human = format!(
-        "{} {} {}{} (targets version {}, {} package entries)",
+        "{} {}{} {}{} (targets version {}, {} package entries)",
         entry.name,
         entry.url,
+        mirrors_text(entry),
         status,
         message.map(|m| format!(": {}", m)).unwrap_or_default(),
         versions[3].1,
@@ -151,6 +167,7 @@ fn damaged_row(entry: &Entry, message: &str) -> (Json, String) {
     let value = database::object(&[
         ("name", text(&entry.name)),
         ("url", text(&entry.url)),
+        ("mirrors", mirrors(entry)),
         ("root_sha256", text(&crate::repo_metadata::hex(&entry.root_sha256))),
         ("status", text("damaged")),
         ("reason", text(&repo_config::code(MetaError::State))),
@@ -164,7 +181,20 @@ fn damaged_row(entry: &Entry, message: &str) -> (Json, String) {
         ("packages", Json::from_u64(0)),
         ("expires", Json::Null),
     ]);
-    (value, format!("{} {} damaged: {}", entry.name, entry.url, message))
+    (value, format!("{} {}{} damaged: {}", entry.name, entry.url, mirrors_text(entry), message))
+}
+
+fn mirrors(entry: &Entry) -> Json {
+    Json::Array(entry.mirrors.iter().map(|m| text(m)).collect())
+}
+
+/// ` (mirrors: A, B)` when the repository has mirrors.
+fn mirrors_text(entry: &Entry) -> String {
+    if entry.mirrors.is_empty() {
+        String::new()
+    } else {
+        format!(" (mirrors: {})", entry.mirrors.join(", "))
+    }
 }
 
 /// `spam repo list`.
@@ -187,13 +217,24 @@ pub fn list(target: &Target) -> Result<Answer> {
     Ok((Json::Array(rows), lines.join("\n")))
 }
 
-/// `spam repo add NAME URL --root-sha256 HEX`: bootstrap trust from the root
+/// `spam repo add NAME URL --root-sha256 HEX [--mirror URL …]`: bootstrap trust from the root
 /// metadata file with that SHA-256 (D-091 decision 3), run a complete first
 /// update and only then record the repository (open question 1 of D-114: a
 /// failure adds nothing and creates nothing). Checkpoints: `locked`,
 /// `repo-state-written`, `repo-list-written`, `before-commit`, `committed`,
 /// `commit-synced`.
-pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook: Hook) -> Result<Answer> {
+///
+/// `url` and `mirrors` are in their stored form (repo_config::location and
+/// mirrors). Over HTTP every metadata file is fetched from the URL, then each
+/// mirror in order (D-118); nothing is written before the first update passed.
+pub fn add(
+    target: &Target,
+    name: &str,
+    url: &str,
+    mirrors: &[String],
+    root_sha256: &[u8; 32],
+    hook: Hook,
+) -> Result<Answer> {
     if store::reader(target.policy()) {
         return Err(Error::Permission(
             "the system scope's repositories can only be changed by root".to_string(),
@@ -207,14 +248,17 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
     // The repository is verified before anything is created or locked, so a
     // refused `repo add` leaves no trace (not even a new state directory).
     let now = fs::now()?;
-    let refused = |e: MetaError| {
+    let refused = |e: MetaError, t: Option<&RepoTransport>| {
         repos::error(
             "repository",
-            format!("repository {} was not added: {}", name, repo_config::describe(e)),
+            format!("repository {} was not added: {}", name, reason(e, t)),
         )
     };
-    let mut transport = transport(url).map_err(refused)?;
-    let anchored = repo_trust::bootstrap(name, root_sha256, &mut transport, now).map_err(refused)?;
+    let mut transport = transport(url, mirrors).map_err(|e| refused(e, None))?;
+    let anchored = match repo_trust::bootstrap(name, root_sha256, &mut transport, now) {
+        Ok(anchored) => anchored,
+        Err(e) => return Err(refused(e, Some(&transport))),
+    };
     let update = repo_trust::update(&anchored, &mut transport, now);
     if let Err(e) = update.result {
         return Err(repos::error(
@@ -222,7 +266,7 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
             format!(
                 "repository {} was not added: its first update failed: {}",
                 name,
-                repo_config::describe(e)
+                reason(e, Some(&transport))
             ),
         ));
     }
@@ -238,17 +282,30 @@ pub fn add(target: &Target, name: &str, url: &str, root_sha256: &[u8; 32], hook:
             format!("at most {} repositories can be configured per scope", repo_config::MAX_REPOSITORIES),
         ));
     }
-    let state = update.state;
-    let (id, state_sha256) = repos.write_state(&state, hook)?;
-    let entry = Entry {
+    let mut entry = Entry {
         name: name.to_string(),
         url: url.to_string(),
+        mirrors: mirrors.to_vec(),
         root_sha256: *root_sha256,
-        state: id,
-        state_sha256,
+        // A placeholder no other entry names, until the state is written.
+        state: ["s-", "s-0"]
+            .iter()
+            .map(|p| format!("{}{}", p, "f".repeat(34 - p.len())))
+            .find(|s| repos.list.entries.iter().all(|e| &e.state != s))
+            .unwrap_or_default(),
+        state_sha256: [0; 32],
         checked: now,
         result: repo_config::OK.to_string(),
     };
+    // The list must fit its bound (64 KiB) with this repository's URLs; checked
+    // before the state is written, so a refusal leaves nothing behind.
+    let mut next = repos.list.clone();
+    next.entries.push(entry.clone());
+    next.encode().map_err(|m| {
+        repos::error("invalid", format!("repository {} was not added: {}", name, m))
+    })?;
+    let state = update.state;
+    (entry.state, entry.state_sha256) = repos.write_state(&state, hook)?;
     let mut next = repos.list.clone();
     next.entries.push(entry.clone());
     repos.commit(next, hook)?;
@@ -334,11 +391,12 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
                 continue;
             }
         };
-        let (state, result) = match transport(&entry.url) {
-            Err(e) => (old.clone(), Err(e)),
+        let (state, result, detail) = match transport(&entry.url, &entry.mirrors) {
+            Err(e) => (old.clone(), Err(e), String::new()),
             Ok(mut t) => {
                 let u = repo_trust::update(&old, &mut t, now);
-                (u.state, u.result)
+                let detail = u.result.err().map(|e| reason(e, Some(&t))).unwrap_or_default();
+                (u.state, u.result, detail)
             }
         };
         if state != old {
@@ -348,7 +406,8 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
         entry.result = match result {
             Ok(()) => repo_config::OK.to_string(),
             Err(e) => {
-                failed.push(format!("{} ({})", entry.name, repo_config::describe(e)));
+                let why = if detail.is_empty() { repo_config::describe(e) } else { detail };
+                failed.push(format!("{} ({})", entry.name, why));
                 repo_config::code(e)
             }
         };
