@@ -2,6 +2,28 @@
 
 Last updated: 2026-12-07. Only verified facts go here (see AGENTS.md §5).
 
+**Second cumulative Stage 7 security patch (2026-12-07, D-103):** verified the
+first patch's changes already present, then applied the additional `/run` mount
+change from `slopinux-stage7-security-2.patch`. `/run` is root:root mode 0755 with
+tmpfs capacity limited to 10% of RAM. Three new QEMU regressions fail before the
+change and pass afterwards: ownership/mode, statfs capacity against guest MemTotal,
+and EACCES when an unprivileged service attempts exclusive file creation. Root
+writes and ordinary service operation still pass. No new blocking defect was found
+in the added change; mount failures retain their existing log-and-continue policy.
+`make -j4 check` PASS (exit 0), including ELF audits, analysis of 193 C sources and
+12 Rust crates, and two-clean-build reproducibility. `make run-tests` PASS (exit 0),
+all 22 QEMU suites under KVM, kernel 7.3.7-zen1-1-zen, including the three new checks
+with both normal and UBSan init. Full checks used elevated permission as the
+ordinary host user for test sockets and scratch ownership; all outputs stay in
+`build/`. Logs: `build/stage7-patch2-before.log`, `build/stage7-patch2-after.log`,
+`build/stage7-patch2-check.log`, `build/stage7-patch2-qemu.log`.
+The separate TCG penetration rerun (`build/stage7-patch2-pentest/results.json`)
+reports expired-account admission, world-writable `/run`, raw terminal controls
+and forged lines absent, but journal eviction still present. Its shadow/control
+boundary checks are skipped because its deliberately expired account is refused;
+this is not a new successful run of those two probe checks. The unchanged original
+penetration-test claim, sources and results remain outside this task's commit.
+
 **Owner-supplied Stage 7 security patch (2026-12-07, D-102):** applied and
 reviewed the supplied patch: account-expiry/password-inactivity checks after
 password verification, explicit interactive-console vhangup/reopen, and escaped
@@ -1129,6 +1151,13 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Known issues
 
+- **Unprivileged journal flooding can evict older records (D-103).** The separate
+  post-patch penetration run (`build/stage7-patch2-pentest/results.json`) confirms
+  that 1,400 large datagrams sent below the per-uid rate limit rotate away an
+  earlier record. Neither supplied patch changes retention or separates trusted
+  audit records from unprivileged traffic. Escaping prevents terminal/line forgery,
+  not this loss of older evidence. This remains an open Stage 7 follow-up.
+
 - SPAM core (D-097): one default user profile and one active version per name;
   runtime dependencies are refused until #6; named/system scopes and ~/.local/bin
   integration are #8. The owner accepted initially refusing owner-unreadable files
@@ -1393,10 +1422,9 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   `/tmp`), any user can supply the file once its target is gone. Documented in
   `slopresolv.h` (D-086); a full-path check (an `openat` walk) is the recorded option
   if a deployment needs it.
-- Found while resolving #93, #95 and #96, not fixed there: `slopinit` mounts `/run`
-  as tmpfs without `mode=`, so it is presumably the kernel default 1777 (sticky,
-  world-writable) rather than 0755 (read from `slopinit/main.c`, not checked on a
-  booted guest; D-086). `db_write_atomic` in `slopuser/db.c` ignores a failure to
+- The D-086 `/run` issue is fixed by D-103: QEMU verifies mode 0755, root ownership,
+  a 10% RAM capacity and refused unprivileged creation. Still open from that review:
+  `db_write_atomic` in `slopuser/db.c` ignores a failure to
   open or `fsync` the directory after its rename, where `slopnet` now reports one
   (D-086). The test builds `passwd-test` and `slopuser-test` default to `/etc`
   without `--root`; every test line passes `--root`, so this matters only if a future

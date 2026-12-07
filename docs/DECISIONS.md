@@ -4100,3 +4100,30 @@ one and mark the old one `Superseded by D-NNN`.
   regression fails two assertions with the original client and passes all 59
   checks with the patched client, with both ordinary and UBSan daemons. Full
   host/QEMU results are recorded in STATUS.md. No dependency was added.
+
+## D-103 — Restrict the runtime tmpfs from the owner's second security patch
+
+- **Date:** 2026-12-07
+- **Problem:** the earlier guest penetration probe observed `/run` mounted mode
+  1777, allowing uid 1000 to create an 8 MiB file and reserve names there. Creating
+  the underlying mount-point directory as 0755 does not set the tmpfs root mode.
+- **Choice:** apply the additional change in the cumulative
+  `slopinux-stage7-security-2.patch`: pass mount data through `mount_one` and mount
+  `/run` with `mode=0755,size=10%`. Other mounts continue to receive NULL data.
+  The first patch's changes were verified already present and were not applied
+  twice. `/tmp` retains its existing shared writable behavior.
+- **Consequences:** ordinary users cannot create entries directly in `/run`.
+  Services needing writable runtime directories must receive suitable separately
+  owned subdirectories. The size limit bounds tmpfs file capacity; it is not a
+  complete per-user memory quota or protection against filling `/tmp`. Existing
+  mount-failure handling still logs failures and continues; this change adds no
+  fail-closed boot policy. Journal retention and its flooding finding are unchanged.
+- **Regression evidence:** three permanent checks fail against the previous
+  supervisor, then pass after application: root:root mode 0755, actual tmpfs
+  capacity at 10% of guest RAM (statfs against MemTotal, one-page rounding
+  tolerance), and EACCES on an exclusive create attempted by the existing
+  unprivileged service. The capacity test reads statistics instead of filling the
+  filesystem. These tests run only in QEMU. Logs:
+  `build/stage7-patch2-before.log`, `build/stage7-patch2-after.log`; full suite and
+  follow-up penetration-probe results are recorded in STATUS.md. No dependency
+  was added.

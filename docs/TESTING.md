@@ -13,6 +13,11 @@ fail against the original client. The manual console-descriptor probe is recorde
 in D-102: that scenario already revoked descriptors before the patch, so it is
 not evidence of a newly fixed exploit.
 
+The D-103 QEMU regressions check `/run` ownership/mode, statfs capacity against
+10% of the guest's MemTotal, and an EACCES result from an unprivileged service's
+exclusive file creation attempt. All three fail before the second patch and pass
+afterwards. Capacity is checked without allocating enough data to fill the guest.
+
 ## Test categories
 
 | Category | What | Where it runs | Required from |
