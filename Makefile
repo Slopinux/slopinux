@@ -673,23 +673,30 @@ $(eval $(call RUST_PROGRAM,rust-test,tests/rust/rust-test.rs))
 
 # SPAM (Stage 8, docs/SPAM.md): the library crate `spam` and its test programs.
 SPAM_RLIB := $(LIBDIR)/libspam.rlib
-$(SPAM_RLIB): $(wildcard spam/src/*.rs) $(SLOPLIBC_RLIB)
+# sloptls's rule is below; spam's rlib depends on it, so the name is set here.
+SLOPTLS_RLIB := $(LIBDIR)/libsloptls.rlib
+# Stage 8 #13 part 5 (D-119): spam uses sloptls for https:// (the production rlib,
+# never the test-hooks one); every spam program finds it through -L dependency and
+# already links slopcrypto, which sloptls calls.
+$(SPAM_RLIB): $(wildcard spam/src/*.rs) $(SLOPLIBC_RLIB) $(SLOPTLS_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
 	@$(BUILD_STEP) $(LOGS)/rustc-spam-library.log \
 	    $(RUSTC) $(RUSTFLAGS) --crate-type rlib --crate-name spam --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    -L dependency=$(LIBDIR) --extern sloptls=$(SLOPTLS_RLIB) \
 	    --out-dir $(dir $@) --emit=link,dep-info=$(RUST_DEPS)/spam-library.d spam/src/lib.rs
 -include $(RUST_DEPS)/spam-library.d
 
 .PHONY: clippy-spam-library
-clippy-spam-library: $(SLOPLIBC_RLIB)
+clippy-spam-library: $(SLOPLIBC_RLIB) $(SLOPTLS_RLIB)
 	@mkdir -p $(BUILD)/test/clippy/spam-library
 	@$(BUILD_STEP) $(LOGS)/clippy-spam-library.log \
 	    $(CLIPPY) $(CLIPPYFLAGS) --crate-type rlib --crate-name spam --extern sloplibc=$(SLOPLIBC_RLIB) \
+	    -L dependency=$(LIBDIR) --extern sloptls=$(SLOPTLS_RLIB) \
 	    --out-dir $(BUILD)/test/clippy/spam-library --emit=metadata spam/src/lib.rs
 CLIPPY_TARGETS += clippy-spam-library
 CLIPPY_ROOTS += spam/src/lib.rs
 
-$(eval $(call RUST_PROGRAM,spam-unit,tests/spam/spam-unit.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-unit,tests/spam/spam-unit.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-fuzz,tests/spam/spam-fuzz.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-codec,tests/spam/spam-codec.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-package,tests/spam/spam-package.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
@@ -697,7 +704,7 @@ $(eval $(call RUST_PROGRAM,spam,spam/main.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-core-fixture,tests/spam/spam-core-fixture.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-fault,tests/spam/spam-fault.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,spam-core-selftest,tests/spam/spam-core-selftest.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
-$(eval $(call RUST_PROGRAM,spam-http-test,tests/spam/spam-http-test.rs,$(SPAM_RLIB),$(SLOPCRYPTO_LIB)))
+$(eval $(call RUST_PROGRAM,spam-http-test,tests/spam/spam-http-test.rs,$(SPAM_RLIB) $(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 
 # Stage 8 #10 (D-092): the HTTP client against a fixture server on loopback.
 .PHONY: spam-http-run
@@ -752,7 +759,6 @@ run-test-spam-core: $(SPAM_CORE_INITRAMFS)
 # The test programs link slopcrypto; sloptls-test-ubsan is the same suite (crate
 # sloptls_test) over the UBSan-trap builds of slopcrypto and sloplibc, with sloplibc's
 # UBSan start object (Rust's own overflow checks cover the Rust side).
-SLOPTLS_RLIB := $(LIBDIR)/libsloptls.rlib
 $(SLOPTLS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
 	@$(BUILD_STEP) $(LOGS)/rustc-sloptls-library.log \
