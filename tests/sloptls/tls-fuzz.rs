@@ -356,6 +356,16 @@ fn check_failed(o: &Outcome, s: Setup, m: &Model, prefix: &[u8], what: &str, inp
     Ok(())
 }
 
+/// A change that reaches the handshake must stop it there: the client never sent its
+/// Finished (its only protected records may be one alert: 2 bytes, type, tag).
+fn no_finished(o: &Outcome, what: &str, input: &[u8]) -> Result<(), Failure> {
+    let protected: Vec<usize> = ts::records(&o.output).iter().filter(|r| r.0 == content::APPLICATION_DATA).map(|r| r.1.len()).collect();
+    if protected.iter().any(|&n| n != 2 + 1 + 16) {
+        return Err(crate::fail(&format!("tls: {}: the client finished the handshake (protected records of {:?} bytes) and failed only later ({:?})", what, protected, o.error), input));
+    }
+    Ok(())
+}
+
 fn mutate_message(rng: &mut Rng, msgs: &mut Vec<Vec<u8>>) {
     if msgs.is_empty() {
         return;
@@ -636,6 +646,13 @@ fn same_stream(a: &[Vec<u8>], b: &[Vec<u8>], plain: usize) -> bool {
     pa == pb && fa.concat() == fb.concat()
 }
 
+/// Whether `a` is `b`'s server bytes followed by more flight bytes.
+fn extends(a: &[Vec<u8>], b: &[Vec<u8>], plain: usize) -> bool {
+    let (pa, fa) = a.split_at(plain.min(a.len()));
+    let (pb, fb) = b.split_at(plain.min(b.len()));
+    pa == pb && fa.concat().starts_with(&fb.concat())
+}
+
 fn handshake_family(rng: &mut Rng, count: usize, counts: &mut Counts) -> Result<(), Failure> {
     let all = setups();
     counts.per_setup = alloc::vec![0; all.len()];
@@ -689,7 +706,13 @@ fn handshake_family(rng: &mut Rng, count: usize, counts: &mut Counts) -> Result<
             }
             (0, _) => {
                 let changed: Vec<String> = msgs.iter().enumerate().filter(|(i, x)| original.get(*i) != Some(*x)).map(|(i, x)| format!("#{} {}", i, crate::hex(x))).collect();
-                check_failed(&o, s, m, &[], &format!("changed handshake messages ({} of {} -> {}: {})", changed.len(), original.len(), msgs.len(), changed.join(" ")), &bytes)?;
+                let what = format!("changed handshake messages ({} of {} -> {}: {})", changed.len(), original.len(), msgs.len(), changed.join(" "));
+                check_failed(&o, s, m, &[], &what, &bytes)?;
+                // Bytes appended after the intact original handshake may complete it
+                // correctly (the failure comes after); any other change must stop it.
+                if !extends(&msgs, &original, if m.hrr.is_some() { 2 } else { 1 }) {
+                    no_finished(&o, &what, &bytes)?;
+                }
                 counts.message_refused += 1;
             }
             (_, Some(Class::Harmless(c))) => {
@@ -697,7 +720,11 @@ fn handshake_family(rng: &mut Rng, count: usize, counts: &mut Counts) -> Result<
                 counts.harmless[c] += 1;
             }
             (_, Some(Class::Harmful(k, name))) => {
-                check_failed(&o, s, m, &st.prefix(k), &format!("harmful record mutation ({} at record {})", name, k), &bytes)?;
+                let what = format!("harmful record mutation ({} at record {})", name, k);
+                check_failed(&o, s, m, &st.prefix(k), &what, &bytes)?;
+                if st.fin.is_some_and(|f| k <= f) {
+                    no_finished(&o, &what, &bytes)?;
+                }
                 counts.harmful += 1;
             }
             _ => {
