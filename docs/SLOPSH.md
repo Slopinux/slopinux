@@ -18,9 +18,10 @@ build/bin/slopsh my-script.sl 'one argument'
 build/bin/slopsh
 ```
 
-With no arguments, Slopsh reads stdin. It shows `slopsh$ ` on stderr if both
-stdin and stderr are terminals. The interactive editor is described below.
-Slopsh does not execute startup scripts. Use `--` before a
+With no arguments, Slopsh reads stdin. It shows the configured prompt (the
+default is `slopsh$ `) on stderr if both stdin and stderr are terminals. The
+interactive editor and the prompt configuration are described below. Slopsh does
+not execute startup scripts; `~/.slopsh.conf` is data. Use `--` before a
 script name beginning with `-`. With a script file, `$0` is that file name and
 the remaining arguments start at `$1`. For `-c COMMAND [NAME [ARG ...]]`,
 `NAME` replaces `$0` and `ARG` starts at `$1`.
@@ -91,25 +92,89 @@ ownership. A private `.slopsh_history.lock` serializes writes from different
 sessions; each save merges with the latest snapshot and evicts the oldest
 entries first. If persistence is unavailable, the session history still works.
 
-### Editor configuration
+### Editor and prompt configuration
 
-The editor reads `$HOME/.slopsh.conf` once at startup. Both settings default
-to `on`; to disable them, use:
+The editor reads `$HOME/.slopsh.conf` once at startup. The file is data, not a
+script: one `key = value` setting per line, with blank lines and `#` comments.
+An unquoted value ends at `#` and is trimmed; a double-quoted `"..."` value
+keeps its spaces and `#` and accepts only `\\` and `\"` escapes. If a key occurs
+more than once, the last value wins. Slopsh accepts up to 4 KiB from a singly
+linked regular file owned by the user with no group or world write permissions,
+under the same trusted `HOME` used for history. A missing file is silently
+skipped. An untrusted file (a symbolic link, another owner, group- or
+world-writable, several links, not a regular file), one that cannot be opened
+or read, a syntactically invalid file, an unknown prompt token, a control byte,
+an embedded NUL or excess size produces a diagnostic and leaves every default
+in effect.
+
+The editor settings are:
 
 ```ini
-highlight = off
-suggestions = off
+highlight = on
+suggestions = on
 ```
 
-The file is data: one `key = on|off` setting per line, with blank lines and `#`
-comments allowed. If a key occurs more than once, the last value wins.
-Slopsh accepts up to 4 KiB from a singly linked regular file owned by the user
-with no group or world write permissions, under the same trusted `HOME` used
-for history. A missing file is silently skipped. An untrusted file (a
-symbolic link, another owner, group- or world-writable, several links, not a
-regular file), one that cannot be opened or read, a syntactically invalid
-file, an embedded NUL or excess size produces a diagnostic and leaves both
-defaults in effect.
+The prompt settings are:
+
+```ini
+# left prompt; tokens are described below
+prompt = "{user}@{cwd} {mark} "
+# optional right prompt, at the right edge
+prompt_right = "{status} {duration}"
+# show the exit status: nonzero | always | never
+prompt_status = nonzero
+# show the command duration: on | off
+prompt_duration = on
+# the minimum duration to show, in milliseconds (0 shows every command)
+prompt_duration_min_ms = 1000
+# colours: auto | on | off
+prompt_colors = auto
+```
+
+The built-in defaults are `prompt = "slopsh$ "` and an empty `prompt_right`, so
+a file is needed to change the prompt. [config/slop/slopsh-root.conf](../config/slop/slopsh-root.conf)
+is the same example written for `/root/.slopsh.conf`; it is not installed by an
+image. Tokens:
+
+| Token | Value |
+|---|---|
+| `{user}` | the current user name, or the numeric uid when the database has no entry |
+| `{cwd}` | the current directory; a leading `$HOME` becomes `~`; a long path keeps its tail, prefixed with `...` |
+| `{mark}` | `#` for root and `$` otherwise |
+| `{status}` | the exit status of the last command that ran |
+| `{duration}` | how long that command took: `123ms`, `1.2s` or `1m02s` |
+| `{bold}` `{dim}` `{red}` `{green}` `{yellow}` `{blue}` `{magenta}` `{cyan}` `{reset}` | style; no screen cells |
+| `{{` `}}` | literal `{` and `}` |
+
+The left prompt is always shown. With `prompt_status = nonzero`, a status of
+zero is hidden; `always` shows it in green, `never` hides it. `{duration}` is
+shown only when it is at least `prompt_duration_min_ms`; the default hides
+commands that finish inside a second. The right prompt is right-aligned when
+the terminal has room for it; when it has no visible status or duration it is
+hidden, and it is not shown at the `> ` continuation prompt. The editable row
+reserves its width and one gap cell, so typing never overwrites it; a terminal
+too narrow for both hides the right prompt.
+
+`prompt_colors = auto` enables prompt colours unless `NO_COLOR` is set (any
+value, including empty) or `TERM=dumb`; `on` forces them and `off` removes every
+prompt SGR sequence. The editor's own highlighting is separate. `{user}`,
+`{cwd}` and the style names above expand to SGR sequences only; control bytes in
+a dynamic user name or directory are shown as `?` and never reach the terminal.
+
+A prompt is at most 200 screen cells and the right prompt at most 120; the
+longest configurable values are 2,048 and 1,024 bytes respectively. The left
+prompt is further shortened to fit the terminal width, reserving 11 editing
+cells and leaving the last column unused to avoid wrapping. Long directory
+paths keep their tail within that budget; literal text is cut at a whole glyph.
+The editor uses at most 240 columns. If even the minimum editing row cannot
+fit (or the terminal shrinks between prompt building and editor entry), it
+uses the plain line reader instead of issuing cursor moves outside the row. The prompt
+is rebuilt once per command into fixed buffers, without starting a process or
+allocating memory; the user name is resolved once at startup, the directory once
+per prompt, and `clock_gettime` is called twice around an executed command. The
+configuration is read only when the interactive editor starts: scripts, pipes
+and `TERM=dumb` keep the simple `slopsh$ ` prompt and read no config. `PS1` and
+`PS2` are not shell variables; this file is the only prompt configuration.
 
 ## Syntax and execution
 
@@ -805,7 +870,8 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `echo` (Slopbox provides `echo`, `kill`, `pwd` and `printf` as programs); the
   variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`; the invocation options
   `-i` and `-s`. Each gives a syntax error or "not found" (127) rather than doing
-  something else.
+  something else. `PS1`/`PS2` stay unsupported; the prompt is configured in
+  `~/.slopsh.conf` instead (D-101).
 - **A usage error in a special builtin other than `exit`** (for example
   `export bad-name=1`), or a failure such as `unset` of a readonly variable,
   `shift` past `$#` or a `.` file that is not found,
@@ -1256,7 +1322,7 @@ timeouts occurred. Both test targets are part of `make check`. See
 
 The interactive editor colours quotes, operators and comments and suggests
 same-line suffixes from history. Its two display settings live in the
-[editor configuration](#editor-configuration). Five new host tests cover
+[editor and prompt configuration](#editor-and-prompt-configuration). Five new host tests cover
 multiline colouring, explicit suggestion acceptance, both configuration
 switches, invalid and untrusted files, and identical script output and exit
 status with and without configuration. Both the regular and UBSan host
@@ -1265,6 +1331,19 @@ suites run these tests.
 The 2026-12-04 host benchmark (warm median of 60): 166,432-byte ELF, 0.231 ms
 startup, 0.472 ms for one Slopbox command, 2.507 ms for the 1,000-line script,
 12.658 ms for the 4.25 MB `cat | wc` pipeline, and 200 KiB RSS.
+
+### Prompt configuration (2026-12-06, D-101)
+
+The prompt is configured in `~/.slopsh.conf` as described in
+[editor and prompt configuration](#editor-and-prompt-configuration). The
+2026-12-06 host suites pass 169 tests in the regular and UBSan builds. The new
+cases cover the shipped root example, `{user}@{cwd} {mark}`, the right-hand
+status and duration, `nonzero`/`always`/`never`, the one-second duration
+threshold, `prompt_colors = auto` with and without `NO_COLOR`, invalid tokens and
+values, a narrow terminal that hides the right prompt, a long UTF-8 directory
+name, and a quoted `#`. The prompt is built without a process or heap allocation and is
+rebuilt only between commands, so the non-interactive benchmark above is
+unchanged.
 
 ### Default boot and serial acceptance (Stage 5 #11, D-043)
 

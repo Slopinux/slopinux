@@ -70,7 +70,7 @@ pub fn unhex32(text: &str) -> Result<[u8; 32]> {
     }
     let mut out = [0; 32];
     let digit = |b: u8| if b <= b'9' { b - b'0' } else { b - b'a' + 10 };
-    for (i, p) in text.as_bytes().chunks_exact(2).enumerate() {
+    for (i, p) in text.as_bytes().as_chunks::<2>().0.iter().enumerate() {
         out[i] = digit(p[0]) * 16 + digit(p[1]);
     }
     Ok(out)

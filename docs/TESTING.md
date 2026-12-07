@@ -903,6 +903,14 @@ copy's `build/reports/` and `build/logs/` as its artifact.
 
 ## Quality gates
 
+PR #99 prompt regressions in `tests/slopsh/test_slopsh.py` run in both shell
+builds through `make check`, including CI's ordinary-user and isolated root jobs.
+Expected privilege marks use the effective UID. Long directory and literal UTF-8
+prompts on 20-, 80- and 240-column PTYs must leave editing space, keep all cursor
+addresses within the real width, and support insertion and horizontal scrolling
+with the correct executed argument. Tiny 1-, 11- and 12-column terminals are
+also exercised. The long-prompt regression failed four cases before the fix.
+
 | To reach state | Required evidence |
 |---|---|
 | COMPILED | Builds with `-Werror` and passes the ELF audit |
@@ -913,3 +921,42 @@ copy's `build/reports/` and `build/logs/` as its artifact.
 
 A failing test is never deleted or weakened to pass a gate. If a test is wrong, fix it in its
 own commit explaining why.
+
+### Development network regression
+
+`make run-network-test` uses a fake QEMU to check that both `make run` and its
+`run-slopsh` alias pass the requested image and `-nic user,model=virtio-net-pci`,
+without port forwarding. It is part of `make check`, requires no kernel modules,
+and failed on the previous runner/image wiring.
+`console-image-test` selects the plain shell archive explicitly so this host check
+still needs no kernel module tree or real guest.
+
+`make run-test-slopsh`, part of `make run-tests`, boots the actual development
+network image and checks `slopnet check` and a gateway echo at the interactive
+prompt before the shell acceptance session. It needs no internet.
+`make run-test-slopsh RUN_INTERNET_TEST=1` additionally checks live DNS, ICMP echo
+and TCP port 443 at `www.kernel.org`. The live test is opt-in because it depends
+on host internet access, ping socket permissions and the remote service.
+
+### Rust minimum version
+
+`make rust-version-test` (part of `make check`) drives the real environment check
+with scratch Rust/Clippy executables and rlib files. It checks acceptance of stable
+Rust 1.96.0 and newer, numeric version ordering (including 1.100.0), rejection of
+older, malformed and prerelease versions, and rejection of mismatched Clippy.
+The real compiler, its rlibs and the resulting binaries still pass the ordinary
+build, Clippy, dependency audit and reproducibility checks (D-099).
+
+### Kernel selection and network drivers (PR #113, D-100)
+
+`make kernel-module-test`, part of `make check`, builds and extracts the real
+network-enabled development archive with synthetic kernel headers and ELF module
+fixtures under `build/`. It checks switching A → older B → A, keeping an unchanged
+archive unchanged, changing a kernel symlink target, fully built-in drivers (even
+without modules.dep), mixed built-in/modular drivers, modular PCI transport and
+its dependencies, missing drivers and dependency cycles. Obsolete staged modules
+must disappear when switching to a built-in configuration. Replacing selected
+direct/transitive modules or editing modules.dep/modules.builtin within the same
+release, even with preserved mtimes, must refresh the archive. No synthetic module
+is loaded on the host or booted in a guest, and the test needs no installed kernel
+or module tree. Actual boot/network behavior still runs in the standard QEMU suites.
