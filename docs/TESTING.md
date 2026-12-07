@@ -1410,7 +1410,12 @@ never end up in a runtime image, and the ELF audit enforces that.
   merge bug: `repo add`'s pre-write size check still counted the retained entry,
   so every resumed add failed as "damaged"; fixed in the merge), and that a stale
   cached archive is left by a dry run and deleted and fetched again over HTTP by an
-  install (a 503 then fails it with nothing installed).
+  install (a 503 then fails it with nothing installed). The per-file limit's
+  host-suite test (`root_limits`) also drives the root files asked of one server
+  at a time and a timestamp fetched again in each pass: limits 1/1/6 s, so 10 s
+  over 3 servers; a root file dripped and cut after 5.5 s on each server (at
+  `repo add` and for the next root), and three servers each delivering a stale
+  timestamp in 4.5 s (the `dripall` fixture kind); each must end within 12.5 s.
 
 ## Continuous integration
 

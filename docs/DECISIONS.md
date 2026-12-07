@@ -5970,6 +5970,18 @@ one and mark the old one `Superseded by D-NNN`.
     failed that way; a server that drips within the limits for the full hour does
     use up the others' share, which is the point. With one server no separate
     deadline is set (its one attempt has the same bound). No option (question 3).
+    The limit belongs to the file, not to one download of it (review of PR #130's
+    remark, 2026-12-07): `HttpRepository` counts the time spent on each metadata
+    file over every server and every pass of an update (or of `repo add`) and
+    gives each download only what is left, so the root lookups that ask one
+    server at a time (the pinned root at `repo add`, the next root's main URL
+    before the mirrors) and a timestamp, snapshot or targets file fetched again in
+    a later pass share one limit. Each root version is its own file (question 12).
+    Before this fix those fetches escaped it: the pinned root up to 1 h per server
+    (9 h with 8 mirrors), the next root 1 h on the main URL plus the mirrors' own
+    limit, and each pass started a fresh limit; the earlier worst-case figure of
+    38 h assumed the per-pass limits. Archives are fetched once per install, in
+    one download over all servers, so their limit was already per file.
     Only the test-only `spam-fault` program reads `SPAM_TEST_HTTP_LIMITS` and
     `SPAM_TEST_CONCURRENCY`, so the host suite tests slow servers in seconds and
     the scheduling at 1, 2 and 5 downloads.
@@ -6047,13 +6059,15 @@ one and mark the old one `Superseded by D-NNN`.
   - **Not supported:** HTTPS (#13), proxies (environment variables are ignored),
     content codings, resuming across runs, authentication.
 - **Worst cases with these limits** (8 mirrors, 9 servers; recorded for the owner,
-  review of PR #129, item 8): one file at most 66 min; an update at most one pass
-  per server, each reading at least the next root, the timestamp, snapshot and
-  targets: Σ over passes of 4 × (3,600 s + (8 − k) × 45 s) ≈ 38 h for one
-  repository (36 h before, with no per-file limit but no passes), so `spam update`
-  of 16 repositories ≈ 25 days; an install of up to 512 archives, 5 at a time,
-  ≈ 4.7 days (39 days before); the `repo add` root probe at most 9,216 requests
-  (above), not under the lock. All but `repo add` hold the scope lock throughout
+  review of PR #129, item 8, corrected after the per-file fix): one file at most
+  66 min over every server and pass; an update reads each root version it walks,
+  the timestamp, snapshot and targets, so without a key rotation 4 × 3,960 s ≈
+  4.4 h for one repository, plus 66 min per further root version (36 h before
+  this item, 38 h with per-pass limits), so `spam update` of 16 repositories
+  ≈ 2.9 days; an install of up to 512 archives, 5 at a time, ≈ 4.7 days (39 days
+  before); the `repo add` root probe at most 9,216 requests (above) and 1,024 ×
+  66 min ≈ 47 days if every version used its whole limit (≈ 1 year before), not
+  under the lock. All but `repo add` hold the scope lock throughout
   (decision 12); others fail at once with `busy`; `repo list`, `search` and `info`
   of uninstalled packages are unaffected. A silent last mirror no longer delays
   every update (the main URL's 404 for the next root is final).
@@ -6102,5 +6116,9 @@ one and mark the old one `Superseded by D-NNN`.
       fingerprint (#124 resumes its trusted state): (a) the mirrors given to the new
       `repo add` (none if none; implemented); (b) the retained mirrors unless new
       ones are given.
+  12. The per-file limit for root files: (a) one limit per root version file
+      (implemented: each `metadata/root/N.json` is a file); (b) one limit for the
+      whole root walk of up to 1,024 versions, so a long but legitimate chain of
+      rotations could be cut.
 - **Evidence:** STATUS.md (Stage 8 #10 part 2) and TESTING.md list the suites, their
   numbers and the mutants.

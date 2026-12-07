@@ -74,7 +74,7 @@ last refreshed for #8 on `stage8-8-profiles`.
   (it is exhaustive, so the compiler will point there); `repo_config::fetch_code`/
   `fetch_of`/`fetch_text` hold the stored codes and texts.
 - **Owner questions.** The owners answered D-118's questions A–O and the review's
-  on 2026-12-07 (decisions 7–13 there); eleven new questions are open, each
+  on 2026-12-07 (decisions 7–13 there); twelve new questions are open, each
   implemented with the smallest literal reading; if an answer changes a behaviour,
   change only that behaviour and its tests.
 - **Tests to extend.** `tests/spam/http-repo-cases.rs` (unit),
