@@ -46,31 +46,33 @@ static int void_pointer(const struct type *t)
     return is_pointer(t) && is_void(t->base);
 }
 
-static struct node *equality_pointers(struct sema *s, struct node *n)
+/* The pointer operands of == and != (6.5.9p2), converted to a common type: 1, or 0
+ * if they are not allowed. */
+static int equality_pointers(struct sema *s, struct node *n)
 {
     struct node *a = n->a, *b = n->b;
 
     if (is_pointer(a->ety) && is_npc(b)) {
         n->b = new_conv(s, b, vtype(s, a), CV_NULL);
-        return n;
+        return 1;
     }
     if (is_pointer(b->ety) && is_npc(a)) {
         n->a = new_conv(s, a, vtype(s, b), CV_NULL);
-        return n;
+        return 1;
     }
     if (!is_pointer(a->ety) || !is_pointer(b->ety))
-        return NULL;
+        return 0;
     if (compatible_unqual(a->ety->base, b->ety->base))
-        return n;
+        return 1;
     if (void_pointer(a->ety) && b->ety->base->kind != TY_FUNC) {
         n->b = new_conv(s, b, vtype(s, a), CV_POINTER);
-        return n;
+        return 1;
     }
     if (void_pointer(b->ety) && a->ety->base->kind != TY_FUNC) {
         n->a = new_conv(s, a, vtype(s, b), CV_POINTER);
-        return n;
+        return 1;
     }
-    return NULL;
+    return 0;
 }
 
 struct node *binary_expr(struct sema *s, struct node *n)
@@ -156,7 +158,7 @@ struct node *binary_expr(struct sema *s, struct node *n)
             (void)arith_operands(s, n);
             break;
         }
-        if (equality_pointers(s, n) != NULL)
+        if (equality_pointers(s, n))
             return n;
         return bad_operands(s, n, a, b);
     default:
