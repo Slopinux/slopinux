@@ -227,6 +227,18 @@ impl Fd {
         fd.close()?;
         self.sync()
     }
+    /// Replace `name` atomically: write a new `.tmp-` file exclusively with
+    /// exactly `mode` and sync it, run `step` (a fault checkpoint), then rename
+    /// it over `name`. The rename is the commit point: the caller syncs this
+    /// directory afterwards and treats a failure from then on as uncertain. A
+    /// failure before the rename leaves `name` unchanged (and at most a
+    /// `.tmp-` file, which `spam check` removes).
+    pub fn replace(&self, name: &str, bytes: &[u8], mode: u32, step: &dyn Fn() -> Result<()>) -> Result<()> {
+        let temporary = random_name(".tmp-")?;
+        self.write_new_mode(&temporary, bytes, mode)?;
+        step()?;
+        self.rename(&temporary, self, name)
+    }
     pub fn read(&self, path: &str, max: usize, trusted: bool) -> Result<Vec<u8>> {
         let fd = self.open(path, 0)?;
         let st = fd.stat()?;
@@ -467,6 +479,14 @@ pub fn read_external(path: &str, max: usize, trusted: bool) -> Result<Vec<u8>> {
         )
     })?);
     fd.read(path, max, false)
+}
+/// The wall clock in whole seconds since the Unix epoch (repository metadata
+/// expiry and clock checks, D-091). A clock before 1970 is an error.
+pub fn now() -> Result<u64> {
+    let mut ts = ffi::Timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: ts is a writable C timespec; CLOCK_REALTIME is a valid clock id.
+    cvt(unsafe { ffi::clock_gettime(ffi::CLOCK_REALTIME, &mut ts) })?;
+    u64::try_from(ts.tv_sec).map_err(|_| Error::Invalid("the system clock is before 1970"))
 }
 pub fn random_name(prefix: &str) -> Result<String> {
     let mut bytes = [0u8; 16];

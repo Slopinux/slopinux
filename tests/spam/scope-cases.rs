@@ -263,6 +263,7 @@ pub(super) fn run(c: &mut Checks) {
         protected: false,
         with_optional: false,
         files,
+        repository: None,
     };
     let db = Database {
         id: String::new(),

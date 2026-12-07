@@ -1,7 +1,8 @@
 //! Versioned, deterministic generation database. Parsed state is bounded and
 //! structurally validated; store auditing compares it with signed package archives.
 //! Format 3 (Stage 8 #7, D-090) keeps several versions per name and a selection
-//! (default version and pin) per name. It is the only format read or written.
+//! (default version and pin) per name. Format 4 (Stage 8 #9 part 2, D-114) adds
+//! each record's source repository; both are read, only format 4 is written.
 use crate::{
     fs::{Error, Result},
     json::{self, Json},
@@ -17,8 +18,10 @@ use alloc::{
 pub const MAX_DATABASE: usize = 8 * 1024 * 1024;
 pub const MAX_PACKAGES: usize = 256;
 pub const MAX_FILES: usize = 4096;
-/// The only database format this build reads and writes (D-090).
-pub const FORMAT: u64 = 3;
+/// The database format this build writes (D-114). Format 3 (D-090) is still
+/// read: its records predate repositories and have no source repository.
+pub const FORMAT: u64 = 4;
+const FORMAT_WITHOUT_SOURCES: u64 = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
     Explicit,
@@ -51,6 +54,9 @@ pub struct Record {
     pub protected: bool,
     pub with_optional: bool,
     pub files: Vec<File>,
+    /// The configured repository this archive was installed from (format 4);
+    /// None for a local archive (`install FILE --key KEY`) and format 3 records.
+    pub repository: Option<String>,
 }
 /// Per name: the default version (merged into the active tree) and its pin.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -338,6 +344,7 @@ impl Record {
             protected: false,
             with_optional: false,
             files,
+            repository: None,
         })
     }
     fn json(&self) -> Json {
@@ -364,10 +371,26 @@ impl Record {
             ("protected", Json::Bool(self.protected)),
             ("with_optional", Json::Bool(self.with_optional)),
             ("files", Json::Array(files)),
+            (
+                "repository",
+                self.repository.as_deref().map_or(Json::Null, s),
+            ),
         ])
     }
-    fn parse(v: &Json) -> Result<Self> {
-        shape(v, 8)?;
+    /// One record; `sources` (format 4) requires the `repository` field.
+    fn parse(v: &Json, sources: bool) -> Result<Self> {
+        shape(v, if sources { 9 } else { 8 })?;
+        let repository = if sources {
+            match v.get("repository") {
+                Some(Json::Null) => None,
+                Some(Json::String(name)) if crate::repo_metadata::valid_name(name) => {
+                    Some(name.clone())
+                }
+                _ => return Err(Error::Invalid("database repository field")),
+            }
+        } else {
+            None
+        };
         let with_optional = v
             .get("with_optional")
             .and_then(Json::as_bool)
@@ -457,6 +480,7 @@ impl Record {
             protected,
             with_optional,
             files,
+            repository,
         })
     }
 }
@@ -546,11 +570,13 @@ impl Database {
         if !matches!(v, Json::Object(_)) {
             return Err(Error::Invalid("database object shape"));
         }
-        if v.get("format").and_then(Json::as_u64) != Some(FORMAT) {
+        let format = v.get("format").and_then(Json::as_u64);
+        if format != Some(FORMAT) && format != Some(FORMAT_WITHOUT_SOURCES) {
             return Err(Error::Invalid(
-                "unsupported database format: only format 3 is read; older development formats are not converted",
+                "unsupported database format: only formats 3 and 4 are read; older development formats are not converted",
             ));
         }
+        let sources = format == Some(FORMAT);
         shape(&v, 4)?;
         if !generation(field(&v, "id")?) {
             return Err(Error::Invalid("database format or generation"));
@@ -566,7 +592,7 @@ impl Database {
         let mut previous: Option<Version> = None;
         let mut count = 0usize;
         for item in list {
-            let record = Record::parse(item)?;
+            let record = Record::parse(item, sources)?;
             let version =
                 Version::parse(&record.version).map_err(|_| Error::Invalid("database package identity"))?;
             if packages.last().is_some_and(|p: &Record| {

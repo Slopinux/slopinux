@@ -77,6 +77,8 @@ pub struct DIR {
 }
 
 /// `sys/reboot.h`
+/// `time.h`: the wall clock.
+pub const CLOCK_REALTIME: c_int = 0;
 pub const SLOP_REBOOT_POWER_OFF: c_uint = 0x4321_fedc;
 
 extern "C" {
@@ -135,6 +137,9 @@ extern "C" {
     pub fn readdir(dir: *mut DIR) -> *mut Dirent;
     pub fn closedir(dir: *mut DIR) -> c_int;
     pub fn slop_getrandom(buffer: *mut c_void, length: size_t) -> c_int;
+
+    // time.h (`clockid_t` is `int`, sys/types.h)
+    pub fn clock_gettime(clock_id: c_int, tp: *mut Timespec) -> c_int;
 
     // slopcrypto.h (linked only by programs using slopcrypto)
     pub fn slop_sha256(data: *const c_void, length: size_t, out: *mut u8);
