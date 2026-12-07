@@ -86,6 +86,22 @@ pub enum Net {
     Tls(Tls),
 }
 
+impl Tls {
+    /// A refused server or CA certificate (as opposed to a protocol failure).
+    pub fn certificate(self) -> bool {
+        matches!(
+            self,
+            Tls::UnknownCa
+                | Tls::HostName
+                | Tls::Expired
+                | Tls::NotYetValid
+                | Tls::CaExpired
+                | Tls::CaNotYetValid
+                | Tls::Certificate
+        )
+    }
+}
+
 /// Why TLS to an `https://` server failed, as stored in a repository's `result`
 /// code (D-120). The download library's text (`http::tls_text`) gives the
 /// details in messages.

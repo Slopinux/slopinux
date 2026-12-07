@@ -431,6 +431,7 @@ pub fn add(
         }
     };
     let (state, result, why) = update_over(&start, &mut transport, now);
+    let refused: Vec<String> = transport.warnings().to_vec();
     if result.is_err() {
         return Err(repos::error(
             "repository",
@@ -512,8 +513,8 @@ pub fn add(
         lines.push(format!("note: {}", w));
     }
     let skipped: Vec<String> = ca.map(|c| c.skipped.clone()).unwrap_or_default();
-    for s in &skipped {
-        lines.push(format!("warning: {}", s));
+    for w in skipped.iter().chain(&refused) {
+        lines.push(format!("warning: {}", w));
     }
     lines.push(format!(
         "repository added{}: {}",
@@ -528,6 +529,7 @@ pub fn add(
             ("resumed", Json::Bool(resumed)),
             ("warning", warning.as_deref().map_or(Json::Null, text)),
             ("ca_skipped", Json::Array(skipped.iter().map(|s| text(s)).collect())),
+            ("tls_warnings", Json::Array(refused.iter().map(|s| text(s)).collect())),
             ("scope", text(target.kind.text())),
         ]),
         lines.join("\n"),
@@ -706,9 +708,12 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
                 continue;
             }
         };
-        let (state, result, detail) = match transport(&entry.url, &entry.mirrors, anchors) {
-            Err(e) => (old.clone(), Err(e), String::new()),
-            Ok(mut t) => update_over(&old, &mut t, now),
+        let (state, result, detail, refused) = match transport(&entry.url, &entry.mirrors, anchors) {
+            Err(e) => (old.clone(), Err(e), String::new(), Vec::new()),
+            Ok(mut t) => {
+                let (state, result, detail) = update_over(&old, &mut t, now);
+                (state, result, detail, t.warnings().to_vec())
+            }
         };
         if state != old {
             (entry.state, entry.state_sha256) = repos.write_state(&state, hook)?;
@@ -722,11 +727,11 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
                 repo_config::code(e)
             }
         };
-        report.push((entry.clone(), state));
+        report.push((entry.clone(), state, refused));
     }
     repos.commit(next, hook)?;
     // Owners' answer of 2026-12-07: superseded states go after a successful update.
-    if report.iter().any(|(e, _)| e.result == repo_config::OK) {
+    if report.iter().any(|(e, _, _)| e.result == repo_config::OK) {
         repos.remove_unnamed(hook).map_err(repos::cleanup_failed)?;
     }
     let mut rows = Vec::new();
@@ -735,9 +740,16 @@ pub fn update(target: &Target, name: Option<&str>, hook: Hook) -> Result<(Answer
         rows.push(value);
         lines.push(format!("not updated: {}", human));
     }
-    for (entry, state) in &report {
-        let (value, human) = row(entry, state, now);
+    for (entry, state, refused) in &report {
+        let (mut value, human) = row(entry, state, now);
+        // D-120: servers whose certificate was refused while another served.
+        if let Json::Object(fields) = &mut value {
+            fields.insert("tls_warnings".to_string(), Json::Array(refused.iter().map(|w| text(w)).collect()));
+        }
         rows.push(value);
+        for w in refused {
+            lines.push(format!("warning: {}: {}", entry.name, w));
+        }
         lines.push(if entry.result == repo_config::OK {
             format!("updated: {}", human)
         } else {

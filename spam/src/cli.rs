@@ -638,6 +638,7 @@ fn execute(o: &Options, hook: Hook) -> Result<()> {
                 o.dry,
                 crate::repo_install::Downloads {
                     progress: if o.json { None } else { crate::progress::stderr_terminal() },
+                    warnings: !o.json,
                     hook,
                 },
             )?;

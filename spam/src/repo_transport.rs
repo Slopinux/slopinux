@@ -33,6 +33,15 @@ impl RepoTransport {
         }
     }
 
+    /// Every server whose certificate was refused while another one delivered
+    /// a file (network only, D-120).
+    pub fn warnings(&self) -> &[String] {
+        match self {
+            RepoTransport::Local(_) => &[],
+            RepoTransport::Http(h) => h.warnings(),
+        }
+    }
+
     /// Why the last failed fetch failed, naming each server tried (HTTP only).
     pub fn failure(&self) -> Option<&str> {
         match self {

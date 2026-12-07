@@ -199,6 +199,10 @@ pub fn stopped(stop: Stop, loaded: &Loaded) -> Error {
 #[derive(Clone, Copy)]
 pub struct Downloads {
     pub progress: Option<usize>,
+    /// Write a warning to standard error for each server whose certificate was
+    /// refused while another server delivered the archive (D-120; not with
+    /// `--json`, whose output is one document).
+    pub warnings: bool,
     pub hook: Hook,
 }
 
@@ -226,7 +230,7 @@ pub fn fetch_all(
     options: Downloads,
     commit: bool,
 ) -> Result<Vec<(Archive, bool)>> {
-    let Downloads { progress, hook } = options;
+    let Downloads { progress, hook, warnings } = options;
     let mut total: u64 = 0;
     for (_, target) in wanted {
         total = total.checked_add(target.length).ok_or(Error::Invalid("candidate size overflow"))?;
@@ -297,7 +301,14 @@ pub fn fetch_all(
             let (position, target) = wanted[i];
             let entry = entries.get(position).ok_or(Error::Invalid("repository position"))?;
             let bytes = match result {
-                Ok(got) => got.bytes,
+                Ok(got) => {
+                    if warnings {
+                        for w in &got.warnings {
+                            progress::write_stderr(format!("warning: {}: {}\n", identity(target), w).as_bytes());
+                        }
+                    }
+                    got.bytes
+                }
                 Err((FetchError::TooLarge, _)) => return Err(untrusted(entry, &identity(target), MetaError::PackageLength)),
                 Err((FetchError::Mismatch, why)) => {
                     return Err(repos::error(
