@@ -37,7 +37,7 @@ import diff_gcc  # noqa: E402
 import oracle as oracle_mod  # noqa: E402
 
 CC = os.environ.get("CC", "gcc")
-MIN_ORACLE = 3750
+MIN_ORACLE = 43000
 
 BUILD = os.environ.get("BUILD", os.path.join(ROOT, "build"))
 SLOPCC = os.path.join(BUILD, "bin", "slopcc")

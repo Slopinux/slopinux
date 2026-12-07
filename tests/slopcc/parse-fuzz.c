@@ -763,7 +763,7 @@ static void v_expr(unsigned depth)
         emit(PICK(ops));
         v_expr(depth + 1);
         break;
-    case 2: emit("-"); v_expr(depth + 1); break;
+    case 2: emit("-("); v_expr(depth + 1); emit(")"); break; /* never "--" */
     case 3: emit("!"); v_expr(depth + 1); break;
     case 4: emit("(int)("); v_expr(depth + 1); emit(")"); break;
     case 5:
