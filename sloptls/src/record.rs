@@ -154,6 +154,10 @@ impl Protection {
         }
         let length = content.len() + 1 + TAG_LEN;
         let start = out.len();
+        // Room for the whole record before the plaintext is copied: the buffer cannot
+        // grow (and move, leaving a copy in the freed allocation) while it holds the
+        // plaintext (the maintainer's P2 of 2026-12-07).
+        out.reserve(HEADER_LEN + length);
         out.extend_from_slice(&[content::APPLICATION_DATA, 0x03, 0x03, (length >> 8) as u8, length as u8]);
         out.extend_from_slice(content);
         #[cfg(sloptls_test_hooks)]
@@ -171,6 +175,8 @@ impl Protection {
         #[cfg(not(sloptls_test_hooks))]
         let forced = false;
         if forced || crypto::seal(self.aead, &self.keys.key.0, &nonce, &header, text, &mut tag).is_err() {
+            // The span may still hold plaintext: wiped before it leaves the vector.
+            crypto::wipe(&mut out[start..]);
             out.truncate(start);
             return Err(RecordError::Crypto);
         }
