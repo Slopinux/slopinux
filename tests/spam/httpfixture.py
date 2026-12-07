@@ -310,6 +310,7 @@ class RepoServer:
     the handshake, then close without an answer and without close_notify).
     `plaintext` counts connections whose first byte is not a TLS handshake record
     (a client speaking plain HTTP to the TLS port); they are closed unanswered.
+    `accepted` counts every TCP connection, with or without TLS.
     """
 
     def __init__(self, root, tls=None):
@@ -318,6 +319,7 @@ class RepoServer:
         self.handshakes = 0
         self.refused = 0
         self.plaintext = 0
+        self.accepted = 0
         self.cut_handshake = False
         self.lock = threading.Lock()
         self.rules = []
@@ -385,6 +387,8 @@ class RepoServer:
 
     def serve(self, conn):
         conn.settimeout(30)
+        with self.lock:
+            self.accepted += 1
         if self.tls is not None:
             try:
                 first = conn.recv(1, socket.MSG_PEEK)

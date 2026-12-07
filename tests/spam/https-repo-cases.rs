@@ -108,7 +108,7 @@ fn mirror_rules(c: &mut Checks) {
         "https mirrors: one http:// mirror among https:// ones is refused",
     );
     c.check(
-        matches!(repo_config::mirrors("http://a/r", &strings(&["https://b/r"])), Err(Refused::Invalid(m)) if m.contains("no CA file")),
+        matches!(repo_config::mirrors("http://a/r", &strings(&["https://b/r"])), Err(Refused::Invalid(m)) if m.contains("may not mix")),
         "https mirrors: an https:// mirror of an http:// repository is refused",
     );
     c.check(
@@ -388,27 +388,19 @@ fn sources(c: &mut Checks) {
             == strings(&["https://h/r/p/hello.slpkg", "https://m1:8443/x/p/hello.slpkg"]),
         "https archive source: a relative path below the URL, then each mirror, all https://",
     );
-    c.check(
-        texts(archive_source(&secure, &target("https://cdn.example/hello.slpkg"))) == strings(&["https://cdn.example/hello.slpkg"]),
-        "https archive source: an absolute https:// URL of an https:// repository is that URL",
-    );
-    let unsupported = |s: ArchiveSource<'_>, word: &str| matches!(s, ArchiveSource::Unsupported(m) if m.contains(word));
-    c.check(
-        unsupported(archive_source(&secure, &target("http://cdn.example/hello.slpkg")), "downgrade"),
-        "https archive source: an http:// archive URL of an https:// repository is refused as a downgrade",
-    );
-    c.check(
-        unsupported(archive_source(&web, &target("https://cdn.example/hello.slpkg")), "--ca"),
-        "https archive source: an https:// archive URL of an http:// repository is refused (no CA file)",
-    );
-    c.check(
-        unsupported(archive_source(&local, &target("https://cdn.example/hello.slpkg")), "--ca"),
-        "https archive source: an https:// archive URL of a local repository is refused (no CA file)",
-    );
-    c.check(
-        texts(archive_source(&web, &target("http://cdn.example/hello.slpkg"))) == strings(&["http://cdn.example/hello.slpkg"]),
-        "https archive source: http:// repositories keep their http:// archive URLs (D-118)",
-    );
+    // Owners' answer of 2026-12-07 (D-118): archives come only from the
+    // repository's own servers; a full URL of any scheme is refused in every kind
+    // of repository, so an https:// repository can never be led to http:// or to
+    // another host by its metadata.
+    let unsupported = |s: ArchiveSource<'_>| matches!(s, ArchiveSource::Unsupported(m) if m.contains("full URL"));
+    for (e, url, what) in [
+        (&secure, "https://cdn.example/hello.slpkg", "an https:// URL in an https:// repository"),
+        (&secure, "http://cdn.example/hello.slpkg", "an http:// URL in an https:// repository (no downgrade)"),
+        (&web, "https://cdn.example/hello.slpkg", "an https:// URL in an http:// repository"),
+        (&local, "https://cdn.example/hello.slpkg", "an https:// URL in a local repository"),
+    ] {
+        c.check(unsupported(archive_source(e, &target(url))), &format!("https archive source: {} is refused", what));
+    }
 }
 
 fn transports(c: &mut Checks) {

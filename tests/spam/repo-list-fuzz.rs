@@ -3,6 +3,11 @@
 //! command lines. Every accepted list must re-encode to exactly its own bytes
 //! and keep the list's invariants; every accepted code must be canonical; every
 //! accepted command line must keep the repository options' rules.
+//!
+//! Stage 8 #13 part 6 (D-120): entries carry `ca` (the stored CA file of an
+//! `https://` repository): generated valid, missing, on the wrong kind of
+//! repository, shared, or hostile (paths, bad names and digests, wrong shapes),
+//! also in hand-written format 3 files.
 use super::{mutate, Rng};
 use alloc::{
     format,
@@ -11,16 +16,23 @@ use alloc::{
 };
 use spam::{
     json::{self, Json},
-    repo_config::{self, Entry, List, Retained},
+    repo_config::{self, Ca, Entry, List, Retained},
     repo_metadata,
 };
 
 const NAMES: &[&str] = &["main", "extra", "r1", "R.2", "a-b_c+d", "-bad", "", ".hidden", "x y", "main"];
 const URLS: &[&str] = &["/srv/repo", "/srv//repo", "/srv/repo/", "relative", "http://h/p", "https://h/p", "/a/../b", "/", "/srv/re\u{1}po",
     // Stage 8 #10 part 2 (D-118): HTTP repositories, stored and not.
-    "http://h/p/", "http://H:80/p", "http://h:8080/q", "http://h/p?x", "http://h", "http://h/"];
+    "http://h/p/", "http://H:80/p", "http://h:8080/q", "http://h/p?x", "http://h", "http://h/",
+    // D-120: HTTPS repositories, stored and not.
+    "https://h/p", "https://h:8443/q", "https://H:443/p", "https://h/", "HTTPS://h/p"];
+/// D-120: stored CA file names, valid and not (a path, a state name, upper case).
+const CA_FILES: &[&str] = &["c-0123456789abcdef0123456789abcdef", "c-fedcba9876543210fedcba9876543210",
+    "c-00000000000000000000000000000000", "c-../../etc/passwd", "s-0123456789abcdef0123456789abcdef",
+    "c-0123456789ABCDEF0123456789abcdef", "c-0", ""];
 /// D-118: mirrors, valid and not (local, https://, the URL itself, duplicates).
-const MIRRORS: &[&str] = &["http://m/p", "http://m2:81/r", "/srv/m", "https://m/p", "http://h/p", "http://m/p/"];
+const MIRRORS: &[&str] = &["http://m/p", "http://m2:81/r", "/srv/m", "https://m/p", "http://h/p", "http://m/p/",
+    "https://m2:8443/r", "https://h/p"];
 const RESULTS: &[&str] = &["ok", "expired:targets", "signature:timestamp", "transport:root:not-found", "transport:snapshot:io-5", "no-metadata", "clock", "package", "bogus", "rollback:snapshot", "io-5"];
 
 fn entry(rng: &mut Rng, i: usize) -> Entry {
@@ -43,6 +55,21 @@ fn entry(rng: &mut Rng, i: usize) -> Entry {
         checked: rng.next() >> rng.below(64),
         result: if rng.chance(60) { "ok".to_string() } else { rng.pick(RESULTS).to_string() },
     }
+}
+
+/// A `ca` for an entry: usually right for its URL, sometimes missing or on the
+/// wrong kind of repository, with names that may be shared or invalid.
+fn ca(rng: &mut Rng, url: &str) -> Option<Ca> {
+    let wanted = repo_config::is_https(url);
+    let give = if wanted { rng.chance(90) } else { rng.chance(5) };
+    give.then(|| Ca {
+        file: if rng.chance(85) {
+            format!("c-{:032x}", rng.next() as u128 | ((rng.below(3) as u128) << 64))
+        } else {
+            rng.pick(CA_FILES).to_string()
+        },
+        sha256: [rng.next() as u8; 32],
+    })
 }
 
 /// A retained state: often one that collides with a configured entry (same name
@@ -109,11 +136,17 @@ fn invariants(list: &List) -> Result<(), String> {
             || repo_config::mirrors(&e.url, &e.mirrors).as_ref() != Ok(&e.mirrors)
             || !repo_config::valid_state(&e.state)
             || (e.result != repo_config::OK && repo_config::parse_code(&e.result).is_none())
+            || repo_config::is_https(&e.url) != e.ca.is_some()
+            || e.ca.as_ref().is_some_and(|c| !repo_config::valid_ca(&c.file))
+            || e.mirrors.iter().any(|m| repo_config::is_https(m) != repo_config::is_https(&e.url))
         {
             return Err(format!("invalid entry accepted: {:?}", e));
         }
         if list.entries[..i].iter().any(|o| o.name == e.name || o.state == e.state) {
             return Err("duplicate name or state accepted".to_string());
+        }
+        if e.ca.is_some() && list.entries[..i].iter().any(|o| o.ca.as_ref().map(|c| &c.file) == e.ca.as_ref().map(|c| &c.file)) {
+            return Err("a CA file shared by two entries accepted".to_string());
         }
     }
     Ok(())
@@ -123,7 +156,13 @@ fn invariants(list: &List) -> Result<(), String> {
 pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
     for i in 0..count {
         let n = if rng.chance(5) { 16 + rng.below(2) } else { rng.below(6) };
-        let entries: Vec<Entry> = (0..n).map(|k| entry(rng, k)).collect();
+        let entries: Vec<Entry> = (0..n)
+            .map(|k| {
+                let mut e = entry(rng, k);
+                e.ca = ca(rng, &e.url);
+                e
+            })
+            .collect();
         let kept = if rng.chance(5) { 16 + rng.below(2) } else { rng.below(4) };
         let retained = (0..kept).map(|k| self::retained(rng, &entries, k)).collect();
         let list = List { entries, retained };
@@ -138,9 +177,37 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                 invariants(&list).err().ok_or_else(|| format!("valid list not encoded {}", i))?;
                 // Write it anyway, as hostile input (format 1 has no retained states).
                 let old = rng.chance(20);
+                let remote = !old && rng.chance(50);
+                let hostile_ca = |rng: &mut Rng, e: &Entry| -> Json {
+                    match (rng.below(8), &e.ca) {
+                        (0, _) => Json::String("/etc/ssl/certs/ca.pem".to_string()),
+                        (1, _) => Json::Bool(true),
+                        (2, _) => Json::Object(
+                            [("file".to_string(), Json::String(rng.pick(CA_FILES).to_string()))].into_iter().collect(),
+                        ),
+                        (3, _) => Json::Object(
+                            [
+                                ("file".to_string(), Json::String(rng.pick(CA_FILES).to_string())),
+                                ("sha256".to_string(), Json::String("ab".repeat(rng.below(40)))),
+                            ]
+                            .into_iter()
+                            .collect(),
+                        ),
+                        (_, Some(c)) => Json::Object(
+                            [
+                                ("file".to_string(), Json::String(c.file.clone())),
+                                ("sha256".to_string(), Json::String(repo_metadata::hex(&c.sha256))),
+                            ]
+                            .into_iter()
+                            .collect(),
+                        ),
+                        (_, None) => Json::Null,
+                    }
+                };
+                let cas: Vec<Json> = list.entries.iter().map(|e| hostile_ca(rng, e)).collect();
                 let mut value = Json::Object(
                     [
-                        ("format".to_string(), Json::from_u64(if old { 1 } else { 2 })),
+                        ("format".to_string(), Json::from_u64(if old { 1 } else if remote { 3 } else { 2 })),
                         (
                             if old { "x-retained" } else { "retained" }.to_string(),
                             Json::Array(list.retained.iter().map(retained_json).collect()),
@@ -150,21 +217,25 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                             Json::Array(
                                 list.entries
                                     .iter()
-                                    .map(|e| {
-                                        Json::Object(
-                                            [
-                                                ("name", Json::String(e.name.clone())),
-                                                ("url", Json::String(e.url.clone())),
-                                                ("root_sha256", Json::String(repo_metadata::hex(&e.root_sha256))),
-                                                ("state", Json::String(e.state.clone())),
-                                                ("state_sha256", Json::String(repo_metadata::hex(&e.state_sha256))),
-                                                ("checked", Json::from_u64(e.checked)),
-                                                ("result", Json::String(e.result.clone())),
-                                            ]
-                                            .into_iter()
-                                            .map(|(k, v)| (k.to_string(), v))
-                                            .collect(),
-                                        )
+                                    .zip(cas)
+                                    .map(|(e, ca)| {
+                                        let mut fields = alloc::vec![
+                                            ("name", Json::String(e.name.clone())),
+                                            ("url", Json::String(e.url.clone())),
+                                            ("root_sha256", Json::String(repo_metadata::hex(&e.root_sha256))),
+                                            ("state", Json::String(e.state.clone())),
+                                            ("state_sha256", Json::String(repo_metadata::hex(&e.state_sha256))),
+                                            ("checked", Json::from_u64(e.checked)),
+                                            ("result", Json::String(e.result.clone())),
+                                        ];
+                                        if remote {
+                                            fields.push((
+                                                "mirrors",
+                                                Json::Array(e.mirrors.iter().map(|m| Json::String(m.clone())).collect()),
+                                            ));
+                                            fields.push(("ca", ca));
+                                        }
+                                        Json::Object(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
                                     })
                                     .collect(),
                             ),
