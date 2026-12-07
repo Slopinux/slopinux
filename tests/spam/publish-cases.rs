@@ -658,7 +658,10 @@ fn tampered_plans(c: &mut Checks) {
             let _ = pending.unlink(&format!("{}.json", other.name()));
         }
         let signed = pf::sign(&dir, &anchor, &[], &[1], now + 2);
-        c.check(matches!(signed, Err(Error::Repo("repository", _))), &format!("tampered plans ({}): repo sign refuses the edited release", role.name()));
+        c.check(
+            matches!(&signed, Err(Error::Repo("repository", m)) if m.contains("no publisher command")),
+            &format!("tampered plans ({}): repo sign refuses the edited release (its plan is not the rotation's)", role.name()),
+        );
         c.check(top.read("repo/metadata/root/2.json", 1 << 20, false).is_err(), &format!("tampered plans ({}): no root 2 is put in place", role.name()));
         c.check(pf::client(&dir, &anchor, None, now + 2).is_ok(), &format!("tampered plans ({}): a fresh client still adds the repository", role.name()));
         c.check(pf::client(&dir, &anchor, Some(&state), now + 2).is_ok(), &format!("tampered plans ({}): an existing client still updates", role.name()));

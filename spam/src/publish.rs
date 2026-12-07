@@ -649,7 +649,7 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
                     None => !shares_keys(&doc),
                 };
                 if !fine {
-                    return Err(bad("its root metadata changes keys in a way no publisher command does".to_string()));
+                    return Err(bad("its root metadata changes keys, or its plan lists roles, in a way no publisher command does".to_string()));
                 }
             }
             Role::Targets => {

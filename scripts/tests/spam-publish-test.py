@@ -621,6 +621,61 @@ def concurrency(p, directory, digest):
     assert p.cval(state, "update")[0]["last_update"] == "ok"
 
 
+def lost_key(p):
+    """Owner answer (2026-12-07): a lost targets key is replaced under the root key
+    alone. Through the real commands: an existing client updates and installs, a
+    fresh client adds the repository, targets signed with the lost key later are
+    refused, and an attempt without the root key changes nothing."""
+    directory = p.base / "repo-lost"
+    digest = p.create(directory, name="lost", prefix="lk-")
+    p.publish(directory, digest, [p.archive("lostpkg")], prefix="lk-")
+    state = p.client("lost")
+    p.cval(state, "repo", "add", "lost", directory, "--root-sha256", digest)
+    fork = p.base / "repo-lost-fork"
+    if fork.exists():
+        shutil.rmtree(fork)
+    shutil.copytree(directory, fork)
+    every = sum((["--expires", f"{r}={p.far}"] for r in ("root", "targets", "snapshot", "timestamp")), [])
+    rotate = ["repo", "rotate-key", directory, "--root-sha256", digest, "--role", "targets", "--old", p.pub("lk-targets"),
+              "--new", p.pub("lk-targets2"), *every]
+    before = snapshot(directory)
+    assert p.error(*rotate, "--signing-key", p.key("lk-targets2"), "--signing-key", p.key("lk-snapshot"),
+                   "--signing-key", p.key("lk-timestamp"))["code"] == "usage"
+    assert snapshot(directory) == before, "a rotation without the root key changed the directory"
+    done = p.value(*rotate, "--signing-key", p.key("lk-root"), "--signing-key", p.key("lk-targets2"),
+                   "--signing-key", p.key("lk-snapshot"), "--signing-key", p.key("lk-timestamp"))
+    assert done["committed"] and done["root_version"] == 2, done
+    assert p.cval(state, "update")[0]["last_update"] == "ok"
+    assert p.cval(state, "install", "lostpkg")["changed"]
+    fresh = p.client("lost-fresh")
+    assert p.cval(fresh, "repo", "add", "lost", directory, "--root-sha256", digest)["repository"]["versions"]["root"] == 2
+    # Whoever holds the lost key signs a newer release in the copy that still trusts it.
+    for _ in range(3):
+        p.value("repo", "sign", fork, "--root-sha256", digest, *sum((["--expires", f"{r}={p.far}"] for r in ("targets", "snapshot", "timestamp")), []),
+                "--signing-key", p.key("lk-targets"), "--signing-key", p.key("lk-snapshot"), "--signing-key", p.key("lk-timestamp"))
+    p.publish(fork, digest, [p.archive("thief")], prefix="lk-")
+    victim = p.client("lost-victim")
+    p.cval(victim, "repo", "add", "lost", directory, "--root-sha256", digest)
+    for sub in ("metadata/targets", "metadata/snapshot", "packages"):
+        for f in (fork / sub).iterdir():
+            if not (directory / sub / f.name).exists():
+                shutil.copy(f, directory / sub / f.name)
+    shutil.copy(fork / "repository.json", directory / "repository.json")
+    failed = p.cerr(victim, "update")
+    assert failed["code"] == "repository" and "targets metadata lacks" in failed["message"], failed
+    assert p.cerr(p.client("lost-late"), "repo", "add", "lost", directory, "--root-sha256", digest)["code"] == "repository"
+
+
+def answers(p):
+    """Owner answers kept as built: private keys only from files."""
+    directory = p.base / "repo"
+    digest = hashlib.sha256((directory / "metadata/root/1.json").read_bytes()).hexdigest()
+    for source in ("/dev/stdin", "-"):
+        error = p.error("repo", "sign", directory, "--root-sha256", digest, "--expires", f"timestamp={p.far}",
+                        "--signing-key", source)
+        assert error["code"] in ("invalid", "io", "repository"), (source, error)
+
+
 def secrets(p):
     """No private key byte in any output of the suite."""
     for f in p.keys.iterdir():
@@ -641,6 +696,8 @@ def test(c):
     thresholds(p)
     criterion9(p)
     concurrency(p, directory, digest)
+    lost_key(p)
+    answers(p)
     lines = matrices(p, directory, digest)
     n = secrets(p)
     c["matrix"].extend(lines)
