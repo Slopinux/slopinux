@@ -50,6 +50,15 @@ fn check_validity(cert: &Certificate<'_>, now: UnixTime) -> Result<(), ErrorKind
     Ok(())
 }
 
+/// A certificate's key is accepted: the owners' key policy, then slopcrypto's own key
+/// checks (`verify::check_key`), so a key that can never verify is refused here, not
+/// first when it is used.
+fn check_key(cert: &Certificate<'_>) -> Result<(), ErrorKind> {
+    let key = cert.public_key()?;
+    key.check_policy()?;
+    verify::check_key(&key)
+}
+
 /// Checks every certificate of the path gets, the anchor included: version 3, an
 /// accepted signature algorithm (even where the signature is not verified, so a SHA-1
 /// self-signature refuses the chain, owners' answer 2), an accepted key, and no
@@ -60,9 +69,7 @@ fn check_profile(cert: &Certificate<'_>) -> Result<(), ErrorKind> {
         return Err(ErrorKind::UnsupportedVersion);
     }
     cert.signature_algorithm()?;
-    let key = cert.public_key()?;
-    key.check_policy()?;
-    verify::check_key(&key)?;
+    check_key(cert)?;
     let ext = cert.extensions();
     if ext.name_constraints {
         return Err(ErrorKind::NameConstraints);
@@ -139,7 +146,14 @@ fn build<'a>(received: &[&'a [u8]], parsed: &[Certificate<'a>], anchors: &'a Tru
         let mut found = None;
         for a in anchors.with_subject(cert.issuer()) {
             let candidate = Certificate::parse(&a.der).map_err(|k| Error::new(k, Position::Anchor))?;
-            match check_signature(cert, &candidate) {
+            // A key the policy or slopcrypto refuses is the anchor's fault; a signature
+            // that does not verify, or an algorithm the key cannot take, is the fault of
+            // the certificate that carries it.
+            let outcome = match check_key(&candidate) {
+                Err(kind) => Err(Error::new(kind, Position::Anchor)),
+                Ok(()) => check_signature(cert, &candidate).map_err(|kind| at(i, kind)),
+            };
+            match outcome {
                 Ok(()) => {
                     found = Some((candidate, a.der.as_slice()));
                     break;
@@ -157,7 +171,7 @@ fn build<'a>(received: &[&'a [u8]], parsed: &[Certificate<'a>], anchors: &'a Tru
             continue;
         }
         return Err(match first_error {
-            Some(kind) => at(i, kind),
+            Some(e) => e,
             None if i + 1 < n => at(i + 1, ErrorKind::IssuerMismatch),
             None => at(i, ErrorKind::UnknownIssuer),
         });
@@ -219,6 +233,9 @@ pub fn verify_server(certificates: &[&[u8]], anchors: &TrustAnchors, name: &Serv
         // revocation is not checked (owners' decision 5, D-094).
         check_signature(cert, working_issuer).map_err(at)?;
         check_validity(cert, now).map_err(at)?;
+        // Defence in depth: path building already chained these names, so this check
+        // cannot fail today (an equivalent mutant in TESTING.md); it keeps 6.1.3 (a)(4)
+        // true if the builder ever changes.
         if cert.issuer() != working_issuer.subject() {
             return Err(at(ErrorKind::IssuerMismatch));
         }
