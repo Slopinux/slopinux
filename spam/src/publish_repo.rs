@@ -751,6 +751,7 @@ fn accepted_by_readers(repo: &Opened, base: Option<&Base>, release: &Release, an
 
 /// What the commands share: signs what the run can, writes the archives and the
 /// pending release, and commits once every threshold is met.
+#[allow(clippy::too_many_arguments)]
 fn finish(
     repo: &Opened,
     start: Start,
