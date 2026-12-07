@@ -2,12 +2,13 @@
 //! `sandbox::run`, which is PID 1 of a new PID namespace inside a new user namespace.
 //! It builds the root, locks itself down, starts the script and reports its status.
 //!
-//! The child allocates nothing: every string it needs is prepared by the parent in
-//! `Prepared`. Each step is checked; on failure it reports the step and errno to the
+//! Every string the child needs is prepared by the parent in `Prepared`; the child
+//! allocates only the short ancestor lists of the overlap check. Each step is
+//! checked; on failure it reports the step and errno to the
 //! parent and exits, before the script runs.
 
 use crate::sandbox::{
-    Error, Identity, Spec, Step, MESSAGE, REPORT_SETUP, REPORT_STATUS, TMPFS_MAGIC,
+    Error, Identity, Spec, Step, MESSAGE, REPORT_LOST, REPORT_SETUP, REPORT_STATUS, TMPFS_MAGIC,
 };
 use alloc::{ffi::CString, string::String, vec::Vec};
 use core::ffi::CStr;
@@ -38,7 +39,6 @@ pub fn inside_ids(id: Identity) -> (u32, u32) {
 }
 
 const SIGKILL: u64 = 9;
-const O_RDONLY: i32 = 0;
 const AT_FDCWD: i32 = ffi::AT_FDCWD;
 const S_IFCHR: u32 = 0o020000;
 /// statfs(2) f_flags bits.
@@ -314,8 +314,60 @@ fn prctl(fd: i32, step: Step, option: i32, arg: u64) {
     ok(fd, step, unsafe { ffi::prctl(option, arg, 0, 0, 0) });
 }
 
+/// Every signal back to its default action and an empty signal mask, so neither the
+/// sandbox's init (which must see SIGCHLD to wait) nor the script depends on the
+/// caller's signal state (an ignored signal stays ignored across execve).
+fn reset_signals(fd: i32) {
+    let default = ffi::SigAction::default();
+    for signal in 1..=64 {
+        if signal == 9 || signal == 19 {
+            continue; // SIGKILL and SIGSTOP cannot be changed
+        }
+        // SAFETY: sets SIG_DFL with an empty mask and no flags.
+        ok(fd, Step::Signals, unsafe { ffi::sigaction(signal, &default, core::ptr::null_mut()) });
+    }
+    let empty = ffi::SigSet { bits: 0 };
+    // SAFETY: sets an empty mask; no old mask is read.
+    ok(fd, Step::Signals, unsafe { ffi::sigprocmask(ffi::SIG_SETMASK, &empty, core::ptr::null_mut()) });
+}
+
+/// A close-on-exec duplicate of `old` numbered 3 or above (0-2 are replaced later).
+fn above_stdio(fd: i32, old: i32) -> i32 {
+    // SAFETY: duplicates a descriptor of this process.
+    let new = unsafe { ffi::fcntl(old, ffi::F_DUPFD_CLOEXEC, 3) };
+    ok(fd, Step::InitStdio, new);
+    new
+}
+
+/// The (device, inode) of a directory and of each of its ancestors up to the root,
+/// found through "..", so an input and the build area that name the same tree
+/// through different host paths (a bind mount) are recognised.
+fn lineage(fd: i32, start: i32) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    // SAFETY: duplicates the descriptor so the walk can close its own copies.
+    let mut dir = unsafe { ffi::fcntl(start, ffi::F_DUPFD_CLOEXEC, 3) };
+    ok(fd, Step::Overlap, dir);
+    for _ in 0..4096 {
+        let st = fstat(fd, Step::Overlap, dir);
+        if out.last() == Some(&(st.st_dev, st.st_ino)) {
+            break; // ".." of the root is the root
+        }
+        out.push((st.st_dev, st.st_ino));
+        // SAFETY: dir is open; ".." is opened as a path descriptor only.
+        let up = unsafe { ffi::openat(dir, c"..".as_ptr(), ffi::O_PATH | ffi::O_DIRECTORY | ffi::O_CLOEXEC) };
+        // SAFETY: dir was opened above and is replaced.
+        unsafe { ffi::close(dir) };
+        ok(fd, Step::Overlap, up);
+        dir = up;
+    }
+    // SAFETY: the last descriptor of the walk.
+    unsafe { ffi::close(dir) };
+    out
+}
+
 /// The child's whole life; never returns.
-pub(crate) fn main(p: &Prepared, fd: i32, life: i32) -> ! {
+pub(crate) fn main(p: &Prepared, report_fd: i32, life: i32) -> ! {
+    let fd = report_fd;
     // The sandbox dies with its parent; if the parent is already gone, stop now.
     prctl(fd, Step::Parent, ffi::PR_SET_PDEATHSIG, SIGKILL);
     let mut pfd = ffi::Pollfd { fd: life, events: ffi::POLLIN, revents: 0 };
@@ -326,6 +378,11 @@ pub(crate) fn main(p: &Prepared, fd: i32, life: i32) -> ! {
     }
     // SAFETY: life is this process's copy of the read end.
     unsafe { ffi::close(life) };
+    reset_signals(fd);
+    // The report pipe and the caller's output move above 0-2, which become the
+    // sandbox's /dev/null once it exists.
+    let fd = above_stdio(fd, fd);
+    let output = above_stdio(fd, p.output);
 
     // Identity inside the user namespace (only the caller's own IDs exist there).
     write_proc(fd, Step::Setgroups, c"/proc/self/setgroups", b"deny");
@@ -347,12 +404,22 @@ pub(crate) fn main(p: &Prepared, fd: i32, life: i32) -> ! {
         if b.writable {
             let st = fstat(fd, step, sources[i]);
             // SAFETY: getuid has no arguments.
-            if st.st_uid != unsafe { ffi::getuid() } {
+            if st.st_uid != unsafe { ffi::getuid() } || st.st_mode & 0o7777 != 0o700 {
                 fail_with(fd, step, ffi::EPERM);
             }
             if locked(fd, step, sources[i]) & ffi::MS_RDONLY != 0 {
                 fail_with(fd, step, ffi::EROFS);
             }
+        }
+    }
+    // The build area must not be an input, lie inside one or contain one, by any
+    // path: compare device and inode along each tree's ancestors.
+    let build_index = p.binds.len() - 1;
+    let build_line = lineage(fd, sources[build_index]);
+    for &input in sources.iter().take(build_index) {
+        let input_line = lineage(fd, input);
+        if build_line.contains(&input_line[0]) || input_line.contains(&build_line[0]) {
+            fail_with(fd, Step::Overlap, ffi::EEXIST);
         }
     }
     let mut devices = [-1i32; DEVICES.len()];
@@ -450,6 +517,20 @@ pub(crate) fn main(p: &Prepared, fd: i32, life: i32) -> ! {
     let r = mount(null(), c"/", null(),
         ffi::MS_REMOUNT | ffi::MS_BIND | ffi::MS_RDONLY | ffi::MS_NOSUID | ffi::MS_NODEV | ffi::MS_NOEXEC, null());
     ok(fd, Step::ReadOnlyRoot, r);
+    // The init's own 0-2 (the caller's, possibly a terminal) become /dev/null.
+    // SAFETY: path terminated; read-write.
+    let null_fd = unsafe { ffi::openat(AT_FDCWD, c"/dev/null".as_ptr(), ffi::O_RDWR) };
+    ok(fd, Step::InitStdio, null_fd);
+    for target in 0..3 {
+        if null_fd != target {
+            // SAFETY: duplicates a descriptor of this process.
+            ok(fd, Step::InitStdio, unsafe { ffi::dup2(null_fd, target) });
+        }
+    }
+    if null_fd > 2 {
+        // SAFETY: null_fd was opened above.
+        unsafe { ffi::close(null_fd) };
+    }
     // SAFETY: the name is readable for its length.
     ok(fd, Step::Hostname, unsafe { ffi::sethostname(HOSTNAME.as_ptr().cast(), HOSTNAME.len()) });
     // SAFETY: path terminated.
@@ -469,7 +550,7 @@ pub(crate) fn main(p: &Prepared, fd: i32, life: i32) -> ! {
             ok(fd, Step::ResourceLimits, unsafe { ffi::setrlimit(resource, &l) });
         }
     }
-    close_others(fd, &[fd, p.output]);
+    close_others(fd, &[fd, output]);
 
     // Drop everything that could regain privilege, irreversibly.
     prctl(fd, Step::NoNewPrivs, ffi::PR_SET_NO_NEW_PRIVS, 1);
@@ -498,48 +579,107 @@ pub(crate) fn main(p: &Prepared, fd: i32, life: i32) -> ! {
     ok(fd, Step::Capabilities, unsafe { ffi::capset(&mut header, none.as_ptr()) });
     prctl(fd, Step::Dumpable, ffi::PR_SET_DUMPABLE, 0);
 
+    // The script writes into a pipe of the sandbox's own; this process copies it into
+    // the caller's output, which the script never holds (so it cannot reopen, read,
+    // truncate or chmod the caller's file through /proc/self/fd).
+    let mut relay = [-1i32; 2];
+    // SAFETY: the array has room for two descriptors.
+    ok(fd, Step::Relay, unsafe { ffi::pipe2(relay.as_mut_ptr(), ffi::O_CLOEXEC) });
     // SAFETY: fork in a single-threaded process.
     let script = unsafe { ffi::fork() };
     ok(fd, Step::Fork, script);
     if script == 0 {
-        exec_script(p, fd);
+        exec_script(p, fd, relay[1]);
     }
-    // SAFETY: this process no longer needs the output descriptor.
-    unsafe { ffi::close(p.output) };
-    let mut status = 0;
-    loop {
-        // SAFETY: as PID 1 of the namespace it reaps every orphan; status is writable.
-        let r = unsafe { ffi::waitpid(-1, &mut status, 0) };
-        if r == script {
-            break;
-        }
-        if r < 0 && ffi::errno() != ffi::EINTR {
-            fail(fd, Step::Wait);
-        }
-    }
+    // SAFETY: the script holds the write end now.
+    unsafe { ffi::close(relay[1]) };
+    let status = relay_and_wait(fd, script, relay[0], output);
     report(fd, REPORT_STATUS, Step::Wait, status);
     // Exiting as PID 1 makes the kernel kill every process left in the namespace.
     // SAFETY: ends this process.
     unsafe { ffi::_exit(0) }
 }
 
-/// The script's process: standard descriptors, then exec.
-fn exec_script(p: &Prepared, fd: i32) -> ! {
-    // Fresh duplicates (without close-on-exec) of the output as 1 and 2.
-    let (first, second) = if p.output == 2 { (1, 2) } else { (2, 1) };
-    // SAFETY: duplicates descriptors of this process.
-    ok(fd, Step::Stdio, unsafe { ffi::dup2(p.output, first) });
-    // SAFETY: as above.
-    ok(fd, Step::Stdio, unsafe { ffi::dup2(first, second) });
-    // SAFETY: path terminated; read-only.
-    let null_fd = unsafe { ffi::openat(AT_FDCWD, c"/dev/null".as_ptr(), O_RDONLY) };
-    ok(fd, Step::Stdio, null_fd);
-    if null_fd != 0 {
-        // SAFETY: as above.
-        ok(fd, Step::Stdio, unsafe { ffi::dup2(null_fd, 0) });
-        // SAFETY: null_fd was opened above.
-        unsafe { ffi::close(null_fd) };
+/// Copies the script's output into the caller's descriptor until the script has
+/// ended, reaping every orphan meanwhile (this is the namespace's PID 1), then copies
+/// what is left in the pipe and returns the script's wait status. A failing write to
+/// the output (the caller stopped reading) discards the rest; the build goes on.
+fn relay_and_wait(fd: i32, script: i32, from: i32, to: i32) -> i32 {
+    // SAFETY: F_SETFL with O_NONBLOCK on our own pipe end.
+    ok(fd, Step::Relay, unsafe { ffi::fcntl(from, ffi::F_SETFL, ffi::O_NONBLOCK) });
+    let mut buffer = [0u8; 4096];
+    let mut writable = true;
+    let mut open = true;
+    let mut copy = |writable: &mut bool| -> bool {
+        // SAFETY: buffer is writable for its length.
+        let n = unsafe { ffi::read(from, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if n <= 0 {
+            return n == 0; // true: end of file
+        }
+        let mut done = 0usize;
+        while *writable && done < n as usize {
+            // SAFETY: the slice is readable for its length.
+            let w = unsafe { ffi::write(to, buffer[done..].as_ptr().cast(), n as usize - done) };
+            if w <= 0 {
+                if w < 0 && ffi::errno() == ffi::EINTR {
+                    continue;
+                }
+                *writable = false;
+            } else {
+                done += w as usize;
+            }
+        }
+        false
+    };
+    let mut status = 0;
+    loop {
+        if open {
+            let mut pfd = ffi::Pollfd { fd: from, events: ffi::POLLIN, revents: 0 };
+            // SAFETY: one valid pollfd; at most 100 ms, so the script's end is seen
+            // even while background processes keep the pipe open.
+            if unsafe { ffi::poll(&mut pfd, 1, 100) } > 0 {
+                open = !copy(&mut writable);
+            }
+        } else {
+            let t = ffi::Timespec { tv_sec: 0, tv_nsec: 100_000_000 };
+            // SAFETY: t is a valid timespec.
+            unsafe { ffi::nanosleep(&t, core::ptr::null_mut()) };
+        }
+        loop {
+            // SAFETY: reaps any child without blocking; status is writable.
+            let r = unsafe { ffi::waitpid(-1, &mut status, 1 /* WNOHANG */) };
+            if r == script {
+                // What the script wrote before it ended is still in the pipe.
+                while open {
+                    let mut pfd = ffi::Pollfd { fd: from, events: ffi::POLLIN, revents: 0 };
+                    // SAFETY: one valid pollfd, no waiting.
+                    if unsafe { ffi::poll(&mut pfd, 1, 0) } <= 0 || pfd.revents & ffi::POLLIN == 0 {
+                        break;
+                    }
+                    open = !copy(&mut writable);
+                }
+                return status;
+            }
+            if r > 0 {
+                continue; // an orphan; look for more
+            }
+            if r < 0 && ffi::errno() != ffi::EINTR {
+                report(fd, REPORT_LOST, Step::Wait, ffi::errno());
+                // SAFETY: ends this process; the namespace goes with it.
+                unsafe { ffi::_exit(127) };
+            }
+            break; // r == 0: nothing to reap yet
+        }
     }
+}
+
+/// The script's process: standard descriptors, then exec. Its stdout and stderr are
+/// the sandbox's relay pipe, stdin the sandbox's /dev/null (already 0).
+fn exec_script(p: &Prepared, fd: i32, relay: i32) -> ! {
+    // SAFETY: duplicates descriptors of this process (relay is 3 or above).
+    ok(fd, Step::Stdio, unsafe { ffi::dup2(relay, 1) });
+    // SAFETY: as above.
+    ok(fd, Step::Stdio, unsafe { ffi::dup2(relay, 2) });
     close_others(fd, &[fd, -1]);
     // SAFETY: program, argv and env are NUL-terminated and argv/env end in NULL.
     unsafe { ffi::execve(p.program.as_ptr(), p.argv.as_ptr(), p.env.as_ptr()) };

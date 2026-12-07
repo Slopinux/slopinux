@@ -9,7 +9,7 @@
 
 use crate::sandbox_child;
 pub use crate::sandbox_spec::{check, Bind, Limits, Spec};
-use alloc::{ffi::CString, vec::Vec};
+use alloc::{ffi::CString, string::String, vec::Vec};
 use sloplibc::ffi;
 
 /// Why a run did not produce an outcome.
@@ -22,14 +22,21 @@ pub enum Error {
     Root,
     /// The caller's environment does not let the sandbox verify its isolation.
     Unverifiable(&'static str),
+    /// A descriptor or host path is not safe to hand to the sandbox: an output that is
+    /// not a regular file or pipe open for writing, a host path with a symbolic link,
+    /// a component another user owns or could change, or a build directory that is
+    /// not the caller's own mode-0700 directory.
+    Unsafe(&'static str),
     /// This user cannot create a user namespace (errno): the kernel refuses it, or a
     /// system-call filter does (a container's seccomp profile gives EPERM). The build
     /// cannot run (owner decision 2).
     UserNamespaces(i32),
-    /// A setup step failed with errno; the script did not run.
+    /// A setup step failed with errno; the script did not run (it is never started
+    /// after a setup step fails).
     Setup { step: Step, errno: i32 },
-    /// The sandbox ended without a report (raw wait status): it was killed from
-    /// outside or failed in a way it could not report.
+    /// The sandbox ended without reporting how the script ended: a raw wait status
+    /// (killed from outside, or failed in a way it could not report), or a negative
+    /// errno when waiting failed. The script may or may not have run.
     Lost(i32),
 }
 
@@ -98,6 +105,11 @@ steps! {
     Fork = 34 "fork",
     Stdio = 35 "stdio",
     Exec = 36 "exec",
+    // Added in the PR #121 review round; codes stay stable.
+    Signals = 38 "signals",
+    InitStdio = 39 "init-stdio",
+    Relay = 40 "relay",
+    Overlap = 41 "overlap",
     Wait = 37 "wait",
 }
 
@@ -107,6 +119,7 @@ impl core::fmt::Display for Error {
             Self::Invalid(why) => write!(f, "invalid sandbox specification: {}", why),
             Self::Root => write!(f, "build scripts never run as root (uid or gid 0)"),
             Self::Unverifiable(why) => write!(f, "cannot verify the sandbox's isolation: {}", why),
+            Self::Unsafe(why) => write!(f, "unsafe sandbox input: {}", why),
             Self::UserNamespaces(e) => write!(
                 f,
                 "user namespaces are not available to this user here (errno {}): the \
@@ -116,7 +129,11 @@ impl core::fmt::Display for Error {
             Self::Setup { step, errno } => {
                 write!(f, "sandbox setup failed at step {} (errno {})", step.name(), errno)
             }
-            Self::Lost(status) => write!(f, "the sandbox ended without a report (status {})", status),
+            Self::Lost(status) => write!(
+                f,
+                "the sandbox ended without reporting the script's end ({}); the script may have run",
+                status
+            ),
         }
     }
 }
@@ -125,6 +142,9 @@ impl core::fmt::Display for Error {
 pub(crate) const MESSAGE: usize = 6;
 pub(crate) const REPORT_SETUP: u8 = 1;
 pub(crate) const REPORT_STATUS: u8 = 2;
+/// The sandbox's init could not wait for the script any more (errno); the script
+/// may have run.
+pub(crate) const REPORT_LOST: u8 = 3;
 
 /// proc(5) and tmpfs filesystem types (statfs(2) f_type).
 pub(crate) const PROC_SUPER_MAGIC: i64 = 0x9fa0;
@@ -177,6 +197,98 @@ fn statfs_type(path: &str) -> Option<i64> {
     }
     // SAFETY: statfs succeeded and filled the structure.
     Some(unsafe { st.assume_init() }.f_type)
+}
+
+/// A failure while the user namespace's identity is set up that means unprivileged
+/// user namespaces are unavailable here (a security module or policy that lets the
+/// namespace be created but not used), not a fault of the sandbox: EPERM or EACCES on
+/// the setgroups, uid_map or gid_map write. Every other step keeps its own error.
+pub fn user_namespace_refusal(step: Step, errno: i32) -> bool {
+    matches!(step, Step::Setgroups | Step::UidMap | Step::GidMap) && [ffi::EPERM, EACCES].contains(&errno)
+}
+
+const EACCES: i32 = 13;
+
+/// The output descriptor must be a regular file or a pipe, open for writing, and not
+/// an O_PATH descriptor. The script never receives it (the sandbox's init copies the
+/// script's output into it), but it must be something writing to cannot misuse.
+fn check_output(fd: i32) -> Result<(), Error> {
+    let mut st = core::mem::MaybeUninit::<ffi::Stat>::zeroed();
+    // SAFETY: st is writable memory of the C stat structure's size.
+    if unsafe { ffi::fstat(fd, st.as_mut_ptr()) } != 0 {
+        return Err(Error::Setup { step: Step::Output, errno: ffi::errno() });
+    }
+    // SAFETY: fstat succeeded.
+    let kind = unsafe { st.assume_init() }.st_mode & ffi::S_IFMT;
+    // SAFETY: F_GETFL takes no argument.
+    let flags = unsafe { ffi::fcntl(fd, ffi::F_GETFL) };
+    if flags < 0 {
+        return Err(Error::Setup { step: Step::Output, errno: ffi::errno() });
+    }
+    if flags & ffi::O_PATH != 0 {
+        return Err(Error::Unsafe("the output is an O_PATH descriptor"));
+    }
+    if kind != ffi::S_IFREG && kind != ffi::S_IFIFO {
+        return Err(Error::Unsafe("the output must be a regular file or a pipe"));
+    }
+    if flags & ffi::O_ACCMODE == 0 {
+        return Err(Error::Unsafe("the output is not open for writing"));
+    }
+    Ok(())
+}
+
+/// SPAM's state-path rule (fs.rs `absolute_with`) for every component of a host path,
+/// checked with the caller's real IDs before any namespace exists: no symbolic link,
+/// every component owned by root or the caller, and not writable by group or others
+/// unless it is a root-owned sticky directory (such as /tmp). Nobody but root and the
+/// caller can then change what the path names before the sandbox opens it. The build
+/// directory itself must be the caller's, mode 0700 exactly.
+fn check_host_path(path: &str, uid: u32, build: bool) -> Result<(), Error> {
+    let mut prefix = String::new();
+    let components: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
+    for (i, component) in components.iter().enumerate() {
+        prefix.push('/');
+        prefix.push_str(component);
+        let c = CString::new(prefix.as_str()).map_err(|_| Error::Invalid("NUL in path"))?;
+        let mut st = core::mem::MaybeUninit::<ffi::Stat>::zeroed();
+        // SAFETY: c is terminated, st writable; AT_SYMLINK_NOFOLLOW (0x100).
+        if unsafe { ffi::fstatat(ffi::AT_FDCWD, c.as_ptr(), st.as_mut_ptr(), 0x100) } != 0 {
+            let errno = ffi::errno();
+            let step = if build { Step::OpenBuild } else { Step::OpenInput };
+            return Err(Error::Setup { step, errno });
+        }
+        // SAFETY: fstatat succeeded.
+        let st = unsafe { st.assume_init() };
+        if st.st_mode & ffi::S_IFMT == ffi::S_IFLNK {
+            return Err(Error::Unsafe("a host path contains a symbolic link"));
+        }
+        let root_sticky = st.st_uid == 0 && st.st_mode & 0o1000 != 0;
+        if st.st_uid != 0 && st.st_uid != uid {
+            return Err(Error::Unsafe("a host path component belongs to another user"));
+        }
+        if st.st_mode & 0o022 != 0 && !root_sticky {
+            return Err(Error::Unsafe("a host path component is writable by group or others"));
+        }
+        if build && i + 1 == components.len() && (st.st_uid != uid || st.st_mode & 0o7777 != 0o700) {
+            return Err(Error::Unsafe("the build directory must be the caller's own, mode 0700"));
+        }
+    }
+    Ok(())
+}
+
+/// The calling process must not ignore SIGCHLD (nor ask for SA_NOCLDWAIT): its child,
+/// the sandbox's init, would then be reaped by the kernel and `run` could not learn
+/// how the script ended.
+fn check_sigchld() -> Result<(), Error> {
+    let mut old = ffi::SigAction::default();
+    // SAFETY: only reads the disposition into old.
+    if unsafe { ffi::sigaction(ffi::SIGCHLD, core::ptr::null(), &mut old) } != 0 {
+        return Err(Error::Unverifiable("cannot read the SIGCHLD disposition"));
+    }
+    if old.sa_handler == ffi::SIG_IGN || old.sa_flags & ffi::SA_NOCLDWAIT != 0 {
+        return Err(Error::Unverifiable("the calling process ignores SIGCHLD"));
+    }
+    Ok(())
 }
 
 fn monotonic_ms() -> i64 {
@@ -241,15 +353,12 @@ pub fn run(spec: &Spec) -> Result<Outcome, Error> {
     if statfs_type("/proc") != Some(PROC_SUPER_MAGIC) {
         return Err(Error::Unverifiable("/proc is not a proc filesystem"));
     }
-    let mut st = core::mem::MaybeUninit::zeroed();
-    // SAFETY: st is writable memory of the C stat structure's size.
-    if unsafe { ffi::fstat(spec.output, st.as_mut_ptr()) } != 0 {
-        return Err(Error::Setup { step: Step::Output, errno: ffi::errno() });
+    check_sigchld()?;
+    check_output(spec.output)?;
+    for input in spec.inputs {
+        check_host_path(input.host, id.uid, false)?;
     }
-    // SAFETY: isatty only inspects the descriptor.
-    if unsafe { ffi::isatty(spec.output) } == 1 {
-        return Err(Error::Invalid("the output must not be a terminal"));
-    }
+    check_host_path(spec.build.host, id.uid, true)?;
     let prepared = sandbox_child::Prepared::new(spec, id)?;
     let mut report = [-1i32; 2];
     let mut life = [-1i32; 2];
@@ -295,6 +404,14 @@ pub fn run(spec: &Spec) -> Result<Outcome, Error> {
 
 const ENOSPC: i32 = 28;
 
+/// The sandbox can no longer be watched: end it, reap it, report `Lost`.
+fn abandon(pid: i32, errno: i32) -> Error {
+    // SAFETY: pid is our unreaped child, the sandbox's PID 1; this ends the namespace.
+    unsafe { ffi::kill(pid, SIGKILL) };
+    let _ = reap(pid);
+    Error::Lost(-errno)
+}
+
 /// Reads the sandbox's reports until it ends or the time limit passes, then reaps it.
 fn supervise(pid: i32, fd: i32, started: i64, seconds: u32) -> Result<Outcome, Error> {
     let deadline = started.saturating_add(i64::from(seconds) * 1000);
@@ -310,11 +427,11 @@ fn supervise(pid: i32, fd: i32, started: i64, seconds: u32) -> Result<Outcome, E
         // SAFETY: one valid pollfd; the timeout fits an int (at most one week).
         let r = unsafe { ffi::poll(&mut pfd, 1, left.min(i64::from(i32::MAX)) as i32) };
         if r < 0 {
-            if ffi::errno() == ffi::EINTR {
+            let e = ffi::errno();
+            if e == ffi::EINTR {
                 continue;
             }
-            timed_out = true; // cannot watch it any more: end it
-            break;
+            return Err(abandon(pid, e));
         }
         if r == 0 {
             continue; // the loop re-checks the deadline
@@ -323,11 +440,11 @@ fn supervise(pid: i32, fd: i32, started: i64, seconds: u32) -> Result<Outcome, E
         // SAFETY: chunk is writable for its length.
         let n = unsafe { ffi::read(fd, chunk.as_mut_ptr().cast(), chunk.len()) };
         if n < 0 {
-            if ffi::errno() == ffi::EINTR {
+            let e = ffi::errno();
+            if e == ffi::EINTR {
                 continue;
             }
-            timed_out = true;
-            break;
+            return Err(abandon(pid, e));
         }
         if n == 0 {
             break; // every copy of the write end is closed: the sandbox has ended
@@ -341,17 +458,26 @@ fn supervise(pid: i32, fd: i32, started: i64, seconds: u32) -> Result<Outcome, E
         // the kernel kill every other process of its PID namespace.
         unsafe { ffi::kill(pid, SIGKILL) };
     }
-    let status = reap(pid).map_err(|e| Error::Setup { step: Step::Wait, errno: e })?;
-    // The first setup failure, else the script's status.
+    // Waiting for our own child can fail only in ways that leave the script's fate
+    // unknown, never as a setup failure.
+    let status = reap(pid).map_err(|e| Error::Lost(-e))?;
+    // The first setup failure (sent only before the script is started), else the
+    // script's status.
     let mut script = None;
     for m in buffer.chunks_exact(MESSAGE) {
         let value = i32::from_le_bytes([m[2], m[3], m[4], m[5]]);
         match m[0] {
             REPORT_SETUP => {
-                let step = Step::from_code(m[1]).unwrap_or(Step::Wait);
+                let Some(step) = Step::from_code(m[1]) else {
+                    return Err(Error::Lost(status));
+                };
+                if user_namespace_refusal(step, value) {
+                    return Err(Error::UserNamespaces(value));
+                }
                 return Err(Error::Setup { step, errno: value });
             }
             REPORT_STATUS if script.is_none() => script = Some(value),
+            REPORT_LOST => return Err(Error::Lost(-value)),
             _ => {}
         }
     }
