@@ -4189,9 +4189,11 @@ one and mark the old one `Superseded by D-NNN`.
     observed, created, removed or recorded.
   - (d) `login` does not put `<home>/.local/bin` on `PATH` when the home is `/` or
     is not owned by the account (no-follow stat of the home itself at login).
-    Assumption (the conservative reading named in the answer): a home that does
-    not exist or cannot be examined counts as not owned, and so does a home that
-    is a symbolic link or not a directory. Implemented in `auth_login_path`.
+    A home that does not exist or cannot be examined counts as not owned, and so
+    does a home that is a symbolic link or not a directory (first implemented as
+    the conservative reading of the answer; confirmed by the owner on 2026-12-07,
+    relayed by the project member who forwards the owner's decisions).
+    Implemented in `auth_login_path`.
   - (e) Profile names stay case-sensitive (as implemented).
   - (f) `--root DIR` stays a state selector that never touches `~/.local/bin`,
     also when DIR is the default user state (as implemented; documented in
@@ -4214,7 +4216,8 @@ one and mark the old one `Superseded by D-NNN`.
   file. Consequences for literal entries, chosen for consistency with that lookup:
   a `bin/` link to a directory or a dangling `bin/` link is no longer a name (a
   link in `~/.local/bin` to it would not run anything); a `bin/` link to a file
-  elsewhere still is. Alias trees derive no `bin/` names. A `bin` provided
+  elsewhere still is. The owner confirmed this change for literal entries on
+  2026-12-07 (relayed the same way). Alias trees derive no `bin/` names. A `bin` provided
   differently by two packages (a directory and a link, or two links) was and is a
   path conflict refused by the merge. No checkpoint count changed.
 - **PR #110 review fixes (implementation, within the decisions above):**
