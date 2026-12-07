@@ -193,7 +193,8 @@ has no Clippy target.
   `slopconfig.h` (the configuration parser, D-049), `slopresolv.h` (name resolution and
   TCP connect with a time limit, re-entrant, for C callers and Rust through FFI, D-074)
   and `slopcursor.h` (the bounds-checked reader the network parsers use).
-- The heap (`sloplibc/src/stdlib.c`, D-013 as amended by D-121): one arena grown with
+- The heap (`sloplibc/src/malloc.c` with `malloc-debug.h` and `malloc-test-hooks.h`,
+  D-013 as amended by D-121): one arena grown with
   `brk(2)`, 32-byte headers with boundary tags (own size, previous block's size), free
   blocks on 240 size-class lists with a bitmap, links inside the free payload. `free`
   merges with free neighbours in O(1); `malloc` is O(1) except for one stated worst

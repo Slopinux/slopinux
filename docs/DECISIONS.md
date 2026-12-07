@@ -247,7 +247,8 @@ one and mark the old one `Superseded by D-NNN`.
   realloc moves and shrinks, zeroing, ENOMEM and coalescing). Memory is never returned to
   the kernel. `malloc(0)` returns NULL; `free(NULL)` is a no-op; an invalid `free()` is a
   silent no-op in the default build.
-- **Debug mode:** building `stdlib.c` with `-DSLOP_MALLOC_DEBUG=1` (targets
+- **Debug mode:** building `stdlib.c` (since D-121 `sloplibc/src/malloc.c`) with
+  `-DSLOP_MALLOC_DEBUG=1` (targets
   `malloc-debug`, `libc-test-debug`) uses 48-byte headers that also store the exact
   requested size, so guard canaries cover the alignment slack as well as the bytes past the
   request. Freed payloads are poisoned, coalescing is skipped so each freed block keeps its

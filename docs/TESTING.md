@@ -64,8 +64,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   `abort` (normal, blocked and ignored SIGABRT), with core dumps disabled. Inside
   `libc-test`, the tests that exhaust the heap run last (D-016).
 - `make malloc-test-run` (`scripts/tests/malloc-test.sh`, D-121) tests the allocator's
-  cost and correctness by counting work, never by timing it. `stdlib.c` is compiled a
-  fifth way, with `-DSLOP_MALLOC_TEST=1`, for each of the four library variants and
+  cost and correctness by counting work, never by timing it. `malloc.c` (the allocator, until
+  2026-12-07 `stdlib.c`) is compiled a fifth way, with `-DSLOP_MALLOC_TEST=1`, for each of the four library variants and
   linked ahead of that library into `malloc-test`, `malloc-test-debug`,
   `malloc-test-ubsan`, `malloc-test-ubsan-debug` and the Rust `malloc-scale-rust`. That
   build counts every block header, list node and class-bitmap word the allocator

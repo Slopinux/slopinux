@@ -19,6 +19,9 @@
  * misaligned, wrong magic) and a second free of a block are silent no-ops in the
  * default build, as D-013 specifies.
  *
+ * Files: this one; malloc-debug.h, the debug-mode checks; malloc-test-hooks.h, the
+ * test-only hooks. Both headers are included only here, so each build is one unit.
+ *
  * Build with -DSLOP_MALLOC_DEBUG=1 for the debug mode used by the tests: 16-byte guard
  * canaries surround every payload, freed payloads are poisoned, coalescing is skipped so
  * each freed block keeps its poison, every call re-checks the poison of every freed
@@ -384,73 +387,7 @@ static block *take_free(size_t area)
 /* ---- debug mode ------------------------------------------------------------------- */
 
 #ifdef SLOP_MALLOC_DEBUG
-static void debug_canary_init(block *b)
-{
-    memset(block_payload(b), DEBUG_CANARY, CANARY_SIZE);
-    memset(block_payload(b) + CANARY_SIZE + b->requested, DEBUG_CANARY,
-           b->size - CANARY_SIZE - b->requested);
-}
-
-static void debug_canary_check(block *b)
-{
-    const unsigned char *before = block_payload(b);
-    const unsigned char *after = block_payload(b) + CANARY_SIZE + b->requested;
-    size_t after_len = b->size - CANARY_SIZE - b->requested;
-    size_t i;
-
-    for (i = 0; i < CANARY_SIZE; i++) {
-        if (before[i] != DEBUG_CANARY)
-            heap_fatal("guard canary overwritten");
-    }
-    for (i = 0; i < after_len; i++) {
-        if (after[i] != DEBUG_CANARY)
-            heap_fatal("guard canary overwritten");
-    }
-}
-
-static void debug_poison(block *b)
-{
-    memset(block_payload(b), DEBUG_POISON, b->size);
-}
-
-/*
- * Checks every byte of a freed payload, eight at a time (payload sizes are multiples
- * of 16); __builtin_memcpy makes each load defined whatever the bytes' type.
- */
-static void debug_poison_check(block *b)
-{
-    const unsigned char *payload = block_payload(b);
-    unsigned long word;
-    size_t i;
-
-#ifdef SLOP_MALLOC_TEST
-    slop_malloc_test_poison_bytes += b->size;
-#endif
-    for (i = 0; i < b->size; i += sizeof word) {
-        __builtin_memcpy(&word, payload + i, sizeof word);
-        if (word != DEBUG_POISON_WORD)
-            heap_fatal("write to freed memory");
-    }
-}
-
-/* Re-checks the poison of every freed block: walks the free lists, not the heap. */
-static void debug_check_free_blocks(void)
-{
-    size_t c;
-    block *prev;
-    block *b;
-
-    for (c = first_class_from(0); c < NUM_CLASSES; c = first_class_from(c + 1)) {
-        prev = NULL;
-        for (b = bins[c]; b != NULL; b = link_get(b, LINK_NEXT)) {
-            TEST_VISIT();
-            check_listed(b, c, prev);
-            if (b->user_size != 0)
-                debug_poison_check(b);
-            prev = b;
-        }
-    }
-}
+#include "malloc-debug.h"
 #endif
 
 /* ---- growing the heap ------------------------------------------------------------- */
@@ -873,91 +810,5 @@ void *realloc(void *ptr, size_t size)
 }
 
 #ifdef SLOP_MALLOC_TEST
-/* The arena: from the break at the first allocation to the end of the last block. */
-void slop_malloc_test_heap(unsigned long *base, unsigned long *end)
-{
-    *base = test_brk_base;
-    *end = heap_end != 0 ? heap_end : test_brk_base;
-}
-
-/* The largest free payload area (debug: canaries included), 0 if none. */
-size_t slop_malloc_test_largest_free(void)
-{
-    size_t largest = 0;
-    size_t c;
-    block *b;
-
-    for (c = 0; c < NUM_CLASSES; c++) {
-        for (b = bins[c]; b != NULL; b = link_get(b, LINK_NEXT)) {
-            if (b->size > largest)
-                largest = b->size;
-        }
-    }
-    return largest;
-}
-
-/*
- * Walks the whole heap and every free list and checks this design's invariants.
- * Returns 0, or the number of the first failed check:
- *  1 a header is malformed or does not fit the arena
- *  2 a boundary tag (prev_size) does not match the block before
- *  3 last_block is not the block that ends the heap
- *  4 two free blocks are adjacent (default build: they must have been merged)
- *  5 a list entry is not a free block of its class, inside the arena
- *  6 a list's back links do not match its forward links
- *  7 a list is longer than the number of free blocks (a cycle or a duplicate)
- *  8 the class bitmap does not match the lists
- *  9 the lists do not hold every free block exactly once
- */
-int slop_malloc_test_check(void)
-{
-    unsigned long a;
-    unsigned long free_blocks = 0;
-    unsigned long listed = 0;
-    size_t prev_size = 0;
-    int prev_free = 0;
-    block *b;
-    block *prev;
-    size_t c;
-
-    if (heap_base == 0)
-        return 0;
-    for (a = heap_base; a < heap_end; a += BLOCK_HEADER + b->size) {
-        b = (block *)a;
-        if (!arena_holds(a) || !header_sane(b))
-            return 1;
-        if (b->prev_size != prev_size)
-            return 2;
-        if (a + BLOCK_HEADER + b->size == heap_end && b != last_block)
-            return 3;
-#ifndef SLOP_MALLOC_DEBUG
-        if (b->free && prev_free)
-            return 4;
-#else
-        (void)prev_free; /* the debug build does not merge free blocks */
-#endif
-        if (b->free)
-            free_blocks++;
-        prev_free = b->free != 0;
-        prev_size = b->size;
-    }
-    for (c = 0; c < NUM_CLASSES; c++) {
-        if ((bins[c] != NULL) != ((bin_map[c / 64] >> (c % 64)) & 1UL))
-            return 8;
-        prev = NULL;
-        for (b = bins[c]; b != NULL; b = link_get(b, LINK_NEXT)) {
-            if (!arena_holds(block_addr(b)) || !header_sane(b) || !b->free ||
-                size_class(b->size) != c)
-                return 5;
-            if (link_get(b, LINK_PREV) != prev)
-                return 6;
-            if (++listed > free_blocks)
-                return 7;
-            prev = b;
-        }
-    }
-    if (listed != free_blocks)
-        return 9;
-    return 0;
-}
+#include "malloc-test-hooks.h"
 #endif
