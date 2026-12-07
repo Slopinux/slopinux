@@ -1058,7 +1058,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 (implementation sub-agent) | 2026-12-07 | Stage 8 #9 part 3 (D-116): `spam repo create|publish|sign|rotate-key`, `spam key generate`; branch `stage8-9c-repo-publish` (stacked on `stage8-9b-repo-commands`) |
 
 ## Components
 
