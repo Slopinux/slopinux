@@ -1085,7 +1085,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 | 2026-12-07 | Stage 8 #13 part 5: HTTPS in SPAM's HTTP client and download library (branch `stage8-13e-https-download`, on PR #125 with PR #111 merged in; D-119) |
 
 ## Components
 
