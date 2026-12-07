@@ -239,20 +239,40 @@ impl Release {
         }
     }
 
-    /// The thresholds a file of `role` must meet (see the module documentation):
-    /// the new root's, and the base root's too when it differs for that role.
+    /// The thresholds a file of `role` must meet: the new root's. A new root must
+    /// also meet the base root's root threshold where that differs (TUF: the root
+    /// role is the only one whose change the old keys must approve). For the
+    /// other roles the root role delegates the keys (owner answer, 2026-12-07): a
+    /// rotated role's file needs only its new threshold, so a lost key can be
+    /// replaced; its old keys may still sign (`optional`), which makes the
+    /// transition seamless for clients that have not yet seen the new root.
     pub fn required(&self, base: Option<&Base>, role: Role) -> Vec<RoleKeys> {
         let mut sets = Vec::new();
         if let Some(root) = self.new_root(base) {
             sets.push(root.keys(role).clone());
         }
-        if let Some(b) = base {
-            let old = b.root.doc.keys(role).clone();
+        if let (Some(b), Role::Root) = (base, role) {
+            let old = b.root.doc.root.clone();
             if !sets.contains(&old) {
                 sets.push(old);
             }
         }
         sets
+    }
+
+    /// The previous keys of a rotated role other than root: they may sign the
+    /// release's file of that role (dual signing), they are not required.
+    pub fn optional(&self, base: Option<&Base>, role: Role) -> Option<RoleKeys> {
+        let b = base?;
+        let old = b.root.doc.keys(role).clone();
+        (role != Role::Root && self.new_root(base).is_some_and(|r| *r.keys(role) != old)).then_some(old)
+    }
+
+    /// Whether `key` may sign the release's file of `role` (a required or an
+    /// optional key).
+    pub fn may_sign(&self, base: Option<&Base>, role: Role, key: &Key) -> bool {
+        self.required(base, role).iter().any(|set| set.keys.contains(key))
+            || self.optional(base, role).is_some_and(|set| set.keys.contains(key))
     }
 
     /// The state of every role of the release, in `ORDER`.
@@ -368,7 +388,7 @@ pub fn sign(release: &mut Release, base: Option<&Base>, create: &Create, seeds: 
         if !work.plan.roles.contains(&role) {
             continue;
         }
-        let listed = |work: &Release, key: &Key| work.required(base, role).iter().any(|set| set.keys.contains(key));
+        let listed = |work: &Release, key: &Key| work.may_sign(base, role, key);
         if let Some(bytes) = work.files.get(&role).cloned() {
             if work.complete_role(base, role) {
                 continue;
@@ -608,15 +628,24 @@ pub fn check_pending(release: &Release, base: Option<&Base>, check_added: &mut d
         if head.repository != plan.repository || head.version != release.version(base, role) {
             return Err(bad(format!("its {} metadata has another repository name or version", role.name())));
         }
-        let origin = release.required(base, role).iter().any(|set| !signers(&envelope, role, set).is_empty());
+        let origin = release.required(base, role).iter().chain(release.optional(base, role).iter()).any(|set| !signers(&envelope, role, set).is_empty());
         if !origin {
             return Err(bad(format!("its {} metadata carries no valid signature of a key of that role", role.name())));
         }
         match role {
             Role::Root => {
                 let doc = root_doc(bytes).ok_or_else(|| bad("its root metadata is malformed".to_string()))?;
+                // The plan must be one a command makes for this root (review round
+                // 2, R1): a key change of role R is `rotate-key`, whose release is
+                // exactly closure([root, R]) (the rotated role's files re-signed
+                // under the new keys); an unchanged key list is a renewal, which
+                // any closed plan containing root can be; `create` plans every role.
                 let fine = match base {
-                    Some(b) => key_change(&b.root.doc, &doc).is_some(),
+                    Some(b) => match key_change(&b.root.doc, &doc) {
+                        Some(Some((changed, _, _))) => plan.roles == closure(&[Role::Root, changed]),
+                        Some(None) => true,
+                        None => false,
+                    },
                     None => !shares_keys(&doc),
                 };
                 if !fine {
