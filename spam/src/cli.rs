@@ -316,9 +316,9 @@ fn text(s: &str) -> Json {
 }
 fn output(o: &Options, value: Json, human: &str) -> Result<()> {
     let result = if o.json {
-        outln!("{}", json::to_string(&value))
+        outln!("{}", json::to_string_terminal(&value))
     } else {
-        outln!("{}", human)
+        outln!("{}", crate::display::lines(human))
     };
     result.map_err(|e| Error::Io(e.0))
 }
@@ -364,7 +364,7 @@ fn show_plan(o: &Options, plan: &Json) -> Result<()> {
     // Machine output stays one JSON document. Human output previews every change
     // before staging/publication and reports a failed output write before mutation.
     if !o.json {
-        outln!("plan: {}", json::to_string(plan)).map_err(|e| Error::Io(e.0))?;
+        outln!("plan: {}", json::to_string_terminal(plan)).map_err(|e| Error::Io(e.0))?;
     }
     Ok(())
 }
@@ -761,13 +761,13 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
             if json {
                 let _ = errln!(
                     "{}",
-                    crate::json::to_string(&database::object(&[(
+                    crate::json::to_string_terminal(&database::object(&[(
                         "error",
                         database::object(&[("code", text("usage")), ("message", text(&message))])
                     )]))
                 );
             } else {
-                let _ = errln!("spam: {}\n{}", message, HELP);
+                let _ = errln!("spam: {}\n{}", crate::display::line(&message), HELP);
             }
             return 2;
         }
@@ -776,7 +776,7 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
         && !options.json
         && errln!(
             "spam: {}{}",
-            options.command,
+            crate::display::line(&options.command),
             if options.dry { " (dry run)" } else { "" }
         )
         .is_err()
@@ -796,17 +796,18 @@ pub fn run(args: sloplibc::args::Args, hook: Hook) -> i32 {
                 Error::Dirty(path)=>format!("modified, missing or unmanaged files: {}; mutation refused",path),
                 Error::Busy=>"another spam process holds the state lock".to_string(),
                 Error::Package(package::Error::Signature)=>"package signature does not match the supplied trusted key".to_string(),
-                _=>format!("{:?}",e)};
+                Error::Io(n)=>format!("{} (errno {})",fs::errno_text(*n),n),
+                Error::Package(p)=>p.text().to_string()};
             if options.json {
                 let _ = errln!(
                     "{}",
-                    json::to_string(&database::object(&[(
+                    json::to_string_terminal(&database::object(&[(
                         "error",
                         database::object(&[("code", text(code(&e))), ("message", text(&message))])
                     )]))
                 );
             } else {
-                let _ = errln!("spam: {}", message);
+                let _ = errln!("spam: {}", crate::display::lines(&message));
             }
             1
         }

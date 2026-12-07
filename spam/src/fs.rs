@@ -50,6 +50,33 @@ impl From<crate::package::Error> for Error {
         Self::Package(e)
     }
 }
+/// Linux errno values (sloplibc/include/errno.h) SPAM tells apart.
+pub const ENXIO: i32 = 6;
+pub const EACCES: i32 = 13;
+pub const ENOTDIR: i32 = 20;
+pub const EISDIR: i32 = 21;
+pub const ENOSPC: i32 = 28;
+pub const EROFS: i32 = 30;
+pub const ELOOP: i32 = 40;
+/// A short description of an errno value for messages (the number is added
+/// by the caller where useful).
+pub fn errno_text(n: i32) -> &'static str {
+    match n {
+        ffi::ENOENT => "no such file or directory",
+        ffi::EIO => "an input/output error",
+        ENXIO => "not a regular file (a socket or device)",
+        ffi::ENOMEM => "out of memory",
+        EACCES => "permission denied",
+        ffi::EEXIST => "the file already exists",
+        ENOTDIR => "a path component is not a directory",
+        EISDIR => "it is a directory",
+        ENOSPC => "no space left on the device",
+        EROFS => "the file system is read-only",
+        ELOOP => "a symbolic link where none is allowed",
+        ffi::EAGAIN => "the resource is busy",
+        _ => "a system call failed",
+    }
+}
 pub fn cvt(n: i32) -> Result<i32> {
     if n < 0 {
         Err(Error::Io(ffi::errno()))

@@ -12,6 +12,7 @@ extern crate alloc;
 extern crate sloplibc;
 
 pub mod json;
+pub mod display;
 pub mod toml;
 pub mod version;
 

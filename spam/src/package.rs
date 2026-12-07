@@ -37,6 +37,29 @@ pub enum Error {
     Symlink,
     Compression(gzip::Error),
 }
+impl Error {
+    /// A short description for messages.
+    pub fn text(&self) -> &'static str {
+        match self {
+            Error::Header => "the archive header is invalid",
+            Error::Version => "the archive format version is not supported",
+            Error::Limit => "the archive exceeds a size or count bound",
+            Error::Length => "the archive length is inconsistent",
+            Error::Signature => "the archive signature does not verify",
+            Error::Index => "the archive index is invalid",
+            Error::Metadata => "the package metadata is invalid",
+            Error::Path => "a path in the archive is invalid",
+            Error::Mode => "a file mode in the archive is not allowed",
+            Error::EntryType => "an entry type in the archive is not allowed",
+            Error::Order => "the archive entries are out of order",
+            Error::Parent => "an archive entry lacks its parent directory",
+            Error::Offset => "the archive file offsets are inconsistent",
+            Error::Checksum => "an archive file checksum does not match",
+            Error::Symlink => "a symbolic link in the archive is unsafe",
+            Error::Compression(_) => "an archive file stream is not valid gzip",
+        }
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
     File(Vec<u8>),
