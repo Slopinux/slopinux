@@ -40,6 +40,8 @@ define 18: struct Fwd@17
 declaration 18: struct Fwd@17
 definition 19 tags: function(void) returning void
   block 20
+    implicit 20 __func__: static array[5] of const char
+      = "tags"
     var 21 p1: pointer to struct S@2
     declaration 22: struct S@22
     var 23 p2: pointer to struct S@22

@@ -48,5 +48,7 @@ function 28 nr0: _Noreturn function(void) returning void
 function 29 in1: static inline function(void) returning int
 definition 30 auto_and_register: function(void) returning void
   block 31
+    implicit 31 __func__: static array[18] of const char
+      = "auto_and_register"
     var 32 a: auto int
     var 33 r: register int

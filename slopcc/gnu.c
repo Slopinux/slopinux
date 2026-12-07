@@ -55,7 +55,7 @@ static int attr_kind(const struct tok *t)
     return -1;
 }
 
-static int one_attribute(struct parser *p, struct attr **tail)
+static int one_attribute(struct parser *p, struct attr ***tail)
 {
     struct tok *name = peek(p, 0);
     struct attr *a;
@@ -117,39 +117,33 @@ static int one_attribute(struct parser *p, struct attr **tail)
                tok_spell(name, buf, sizeof buf));
         return -1;
     }
-    (*tail)->next = a;
-    *tail = a;
+    **tail = a;
+    *tail = &a->next;
     return 0;
 }
 
 /*
- * Every __attribute__ (( ... )) at the current position, appended to `list`.
- * Returns the list (NULL if there was none and `list` was NULL, or after a fatal
- * error).
+ * Every __attribute__ (( ... )) at the current position, appended in source order at
+ * *tail (the `next` slot of a list's last element, or its head), which is advanced.
+ * Returns -1 after a fatal error.
  */
-struct attr *parse_attributes(struct parser *p, struct attr *list)
+int parse_attributes(struct parser *p, struct attr ***tail)
 {
-    struct attr head, *tail = &head;
-
-    memset(&head, 0, sizeof head);
     while (is_keyword(p, KW_ATTRIBUTE)) {
         (void)next(p);
         if (expect(p, P_LPAREN, "'((' after '__attribute__'") < 0 ||
             expect(p, P_LPAREN, "'((' after '__attribute__'") < 0)
-            return NULL;
+            return -1;
         while (!is_punct(p, P_RPAREN)) {
-            if (!is_punct(p, P_COMMA) && one_attribute(p, &tail) < 0)
-                return NULL;
+            if (!is_punct(p, P_COMMA) && one_attribute(p, tail) < 0)
+                return -1;
             if (!accept(p, P_COMMA))
                 break;
         }
         if (expect(p, P_RPAREN, "'))'") < 0 || expect(p, P_RPAREN, "'))'") < 0)
-            return NULL;
+            return -1;
     }
-    if (head.next == NULL)
-        return list;
-    tail->next = list;
-    return head.next;
+    return 0;
 }
 
 /* Skips a balanced ( ... ) at the current token after a "not supported" report. */
@@ -172,13 +166,16 @@ static int skip_parens(struct parser *p)
     return 0;
 }
 
-/* __attribute__ and asm labels after a declarator. */
+/* __attribute__ (into d->attrs_after) and asm labels after a declarator. */
 int skip_gnu_decl_suffix(struct parser *p, struct decl *d)
 {
+    struct attr **tail = &d->attrs_after;
+
+    while (*tail != NULL)
+        tail = &(*tail)->next;
     for (;;) {
         if (is_keyword(p, KW_ATTRIBUTE)) {
-            d->attrs = parse_attributes(p, d->attrs);
-            if (p->pp->fatal)
+            if (parse_attributes(p, &tail) < 0)
                 return -1;
         } else if (is_keyword(p, KW_ASM)) {
             unsupported(p, peek(p, 0), "an __asm__ label on a declaration");
@@ -259,7 +256,7 @@ struct node *parse_asm_statement(struct parser *p)
         if (q == KW_VOLATILE || q == KW_VOLATILE_GNU) {
             n->op = 1;
         } else if (q == KW_INLINE) {
-            ;
+            unsupported(p, peek(p, 0), "asm inline");
         } else if (q == KW_GOTO) {
             unsupported(p, peek(p, 0), "asm goto");
             (void)next(p);

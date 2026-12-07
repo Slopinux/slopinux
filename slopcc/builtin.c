@@ -181,6 +181,9 @@ static int member_designator(struct parser *p, struct node *n)
             d->a = parse_expr(p);
             if (d->a == NULL || expect(p, P_RBRACKET, "']'") < 0)
                 return -1;
+            d->depth = d->a->depth + 1u;
+            if (d->depth > n->depth)
+                n->depth = d->depth; /* parse_builtin adds the builtin's own level */
         } else {
             return 0;
         }
@@ -209,9 +212,10 @@ struct node *parse_builtin(struct parser *p)
     (void)next(p);
     if (bi->form == BF_OFFSETOF) {
         n->type = parse_type_name(p, NULL);
+        n->depth = 0;
         if (n->type == NULL || expect(p, P_COMMA, "','") < 0 || member_designator(p, n) < 0)
             return NULL;
-        depth = n->type->depth;
+        depth = n->type->depth > n->depth ? n->type->depth : n->depth;
     } else if (!is_punct(p, P_RPAREN)) {
         do {
             struct node *arg;

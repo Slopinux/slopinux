@@ -177,16 +177,8 @@ static struct tok *fetch(struct parser *p)
             return &p->pp->eof;
         t = pp_next(p->pp);
         if (t->kind == TK_PRAGMA) {
-            /* C17 6.10.6: pragmas slopcc does not know are ignored. The STDC pragmas
-             * change floating-point semantics; they are refused, not ignored. */
-            const char *s = t->text;
-            size_t i = 0;
-
-            while (i < t->len && (s[i] == ' ' || s[i] == '\t'))
-                i++;
-            if (t->len - i >= 4 && memcmp(s + i, "STDC", 4) == 0 &&
-                (t->len - i == 4 || s[i + 4] == ' ' || s[i + 4] == '\t'))
-                unsupported(p, t, "#pragma STDC");
+            /* the preprocessor passes on only the GCC diagnostic pragmas
+             * (directive.c, pragma_accepted), which concern GCC's warnings */
             continue;
         }
         if (t->kind == TK_EOF)
@@ -291,12 +283,16 @@ int accept_keyword(struct parser *p, int kw)
 
 /* ---------------------------------------------------------------- scopes */
 
-struct scope *push_scope(struct parser *p)
+struct scope *push_scope(struct parser *p, int kind, const struct tok *at)
 {
     struct scope *s = cc_alloc(p, sizeof *s);
+    const struct tok *l = located(p, at);
 
     if (s == NULL)
         return NULL;
+    s->kind = (unsigned char)kind;
+    s->file = l->file;
+    s->line = l->line;
     s->parent = p->scope;
     p->scope = s;
     return s;
@@ -446,9 +442,9 @@ int cc_parse(struct pp *pp, struct parser *p)
     p->pp = pp;
     p->main_file = pp->depth != 0 ? pp->files[0].name : "<input>";
     p->items = &p->top;
-    if (init_keywords(p) < 0 || push_scope(p) == NULL)
+    if (init_keywords(p) < 0 || push_scope(p, SK_FILE, NULL) == NULL)
         return -1;
-    p->scope->is_file = 1;
+    p->file_scope = p->scope;
     if (builtins_init(p) < 0)
         return -1;
     while (peek(p, 0)->kind != TK_EOF) {

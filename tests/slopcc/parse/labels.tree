@@ -1,17 +1,19 @@
 typedef 2 T: int
 definition 3 f: function(x: int) returning int
   block 4
+    implicit 4 __func__: static array[2] of const char
+      = "f"
     goto 5 T
     label 6 T
       expr 7: (x@3++)
     label 8 L
-      label 8 L2
-        null 8
+    label 8 L2
+      null 8
     switch 9: x@3
       block 9
         case 10: 1
-          case 11: (2 + 3)
-            expr 12: (x@3 = 0)
+        case 11: (2 + 3)
+          expr 12: (x@3 = 0)
         break 13
         default 14
           goto 15 L

@@ -1,6 +1,8 @@
 function 2 g: function(int) returning int
 definition 3 f: function(n: int) returning int
   block 4
+    implicit 4 __func__: static array[2] of const char
+      = "f"
     var 5 i: int
     var 5 sum: int
       = 0

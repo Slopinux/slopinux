@@ -1,0 +1,5 @@
+definition 3 where: function(void) returning pointer to const char
+  block 4
+    implicit 4 __func__: static array[6] of const char
+      = "where"
+    return 5: __func__@4

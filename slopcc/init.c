@@ -5,25 +5,37 @@
 
 #include "cc.h"
 
-/* _Alignas ( type-name ) or _Alignas ( constant-expression ); at the keyword. */
+/* _Alignas ( type-name ) or _Alignas ( constant-expression ); at the keyword. One
+ * level of nesting: a type name can contain _Alignas again. */
 struct node *parse_alignas(struct parser *p)
 {
     struct tok *kw = next(p);
     struct node *n = new_node(p, N_ALIGNAS, kw);
+    unsigned depth;
 
-    if (n == NULL || expect(p, P_LPAREN, "'(' after '_Alignas'") < 0)
+    if (n == NULL || enter(p, kw, "_Alignas") < 0)
+        return NULL;
+    if (expect(p, P_LPAREN, "'(' after '_Alignas'") < 0)
         return NULL;
     if (starts_type_name(p, 0)) {
         n->type = parse_type_name(p, NULL);
         if (n->type == NULL)
             return NULL;
+        depth = n->type->depth;
     } else {
         n->a = parse_const_expr(p);
         if (n->a == NULL)
             return NULL;
+        depth = n->a->depth;
     }
+    leave(p);
     if (expect(p, P_RPAREN, "')'") < 0)
         return NULL;
+    if (depth + 1u > CC_MAX_TREE_DEPTH) {
+        syntax(p, kw, "_Alignas too complex (limit %u levels)", CC_MAX_TREE_DEPTH);
+        return NULL;
+    }
+    n->depth = depth + 1u;
     return n;
 }
 
@@ -55,6 +67,9 @@ static struct node *init_list(struct parser *p)
                 des->a = parse_const_expr(p);
                 if (des->a == NULL || expect(p, P_RBRACKET, "']'") < 0)
                     return NULL;
+                des->depth = des->a->depth + 1u;
+                if (des->depth > item->depth)
+                    item->depth = des->depth;
             } else {
                 struct tok *name = peek(p, 0);
                 char buf[48];
@@ -73,8 +88,12 @@ static struct node *init_list(struct parser *p)
         item->b = parse_initializer(p);
         if (item->b == NULL)
             return NULL;
-        if (item->b->depth + 1u > depth)
-            depth = item->b->depth + 1u;
+        /* item: 1 + its deepest designator or value; list: 1 + its deepest item */
+        if (item->b->depth > item->depth)
+            item->depth = item->b->depth;
+        item->depth++;
+        if (item->depth + 1u > depth)
+            depth = item->depth + 1u;
         (void)node_list_append(&list->a, &tail, item);
         if (!accept(p, P_COMMA))
             break;

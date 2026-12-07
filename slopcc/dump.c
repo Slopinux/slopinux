@@ -27,6 +27,7 @@
 struct dumper {
     struct parser *p;
     struct cc_buf *out;
+    const struct scope *scope; /* the scope whose item list is being written */
     int failed;
 };
 
@@ -120,8 +121,8 @@ static void params(struct dumper *w, const struct type *t)
     const struct decl *d;
 
     put(w, "(", 1);
-    if (t->params == NULL && !t->variadic)
-        puts_(w, "void");
+    if (t->params == NULL && !t->variadic && t->proto == FN_PROTOTYPE)
+        puts_(w, "void"); /* (void); () prints as () */
     for (d = t->params; d != NULL; d = d->next) {
         if (d != t->params)
             puts_(w, ", ");
@@ -162,7 +163,9 @@ static void type_words(struct dumper *w, const struct type *t)
             puts_(w, "] of ");
             break;
         case TY_FUNC:
-            puts_(w, "function");
+            /* function(...) is a prototype, function() has no parameter information,
+             * old-style function(...) an identifier list with its declared types */
+            puts_(w, t->proto == FN_OLDSTYLE ? "old-style function" : "function");
             params(w, t);
             puts_(w, " returning ");
             break;
@@ -186,6 +189,7 @@ void type_text(struct parser *p, struct cc_buf *out, const struct type *t)
 
     w.p = p;
     w.out = out;
+    w.scope = NULL;
     w.failed = 0;
     type_words(&w, t);
 }
@@ -229,6 +233,14 @@ static void string(struct dumper *w, const struct strlit *s)
 
             if (n > 0)
                 put(w, hex, (size_t)n);
+            /* a hexadecimal escape takes every hex digit after it: end the literal
+             * so that it reads back as written ("a\x00" "bc") */
+            if (i + 1 < s->count) {
+                uint32_t v = s->units[i + 1];
+
+                if ((v >= '0' && v <= '9') || (v >= 'a' && v <= 'f') || (v >= 'A' && v <= 'F'))
+                    puts_(w, "\" \"");
+            }
         }
     }
     put(w, "\"", 1);
@@ -286,16 +298,18 @@ static void expr(struct dumper *w, const struct node *n)
         }
         break;
     case N_CHAR: {
-        char num[32];
-        long long v = n->type->kind == TY_INT ? (long long)(int64_t)n->ival : (long long)n->ival;
-        int k = snprintf(num, sizeof num, "%lld", v);
-
         static const char *const prefix[] = { "", "u8", "L", "u", "U" };
 
         puts_(w, prefix[n->op < 5 ? n->op : 0]);
         put(w, "'", 1);
-        if (k > 0)
-            put(w, num, (size_t)k);
+        /* the value is the 64-bit two's complement of an int for plain and L
+         * constants: print negative ones through unsigned arithmetic */
+        if (n->type->kind == TY_INT && n->ival > (uint64_t)INT64_MAX) {
+            put(w, "-", 1);
+            putu(w, (uint64_t)0 - n->ival);
+        } else {
+            putu(w, n->ival);
+        }
         put(w, "'", 1);
         break;
     }
@@ -448,7 +462,7 @@ static void expr(struct dumper *w, const struct node *n)
 
 /* ----------------------------------------------------------- declarations */
 
-static void attrs(struct dumper *w, const struct attr *a)
+static void attrs_labelled(struct dumper *w, const char *label, const struct attr *a)
 {
     static const char *const names[] = {
         "noreturn", "noinline", "fallthrough", "format", "packed", "aligned"
@@ -457,6 +471,7 @@ static void attrs(struct dumper *w, const struct attr *a)
     if (a == NULL)
         return;
     puts_(w, " [");
+    puts_(w, label);
     for (; a != NULL; a = a->next) {
         puts_(w, names[a->kind]);
         if (a->kind == A_FORMAT) {
@@ -474,6 +489,12 @@ static void attrs(struct dumper *w, const struct attr *a)
             puts_(w, ", ");
     }
     put(w, "]", 1);
+}
+
+/* Attributes of the specifiers, a tag or a statement: ` [a, b]`. */
+static void attrs(struct dumper *w, const struct attr *a)
+{
+    attrs_labelled(w, "", a);
 }
 
 static void specifiers(struct dumper *w, const struct decl *d)
@@ -513,6 +534,7 @@ static void decl_line(struct dumper *w, unsigned level, const char *word, const 
         expr(w, d->width);
     }
     attrs(w, d->attrs);
+    attrs_labelled(w, "after: ", d->attrs_after);
     put(w, "\n", 1);
     if (d->init != NULL) {
         indent(w, level + 1);
@@ -545,6 +567,17 @@ static void tag_definition(struct dumper *w, unsigned level, const struct tag *t
     puts_(w, ": ");
     tag_ref(w, tag);
     attrs(w, tag->attrs);
+    if (tag->scope != NULL && tag->scope != w->scope) {
+        /* the tag belongs to a scope that has no item list of its own: parameters,
+         * a controlling expression, a for declaration, a non-block substatement */
+        static const char *const kind[] = { "file", "block", "parameters", "statement" };
+
+        puts_(w, " (scope: ");
+        puts_(w, kind[tag->scope->kind]);
+        put(w, " ", 1);
+        loc(w, tag->scope->file, tag->scope->line);
+        put(w, ")", 1);
+    }
     put(w, "\n", 1);
     for (d = tag->enumerators; d != NULL; d = d->next) {
         indent(w, level + 1);
@@ -552,7 +585,7 @@ static void tag_definition(struct dumper *w, unsigned level, const struct tag *t
         loc(w, d->file, d->line);
         put(w, " ", 1);
         ident(w, d->name);
-        attrs(w, d->attrs);
+        attrs(w, d->attrs_after);
         if (d->value != NULL) {
             puts_(w, " = ");
             expr(w, d->value);
@@ -644,17 +677,38 @@ static void asm_operands(struct dumper *w, unsigned level, const char *word,
     }
 }
 
+static void label_line(struct dumper *w, unsigned level, const struct node *l)
+{
+    if (l->kind == N_CASE) {
+        head_expr(w, level, "case", l, l->a);
+        return;
+    }
+    head(w, level, l->kind == N_DEFAULT ? "default" : "label", l);
+    if (l->kind == N_LABEL) {
+        put(w, " ", 1);
+        ident(w, l->name);
+    }
+    put(w, "\n", 1);
+}
+
 static void stmt(struct dumper *w, unsigned level, const struct node *n)
 {
     const struct node *i;
 
     switch (n->kind) {
-    case N_BLOCK:
+    case N_BLOCK: {
+        const struct scope *outer = w->scope;
+
         head(w, level, "block", n);
         put(w, "\n", 1);
+        if (n->decl != NULL)
+            decl_line(w, level + 1, "implicit", n->decl); /* __func__ */
+        w->scope = n->scope;
         for (i = n->a; i != NULL; i = i->next)
             stmt(w, level + 1, i);
+        w->scope = outer;
         break;
+    }
     case N_DECL:
         declaration(w, level, n);
         break;
@@ -679,6 +733,10 @@ static void stmt(struct dumper *w, unsigned level, const struct node *n)
     case N_IF:
         head_expr(w, level, "if", n, n->a);
         labelled(w, level + 1, "then", n->b);
+        for (i = n->d; i != NULL; i = i->next) {
+            head_expr(w, level + 1, "else if", i, i->a);
+            labelled(w, level + 1, "then", i->b);
+        }
         if (n->c != NULL)
             labelled(w, level + 1, "else", n->c);
         break;
@@ -690,13 +748,10 @@ static void stmt(struct dumper *w, unsigned level, const struct node *n)
         head_expr(w, level, "do-while", n, n->a);
         stmt(w, level + 1, n->b);
         break;
-    case N_CASE:
-        head_expr(w, level, "case", n, n->a);
-        stmt(w, level + 1, n->b);
-        break;
-    case N_DEFAULT:
-        head(w, level, "default", n);
-        put(w, "\n", 1);
+    case N_CASE: case N_DEFAULT: case N_LABEL:
+        /* a run of labels: each on its own line, then the statement */
+        for (i = n; i != NULL; i = i->d)
+            label_line(w, level, i);
         stmt(w, level + 1, n->b);
         break;
     case N_FOR:
@@ -729,13 +784,11 @@ static void stmt(struct dumper *w, unsigned level, const struct node *n)
         put(w, "\n", 1);
         labelled(w, level + 1, "body", n->d);
         break;
-    case N_GOTO: case N_LABEL:
-        head(w, level, n->kind == N_GOTO ? "goto" : "label", n);
+    case N_GOTO:
+        head(w, level, "goto", n);
         put(w, " ", 1);
         ident(w, n->name);
         put(w, "\n", 1);
-        if (n->kind == N_LABEL)
-            stmt(w, level + 1, n->b);
         break;
     case N_CONTINUE: case N_BREAK:
         head(w, level, n->kind == N_CONTINUE ? "continue" : "break", n);
@@ -778,6 +831,7 @@ int cc_dump(struct parser *p, struct cc_buf *out)
 
     w.p = p;
     w.out = out;
+    w.scope = p->file_scope;
     w.failed = 0;
     for (n = p->top; n != NULL && !w.failed; n = n->next)
         stmt(&w, 0, n);

@@ -22,6 +22,8 @@ var 9 n: int
   = {7}
 definition 10 f: function(void) returning void
   block 11
+    implicit 11 __func__: static array[2] of const char
+      = "f"
     var 12 x: int
       = 1
     var 12 y: int

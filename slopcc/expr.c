@@ -99,19 +99,19 @@ static struct node *generic_selection(struct parser *p)
             assoc->type = parse_type_name(p, NULL);
             if (assoc->type == NULL)
                 return NULL;
-            if (assoc->type->depth > d)
-                d = assoc->type->depth;
         }
         if (expect(p, P_COLON, "':' in a _Generic association") < 0)
             return NULL;
         assoc->a = parse_assign(p);
-        if (assoc->a == NULL)
+        if (assoc->a == NULL || set_depth(p, assoc, assoc->a->depth, at) < 0 ||
+            type_depth(p, assoc, assoc->type, at) < 0)
             return NULL;
-        if (assoc->a->depth > d)
-            d = assoc->a->depth;
+        if (assoc->depth > d)
+            d = assoc->depth;
         (void)node_list_append(&n->b, &tail, assoc);
     } while (is_punct(p, P_COMMA));
-    if (expect(p, P_RPAREN, "')'") < 0 || set_depth(p, n, d + 1u, kw) < 0)
+    /* 1 + the deeper of the controlling expression and the associations */
+    if (expect(p, P_RPAREN, "')'") < 0 || set_depth(p, n, d, kw) < 0)
         return NULL;
     return n;
 }
@@ -311,8 +311,8 @@ static struct node *alignof_expr(struct parser *p)
     return n;
 }
 
-/* unary-expression (C17 6.5.3) */
-static struct node *parse_unary(struct parser *p)
+/* unary-expression (C17 6.5.3), without its nesting level (parse_unary). */
+static struct node *unary_body(struct parser *p)
 {
     struct tok *t = peek(p, 0);
     struct node *n, *operand;
@@ -327,10 +327,7 @@ static struct node *parse_unary(struct parser *p)
         switch (t->punct) {
         case P_INC: case P_DEC:
             (void)next(p);
-            if (enter(p, t, "expression") < 0)
-                return NULL;
             operand = parse_unary(p);
-            leave(p);
             break;
         case P_AMP: case P_STAR: case P_PLUS: case P_MINUS: case P_TILDE: case P_NOT:
             (void)next(p);
@@ -347,6 +344,18 @@ static struct node *parse_unary(struct parser *p)
         return n;
     }
     return postfix_tail(p, parse_primary(p));
+}
+
+/* unary-expression: one level of nesting (sizeof, ++ and -- recurse here). */
+static struct node *parse_unary(struct parser *p)
+{
+    struct node *n;
+
+    if (enter(p, peek(p, 0), "expression") < 0)
+        return NULL;
+    n = unary_body(p);
+    leave(p);
+    return n;
 }
 
 /* cast-expression (C17 6.5.4) */

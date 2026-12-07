@@ -96,9 +96,19 @@ struct type {
     unsigned char array_static; /* parameter [static N] */
     unsigned char array_quals;  /* parameter [const N] */
     /* functions */
-    struct decl *params;      /* D_PARAM list (decl->next), NULL for (void) */
+    struct decl *params;      /* D_PARAM list (decl->next), NULL for (void) and () */
     unsigned nparams;
     unsigned char variadic;
+    unsigned char proto;      /* enum fn_form */
+};
+
+/* The three forms of a function declarator (C17 6.7.6.3). */
+enum fn_form {
+    FN_PROTOTYPE,  /* a parameter type list, also (void): a prototype */
+    FN_EMPTY,      /* (): no information about the parameters, no prototype */
+    FN_OLDSTYLE    /* an identifier list (only in a definition): params in list order,
+                      each with the type its declaration list gave it (unpromoted); no
+                      prototype */
 };
 
 struct tag {
@@ -111,7 +121,11 @@ struct tag {
     unsigned def_line;
     struct decl *members;     /* D_MEMBER (and D_STATIC_ASSERT) list, decl->next */
     struct decl *enumerators; /* D_ENUMCONST list */
-    struct attr *attrs;       /* __attribute__ on the tag */
+    struct attr *attrs;       /* __attribute__ on the tag, in source order (after the
+                                 keyword, then after the list) */
+    struct scope *scope;      /* the scope the tag is declared in */
+    unsigned char defining;   /* its list is being read (C17 6.7.2.3p1: no nested
+                                 redefinition) */
 };
 
 /* ------------------------------------------------------------ declarations */
@@ -152,7 +166,8 @@ struct decl {
     unsigned char builtin;    /* predefined by slopcc (builtin.c) */
     unsigned char implicit;   /* __func__ */
     struct node *align;       /* _Alignas list (N_ALIGNAS nodes) */
-    struct attr *attrs;
+    struct attr *attrs;       /* __attribute__ in the declaration specifiers */
+    struct attr *attrs_after; /* __attribute__ after the declarator (or enumerator) */
     struct node *init;        /* initializer */
     struct node *body;        /* function definition: N_BLOCK */
     struct node *width;       /* bit-field width */
@@ -197,16 +212,20 @@ enum node_kind {
     N_INIT_ITEM,     /* a: designators (N_DESIG list or NULL), b: initializer */
     N_DESIG,         /* name (.member) or a ([index]) */
     /* statements and block items */
-    N_BLOCK,         /* a: items */
+    N_BLOCK,         /* a: items; scope; decl: the implicit __func__ of a function body */
     N_DECL,          /* decl: the declared list (decl->next); tag: defined tag */
     N_TAGDEF,        /* tag: a struct, union or enum definition completed here */
     N_STATIC_ASSERT, /* a: expression, b: N_STRING */
     N_EXPR,          /* a */
     N_NULL,          /* attrs: __attribute__((fallthrough)) */
-    N_IF,            /* a, b, c (else or NULL) */
+    N_IF,            /* a, b, c (else or NULL); d: the `else if` arms after the first,
+                        each an N_IF with a and b only (so a chain is not nested) */
     N_SWITCH,        /* a, b */
     N_CASE,          /* a, b */
     N_DEFAULT,       /* b */
+    /* N_CASE, N_DEFAULT and N_LABEL: when several labels precede one statement, the
+     * first label holds the statement in b and the others in its d list (linked by d,
+     * their b is NULL), so a run of labels is not nested */
     N_WHILE,         /* a, b */
     N_DO,            /* b, a */
     N_FOR,           /* a: N_DECL or N_EXPR or NULL, b, c, d: body */
@@ -245,6 +264,7 @@ struct node {
     struct tag *tag;
     struct attr *attrs;
     struct strlit *str;
+    struct scope *scope;      /* N_BLOCK: its scope */
     const char *text;         /* floating constant spelling */
     size_t len;
     uint64_t ival;
@@ -294,10 +314,21 @@ struct binding {
     unsigned char is_tag;
 };
 
+/* Kinds of scope (C17 6.2.1). */
+enum scope_kind {
+    SK_FILE,       /* file scope */
+    SK_BLOCK,      /* a compound statement */
+    SK_PARAMS,     /* function prototype scope; also the outermost block of a function
+                      definition, whose parameters it holds */
+    SK_STATEMENT   /* a selection or iteration statement, or one of its substatements */
+};
+
 struct scope {
     struct scope *parent;
     struct binding *bindings;
-    unsigned char is_file;
+    unsigned char kind;        /* enum scope_kind */
+    const char *file;          /* where it starts */
+    unsigned line;
 };
 
 struct parser {
@@ -310,8 +341,8 @@ struct parser {
     struct scope *scope;
     struct node **items;        /* where N_TAGDEF items of completed tags go */
     const char *main_file;
-    struct decl *func;          /* the function being defined */
     struct node *top;           /* the translation unit's items */
+    struct scope *file_scope;
     struct tag *va_list_tag;    /* struct __va_list_tag (builtin.c) */
 };
 
@@ -336,7 +367,7 @@ void *cc_alloc(struct parser *p, size_t size);
 struct node *new_node(struct parser *p, int kind, const struct tok *at);
 struct node *node_list_append(struct node **head, struct node **tail, struct node *n);
 void add_item(struct parser *p, struct node *n);
-struct scope *push_scope(struct parser *p);
+struct scope *push_scope(struct parser *p, int kind, const struct tok *at);
 void reopen_scope(struct parser *p, struct scope *s);
 void pop_scope(struct parser *p);
 void bind_ordinary(struct parser *p, struct decl *d);
@@ -363,8 +394,10 @@ struct specs {
     unsigned char thread_local;
     unsigned char is_inline;
     unsigned char is_noreturn;
-    struct node *align;
-    struct attr *attrs;
+    struct node *align;       /* _Alignas list, in source order */
+    struct node **align_tail;
+    struct attr *attrs;       /* __attribute__ in the specifiers, in source order */
+    struct attr **attrs_tail;
     struct tag *deftag;
     const struct tok *at;     /* first token */
     /* type specifier counts (type.c) */
@@ -398,7 +431,7 @@ struct node *parse_compound(struct parser *p, struct decl *func);
 struct node *parse_statement(struct parser *p);
 
 /* gnu.c */
-struct attr *parse_attributes(struct parser *p, struct attr *list);
+int parse_attributes(struct parser *p, struct attr ***tail);
 struct node *parse_asm_statement(struct parser *p);
 int skip_gnu_decl_suffix(struct parser *p, struct decl *d);
 
