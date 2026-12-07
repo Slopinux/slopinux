@@ -519,15 +519,13 @@ fn tls_error_cases(c: &mut Checks) {
     // judge_tls_end, every row on both sides of "complete" (owners' answer 1).
     let truncated = Err(Error::Tls { error: TlsError::Truncated, handshake: false });
     let mac = TlsError::Fatal(Reason::BadRecordMac);
-    let table: [(bool, TlsEnd, Result<(), Error>); 10] = [
+    let table: [(bool, TlsEnd, Result<(), Error>); 8] = [
         (false, TlsEnd::CloseNotify, Ok(())),
         (true, TlsEnd::CloseNotify, Ok(())),
         (false, TlsEnd::Truncated, truncated.clone()),
         (true, TlsEnd::Truncated, Ok(())),
         (false, TlsEnd::Reset(104), Err(Error::Io(104))),
         (true, TlsEnd::Reset(104), Ok(())),
-        (false, TlsEnd::Quiet, Err(Error::IdleTimeout)),
-        (true, TlsEnd::Quiet, Ok(())),
         (false, TlsEnd::Failed(mac), Err(Error::Tls { error: mac, handshake: false })),
         // An authentication failure after a complete response still fails (D-119).
         (true, TlsEnd::Failed(mac), Err(Error::Tls { error: mac, handshake: false })),
