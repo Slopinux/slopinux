@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use sloptls::alert::{AlertDescription as A, Reason, TlsError};
 use sloptls::codec::Writer;
 use sloptls::suite::{CipherSuite, NamedGroup};
-use sloptls::{Client, Status};
+use sloptls::{Alpn, Client, Status};
 
 use crate::support::{unhex, Tally};
 use crate::tls_server::proto::{self, content, kind};
@@ -107,7 +107,7 @@ fn successes(t: &mut Tally) {
             };
             t.eq(client.status(), Status::Connected, &what);
             let n = client.negotiated();
-            t.check(n.as_ref().is_some_and(|n| n.suite == suite && n.group == group && n.alpn.as_deref() == Some(&b"http/1.1"[..])), &alloc::format!("{}: negotiated", what));
+            t.check(n.as_ref().is_some_and(|n| n.suite == suite && n.group == group && n.alpn == Alpn::Confirmed(b"http/1.1".to_vec())), &alloc::format!("{}: negotiated, http/1.1 confirmed", what));
             t.eq(n.map(|n| n.hello_retry), Some(group == NamedGroup::Secp256r1), &alloc::format!("{}: HelloRetryRequest only for P-256", what));
             // Application data both ways.
             t.eq(client.write(b"GET / HTTP/1.1\r\n\r\n"), Ok(18), &alloc::format!("{}: write", what));
@@ -178,6 +178,29 @@ fn successes(t: &mut Tally) {
     // A CertificateRequest is answered with an empty Certificate and Finished.
     let opts = Options { request_certificate: true, ..Options::default() };
     t.check(ts::connect(opts, 4).is_some_and(|(c, _)| c.status() == Status::Connected), "CertificateRequest: empty Certificate, then Finished (server checks)");
+
+    // D-117 T-3 (owners' answer of 2026-12-07): no ALPN reply is accepted and reported as
+    // not confirmed, never as http/1.1; data flows both ways.
+    for (what, opts) in [
+        ("no ALPN reply", Options { alpn: None, ..Options::default() }),
+        ("no ALPN reply, no server_name acknowledgement (empty EncryptedExtensions)", Options { alpn: None, sni_ack: false, ..Options::default() }),
+        ("no ALPN reply, P-256 after HelloRetryRequest, CertificateRequest", Options { alpn: None, group: NamedGroup::Secp256r1, request_certificate: true, ..Options::default() }),
+    ] {
+        let Some((mut client, mut server)) = ts::connect(opts, 14) else {
+            t.check(false, &alloc::format!("{}: connected", what));
+            continue;
+        };
+        t.eq(client.status(), Status::Connected, &alloc::format!("{}: connected", what));
+        t.eq(client.negotiated().map(|n| n.alpn), Some(Alpn::NotConfirmed), &alloc::format!("{}: Alpn::NotConfirmed", what));
+        t.eq(client.write(b"GET / HTTP/1.1\r\n\r\n"), Ok(18), &alloc::format!("{}: write", what));
+        let out = client.output().to_vec();
+        client.consume_output(out.len());
+        t.eq(server.open_client(&out), Some(alloc::vec![(content::APPLICATION_DATA, b"GET / HTTP/1.1\r\n\r\n".to_vec())]), &alloc::format!("{}: the server reads the request", what));
+        let rec = server.seal(content::APPLICATION_DATA, b"HTTP/1.1 200 OK\r\n");
+        client.receive(&rec).ok();
+        let mut buf = [0u8; 32];
+        t.eq(client.read(&mut buf).map(|n| buf[..n].to_vec()), Ok(b"HTTP/1.1 200 OK\r\n".to_vec()), &alloc::format!("{}: read", what));
+    }
 
     // Byte-by-byte delivery and coalesced delivery give the same result.
     re_fragmentation(t);
@@ -488,10 +511,16 @@ fn flight_failures(t: &mut Tally) {
     let h2 = [&[0u8, 3, 2][..], b"h2"].concat();
     let two = [&[0u8, 12, 8][..], b"http/1.1", &[2], b"h2"].concat();
     for (what, alert, msg) in [
-        ("EncryptedExtensions without ALPN (T-3)", A::NoApplicationProtocol, ee(&[(0, &[])])),
         ("ALPN protocol not offered", A::IllegalParameter, ee(&[(16, &h2)])),
+        ("ALPN naming http/1.0 (not offered)", A::IllegalParameter, ee(&[(16, &[&[0u8, 9, 8][..], b"http/1.0"].concat())])),
         ("ALPN with two protocols", A::DecodeError, ee(&[(16, &two)])),
+        ("ALPN with http/1.1 twice", A::DecodeError, ee(&[(16, &[&[0u8, 18, 8][..], b"http/1.1", &[8], b"http/1.1"].concat())])),
         ("ALPN with an empty name", A::DecodeError, ee(&[(16, &[0, 1, 0])])),
+        ("ALPN with an empty list", A::DecodeError, ee(&[(16, &[0, 0])])),
+        ("ALPN with no list", A::DecodeError, ee(&[(16, &[])])),
+        ("ALPN list length too long", A::DecodeError, ee(&[(16, &[&[0u8, 10, 8][..], b"http/1.1"].concat())])),
+        ("ALPN name length too long", A::DecodeError, ee(&[(16, &[&[0u8, 9, 9][..], b"http/1.1"].concat())])),
+        ("ALPN with a trailing byte", A::DecodeError, ee(&[(16, &[&[0u8, 9, 8][..], b"http/1.1", &[0]].concat())])),
         ("server_name with data", A::DecodeError, ee(&[(16, &alpn), (0, &[0])])),
         ("key_share in EncryptedExtensions", A::IllegalParameter, ee(&[(16, &alpn), (51, &[0, 0x1d])])),
         ("max_fragment_length not offered", A::UnsupportedExtension, ee(&[(16, &alpn), (1, &[2])])),
