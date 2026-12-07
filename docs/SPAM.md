@@ -545,16 +545,32 @@ the final root must be unexpired. Bootstrap trusts only that root.
    (`Signature`), name the repository and not be older than the trusted timestamp
    (`Rollback(Timestamp)`). A version equal to the trusted one is no change: the new
    file is discarded, whatever it contains, and the trusted timestamp is used; it
-   must still be unexpired (`Expired(Timestamp)`). Otherwise the new file must list
-   a snapshot not older than the trusted one (`Rollback(Snapshot)`) and be unexpired,
-   and it is accepted.
+   must still be unexpired (`Expired(Timestamp)`). Otherwise the snapshot reference
+   it names must move forward (below) and the file must be unexpired, and it is
+   accepted.
 4. Snapshot: if the trusted snapshot is exactly the file the timestamp lists (same
    version, length and SHA-256) it is used without reading (it must be unexpired).
    Otherwise `metadata/snapshot/V.json` of the listed version must have exactly the
    listed length and SHA-256 (`Binding`), meet its threshold, be exactly version V
-   (`Version`), not be older than the trusted snapshot (`Rollback(Snapshot)`), list
-   targets not older than the trusted ones (`Rollback(Targets)`) and be unexpired.
-   5. Targets: the same against the snapshot's listing.
+   (`Version`), not be older than the trusted snapshot (`Rollback(Snapshot)`), name
+   a targets reference that moves forward (below) and be unexpired. 5. Targets: the
+   same against the snapshot's listing.
+
+**Child references move forward** (TUF 5.4.3.2 and 5.5.5). A new timestamp names a
+snapshot and a new snapshot names a targets file, each as (version, length,
+SHA-256). That reference is refused with `Rollback(child role)` if it goes backward
+from any of: the reference the trusted parent names (the stored timestamp's
+snapshot reference, the stored snapshot's targets reference), the stored child
+itself (its version, length and SHA-256), or the child's version floor. Backward
+means a lower version, or the same version naming another file (length or SHA-256
+differs): one version of a role is one file. The trusted parent counts even when its
+child never arrived (an update interrupted after accepting the parent keeps it,
+see *Persisting*) and even when it has expired; after a reload it is the stored
+file, so the rule needs no extra state. A reference the trusted parent already
+names is accepted again and its child is fetched again. When a root change drops
+a stored file (it no longer meets the role's threshold) its reference no longer
+counts, as in TUF, but the floors still do; the recovery reset on key removal
+forgets files and floors, so a removed timestamp key also forgets the references.
 
 Every accepted document must also satisfy `issued ≤ now + 300 s` (`Clock`) and
 `now < expires` (`Expired(role)`); there is no override (decision 6). Checks run in
