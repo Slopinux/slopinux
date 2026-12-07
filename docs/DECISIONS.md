@@ -4632,9 +4632,16 @@ one and mark the old one `Superseded by D-NNN`.
   - If something other than the allocator moves the program break, further growth
     fails with ENOMEM instead of starting a second, unconnected region; nothing in
     Slopinux calls `brk` outside the allocator (owner point 3).
-  - Placement differs (classes instead of address-ordered first fit), so the address
-    a request gets differs; no Slopinux test or program depends on it beyond the two
-    `libc-test` layout checks, which still hold.
+  - Placement differs (classes, newest free block first, instead of address-ordered
+    first fit), so the address a request gets differs. One `libc-test` check relied on
+    it: "realloc moves when the neighbour is used" assumed that a second 64-byte
+    request lands right after the first; in the debug build (no merging) it got the
+    most recently freed block instead, whose neighbour is free, so `realloc` grew in
+    place and the check failed (seen in the test VM, 2026-12-07). The check now uses
+    80-byte blocks, which both come from the same free block, and verifies that the
+    blocker really follows the block before it tests the move. The two layout checks
+    ("split leaves adjacent payloads", "free coalesces adjacent blocks") hold
+    unchanged.
   - The debug header is 64 bytes instead of 48.
   - The allocator no longer reads memory outside its arena to check an invalid
     pointer (D-013 read the 32 bytes before any pointer passed to `free`).
@@ -4693,6 +4700,20 @@ one and mark the old one `Superseded by D-NNN`.
   contains it. Before the change the scaling checks failed within about 130 calls
   (budget exceeded) and one limited-`brk` debug trace failed because D-013 asked only
   for 64 KiB chunks; after it they pass (see TESTING.md).
+- **Evidence (2026-12-07, arm64 Mac: build container, test VM under TCG, QEMU):**
+  `malloc-test-run` and `malloc-debug-run` PASS in the container and in the test VM as
+  root, with the numbers above (identical in both); `libc-test-run` PASS in the VM in all
+  four builds as an ordinary user (338 s) and as root (322 s). The same suite linked
+  against D-013's allocator took 495 s and failed 24 checks, all of them the
+  debug-allocator runs exceeding the script's 60 s limit (exit 124), as known on
+  `main`; one debug run now takes 19 s. `make run-test-libc` and
+  `make run-test-libc-ubsan` (`TIMEOUT=300`) PASS (10 s each); `ubsan-trap-run` PASS
+  (it also checks `malloc-test-ubsan`); `-fanalyzer` clean on `stdlib.c` in the default,
+  debug and both test builds and on `malloc-test.c`; Clippy clean on
+  `malloc-scale-rust`; every new binary passes the ELF audit and is byte-identical
+  across two clean builds, as is `libsloplibc.a`. Components that allocate heavily:
+  `slopsh-test` PASS (171 tests) and `spam-unit-run` PASS (3,113 checks) in the VM.
+  The full `make check`, `make run-tests` and `repro-check` run in CI.
 - **Consequences:** still not thread-safe; memory is never returned to the kernel; the
   debug build remains O(freed bytes) per call by design. The `large` trace shows the
   remaining placement cost (30 % more heap than first fit there).

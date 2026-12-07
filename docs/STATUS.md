@@ -2,6 +2,24 @@
 
 Last updated: 2026-12-07. Only verified facts go here (see AGENTS.md §5).
 
+**sloplibc heap scales with the number of blocks (D-121, supersedes part of D-013):**
+`malloc` walked every heap block and `free` coalesced by walking every block, so
+holding many allocations was quadratic (SPAM's targets parser: 8.5 s for 1,024 entries,
+38 s for 2,048 under Rosetta). The allocator now keeps boundary tags in its unchanged
+32-byte header and free blocks on 240 size-class lists with a bitmap: `free` is O(1),
+`malloc` O(1) except one stated worst case. Measured with the new test-only visit
+counter: 2.5–3 headers per call at 4,000 and 64,000 blocks (D-013: up to 65,000 per call
+at 64,000); Rust metadata entries 48–58 per entry up to 131,072 (16,384 entries: 18.0 s
+before, 42 ms after, in the container). Headers and free-list links are now checked
+before use and detected corruption aborts with status 134 in the default build too:
+a behaviour change awaiting the owner, with three more points listed in D-121. Evidence
+2026-12-07: `malloc-test-run` and `malloc-debug-run` PASS (container and test VM),
+`libc-test-run` PASS in all four builds as user (338 s) and root (322 s) in the test VM
+(the debug-allocator runs no longer exceed 60 s: before, 24 timeouts in 495 s),
+`run-test-libc` and `run-test-libc-ubsan` PASS, `ubsan-trap-run` PASS, `slopsh-test`
+PASS (171) and `spam-unit-run` PASS (3,113); `make check`, `run-tests` and
+`repro-check` run in CI for the pull request.
+
 **Slopsh prompt configuration (owner request, D-101):** `~/.slopsh.conf` now
 configures the left and right prompt (`{user}`, `{cwd}`, `{mark}`, `{status}`,
 `{duration}`, style tokens), with `prompt_status`, `prompt_duration_min_ms` and
@@ -842,7 +860,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| Claude Opus 5.5 (sub-agent) | 2026-12-07 | sloplibc: make `malloc`/`free` scale with the number of heap blocks (D-121, branch `sloplibc-allocator-scaling`) |
+| — | — | no active claim |
 
 ## Components
 
