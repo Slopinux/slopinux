@@ -717,8 +717,10 @@ never end up in a runtime image, and the ELF audit enforces that.
     each `run-test-stage6-disk` boot. Slowest: A 14 s (`-libc-ubsan`; F at most 11 s,
     `run-test-slopnet`), and A's 20 s for both disk boots, 11 s a boot by F's 56 %
     share → 60. Holds.
-  - 60 s `run-test-spam-sandbox` (Stage 8 #11 part 1, D-112): the Mac's TCG runs
-    took 12-14 s (2026-12-07), 4 x 14 = 56 → 60. No x86_64 TCG measurement yet.
+  - 120 s `run-test-spam-sandbox` (Stage 8 #11 part 1, D-112): after the PR #121
+    review the suite has 154 checks and took 29-30 s under TCG on the Mac
+    (2026-12-07), 4 x 30 = 120 (the first 91-check version took 12-14 s, and 4 s
+    under KVM in CI). No x86_64 TCG measurement yet.
   - 120 s: `run-test-slopinit` and its four variants, `run-test-slopsh`. A 29 s → 120
     (F alone: 21 s → 90). Holds.
   - 360 s `run-test-login`: A 84 s → 360 (F 61.3 s → 270). Holds.
@@ -950,6 +952,19 @@ never end up in a runtime image, and the ELF audit enforces that.
   loopback only and ENETUNREACH, no capabilities, mount EPERM, nested user namespace
   ENOSPC, no leaked descriptor, the time limit, and no sandbox process left after a
   double fork. The report lists every SKIP line.
+  Whether the real runs are skipped is decided once, before any sandbox runs, by an
+  independent probe of the host (`restricted_host`): `unshare(0)` failing with EPERM
+  (a system-call filter), `user.max_user_namespaces` or
+  `kernel.unprivileged_userns_clone` set to 0, or mounts covering parts of `/proc` (a
+  container). The real cases are skipped only when such a restriction is detected
+  and the first run fails exactly as it makes it fail (`UserNamespaces`, or `proc`
+  EPERM for a covered `/proc`); every other failure is a FAIL, and each SKIP line
+  names the detected restriction and the first run's result. Checked in the test VM:
+  normally 0 skips; with `user.max_user_namespaces=0` 8 SKIPs naming that sysctl; as
+  root the uid-0 refusal and 1 SKIP. Refusals that need no namespace run everywhere,
+  also in CI's container: a directory, `O_PATH` or read-only output, a 0755 build
+  area, a symbolic link in a host path; and the mapping of setgroups/uid_map/gid_map
+  EPERM/EACCES to `UserNamespaces` (and of nothing else) is checked as a table.
 - `make run-test-spam-sandbox` (part of `make run-tests`) boots
   `spam-sandbox-selftest` as PID 1 with the real `/bin/slopsh`, Slopbox and
   `sandbox-probe` (`scripts/make-spam-sandbox-initramfs.py`). It first runs a build
@@ -981,7 +996,48 @@ never end up in a runtime image, and the ELF audit enforces that.
   checks; without the capability drop it fails the capability check; with inputs not
   remounted read-only it fails the five user-owned-input checks (it first passed,
   which exposed that the read-only checks only used a root-owned input; the
-  user-owned input was added).
+  user-owned input was added). The PR #121 review round's mutants are listed below.
+- PR #121 review round (2026-12-07): the suite grew to 154 checks. Each finding has a
+  check that fails against the previous library (`4db9e2f`/`1440a94` plus only the
+  new enum variants the checks name): a directory, `O_PATH`, read-only or terminal
+  output refused, and the reviewer's directory-output script writes and reads
+  nothing; the script's stdout is the sandbox's pipe (the caller's earlier output
+  cannot be read back, its file keeps content and mode 0600); a pipe as output works;
+  a 0755 build area refused; a set-user-ID file the script leaves in a mode-0700
+  area is unreachable for another user (and its bit pinned as hostile data); the
+  script starts with no ignored or blocked signal although the caller ignores and
+  blocks several; a caller ignoring SIGCHLD is refused before the script runs; inputs
+  below another user's or a group-writable directory refused, below root's sticky
+  `/tmp` accepted; an input that is, or contains, the build area under another path
+  (host bind mounts) refused at `overlap`; a symbolic link in a host path refused
+  before any namespace exists. Properties that had no check of their own: mount
+  flags of `/bin`, an input, the build area, `/` and `/proc/sys`; a device node in an
+  input cannot be opened (`nodev`); securebits; separate ipc, uts, net, mnt, pid and
+  user namespaces (and, pinned as a residual, the host's cgroup namespace); no
+  controlling terminal although the caller has one; no sandbox process survives the
+  caller's SIGKILL, SIGTERM or SIGINT; RLIMIT_CORE 0; the CPU, open-files,
+  address-space and process limits enforced (the process limit counts only the
+  sandbox's processes: 8 forks with 20 more processes of the user outside);
+  supplementary group 0, differing IDs, a build area on a read-only mount and a host
+  `/dev/null` that is not a character device refused; a Unix socket in an input
+  reachable (pinned residual) and the host's abstract sockets unreachable.
+  Mutants of the fixed library, each failing at least one check: without `nosuid` on the binds (mount flags; and the `/tmp` input, whose host mount
+  locks `nosuid`), without `nodev` (mount flags, the device node in an input), without
+  `no_new_privs` (capability check), without `PR_SET_PDEATHSIG` (no process may
+  survive the caller: all three signals), without `setsid` (controlling terminal),
+  without the IPC namespace (namespace links), with `/proc/sys` writable (mount
+  flags), without securebits, without the signal reset (signal state), without the
+  relay pipe (the three output-file checks), without the host-path rule (other
+  user's and group-writable ancestors, the symbolic link), without the overlap check
+  (both alias cases). Twelve mutants, twelve caught.
+- Not testable as an ordinary user in QEMU, so covered otherwise: a security module
+  refusing the ID-map writes (no AppArmor/SELinux in the images; the mapping is a
+  table check in the host suite); the caller dying in the short window between the
+  clone and `PR_SET_PDEATHSIG` (the lifeline pipe; not reproducible on demand); a
+  system-call filter (the CI container, recorded in STATUS.md). Set-ID files cannot
+  show an effect inside even without `nosuid` and `no_new_privs`, because only the
+  caller's own IDs are mapped; those two are checked directly (mount flags, the
+  `no_new_privs` flag).
 - The new sloplibc calls (`unshare`, `slop_clone`, `pivot_root`, `chroot`,
   `sethostname`, `prctl`, `capget`, `capset`, `getrlimit`, `setrlimit`,
   `close_range`, `O_PATH`) are covered by `tests/sloplibc/libc-test-sandbox.c` in all

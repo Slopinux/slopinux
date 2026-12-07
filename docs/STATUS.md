@@ -419,6 +419,33 @@ PASS as uid 1000 and root with no skip recorded; `run-test-libc` and
 `run-test-libc-ubsan` PASS; a mutant whose `unshare` always returns EPERM fails
 `run-test-libc` with four FAIL lines and no skip. `spam-sandbox-run` did not run in
 that CI run (`make check` stopped at `libc-test-run`); its SKIPs are for the next run.
+CI on `1440a94` (2026-12-07): all three jobs PASS; in the container the host suite
+reported `PASS (42 checks, 8 skipped)` as `slop` (user namespaces refused, errno 1) and
+`PASS (44 checks, 1 skipped)` as root; `libc-test` listed the `unshare` skip.
+**PR #121 review round (2026-12-07):** an independent review of `4db9e2f` reproduced
+five problems in QEMU; all are fixed or documented as named residuals (D-112, SPAM.md
+"Build sandbox"): the script's stdout/stderr are now a pipe of the sandbox (the
+caller's descriptor never reaches the script) and only a regular file or pipe open for
+writing is accepted as output; the build area must be the caller's mode-0700
+directory and every host path follows SPAM's state-path ownership rule; signals are
+reset before the script starts and a caller ignoring SIGCHLD is refused (a `Setup`
+error now always means the script did not run; post-start failures are `Lost`); an
+input that is or contains the build area under another path is refused; ID-map write
+refusals map to `UserNamespaces`; Unix sockets in inputs, `/proc/1/cmdline`, the
+cgroup path, the session keyring and the missing disk quota are documented residuals.
+Local evidence: the new QEMU suite (154 checks) run against the previous library fails
+every fix's check (20 FAIL lines; reviewer's directory output, O_PATH and read-only
+outputs, reading back the caller's output, 0755 build area, signal state, SIGCHLD,
+ownership, overlap, terminal and symlink refusals) and PASSes on the fixed library
+(154 checks, 29-30 s under TCG, deadline raised to 120 s by D-081's rule). Host suite
+in the test VM: `slop` 78 checks 0 skipped, `slop` with `user.max_user_namespaces=0`
+56 checks and 8 SKIPs naming that sysctl, root 52 checks and 1 SKIP. Twelve isolated mutants of the fixed
+library (no `nosuid`, no `nodev`, no `no_new_privs`, no `PR_SET_PDEATHSIG`, no
+`setsid`, no IPC namespace, writable `/proc/sys`, no securebits, no signal reset, no
+relay pipe, no host-path rule, no overlap check) each fail the QEMU suite (TESTING.md
+lists which checks).
+Not run locally: `make check`, `make run-tests`, `make repro-check`, the whole
+`make analyze` (CI runs them).
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
@@ -1362,6 +1389,12 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   run fully in the QEMU suites (`run-test-libc`, `run-test-libc-ubsan`,
   `run-test-spam-sandbox`) and in the test VM. Under Rosetta (local only) `close_range`
   returns ENOSYS, so the libc `close_range` checks cannot pass there; CI runs natively.
+- Build sandbox residuals (D-112): a Unix socket file inside a declared input can be
+  connected to; no disk quota for the build area or the output file; no cgroup
+  namespace (the host cgroup path is visible); `/proc/1/cmdline` shows the caller's
+  command line; the session keyring is inherited; supplementary groups stay; no
+  total memory bound without cgroups. The build area is untrusted after a run (the
+  script can leave set-ID files of the user there); who cleans it is an owner question.
 
 - SPAM profiles (D-093): retired profile directories (`profiles/.removed-NAME-HEX/`)
   and staging directories left by an interrupted `profile create`

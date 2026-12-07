@@ -4611,31 +4611,49 @@ one and mark the old one `Superseded by D-NNN`.
   - Unprivileged user namespace + `pivot_root` into a fresh tmpfs, the old root
     detached. Chosen.
 - **Choice (`spam/src/sandbox*.rs`, entry point `sandbox::run(&Spec)`):** in order,
-  each step checked; any failure is reported as `Setup { step, errno }` before the
-  script runs, and nothing falls back to weaker isolation.
-  1. The parent checks the specification (`sandbox_spec::check`: normalised absolute
-     paths, no bind of `/`, `/proc`, `/sys` or `/dev`, no bind over or in `/proc` or
-     `/dev` inside, no nested or equal targets, the build directory does not overlap
-     an input, the program lies inside a bind, environment `NAME=value` with unique
-     valid names, bounded counts and sizes, a time limit of 1 s to 7 days, no zero or
-     infinite resource limit), refuses uid/gid 0 in any of the real, effective and
-     saved IDs or among the supplementary groups (`Root`), refuses differing
-     real/effective/saved IDs, a non-dumpable caller, a `/proc` that is not procfs
-     (`Unverifiable`), and a terminal as the output descriptor.
+  each step checked; any failure is reported as `Setup { step, errno }`, and a `Setup`
+  error is only ever sent before the script is started, so it always means the script
+  did not run. Nothing falls back to weaker isolation. (Amended 2026-12-07 after the
+  PR #121 review; the review's findings and evidence are listed below.)
+  1. The parent refuses, before anything is created: an invalid specification
+     (`sandbox_spec::check`: normalised absolute paths, no bind of `/`, `/proc`, `/sys`
+     or `/dev`, no bind over or in `/proc` or `/dev` inside, no nested or equal
+     targets, the build directory does not textually overlap an input, the program
+     lies inside a bind, environment `NAME=value` with unique valid names, bounded
+     counts and sizes, a time limit of 1 s to 7 days, no zero or infinite resource
+     limit); uid/gid 0 in any real, effective or saved ID or among the supplementary
+     groups (`Root`); differing real/effective/saved IDs, a non-dumpable caller, a
+     `/proc` that is not procfs, or a caller that ignores SIGCHLD or sets
+     SA_NOCLDWAIT (`Unverifiable`: the kernel would reap the sandbox and the result
+     would be lost); an output descriptor that is not a regular file or a pipe, is an
+     `O_PATH` descriptor or is not open for writing (`Unsafe`); a host path (every
+     input and the build area) with a symbolic link anywhere, or with any component
+     that is not owned by root or the caller, or that is writable by group or others
+     unless it is a root-owned sticky directory such as `/tmp` (`Unsafe`; SPAM's
+     state-path rule, `fs::absolute_with`, applied with the caller's real IDs before any
+     namespace exists, when root's files are still distinguishable); a build directory
+     that is not the caller's own with mode 0700 exactly (`Unsafe`).
   2. `slop_clone(CLONE_NEWUSER | CLONE_NEWPID)`: the child is PID 1 of a new PID
      namespace. If it fails, a throwaway child tries `unshare(CLONE_NEWUSER)`; when
      that fails too the error is `UserNamespaces(errno)` (owner decision 2).
   3. The child sets `PR_SET_PDEATHSIG`=SIGKILL and stops if the parent is already
-     gone (a pipe whose write end only the parent holds); writes `deny` to
-     `/proc/self/setgroups` and maps exactly the caller's uid and gid to themselves;
-     writes 0 to its user namespace's `max_user_namespaces` (no nested user
-     namespace can be created inside); `unshare(CLONE_NEWNS | CLONE_NEWNET |
+     gone (a pipe whose write end only the parent holds); puts every signal back to
+     its default action with an empty mask (so neither it nor the script depends on
+     the caller's signal state); moves the report pipe and the output above 0-2;
+     writes `deny` to `/proc/self/setgroups` and maps exactly the caller's uid and gid
+     to themselves (EPERM or EACCES on these three writes, as a security module that
+     lets the namespace be created but not used gives, is reported as
+     `UserNamespaces`; `sandbox::user_namespace_refusal`); writes 0 to its user
+     namespace's `max_user_namespaces`; `unshare(CLONE_NEWNS | CLONE_NEWNET |
      CLONE_NEWUTS | CLONE_NEWIPC)`; makes every mount private.
   4. It opens each source (inputs, the build directory, `/dev/{null,zero,full,
      random,urandom}`) from `/` component by component with `O_PATH | O_NOFOLLOW`
-     (a symlink anywhere is refused) in its own mount namespace (a bind source must
-     belong to it); the build directory must be owned by the caller and not on a
-     read-only mount.
+     in its own mount namespace (a bind source must belong to it). The build
+     directory must still be the caller's with mode 0700 and not on a read-only mount.
+     The build directory may not be an input, lie inside one or contain one by any
+     path: the (device, inode) of each opened directory and of its ancestors (walked
+     through "..") are compared, which also catches a host bind mount showing the
+     same tree under two paths (step `overlap`, EEXIST).
   5. A fresh tmpfs is mounted over `/tmp` (only in the private namespace; the host's
      `/tmp` is untouched and must exist). Each bind is made from `/proc/self/fd/N` of
      the opened source (no path is resolved again), then remounted `nosuid,nodev`,
@@ -4645,41 +4663,88 @@ one and mark the old one `Superseded by D-NNN`.
      `/proc` is a new proc instance (only the sandbox's PID namespace) with `/proc/sys`
      bound read-only. There is no `/sys`, no `/tmp` and nothing else.
   6. `pivot_root(".", ".")` into the tmpfs and `umount2(".", MNT_DETACH)` of the old
-     root; the root is remounted read-only, `nosuid,nodev,noexec`.
+     root; the root is remounted read-only, `nosuid,nodev,noexec`. The sandbox's init
+     then replaces its own descriptors 0-2 (the caller's, possibly a terminal) with
+     the sandbox's `/dev/null`.
   7. Host name `spam-build`; working directory = the build directory's path inside;
      `setsid()` (no controlling terminal, so no terminal input injection); resource
      limits (core dumps always 0, others from the specification, soft = hard); every
-     descriptor closed except the report pipe and the output.
+     descriptor except 0-2 (`/dev/null`), the report pipe and the output is closed.
   8. Irreversible lockdown: `no_new_privs`, the whole bounding set dropped, ambient
      set cleared, securebits `NOROOT`, `NO_SETUID_FIXUP`, `NO_CAP_AMBIENT_RAISE` and
-     all locks, every capability set emptied with `capset`, and the child made
-     non-dumpable (the script cannot ptrace or read it).
-  9. It forks the script: stdout/stderr = fresh duplicates of the output descriptor,
-     stdin = the sandbox's `/dev/null`, all other descriptors closed, `execve` with
-     exactly the specification's argv and environment. As PID 1 it reaps everything,
-     reports the script's wait status when the script ends, and exits; the kernel
-     then kills every process left in the namespace. The parent waits for the report
-     with `poll` until the time limit; at the limit it sends SIGKILL to the sandbox's
-     PID 1, which ends the whole namespace. `run` returns only after reaping it, so
-     no process of the sandbox is left (`Outcome::Exited`, `Signaled`, `TimedOut`).
-- **Implementation choices worth knowing:** set-ID files have no effect three times
-  over (`nosuid`, `no_new_privs`, and only the caller's IDs are mapped). The script
-  is not uid 0 even inside its namespace; `setuid(0)` fails with EINVAL because uid 0
-  does not exist there. The uid-0 refusal happens before any namespace exists.
-  `pivot_root` from an initramfs root fails on kernels before about 6.18 (EINVAL at
-  `pivot-root`); the QEMU suite runs from a tmpfs root as an installed system would.
+     all locks, every capability set emptied with `capset`, and the init made
+     non-dumpable (the script cannot ptrace it or read its memory).
+  9. It creates a pipe and forks the script: stdout and stderr are that pipe, stdin
+     the sandbox's `/dev/null`, all other descriptors closed, `execve` with exactly
+     the specification's argv and environment. The init copies the pipe into the
+     caller's output (the script never holds the caller's descriptor), reaps every
+     orphan, and when the script has ended copies what is left, reports its wait
+     status and exits; the kernel then kills every process left in the namespace. The
+     parent waits for the report with `poll` until the time limit; at the limit it
+     sends SIGKILL to the sandbox's PID 1, which ends the whole namespace. `run`
+     returns only after reaping it, so no process of the sandbox is left
+     (`Outcome::Exited`, `Signaled`, `TimedOut`). If waiting fails on either side the
+     result is `Lost` (the script may have run), never `Setup`.
+- **What the script can do with its descriptors:** stdin is the sandbox's own
+  `/dev/null`, never a descriptor of the caller. stdout and stderr are a pipe the
+  sandbox created: reopening `/proc/self/fd/1` reaches only that pipe, so the script
+  cannot read back, truncate, `chmod` or otherwise touch the caller's output file or
+  pipe; it can only produce output, which the init copies in order. The caller's
+  output is therefore required to be something writing to is safe for (regular file
+  or pipe); if the caller stops reading a pipe, the rest of the output is discarded
+  and the build goes on.
+- **Implementation choices worth knowing:** inside the sandbox set-ID files have no
+  effect: only the caller's own IDs exist there (a set-ID file can at most switch to
+  them), every bind is `nosuid` and `no_new_privs` is set. The first is why a test
+  cannot observe the other two through a set-ID file; the suite checks the `nosuid`
+  mount flags and `no_new_privs` directly instead. Outside the sandbox nothing
+  removes set-ID bits the script leaves on files in the build area (below). The
+  script is not uid 0 even inside its namespace; `setuid(0)` fails with EINVAL
+  because uid 0 does not exist there. The uid-0 refusal happens before any namespace
+  exists. `pivot_root` from an initramfs root fails on kernels before about 6.18
+  (EINVAL at `pivot-root`); the QEMU suite runs from a tmpfs root as an installed
+  system would. An input with anything mounted beneath it is refused at `bind`
+  (EINVAL): the binds are not recursive, and the kernel refuses a non-recursive bind
+  of a tree with locked submounts. With soft = hard, the CPU limit ends a process
+  with SIGKILL (the hard limit is checked first), not SIGXCPU.
+- **The build area after a run is hostile data.** The script can leave there, as the
+  caller's own files: set-user-ID and set-group-ID files (`chmod` works; `nosuid`
+  only affects execution inside), symbolic links to anywhere, FIFOs, Unix sockets,
+  hard links between files of the build area, huge or sparse files (only bounded by
+  the file-size limit), deep trees and arbitrary names. It cannot create device nodes
+  (no CAP_MKNOD in the initial namespace) or files owned by anyone else. The mode-0700
+  rule keeps other users from reaching any of it; the later `spam build` parts must
+  treat the area as untrusted input (no following links, no executing, no trusting
+  modes) when they collect outputs. Whether `run` itself should strip set-ID bits and
+  special files is an open owner question (below); nothing is swept now.
 - **Limits of this part (honest residuals):**
   - Supplementary groups cannot be dropped by an unprivileged process (`setgroups` is
     denied in the namespace); they still count for permission checks on the declared
     inputs and the build directory, which are all the script can see. Group 0 is
     refused.
-  - Without cgroups (Slopinux has none yet) there is no total memory or process bound
-    for the sandbox as a whole: `RLIMIT_NPROC` counts all of the user's processes and
-    `RLIMIT_AS` is per process. The wall-clock limit always applies.
+  - Without cgroups (Slopinux has none yet) there is no total memory bound for the
+    sandbox: `RLIMIT_AS` is per process. `RLIMIT_NPROC` is counted per user namespace
+    since Linux 5.14 ("ucounts: Move RLIMIT_NPROC into ucounts"; kernel/ucount.c,
+    `is_rlimit_overlimit`), so here it bounds the sandbox's own processes: checked in
+    QEMU, a limit of 10 allows 8 forks (the init and the script count) while 20 other
+    processes of the same user run outside. The wall-clock limit always applies.
+  - No disk quota: the build area and the caller's output file can fill the caller's
+    filesystem (only the per-file size limit applies).
+  - "No network" means no access to any network namespace's interfaces or abstract
+    Unix sockets (the host's abstract sockets are unreachable; checked). A Unix socket
+    file inside a declared input can still be connected to: a read-only mount does
+    not stop `connect()` (checked and named as a residual in the QEMU suite). `spam
+    build` must not put socket files into the inputs it assembles.
+  - `/proc/1/cmdline` inside shows the caller's command line (the sandbox's init is
+    a fork of the caller, with no exec; changing it needs privilege in the initial
+    namespace, so it is documented, not prevented). `/proc/self/cgroup` shows the
+    host's cgroup path (no cgroup namespace; pinned by a check). The caller's session
+    keyring is inherited.
   - Same-user processes outside the sandbox may change the declared directories
     concurrently; that is outside SPAM's same-uid model (as for state directories).
-  - The output descriptor should be a file or a pipe drained by another process: the
-    caller blocks in `run` until the sandbox ends.
+    The path rule above keeps every other user except root from doing so.
+  - The caller blocks in `run` until the sandbox ends; the output is a file or a pipe
+    another process drains.
 - **Open owner questions (each implemented in its most conservative form, in one
   place):** which IDs the script has inside (now the caller's own; `inside_ids` in
   `sandbox_child.rs`); default time and resource limits for `spam build` (the library
@@ -4689,6 +4754,14 @@ one and mark the old one `Superseded by D-NNN`.
   memory (now a caller-given directory on disk); which environment `spam build` passes
   (the library passes exactly the given list and nothing else); whether a private
   writable `/tmp` should exist inside (now none: only the build area is writable).
+  Added by the PR #121 review: which output descriptors `run` accepts (now a regular
+  file or a pipe; alternatives: also sockets, or only a pipe SPAM drains itself); who
+  keeps the build area safe (now the caller, with the area mode 0700; alternatives:
+  `run` strips set-ID bits and special files after the run, or `spam build` always uses
+  a fresh private area and copies out only declared outputs); whether every component
+  of every host path must follow the state-path ownership rule (now yes, the
+  conservative form); a minimal seccomp filter in a later part, or namespaces only (now
+  namespaces only).
 - **Tests:** `libc-test` cases for every new sloplibc call (all four host builds and
   the QEMU images); `make spam-sandbox-run` (host: named specification cases, 12,000
   generated specifications and 12,000 paths against an independent oracle, the uid-0
@@ -4701,4 +4774,20 @@ one and mark the old one `Superseded by D-NNN`.
   with EPERM. The sandbox reports that as `UserNamespaces(EPERM)`, the host suite
   prints SKIP for its real runs, and `libc-test` skips its three `unshare` checks with
   a named SKIP only when `unshare(0)` returns EPERM, which the kernel never does by
-  itself; never as PID 1 in QEMU, where every check runs (TESTING.md).
+  itself; never as PID 1 in QEMU, where every check runs (TESTING.md). The host
+  suite's real runs are skipped only when an independent probe, run first, positively
+  detects such a restriction (`unshare(0)` EPERM, `user.max_user_namespaces` or
+  `kernel.unprivileged_userns_clone` 0, or mounts covering parts of `/proc`) and the
+  first run fails exactly as that restriction makes it fail; any other failure fails.
+- **PR #121 review (2026-12-07):** an independent review of `4db9e2f` reproduced in
+  QEMU: (1) any descriptor was accepted as output, and a directory descriptor let the
+  script write and read the caller's home through `/proc/self/fd`; (2) set-ID files
+  left in a 0755 build area were usable by others on the host; (3) a caller ignoring
+  SIGCHLD got `Setup { step: Wait }` although the script had run, and the script
+  inherited ignored signals and the mask; (4) Unix sockets inside inputs are
+  reachable; (5) input paths ignored who owns their parent directories; plus missing
+  or weak tests and documentation the code did not bear out. Fixed as described in the
+  steps above (output check and relay pipe, mode 0700 and the path rule, signal reset,
+  SIGCHLD refusal, `Lost` for post-start errors, the overlap check, the
+  user-namespace mapping of map-write failures); (4) and the other residuals are
+  documented and pinned. Before/after evidence and mutants: STATUS.md and TESTING.md.

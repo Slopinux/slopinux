@@ -642,11 +642,16 @@ in D-112; this section is the reference for the parts that build on it.
 
 Not provided: `/sys`, `/tmp` (use a directory in the build area), `/etc`, any other host
 path, a terminal, a network (only a down loopback in its own network namespace).
-The host name is `spam-build`. Stdin is `/dev/null`; stdout and stderr both go to the
-caller's output descriptor (a file or pipe; a terminal is refused). The environment is
-exactly the specification's list. The script runs as the caller's own uid/gid (the only
-IDs mapped), with no capabilities, an empty bounding set, `no_new_privs`, locked
-securebits and no way to create a nested user namespace; set-ID files have no effect.
+The host name is `spam-build`. Stdin is the sandbox's `/dev/null`; stdout and stderr
+are a pipe of the sandbox, which its init copies into the caller's output descriptor
+(a regular file or a pipe, open for writing; anything else is refused), so the script
+never holds a descriptor of the caller and cannot read back, truncate or change the
+caller's output through `/proc/self/fd`. The environment is exactly the
+specification's list; every signal starts at its default action with an empty mask.
+The script runs as the caller's own uid/gid (the only IDs mapped), with no
+capabilities, an empty bounding set, `no_new_privs`, locked securebits and no way to
+create a nested user namespace; inside, set-ID files have no effect (outside, see
+"The build area" below).
 
 **Specification (`sandbox_spec.rs`, checked before anything is opened).** `program`
 (absolute, inside a bind), `args`, `env` (`NAME=value`, unique valid names), `inputs`
@@ -659,6 +664,24 @@ source may not be `/` or lie in `/proc`, `/sys` or `/dev`; an inside path may no
 build directory may not contain or lie in an input. At most 1,024 arguments, 1,024
 environment entries and 128 KiB of strings.
 
+**Host paths and descriptors (checked by `run`, error `Unsafe`).** Every component of
+every host path (inputs and build area) must be a real directory (no symbolic link),
+owned by root or the caller, and not writable by group or others unless it is a
+root-owned sticky directory such as `/tmp` (SPAM's state-path rule). The build area
+must be the caller's own directory with mode 0700 exactly. The build area may not be
+an input or lie inside or contain one under any path (device and inode are compared
+along the ancestors of the opened directories, step `overlap`). The output descriptor
+must be a regular file or a pipe open for writing, not an `O_PATH` descriptor. The
+caller must not ignore SIGCHLD (`Unverifiable`).
+
+**The build area after a run is hostile data.** The script can leave set-user-ID and
+set-group-ID files of the caller, symbolic links to anywhere, FIFOs, Unix sockets, hard
+links between its own files, huge or sparse files, deep trees and arbitrary names; it
+cannot create device nodes or files owned by anyone else. Mode 0700 keeps other users
+out; the later `spam build` parts must collect outputs without following links,
+executing anything or trusting modes. Whether `run` itself strips set-ID bits and
+special files is an open owner question (D-112).
+
 **Setup order** (`sandbox.rs` parent side, `sandbox_child.rs` child side; each step has
 the stable name shown, used in `Error::Setup { step, errno }`):
 `output` (the descriptor is open and not a terminal), `pipe`, `clone` (new user and PID
@@ -670,11 +693,18 @@ not read-only), `open-device` (all opened without following any symlink), `stage
 `proc`, `pivot-root`, `detach-old-root`, `read-only-root`, `hostname`, `workdir`,
 `session`, `resource-limits` (core dumps 0), `close-descriptors`, `no-new-privs`,
 `bounding-set`, `ambient`, `securebits`, `capabilities`, `dumpable`, `fork`, `stdio`,
-`exec`, `wait`. Before the clone the parent also refuses: an invalid specification
-(`Invalid`), any uid/gid 0 (`Root`, owner decision 3), differing real/effective/saved
-IDs, a non-dumpable caller or a `/proc` that is not procfs (`Unverifiable`). A refused
-user namespace is `UserNamespaces(errno)` (owner decision 2). `Lost(status)` means the
-sandbox ended without a report.
+`exec`, `wait`, and (added by the PR #121 review) `signals` (every signal to its
+default, empty mask), `init-stdio` (the init's own 0-2 become `/dev/null`), `relay`
+(the script's output pipe) and `overlap`. A `Setup` error is only ever sent before
+the script is started. Before the clone the parent also refuses: an invalid
+specification (`Invalid`), any uid/gid 0 (`Root`, owner decision 3), differing
+real/effective/saved IDs, a non-dumpable caller, a `/proc` that is not procfs or an
+ignored SIGCHLD (`Unverifiable`), an unsafe output or host path (`Unsafe`). A refused
+user namespace is `UserNamespaces(errno)` (owner decision 2), also when a security
+module lets the namespace be created but refuses its ID maps (EPERM/EACCES on
+`setgroups`, `uid-map` or `gid-map`). `Lost(n)` means the sandbox ended without
+reporting the script's end (a wait status, or a negative errno when waiting failed):
+the script may have run.
 
 **End of a run.** The script's exit or signal is `Outcome::Exited`/`Signaled`. When the
 script ends, the sandbox's PID 1 exits and the kernel kills everything left (background
@@ -687,7 +717,15 @@ directory (only the private namespace mounts over it); a root that `pivot_root` 
 leave (any installed system; an initramfs root works on kernels from about 6.18).
 
 **Limits and residuals** (D-112): supplementary groups stay (they cannot be dropped
-without privilege; group 0 is refused); no total memory/process bound without cgroups;
+without privilege; group 0 is refused); no total memory bound without cgroups
+(`RLIMIT_AS` is per process; `RLIMIT_NPROC` counts the sandbox's own processes, per user
+namespace since Linux 5.14); no disk quota (the build area and the output file can
+fill the caller's filesystem); a Unix socket file inside a declared input can be
+connected to (a read-only mount does not stop `connect()`), so `spam build` must not
+put socket files into the inputs it assembles, while the host's abstract Unix sockets
+are unreachable; an input with anything mounted beneath it is refused at `bind`;
+`/proc/1/cmdline` shows the caller's command line, `/proc/self/cgroup` the host's
+cgroup path (no cgroup namespace), and the caller's session keyring is inherited;
 same-user concurrent changes to the declared directories are outside the model.
 
 **Next parts of #11:** recipes and `package.toml` build sections, source download and
@@ -696,7 +734,8 @@ patch applier (owner decisions 4–5), the fixed build environment and timestamp
 `spam build`/`spam package` with `--sign-key` (decision 6), the build cache, signed
 recipes in repositories (decision 7), targets (decision 8), and the owner's answers to
 D-112's open questions (IDs inside, default limits, what `/bin` covers, build area,
-environment, `/tmp`).
+environment, `/tmp`, accepted outputs, who keeps the build area safe, the host-path
+rule, a seccomp filter).
 
 ### Development workflow
 
