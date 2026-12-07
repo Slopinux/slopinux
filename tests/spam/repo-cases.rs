@@ -1488,8 +1488,9 @@ fn clock(c: &mut Checks, keys: &Keys) {
     c.check(state.targets(early).err() == Some(Error::Clock), "repo: trusted targets refuse a clock before trusted time");
     c.check(state.targets(T0 - CLOCK_SKEW).is_ok(), "repo: a clock within the skew tolerance is accepted");
     let mut future = repo.clone();
-    let mut r = release.clone();
-    r.timestamp = 2;
+    // All three roles at version 2: naming another file as snapshot 1 would be a
+    // Rollback(Snapshot) before the clock is checked.
+    let mut r = release_at(&release, 2);
     r.issued = NOW + CLOCK_SKEW + 1;
     r.expires = [NOW + 2 * DAY; 3];
     r.publish(&mut future);
