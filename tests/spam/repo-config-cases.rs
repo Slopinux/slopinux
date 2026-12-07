@@ -10,7 +10,7 @@ use alloc::{
     vec::Vec,
 };
 use spam::{
-    cache::Cache,
+    cache::{Cache, Lookup},
     fs::{self, Error as FsError, Fd, Policy},
     json::{self, Json},
     package,
@@ -666,11 +666,11 @@ fn files(c: &mut Checks) {
     let cache = Cache::open(&root, &path, policy, false).unwrap();
     let release = fx::packages(&keys, &mut fx::Repo::default());
     let t = &release[0];
-    c.check(matches!(cache.get(t), Ok(None)), "repo cache: a missing cache directory holds nothing");
+    c.check(matches!(cache.get(t), Ok(Lookup::Miss)), "repo cache: a missing cache directory holds nothing");
     let cache = Cache::open(&root, &path, policy, true).unwrap();
     let bytes = fx::archive("1.0.0", fx::PUBLISHER);
     cache.put(&bytes, no_fault).unwrap();
-    c.check(matches!(cache.get(t), Ok(Some(ref a)) if a.bytes == bytes), "repo cache: a verified archive reads back");
+    c.check(matches!(cache.get(t), Ok(Lookup::Hit(ref a)) if a.bytes == bytes), "repo cache: a verified archive reads back");
     c.check(cache.check(true).ok() == Some(Vec::new()), "repo cache: a clean cache passes the check");
     let cdir = root.dir("cache").unwrap();
     let file = spam::cache::name(&t.sha256);
@@ -679,20 +679,23 @@ fn files(c: &mut Checks) {
     flipped[last] ^= 1;
     cdir.unlink(&file).unwrap();
     cdir.write_new_mode(&file, &flipped, 0o600).unwrap();
-    c.check(matches!(cache.get(t), Err(FsError::Repo("untrusted", _))), "repo cache: a tampered cached archive is refused");
-    c.check(cdir.read(&file, package::MAX_PACKAGE, true).ok() == Some(flipped.clone()), "repo cache: the tampered file is left in place");
+    c.check(matches!(cache.get(t), Ok(Lookup::Stale(_))), "repo cache: a tampered cached archive is stale, never a hit");
+    c.check(cdir.read(&file, package::MAX_PACKAGE, true).ok() == Some(flipped.clone()), "repo cache: reading a stale file leaves it");
     c.check(matches!(cache.check(true), Err(FsError::Dirty(_))), "repo cache: check reports a file whose digest differs from its name");
     cdir.unlink(&file).unwrap();
     cdir.write_new_mode(&file, &[bytes.clone(), b"x".to_vec()].concat(), 0o600).unwrap();
-    c.check(matches!(cache.get(t), Err(FsError::Repo("untrusted", _))), "repo cache: a longer cached file is refused");
-    cdir.unlink(&file).unwrap();
+    c.check(matches!(cache.get(t), Ok(Lookup::Stale(_))), "repo cache: a longer cached file is stale");
+    c.check(cache.discard(t).is_ok() && matches!(cache.get(t), Ok(Lookup::Miss)), "repo cache: a stale file is discarded");
     cdir.link(&file, "/etc/passwd").unwrap();
-    c.check(cache.get(t).is_err(), "repo cache: a symbolic link in the cache is refused");
+    c.check(matches!(cache.get(t), Err(FsError::Repo("untrusted", _))), "repo cache: a symbolic link in the cache is refused, never discarded");
+    cdir.unlink(&file).unwrap();
+    cdir.write_new_mode(&file, &bytes, 0o644).unwrap();
+    c.check(matches!(cache.get(t), Err(FsError::Repo("untrusted", _))), "repo cache: a cached file of another mode is refused, never discarded");
     cdir.unlink(&file).unwrap();
     let mut wrong = t.clone();
     wrong.keys = vec![keys.key(9)];
     cache.put(&bytes, no_fault).unwrap();
-    c.check(matches!(cache.get(&wrong), Err(FsError::Repo("untrusted", _))), "repo cache: a cached archive whose entry names another key is refused");
+    c.check(matches!(cache.get(&wrong), Ok(Lookup::Stale(_))), "repo cache: a cached archive whose entry names another key is stale");
     // A repository directory read through the local transport refuses symlinks.
     c.check(LocalDirectory::open(&format!("{}/missing", path)).is_err(), "repo files: a missing repository directory is refused");
 }

@@ -9,7 +9,7 @@
 //! entries using their signed metadata alone; only the chosen archives are
 //! fetched, and each is installed only after `repository::check_package`.
 use crate::{
-    cache::{Archive, Cache},
+    cache::{Archive, Cache, Lookup},
     fs::{Error, Result},
     repo_config::{self, Entry},
     repo_metadata::{Location, Target},
@@ -190,9 +190,14 @@ pub fn stopped(stop: Stop, loaded: &Loaded) -> Error {
 /// it holds a file with the signed SHA-256 (re-verified), otherwise read from
 /// the repository directory and checked (D-091 decision 2). Returns the
 /// verified archive and whether it came from the cache.
-pub fn fetch(entry: &Entry, cache: &Cache, target: &Target) -> Result<(Archive, bool)> {
-    if let Some(archive) = cache.get(target)? {
-        return Ok((archive, true));
+pub fn fetch(entry: &Entry, cache: &Cache, target: &Target, commit: bool) -> Result<(Archive, bool)> {
+    match cache.get(target)? {
+        Lookup::Hit(archive) => return Ok((archive, true)),
+        Lookup::Miss => {}
+        // Owners' answer of 2026-12-07: deleted (by an install that will
+        // commit, under the scope lock) and fetched again; a dry run leaves it.
+        Lookup::Stale(_) if commit => cache.discard(target)?,
+        Lookup::Stale(_) => {}
     }
     let identity = format!("{}@{}", target.name, target.version);
     let path = match target.location() {

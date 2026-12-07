@@ -249,7 +249,10 @@ def basics(s):
     s.value(state, "remove", "hello@2.0.0")
     error = s.error(state, "install", "absent")
     assert error["code"] == "not-found", error
-    # A cached archive that no longer matches is refused and left in place.
+    # A cached archive that no longer matches: check reports it; an install
+    # deletes it and fetches the archive again (owners' answer of 2026-12-07).
+    # Here the repository's copy is gone, so the fetch fails and nothing is
+    # installed.
     cached = state / "cache" / f"{hashlib.sha256((directory / 'hidden.slpkg').read_bytes()).hexdigest()}.slpkg"
     good = cached.read_bytes()
     cached.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))

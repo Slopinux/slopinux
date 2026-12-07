@@ -194,7 +194,6 @@ def cache_rules(s):
     for label, content in [("another archive", other.read_bytes()), ("a longer file", good + b"x"),
                            ("a shorter file", good[:-1])]:
         cached.write_bytes(content)
-        cached.chmod(0o644)
         dry = s.value(st, "install", "libgreet", "--dry-run")
         assert dry["dry_run"] and cached.read_bytes() == content, label
         s.value(st, "install", "libgreet")

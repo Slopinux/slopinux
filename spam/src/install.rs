@@ -280,7 +280,7 @@ impl Prepared {
                 .entries
                 .get(position)
                 .ok_or(Error::Invalid("repository position"))?;
-            let (archive, cached) = repo_install::fetch(configured, cache, &entry)?;
+            let (archive, cached) = repo_install::fetch(configured, cache, &entry, !dry)?;
             fetched = fetched
                 .checked_add(archive.bytes.len())
                 .ok_or(Error::Invalid("candidate size overflow"))?;
