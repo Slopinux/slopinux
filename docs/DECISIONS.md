@@ -5417,7 +5417,12 @@ one and mark the old one `Superseded by D-NNN`.
   3. `publish` of a name and version that the repository already has for an
      overlapping architecture (`any` overlaps all): (a) refused, whether the bytes
      are the same or not (implemented); (b) the same bytes are no change; (c)
-     different bytes replace the entry.
+     different bytes replace the entry. "Overlapping" is exactly the targets rule
+     of the metadata library (`repo_metadata::disjoint_architectures`, from PR
+     #109's fix, merged 2026-12-07): versions equal in precedence (build metadata
+     aside) are one version, and `any` overlaps every architecture; `publish` checks
+     it with that function before signing, and an archive whose own list repeats
+     an architecture or puts `any` beside others is refused as `invalid`.
   4. Removing packages from a repository: (a) not possible (implemented); (b) a
      `repo unpublish` that drops the entry from new targets (clients that installed it
      keep it).

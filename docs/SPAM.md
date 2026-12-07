@@ -1133,7 +1133,12 @@ public key their signature must verify with.
   dependency arrays from its own metadata, length and SHA-256 from its bytes, url
   `packages/<SHA-256>.slpkg` (the archive is copied there), and the one publisher key
   that signed it. A name and version the repository has for an overlapping
-  architecture is refused (`exists`, open question 3); nothing is ever removed
+  architecture is refused before anything is signed (`exists`, open question 3),
+  by the library's targets rule (`repo_metadata::disjoint_architectures`: versions
+  equal apart from build metadata are one version, `any` overlaps every
+  architecture); an archive listing `any` beside other architectures, or one
+  architecture twice, is `invalid`. Disjoint variants of one version publish, in
+  one run or several; nothing is ever removed
   (open question 4). Snapshot and timestamp are signed in the same run when their
   dates and keys are given (open question 5); otherwise the release waits.
 - `repo sign DIR --root-sha256 HEX [--expires ROLE=DATE …] [--signing-key FILE …]`:

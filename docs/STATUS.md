@@ -549,7 +549,23 @@ matrix: `missing:snapshot`), root rotation signed only by the new key (unit flow
 host criterion 9), expiry defaulted (unit flows and thresholds), the targets
 version taken from the command line (host `basics`), a threshold reported as met
 (unit and host thresholds), a key inside a repository accepted (unit and host key
-files), the repository lock not taken (host concurrency). Not run locally:
+files), the repository lock not taken (host concurrency). **After merging PR
+#109's architecture rule (2026-12-07):** `publish` now decides overlap with the
+library's `disjoint_architectures` (build-metadata twins, `any` against everything)
+before signing, and refuses an archive listing `any` beside other architectures as
+`invalid`; new unit cases (disjoint variants in one and two runs, twins, `any`,
+overlap inside one command), a CLI case (`variants`: three disjoint variants of
+`hello 3.0.0`, the x86_64 one fetched, installed and run; twins, `any` and a
+same-command overlap refused with nothing changed) and variant publishes in the
+sequence oracle. Evidence: build and Clippy (11 SPAM targets) clean; test VM as
+`slop`: `spam-unit` 4,212 checks PASS, `spam-core` PASS with 8,433 commands (251
+publisher commands, no private key in any output; a first VM attempt was killed
+by the shared Docker VM's memory limit, the rerun passed); `spam-fuzz` seed 0x5a3
+× 12,000 PASS in the container under Rosetta (228 s; targets architecture sets
+3,775; 1,864 publisher operations committed, 77 of them architecture variants,
+129 publishes refused by the rule as the oracle predicted); QEMU
+`run-test-spam-publish` 45 checks PASS in 23 s on the busy Mac, so its deadline is
+now 120 s by D-081's rule. Not run locally:
 `make check`, `make run-tests`, `make repro-check`, `make analyze`, `spam-core` as
 root (CI runs them).
 
@@ -1546,7 +1562,7 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   replaced by an older, validly signed one with no newer versioned files is not
   noticed by the publisher (clients refuse it as a rollback); key bytes are wiped
   where the program holds them, not in compiler-made copies; `run-test-spam-publish`
-  has a TCG measurement only from the Mac (14–15 s, deadline 60 s).
+  has TCG measurements only from the Mac (14–23 s, deadline 120 s).
 - Re-adding a removed repository forgets its rollback protection (D-114 open
   question B); a damaged state can only be repaired by remove and add, with the
   same cost (open question C); superseded states stay until #12 (open question D).

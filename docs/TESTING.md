@@ -768,9 +768,10 @@ never end up in a runtime image, and the ELF audit enforces that.
     the rule. (Observed in the same session: `run-test-spam-unit`, whose 180 s comes
     from `SPAM_UNIT_TIMEOUT`, took 141 s under TCG on the busy Mac; the cases this
     item adds take under a second of that, see STATUS.md.)
-  - 60 s `run-test-spam-publish` (Stage 8 #9 part 3, D-116, one boot): the Mac under
-    TCG in the dev container, 14 s (2026-12-07) → 4 x 14 = 56 → 60, the minimum. No
-    x86_64 TCG run yet; a slower one raises it by the rule.
+  - 120 s `run-test-spam-publish` (Stage 8 #9 part 3, D-116, one boot): the Mac under
+    TCG in the dev container, 14, 15 and 23 s (2026-12-07, the last with other agents'
+    VMs running) → 4 x 23 = 92 → 120. No x86_64 TCG run yet; a slower one raises it
+    by the rule.
   - On a KVM host every suite is faster; the deadlines only bound how long a hang takes
     to be reported.
 - PBKDF2 keeps the shipped 600,000 iterations in every test image: the measurements
@@ -1099,8 +1100,10 @@ never end up in a runtime image, and the ELF audit enforces that.
   canonically; accepted key files must be canonical and a public key never reads
   as private; accepted plans must re-encode and stay closed; accepted publisher
   command lines must keep every per-command rule) and a sequence oracle: COUNT/4
-  publisher operations (publish, renewals of random roles, rotations of random
-  roles), six per freshly created repository, each with an injected failure at a
+  publisher operations (publish of a new name or of an architecture variant of a
+  published one, renewals of random roles, rotations of random roles; a variant the
+  targets architecture rule forbids must be refused with the code an independent
+  oracle predicts, before any checkpoint), six per freshly created repository, each with an injected failure at a
   random checkpoint in 60 % of the operations; after each, a client that keeps its
   trusted state across the sequence must accept the repository and see exactly the
   old or the new release (packages and root keys), `spam repo sign` with no options
@@ -1142,8 +1145,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   fingerprint, installs, runs the program, updates through the rotation and upgrades;
   then expired metadata, an older `repository.json`, a tampered targets file, a
   tampered archive and unknown keys are each refused, and nothing outside the homes
-  and /srv changes (45 checks). Its deadline, 60 s, is D-081's minimum: the Mac under
-  TCG took 14 s (2026-12-07) → 4 x 14 = 56 → 60. Eleven single-change mutants
+  and /srv changes (45 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
+  run 23 s, see the deadline list). Eleven single-change mutants
   aimed at the security properties are each caught by named cases (STATUS.md).
 
 ## Continuous integration
