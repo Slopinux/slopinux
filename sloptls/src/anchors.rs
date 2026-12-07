@@ -1,0 +1,280 @@
+//! Trust anchors from a PEM file the user names (owners' decision D-094: no CA
+//! certificates are shipped; `--ca FILE` in the package manager, part 5).
+//!
+//! The file format is RFC 7468's textual encoding of certificates, read strictly:
+//! - Lines end in LF or CRLF. A line outside a block that does not start with `-----`
+//!   is explanatory text and is ignored (RFC 7468 section 2).
+//! - A block is `-----BEGIN CERTIFICATE-----`, base64 lines, `-----END CERTIFICATE-----`,
+//!   each boundary exactly so (no leading or trailing blanks).
+//! - Any other label refuses the whole file: a private key label (any label ending in
+//!   `PRIVATE KEY`) with [`AnchorErrorKind::PrivateKey`], others with
+//!   [`AnchorErrorKind::UnexpectedLabel`]. The error carries only a line number, never
+//!   the file's contents.
+//! - Base64 (RFC 4648 section 4) only of the standard alphabet, padding only at the
+//!   end, unused bits zero, no blanks or empty lines inside a block, no headers.
+//! - Each block must hold exactly one certificate that [`Certificate::parse`] accepts;
+//!   one bad block refuses the whole file, so a typo never silently drops an anchor.
+//! - At least one certificate, at most [`MAX_ANCHORS`], a file of at most
+//!   [`MAX_ANCHOR_FILE`] bytes.
+//!
+//! Every certificate in the file is a trust anchor, self-signed or not. Its self
+//! signature is not verified (RFC 5280 6.1.1 (d) takes the anchor's name and key as
+//! given); what validation checks on anchors is listed in `path.rs`.
+
+use alloc::vec::Vec;
+
+use crate::cert::Certificate;
+use crate::error::{ErrorKind, Limit};
+use crate::limits::{MAX_ANCHORS, MAX_ANCHOR_FILE, MAX_CERTIFICATE_LEN};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnchorErrorKind {
+    FileTooLarge,
+    NoCertificates,
+    TooManyCertificates,
+    /// A PEM block whose label ends in "PRIVATE KEY".
+    PrivateKey,
+    /// A PEM block with a label other than CERTIFICATE.
+    UnexpectedLabel,
+    /// A line starting with "-----" that is not a well-formed boundary.
+    BadBoundary,
+    EndWithoutBegin,
+    BeginInsideBlock,
+    /// An END boundary whose label differs from its BEGIN.
+    LabelMismatch,
+    /// The file ends inside a block.
+    Unterminated,
+    BadBase64,
+    /// The block decodes, but not to a certificate this library can parse.
+    Certificate(ErrorKind),
+}
+
+/// An error in a trust-anchor file, with the 1-based line it was found on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnchorError {
+    pub kind: AnchorErrorKind,
+    pub line: usize,
+}
+
+impl AnchorErrorKind {
+    pub fn message(self) -> &'static str {
+        match self {
+            AnchorErrorKind::FileTooLarge => "trust-anchor file is too large",
+            AnchorErrorKind::NoCertificates => "trust-anchor file contains no certificate",
+            AnchorErrorKind::TooManyCertificates => "trust-anchor file contains too many certificates",
+            AnchorErrorKind::PrivateKey => "trust-anchor file contains a private key; it must hold certificates only",
+            AnchorErrorKind::UnexpectedLabel => "trust-anchor file contains a PEM block that is not a certificate",
+            AnchorErrorKind::BadBoundary => "malformed PEM boundary line",
+            AnchorErrorKind::EndWithoutBegin => "PEM END line without a BEGIN line",
+            AnchorErrorKind::BeginInsideBlock => "PEM BEGIN line inside a block",
+            AnchorErrorKind::LabelMismatch => "PEM END label differs from the BEGIN label",
+            AnchorErrorKind::Unterminated => "PEM block without an END line",
+            AnchorErrorKind::BadBase64 => "invalid base64 in a PEM block",
+            AnchorErrorKind::Certificate(kind) => kind.message(),
+        }
+    }
+}
+
+/// One trust anchor: its DER encoding and a copy of its encoded subject.
+#[derive(Clone, Debug)]
+pub(crate) struct Anchor {
+    pub der: Vec<u8>,
+    pub subject: Vec<u8>,
+}
+
+/// The trust anchors validation may end a path at.
+#[derive(Clone, Debug, Default)]
+pub struct TrustAnchors {
+    anchors: Vec<Anchor>,
+}
+
+fn base64_value(c: u8) -> Option<u8> {
+    match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+/// Strict base64 decoding of the concatenated lines of one block.
+pub fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
+    if text.is_empty() || text.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    out.try_reserve_exact(text.len() / 4 * 3).ok()?;
+    let groups = text.len() / 4;
+    for (g, quad) in text.chunks_exact(4).enumerate() {
+        let last = g + 1 == groups;
+        let pad = quad.iter().rev().take_while(|&&c| c == b'=').count();
+        if pad > 2 || (pad > 0 && !last) {
+            return None;
+        }
+        let mut v = [0u8; 4];
+        for (slot, &c) in v.iter_mut().zip(&quad[..4 - pad]) {
+            *slot = base64_value(c)?;
+        }
+        let n = (u32::from(v[0]) << 18) | (u32::from(v[1]) << 12) | (u32::from(v[2]) << 6) | u32::from(v[3]);
+        let bytes = n.to_be_bytes();
+        match pad {
+            0 => out.extend_from_slice(&bytes[1..4]),
+            1 => {
+                if v[2] & 0x03 != 0 {
+                    return None;
+                }
+                out.extend_from_slice(&bytes[1..3]);
+            }
+            _ => {
+                if v[1] & 0x0f != 0 {
+                    return None;
+                }
+                out.push(bytes[1]);
+            }
+        }
+    }
+    Some(out)
+}
+
+const BEGIN: &[u8] = b"-----BEGIN ";
+const END: &[u8] = b"-----END ";
+const DASHES: &[u8] = b"-----";
+
+/// The label of a boundary line `prefix LABEL-----`, if the line has that form.
+fn boundary_label<'a>(line: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+    let rest = line.strip_prefix(prefix)?;
+    let label = rest.strip_suffix(DASHES)?;
+    // RFC 7468 labels: printable ASCII without '-' at the ends, single spaces inside.
+    let printable = label.iter().all(|&b| (0x21..=0x7e).contains(&b) || b == b' ');
+    if label.is_empty() || !printable || label.starts_with(b"-") || label.ends_with(b"-") || label.starts_with(b" ") || label.ends_with(b" ") {
+        return None;
+    }
+    Some(label)
+}
+
+impl TrustAnchors {
+    /// Reads a PEM trust-anchor file (see the module documentation).
+    pub fn from_pem(file: &[u8]) -> Result<TrustAnchors, AnchorError> {
+        let fail = |kind, line| Err(AnchorError { kind, line });
+        if file.len() > MAX_ANCHOR_FILE {
+            return fail(AnchorErrorKind::FileTooLarge, 0);
+        }
+        let mut anchors = TrustAnchors::default();
+        // Inside a block: the BEGIN line number and the base64 collected so far.
+        let mut block: Option<(usize, Vec<u8>)> = None;
+        let mut line_no = 0usize;
+        // A file ending in a newline has an empty last piece: not a line.
+        let body = file.strip_suffix(b"\n").unwrap_or(file);
+        for raw in body.split(|&b| b == b'\n') {
+            line_no += 1;
+            let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+            match &mut block {
+                None => {
+                    if !line.starts_with(DASHES) {
+                        continue;
+                    }
+                    if line.starts_with(END) {
+                        return fail(AnchorErrorKind::EndWithoutBegin, line_no);
+                    }
+                    let Some(label) = boundary_label(line, BEGIN) else {
+                        return fail(AnchorErrorKind::BadBoundary, line_no);
+                    };
+                    if label.ends_with(b"PRIVATE KEY") {
+                        return fail(AnchorErrorKind::PrivateKey, line_no);
+                    }
+                    if label != b"CERTIFICATE" {
+                        return fail(AnchorErrorKind::UnexpectedLabel, line_no);
+                    }
+                    if anchors.anchors.len() == MAX_ANCHORS {
+                        return fail(AnchorErrorKind::TooManyCertificates, line_no);
+                    }
+                    block = Some((line_no, Vec::new()));
+                }
+                Some((_, text)) => {
+                    if line.starts_with(DASHES) {
+                        if line.starts_with(BEGIN) {
+                            return fail(AnchorErrorKind::BeginInsideBlock, line_no);
+                        }
+                        let Some(label) = boundary_label(line, END) else {
+                            return fail(AnchorErrorKind::BadBoundary, line_no);
+                        };
+                        if label != b"CERTIFICATE" {
+                            return fail(AnchorErrorKind::LabelMismatch, line_no);
+                        }
+                        let Some(der) = base64_decode(text) else {
+                            return fail(AnchorErrorKind::BadBase64, line_no);
+                        };
+                        if let Err(kind) = anchors.push(der) {
+                            return fail(AnchorErrorKind::Certificate(kind), line_no);
+                        }
+                        block = None;
+                        continue;
+                    }
+                    if line.is_empty() || !line.iter().all(|&c| base64_value(c).is_some() || c == b'=') {
+                        return fail(AnchorErrorKind::BadBase64, line_no);
+                    }
+                    // Base64 of a certificate at the size limit, rounded up to whole
+                    // groups: refuse larger blocks before collecting them.
+                    if text.len() + line.len() > (MAX_CERTIFICATE_LEN + 2) / 3 * 4 {
+                        return fail(AnchorErrorKind::Certificate(ErrorKind::TooLarge(Limit::CertificateSize)), line_no);
+                    }
+                    if text.try_reserve(line.len()).is_err() {
+                        return fail(AnchorErrorKind::FileTooLarge, line_no);
+                    }
+                    text.extend_from_slice(line);
+                }
+            }
+        }
+        if let Some((begin, _)) = block {
+            return fail(AnchorErrorKind::Unterminated, begin);
+        }
+        if anchors.anchors.is_empty() {
+            return fail(AnchorErrorKind::NoCertificates, line_no);
+        }
+        Ok(anchors)
+    }
+
+    /// Builds anchors from DER certificates (for callers that already hold them, and
+    /// for tests). Fails with the index of the first certificate that does not parse.
+    pub fn from_der(certificates: &[&[u8]]) -> Result<TrustAnchors, (usize, ErrorKind)> {
+        if certificates.len() > MAX_ANCHORS {
+            return Err((MAX_ANCHORS, ErrorKind::TooLarge(Limit::Anchors)));
+        }
+        let mut anchors = TrustAnchors::default();
+        for (i, der) in certificates.iter().enumerate() {
+            anchors.push(Vec::from(*der)).map_err(|k| (i, k))?;
+        }
+        Ok(anchors)
+    }
+
+    fn push(&mut self, der: Vec<u8>) -> Result<(), ErrorKind> {
+        let subject = Vec::from(Certificate::parse(&der)?.subject());
+        self.anchors.push(Anchor { der, subject });
+        Ok(())
+    }
+
+    pub fn len(&self) -> usize {
+        self.anchors.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.anchors.is_empty()
+    }
+
+    /// The DER encoding of anchor `i`.
+    pub fn get(&self, i: usize) -> Option<&[u8]> {
+        self.anchors.get(i).map(|a| a.der.as_slice())
+    }
+
+    /// The anchor whose DER encoding is exactly `der`.
+    pub(crate) fn exact(&self, der: &[u8]) -> Option<&Anchor> {
+        self.anchors.iter().find(|a| a.der == der)
+    }
+
+    /// The anchors whose encoded subject is exactly `name`, in file order.
+    pub(crate) fn with_subject<'s>(&'s self, name: &'s [u8]) -> impl Iterator<Item = &'s Anchor> + 's {
+        self.anchors.iter().filter(move |a| a.subject == name)
+    }
+}
