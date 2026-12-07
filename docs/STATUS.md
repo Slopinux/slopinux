@@ -890,7 +890,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 | 2026-12-07 | Stage 8 #13 part 3: `sloptls/` X.509 parsing, chain validation and host names (D-115), branch `stage8-13c-x509` stacked on PR #114 |
 
 ## Components
 
