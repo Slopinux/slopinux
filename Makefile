@@ -52,7 +52,7 @@ UBSAN_FLAGS := -fsanitize=undefined,float-cast-overflow -fsanitize-trap=all
 # #![no_std], only the prebuilt core, alloc and compiler_builtins are linked, and GNU ld
 # is called directly so that no compiler driver adds CRT objects or libraries.
 # Overflow checks stay on in every build: an overflow is a bug and ends the process.
-# check-env requires the pinned version (RUST_VERSION).
+# check-env requires this stable release or newer (RUST_VERSION, D-099).
 RUST_VERSION := 1.96.0
 RUST_TARGET  := x86_64-unknown-linux-gnu
 RUST_SYSROOT := $(shell $(RUSTC) --print sysroot 2>/dev/null)
@@ -333,7 +333,8 @@ SLOPSH_OBJS := $(OBJ)/slopsh/main.o $(OBJ)/slopsh/word.o \
                $(OBJ)/slopsh/options.o $(OBJ)/slopsh/param.o $(OBJ)/slopsh/tilde.o \
                $(OBJ)/slopsh/trace.o $(OBJ)/slopsh/arith.o $(OBJ)/slopsh/utilities.o \
                $(OBJ)/slopsh/editor.o $(OBJ)/slopsh/history.o $(OBJ)/slopsh/complete.o \
-               $(OBJ)/slopsh/editor-config.o $(OBJ)/slopsh/highlight.o
+               $(OBJ)/slopsh/editor-config.o $(OBJ)/slopsh/highlight.o \
+               $(OBJ)/slopsh/display.o $(OBJ)/slopsh/prompt.o
 SLOPSH       := $(BIN)/slopsh
 SLOPSH_AUDIT := $(BUILD)/.audit-slopsh
 SLOPSH_SMOKE := tests/slopsh/smoke.sl tests/slopsh/posix.sl
@@ -486,6 +487,10 @@ SLOPINIT_NOLOG_INITRAMFS := $(BUILD)/slopinit-nolog-initramfs.cpio
 ROOTFS_SLOPINIT_NOLOG    := $(BUILD)/rootfs-slopinit-nolog
 SLOPINIT_CONFIG      := config/slop/services
 SLOPINIT_NOLOG_CONFIG := config/slop/services-nolog
+# Network-enabled development image; the plain shell archive remains kernel-independent.
+RUN_INITRAMFS       := $(BUILD)/run-initramfs.cpio
+RUN_CONFIG          := config/slop/services-run
+RUN_OVERLAY         := config/slop/run
 SLOPSH_INITRAMFS     := $(BUILD)/slopsh-initramfs.cpio
 ROOTFS_SLOPSH        := $(BUILD)/rootfs-slopsh
 SLOPSH_CONFIG        := config/slop/services-shell
@@ -510,7 +515,7 @@ SLOPNET_GUEST        := tests/slopnet/guest
 SLOPNET_DHCP_INITRAMFS := $(BUILD)/slopnet-dhcp-initramfs.cpio
 ROOTFS_SLOPNET_DHCP    := $(BUILD)/rootfs-slopnet-dhcp
 SLOPNET_DHCP_CONFIG    := config/slop/services-net-dhcp
-NET_MODULES          := virtio_net
+NET_MODULES          := virtio_pci virtio_net
 NET_KMODS            := $(BUILD)/kmods-net
 LIBC_TEST_INITRAMFS  := $(BUILD)/sloplibc-test-initramfs.cpio
 ROOTFS_TEST          := $(BUILD)/rootfs-libc-test
@@ -1981,10 +1986,16 @@ $(LOGIN_UBSAN_INITRAMFS): $(UBSAN_BIN_STAMP) $(SLOPSH_SMOKE) \
 
 slopnet-initramfs: $(SLOPNET_INITRAMFS)
 
-# The modules must come from the kernel that boots the image; a new KERNEL path or a
-# rebuilt kernel file rebuilds them.
+# Track the selection by content, not the selected kernel's mtime alone. An
+# older-dated kernel must invalidate modules and all images that contain them.
+.PHONY: net-kernel-selection-force
+net-kernel-selection-force:
+
+$(NET_KMODS)/selected-kernel: net-kernel-selection-force scripts/kernel-module.py
+	@$(PYTHON) scripts/kernel-module.py --select "$(KERNEL)" $(NET_KMODS) $(NET_MODULES)
+
 $(NET_KMODS)/load-order: scripts/kernel-module.py scripts/kernel-version.py \
-                         $(wildcard $(KERNEL))
+                         $(NET_KMODS)/selected-kernel $(wildcard $(KERNEL))
 	@$(BUILD_STEP) $(LOGS)/kmods-net.log \
 	    $(PYTHON) scripts/kernel-module.py "$(KERNEL)" $(NET_KMODS) $(NET_MODULES)
 
@@ -2002,6 +2013,17 @@ $(SLOPNET_INITRAMFS): $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) $(SLOPLOGD_AUDIT) \
 	    SLOPINIT_OVERLAY="$(SLOPNET_GUEST) $(SLOPNET_GUEST)-static" \
 	    SLOPINIT_KMODS=$(NET_KMODS) \
 	    scripts/make-slopinit-initramfs.sh $(BIN) $(SLOPNET_CONFIG) $@ $(ROOTFS_SLOPNET)
+
+# Interactive development boot, with the selected kernel's virtio driver.
+$(BUILD)/run-initramfs.cpio: $(SLOPSH_INITRAMFS) $(SLOPNET_AUDIT) $(NET_KMODS)/load-order \
+                  $(wildcard $(RUN_CONFIG)/available/*.conf) \
+                  $(wildcard $(RUN_CONFIG)/enabled/*.conf) \
+                  $(shell find $(RUN_OVERLAY) -type f 2>/dev/null)
+	@$(BUILD_STEP) $(LOGS)/initramfs-run.log \
+	    env SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) PYTHON="$(PYTHON)" \
+	    SLOPINIT_EXTRA_BINS=slopnet SLOPINIT_OVERLAY=$(RUN_OVERLAY) \
+	    SLOPINIT_KMODS=$(NET_KMODS) \
+	    scripts/make-slopinit-initramfs.sh $(BIN) $(RUN_CONFIG) $@ $(BUILD)/rootfs-run
 
 slopnet-dhcp-initramfs: $(SLOPNET_DHCP_INITRAMFS)
 
@@ -2028,9 +2050,9 @@ $(LIBC_TEST_UBSAN_INITRAMFS): $(LIBC_TEST_UBSAN_AUDIT) scripts/make-initramfs.sh
 
 # Boot slopinit with an interactive Slopsh on the console. Quit with `slopctl poweroff`
 # (or Ctrl-A X); a shell that exits is restarted by slopinit.
-run: $(SLOPSH_INITRAMFS)
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(SLOPSH_INITRAMFS)" \
-	    scripts/run-qemu.sh run
+run: $(RUN_INITRAMFS)
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" PYTHON="$(PYTHON)" INITRAMFS="$(RUN_INITRAMFS)" \
+	    QEMU_NET="-nic user,model=virtio-net-pci" scripts/run-qemu.sh run
 
 run-slopsh: run
 
@@ -2100,12 +2122,12 @@ run-test-slopinit-nolog: $(SLOPINIT_NOLOG_INITRAMFS)
 	    EXPECT=poweroff scripts/run-qemu.sh test
 
 # Drive the actual default boot over its serial console.
-run-test-slopsh: $(SLOPSH_INITRAMFS)
+run-test-slopsh: $(RUN_INITRAMFS)
 	@if [ -z "$(KERNEL)" ]; then \
 	    echo "run-test-slopsh: KERNEL is not set (make run-test-slopsh KERNEL=...)" >&2; \
 	    exit 1; \
 	fi
-	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(SLOPSH_INITRAMFS)" TIMEOUT="$(call qemu_timeout,120)" \
+	@BUILD="$(BUILD)" KERNEL="$(KERNEL)" INITRAMFS="$(RUN_INITRAMFS)" TIMEOUT="$(call qemu_timeout,120)" \
 	    $(PYTHON) scripts/tests/slopsh-console-test.py "$(MAKE_COMMAND)"
 
 run-test-libc-ubsan: $(LIBC_TEST_UBSAN_INITRAMFS)
@@ -2229,8 +2251,20 @@ run-qemu-test:
 	@BUILD="$(BUILD)" PYTHON="$(PYTHON)" KERNEL_DEFAULT="$(KERNEL)" \
 	    scripts/tests/run-qemu-test.sh
 
-# The console suites through the real make targets with a fake QEMU: each must start
-# QEMU with its own image (-initrd), the UBSan login suite with the UBSan image (#101).
+# Check kernel-specific network packaging without booting synthetic fixtures.
+.PHONY: kernel-module-test rust-version-test run-network-test
+kernel-module-test: $(SLOPSH_INITRAMFS) $(SLOPNET_AUDIT)
+	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" $(PYTHON) scripts/tests/kernel-module-test.py
+
+# Check the supported Rust versions using scratch compiler executables.
+rust-version-test:
+	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/rust-version-test.py
+
+# Check the default runner network options without booting a guest.
+run-network-test:
+	@BUILD="$(BUILD)" MAKE="$(MAKE_COMMAND)" $(PYTHON) scripts/tests/run-network-test.py
+
+# The console suites through their real make targets, using a fake QEMU (#101).
 console-image-test: $(LOGIN_INITRAMFS) $(LOGIN_UBSAN_INITRAMFS) $(SLOPSH_INITRAMFS)
 	@BUILD="$(BUILD)" MAKE="$(MAKE)" scripts/tests/console-image-test.sh
 
@@ -2322,7 +2356,7 @@ slopinit-initramfs-test: $(SLOPINIT_INITRAMFS)
 	@BUILD="$(BUILD)" $(PYTHON) scripts/tests/slopinit-initramfs-test.py \
 	    $(SLOPINIT_INITRAMFS) $(SLOPINIT) $(SLOPINIT_CONFIG)
 
-check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-run \
+check: check-env rust-version-test kernel-module-test all toolchain-check slophello-test libc-test-run malloc-debug-run \
        ubsan-trap-run ubsan-components analyze analyze-test mkcpio-test hostcaps-test \
        slopinit-test-run \
        sloplog-test sloplog-test-ubsan slopbox-test slopbox-test-ubsan \
@@ -2333,7 +2367,7 @@ check: check-env all toolchain-check slophello-test libc-test-run malloc-debug-r
        passwd-test-ubsan-run logfwd-test-run slopinit-initramfs-test \
        libc-test-initramfs slopinit-initramfs libc-test-ubsan-initramfs \
        login-initramfs login-initramfs-test \
-       initramfs-test run-qemu-test console-image-test math-consts-check repro-check \
+       initramfs-test run-qemu-test run-network-test console-image-test math-consts-check repro-check \
        rust-test-run rust-test-initramfs spam-unit-run spam-fuzz-run spam-codec-run spam-package-run spam-core-run spam-core-initramfs spam-unit-initramfs \
        elf-audit-test
 	@echo "check: PASS"
