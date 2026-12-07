@@ -860,7 +860,8 @@ never end up in a runtime image, and the ELF audit enforces that.
   relinked on a default switch, removed, foreign files refusing installs with no
   change and never deleted, `check` repairs, and fault matrices
   with an error and a self-SIGKILL at every checkpoint of installing into a named
-  profile (15), an install adding a link (19), a remove deleting a link (14),
+  profile (17, two `alias-tree-written`), an install adding a link (24, five), a
+  remove deleting a link (18, four), each count and its alias count asserted,
   `profile create` (6) and `profile remove` (5). PR #110 review additions
   (module-level functions in `spam-profiles-test.py`): a deterministic
   remove/install interleaving (`concurrent_profile_remove`: the fault CLI's
@@ -917,6 +918,14 @@ never end up in a runtime image, and the ELF audit enforces that.
   17, remove 10, reason 11, dependency install 28, autoremove 11, and in the
   versions suite 17, 12, 12 and 11. The core QEMU image runs the reviewer's shape
   as uid/gid 1000 through every alias with two versions of each package.
+  With Stage 8 #8 (D-093) the alias suite runs twice, in the `default` profile and
+  in a named profile (`STATE/profiles/NAME/...`, the same counts: 22, 18, 13, 12);
+  as uid 0 its explicit `--root` follows the system rules, so the exact alias
+  directories are checked as 0755. The profiles suite checks that a retired
+  profile keeps its alias trees. In QEMU root installs the reviewer's shape into
+  the system scope: the exact alias directories are root-owned 0755 and link into
+  `/var/lib/spam/store/`, and uid 1000 runs `bin/launch` through every alias and
+  runs `verify`, `versions` and `check --system` read-only with nothing changed.
 
 ## Continuous integration
 

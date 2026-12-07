@@ -484,7 +484,7 @@ STATE/
 └── profiles/
     ├── default/                     always exists (created on first install)
     │   ├── current -> generations/g-HEX
-    │   ├── generations/g-HEX/{database.json,tree/,aliases/}
+    │   ├── generations/g-HEX/{database.json,tree/,aliases/}  aliases/NAME@VERSION/ is a link tree
     │   └── links.json               user scope only: ~/.local/bin record
     ├── NAME/                        spam profile create NAME
     ├── .create-HEX/                 an interrupted profile create (ignored)
@@ -601,10 +601,22 @@ system store root is set to 0755.
 other command on any profile of that scope gets `busy`. Two profiles are never
 changed concurrently, so the shared store needs no separate lock.
 
-**Checkpoints.** Generation publishing is unchanged (15 for an install that
-stages one object, 10 for remove/reason changes); the default user profile adds
-`links-intent` before `pointer-created` and `links-removed`, `links-added`,
-`links-recorded` after `commit-synced` (19 and 14). `profile create`: `locked`,
+**Alias trees in profiles.** Each profile generation has its own `aliases/`
+(D-090 amendment): an exact alias `NAME@VERSION/` is a tree of links whose file
+links point into the scope's shared `STATE/store/`, the same form as `tree/`. In
+the system scope the exact alias directories are root-owned 0755 like every
+other system directory; the packages' own directories inside keep their modes
+(decision 10 already refuses group/other-writable or not world-readable ones).
+An ordinary user's read-only system queries (`check`, `verify`, `versions`, and
+running a program through `current/aliases/...`) read and validate the trees
+without the lock. `~/.local/bin` links always go through `current/tree/bin`.
+
+**Checkpoints.** Generation publishing has one `alias-tree-written` per exact
+alias of the new generation (D-090 amendment), e.g. 17 for installing a second
+package into a profile with one; the default user profile adds `links-intent`
+before `pointer-created` and `links-removed`, `links-added`, `links-recorded`
+after `commit-synced` (the core suite's link matrices: 24 with five exact
+aliases, 18 with four). `profile create`: `locked`,
 `profile-staged`, `profile-prepared`, `before-commit`, `committed`,
 `commit-synced` (6); `profile remove`: `locked`, `checked`, `before-commit`,
 `committed`, `commit-synced` (5). `profile remove` takes the scope lock before it

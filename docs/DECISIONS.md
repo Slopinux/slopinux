@@ -4047,7 +4047,17 @@ one and mark the old one `Superseded by D-NNN`.
   - Layout: `STATE/.lock`, `STATE/store/<archive SHA-256>/` (shared, unchanged),
     `STATE/profiles/NAME/{current, current.next, generations/g-HEX/}`; the default
     user profile also has `links.json`. Generations, aliases and store links are as
-    in D-097/D-090, with store paths still `STATE/store/...`. `STATE/current`,
+    in D-097/D-090, with store paths still `STATE/store/...`: since the D-090
+    amendment each exact alias `aliases/NAME@VERSION/` is a tree of links (the
+    version's files plus its dependency closure) inside the profile's generation,
+    and its file links point into the scope's shared store with the same
+    normalised state path as `tree/`. The exact alias directories get the scope's
+    directory mode (0700 user, 0755 system) and owner, and every audit (`check`,
+    `verify`, pre-mutation, and an ordinary user's read-only system query, which
+    reads them without the lock) compares them against the scope's owner and
+    modes; the alias limits (4,096 entries per tree, 65,536 per generation) apply
+    per profile generation. `~/.local/bin` links go through `current/tree/bin`
+    and never into `aliases/`. `STATE/current`,
     `STATE/current.next` or `STATE/generations` at the top give the error code
     `unsupported-layout` (exit 1) for every command, before anything is created.
   - Scope selection is one pure function (`scope::select`). `--user` and `--system`
