@@ -27,6 +27,8 @@ pub const O_DIRECTORY: c_int = 0o200000;
 pub const O_NOFOLLOW: c_int = 0o400000;
 pub const O_CLOEXEC: c_int = 0o2000000;
 pub const AT_FDCWD: c_int = -100;
+/// `unlinkat` flag: remove a directory (fcntl.h).
+pub const AT_REMOVEDIR: c_int = 0x200;
 
 pub const ENOENT: c_int = 2;
 pub const EEXIST: c_int = 17;
@@ -156,6 +158,7 @@ extern "C" {
         length: size_t,
         signature: *const u8,
     ) -> c_int;
+    pub fn slop_wipe(buffer: *mut c_void, length: size_t);
 
     // sys/reboot.h
     pub fn slop_reboot(cmd: c_uint) -> c_int;
