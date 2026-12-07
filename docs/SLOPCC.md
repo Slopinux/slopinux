@@ -800,14 +800,22 @@ code generator, no `tests/slopcc/run/`. `slopcc` still refuses to compile (exit 
   initializer. Struct sizes, alignments and member offsets are `tag->size`,
   `tag->align`, `decl->offset`. Floating constants keep their spelling (`node->text`);
   the value of a floating constant expression is 14e's job.
-- **Calls and definitions without a prototype** (§9): the arguments of such a call are
-  already promoted (`convert default-arg`), and their number is not checked. A function
-  defined with an identifier list has its parameters in `decl->deftype->params` with
-  their declared types (adjusted: arrays and functions to pointers), while callers pass
-  the promoted types: the callee converts on entry (a `char` parameter arrives as `int`,
-  a `float` one as `double`); 14d can refuse floating ones until 14e. `decl->type` of a
-  definition is the composite type (a prototype if one was declared); use `deftype` for
-  the parameters. Calls to variadic functions and structures by value are 14f.
+- **The three function forms** (`type->proto`: `FN_PROTOTYPE`, `FN_EMPTY` for `()`,
+  `FN_OLDSTYLE` for an identifier list; §5, §9): a call through a type without a
+  prototype has its arguments already promoted (`convert default-arg`), their number not
+  checked; a call through a prototype converts as by assignment (`convert assign`), and
+  arguments after `...` are promoted. A function defined without a prototype has its
+  parameters in `decl->deftype->params` with their declared types (adjusted: arrays and
+  functions to pointers), and its type is marked `type->fndef` (also for `int f()
+  {...}`, no parameters); callers pass the promoted types, so the callee converts on
+  entry (a `char` parameter arrives as `int`, a `float` one as `double`; 14d can refuse
+  floating ones until 14e). `decl->type` of a definition is the composite type (a
+  prototype if one was declared, which then checks later calls); use `deftype` for the
+  parameters. Compatibility follows C17 6.7.6.3p15 as the text reads (owner): a
+  prototype must fit a definition without one (as many parameters, each compatible with
+  the promoted parameter; `...` allowed) in redeclarations, conversions, comparisons and
+  arguments alike, so a pointer that 14d sees always has a compatible function type.
+  Calls to variadic functions and structures by value are 14f.
 - **Open questions and known limits:** no owner question is open (§8); the answers of
   2026-12-07 are in §1 items 20-29 (C17 6.7.6.3p15 as the text reads for functions
   defined without a prototype, C17 rather than GCC where GCC refuses more, the archiver
