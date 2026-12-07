@@ -78,6 +78,9 @@ pub enum Error {
     IdleTimeout,
     /// The attempt took longer than the total limit.
     TotalTimeout,
+    /// The job took longer than its overall limit across all mirrors
+    /// (`download::Options::job_limit_ms`); final: no further mirror is tried.
+    JobTimeout,
     /// The response is malformed or ended early (see [`ParseError`]).
     Protocol(ParseError),
     /// The server answered with this status (not 2xx, redirect or a handled 416).
@@ -113,7 +116,7 @@ pub enum Error {
 impl Error {
     /// A local failure: trying another mirror cannot help.
     pub fn is_final(&self) -> bool {
-        matches!(self, Self::Sink(_) | Self::Local(_) | Self::Invalid(_))
+        matches!(self, Self::Sink(_) | Self::Local(_) | Self::Invalid(_) | Self::JobTimeout)
     }
 
     /// The connection was cut while the body was arriving: the bytes received so far
@@ -136,6 +139,7 @@ impl Error {
             Self::Io(_) => "io",
             Self::IdleTimeout => "idle-timeout",
             Self::TotalTimeout => "total-timeout",
+            Self::JobTimeout => "job-timeout",
             Self::Protocol(_) => "protocol",
             Self::Status(_) => "status",
             Self::MissingLocation => "missing-location",
@@ -164,6 +168,7 @@ impl fmt::Display for Error {
             Self::Io(errno) => write!(f, "connection error (errno {})", errno),
             Self::IdleTimeout => f.write_str("no data received in time"),
             Self::TotalTimeout => f.write_str("download took too long"),
+            Self::JobTimeout => f.write_str("the file took longer than its overall limit over all servers"),
             Self::Protocol(e) => write!(f, "invalid response: {}", e),
             Self::Status(code) => write!(f, "server answered {}", code),
             Self::MissingLocation => f.write_str("redirect without a single Location"),
@@ -322,6 +327,12 @@ impl Transfer {
     /// The current sink length.
     pub fn written(&self) -> u64 {
         self.written
+    }
+
+    /// The sink holds bytes this attempt did not fetch: it continued an earlier
+    /// file with `Range` and was not answered with the whole file (D-118).
+    pub fn continued(&self) -> bool {
+        self.base > 0
     }
 
     /// The final length, once known.
