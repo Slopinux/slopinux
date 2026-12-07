@@ -819,9 +819,11 @@ def damaged_ca(digest):
         assert s.value(st, "repo", "list")[0]["status"] == "ok", kind
     # The remedy: remove (which deletes the stored copy) and add again.
     damage("changed")
-    s.value(st, "repo", "remove", "secure")
-    assert ca_files(st) == [], repositories(st)
-    s.value(st, "repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA)
+    removed = s.value(st, "repo", "remove", "secure")
+    assert removed["retained"] and ca_files(st) == [], (removed, repositories(st))
+    again = s.value(st, "repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA)
+    # The trusted state was kept: a damaged CA copy costs no rollback protection.
+    assert again["resumed"], again
     assert s.value(st, "repo", "list")[0]["status"] == "ok" and len(ca_files(st)) == 1
     # A CA file no list names (an interrupted add) is removed by check as a writer.
     stray = st / "repositories" / ("c-" + "ab" * 16 + ".pem")

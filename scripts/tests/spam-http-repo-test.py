@@ -150,7 +150,7 @@ def basics():
         assert error["code"] == "usage" and text in error["message"], (bad, error)
     # (A directory given as text stays a path: the suite turns Path objects into URLs.)
     error = s.error(state, "repo", "add", "web", str(directory), "--root-sha256", digest, "--mirror", url, status=2)
-    assert "mirrors need an http:// repository URL" in error["message"], error
+    assert "mirrors need an http:// or https:// repository URL" in error["message"], error
     error = s.error(state, "repo", "list", "--mirror", url, status=2)
     assert "--mirror is only valid for repo add and repo set-mirrors" in error["message"], error
     assert not state.exists()
