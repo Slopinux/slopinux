@@ -4754,8 +4754,17 @@ one and mark the old one `Superseded by D-NNN`.
   boundary-tag comparison) now fail: M10 in `size-past-end16`/`32` (wrong diagnostic),
   M13 in `malloc-debug`'s `uaf-last`, M15 in `scan` (per-call budget), M18 in
   `size-skip`.
-- **Evidence:** in STATUS.md (suites run in the build container, the test VM and QEMU;
-  CI for everything else).
+- **Evidence (review round, 2026-12-07, arm64 Mac: build container, test VM and QEMU
+  under TCG):** `malloc-test-run` and `malloc-debug-run` PASS in the container and in the
+  test VM as root; `libc-test-run` PASS in all four builds in the test VM as an
+  ordinary user (127 s) and as root (129 s; the usual `finit_module` SKIP);
+  `make run-test-libc` and `make run-test-libc-ubsan` (`TIMEOUT=300`) PASS (10 s each);
+  `ubsan-trap-run` PASS in the container; `slopsh-test` PASS (171 tests) and
+  `spam-unit-run` PASS (3,113 checks) in the VM; `-fanalyzer` clean on `malloc.c` (four
+  builds), `malloc-test.c`, `malloc-test-probe.c` (with its two documented exemptions)
+  and `malloc-debug.c`; Clippy clean on `malloc-scale-rust`. The file move was checked
+  object for object (eight builds) and with identical suite output. Not run locally:
+  `make check`, `make run-tests`, `repro-check`, the full `make analyze` (CI).
 - **Consequences:** still not thread-safe; memory is never returned to the kernel; the
   debug build remains O(freed bytes) per call by design. The consistent-forger and
   known-address residuals above remain.

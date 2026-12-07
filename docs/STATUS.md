@@ -16,9 +16,12 @@ differential traces). No header size is used before both sides' boundary tags ag
 (the owner's decision). Heaps stay within 1.07 times D-013's on the ordinary workloads,
 1.30 on `large` and 1.35 on the adversarial `scan`. The owner's decisions of 2026-12-07
 are in D-121; one finding against the new rule that PID 1 does not allocate is under
-*Known issues*. Evidence 2026-12-07 for this round: see the D-121 entry and the
-sloplibc rows below; `make check`, `run-tests` and `repro-check` run in CI for the
-pull request.
+*Known issues*. Evidence 2026-12-07 for this round: `malloc-test-run` and
+`malloc-debug-run` PASS (container, and test VM as root), `libc-test-run` PASS in all four
+builds as user (127 s) and root (129 s) in the test VM, `run-test-libc` and
+`run-test-libc-ubsan` PASS, `ubsan-trap-run` PASS, `slopsh-test` PASS (171) and
+`spam-unit-run` PASS (3,113); `make check`, `run-tests` and `repro-check` run in CI for
+the pull request.
 
 **Slopsh prompt configuration (owner request, D-101):** `~/.slopsh.conf` now
 configures the left and right prompt (`{user}`, `{cwd}`, `{mark}`, `{status}`,
