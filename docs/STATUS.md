@@ -842,7 +842,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 (sub-agent) | 2026-12-07 | sloplibc: make `malloc`/`free` scale with the number of heap blocks (D-121, branch `sloplibc-allocator-scaling`) |
 
 ## Components
 
