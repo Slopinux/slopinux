@@ -11,7 +11,7 @@
 //!   numeric label (`1.2.3`, `01.2.3.4`, `example.123`) is refused;
 //! - otherwise a DNS name of A-labels: labels of letters, digits and hyphens, 1 to 63
 //!   bytes, not starting or ending with a hyphen, at most 253 bytes in all. Upper case
-//!   is folded to lower case. Refused (D-115 open questions): a trailing dot, an empty
+//!   is folded to lower case. Refused (D-115 O-13, confirmed by the owners): a trailing dot, an empty
 //!   label, any byte outside the LDH set (U-labels, underscores, NUL).
 //!
 //! Matching (RFC 9525 6.3, 6.4): a DNS host is compared with dNSName entries only,
@@ -225,7 +225,7 @@ pub fn dns_matches(presented: &[u8], reference: &[u8]) -> bool {
     if !wildcard {
         return presented.eq_ignore_ascii_case(reference);
     }
-    // "*" plus at least two labels (D-115 open question).
+    // "*" plus at least two labels (D-115 O-13).
     if !fixed.contains(&b'.') {
         return false;
     }

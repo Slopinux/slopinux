@@ -5,7 +5,7 @@
 /// Largest certificate (whole DER encoding) parsed, in bytes.
 pub const MAX_CERTIFICATE_LEN: usize = 65_536;
 /// Longest accepted chain, counting the trust anchor (owners' answer 4 of 2026-12-07;
-/// whether the anchor counts is an open question in D-115). The server's list may not
+/// the anchor counts, D-115 O-12 as the owners confirmed it). The server's list may not
 /// be longer either.
 pub const MAX_CHAIN: usize = 8;
 /// Extensions in one certificate.
@@ -18,7 +18,7 @@ pub const MAX_EXTENDED_KEY_USAGES: usize = 64;
 pub const MAX_NAME_RDNS: usize = 64;
 /// Attributes in one relative distinguished name.
 pub const MAX_RDN_ATTRIBUTES: usize = 16;
-/// Certificates in one trust-anchor file.
+/// CERTIFICATE blocks in one trust-anchor file, skipped ones included.
 pub const MAX_ANCHORS: usize = 1024;
 /// Size of a trust-anchor file, in bytes.
 pub const MAX_ANCHOR_FILE: usize = 4 * 1024 * 1024;
