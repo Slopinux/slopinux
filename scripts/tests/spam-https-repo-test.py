@@ -465,12 +465,34 @@ def mirror_moves(digest):
         files = len([p for p in good.paths()])
         assert bad.accepted == files, (cert, bad.accepted, files, good.paths())
         assert added["repository"]["last_update"] == "ok", added
+        # Fix round 1 of PR #130 (R3): one warning per server and reason per
+        # command, in --json and in text, however many files the server failed.
+        assert files > 1 and len(warnings) == 1, (cert, files, warnings)
+        if cert == "untrusted":
+            again = s.state("move-text")
+            shown = invoke(["repo", "add", "secure", f"{bad.url}/repo-secure", "--root-sha256", digest, "--ca", CA,
+                            "--mirror", f"{good.url}/repo-secure", "--root", again], add_root=False)
+            lines = [l for l in shown.stdout.decode().splitlines() + shown.stderr.decode().splitlines() if "warning:" in l]
+            assert len(lines) == 1 and f"127.0.0.1:{bad.port}" in lines[0], lines
+        bad.accepted = bad.refused = 0
+        good.clear()
+        [row] = s.value(state, "update")
+        updated = len(good.paths())
+        assert row["last_update"] == "ok" and len(row["tls_warnings"]) == 1 and updated >= 1, (cert, row, good.paths())
+        assert bad.accepted == updated, (cert, bad.accepted, updated)
+        bad.accepted = bad.refused = 0
+        good.clear()
+        shown = invoke(["update", "--root", state], add_root=False)
+        lines = [l for l in shown.stdout.decode().splitlines() + shown.stderr.decode().splitlines() if "warning:" in l]
+        assert len(lines) == 1 and f"127.0.0.1:{bad.port}" in lines[0], (cert, lines)
         # An install moves on the same way.
         bad.clear()
         bad.accepted = bad.refused = 0
         good.clear()
         result = invoke(["install", "hello@1", "--root", state], add_root=False)
         assert b"warning:" in result.stderr and text.encode() in result.stderr, (cert, result.stderr)
+        # R3: two archives failed on the refused server, one warning.
+        assert result.stderr.count(b"warning:") == 1, (cert, result.stderr)
         assert bad.accepted == 2 and sorted(good.paths()) == ["/repo-secure/packages/hello-1.0.0.slpkg",
                                                               "/repo-secure/packages/libgreet-1.0.0.slpkg"], (bad.accepted, good.paths())
         bad.stop()
@@ -483,8 +505,9 @@ def mirror_moves(digest):
     assert error["code"] == "repository" and f"127.0.0.1:{a.port}: unknown CA" in error["message"] \
         and f"127.0.0.1:{b.port}: the server's certificate has expired" in error["message"], error
     assert not state.exists() and a.paths() == [] and b.paths() == []
-    matrix.append("refused certificate moves to the next mirror (4 classes, add and install, one connection per file, "
-                  "a warning naming the server); every server refused lists each one's error")
+    matrix.append("refused certificate moves to the next mirror (4 classes, add, update and install, one connection per "
+                  "file, one warning per server and reason per command in text and --json); every server refused lists "
+                  "each one's error")
 
 
 def skipped_certificates(digest):
