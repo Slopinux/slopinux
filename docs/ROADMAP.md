@@ -560,7 +560,7 @@ acceptance test in full. The scope comes from the owner's answers (D-095).
 |---|---|---|---|
 | 14a | Criteria and plan; component; lexer and preprocessor | `slopcc-test` (every C17 6.10 rule), `slopcc-diff` (token-identical to `gcc -E` with the build's options), `slopcc-fuzz` (12,000 inputs) | in review (PR #108) |
 | 14b | Parser and syntax tree, with the GCC syntax the sources use | all sources of all components parse; exact syntax-tree dumps; ≥ 10,000 generated inputs | in review (stacked on PR #108) |
-| 14c | Semantic analysis, types, struct layout | `-fsyntax-only` on all sources; layouts equal GCC's; constraint cases | planned |
+| 14c | Semantic analysis, types, struct layout | `-fsyntax-only` on all sources; layouts equal GCC's; constraint cases | in review (stacked on 14b) |
 | 14d | Code generation, integer and pointer code | run-test corpus equal to GCC builds; calls both ways | planned |
 | 14e | Floating point including `long double` | corpus with floating point; libc-test float/math/printf parts | planned |
 | 14f | Variadics, structs by value, rest of the ABI, `__int128`, builtins, `__asm__` subset | ABI matrix against GCC; each builtin and `__asm__` use in a run test | planned |
