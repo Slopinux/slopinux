@@ -164,7 +164,7 @@ pub fn remove(target: &Target, name: &str, yes: bool, dry: bool, hook: Hook) -> 
     }
     hook("checked")?;
     let profiles = root.managed_dir("profiles", false, policy)?;
-    let retired = format!(".removed-{}-{}", name, &fs::random_name("")?);
+    let retired = format!(".removed-{}-{}", name, fs::random_name("")?);
     hook("before-commit")?;
     commit(&profiles, name, &retired, hook)?;
     Ok(packages)

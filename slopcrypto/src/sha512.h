@@ -3,7 +3,8 @@
 
 #include <stddef.h>
 
-/* Streaming SHA-512 (FIPS 180-4), internal to slopcrypto. final wipes the context. */
+/* Streaming SHA-512 and SHA-384 (FIPS 180-4), internal to slopcrypto. Both use this
+ * context; final wipes it. Total input must be below 2^64 bytes. */
 typedef struct {
     unsigned long state[8];
     unsigned long byte_length;
@@ -14,5 +15,9 @@ typedef struct {
 void slop_sha512_init(slop_sha512_ctx *ctx);
 void slop_sha512_update(slop_sha512_ctx *ctx, const void *data, size_t length);
 void slop_sha512_final(slop_sha512_ctx *ctx, unsigned char out[64]);
+
+/* SHA-384: init, then slop_sha512_update, then this final. */
+void slop_sha384_init(slop_sha512_ctx *ctx);
+void slop_sha384_final(slop_sha512_ctx *ctx, unsigned char out[48]);
 
 #endif

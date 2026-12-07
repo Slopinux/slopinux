@@ -20,7 +20,7 @@
 //! refused (decision 4). SPAM's exact link that is not recorded is adopted for a
 //! name the resulting generation provides.
 use crate::{
-    database::Database,
+    database::{self, Database},
     fs::{self, Error, Fd, Policy, Result},
     json::{self, Json},
     scope,
@@ -192,15 +192,32 @@ pub fn valid_name(name: &str) -> bool {
     !name.contains('/') && crate::package::valid_path(name)
 }
 
-/// The names to link for `db`: non-directory entries directly in the merged
-/// tree's `bin/` (default versions only).
+/// The names to link for `db`: every NAME for which a lookup of
+/// `current/tree/bin/NAME` ends at a regular file of the merged tree (default
+/// versions only). `bin` and NAME are resolved through the tree's validated link
+/// graph (`database::resolve`), so `bin -> sbin`, `bin -> usr/bin` or a chain of
+/// links name the files of the directory they reach, and a `bin/` entry linking
+/// to a file elsewhere is a name. Not names: directories, links resolving to a
+/// directory (and everything below either), dangling links (PR #110 re-review).
+/// This is the one definition of "the names the default profile provides in
+/// `bin/`": the link plan, the unusable-directory rule, `check` and the
+/// foreign-entry refusal all use it.
 pub fn desired(db: &Database) -> Result<BTreeSet<String>> {
-    Ok(db
-        .owners()?
-        .iter()
-        .filter(|(_, (_, f))| f.kind != "directory")
-        .filter_map(|(path, _)| path.strip_prefix("bin/"))
-        .filter(|leaf| !leaf.contains('/'))
+    let tree = db.owners()?;
+    let is_dir = |path: &str| path.is_empty() || tree.get(path).is_some_and(|(_, f)| f.kind == "directory");
+    let Some(bin) = database::resolve(&tree, "bin").filter(|p| is_dir(p)) else {
+        return Ok(BTreeSet::new());
+    };
+    let prefix = if bin.is_empty() { String::new() } else { format!("{}/", bin) };
+    Ok(tree
+        .keys()
+        .filter_map(|path| path.strip_prefix(prefix.as_str()))
+        .filter(|leaf| !leaf.is_empty() && !leaf.contains('/'))
+        .filter(|leaf| {
+            database::resolve(&tree, &format!("{}{}", prefix, leaf))
+                .and_then(|target| tree.get(target.as_str()))
+                .is_some_and(|(_, f)| f.kind == "file")
+        })
         .map(ToString::to_string)
         .collect())
 }
