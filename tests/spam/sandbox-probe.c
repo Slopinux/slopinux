@@ -555,6 +555,54 @@ static int orphans(long count)
     return failed > 255 ? 255 : (int)failed;
 }
 
+/* Real, effective and saved user and group IDs are exactly uid and gid. */
+static int ids_are(long uid, long gid)
+{
+    uid_t r, e, s;
+    gid_t gr, ge, gs;
+
+    if (getresuid(&r, &e, &s) != 0 || getresgid(&gr, &ge, &gs) != 0)
+        return report("getresuid/getresgid", 0);
+    printf("sandbox-probe: ids %u %u %u / %u %u %u\n", (unsigned)r, (unsigned)e, (unsigned)s,
+           (unsigned)gr, (unsigned)ge, (unsigned)gs);
+    return property("all six IDs are the given ones",
+                    (long)r == uid && (long)e == uid && (long)s == uid && (long)gr == gid &&
+                        (long)ge == gid && (long)gs == gid);
+}
+
+/* `path` (not followed if a symlink) is owned by uid:gid as seen here. */
+static int owner_is(const char *path, long uid, long gid)
+{
+    struct stat st;
+
+    if (lstat(path, &st) != 0)
+        return report("lstat", 0);
+    printf("sandbox-probe: %s is owned by %u:%u\n", path, (unsigned)st.st_uid, (unsigned)st.st_gid);
+    return property("owner", (long)st.st_uid == uid && (long)st.st_gid == gid);
+}
+
+/* The Uid: and Gid: lines of /proc/PID/status show only `id` (all four fields). */
+static int status_ids(const char *path, long id)
+{
+    static char text[8192];
+    char want_uid[64];
+    char want_gid[64];
+    ssize_t n;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+    if (fd < 0)
+        return report("open status", 0);
+    n = read(fd, text, sizeof text - 1);
+    (void)close(fd);
+    if (n <= 0)
+        return report("read status", 0);
+    text[n] = '\0';
+    (void)snprintf(want_uid, sizeof want_uid, "\nUid:\t%ld\t%ld\t%ld\t%ld\n", id, id, id, id);
+    (void)snprintf(want_gid, sizeof want_gid, "\nGid:\t%ld\t%ld\t%ld\t%ld\n", id, id, id, id);
+    return property("status shows only the build ID",
+                    strstr(text, want_uid) != NULL && strstr(text, want_gid) != NULL);
+}
+
 /* The sandbox's init is not dumpable: its descriptors cannot be listed or opened. */
 static int init_descriptors(void)
 {
@@ -696,6 +744,16 @@ int main(int argc, char **argv)
         return orphans(number(argv[2]));
     if (strcmp(cmd, "procfd") == 0)
         return init_descriptors();
+    if (strcmp(cmd, "idis") == 0 && argc == 4)
+        return ids_are(number(argv[2]), number(argv[3]));
+    if (strcmp(cmd, "owner") == 0 && argc == 5)
+        return owner_is(argv[2], number(argv[3]), number(argv[4]));
+    if (strcmp(cmd, "status") == 0 && argc == 4)
+        return status_ids(argv[2], number(argv[3]));
+    if (strcmp(cmd, "setuid-to") == 0 && argc == 3)
+        return report("setuid", setuid((uid_t)number(argv[2])) == 0);
+    if (strcmp(cmd, "setgid-to") == 0 && argc == 3)
+        return report("setgid", setgid((gid_t)number(argv[2])) == 0);
     if (strcmp(cmd, "spin") == 0) {
         /* Ignores every signal it can and never ends. */
         int s;

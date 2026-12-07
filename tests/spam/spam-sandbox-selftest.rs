@@ -663,6 +663,7 @@ fn prepare() -> Result<(), String> {
     let probe = read_file("/bin/sandbox-probe").ok_or("read probe")?;
     write_file("/deps/setuid-probe", &probe, 0o4755, 0)?;
     write_file("/deps/setgid-probe", &probe, 0o2755, 0)?;
+    write_file("/deps/others.txt", b"another user's\n", 0o644, 1001)?;
     // A host-side link planted in the build directory pointing outside it.
     symlink("/home/guest/escaped", "/home/guest/build/planted")?;
     symlink("/src", "/srclink")?;
@@ -696,7 +697,7 @@ fn prepare() -> Result<(), String> {
 }
 
 fn clean_build() -> Result<(), String> {
-    for name in ["out.txt", "copy.txt", "l2", "hl", "big", "n", "x", "suid"] {
+    for name in ["out.txt", "copy.txt", "l2", "hl", "big", "n", "x", "suid", "byid.txt"] {
         let p = cs(&format!("/home/guest/build/{}", name));
         // SAFETY: p terminated.
         unsafe { ffi::unlinkat(ffi::AT_FDCWD, p.as_ptr(), 0) };
@@ -815,6 +816,35 @@ fn settles(victim: i32) -> bool {
         unsafe { ffi::nanosleep(&t, core::ptr::null_mut()) };
     }
     false
+}
+
+/// The owner's answer A (D-112): the script runs as the fixed build ID, not as the caller.
+fn build_id_checks(c: &mut Checks) -> Result<(), String> {
+    let id = format!("{}", sandbox::BUILD_UID);
+    let gid = format!("{}", sandbox::BUILD_GID);
+    expect(c, &probe(&["idis", &id, &gid]), &exited(0),
+        "real, effective and saved uid and gid are the fixed build ID 7000");
+    expect(c, &probe(&["status", "/proc/self/status", &id]), &exited(0), "/proc/self/status shows only the build ID");
+    expect(c, &probe(&["status", "/proc/1/status", &id]), &exited(0), "/proc/1/status (the init) shows only the build ID");
+    refused(c, &["setuid-to", "1000"], &[ffi::EINVAL], "setuid to the caller's real uid fails (it does not exist inside)");
+    refused(c, &["setgid-to", "1000"], &[ffi::EINVAL], "setgid to the caller's real gid fails (it does not exist inside)");
+    clean_build()?;
+    let create = format!("echo made > /build/byid.txt && /bin/sandbox-probe owner /build/byid.txt {} {}", id, gid);
+    expect(c, &sh(&create), &exited(0), "a file the script creates is owned by the build ID inside");
+    c.check(lstat("/home/guest/build/byid.txt").is_some_and(|s| s.st_uid == USER && s.st_gid == USER),
+        "... and by the caller (uid and gid 1000) on the host");
+    expect(c, &probe(&["owner", "/mine/mine.txt", &id, &gid]), &exited(0),
+        "the caller's own input file shows as owned by the build ID");
+    expect(c, &probe(&["owner", "/src/input.txt", "65534", "65534"]), &exited(0),
+        "root's input file shows as the overflow ID 65534");
+    expect(c, &probe(&["owner", "/deps/others.txt", "65534", "65534"]), &exited(0),
+        "another user's file shows as the overflow ID 65534");
+    // Residual by design: the ID map names the caller's real IDs.
+    expect(c, &sh("cat /proc/self/uid_map /proc/self/gid_map"), &exited(0), "the ID maps can be read");
+    let maps: Vec<String> = log_text().split_whitespace().map(String::from).collect();
+    c.check(maps == ["7000", "1000", "1", "7000", "1000", "1"],
+        "residual (pinned): /proc/self/uid_map and gid_map show 7000 mapped to the caller's 1000");
+    clean_build()
 }
 
 /// The second review of PR #121 (head 76865f2), each finding as a check.
@@ -1187,6 +1217,7 @@ fn checks(c: &mut Checks) -> Result<(), String> {
     clean_build()?;
     review_checks(c, victim)?;
     second_review_checks(c, victim)?;
+    build_id_checks(c)?;
 
     // Refusals and injected setup failures: the script (which would create a marker)
     // never runs.
