@@ -628,7 +628,21 @@ rotated role's old keys required again, mode bits checked as 070, `repository.js
 changed under a pending release accepted) are each caught by named cases; the
 reviewer's two surviving mutants are among them. Not run locally:
 `make check`, `make run-tests`, `make repro-check`, `make analyze`, `spam-core` as
-root (CI runs them).
+root (CI runs them). **Review round 3 (2026-12-07):** the base's round 2 (retained
+states, the parent-reference rule) merged without code conflicts; the publisher
+commands take their signing inputs as one `Signing` value (and `rotate-key` its key
+change as a `KeyChange`) instead of lint suppressions, with no behaviour change; two
+interaction cases (TESTING.md) show a lost-key rotation against the parent-reference
+rule and interrupted clients, and a removed and re-added repository resuming across
+a release, a rotation and a lost-key rotation, each ending in an accepted update or a
+clean refusal that later resolves. Evidence: build and Clippy (13 SPAM and sloplibc
+targets) clean; test VM as `slop`: `spam-unit` 4,383 checks PASS, `spam-core` PASS
+with 8,789 commands (282 publisher commands, no private key in any output);
+`spam-fuzz` seed 0x5a3 × 12,000 PASS in the container under Rosetta (233 s; 1,734
+publisher operations committed, 76 architecture variants, 130 rule refusals, 99
+pending releases tampered with); QEMU `run-test-spam-publish` 45 checks PASS (14 s).
+Disabling the client's fast-forward recovery reset makes 7 of the new unit checks
+fail. Not run locally: the same four targets as above.
 
 **Stage 8 #13 part 1 (D-094, 2026-12-06):** the owners fixed the TLS scope (suites
 TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256, X25519 and P-256, RSA/ECDSA/

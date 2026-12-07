@@ -1211,6 +1211,21 @@ never end up in a runtime image, and the ELF audit enforces that.
   without the lost key through the CLI (install afterwards, a fresh client, a
   release signed in a copy with the lost key refused) and `--signing-key` from
   `/dev/stdin` or `-` refused.
+  Review round 3 adds two interaction cases. `lost_key_references` (spam-unit, for
+  timestamp, snapshot and targets): before a lost-key rotation one client is
+  interrupted after accepting the new timestamp and another after the new snapshot;
+  the rotation stops at `timestamp-written` (new `repository.json`, no root 2); in
+  that moment the existing, both interrupted and a fresh client are refused with a
+  signature error of the rotated role (never a rollback) and persist what they
+  accepted; after `repo sign` finishes, each continues from its persisted state to
+  root 2 with both releases, and its version floors are reset exactly when a
+  timestamp or snapshot key was removed. `retained` (host suite): a client removes
+  the repository and adds it again, resuming its retained state, across a release,
+  a targets key rotation and a lost timestamp key rotation (each `resumed`, no
+  warning, update ok, the new package seen); the resumed state refuses an older
+  `repository.json` (rollback); during a lost snapshot key rotation held at
+  `timestamp-written` the update and the re-add are refused cleanly, and once the
+  rotation finishes the retained state resumes at root 4.
 
 ## Continuous integration
 
