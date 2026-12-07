@@ -1,16 +1,29 @@
 /*
- * Slopinux single-threaded heap allocator (Stage 2).
+ * Slopinux single-threaded heap allocator (D-013, D-121).
  *
- * A first-fit free list over a brk(2)-grown arena. Every block starts with a header,
- * so payloads are 16-byte aligned. Blocks are never returned to the kernel; the default
- * build coalesces neighbours. This is a small, auditable allocator, not a hardened one:
- * metadata sits next to the payload, so heap overflows are not detected in the default
- * build.
+ * One arena grown with brk(2). Every block starts with a header holding its payload
+ * size and the payload size of the block physically before it (a boundary tag), so
+ * free() reaches both neighbours in constant time. Free blocks sit on doubly linked
+ * lists, one per size class, with a bitmap of the non-empty lists. malloc() tries a few
+ * blocks of the request's own class, then takes the first block of the first non-empty
+ * class whose blocks all fit, and scans the rest of its own class only when no larger
+ * block exists. Requests of 64 KiB or more are cut from the top of a free block,
+ * smaller ones from its bottom. The default build merges a freed block with its free
+ * neighbours at once, so no two free blocks are adjacent. Payloads are 16-byte aligned.
+ * Memory is never returned to the kernel.
+ *
+ * Metadata sits next to the payload, so a heap overflow can reach it. Every header and
+ * list link is checked against the arena bounds and its neighbours before it is used to
+ * compute an address or written through; an inconsistency prints a diagnostic and
+ * exits with status 134 (D-121). A pointer that is not a block (outside the arena,
+ * misaligned, wrong magic) and a second free of a block are silent no-ops in the
+ * default build, as D-013 specifies.
  *
  * Build with -DSLOP_MALLOC_DEBUG=1 for the debug mode used by the tests: 16-byte guard
  * canaries surround every payload, freed payloads are poisoned, coalescing is skipped so
- * each freed block keeps its poison, and an invalid free, double free, canary overwrite
- * or write into freed memory prints a diagnostic and exits with status 134.
+ * each freed block keeps its poison, every call re-checks the poison of every freed
+ * block, and an invalid free, double free, canary overwrite or write into freed memory
+ * prints a diagnostic and exits with status 134.
  */
 
 #include <errno.h>
@@ -27,10 +40,16 @@
 #define PAGE_SIZE       4096UL
 #define USER_ADDR_MAX   0x00007fffffffffffUL /* x86_64 user address space */
 
+/* Size classes: 16..240 bytes one per 16 bytes, then four per power of two. */
+#define SMALL_CLASSES   15UL
+#define NUM_CLASSES     240UL
+#define MAP_WORDS       (NUM_CLASSES / 64UL + 1UL)
+
 #ifdef SLOP_MALLOC_DEBUG
 #define CANARY_SIZE     16UL
-#define BLOCK_HEADER    48UL
+#define BLOCK_HEADER    64UL
 #define DEBUG_POISON    0xDDU
+#define DEBUG_POISON_WORD 0xDDDDDDDDDDDDDDDDUL
 #define DEBUG_CANARY    0xA5U
 #else
 #define BLOCK_HEADER    32UL
@@ -38,32 +57,54 @@
 
 typedef struct block {
     size_t magic;
-    size_t size;           /* payload area bytes (debug: canaries included) */
-    struct block *next;
+    size_t size;           /* payload bytes (debug: canaries included) */
+    size_t prev_size;      /* payload bytes of the block just before; 0 for the first */
     size_t free;
 #ifdef SLOP_MALLOC_DEBUG
     size_t user_size;      /* aligned user bytes; 0 for a never-used free block */
     size_t requested;      /* exact requested bytes; canary starts here */
+    struct block *links[2]; /* free-list links, kept out of the poisoned payload */
 #endif
 } block;
 
+/*
+ * A free block's list links: the next and previous block of its class. The default
+ * build keeps them in the first 16 bytes of the free payload (every payload has at
+ * least 16 bytes); the debug build keeps them in the header so the poison stays intact.
+ * They are read and written with __builtin_memcpy, which is defined whatever the bytes
+ * held before (the same payload holds the program's data while the block is in use).
+ */
+#define LINK_NEXT 0UL
+#define LINK_PREV 1UL
+#ifdef SLOP_MALLOC_DEBUG
+#define LINK_OFFSET offsetof(block, links)
+#else
+#define LINK_OFFSET BLOCK_HEADER
+#endif
+
 /* The payload starts right after the header and must stay 16-byte aligned. */
 #ifdef SLOP_MALLOC_DEBUG
-_Static_assert(sizeof(block) == 48, "debug block header must be 48 bytes");
+_Static_assert(sizeof(block) == 64, "debug block header must be 64 bytes");
 #else
 _Static_assert(sizeof(block) == 32, "block header must be 32 bytes");
 #endif
+_Static_assert(sizeof(block) == BLOCK_HEADER, "BLOCK_HEADER must match the header");
 _Static_assert(ALIGNMENT % _Alignof(block) == 0, "alignment must suit the header");
+_Static_assert(2 * sizeof(block *) <= ALIGNMENT, "links must fit the smallest payload");
 
-static block *head;
-static block *tail;
+static unsigned long heap_base;   /* address of the first block; 0 before the first */
+static unsigned long heap_end;    /* end of the last block: the break this heap set */
+static block *last_block;         /* the block that ends at heap_end */
+static block *bins[NUM_CLASSES];  /* first free block of each class */
+static unsigned long bin_map[MAP_WORDS]; /* bit c set: bins[c] is not empty */
 
 #ifdef SLOP_MALLOC_TEST
 /*
  * Test-only instrumentation (D-121), compiled only into the malloc-test programs with
- * -DSLOP_MALLOC_TEST=1, never into a library: a count of the block headers the
- * allocator examines, the freed bytes the debug build re-checks, and a simulated brk
- * limit. The tests declare these themselves; no public header does.
+ * -DSLOP_MALLOC_TEST=1, never into a library: a count of the block headers, list nodes
+ * and class-bitmap words the allocator examines, the freed bytes the debug build
+ * re-checks, and a simulated brk limit. The tests declare these themselves; no public
+ * header does.
  */
 unsigned long slop_malloc_test_visits;
 unsigned long slop_malloc_test_poison_bytes;
@@ -74,7 +115,6 @@ static unsigned long test_brk_base;
 #define TEST_VISIT() ((void)0)
 #endif
 
-#ifdef SLOP_MALLOC_DEBUG
 static size_t text_len(const char *text)
 {
     size_t length = 0;
@@ -84,8 +124,8 @@ static size_t text_len(const char *text)
     return length;
 }
 
-/* Called from the allocator on detected corruption; does not allocate. */
-static void heap_fatal(const char *what)
+/* Called on detected corruption, in both builds; does not allocate. */
+static _Noreturn void heap_fatal(const char *what)
 {
     static const char prefix[] = "sloplibc: heap corruption detected: ";
     static const char newline[] = "\n";
@@ -95,21 +135,253 @@ static void heap_fatal(const char *what)
     (void)!write(2, newline, sizeof newline - 1);
     _exit(134);
 }
-#endif
 
 static unsigned char *block_payload(block *b)
 {
     return (unsigned char *)b + BLOCK_HEADER;
 }
 
-static block *block_from_user(void *ptr)
+static unsigned long block_addr(const block *b)
 {
-#ifdef SLOP_MALLOC_DEBUG
-    return (block *)((unsigned char *)ptr - BLOCK_HEADER - CANARY_SIZE);
-#else
-    return (block *)((unsigned char *)ptr - BLOCK_HEADER);
-#endif
+    return (unsigned long)b;
 }
+
+/*
+ * Whether a block header (and the 16 bytes of payload every block has) can start at
+ * `address`: 16-byte aligned and inside the arena. Addresses are compared as integers,
+ * never as pointers into different objects.
+ */
+static int arena_holds(unsigned long address)
+{
+    return heap_base != 0 && (address & (ALIGNMENT - 1)) == 0 && address >= heap_base &&
+           address < heap_end && heap_end - address >= BLOCK_HEADER + ALIGNMENT;
+}
+
+/* Whether b's own header is well-formed: magic, size, and both ends inside the arena. */
+static int header_sane(const block *b)
+{
+    unsigned long a = block_addr(b);
+
+    if (b->magic != BLOCK_MAGIC || b->size < ALIGNMENT || (b->size & (ALIGNMENT - 1)) != 0)
+        return 0;
+    if (b->size > heap_end - a - BLOCK_HEADER)
+        return 0;
+    if (a == heap_base)
+        return b->prev_size == 0;
+    return b->prev_size >= ALIGNMENT && (b->prev_size & (ALIGNMENT - 1)) == 0 &&
+           b->prev_size <= a - heap_base - BLOCK_HEADER;
+}
+
+/* The block physically after b, or NULL if b is the last; checked against b. */
+static block *next_block(block *b)
+{
+    unsigned long a = block_addr(b) + BLOCK_HEADER + b->size;
+    block *n;
+
+    if (a == heap_end)
+        return NULL;
+    TEST_VISIT();
+    if (!arena_holds(a))
+        heap_fatal("block size points outside the heap");
+    n = (block *)a;
+    if (!header_sane(n) || n->prev_size != b->size)
+        heap_fatal("boundary tags do not match");
+    return n;
+}
+
+/* The block physically before b, or NULL if b is the first; checked against b. */
+static block *prev_block(block *b)
+{
+    unsigned long a;
+    block *p;
+
+    if (block_addr(b) == heap_base)
+        return NULL;
+    TEST_VISIT();
+    a = block_addr(b) - BLOCK_HEADER - b->prev_size;
+    if (!arena_holds(a))
+        heap_fatal("previous size points outside the heap");
+    p = (block *)a;
+    if (!header_sane(p) || p->size != b->prev_size)
+        heap_fatal("boundary tags do not match");
+    return p;
+}
+
+/* Records b's size in the block after it, or b as the last block. */
+static void update_following(block *b)
+{
+    unsigned long a = block_addr(b) + BLOCK_HEADER + b->size;
+
+    if (a == heap_end)
+        last_block = b;
+    else
+        ((block *)a)->prev_size = b->size;
+}
+
+/* ---- size classes and free lists -------------------------------------------------- */
+
+static unsigned long floor_log2(size_t size)
+{
+    return 63UL - (unsigned long)__builtin_clzl(size);
+}
+
+/* The class of a payload size (a multiple of 16, at least 16). */
+static size_t size_class(size_t size)
+{
+    unsigned long k;
+
+    if (size < 256)
+        return size / ALIGNMENT - 1;
+    k = floor_log2(size);
+    return SMALL_CLASSES + (k - 8) * 4 + ((size >> (k - 2)) & 3);
+}
+
+/* Whether every block of size_class(size) holds `size` bytes: size is a class's minimum. */
+static int class_fits_all(size_t size)
+{
+    return size < 256 || (size & ((1UL << (floor_log2(size) - 2)) - 1)) == 0;
+}
+
+static block *link_get(block *b, unsigned long which)
+{
+    block *value;
+
+    __builtin_memcpy(&value, (unsigned char *)b + LINK_OFFSET + which * sizeof value,
+                     sizeof value);
+    return value;
+}
+
+static void link_set(block *b, unsigned long which, block *value)
+{
+    __builtin_memcpy((unsigned char *)b + LINK_OFFSET + which * sizeof value, &value,
+                     sizeof value);
+}
+
+/* A list link must be NULL or a free block's header inside the arena. */
+static int link_sane(const block *b)
+{
+    return b == NULL || (arena_holds(block_addr(b)) && b->magic == BLOCK_MAGIC && b->free);
+}
+
+static void bin_push(block *b)
+{
+    size_t c = size_class(b->size);
+    block *first = bins[c];
+
+    link_set(b, LINK_NEXT, first);
+    link_set(b, LINK_PREV, NULL);
+    if (first != NULL)
+        link_set(first, LINK_PREV, b);
+    bins[c] = b;
+    bin_map[c / 64] |= 1UL << (c % 64);
+}
+
+/* Unlinks b from its class's list after checking that both neighbours point back. */
+static void bin_remove(block *b)
+{
+    size_t c = size_class(b->size);
+    block *next = link_get(b, LINK_NEXT);
+    block *prev = link_get(b, LINK_PREV);
+
+    TEST_VISIT();
+    if (!link_sane(next) || !link_sane(prev))
+        heap_fatal("free list link points outside the free blocks");
+    if (next != NULL && link_get(next, LINK_PREV) != b)
+        heap_fatal("free list links do not match");
+    if (prev != NULL ? link_get(prev, LINK_NEXT) != b : bins[c] != b)
+        heap_fatal("free list links do not match");
+    if (prev != NULL) {
+        link_set(prev, LINK_NEXT, next);
+    } else {
+        bins[c] = next;
+        if (next == NULL)
+            bin_map[c / 64] &= ~(1UL << (c % 64));
+    }
+    if (next != NULL)
+        link_set(next, LINK_PREV, prev);
+}
+
+/* The first non-empty class from c on, or NUM_CLASSES. */
+static size_t first_class_from(size_t c)
+{
+    size_t w = c / 64;
+    unsigned long bits;
+
+    if (c >= NUM_CLASSES)
+        return NUM_CLASSES;
+    bits = bin_map[w] & (~0UL << (c % 64));
+    for (;;) {
+        TEST_VISIT();
+        if (bits != 0)
+            return w * 64 + (unsigned long)__builtin_ctzl(bits);
+        if (++w == MAP_WORDS)
+            return NUM_CLASSES;
+        bits = bin_map[w];
+    }
+}
+
+/*
+ * A list entry about to be used: a free, well-formed block of class c whose back link
+ * is `prev`, the entry before it (NULL for the first), so a walk cannot loop.
+ */
+static void check_listed(block *b, size_t c, block *prev)
+{
+    if (!arena_holds(block_addr(b)) || !header_sane(b) || !b->free ||
+        size_class(b->size) != c)
+        heap_fatal("free list entry is not a free block of its class");
+    if (link_get(b, LINK_PREV) != prev)
+        heap_fatal("free list links do not match");
+}
+
+/*
+ * A free block with at least `area` payload bytes, taken off its list, or NULL. When
+ * the request's own class may hold blocks too small for it, its first OWN_PROBES
+ * entries are tried first, so a fitting block of about the right size is used before a
+ * larger one is cut. Then the first block of the first non-empty larger class is taken.
+ * The rest of the own class is scanned only when no larger block exists.
+ */
+#define OWN_PROBES 8UL
+
+static block *take_free(size_t area)
+{
+    size_t own = size_class(area);
+    int all_fit = class_fits_all(area);
+    size_t c = first_class_from(all_fit ? own : own + 1);
+    unsigned long probes = 0;
+    block *prev = NULL;
+    block *b = NULL;
+
+    if (!all_fit) {
+        for (b = bins[own]; b != NULL && probes < OWN_PROBES; b = link_get(b, LINK_NEXT)) {
+            TEST_VISIT();
+            probes++;
+            check_listed(b, own, prev);
+            if (b->size >= area) {
+                bin_remove(b);
+                return b;
+            }
+            prev = b;
+        }
+    }
+    if (c < NUM_CLASSES) {
+        b = bins[c];
+        check_listed(b, c, NULL);
+        bin_remove(b);
+        return b;
+    }
+    for (; b != NULL; b = link_get(b, LINK_NEXT)) {
+        TEST_VISIT();
+        check_listed(b, own, prev);
+        if (b->size >= area) {
+            bin_remove(b);
+            return b;
+        }
+        prev = b;
+    }
+    return NULL;
+}
+
+/* ---- debug mode ------------------------------------------------------------------- */
 
 #ifdef SLOP_MALLOC_DEBUG
 static void debug_canary_init(block *b)
@@ -141,33 +413,49 @@ static void debug_poison(block *b)
     memset(block_payload(b), DEBUG_POISON, b->size);
 }
 
+/*
+ * Checks every byte of a freed payload, eight at a time (payload sizes are multiples
+ * of 16); __builtin_memcpy makes each load defined whatever the bytes' type.
+ */
 static void debug_poison_check(block *b)
 {
     const unsigned char *payload = block_payload(b);
+    unsigned long word;
     size_t i;
 
 #ifdef SLOP_MALLOC_TEST
     slop_malloc_test_poison_bytes += b->size;
 #endif
-    for (i = 0; i < b->size; i++) {
-        if (payload[i] != DEBUG_POISON)
+    for (i = 0; i < b->size; i += sizeof word) {
+        __builtin_memcpy(&word, payload + i, sizeof word);
+        if (word != DEBUG_POISON_WORD)
             heap_fatal("write to freed memory");
     }
 }
 
+/* Re-checks the poison of every freed block: walks the free lists, not the heap. */
 static void debug_check_free_blocks(void)
 {
+    size_t c;
+    block *prev;
     block *b;
 
-    for (b = head; b != NULL; b = b->next) {
-        TEST_VISIT();
-        if (b->free && b->user_size != 0)
-            debug_poison_check(b);
+    for (c = first_class_from(0); c < NUM_CLASSES; c = first_class_from(c + 1)) {
+        prev = NULL;
+        for (b = bins[c]; b != NULL; b = link_get(b, LINK_NEXT)) {
+            TEST_VISIT();
+            check_listed(b, c, prev);
+            if (b->user_size != 0)
+                debug_poison_check(b);
+            prev = b;
+        }
     }
 }
 #endif
 
-static long sys_brk(void *address)
+/* ---- growing the heap ------------------------------------------------------------- */
+
+static long sys_brk(unsigned long address)
 {
 #ifdef SLOP_MALLOC_TEST
     long current = slop_syscall1(SLOP_SYS_brk, 0);
@@ -177,28 +465,113 @@ static long sys_brk(void *address)
     if (test_brk_base == 0)
         test_brk_base = (unsigned long)current;
     /* A refused brk(2) returns the unchanged break, as the kernel does. */
-    if (address != NULL && slop_malloc_test_brk_limit != 0 &&
-        (unsigned long)address > test_brk_base + slop_malloc_test_brk_limit)
+    if (address != 0 && slop_malloc_test_brk_limit != 0 &&
+        address > test_brk_base + slop_malloc_test_brk_limit)
         return current;
 #endif
     return slop_syscall1(SLOP_SYS_brk, (long)address);
 }
 
-static int align_up(size_t size, size_t *out)
+/* Moves the break from heap_end to heap_end + grow; 0 on success. */
+static int grow_break(unsigned long grow)
 {
-    if (size > (size_t)-1 - (ALIGNMENT - 1))
+    long result;
+
+    if (grow > USER_ADDR_MAX - heap_end)
         return -1;
-    *out = (size + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
+    result = sys_brk(heap_end + grow);
+    if (slop_syscall_failed(result) || (unsigned long)result < heap_end + grow)
+        return -1;
     return 0;
 }
 
+static int page_round(unsigned long size, unsigned long *out)
+{
+    if (size > USER_ADDR_MAX)
+        return -1;
+    *out = (size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    return 0;
+}
+
+/*
+ * Grows the heap so that a free block of at least `area` payload bytes exists and
+ * returns it, not on any list. The default build extends a free last block instead of
+ * starting a new one. Asks for 64 KiB at least, and for just enough when that fails.
+ */
+static block *extend_heap(size_t area)
+{
+    long current;
+    unsigned long need;
+    unsigned long minimum;
+    unsigned long chunk;
+    block *b;
+    int extend_last = 0;
+
+    current = sys_brk(0);
+    if (slop_syscall_failed(current)) {
+        errno = (int)-current;
+        return NULL;
+    }
+    if (heap_base == 0) {
+        if (((unsigned long)current & (ALIGNMENT - 1)) != 0) {
+            errno = ENOMEM;
+            return NULL;
+        }
+        heap_base = (unsigned long)current;
+        heap_end = heap_base;
+    } else if ((unsigned long)current != heap_end) {
+        /* Something else moved the break: the arena would no longer be contiguous. */
+        errno = ENOMEM;
+        return NULL;
+    }
+
+#ifndef SLOP_MALLOC_DEBUG
+    if (last_block != NULL && last_block->free)
+        extend_last = 1;
+#endif
+    /* area <= USER_ADDR_MAX (size_to_area), so none of these sums overflows. */
+    need = extend_last ? area - last_block->size : area + BLOCK_HEADER;
+    if (page_round(need, &minimum) != 0) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    chunk = minimum < HEAP_CHUNK ? HEAP_CHUNK : minimum;
+    if (grow_break(chunk) != 0) {
+        chunk = minimum;
+        if (chunk == HEAP_CHUNK || grow_break(chunk) != 0) {
+            errno = ENOMEM;
+            return NULL;
+        }
+    }
+
+    if (extend_last) {
+        b = last_block;
+        bin_remove(b);
+        b->size += chunk;
+    } else {
+        b = (block *)heap_end;
+        b->magic = BLOCK_MAGIC;
+        b->size = chunk - BLOCK_HEADER;
+        b->prev_size = last_block != NULL ? last_block->size : 0;
+        b->free = 1;
+#ifdef SLOP_MALLOC_DEBUG
+        b->user_size = 0;
+        b->requested = 0;
+#endif
+    }
+    heap_end += chunk;
+    last_block = b;
+    return b;
+}
+
+/* ---- block operations ------------------------------------------------------------- */
+
 static int size_to_area(size_t size, size_t *user, size_t *area)
 {
-    if (align_up(size, user) != 0)
+    if (size > USER_ADDR_MAX)
         return -1;
+    *user = (size + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
 #ifdef SLOP_MALLOC_DEBUG
-    if (*user > (size_t)-1 - 2 * CANARY_SIZE)
-        return -1;
     *area = *user + 2 * CANARY_SIZE;
 #else
     *area = *user;
@@ -206,123 +579,76 @@ static int size_to_area(size_t size, size_t *user, size_t *area)
     return 0;
 }
 
+#ifndef SLOP_MALLOC_DEBUG
+/* Merges b's free physical successor n into b; n's header is wiped. */
+static void absorb_next(block *b, block *n)
+{
+    bin_remove(n);
+    b->size += BLOCK_HEADER + n->size;
+    n->magic = 0;
+    update_following(b);
+}
+#endif
+
+/*
+ * Cuts b (in use) down to `need` payload bytes when the rest can hold a block; the rest
+ * becomes a free block, merged with a free successor in the default build.
+ */
 static void split_block(block *b, size_t need)
 {
     block *rest;
+    block *after;
 
-    if (need > (size_t)-1 - BLOCK_HEADER - ALIGNMENT)
+    if (b->size - need < BLOCK_HEADER + ALIGNMENT)
         return;
-    if (b->size < need + BLOCK_HEADER + ALIGNMENT)
-        return;
-
-    rest = (block *)((unsigned char *)b + BLOCK_HEADER + need);
+    after = next_block(b);
+    rest = (block *)(block_payload(b) + need);
     rest->magic = BLOCK_MAGIC;
     rest->size = b->size - need - BLOCK_HEADER;
-    rest->next = b->next;
+    rest->prev_size = need;
     rest->free = 1;
 #ifdef SLOP_MALLOC_DEBUG
     rest->user_size = 0;
     rest->requested = 0;
 #endif
-
     b->size = need;
-    b->next = rest;
-    if (tail == b)
-        tail = rest;
-}
-
-static block *extend_heap(size_t area)
-{
-    long current;
-    unsigned long current_u;
-    unsigned long chunk;
-    unsigned long wanted;
-    unsigned long got;
-    long newbrk;
-    block *b;
-
-    current = sys_brk(NULL);
-    if (slop_syscall_failed(current)) {
-        errno = (int)-current;
-        return NULL;
-    }
-    current_u = (unsigned long)current;
-    if ((current_u & (ALIGNMENT - 1)) != 0) {
-        errno = ENOMEM;
-        return NULL;
-    }
-    if (area > (size_t)-1 - BLOCK_HEADER) {
-        errno = ENOMEM;
-        return NULL;
-    }
-
-    chunk = area + BLOCK_HEADER;
-    if (chunk < HEAP_CHUNK)
-        chunk = HEAP_CHUNK;
-    if (chunk > (size_t)-1 - (PAGE_SIZE - 1)) {
-        errno = ENOMEM;
-        return NULL;
-    }
-    chunk = (chunk + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-
-    /* Unsigned address arithmetic: (long)chunk can overflow for huge requests. */
-    if (current_u > USER_ADDR_MAX || chunk > USER_ADDR_MAX - current_u) {
-        errno = ENOMEM;
-        return NULL;
-    }
-    wanted = current_u + chunk;
-
-    newbrk = sys_brk((void *)wanted);
-    if (slop_syscall_failed(newbrk)) {
-        errno = ENOMEM;
-        return NULL;
-    }
-    got = (unsigned long)newbrk;
-    if (got < current_u + BLOCK_HEADER + area) {
-        errno = ENOMEM;
-        return NULL;
-    }
-    if (got > wanted)
-        got = wanted;
-
-    b = (block *)current_u;
-    b->magic = BLOCK_MAGIC;
-    b->size = got - current_u - BLOCK_HEADER;
-    b->next = NULL;
-    b->free = 1;
-#ifdef SLOP_MALLOC_DEBUG
-    b->user_size = 0;
-    b->requested = 0;
-#endif
-
-    if (tail != NULL)
-        tail->next = b;
-    else
-        head = b;
-    tail = b;
-    return b;
-}
-
+    update_following(rest);
 #ifndef SLOP_MALLOC_DEBUG
-static void coalesce(void)
-{
-    block *b = head;
-
-    while (b != NULL && b->next != NULL) {
-        block *next = b->next;
-
-        TEST_VISIT();
-        if (b->free && next->free) {
-            b->size += BLOCK_HEADER + next->size;
-            b->next = next->next;
-            if (tail == next)
-                tail = b;
-        } else {
-            b = next;
-        }
-    }
-}
+    if (after != NULL && after->free)
+        absorb_next(rest, after);
+#else
+    (void)after;
 #endif
+    bin_push(rest);
+}
+
+/*
+ * Places a request of `need` bytes (HEAP_CHUNK or more) at the top of the free block b,
+ * which keeps the bottom part and goes back on its list, when that part can hold a
+ * block. Returns the block to use. Large blocks thus go to the top of a hole and small
+ * ones to its bottom, so long-lived small blocks do not end up between large ones and
+ * keep them from merging when they are freed (D-121).
+ */
+static block *cut_top(block *b, size_t need)
+{
+    block *top;
+
+    if (need < HEAP_CHUNK || b->size - need < BLOCK_HEADER + ALIGNMENT)
+        return b;
+    b->size -= need + BLOCK_HEADER;
+    top = (block *)(block_payload(b) + b->size);
+    top->magic = BLOCK_MAGIC;
+    top->size = need;
+    top->prev_size = b->size;
+    top->free = 1;
+#ifdef SLOP_MALLOC_DEBUG
+    top->user_size = 0;
+    top->requested = 0;
+#endif
+    update_following(top);
+    bin_push(b);
+    return top;
+}
 
 static void *take_block(block *b, size_t requested, size_t user)
 {
@@ -336,6 +662,24 @@ static void *take_block(block *b, size_t requested, size_t user)
     (void)user;
     return block_payload(b);
 #endif
+}
+
+/*
+ * The block of a pointer the program passes in, or NULL if it cannot be one of ours:
+ * outside the arena, misaligned or without the magic. Integer arithmetic, so a foreign
+ * pointer never forms an out-of-bounds pointer.
+ */
+static block *block_from_user(void *ptr)
+{
+#ifdef SLOP_MALLOC_DEBUG
+    unsigned long a = (unsigned long)ptr - BLOCK_HEADER - CANARY_SIZE;
+#else
+    unsigned long a = (unsigned long)ptr - BLOCK_HEADER;
+#endif
+
+    if (!arena_holds(a) || ((block *)a)->magic != BLOCK_MAGIC)
+        return NULL;
+    return (block *)a;
 }
 
 void *malloc(size_t size)
@@ -355,30 +699,25 @@ void *malloc(size_t size)
     debug_check_free_blocks();
 #endif
 
-    for (b = head; b != NULL; b = b->next) {
-        TEST_VISIT();
-        if (b->free && b->size >= area) {
-#ifdef SLOP_MALLOC_DEBUG
-            if (b->user_size != 0)
-                debug_poison_check(b);
-#endif
-            split_block(b, area);
-            b->free = 0;
-            return take_block(b, size, user);
-        }
+    b = take_free(area);
+    if (b == NULL) {
+        b = extend_heap(area);
+        if (b == NULL)
+            return NULL;
     }
-
-    b = extend_heap(area);
-    if (b == NULL)
-        return NULL;
-    split_block(b, area);
+    b = cut_top(b, area);
     b->free = 0;
+    split_block(b, area);
     return take_block(b, size, user);
 }
 
 void free(void *ptr)
 {
     block *b;
+#ifndef SLOP_MALLOC_DEBUG
+    block *n;
+    block *p;
+#endif
 
     if (ptr == NULL)
         return;
@@ -388,22 +727,43 @@ void free(void *ptr)
 #endif
 
     b = block_from_user(ptr);
-    if (b->magic != BLOCK_MAGIC) {
+    if (b == NULL) {
 #ifdef SLOP_MALLOC_DEBUG
         heap_fatal("invalid free");
 #else
         return; /* undefined behaviour; stay silent like a normal free() */
 #endif
     }
+    if (b->free) {
 #ifdef SLOP_MALLOC_DEBUG
-    if (b->free)
         heap_fatal("double free");
-    debug_canary_check(b);
-    debug_poison(b);
+#else
+        return; /* undefined behaviour; D-013 leaves it silent */
 #endif
+    }
+    if (!header_sane(b))
+        heap_fatal("block header overwritten");
+#ifdef SLOP_MALLOC_DEBUG
+    debug_canary_check(b);
+    (void)next_block(b); /* checks the boundary tags on both sides */
+    (void)prev_block(b);
+    debug_poison(b);
     b->free = 1;
-#ifndef SLOP_MALLOC_DEBUG
-    coalesce();
+    bin_push(b);
+#else
+    n = next_block(b);
+    p = prev_block(b);
+    b->free = 1;
+    if (n != NULL && n->free)
+        absorb_next(b, n);
+    if (p != NULL && p->free) {
+        bin_remove(p);
+        p->size += BLOCK_HEADER + b->size;
+        b->magic = 0;
+        update_following(p);
+        b = p;
+    }
+    bin_push(b);
 #endif
 }
 
@@ -445,7 +805,7 @@ void *realloc(void *ptr, size_t size)
     }
 
     b = block_from_user(ptr);
-    if (b->magic != BLOCK_MAGIC) {
+    if (b == NULL) {
 #ifdef SLOP_MALLOC_DEBUG
         heap_fatal("invalid realloc");
 #else
@@ -457,12 +817,23 @@ void *realloc(void *ptr, size_t size)
     debug_check_free_blocks();
     if (b->free)
         heap_fatal("realloc of freed memory");
+#else
+    if (b->free) {
+        errno = EINVAL; /* undefined behaviour; refuse rather than reuse a free block */
+        return NULL;
+    }
+#endif
+    if (!header_sane(b))
+        heap_fatal("block header overwritten");
+#ifdef SLOP_MALLOC_DEBUG
     debug_canary_check(b);
     old_user = b->requested;
 #else
     old_user = b->size;
 #endif
+    (void)prev_block(b); /* checks the boundary tags before the block */
 
+    next = next_block(b);
     if (b->size >= area) {
         split_block(b, area);
 #ifdef SLOP_MALLOC_DEBUG
@@ -473,18 +844,16 @@ void *realloc(void *ptr, size_t size)
         return ptr;
     }
 
-    next = b->next;
-    if (next != NULL && next->free &&
-        next->size <= (size_t)-1 - BLOCK_HEADER - b->size &&
+    if (next != NULL && next->free && next->size <= (size_t)-1 - BLOCK_HEADER - b->size &&
         b->size + BLOCK_HEADER + next->size >= area) {
 #ifdef SLOP_MALLOC_DEBUG
         if (next->user_size != 0)
             debug_poison_check(next);
 #endif
+        bin_remove(next);
         b->size += BLOCK_HEADER + next->size;
-        b->next = next->next;
-        if (tail == next)
-            tail = b;
+        next->magic = 0;
+        update_following(b);
         split_block(b, area);
 #ifdef SLOP_MALLOC_DEBUG
         b->user_size = user;
@@ -508,41 +877,87 @@ void *realloc(void *ptr, size_t size)
 void slop_malloc_test_heap(unsigned long *base, unsigned long *end)
 {
     *base = test_brk_base;
-    *end = tail != NULL ? (unsigned long)block_payload(tail) + tail->size : test_brk_base;
+    *end = heap_end != 0 ? heap_end : test_brk_base;
 }
 
 /* The largest free payload area (debug: canaries included), 0 if none. */
 size_t slop_malloc_test_largest_free(void)
 {
     size_t largest = 0;
+    size_t c;
     block *b;
 
-    for (b = head; b != NULL; b = b->next) {
-        if (b->free && b->size > largest)
-            largest = b->size;
+    for (c = 0; c < NUM_CLASSES; c++) {
+        for (b = bins[c]; b != NULL; b = link_get(b, LINK_NEXT)) {
+            if (b->size > largest)
+                largest = b->size;
+        }
     }
     return largest;
 }
 
 /*
- * Walks every block and checks the invariants of this design: valid magic, sizes that
- * are positive multiples of 16, blocks laid out back to back from the first to the last
- * and the tail pointer. Returns 0, or the number of the first failed check.
+ * Walks the whole heap and every free list and checks this design's invariants.
+ * Returns 0, or the number of the first failed check:
+ *  1 a header is malformed or does not fit the arena
+ *  2 a boundary tag (prev_size) does not match the block before
+ *  3 last_block is not the block that ends the heap
+ *  4 two free blocks are adjacent (default build: they must have been merged)
+ *  5 a list entry is not a free block of its class, inside the arena
+ *  6 a list's back links do not match its forward links
+ *  7 a list is longer than the number of free blocks (a cycle or a duplicate)
+ *  8 the class bitmap does not match the lists
+ *  9 the lists do not hold every free block exactly once
  */
 int slop_malloc_test_check(void)
 {
+    unsigned long a;
+    unsigned long free_blocks = 0;
+    unsigned long listed = 0;
+    size_t prev_size = 0;
+    int prev_free = 0;
     block *b;
+    block *prev;
+    size_t c;
 
-    for (b = head; b != NULL; b = b->next) {
-        if (b->magic != BLOCK_MAGIC)
+    if (heap_base == 0)
+        return 0;
+    for (a = heap_base; a < heap_end; a += BLOCK_HEADER + b->size) {
+        b = (block *)a;
+        if (!arena_holds(a) || !header_sane(b))
             return 1;
-        if (b->size == 0 || (b->size & (ALIGNMENT - 1)) != 0)
+        if (b->prev_size != prev_size)
             return 2;
-        if (b->next != NULL && (unsigned char *)b->next != block_payload(b) + b->size)
+        if (a + BLOCK_HEADER + b->size == heap_end && b != last_block)
             return 3;
-        if (b->next == NULL && b != tail)
+#ifndef SLOP_MALLOC_DEBUG
+        if (b->free && prev_free)
             return 4;
+#else
+        (void)prev_free; /* the debug build does not merge free blocks */
+#endif
+        if (b->free)
+            free_blocks++;
+        prev_free = b->free != 0;
+        prev_size = b->size;
     }
+    for (c = 0; c < NUM_CLASSES; c++) {
+        if ((bins[c] != NULL) != ((bin_map[c / 64] >> (c % 64)) & 1UL))
+            return 8;
+        prev = NULL;
+        for (b = bins[c]; b != NULL; b = link_get(b, LINK_NEXT)) {
+            if (!arena_holds(block_addr(b)) || !header_sane(b) || !b->free ||
+                size_class(b->size) != c)
+                return 5;
+            if (link_get(b, LINK_PREV) != prev)
+                return 6;
+            if (++listed > free_blocks)
+                return 7;
+            prev = b;
+        }
+    }
+    if (listed != free_blocks)
+        return 9;
     return 0;
 }
 #endif
