@@ -78,6 +78,101 @@ int slop_ed25519_verify(const unsigned char public_key[SLOP_ED25519_PUBLIC_KEY_S
                         const void *message, size_t length,
                         const unsigned char signature[SLOP_ED25519_SIGNATURE_SIZE]);
 
+/*
+ * Primitives for the TLS 1.3 client (Stage 8 #13, D-094), verified against the official
+ * vectors named in slopcrypto-test-tls.c; not independently reviewed and not to be
+ * described as secure. Unless stated otherwise, a pointer may be NULL only when its
+ * length is 0, and the functions that return int return 0 or -1 with errno set.
+ */
+#define SLOP_SHA384_DIGEST_SIZE 48
+
+/* SHA-384 (FIPS 180-4): SHA-512 with its own initial value, truncated to 48 bytes.
+ * `out` may overlap `data` (it is written after the last byte is read). */
+void slop_sha384(const void *data, size_t length,
+                 unsigned char out[SLOP_SHA384_DIGEST_SIZE]);
+
+/* HKDF-Extract with HMAC-SHA256 (RFC 5869 section 2.2). An empty salt means 32 zero
+ * bytes. EINVAL for a NULL `prk`, or a NULL salt or IKM with a non-zero length. `prk`
+ * may overlap the salt, the IKM or both. */
+int slop_hkdf_sha256_extract(const void *salt, size_t salt_length, const void *ikm,
+                             size_t ikm_length,
+                             unsigned char prk[SLOP_SHA256_DIGEST_SIZE]);
+
+/* HKDF-Expand with HMAC-SHA256 (RFC 5869 section 2.3): `out_length` bytes of output
+ * keying material. EINVAL for a PRK shorter than 32 bytes, an output length of 0 or
+ * above 255 * 32 = 8160, or a NULL pointer. `out` may overlap `prk` but not `info`. */
+int slop_hkdf_sha256_expand(const unsigned char *prk, size_t prk_length,
+                            const void *info, size_t info_length, unsigned char *out,
+                            size_t out_length);
+
+/*
+ * AEAD_CHACHA20_POLY1305 (RFC 8439 section 2.8): 32-byte key, 12-byte nonce, 16-byte
+ * tag; the ciphertext is as long as the plaintext. A nonce must never repeat under one
+ * key. EINVAL for a NULL pointer or a text longer than SLOP_CHACHA20_POLY1305_MAX_LENGTH
+ * ((2^32 - 1) blocks of 64 bytes); then nothing is written.
+ * Aliasing: the text output (`ciphertext` of seal, `plaintext` of open) may be exactly
+ * the text input (in place) and must not overlap it otherwise; it must not overlap
+ * `key`, `nonce`, `aad` or `tag` either. The `tag` that seal writes must not overlap any
+ * other argument. (seal writes the ciphertext before it reads `aad` for the tag, so AAD
+ * inside the output would be authenticated after being overwritten.) The inputs may
+ * overlap each other, and the ciphertext and tag may be adjacent in one buffer.
+ * open verifies the tag (constant-time comparison) before it decrypts: on a mismatch
+ * it returns -1 with errno EBADMSG and the `length` bytes of `plaintext` are zeroed.
+ */
+#define SLOP_CHACHA20_POLY1305_KEY_SIZE 32
+#define SLOP_CHACHA20_POLY1305_NONCE_SIZE 12
+#define SLOP_CHACHA20_POLY1305_TAG_SIZE 16
+#define SLOP_CHACHA20_POLY1305_MAX_LENGTH 274877906880UL
+
+int slop_chacha20_poly1305_seal(const unsigned char key[32], const unsigned char nonce[12],
+                                const void *aad, size_t aad_length, const void *plaintext,
+                                size_t length, unsigned char *ciphertext,
+                                unsigned char tag[16]);
+int slop_chacha20_poly1305_open(const unsigned char key[32], const unsigned char nonce[12],
+                                const void *aad, size_t aad_length, const void *ciphertext,
+                                size_t length, const unsigned char tag[16],
+                                unsigned char *plaintext);
+
+/*
+ * AES-128-GCM (NIST SP 800-38D) with a 12-byte nonce and a 16-byte tag, the AEAD of
+ * TLS_AES_128_GCM_SHA256. The same rules as the ChaCha20-Poly1305 functions above
+ * (aliasing and in-place use, NULL pointers, EBADMSG and a zeroed output on a
+ * mismatch). Limits
+ * (SP 800-38D section 5.2.1.1): a text of at most 2^36 - 32 bytes and AAD of at most
+ * 2^61 - 1 bytes; longer gives EINVAL. Table-free and slow (D-094).
+ */
+#define SLOP_AES128_GCM_KEY_SIZE 16
+#define SLOP_AES128_GCM_NONCE_SIZE 12
+#define SLOP_AES128_GCM_TAG_SIZE 16
+#define SLOP_AES128_GCM_MAX_LENGTH 68719476704UL
+#define SLOP_AES128_GCM_MAX_AAD_LENGTH 2305843009213693951UL
+
+int slop_aes128_gcm_seal(const unsigned char key[16], const unsigned char nonce[12],
+                         const void *aad, size_t aad_length, const void *plaintext,
+                         size_t length, unsigned char *ciphertext, unsigned char tag[16]);
+int slop_aes128_gcm_open(const unsigned char key[16], const unsigned char nonce[12],
+                         const void *aad, size_t aad_length, const void *ciphertext,
+                         size_t length, const unsigned char tag[16],
+                         unsigned char *plaintext);
+
+/*
+ * X25519 (RFC 7748 section 5). The scalar (private key) is 32 random bytes from
+ * slop_getrandom; it is clamped here. The output may overlap the inputs. EINVAL for a
+ * NULL pointer (nothing is written).
+ * slop_x25519 computes the shared secret X25519(scalar, point). An all-zero result
+ * means the peer's value has small order: RFC 8446 section 7.4.2 requires the
+ * handshake to stop (an illegal_parameter alert), so it returns -1 with errno EBADMSG,
+ * bad data from the peer as for an AEAD tag mismatch; `out` is then all zero.
+ */
+#define SLOP_X25519_SIZE 32
+
+int slop_x25519(unsigned char out[SLOP_X25519_SIZE],
+                const unsigned char scalar[SLOP_X25519_SIZE],
+                const unsigned char point[SLOP_X25519_SIZE]);
+/* public_key = X25519(scalar, 9), the value sent to the peer. */
+int slop_x25519_public_key(unsigned char public_key[SLOP_X25519_SIZE],
+                           const unsigned char scalar[SLOP_X25519_SIZE]);
+
 /* Fill `buffer` from getrandom(2), retrying EINTR. Returns 0 or -1 with errno. */
 int slop_getrandom(void *buffer, size_t length);
 

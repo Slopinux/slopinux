@@ -104,6 +104,8 @@ Reports/logs are uploaded from the copied checkout's `build/` directory.
 | strace | 7.3 | Syscall tracing of host-run test binaries | yes 2026-12-03 |
 | Python `cryptography` (OpenSSL underneath) | 50.0.2, OpenSSL 4.1.0 | Independent Ed25519 cross-check vectors when regenerating `tests/slopcrypto/ed25519-cases.h` by hand (Stage 8 #2, D-066); never linked into Slopinux, not used by `make` | yes 2026-12-05 |
 | RFC 8032 text (`rfc8032.txt` from rfc-editor.org) | — | Input of `tests/slopcrypto/gen/extract-rfc8032.py` when regenerating `ed25519-rfc8032.h` by hand; not kept in the repository | yes 2026-12-05 |
+| OpenSSL `libcrypto` (through Python `ctypes`), the `openssl kdf` command (OpenSSL's HKDF) and Python `hashlib`/`hmac` | OpenSSL 4.1.1 (container `slopinux-dev:issues`) | Independent cross-check cases when regenerating `tests/slopcrypto/tls-cases.h` by hand with `tests/slopcrypto/gen/gen-tls-cases.py` (Stage 8 #13, D-094): libcrypto for the AEADs and X25519, `openssl kdf` for HKDF (checked against Python `hmac`), `hashlib` for SHA-384; never linked into Slopinux, not used by `make` | yes 2026-12-06 |
+| RFC 5869, 7748 and 8439 texts, FIPS 197, the GCM specification (McGrew–Viega) | — | Sources of the test vectors in `tests/slopcrypto/slopcrypto-test-tls*.c` (Stage 8 #13, D-094): typed in, except RFC 8439's hex dumps, which `tests/slopcrypto/gen/extract-rfc8439.py` lists as C strings from `rfc8439.txt` (rfc-editor.org) when regenerating them by hand; read, not kept in the repository | yes 2026-12-06 |
 | cppcheck | — | Static analysis from Stage 2 | **not installed** |
 
 Missing optional tools do not block the build; `make check-env` reports them.
