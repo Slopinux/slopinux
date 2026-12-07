@@ -336,17 +336,35 @@ on OpenSSL and an exact-integer Python model (`gen/gen-pubkey-cases.py`,
 `pubkey-cases.h`: bignum for 1–64 limbs, 12 ECDH pairs, 16 ECDSA signatures, 58 ECDSA
 edge cases, RSA keys of 2,048/2,049/2,050/3,072/4,096 bits and the 1,024/2,047/4,097-bit
 bounds, malformed v1.5 and PSS encodings), each failure checked for its reason. Every
-single-bit change of the RFC 6979 "sample" signatures, messages and keys (both curves),
-of the RFC 5903 peer key, and of the signature, message and modulus of one 2,048-bit
-case per RSA padding is refused. Isolated mutants in a scratch copy (not committed), run
+single-bit change of the RFC 5903 peer key, and of the signature, message and modulus of
+one 2,048-bit case per RSA padding is refused, and for the RFC 6979 "sample" cases (both
+curves) every bit of the first, middle and last byte of r, s and the key and every bit
+of the message (review of #114: the full sweep cost half the suite's time). Isolated mutants in a scratch copy (not committed), run
 in the VM, each failed the suite: Montgomery final subtraction dropped (341 failures),
 doubling select dropped in the point addition (24), on-curve check skipped (13), ECDSA r
 range check skipped (10), x mod n reduction skipped (2), PSS trailer check skipped (10),
 v1.5 comparing only the digest (24); a scalar-bit branch in `ec_scalarmult` and a
-short-circuit private-key range check each failed the branch table. Open owner questions
-(D-110): RSA size bounds (RFC 8448 uses a 1,024-bit key), exponents other than 65537,
-cross hash/curve pairs for X.509, DigestInfo without NULL. CI runs `make check` and
-`make run-tests`.
+short-circuit private-key range check each failed the branch table. CI ran `make check`
+and `make run-tests` green on `97361d0` and on the merge with `main` (`92b9643`).
+**Review of #114 (2026-12-07):** no vulnerability, bug, secret-dependent branch or UB was
+found; the fix round hardened and documented. The owners answered D-110's questions
+(RSA 2,048–4,096 bits, e = 65537 only, only the P-256/SHA-256 and P-384/SHA-384 pairs,
+no DigestInfo without NULL, PSS only with salt = hash length and MGF1 of the message
+hash, uncompressed points only); each is pinned by tests on both sides ("D-110 answer
+N"), no conflict with RFC 8446 found. Added: a test-only RSA entry with a 1,024-bit
+minimum for RFC 8448's key (`rsa.c` compiled again into the test binaries only; the
+check fails if either archive contains it); root-based reachability in the branch table
+(20 functions reachable from the ECDH entry points, all in the table) and
+`ec_point_is_infinity` as a helper row; wiping of the point-arithmetic temporaries;
+OpenSSL `pkeyutl -verify` as oracle for all 131 RSA rows (128 agree, 3 counted
+exceptions: the out-of-bound key sizes); rows for a BER long-form DigestInfo length,
+every PSS top-mask class (2,050–2,055 bits) and Q = −G in the double multiplication.
+Local evidence: the test binaries now run in the x86_64 container; `slopcrypto-test.sh`
+PASS there (normal 1.7 s, UBSan-trap 3.5 s, branch table and archive checks PASS).
+Mutants in a scratch copy, each failing as intended: production minimum 1,024 bits (4
+failures), any exponent (15), no PSS top-bit check (8), no q-at-infinity select in the
+point addition (23 incl. the Q = −G rows), the test entry added to the archive (archive
+check, both archives), a deleted branch-table row (2 problems).
 Next: part 3, `sloptls/` (X.509 and the TLS 1.3 state machine, RFC 8448 traces).
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance

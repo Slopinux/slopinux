@@ -184,6 +184,9 @@ int slop_x25519_public_key(unsigned char public_key[SLOP_X25519_SIZE],
  * verification functions only read their inputs, which may overlap each other in any
  * way. The internal arithmetic (bignum.h, ecp.h, rsa.h in slopcrypto/src) has external
  * linkage for the tests but is not part of this interface.
+ * What is accepted is the owners' decision (D-110, 2026-12-07): EC public keys in
+ * uncompressed form only (compressed points are refused); ECDSA only as P-256 with
+ * SHA-256 and P-384 with SHA-384 (there is no function for another pair); RSA as below.
  */
 #define SLOP_P256_PRIVATE_KEY_SIZE 32
 #define SLOP_P256_PUBLIC_KEY_SIZE 65   /* 0x04 || X || Y (SEC 1 uncompressed form) */
@@ -211,7 +214,8 @@ int slop_p256_ecdh(unsigned char shared[SLOP_P256_SHARED_SIZE],
                    const unsigned char private_key[SLOP_P256_PRIVATE_KEY_SIZE],
                    const unsigned char peer_public_key[SLOP_P256_PUBLIC_KEY_SIZE]);
 
-/* ECDSA verification (FIPS 186-5 6.4.2) of `message` with an uncompressed public key.
+/* ECDSA verification (FIPS 186-5 6.4.2) of `message` with an uncompressed public key
+ * (a compressed one is refused with EINVAL), hashed with the curve's own hash.
  * 0 if the signature is valid; EINVAL if the public key is unusable (malformed, a
  * coordinate >= p, not on the curve) or a pointer is NULL; EBADMSG if r or s is
  * outside [1, n - 1] or the signature does not match. A key comes from a certificate,
@@ -223,8 +227,12 @@ int slop_ecdsa_p384_sha384_verify(const unsigned char public_key[SLOP_P384_PUBLI
                                   const void *message, size_t length,
                                   const unsigned char signature[SLOP_ECDSA_P384_SIGNATURE_SIZE]);
 
-/* RSA verification policy, the one place it is defined (D-110; open question to the
- * owners): moduli of 2048 to 4096 bits, public exponent 65537 only, and these hashes. */
+/* RSA verification policy, the one place it is defined (the owners' answers in D-110):
+ * moduli of 2048 to 4096 bits, public exponent 65537 only, these hashes; PKCS#1 v1.5
+ * only with the DER DigestInfo that includes the NULL parameters; PSS only with MGF1 of
+ * the message hash and a salt as long as the hash. Tests may use smaller keys (RFC
+ * 8448's 1024-bit key) only through a test-only entry that libslopcrypto.a does not
+ * contain (D-110). */
 #define SLOP_RSA_MIN_MODULUS_BITS 2048
 #define SLOP_RSA_MAX_MODULUS_BITS 4096
 #define SLOP_RSA_PUBLIC_EXPONENT 65537
@@ -236,7 +244,7 @@ int slop_ecdsa_p384_sha384_verify(const unsigned char public_key[SLOP_P384_PUBLI
  * `message`, hashed with `hash` (a SLOP_HASH_* value). The modulus and exponent are
  * big-endian with no leading zero byte; the signature must be exactly as long as the
  * modulus. PSS uses MGF1 with the same hash and a salt as long as the hash (as TLS 1.3
- * requires). 0 if valid; EINVAL for an unknown hash, a modulus that is even or not
+ * requires); any other salt length or MGF1 hash does not verify. 0 if valid; EINVAL for an unknown hash, a modulus that is even or not
  * 2048-4096 bits, or an exponent other than 65537 (01 00 01), or a NULL pointer (an
  * unusable key, as for ECDSA); EBADMSG for a signature of the wrong length, a
  * signature >= the modulus, or one that does not verify. */

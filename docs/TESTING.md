@@ -325,10 +325,24 @@ never end up in a runtime image, and the ELF audit enforces that.
   8.2 for P-384 through the internal multiplication), ECDSA (RFC 6979 A.2.5/A.2.6) and
   RSA PKCS#1 v1.5/PSS, with OpenSSL and model cross-checks (`pubkey-cases.h` from
   `gen-pubkey-cases.py`; RFC values from `extract-rfc-pubkey.py`). Every negative case
-  is checked for its reason (internal result codes) and its public errno; single-bit
-  changes of signatures, messages and keys are refused. The branch table covers the
-  secret-dependent ECDH path from `slop_p256_public_key`/`slop_p256_ecdh` down; ECDSA
-  and RSA verification (public data) are not in it.
+  is checked for its reason (internal result codes) and its public errno, and every RSA
+  row was checked against `openssl pkeyutl -verify` when generated (counted exceptions
+  only where the owners' rules are stricter). Single-bit changes: every bit of the RFC
+  5903 peer key, of one 2,048-bit RSA signature, message and modulus per padding, and,
+  for the RFC 6979 "sample" cases, every bit of the first, middle and last byte of r, of
+  s and of the key plus every bit of the message. Not covered any more: the other bytes
+  of r, s and the key (about 1,400 full verifications, half of the suite's time). That
+  is enough because each position class is exercised (the first, middle and last limb
+  of r and s, prefix, X and Y of the key) and the arithmetic does not depend on which
+  bit of a limb changes; RSA keeps the full sweep. The owners' answers of D-110 are each
+  pinned on both sides ("D-110 answer N" in `-rsa.c` and `-ecdsa.c`), including the
+  test-only 1,024-bit RSA entry (`rsa-test-entry.o`, `rsa.c` compiled with
+  `-DSLOPCRYPTO_RSA_TEST_ENTRY` into the test binaries only). The branch table covers the
+  secret-dependent ECDH path from its two roots `slop_p256_public_key`/`slop_p256_ecdh`
+  down and fails if a function reachable from a root (derived from the objects' calls
+  and relocations) is missing; ECDSA and RSA verification (public data) are not in it.
+  `slopcrypto-test.sh` also fails if `libslopcrypto.a` or `libslopcrypto-ubsan.a`
+  contains the test-only RSA entry.
 - `make slopsh-fuzz` (part of `make check`) — feed 12,288 seed-generated inputs
   to the UBSan build's `-n` syntax-only stdin path. Byte and token sequences,
   valid and deliberately incomplete grammar, and truncated and mutated
