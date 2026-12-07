@@ -159,6 +159,7 @@ compare_pair "spam-package" "$B1/bin/spam-package" "$B2/bin/spam-package"
 compare_pair "spam" "$B1/bin/spam" "$B2/bin/spam"
 compare_pair "spam-fault" "$B1/bin/spam-fault" "$B2/bin/spam-fault"
 compare_pair "spam-core-fixture" "$B1/bin/spam-core-fixture" "$B2/bin/spam-core-fixture"
+compare_pair "spam-repo-fixture" "$B1/bin/spam-repo-fixture" "$B2/bin/spam-repo-fixture"
 compare_pair "spam-core-selftest" "$B1/bin/spam-core-selftest" "$B2/bin/spam-core-selftest"
 compare_pair "spam-core initramfs" "$B1/spam-core-initramfs.cpio" "$B2/spam-core-initramfs.cpio"
 compare_pair "spam-unit initramfs" \
