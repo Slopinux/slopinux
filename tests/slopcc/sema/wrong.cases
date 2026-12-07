@@ -559,3 +559,13 @@ int b[(3, 4)];
 extern void v;
 void *p = &v;
 >>> 2
+### const-member-of-member-assigned
+struct A { const int c; };
+struct B { struct A a; } p, q;
+void f(void) { p = q; }
+>>> 3
+### const-member-of-array-member-assigned
+struct A { const int c; };
+struct C { struct A a[2]; } r, t;
+void f(void) { r = t; }
+>>> 3

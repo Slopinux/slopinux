@@ -782,3 +782,15 @@ FILE:3: error: inline definition of a function with external linkage refers to '
 inline int main(void) { return 0; }
 >>>
 FILE:1: error: 'main' declared inline (C17 6.7.4p4: a hosted implementation)
+### const-member-recursive
+struct A { const int c; };
+struct B { struct A a; } p, q;
+union U { struct A a; int i; } u, v;
+struct C { struct A a[2]; } r, t;
+struct D { struct B b; } x, y;
+void f(void) { p = q; u = v; r = t; x = y; }
+>>>
+FILE:6: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
+FILE:6: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
+FILE:6: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
+FILE:6: error: the left operand of assignment is not modifiable: it has a const-qualified member (C17 6.5.16p2)
