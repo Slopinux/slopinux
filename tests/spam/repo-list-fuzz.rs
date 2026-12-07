@@ -16,7 +16,11 @@ use spam::{
 };
 
 const NAMES: &[&str] = &["main", "extra", "r1", "R.2", "a-b_c+d", "-bad", "", ".hidden", "x y", "main"];
-const URLS: &[&str] = &["/srv/repo", "/srv//repo", "/srv/repo/", "relative", "http://h/p", "https://h/p", "/a/../b", "/", "/srv/re\u{1}po"];
+const URLS: &[&str] = &["/srv/repo", "/srv//repo", "/srv/repo/", "relative", "http://h/p", "https://h/p", "/a/../b", "/", "/srv/re\u{1}po",
+    // Stage 8 #10 part 2 (D-118): HTTP repositories, stored and not.
+    "http://h/p/", "http://H:80/p", "http://h:8080/q", "http://h/p?x", "http://h", "http://h/"];
+/// D-118: mirrors, valid and not (local, https://, the URL itself, duplicates).
+const MIRRORS: &[&str] = &["http://m/p", "http://m2:81/r", "/srv/m", "https://m/p", "http://h/p", "http://m/p/"];
 const RESULTS: &[&str] = &["ok", "expired:targets", "signature:timestamp", "transport:root:not-found", "transport:snapshot:io-5", "no-metadata", "clock", "package", "bogus", "rollback:snapshot", "io-5"];
 
 fn entry(rng: &mut Rng, i: usize) -> Entry {
@@ -27,7 +31,11 @@ fn entry(rng: &mut Rng, i: usize) -> Entry {
     Entry {
         name: if rng.chance(96) { format!("repo{}", i) } else { rng.pick(NAMES).to_string() },
         url: if rng.chance(96) { format!("/srv/r{}", rng.below(4)) } else { rng.pick(URLS).to_string() },
-        mirrors: Vec::new(),
+        mirrors: if rng.chance(30) {
+            (0..1 + rng.below(3)).map(|_| rng.pick(MIRRORS).to_string()).collect()
+        } else {
+            Vec::new()
+        },
         root_sha256: root,
         state_sha256: [root[0] ^ 0xa5; 32],
         state: if rng.chance(98) { format!("s-{:032x}", rng.next() as u128 | ((i as u128) << 64)) } else { "s-bad".to_string() },
@@ -43,6 +51,7 @@ fn invariants(list: &List) -> Result<(), String> {
     for (i, e) in list.entries.iter().enumerate() {
         if !repo_metadata::valid_name(&e.name)
             || repo_config::location(&e.url).ok().as_deref() != Some(e.url.as_str())
+            || repo_config::mirrors(&e.url, &e.mirrors).as_ref() != Ok(&e.mirrors)
             || !repo_config::valid_state(&e.state)
             || (e.result != repo_config::OK && repo_config::parse_code(&e.result).is_none())
         {
@@ -120,10 +129,12 @@ pub(super) fn lists(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(
                         };
                         if rng.chance(30) {
                             let key = ["format", "repositories", "extra"][rng.below(3)];
+                            // Format 2 (D-118) as often as any other value.
+                            let field = if key == "format" && rng.chance(50) { Json::from_u64(2) } else { field };
                             top.insert(key.to_string(), field);
                         } else if let Some(Json::Array(items)) = top.get_mut("repositories") {
                             if let Some(Json::Object(e)) = items.first_mut() {
-                                let key = ["name", "url", "root_sha256", "state", "state_sha256", "checked", "result", "x"][rng.below(8)];
+                                let key = ["name", "url", "root_sha256", "state", "state_sha256", "checked", "result", "x", "mirrors", "ca"][rng.below(10)];
                                 if rng.chance(20) {
                                     e.remove(key);
                                 } else {

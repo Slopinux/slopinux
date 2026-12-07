@@ -254,12 +254,15 @@ fn lists(c: &mut Checks) {
     c.check(big.encode().is_err(), "list format: a list above 64 KiB is not written");
 }
 
-fn failure(attempts: Vec<(usize, H)>) -> Failure {
+/// A failed download's attempts: each mirror's index and error.
+type Attempts = Vec<(usize, H)>;
+
+fn failure(attempts: Attempts) -> Failure {
     Failure { attempts }
 }
 
 fn classes(c: &mut Checks) {
-    let cases: Vec<(Vec<(usize, H)>, FetchError, &str)> = vec![
+    let cases: Vec<(Attempts, FetchError, &str)> = vec![
         (vec![(0, H::Status(404))], FetchError::NotFound, "404"),
         (vec![(0, H::Status(410))], FetchError::NotFound, "410"),
         (vec![(0, H::Connect(111)), (1, H::Status(404))], FetchError::NotFound, "a 404 on any server"),
