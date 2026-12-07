@@ -565,7 +565,28 @@ by the shared Docker VM's memory limit, the rerun passed); `spam-fuzz` seed 0x5a
 3,775; 1,864 publisher operations committed, 77 of them architecture variants,
 129 publishes refused by the rule as the oracle predicted); QEMU
 `run-test-spam-publish` 45 checks PASS in 23 s on the busy Mac, so its deadline is
-now 120 s by D-081's rule. Not run locally:
+now 120 s by D-081's rule. **Review round 2 and the owners' answers
+(2026-12-07):** the commit step no longer trusts stored pending state: a pending
+plan must be the one its root change makes, and every complete release is read with
+the client's own update (as an existing and as a fresh client) before anything is
+written or put in place, so an edited pending rotation (reproduced for timestamp,
+snapshot and targets: it committed a root that made the repository unusable) and a
+pending release that expired while waiting are refused with nothing changed
+(`expired` names the role); a failed `key generate` write removes its file; signing
+seeds live in a fixed-capacity container; a lost timestamp, snapshot or targets key
+can be replaced under the root threshold (owners' answer); eleven other answers kept
+as built and pinned by tests; a remove-package command is decided but not built.
+The new cases failed before the fixes (15 unit checks and the host key-write case).
+Evidence: build and Clippy (11 SPAM targets) clean; test VM as `slop`: `spam-unit`
+4,270 checks PASS, `spam-core` PASS with 8,440 commands (267 publisher commands, no
+private key in any output); `spam-fuzz` seed 0x5a3 × 12,000 PASS in the container
+under Rosetta (223 s; 1,773 publisher operations committed, 69 architecture
+variants, 116 rule refusals, 75 pending releases tampered with); QEMU
+`run-test-spam-publish` 45 checks PASS (15 s). Seven new mutants (plan shape
+unchecked, reader check skipped, failed key write kept, seed container growing, a
+rotated role's old keys required again, mode bits checked as 070, `repository.json`
+changed under a pending release accepted) are each caught by named cases; the
+reviewer's two surviving mutants are among them. Not run locally:
 `make check`, `make run-tests`, `make repro-check`, `make analyze`, `spam-core` as
 root (CI runs them).
 
@@ -1556,9 +1577,13 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
   run would ask for 570 s. The cases #9 part 2 adds take under a second of it
   (`spam-unit` 40 s under Rosetta before and after); not changed here, to be
   re-derived from a quieter or CI TCG run (148 s on 2026-12-07 after review round 1).
-- SPAM publishing (D-116): thirteen open questions implemented conservatively
-  (no packages removed, no threshold changes, one key per role, no rotation away
-  from a lost key, expiry dates only in the future, …); a `repository.json`
+- SPAM publishing (D-116): the owners answered the thirteen questions on
+  2026-12-07 (a remove-package command is decided but its meaning is not, so it is
+  not built; lost keys can now be replaced); three questions from review round 2
+  await them (an explicit option for lost-key rotations, re-dating an expired
+  pending release, recovering a repository damaged by the old plan-edit flaw); a
+  lost-key rotation gives a client that updates between the new `repository.json`
+  and the new root file one signature error; a `repository.json`
   replaced by an older, validly signed one with no newer versioned files is not
   noticed by the publisher (clients refuse it as a rollback); key bytes are wiped
   where the program holds them, not in compiler-made copies; `run-test-spam-publish`
@@ -1898,8 +1923,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
    the owner should answer D-114's nine open questions and review round 1's A–D;
    record the part 2 PR's (#124) CI result. A faster sloplibc allocator (D-114
    round 1 point 8) is an unclaimed `sloplibc:` task. #9 part 3 (D-116, publisher commands and `spam key generate`) is implemented on
-   `stage8-9c-repo-publish` (stacked on PR #124); the owner should answer its
-   thirteen open questions; record its PR's CI result. Next on this chain: item
+   `stage8-9c-repo-publish` (stacked on PR #124, PR #126); the owners answered its
+   thirteen questions (review round 2 applied them); they should decide the
+   remove-package command's meaning (questions in the round 2 report) and D-116's
+   three round 2 questions; record the PR's CI result. Next on this chain: item
    10's integration (HTTP repositories). Start with
    [SPAM-HANDOFF.md](SPAM-HANDOFF.md); SPAM.md/D-089, D-090 and D-093 describe the
    contracts (D-090 supersedes D-089's v1/v2 readability). #10
