@@ -890,7 +890,11 @@ never end up in a runtime image, and the ELF audit enforces that.
   three releases with equal and lower versions, a failure injected after any step,
   replays and reloads, update times at every expiry and `issued` boundary; the oracle
   follows TUF's numbered client steps and must match the result and the exact
-  persisted state after every call) and a selection oracle of the owner's rules;
+  persisted state after every call), a selection oracle of the owner's rules
+  (which also asserts that no selection holds two entries of one version), a
+  targets-architecture family (several entries per version, `any`, overlapping and
+  disjoint sets, build-metadata twins, skipped entries; the reader must accept
+  exactly what a pairwise reading of the rule allows);
   plus single-bit mutation of every byte of every signed role file, and of snapshot
   and targets again with the listings above re-signed.
 
@@ -907,6 +911,18 @@ never end up in a runtime image, and the ELF audit enforces that.
   sloplibc's first-fit allocator slows down as long-lived blocks accumulate, and a
   cache over all scenarios made the run superlinear (2,000 inputs: 1,114 s before,
   19 s after, same results).
+
+  The architecture rule (PR #109 re-review) has named cases for both orders of
+  `any` against a concrete architecture, `any` twice, the first and third of three
+  entries overlapping, `any` with others inside one entry, an architecture twice in
+  one entry, build-metadata twins, disjoint variants that stay accepted, a skipped
+  recipe twin, the writer and `repo_sign::sign` refusing, 1,024-entry documents and
+  the check itself over 16,384 entries within 1,000 ms (18 ms under Rosetta; a
+  correct but pairwise check took 9,055 ms). A whole 16,384-entry document is not
+  parsed in the unit suite: sloplibc's allocator walks every heap block on each
+  allocation, so building and parsing a targets document is quadratic in its
+  entries (1,024 entries parse in 8.5 s and 2,048 in 38 s under Rosetta), whatever
+  the overlap check does (STATUS.md, *Known issues*).
 
 ## Continuous integration
 

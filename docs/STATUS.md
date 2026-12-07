@@ -319,7 +319,15 @@ before the expiry check (1 unit check; fuzz scenario 0), bootstrap without the h
 comparison (5 unit checks), snapshot/targets signature checks skipped (9 unit
 checks, 48 of 248 re-listed mutations verified). CI must still prove full `make
 check` (as user and root) and `make run-tests`. Not tested: walking more than 1,025
-roots (the bound is tested at exactly 1,024 and 1,025). Open owner questions: none;
+roots (the bound is tested at exactly 1,024 and 1,025). **Re-review fixes
+(2026-12-07):** targets entries for one name and version must have disjoint
+architecture sets with `any` overlapping everything (it compared literal strings,
+so `any` next to `x86_64` was accepted); reader and writer refuse the same
+documents; `unhex` uses `as_chunks` (Clippy 1.99.1's `chunks_exact_to_as_chunks`;
+Clippy 1.99.1 itself was not run, 1.96.0 is clean). Before the fix 10 named unit
+checks failed; after it `spam-unit` 3,452 checks and `spam-fuzz` (new
+targets-architecture family) PASS; a literal-comparison mutant fails 10 unit
+checks and the fuzz oracle. Open owner questions: none;
 D-091 decision 14 (a never-updated unavailable repository blocks every name) is an
 agent assumption.
 
@@ -1298,6 +1306,15 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
     `make run-tests`), which is the evidence for everything not run locally.
 
 ## Known issues
+
+- sloplibc's allocator (`sloplibc/src/stdlib.c`, first fit over the list of all
+  blocks; `free` coalesces) makes every allocation O(live blocks), so code that
+  builds many objects is quadratic: a targets document of 1,024 entries parses in
+  8.5 s and one of 2,048 in 38 s under Rosetta (measured 2026-12-07), so the
+  format's 16,384 would take on the order of 40 minutes. A repository could stall a
+  client this way once `spam repo update` parses real targets files (Stage 8 #9
+  part 2). Not fixed here (another component); the repository fuzz families keep no
+  cross-scenario caches for the same reason (TESTING.md).
 
 - SPAM core (D-097, D-090): one default user profile; several versions per name
   with aliases (#7); named/system scopes and ~/.local/bin integration are #8.
