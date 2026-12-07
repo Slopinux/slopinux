@@ -7185,7 +7185,14 @@ one and mark the old one `Superseded by D-NNN`.
     error otherwise, also for a local directory); mirrors of the URL's scheme at `repo
     add` and `repo set-mirrors` (answer 3); archive locations are never full URLs
     (D-118 answer), so signed metadata cannot lead an `https://` repository to
-    `http://` or to another host.
+    `http://` or to another host. An `https://` host (URL or mirror, at `repo add`, at
+    `repo set-mirrors` and in a stored list) must be one `sloptls::ServerName::parse`
+    accepts (fix round 1 of PR #130): the URL rules let through names whose last label
+    is all digits but which are no dotted IPv4 address (`1.2.3.4.5`, `127.000.000.001`,
+    `0x7f.0.0.1`); TLS reads them as IPv4 and refuses them, so they are refused at the
+    command line with a usage error naming the host. `http://` keeps D-118's rule (such
+    a host is a name for DNS). The reverse (a host TLS accepts and the URL rules refuse,
+    e.g. an IPv4-mapped IPv6 address or an IPv6 address without brackets) stays refused.
   - **Installs.** All archives of `http://` repositories share one download run (as in
     D-118); each `https://` repository's archives have a run of their own with that
     repository's CA certificates, one after another; after a run with a failed archive
@@ -7201,8 +7208,10 @@ one and mark the old one `Superseded by D-NNN`.
     of the CA file from an expired server certificate).
   - **Warnings.** A server whose certificate was refused while a later server served
     the file is a warning: `repo add` and `repo update` print `warning: …` lines and
-    give `tls_warnings` in `--json`; `install` writes them to standard error (not with
-    `--json`, whose output is one document).
+    give `tls_warnings` in `--json`; `install` writes them to standard error as
+    `warning: REPOSITORY: …` (not with `--json`, whose output is one document). One
+    warning per server and reason per command (fix round 1 of PR #130), however many
+    files that server failed; the server is still tried again for each file (answer 6).
   - **Tests' own seam.** The test-only `spam-fault` reads `SPAM_TEST_HOSTS=FILE` (names
     from that file instead of /etc/hosts) so the host suite can use DNS names with
     certificates for them; `spam` itself never reads it.
@@ -7236,6 +7245,28 @@ one and mark the old one `Superseded by D-NNN`.
     (recommended); (b) a smaller bound.
   - J. What is stored: (a) the file's bytes as given (recommended: the user's file,
     what was validated); (b) only the certificates sloptls accepted, re-encoded.
+  - K. (Review of PR #130, R1.) A refused certificate on a failed fetch. Today the
+    stored code is the last attempt's class (D-118) and a refusal has no precedence:
+    main server refused (unknown CA) and mirror unreachable is stored and shown as
+    `transport:root:net-connect`, "the server could not be reached", `tls_warnings`
+    empty; the other server order gives `net-tls-unknown-ca`; refused and a 404 gives
+    `missing:…`. The certificate failure is only in that `update`'s error text. An
+    on-path attacker who drops the mirror chooses what the user sees. Pinned as today
+    by the host suite's section `certificate_visibility` (marked as awaiting this
+    answer). Options: (a) a certificate refusal outranks transport failures (connect,
+    resolve, timeout, connection, status, protocol) in `classify` and `combine`, but
+    not "missing", a wrong file or a local error (recommended: small, ~20 lines and
+    tests, no list or JSON change, the code no longer depends on mirror order; a 404
+    keeps its precedence because the root walk ends on it, so [refused, 404] stays
+    `missing:…`, with the refusal in the message); (b) each server's reason stored
+    and shown in the row's message and `--json` (a new stored field and list
+    handling, encode/parse/fuzz, rows and human text; largest); (c) a separate stored
+    and JSON field for the servers refused on a failed fetch (a stored field too; or,
+    not stored, only in that update's row, which `repo list` would then not show).
+    None of the three changes #129's stored codes for `http://` repositories: their
+    fetches never yield a certificate class (an `http://` repository redirected to
+    `https://` stops at `net-https` before any connection); (b) and (c) would add an
+    empty field to their rows.
 - **Evidence:** STATUS.md and TESTING.md (`make spam-https-repo-run`,
   `run-test-spam-https`, the unit and fuzz additions, the mutants).
 - **Consequences:** like all Slopinux crypto, the HTTPS path has had no independent

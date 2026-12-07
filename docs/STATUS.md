@@ -1146,6 +1146,19 @@ mutants killed (TESTING.md). `spam` grows from 1,301,088 bytes (PR #129's head) 
 1,486,400 (it now links sloptls's TLS and X.509 code); every binary passes the ELF
 audit. Not run locally: `make check`, `make run-tests`, `make repro-check`, the full
 `make analyze`, the host suites as root (CI).
+Fix round 1 of PR #130 (independent review, 2026-12-07): an `https://` host must be
+one TLS can check a certificate for (`1.2.3.4.5`, `127.000.000.001`, `0x7f.0.0.1` were
+stored and then failed every fetch; now a usage error naming the host, also in a stored
+list); a refused server is warned about once per server and reason per command (it was
+once per file); new checks for no second `https://` repository's run after a failed
+archive and the fault matrix of the re-add of a removed `https://` repository (8
+checkpoints); the stored code of a refused certificate followed by an unreachable
+mirror is pinned as today and put to the owners (D-120 K, *Known issues*). Evidence:
+container: `spam-unit` 5,454, `spam-fuzz` PASS, `spam-http-run` 349, `spam-https-run`
+246, Clippy clean; test VM as `slop`: `spam-https-repo-run` 610 commands (with the
+three fault matrices), `spam-http-repo-run` 783, `spam-core-run` 8,788; QEMU under
+TCG: `run-test-spam-https` 41 checks and `run-test-spam-http` PASS; mutants M18–M20
+killed (TESTING.md).
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
@@ -2082,6 +2095,14 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 ## Known issues
 
+- HTTPS repositories, PR #130 review R1 (D-120 K, awaiting the owners): a failed
+  fetch is stored with the last attempt's class, so when the main server's
+  certificate is refused and the mirror cannot be reached the stored code, the rows of
+  `update` and `repo list` and the human list say "could not be reached"
+  (`net-connect`) with no `tls_warnings`; in the other server order it is
+  `net-tls-unknown-ca`, and a refusal followed by a 404 is `missing:…`. The refusal is
+  only in that update's error text. Pinned as today by the host suite's
+  `certificate_visibility` section (marked as awaiting the answer); behaviour unchanged.
 - HTTPS repositories (D-120): ten open questions (A–J) await the owners, each
   implemented as its first option: the CA file is stored as a copy bound by its
   SHA-256; a repository's CA changes only by remove and add (which resumes its trusted

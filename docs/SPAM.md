@@ -1786,12 +1786,20 @@ secure or production-ready.
    `(CA file sha256 HEX)` and `ca_sha256` in `--json`.
 4. `--ca` is accepted only for `https://`; mirrors must use the URL's scheme (also with
    `repo set-mirrors`); a redirect from `https://` to `http://` is refused on every
-   hop; archives come only from the repository's own servers.
+   hop; archives come only from the repository's own servers. An `https://` host must
+   be one TLS can check a certificate for: a DNS name, a dotted IPv4 address (four
+   numbers 0 to 255 without leading zeros) or a bracketed IPv6 address; a name ending
+   in a number that is no such address (`1.2.3.4.5`, `127.000.000.001`) is refused
+   with a usage error naming it (as URL, as mirror and in a stored list). `http://`
+   keeps sending such names to DNS.
 5. A server whose certificate is refused fails for that file only: the next mirror is
    tried, and if it succeeds the refused one is reported as a warning (`warning: …`
-   lines; `tls_warnings` in `--json` of `repo add` and `update`; standard error for
-   `install` without `--json`). When every server is refused, the error lists each
-   server's own reason.
+   lines; `tls_warnings` in `--json` of `repo add` and `update`; `warning:
+   REPOSITORY: …` on standard error for `install` without `--json`), once per server
+   and reason per command however many files it failed (the server is still tried
+   first for each file). When every server is refused, the error lists each server's
+   own reason. When a refused server is followed by one that cannot be reached, the
+   stored code is today the last server's (`net-connect`): D-120 open question K.
 6. To use a new CA file (an expired or replaced CA): `spam repo remove NAME`, then `spam
    repo add NAME URL --root-sha256 HEX --ca NEWFILE`; the same name and fingerprint
    resume the kept trusted state, so rollback protection is not lost. `repo remove`

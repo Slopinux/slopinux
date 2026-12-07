@@ -1952,7 +1952,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   `plaintext` count connections); the client side is always sloptls inside the real
   `spam`. Test certificates are made with the `openssl` command at test time.
   - `spam-unit` (`tests/spam/https-repo-cases.rs`): `https://` URL and mirror rules
-    (mixed schemes refused), the list's `ca` field (exact shape, only on `https://`
+    (mixed schemes refused; hosts TLS cannot check a certificate for, such as
+    `1.2.3.4.5`, `127.000.000.001`, `0x7f.0.0.1`, `example.123`, refused as URL, as
+    mirror and in a stored list, naming the host, while `http://` keeps them), the list's `ca` field (exact shape, only on `https://`
     entries, unique files, formats 2 and 3 of D-118 still read), every `net-tls-*`
     code reads back with its own words, how each library TLS error is classified
     (an expired CA of the CA file apart from an expired server certificate; a refused
@@ -1968,7 +1970,8 @@ never end up in a runtime image, and the ELF audit enforces that.
     the file's docstring. Each rule of the owners' answers has a named check: no
     connection at all without `--ca` (`accepted == 0`), each certificate failure class
     (another CA, expired, not yet valid, wrong name) on the first server moving to the
-    mirror with one connection per file to the refused server and a warning naming it,
+    mirror with one connection per file to the refused server and one warning naming
+    it per command (`repo add`, `update` and `install`, counted in text and `--json`),
     all servers refused listing each one's error, mixed schemes at `repo add` and `repo
     set-mirrors`, https → http refused on one hop and on a multi-hop chain (the plain
     server never contacted), a stale first server moving the update on, the first
@@ -1978,15 +1981,25 @@ never end up in a runtime image, and the ELF audit enforces that.
     another CA, missing, mode, symbolic link: damaged, no connection, remove + add
     repairs, the state is kept), a CA file with a skipped certificate (warning at add,
     silent later) and with no usable one (refused), two `https://` repositories with
-    different CAs in one install. Error and SIGKILL at every checkpoint of `repo add`
-    (7, with `repo-ca-written`) and `repo remove` (6, with `repo-ca-removed`) of an
-    `https://` repository: the old or the new list, at most one CA copy no list names,
-    none after `spam check`. Acceptance criterion 9 runs from a local directory, over
+    different CAs in one install, and the same two with every archive answering 500
+    (one archive request in all: no second repository's run after a failed archive),
+    hosts TLS cannot check refused at `repo add` and `repo set-mirrors`. Error and
+    SIGKILL at every checkpoint of `repo add` (7, with `repo-ca-written`), `repo remove`
+    (6, with `repo-ca-removed`) and the re-add of a removed `https://` repository (8:
+    `locked repo-state-written repo-ca-written repo-list-written before-commit
+    committed commit-synced repo-state-removed`): the list loads and names only files
+    that exist, at most one CA copy no list names, and one more successful command
+    (the add again, or an update where it was committed) leaves exactly the named files
+    besides `.tmp-` files of interrupted writes; `spam check` then leaves exactly the
+    named files (also after a remove). Section `certificate_visibility` is marked
+    AWAITING THE OWNERS: it pins today's stored code for a refused certificate followed
+    by an unreachable or 404 mirror (D-120 K); it records behaviour, not a verdict. Acceptance criterion 9 runs from a local directory, over
     `http://` and over `https://` with every command's exit status, error code and
     stored result fields recorded; the three records must be equal (40 commands). No
     TLS port ever receives plain HTTP. `SPAM_HTTPS_REPO_SECTIONS=a,b` runs only those
     sections (mutation runs). On the Mac it runs in the test VM (it runs installed
-    programs): 520 commands as uid 1000 (2026-12-07).
+    programs): 520 commands as uid 1000 (2026-12-07); 610 commands as uid 1000 after fix
+    round 1 of PR #130 (2026-12-07).
   - `make run-test-spam-https` (part of `run-tests`; criterion 11): see
     `tests/spam/spam-https-selftest.rs`. The test host makes a private CA, a server
     certificate for `DNS:repo.test` and `IP:10.0.2.2`, one from another CA, one for
@@ -2008,7 +2021,9 @@ never end up in a runtime image, and the ELF audit enforces that.
     0.30 s vs 0.27 s, `repo update` 0.15 s vs 0.11 s, `repo list` 0.02 s vs 0.01 s;
     peak RSS about 14 MiB either way.
   - Mutants (D-120, in a scratch copy, each a single change, each killed by the named
-    check): 17 of 17 killed (2026-12-07; the host sections ran in the container with installed programs' runs stubbed, as for iteration; the full suite runs in the test VM).
+    check): 17 of 17 killed (2026-12-07; the host sections ran in the container with installed programs' runs stubbed, as for iteration; the full suite runs in the test VM). Fix round 1 of PR #130: M18 killed; M19 and M20 are the code before
+    their fixes, on which the new checks were committed failing (55 `spam-unit` checks;
+    the host check of four identical warnings).
 
     | # | Mutant | Killed by |
     |---|---|---|
@@ -2029,6 +2044,9 @@ never end up in a runtime image, and the ELF audit enforces that.
     | M15 | `repo remove` drops the trusted state when the CA copy is damaged | host `damaged_ca` (resumed after remove and add) |
     | M16 | `spam check` keeps a CA copy no list names | host `damaged_ca` (stray copy) |
     | M17 | a full archive URL followed in an `https://` repository | `spam-unit` (`archive source:`) |
+    | M18 | a second repository's download run started after a failed archive (`repo_install.rs`, the `results…any(is_err)` condition removed) | host `two_cas` (both servers saw an archive request) |
+    | M19 | an `https://` host checked by the URL rules only (no `ServerName::parse`) | `spam-unit` (`https host:`), host `refusals`, `lifecycle` |
+    | M20 | a refused server warned once per file | host `mirror_moves` (four identical warnings at `repo add`) |
 
 ## Continuous integration
 
