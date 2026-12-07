@@ -1,6 +1,6 @@
 //! Stage 8 #13 part 3 (D-115, Stage 8 criterion 3): generated-input test of sloptls.
 //!
-//! Usage: sloptls-fuzz SEED COUNT. Four families of COUNT inputs each, from a
+//! Usage: sloptls-fuzz SEED COUNT [tls] ("tls": only the TLS families). Four families of COUNT inputs each, from a
 //! deterministic generator seeded with SEED; a panic aborts (SIGABRT), which the runner
 //! reports. Besides "no panic" each family checks properties:
 //!
@@ -594,7 +594,7 @@ fn sloptls_fuzz(args: sloplibc::args::Args) -> i32 {
     let mut args = args;
     let _ = args.next();
     let (Some(seed), Some(count)) = (args.next().and_then(parse_number), args.next().and_then(parse_number)) else {
-        errln!("usage: sloptls-fuzz SEED COUNT").ok();
+        errln!("usage: sloptls-fuzz SEED COUNT [tls]").ok();
         return 2;
     };
     let count = count as usize;
@@ -603,7 +603,18 @@ fn sloptls_fuzz(args: sloplibc::args::Args) -> i32 {
     let anchor_list: Vec<&[u8]> = ["root", "rsa-root", "p384-root", "ed-root"].iter().map(|n| &ders[names.iter().position(|x| x == n).unwrap_or(0)][..]).collect();
     let anchors = TrustAnchors::from_der(&anchor_list).unwrap_or_default();
     let mut rng = Rng(seed | 1);
+    // "tls" as a third argument runs only the TLS families (count / 4 handshakes).
+    let tls_only = args.next() == Some(&b"tls"[..]);
     let result = (|| -> Result<String, Failure> {
+        if tls_only {
+            let tls_count = count / 4;
+            let (connected, refused, refragmented) = tls_fuzz::tls_family(&mut rng, tls_count)?;
+            let post_failed = tls_fuzz::post_handshake_family(&mut rng, tls_count / 4)?;
+            return Ok(format!(
+                "tls only: tls handshakes {} ({} connected with identical messages, {} refused with an alert or a defined error, {} re-fragmented as the reference), post-handshake {} ({} failed cleanly)",
+                tls_count, connected, refused, refragmented, tls_count / 4, post_failed
+            ));
+        }
         let (parsed, verified) = x509_family(&mut rng, count, &names, &ders, &anchors)?;
         let (accepted_unchanged, accepted_mutated) = chain_family(&mut rng, count, &ders)?;
         let loaded = anchor_family(&mut rng, count, &ders)?;
