@@ -25,7 +25,7 @@ use crate::{
     keyfile::{self, Seed, Seeds},
     package,
     publish::{self, Status},
-    publish_repo::{self, NewRoles, Report},
+    publish_repo::{self, KeyChange, NewRoles, Report, Signing},
     repo_config,
     repo_metadata::{hex, valid_name, Key, Role},
     store::Hook,
@@ -533,7 +533,7 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
             let seeds = seeds(&o.signing, repo.id)?;
             let refs: Vec<&Seed> = seeds.refs();
             let name = o.name.as_deref().unwrap_or("");
-            publish_repo::create(&repo, name, &NewRoles { keys }, &o.expires, &refs, now, hook)?
+            publish_repo::create(&repo, name, &NewRoles { keys }, &Signing { expires: &o.expires, seeds: &refs, now, hook })?
         }
         Command::Publish => {
             let anchor = o.anchor.ok_or(Error::Invalid("--root-sha256"))?;
@@ -572,14 +572,14 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
                 }
                 archives.push((entry, bytes));
             }
-            publish_repo::publish(&repo, &anchor, archives, &o.expires, &refs, now, hook)?
+            publish_repo::publish(&repo, &anchor, archives, &Signing { expires: &o.expires, seeds: &refs, now, hook })?
         }
         Command::Sign => {
             let anchor = o.anchor.ok_or(Error::Invalid("--root-sha256"))?;
             let repo = publish_repo::open(dir, false)?;
             let seeds = seeds(&o.signing, repo.id)?;
             let refs: Vec<&Seed> = seeds.refs();
-            publish_repo::sign(&repo, &anchor, &o.expires, &refs, now, hook)?
+            publish_repo::sign(&repo, &anchor, &Signing { expires: &o.expires, seeds: &refs, now, hook })?
         }
         Command::Rotate => {
             let anchor = o.anchor.ok_or(Error::Invalid("--root-sha256"))?;
@@ -592,7 +592,7 @@ pub fn execute(o: &Options, hook: Hook) -> Result<(Json, String, Option<Error>)>
             let repo = publish_repo::open(dir, false)?;
             let seeds = seeds(&o.signing, repo.id)?;
             let refs: Vec<&Seed> = seeds.refs();
-            publish_repo::rotate(&repo, &anchor, role, &old, &new, &o.expires, &refs, now, hook)?
+            publish_repo::rotate(&repo, &anchor, &KeyChange { role, old, new }, &Signing { expires: &o.expires, seeds: &refs, now, hook })?
         }
     };
     let (value, human) = report_output(&report);

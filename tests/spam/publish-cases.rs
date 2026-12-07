@@ -453,11 +453,11 @@ fn flows(c: &mut Checks) {
     c.check(matches!(pf::sign(&dir, &anchor, &[], &[], now), Err(Error::Repo("usage", _))), "flows: sign with nothing to do is refused");
     let past = {
         let repo = spam::publish_repo::open(&dir, false).unwrap();
-        pf::run_with(&[3], |s| spam::publish_repo::sign(&repo, &anchor, &pf::expires(&[Role::Timestamp], now), s, now, pf::hook))
+        pf::run_with(&[3], |s| spam::publish_repo::sign(&repo, &anchor, &spam::publish_repo::Signing { expires: &pf::expires(&[Role::Timestamp], now), seeds: s, now, hook: pf::hook }))
     };
     c.check(matches!(past, Err(Error::Repo("invalid", m)) if m.contains("not in the future")), "flows: an expiry that is not in the future is refused");
     // Rotate the targets key: old clients and new clients follow.
-    let rotated = pf::rotate(&dir, &anchor, Role::Targets, 5, 6, &[Role::Root, Role::Targets, Role::Snapshot, Role::Timestamp], &[0, 5, 6, 4, 3], now + 20);
+    let rotated = pf::rotate(&dir, &anchor, pf::Change { role: Role::Targets, old: 5, new: 6 }, &[Role::Root, Role::Targets, Role::Snapshot, Role::Timestamp], &[0, 5, 6, 4, 3], now + 20);
     c.check(rotated.as_ref().is_ok_and(|r| r.committed && r.root_version == 2), "flows: rotate-key targets writes root 2");
     let state = state.and_then(|s| pf::client(&dir, &anchor, Some(&s), now + 20).map(|x| x.0));
     c.check(state.as_ref().is_ok_and(|s| s.root().targets.keys == vec![pf::key(6)]), "flows: the client walks to the new root");
@@ -473,7 +473,7 @@ fn flows(c: &mut Checks) {
     let fresh = pf::client(&dir, &anchor, None, now + 30);
     c.check(fresh.as_ref().is_ok_and(|(_, n)| n.len() == 6), "flows: a new client from the first fingerprint follows the chain");
     // Rotate a root key: root 3 must meet the old and the new root threshold.
-    let half = pf::rotate(&dir, &anchor, Role::Root, 0, 1, &[Role::Root], &[1], now + 40);
+    let half = pf::rotate(&dir, &anchor, pf::Change { role: Role::Root, old: 0, new: 1 }, &[Role::Root], &[1], now + 40);
     c.check(half.as_ref().is_ok_and(|r| !r.committed && r.status[0].thresholds.len() == 2), "flows: a root rotation signed only by the new key stays pending");
     c.check(top.read("repo/metadata/root/3.json", 1 << 20, false).is_err(), "flows: the half-signed root 3 is not in place");
     c.check(pf::client(&dir, &anchor, state.as_ref().ok(), now + 40).is_ok_and(|(s, _)| s.root().header.version == 2), "flows: clients stay on root 2 meanwhile");
@@ -643,7 +643,7 @@ fn tampered_plans(c: &mut Checks) {
         let roles = publish::closure(&[Role::Root, role]);
         let mut seeds = vec![0, new];
         seeds.extend(roles.iter().filter(|r| **r != Role::Root).map(|r| keys.of(*r)[0]));
-        let half = pf::rotate(&dir, &anchor, role, old, new, &roles, &seeds, now + 1);
+        let half = pf::rotate(&dir, &anchor, pf::Change { role, old, new }, &roles, &seeds, now + 1);
         c.check(half.as_ref().is_ok_and(|r| !r.committed), &format!("tampered plans ({}): the rotation waits for the second root key", role.name()));
         let pending = top.dir("repo/pending").unwrap();
         let plan = Plan::parse(&pending.read("plan.json", 4096, false).unwrap_or_default());
@@ -708,7 +708,7 @@ fn pending_changes(c: &mut Checks) {
         let opened = spam::publish_repo::open(&dir, false).unwrap();
         let archive = pf::archive("late", "1.0.0", "");
         let entry = spam::publish_repo::entry_for(&archive, &[pf::key(super::repo_fixture::PUBLISHER)]).unwrap();
-        pf::run_with(&[5], |s| spam::publish_repo::publish(&opened, &anchor, vec![(entry, archive)], &pf::expires(&[Role::Targets], now + 100), s, now + 10, pf::hook))
+        pf::run_with(&[5], |s| spam::publish_repo::publish(&opened, &anchor, vec![(entry, archive)], &spam::publish_repo::Signing { expires: &pf::expires(&[Role::Targets], now + 100), seeds: s, now: now + 10, hook: pf::hook }))
     };
     c.check(soon.is_ok_and(|r| !r.committed), "pending changes: a release whose targets expire soon waits for a second key");
     c.check(pf::sign(&dir, &anchor, &[], &[6], now + 20).is_ok_and(|r| !r.committed), "pending changes: the second targets key completes targets in time");
@@ -756,14 +756,14 @@ fn lost_keys(c: &mut Checks) {
         let mut no_root = vec![new];
         no_root.extend(&others);
         c.check(
-            matches!(pf::rotate(&dir, &anchor, role, lost, new, &roles, &no_root, now + 2), Err(Error::Repo("usage", _))),
+            matches!(pf::rotate(&dir, &anchor, pf::Change { role, old: lost, new }, &roles, &no_root, now + 2), Err(Error::Repo("usage", _))),
             &format!("lost keys ({}): without a root key the rotation is refused", what),
         );
         c.check(top.dir("repo/pending").is_err() && top.read("repo/metadata/root/2.json", 1 << 20, false).is_err(), &format!("lost keys ({}): the refused attempt wrote nothing", what));
         // With the root key and the new key, not the lost one.
         let mut seeds = vec![0, new];
         seeds.extend(&others);
-        let rotated = pf::rotate(&dir, &anchor, role, lost, new, &roles, &seeds, now + 3);
+        let rotated = pf::rotate(&dir, &anchor, pf::Change { role, old: lost, new }, &roles, &seeds, now + 3);
         c.check(rotated.as_ref().is_ok_and(|r| r.committed && r.root_version == 2), &format!("lost keys ({}): the rotation without the lost key commits root 2", what));
         let followed = pf::client(&dir, &anchor, Some(&state), now + 3);
         c.check(

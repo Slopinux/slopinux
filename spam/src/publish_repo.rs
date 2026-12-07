@@ -749,19 +749,38 @@ fn accepted_by_readers(repo: &Opened, base: Option<&Base>, release: &Release, an
     Ok(())
 }
 
+/// What every publisher command signs with, and when.
+pub struct Signing<'a> {
+    /// The expiry date given for each document this run creates.
+    pub expires: &'a BTreeMap<Role, u64>,
+    /// The signing keys read for this run.
+    pub seeds: &'a [&'a Seed],
+    /// The current time: `issued` of new documents, expiry and clock checks.
+    pub now: u64,
+    /// The checkpoint hook (fault injection in tests; `no_fault` otherwise).
+    pub hook: Hook,
+}
+
+/// The one key change of `rotate-key`: in `role`, `old` is replaced by `new`.
+pub struct KeyChange {
+    pub role: Role,
+    pub old: Key,
+    pub new: Key,
+}
+
 /// What the commands share: signs what the run can, writes the archives and the
-/// pending release, and commits once every threshold is met.
-#[allow(clippy::too_many_arguments)]
+/// pending release, and commits once every threshold is met. `anchor` is the
+/// publisher's fingerprint (None for `create`, whose own root is the anchor).
 fn finish(
     repo: &Opened,
     start: Start,
     fresh: Option<Release>,
     create: &Create,
-    seeds: &[&Seed],
     archives: &[(Target, Vec<u8>)],
-    clock: (Option<&[u8; 32]>, u64),
-    hook: Hook,
+    anchor: Option<&[u8; 32]>,
+    signing: &Signing,
 ) -> Result<Report> {
+    let (seeds, hook) = (signing.seeds, signing.hook);
     let base = start.base.as_ref();
     let (mut release, new) = match (fresh, start.pending) {
         (Some(r), _) => (r, true),
@@ -790,7 +809,7 @@ fn finish(
     if complete {
         // `create` has no fingerprint yet: its own root file is the anchor.
         let own = release.files.get(&Role::Root).map(|b| package::sha256(b)).unwrap_or([0; 32]);
-        accepted_by_readers(repo, base, &release, clock.0.unwrap_or(&own), clock.1)?;
+        accepted_by_readers(repo, base, &release, anchor.unwrap_or(&own), signing.now)?;
     }
     for (entry, bytes) in archives {
         let name = publish::archive_path(&entry.sha256);
@@ -850,7 +869,8 @@ pub struct NewRoles {
 
 /// `spam repo create DIR --name NAME …`: a new repository with root version 1 and
 /// an empty release (targets, snapshot and timestamp version 1).
-pub fn create(repo: &Opened, name: &str, roles: &NewRoles, expires: &BTreeMap<Role, u64>, seeds: &[&Seed], now: u64, hook: Hook) -> Result<Report> {
+pub fn create(repo: &Opened, name: &str, roles: &NewRoles, signing: &Signing) -> Result<Report> {
+    let (expires, now) = (signing.expires, signing.now);
     future(expires, now)?;
     if !repo.empty()? {
         return Err(refuse(
@@ -884,7 +904,7 @@ pub fn create(repo: &Opened, name: &str, roles: &NewRoles, expires: &BTreeMap<Ro
         targets: Some(Targets { header, packages: Vec::new(), unread: Vec::new() }),
     };
     let start = Start { base: None, pending: None, newest: None };
-    finish(repo, start, Some(Release::new(plan)), &make, seeds, &[], (None, now), hook)
+    finish(repo, start, Some(Release::new(plan)), &make, &[], None, signing)
 }
 
 /// Builds the targets entry of an archive from the archive itself
@@ -913,7 +933,8 @@ pub fn entry_for(archive: &[u8], keys: &[Key]) -> Result<Target> {
 
 /// `spam repo publish DIR FILE.slpkg …`: new targets with the archives' entries
 /// (and, when given their dates, snapshot and timestamp).
-pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)>, expires: &BTreeMap<Role, u64>, seeds: &[&Seed], now: u64, hook: Hook) -> Result<Report> {
+pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)>, signing: &Signing) -> Result<Report> {
+    let (expires, now) = (signing.expires, signing.now);
     future(expires, now)?;
     let start = repo.start(anchor, now)?;
     if start.pending.is_some() {
@@ -945,18 +966,19 @@ pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)
         roles: publish::closure(&[Role::Targets]),
     };
     let make = Create { issued: now, expires: expires.clone(), root: None, targets: Some(targets) };
-    finish(repo, start, Some(Release::new(plan)), &make, seeds, &archives, (Some(anchor), now), hook)
+    finish(repo, start, Some(Release::new(plan)), &make, &archives, Some(anchor), signing)
 }
 
 /// `spam repo sign DIR`: with a pending release, adds signatures and creates the
 /// documents whose dates are given, committing once complete; without one,
 /// renews the roles whose expiry dates are given (new versions, same content).
-pub fn sign(repo: &Opened, anchor: &[u8; 32], expires: &BTreeMap<Role, u64>, seeds: &[&Seed], now: u64, hook: Hook) -> Result<Report> {
+pub fn sign(repo: &Opened, anchor: &[u8; 32], signing: &Signing) -> Result<Report> {
+    let (expires, now) = (signing.expires, signing.now);
     future(expires, now)?;
     let start = repo.start(anchor, now)?;
     if start.pending.is_some() {
         let make = Create { issued: now, expires: expires.clone(), root: None, targets: None };
-        return finish(repo, start, None, &make, seeds, &[], (Some(anchor), now), hook);
+        return finish(repo, start, None, &make, &[], Some(anchor), signing);
     }
     if expires.is_empty() {
         return Err(refuse(
@@ -978,25 +1000,16 @@ pub fn sign(repo: &Opened, anchor: &[u8; 32], expires: &BTreeMap<Role, u64>, see
         root: plan.roles.contains(&Role::Root).then(|| base.root.doc.clone()),
         targets: plan.roles.contains(&Role::Targets).then(|| base.targets.doc.clone()),
     };
-    finish(repo, start, Some(Release::new(plan)), &make, seeds, &[], (Some(anchor), now), hook)
+    finish(repo, start, Some(Release::new(plan)), &make, &[], Some(anchor), signing)
 }
 
 /// `spam repo rotate-key DIR --role ROLE --old OLD --new NEW`: root version N+1
 /// with OLD replaced by NEW in ROLE (threshold unchanged); for another role than
 /// root, that role's metadata (and what references it) re-signed under the old
 /// and the new keys.
-#[allow(clippy::too_many_arguments)]
-pub fn rotate(
-    repo: &Opened,
-    anchor: &[u8; 32],
-    role: Role,
-    old: &Key,
-    new: &Key,
-    expires: &BTreeMap<Role, u64>,
-    seeds: &[&Seed],
-    now: u64,
-    hook: Hook,
-) -> Result<Report> {
+pub fn rotate(repo: &Opened, anchor: &[u8; 32], change: &KeyChange, signing: &Signing) -> Result<Report> {
+    let (expires, now) = (signing.expires, signing.now);
+    let (role, old, new) = (change.role, &change.old, &change.new);
     future(expires, now)?;
     let start = repo.start(anchor, now)?;
     if start.pending.is_some() {
@@ -1016,7 +1029,7 @@ pub fn rotate(
         root: Some(root),
         targets: plan.roles.contains(&Role::Targets).then(|| base.targets.doc.clone()),
     };
-    finish(repo, start, Some(Release::new(plan)), &make, seeds, &[], (Some(anchor), now), hook)
+    finish(repo, start, Some(Release::new(plan)), &make, &[], Some(anchor), signing)
 }
 
 /// The text of a role list for messages.

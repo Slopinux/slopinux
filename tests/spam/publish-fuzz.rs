@@ -358,7 +358,7 @@ pub fn sequences(rng: &mut Rng, count: u64, accepted: &mut usize, rule: &mut usi
                 Op::Renew(roles) => pf::sign(&dir, &anchor, roles, &seeds, now),
                 Op::Rotate(role, new, _) => {
                     let old = model.keys.of(*role)[0];
-                    pf::rotate(&dir, &anchor, *role, old, *new, &publish::closure(&[Role::Root, *role]), &seeds, now)
+                    pf::rotate(&dir, &anchor, pf::Change { role: *role, old, new: *new }, &publish::closure(&[Role::Root, *role]), &seeds, now)
                 }
             };
             let injected = fault != 0 && pf::steps() >= fault;
