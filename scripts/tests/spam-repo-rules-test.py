@@ -609,6 +609,41 @@ def version_discovery(s):
     assert s.value(fresh("version-info"), "info", "hello")["version"] == "2.0.0"
 
 
+def owner_answers(s):
+    """The owners' answers of 2026-12-07 that confirm current behaviour and had
+    no named test yet: local installs never consult repositories; a release is
+    preferred over a pre-release when picking the newest; a damaged state is
+    recovered by remove and add again."""
+    lib = s.archive("libgreet", "1.0.0", path="lib/greet")
+    rc = s.archive("tool", "2.0.0-rc.1", path="bin/tool")
+    rel = s.archive("tool", "1.0.0", path="bin/tool")
+    d = repo(s, "oa", [(lib, "p/libgreet.slpkg"), (rc, "p/tool-rc.slpkg"), (rel, "p/tool.slpkg")])
+    st = s.state("answers")
+    add(s, st, "oa", *d)
+    # Pre-releases: the newest pick prefers the release; an exact pick gets the
+    # pre-release.
+    s.value(st, "install", "tool")
+    assert s.names(st) == {("tool", "1.0.0")}, s.names(st)
+    s.value(st, "install", "tool@2.0.0-rc.1")
+    assert ("tool", "2.0.0-rc.1") in s.names(st), s.names(st)
+    # A damaged state blocks every name, but a local archive never consults the
+    # repositories.
+    named = st / "repositories" / (listing(st)["repositories"][0]["state"] + ".json")
+    named.write_bytes(b"{}")
+    error = s.error(st, "install", "libgreet")
+    assert error["code"] == "unavailable", error
+    s.value(st, "install", lib, "--key", s.c["key"])
+    assert ("libgreet", "1.0.0") in s.names(st)
+    s.value(st, "remove", "libgreet")
+    s.value(st, "install", "tool@1", "--with", lib, "--key", s.c["key"])
+    # Recovery: remove and add again (it starts fresh; nothing was retained).
+    assert s.value(st, "repo", "remove", "oa")["retained"] is False
+    added = s.value(st, "repo", "add", "oa", *d[:1], "--root-sha256", d[1])
+    assert added["resumed"] is False and added["warning"] is None, added
+    s.value(st, "install", "libgreet")
+    assert s.value(st, "check")["ok"] and state_files(st) == named_states(st)
+
+
 def test(s):
     provides_rule(s)
     dependency_rules(s)
@@ -619,6 +654,7 @@ def test(s):
     terminal_text(s)
     readd(s)
     state_cleanup(s)
+    owner_answers(s)
     format3(s)
     arch_variants(s)
     version_discovery(s)
