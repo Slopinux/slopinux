@@ -586,7 +586,7 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
      $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest \
      $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-fuzz \
-     $(BUILD)/.audit-sloptls-trace $(BUILD)/.audit-sloptls-loopback
+     $(BUILD)/.audit-sloptls-trace $(BUILD)/.audit-sloptls-trace-ubsan $(BUILD)/.audit-sloptls-loopback
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -764,10 +764,12 @@ CLIPPY_TARGETS += clippy-sloptls-library
 CLIPPY_ROOTS += sloptls/src/lib.rs
 
 # Part 4 (D-117): the same crate compiled with --cfg sloptls_test_hooks, which adds the
-# test-only entry points of sloptls/src/hooks.rs (replaying RFC 8448's recorded
-# ClientHellos, replacing the certificate check, setting sequence numbers). Only the
-# RFC 8448 trace test links it; the production rlib above has none of it
-# (scripts/tests/sloptls-test.sh checks).
+# test-only entry points of sloptls/src/hooks.rs (injected random bytes, replaying RFC
+# 8448's recorded ClientHellos, replacing the certificate check, setting sequence
+# numbers). Only sloptls-trace (and its UBSan build) and sloptls-fuzz link it; the
+# production rlib above has none of it: scripts/tests/sloptls-hooks-probe.py compiles a
+# use of every item gated by the cfg against both rlibs and requires it to fail against
+# the production one (sloptls-hooks-probe below).
 SLOPTLS_HOOKS_RLIB := $(LIBDIR)/hooks/libsloptls.rlib
 $(SLOPTLS_HOOKS_RLIB): $(wildcard sloptls/src/*.rs sloptls/src/client/*.rs) $(SLOPLIBC_RLIB)
 	@mkdir -p $(dir $@) $(RUST_DEPS)
@@ -788,16 +790,30 @@ CLIPPY_TARGETS += clippy-sloptls-hooks-library
 
 $(eval $(call RUST_PROGRAM,sloptls-test,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,sloptls-test-ubsan,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_UBSAN_LIB),$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),sloptls_test))
-$(eval $(call RUST_PROGRAM,sloptls-fuzz,tests/sloptls/sloptls-fuzz.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
-# Part 4 (D-117): the RFC 8448 trace replay links the test-hooks build of sloptls and
-# slopcrypto's test-only RSA entry (rsa-test-entry.o, D-110) for the trace's 1,024-bit key.
+# Part 4 (D-117): the TLS families of the fuzz test drive the client against the
+# scripted server, which creates clients with fixed random bytes: test-hooks build.
+$(eval $(call RUST_PROGRAM,sloptls-fuzz,tests/sloptls/sloptls-fuzz.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_LIB)))
 # Part 4 (D-117): the client side of the OpenSSL loopback test (production sloptls).
 $(eval $(call RUST_PROGRAM,sloptls-loopback,tests/sloptls/sloptls-loopback.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
+# Part 4 (D-117): the test-hooks suite: the RFC 8448 trace replay (with slopcrypto's
+# test-only RSA entry, rsa-test-entry.o, D-110, for the trace's 1,024-bit key) and every
+# test of the client against the scripted server; also over the UBSan-trap builds of
+# slopcrypto and sloplibc (crate sloptls_trace, like sloptls-test-ubsan).
 $(eval $(call RUST_PROGRAM,sloptls-trace,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_LIB) $(OBJ)/tests/slopcrypto/rsa-test-entry.o))
+$(eval $(call RUST_PROGRAM,sloptls-trace-ubsan,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_UBSAN_LIB) $(OBJ)/tests/slopcrypto/rsa-test-entry.o,$(SLOPLIBC_UBSAN_START),$(SLOPLIBC_UBSAN_LIB),sloptls_trace))
+
+# D-117: every item compiled only with --cfg sloptls_test_hooks must be absent from the
+# production rlib: a use of each (listed from the source) must fail to compile against
+# it and compile against the hooks rlib.
+.PHONY: sloptls-hooks-probe
+sloptls-hooks-probe: $(SLOPTLS_RLIB) $(SLOPTLS_HOOKS_RLIB)
+	@RUSTC="$(RUSTC)" RUSTFLAGS="$(RUSTFLAGS)" $(PYTHON) -I scripts/tests/sloptls-hooks-probe.py \
+	    "$(BUILD)" "$(SLOPTLS_RLIB)" "$(SLOPTLS_HOOKS_RLIB)" "$(SLOPLIBC_RLIB)" "$(LIBDIR)"
 
 .PHONY: sloptls-test-run sloptls-fuzz-run sloptls-loopback-run
 sloptls-test-run: $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-trace \
-                  $(BUILD)/.audit-sloptls-fuzz $(BUILD)/.audit-sloptls-loopback
+                  $(BUILD)/.audit-sloptls-trace-ubsan $(BUILD)/.audit-sloptls-fuzz $(BUILD)/.audit-sloptls-loopback \
+                  sloptls-hooks-probe
 	@BUILD="$(BUILD)" scripts/tests/sloptls-test.sh
 
 sloptls-fuzz-run: $(BUILD)/.audit-sloptls-fuzz
@@ -1323,7 +1339,8 @@ ubsan-trap: $(UBSAN_TRAP_AUDIT)
 
 ubsan-trap-run: $(UBSAN_TRAP_AUDIT) $(LIBC_TEST_UBSAN_AUDIT) $(LIBC_TEST_UBSAN_DEBUG_AUDIT) \
                 $(MALLOC_DEBUG_UBSAN_AUDIT) $(SLOPCRYPTO_TEST_UBSAN_AUDIT) \
-                $(SLOPSH_UBSAN_AUDITS) $(UBSAN_COMPONENT_AUDITS) $(BUILD)/.audit-sloptls-test-ubsan
+                $(SLOPSH_UBSAN_AUDITS) $(UBSAN_COMPONENT_AUDITS) $(BUILD)/.audit-sloptls-test-ubsan \
+                $(BUILD)/.audit-sloptls-trace-ubsan
 	@BUILD="$(BUILD)" scripts/tests/ubsan-trap-test.sh
 
 # Allocator debug mode (criterion 5b).

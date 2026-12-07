@@ -1,11 +1,13 @@
 #!/bin/sh
-# Stage 8 #13 parts 3 and 4 (D-115, D-117): the sloptls unit, chain and TLS 1.3 suite,
-# linked once with the normal slopcrypto and once with its UBSan-trap build, and the
-# RFC 8448 trace replay (sloptls-trace: the test-hooks build of sloptls with
-# slopcrypto's test-only RSA entry). Also checks that the test hooks and the test-only
-# RSA entry are absent from the production library and the other programs. The
-# programs only compute (no files, no network), so running them on the host is
-# harmless (AGENTS.md §7).
+# Stage 8 #13 parts 3 and 4 (D-115, D-117): the sloptls unit, chain and TLS 1.3 record
+# suite against the production library (sloptls-test), and the test-hooks suite
+# (sloptls-trace: the RFC 8448 trace replay with slopcrypto's test-only RSA entry and
+# every test of the client against the scripted server), each linked once with the
+# normal slopcrypto and once with its UBSan-trap build. Also checks that the test-only
+# RSA entry is only in the trace programs and the hooks' symbols only in the programs
+# built on the hooks library (the compile probe of every test-only item is
+# sloptls-hooks-probe, run by the Makefile before this script). The programs only
+# compute (no files, no network), so running them on the host is harmless (AGENTS.md §7).
 set -u
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -25,9 +27,9 @@ mkdir -p "$REPORTS" "$LOGS" || exit 1
 
 overall=PASS
 summaries=""
-for variant in sloptls-test sloptls-test-ubsan sloptls-trace; do
+for variant in sloptls-test sloptls-test-ubsan sloptls-trace sloptls-trace-ubsan; do
     banner=sloptls-test
-    [ "$variant" = sloptls-trace ] && banner=sloptls-trace
+    case "$variant" in sloptls-trace*) banner=sloptls-trace ;; esac
     bin="$BUILD/bin/$variant"
     log="$LOGS/$variant-$stamp.log"
     result=FAIL
@@ -58,8 +60,10 @@ for variant in sloptls-test sloptls-test-ubsan sloptls-trace; do
 done
 
 # D-117: the test hooks (sloptls/src/hooks.rs, compiled with --cfg sloptls_test_hooks)
-# and slopcrypto's test-only RSA entry (D-110) are in the trace program only. Each check
-# is shown not to be vacuous by finding the symbol where it must be.
+# are only in the programs built on the hooks library, and slopcrypto's test-only RSA
+# entry (D-110) only in the trace programs. Each check is shown not to be vacuous by
+# finding the symbol where it must be. (Symbols alone cannot prove the absence of
+# every gated item, inlined ones have none: sloptls-hooks-probe does that.)
 log="$LOGS/sloptls-symbols-$stamp.log"
 symbols_ok=PASS
 sym() { # sym FILE PATTERN -> number of matching symbols
@@ -67,7 +71,7 @@ sym() { # sym FILE PATTERN -> number of matching symbols
 }
 hooks='sloptls::hooks::'
 for f in "$BUILD/lib/libsloptls.rlib" "$BUILD/bin/sloptls-test" "$BUILD/bin/sloptls-test-ubsan" \
-         "$BUILD/bin/sloptls-fuzz" "$BUILD/bin/sloptls-loopback"; do
+         "$BUILD/bin/sloptls-loopback"; do
     if [ ! -f "$f" ]; then
         echo "FAIL: $f is missing" >>"$log"; symbols_ok=FAIL
     elif [ "$(sym "$f" "$hooks")" -ne 0 ] || [ "$(sym "$f" rsa_verify_test_entry)" -ne 0 ]; then
@@ -76,14 +80,20 @@ for f in "$BUILD/lib/libsloptls.rlib" "$BUILD/bin/sloptls-test" "$BUILD/bin/slop
         echo "ok: $f has neither the test hooks nor the test-only RSA entry" >>"$log"
     fi
 done
-for f in "$BUILD/lib/hooks/libsloptls.rlib" "$BUILD/bin/sloptls-trace"; do
+for f in "$BUILD/lib/hooks/libsloptls.rlib" "$BUILD/bin/sloptls-trace" "$BUILD/bin/sloptls-trace-ubsan" \
+         "$BUILD/bin/sloptls-fuzz"; do
     if [ ! -f "$f" ] || [ "$(sym "$f" "$hooks")" -eq 0 ]; then
         echo "FAIL: $f lacks the test hooks, so the check above proves nothing" >>"$log"; symbols_ok=FAIL
     fi
 done
-if [ ! -f "$BUILD/bin/sloptls-trace" ] || [ "$(sym "$BUILD/bin/sloptls-trace" rsa_verify_test_entry)" -eq 0 ]; then
-    echo "FAIL: sloptls-trace lacks rsa_verify_test_entry" >>"$log"; symbols_ok=FAIL
+if [ ! -f "$BUILD/bin/sloptls-fuzz" ] || [ "$(sym "$BUILD/bin/sloptls-fuzz" rsa_verify_test_entry)" -ne 0 ]; then
+    echo "FAIL: sloptls-fuzz contains the test-only RSA entry" >>"$log"; symbols_ok=FAIL
 fi
+for f in "$BUILD/bin/sloptls-trace" "$BUILD/bin/sloptls-trace-ubsan"; do
+    if [ ! -f "$f" ] || [ "$(sym "$f" rsa_verify_test_entry)" -eq 0 ]; then
+        echo "FAIL: $f lacks rsa_verify_test_entry" >>"$log"; symbols_ok=FAIL
+    fi
+done
 if grep -rq 'rsa_verify_test_entry' sloptls/src; then
     echo "FAIL: the sloptls library source mentions the test-only RSA entry" >>"$log"; symbols_ok=FAIL
 fi
@@ -95,7 +105,7 @@ if [ "$symbols_ok" != PASS ]; then
 fi
 
 {
-    echo "test: sloptls-test (Stage 8 #13 parts 3 and 4: DER, X.509, chains, host names, trust anchors; TLS 1.3 key schedule, records, handshake; RFC 8448 traces)"
+    echo "test: sloptls-test (Stage 8 #13 parts 3 and 4: DER, X.509, chains, host names, trust anchors; TLS 1.3 key schedule, records, handshake, caller-facing behaviour, limits; RFC 8448 traces)"
     echo "when: $stamp"
     echo "result: $overall"
     printf '%s' "$summaries"
