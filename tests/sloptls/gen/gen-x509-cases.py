@@ -888,7 +888,7 @@ def build(keys):
     case("anchor-even-modulus", ["leaf", "inter"], ["root-even"], "InvalidPublicKey@A")
 
     # --- finding 6: owners' answer 8 on the anchor, and today's behaviour for the review's
-    # open questions B, C, D and G (D-115), pinned until the owners answer
+    # questions B, C, D and G (D-115), as the owners answered them on 2026-12-07
     certificate("root-unknown-critical", "Root A", k["p256"], ca=True,
                 extensions=[bc(True), ku("keyCertSign", "cRLSign"), unknown_ext(True),
                             ski(k["p256"])])
