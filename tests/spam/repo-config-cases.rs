@@ -308,6 +308,31 @@ fn installed(name: &str, version: &str) -> Package {
     Package::from_lists::<&str>(name, Version::parse(version).unwrap(), [&[], &[], &[], &[], &[]], false).unwrap()
 }
 
+/// The install's repository planning as `install::run` does it: the requested
+/// name's entries, the newest one chosen (every fixture version here is a
+/// release), then discovery from that version (PR #124 finding P2). The chosen
+/// entry comes first in the result.
+fn discover<'a>(
+    sources: &[Source<'a>],
+    name: &str,
+    architecture: &str,
+    installed: &[Package],
+    optional: bool,
+) -> Result<repo_install::Found<'a>, Stop> {
+    let offers = repo_install::requested(sources, name, architecture)?;
+    let considered = installed.len() + offers.len();
+    if considered > spam::resolver::MAX_CANDIDATES {
+        return Err(Stop::Limit);
+    }
+    let Some(root) = offers.first().cloned() else {
+        return Ok(repo_install::Found { offers: Vec::new(), claimed: Default::default() });
+    };
+    let package = repo_install::package(root.target, optional).map_err(|_| Stop::Requirement(name.to_string()))?;
+    let mut found = repo_install::discover(sources, &package, architecture, installed, optional, considered)?;
+    found.offers.insert(0, root);
+    Ok(found)
+}
+
 fn discovery(c: &mut Checks) {
     let x86 = "x86_64";
     let one = targets(vec![
@@ -324,28 +349,28 @@ fn discovery(c: &mut Checks) {
         target("solo", "1.0.0", &["x86_64"], &["missing-cap"]),
     ]);
     let sources = [Source::Verified(&one), Source::Verified(&two)];
-    let offers = repo_install::discover(&sources, "app", x86, &[], false);
+    let offers = discover(&sources, "app", x86, &[], false);
     c.check(
-        found(&offers) == pairs(&[(0, "app@2.0.0"), (0, "app@1.0.0"), (0, "lib@2.0.0"), (0, "lib@1.0.0"), (0, "leaf@1.0.0")]),
-        "repo install: the first repository with the name wins entirely, dependencies follow recursively",
+        found(&offers) == pairs(&[(0, "app@2.0.0"), (0, "lib@2.0.0"), (0, "leaf@1.0.0")]),
+        "repo install: the first repository with the name wins entirely, dependencies follow recursively, only versions a requirement admits",
     );
-    let offers = repo_install::discover(&sources, "armonly", x86, &[], false);
+    let offers = discover(&sources, "armonly", x86, &[], false);
     c.check(
         found(&offers) == pairs(&[(1, "armonly@2.0.0")]),
         "repo install: a repository with the name only for another architecture is skipped",
     );
-    let offers = repo_install::discover(&sources, "nothing", x86, &[], false);
+    let offers = discover(&sources, "nothing", x86, &[], false);
     c.check(offers.as_ref().map(|f| f.offers.len()).ok() == Some(0), "repo install: a name no repository has gives no offer");
-    let offers = repo_install::discover(&sources, "solo", x86, &[], false);
+    let offers = discover(&sources, "solo", x86, &[], false);
     c.check(found(&offers) == pairs(&[(1, "solo@1.0.0")]), "repo install: a requirement no repository has is left to the resolver");
-    let offers = repo_install::discover(&sources, "app", x86, &[installed("lib", "2.5.0")], false);
+    let offers = discover(&sources, "app", x86, &[installed("lib", "2.5.0")], false);
     c.check(
-        found(&offers) == pairs(&[(0, "app@2.0.0"), (0, "app@1.0.0")]),
+        found(&offers) == pairs(&[(0, "app@2.0.0")]),
         "repo install: a requirement an installed package satisfies is not looked up",
     );
-    let offers = repo_install::discover(&sources, "app", x86, &[installed("lib", "1.0.0")], false);
+    let offers = discover(&sources, "app", x86, &[installed("lib", "1.0.0")], false);
     c.check(
-        found(&offers).len() == 5,
+        found(&offers).len() == 3,
         "repo install: an installed version that does not satisfy a requirement does not stop the lookup",
     );
     // Review of PR #124, item 1: an installed package that only provides a name
@@ -355,9 +380,9 @@ fn discovery(c: &mut Checks) {
         name: "lib".to_string(),
         version: Version::parse("9.0.0").unwrap(),
     });
-    let offers = repo_install::discover(&sources, "app", x86, &[provider], false);
+    let offers = discover(&sources, "app", x86, &[provider], false);
     c.check(
-        found(&offers).len() == 5,
+        found(&offers).len() == 3,
         "repo install: an installed provider of a name does not stop that name's lookup",
     );
     c.check(
@@ -366,7 +391,7 @@ fn discovery(c: &mut Checks) {
         "repo install: every name found in a repository is claimed",
     );
     let wide = targets((0..511).map(|i| target("wide", &format!("1.0.{}", i), &["x86_64"], &[])).collect());
-    let bounded = repo_install::discover(
+    let bounded = discover(
         &[Source::Verified(&wide)],
         "wide",
         x86,
@@ -376,12 +401,12 @@ fn discovery(c: &mut Checks) {
     c.check(bounded.err() == Some(Stop::Limit), "repo install: installed versions count toward the 512-candidate bound");
     // D-091 decision 11 through discovery: an unavailable earlier repository.
     let listed = Source::Unavailable { reason: Error::Expired(Role::Targets), last: Some(&two) };
-    let blocked = repo_install::discover(&[listed, Source::Verified(&one)], "app", x86, &[], false);
+    let blocked = discover(&[listed, Source::Verified(&one)], "app", x86, &[], false);
     c.check(
         blocked.err() == Some(Stop::Unavailable(0, Error::Expired(Role::Targets), "app".to_string())),
         "repo install: an expired earlier repository that listed the name stops the install",
     );
-    let dependency = repo_install::discover(
+    let dependency = discover(
         &[Source::Verified(&one), Source::Unavailable { reason: Error::Signature(Role::Timestamp), last: Some(&one) }],
         "solo",
         x86,
@@ -390,15 +415,15 @@ fn discovery(c: &mut Checks) {
     );
     c.check(found(&dependency).is_empty() && dependency.is_ok(), "repo install: an unavailable repository whose last metadata did not list the name does not block it");
     let unknown = Source::Unavailable { reason: Error::NoMetadata, last: None };
-    let never = repo_install::discover(&[unknown, Source::Verified(&one)], "leaf", x86, &[], false);
+    let never = discover(&[unknown, Source::Verified(&one)], "leaf", x86, &[], false);
     c.check(
         matches!(never, Err(Stop::Unavailable(0, Error::NoMetadata, ref n)) if n == "leaf"),
         "repo install: a never updated earlier repository blocks every name (D-091 decision 14, confirmed)",
     );
     let unrelated = Source::Unavailable { reason: Error::Expired(Role::Timestamp), last: Some(&two) };
-    let through = repo_install::discover(&[unrelated, Source::Verified(&one)], "leaf", x86, &[], false);
+    let through = discover(&[unrelated, Source::Verified(&one)], "leaf", x86, &[], false);
     c.check(found(&through) == pairs(&[(1, "leaf@1.0.0")]), "repo install: an unavailable repository that did not list the name is passed over");
-    let deep = repo_install::discover(
+    let deep = discover(
         &[Source::Verified(&one), Source::Unavailable { reason: Error::Clock, last: None }],
         "solo",
         x86,
@@ -409,7 +434,7 @@ fn discovery(c: &mut Checks) {
         matches!(deep, Err(Stop::Unavailable(1, Error::Clock, ref n)) if n == "solo"),
         "repo install: the root name reaching a blocking repository stops",
     );
-    let chained = repo_install::discover(
+    let chained = discover(
         &[Source::Verified(&two), Source::Unavailable { reason: Error::Clock, last: None }],
         "solo",
         x86,
@@ -420,6 +445,47 @@ fn discovery(c: &mut Checks) {
         matches!(chained, Err(Stop::Unavailable(1, Error::Clock, ref n)) if n == "missing-cap"),
         "repo install: a dependency name reaching a blocking repository stops the install",
     );
+    // PR #124 finding P2: discovery starts from the chosen version and follows a
+    // dependency version only when a followed requirement admits it.
+    let versions = targets(vec![
+        target("hello", "1.0.0", &["x86_64"], &[]),
+        target("hello", "2.0.0", &["x86_64"], &["libnew"]),
+        target("app", "1.0.0", &["x86_64"], &["libmid@<2.0.0"]),
+        target("both", "1.0.0", &["x86_64"], &["libmid@<2.0.0", "late"]),
+        target("late", "1.0.0", &["x86_64"], &["libmid@>=2.0.0"]),
+        target("libmid", "1.0.0", &["x86_64"], &[]),
+        target("libmid", "2.0.0", &["x86_64"], &["libnew"]),
+        target("cyc", "1.0.0", &["x86_64"], &[]),
+        target("cyc", "2.0.0", &["x86_64"], &["back"]),
+        target("back", "1.0.0", &["x86_64"], &["cyc@<2.0.0"]),
+    ]);
+    let gone = Source::Unavailable { reason: Error::Clock, last: None };
+    let vs = [Source::Verified(&versions), gone];
+    let from = |name: &str, version: &str| {
+        let t = versions.packages.iter().find(|t| t.name == name && t.version == version).unwrap();
+        repo_install::discover(&vs, &repo_install::package(t, false).unwrap(), x86, &[], false, 0)
+    };
+    let pick = |r: &Result<repo_install::Found, Stop>| found(r);
+    c.check(
+        matches!(from("hello", "1.0.0"), Ok(ref f) if f.offers.is_empty()),
+        "repo install: an unavailable dependency of another version of the requested package does not block it",
+    );
+    c.check(
+        matches!(from("hello", "2.0.0"), Err(Stop::Unavailable(1, Error::Clock, ref n)) if n == "libnew"),
+        "repo install: an unavailable dependency of the chosen version still blocks it",
+    );
+    c.check(
+        pick(&from("app", "1.0.0")) == pairs(&[(0, "libmid@1.0.0")]),
+        "repo install: a dependency version no requirement admits is not followed",
+    );
+    c.check(
+        matches!(from("both", "1.0.0"), Err(Stop::Unavailable(1, Error::Clock, ref n)) if n == "libnew"),
+        "repo install: a dependency version a later requirement admits is followed",
+    );
+    c.check(
+        pick(&from("cyc", "2.0.0")) == pairs(&[(0, "back@1.0.0"), (0, "cyc@1.0.0")]),
+        "repo install: a requirement back on the requested name follows the version it admits, not the chosen one again",
+    );
     // Optional dependencies only with --with-optional; provides never counts.
     let mut opt = target("opt", "1.0.0", &["x86_64"], &[]);
     opt.optional = vec!["extra".to_string()];
@@ -429,38 +495,45 @@ fn discovery(c: &mut Checks) {
     let three = targets(vec![opt, target("extra", "1.0.0", &["x86_64"], &[]), provider, consumer]);
     let s3 = [Source::Verified(&three)];
     c.check(
-        found(&repo_install::discover(&s3, "opt", x86, &[], false)) == pairs(&[(0, "opt@1.0.0")]),
+        found(&discover(&s3, "opt", x86, &[], false)) == pairs(&[(0, "opt@1.0.0")]),
         "repo install: optional dependencies are not followed by default",
     );
     c.check(
-        found(&repo_install::discover(&s3, "opt", x86, &[], true)) == pairs(&[(0, "opt@1.0.0"), (0, "extra@1.0.0")]),
+        found(&discover(&s3, "opt", x86, &[], true)) == pairs(&[(0, "opt@1.0.0"), (0, "extra@1.0.0")]),
         "repo install: optional dependencies are followed with --with-optional",
     );
     c.check(
-        found(&repo_install::discover(&s3, "consumer", x86, &[], false)) == pairs(&[(0, "consumer@1.0.0")]),
+        found(&discover(&s3, "consumer", x86, &[], false)) == pairs(&[(0, "consumer@1.0.0")]),
         "repo install: a capability is never looked up as a package name (provides never counts)",
     );
-    let bad = targets(vec![target("bad", "1.0.0", &["x86_64"], &["not a name"])]);
+    let bad = targets(vec![
+        target("good", "1.0.0", &["x86_64"], &["bad"]),
+        target("bad", "1.0.0", &["x86_64"], &["not a name"]),
+    ]);
     c.check(
-        matches!(repo_install::discover(&[Source::Verified(&bad)], "bad", x86, &[], false), Err(Stop::Requirement(_))),
+        matches!(discover(&[Source::Verified(&bad)], "good", x86, &[], false), Err(Stop::Requirement(ref t)) if t == "not a name"),
         "repo install: an invalid requirement in signed metadata stops with a defined error",
+    );
+    c.check(
+        repo_install::package(&bad.packages[1], false).is_err(),
+        "repo install: an invalid requirement of the requested entry is refused before discovery",
     );
     let many = targets((0..513).map(|i| target("wide", &format!("1.0.{}", i), &["x86_64"], &[])).collect());
     c.check(
-        repo_install::discover(&[Source::Verified(&many)], "wide", x86, &[], false).err() == Some(Stop::Limit),
+        discover(&[Source::Verified(&many)], "wide", x86, &[], false).err() == Some(Stop::Limit),
         "repo install: more than 512 candidates stop with the resolver's bound",
     );
     let fits = targets((0..512).map(|i| target("wide", &format!("1.0.{}", i), &["x86_64"], &[])).collect());
     c.check(
-        repo_install::discover(&[Source::Verified(&fits)], "wide", x86, &[], false).map(|f| f.offers.len()).ok() == Some(512),
-        "repo install: 512 candidates are accepted",
+        discover(&[Source::Verified(&fits)], "wide", x86, &[], false).map(|f| f.offers.len()).ok() == Some(1),
+        "repo install: 512 entries of the requested name are accepted (one is chosen)",
     );
     // A name listed only as a recipe (a kind this version does not read).
     let text = targets(vec![target("other", "1.0.0", &["x86_64"], &[])]).document().unwrap();
     let text = text.replacen("\"packages\":[", "\"packages\":[{\"kind\":\"recipe\",\"name\":\"cooked\"},", 1);
     let recipe = Targets::parse(&text).unwrap();
     c.check(
-        repo_install::discover(&[Source::Verified(&recipe)], "cooked", x86, &[], false).err() == Some(Stop::Unsupported(0, "cooked".to_string())),
+        discover(&[Source::Verified(&recipe)], "cooked", x86, &[], false).err() == Some(Stop::Unsupported(0, "cooked".to_string())),
         "repo install: a name listed only as a recipe is unsupported",
     );
     // The resolver view of an entry equals the package's own metadata.
