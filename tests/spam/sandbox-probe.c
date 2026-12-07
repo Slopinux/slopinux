@@ -22,7 +22,12 @@
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <stdlib.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/un.h>
+#include <sys/wait.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
@@ -281,6 +286,221 @@ static int big_write(const char *path, long size)
     return report("big write", 1);
 }
 
+
+/* A Unix stream socket: "@name" is the abstract namespace. With `listen`, bind it
+ * (mode 0666), listen, and leave a child holding it for ever (outside a sandbox). */
+static int unix_socket(const char *name, int listen_mode)
+{
+    struct sockaddr_un a;
+    size_t len = strlen(name);
+    socklen_t size;
+    int s;
+
+    if (len == 0 || len >= sizeof a.sun_path)
+        return 1;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    memcpy(a.sun_path, name, len);
+    if (name[0] == '@')
+        a.sun_path[0] = '\0';
+    size = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + len + (name[0] == '@' ? 0 : 1));
+    s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (s < 0)
+        return report("socket", 0);
+    if (listen_mode) {
+        pid_t pid;
+
+        int ok = bind(s, (const struct sockaddr *)&a, size) == 0 && listen(s, 16) == 0 &&
+                 (name[0] == '@' || chmod(name, 0666) == 0);
+
+        if (!ok) {
+            int r = report("bind/listen", 0);
+
+            (void)close(s);
+            return r;
+        }
+        pid = fork();
+        if (pid == 0)
+            forever(); /* holds the listening socket for ever */
+        (void)close(s);
+        return report("listening", pid > 0);
+    }
+    {
+        int r = report("unix connect", connect(s, (const struct sockaddr *)&a, size) == 0);
+
+        (void)close(s);
+        return r;
+    }
+}
+
+/* The mount at PATH is nosuid and nodev, and read-only exactly when WANT is "ro". */
+static int mount_flags(const char *path, const char *want)
+{
+    struct statfs st;
+    int ro;
+
+    if (statfs(path, &st) != 0)
+        return report(path, 0);
+    ro = (st.f_flags & 1) != 0;
+    printf("sandbox-probe: %s flags 0x%lx\n", path, (unsigned long)st.f_flags);
+    return property("mount flags (nosuid, nodev, read-only as asked)",
+                    (st.f_flags & 2) && (st.f_flags & 4) && ro == (strcmp(want, "ro") == 0));
+}
+
+/* Prints the namespace link (for example "ipc:[4026531839]"). */
+static int namespace_link(const char *kind)
+{
+    char path[64];
+    char target[128];
+    ssize_t n;
+
+    (void)snprintf(path, sizeof path, "/proc/self/ns/%s", kind);
+    n = readlink(path, target, sizeof target - 1);
+    if (n < 0)
+        return report(path, 0);
+    target[n] = '\0';
+    printf("%s\n", target);
+    return 0;
+}
+
+/* Fields 6 (session) and 7 (tty_nr) of /proc/self/stat; no controlling terminal. */
+static int session(void)
+{
+    char buf[512];
+    int fd = open("/proc/self/stat", O_RDONLY | O_CLOEXEC);
+    ssize_t n;
+    char *p;
+    long field[8];
+    int i;
+
+    if (fd < 0)
+        return report("/proc/self/stat", 0);
+    n = read(fd, buf, sizeof buf - 1);
+    (void)close(fd);
+    if (n <= 0)
+        return report("/proc/self/stat", 0);
+    buf[n] = '\0';
+    p = strrchr(buf, ')');
+    if (p == NULL)
+        return 1;
+    p += 2; /* field 3, the state; each round skips one field and reads the next */
+    for (i = 4; i <= 7; i++) {
+        while (*p != ' ' && *p != '\0')
+            p++;
+        while (*p == ' ')
+            p++;
+        field[i] = 0;
+        {
+            int neg = *p == '-';
+
+            if (neg)
+                p++;
+            while (*p >= '0' && *p <= '9')
+                field[i] = field[i] * 10 + (*p++ - '0');
+            if (neg)
+                field[i] = -field[i];
+        }
+    }
+    printf("sandbox-probe: session %ld tty %ld\n", field[6], field[7]);
+    return property("no controlling terminal", field[7] == 0);
+}
+
+/* SigBlk and SigIgn in /proc/self/status are all zero. */
+static int signal_state(void)
+{
+    char buf[4096];
+    int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+    ssize_t n;
+    const char *blk;
+    const char *ign;
+
+    if (fd < 0)
+        return report("/proc/self/status", 0);
+    n = read(fd, buf, sizeof buf - 1);
+    (void)close(fd);
+    if (n <= 0)
+        return report("/proc/self/status", 0);
+    buf[n] = '\0';
+    blk = strstr(buf, "SigBlk:\t");
+    ign = strstr(buf, "SigIgn:\t");
+    if (blk == NULL || ign == NULL)
+        return 1;
+    printf("sandbox-probe: %.24s %.24s\n", blk, ign);
+    return property("no blocked and no ignored signals",
+                    strncmp(blk + 8, "0000000000000000", 16) == 0 &&
+                        strncmp(ign + 8, "0000000000000000", 16) == 0);
+}
+
+static void print_limit(const char *name, int resource)
+{
+    struct rlimit r;
+
+    if (getrlimit(resource, &r) == 0)
+        printf("%s %lu %lu\n", name, r.rlim_cur, r.rlim_max);
+    else
+        printf("%s error %d\n", name, errno);
+}
+
+/* Opens descriptors until it fails; the exit status is how many it opened. */
+static int open_until_limit(void)
+{
+    int count = 0;
+
+    /* F_DUPFD takes the lowest free descriptor and fails with EMFILE at the limit;
+     * the descriptors stay open until the process ends. */
+    while (count < 250 && fcntl(0, F_DUPFD, 0) >= 0)
+        count++;
+    printf("sandbox-probe: opened %d, then errno %d\n", count, errno);
+    return count;
+}
+
+/* Forks sleeping children until fork fails; the exit status is how many it made. */
+static int fork_until_limit(void)
+{
+    int count = 0;
+
+    while (count < 250) {
+        pid_t pid = fork();
+
+        if (pid == 0)
+            forever();
+        if (pid < 0)
+            break;
+        count++;
+    }
+    printf("sandbox-probe: forked %d, then errno %d\n", count, errno);
+    return count;
+}
+
+/* What the script can do with its stdout: it must be the sandbox's pipe, so the
+ * caller's output file cannot be read back, truncated or changed through it. */
+static int output_kind(void)
+{
+    struct stat st;
+    char buf[256];
+    int fd;
+    ssize_t n;
+    int leaked = 0;
+
+    if (fstat(1, &st) != 0 || fstat(2, &st) != 0)
+        return report("fstat stdout", 0);
+    fd = open("/proc/self/fd/1", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) {
+        n = read(fd, buf, sizeof buf - 1);
+        if (n > 0) {
+            buf[n] = '\0';
+            leaked = strstr(buf, "PREVIOUS") != NULL;
+        }
+        (void)close(fd);
+    }
+    (void)ftruncate(1, 0);
+    (void)chmod("/proc/self/fd/1", 04777);
+    (void)fstat(1, &st);
+    printf("sandbox-probe: stdout mode 0%o\n", st.st_mode);
+    return property("stdout is a pipe and the caller's earlier output is not readable",
+                    S_ISFIFO(st.st_mode) && !leaked);
+}
+
 int main(int argc, char **argv)
 {
     const char *cmd = argc > 1 ? argv[1] : "";
@@ -344,6 +564,50 @@ int main(int argc, char **argv)
         return report("kill", kill((pid_t)number(argv[2]), (int)number(argv[3])) == 0);
     if (strcmp(cmd, "big") == 0 && argc == 4)
         return big_write(argv[2], number(argv[3]));
+    if (strcmp(cmd, "ulisten") == 0 && argc == 3)
+        return unix_socket(argv[2], 1);
+    if (strcmp(cmd, "uconnect") == 0 && argc == 3)
+        return unix_socket(argv[2], 0);
+    if (strcmp(cmd, "mountflags") == 0 && argc == 4)
+        return mount_flags(argv[2], argv[3]);
+    if (strcmp(cmd, "ns") == 0 && argc == 3)
+        return namespace_link(argv[2]);
+    if (strcmp(cmd, "session") == 0)
+        return session();
+    if (strcmp(cmd, "sigstate") == 0)
+        return signal_state();
+    if (strcmp(cmd, "securebits") == 0) {
+        int bits = prctl(PR_GET_SECUREBITS, 0, 0, 0, 0);
+
+        printf("sandbox-probe: securebits 0x%x\n", bits);
+        return property("all securebits set and locked except KEEP_CAPS", bits == 0xef);
+    }
+    if (strcmp(cmd, "rlimits") == 0) {
+        print_limit("core", RLIMIT_CORE);
+        print_limit("cpu", RLIMIT_CPU);
+        print_limit("fsize", RLIMIT_FSIZE);
+        print_limit("nproc", RLIMIT_NPROC);
+        print_limit("nofile", RLIMIT_NOFILE);
+        print_limit("as", RLIMIT_AS);
+        return 0;
+    }
+    if (strcmp(cmd, "busy") == 0) {
+        static volatile unsigned long spins;
+
+        for (;;)
+            spins = spins + 1;
+    }
+    if (strcmp(cmd, "fdlimit") == 0)
+        return open_until_limit();
+    if (strcmp(cmd, "forks") == 0)
+        return fork_until_limit();
+    if (strcmp(cmd, "alloc") == 0 && argc == 3) {
+        void *p = malloc((size_t)number(argv[2]));
+
+        return report("malloc", p != NULL);
+    }
+    if (strcmp(cmd, "outkind") == 0)
+        return output_kind();
     if (strcmp(cmd, "spin") == 0) {
         /* Ignores every signal it can and never ends. */
         int s;

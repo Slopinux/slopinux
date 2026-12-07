@@ -22,7 +22,7 @@ for name, destination in [("spam-sandbox-selftest", "init"), ("slopsh", "bin/slo
                           ("slopbox", "bin/slopbox"), ("sandbox-probe", "bin/sandbox-probe")]:
     shutil.copyfile(build / "bin" / name, work / destination)
     (work / destination).chmod(0o755)
-for command in ["cat", "echo", "env", "kill", "ln", "ls", "mkdir", "rm", "sleep"]:
+for command in ["cat", "chmod", "cp", "echo", "env", "kill", "ln", "ls", "mkdir", "rm", "sleep"]:
     os.symlink("slopbox", work / "bin" / command)
 subprocess.run([sys.executable, root / "scripts/mkcpio.py", work,
                 build / "spam-sandbox-initramfs.cpio", "--device", "dev/console:0600:5:1"],
