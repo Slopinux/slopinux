@@ -6,13 +6,14 @@
 //! Accepted encodings, exactly as RFC 5280 profiles them:
 //! - UTCTime `YYMMDDHHMMSSZ` (4.1.2.5.1) for the years 1950 to 2049: YY 50-99 means
 //!   19YY and 00-49 means 20YY;
-//! - GeneralizedTime `YYYYMMDDHHMMSSZ` (4.1.2.5.2) for the years 2050 to 9999.
+//! - GeneralizedTime `YYYYMMDDHHMMSSZ` (4.1.2.5.2) for any year from 0000 to 9999. RFC
+//!   5280 tells CAs to use UTCTime before 2050; a GeneralizedTime before 2050 is still
+//!   accepted (owners' answer to D-115 O-14, 2026-12-07: one Mozilla root has one).
 //!
-//! Seconds are required, the zone is `Z` only, there are no fractional seconds, and the
-//! date must exist in the Gregorian calendar (months 1-12, the month's days with leap
-//! years, hours 0-23, minutes and seconds 0-59; no leap second). A GeneralizedTime for
-//! a year before 2050 is refused: RFC 5280 requires UTCTime there (an open question in
-//! D-115; the alternative is to accept either encoding for any year).
+//! Seconds are required, the zone is `Z` only, there are no fractional seconds and no
+//! offsets, and the date must exist in the proleptic Gregorian calendar (months 1-12,
+//! the month's days with leap years, hours 0-23, minutes and seconds 0-59; no leap
+//! second).
 
 use crate::der::{tag, DerError, Tlv};
 
@@ -44,11 +45,12 @@ fn days_in_month(year: i64, month: u32) -> u32 {
     }
 }
 
-/// Days from 1970-01-01 to the first day of `year` (year >= 1), counted from the
+/// Days from 1970-01-01 to the first day of `year` (year >= 0), counted from the
 /// Gregorian leap rule: every 4th year, except centuries, except every 400th year.
 fn days_before_year(year: i64) -> i64 {
     let y = year - 1;
-    let leaps = |y: i64| y / 4 - y / 100 + y / 400;
+    // Floor division, so that years before 1 AD (only 0000 here) count correctly.
+    let leaps = |y: i64| y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400);
     365 * (year - 1970) + leaps(y) - leaps(1969)
 }
 
@@ -101,9 +103,6 @@ pub fn parse_time(tlv: &Tlv<'_>) -> Result<UnixTime, DerError> {
                 return Err(DerError::BadTime);
             }
             let year = i64::from(digits(&c[0..4])?);
-            if year < 2050 {
-                return Err(DerError::BadTime);
-            }
             parse_fields(year, &c[4..])
         }
         _ => Err(DerError::UnexpectedTag),
