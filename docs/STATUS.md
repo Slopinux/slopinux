@@ -1136,7 +1136,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 (implementation sub-agent) | 2026-12-07 | SPAM Stage 8 #10 part 2: HTTP repositories in the `spam` commands (D-118), branch `stage8-10b-http-repos` |
 
 ## Components
 
