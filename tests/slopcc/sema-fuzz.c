@@ -33,6 +33,10 @@
  *  - the arena never exceeds the limit and the input took less than INPUT_BUDGET s;
  *  - every 97th input gives the same dump and diagnostics when run again.
  *
+ * Every SAVE_EVERY-th type-directed program is saved under WORKDIR/gcc as
+ * pNNNNNN-acc.c or pNNNNNN-rej.c (with slopcc's diagnostics in pNNNNNN-rej.err), and
+ * tests/slopcc/sema_fuzz_gcc_check.py compares each verdict with GCC's.
+ *
  * The generator is deterministic (fixed seed).
  */
 
@@ -869,6 +873,28 @@ static double seconds(void)
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
 }
 
+#define SAVE_EVERY 4
+
+/* Writes `len` bytes to WORKDIR/gcc/pNUMBER-VERDICT.EXT. 0, or -1. */
+static int save(const char *dir, long number, const char *verdict, const char *ext,
+                const char *data, size_t len)
+{
+    char path[MAX_PATH];
+    FILE *f;
+
+    if (snprintf(path, sizeof path, "%s/gcc/p%06ld-%s.%s", dir, number, verdict, ext) >=
+        (int)sizeof path)
+        return -1;
+    f = fopen(path, "w");
+    if (f == NULL)
+        return -1;
+    if (fwrite(data, 1, len, f) != len) {
+        (void)fclose(f);
+        return -1;
+    }
+    return fclose(f) == 0 ? 0 : -1;
+}
+
 static int read_file(const char *path, struct input *in)
 {
     struct stat st;
@@ -897,7 +923,8 @@ static struct result first, again;
 
 int main(int argc, char **argv)
 {
-    long count = 0, i, accepted = 0, rejected = 0, analysed = 0, repeats = 0;
+    long count = 0, i, accepted = 0, rejected = 0, analysed = 0, repeats = 0, saved = 0;
+    long programs = 0;
     const char *p, *work = NULL;
     int a;
 
@@ -967,6 +994,16 @@ int main(int argc, char **argv)
             accepted++;
         else
             rejected++;
+        if (i % 3 != 2 && programs++ % SAVE_EVERY == 0) {
+            const char *v = first.errors == 0 ? "acc" : "rej";
+
+            if (save(work, i, v, "c", gen, gen_len) < 0 ||
+                (first.errors != 0 && save(work, i, v, "err", first.diag, first.diag_len) < 0)) {
+                fail("cannot save a program for the GCC check", i);
+                return 1;
+            }
+            saved++;
+        }
         if (i % 97 == 0) {
             repeats++;
             if (run_one(name, gen, gen_len, &again) < 0)
@@ -984,8 +1021,9 @@ int main(int argc, char **argv)
     }
     (void)printf("%s: PASS (%d unmodified files analysed; %ld generated inputs: %ld parsed "
                  "and analysed, %ld accepted, %ld rejected with located diagnostics; %ld "
-                 "repeated runs equal; peak arena %lu bytes, limit %lu)\n",
-                 NAME, nfiles, count, analysed, accepted, rejected, repeats,
+                 "saved for the GCC check; %ld repeated runs equal; peak arena %lu bytes, "
+                 "limit %lu)\n",
+                 NAME, nfiles, count, analysed, accepted, rejected, saved, repeats,
                  (unsigned long)peak, (unsigned long)FUZZ_MEMORY);
     return 0;
 }

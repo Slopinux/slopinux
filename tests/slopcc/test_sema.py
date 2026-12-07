@@ -10,13 +10,20 @@ repository root:
       translation units that violate a constraint (or a rule slopcc enforces), each
       `### NAME`, its source, then `>>>` and the exact diagnostics (FILE stands for the
       case's path); each must end with exit status 1 and no output
+  tests/slopcc/sema/valid.cases
+      programs slopcc must accept (`### NAME`, then the source); sema_sources.py checks
+      that GCC accepts them too
 
 and generated cases: the command line of -fsyntax-only and --dump-types, -o, and the
-limits and sizes semantic analysis must handle without a crash, a hang or a deep
-recursion: aggregate nesting (the 1024-level limit, and brace elision through 1023
-levels), array sizes that overflow, a switch with 100,000 cases (and one duplicate),
-100,000 labels, a struct of 16,384 members each accessed, a 200,000-element
-initializer.
+limits and sizes semantic analysis must handle without a crash, a hang, a deep
+recursion or quadratic time: aggregate nesting (the 1024-level limit, and brace elision
+through 1023 levels), array sizes that overflow, every input-controlled sequence with
+200,000 items (cases, case and label runs, else-if arms, labels and gotos, typedef
+chains, redeclarations, statements, tentative definitions, initializer elements, an
+initializer frame oscillating at depth 16), 150,000 designated elements, and at the
+parser's lower limits 16,384 enumerators and members (accessed, initialized, designated
+100,000 times, enumerators sized by struct definitions) and 1024 parameters; _Generic
+at its 1024-association limit.
 
 Case inputs are NAME.c.in, never NAME.c: `make analyze` compiles every *.c in the tree.
 """

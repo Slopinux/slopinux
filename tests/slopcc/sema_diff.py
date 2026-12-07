@@ -18,7 +18,9 @@ A fixed-seed generator writes three kinds of programs:
                computes is checked by GCC; each evaluation slopcc calls undefined
                (overflow, division by zero, shift out of range) must be rejected by
                GCC as well when it is made an error (-Werror with -Woverflow,
-               -Wshift-overflow=2, ...), up to UNDEFINED_LIMIT of them, one compile each.
+               -Wshift-overflow=2, ...), every one, one compile each. A value GCC
+               gives a bit-field type of its own (docs/SLOPCC.md §9) is counted, not
+               compared.
   layouts      STRUCTS random struct and union definitions (members of every type,
                arrays, nested and anonymous members, bit-fields of every width, unnamed
                and zero-width bit-fields, flexible array members, _Alignas, packed and
@@ -60,7 +62,6 @@ CONSTANTS = 3000
 STRUCTS = 600
 FUNCTIONS = 1500
 FN_CHUNK = 4
-UNDEFINED_LIMIT = 40
 TIMEOUT = 600
 GCC_STRICT = ["-std=c17", "-pedantic-errors"]
 GCC_UB = GCC_STRICT + ["-Werror", "-Woverflow", "-Wshift-overflow=2", "-Wshift-negative-value",
@@ -290,9 +291,10 @@ def expression_types(dump):
         top = lines[i + 1]
         rest = top.split(": ", 1)[1]
         value = None
-        m2 = re.search(r" = (-?\d+|<undefined>)$", rest)
+        m2 = re.search(r" = (-?\d+|<undefined>)( \(comma: [^()]*\))?$", rest)
         if m2:
-            value = m2.group(1)
+            # a comma operator's value is no constant expression (6.6p3): type only
+            value = m2.group(1) if m2.group(2) is None else None
             rest = rest[:m2.start()]
         elif rest.endswith(" constant"):
             rest = rest[:-len(" constant")]
@@ -373,9 +375,6 @@ def expression_batch(name, exprs, failures, stats):
     if grc != 0:
         failures.append("%s: %s disagrees with slopcc's types or values:\n%s" % (name, CC, gerr[:3000]))
     for line, e in undefined:
-        if stats["undefined"] >= UNDEFINED_LIMIT:
-            stats["undefined_skipped"] += 1
-            continue
         ub = os.path.join(OUT, name + "-undefined.c")
         with open(ub, "w", encoding="utf-8") as f:
             f.write(PRELUDE + "_Static_assert((%s) || 1, \"undefined\");\n" % e)
@@ -586,7 +585,7 @@ def main():
     rng = random.Random(SEED)
     gen = Gen(rng)
     failures = []
-    stats = dict(types=0, values=0, undefined=0, undefined_skipped=0, rejected=0,
+    stats = dict(types=0, values=0, undefined=0, rejected=0,
                  inexpressible=0, bitfield=0, layout_checks=0, layout_skipped=0)
     batch = 500
     exprs = [gen.expr(1 + rng.randrange(4)) for _ in range(EXPRESSIONS)]
@@ -603,12 +602,13 @@ def main():
         print("slopcc-sema-diff: FAIL (%d problems)" % len(failures))
         return 1
     print("slopcc-sema-diff: PASS (%d generated expressions and %d constant expressions: %d "
-          "types and %d values equal to %s's, %d undefined evaluations also rejected by %s (%d "
-          "more not compiled), %d rejected by both, %d types not expressible, %d bit-field "
-          "values not compared; %d structs and unions: %d layout items equal, %d not compared; "
-          "%d function-form cases: %d accepted and %d rejected by both)" %
+          "types and %d values equal to %s's, all %d undefined evaluations also rejected by %s, "
+          "%d rejected by both, %d types not expressible, %d bit-field values not compared "
+          "(GCC's own bit-field types); %d structs and unions: %d layout items equal, %d "
+          "not compared (no file-scope name reaches them); %d function-form cases: %d "
+          "accepted and %d rejected by both)" %
           (EXPRESSIONS, CONSTANTS, stats["types"], stats["values"], CC, stats["undefined"], CC,
-           stats["undefined_skipped"], stats["rejected"], stats["inexpressible"],
+           stats["rejected"], stats["inexpressible"],
            stats["bitfield"], STRUCTS, stats["layout_checks"], stats["layout_skipped"],
            FUNCTIONS, stats["fn_accepted"], stats["fn_rejected"]))
     return 0

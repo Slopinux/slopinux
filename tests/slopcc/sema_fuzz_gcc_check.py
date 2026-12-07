@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""GCC cross-check of the semantic-analysis fuzz (make slopcc-sema-fuzz; docs/SLOPCC.md §6).
+
+slopcc-sema-fuzz saves every fourth type-directed program it generated in DIR as
+pNNNNNN-acc.c (slopcc accepted it) or pNNNNNN-rej.c (rejected; its diagnostics in
+pNNNNNN-rej.err). The build compiler judges each one with `-std=c17 -pedantic-errors
+-fsyntax-only` (`__int128` through typedefs marked `__extension__`, as ISO C has no
+such type; not `-w`, which also silences what -pedantic-errors makes errors), and the
+verdicts must agree:
+
+  - a program slopcc accepts, GCC must accept, unless GCC refuses only an integer
+    constant expression that converts `(char)1e3` in an operand that is not evaluated
+    (GCC_STRICTER: C17 6.6p4 constrains evaluated values only);
+  - a program slopcc rejects, GCC must reject, unless every slopcc diagnostic is one of
+    the rules where slopcc is stricter than GCC by the owner's decision (STRICT,
+    docs/SLOPCC.md §9 "Stricter than GCC"); those are counted and printed by class.
+
+At least MIN_PROGRAMS must be there.
+
+    sema_fuzz_gcc_check.py DIR
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+CC = os.environ.get("CC", "gcc")
+MIN_PROGRAMS = 2000
+TIMEOUT = 300
+PRELUDE = ("__extension__ typedef __int128 slop_i128; "
+           "__extension__ typedef unsigned __int128 slop_u128;\n")
+DIAG = re.compile(r"^[^:]+:\d+: error: (.*)$")
+
+# Where slopcc rejects and GCC accepts because slopcc follows C17 strictly (owner,
+# docs/SLOPCC.md §1 item 14 and §9): slopcc's message -> class. Each is counted.
+STRICT = [
+    (r"^bit-field .* has type .* \(only _Bool, int, signed int and unsigned int, "
+     r"C17 6\.7\.2\.1p5\)$", "a bit-field of another integer type (6.7.2.1p5)"),
+    (r"^floating constant out of the range of the integer type in a constant expression$",
+     "an evaluated floating conversion out of range in a constant expression (6.6p4; GCC "
+     "folds it with a warning)"),
+    (r"^initializer element is not a constant expression \(C17 6\.7\.9p4\)$",
+     "a static initializer that is no constant expression by 6.6p6-8 (`1 || x`, "
+     "`(_Bool)&x`), which GCC folds (6.6p10)"),
+]
+
+# Where GCC rejects and slopcc accepts because GCC is stricter than C17: GCC does not
+# take an integer constant expression (or null pointer constant) as one when an
+# operand that is not evaluated converts the generator's one out-of-range floating
+# constant, `(char)1e3`; 6.6p4 constrains only evaluated values.
+GCC_STRICTER = (re.compile(r"is not an integer constant expression|makes pointer from "
+                           r"integer without a cast"), "(char)1e3")
+GCC_ERROR = re.compile(r"^<stdin>:\d+:\d+: error: (.*)$")
+
+
+def gcc_ok(text):
+    text = re.sub(r"\bunsigned __int128\b", "slop_u128", text)
+    text = re.sub(r"\b__int128\b", "slop_i128", text)
+    p = subprocess.run([CC, "-std=c17", "-pedantic-errors", "-fsyntax-only", "-x", "c", "-"], input=(PRELUDE + text).encode(), stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=TIMEOUT)
+    return p.returncode == 0, p.stderr.decode("utf-8", "replace")
+
+
+def strict_class(diags):
+    """The strict class of every diagnostic, or None if one is not strict."""
+    classes = set()
+    for line in diags.splitlines():
+        m = DIAG.match(line)
+        if not m:
+            continue
+        for pattern, cls in STRICT:
+            if re.search(pattern, m.group(1)):
+                classes.add(cls)
+                break
+        else:
+            return None
+    return classes or None
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("usage: sema_fuzz_gcc_check.py DIR")
+        return 2
+    d = sys.argv[1]
+    names = sorted(n for n in os.listdir(d) if n.endswith(".c"))
+    failures = 0
+    accepted = rejected = gcc_stricter = 0
+    strict = {}
+    for n in names:
+        path = os.path.join(d, n)
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        ok, gerr = gcc_ok(text)
+        if n.endswith("-acc.c"):
+            accepted += 1
+            if not ok:
+                errors = [m.group(1) for m in map(GCC_ERROR.match, gerr.splitlines()) if m]
+                if errors and GCC_STRICTER[1] in text and \
+                        all(GCC_STRICTER[0].search(e) for e in errors):
+                    gcc_stricter += 1
+                    continue
+                failures += 1
+                print("slopcc-sema-fuzz: FAIL: slopcc accepted %s, %s rejects it:\n%s" %
+                      (path, CC, gerr[:2000]))
+            continue
+        rejected += 1
+        if ok:
+            with open(path[:-2] + ".err", encoding="utf-8", errors="replace") as f:
+                diags = f.read()
+            classes = strict_class(diags)
+            if classes is None:
+                failures += 1
+                print("slopcc-sema-fuzz: FAIL: slopcc rejected %s, %s accepts it:\n%s" %
+                      (path, CC, diags[:2000]))
+            else:
+                for c in classes:
+                    strict[c] = strict.get(c, 0) + 1
+    if len(names) < MIN_PROGRAMS:
+        print("slopcc-sema-fuzz: FAIL: only %d programs for the GCC check, expected at least "
+              "%d" % (len(names), MIN_PROGRAMS))
+        failures += 1
+    for c in sorted(strict):
+        print("slopcc-sema-fuzz: rejected by slopcc only, strict by the owner's decision: "
+              "%d %s" % (strict[c], c))
+    if failures:
+        print("slopcc-sema-fuzz: FAIL (GCC check: %d problems)" % failures)
+        return 1
+    print("slopcc-sema-fuzz: PASS (GCC check: %d saved programs: %d accepted by slopcc, %d "
+          "of them also by %s and %d refused by %s only because of `(char)1e3` in an operand "
+          "not evaluated; %d rejected by slopcc, of them %d also by %s and %d only by "
+          "slopcc's strict rules)" %
+          (len(names), accepted, accepted - gcc_stricter, CC, gcc_stricter, CC, rejected,
+           rejected - sum(strict.values()), CC, sum(strict.values())))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2446,10 +2446,12 @@ slopcc-sema-diff: $(BUILD)/.audit-slopcc
 
 # Generated inputs through preprocessing, parsing, analysis and --dump-types (UBSan).
 slopcc-sema-fuzz: $(BUILD)/.audit-slopcc-sema-fuzz
-	@mkdir -p $(BUILD)/test/slopcc/sema-fuzz
+	@rm -rf $(BUILD)/test/slopcc/sema-fuzz
+	@mkdir -p $(BUILD)/test/slopcc/sema-fuzz/gcc
 	@timeout 900 $(SLOPCC_SEMA_FUZZ) $(SLOPCC_SEMA_FUZZ_CASES) \
 	    -w$(BUILD)/test/slopcc/sema-fuzz -Isloplibc/include -Isloplibc/arch/x86_64 \
 	    -Islopinit -Isloplog $(SLOPCC_FUZZ_SOURCES)
+	@CC="$(CC)" $(PYTHON) tests/slopcc/sema_fuzz_gcc_check.py $(BUILD)/test/slopcc/sema-fuzz/gcc
 
 slopcc-parse-fuzz: $(BUILD)/.audit-slopcc-parse-fuzz
 	@rm -rf $(BUILD)/test/slopcc/parse-fuzz
