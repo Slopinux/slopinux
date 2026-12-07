@@ -3,6 +3,7 @@
 //! adds a version, and only a different archive of the same name@version replaces
 //! that one record.
 use crate::{
+    aliases,
     database::{self, Database, Reason, Record},
     fs::{self, Error, Policy, Result},
     package,
@@ -216,6 +217,21 @@ impl Prepared {
         db.sort();
         db.owners()?;
         db.check_limits()?;
+        // Every alias tree of the new generation (D-090 amendment) is validated
+        // here, before any store object is staged.
+        let metadata = db
+            .packages
+            .iter()
+            .map(|r| {
+                selected
+                    .iter()
+                    .map(|&i| &candidates[i])
+                    .find(|c| c.record.identity() == r.identity())
+                    .map(|c| c.metadata.clone())
+                    .ok_or(Error::Invalid("planned record without metadata"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        aliases::layout(&db, &resolver::graph(&metadata)?)?;
         // Check the final schema/size before any staging. Generation is assigned
         // by publish, so use a valid temporary id only for this pure validation.
         let id = core::mem::replace(&mut db.id, "g-00000000000000000000000000000000".to_string());

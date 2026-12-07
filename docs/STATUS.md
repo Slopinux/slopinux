@@ -199,6 +199,42 @@ there (`.slpkg` container D-086 → D-096, store/generations D-087 → D-097) ar
 renumbered in item #7's text as well. All #7 results above predate the merge; the
 merged head runs three CI jobs (`make check`, `make check (root)`, `make
 run-tests` with 22 suites), and CI on that head is the verification.
+**PR #106 review: alias trees (2026-12-06, D-090 owner-approved amendment):** the
+review found that an exact alias (one symlink to its store root) broke valid
+relative links into dependencies (`launch`'s `bin/launch -> ../lib/engine` ran in
+`current/tree/` but failed with ENOENT through `current/aliases/launch/` and
+`launch@1.0.0/`, while `check` passed). The owner decided that each alias is its
+own small tree of links: the version's files plus its dependency closure, no
+package file copied. Implemented in `aliases.rs` (closure from the dependency
+graph, `layout` validated with the active tree's `database::merge` plus links
+resolving inside each tree, bounds 4,096 entries per tree and 65,536 per
+generation), built in the new generation before the single `current` rename
+(checkpoint `alias-tree-written` per exact alias) and audited by `check`, `verify`
+and every pre-mutation audit. Three points await the owner (D-090): refusing a
+path conflict inside one closure, refusing a link that does not resolve inside
+its alias tree, and the disk use of retained generations. **Local evidence only
+(this Mac, test VM under TCG; full `make check`/`make run-tests` are CI's):**
+fail-before on `4cf2e8e`: the new `spam-alias-test.py` stops with
+`FileNotFoundError: [Errno 2]` on `current/aliases/launch/bin/launch`, and the
+QEMU selftest fails 7 of its 75 checks. After the change: `make -j6 all` and
+Clippy for the `spam` library, `spam`, `spam-unit`, `spam-fuzz`, `spam-fault` and
+`spam-core-selftest` PASS; `spam-unit` PASS 3,113 checks (68.9 s under TCG, base
+52.7 s; the runner's 60 s timeout is a native-host budget); `spam-fuzz` PASS,
+12,000 inputs in each of thirteen families (new: alias trees against a
+brute-force oracle; 117 s run directly, base 119.6 s, both near the runner's
+120 s); `spam-core` PASS 4,056 commands as uid 1000 and 4,055 as root, with an
+error and a self-SIGKILL at every checkpoint of the matrices (install 17, remove
+10, reason 11, dependency install 28, autoremove 11, second version 17, `use`
+12, `pin` 12, remove one of two 11; alias suite: install with a dependency 22,
+second version 18, `use` 13, remove one of two 12); `run-test-spam-core` PASS,
+75 checks as uid/gid 1000, no panic. Isolated mutants outside the repository:
+leaving the closure out (the original bug) failed `spam-unit` (panic in the
+reviewer-shape case), `spam-fuzz` and `spam-core`; skipping alias-tree link
+validation failed 6 of 3,113 unit checks, `spam-fuzz` and `spam-core`.
+Install cost measured against the `4cf2e8e` binary (D-090 amendment, TCG):
+realistic 40-package set with 3,756 alias entries, last install 64.1 s vs 58.1 s;
+heavy set with 16,126 entries, last install 115.8 s vs 75.7 s. Not run locally: `make check`, `make run-tests`, `make
+repro-check`, `make analyze`.
 **PR #106 CI (read 2026-12-06 with `gh pr checks 106`):** the original head `95ddef3` passed
 both jobs (run 47669804966). The current head `41fe185` (run 47671844813) was still
 running when read: `make check` and `make run-tests` both pending; not waited for.
@@ -1388,7 +1424,8 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 
 1. Stage 8 — SPAM (D-064): item #8 is implemented (D-093) on `stage8-8-profiles`,
    based on PR #106 (merged up to `4cf2e8e`, which contains `main`); record its CI
-   result. The PR #110 review fixes and the relayed answers to D-093 I–N and
+   result. It now contains PR #106's alias tree amendment (D-090, 2026-12-06;
+   three points for the owner to confirm). The PR #110 review fixes and the relayed answers to D-093 I–N and
    (a)–(h) are implemented on the same branch; the owner should confirm the
    relayed answers (D-093 records their provenance). Next on this chain: #9 part 2,
    repository integration, once the metadata library PR (D-091) lands. Start with

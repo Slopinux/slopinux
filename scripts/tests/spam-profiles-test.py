@@ -667,7 +667,9 @@ def test(c):
     concurrent_profile_remove(c)
 
     # --- Fault matrices: error and self-SIGKILL at every checkpoint.
-    def matrix(label, args, observe, allowed, retry, steps, state_root, environment):
+    def matrix(label, args, observe, allowed, retry, steps, state_root, environment, trees=0):
+        """`steps` checkpoints in all, `trees` of them `alias-tree-written` (one per
+        exact alias of the new generation, D-090 amendment)."""
         base = scratch / ("profiles-base-" + "".join(ch if ch.isalnum() else "-" for ch in label))
         dirs = [state_root] + ([bindir] if state_root == hstate else [])
         saved = []
@@ -683,6 +685,7 @@ def test(c):
         calibration = invoke([*args, "--json"], executable=fault, environment=environment, add_root=False)
         found = [l for l in calibration.stderr.decode().splitlines() if l.startswith("fault-step:")]
         assert len(found) == steps, (label, found)
+        assert sum(l.endswith(" alias-tree-written") for l in found) == trees, (label, found)
         new_state = observe()
         restore()
         old_state = observe()
@@ -701,9 +704,9 @@ def test(c):
                 assert observe() == new_state, (label, number, killed)
         restore()
         shutil.rmtree(base)
-        matrix_report.append(f"{label}: {steps} checkpoints, error and SIGKILL at each")
+        matrix_report.append(f"{label}: {steps} checkpoints ({trees} alias trees), error and SIGKILL at each")
 
-    # 1. Install into a named profile (explicit root): the 15 install checkpoints.
+    # 1. Install into a named profile (explicit root): 17 checkpoints (two alias trees).
     froot = scratch / "profiles-fault"
     fenv = dict(env)
 
@@ -724,7 +727,7 @@ def test(c):
             fat("install", beta, "--key", key, "--profile", "work")
     matrix("install into a named profile",
            ["install", beta, "--key", key, "--profile", "work", "--root", froot],
-           named_state, [{"alpha"}, {"alpha", "beta"}], named_retry, 15, froot, fenv)
+           named_state, [{"alpha"}, {"alpha", "beta"}], named_retry, 17, froot, fenv, trees=2)
 
     # 4./5. profile create and profile remove (a profile with packages, --yes).
     def profiles_state():
@@ -847,7 +850,7 @@ def test(c):
         matrix("install that adds a ~/.local/bin link", ["install", zeta, "--key", key, *user],
                link_state, [(False, tuple(sorted(links()))),
                             (True, tuple(sorted(set(links()) | {"zeta"})))],
-               add_retry, 19, hstate, henv)
+               add_retry, 24, hstate, henv, trees=5)
         # An interruption after the commit and before the link step leaves the link
         # missing; check detected and repaired it.
         assert "add zeta" in repairs, repairs
@@ -859,7 +862,7 @@ def test(c):
                 mval("remove", "zeta")
         matrix("remove that deletes a ~/.local/bin link", ["remove", "zeta", *user], link_state,
                [(True, tuple(sorted(links()))), (False, tuple(sorted(set(links()) - {"zeta"})))],
-               remove_retry, 14, hstate, henv)
+               remove_retry, 18, hstate, henv, trees=4)
         assert "remove zeta" in repairs, repairs
 
 

@@ -59,6 +59,106 @@ pub struct Selection {
     pub default: String,
     pub pinned: bool,
 }
+/// A merged tree: every path with the record that provides it (Stage 8 #5–#7).
+pub type Tree<'a> = BTreeMap<&'a str, (&'a Record, &'a File)>;
+/// Why a set of records cannot form one merged tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Clash {
+    /// Two records provide `path`, and not both as directories with equal modes.
+    Path {
+        path: String,
+        first: String,
+        second: String,
+    },
+    /// `path` of `owner` lies below a non-directory of `parent`.
+    Parent {
+        path: String,
+        owner: String,
+        parent: String,
+    },
+    /// The merged link graph escapes the tree, loops or uses a file as a directory.
+    Links(package::Error),
+    /// (`links_inside` only) the link `path` of `owner` does not resolve to an
+    /// entry of the merged tree.
+    Dangling { path: String, owner: String },
+}
+/// Merge records into one tree and validate it: directories may be shared only
+/// with identical permissions, every other path has exactly one owner, a file is
+/// never another record's ancestor, and the merged link graph is safe. With
+/// `links_inside` every link must also resolve to an entry of the tree. The
+/// active tree (default versions) and every alias tree use this one check.
+pub fn merge<'a>(
+    records: impl IntoIterator<Item = &'a Record>,
+    links_inside: bool,
+) -> core::result::Result<Tree<'a>, Clash> {
+    let paths = merge_paths(records)?;
+    check_links(&paths, links_inside)?;
+    Ok(paths)
+}
+/// The path part of `merge`: owners, shared directories and parents.
+pub fn merge_paths<'a>(
+    records: impl IntoIterator<Item = &'a Record>,
+) -> core::result::Result<Tree<'a>, Clash> {
+    let mut paths: Tree<'a> = BTreeMap::new();
+    for p in records {
+        for f in &p.files {
+            if let Some((owner, old)) = paths.get(f.path.as_str()) {
+                if old.kind != "directory" || f.kind != "directory" || old.mode != f.mode {
+                    return Err(Clash::Path {
+                        path: f.path.clone(),
+                        first: owner.identity(),
+                        second: p.identity(),
+                    });
+                }
+            } else {
+                paths.insert(f.path.as_str(), (p, f));
+            }
+        }
+    }
+    for (path, (owner, _)) in &paths {
+        if let Some((parent, _)) = path.rsplit_once('/') {
+            match paths.get(parent) {
+                Some((_, f)) if f.kind == "directory" => {}
+                above => {
+                    return Err(Clash::Parent {
+                        path: (*path).to_string(),
+                        owner: owner.identity(),
+                        parent: above.map_or_else(|| owner.identity(), |(r, _)| r.identity()),
+                    })
+                }
+            }
+        }
+    }
+    Ok(paths)
+}
+/// The link part of `merge`: the merged link graph is safe and, with
+/// `links_inside`, every link resolves to an entry of the tree.
+pub fn check_links(paths: &Tree, links_inside: bool) -> core::result::Result<(), Clash> {
+    let views: Vec<package::View> = paths
+        .iter()
+        .map(|(path, (_, f))| package::View {
+            path,
+            mode: f.mode,
+            shape: match f.kind.as_str() {
+                "directory" => package::Shape::Directory,
+                "symlink" => package::Shape::Symlink(&f.target),
+                _ => package::Shape::File(0),
+            },
+        })
+        .collect();
+    if links_inside {
+        if let Some(path) = package::dangling(&views).map_err(Clash::Links)? {
+            let owner = paths.get(path).map(|(r, _)| r.identity()).unwrap_or_default();
+            return Err(Clash::Dangling {
+                path: path.to_string(),
+                owner,
+            });
+        }
+    } else {
+        package::validate_views(&views).map_err(Clash::Links)?;
+    }
+    Ok(())
+}
 /// Records are unique and sorted by (name, Version); selections by name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Database {
@@ -486,39 +586,12 @@ impl Database {
     /// The active tree merges only default versions. Directories may be shared
     /// only with identical permissions; every other path has exactly one owner.
     /// A file cannot be another package's ancestor.
-    pub fn owners(&self) -> Result<BTreeMap<&str, (&Record, &File)>> {
-        let mut paths: BTreeMap<&str, (&Record, &File)> = BTreeMap::new();
-        for p in self.packages.iter().filter(|p| self.is_default(p)) {
-            for f in &p.files {
-                if let Some((_, old)) = paths.get(f.path.as_str()) {
-                    if old.kind != "directory" || f.kind != "directory" || old.mode != f.mode {
-                        return Err(Error::Conflict(f.path.clone()));
-                    }
-                } else {
-                    paths.insert(f.path.as_str(), (p, f));
-                }
+    pub fn owners(&self) -> Result<Tree<'_>> {
+        merge(self.packages.iter().filter(|p| self.is_default(p)), false).map_err(|c| match c {
+            Clash::Path { path, .. } | Clash::Parent { path, .. } | Clash::Dangling { path, .. } => {
+                Error::Conflict(path)
             }
-        }
-        for path in paths.keys() {
-            if let Some((parent, _)) = path.rsplit_once('/') {
-                if !matches!(paths.get(parent),Some((_,f)) if f.kind=="directory") {
-                    return Err(Error::Conflict((*path).to_string()));
-                }
-            }
-        }
-        let structural: Vec<Entry> = paths
-            .iter()
-            .map(|(path, (_, f))| Entry {
-                path: (*path).to_string(),
-                mode: f.mode,
-                content: match f.kind.as_str() {
-                    "directory" => Content::Directory,
-                    "symlink" => Content::Symlink(f.target.clone()),
-                    _ => Content::File(Vec::new()),
-                },
-            })
-            .collect();
-        package::validate_entries(&structural)?;
-        Ok(paths)
+            Clash::Links(e) => Error::Package(e),
+        })
     }
 }
