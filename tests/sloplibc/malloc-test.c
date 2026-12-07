@@ -17,6 +17,8 @@
  *       against a model of every live block: alignment, inside the arena, no overlap,
  *       contents preserved, calloc zeroed, ENOMEM only when no free block fits and the
  *       heap cannot grow, and the allocator's own consistency check every 512 calls.
+ *   malloc-test probe MODE   (default builds)
+ *       Misuse and heap-overflow probes; see probe() below.
  *
  * Output goes through write(2) only, so the test itself allocates nothing but the
  * blocks it measures. Exit status 0 means every check passed.
@@ -737,6 +739,90 @@ static int diff(unsigned long seed, unsigned long n, unsigned long maxsize,
     return failures == 0 ? 0 : 1;
 }
 
+/* ---- corruption probes (default build) ----------------------------------------------- */
+
+#ifndef SLOP_MALLOC_DEBUG
+/*
+ * The default build's 32-byte header (D-121): magic, size, size of the block before,
+ * free flag; a free block's list links (next, previous) start its payload. Each probe
+ * overwrites one of them as a heap overflow from the block before would, then calls the
+ * allocator, which must stop with its diagnostic (status 134), or, for the misuse
+ * probes, must do nothing and leave the heap consistent.
+ */
+#define H_SIZE 8
+#define H_PREV 16
+
+static unsigned long probe_target;
+
+static void put_word(unsigned char *at, unsigned long value)
+{
+    memcpy(at, &value, sizeof value);
+}
+
+static int probe(const char *mode)
+{
+    unsigned char *p = malloc(64);
+    unsigned char *q = malloc(64);
+    unsigned char *r = malloc(64);
+    unsigned char *t = malloc(64);
+    unsigned char *v = malloc(64); /* keeps t from merging with the free rest */
+    unsigned char *u;
+    int stack_byte = 0;
+
+    if (p == NULL || q == NULL || r == NULL || t == NULL || v == NULL || q != p + 96 ||
+        r != q + 96 || t != r + 96)
+        return 3;
+    if (strcmp(mode, "invalid-free") == 0) {
+        free(&stack_byte);          /* outside the arena */
+        free(&probe_target);        /* outside the arena */
+        free(q + 16);               /* inside a block */
+        free(p + 64 + 32 + 64 + 8); /* in the middle of r's header */
+        errno = 0;
+        if (realloc(q + 16, 10) != NULL || errno != EINVAL)
+            return 4;
+    } else if (strcmp(mode, "double-free") == 0) {
+        free(q);
+        free(q);
+        free(r);                    /* merges into q: r's header is wiped */
+        free(r);
+        free(q);
+    } else if (strcmp(mode, "realloc-freed") == 0) {
+        free(q);
+        errno = 0;
+        if (realloc(q, 32) != NULL || errno != EINVAL)
+            return 4;
+    } else if (strcmp(mode, "size-outside") == 0) {
+        put_word(p + 64 + H_SIZE, 1UL << 40); /* q's size past the arena */
+        free(q);
+    } else if (strcmp(mode, "size-inside") == 0) {
+        put_word(p + 64 + H_SIZE, 128);       /* q's size ends inside r's payload */
+        free(q);
+    } else if (strcmp(mode, "prev-size") == 0) {
+        put_word(q + 64 + H_PREV, 32);        /* r's previous size into q's payload */
+        free(r);
+    } else if (strcmp(mode, "link-outside") == 0) {
+        free(q);                              /* q free: links in its payload */
+        put_word(q, (unsigned long)&probe_target); /* q's next link */
+        u = malloc(64);                       /* takes q off its list */
+        free(u);
+    } else if (strcmp(mode, "link-inside") == 0) {
+        free(q);
+        free(t);                              /* both on the 64-byte list, t first */
+        put_word(t, (unsigned long)(r - 32)); /* next link to r, an allocated block */
+        u = malloc(64);
+        free(u);
+    } else {
+        return 2;
+    }
+    if (slop_malloc_test_check() != 0)
+        return 5;
+    out("malloc-test: probe ");
+    out(mode);
+    out(" returned\n");
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     unsigned long a;
@@ -753,6 +839,11 @@ int main(int argc, char **argv)
         parse_num(argv[3], &b) == 0 && parse_num(argv[4], &c) == 0 && c >= 1 &&
         parse_num(argv[5], &d) == 0 && parse_num(argv[6], &e) == 0 && e >= 1)
         return diff(a, b, c, d, e);
-    out("usage: malloc-test scale WORKLOAD N [BUDGET] | diff SEED OPS MAXSIZE LIMIT SLOTS\n");
+#ifndef SLOP_MALLOC_DEBUG
+    if (argc == 3 && strcmp(argv[1], "probe") == 0)
+        return probe(argv[2]);
+#endif
+    out("usage: malloc-test scale WORKLOAD N [BUDGET] | diff SEED OPS MAXSIZE LIMIT SLOTS"
+        " | probe MODE\n");
     return 2;
 }

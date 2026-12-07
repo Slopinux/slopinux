@@ -174,6 +174,40 @@ check_rust() {
     done
 }
 
+# Default build: misuse the D-013 contract keeps silent (invalid free, double free; a
+# realloc of either fails with EINVAL), and heap overflows into a header or a free
+# block's links end in the allocator's diagnostic with status 134 (D-121), in the plain
+# and the UBSan build (where a trap, 132, would mean undefined behaviour in the check).
+check_probes() {
+    for b in "$BIN" "$BIN_UBSAN"; do
+        for mode in invalid-free double-free realloc-freed; do
+            out=$TMP/probe-$(basename "$b")-$mode
+            "$b" probe "$mode" >"$out.out" 2>"$out.err"
+            status=$?
+            echo "$(basename "$b") probe $mode: exit $status" >>"$log"
+            if [ "$status" -ne 0 ] || [ -s "$out.err" ] ||
+                ! grep -qx "malloc-test: probe $mode returned" "$out.out"; then
+                fail "$(basename "$b") probe $mode: exit $status, expected a silent return"
+                sed 's/^/    /' "$out.out" "$out.err" >>"$log"
+            fi
+        done
+        for mode in size-outside size-inside prev-size link-outside link-inside; do
+            out=$TMP/probe-$(basename "$b")-$mode
+            ( (ulimit -c 0; "$b" probe "$mode") >"$out.out" 2>"$out.err"
+              inner=$?
+              exit "$inner" ) 2>>"$log"
+            status=$?
+            echo "$(basename "$b") probe $mode: exit $status: $(cat "$out.err")" >>"$log"
+            if [ "$status" -ne 134 ]; then
+                fail "$(basename "$b") probe $mode exited $status, expected 134"
+            fi
+            if ! grep -q '^sloplibc: heap corruption detected: ' "$out.err"; then
+                fail "$(basename "$b") probe $mode did not print the heap diagnostic"
+            fi
+        done
+    done
+}
+
 # run_diff BIN TAG SEED STEPS MAXSIZE LIMIT SLOTS
 run_diff() {
     bin=$1
@@ -225,6 +259,7 @@ if [ "$failures" -eq 0 ]; then
     check_symbols
     check_scaling
     check_rust
+    check_probes
     check_other_builds
     check_diff
 fi
@@ -239,7 +274,7 @@ fi
     echo "test: allocator scaling (headers examined per call) and differential traces"
     echo "when: $stamp"
     echo "binaries: $BIN, $BIN_DEBUG, $BIN_UBSAN, $BIN_UBSAN_DEBUG, $BIN_RUST"
-    echo "checks: no test instrumentation in the four libraries; workloads $WORKLOADS at $SMALL and $LARGE in the default build within $BUDGET visits per call and with visits growing at most 1.5 times as fast as calls; steady-state heap within $STEADY_HEAP_MAX bytes; Rust metadata entries ($RUST_SIZES) within $RUST_BUDGET visits per entry, growing at most 1.5 times as fast as the entries; every workload in the UBSan and both debug builds; differential traces against a model of every live block (alignment, arena bounds, no overlap, contents, calloc zeroing, ENOMEM only when nothing fits and the heap cannot grow, heap consistency) in all four builds with and without a brk limit"
+    echo "checks: no test instrumentation in the four libraries; workloads $WORKLOADS at $SMALL and $LARGE in the default build within $BUDGET visits per call and with visits growing at most 1.5 times as fast as calls; steady-state heap within $STEADY_HEAP_MAX bytes; Rust metadata entries ($RUST_SIZES) within $RUST_BUDGET visits per entry, growing at most 1.5 times as fast as the entries; default build: invalid free and double free silent, realloc of either EINVAL, five header and free-list overwrites end in the diagnostic with status 134 (plain and UBSan); every workload in the UBSan and both debug builds; differential traces against a model of every live block (alignment, arena bounds, no overlap, contents, calloc zeroing, ENOMEM only when nothing fits and the heap cannot grow, heap consistency) in all four builds with and without a brk limit"
     echo "result: $result"
     echo "log: $log"
 } >"$report"
