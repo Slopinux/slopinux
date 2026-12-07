@@ -320,8 +320,9 @@ never end up in a runtime image, and the ELF audit enforces that.
   reads back as the same tokens (all accepted token soup, every 4th accepted mutated
   source), that every 97th input gives the same result again, and for every 40th
   input that the real `slopcc` binary gives the same output, status and
-  diagnostics. A crash is a UBSan trap; a hang fails by `timeout 600`. slopcc cannot
-  run under Rosetta: on the arm64 Mac of D-070 these run in the test VM. C files that
+  diagnostics. A crash is a UBSan trap; a hang fails by `timeout 600`. On the arm64 Mac
+  of D-070 the slopcc suites run in the x86-64 dev container (Docker's emulation runs
+  slopcc) or in the test VM, with the same results. C files that
   are test data (cases, parser and code-generator inputs) are named `NAME.c.in`, never
   `NAME.c`: `make analyze` compiles every `*.c` as a program source, and `slopcc-test`
   fails on a `*.c` under `tests/slopcc/cases/`.
@@ -387,16 +388,29 @@ never end up in a runtime image, and the ELF audit enforces that.
   `offsetof` of a type name file scope can name (at least 5,400 checks), the same for
   the case files, and every program of
   `sema/wrong.cases` must be rejected by `gcc -std=c17 -pedantic-errors` and by slopcc on
-  the given line. `slopcc-sema-diff` generates (fixed seed) 3,000 expressions, 3,000
-  integer constant expressions, 600 structs and unions and 1,500 combinations of
-  function declarator forms (prototypes, `()`, old-style definitions, calls and function
-  pointers) and requires GCC to agree on which lines are rejected, on every type
-  (`__builtin_types_compatible_p`), every constant value, every undefined evaluation
-  (rejected by GCC with overflow and shift warnings as errors) and every layout item. `slopcc-sema-fuzz` runs
-  `slopcc-sema-fuzz` (UBSan traps; preprocessor, parser, analysis and dump in-process):
-  the sources unchanged without error, then 12,000 generated inputs (type-directed
-  random programs, half with deliberately ill-typed choices, and mutated sources) under a
-  64 MiB arena, with the checks of `slopcc-parse-fuzz`; a hang fails by `timeout 900`.
+  the given line, every program of `sema/valid.cases` (mostly regression cases of wrong
+  rejections) accepted by both. `slopcc-sema-diff` generates (fixed seed) 3,000
+  expressions, 3,000 integer constant expressions, 600 structs and unions and 1,500
+  combinations of function declarator forms (prototypes, `()`, old-style definitions,
+  calls and function pointers) and requires GCC to agree on which lines are rejected, on
+  every type (`__builtin_types_compatible_p`), every constant value and every
+  undefined evaluation (each compiled on its own and rejected by GCC with overflow and
+  shift warnings as errors), and on every layout item that file scope can name; what it
+  does not compare is counted in its output: values GCC gives a bit-field type of its
+  own (docs/SLOPCC.md §9) and layout items of anonymous tags no file-scope name reaches.
+  `slopcc-sema-fuzz` runs `slopcc-sema-fuzz` (UBSan traps; preprocessor, parser,
+  analysis and dump in-process): the sources unchanged without error, then 12,000
+  generated inputs (two thirds type-directed random programs, every other one with a
+  deliberately ill-typed choice in about one place in twelve; one third mutated sources)
+  under a 64 MiB arena, with the checks of `slopcc-parse-fuzz`; a hang fails by
+  `timeout 900`. Every fourth type-directed program is saved with slopcc's verdict, and
+  `tests/slopcc/sema_fuzz_gcc_check.py` requires `gcc -std=c17 -pedantic-errors` to give
+  the same verdict (at least 2,000 programs), except where slopcc is strict by the
+  owner's decision (a bit-field of another integer type, an evaluated out-of-range
+  floating conversion in a constant expression, a static initializer that 6.6 does not
+  make constant but GCC folds) or GCC is stricter than C17 (an integer constant
+  expression with an out-of-range conversion in an operand that is not evaluated); those
+  are counted by class in its output.
 - `make clippy` (part of `make analyze`) — Clippy on every Rust crate with warnings as
   errors and `clippy::undocumented_unsafe_blocks`; `analyze.sh` fails if a crate root
   (`#![no_std]`) exists that no Clippy target covers.

@@ -4783,6 +4783,14 @@ and is not renumbered. The parser's decision is D-111.*
     qualified (a member of array type of a const struct has const elements); an array
     type keeps them only where a typedef name shows them (`const A`, the written form
     for diagnostics), and compatibility of two array types compares the elements only.
+  - Redeclarations (review of PR #122): every declaration of an entity must be
+    compatible with the composite type of all earlier ones, hidden ones included
+    (6.2.7p2, kept as the entity's `etype`, the type 14d emits); a declaration's own
+    type takes in only what a visible earlier declaration says (6.2.7p4). A tentative
+    definition is completed with the composite type as of the latest file-scope
+    declaration (6.9.2p2; with what hidden earlier declarations said, as GCC does). The
+    6.7.4p3 checks of a possible inline definition are recorded and reported at the end
+    of the translation unit, only if no later declaration made it external (6.7.4p7).
   - Errors are located (`FILE:LINE`), analysis continues with an error type that
     suppresses follow-on reports, up to the 20-error limit. Where GCC accepts more than
     C17 and the sources do not need it, slopcc reports an error (docs/SLOPCC.md §9).
@@ -4790,11 +4798,30 @@ and is not renumbered. The parser's decision is D-111.*
     depth 1024, 16,384 members or enumerators, 1024 parameters); `else if` chains and
     runs of labels are walked in loops; aggregate nesting is limited to 1024 levels when
     a tag is laid out; case values and member names are sorted, labels use an identifier
-    slot, lists are appended at a kept tail, so no check is quadratic; `--dump-types`
+    slot, lists are appended at a kept tail, growable arrays double, designators use the
+    member index, enumerators resume where evaluation stopped and a `_Generic` selection
+    has at most 1024 associations (their types are compared pairwise), so no check is
+    quadratic; `--dump-types`
     streams its text in 1 MiB pieces. Every input-controlled sequence is tested with
     200,000 items (or the parser's limit where it is lower).
   - Output: `slopcc -fsyntax-only` (analysis, no output) and `slopcc --dump-types` (the
     analysed tree as text, `slopcc/tdump.c`), the oracle of the case tests.
+- **Open questions for the owner** (from the review of PR #122, 2026-12-07; today's
+  behaviour is kept until answered; docs/SLOPCC.md §8):
+  1. **Old-style definitions and compatibility.** `int f(a) short a; { return a; }` then
+     `int (*p)(double) = f;`: (a) accepted, as GCC and slopcc do now (the parameters of an
+     old-style definition are not part of the function's type); (b) rejected, as the
+     rule of 6.7.6.3p15 for "a function definition that contains an identifier list"
+     reads (`double` is not compatible with the promoted `short`, `int`).
+  2. **A prototype with `...` against an old-style definition.** `int f(int, ...);` before
+     `int f(a) int a; { return a; }` is accepted, the same prototype after the definition
+     is refused: (a) GCC's order-dependent answer, as now; (b) accept in both orders, as
+     the text of 6.7.6.3p15 gives (its rule for a definition does not mention `...`);
+     (c) reject in both orders.
+  3. **What GCC `-pedantic-errors` refuses although C17 makes it no constraint:** a cast
+     between a function pointer and `void *` (`(void *)f`, `(void (*)(void))p`), `const F
+     f;` for a function type `F` (`typedef int F(void);`), `void main(void)`, a
+     `_Noreturn` function that can return: (a) accept, as now; (b) reject like GCC.
 - **Why:** annotating the existing tree is the smallest design and keeps every node's
   location; conversion nodes keep the operand types 14k needs; defined 128-bit arithmetic
   is exact for every integer type including `__int128` and cannot itself misbehave;
