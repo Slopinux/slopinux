@@ -1,13 +1,17 @@
 //! A scripted TLS 1.3 server for the sloptls client tests (Stage 8 #13 part 4, D-117).
 //!
-//! It builds a correct server side of a handshake (RFC 8446) with the library's own key
-//! schedule and record protection, step by step, so that a test can change any message
-//! or record before the client sees it: the server's Finished and CertificateVerify are
-//! computed over the messages as built, so a test that alters a message the transcript
-//! covers makes the client fail unless the client rejects the message itself first.
-//! Its certificate is the Ed25519 chain of `tls-certs.rs`; it signs CertificateVerify
-//! with slopcrypto's Ed25519. Independence from the client comes from the RFC 8448
-//! vectors and the OpenSSL loopback test, not from this model.
+//! It builds a correct server side of a handshake (RFC 8446) step by step, so that a
+//! test can change any message or record before the client sees it: the server's
+//! Finished and CertificateVerify are computed over the messages as built, so a test
+//! that alters a message the transcript covers makes the client fail unless the client
+//! rejects the message itself first. Its certificate is the Ed25519 chain of
+//! `tls-certs.rs`; it signs CertificateVerify with slopcrypto's Ed25519.
+//!
+//! Every protocol constant, the key schedule and the record protection are the
+//! server's own (`tls-proto.rs`, written from the RFC), not the library's: a wrong
+//! constant in the client is not mirrored here. The client is created with the test
+//! hooks (fixed random bytes, `sloptls::hooks`), so every handshake is reproducible.
+//! More independence comes from the RFC 8448 vectors and the OpenSSL loopback test.
 
 #![allow(dead_code)]
 
@@ -17,16 +21,18 @@ use alloc::vec::Vec;
 use sloplibc::ffi;
 use sloptls::codec::{Reader, Writer};
 use sloptls::crypto::{self, Secret, Sha256};
-use sloptls::keyschedule;
-use sloptls::message::{self, kind};
-use sloptls::record::{content, Protection};
+use sloptls::hooks::{Random, RandomFailure};
 use sloptls::suite::{CipherSuite, NamedGroup};
-use sloptls::{Client, Config, RandomFailure, ServerName, TrustAnchors, UnixTime};
+use sloptls::{Client, Config, ServerName, TrustAnchors, UnixTime};
 
 use crate::support::unhex;
 
 #[path = "tls-certs.rs"]
 pub mod certs;
+#[path = "tls-proto.rs"]
+pub mod proto;
+
+use proto::{content, kind, Keys};
 
 /// Deterministic "random" bytes: SHA-256 of a counter and a seed. Never used outside
 /// tests.
@@ -41,7 +47,7 @@ impl FixedRandom {
     }
 }
 
-impl sloptls::Random for FixedRandom {
+impl Random for FixedRandom {
     fn fill(&mut self, out: &mut [u8]) -> Result<(), RandomFailure> {
         for chunk in out.chunks_mut(32) {
             let mut input = [0u8; 5];
@@ -73,7 +79,7 @@ pub fn config(host: &str, anchor: &str, now: i64) -> Config {
 
 /// A client for test.example with the test CA, and its first ClientHello message.
 pub fn client(seed: u8) -> (Client, Vec<u8>) {
-    let mut client = Client::new(config("test.example", certs::CA, NOW), &mut FixedRandom::new(seed)).unwrap_or_else(|_| panic!("client"));
+    let mut client = Client::with_random(config("test.example", certs::CA, NOW), &mut FixedRandom::new(seed)).unwrap_or_else(|_| panic!("client"));
     let hello = handshake_from_records(client.output());
     let n = client.output().len();
     client.consume_output(n);
@@ -217,9 +223,9 @@ pub struct Server {
     pub s_ap: Option<Secret<32>>,
     handshake: Option<Secret<32>>,
     /// Server to client.
-    pub write: Option<Protection>,
+    pub write: Option<Keys>,
     /// Client to server.
-    pub read: Option<Protection>,
+    pub read: Option<Keys>,
 }
 
 impl Server {
@@ -243,7 +249,7 @@ impl Server {
     pub fn hello_message(random: &[u8], session_id: &[u8], suite: u16, extensions: &[u8]) -> Vec<u8> {
         let mut body = Vec::new();
         let mut w = Writer::new(&mut body);
-        w.u16(0x0303);
+        w.u16(proto::LEGACY_VERSION);
         w.bytes(random);
         let s = w.begin(1);
         w.bytes(session_id);
@@ -253,7 +259,7 @@ impl Server {
         let s = w.begin(2);
         w.bytes(extensions);
         w.end(s).ok();
-        message::handshake(kind::SERVER_HELLO, &body)
+        proto::handshake(kind::SERVER_HELLO, &body)
     }
 
     /// Reads a ClientHello. Returns a HelloRetryRequest if the client sent no share
@@ -261,7 +267,7 @@ impl Server {
     pub fn client_hello(&mut self, msg: &[u8]) -> Option<Vec<u8>> {
         self.hello = Hello::parse(msg)?;
         self.transcript.update(msg);
-        let group = self.opts.group.to_u16();
+        let group = proto::group_code(self.opts.group);
         if self.hello_retry || self.hello.shares().iter().any(|s| s.0 == group) {
             return None;
         }
@@ -274,7 +280,7 @@ impl Server {
             v.extend_from_slice(c);
             ext(&mut w, 44, &v);
         }
-        let hrr = Self::hello_message(&message::HRR_RANDOM, &self.hello.session_id, self.opts.suite.to_u16(), &exts);
+        let hrr = Self::hello_message(&proto::HRR_RANDOM, &self.hello.session_id, proto::suite_code(self.opts.suite), &exts);
         let h = self.transcript.current();
         self.transcript = Sha256::new();
         self.transcript.update(&[kind::MESSAGE_HASH, 0, 0, 32]);
@@ -298,7 +304,7 @@ impl Server {
         let mut w = Writer::new(&mut exts);
         ext(&mut w, 43, &[3, 4]);
         let share = self.public_share();
-        let mut ks = self.opts.group.to_u16().to_be_bytes().to_vec();
+        let mut ks = proto::group_code(self.opts.group).to_be_bytes().to_vec();
         ks.extend_from_slice(&(share.len() as u16).to_be_bytes());
         ks.extend_from_slice(&share);
         ext(&mut w, 51, &ks);
@@ -306,14 +312,14 @@ impl Server {
     }
 
     pub fn server_hello(&self) -> Vec<u8> {
-        Self::hello_message(&[0x5a; 32], &self.hello.session_id, self.opts.suite.to_u16(), &self.server_hello_extensions())
+        Self::hello_message(&[0x5a; 32], &self.hello.session_id, proto::suite_code(self.opts.suite), &self.server_hello_extensions())
     }
 
     /// Takes `sh` into the transcript and derives the handshake keys from the
     /// client's share for the server's group.
     pub fn accept_server_hello(&mut self, sh: &[u8]) {
         self.transcript.update(sh);
-        let group = self.opts.group.to_u16();
+        let group = proto::group_code(self.opts.group);
         let share = self.hello.shares().into_iter().find(|s| s.0 == group).map(|s| s.1).unwrap_or_default();
         let shared = match self.opts.group {
             NamedGroup::X25519 => {
@@ -333,14 +339,13 @@ impl Server {
         };
         let Ok(shared) = shared else { return };
         let hash = self.transcript.current();
-        let Ok(hs) = keyschedule::handshake_secret(&shared) else { return };
-        let c = keyschedule::derive_secret(&hs.0, b"c hs traffic", &hash).ok();
-        let s = keyschedule::derive_secret(&hs.0, b"s hs traffic", &hash).ok();
-        let aead = self.opts.suite.aead();
-        self.write = s.as_ref().and_then(|s| Protection::new(aead, s).ok());
-        self.read = c.as_ref().and_then(|c| Protection::new(aead, c).ok());
-        self.c_hs = c;
-        self.s_hs = s;
+        let hs = proto::handshake_secret(&shared.0);
+        let c = proto::derive_secret(&hs, b"c hs traffic", &hash);
+        let s = proto::derive_secret(&hs, b"s hs traffic", &hash);
+        self.write = Some(Keys::new(self.opts.suite, &s));
+        self.read = Some(Keys::new(self.opts.suite, &c));
+        self.c_hs = Some(c);
+        self.s_hs = Some(s);
         self.handshake = Some(hs);
     }
 
@@ -352,22 +357,22 @@ impl Server {
             v.extend_from_slice(&((a.len() + 1) as u16).to_be_bytes());
             v.push(a.len() as u8);
             v.extend_from_slice(a);
-            ext(&mut w, 16, &v);
+            ext(&mut w, proto::ext::ALPN, &v);
         }
         if self.opts.sni_ack {
-            ext(&mut w, 0, &[]);
+            ext(&mut w, proto::ext::SERVER_NAME, &[]);
         }
         let mut body = Vec::new();
         let mut w = Writer::new(&mut body);
         let s = w.begin(2);
         w.bytes(&exts);
         w.end(s).ok();
-        message::handshake(kind::ENCRYPTED_EXTENSIONS, &body)
+        proto::handshake(kind::ENCRYPTED_EXTENSIONS, &body)
     }
 
     pub fn certificate_request(&self) -> Vec<u8> {
         // context empty; signature_algorithms { ed25519 }
-        message::handshake(kind::CERTIFICATE_REQUEST, &[0, 0, 8, 0, 13, 0, 4, 0, 2, 8, 7])
+        proto::handshake(kind::CERTIFICATE_REQUEST, &[0, 0, 8, 0, 13, 0, 4, 0, 2, 8, 7])
     }
 
     pub fn certificate(&self) -> Vec<u8> {
@@ -382,13 +387,13 @@ impl Server {
             w.u16(0);
         }
         w.end(list).ok();
-        message::handshake(kind::CERTIFICATE, &body)
+        proto::handshake(kind::CERTIFICATE, &body)
     }
 
     /// CertificateVerify over the current transcript (RFC 8446 4.4.3), Ed25519.
     pub fn certificate_verify(&self) -> Vec<u8> {
         let mut signed = alloc::vec![0x20u8; 64];
-        signed.extend_from_slice(message::SERVER_VERIFY_CONTEXT);
+        signed.extend_from_slice(proto::SERVER_CV_CONTEXT);
         signed.push(0);
         signed.extend_from_slice(&self.transcript.current());
         let mut sig = [0u8; 64];
@@ -400,13 +405,13 @@ impl Server {
         let mut body = self.opts.scheme.to_be_bytes().to_vec();
         body.extend_from_slice(&[0, 64]);
         body.extend_from_slice(&sig);
-        message::handshake(kind::CERTIFICATE_VERIFY, &body)
+        proto::handshake(kind::CERTIFICATE_VERIFY, &body)
     }
 
     pub fn finished(&self) -> Vec<u8> {
         let hash = self.transcript.current();
-        let v = self.s_hs.as_ref().and_then(|s| keyschedule::verify_data(s, &hash).ok()).unwrap_or([0; 32]);
-        message::handshake(kind::FINISHED, &v)
+        let v = self.s_hs.as_ref().map(|s| proto::verify_data(s, &hash)).unwrap_or([0; 32]);
+        proto::handshake(kind::FINISHED, &v)
     }
 
     /// Adds a message the server sends to the transcript.
@@ -441,24 +446,38 @@ impl Server {
     pub fn derive_application(&mut self) {
         let hash = self.transcript.current();
         let Some(hs) = self.handshake.as_ref() else { return };
-        let Ok(master) = keyschedule::master_secret(hs) else { return };
-        self.c_ap = keyschedule::derive_secret(&master.0, b"c ap traffic", &hash).ok();
-        self.s_ap = keyschedule::derive_secret(&master.0, b"s ap traffic", &hash).ok();
+        let master = proto::master_secret(hs);
+        self.c_ap = Some(proto::derive_secret(&master, b"c ap traffic", &hash));
+        self.s_ap = Some(proto::derive_secret(&master, b"s ap traffic", &hash));
     }
 
     /// One encrypted record (server to client) with the current write key.
     pub fn seal(&mut self, ty: u8, data: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        if let Some(w) = self.write.as_mut() {
-            w.seal(ty, data, &mut out).ok();
-        }
-        out
+        self.write.as_mut().map(|w| w.seal(ty, data)).unwrap_or_default()
     }
 
     /// Switches the server's write key to the application key.
     pub fn write_application(&mut self) {
-        let aead = self.opts.suite.aead();
-        self.write = self.s_ap.as_ref().and_then(|s| Protection::new(aead, s).ok());
+        let suite = self.opts.suite;
+        self.write = self.s_ap.as_ref().map(|s| Keys::new(suite, s));
+    }
+
+    /// Moves the server's sending side to its next application traffic secret (after
+    /// it sent a KeyUpdate, 4.6.3).
+    pub fn update_write(&mut self) {
+        let next = self.s_ap.as_ref().map(proto::next_traffic_secret);
+        let suite = self.opts.suite;
+        self.write = next.as_ref().map(|s| Keys::new(suite, s));
+        self.s_ap = next;
+    }
+
+    /// Moves the server's receiving side to the client's next application traffic
+    /// secret (after the client's KeyUpdate).
+    pub fn update_read(&mut self) {
+        let next = self.c_ap.as_ref().map(proto::next_traffic_secret);
+        let suite = self.opts.suite;
+        self.read = next.as_ref().map(|s| Keys::new(suite, s));
+        self.c_ap = next;
     }
 
     /// Reads the client's second flight (handshake key): an empty Certificate if one
@@ -471,27 +490,25 @@ impl Server {
                 return false;
             }
             let header = [content::APPLICATION_DATA, 3, 3, (body.len() >> 8) as u8, body.len() as u8];
-            let mut b = body.clone();
             let Some(read) = self.read.as_mut() else { return false };
-            match read.open(&header, &mut b) {
-                Ok((content::HANDSHAKE, n)) => data.extend_from_slice(&b[..n]),
+            match read.open(&header, &body) {
+                Some((content::HANDSHAKE, m)) => data.extend_from_slice(&m),
                 _ => return false,
             }
         }
         let mut expect = Vec::new();
         if self.opts.request_certificate {
-            let cert = message::handshake(kind::CERTIFICATE, &[0, 0, 0, 0]);
+            let cert = proto::handshake(kind::CERTIFICATE, &[0, 0, 0, 0]);
             self.transcript.update(&cert);
             expect.extend_from_slice(&cert);
         }
         let hash = self.transcript.current();
         let Some(c_hs) = self.c_hs.as_ref() else { return false };
-        let Ok(v) = keyschedule::verify_data(c_hs, &hash) else { return false };
-        let fin = message::handshake(kind::FINISHED, &v);
+        let fin = proto::handshake(kind::FINISHED, &proto::verify_data(c_hs, &hash));
         self.transcript.update(&fin);
         expect.extend_from_slice(&fin);
-        let aead = self.opts.suite.aead();
-        self.read = self.c_ap.as_ref().and_then(|s| Protection::new(aead, s).ok());
+        let suite = self.opts.suite;
+        self.read = self.c_ap.as_ref().map(|s| Keys::new(suite, s));
         data == expect
     }
 
@@ -505,9 +522,7 @@ impl Server {
                 continue;
             }
             let header = [content::APPLICATION_DATA, 3, 3, (body.len() >> 8) as u8, body.len() as u8];
-            let mut b = body.clone();
-            let (inner, n) = self.read.as_mut()?.open(&header, &mut b).ok()?;
-            out.push((inner, b[..n].to_vec()));
+            out.push(self.read.as_mut()?.open(&header, &body)?);
         }
         Some(out)
     }
