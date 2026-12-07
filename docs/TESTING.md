@@ -667,6 +667,20 @@ never end up in a runtime image, and the ELF audit enforces that.
     (the reply recorded without any check): `sloptls-trace` fails 34 checks, among
     them all ten refusal cases ("ALPN protocol not offered" first) and "handshake ...:
     negotiated, http/1.1 confirmed"; the fuzz fails its reference handshake.
+  - Maintainer's P2s (2026-12-07), tests committed before the fixes and failing on the
+    code of `7889d11` (with only the test-build observation added; 14 failed checks):
+    `receive_limits` in `tls-limit-cases.rs` (AES-128-GCM: received sequence 2^24 − 1
+    accepted, 2^24 refused with internal_error and nothing delivered; a KeyUpdate at
+    2^24 − 1 starts the new key at 0, which then has the same limit; ChaCha20-Poly1305's
+    bound stays the sequence space, `records`); `record_storage` in `tls-io-cases.rs`
+    (both AEADs, contents of 1, 100 and 16,384 bytes, starting capacities 0–7 and the
+    content length to 29 more: the buffer has room for the whole record when the
+    plaintext is copied, which `Protection::grew_with_plaintext` observes in the test
+    build independently of the allocator; after a forced failure,
+    `Protection::fail_next_seal`, the output is as before and the record's span is
+    zero). What this cannot show is in SLOPTLS.md §10.9. The loopback has a 13th
+    scenario: an anchor file whose first block is not a certificate gives a WARNING
+    naming line 1 and the connection still succeeds.
 - No QEMU suite for sloptls: it makes no system calls besides memory, so the host run
   executes the same static binary a VM would (D-115, and for part 4's library D-117;
   the loopback suite uses only local processes). The TLS client gets system tests
