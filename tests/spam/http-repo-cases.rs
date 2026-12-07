@@ -45,7 +45,19 @@ fn urls(c: &mut Checks) {
         ("http://example.org:8080/a/b", "http://example.org:8080/a/b"),
         ("http://10.0.2.2:8000/srv/repo", "http://10.0.2.2:8000/srv/repo"),
         ("http://[::1]:8000/r", "http://[::1]:8000/r"),
-        ("http://h/%7Euser/repo", "http://h/%7Euser/repo"),
+        // Escapes of other characters stay, in upper case (one stored form).
+        ("http://h/a%2fb/repo", "http://h/a%2Fb/repo"),
+        ("http://h/%20x", "http://h/%20x"),
+        // IPv6 in its RFC 5952 form.
+        ("http://[0:0:0:0:0:0:0:1]:8000/r", "http://[::1]:8000/r"),
+        ("http://[2001:DB8:0:0:1:0:0:1]/r", "http://[2001:db8::1:0:0:1]/r"),
+        ("http://[2001:db8:0000:0:0:0:0:01]/r", "http://[2001:db8::1]/r"),
+        ("http://[fe80::]/r", "http://[fe80::]/r"),
+        // Numbers that some programs read as IPv4 addresses are DNS names here: the
+        // URL parser accepts only four decimal parts as an address (D-118 K).
+        ("http://0x7f.1/r", "http://0x7f.1/r"),
+        ("http://2130706433/r", "http://2130706433/r"),
+        ("http://127.000.000.001/r", "http://127.000.000.001/r"),
     ] {
         let got = repo_config::location(given);
         c.check(got.as_deref() == Ok(stored), &format!("http repo: {} is stored as {}", given, stored));
@@ -71,12 +83,59 @@ fn urls(c: &mut Checks) {
         ("http://h/a b", "a space"),
         ("http://h/a\nb", "a line feed"),
         ("http://h/a%zz", "a bad escape"),
+        // RFC 3986 §2.3: an escaped unreserved character equals the plain one, so
+        // escapes of letters, digits, -._~ are refused (one stored form per place).
+        ("http://h/%72epo", "an escaped letter"),
+        ("http://h/re%70o", "an escaped letter inside a segment"),
+        ("http://h/%7Euser/repo", "an escaped tilde"),
+        ("http://h/a%2Db", "an escaped hyphen"),
+        ("http://h/a%5fb", "an escaped underscore"),
+        ("http://h/v%31", "an escaped digit"),
+        ("http://h/x/%2e%2e/r", "an escaped .. segment"),
+        ("http://h/x/%2E/r", "an escaped . segment"),
+        ("http://h/x/.%2e/r", "a half-escaped .. segment"),
+        ("http://[::ffff:127.0.0.1]/r", "an IPv4-mapped IPv6 address"),
+        ("http://[::ffff:7f00:1]/r", "an IPv4-mapped IPv6 address in hex"),
+        ("http://[0:0:0:0:0:ffff:7f00:1]/r", "an IPv4-mapped IPv6 address written out"),
+        ("http://[fe80::1%25eth0]/r", "an IPv6 zone id"),
+        ("http://[fe80::1%eth0]/r", "an unescaped IPv6 zone id"),
+        ("http://[1:2:3:4:5:6:7:8:9]/r", "nine IPv6 groups"),
+        ("http://[1::2::3]/r", "two :: in an IPv6 address"),
+        ("http://[12345::1]/r", "a five-digit IPv6 group"),
     ] {
         c.check(
             matches!(repo_config::location(url), Err(Refused::Invalid(_))),
             &format!("http repo: a URL with {} is refused", what),
         );
     }
+    // The parsed host of a number-like name is the name itself, never an address
+    // (the resolver then looks it up as a name; spam-http-test checks that no
+    // connection is made to 127.0.0.1).
+    for name in ["0x7f.1", "2130706433", "127.000.000.001"] {
+        let url = Url::parse(&format!("http://{}:8000/r", name));
+        c.check(
+            url.as_ref().is_ok_and(|u| u.host() == name && u.authority() == format!("{}:8000", name)),
+            &format!("http repo: {} stays a host name", name),
+        );
+    }
+    // Mirrors that differ from the repository URL only in an escape or an
+    // address spelling are refused, not stored as another server.
+    for (mirror, what) in [
+        ("http://127.0.0.1:8000/%72epo", "an escaped letter"),
+        ("http://[::ffff:127.0.0.1]:8000/repo", "an IPv4-mapped address"),
+    ] {
+        c.check(
+            matches!(repo_config::mirrors("http://127.0.0.1:8000/repo", &strings(&[mirror])), Err(Refused::Invalid(_))),
+            &format!("mirrors: {} is refused", what),
+        );
+    }
+    c.check(
+        matches!(
+            repo_config::mirrors("http://[::1]:8000/repo", &strings(&["http://[0:0::1]:8000/repo/"])),
+            Err(Refused::Invalid(_))
+        ),
+        "mirrors: the repository URL in another IPv6 spelling is a duplicate",
+    );
     let long = format!("http://h/{}", "a".repeat(repo_config::MAX_URL - 9));
     c.check(long.len() == repo_config::MAX_URL && repo_config::location(&long).is_ok(), "http repo: a 4,095-byte URL is accepted");
     c.check(repo_config::location(&format!("{}a", long)).is_err(), "http repo: a 4,096-byte URL is refused");
