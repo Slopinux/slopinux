@@ -517,7 +517,10 @@ def criterion9_over_http():
     repository given as its http:// URL."""
     R["criterion9"](s)
     R["selection"](s)
-    matrix.append("criterion 9 and selection (Stage 8 #9's cases) over HTTP")
+    # PR #109's architecture rule: only the x86_64 variants are fetched (the
+    # others' files are removed from the server's directory).
+    runpy.run_path(str(root / "scripts/tests/spam-repo-rules-test.py"))["arch_variants"](s)
+    matrix.append("criterion 9, selection and architecture variants (Stage 8 #9's cases) over HTTP")
 
 
 def mixed_order():
