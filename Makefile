@@ -585,7 +585,8 @@ all: $(SLOPHELLO) $(SLOPHELLO_AUDIT) $(SLOPINIT_AUDIT) $(SLOPCTL_AUDIT) \
      $(PASSWD_AUDIT) $(PASSWD_TEST_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT) \
      $(STAGE6_DISK_TEST_AUDIT) $(UBSAN_COMPONENT_AUDITS) $(RUST_TEST_AUDIT) \
      $(BUILD)/.audit-spam-unit $(BUILD)/.audit-spam-fuzz $(BUILD)/.audit-spam-codec $(BUILD)/.audit-spam-package $(BUILD)/.audit-spam $(BUILD)/.audit-spam-core-fixture $(BUILD)/.audit-spam-fault $(BUILD)/.audit-spam-core-selftest \
-     $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-fuzz
+     $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-fuzz \
+     $(BUILD)/.audit-sloptls-trace
 
 # ---------------------------------------------------------------------------
 # sloplibc
@@ -782,9 +783,12 @@ CLIPPY_TARGETS += clippy-sloptls-hooks-library
 $(eval $(call RUST_PROGRAM,sloptls-test,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
 $(eval $(call RUST_PROGRAM,sloptls-test-ubsan,tests/sloptls/sloptls-test.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_UBSAN_LIB)))
 $(eval $(call RUST_PROGRAM,sloptls-fuzz,tests/sloptls/sloptls-fuzz.rs,$(SLOPTLS_RLIB),$(SLOPCRYPTO_LIB)))
+# Part 4 (D-117): the RFC 8448 trace replay links the test-hooks build of sloptls and
+# slopcrypto's test-only RSA entry (rsa-test-entry.o, D-110) for the trace's 1,024-bit key.
+$(eval $(call RUST_PROGRAM,sloptls-trace,tests/sloptls/sloptls-trace.rs,$(SLOPTLS_HOOKS_RLIB),$(SLOPCRYPTO_LIB) $(OBJ)/tests/slopcrypto/rsa-test-entry.o))
 
 .PHONY: sloptls-test-run sloptls-fuzz-run
-sloptls-test-run: $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan
+sloptls-test-run: $(BUILD)/.audit-sloptls-test $(BUILD)/.audit-sloptls-test-ubsan $(BUILD)/.audit-sloptls-trace
 	@BUILD="$(BUILD)" scripts/tests/sloptls-test.sh
 
 sloptls-fuzz-run: $(BUILD)/.audit-sloptls-fuzz
