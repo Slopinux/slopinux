@@ -135,6 +135,7 @@ impl Transport for LocalDirectory {
 struct Fields {
     name: String,
     version: String,
+    description: String,
     architecture: Vec<String>,
     runtime: Vec<String>,
     build: Vec<String>,
@@ -163,6 +164,7 @@ fn fields(metadata: &str) -> Option<Fields> {
     Some(Fields {
         name: p.get("name")?.as_str()?.to_string(),
         version: p.get("version")?.as_str()?.to_string(),
+        description: p.get("description")?.as_str()?.to_string(),
         architecture: string_list(p, "architecture", true)?,
         runtime: string_list(deps, "runtime", true)?,
         build: string_list(deps, "build", true)?,
@@ -176,6 +178,7 @@ fn target_fields(t: &Target) -> Fields {
     Fields {
         name: t.name.clone(),
         version: t.version.clone(),
+        description: t.description.clone(),
         architecture: t.architecture.clone(),
         runtime: t.runtime.clone(),
         build: t.build.clone(),
@@ -242,6 +245,7 @@ pub fn describe(archive: &[u8], url: &str, keys: &[Key]) -> Result<Target, Error
     Ok(Target {
         name: f.name,
         version: f.version,
+        description: f.description,
         architecture: f.architecture,
         url: url.to_string(),
         length: archive.len() as u64,

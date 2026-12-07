@@ -223,6 +223,11 @@ fn documents(c: &mut Checks, keys: &Keys) {
             (&["packages", "0", "runtime"], Some(Json::Array(vec![Json::String(String::new())])), "with an empty dependency"),
             (&["packages", "0", "provides"], Some(Json::Array(vec![Json::String("a\u{1}".to_string())])), "with a control character in provides"),
             (&["packages", "0", "conflicts"], None, "without conflicts"),
+            (&["packages", "0", "description"], None, "without a description"),
+            (&["packages", "0", "description"], s(""), "with an empty description"),
+            (&["packages", "0", "description"], s("a\u{7}b"), "with a control character in the description"),
+            (&["packages", "0", "description"], Some(Json::String("d".repeat(4097))), "with a description above 4,096 bytes"),
+            (&["packages", "0", "description"], n("5"), "with a non-string description"),
             (&["packages", "0", "mirror"], s("x"), "with an unknown entry field"),
             (&["packages", "1"], Some(first), "with a duplicate name, version and architecture"),
         ],
@@ -1274,6 +1279,14 @@ fn packages(c: &mut Checks, keys: &Keys) {
     c.check(
         repository::check_package(&mismatch, &archive).err() == Some(Error::PackageMismatch),
         "repo: dependency information differing from the package gives PackageMismatch",
+    );
+    // D-114: the entry repeats the package's description (for `spam search`).
+    c.check(entry.description == "Test package", "repo: describe copies the package description");
+    let mut described = entry.clone();
+    described.description = "Another description".to_string();
+    c.check(
+        repository::check_package(&described, &archive).err() == Some(Error::PackageMismatch),
+        "repo: a description differing from the package gives PackageMismatch",
     );
     let mut renamed = entry.clone();
     renamed.version = "1.2.4".to_string();

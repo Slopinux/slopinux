@@ -215,6 +215,9 @@ pub struct Snapshot {
 pub struct Target {
     pub name: String,
     pub version: String,
+    /// The package's own `description` (repeated so `spam search` can match it
+    /// without fetching archives; Stage 8 #9 part 2, D-114).
+    pub description: String,
     pub architecture: Vec<String>,
     /// A relative path inside the repository, or an absolute `http://`/`https://` URL.
     pub url: String,
@@ -432,6 +435,11 @@ fn valid_architecture(arch: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// A package description: the `.slpkg` rule (1–4,096 bytes, no control characters).
+pub fn valid_description(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 4096 && !text.chars().any(char::is_control)
+}
+
 /// Dependency, provides and conflicts strings: the `.slpkg` dependency-string rule.
 fn valid_relation(text: &str) -> bool {
     !text.is_empty() && text.len() <= 1024 && !text.chars().any(char::is_control)
@@ -640,10 +648,11 @@ impl Document for Snapshot {
     }
 }
 
-const TARGET_FIELDS: [&str; 13] = [
+const TARGET_FIELDS: [&str; 14] = [
     "kind",
     "name",
     "version",
+    "description",
     "architecture",
     "url",
     "length",
@@ -700,10 +709,12 @@ fn target(value: &Json, budget: &mut usize) -> Result<Entry, Error> {
     let members = exact(value, &TARGET_FIELDS, role)?;
     let name = text(members, "name", role)?;
     let version = text(members, "version", role)?;
+    let description = text(members, "description", role)?;
     let url = text(members, "url", role)?;
     let length = integer(members, "length", role)?;
     if !valid_name(name)
         || Version::parse(version).is_err()
+        || !valid_description(description)
         || !valid_url(url)
         || length == 0
         || length > package::MAX_PACKAGE as u64
@@ -717,6 +728,7 @@ fn target(value: &Json, budget: &mut usize) -> Result<Entry, Error> {
     Ok(Entry::Package(Target {
         name: name.to_string(),
         version: version.to_string(),
+        description: description.to_string(),
         architecture,
         url: url.to_string(),
         length,
@@ -735,6 +747,7 @@ fn target_json(t: &Target) -> Json {
         ("kind", Json::String(KIND_PACKAGE.to_string())),
         ("name", Json::String(t.name.clone())),
         ("version", Json::String(t.version.clone())),
+        ("description", Json::String(t.description.clone())),
         ("architecture", strings_json(&t.architecture)),
         ("url", Json::String(t.url.clone())),
         ("length", Json::from_u64(t.length)),
