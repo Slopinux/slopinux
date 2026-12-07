@@ -19,8 +19,9 @@
  * Every expression is a tree of lines `KIND DETAILS: TYPE [lvalue] [= VALUE |
  * constant]`, the type being the one semantic analysis gave it (qualified for an
  * lvalue). `= VALUE` is the value of an integer constant expression, `constant` marks
- * an arithmetic constant expression, `= <...>` an integer constant expression whose
- * evaluation is undefined. Implicit conversions are `convert REASON` lines above
+ * an arithmetic constant expression, `= <undefined>` an integer constant expression
+ * whose evaluation is undefined, `= VALUE (comma: ...)` a comma operator with constant
+ * operands (a constant expression only where it is not evaluated, 6.6p3). Implicit conversions are `convert REASON` lines above
  * their operand: decay, function, null, pointer, promote, arith, assign, default-arg.
  * Initializers are listed flattened (sinit.c): `init @OFFSET[.BIT:WIDTH]: TYPE`.
  *
@@ -174,7 +175,7 @@ static void value_suffix(struct tdumper *w, const struct node *n)
     if (n->lv)
         puts_(w, " lvalue");
     if (n->cst == CK_INT && is_integer(n->ety)) {
-        if (n->cerr != CE_NONE) {
+        if (n->cerr != CE_NONE && n->cerr != CE_COMMA) {
             puts_(w, " = <undefined>");
         } else {
             char text[48];
@@ -183,6 +184,8 @@ static void value_suffix(struct tdumper *w, const struct node *n)
                            sizeof text) == 0) {
                 puts_(w, " = ");
                 puts_(w, text);
+                if (n->cerr == CE_COMMA)
+                    puts_(w, " (comma: not a constant expression where evaluated)");
             }
         }
     } else if (n->cst != CK_NONE) {
