@@ -988,6 +988,23 @@ never end up in a runtime image, and the ELF audit enforces that.
   four libc builds on the host (harmless paths only: invalid arguments, missing paths,
   namespace changes inside a child) and in the QEMU images as root (a private mount
   namespace, tmpfs, `MS_MOVE`, `chroot`, `pivot_root` and `umount2` in a child).
+  Failure lines print the returned value and errno (or the failed step of a child).
+- Containers: Docker's default seccomp profile refuses `unshare` with EPERM for every
+  flag set, `unshare(0)` included, although the kernel returns 0 for no flags without
+  any check (kernel/fork.c, `ksys_unshare`); PR #121's first CI run failed on this. So a
+  host run that sees `unshare(0)` fail with EPERM skips exactly the three `unshare`
+  checks and records the reason in `libc-test-skips` in its working directory;
+  `scripts/tests/libc-test.sh` prints each distinct reason once as `libc-test: SKIP:`
+  and lists it under `skipped:` in its report (stdout stays byte-identical). Any other
+  result of `unshare(0)` is checked as before, and as PID 1 (QEMU) EPERM is a FAIL, so
+  `run-test-libc` and `run-test-libc-ubsan` always run the three checks. The other new
+  calls behave the same in a container: `slop_clone` with namespace flags fails
+  (EPERM, accepted as "refused"), `pivot_root` EPERM (accepted), `chroot` and
+  `sethostname` get the kernel's own answers, `prctl`, `capget`/`capset`,
+  `setrlimit` and `close_range` are not filtered. `libc-test slop-sandbox` (host only)
+  runs just these cases. Locally under Rosetta `close_range` is ENOSYS (not
+  implemented by the translator, also with seccomp disabled), so those checks fail
+  there; use the test VM.
 
 ## Continuous integration
 

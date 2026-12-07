@@ -4696,3 +4696,9 @@ one and mark the old one `Superseded by D-NNN`.
   reason); `make run-test-spam-sandbox` (QEMU PID 1, the user 1000, real `/bin/slopsh`,
   Slopbox and the `sandbox-probe` helper; every property above as a named check).
   Evidence and mutants: STATUS.md.
+- **CI containers (2026-12-07, PR #121's first CI run):** Docker's default seccomp
+  profile refuses `unshare` (any flags, `unshare(0)` included) and namespace `clone`
+  with EPERM. The sandbox reports that as `UserNamespaces(EPERM)`, the host suite
+  prints SKIP for its real runs, and `libc-test` skips its three `unshare` checks with
+  a named SKIP only when `unshare(0)` returns EPERM, which the kernel never does by
+  itself; never as PID 1 in QEMU, where every check runs (TESTING.md).

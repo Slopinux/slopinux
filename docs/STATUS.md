@@ -405,6 +405,20 @@ run locally: `make check`, `make run-tests`, `make repro-check`, the whole
 ordinary user probably cannot create user namespaces (Docker's seccomp profile), so
 the host suite's real runs are expected to SKIP there with the reason; the QEMU
 suite is the proof.
+First CI run of PR #121 (run 47730106554, head `4db9e2f`): `make run-tests` PASS
+under KVM, including `run-test-spam-sandbox` (91 checks, 4 s of 60 s) and both
+libc images; both `make check` jobs (`slop`, root) FAIL with only the three
+`unshare` libc checks: Docker's seccomp profile refuses `unshare` (EPERM even for
+flags 0). Fix (2026-12-07): those three checks are skipped with a named SKIP only
+when `unshare(0)` returns EPERM on a host (TESTING.md, D-112). Local evidence: the
+new host mode `libc-test slop-sandbox` in the dev container (Docker's filter
+active), as uid 1000 and as root, failed the three checks with errno 1 before and
+records the skip after; the remaining two failures there are Rosetta's missing
+`close_range` (ENOSYS also with seccomp disabled). In the test VM all four builds
+PASS as uid 1000 and root with no skip recorded; `run-test-libc` and
+`run-test-libc-ubsan` PASS; a mutant whose `unshare` always returns EPERM fails
+`run-test-libc` with four FAIL lines and no skip. `spam-sandbox-run` did not run in
+that CI run (`make check` stopped at `libc-test-run`); its SKIPs are for the next run.
 **Latest completed stage:** 6 — System management. Items #1–#9 are implemented and tested,
 including the real ext4 root image and the two-boot integration suite, and acceptance
 criteria 1–9 are met with the evidence below. Criterion 8's UBSan trap builds now exist for
@@ -1339,6 +1353,15 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
     `make run-tests`), which is the evidence for everything not run locally.
 
 ## Known issues
+
+- Build sandbox tests in CI containers (D-112): Docker's default seccomp profile refuses
+  `unshare` (even `unshare(0)`) and `clone` with namespace flags with EPERM. On such a
+  host `libc-test` skips its three `unshare` checks with a named SKIP (only when
+  `unshare(0)` returns EPERM, which the kernel itself never does), and
+  `spam-sandbox-run` reports its real sandbox runs as SKIP (`UserNamespaces`). Both
+  run fully in the QEMU suites (`run-test-libc`, `run-test-libc-ubsan`,
+  `run-test-spam-sandbox`) and in the test VM. Under Rosetta (local only) `close_range`
+  returns ENOSYS, so the libc `close_range` checks cannot pass there; CI runs natively.
 
 - SPAM profiles (D-093): retired profile directories (`profiles/.removed-NAME-HEX/`)
   and staging directories left by an interrupted `profile create`
