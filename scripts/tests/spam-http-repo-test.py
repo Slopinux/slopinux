@@ -139,12 +139,12 @@ def basics():
     directory, digest, packages = standard(s, "web")
     state = s.state("http-basic")
     url = f"{server.url}/repo-web"
-    # https:// is refused with the HTTPS item named; userinfo and queries too.
-    for bad, text in [("https://127.0.0.1/r", "HTTPS arrives"), (f"http://user@127.0.0.1:{server.port}/r", "user information"),
+    # https:// without --ca is refused (D-120: no default CA); userinfo and queries too.
+    for bad, text in [("https://127.0.0.1/r", "needs --ca FILE"), (f"http://user@127.0.0.1:{server.port}/r", "user information"),
                       (f"{url}?x=1", "query"), (f"{url}/../x", ". or .. segments")]:
         error = s.error(state, "repo", "add", "web", bad, "--root-sha256", digest, status=2)
         assert error["code"] == "usage" and text in error["message"], (bad, error)
-    for bad, text in [("https://127.0.0.1/m", "https:// mirrors"), ("/srv/mirror", "must be an http:// URL"),
+    for bad, text in [("https://127.0.0.1/m", "may not mix http:// and https://"), ("/srv/mirror", "must be an http:// URL"),
                       (url, "equals the repository URL")]:
         error = s.error(state, "repo", "add", "web", url, "--root-sha256", digest, "--mirror", bad, status=2)
         assert error["code"] == "usage" and text in error["message"], (bad, error)

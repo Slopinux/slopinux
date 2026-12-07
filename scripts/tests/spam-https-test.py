@@ -593,11 +593,13 @@ def fixture_cases(certs):
         check(f"end: the closing wait is capped at 2 s with idle 10 s: done in {r.elapsed:.2f} s",
               r.ok() and content("f-hold-cap") == body(5000) and 1.5 < r.elapsed < 3.5, (r.results, r.elapsed))
 
-        # Resume after a cut connection (with and without close_notify).
+        # Resume after a cut connection (with and without close_notify). The file is
+        # pinned (known size and SHA-256): since PR #129's review (D-118) only such a
+        # file is continued on another mirror; an unpinned one restarts from zero.
         for prefix, fail in (("/nonotify", "tls-truncated"), ("", "protocol:Truncated")):
             fx.clear()
             name = f"f-cut-{fail.replace(':', '-')}"
-            r = run([(name, 1 << 20, False, [f"{m1}{prefix}/cut/{n}", f"{m2}/range/{n}"])], f"resume after a cut {fail}")
+            r = run([(name, known(body(n)), False, [f"{m1}{prefix}/cut/{n}", f"{m2}/range/{n}"])], f"resume after a cut {fail}")
             second = fx.requests(p2)
             check(f"resume after a cut ({fail}): Range asks for the rest",
                   r.ok() and content(name) == body(n) and r.events_of("failed")[0][3] == fail
