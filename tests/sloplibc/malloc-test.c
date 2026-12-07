@@ -688,8 +688,31 @@ static unsigned long area_of(size_t size)
     return ((size + 15) & ~15UL) + AREA_EXTRA;
 }
 
-/* A failed allocation of `size` is acceptable only if no free block fits and the heap
- * cannot grow by the request plus one header and one page within the limit. */
+/*
+ * The smallest free block that must satisfy a request of `area` bytes (D-121): any
+ * block of the request's class when every block of that class fits (classes below 256
+ * bytes, and requests at a class's lower bound), otherwise any block of a higher
+ * class. A block of the request's own class that fits but lies beyond the probe window
+ * may be passed over; that bounds every call at a constant number of steps.
+ */
+static unsigned long must_fit(unsigned long area)
+{
+    unsigned long step;
+    unsigned long k = 0;
+
+    if (area < 256)
+        return area;
+    while ((area >> (k + 1)) != 0)
+        k++;
+    step = 1UL << (k - 2);
+    if ((area & (step - 1)) == 0)
+        return area;
+    return (area & ~(step - 1)) + step;
+}
+
+/* A failed allocation of `size` is acceptable only if no free block that must fit
+ * exists and the heap cannot grow by the request plus one header and one page within
+ * the limit. */
 static void check_enomem(size_t size)
 {
     unsigned long base;
@@ -698,7 +721,7 @@ static void check_enomem(size_t size)
     d_enomem++;
     if (errno != ENOMEM)
         fail("allocation failed without ENOMEM", size);
-    if (slop_malloc_test_largest_free() >= area_of(size))
+    if (slop_malloc_test_largest_free() >= must_fit(area_of(size)))
         fail("allocation failed although a free block fits", size);
     slop_malloc_test_heap(&base, &end);
     if (slop_malloc_test_brk_limit == 0)
