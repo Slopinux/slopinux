@@ -913,7 +913,7 @@ kernel module or dependency metadata was modified or loaded.
 
 | Agent / model | Since | Task |
 |---|---|---|
-| — | — | no active claim |
+| Claude Opus 5.5 (implementation sub-agent) | 2026-12-07 | Stage 8 #13 part 4: sloptls TLS 1.3 record layer, key schedule and handshake (D-117), branch `stage8-13d-tls13` stacked on PR #123 |
 
 ## Components
 
