@@ -1148,6 +1148,27 @@ never end up in a runtime image, and the ELF audit enforces that.
   and /srv changes (45 checks). Its deadline is 120 s by D-081's rule (slowest Mac TCG
   run 23 s, see the deadline list). Eleven single-change mutants
   aimed at the security properties are each caught by named cases (STATUS.md).
+  Review round 2 (D-116) adds: `tampered_plans` (a pending timestamp, snapshot and
+  targets rotation whose plan is cut to root alone with its other files removed:
+  refused by the plan-shape check, no root 2, a fresh client still adds and an
+  existing client still updates), `pending_changes` (`repository.json` replaced under
+  a pending release; a pending targets file that expires before the last holder
+  signs: refused with code `expired` naming targets, nothing in place),
+  `lost_keys` (for timestamp, snapshot and targets: no root key refused with
+  nothing written; with the root and new keys root 2 commits; an existing client
+  updates across it, a fresh client adds the repository, and metadata signed later
+  with the lost key is refused by both), `answered` (the owners' answers kept as
+  built: one key per role, giving up a release by removing `pending/`, versions +1,
+  and the seed container's fixed capacity) and each of the six group/other bits on
+  a private key file. The sequence oracle adds lost-key rotations (root without its
+  old key must stay pending), edits of a pending release left by an interruption
+  just after `pending-written` (plan roles, base, a removed file, a flipped byte;
+  `repo sign` must commit an acceptable release, refuse, or keep waiting) and a
+  fresh client after every step. The host suite adds a failed `key generate` under
+  a zero file-size limit (no file left, retry works), a targets key replaced
+  without the lost key through the CLI (install afterwards, a fresh client, a
+  release signed in a copy with the lost key refused) and `--signing-key` from
+  `/dev/stdin` or `-` refused.
 
 ## Continuous integration
 

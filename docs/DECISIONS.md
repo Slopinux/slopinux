@@ -5241,8 +5241,9 @@ one and mark the old one `Superseded by D-NNN`.
   #9 part 3 on 2026-12-07 (decisions 1–3 below, relayed by the project member who
   forwards the owner's decisions); implemented on `stage8-9c-repo-publish`, stacked on
   `stage8-9b-repo-commands` (PR #124, D-114), which contains PR #110 and PR #109
-  (D-091). The open questions at the end await the owner; each is implemented with
-  the most conservative behaviour. Validation is recorded in STATUS.md.
+  (D-091). The owners answered the thirteen open questions on 2026-12-07 (below:
+  eleven kept as built, two changed); review round 2 added three questions. Validation
+  is recorded in STATUS.md.
 - **Problem:** D-091 built signed repository metadata and D-114 the consumer commands,
   but a repository could only be written by a test fixture. Specification §11 ("users
   must be able to create and host their own repositories") and §12 (key management,
@@ -5284,7 +5285,8 @@ one and mark the old one `Superseded by D-NNN`.
   - Exit statuses 0/1/2 as before; new error codes `incomplete` (a release was kept
     pending; the report on stdout says what is missing), `pending` (another command
     refused because a release is pending), `busy` (the repository lock), `clock`
-    (this computer's clock is more than 300 s behind the newest metadata), and the
+    (this computer's clock is more than 300 s behind the newest metadata), `expired`
+    (review round 2: clients would refuse the result because a role has expired), and the
     existing `usage`, `invalid`, `exists`, `untrusted`, `repository`, `io`.
   - Output: what each role of the release is (version, issued, expires, every
     threshold with the signatures present), the added entries, the SHA-256 and
@@ -5344,9 +5346,11 @@ one and mark the old one `Superseded by D-NNN`.
   each the base version plus one; version 1 for `create`), closed under references
   (new targets need a new snapshot, a new snapshot a new timestamp). Every file is
   written through `repo_sign` (so the reader accepts it) and must meet its role's
-  threshold under the new root; when the release changes a role's keys it must also
-  meet that role's threshold under the old root (a new root as TUF requires; a
-  timestamp, snapshot or targets file of a rotated role signed by old and new keys).
+  threshold under the new root; a new root must also meet the old root's root
+  threshold (TUF). A rotated timestamp, snapshot or targets role's file needs only
+  its new threshold (the root role delegates those keys; owner answer of
+  2026-12-07, so a lost key can be replaced); its old keys may sign it too, and
+  when they do the transition is seamless (see "Lost keys" below).
   A release whose thresholds are not all met is kept in `DIR/pending/` (`plan.json`
   with exact fields `format`, `repository`, `base` (SHA-256 of the `repository.json`
   it extends, null for `create`), `root` (the root version it extends), `roles`;
@@ -5357,7 +5361,9 @@ one and mark the old one `Superseded by D-NNN`.
   documents that are not complete, so a complete document never changes. Before
   adding anything to a pending release, `sign` re-verifies it against the verified
   base: the plan matches, every file has its role's next version and the repository
-  name, a root changes keys only as `rotate-key` does, a targets file keeps every
+  name, a root changes keys only as `rotate-key` does and the plan is exactly the
+  one its command makes (a key change of role R: `closure([root, R])`; review round
+  2), a targets file keeps every
   base entry unchanged and adds only entries whose archive is in `packages/` and
   passes `check_package`, a snapshot or timestamp references exactly the release's
   complete files, and every file already carries a valid signature of a key of its
@@ -5407,52 +5413,99 @@ one and mark the old one `Superseded by D-NNN`.
   must finish or refuse), the host suite `spam-publish-test.py` through the real
   binary (inside `spam-core`), the QEMU suite `run-test-spam-publish`, and eleven
   single-change mutants (STATUS.md).
-- **Open questions awaiting the owner** (each implemented as (a), the most
-  conservative):
-  1. `create` into an existing directory: (a) only a new or empty directory
-     (implemented); (b) any directory without repository files.
-  2. One key in several roles: (a) refused by `create` and `rotate-key` (implemented;
-     the reader still accepts such repositories, D-091); (b) allowed when asked
-     explicitly; (c) allowed.
-  3. `publish` of a name and version that the repository already has for an
-     overlapping architecture (`any` overlaps all): (a) refused, whether the bytes
-     are the same or not (implemented); (b) the same bytes are no change; (c)
-     different bytes replace the entry. "Overlapping" is exactly the targets rule
-     of the metadata library (`repo_metadata::disjoint_architectures`, from PR
-     #109's fix, merged 2026-12-07): versions equal in precedence (build metadata
-     aside) are one version, and `any` overlaps every architecture; `publish` checks
-     it with that function before signing, and an archive whose own list repeats
-     an architecture or puts `any` beside others is refused as `invalid`.
-  4. Removing packages from a repository: (a) not possible (implemented); (b) a
-     `repo unpublish` that drops the entry from new targets (clients that installed it
-     keep it).
-  5. `publish` and the snapshot and timestamp: (a) `publish` signs them in the same
-     run when given their dates and keys, otherwise the release waits for `repo
-     sign` (implemented; one command per release for a single holder); (b) `publish`
-     never signs them and `sign` always must.
-  6. Thresholds and key counts in `rotate-key`: (a) unchanged; `rotate-key` replaces
-     exactly one key of one role (implemented); (b) also change thresholds and add or
-     remove keys.
-  7. Revocation: (a) a key is revoked by rotating away from it: a new root no longer
-     lists it, so clients that walked to that root ignore its signatures, and a
-     removed timestamp or snapshot key makes clients forget their trusted files
-     (fast-forward recovery, D-091) (implemented); (b) a separate `revoke` that only
-     removes a key.
-  8. Rotation away from a lost key: (a) not possible: the transition files must be
-     signed by the old role threshold too, so that no client sees an unacceptable
-     intermediate state (implemented: the release stays pending); (b) allowed without
-     the old signatures, accepting that clients fail until the new root and timestamp
-     are both in place.
-  9. `key generate` and existing files: (a) never replaces (implemented); (b) with
-     `--force`.
-  10. Private keys from standard input: (a) only from files (implemented); (b) also
-      from standard input.
-  11. Expiry dates in the past or now: (a) refused (implemented); (b) allowed. Far
-      future dates are allowed (D-091 decision 13, up to 9999-12-31T23:59:59Z).
-  12. Metadata versions: (a) always the previous version plus one (implemented); (b)
-      chosen by the publisher.
-  13. Abandoning a pending release: (a) by removing `DIR/pending` by hand before its
-      commit started (documented; no command) (implemented); (b) a `--discard`
-      option.
+- **The owners' answers to the thirteen questions (received 2026-12-07, relayed by
+  the project member who forwards the owners' decisions):** kept as built: `create`
+  writes only into a new or empty directory (1); one key in several roles is
+  refused, every role needs its own key (2); publishing a name and version the
+  repository already has is refused, even with identical bytes (3); `publish` signs
+  snapshot and timestamp in the same run when given their keys and dates, otherwise
+  the release waits for `repo sign` (5); `rotate-key` replaces exactly one key and
+  cannot change thresholds (6); revoking a key means rotating away from it (7);
+  `key generate` never overwrites (9); private keys only from files (10); an expiry
+  date must be in the future (11); each version is the previous plus one (12);
+  giving up a half-signed release only by deleting `pending` by hand (13). Changed:
+  **removing a package from a repository gets a command** (4): decided, its meaning
+  still to be decided by the owners, not built in this PR; **replacing a role's key
+  when the old key is lost is allowed when the root keys sign the change, as in
+  TUF; clients that update follow the new root** (8): built in review round 2.
+  Each kept answer is pinned by a named test (STATUS.md, TESTING.md).
   A client offline across several root rotations is not an open question: it walks
   every root in turn (D-091), since root files are never removed; tested.
+- **Review round 2 (PR #126, 2026-12-07; an independent reviewer and the
+  maintainer; agent design within the answers above):**
+  1. *The commit step trusted stored pending state (R1, P1; the maintainer's P2).*
+     Someone who can write the directory, with no key, could reduce a pending key
+     rotation's plan to `["root"]` and delete its other files; the next holder's
+     `repo sign` committed root N+1 alone, the old role file no longer verified, and
+     every command and every new client refused the repository from then on. A
+     pending release could also expire while waiting and be committed anyway. Two
+     independent guards now hold: (a) structural: a pending root that changes the
+     keys of role R is accepted only in the plan `closure([root, R])` that
+     `rotate-key` makes; a root with unchanged keys only in a closed plan
+     containing root (a renewal); (b) final: before anything of a complete release
+     is written or put in place (a fresh command's archives and pending files, or a
+     pending release's commit), the repository as it will be is read with the
+     client's own `repo_trust::update` at the current time by a client that
+     trusted the base release (bootstrapped at the base root and updated over the
+     base as it was when issued; it walks to the new root, applies recovery and
+     every rollback rule, including #109's parent-reference rule) and by a fresh
+     client added with the publisher's fingerprint (for `create`, its own root).
+     Both must accept it and get usable, unexpired targets; otherwise the command
+     refuses and changes nothing. Together with the plan's base binding (a plan
+     replayed from another release, or files swapped in from one, do not match the
+     base), the version, reference, kept-entry and signer checks, no content of the
+     pending area can make a command put in place anything but a complete release
+     the reader accepts and that the holders' own invocations made; the other
+     outcome is a refusal, or a release that keeps waiting (a deleted document is
+     simply still to be created). An expired role is reported as code `expired`,
+     naming the role and date; a pending document cannot be re-dated, so the way
+     out is the owners' answer 13 (remove `pending/` and run the command again); a
+     role the release does not renew must be given a date too.
+  2. *A failed key file write left the file (R2).* Every failure after the
+     exclusive open (permissions, a short write, no space, a failed sync, close)
+     now removes the file the call created, by name in the same directory
+     descriptor, so a retry works and no partial key stays on disk. The other files
+     the publisher writes are temporary names renamed into place only after a full
+     write; leftovers are removed by the next command.
+  3. *Seeds in freed heap blocks (R3).* `keyfile::Seeds` holds the signing seeds of
+     one command in a vector whose capacity (64, the command-line maximum) is fixed
+     before the first seed is read; `push` refuses instead of growing, so no
+     reallocation ever copies a seed and frees the old block unwiped. Audit of
+     every buffer that holds key material: `Seeds` (the seeds of a command: fixed
+     capacity, each `Seed` wipes itself on drop); `Seed` (32 bytes inline, wiped on
+     drop; moves are stack copies, outside the program's control, as stated);
+     `read_private`'s buffer (98-byte stack array, wiped on every path);
+     `generate`'s file image (97-byte stack array, wiped after the write);
+     `Seed::random` (fills the `Seed` in place); signatures in progress are public
+     data (`repo_sign` passes a reference to the seed to C, whose internal buffers
+     slopcrypto wipes, #79). No `Vec`, `String` or other growable container holds
+     seed or key-file bytes.
+  4. *Lost keys (owner answer 8).* `rotate-key --role R` for timestamp, snapshot or
+     targets needs the root threshold (old and new root keys, TUF) and the new
+     role key; the old key's signature is optional. With it the rotation is
+     seamless as before. Without it, a client that updates in the moment between
+     the new `repository.json` and the new root file (or after an interruption
+     there, until `repo sign` finishes it) gets a signature error for that role and
+     succeeds on its next update: no write order avoids that, since files signed
+     only by the new key need the new root and the old root's clients must not
+     accept them. A lost root key is replaced only under the threshold of the
+     remaining current root keys; a root of threshold 1 whose key is lost cannot be
+     recovered (TUF; nothing new is granted).
+  5. *Tests that killed surviving mutants:* each of the six group and other mode
+     bits on a private key file; `repository.json` replaced under a pending release.
+- **Questions for the owners (review round 2):**
+  1. Lost-key rotation: (a) implicit: the old key signs when given, otherwise it is
+     not needed (implemented); (b) the old key's absence must be confirmed with an
+     explicit option, so that a mistyped key path cannot silently give up the
+     seamless transition.
+  2. A pending release whose stored document expired: (a) given up by removing
+     `pending/` and run again (implemented, from answer 13); (b) a way to re-date
+     it, which means collecting every signature again.
+  3. Recovering a repository damaged before this fix (root N+1 committed alone
+     after a plan edit): today no command recovers it (every command first
+     verifies the current metadata, which no longer verifies); (a) leave it
+     (re-create the repository and hand out a new fingerprint; implemented); (b) a
+     recovery command that accepts targets, snapshot and timestamp verified under
+     the previous root when they fail under the newest, and re-signs them with the
+     root and new role keys.
+

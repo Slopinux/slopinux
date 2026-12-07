@@ -1123,7 +1123,7 @@ public key their signature must verify with.
   timestamp=DATE] --signing-key FILE …`: a new or empty absolute DIR (created with
   0755 if missing); root version 1 and an empty release (targets, snapshot,
   timestamp version 1). Every role needs at least one key; a role with several keys
-  needs `--threshold`; one key may serve only one role (open question 2). The whole
+  needs `--threshold`; one key may serve only one role (answered 2026-12-07). The whole
   root threshold must sign in this run (the root file's SHA-256 is the
   fingerprint).
 - `repo publish DIR FILE.slpkg … --root-sha256 HEX --publisher-key FILE.pub …
@@ -1133,14 +1133,15 @@ public key their signature must verify with.
   dependency arrays from its own metadata, length and SHA-256 from its bytes, url
   `packages/<SHA-256>.slpkg` (the archive is copied there), and the one publisher key
   that signed it. A name and version the repository has for an overlapping
-  architecture is refused before anything is signed (`exists`, open question 3),
+  architecture is refused before anything is signed (`exists`, answered 2026-12-07: even with identical bytes),
   by the library's targets rule (`repo_metadata::disjoint_architectures`: versions
   equal apart from build metadata are one version, `any` overlaps every
   architecture); an archive listing `any` beside other architectures, or one
   architecture twice, is `invalid`. Disjoint variants of one version publish, in
-  one run or several; nothing is ever removed
-  (open question 4). Snapshot and timestamp are signed in the same run when their
-  dates and keys are given (open question 5); otherwise the release waits.
+  one run or several; nothing is removed yet (the owners decided on
+  2026-12-07 that a remove command will exist; its meaning is still to be decided, so it
+  is not in this release). Snapshot and timestamp are signed in the same run when their
+  dates and keys are given (answered 2026-12-07); otherwise the release waits.
 - `repo sign DIR --root-sha256 HEX [--expires ROLE=DATE …] [--signing-key FILE …]`:
   with a pending release (below), adds the given keys' signatures, creates the
   documents whose dates are given, and puts the release in place once complete
@@ -1150,14 +1151,20 @@ public key their signature must verify with.
   snapshot a timestamp date (or they wait for a later `sign`).
 - `repo rotate-key DIR --root-sha256 HEX --role ROLE --old OLD.pub --new NEW.pub
   --expires root=DATE [--expires ROLE=DATE …] --signing-key FILE …`: root version N+1
-  with OLD replaced by NEW in ROLE, threshold unchanged (open question 6). The new
+  with OLD replaced by NEW in ROLE, threshold unchanged (answered 2026-12-07). The new
   root must be signed by the old and the new root threshold (TUF). For timestamp,
   snapshot or targets, that role's metadata (and what references it) gets a new
-  version signed by the old and the new keys, so clients that have not yet seen the
-  new root accept it as well as those that have. Revoking a key means rotating
-  away from it (open question 7): clients that walked to the new root ignore its
-  signatures, and a removed timestamp or snapshot key makes them forget their trusted
-  files (D-091). A rotation away from a lost key stays pending (open question 8).
+  version signed by the new key; give the old key too when you have it, so that
+  clients that have not yet seen the new root accept the transition seamlessly.
+  **A lost key** (owners' answer, 2026-12-07): leave out the old key; the root keys
+  sign the change, as in TUF, and clients that update follow the new root. A client
+  that updates in the moment between the new `repository.json` and the new root
+  file gets a signature error for that role once and succeeds on its next update.
+  A lost root key can only be replaced with the threshold of the remaining root
+  keys; with a single root key that is lost, the repository cannot be recovered.
+  Revoking a key means rotating away from it (answered): clients that walked to the
+  new root ignore its signatures, and a removed timestamp or snapshot key makes them
+  forget their trusted files (D-091).
 
 **Output** (`--json`): `repository`, `directory`, `committed`, `pending`,
 `root_sha256` and `root_version` (the newest root file in place), `add_command`,
@@ -1167,7 +1174,16 @@ public key their signature must verify with.
 (leftovers of an interrupted run). `key generate`: `private_key`,
 `public_key_file`, `public_key`. Human output says the same in lines.
 
-**Errors** (exit 1 unless stated): `incomplete` (the release is kept in
+**Before anything is put in place** a complete release is read with the client's
+own update code twice, as a client of the previous release and as a newly added
+one, at the current time; if either would refuse it the command refuses and changes
+nothing. A pending release's plan must also be the one its command made (a key
+rotation of role R plans exactly root, R and what references R). A pending release
+whose stored metadata expired while it waited cannot be re-dated: remove
+`DIR/pending` and run the command again.
+
+**Errors** (exit 1 unless stated): `expired` (clients would refuse the result: the
+message names the role, its date and what to do), `incomplete` (the release is kept in
 `DIR/pending`; the report on stdout says which role needs how many more signatures
 or is still to be created), `pending` (another command found a pending release),
 `busy` (another publisher command holds `DIR/.lock`), `repository` (the directory's
@@ -1207,7 +1223,9 @@ versioned targets and snapshot files; `repository.json`; the new root file; then
 `pending/` is removed. Each file is written under a temporary name, synced, renamed
 and its directory synced. Clients therefore see the complete old or the complete new
 release at every moment (they find a new root by its existence, so it comes last,
-and the files before it verify under both roots). An interrupted command leaves
+and the files before it verify under both roots; after a lost-key rotation, which
+has no old key's signature, only under the new one, so a client updating in that
+moment sees one signature error). An interrupted command leaves
 `pending/`; `spam repo sign DIR --root-sha256 HEX` finishes it. The fingerprint of
 an interrupted `create` is the SHA-256 of `DIR/pending/root.json`.
 
@@ -1216,7 +1234,8 @@ release is pending `pending/`. Directories 0755, files 0644.
 
 **Limits:** archives as for packages (128 MiB), 64 archives and 64 signing keys per
 command, 32 keys per role, 8 publisher keys; the metadata bounds of D-091 (a targets
-file over 8 MiB or 16,384 entries is refused). Not supported: removing packages,
+file over 8 MiB or 16,384 entries is refused). Not supported: removing packages
+(a command is decided, its meaning is not yet),
 changing thresholds or the number of keys, one key in several roles, HTTP upload
 (#10), building packages (#11). A `repository.json` replaced by an older, validly
 signed one with no newer files left behind is not noticed by the publisher (clients
