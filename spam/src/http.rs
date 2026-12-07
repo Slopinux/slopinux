@@ -28,7 +28,7 @@ use core::fmt;
 
 use sloplibc::ffi;
 use sloplibc::net::{self as c, SlopAddr};
-use sloptls::{AlertDescription, Config, ErrorKind, Reason, ServerName, TlsError, TrustAnchors, UnixTime};
+use sloptls::{AlertDescription, Config, ErrorKind, Position, Reason, ServerName, TlsError, TrustAnchors, UnixTime};
 
 use crate::fs::Fd;
 use crate::http_response::{
@@ -254,6 +254,13 @@ pub fn tls_text(error: &TlsError, handshake: bool) -> String {
             ),
             K::HostNameMismatch => String::from("the server's certificate does not match the host name"),
             K::NoSubjectAltName => String::from("the server's certificate names no host (no subjectAltName)"),
+            // D-120: a certificate of the user's CA file, not one the server sent.
+            K::Expired if e.position == Position::Anchor => {
+                String::from("a CA certificate of the CA file has expired (a new CA file is needed)")
+            }
+            K::NotYetValid if e.position == Position::Anchor => {
+                String::from("a CA certificate of the CA file is not yet valid (check the system clock)")
+            }
             K::Expired => String::from("the server's certificate has expired"),
             K::NotYetValid => {
                 String::from("the server's certificate is not yet valid (check the system clock)")

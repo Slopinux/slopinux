@@ -217,11 +217,12 @@ pub fn describe(urls: &[Url], failure: &Failure) -> String {
     parts.join("; ")
 }
 
-/// `host:port` of a URL (IPv6 in brackets).
+/// `host:port` of a URL (IPv6 in brackets), the scheme's default port too.
 pub fn host_port(url: &Url) -> String {
     let authority = url.authority();
-    if url.port() == 80 {
-        format!("{}:80", authority)
+    let default = if url.is_https() { 443 } else { 80 };
+    if url.port() == default {
+        format!("{}:{}", authority, default)
     } else {
         authority
     }
