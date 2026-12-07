@@ -124,8 +124,6 @@ pub enum ErrorKind {
     UnknownIssuer,
     /// The next certificate in the list is not the issuer of the one before it.
     IssuerMismatch,
-    /// Certificates after the end of the path that are not a copy of its anchor.
-    UnusedCertificates,
     /// An issuing certificate without basicConstraints cA (RFC 5280 6.1.4 (k)).
     NotCa,
     /// Too many intermediate certificates for a pathLenConstraint (6.1.4 (l)).
@@ -163,7 +161,7 @@ impl ErrorKind {
         use ErrorKind::*;
         match self {
             Der(_) | Malformed(_) | TooLarge(_) | DuplicateExtension | BadSignature
-            | IssuerMismatch | UnusedCertificates | NoSubjectAltName | HostNameMismatch
+            | IssuerMismatch | NoSubjectAltName | HostNameMismatch
             | InvalidHostName => Alert::BadCertificate,
             UnsupportedVersion | Sha1Signature | UnsupportedSignatureAlgorithm
             | PssParameters | SignatureAlgorithmMismatch | AlgorithmKeyMismatch
@@ -211,7 +209,6 @@ impl ErrorKind {
             ChainTooLong => "certificate chain is longer than 8 certificates",
             UnknownIssuer => "certificate is not issued by a trusted certificate authority",
             IssuerMismatch => "certificates are not in issuing order",
-            UnusedCertificates => "the server sent certificates that are not part of the chain",
             NotCa => "an issuing certificate is not a CA certificate",
             PathLengthExceeded => "certificate chain exceeds a path length constraint",
             MissingKeyCertSign => "an issuing certificate may not sign certificates",

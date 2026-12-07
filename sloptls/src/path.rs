@@ -6,19 +6,27 @@
 //! 1. if C is byte for byte a trust anchor, the path ends with C as its anchor (this is
 //!    how a self-signed or pinned server certificate is accepted, owners' answer 6);
 //! 2. else, the anchors whose encoded subject equals C's encoded issuer are tried in
-//!    file order; the first whose key verifies C's signature ends the path;
+//!    file order: the first whose key verifies C's signature and that passes its own
+//!    checks ends the path. If anchors verify C's signature but all fail their own
+//!    checks, the chain is refused with the error of the first of them (owners' answer
+//!    to D, 2026-12-07);
 //! 3. else the next certificate in the list must have C's issuer as its subject, and
 //!    the walk continues with it;
-//! 4. else the chain is refused (unknown issuer, or a bad signature if an anchor had the
-//!    right name). There is no reordering and no search over alternative paths.
+//! 4. else the chain is refused (unknown issuer, or a bad signature or refused key if
+//!    an anchor had the right name). There is no reordering and no search over
+//!    alternative paths (O-5).
 //!
-//! After the end of the path the list may hold at most one more certificate, and only
-//! a byte-for-byte copy of the anchor (servers often send their root); anything else
-//! is refused. The path, counting its anchor, has at most [`MAX_CHAIN`] certificates.
+//! The certificate where the path reaches its anchor in step 1 or 2 is the anchor
+//! point. Certificates after it are ignored (owners' answer to O-6, 2026-12-07): they
+//! are not parsed or checked, only counted (the list has at most [`MAX_CHAIN`]
+//! entries) and held to the size limit of one certificate. Certificates before it are
+//! all in the path. The path, counting its anchor, has at most [`MAX_CHAIN`]
+//! certificates (O-12).
 //!
 //! **Validation**, in the order of RFC 5280 section 6.1 (the table in docs/SLOPTLS.md
-//! lists every step and what is done with it). The anchor is checked first, then each
-//! certificate from the one the anchor issued down to the server's. The current time
+//! lists every step and what is done with it). The anchor is checked first, while the
+//! path is built ([`check_anchor`]), then each certificate from the one the anchor
+//! issued down to the server's. The current time
 //! is the caller's; validity is inclusive at both ends (4.1.2.5) with no tolerance
 //! (owners' answer 5).
 
@@ -26,10 +34,10 @@ use alloc::vec::Vec;
 
 use crate::anchors::TrustAnchors;
 use crate::cert::Certificate;
-use crate::error::{Error, ErrorKind, Position};
+use crate::error::{Error, ErrorKind, Limit, Position};
 use crate::extensions::{KU_DIGITAL_SIGNATURE, KU_KEY_CERT_SIGN};
 use crate::host::{self, ServerName};
-use crate::limits::MAX_CHAIN;
+use crate::limits::{MAX_CERTIFICATE_LEN, MAX_CHAIN};
 use crate::scheme::ServerKey;
 use crate::time::UnixTime;
 use crate::verify;
@@ -59,16 +67,21 @@ fn check_key(cert: &Certificate<'_>) -> Result<(), ErrorKind> {
     verify::check_key(&key)
 }
 
-/// Checks every certificate of the path gets, the anchor included: version 3, an
-/// accepted signature algorithm (even where the signature is not verified, so a SHA-1
-/// self-signature refuses the chain, owners' answer 2), an accepted key, and no
-/// extension that needs processing this library does not do (6.1.4 (a), (g), (i),
-/// (j), (o) and 6.1.5 (b), (f)).
+/// Checks every received certificate of the path gets: an accepted signature
+/// algorithm (owners' answer 2: no SHA-1) and the checks of
+/// [`check_profile_except_algorithm`].
 fn check_profile(cert: &Certificate<'_>) -> Result<(), ErrorKind> {
+    cert.signature_algorithm()?;
+    check_profile_except_algorithm(cert)
+}
+
+/// Checks every certificate of the path gets, the anchor included: version 3 (O-11), an
+/// accepted key, and no extension that needs processing this library does not do
+/// (6.1.4 (a), (g), (i), (j), (o) and 6.1.5 (b), (f)).
+fn check_profile_except_algorithm(cert: &Certificate<'_>) -> Result<(), ErrorKind> {
     if cert.version() != 3 {
         return Err(ErrorKind::UnsupportedVersion);
     }
-    cert.signature_algorithm()?;
     check_key(cert)?;
     let ext = cert.extensions();
     if ext.name_constraints {
@@ -103,9 +116,10 @@ fn check_issuer_role(cert: &Certificate<'_>) -> Result<(), ErrorKind> {
 }
 
 /// The checks on the server's own certificate: TLS use (RFC 8446 4.4.2.2: keyUsage, if
-/// present, has digitalSignature), purpose (extendedKeyUsage present with serverAuth;
-/// anyExtendedKeyUsage does not count; D-115), not a CA unless it is itself the anchor
-/// (D-115), and the host name (owners' answer 1, RFC 9525).
+/// present, has digitalSignature), purpose (extendedKeyUsage, if present, lists
+/// serverAuth; anyExtendedKeyUsage does not count; the owners' answer to O-1 of
+/// 2026-12-07 and RFC 5280 4.2.1.12), not a CA unless it is itself the anchor (O-2),
+/// and the host name (owners' answer 1, RFC 9525).
 fn check_server_role(cert: &Certificate<'_>, name: &ServerName, is_anchor: bool) -> Result<(), ErrorKind> {
     let ext = cert.extensions();
     if !is_anchor && ext.basic_constraints.is_some_and(|b| b.ca) {
@@ -126,65 +140,90 @@ fn check_server_role(cert: &Certificate<'_>, name: &ServerName, is_anchor: bool)
     Ok(())
 }
 
-/// The outcome of path building: how many received certificates are in the path
-/// (not counting the anchor, which may itself be one of them) and the anchor.
+/// The outcome of path building: the received certificates in the path (not the
+/// anchor, which may itself be one of the received ones), parsed, and the anchor,
+/// already checked as an anchor.
 struct Built<'a> {
-    length: usize,
+    path: Vec<Certificate<'a>>,
     anchor: Certificate<'a>,
 }
 
-fn build<'a>(received: &[&'a [u8]], parsed: &[Certificate<'a>], anchors: &'a TrustAnchors) -> Result<Built<'a>, Error> {
-    let n = parsed.len();
+/// The checks on a trust anchor that ends the path (D-115 O-9 as the owners confirmed
+/// it on 2026-12-07): version 3, an accepted signature algorithm, an accepted key, no
+/// extension this library cannot process, validity at `now`, and its role. Its own
+/// signature is not verified. `server` is the host name when the anchor is the server's own
+/// certificate (pinned, answer 6), else `None` and it must be fit to issue.
+fn check_anchor(anchor: &Certificate<'_>, now: UnixTime, server: Option<&ServerName>) -> Result<(), ErrorKind> {
+    check_profile(anchor)?;
+    check_validity(anchor, now)?;
+    match server {
+        Some(name) => check_server_role(anchor, name, true),
+        None => check_issuer_role(anchor),
+    }
+}
+
+/// Parses received certificate `i` (the walk parses only as far as the path goes).
+fn parse_received<'a>(received: &[&'a [u8]], i: usize) -> Result<Certificate<'a>, Error> {
+    Certificate::parse(received[i]).map_err(|k| Error::new(k, Position::Received(i)))
+}
+
+/// Builds the path (module documentation). Received certificates after the one where
+/// the path reaches its anchor are not looked at.
+fn build<'a>(received: &[&'a [u8]], anchors: &'a TrustAnchors, name: &ServerName, now: UnixTime) -> Result<Built<'a>, Error> {
+    let n = received.len();
     let at = |i: usize, kind: ErrorKind| Error::new(kind, Position::Received(i));
-    let mut i = 0;
-    let (length, anchor, anchor_der, next) = loop {
-        let cert = &parsed[i];
-        if let Some(a) = anchors.exact(received[i]) {
-            break (i, parsed[i], a.der.as_slice(), i + 1);
+    let at_anchor = |kind: ErrorKind| Error::new(kind, Position::Anchor);
+    // At most MAX_CHAIN entries (checked by the caller).
+    let mut path: Vec<Certificate<'a>> = Vec::with_capacity(n);
+    let mut cert = parse_received(received, 0)?;
+    loop {
+        let i = path.len();
+        // 1. The certificate is itself an anchor: the path ends with it.
+        if anchors.exact(received[i]).is_some() {
+            let server = if i == 0 { Some(name) } else { None };
+            check_anchor(&cert, now, server).map_err(at_anchor)?;
+            return Ok(Built { path, anchor: cert });
         }
+        // 2. Anchors named as its issuer, in file order: the first whose key verifies
+        // its signature and that passes its own checks ends the path (owners' answer to
+        // D, 2026-12-07). Errors: from the first anchor whose key verified, else the
+        // first error (a refused anchor key at Anchor, a bad signature at Received(i)).
         let mut first_error = None;
-        let mut found = None;
+        let mut verified_error = None;
         for a in anchors.with_subject(cert.issuer()) {
-            let candidate = Certificate::parse(&a.der).map_err(|k| Error::new(k, Position::Anchor))?;
-            // A key the policy or slopcrypto refuses is the anchor's fault; a signature
-            // that does not verify, or an algorithm the key cannot take, is the fault of
-            // the certificate that carries it.
-            let outcome = match check_key(&candidate) {
-                Err(kind) => Err(Error::new(kind, Position::Anchor)),
-                Ok(()) => check_signature(cert, &candidate).map_err(|kind| at(i, kind)),
-            };
-            match outcome {
+            let candidate = Certificate::parse(&a.der).map_err(at_anchor)?;
+            if let Err(kind) = check_key(&candidate) {
+                first_error.get_or_insert(at_anchor(kind));
+                continue;
+            }
+            if let Err(kind) = check_signature(&cert, &candidate) {
+                first_error.get_or_insert(at(i, kind));
+                continue;
+            }
+            match check_anchor(&candidate, now, None) {
                 Ok(()) => {
-                    found = Some((candidate, a.der.as_slice()));
-                    break;
+                    path.push(cert);
+                    return Ok(Built { path, anchor: candidate });
                 }
-                Err(e) => {
-                    first_error.get_or_insert(e);
+                Err(kind) => {
+                    verified_error.get_or_insert(at_anchor(kind));
                 }
             }
         }
-        if let Some((candidate, der)) = found {
-            break (i + 1, candidate, der, i + 1);
+        if let Some(e) = verified_error {
+            return Err(e);
         }
-        if i + 1 < n && parsed[i + 1].subject() == cert.issuer() {
-            i += 1;
-            continue;
+        // 3. Else the next received certificate must be named as its issuer.
+        if i + 1 >= n {
+            return Err(first_error.unwrap_or(at(i, ErrorKind::UnknownIssuer)));
         }
-        return Err(match first_error {
-            Some(e) => e,
-            None if i + 1 < n => at(i + 1, ErrorKind::IssuerMismatch),
-            None => at(i, ErrorKind::UnknownIssuer),
-        });
-    };
-    match &received[next.min(n)..] {
-        [] => {}
-        [copy] if *copy == anchor_der => {}
-        _ => return Err(at(next, ErrorKind::UnusedCertificates)),
+        let next = parse_received(received, i + 1)?;
+        if next.subject() != cert.issuer() {
+            return Err(first_error.unwrap_or(at(i + 1, ErrorKind::IssuerMismatch)));
+        }
+        path.push(cert);
+        cert = next;
     }
-    if length + 1 > MAX_CHAIN {
-        return Err(Error::new(ErrorKind::ChainTooLong, Position::None));
-    }
-    Ok(Built { length, anchor })
 }
 
 /// Validates the certificate list of a TLS 1.3 Certificate message (`certificates[0]`
@@ -197,25 +236,24 @@ pub fn verify_server(certificates: &[&[u8]], anchors: &TrustAnchors, name: &Serv
     if certificates.len() > MAX_CHAIN {
         return Err(Error::new(ErrorKind::ChainTooLong, Position::None));
     }
-    // At most MAX_CHAIN entries (checked above).
-    let mut parsed = Vec::with_capacity(certificates.len());
+    // The input limits hold for every received certificate, also those after the
+    // anchor point, which are otherwise not looked at (owners' answer to O-6).
     for (i, der) in certificates.iter().enumerate() {
-        parsed.push(Certificate::parse(der).map_err(|k| Error::new(k, Position::Received(i)))?);
+        if der.len() > MAX_CERTIFICATE_LEN {
+            return Err(Error::new(ErrorKind::TooLarge(Limit::CertificateSize), Position::Received(i)));
+        }
     }
-    let built = build(certificates, &parsed, anchors)?;
-    let path = &parsed[..built.length];
-    let anchor = &built.anchor;
-    let at_anchor = |kind| Error::new(kind, Position::Anchor);
-
-    // Trust anchor (6.1.1 (d)), checked beyond RFC 5280 (D-115): profile, validity,
-    // and its role (issuer of the path, or the server's certificate itself).
-    check_profile(anchor).map_err(at_anchor)?;
-    check_validity(anchor, now).map_err(at_anchor)?;
+    let Built { path, anchor } = build(certificates, anchors, name, now)?;
+    let anchor = &anchor;
+    // Owners' answer 4 and O-12: at most MAX_CHAIN certificates, counting the anchor.
+    if path.len() + 1 > MAX_CHAIN {
+        return Err(Error::new(ErrorKind::ChainTooLong, Position::None));
+    }
     if path.is_empty() {
-        check_server_role(anchor, name, true).map_err(at_anchor)?;
-        return ServerKey::from_key(&anchor.public_key().map_err(at_anchor)?).map_err(at_anchor);
+        // The server's own certificate is the anchor (pinned, owners' answer 6).
+        return ServerKey::from_key(&anchor.public_key().map_err(|k| Error::new(k, Position::Anchor))?)
+            .map_err(|k| Error::new(k, Position::Anchor));
     }
-    check_issuer_role(anchor).map_err(at_anchor)?;
 
     // 6.1.2 initialisation: working key and issuer name from the anchor;
     // max_path_length = n, then the anchor's own pathLenConstraint (D-115).
