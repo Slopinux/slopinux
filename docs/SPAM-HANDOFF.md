@@ -1,12 +1,10 @@
 # SPAM handoff — Stage 8 #8
 
-Updated 2026-12-06 on `stage8-8-profiles`, based on
-[PR #106](https://github.com/Slopinux/slopinux/pull/106) (`stage8-7-versions`,
-head `41fe185`). Item #8 is implemented; its local targeted validation is in
-STATUS.md and the full `make check`/`make run-tests` evidence comes from the PR's CI.
-On 2026-12-06 `main` was merged into the base (#106 head `4cf2e8e`) and then into
-this branch; the local validation of #7 and #8 predates that merge, and CI on the
-merged head verifies the merged tree.
+Updated 2026-12-07 on `stage8-8-profiles`
+([PR #110](https://github.com/Slopinux/slopinux/pull/110), based on `main`).
+Items #6 and #7 are merged into `main` (#7 as PR #106, `bbc1175`, which this branch
+contains). Item #8 is implemented; its local targeted validation is in STATUS.md
+and the full `make check`/`make run-tests` evidence comes from the PR's CI.
 PR #100's CI is green and it is ready for review; that CI predates items #6–#8.
 This is the next-session entry point, not a second specification. The repository,
 [STATUS.md](STATUS.md), [SPAM.md](SPAM.md) and [DECISIONS.md](DECISIONS.md) remain the
@@ -37,16 +35,9 @@ sources of truth. Refresh this handoff when the next milestone changes its facts
   only item #5. Both PRs are open and ready for review; neither is merged.
 - The owner merges protected `main`. Merge #98 first, then retarget #100 to `main`
   **before deleting its base branch**. Never rewrite pushed history; merge updates.
-- Item #6 is [PR #102](https://github.com/Slopinux/slopinux/pull/102), branch
-  `codex/spam-dependencies`, based on #100 (`codex/spam-core`), ready for review.
-  CI is pending. After #100 merges, retarget #102 to `main` before deleting
-  its base branch. Keep the existing PR stack intact.
-- Item #7 is [PR #106](https://github.com/Slopinux/slopinux/pull/106), branch
-  `stage8-7-versions`, based on #102 (`codex/spam-dependencies`); CI is pending. After #102 merges, retarget it to `main` before
-  deleting its base branch.
-- Item #8 is the PR from branch `stage8-8-profiles`, based on #106
-  (`stage8-7-versions`). After #106 merges, retarget it to `main` before deleting
-  its base branch.
+- Items #6 (PR #102) and #7 (PR #106) are merged into `main`.
+- Item #8 is [PR #110](https://github.com/Slopinux/slopinux/pull/110), branch
+  `stage8-8-profiles`, based on `main`. PR #121 (the build sandbox) is stacked on it.
 - Parallel branches add new modules only: repository metadata (`spam/src/repo*`,
   D-091), the HTTP client (`spam/src/http*`, `url.rs`, `download.rs`, D-092), TLS
   primitives in `slopcrypto/` (D-094) and a compiler in `slopcc/` (D-095).

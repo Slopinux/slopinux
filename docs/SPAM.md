@@ -523,9 +523,17 @@ A named profile must be created first (otherwise `not-found`, nothing created).
 `default` is integrated: in the user scope through `~/.local/bin`, in the system
 scope through `PATH`. `spam env` (#12) will build on named profiles.
 
-**Executables.** User scope, default profile, default state only: for every
-non-directory entry directly in the merged tree's `bin/`, SPAM keeps
-`~/.local/bin/NAME -> STATE/profiles/default/current/tree/bin/NAME`. The link
+**Executables.** User scope, default profile, default state only: for every NAME
+for which a lookup of `current/tree/bin/NAME` ends at a regular file of the merged
+tree, SPAM keeps
+`~/.local/bin/NAME -> STATE/profiles/default/current/tree/bin/NAME`. The lookup
+follows the merged tree's validated links at every component, as the kernel
+does, using the manifests only: `bin -> sbin`, `bin -> usr/bin` or a chain such
+as `bin -> a`, `a -> sbin` give the regular files of the directory reached, and a
+`bin/` entry linking to a file elsewhere is a name. Directories, links that
+resolve to a directory (and everything below either) and links that dangle in the
+active tree are not names (PR #110 re-review; before, every literal non-directory
+manifest entry `bin/NAME` was a name and a symlinked `bin` gave none). The link
 text goes through `current`, so a generation switch changes what it runs without
 relinking; only added and removed names are linked or unlinked. SPAM's record is
 `profiles/default/links.json`:

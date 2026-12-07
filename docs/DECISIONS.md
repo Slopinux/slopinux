@@ -4083,7 +4083,8 @@ one and mark the old one `Superseded by D-NNN`.
     object another profile uses; the pre-mutation audit, `verify` and `check` keep
     their per-profile meaning.
   - Executable links: `~/.local/bin/NAME -> STATE/profiles/default/current/tree/bin/NAME`
-    for every non-directory entry directly in the merged tree's `bin/`. Because the
+    for every NAME whose lookup `tree/bin/NAME` ends at a regular file (revised by
+    the PR #110 re-review fix below). Because the
     text goes through `current`, only added and removed names are relinked. The
     pure planner `links::decide` classifies each entry as missing, SPAM's (a symlink
     of the caller with exactly that text) or other; the rule it applies and the
@@ -4199,6 +4200,23 @@ one and mark the old one `Superseded by D-NNN`.
     for the owner of a scope (as implemented), consistent with the read-only
     `check` of answer I.
   - No open questions remain for item #8.
+- **PR #110 re-review fix (2026-12-07, implementation; the owner's rules are
+  unchanged):** the names "directly in the merged tree's `bin/`" were taken from
+  literal manifest paths starting with `bin/`, so a merged tree whose `bin` is a
+  symlink (`toolpayload` provides `sbin/mytool`, `tool-layout` provides
+  `bin -> sbin`) ran `tree/bin/mytool` but got no `~/.local/bin/mytool`, and
+  `check` saw nothing wrong. Now `links::desired`, the one definition used by the
+  link plan, the unusable-directory rule (answer c), `check`'s repair and adoption
+  and the foreign-entry refusal, takes NAME when a lookup of `tree/bin/NAME`,
+  resolved through the merged tree's links by the pure `database::resolve`
+  (manifests only, the bounds of the link check every merged tree already passes:
+  40 links, 8,192 components, no escape above the tree root), ends at a regular
+  file. Consequences for literal entries, chosen for consistency with that lookup:
+  a `bin/` link to a directory or a dangling `bin/` link is no longer a name (a
+  link in `~/.local/bin` to it would not run anything); a `bin/` link to a file
+  elsewhere still is. Alias trees derive no `bin/` names. A `bin` provided
+  differently by two packages (a directory and a link, or two links) was and is a
+  path conflict refused by the merge. No checkpoint count changed.
 - **PR #110 review fixes (implementation, within the decisions above):**
   - One rule for `~/.local/bin` (review items 2, 3, 5; answers a–c). `links.json`
     (format 1, never released before) holds `directory`, sorted `links` (names

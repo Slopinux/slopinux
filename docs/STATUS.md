@@ -171,7 +171,7 @@ PASS (1,046 commands); its CLI is byte-identical to the clean reproducibility bu
 version per name/default user profile; no repository discovery or network fetch;
 build arrays are validated but build-environment resolution remains #11. Next #7.
 **Stage 8 #7 (D-090, 2026-12-06):** implemented on branch `stage8-7-versions`,
-[PR #106](https://github.com/Slopinux/slopinux/pull/106), based on #102 (`c9b29bc`); CI is pending. The owner answered the version questions on 2026-12-06
+[PR #106](https://github.com/Slopinux/slopinux/pull/106), merged into `main` (`bbc1175`). The owner answered the version questions on 2026-12-06
 (D-090). Several versions of one package are installed side by side; only each
 name's default is merged into `current/tree/`, and a per-generation
 `current/aliases/` directory of symlinks reaches every version (`xyz`, `xyz@1`,
@@ -316,6 +316,22 @@ above PASS; `spam-unit` PASS 3,166 checks as `slop` and as root; `spam-core` PAS
 absent before and after); `spam-fuzz` binary PASS, fifteen families × 12,000, 108 s;
 `slopuser-auth-test` PASS 53 checks; `run-test-spam-core` PASS 112 checks in 13 s
 of guest time, no panic. CI (three jobs) verifies the complete merged tree.
+
+**Stage 8 #8 PR #110 re-review fixes (2026-12-07, local):** `~/.local/bin` names
+are now what a lookup of `current/tree/bin/NAME` resolves to in the merged tree
+(`database::resolve` over the validated link graph), so a `bin -> sbin` layout is
+linked (D-093 "PR #110 re-review fix"); a redundant borrow in a `format!`
+argument (`profile.rs`) was removed for newer Clippy (only Clippy 1.96.0 was run
+here). Fail-before (old code, new tests): the reviewer's shape planned no `link`
+for `mytool`; `spam-unit` failed 6 of 3,245 (`bin -> sbin`, `bin -> usr/bin`, a
+chain, `bin -> .`, a link to a directory inside `bin`, a dangling link).
+Pass-after (test VM under TCG): `spam-unit` binary PASS 3,245 checks as `slop`
+and root; `linked_bin_shapes` PASS; `spam-core` PASS 7,479 commands as `slop` and
+as root (checkpoint counts unchanged: 17, 24, 18, 6, 5, 144 cases;
+`/var/lib/spam` absent before and after); `spam-fuzz` binary PASS sixteen
+families × 12,000 (125 s, runner limit 120 s under emulation);
+`run-test-spam-core` PASS 198 checks. Not run locally: `make check`, `make
+run-tests`, `make repro-check`, `make analyze`, Clippy newer than 1.96.0.
 
 **Stage 8 #8 merged with #7's alias trees (2026-12-07, local):** `stage8-7-versions`
 (D-090 amendment: each exact alias is a link tree of its dependency closure, then a
@@ -1611,11 +1627,10 @@ QEMU guest booted from the same image. Kernel 7.3.6-zen1-2-zen.
 ## Next tasks (in priority order)
 
 1. Stage 8 — SPAM (D-064): item #6 is implemented and tested (D-089); #98, #100 and
-   #102 are merged into `main`. Item #7 is PR #106 (`stage8-7-versions`, based on
-   `main`); its alias tree amendment (D-090, 2026-12-06) had three points that the
-   owner confirmed as implemented. Item #8 is implemented (D-093) on
-   `stage8-8-profiles` (PR #110, based on #106, merged up to `2ca3c15`, which
-   contains `main`), including the PR #110 review fixes and the relayed answers to
+   #102 are merged into `main`, and so is item #7 (PR #106, `bbc1175`); its alias
+   tree amendment (D-090, 2026-12-06) had three points that the owner confirmed as
+   implemented. Item #8 is implemented (D-093) on `stage8-8-profiles` (PR #110,
+   based on `main`; PR #121 is stacked on it), including the PR #110 review fixes and the relayed answers to
    D-093 I–N and (a)–(h); the owner should confirm the relayed answers (D-093
    records their provenance); record its CI result. Next on this chain: #9 part 2,
    repository integration, once the metadata library PR (D-091) lands. Start with

@@ -871,7 +871,16 @@ never end up in a runtime image, and the ELF audit enforces that.
   unsorted and hand-edited `links.json` (b), a symlinked, group/other-writable or
   (as root) foreign `~/.local/bin` and a symlinked `~/.local` (c), and a matrix
   where, after an error or SIGKILL at every link checkpoint, the user creates a
-  file with the pending name or an unrelated name (item 2). The tests that encoded the old
+  file with the pending name or an unrelated name (item 2). The re-review added
+  `linked_bin_shapes`: the reviewer's `bin -> sbin` shape (install links and runs
+  `~/.local/bin/mytool`, `check` clean, repairs and adopts it, removing the layout
+  package unlinks it, a foreign entry refuses a new install), `bin -> usr/bin`, a
+  chain `bin -> a -> sbin`, a link to a directory inside `bin/` (no names), a `bin/`
+  link to a file elsewhere (linked), and a link that dangles only while another
+  version is the default (unlinked by `use`, linked again); `scope-cases` checks
+  the same derivation on constructed databases, plus `bin -> .`, a file or missing
+  target for `bin`, and escaping, looping and through-a-file links refused with the
+  tree. The tests that encoded the old
   layout use `STATE/profiles/default/...` now; `list --profile other` and
   `--system` as a user changed deliberately from usage errors to `not-found` and
   `permission` (exit 1). The core QEMU image also runs the system scope as root
