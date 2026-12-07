@@ -66,6 +66,9 @@ fn gen_reference(rng: &mut Rng) -> String {
 /// The URL invariants; `Err` names the broken one.
 fn check_url(url: &Url) -> Result<(), String> {
     let text = url.to_text();
+    if !text.starts_with(url.scheme()) || text.as_bytes().get(url.scheme().len()) != Some(&b':') {
+        return Err(format!("scheme not kept: {}", text));
+    }
     if text.len() > MAX_URL {
         return Err(format!("url longer than MAX_URL: {}", text.len()));
     }
@@ -89,7 +92,8 @@ fn check_url(url: &Url) -> Result<(), String> {
 }
 
 pub(super) fn urls(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<(), String> {
-    let base = Url::parse("http://base.example/a/b/c?q").map_err(|e| format!("base: {:?}", e))?;
+    let plain = Url::parse("http://base.example/a/b/c?q").map_err(|e| format!("base: {:?}", e))?;
+    let secure = Url::parse("https://base.example/a/b/c?q").map_err(|e| format!("base: {:?}", e))?;
     for i in 0..count {
         let mut input = gen_url(rng).into_bytes();
         if i % 2 == 1 {
@@ -112,6 +116,8 @@ pub(super) fn urls(rng: &mut Rng, count: u64, accepted: &mut usize) -> Result<()
             mutate(rng, &mut reference);
         }
         let reference = String::from_utf8_lossy(&reference);
+        // Stage 8 #13 part 5: half the references are resolved against an https base.
+        let base = if i % 2 == 0 { &plain } else { &secure };
         if let Ok(joined) = base.join(&reference) {
             check_url(&joined).map_err(|e| format!("join {:?}: {}", reference, e))?;
         }
