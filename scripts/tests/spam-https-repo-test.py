@@ -31,9 +31,10 @@ final; a server certificate from another CA between two updates; the server drop
 the connection at each stage; damaged or missing stored CA files (the repository is
 damaged, nothing is fetched, never "unverified"); remove and add again resuming the
 trusted state with the new CA file; set-mirrors with https://; two https://
-repositories with different CAs in one install; error and SIGKILL at every
-checkpoint of repo add, repo remove and the re-add of a removed repository (no stray
-CA file after spam check); the user scope; and acceptance criterion 9 run from a
+repositories with different CAs in one install (and no second repository's run
+after a failed archive); error and SIGKILL at every checkpoint of repo add, repo
+remove and the re-add of a removed repository (afterwards one more command leaves
+exactly the files the list names); the user scope; and acceptance criterion 9 run from a
 local directory, over http:// and over https://, with the stored result codes of
 every case compared across the three transports. No connection ever reaches a TLS
 port in plain HTTP.
@@ -919,9 +920,15 @@ def two_cas():
 
 # ------------------------------------------------------------------ fault matrices
 def faults(digest):
-    """Error and SIGKILL at every checkpoint of repo add and repo remove of an
-    https:// repository: the old or the new configuration, and after spam check
-    exactly one CA file per https:// repository in the list."""
+    """Error and SIGKILL at every checkpoint of repo add, repo remove and the
+    re-add of a removed https:// repository (which resumes the retained state:
+    it drops the retained entry, deletes the old state file and stores a new CA
+    copy): afterwards the list loads and names only files that are there, at most
+    one CA file no list names is left (between writing it and the commit, or the
+    commit and deleting it), and one more successful command (the command again,
+    or an update where it was committed) leaves exactly the files the list names
+    besides .tmp- files of interrupted writes (and, for a remove interrupted
+    after its commit, its CA copy), which spam check then removes."""
     server = serve(s.base)
     url = f"{server.url}/repo-secure"
     base = s.state("https-matrix-base")
@@ -930,6 +937,16 @@ def faults(digest):
     if baseline.exists():
         shutil.rmtree(baseline)
     shutil.copytree(base, baseline, symlinks=True)
+    s.value(base, "repo", "remove", "secure")
+    removed = s.base / "https-matrix-removed"
+    if removed.exists():
+        shutil.rmtree(removed)
+    shutil.copytree(base, removed, symlinks=True)
+    assert ca_files(removed) == [] and json.loads((removed / "repositories/list.json").read_text())["retained"]
+    # The re-add's CA file: other bytes than the first one (a new copy).
+    again = scratch / "ca-matrix.pem"
+    again.write_bytes(CA.read_bytes() + b"\n# given again\n")
+    os.chmod(again, 0o644)
     work = s.base / "https-matrix-work"
 
     def reset(source):
@@ -940,19 +957,40 @@ def faults(digest):
 
     def listed():
         return [r["name"] for r in s.value(work, "repo", "list")]
+
+    def named():
+        if not (work / "repositories/list.json").exists():
+            return set()  # a first add interrupted before its commit
+        data = json.loads((work / "repositories/list.json").read_text())
+        files = {"list.json"} | {e["state"] + ".json" for e in data["repositories"] + data.get("retained", [])}
+        return files | {e["ca"]["file"] + ".pem" for e in data["repositories"] if e.get("ca")}
+
+    def present():
+        d = work / "repositories"
+        return {p.name for p in d.iterdir()} if d.exists() else set()
+
+    add_args = ["repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA]
+    readd_args = ["repo", "add", "secure", url, "--root-sha256", digest, "--ca", again]
+
+    def readd_retry():
+        if listed() == ["secure"]:
+            assert s.value(work, "update")[0]["last_update"] == "ok"
+        else:
+            assert s.value(work, *readd_args)["resumed"]
     cases = [
-        ("repo add", None, ["repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA], 7,
-         lambda: listed() == ["secure"] or s.value(work, "repo", "add", "secure", url, "--root-sha256", digest, "--ca", CA)),
+        ("repo add", None, add_args, 7,
+         lambda: listed() == ["secure"] and s.value(work, "update") or s.value(work, *add_args), "repo-ca-written"),
         ("repo remove", baseline, ["repo", "remove", "secure"], 6,
-         lambda: listed() == [] or s.value(work, "repo", "remove", "secure")),
+         lambda: listed() == [] or s.value(work, "repo", "remove", "secure"), "repo-ca-removed"),
+        ("repo add of a removed repository", removed, readd_args, 8, readd_retry, "repo-ca-written"),
     ]
     lines = []
-    for label, source, args, expected, retry in cases:
+    for label, source, args, expected, retry, step in cases:
         reset(source)
         calibration = s.spam(work, *args, executable=fault)
         steps = [l for l in calibration.stderr.decode().splitlines() if l.startswith("fault-step:")]
         assert len(steps) == expected, (label, steps)
-        assert any(l.endswith(" repo-ca-written" if label == "repo add" else " repo-ca-removed") for l in steps), steps
+        assert any(l.endswith(" " + step) for l in steps), steps
         strays = 0
         for number in range(1, len(steps) + 1):
             for killed in [False, True]:
@@ -963,19 +1001,28 @@ def faults(digest):
                     continue
                 names = listed()
                 assert names in ([], ["secure"]), (label, number, killed, names)
+                assert named() <= present(), (label, number, killed, named(), present())
                 cas = ca_files(work)
                 # At most one CA file no list names, and only between writing it
                 # and the commit (add) or the commit and deleting it (remove).
                 assert len(cas) - len(names) in (0, 1), (label, number, killed, cas)
                 strays += len(cas) - len(names)
-                checked = s.value(work, "check")
-                assert checked["ok"] and len(ca_files(work)) == len(listed()), (label, number, killed, checked)
                 if names:
                     assert s.value(work, "repo", "list")[0]["status"] == "ok", (label, number, killed)
                 retry()
-                assert s.value(work, "check")["ok"] and len(ca_files(work)) == len(listed())
+                # .tmp- files of interrupted writes stay for spam check (repos.rs);
+                # so does the CA copy of a remove interrupted after its commit,
+                # which has no further command (no repository is left to update).
+                kept = {n for n in present() if not n.startswith(".tmp-")}
+                assert kept == named() or (label == "repo remove" and len(kept - named()) == 1
+                                           and ca_files(work)), (label, number, killed, present(), named())
+                checked = s.value(work, "check")
+                assert checked["ok"] and present() == named(), (label, number, killed, checked)
+                assert len(ca_files(work)) == len(listed())
                 assert not [p for p in (work / "repositories").iterdir() if p.name.startswith(".tmp-")]
-        lines.append(f"{label} (https://): {len(steps)} checkpoints, error and SIGKILL at each, {strays} stray CA files all removed by check")
+        after = "spam check" if label == "repo remove" else "one more command and spam check"
+        lines.append(f"{label} (https://): {len(steps)} checkpoints ({' '.join(l.split()[-1] for l in steps)}), error and "
+                     f"SIGKILL at each, {strays} stray CA files, exactly the named files after {after}")
     matrix.extend(lines)
 
 
