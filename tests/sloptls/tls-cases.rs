@@ -210,7 +210,11 @@ fn re_fragmentation(t: &mut Tally) {
         for piece in stream.chunks(chunk) {
             let mut at = 0;
             while at < piece.len() {
-                at += client.receive(&piece[at..]).ok()?;
+                let k = client.receive(&piece[at..]).ok()?;
+                if k == 0 {
+                    return None;
+                }
+                at += k;
             }
         }
         Some((client.status(), client.output().to_vec()))
@@ -262,9 +266,16 @@ fn post_handshake(t: &mut Tally) {
     let mut sent = 0;
     let mut wire = Vec::new();
     while sent < big.len() {
-        let n = client.write(&big[sent..]).unwrap_or(0);
-        if n == 0 {
-            t.check(!client.output().is_empty(), "write blocks only with pending output");
+        let n = match client.write(&big[sent..]) {
+            Ok(n) => n,
+            Err(e) => {
+                t.check(false, &alloc::format!("100,000-byte write failed: {:?}", e));
+                break;
+            }
+        };
+        if n == 0 && client.output().is_empty() {
+            t.check(false, "write blocks only with pending output");
+            break;
         }
         sent += n;
         wire.extend_from_slice(client.output());

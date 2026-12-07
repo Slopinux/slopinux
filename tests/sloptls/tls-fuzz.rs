@@ -97,15 +97,21 @@ fn mutate_message(rng: &mut Rng, msgs: &mut Vec<Vec<u8>>) {
     }
     let i = rng.below(msgs.len());
     match rng.below(11) {
+        // A message an earlier mutation emptied has no bit or byte to change.
         0 | 1 => {
             let m = &mut msgs[i];
             let bit = rng.below(m.len() * 8);
-            m[bit / 8] ^= 1 << (bit % 8);
+            if let Some(b) = m.get_mut(bit / 8) {
+                *b ^= 1 << (bit % 8);
+            }
         }
         2 => {
             let m = &mut msgs[i];
             let at = rng.below(m.len());
-            m[at] = rng.byte();
+            let v = rng.byte();
+            if let Some(b) = m.get_mut(at) {
+                *b = v;
+            }
         }
         3 => {
             let m = &mut msgs[i];
