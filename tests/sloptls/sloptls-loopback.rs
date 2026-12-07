@@ -36,7 +36,7 @@ use alloc::vec::Vec;
 use sloplibc::ffi;
 use sloplibc::io::write_all;
 use sloplibc::errln;
-use sloptls::{AlertDescription, Client, Config, ServerName, Status, TlsError, TrustAnchors, UnixTime};
+use sloptls::{AlertDescription, Alpn, Client, Config, ServerName, Status, TlsError, TrustAnchors, UnixTime};
 
 sloplibc::entry!(sloptls_loopback);
 
@@ -242,7 +242,10 @@ fn run(args: &[&[u8]]) -> i32 {
                         n.suite.name(),
                         n.group.name(),
                         n.signature_scheme.map_or(0, |s| s.to_u16()),
-                        n.alpn.as_deref().map_or(String::from("none"), |a| String::from(core::str::from_utf8(a).unwrap_or("?"))),
+                        match &n.alpn {
+                            Alpn::Confirmed(a) => String::from(core::str::from_utf8(a).unwrap_or("?")),
+                            Alpn::NotConfirmed => String::from("not-confirmed"),
+                        },
                         u8::from(n.hello_retry)
                     )
                 });
