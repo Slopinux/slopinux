@@ -179,19 +179,40 @@ def cache_rules(s):
     in place (item 3)."""
     lib = s.archive("libgreet", "1.0.0", path="lib/greet", description="Greeting library")
     d = repo(s, "cache", [(lib, "p/libgreet.slpkg")])
+    good = lib.read_bytes()
     st = s.state("cache-rules")
     add(s, st, "cache", *d)
     s.value(st, "install", "libgreet")
     (cached,) = list((st / "cache").iterdir())
-    good = cached.read_bytes()
+    assert cached.read_bytes() == good
     s.value(st, "remove", "libgreet")
     other = s.archive("libgreet", "1.0.0", path="lib/other", description="Greeting library")
     assert other.read_bytes() != good
+    # Owners' answer (2026-12-07): a cached archive that fails its check is
+    # deleted and fetched again; the fetched copy is verified as always. A dry
+    # run changes nothing (it reads the repository's copy instead).
+    for label, content in [("another archive", other.read_bytes()), ("a longer file", good + b"x"),
+                           ("a shorter file", good[:-1])]:
+        cached.write_bytes(content)
+        cached.chmod(0o644)
+        dry = s.value(st, "install", "libgreet", "--dry-run")
+        assert dry["dry_run"] and cached.read_bytes() == content, label
+        s.value(st, "install", "libgreet")
+        assert cached.read_bytes() == good, label
+        assert s.names(st) == {("libgreet", "1.0.0")}, label
+        s.value(st, "remove", "libgreet")
+    # The repository's copy fails too: the ordinary verification failure, once.
+    served = d[0] / "p/libgreet.slpkg"
     cached.write_bytes(other.read_bytes())
+    served.write_bytes(other.read_bytes())
     before = s.snapshot(st / "profiles")
     error = s.error(st, "install", "libgreet")
-    assert error["code"] == "untrusted" and "SHA-256 differs" in error["message"], error
-    assert s.snapshot(st / "profiles") == before and cached.read_bytes() == other.read_bytes()
+    assert error["code"] == "untrusted" and "nothing was installed" in error["message"], error
+    assert s.snapshot(st / "profiles") == before and not cached.exists()
+    served.write_bytes(good)
+    s.value(st, "install", "libgreet")
+    assert cached.read_bytes() == good
+    s.value(st, "remove", "libgreet")
     outside = s.base / "cache-outside.slpkg"
     outside.write_bytes(good)
     variants = [("a symbolic link", lambda: cached.symlink_to(outside)),
@@ -348,10 +369,25 @@ def terminal_text(s):
     assert b"\xe2\x80\xa8" not in raw and json.loads(raw)["error"]["code"] == "usage", raw
 
 
+def listing(st):
+    return json.loads((st / "repositories/list.json").read_text())
+
+
+def state_files(st):
+    return sorted(p.name for p in (st / "repositories").iterdir() if p.name.startswith("s-"))
+
+
+def named_states(st):
+    data = listing(st)
+    return sorted(r["state"] + ".json" for r in data["repositories"] + data.get("retained", []))
+
+
 def readd(s):
-    """`repo remove` then `repo add` starts fresh: the rollback floors are
-    forgotten (today's behaviour, open question B awaiting the owner), and
-    `repo remove` says so."""
+    """Owners' answer (2026-12-07): `repo remove` keeps the repository's trusted
+    state, and `repo add` with the same name and root fingerprint resumes from
+    it, so a replayed older release is refused; another root fingerprint starts
+    fresh and keeps the retained state; a retained state that cannot be used never
+    blocks `repo add` (it starts fresh, says so and drops it)."""
     lib = s.archive("libgreet", "1.0.0", path="lib/greet")
     pk = [(lib, "p/libgreet.slpkg")]
     d, digest = repo(s, "rb", pk)
@@ -359,12 +395,77 @@ def readd(s):
     add(s, st, "rb", d, digest)
     s.publish(d, "rb", packages=pk, version=2)
     assert s.value(st, "update")[0]["versions"]["targets"] == 2
-    s.publish(d, "rb", packages=pk, version=1)
-    assert "rollback" in s.error(st, "update")["message"]
     out, _ = human(s, st, "repo", "remove", "rb")
-    assert "rollback protection" in out, out
+    assert "trusted metadata state is kept" in out and "same root" in out, out
+    assert [(r["name"], r["root_sha256"]) for r in listing(st)["retained"]] == [("rb", digest)]
+    assert state_files(st) == named_states(st) and len(state_files(st)) == 1
+    # The directory replays release 1: the retained floors refuse it.
+    s.publish(d, "rb", packages=pk, version=1)
+    before = s.snapshot(st)
+    error = s.error(st, "repo", "add", "rb", d, "--root-sha256", digest)
+    assert error["code"] == "repository" and "rollback" in error["message"], error
+    assert s.snapshot(st) == before
+    # A newer release: the add resumes from the retained state.
+    s.publish(d, "rb", packages=pk, version=3)
     added = s.value(st, "repo", "add", "rb", d, "--root-sha256", digest)
-    assert added["repository"]["versions"]["targets"] == 1, added  # open question B: (a)
+    assert added["resumed"] is True and added["repository"]["versions"]["targets"] == 3, added
+    assert listing(st)["retained"] == [] and state_files(st) == named_states(st)
+    # Another root fingerprint for the same name starts fresh; the retained state
+    # of the first root stays.
+    s.value(st, "repo", "remove", "rb")
+    other_dir = s.base / "r-rb-other"
+    if other_dir.exists():
+        shutil.rmtree(other_dir)
+    other = s.publish(other_dir, "rb", roots=[s.root(expires=s.now() + 400 * DAY)], packages=pk)["1"]
+    assert other != digest
+    added = s.value(st, "repo", "add", "rb", other_dir, "--root-sha256", other)
+    assert added["resumed"] is False and added["repository"]["versions"]["targets"] == 1, added
+    assert [(r["name"], r["root_sha256"]) for r in listing(st)["retained"]] == [("rb", digest)]
+    s.value(st, "repo", "remove", "rb")
+    assert sorted(r["root_sha256"] for r in listing(st)["retained"]) == sorted([digest, other])
+    # A retained state that cannot be used: check reports it; repo add with its
+    # root starts fresh, says why, and drops it.
+    kept = next(r for r in listing(st)["retained"] if r["root_sha256"] == digest)
+    path = st / "repositories" / (kept["state"] + ".json")
+    path.write_bytes(b"garbage")
+    checked = s.error(st, "check")
+    assert checked["code"] == "invalid" and kept["state"] in checked["message"], checked
+    out, _ = human(s, st, "repo", "add", "rb", d, "--root-sha256", digest)
+    assert "starts fresh" in out and "cannot be used" in out, out
+    assert [r["root_sha256"] for r in listing(st)["retained"]] == [other]
+    assert s.value(st, "check")["ok"] and state_files(st) == named_states(st)
+
+
+def state_cleanup(s):
+    """Owners' answer (2026-12-07): older copies of a repository's trusted state
+    are deleted after each successful update, after the list naming the new one
+    is committed, and only spam's own state files no list names."""
+    lib = s.archive("libgreet", "1.0.0", path="lib/greet")
+    pk = [(lib, "p/libgreet.slpkg")]
+    d, digest = repo(s, "sc", pk)
+    st = s.state("cleanup")
+    add(s, st, "sc", d, digest)
+    assert state_files(st) == named_states(st) and len(state_files(st)) == 1
+    s.publish(d, "sc", packages=pk, version=2)
+    s.value(st, "update")
+    assert state_files(st) == named_states(st) and len(state_files(st)) == 1
+    # A failed update that saved progress keeps the older copy until an update
+    # succeeds.
+    s.publish(d, "sc", packages=pk, version=3, roles=["timestamp", "snapshot"])
+    s.error(st, "update")
+    assert len(state_files(st)) == 2 and len(named_states(st)) == 1
+    assert s.value(st, "check")["ok"]
+    # Not spam's: a symbolic link with a state name is never removed.
+    foreign = st / "repositories" / ("s-" + "0" * 32 + ".json")
+    foreign.symlink_to(st / "repositories/list.json")
+    s.publish(d, "sc", packages=pk, version=4)
+    s.value(st, "update")
+    assert foreign.is_symlink()
+    foreign.unlink()
+    assert state_files(st) == named_states(st) and len(state_files(st)) == 1
+    # After repo remove the one current state is kept, nothing else.
+    s.value(st, "repo", "remove", "sc")
+    assert state_files(st) == named_states(st) and len(state_files(st)) == 1
 
 
 def format3(s):
@@ -514,6 +615,7 @@ def test(s):
     limits(s)
     terminal_text(s)
     readd(s)
+    state_cleanup(s)
     format3(s)
     arch_variants(s)
     version_discovery(s)
