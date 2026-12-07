@@ -18,9 +18,13 @@
 //! label by label, ASCII case-insensitively; an IP host with iPAddress entries only,
 //! byte for byte (4 bytes for IPv4, 16 for IPv6; an IPv4-mapped IPv6 host is IPv6). A
 //! dNSName entry with a wildcard matches only if `*` is the entire leftmost label, the
-//! only `*`, and at least two labels follow it (D-115 open question: `*.example` never
-//! matches); it then stands for exactly one non-empty label. Presented identifiers that
-//! are not valid in these terms are ignored (RFC 9525 6.3: "MUST be ignored").
+//! only `*`, and at least two labels follow it (D-115 O-13: `*.example` never
+//! matches); it then stands for exactly one non-empty label. The certificate parser
+//! already refused every entry that is not well formed (`extensions::general_name`:
+//! dNSNames in the preferred name syntax, iPAddress entries of 4 or 16 bytes), so the
+//! only entries matching passes over are well-formed ones that cannot match: other
+//! forms, the other address family, and `*.example`. [`dns_matches`] keeps its own
+//! syntax checks for presented names that do not come from a parsed certificate.
 
 use crate::der::Reader;
 use crate::error::ErrorKind;
