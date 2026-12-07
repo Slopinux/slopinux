@@ -618,6 +618,137 @@ pub struct Report {
     pub removed: Vec<String>,
 }
 
+/// The repository as a client would read it: the directory, with some files
+/// replaced (`put`) or absent (`hide`).
+struct View<'a> {
+    inner: &'a mut LocalDirectory,
+    put: BTreeMap<String, Vec<u8>>,
+    hide: Vec<String>,
+}
+
+impl Transport for View<'_> {
+    fn fetch(&mut self, path: &str, max: usize) -> core::result::Result<Vec<u8>, FetchError> {
+        if self.hide.iter().any(|h| h == path) {
+            return Err(FetchError::NotFound);
+        }
+        match self.put.get(path) {
+            Some(bytes) if bytes.len() > max => Err(FetchError::TooLarge),
+            Some(bytes) => Ok(bytes.clone()),
+            None => self.inner.fetch(path, max),
+        }
+    }
+}
+
+fn file_path(release: &Release, base: Option<&Base>, role: Role) -> String {
+    let v = release.version(base, role);
+    match role {
+        Role::Root => repository::root_path(v),
+        Role::Targets => repository::targets_path(v),
+        Role::Snapshot => repository::snapshot_path(v),
+        Role::Timestamp => repository::TIMESTAMP_PATH.to_string(),
+    }
+}
+
+/// A reader's refusal of the assembled release, as the publisher's error: an
+/// expired role is named with its date and what to do (the stored document of a
+/// pending release cannot be re-dated: it is given up by removing `pending`, as
+/// the owners decided, and made again; a role the release does not renew needs
+/// its own date), anything else is `repository`.
+fn reader_refusal(e: MetaError, release: &Release, base: Option<&Base>, path: &str) -> Error {
+    if let MetaError::Expired(role) = e {
+        let in_release = release.files.get(&role).and_then(|b| {
+            let doc = Envelope::parse(b, role).ok()?.document;
+            json_expires(&doc)
+        });
+        let in_base = base.map(|b| match role {
+            Role::Root => b.root.doc.header.expires,
+            Role::Timestamp => b.timestamp.doc.header.expires,
+            Role::Snapshot => b.snapshot.doc.header.expires,
+            Role::Targets => b.targets.doc.header.expires,
+        });
+        return match in_release {
+            Some(at) => refuse(
+                "expired",
+                format!(
+                    "the release cannot be put in place: its {} metadata expired at {} while the release waited for signatures, and clients refuse expired metadata; nothing was changed. A signed document cannot be re-dated: remove {}/pending and run the command again with new dates",
+                    role.name(),
+                    crate::date::format(at),
+                    path
+                ),
+            ),
+            None => refuse(
+                "expired",
+                format!(
+                    "the release cannot be put in place: the repository's {} metadata expired at {} and this release does not renew it, so clients would refuse the result; nothing was changed. Renew it too (--expires {}=DATE)",
+                    role.name(),
+                    in_base.map(crate::date::format).unwrap_or_default(),
+                    role.name()
+                ),
+            ),
+        };
+    }
+    refuse(
+        "repository",
+        format!(
+            "the release would not be accepted by clients ({}); nothing was changed",
+            repo_config::describe(e)
+        ),
+    )
+}
+
+/// The `expires` member of a document's JSON text.
+fn json_expires(document: &str) -> Option<u64> {
+    crate::json::parse(document.as_bytes()).ok()?.get("expires")?.as_u64()
+}
+
+/// The last check before anything of a complete release is written or put in
+/// place (review round 2, R1 and the maintainer's expiry finding): the repository
+/// as it will be is read with the client's own code, `repo_trust::update`, at
+/// `now`, (1) by a client that trusts the base release (it walks to any new root,
+/// applies recovery and every rollback rule from the base's floors) and (2) by a
+/// fresh client added with the publisher's fingerprint. Both must accept it and
+/// get usable, unexpired targets. Whatever the pending area held, nothing reaches
+/// clients unless readers accept it; a refusal changes nothing.
+fn accepted_by_readers(repo: &Opened, base: Option<&Base>, release: &Release, anchor: &[u8; 32], now: u64) -> Result<()> {
+    let name = release.plan.repository.clone();
+    let mut inner = repo.transport()?;
+    let refusal = |e: MetaError| reader_refusal(e, release, base, &repo.path);
+    let mut put = BTreeMap::new();
+    for (role, bytes) in &release.files {
+        put.insert(file_path(release, base, *role), bytes.clone());
+    }
+    if let Some(b) = base {
+        put.entry(repository::TIMESTAMP_PATH.to_string()).or_insert_with(|| b.timestamp.bytes.clone());
+        // The client at the base release: what it trusted when the base was new.
+        let then = [
+            b.root.doc.header.issued,
+            b.timestamp.doc.header.issued,
+            b.snapshot.doc.header.issued,
+            b.targets.doc.header.issued,
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+        let mut old = View {
+            inner: &mut inner,
+            put: [(repository::TIMESTAMP_PATH.to_string(), b.timestamp.bytes.clone())].into_iter().collect(),
+            hide: release.files.keys().map(|r| file_path(release, base, *r)).filter(|p| p != repository::TIMESTAMP_PATH).collect(),
+        };
+        let anchored = repo_trust::bootstrap(&name, &package::sha256(&b.root.bytes), &mut old, then).map_err(refusal)?;
+        let at_base = repo_trust::update(&anchored, &mut old, then).state;
+        let mut new = View { inner: &mut inner, put: put.clone(), hide: Vec::new() };
+        let update = repo_trust::update(&at_base, &mut new, now);
+        update.result.map_err(refusal)?;
+        update.state.targets(now).map_err(refusal)?;
+    }
+    let mut new = View { inner: &mut inner, put, hide: Vec::new() };
+    let fresh = repo_trust::bootstrap(&name, anchor, &mut new, now).map_err(refusal)?;
+    let update = repo_trust::update(&fresh, &mut new, now);
+    update.result.map_err(refusal)?;
+    update.state.targets(now).map_err(refusal)?;
+    Ok(())
+}
+
 /// What the commands share: signs what the run can, writes the archives and the
 /// pending release, and commits once every threshold is met.
 fn finish(
@@ -627,6 +758,7 @@ fn finish(
     create: &Create,
     seeds: &[&Seed],
     archives: &[(Target, Vec<u8>)],
+    clock: (Option<&[u8; 32]>, u64),
     hook: Hook,
 ) -> Result<Report> {
     let base = start.base.as_ref();
@@ -653,6 +785,12 @@ fn finish(
             "spam repo create needs the signing keys of the whole root threshold in one run: the root file's SHA-256 is the repository's fingerprint and changes with every signature".to_string(),
         ));
     }
+    let complete = release.complete(base);
+    if complete {
+        // `create` has no fingerprint yet: its own root file is the anchor.
+        let own = release.files.get(&Role::Root).map(|b| package::sha256(b)).unwrap_or([0; 32]);
+        accepted_by_readers(repo, base, &release, clock.0.unwrap_or(&own), clock.1)?;
+    }
     for (entry, bytes) in archives {
         let name = publish::archive_path(&entry.sha256);
         let leaf = name.trim_start_matches("packages/");
@@ -665,7 +803,7 @@ fn finish(
     } else {
         repo.update_pending(&release, &changed, hook)?;
     }
-    let committed = release.complete(base);
+    let committed = complete;
     if committed {
         repo.commit(&release, base, hook)?;
     }
@@ -745,7 +883,7 @@ pub fn create(repo: &Opened, name: &str, roles: &NewRoles, expires: &BTreeMap<Ro
         targets: Some(Targets { header, packages: Vec::new(), unread: Vec::new() }),
     };
     let start = Start { base: None, pending: None, newest: None };
-    finish(repo, start, Some(Release::new(plan)), &make, seeds, &[], hook)
+    finish(repo, start, Some(Release::new(plan)), &make, seeds, &[], (None, now), hook)
 }
 
 /// Builds the targets entry of an archive from the archive itself
@@ -806,7 +944,7 @@ pub fn publish(repo: &Opened, anchor: &[u8; 32], archives: Vec<(Target, Vec<u8>)
         roles: publish::closure(&[Role::Targets]),
     };
     let make = Create { issued: now, expires: expires.clone(), root: None, targets: Some(targets) };
-    finish(repo, start, Some(Release::new(plan)), &make, seeds, &archives, hook)
+    finish(repo, start, Some(Release::new(plan)), &make, seeds, &archives, (Some(anchor), now), hook)
 }
 
 /// `spam repo sign DIR`: with a pending release, adds signatures and creates the
@@ -817,7 +955,7 @@ pub fn sign(repo: &Opened, anchor: &[u8; 32], expires: &BTreeMap<Role, u64>, see
     let start = repo.start(anchor, now)?;
     if start.pending.is_some() {
         let make = Create { issued: now, expires: expires.clone(), root: None, targets: None };
-        return finish(repo, start, None, &make, seeds, &[], hook);
+        return finish(repo, start, None, &make, seeds, &[], (Some(anchor), now), hook);
     }
     if expires.is_empty() {
         return Err(refuse(
@@ -839,7 +977,7 @@ pub fn sign(repo: &Opened, anchor: &[u8; 32], expires: &BTreeMap<Role, u64>, see
         root: plan.roles.contains(&Role::Root).then(|| base.root.doc.clone()),
         targets: plan.roles.contains(&Role::Targets).then(|| base.targets.doc.clone()),
     };
-    finish(repo, start, Some(Release::new(plan)), &make, seeds, &[], hook)
+    finish(repo, start, Some(Release::new(plan)), &make, seeds, &[], (Some(anchor), now), hook)
 }
 
 /// `spam repo rotate-key DIR --role ROLE --old OLD --new NEW`: root version N+1
@@ -877,7 +1015,7 @@ pub fn rotate(
         root: Some(root),
         targets: plan.roles.contains(&Role::Targets).then(|| base.targets.doc.clone()),
     };
-    finish(repo, start, Some(Release::new(plan)), &make, seeds, &[], hook)
+    finish(repo, start, Some(Release::new(plan)), &make, seeds, &[], (Some(anchor), now), hook)
 }
 
 /// The text of a role list for messages.
