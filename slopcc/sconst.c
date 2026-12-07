@@ -48,6 +48,7 @@ const char *cerr_text(int cerr)
     case CE_SHIFT: return "shift count negative or not less than the width of the type "
                           "in a constant expression";
     case CE_NEGSHIFT: return "left shift of a negative value in a constant expression";
+    case CE_COMMA: return "comma operator in a constant expression (C17 6.6p3)";
     case CE_FLOAT_RANGE: return "floating constant out of the range of the integer type "
                                 "in a constant expression";
     default: return "invalid constant expression";
@@ -379,6 +380,11 @@ int static_init_ok(struct sema *s, struct node *e, struct type *to)
         return 1;
     }
     if (is_pointer(to) && is_addr_const(s, e))
+        return 1;
+    /* `_Bool b = &x;`: the initializer is an address constant, converted as if by
+     * assignment (6.7.9p11); its value is 1, or 0 for a null pointer. A cast like
+     * `(_Bool)&x` is not a constant expression (6.6p8) */
+    if (to->kind == TY_BOOL && e->kind == N_CONV && is_addr_const(s, e->a))
         return 1;
     serr(s, e, "initializer element is not a constant expression (C17 6.7.9p4)");
     return 0;

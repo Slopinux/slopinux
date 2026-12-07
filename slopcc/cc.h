@@ -300,7 +300,7 @@ enum node_kind {
      * their b is NULL), so a run of labels is not nested */
     N_WHILE,         /* a, b */
     N_DO,            /* b, a */
-    N_FOR,           /* a: N_DECL or N_EXPR or NULL, b, c, d: body */
+    N_FOR,           /* a: N_DECL or N_EXPR or NULL, b, c, d: body; scope: its own */
     N_GOTO,          /* name */
     N_CONTINUE, N_BREAK,
     N_RETURN,        /* a or NULL */
@@ -358,7 +358,7 @@ struct node {
     struct tag *tag;
     struct attr *attrs;
     struct strlit *str;
-    struct scope *scope;      /* N_BLOCK: its scope */
+    struct scope *scope;      /* N_BLOCK, N_FOR: its scope */
     const char *text;         /* floating constant spelling */
     size_t len;
     uint64_t ival;            /* constants; integer constant expressions: low 64 bits */

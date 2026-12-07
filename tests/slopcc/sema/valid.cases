@@ -12,3 +12,31 @@ void f(const int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __bu
 ### va-start-const-pointer-parameter-redeclared
 void lg(const char *fmt, ...);
 void lg(const char *const fmt, ...) { __builtin_va_list ap; __builtin_va_start(ap, fmt); __builtin_va_end(ap); }
+### inline-definition-made-external-later
+inline int f(void) { static int x; return x++; }
+int f(void);
+### inline-definition-made-external-by-extern
+static int x;
+inline int f(void) { return x; }
+extern int f(void);
+### extern-inline-later
+inline int f(void) { static int x; return x++; }
+extern inline int f(void);
+### static-assert-after-flexible-array-member
+struct S { int n; int a[]; _Static_assert(1, ""); };
+### address-constant-converted-to-bool
+int x;
+_Bool b = &x;
+_Bool n = (void *)0;
+### comma-in-unevaluated-arm
+int a[1 ? 2 : (3, 4)];
+### extern-void-declaration
+extern void v;
+void g(void) { v; }
+### for-declares-anonymous-struct-object
+void f(void) { for (struct { int x; } s = { 0 }; s.x; ) ; }
+### typedef-redefined-same-type
+typedef const int CI;
+typedef const int CI;
+typedef int F(int);
+typedef int F(const int);

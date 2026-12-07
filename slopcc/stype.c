@@ -390,6 +390,57 @@ int compatible_unqual(const struct type *a, const struct type *b)
     }
 }
 
+/*
+ * Whether a and b are the same type (a typedef redefinition, 6.7p3), not only
+ * compatible: an enum is not its underlying type, `int ()` is not `int (int)`, an array
+ * of unknown size is not one of known size. Qualifiers of a parameter are not part of
+ * the function type (6.7.6.3p15). Iterative along derivations; parameter lists recurse,
+ * bounded by the type depth (CC_MAX_TREE_DEPTH).
+ */
+static int same_type_q(const struct type *a, const struct type *b, int quals)
+{
+    const struct decl *pa, *pb;
+
+    for (;;) {
+        if (is_error(a) || is_error(b))
+            return 1;
+        if (a->kind != b->kind)
+            return 0;
+        if (quals && a->kind != TY_ARRAY && a->quals != b->quals)
+            return 0; /* an array's qualifiers are its elements' (6.7.3p10) */
+        quals = 1;
+        switch (a->kind) {
+        case TY_STRUCT: case TY_UNION: case TY_ENUM:
+            return a->tag == b->tag;
+        case TY_POINTER:
+            break;
+        case TY_ARRAY:
+            if (a->alen_known != b->alen_known || (a->alen_known && a->alen != b->alen))
+                return 0;
+            break;
+        case TY_FUNC:
+            if (a->proto != b->proto || a->variadic != b->variadic ||
+                a->nparams != b->nparams)
+                return 0;
+            for (pa = a->params, pb = b->params; pa != NULL && pb != NULL;
+                 pa = pa->next, pb = pb->next) {
+                if (!same_type_q(pa->type, pb->type, 0))
+                    return 0;
+            }
+            break;
+        default:
+            return 1;
+        }
+        a = a->base;
+        b = b->base;
+    }
+}
+
+int same_type(const struct type *a, const struct type *b)
+{
+    return same_type_q(a, b, 1);
+}
+
 /* The composite type of two compatible types (6.2.7p3), with a's qualifiers. */
 struct type *composite(struct sema *s, struct type *a, struct type *b)
 {

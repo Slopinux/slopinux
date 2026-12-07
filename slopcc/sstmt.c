@@ -139,6 +139,43 @@ static void case_label(struct sema *s, struct node *n)
 
 /* ------------------------------------------------------------- statements */
 
+/* A tag of the for statement's own scope that declares an identifier: a named struct
+ * or union, or an enum (its enumerators); one the declaration defines or mentions
+ * first (`struct S *p`). */
+static const struct tag *for_tag(const struct node *n, const struct type *t)
+{
+    while (t != NULL && (t->kind == TY_POINTER || t->kind == TY_ARRAY || t->kind == TY_FUNC))
+        t = t->base;
+    if (t == NULL || (t->kind != TY_STRUCT && t->kind != TY_UNION && t->kind != TY_ENUM) ||
+        t->tag->scope != n->scope)
+        return NULL;
+    return t->tag->name != NULL || t->kind == TY_ENUM ? t->tag : NULL;
+}
+
+/* 6.8.5p3: the declaration of a for statement declares only objects, so no tag and no
+ * enumeration constant. */
+static void for_tags(struct sema *s, struct node *n)
+{
+    const struct tag *t = n->a->tag != NULL && n->a->tag->scope == n->scope &&
+                          (n->a->tag->name != NULL || n->a->tag->kind == TY_ENUM)
+                          ? n->a->tag : NULL;
+    const struct decl *d;
+
+    for (d = n->a->decl; t == NULL && d != NULL; d = d->next)
+        t = for_tag(n, d->type);
+    if (t == NULL && n->a->decl == NULL)
+        t = for_tag(n, n->a->type);
+    if (t == NULL)
+        return;
+    if (t->name != NULL)
+        serr(s, n->a, "a for statement may only declare objects, not the tag '%s %s' "
+             "(C17 6.8.5p3)", t->kind == TY_STRUCT ? "struct" : t->kind == TY_UNION
+             ? "union" : "enum", t->name->name);
+    else
+        serr(s, n->a, "a for statement may only declare objects, not enumeration "
+             "constants (C17 6.8.5p3)");
+}
+
 static void for_stmt(struct sema *s, struct node *n)
 {
     if (n->a != NULL) {
@@ -154,6 +191,7 @@ static void for_stmt(struct sema *s, struct node *n)
                     d->analysed = 1;
                 }
             }
+            for_tags(s, n);
             declaration(s, n->a, 0);
         } else {
             n->a->a = expr(s, n->a->a);
@@ -367,8 +405,13 @@ void block_item(struct sema *s, struct node *n)
 
 /* ------------------------------------------------------------- functions */
 
-/* Whether every declaration of the function so far is inline and none extern: then
- * a definition with external linkage is an inline definition (6.7.4p7). */
+/*
+ * Whether every file-scope declaration of the function seen so far (d and its priors;
+ * every one from the entity's latest at the end of the translation unit) is inline
+ * and none extern: then its definition with external linkage is an inline definition
+ * (6.7.4p7). A later declaration can still make it an external definition, so the
+ * 6.7.4p3 checks are recorded while the body is analysed and reported at the end.
+ */
 static int inline_definition(const struct decl *d)
 {
     const struct decl *p;
@@ -380,6 +423,47 @@ static int inline_definition(const struct decl *d)
             return 0;
     }
     return 1;
+}
+
+void inline_issue(struct sema *s, const char *file, unsigned line, int what,
+                  const char *name)
+{
+    struct inline_issue *i = salloc(s, sizeof *i);
+
+    if (i == NULL)
+        return;
+    i->func = s->inline_func;
+    i->file = file;
+    i->line = line;
+    i->what = what;
+    i->name = name;
+    i->next = NULL;
+    if (s->issues_tail == NULL)
+        s->issues_tail = &s->issues;
+    *s->issues_tail = i;
+    s->issues_tail = &i->next;
+}
+
+/* At the end of the translation unit: the recorded 6.7.4p3 violations of functions
+ * that are still inline definitions, in the order they were found. */
+void finish_inline(struct sema *s)
+{
+    const struct inline_issue *i;
+
+    for (i = s->issues; i != NULL && !sema_stopped(s); i = i->next) {
+        const struct decl *e = i->func->entity != NULL ? i->func->entity : i->func;
+
+        if (!inline_definition(e->latest != NULL ? e->latest : i->func))
+            continue;
+        if (i->what == 0)
+            serr_at(s, i->file, i->line, "inline definition of a function with external "
+                    "linkage defines the modifiable static object '%s' (C17 6.7.4p3)",
+                    i->name);
+        else
+            serr_at(s, i->file, i->line, "inline definition of a function with external "
+                    "linkage refers to '%s', which has internal linkage (C17 6.7.4p3)",
+                    i->name);
+    }
 }
 
 void function_definition(struct sema *s, struct node *n)
@@ -433,7 +517,7 @@ void function_definition(struct sema *s, struct node *n)
     s->func = d;
     s->ret = ft->base;
     s->gotos = NULL;
-    s->inline_def = inline_definition(d);
+    s->inline_func = inline_definition(d) ? d : NULL;
     if (d->body->decl != NULL)
         declare(s, d->body->decl, 0); /* __func__ (C17 6.4.2.2) */
     stmt(s, d->body);
@@ -444,5 +528,5 @@ void function_definition(struct sema *s, struct node *n)
     s->func = NULL;
     s->ret = NULL;
     s->gotos = NULL;
-    s->inline_def = 0;
+    s->inline_func = NULL;
 }

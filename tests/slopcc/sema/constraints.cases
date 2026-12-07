@@ -351,7 +351,7 @@ FILE:4: error: enumerator value for 'A' is not an integer constant expression
 FILE:4: error: enumerator value for 'B' is not an integer constant expression
 FILE:4: error: enumerator value for 'C' is not an integer constant expression
 FILE:4: error: enumerator value for 'D' is not an integer constant expression
-FILE:4: error: enumerator value for 'E' is not an integer constant expression
+FILE:4: error: comma operator in a constant expression (C17 6.6p3)
 FILE:4: error: enumerator value for 'G' is not an integer constant expression
 ### static-assert
 _Static_assert(0, "false");
@@ -513,7 +513,6 @@ extern void w;
 void f(void) { void x; }
 >>>
 FILE:1: error: variable 'v' declared void
-FILE:2: error: variable 'w' declared void
 FILE:3: error: variable 'x' declared void
 ### linkage-conflict
 static int a;
@@ -742,3 +741,44 @@ struct S { int n; int a[]; };
 struct S s = { .a = {1} };
 >>>
 FILE:2: error: the flexible array member 'a' takes no initializer (C17 6.7.2.1p18)
+### thread-local-agreement
+_Thread_local int x;
+extern int x;
+extern int y;
+_Thread_local int y;
+>>>
+FILE:2: error: 'x' declared without _Thread_local, unlike its earlier declaration (C17 6.7.1p3)
+FILE:4: error: 'y' declared _Thread_local, unlike its earlier declaration (C17 6.7.1p3)
+### typedef-same-type
+typedef unsigned E;
+typedef enum e { E0 } E;
+typedef int F();
+typedef int F(int);
+>>>
+FILE:2: error: conflicting types for typedef 'E': 'enum e@2' and earlier 'unsigned int' (C17 6.7p3)
+FILE:4: error: conflicting types for typedef 'F': 'function(int) returning int' and earlier 'function() returning int' (C17 6.7p3)
+### for-declares-only-objects
+void f(void)
+{
+    for (struct S { int x; } s = { 0 }; s.x; ) ;
+    for (enum { A } e = A; e; ) ;
+    for (union U *p = 0; p; ) ;
+}
+>>>
+FILE:3: error: a for statement may only declare objects, not the tag 'struct S' (C17 6.8.5p3)
+FILE:4: error: a for statement may only declare objects, not enumeration constants (C17 6.8.5p3)
+FILE:5: error: a for statement may only declare objects, not the tag 'union U' (C17 6.8.5p3)
+### inline-definition-at-the-end
+static int s;
+int g(void);
+inline int f(void) { static int a; return s + (int)sizeof s + a; }
+inline int h(void) { static int b; return b; }
+int h(void);
+>>>
+FILE:3: error: inline definition of a function with external linkage defines the modifiable static object 'a' (C17 6.7.4p3)
+FILE:3: error: inline definition of a function with external linkage refers to 's', which has internal linkage (C17 6.7.4p3)
+FILE:3: error: inline definition of a function with external linkage refers to 's', which has internal linkage (C17 6.7.4p3)
+### main-specifiers
+inline int main(void) { return 0; }
+>>>
+FILE:1: error: 'main' declared inline (C17 6.7.4p4: a hosted implementation)

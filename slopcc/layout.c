@@ -62,6 +62,16 @@ static int attr_align(struct sema *s, const struct attr *a, uint64_t *align)
     return 0;
 }
 
+/* Whether no member follows m (a static assertion is not a member, 6.7.2.1p1). */
+static int last_member(const struct decl *m)
+{
+    for (m = m->next; m != NULL; m = m->next) {
+        if (m->kind == D_MEMBER)
+            return 0;
+    }
+    return 1;
+}
+
 /* The element type of a (multidimensional) array, else t. */
 static const struct type *elem_type(const struct type *t)
 {
@@ -381,10 +391,11 @@ static void layout_record(struct sema *s, struct tag *tag)
             continue;
         }
         if (!is_complete(m->type)) {
-            int flexible = m->type->kind == TY_ARRAY && !m->type->alen_known &&
-                           m->next == NULL && is_complete(m->type->base);
+            int last = last_member(m);
+            int flexible = m->type->kind == TY_ARRAY && !m->type->alen_known && last &&
+                           is_complete(m->type->base);
 
-            if (m->type->kind == TY_ARRAY && !m->type->alen_known && m->next != NULL &&
+            if (m->type->kind == TY_ARRAY && !m->type->alen_known && !last &&
                 is_complete(m->type->base)) {
                 serr_decl(s, m, "flexible array member '%s' is not the last member "
                           "(C17 6.7.2.1p18)", m->name ? m->name->name : "(anonymous)");

@@ -48,7 +48,20 @@ struct cint {
 
 /* Why a constant could not be evaluated (node->cerr). */
 enum {
-    CE_NONE, CE_OVERFLOW, CE_DIVZERO, CE_SHIFT, CE_NEGSHIFT, CE_FLOAT_RANGE
+    CE_NONE, CE_OVERFLOW, CE_DIVZERO, CE_SHIFT, CE_NEGSHIFT, CE_FLOAT_RANGE,
+    CE_COMMA       /* a comma operator: constant only where it is not evaluated (6.6p3) */
+};
+
+/* A would-be violation of 6.7.4p3 in a function that may be an inline definition;
+ * reported at the end if it still is one (sstmt.c). */
+struct inline_issue {
+    struct inline_issue *next;
+    struct decl *func;
+    const char *file;
+    unsigned line;
+    int what;                 /* 0: defines a modifiable static object, 1: refers to an
+                                 identifier with internal linkage */
+    const char *name;
 };
 
 /* The innermost switch statement being analysed (sstmt.c). */
@@ -80,7 +93,8 @@ struct sema {
     unsigned loops;           /* enclosing iteration statements */
     unsigned breaks;          /* enclosing iteration and switch statements */
     struct node *gotos;       /* N_GOTO nodes of the function (linked by ->c) */
-    int inline_def;           /* the function is an inline definition (6.7.4p3) */
+    struct decl *inline_func; /* the function, while it may be an inline definition */
+    struct inline_issue *issues, **issues_tail; /* 6.7.4p3 violations if it stays one */
     unsigned unevaluated;     /* inside sizeof or _Alignof (6.9p3 "used") */
     struct decl **entities;   /* first declarations of file-level objects and functions
                                  with linkage, in order (sdecl.c) */
@@ -129,6 +143,7 @@ struct type *arith_result(struct sema *s, struct type *a, struct type *b);
 int compatible(const struct type *a, const struct type *b);
 int compatible_unqual(const struct type *a, const struct type *b);
 unsigned object_quals(const struct type *t);
+int same_type(const struct type *a, const struct type *b);
 int proto_fits_definition(const struct type *p, const struct type *def);
 struct type *composite(struct sema *s, struct type *a, struct type *b);
 int type_size(const struct type *t, uint64_t *size);
@@ -199,6 +214,9 @@ void check_initializer(struct sema *s, struct decl *d, int is_static);
 void declaration(struct sema *s, struct node *n, int file_scope);
 void declare(struct sema *s, struct decl *d, int file_scope);
 void finish_tentatives(struct sema *s);
+void inline_issue(struct sema *s, const char *file, unsigned line, int what,
+                  const char *name);
+void finish_inline(struct sema *s);
 int object_align(struct sema *s, struct decl *d, uint64_t *align);
 struct node *static_assertion(struct sema *s, struct node *e, struct node *msg,
                               const char *file, unsigned line);

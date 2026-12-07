@@ -103,15 +103,6 @@ static int visible_linkage(const struct decl *d)
     return L_NONE;
 }
 
-static int same_type(const struct type *a, const struct type *b)
-{
-    if (!compatible(a, b))
-        return 0;
-    if (a->kind == TY_ARRAY && b->kind == TY_ARRAY && a->alen_known != b->alen_known)
-        return 0;
-    return 1;
-}
-
 /*
  * Whether redeclaration d agrees with the earlier declarations (`earlier` is the
  * composite type of all of them, the entity's etype; e is the entity). For a function defined
@@ -197,6 +188,11 @@ static int merge(struct sema *s, struct decl *d, int file_scope)
         return -1;
     }
     e = prev->entity != NULL ? prev->entity : prev;
+    if (d->kind == D_VAR && !d->thread_local != !e->thread_local) {
+        serr_decl(s, d, "'%s' declared %s_Thread_local, unlike its earlier declaration "
+                  "(C17 6.7.1p3)", name_of(d), d->thread_local ? "" : "without ");
+        return -1;
+    }
     earlier = e->etype != NULL ? e->etype : prev->type;
     if (!redeclaration_ok(d, earlier, e)) {
         serr_decl(s, d, "conflicting types for '%s': '%s' and earlier '%s' (C17 6.2.7p2)",
@@ -272,6 +268,12 @@ static void function_decl(struct sema *s, struct decl *d, int file_scope)
     }
     if (check_attrs(s, d, AT_FUNCTION) < 0)
         return;
+    if (file_scope && d->name != NULL && strcmp(d->name->name, "main") == 0 &&
+        (d->is_inline || d->is_noreturn)) {
+        serr_decl(s, d, "'main' declared %s (C17 6.7.4p4: a hosted implementation)",
+                  d->is_inline ? "inline" : "_Noreturn");
+        return;
+    }
     if (d->storage == SC_STATIC)
         d->linkage = L_INTERNAL;
     else
@@ -308,11 +310,8 @@ static void object_decl(struct sema *s, struct decl *d, int file_scope)
         }
     } else if (d->storage == SC_STATIC) {
         d->duration = d->thread_local ? SD_THREAD : SD_STATIC;
-        if (s->inline_def && !(object_quals(d->type) & Q_CONST)) {
-            serr_decl(s, d, "inline definition of a function with external linkage defines "
-                      "the modifiable static object '%s' (C17 6.7.4p3)", name_of(d));
-            ok = 0;
-        }
+        if (s->inline_func != NULL && !(object_quals(d->type) & Q_CONST))
+            inline_issue(s, d->file, d->line, 0, name_of(d));
     } else {
         d->duration = SD_AUTO;
         if (d->thread_local) {
@@ -321,7 +320,9 @@ static void object_decl(struct sema *s, struct decl *d, int file_scope)
             ok = 0;
         }
     }
-    if (is_void(d->type)) {
+    /* `extern void v;` declares an object of the incomplete type void (no
+     * constraint applies to a declaration with linkage, 6.7p7); a definition can't */
+    if (is_void(d->type) && (d->storage != SC_EXTERN || d->init != NULL)) {
         serr_decl(s, d, "variable '%s' declared void", name_of(d));
         return;
     }

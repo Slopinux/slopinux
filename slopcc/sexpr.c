@@ -240,7 +240,7 @@ static struct node *ident(struct sema *s, struct node *n)
         if (is_error(d->type))
             return fail(s, n);
         n->ety = d->type;
-        n->lv = 1;
+        n->lv = !is_void(d->type); /* not an lvalue: void is not an object type */
         break;
     default:
         serr(s, n, "'%s' is not a value", d->name != NULL ? d->name->name : "?");
@@ -250,12 +250,10 @@ static struct node *ident(struct sema *s, struct node *n)
         struct decl *e = d->entity != NULL ? d->entity : d;
 
         e->used = 1;
-        if (s->inline_def && d->linkage == L_INTERNAL) {
-            serr(s, n, "inline definition of a function with external linkage refers to "
-                 "'%s', which has internal linkage (C17 6.7.4p3)", d->name->name);
-            return fail(s, n);
-        }
     }
+    /* any reference, also in sizeof (6.7.4p3); reported if f stays inline */
+    if (s->inline_func != NULL && d->linkage == L_INTERNAL)
+        inline_issue(s, n->file, n->line, 1, d->name->name);
     return n;
 }
 
@@ -1023,6 +1021,13 @@ struct node *expr(struct sema *s, struct node *n)
         if (is_error(n->a->ety) || is_error(n->b->ety))
             return fail(s, n);
         n->ety = vtype(s, n->b);
+        /* with constant operands the value is known, but a comma may only be in a
+         * part of a constant expression that is not evaluated (6.6p3): CE_COMMA */
+        if (n->a->cst != CK_NONE && n->b->cst == CK_INT && is_integer(n->ety)) {
+            n->cst = CK_INT;
+            n->cerr = CE_COMMA;
+            set_value(n, node_value(n->b));
+        }
         return n;
     case N_BUILTIN:
         return builtin_call(s, n);

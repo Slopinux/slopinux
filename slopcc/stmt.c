@@ -90,6 +90,7 @@ static struct node *for_statement(struct parser *p, struct tok *kw)
 
     if (n == NULL || expect(p, P_LPAREN, "'(' after 'for'") < 0)
         return NULL;
+    n->scope = p->scope; /* its own (keyword_statement): what its declaration declares */
     if (starts_declaration(p)) {
         if (is_keyword(p, KW_STATIC_ASSERT)) {
             syntax(p, peek(p, 0), "_Static_assert is not allowed in a for statement");

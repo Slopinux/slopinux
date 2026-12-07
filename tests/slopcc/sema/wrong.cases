@@ -513,3 +513,49 @@ void f(void) { extern int a[3]; }
 struct S { int n; int a[]; };
 struct S s = { .a = {1} };
 >>> 2
+### thread-local-then-not
+_Thread_local int x;
+extern int x;
+>>> 2
+### not-thread-local-then-thread-local
+extern int x;
+_Thread_local int x;
+>>> 2
+### thread-local-block-extern
+_Thread_local int x;
+void f(void) { extern int x; }
+>>> 2
+### typedef-redefined-enum-for-integer
+typedef unsigned E;
+typedef enum e { E0 } E;
+>>> 2
+### typedef-redefined-compatible-function
+typedef int F();
+typedef int F(int);
+>>> 2
+### for-declares-struct-tag
+void f(void) { for (struct S { int x; } s = { 0 }; s.x; ) ; }
+>>> 1
+### for-declares-enumerator
+void f(void) { for (enum { A } e = A; e; ) ; }
+>>> 1
+### for-declares-tag-by-pointer
+void f(void) { for (struct S *p = 0; p; ) ; }
+>>> 1
+### inline-refers-to-internal-in-sizeof
+static int x;
+inline int f(void) { return sizeof x; }
+>>> 2
+### inline-main
+inline int main(void) { return 0; }
+>>> 1
+### noreturn-main
+_Noreturn int main(void) { for (;;) ; }
+>>> 1
+### comma-in-evaluated-constant
+int b[(3, 4)];
+>>> 1
+### address-of-void-object
+extern void v;
+void *p = &v;
+>>> 2

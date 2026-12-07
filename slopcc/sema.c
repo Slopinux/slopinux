@@ -295,5 +295,7 @@ int cc_sema(struct parser *p, struct sema **out)
     }
     if (!sema_stopped(s))
         finish_tentatives(s);
+    if (!sema_stopped(s))
+        finish_inline(s);
     return s->pp->errors != 0 ? -1 : 0;
 }
