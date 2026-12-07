@@ -274,22 +274,23 @@ pub struct Transfer {
     total_deadline: u64,
 }
 
+/// What one attempt fetches, and where to (the arguments of [`Transfer::start`]).
+pub struct Fetch {
+    pub url: Url,
+    /// The sink, holding `written` valid bytes (resumed with `Range` if above 0)
+    /// and positioned after them.
+    pub sink: i32,
+    pub written: u64,
+    pub max_size: u64,
+    /// With a SHA-256, the finished file must be exactly `max_size` bytes with it,
+    /// and `sink` must be open for reading too.
+    pub expect: Option<[u8; 32]>,
+}
+
 impl Transfer {
-    /// Starts fetching `url` into `sink`, which holds `written` valid bytes (resumed
-    /// with `Range` if above 0) and is positioned after them. With `expect`, the
-    /// finished file must be exactly `max_size` bytes with that SHA-256, and `sink`
-    /// must be open for reading too.
-    #[allow(clippy::too_many_arguments)]
-    pub fn start(
-        url: Url,
-        sink: i32,
-        written: u64,
-        max_size: u64,
-        expect: Option<[u8; 32]>,
-        limits: Limits,
-        resolver: &mut Resolver,
-        now: u64,
-    ) -> Result<Transfer, Error> {
+    /// Starts fetching `fetch.url` into `fetch.sink` (see [`Fetch`]).
+    pub fn start(fetch: Fetch, limits: Limits, resolver: &mut Resolver, now: u64) -> Result<Transfer, Error> {
+        let Fetch { url, sink, written, max_size, expect } = fetch;
         let mut transfer = Transfer {
             visited: alloc::vec![url.clone()],
             url,

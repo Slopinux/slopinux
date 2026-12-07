@@ -24,7 +24,7 @@ use alloc::vec::Vec;
 use sloplibc::ffi;
 use sloplibc::net::{self as c, Pollfd};
 
-use crate::http::{Error, Limits, Transfer};
+use crate::http::{Error, Fetch, Limits, Transfer};
 use crate::net::{self, Resolver};
 use crate::url::Url;
 
@@ -308,16 +308,14 @@ impl Runner<'_, '_> {
             }
             (self.observer)(Event::Attempt { job, mirror, url });
             let started = net::now_ms().map_err(Error::Local).and_then(|now| {
-                Transfer::start(
-                    url.clone(),
-                    spec.sink,
+                let fetch = Fetch {
+                    url: url.clone(),
+                    sink: spec.sink,
                     written,
-                    spec.content.max_size(),
-                    spec.content.sha256(),
-                    self.limits,
-                    &mut self.resolver,
-                    now,
-                )
+                    max_size: spec.content.max_size(),
+                    expect: spec.content.sha256(),
+                };
+                Transfer::start(fetch, self.limits, &mut self.resolver, now)
             });
             match started {
                 Ok(transfer) => return Some(Active { job, mirror, transfer, attempts, revents: 0, retried }),
