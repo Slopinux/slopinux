@@ -9,7 +9,9 @@ A fixed-seed generator writes three kinds of programs:
                casts, conditionals, assignments, comma, subscripts, members, sizeof.
                The type slopcc gives each one (--dump-types) is checked with
                _Static_assert(__builtin_types_compatible_p(__typeof__(E), T)); where
-               slopcc computes an integer constant value, it is checked too.
+               slopcc computes an integer constant value, it is checked too, with
+               -Werror=overflow (GCC wraps an overflowing constant, so without it a
+               missed overflow would compare equal).
   constants    CONSTANTS random integer constant expressions (constants of every type
                and suffix, character constants, enumerators, sizeof, _Alignof, casts,
                casts of floating constants, every integer operator). Each value slopcc
@@ -356,7 +358,8 @@ def expression_batch(name, exprs, failures, stats):
     check = os.path.join(OUT, name + "-check.c")
     with open(check, "w", encoding="utf-8") as f:
         f.write(PRELUDE + "\n".join(asserts) + "\n")
-    grc, gerr = gcc(check, ["-std=c17", "-w"])
+    # overflow warnings are errors: a value slopcc computes as defined must not overflow
+    grc, gerr = gcc(check, ["-std=c17", "-Woverflow", "-Werror=overflow"])
     if grc != 0:
         failures.append("%s: %s disagrees with slopcc's types or values:\n%s" % (name, CC, gerr[:3000]))
     for line, e in undefined:
