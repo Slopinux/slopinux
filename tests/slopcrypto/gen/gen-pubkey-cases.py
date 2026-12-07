@@ -135,6 +135,10 @@ def der_rsa_private_key(n, e, d, p, q):
     return b"\x30" + length(len(body)) + body
 
 
+KEY_NOTES = []
+ORACLE_NOTES = []
+
+
 def rsa_key(bits):
     pem = path("rsa%d.pem" % bits)
     run("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:%d" % bits,
@@ -142,8 +146,11 @@ def rsa_key(bits):
     fields = text_fields(pem)
     n, d = hex_int(fields["modulus"]), hex_int(fields["privateExponent"])
     if n.bit_length() != bits:
-        # OpenSSL rounds some odd sizes down (2049 and 4097 bits give 2048 and 4096):
-        # make the primes here and hand OpenSSL the key to sign with.
+        # OpenSSL's key can come out shorter than asked for (the run that made the
+        # committed header records which sizes, in KEY_NOTES): make the primes here and
+        # hand OpenSSL the key to sign with.
+        KEY_NOTES.append("%d bits: OpenSSL returned a %d-bit modulus; the model made the key"
+                         % (bits, n.bit_length()))
         while True:
             p = probable_prime((bits + 1) // 2)
             q = probable_prime(bits // 2)
@@ -173,6 +180,60 @@ def rsa_sign(pem, message, hash_name, pss=False, salt="digest", mgf=None):
         args += ["-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:" + salt,
                  "-sigopt", "rsa_mgf1_md:" + (mgf or hash_name)]
     return run(*args, data=message)
+
+def openssl_accepts(pem, padding, hash_name, message, signature):
+    """OpenSSL's own verdict on one RSA row: `openssl pkeyutl -verify` on the message
+    digest, PKCS#1 v1.5, or PSS with MGF1 of the same hash and salt length = digest
+    length (D-110's rules)."""
+    digest = write("oracle.digest", HASHES[hash_name][0](message).digest())
+    sig = write("oracle.sig", signature)
+    args = ["openssl", "pkeyutl", "-verify", "-inkey", pem, "-in", digest, "-sigfile", sig,
+            "-pkeyopt", "digest:" + hash_name]
+    if padding == "RSA_PSS":
+        args += ["-pkeyopt", "rsa_padding_mode:pss", "-pkeyopt", "rsa_pss_saltlen:digest",
+                 "-pkeyopt", "rsa_mgf1_md:" + hash_name]
+    else:
+        args += ["-pkeyopt", "rsa_padding_mode:pkcs1"]
+    result = subprocess.run(args, capture_output=True, check=False)
+    if result.returncode not in (0, 1):
+        sys.exit("gen-pubkey-cases.py: openssl pkeyutl -verify failed to run: "
+                 + result.stderr.decode(errors="replace"))
+    return result.returncode == 0
+
+
+# Row classes where OpenSSL accepts and D-110 refuses on purpose: the reason, and the
+# expected result. Every other row must get the same verdict from OpenSSL as from the
+# expectation; a disagreement stops the generator.
+ORACLE_EXCEPTIONS = {
+    "RSA_BAD_MODULUS_SIZE": "the modulus is outside 2048..4096 bits (the owners'\n"
+                            " *   answer 1); OpenSSL verified these signatures",
+    "DigestInfo without the NULL parameters": "DigestInfo without NULL (the owners'\n"
+                                              " *   answer 4); OpenSSL verified it",
+}
+
+
+def oracle_check(rows, keys, names):
+    agree = 0
+    exceptions = {}
+    for key, padding, hash_id, message, signature, expected, what in rows:
+        bits = names[key]
+        hash_name = next(h for h, v in HASHES.items() if v[1] == hash_id)
+        accepted = openssl_accepts(keys[bits][0], padding, hash_name, message, signature)
+        if accepted == (expected == "RSA_VALID"):
+            agree += 1
+            continue
+        reason = ORACLE_EXCEPTIONS.get(expected) or ORACLE_EXCEPTIONS.get(what)
+        if reason is None or not accepted:
+            sys.exit("gen-pubkey-cases.py: OpenSSL %s the row \"%s\" (%d bits, %s, %s), "
+                     "expected %s" % ("accepts" if accepted else "refuses", what, bits,
+                                      padding, hash_name, expected))
+        exceptions[reason] = exceptions.get(reason, 0) + 1
+    ORACLE_NOTES.append("OpenSSL `pkeyutl -verify` agrees with %d of %d RSA rows" %
+                        (agree, len(rows)))
+    for reason, count in sorted(exceptions.items()):
+        ORACLE_NOTES.append("exception: %d row(s) OpenSSL accepts and D-110 refuses:\n"
+                            " *   %s" % (count, reason))
+
 
 # --------------------------------------------------------- Python model: EC groups
 
@@ -500,7 +561,8 @@ def ecdsa_edge_cases(out):
 
 def rsa_cases(out):
     keys = {}
-    for bits in (2048, 3072, 4096, 2049, 2050, 1024, 2047, 4097):
+    for bits in (2048, 3072, 4096, 2049, 2050, 2051, 2052, 2053, 2054, 2055, 1024, 2047,
+                 4097):
         keys[bits] = rsa_key(bits)
     names = sorted(keys)
     out.append("/* RSA moduli from OpenSSL (public exponent 65537), indexed by rsa_cases. */")
@@ -586,6 +648,8 @@ def rsa_cases(out):
                     (pkcs1_encode(k, prefix[:-1] + bytes([prefix[-1] + 1]) + h + b"\x00",
                                   ps_length=k - len(t) - 4),
                      "digest length octet one too large"),
+                    (pkcs1_encode(k, b"\x30\x81" + t[1:], ps_length=k - len(t) - 4),
+                     "BER long-form length of the DigestInfo SEQUENCE"),
                     (pkcs1_encode(k, t, block_type=2), "block type 02"),
                     (pkcs1_encode(k, t, block_type=0), "block type 00"),
                     (pkcs1_encode(k, t, first=1), "first byte 01"),
@@ -631,6 +695,24 @@ def rsa_cases(out):
             add(bits, "RSA_PSS", "sha256", b"too large", raw_sign(bits, em),
                 "RSA_PSS_TOO_LARGE", "m >= 256^emLen")
 
+    # The top-bit mask covers 8 emLen - emBits bits: 7 to 2 bits for moduli of 2 to 7
+    # bits mod 8. RSAVP1 gives m < n < 2^modBits, so of those bits only the lowest (bit
+    # modBits - 1 = emBits) can ever be set in a signature; the higher ones cannot occur.
+    # For each class: a valid model encoding, then that lowest masked bit set.
+    for bits in (2050, 2051, 2052, 2053, 2054, 2055):
+        hash_fn = HASHES["sha256"][0]
+        clear = 8 * ((bits - 1 + 7) // 8) - (bits - 1)
+        assert 2 <= clear <= 7
+        message = RNG.randbytes(20)
+        add(bits, "RSA_PSS", "sha256", message,
+            raw_sign(bits, pss_encode(hash_fn, message, bits)), "RSA_VALID",
+            "model encoding, %d-bit top mask" % clear)
+        add(bits, "RSA_PSS", "sha256", message,
+            raw_sign(bits, pss_below_n(bits, hash_fn, message, bits,
+                                       top=0x80 >> (clear - 1))),
+            "RSA_PSS_TOP_BITS", "lowest of %d masked top bits set" % clear)
+
+    oracle_check(rows, keys, names)
     out.append("/* RSA signatures: modulus index, padding, hash, message, signature, the")
     out.append(" * result of rsa_verify and what the case is. */")
     out.append("static const struct rsa_case rsa_cases[] = {")
@@ -642,6 +724,7 @@ def rsa_cases(out):
 
 
 def main():
+    version = run("version").decode().strip()
     out = ["/* Generated by tests/slopcrypto/gen/gen-pubkey-cases.py from OpenSSL (the openssl",
            " * command) and an exact-integer Python model; do not edit (Stage 8 #13 part 2,",
            " * D-110). */\n"]
@@ -656,6 +739,10 @@ def main():
         section(out)
         out[-1] = out[-1].rstrip("\n")
         out.append("#endif\n")
+    notes = ["/* This run: " + version + "."]
+    notes += [" * " + note + "." for note in KEY_NOTES + ORACLE_NOTES]
+    notes[-1] += " */\n"
+    out[3:3] = notes
     print("\n".join(out).rstrip("\n"))
 
 
