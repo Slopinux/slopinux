@@ -907,7 +907,7 @@ spam search editor                     # names and descriptions, any case
 spam info hello                        # not installed: the repository's entry
 spam install hello                     # newest release, dependencies from repositories
 spam install hello@1.2 --profile work  # any NAME[@SPEC], scope and profile
-spam repo remove main                  # installed packages stay installed
+spam repo remove main                  # installed packages stay; its trusted state is kept
 spam --system repo add main /srv/slopinux-repo --root-sha256 4c56…858e   # as root
 ```
 
@@ -916,8 +916,8 @@ spam --system repo add main /srv/slopinux-repo --root-sha256 4c56…858e   # as 
 every profile of that scope and changed only by `spam repo` commands; the user
 scope never uses the system scope's repositories, nor the reverse. Order is the
 order of `repo add`; the first repository that has a name wins entirely (D-091
-decisions 7, 11, 14); to reorder, remove and add again (note: that forgets the
-repository's rollback protection, see `repo remove` below). A repository URL is an
+decisions 7, 11, 14); to reorder, remove and add again (with the same root
+fingerprint the add resumes from the kept trusted state, see `repo remove` below). A repository URL is an
 absolute local directory (stored normalised; `.`/`..` components, relative paths and
 other schemes are refused); `http://` (#10) and `https://` (#13) are refused with a
 message saying they are not available yet. At most 16 repositories per scope.
@@ -928,25 +928,35 @@ system root 0755/0644):
 ```text
 STATE/
 ├── repositories/
-│   ├── list.json          the ordered list (format 1, below); replaced atomically
+│   ├── list.json          the ordered list and the retained states of removed
+│   │                      repositories (format 2, below); replaced atomically
 │   ├── s-<32 hex>.json    a trusted metadata state (TrustedState, D-091), written once
-│   │                      (single-link regular file, the scope's owner and mode)
+│   │                      (single-link regular file, the scope's owner and mode);
+│   │                      deleted after a successful update once no list names it
 │   └── .tmp-<32 hex>      an interrupted write (spam check removes it)
 └── cache/
     └── <SHA-256>.slpkg    a verified archive, kept until spam cache clean (#12)
 ```
 
-`list.json`: `{"format":1,"repositories":[{"name":N,"url":DIR,"root_sha256":HEX,
-"state":"s-…","state_sha256":HEX,"checked":UNIX,"result":R},…]}`, exact fields
-(`state_sha256` is the SHA-256 of the named state file, checked on every load), at most 64 KiB, names
-and state files unique, `result` = `ok` or the code of the error that ended the
+`list.json`: `{"format":2,"repositories":[{"name":N,"url":DIR,"root_sha256":HEX,
+"state":"s-…","state_sha256":HEX,"checked":UNIX,"result":R},…],"retained":[{"name":N,
+"root_sha256":HEX,"state":"s-…","state_sha256":HEX},…]}`, exact fields
+(`state_sha256` is the SHA-256 of the named state file, checked on every load;
+format 1, without `retained`, is still read), at most 64 KiB, 16 repositories and
+16 retained states, names and state files unique, a retained name and root never
+equal to a configured one, `result` = `ok` or the code of the error that ended the
 last update (`expired:timestamp`, `signature:targets`, `rollback:snapshot`,
 `transport:root:not-found`, `binding:targets`, `root-rotation`, `clock`, …; every
 D-091 error has one code, which reads back to it). The list is the only file ever
 replaced, and its rename is the single commit point of `repo add`, `repo remove`
-and `repo update`: a new state is written and synced under a new name first.
-States no list names any more are retained (like old generations) until cleanup
-#12; an update that changes nothing writes no new state. The cache is shared by the
+and `repo update`: a new state is written and synced under a new name first. After
+the commit of a `repo add`, or of a `repo update` in which at least one repository
+updated successfully, every `s-*.json` the committed list (configured and retained)
+does not name and that is a plain file of the scope's owner and mode is deleted
+(owners' answer of 2026-12-07; checkpoint `repo-state-removed` per file); a kill
+or error there leaves unnamed files for the next successful update (an error ends
+the command with code `cleanup`: the change itself is committed). A failed update
+deletes nothing. An update that changes nothing writes no new state. The cache is shared by the
 scope's profiles and named by the archive's signed SHA-256.
 
 **Commands.**
@@ -955,24 +965,34 @@ scope's profiles and named by the archive's signed SHA-256.
   bootstraps trust from the root metadata file with that SHA-256 (D-091 decision
   3), runs a complete first update, and only then creates the state directory,
   takes the scope lock and commits. Any failure adds nothing and creates nothing
-  (open question 1). An existing name is `exists`. Checkpoints: `locked`,
+  (answer 1). When a removed repository of that name and root fingerprint has a
+  retained state, the add loads it (validated like any state) and runs the first
+  update from it instead of the root file, so its rollback protection is kept: a
+  replayed older release is refused (`repository`, rollback). A retained state of
+  another root fingerprint is not used and stays. A retained state that cannot be
+  used never blocks the add: it starts fresh, says why (JSON `warning`, human
+  `note:` line) and the retained entry is dropped. JSON `resumed` says whether it
+  resumed. An existing name is `exists`. Checkpoints: `locked`,
   `repo-state-written`, `repo-list-written`, `before-commit`, `committed`,
-  `commit-synced`.
+  `commit-synced`, then one `repo-state-removed` per deleted state.
 - `repo remove NAME`: removes it from the list (`not-found` if absent); installed
   packages, their records (which keep the repository's name) and the cache stay.
-  Its rollback protection is forgotten: `repo add` of it again starts from the root
-  file the hash names with no version floors, so whoever controls the repository
-  directory can then serve any older release whose metadata has not expired
-  (expiry still bounds it). The output says so (D-114 open question B).
-  Checkpoints: `locked`, `repo-list-written`, `before-commit`, `committed`,
-  `commit-synced`.
+  Its trusted state is kept in the list's `retained` (one copy, the current one),
+  so `repo add` with the same root fingerprint resumes from it (owners' answer of
+  2026-12-07); the output says so (JSON `retained: true`). A state that cannot be
+  used is not kept (`retained: false`): adding the repository again then starts
+  fresh from the root file with no version floors, so whoever controls the
+  directory can serve any older unexpired release. At most 16 states are retained;
+  a 17th removal drops the oldest and says so (JSON `dropped`). There is no command
+  to forget a retained state (D-114 question I). Checkpoints: `locked`,
+  `repo-list-written`, `before-commit`, `committed`, `commit-synced`.
 - `repo update [NAME]`, `update [NAME]`: runs the TUF update of each (or the named)
   repository and persists every resulting state together with its result in one
   list commit, also after a failure (D-091 "Persisting"). It prints the report;
   when an update failed it then exits 1 with error code `repository` naming each
   failure. Metadata is refreshed only here (decision 5). Checkpoints: `locked`, one
   `repo-state-written` per changed state, `repo-list-written`, `before-commit`,
-  `committed`, `commit-synced`.
+  `committed`, `commit-synced`, then one `repo-state-removed` per deleted state.
 - `repo list`: per repository `name`, `url`, `root_sha256`, `status` (`ok`,
   `unavailable`, or `damaged` when its state file cannot be used), `reason` and `message` (why unavailable), `last_update` (the
   stored result), `checked`, `versions` (`root`, `timestamp`, `snapshot`,
@@ -992,11 +1012,20 @@ scope's profiles and named by the archive's signed SHA-256.
 - `install NAME[@SPEC]` without `--with`: see below. `install FILE` and `install
   NAME --with FILE` never consult repositories (open question 4).
 
-**Install by name.** Discovery looks the requested name up with D-091's selection
+**Install by name.** The requested name is looked up with D-091's selection
 (available repositories in order; an unavailable one stops it with `unavailable`
 when it listed the name or its names are unknown; a name listed only as a recipe is
-`unsupported`), then recursively every runtime requirement (optional ones too with
-`--with-optional`) that no installed package *of that name* satisfies. A
+`unsupported`), and the version is chosen first among its entries and the installed
+versions (bare NAME: newest release; a series: its newest member, a release
+preferred; an exact version; an installed archive of the same version wins).
+Discovery then starts from that version's runtime requirements (optional ones too
+with `--with-optional`) and looks up every required name that no installed package
+*of that name* satisfies; an entry of it is followed (becomes a candidate and has
+its own requirements looked up) only when its version satisfies a requirement on
+that name from the chosen version or from an entry already followed (maintainer
+finding P2, D-114 round 2). So an unavailable repository holding a dependency of a
+version that cannot be chosen never blocks the install; one holding a dependency
+of the chosen version, or of a followed entry, still does. A
 requirement on a name a repository lists as a package is then satisfied only by a
 package of that name (the winning repository's, or an installed one), never by
 another package's capability, from any repository or installed (D-091 decision 7;
@@ -1004,31 +1033,38 @@ D-114 open question A, reading (a)); an installed package that only provides the
 name does not stop its lookup. A requirement naming a capability that no repository
 lists as a package is never looked up (`provides` never counts, open question 9)
 and is satisfied by any candidate that provides it. The
-resolver (D-089/D-090) then picks, among installed versions and the discovered
-entries, using each entry's signed metadata only: the root is the newest version
-matching the request (bare NAME: newest release; an installed archive of the same
-version wins), dependencies prefer installed packages, then newer versions. Only the
+resolver (D-089/D-090) then picks, among installed versions and the followed
+entries, using each entry's signed metadata only: the root is the chosen version,
+dependencies prefer installed packages, then newer versions. Only the
 chosen archives are fetched: from the cache if it holds the SHA-256 (verified
 again), otherwise read from the repository directory (bounded by the signed length,
-no-follow) and accepted only if `repository::check_package` passes. Then the usual
+no-follow) and accepted only if `repository::check_package` passes. A cached file
+that is a plain file of the scope's owner and mode but fails the check is deleted
+and the archive fetched again (owners' answer of 2026-12-07), by an install that
+will commit; a dry run leaves it and reads the repository's copy; a second failure
+is the ordinary `untrusted`. Any other entry under that name (a symbolic link, a
+hard link, a device, a socket, another owner or mode) is refused and left in place. Then the usual
 permission rules (D-097, D-093 decision 10), file-conflict, alias and link checks
 and the one generation switch apply; new archives are written to the cache at commit
 time, before staging (checkpoint `cache-written` per archive). A dry run fetches
 into memory and writes nothing. The repository's metadata must be current: a
 repository whose last update failed or whose metadata has expired is unavailable
-until `repo update` succeeds (decision 5, open question 2). Bounds: 512 candidates
-(installed versions and repository entries together, one error), 128 MiB of
-archives per install. The install holds the scope lock from planning to
+until `repo update` succeeds (decision 5, answer 2). Bounds: 512 candidates
+(installed versions, the requested name's entries and the followed entries
+together, one error), 128 MiB of archives per install. The install holds the scope lock from planning to
 commit. Records note their repository (database format 4).
 
 **Damaged state.** A state file that is missing, a symbolic link, a hard link, not
 a regular file, of another owner or mode, of another SHA-256 than the list
 recorded, not a valid trusted state, or of another repository makes that
 repository *damaged*: `repo list` shows it with the file and the remedy (remove and
-add again, which forgets its rollback protection; D-114 open question C); like a
+add again, which starts fresh and so forgets its rollback protection; D-114
+answer C); like a
 never-updated repository it blocks every name after it (`unavailable`); `search`
 skips it; `repo update` updates the others and reports it (exit 1); `repo remove`
-works; `check` fails `invalid` naming it. Read-only commands read the list again
+works and keeps nothing of it; `check` fails `invalid` naming it. A retained state
+that cannot be used also fails `check`, and `repo add` of that name and root starts
+fresh and drops it. Read-only commands read the list again
 (up to three times) when a state it names is missing before calling it damaged.
 
 **Terminal-safe output.** Every human-readable line writes each control character
@@ -1041,8 +1077,9 @@ would be the owner's decision).
 
 **Errors** (exit 1 unless stated): `repository` (metadata verification failed at
 add or update; the message names the D-091 result), `unavailable`, `untrusted` (an
-archive or cached archive failed its check: length, SHA-256, publisher key or
-repeated metadata; nothing is installed and a bad cached file is left in place),
+archive failed its check: length, SHA-256, publisher key or repeated metadata,
+or an unsafe cached entry; nothing is installed), `cleanup` (deleting superseded
+state files failed after the commit),
 `fetch` (reading an archive failed), `unsupported`, `exists`, `not-found`,
 `invalid` (a damaged list or state, the bounds). Usage errors (exit 2): a missing
 or malformed `--root-sha256`, `--root-sha256` outside `repo add`, `http://` and
@@ -1056,11 +1093,12 @@ every installed query by the scope's owner does. An ordinary user may run `repo
 list`, `search` and `info` on the system scope (D-093 answer I) and is refused every
 change (`permission`).
 
-**`spam check`** also checks, for the scope's owner, the list, every state it names
-(it must load and belong to that repository), the owner, mode and type of every
+**`spam check`** also checks, for the scope's owner, the list, every state it names,
+configured or retained (it must load and belong to that repository), the owner, mode and type of every
 state and cached file, and every cached archive against the SHA-256 in its name
 (linear in the cache size: 20.5 MB in 0.1 s under Rosetta)
-(`modified` on a mismatch: such a file is never installed). It removes `.tmp-` files
+(`modified` on a mismatch: such a file is never installed; the next install that
+needs it deletes it and fetches it again, `check` itself deletes nothing). It removes `.tmp-` files
 of interrupted writes in `repositories/` and `cache/` (JSON `removed`, human line
 "removed interrupted writes"); a `.tmp-` entry that is not a plain file of the
 scope's owner is reported (`modified`) and left alone. After an error
